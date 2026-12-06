@@ -18,7 +18,7 @@ description: "「渝电小信」内网多用户平台定制与扩展开发规范
 ## 2. JupyterHub 子路径与纯离线依赖闭包
 
 1. **多租户子路径自适应**：员工工作台运行于 `/user/<username>/` 子路径下。前端发起宿主同源请求请使用相对路径或从 `window.location.pathname.match(/^\/user\/[^/]+/)` 提取子路径前缀，**严禁硬编码根路径 `fetch('/api/...')`**；请求平台服务固定以 `/services/platform` 为前缀。
-2. **纯离线依赖与黄金包复用**：容器处于内网受控网络，禁止包含公网 CDN、遥测域名或 `engines.dsh` 死锁；前端 `lib/client.js` 须以 `__ModuleLoader__.load({ deps, load })` 包装且仅 external 宿主 `react` 与 `@deepseek-ai/*`（并剥离已由平台接管的 `@deepseek-ai/dsh-client-ui-plugin-manager` 与 `@deepseek-ai/dsh-client-ui-settings-plugins`）；可直接复用内网源预置的 `@dsh-web/ui`（含 `<DocumentSurface />`、`openDocumentSidebar()`、`mountOfficeBuffer()` 统一文档预览编辑接缝，严禁业务包重复捆绑 `superdoc` 等第二套办公编辑器）、`jszip`、`@xmldom/xmldom`、`pdfjs-dist`、`echarts`、`xlsx`、`marked`、`dompurify`、`dayjs`、`zod` 等 17 款黄金 npm 包与 40 款 Python 黄金轮子。
+2. **纯离线依赖与黄金包复用**：容器处于内网受控网络，禁止包含公网 CDN、遥测域名或 `engines.dsh` 死锁；前端 `lib/client.js` 须以 `__ModuleLoader__.load({ deps, load })` 包装且仅 external 宿主 `react` 与 `@deepseek-ai/*`（并剥离已由平台接管的 `@deepseek-ai/dsh-client-ui-plugin-manager` 与 `@deepseek-ai/dsh-client-ui-settings-plugins`）；可直接复用内网源预置的 `@dsh-web/ui`（含 `<DocumentSurface />`、`openDocumentSidebar()`、`mountOfficeBuffer()`、`renderOfficeBufferPages()` 统一文档预览编辑接缝，严禁业务包重复捆绑 `superdoc`、`@fortune-sheet/*` 等第二套办公或表格编辑器）、`jszip`、`@xmldom/xmldom`、`pdfjs-dist`、`echarts`、`xlsx`、`marked`、`dompurify`、`dayjs`、`zod` 等 16 款黄金 npm 包与 41 款 Python 黄金轮子。
 
 ## 3. 青衡设计系统（`@dsh-web/ui`）与 `ui-lint` 硬门禁
 
@@ -27,7 +27,7 @@ description: "「渝电小信」内网多用户平台定制与扩展开发规范
 
 ## 4. 平台服务中心（`/api/open/v1/*`）标准公共接口直调
 
-所有扩展脚本与业务应用后端均可通过 **服务中心**（工作台 `工具箱 → 服务中心` 或 `/services/platform/api-docs`，OpenAPI 3.1 规范 `/services/platform/api/open/v1/openapi.json`）查阅并调用底座公共能力（容器内免密直连 `http://127.0.0.1:18935/api/open/v1/*` 或使用 `dsh-open` CLI）：
+所有扩展脚本与业务应用后端均可通过 **开发者中心 · 开放能力接口**（工作台 `工具箱 → 开发者中心` 或 `/services/platform/api-docs`，OpenAPI 3.1 规范 `/services/platform/api/open/v1/openapi.json`）查阅并调用底座公共能力（容器内免密直连 `http://127.0.0.1:18935/api/open/v1/*` 或使用 `dsh-open` CLI）：
 - **智能体多轮对话**：`POST /api/open/v1/agent/chat`（支持 `preset_id`、`session_id` 续聊与 `stream` SSE 流式）、`GET /api/open/v1/agent/sessions`；
 - **逻辑大模型池（OpenAI 兼容）**：`POST /api/open/v1/llm/v1/chat/completions`（支持 `dsh-default`、`dsh-fast`、`dsh-vl` 多节点权重负载均衡）；
 - **公共离线文档处理**：`POST /api/open/v1/doc/{convert,extract,archive/list,archive/extract}`（LibreOffice + 公文四体字库 + PyMuPDF + 7-Zip RAR）；
@@ -36,4 +36,4 @@ description: "「渝电小信」内网多用户平台定制与扩展开发规范
 
 ## 5. 交付前必过 7 项离线兼容性测试
 
-打包完成后，引导用户在「工具箱 → 我的工坊 → 兼容性自测」或管理员在 `/ops → 运营管控 → 兼容性测试` 上传制品包，一次性核验结构契约、离线依赖闭包、零公网链接、`P-CHECK-1~4` 防撞车、`ui-lint`、前端 `vm` 预加载及 `service/` 健康探针 7 项门禁全绿后再正式导入。
+打包完成后，引导用户在「工具箱 → 开发者中心 → 扩展脚手架与自测」或管理员在 `/ops → 运营管控 → 兼容性测试` 上传制品包，一次性核验结构契约、离线依赖闭包、零公网链接、`P-CHECK-1~4` 防撞车、`ui-lint`、前端 `vm` 预加载及 `service/` 健康探针 7 项门禁全绿后再正式导入。

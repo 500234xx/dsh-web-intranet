@@ -14,6 +14,7 @@ import io
 import json
 import os
 import re
+import urllib.request
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
@@ -95,6 +96,51 @@ def personal_doc_id(username: str, rel_path: str) -> str:
     return f"pdoc-{digest}"
 
 
+_DOC_SERVICE_EXTRACT_EXTS = {
+    ".ofd",
+    ".doc",
+    ".xls",
+    ".ppt",
+    ".pdf",
+    ".docx",
+    ".xlsx",
+    ".pptx",
+}
+
+
+def _extract_via_doc_service(ext: str, raw_bytes: bytes) -> str | None:
+    """当已配置公共离线文档服务（doc-service）时，优先同源复用 /v1/extract 抽取（原生支持 .ofd/.doc/.xls/.ppt）。"""
+    raw_urls = str(os.environ.get("DSH_DOC_SERVICE_URLS") or "").strip()
+    if not raw_urls or not raw_bytes or ext not in _DOC_SERVICE_EXTRACT_EXTS:
+        return None
+    for cand in [u.strip().rstrip("/") for u in raw_urls.split(",") if u.strip()]:
+        try:
+            payload = json.dumps(
+                {
+                    "filename": f"document{ext}",
+                    "content_base64": base64.b64encode(raw_bytes).decode("ascii"),
+                    "extract_tables": True,
+                }
+            ).encode("utf-8")
+            req = urllib.request.Request(
+                f"{cand}/v1/extract",
+                data=payload,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            with opener.open(req, timeout=12.0) as resp:
+                if resp.status != 200:
+                    continue
+                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            md = strip_base64_noise(str(data.get("markdown") or data.get("text") or "")).strip()
+            if md:
+                return md
+        except Exception:
+            continue
+    return None
+
+
 def extract_structured_markdown(ext: str, raw_bytes: bytes, text_fallback: str = "") -> str:
     """将常见办公文档字节流提取为结构化 Markdown，供个人资料库同步与全文检索使用。"""
     ext = (ext or "").lower()
@@ -109,6 +155,10 @@ def extract_structured_markdown(ext: str, raw_bytes: bytes, text_fallback: str =
     if ext in _TEXT_EXTRACT_EXTS or (not raw_bytes and text_fallback):
         txt = raw_bytes.decode("utf-8", errors="replace") if raw_bytes else text_fallback
         return strip_base64_noise(txt).strip()
+
+    doc_svc_md = _extract_via_doc_service(ext, raw_bytes)
+    if doc_svc_md:
+        return doc_svc_md
 
     if ext == ".csv":
         txt = raw_bytes.decode("utf-8-sig", errors="replace") if raw_bytes else text_fallback

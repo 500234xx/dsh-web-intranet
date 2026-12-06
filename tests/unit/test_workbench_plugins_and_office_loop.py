@@ -109,8 +109,8 @@ def test_community_and_market_bundles_sanitization_and_closure(tmp_path):
         assert enriched["dsh"]["kind"] == "plugin"
         assert enriched["dsh"]["market"]["title"]
 
-    # 2. 社区/定制插件严格对齐 plugins-manifest.json 的 16 款纯离线版本（清退 7 款公网/冗余旧包）
-    expected_16_community = [
+    # 2. 社区/定制插件严格对齐 plugins-manifest.json 的 12 款纯离线版本（叠加 2 款官方扩展共 14 款）
+    expected_12_community = [
         ("dsh-univer-office", "0.6.2"),
         ("dsh-md-plus", "0.6.2"),
         ("dsh-genui", "0.3.4"),
@@ -121,14 +121,10 @@ def test_community_and_market_bundles_sanitization_and_closure(tmp_path):
         ("gongwen-skill", "2.17.0"),
         ("dsh-mask", "0.2.29"),
         ("dsh-ask-selection", "0.2.1"),
-        ("@caoxiaoa/dsh-office-desk", "1.0.0"),
-        ("dsh-ppt-master-wrapper", "6.10.1-r2"),
-        ("@deepwhale-cn/dsh-doc-qc", "0.1.1"),
         ("@deepwhale-cn/dsh-doc-merge", "0.1.0"),
-        ("dsh-doc-share", "0.4.5"),
         ("dsh-xmind-excel", "1.0.6"),
     ]
-    assert cb.COMMUNITY_PLUGINS == expected_16_community
+    assert cb.COMMUNITY_PLUGINS == expected_12_community
 
     # 3. 验证 community-bundles.py 元数据清洗（跨平台 optionalDependencies 裁剪 / drop_client / engines / publishConfig）与嵌套闭包
     stage_dir = tmp_path / "community-stage"
@@ -799,15 +795,14 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
     bob_brw = {"x-test-user": "bob", "x-test-source": "browser"}
     adm_brw = {"x-test-user": "admin", "x-test-source": "browser"}
 
-    # 1. 验证内置数字员工（5 名默认开启 + 1 名按需开启扩展研发助手）、4 款官方开源本地 MCP、9 项内置技能
-    assert len(BUILTIN_DIGITAL_EMPLOYEES) == 6
-    assert sum(1 for b in BUILTIN_DIGITAL_EMPLOYEES if b.get("default_enabled", True)) == 5
+    # 1. 验证内置数字员工（仅 1 名按需开启扩展研发助手）、4 款官方开源本地 MCP、12 项内置通用技能
+    assert len(BUILTIN_DIGITAL_EMPLOYEES) == 1
+    assert sum(1 for b in BUILTIN_DIGITAL_EMPLOYEES if b.get("default_enabled", True)) == 0
     assert all(b["item"] != "preset-platform-guide" for b in BUILTIN_DIGITAL_EMPLOYEES)
     assert [m["item"] for m in BUILTIN_GENERAL_MCPS] == ["mcp-pdf", "mcp-sqlite", "mcp-fetch", "mcp-time"]
     assert [s["item"] for s in BUILTIN_GENERAL_SKILLS] == [
         "skill-platform-help",
         "skill-excel-reconcile",
-        "skill-docx-audit",
         "skill-pdf-toolkit",
         "sgcc-intranet-mail",
         "skill-sgcc-writing",
@@ -867,9 +862,9 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
         "dsh-agent-compare",
     ):
         assert newly_retired in RETIRED_BUILTIN_IDS
-    assert len(BUILTIN_WORKBENCH_PLUGINS) == 18
+    assert len(BUILTIN_WORKBENCH_PLUGINS) == 14
     plugin_rows = catalog.list_all(category="plugin")
-    assert len(plugin_rows) == 18
+    assert len(plugin_rows) == 14
 
     default_on = {r["item"] for r in plugin_rows if r["default_enabled"]}
     optional_off = {r["item"] for r in plugin_rows if not r["default_enabled"]}
@@ -884,15 +879,11 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
         "meow-memory",
         "dsh-sgcc-sso-auth",
         "dsh-ask-selection",
-        "@caoxiaoa/dsh-office-desk",
     }
     assert optional_off == {
         "gongwen-skill",
         "dsh-mask",
-        "dsh-ppt-master-wrapper",
-        "@deepwhale-cn/dsh-doc-qc",
         "@deepwhale-cn/dsh-doc-merge",
-        "dsh-doc-share",
         "dsh-xmind-excel",
     }
 
@@ -964,7 +955,7 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
 
     # 管理员在 /ops 按类别查询并更新带 @scope 的工作台插件按用户可见范围
     adm_plugins = client.get("/api/admin/catalog?category=plugin", headers=adm_brw).json()["items"]
-    assert len(adm_plugins) == 18
+    assert len(adm_plugins) == 14
     r_patch = client.patch(
         "/api/admin/catalog/%40showin2333/dsh-plugin-share-image",
         headers=adm_brw,
@@ -1151,8 +1142,7 @@ exit 0
     assert logged_cmds == [
         "plugin --profile web remove dsh-office-kit",
         "plugin --profile web remove dsh-office-tools",
-        "plugin --profile web add -w dsh-univer-office@0.6.2",
-        "plugin --profile web add -w dsh-md-plus@0.6.2",
+        "plugin --profile web add -w dsh-univer-office@0.6.2 dsh-md-plus@0.6.2",
     ]
     updated_deps = json.loads((web_profile / "package.json").read_text("utf-8"))["dependencies"]
     assert "dsh-office-tools" not in updated_deps
@@ -1209,11 +1199,11 @@ globalThis.fetch = async (url) => {{
     return new Response(JSON.stringify({{
       items: [
         {{
-          item: 'preset-doc-publisher',
+          item: '@workshop/preset-alice-weekly',
           category: 'preset',
           kind: 'preset',
-          title: '公文与汇报成稿专员',
-          spec: {{ presetId: 'doc-publisher', title: '公文与汇报成稿专员', mcps: ['platform'] }},
+          title: '项目周报汇总助手',
+          spec: {{ presetId: 'alice-weekly', title: '项目周报汇总助手', mcps: ['platform'] }},
         }},
       ]
     }}), {{ status: 200, headers: {{ 'content-type': 'application/json' }} }});
@@ -1264,7 +1254,7 @@ const equipRes = await routes.get('/api/dsh-web-market/session-equip')(
 const equipJson = await equipRes.json();
 const promptText = promptProvider.text({{
   sessionId: 'sess-office-1',
-  session: {{ id: 'sess-office-1', header: {{ agentPreset: 'doc-publisher' }} }},
+  session: {{ id: 'sess-office-1', header: {{ agentPreset: 'alice-weekly' }} }},
 }});
 console.log(JSON.stringify({{ equipJson, promptText }}));
 """
@@ -1296,9 +1286,9 @@ console.log(JSON.stringify({{ equipJson, promptText }}));
     prompt_text = res_market["promptText"]
     assert "已在工作区 `资料库引用/项目进度与预算跟踪表.xlsx` 备好原文件工作副本" in prompt_text
     assert "已在工作区 `资料库引用/工单审批流程图.drawio` 备好原文件工作副本" in prompt_text
-    assert "/home/dsh/工作空间/公文与汇报成稿专员/" in prompt_text
+    assert "/home/dsh/工作空间/项目周报汇总助手/" in prompt_text
     assert "严禁创建 YYYY-MM 日期文件夹" in prompt_text
-    assert "资料库 → 公文与汇报成稿专员" in prompt_text
+    assert "资料库 → 项目周报汇总助手" in prompt_text
     assert "切勿直接覆盖 `资料库引用/` 下的原件副本" in prompt_text
     assert "OnlyOffice" not in prompt_text
     assert "我的空间" not in prompt_text
@@ -1544,25 +1534,22 @@ def test_dual_axis_plugin_governance_and_builtin_skill_scripts(plugins_loop_env,
 
     import httpx
 
-    from app.builtin_capabilities import AUDIT_DOCX_PY, PDF_TOOLKIT_PY, RECONCILE_EXCEL_PY
+    from app.builtin_capabilities import PDF_TOOLKIT_PY, RECONCILE_EXCEL_PY
     from app.catalog import parse_uploaded_skill_archive, sanitize_skill_frontmatter
 
     client: TestClient = plugins_loop_env["client"]
     catalog: CatalogStore = plugins_loop_env["catalog"]
     adm_brw = {"x-test-user": "admin", "x-test-source": "browser"}
 
-    # 1. 三套内置确定性 Python 技能脚本 AST 语法校验 + 实际对账/审校执行验证
+    # 1. 内置确定性 Python 技能脚本 AST 语法校验 + 实际对账执行验证（skill-docx-audit 已清退由 gongwen-skill 承接）
     for name, src in (
         ("reconcile_excel.py", RECONCILE_EXCEL_PY),
-        ("audit_docx.py", AUDIT_DOCX_PY),
         ("pdf_toolkit.py", PDF_TOOLKIT_PY),
     ):
         compile(src, name, "exec")
 
     rec_script = tmp_path / "reconcile_excel.py"
     rec_script.write_text(RECONCILE_EXCEL_PY, encoding="utf-8")
-    aud_script = tmp_path / "audit_docx.py"
-    aud_script.write_text(AUDIT_DOCX_PY, encoding="utf-8")
 
     try:
         import pandas  # noqa: F401
@@ -1584,31 +1571,6 @@ def test_dual_axis_plugin_governance_and_builtin_skill_scripts(plugins_loop_env,
         assert rec_json["summary"]["减少行数"] == 1
         assert rec_json["summary"]["字段变动条数"] == 1
         assert out_diff.is_file()
-    except ImportError:
-        pass
-
-    try:
-        import docx as _docx
-
-        d_old = _docx.Document()
-        d_old.add_paragraph("第一条 合同总价为人民币壹拾万元整（¥100,000.00）。")
-        p_old = tmp_path / "c_old.docx"
-        d_old.save(p_old)
-
-        d_new = _docx.Document()
-        d_new.add_paragraph("第一条 合同总价为人民币壹拾贰万元整（¥100,000.00）。")
-        p_new = tmp_path / "c_new.docx"
-        d_new.save(p_new)
-
-        r_aud = subprocess.run(
-            [sys.executable, str(aud_script), "--file", str(p_new), "--compare", str(p_old)],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        aud_json = json.loads(r_aud.stdout)
-        assert aud_json["大小写不一致高风险笔数"] == 1
-        assert aud_json["修订变动处数"] >= 1
     except ImportError:
         pass
 

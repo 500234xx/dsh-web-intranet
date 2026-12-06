@@ -62,8 +62,8 @@ cp .env.example .env && chmod 600 .env
    - 承载 `guardian` 托管的业务应用后端容器池（如督办服务与审计服务等，`32200~32299` 固定段端口），剩余 `~17 GB` 内存可稳定运行 `12~18` 个微服务；可同步部署 `platform` 备节点。
 3. **节点 3 ~ 节点 5（专职员工隔离容器池 `DSH_DOCKER_HOSTS`，`3 × 16C / 32G`）**：
    - 每台配置 Docker 日志轮转（`max-size: 50m, max-file: 3`），通过 NFSv4 挂载 `/data/users` 与 `/data/fonts`；
-   - **秒级启动与防锁死挂载**：容器内 `/opt/dsh-web/golden-profile`（预烘焙全部 6 个系统必须件与 11 个默认开启插件）及 Chromium 本地运行锁使用节点本地高速盘 OverlayFS；仅将 `/home/dsh/工作空间` 绑定至 `/data/users/<user>/workspace`、将轻量会话与设置状态绑定至 `/data/users/<user>/state`；
-   - 单实例上限 `DSH_INSTANCE_MEM_LIMIT=2g`（实测空闲约 `430 MiB`、活跃对话峰值约 `600 MiB`），生产建议设 `DSH_IDLE_TIMEOUT=7200`（2 小时休眠 + 看门狗自动唤醒），集群可稳态承载 **50～65 台同时在线活跃实例、300～500 名获准入员工错峰日常流畅使用**。
+   - **秒级启动与热实例预热池**：容器内 `/opt/dsh-web/golden-profile`（预烘焙全部 6 个系统必须件与 10 个默认开启插件）及 Chromium 本地运行锁使用节点本地高速盘 OverlayFS；仅将 `/home/dsh/工作空间` 绑定至 `/data/users/<user>/workspace`、将轻量会话与设置状态绑定至 `/data/users/<user>/state`；后台自动按宿主机剩余内存维护获准入用户热实例预热池；
+   - 单实例上限默认 `DSH_INSTANCE_MEM_LIMIT=4g`（实测空闲约 `430 MiB`、活跃对话峰值约 `600 MiB`，充裕支撑大型工作簿与多步并发计算），默认空闲保留 `DSH_IDLE_TIMEOUT=86400`（24 小时休眠 + 看门狗自动唤醒），集群可稳态承载 **50～65 台同时在线活跃实例、300～500 名获准入员工错峰日常流畅使用**。
 
 ### 内网一键自签 HTTPS 启用流程（解决输 `https://` 无法安全连接并开启实时麦克风）
 
@@ -92,7 +92,7 @@ cd deploy
 | `DSH_WORKER_PORT_RANGE` / `DSH_APP_PORT_RANGE` | `32300-32499` / `32200-32299` | 员工容器与托管组件服务确定性宿主端口池 |
 | `DSH_INSTANCE_SECCOMP` | `auto` | 实例 seccomp 策略（默认 `auto`：宿主机 Docker `< 20.10.18` 时自动附带 `seccomp=unconfined` 放行内核 Landlock 系统调用 444/445/446，避免 `errno=38` 拒启；`>= 20.10.18` 保持默认 seccomp） |
 | `DSH_USER_DATA_ROOT` / `DSH_EXTRA_FONTS_DIR` | 留空走命名卷 | 生产共享目录根路径（如 `/data/users` 启用热冷分离挂载）与正版公文字库热挂载路径（如 `/data/fonts`） |
-| `DSH_IDLE_TIMEOUT` | `7200` | 实例默认空闲自动休眠秒数（2 小时；`keep_alive` 用户免回收） |
+| `DSH_IDLE_TIMEOUT` | `86400` | 实例默认空闲自动休眠秒数（24 小时；`keep_alive` 用户免回收） |
 | `DSH_IDP` / `DSH_ISC_MODE` | `isc` / `oauth2`（或 `cas_direct`） | 统一身份源与认证模式：`oauth2`（正式路线 A · 重庆官方 ISC_SSO OAuth2.0）\| `cas_direct`（未批 `CLIENT_ID` 过渡路线 B）\| `cas_sso`（CAS 3.0 兼容） |
 
 ---

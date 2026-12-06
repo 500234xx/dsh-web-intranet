@@ -9,6 +9,7 @@ import {
   Input,
   QinghengRoot,
   Tag,
+  fillComposerInput,
   formatBytes,
   instanceApiUrl,
   submitComposerInput,
@@ -100,8 +101,13 @@ function MeetingMinutesDrawerInner({
   const [rawFullText, setRawFullText] = useState('');
   const [speakerMap, setSpeakerMap] = useState({});
   const [generatingDocx, setGeneratingDocx] = useState(false);
+  const [quickVoiceState, setQuickVoiceState] = useState('idle'); // 'idle' | 'recording' | 'transcribing'
 
   const fileInputRef = useRef(null);
+  const quickFileInputRef = useRef(null);
+  const quickRecRef = useRef(null);
+  const quickStreamRef = useRef(null);
+  const quickChunksRef = useRef([]);
   const recorderRef = useRef(null);
   const streamRef = useRef(null);
   const chunksMemRef = useRef([]);
@@ -122,6 +128,14 @@ function MeetingMinutesDrawerInner({
         // ignore
       }
       streamRef.current = null;
+    }
+    if (quickStreamRef.current) {
+      try {
+        quickStreamRef.current.getTracks().forEach((t) => t.stop());
+      } catch {
+        // ignore
+      }
+      quickStreamRef.current = null;
     }
   }, []);
 
@@ -395,6 +409,102 @@ function MeetingMinutesDrawerInner({
     }
   };
 
+  const transcribeQuickBlobToComposer = async (blob, filename = 'voice-input.webm') => {
+    if (!blob || blob.size === 0) return;
+    setQuickVoiceState('transcribing');
+    setDiarizeError('');
+    try {
+      await warmSession(PBASE);
+      const fd = new FormData();
+      fd.append('file', blob, filename);
+      fd.append('model', 'whisper-1');
+      const r = await fetch(`${PBASE}/api/open/v1/speech/v1/audio/transcriptions`, {
+        method: 'POST',
+        credentials: 'include',
+        body: fd,
+      });
+      const data = await r.json().catch(() => ({}));
+      if (r.status === 503) {
+        throw new Error(
+          (data && (data.detail || data.error)) ||
+            '平台尚未配置语音识别服务池，请管理员在「运营管理台 → 运营管控 → 公共能力与密钥」填写语音服务地址。',
+        );
+      }
+      if (!r.ok) {
+        throw new Error((data && (data.detail || data.error)) || `语音识别请求失败（HTTP ${r.status}）`);
+      }
+      const recognized = String(data?.text || '').trim();
+      if (!recognized) {
+        if (toast) toast('未识别到清晰语音内容，请靠近麦克风重试');
+        return;
+      }
+      fillComposerInput(recognized, { onlyIfEmpty: false });
+      onClose();
+      if (toast) toast('已将语音识别文字填入当前对话输入框');
+    } catch (err) {
+      setDiarizeError(err.message || '语音转文字失败，请稍后重试');
+    } finally {
+      setQuickVoiceState('idle');
+    }
+  };
+
+  const handleQuickDictateClick = async () => {
+    if (quickVoiceState === 'transcribing') return;
+    if (quickVoiceState === 'recording') {
+      const rec = quickRecRef.current;
+      if (rec && rec.state !== 'inactive') rec.stop();
+      return;
+    }
+    setDiarizeError('');
+    if (!canUseLiveMic()) {
+      setDiarizeError('当前环境不支持直接开启浏览器麦克风，可点击旁侧「选择语音文件转文字」上传音频填入对话。');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      quickStreamRef.current = stream;
+      quickChunksRef.current = [];
+      const { mime, ext } = pickSupportedAudioMime();
+      const rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+      quickRecRef.current = rec;
+      rec.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) quickChunksRef.current.push(ev.data);
+      };
+      rec.onstop = () => {
+        if (quickStreamRef.current) {
+          try {
+            quickStreamRef.current.getTracks().forEach((t) => t.stop());
+          } catch {
+            // ignore
+          }
+          quickStreamRef.current = null;
+        }
+        const blob = new Blob(quickChunksRef.current, { type: rec.mimeType || mime || 'audio/webm' });
+        void transcribeQuickBlobToComposer(blob, `voice-input${ext}`);
+      };
+      rec.start();
+      setQuickVoiceState('recording');
+    } catch (err) {
+      setDiarizeError(`无法开启麦克风权限（${err?.message || '请检查站点麦克风授权'}），可改用选择语音文件转文字。`);
+      setQuickVoiceState('idle');
+    }
+  };
+
+  const handleQuickAudioFile = (e) => {
+    const file = e.target && e.target.files && e.target.files[0];
+    if (e.target) e.target.value = '';
+    if (!file) return;
+    void transcribeQuickBlobToComposer(file, file.name);
+  };
+
+  const handleInsertTranscriptToChat = () => {
+    const transcript = formattedDialogueText.trim();
+    if (!transcript) return;
+    fillComposerInput(transcript, { onlyIfEmpty: false });
+    onClose();
+    if (toast) toast('已将转写对话记录填入当前对话输入框');
+  };
+
   const handleGenerateOfficialDocx = async () => {
     const transcript = formattedDialogueText.trim();
     if (!transcript) {
@@ -423,7 +533,7 @@ function MeetingMinutesDrawerInner({
       onClose();
       const sid = await ensureBlankSessionWithPreset(
         { sessions, uiWorkspace, remote, layout },
-        'doc-publisher',
+        'standard',
       );
       const targetKey = sid || 'draft';
       armCapabilityInSession(targetKey, { skillId: 'skill-audio-minutes' });
@@ -495,14 +605,23 @@ function MeetingMinutesDrawerInner({
     <Drawer
       open={open}
       size="l"
-      eyebrow="智能语音与公文协同"
-      title="智能会议纪要工作台"
+      eyebrow="智能语音与会议协同"
+      title="语音输入与会议纪要"
       onClose={onClose}
       testId="meeting-minutes-drawer"
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>
             关闭
+          </Button>
+          <Button
+            variant="secondary"
+            icon="message"
+            disabled={!hasTranscript}
+            data-testid="minutes-insert-chat-btn"
+            onClick={handleInsertTranscriptToChat}
+          >
+            填入当前对话
           </Button>
           <Button
             variant="secondary"
@@ -527,7 +646,53 @@ function MeetingMinutesDrawerInner({
       }
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-        <Field label="会议主题名称" hint="录音分片与转写文稿将自动归档至「个人资料库 → 个人上传与笔记 / 会议录音」">
+        {/* 快捷语音速记（一句话转文字填入当前对话输入框） */}
+        <div className="q-minutes-card" data-testid="voice-quick-dictate-card">
+          <div className="q-minutes-card__head">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Icon name="mic" size={16} />
+              <span className="q-minutes-card__title">快捷语音输入（直接转文字填入对话输入框）</span>
+            </div>
+            {quickVoiceState === 'recording' ? <Tag tone="brand">正在聆听口述…</Tag> : null}
+          </div>
+          <div className="q-subtle">
+            日常提问或交办任务时，可直接口述一段语音或选择短语音文件，识别结果将自动填入当前对话输入框供您审阅发送。
+          </div>
+          <input
+            ref={quickFileInputRef}
+            type="file"
+            accept=".mp3,.m4a,.wav,.webm,.ogg,audio/*"
+            style={{ display: 'none' }}
+            onChange={handleQuickAudioFile}
+          />
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <Button
+              variant={quickVoiceState === 'recording' ? 'danger' : 'primary'}
+              icon={quickVoiceState === 'recording' ? 'stop' : 'mic'}
+              busy={quickVoiceState === 'transcribing'}
+              disabled={recState !== 'idle'}
+              data-testid="voice-quick-dictate-btn"
+              onClick={() => void handleQuickDictateClick()}
+            >
+              {quickVoiceState === 'transcribing'
+                ? '正在识别转文字…'
+                : quickVoiceState === 'recording'
+                  ? '结束口述并填入输入框'
+                  : '开始语音口述'}
+            </Button>
+            <Button
+              variant="secondary"
+              icon="upload"
+              disabled={quickVoiceState !== 'idle' || recState !== 'idle'}
+              data-testid="voice-quick-upload-btn"
+              onClick={() => quickFileInputRef.current && quickFileInputRef.current.click()}
+            >
+              选择语音文件转文字
+            </Button>
+          </div>
+        </div>
+
+        <Field label="会议主题名称（长时会议纪要）" hint="长时录音分片与转写文稿将自动归档至「个人资料库 → 个人上传与笔记 / 会议录音」">
           <Input
             value={meetingTitle}
             onChange={(e) => setMeetingTitle(e.target.value)}

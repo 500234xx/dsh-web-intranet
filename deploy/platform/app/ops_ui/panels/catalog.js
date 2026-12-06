@@ -316,7 +316,6 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
     let defEnabled = editItem ? Boolean(editItem.default_enabled) : !isMcp;
     let pwEnabled = Boolean(p.playwright);
     let ptcEnabled = Boolean((editItem && editItem.ptc_enabled) || p.ptc_enabled);
-    let featuredVal = Boolean(editItem && editItem.featured);
     let ownerDept = String((editItem && editItem.owner_dept) || '');
     let ownerContact = String((editItem && editItem.owner_contact) || '');
     let skillArchiveB64 = '';
@@ -595,14 +594,6 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
 
           <label style="display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;">
             <div>
-              <div style="font-size:13.5px;font-weight:500;">设为重点推广（工具箱置顶推荐）</div>
-              <div class="q-subtle">开启后在全员工具箱首屏优先置顶展示</div>
-            </div>
-            <input type="checkbox" id="vis-featured-check" ${featuredVal ? 'checked' : ''} />
-          </label>
-
-          <label style="display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;">
-            <div>
               <div style="font-size:13.5px;font-weight:500;">在授权范围内默认启用</div>
               <div class="q-subtle">启用后员工无需去工具箱手动开启即可直接使用</div>
             </div>
@@ -645,9 +636,6 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
         });
         root.querySelector('#vis-ptc-check')?.addEventListener('change', (e) => {
           ptcEnabled = e.target.checked;
-        });
-        root.querySelector('#vis-featured-check')?.addEventListener('change', (e) => {
-          featuredVal = e.target.checked;
         });
         root.querySelector('#vis-def-enabled')?.addEventListener('change', (e) => {
           defEnabled = e.target.checked;
@@ -884,7 +872,6 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
             visibility_mode: visMode,
             usernames: unameArr,
             default_enabled: defEnabled,
-            featured: featuredVal,
             owner_dept: String(fd.get('owner_dept') || '').trim(),
             owner_contact: String(fd.get('owner_contact') || '').trim(),
             ptc_enabled: ptcEnabled,
@@ -1148,7 +1135,6 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
     let selectedUserSet = new Set(item.usernames || []);
     let selectedUsers = (item.usernames || []).join(', ');
     let defEnabled = Boolean(item.default_enabled);
-    let featuredVal = Boolean(item.featured);
     let ptcEnabled = Boolean(item.ptc_enabled);
     let ownerDept = String(item.owner_dept || '');
     let ownerContact = String(item.owner_contact || '');
@@ -1289,18 +1275,10 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                 </div>
               </div>
 
-              <label style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding-top:8px;border-top:1px solid var(--q-line);cursor:pointer;">
-                <div>
-                  <div style="font-size:13.5px;font-weight:500;">重点推广置顶（featured）</div>
-                  <div class="q-subtle">在员工工具箱目录中置顶优先推荐</div>
-                </div>
-                <input type="checkbox" id="acl-featured" ${featuredVal ? 'checked' : ''} />
-              </label>
-
               ${
                 item.category === 'preset'
                   ? `
-                <label style="display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;">
+                <label style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding-top:8px;border-top:1px solid var(--q-line);cursor:pointer;">
                   <div>
                     <div style="font-size:13.5px;font-weight:500;">开启 PTC 批量工具编排</div>
                     <div class="q-subtle">允许该数字员工在沙箱内单轮组合调用多步工具</div>
@@ -1311,7 +1289,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                   : ''
               }
 
-              <label style="display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;">
+              <label style="display:flex;align-items:center;justify-content:space-between;gap:12px;${item.category === 'preset' ? '' : 'padding-top:8px;border-top:1px solid var(--q-line);'}cursor:pointer;">
                 <div>
                   <div style="font-size:13.5px;font-weight:500;">授权范围内默认开启</div>
                   <div class="q-subtle">开启后无需员工手动前往工具箱打开开关</div>
@@ -1373,9 +1351,6 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
           inner.querySelector('#acl-owner-contact')?.addEventListener('input', (e) => {
             ownerContact = e.target.value;
           });
-          inner.querySelector('#acl-featured')?.addEventListener('change', (e) => {
-            featuredVal = e.target.checked;
-          });
           inner.querySelector('#acl-ptc')?.addEventListener('change', (e) => {
             ptcEnabled = e.target.checked;
           });
@@ -1416,7 +1391,6 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
               visibility_mode: visMode,
               usernames: unameArr,
               default_enabled: defEnabled,
-              featured: featuredVal,
               owner_dept: ownerDept.trim(),
               owner_contact: ownerContact.trim(),
               ptc_enabled: ptcEnabled,
@@ -1624,7 +1598,6 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                     <div style="min-width:0;">
                       <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                         <span style="font-weight:600;color:var(--q-text-1);">${esc(it.title)}</span>
-                        ${it.featured ? `<span class="q-tag">重点推广</span>` : ''}
                         ${fTag ? `<span class="q-tag">${esc(fTag)}</span>` : ''}
                         ${it.demo_video_url ? `<span class="q-tag">含视频</span>` : ''}
                         ${it.manual_url ? `<span class="q-tag">含手册</span>` : ''}

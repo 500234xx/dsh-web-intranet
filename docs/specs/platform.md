@@ -17,36 +17,38 @@
 - **ISC 统一身份三模认证（`oauth2` / `cas_direct` / `cas_sso`）与零组织树耦合**：
   - 支持正式路线 A（`DSH_ISC_MODE=oauth2`）、过渡路线 B（`cas_direct` 内存 RSA/SM2 上行加密零落盘）与 `cas_sso`（Apereo CAS 3.0 多授信 `Host` 自适应回调）；入口递归剥离 `password`/`pwd` 字段，`username` 锚定 `iscAdCode`；
   - **彻底取消 `mode='orgs'` 组织子树鉴权**：人员表保留 `单位 / 部门 / 岗位` 可选文本标签（允许为空，不自动派生假 `orgs` 树）；`/ops → 基础管控 → 用户与权限` 支持配置新登录实名用户默认准入策略（默认准入可用 `public` 能力，或默认拦截待开通），按人员直接管理登录开关与可用业务应用/插件/数字员工/技能勾选清单（批量修改前执行全量参数前置校验杜绝半提交，停用或撤权 0ms 同步驱逐进程内缓存），并提供附带《已接入能力字典》参考 Sheet 的 Excel 一表批量导入（支持试跑预检；授权能力列留空表示保留原授权不变，显式填写「清空」才清除既有授权）。
-- **Golden Profile 镜像预烘焙（冷启 `< 3~6s`）、热冷存储分离与早高峰平滑排队**：
-  - `dsh-web-instance` 构建期将 6 个系统必须件与 11 个默认开启插件预装入 `/opt/dsh-web/golden-profile`（本地高速盘），配合 NFSv4 仅挂载 `/home/dsh/工作空间` 与轻量持久状态；提供 2 秒「重置插件运行环境」自愈；
-  - 门户支持可配并发拉起上限（`DSH_CONCURRENT_SPAWN_LIMIT`），`spawn_pending.html` 遇早高峰 `429` 自动平滑退避重试并展示中文进度；
-  - **内网一键自签 HTTPS 与国网安全浏览器全站兼容**：内置 `deploy/tls/gen-intranet-cert.sh` 一键签发私有根 CA + 多 IP/域名 SAN 证书、门户原生 TLS 终结、独立 HTTP→HTTPS 引导跳转端口与根证书一键下载页，解锁实时麦克风与 `wss://`；`polyfill.js`（`chrome>=88`）全覆盖工作台、Univer、`/ops` 与离线服务中心。
+- **Golden Profile 极速冷启（`~5s`）、热实例预拉起池（登录 `< 1s` 秒进工作区）与热冷存储分离**：
+  - `dsh-web-instance` 构建期将 6 个系统必须件与 10 个默认开启插件预装入 `/opt/dsh-web/golden-profile`（本地高速盘，硬链秒拷），配合非阻塞异步白名单 DNS 解析、单次批量插件履约与 `dsh web` + 反代并行拉起；单实例默认内存提升至 `DSH_INSTANCE_MEM_LIMIT=4g`（可配），默认空闲保活放宽至 `24h`（`DSH_IDLE_TIMEOUT=86400`）；
+  - **`guardian` 智能热实例预拉起池（Pre-warm Pool）**：在宿主机空闲内存充裕（`DSH_PREWARM_MIN_FREE_MEM_PCT=25` 可配）时，自动为已获准入活跃用户、新开通授权用户及执行重置插件环境的用户后台静默预拉起热实例（上限 `DSH_PREWARM_MAX_INSTANCES=16` 可配），使员工登录直接 `0.2s` 命中就绪工作区、零等待加载条；
+  - **内网一键自签 HTTPS、中文页头锁定与国网安全浏览器全站兼容**：内置 `deploy/tls/gen-intranet-cert.sh` 一键签发私有根 CA + 多 IP/域名 SAN 证书、门户原生 TLS 终结、独立 HTTP→HTTPS 引导跳转端口与根证书一键下载页，解锁实时麦克风与 `wss://`；全站强制注入 `lang="zh-CN"` 与 `notranslate` 防浏览器误弹英文翻译条；`polyfill.js`（`chrome>=88`）全覆盖工作台、Univer、`/ops` 与离线服务中心。
 
-### 2. 智能体对话、「极速（关思考+PTC）/ 思考」两档、双层语音与贴心交互
+### 2. 单一清晰功能动线、全能「通用助手」、统一「语音」入口与贴心交互
 
+- **五维单一清晰动线（严禁多处入口交叉重复、严禁底座编造虚拟业务专员）**：
+  - **日常通用办公唯一归口「通用助手」**：底座默认仅暴露全能 **「通用助手」（`standard`）**（直接统揽全套通用文档/表格/PPT/PDF/统计图/语音转写纪要/多模态网关/内网邮箱与受控网页能力）及默认关闭的研发用 **`preset-cordis`（「DSH 扩展开发助手」）**，彻底下线编造的采购合同审校、预算对账、门户采编、公文分身、邮件分身等虚拟专员；真实业务数字员工（如「项目审计专员」）仅随已授权业务应用包挂载，结构化台账类系统（如「督办」）仅挂左侧独立业务应用工作台、不在对话区重复塞分身专员；
+  - **`Ctrl/Cmd + K` 全局指令面板严格归一化去重**：业务应用槽位短名（如 `audit`、`supervision`）与安装包名（如 `dsh-web-audit`、`dsh-web-supervision`）统一归一化去重，独立业务应用（「数字化审计」「督办」）与对话数字员工（「项目审计专员」）严格分栏不重名。
 - **后台自定模型 + 前端对模型无感知 + 「极速 / 思考」极简两档 + 动态 `PTC`**：
   - 管理员在 `/ops → 模型路由配置` 自由指定「极速档」与「思考档」上游模型池及思考参数协议方言（`qwen3_vllm` / `deepseek_glm` / `openai_reasoning` / `non_thinking`），0 秒热生效；
   - 员工前端隐藏模型菜单，输入框仅提供 **「极速 / 思考」** 两档切换，**默认固定「极速」（关闭思考 + 默认开启原生 `@deepseek-ai/dsh-tool-executor-ptc` 1 轮代码 10 路并发工具调用，`/ops` 保留极速档 `PTC` 独立开关）**；`PTC` 支持在 `/ops`、工坊与新会话发起前免重打包随时热切换。
-- **双层语音交互（短语音输入 + 长时会议多人声纹区分转纪要）**：
-  - 聊天框挂载官方原生 `speech-to-text` 短语音接缝，直连平台 `speech` 池即录即转文字；
-  - 工作台内置 **「智能会议纪要」** 面板：支持 30 秒分片防丢落盘长时录音或上传音频（`.mp3/.m4a/.wav/.webm`），调用开放网关多人声纹分离接口展示带时间轴的 `发言人 1 / 2` 对话稿、支持一键批量改真名、一键生成 GB/T 9704 `.docx` 正式会议纪要，并经通用**跨场景动作意图总线**支持推送议定事项至业务场景（如督办立项）。
-- **内置办公生产力技能、`dsh-open` 脚本化客户端与员工日常贴心体验**：
-  - 在既有基础技能上新增确定性脚本技能 **`skill-sgcc-pptx`**（16:9 汇报 PPT + 缩略图防溢出质检）、**`skill-audio-minutes`**、**`skill-chart-report`**、**`skill-multimodal-studio`**，并将内置 `dsh-open` 补齐为全能力脚本客户端（全子命令支持 `--json` 结构化输出，覆盖 `catalog / directory / library / agent / convert / extract / archive-* / ocr / asr / diarize / tts / image / embed / rerank / decide / call`）；
-  - 补齐新用户首登 30 秒三步引导漫游、基于原生 `@deepseek-ai/dsh-client-shortcuts` 的 **`Ctrl/Cmd + K` 全局极速指令面板**、顶栏可关闭系统公告横幅，以及桥接原生 `feedback` 的 **「一键问题反馈」**（附带 `session_id` 直达 `/ops` 工单并一键新标签页跳转原生「轨迹」巡检）；输入框操控条采用单行紧凑布局（`1280×800` 与 `1440×900` 均不折行断字），个人工坊支持未提交本地草稿卡片恢复与一键下载标准扩展样板包，内网软件源复制命令实时弹 Toast 反馈。
+- **统一「语音」入口（合并短语音听写与长时防丢录音声纹转纪要）**：
+  - 输入框底栏合并为唯一 **「语音」** 按钮：既支持一句话快速录音转文字直接填入聊天框发送，也支持 30 秒分片防丢长时录音或上传本地音频（`.mp3/.m4a/.wav/.webm`）与多人声纹分离转写，转写文本支持一键插入当前对话或直出标准 `.docx` 会议纪要（及经跨场景动作意图总线推送督办立项）。
+- **去业务化纯通用办公技能与 `dsh-open` 脚本化客户端**：
+  - 内置 11 项纯通用确定性脚本与规范技能（平台使用指南、Excel 两表差异比对、PDF 抽表拆并、标准 Word 版式生成、16:9 汇报 PPT 生成、高清中文统计图、语音转写纪要排版、多模态与快速决策编排、内网邮箱 API、统一认证跳转及按需研发规范，已清退采购合同审校 `skill-docx-audit` 与全部编造业务话术），并将内置 `dsh-open` 补齐为全能力脚本客户端（全子命令支持 `--json` 结构化输出，覆盖 `catalog / directory / library / agent / convert / extract / archive-* / ocr / asr / diarize / tts / image / embed / rerank / decide / call`）；
+  - 补齐新用户首登 30 秒三步引导漫游、`Ctrl/Cmd + K` 全局极速指令面板、顶栏可关闭系统公告横幅与「一键问题反馈」（附带 `session_id` 直达 `/ops` 工单并一键新标签页跳转原生「轨迹」巡检）。
 
-### 3. 工具箱旁路展陈、18 款纯离线标准插件与导包离线兼容性测试器
+### 3. 工具箱正交三栏（零重点推广置顶）、14 款纯离线标准插件与离线兼容性测试器
 
-- **100% 公网标准 `.tgz` + 平台控制面旁路展陈**：
-  - 能力广场支持查看每个场景/插件/数字员工/技能的 **演示视频（存入 `dsh-catalog-media` 卷，支持 `HTTP 206 Range` 秒开拖动）**、**操作手册（`.pdf/.docx/.pptx` 在线预览下载）**、实操截图、归口业务部门/联系人、重点推广置顶标签与真实启用人数；个人工坊提交上架审核同样采用 `public`（全员公开）/ `assigned`（指定人员）二选一口径，不含组织树范围选项；
-  - **18 款纯离线功能插件（单一事实源 `deploy/plugins-manifest.json`）**：11 款默认开启（含新增 `dsh-ask-selection@0.2.1` 选中追问改稿、`@caoxiaoa/dsh-office-desk@1.0.0` 公文汇报提纲架）+ 7 款按需开启（含新增 `dsh-ppt-master-wrapper@6.10.1-r2`、`@deepwhale-cn/dsh-doc-qc@0.1.1`、`@deepwhale-cn/dsh-doc-merge@0.1.0`、`dsh-doc-share@0.4.5`、`dsh-xmind-excel@1.0.6`），全部通过 `P-CHECK-1 ~ P-CHECK-6` 与 7 项离线兼容性预检门禁；`preflight` 同步硬拦截业务插件私自捆绑 `superdoc`、`@onlyoffice/*` 等重复重型办公编辑器，统一收口至底座 `@dsh-web/ui` 与 `dsh-univer-office`。
+- **工具箱正交三栏受众分流与零推广置顶**：
+  - 工具箱按受众严格拆分为 **① `能力目录`**（面向全体员工：仅含 `数字员工 | 办公技能 | 工具连接器 | 工作台插件` 四类启停开关与演示视频/操作手册/归口部门说明，**彻底取消「重点推广 / 重点推荐 / 置顶」营销标签与后台开关**，按已开启优先稳定平铺；详情抽屉仅管说明查阅与全局开关，不混杂单轮临时挂载）、**② `我的工坊`**（个人自建数字员工/技能/连接器及 `public/assigned` 申报共享）、**③ `开发者中心`**（面向研发集成：一站聚合开放 API 服务中心、内网 pip/npm/驱动软件源、标准扩展脚手架下载与 7 项离线兼容性沙箱自测）；
+  - **14 款正交纯离线功能插件（单一事实源 `deploy/plugins-manifest.json`）**：清退被底座原生能力与 `Univer` 完全上位替代的 `@caoxiaoa/dsh-office-desk`、`dsh-ppt-master-wrapper`、`@deepwhale-cn/dsh-doc-qc`、`dsh-doc-share` 4 款重叠插件，保留 10 款默认开启 + 4 款按需开启独特插件（`gongwen-skill`、`dsh-mask`、`@deepwhale-cn/dsh-doc-merge`、`dsh-xmind-excel`），全部通过 `P-CHECK-1 ~ P-CHECK-6` 与 7 项离线兼容性预检门禁；`preflight` 硬拦截扩展包私自捆绑 `superdoc`、`@onlyoffice/*`、`@fortune-sheet/*`、`luckysheet` 等任何重复办公文档或表格引擎。
 
-### 4. 个人层级资料库（含回收站与配额水位）、49 款真字库、`.ofd` 原生解析与全平台统一 Univer 能力
+### 4. 个人层级资料库、49 款真字库、`.ofd` 原生解析与全平台统一 Univer + 高清版式能力
 
-- **7 天防误删回收站（`.trash/`）与空间配额硬限制**：删除文件默认移入隐藏 `.trash/`（排除出智能体目录树与检索索引，支持一键原位还原与清空），侧栏展示可配置的个人空间配额水位条，上传文件与会议录音追加前实时校验剩余空间（超额返回 `413` 阻断落盘）。
-- **49 款全场景真字库、`.ofd` 电子公文/发票与全平台统一 Univer 0.6.2 文档能力**：
+- **7 天防误删回收站（`.trash/`）与空间配额硬限制**：删除文件默认移入隐藏 `.trash/`（排除出智能体目录树与检索索引，支持一键原位还原与清空），侧栏展示可配置的个人空间配额水位条，上传文件与录音追加前实时校验剩余空间（超额返回 `413` 阻断落盘）。
+- **49 款全场景真字库、`.ofd` 全文检索打通与全平台 100% 统一 Univer / 高清版式体验**：
   - `/opt/dsh-fonts` 只读挂载 49 款国网方正公文字库、Windows 中易/GB2312、微软雅黑/等线、生僻字扩展（ExtB/ExtG）与数学公式真字库，`65-sgcc-doc-aliases.conf` 置顶真字族，`dsh-web-branding.mjs` 内存缓存 `fonts.css` 并异步流式 + `ETag/304` 下发；
-  - `doc-service` 复用内置 OpenJDK 17 与 Apache-2.0 `OFDRW` 原生支持 `.ofd` 转 PDF/逐页高清 PNG 与结构化抽取（预览缓存文件保持原始中文文件名，不裸露内部缓存路径与哈希目录）；`.xlsx/.csv/.tsv/.docx/.pptx/.univer` 由 `dsh-univer-office@0.6.2` 独家接管并附加载骨架态，同时在宿主侧暴露免会话依赖的 `/univer-api/workspace-open` 与受控字节缓冲接口 `/univer-api/buffer-{open,state,export,close}`（瞬态缓冲隔离于系统临时目录、零占用工作空间配额）；
-  - `@dsh-web/ui` 向底座与全部扩展插件统一导出 **`<DocumentSurface />`**（支持工作区路径预览/在线编辑、`.ofd`/`.pdf`/图片/文本及老 `.doc/.xls/.ppt` 只读保真预览+一键转新版）、**`openDocumentSidebar()`** 与 **`mountOfficeBuffer()`**（支持业务插件传入字节流实现 `ETag / If-Match` 乐观锁保存与历史版本只读查看）；在「资料库」页内点击文件直接滑出内嵌 `<DocumentSurface />` 右侧分屏抽屉（默认只读预览、支持一键切换在线编辑，保持当前目录树上下文不跳出）；对话视图宽度 `<= 1366px` 打开右侧栏文档预览时自动收窄左侧导航栏释放阅读空间。
+  - `doc-service` 复用无头 LibreOffice、OpenJDK 17 + Apache-2.0 `OFDRW` 与 PyMuPDF 原生支持 `.ofd`、`.pdf` 与新旧 Office 转逐页高清 PNG 及结构化抽取；个人资料库全文索引（`LibraryStore`）同源优先调用 `doc-service` `POST /v1/extract`，打通 `.ofd` 与旧版 `.doc/.xls/.ppt` 全文分块检索；
+  - `.xlsx/.csv/.tsv/.docx/.pptx/.univer` 由 `dsh-univer-office@0.6.2` 独家接管，支持免会话依赖 `/univer-api/workspace-open`、受控字节缓冲 `/univer-api/buffer-{open,state,export,close}`（含只读模式下的初始工作表 `sheet` 与单元格选区 `range` 高亮定位）及瞬态字节版式页图 `/univer-api/buffer-{pages,page-image}`；对话右侧栏打开 `.doc/.xls/.ppt/.ofd` 同样统一渲染免 PDFium 高清可缩放 PNG 页卡（彻底淘汰侧栏裸 PDF `<iframe>`），使资料库、对话右侧栏、审计成果与查看原文、督办附件与周月报在线预览拥有 100% 一致的 `Univer` + 青衡高清版式体验。
 
 ### 5. 双向真流式开放网关（`/api/open/v1/*`）、System-One 决策服务与离线 Scalar 服务中心
 
@@ -67,7 +69,7 @@
 
 ### 7. 全栈 `31081+` 高端口矩阵与 `5 × 16C/32G` 生产集群拓扑
 
-- 对外正式入口锁定 **`31081`**（`31082` 留作灰度备口，支持可选独立 HTTP→HTTPS 引导跳转端口），内网控制面与服务池锁定 **`32101 ~ 32499`**；单实例默认 `DSH_INSTANCE_MEM_LIMIT=2g`，`5 × 16C/32G` 集群稳态承载 `50 ~ 65` 台同时在线活跃实例（配合空闲回收支撑 `300 ~ 500` 名员工日常错峰使用）；`guardian` 托管全栈容器自动注入 `DSH_OPEN_API_URL`、支持配额与异常自愈重拉。
+- 对外正式入口锁定 **`31081`**（`31082` 留作灰度备口，支持可选独立 HTTP→HTTPS 引导跳转端口），内网控制面与服务池锁定 **`32101 ~ 32499`**；单实例默认 `DSH_INSTANCE_MEM_LIMIT=4g`，配合 `guardian` 热实例预拉起池与空闲回收支撑 `300 ~ 500` 名员工日常秒进与错峰使用；`guardian` 托管全栈容器自动注入 `DSH_OPEN_API_URL`、支持配额与异常自愈重拉。
 
 ## 暂缓与范围外说明
 
@@ -81,4 +83,4 @@
 | 2026-12-04（「渝电小信」正式上线定版 ADR 0009） | **全面升级为「渝电小信」正式投产版**：① 升级品牌「渝电小信」、新矢量徽标、青衡 2.0 科技感 UI 与 49 款全场景真字库流式服务；② 取消按组织树鉴权与假组织派生，全面转向「以用户为中心」的人员与 Excel 一表授权（督办同步改为内部按人员+Excel 配置）；③ 新增 `Jev` 同构 `decision` System-One 快速决策服务契约，前端收敛为「极速（默认关思考+开原生 PTC）/ 思考」两档且 `PTC` 支持免打包热切；④ 开放网关升级为双向真流式透传，补齐同源流式 `/library/*`、基于 `headless --json` 的无损同步/异步 `agent/chat`、`doc-service` `OFDRW` 原生 `.ofd` 解析及双层语音（含长时会议声纹分离转纪要）；⑤ 新增工具箱旁路视频/手册展陈、三 Sheet `.xlsx` 成效报表、管理员跨实例原生轨迹只读巡检（`front-proxy` 服务端硬护栏）、7 天回收站、一键反馈、`Ctrl/Cmd+K`、一键自签 HTTPS 及 0ms 驱逐高性能缓存 | 本文件 / GLOSSARY.md / [ADR 0009](../adr/0009-xiaoxin-user-acl-system-one-ptc-and-native-trajectory.md) / docs/architecture.md / docs/deployment.md / docs/agents/customization.md |
 | 2026-12-05（`dsh-open` 脚本化补齐与外部服务按人控权） | ① 补齐 `dsh-open` 全能力脚本操作（新增 `directory`、`library`、`agent` 与全参数 `call`，修复 `decide/ocr/embed` 契约并统一支持 `--json`）；② 开放网关自定义透传服务新增 `public/assigned` 按人员调用权限隔离、`X-DSH-Caller` 实名透传与 `usage_daily` 计量 | 本文件 / GLOSSARY.md / docs/scenario-onboarding.md / docs/manual.md |
 | 2026-12-05（全方位审查加固与一致性收敛） | ① 封堵管理员浏览器会话借开放网关跨人读写通道（跨人调用统一收口 `ak-*` + `subjects`），统一 `agent/chat` `timeout_sec` 透传、全路径 `X-DSH-Caller` 注入及权限变更前置全量校验（零半提交）；② Excel 导入授权列留空保留原授权、显式「清空」才清除并支持试跑预检，个人工坊上架收敛为 `public/assigned` 二选一，资料库上传/录音强制配额 `413` 拦截；③ 修复巡检态 `sessionStorage` 残留、反馈列表与工单状态默认误关单、`.docx` 分屏预览与前端青衡细节 | 本文件 / deploy/platform/app/* / deploy/instance/* |
-| 2026-12-06（全平台文档预览编辑统一收口至 Univer） | ① `dsh-univer-office` 宿主新增免会话依赖的 `/univer-api/workspace-open` 与受控字节缓冲接口 `/univer-api/buffer-{open,state,export,close}`，`@dsh-web/ui` 统一导出 `<DocumentSurface />`、`openDocumentSidebar()` 与 `mountOfficeBuffer()`；② 资料库页内点击预览直接弹出 `<DocumentSurface />` 右侧分屏抽屉（默认只读、一键切在线编辑，保持目录上下文且零缓存哈希裸露）；③ `preflight` 新增 `P-CHECK-1` 重复重型办公编辑器（`superdoc` 等）拦截护栏，支撑审计等全平台插件清退 `SuperDoc` 统一复用 `Univer` | 本文件 / GLOSSARY.md / deploy/instance/community-bundles.py / deploy/instance/ui-kit/* / deploy/platform/app/preflight.py |
+| 2026-12-06（全平台统一 Univer/版式体验、单一功能动线、去编造专员与热实例秒进） | ① 全栈预览与编辑收敛至 `Univer` + 免 PDFium 高清逐页版式图（补齐 `sheet/range` 定位、`/univer-api/buffer-pages` 瞬态页图与侧栏 `.doc/.xls/.ppt/.ofd` 页卡渲染，打通资料库 `doc-service` `.ofd` 全文检索，`P-CHECK-1` 同步拦截 `@fortune-sheet/*` 等重复表格引擎）；② 梳理全平台单一动线：取消全部「重点推广置顶」，工具箱重组为 `能力目录 \| 我的工坊 \| 开发者中心` 三栏，底栏合并为唯一「语音」入口，修复 `Ctrl+K` 业务应用重复与缺图标及英文翻译条，下线 5 个编造分身专员、`skill-docx-audit` 与 4 款重叠插件（收敛为全能「通用助手」+ 14 款正交插件）；③ 实例默认升至 `4g`、消除 DNS 与串行装包阻塞（冷启 `~5s`），新增 `guardian` 热实例预拉起池实现准入员工登录 `< 1s` 秒进工作区 | 本文件 / GLOSSARY.md / docs/architecture.md / docs/agents/customization.md / deploy/* |

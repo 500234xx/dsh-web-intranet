@@ -897,18 +897,16 @@ def test_plugins_manifest_seed_purge_and_market_index_filtering(tmp_path, monkey
         rem_enables = [r.item for r in conn.execute(text("SELECT item FROM user_enables")).all()]
     assert not (set(rem_enables) & retired)
 
-    # 5 位默认开启办公数字员工 + 1 位按需开启扩展研发助手 + 9 项内置技能 + 4 款官方本地 MCP 连接器 + plugins-manifest.json 全部 11 款纯离线插件准确播种
+    # 1 位按需开启扩展研发助手 + 12 项内置通用技能 + 4 款官方本地 MCP 连接器 + plugins-manifest.json 全部 14 款纯离线插件准确播种
     presets = [r for r in all_items.values() if r["category"] == "preset"]
     skills = [r for r in all_items.values() if r["category"] == "skill"]
     mcps = [r for r in all_items.values() if r["category"] == "mcp"]
     plugins = [r for r in all_items.values() if r["category"] == "plugin"]
-    assert len(presets) == 6
-    assert any(p["item"] == "preset-intranet-mail" and p["default_enabled"] is True for p in presets)
+    assert len(presets) == 1
     assert any(p["item"] == "preset-cordis" and p["default_enabled"] is False for p in presets)
     assert {s["item"] for s in skills} == {
         "skill-platform-help",
         "skill-excel-reconcile",
-        "skill-docx-audit",
         "skill-pdf-toolkit",
         "sgcc-intranet-mail",
         "skill-sgcc-isc-jump",
@@ -927,7 +925,7 @@ def test_plugins_manifest_seed_purge_and_market_index_filtering(tmp_path, monkey
     assert len(all_items["skill-sgcc-word"]["spec"]["files"]) == 6
     assert {m["item"] for m in mcps} == {"mcp-pdf", "mcp-sqlite", "mcp-fetch", "mcp-time"}
     assert all(m["default_enabled"] is True for m in mcps)
-    assert len(plugins) == len(manifest["plugins"]) == 18
+    assert len(plugins) == len(manifest["plugins"]) == 14
 
     # 3 条重庆内网核心出站白名单由 _seed_internal_roles() 幂等预设且支持管理员停用不被重启覆盖
     seeded_egress = {r["target"]: r for r in main_mod.egress_store.list_rules()}
@@ -1070,9 +1068,9 @@ def test_keep_alive_daemon_browser_activity_throttle_and_hub_config(tmp_path, mo
     adm_h = {"Cookie": f"dsh-platform-session={main_mod.signer.dumps({'u': 'admin'})}"}
     alice_h = {"Cookie": f"dsh-platform-session={main_mod.signer.dumps({'u': 'alice'})}"}
 
-    # 1. 默认空闲回收时长已提升为 480 分钟（28800 秒 / 8 小时），且 /api/admin/health 已移除 onlyoffice 探针
+    # 1. 默认空闲回收时长已提升为 1440 分钟（86400 秒 / 24 小时），且 /api/admin/health 已移除 onlyoffice 探针
     q_resp = tc.get("/services/platform/api/admin/runtime-quotas", headers=adm_h).json()
-    assert q_resp["defaults"]["idle_timeout_minutes"] == 120
+    assert q_resp["defaults"]["idle_timeout_minutes"] == 1440
     health_names = {s["name"] for s in tc.get("/services/platform/api/admin/health", headers=adm_h).json()["services"]}
     assert "onlyoffice" not in health_names
 
@@ -1119,10 +1117,10 @@ def test_keep_alive_daemon_browser_activity_throttle_and_hub_config(tmp_path, mo
     main_mod._ACTIVITY_EXECUTOR = ThreadPoolExecutor(max_workers=2)
     assert activity_touches.count("alice") == 1
 
-    # 4. 校验 deploy/hub/jupyterhub_config.py 静态与边界契约（28800s 默认、>=60 下限、DSH_DOCKER_HOST、零 onlyoffice/VAULT）
+    # 4. 校验 deploy/hub/jupyterhub_config.py 静态与边界契约（86400s 默认、>=60 下限、DSH_DOCKER_HOST、零 onlyoffice/VAULT）
     repo_root = Path(__file__).resolve().parents[2]
     jhub_src = (repo_root / "deploy/hub/jupyterhub_config.py").read_text(encoding="utf-8")
-    assert 'os.environ.get("DSH_IDLE_TIMEOUT", "7200")' in jhub_src
+    assert 'os.environ.get("DSH_IDLE_TIMEOUT", "86400")' in jhub_src
     assert "IDLE_TIMEOUT < 60" in jhub_src
     assert "DSH_DOCKER_HOST" in jhub_src
     assert "onlyoffice" not in jhub_src
@@ -1350,20 +1348,13 @@ def test_phase2_catalog_workshop_and_html_extract_contracts(v2_env, monkeypatch)
     assert "<script>" not in extracted and "alert(1)" not in extracted
     assert "核心路由器运行平稳无告警" in extracted
 
-    # 内置数字员工：独立单字头像（表/合/研/文）、零特定单位硬编码与底层库名
-    expected_glyphs = {
-        "preset-table-reconciler": "表",
-        "preset-contract-auditor": "合",
-        "preset-web-researcher": "研",
-        "preset-doc-publisher": "文",
-    }
-    for item_key, expected_char in expected_glyphs.items():
-        row = catalog.get_item(item_key)
-        assert row is not None
-        assert row["spec"]["preset"]["avatarChar"] == expected_char
-        assert "python-pptx" not in row["description"]
-        assert "MCP" not in row["description"]
-        assert "国网信通" not in row["spec"]["systemPrompt"]
+    # 虚构业务数字员工已退役，底座仅保留按需开启的 preset-cordis（零特定单位硬编码）
+    for retired_emp in ("preset-table-reconciler", "preset-contract-auditor", "preset-web-researcher", "preset-doc-publisher"):
+        assert catalog.get_item(retired_emp) is None
+    cordis_row = catalog.get_item("preset-cordis")
+    assert cordis_row is not None
+    assert cordis_row["default_enabled"] is False
+    assert "国网信通" not in cordis_row["description"]
 
     # 新上传业务应用默认 visibility_mode="orgs", org_ids=[]（未经管理员显式授权前任何员工不可见）
     monkeypatch.setattr(httpx, "get", lambda *a, **k: type("R", (), {"status_code": 404, "json": lambda self: {}})())
@@ -1826,13 +1817,12 @@ def test_builtin_presets_hygiene_and_tgz_ops_hardening(v2_env, monkeypatch):
     import httpx
     from app.catalog import BUILTIN_DIGITAL_EMPLOYEES, split_tgz_frontend_and_service
 
-    # 1. 全部 6 位内置数字员工严禁出现 /home/dsh 等底层容器路径或已退役能力引用
-    assert len(BUILTIN_DIGITAL_EMPLOYEES) == 6
+    # 1. 内置扩展研发助手严禁出现 /home/dsh 等底层容器路径或已退役能力引用
+    assert len(BUILTIN_DIGITAL_EMPLOYEES) == 1
     valid_mcp_ids = {"platform", "mcp-pdf", "mcp-sqlite", "mcp-fetch", "mcp-time"}
     valid_skill_ids = {
         "skill-platform-help",
         "skill-excel-reconcile",
-        "skill-docx-audit",
         "skill-pdf-toolkit",
         "sgcc-intranet-mail",
         "skill-sgcc-isc-jump",

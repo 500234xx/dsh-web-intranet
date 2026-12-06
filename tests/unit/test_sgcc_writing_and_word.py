@@ -56,16 +56,14 @@ def test_sgcc_writing_and_word_skills_offline_clean_and_bound_to_doc_publisher()
             for forbidden in ("WorkBuddy", "workbuddy", "https://", "http://", "C:/Users", "D:\\objects"):
                 assert forbidden not in text, f"{sk['item']} leaked forbidden token {forbidden!r}"
 
-    # 校验公文与汇报成稿专员（后端 + 前端默认配置）一致换绑两项国网技能
-    doc_emp = next(e for e in BUILTIN_DIGITAL_EMPLOYEES if e["item"] == "preset-doc-publisher")
-    sp = doc_emp["spec"]
-    assert sp["skills"][:2] == ["skill-sgcc-writing", "skill-sgcc-word"]
-    assert "skill-sgcc-pptx" in sp["skills"]
-    assert sp["mcps"] == ["platform", "mcp-time"]
-    assert len(sp["starterPrompts"]) == 3
+    # 校验虚构公文专员已清退，两项国网写作/Word 技能全员默认开启并收口归入通用助手（standard）
+    assert "preset-doc-publisher" in retired
+    assert all(e["item"] != "preset-doc-publisher" for e in BUILTIN_DIGITAL_EMPLOYEES)
 
     defaults_js = (REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/defaults.js").read_text("utf-8")
+    presets_mjs = (REPO_ROOT / "deploy/instance/plugins/dsh-web-market/presets.mjs").read_text("utf-8")
     assert "'skill-sgcc-writing'" in defaults_js and "'skill-sgcc-word'" in defaults_js
+    assert "'skill-sgcc-writing'" in presets_mjs and "'skill-sgcc-word'" in presets_mjs
 
 
 def test_sgcc_word_build_docx_cli_doctor_and_generate(tmp_path):

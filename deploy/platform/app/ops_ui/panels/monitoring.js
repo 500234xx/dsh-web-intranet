@@ -7,7 +7,6 @@ import {
   esc,
   fmtDateTime,
   openModal,
-  openSystemSettingsModal,
   toast,
 } from '../core.js';
 import { openNativeTrajectoryInspector, renderAudit } from './audit.js';
@@ -42,10 +41,8 @@ function feedbackPresetLabel(raw) {
 async function renderFeedbackTickets(view, toolsEl) {
   if (toolsEl) {
     toolsEl.innerHTML = `
-      <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="btn-fb-sys-ann">配置顶栏系统公告</button>
       <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="btn-fb-refresh">刷新工单</button>
     `;
-    toolsEl.querySelector('#btn-fb-sys-ann').onclick = () => void openSystemSettingsModal();
     toolsEl.querySelector('#btn-fb-refresh').onclick = () => void renderFeedbackTickets(view, toolsEl);
   }
 

@@ -175,8 +175,8 @@ def _build_server_class():
                 cookie_secret=_load_or_create_cookie_secret(),
                 cookie_max_age_days=7,
                 websocket_max_message_size=self.websocket_max_message_size or (100 * 1024 * 1024),
-                websocket_ping_interval=25,
-                websocket_ping_timeout=90,
+                websocket_ping_interval=30,
+                websocket_ping_timeout=25,
             )
 
             proxy_handler, proxy_kwargs = self.make_proxy_handler()

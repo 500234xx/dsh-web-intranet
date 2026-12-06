@@ -499,15 +499,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
       if (!fileRow) return;
       const rel = fileRow.relPath || fileRow.rel_path || fileRow.id;
       const displayName = fileRow.title || (rel && rel.split('/').pop()) || '参考文档';
-      const ext = String(fileRow.ext || '').toLowerCase();
-      const presetId =
-        ext === '.docx' || ext === '.pptx'
-          ? 'doc-publisher'
-          : ext === '.xlsx' || ext === '.xls' || ext === '.csv'
-            ? 'table-reconciler'
-            : ext === '.pdf'
-              ? 'contract-auditor'
-              : 'standard';
+      const presetId = 'standard';
       if (layout && typeof layout.closePanel === 'function') {
         layout.closePanel();
       }

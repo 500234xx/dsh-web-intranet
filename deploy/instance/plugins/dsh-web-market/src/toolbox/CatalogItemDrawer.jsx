@@ -23,9 +23,6 @@ export function CatalogItemDrawer({
   onRestartInstance,
   onClose,
   onToggle,
-  onStartChat,
-  onUseCapability,
-  onClonePreset,
 }) {
   if (!item) return null;
   const spec = item.spec || {};
@@ -37,7 +34,6 @@ export function CatalogItemDrawer({
 
   const skills = Array.isArray(p.skills) ? p.skills : [];
   const mcps = Array.isArray(p.mcps) ? p.mcps : [];
-  const presetId = p.presetId || item.item;
 
   const demoVideoUrl = String(item.demo_video_url || '').trim();
   const manualUrl = String(item.manual_url || '').trim();
@@ -70,44 +66,6 @@ export function CatalogItemDrawer({
               {restartingInstance ? '正在重启…' : '立即重启工作台生效'}
             </Button>
           ) : null}
-          {item.category === 'preset' && item.enabled && onStartChat ? (
-            <Button
-              variant="primary"
-              icon="message"
-              onClick={() => {
-                onClose();
-                onStartChat(presetId);
-              }}
-            >
-              发起对话
-            </Button>
-          ) : null}
-          {item.category === 'preset' && onClonePreset ? (
-            <Button
-              variant="secondary"
-              icon="plus"
-              data-testid="catalog-clone-preset-btn"
-              onClick={() => {
-                onClose();
-                onClonePreset(item);
-              }}
-            >
-              复制为我的数字员工
-            </Button>
-          ) : null}
-          {(item.category === 'skill' || item.category === 'mcp') && onUseCapability ? (
-            <Button
-              variant="primary"
-              icon="message"
-              data-testid="catalog-use-in-chat-btn"
-              onClick={() => {
-                onClose();
-                onUseCapability(item);
-              }}
-            >
-              {item.enabled ? '去对话使用' : '开启并去对话使用'}
-            </Button>
-          ) : null}
           <Button variant="ghost" onClick={onClose}>
             关闭
           </Button>
@@ -136,16 +94,17 @@ export function CatalogItemDrawer({
                 <span style={{ fontWeight: 600, fontSize: 15, color: 'var(--q-text-1)' }}>
                   {item.title}
                 </span>
-                {item.featured ? <Tag tone="brand">重点推荐</Tag> : null}
                 {item.ptc_enabled || p.ptcEnabled ? <Tag>并发加速</Tag> : null}
               </div>
               <div className="q-subtle">
-                {item.source === 'builtin'
-                  ? '平台预置'
-                  : item.source === 'workshop'
-                    ? '工坊共享'
-                    : '组织分发'}
-                {item.default_enabled ? ' · 默认开启' : ''}
+                {item.systemAgent
+                  ? '系统常驻助手'
+                  : item.source === 'builtin'
+                    ? '平台预置'
+                    : item.source === 'workshop'
+                      ? '工坊共享'
+                      : '组织分发'}
+                {item.default_enabled || item.systemAgent ? ' · 默认开启' : ''}
                 {hasEnabledCount ? ` · ${enabledCount} 人已启用` : ''}
               </div>
             </div>
@@ -155,9 +114,12 @@ export function CatalogItemDrawer({
             <span className="q-subtle">{item.enabled ? '已开启' : '已关闭'}</span>
             <Switch
               checked={Boolean(item.enabled)}
-              disabled={toggling}
-              label={`启用 ${item.title}`}
-              onChange={(next) => onToggle(item, next)}
+              disabled={Boolean(item.systemAgent) || toggling}
+              label={item.systemAgent ? `${item.title} 为系统助手，始终可用` : `启用 ${item.title}`}
+              onChange={(next) => {
+                if (item.systemAgent) return;
+                onToggle(item, next);
+              }}
             />
           </div>
         </div>
@@ -340,11 +302,7 @@ export function CatalogItemDrawer({
           <span>{`当前版本：v${item.version || '1.0.0'}`}</span>
           <span>
             {`开放范围：${
-              item.visibility_mode === 'public'
-                ? '全员可用'
-                : item.visibility_mode === 'orgs'
-                  ? '本部门可用'
-                  : '指定成员可用'
+              item.systemAgent || item.visibility_mode === 'public' ? '全员可用' : '指定成员可用'
             }`}
           </span>
           {ownerDept ? <span>{`归口部门：${ownerDept}`}</span> : null}

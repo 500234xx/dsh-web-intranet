@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import secrets
+import threading
 import urllib.parse
 
 import httpx
@@ -1294,6 +1295,36 @@ def register_foundation(
                            timeout=10)
             except httpx.HTTPError:
                 unreachable += 1
+        # 新增或显式赋权准入用户在 Hub 建档后，异步通知 guardian 在内存富余时提前预热个人实例
+        prewarm_on = (
+            not os.environ.get("PYTEST_CURRENT_TEST")
+            and str(os.environ.get("DSH_PREWARM_ENABLED", "1") or "1").strip().lower() in ("1", "true", "yes", "on")
+        )
+        if prewarm_on and unreachable == 0 and len(names) <= 24:
+            warm_candidates = [
+                str(n).strip()
+                for n in names
+                if str(n).strip()
+                and not UserStatusStore(engine).is_disabled(str(n).strip())
+                and access_policy.is_platform_access_allowed(str(n).strip())
+            ]
+            if warm_candidates:
+                guardian_base = os.environ.get("DSH_GUARDIAN_URL", "http://hub:8091").rstrip("/")
+                def _async_notify_prewarm(cands: list[str]) -> None:
+                    import urllib.request as _ur
+                    payload = json.dumps({"usernames": cands}, ensure_ascii=False).encode("utf-8")
+                    req = _ur.Request(
+                        f"{guardian_base}/instances/prewarm",
+                        data=payload,
+                        headers={"Authorization": f"Bearer {service_token}", "Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    try:
+                        with _ur.build_opener(_ur.ProxyHandler({})).open(req, timeout=5.0):
+                            pass
+                    except Exception:
+                        pass
+                threading.Thread(target=_async_notify_prewarm, args=(warm_candidates,), daemon=True).start()
         return unreachable
 
     def _guard_admin(request: Request):

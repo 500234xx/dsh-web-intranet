@@ -140,7 +140,7 @@ def test_v3_port_matrix_and_golden_profile_contracts():
     """核验 31081+ 全高端口池、2h 空闲回收、Golden Profile、fc-scan 字体复用及四板块 /ops。"""
     env_txt = (REPO_ROOT / "deploy/.env.example").read_text(encoding="utf-8")
     assert "DSH_PUBLIC_PORT=31081" in env_txt
-    assert "DSH_IDLE_TIMEOUT=7200" in env_txt
+    assert "DSH_IDLE_TIMEOUT=86400" in env_txt
     assert "32200-32299" in env_txt
     assert "32300-32499" in env_txt
 

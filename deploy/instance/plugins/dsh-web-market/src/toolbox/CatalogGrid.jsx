@@ -38,7 +38,6 @@ export function CatalogGrid({ items = [], loading = false, togglingSet = null, o
             ? resolveEmployeeChar({ ...p, presetId: p.presetId || it.item, title: it.title })
             : resolveCapabilityChar(it.title, '能');
 
-        const isFeatured = Boolean(it.featured);
         const ownerDept = String(it.owner_dept || '').trim();
         const enabledCount = Number(it.enabled_count);
         const hasEnabledCount = Number.isFinite(enabledCount) && enabledCount >= 0;
@@ -49,7 +48,7 @@ export function CatalogGrid({ items = [], loading = false, togglingSet = null, o
             key={it.item}
             role="button"
             tabIndex={0}
-            className={`q-tb-item${isFeatured ? ' q-tb-item--featured' : ''}`}
+            className="q-tb-item"
             data-testid={`catalog-card-${it.item}`}
             onClick={() => onSelectItem(it)}
             onKeyDown={(e) => {
@@ -67,7 +66,6 @@ export function CatalogGrid({ items = [], loading = false, togglingSet = null, o
             <div className="q-tb-item__body">
               <div className="q-tb-item__head">
                 <span className="q-tb-item__title">{it.title}</span>
-                {isFeatured ? <Tag tone="brand">重点推荐</Tag> : null}
                 {hasVideo ? (
                   <span className="q-tb-video-pill" title="含实机演示视频">
                     <Icon name="video" size={12} />

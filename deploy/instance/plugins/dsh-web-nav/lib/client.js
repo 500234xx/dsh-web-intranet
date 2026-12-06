@@ -110,7 +110,10 @@ var ICONS = {
   megaphone: ["m3 11 18-5v12L3 13v-2z", "M11.6 16.8a3 3 0 1 1-5.8-1.6"],
   feedback: ["M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"],
   compass: ["M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z", "m16.24 7.76-2.12 6.36-6.36 2.12 2.12-6.36 6.36-2.12Z"],
-  video: ["m22 8-6 4 6 4V8Z", "M2 6h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z"]
+  video: ["m22 8-6 4 6 4V8Z", "M2 6h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z"],
+  grid: ["M3 3h7v7H3z", "M14 3h7v7h-7z", "M14 14h7v7h-7z", "M3 14h7v7H3z"],
+  code: ["m16 18 6-6-6-6", "m8 6-6 6 6 6"],
+  volume: ["M11 5 6 9H2v6h4l5 4V5Z", "M15.54 8.46a5 5 0 0 1 0 7.07", "M19.07 4.93a10 10 0 0 1 0 14.14"]
 };
 function Icon({ name, size = 16, filled = false, className = "", title, style }) {
   const paths = ICONS[name] || ICONS.info;
@@ -1514,6 +1517,14 @@ function recentFilePriorityRank(file) {
   if (FORMAL_OFFICE_EXTS.has(ext)) return 0;
   return 1;
 }
+function deriveShortSlotKeys(pkgKey) {
+  if (!pkgKey) return [];
+  const raw = String(pkgKey).trim();
+  const unscoped = raw.replace(/^@[^/]+\//, "");
+  const noWeb = unscoped.replace(/^dsh-web-/, "");
+  const noDsh = noWeb.replace(/^dsh-/, "");
+  return [...new Set([raw, unscoped, noWeb, noDsh].filter(Boolean))];
+}
 function activatePanelById(layout, panelId) {
   if (!layout) return;
   try {
@@ -1651,14 +1662,14 @@ function CommandPalette({ slots, layout, shortcuts }) {
       entries.push({
         id: "act:meeting-minutes",
         group: "快捷动作",
-        icon: "waveform",
-        title: "新建智能会议纪要（防丢录音 / 多人声纹分离）",
-        subtitle: "录音或上传会议音频，分角色转写并一键生成正式公文纪要或推送督办",
-        keywords: "会议纪要 录音 语音 转写 声纹 督办 minutes audio",
+        icon: "mic",
+        title: "语音输入与会议纪要（语音转文字 / 防丢录音 / 声纹分离）",
+        subtitle: "一句话语音转文字填入对话，或长录音分角色转写导出正式纪要与督办立项",
+        keywords: "语音 会议纪要 录音 转写 声纹 督办 voice minutes audio",
         run: async () => {
           activatePanelById(layout, null);
           if (typeof window.__dshStartPresetSession === "function") {
-            await window.__dshStartPresetSession("doc-publisher").catch(() => {
+            await window.__dshStartPresetSession("standard").catch(() => {
             });
           }
           setTimeout(() => {
@@ -1690,11 +1701,11 @@ function CommandPalette({ slots, layout, shortcuts }) {
       },
       {
         id: "nav:toolbox-catalog",
-        group: "工具箱与服务中心",
+        group: "工具箱",
         icon: "toolbox",
-        title: "打开工具箱 · 能力广场",
-        subtitle: "按需启用数字员工、办公技能与工作台增强插件",
-        keywords: "工具箱 能力广场 插件 技能 市场 toolbox catalog",
+        title: "打开工具箱 · 能力目录",
+        subtitle: "集中管理数字员工、通用技能、连接器与 14 款工作台插件开关及演示文档",
+        keywords: "工具箱 能力目录 插件 技能 连接器 toolbox catalog",
         run: () => {
           activatePanelById(layout, "dsh-web-market");
           setTimeout(() => {
@@ -1705,24 +1716,8 @@ function CommandPalette({ slots, layout, shortcuts }) {
         }
       },
       {
-        id: "nav:service-center",
-        group: "工具箱与服务中心",
-        icon: "layers",
-        title: "打开工具箱 · 服务中心（开放能力接口）",
-        subtitle: "查看智能体会话、文档转换、语音转写、快速决策与名录开放接口契约",
-        keywords: "服务中心 开放接口 api 接口文档 内网镜像源 service center",
-        run: () => {
-          activatePanelById(layout, "dsh-web-market");
-          setTimeout(() => {
-            window.dispatchEvent(
-              new CustomEvent("dsh:navigate-toolbox", { detail: { tab: "service-center" } })
-            );
-          }, 40);
-        }
-      },
-      {
         id: "nav:workshop",
-        group: "工具箱与服务中心",
+        group: "工具箱",
         icon: "spark",
         title: "打开工具箱 · 我的工坊",
         subtitle: "零代码组装个人专属数字员工、编写技能与申报共享",
@@ -1735,34 +1730,73 @@ function CommandPalette({ slots, layout, shortcuts }) {
             );
           }, 40);
         }
+      },
+      {
+        id: "nav:service-center",
+        group: "工具箱",
+        icon: "code",
+        title: "打开工具箱 · 开发者中心（开放接口 / 软件源 / 扩展自测）",
+        subtitle: "查看 OpenAPI 3.1 开放接口、离线 pip/npm 软件源与扩展包 7 项离线兼容性自测",
+        keywords: "开发者中心 服务中心 开放接口 api 内网软件源 脚手架 preflight developer center",
+        run: () => {
+          activatePanelById(layout, "dsh-web-market");
+          setTimeout(() => {
+            window.dispatchEvent(
+              new CustomEvent("dsh:navigate-toolbox", { detail: { tab: "service-center" } })
+            );
+          }, 40);
+        }
       }
     );
-    const seenPanelIds = /* @__PURE__ */ new Set(["dsh-web-library", "dsh-web-market"]);
+    const seenPanelIds = /* @__PURE__ */ new Set(["library", "dsh-web-library", "dsh-web-market"]);
+    const runtimeApps = Array.isArray(runtimeData?.apps) ? runtimeData.apps : [];
+    const runtimeAppByAlias = /* @__PURE__ */ new Map();
+    for (const app of runtimeApps) {
+      const itemKey = String(app?.item || "").trim();
+      if (!itemKey) continue;
+      for (const alias of deriveShortSlotKeys(itemKey)) {
+        if (!runtimeAppByAlias.has(alias)) {
+          runtimeAppByAlias.set(alias, app);
+        }
+      }
+    }
+    const matchedAppItems = /* @__PURE__ */ new Set();
     try {
       const slotEntries = slots && typeof slots.entries === "function" && slots.entries("sidebar.panellist") || [];
       for (const s of slotEntries) {
         const pid = String(s.options && s.options.id || "").trim();
         if (!pid || seenPanelIds.has(pid)) continue;
         seenPanelIds.add(pid);
-        const label = String(Slots.resolveSlotLabel(s.options && s.options.label) || pid).trim();
+        const matchedApp = runtimeAppByAlias.get(pid) || deriveShortSlotKeys(pid).map((k) => runtimeAppByAlias.get(k)).find(Boolean) || null;
+        if (matchedApp?.item) {
+          matchedAppItems.add(String(matchedApp.item));
+          for (const alias of deriveShortSlotKeys(matchedApp.item)) {
+            seenPanelIds.add(alias);
+          }
+        }
+        const rawLabel = String(Slots.resolveSlotLabel(s.options && s.options.label) || pid).trim();
+        const label = rawLabel === "审计" ? "数字化审计" : rawLabel;
+        const desc = String(matchedApp?.description || "进入已授权挂载的独立业务工作台").trim();
         entries.push({
           id: `app:${pid}`,
           group: "已安装业务应用",
           icon: "grid",
           title: label,
-          subtitle: "进入已授权挂载的独立业务工作台",
-          keywords: `${label} ${pid} 业务应用 督办 审计 app`,
+          subtitle: desc,
+          keywords: `${label} ${pid} ${matchedApp?.item || ""} 业务应用 督办 审计 app`,
           run: () => activatePanelById(layout, pid)
         });
       }
     } catch {
     }
-    const runtimeApps = Array.isArray(runtimeData?.apps) ? runtimeData.apps : [];
     for (const app of runtimeApps) {
       const itemKey = String(app?.item || "").trim();
-      if (!itemKey || seenPanelIds.has(itemKey)) continue;
-      seenPanelIds.add(itemKey);
-      const title = String(app.title || itemKey);
+      if (!itemKey || matchedAppItems.has(itemKey) || seenPanelIds.has(itemKey)) continue;
+      const aliases = deriveShortSlotKeys(itemKey);
+      if (aliases.some((a) => seenPanelIds.has(a))) continue;
+      for (const a of aliases) seenPanelIds.add(a);
+      const rawTitle = String(app.title || itemKey).trim();
+      const title = rawTitle === "项目审计专员" || rawTitle === "审计" ? "数字化审计" : rawTitle;
       entries.push({
         id: `app-rt:${itemKey}`,
         group: "已安装业务应用",
@@ -1829,7 +1863,7 @@ function CommandPalette({ slots, layout, shortcuts }) {
       const dept = c.owner_dept ? ` · ${c.owner_dept}` : "";
       entries.push({
         id: `cat:${cid}`,
-        group: "工具箱能力与服务中心",
+        group: "工具箱能力目录",
         icon: "toolbox",
         title,
         subtitle: `${c.enabled ? "已启用" : "可启用"}${dept} · ${String(c.description || "").slice(0, 64)}`,
@@ -4038,6 +4072,11 @@ function shouldAdoptChineseDefault(snapshot) {
   return snapshot.unset === true || snapshot.initialized === false || explicit === "";
 }
 function adoptChineseLocaleDefault(localeSvc) {
+  if (typeof document !== "undefined" && document.documentElement) {
+    document.documentElement.lang = "zh-CN";
+    document.documentElement.setAttribute("translate", "no");
+    document.documentElement.classList.add("notranslate");
+  }
   if (!localeSvc || typeof localeSvc.getSnapshot !== "function") return;
   let snap = null;
   try {

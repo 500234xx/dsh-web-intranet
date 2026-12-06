@@ -4,11 +4,12 @@ import {
   extOfPath,
   mountOfficeBuffer,
   openDocumentSidebar,
+  renderOfficeBufferPages,
   resolveUniverViewerUrl,
 } from './officeBuffer.js';
 import { ensureQinghengStyles, getInspectContext, instanceApiUrl } from './utils.js';
 
-export { mountOfficeBuffer, openDocumentSidebar, resolveUniverViewerUrl };
+export { mountOfficeBuffer, openDocumentSidebar, renderOfficeBufferPages, resolveUniverViewerUrl };
 
 const UNIVER_EXTS = new Set(['.docx', '.xlsx', '.pptx', '.csv', '.tsv', '.univer']);
 const LEGACY_OFFICE_EXTS = new Set(['.doc', '.xls', '.ppt']);
@@ -46,6 +47,9 @@ export function DocumentSurface({
   bytes = null,
   title = '',
   readOnly = false,
+  sheet = '',
+  range = '',
+  initialPage = 1,
   onToggleReadOnly,
   onDirty,
   onSave,
@@ -70,8 +74,11 @@ export function DocumentSurface({
     () => extOfPath(bytes ? displayTitle : cleanPath || displayTitle),
     [bytes, cleanPath, displayTitle],
   );
+  const isPagePreviewExt = ext === '.ofd' || ext === '.pdf' || LEGACY_OFFICE_EXTS.has(ext);
+  const isUniverBytes = Boolean(bytes && (!ext || UNIVER_EXTS.has(ext)));
 
   const bufferHostRef = useRef(null);
+  const pagesContainerRef = useRef(null);
   const [bufferErr, setBufferErr] = useState('');
 
   const [univerState, setUniverState] = useState(null);
@@ -88,9 +95,10 @@ export function DocumentSurface({
 
   const [textContent, setTextContent] = useState(null);
   const [textErr, setTextErr] = useState('');
+  const [blobImgUrl, setBlobImgUrl] = useState('');
 
   useEffect(() => {
-    if (!bytes || !bufferHostRef.current) return undefined;
+    if (!isUniverBytes || !bufferHostRef.current) return undefined;
     let cancelled = false;
     let activeHandle = null;
     setBufferErr('');
@@ -98,6 +106,8 @@ export function DocumentSurface({
       bytes,
       name: displayTitle,
       readOnly: effectiveReadOnly,
+      sheet,
+      range,
       onDirty,
       onSave,
       onError: (e) => {
@@ -121,7 +131,7 @@ export function DocumentSurface({
       if (editorRef && editorRef.current === activeHandle) editorRef.current = null;
       if (activeHandle) activeHandle.destroy();
     };
-  }, [bytes, displayTitle, effectiveReadOnly, onDirty, onSave, onError, editorRef]);
+  }, [isUniverBytes, bytes, displayTitle, effectiveReadOnly, sheet, range, onDirty, onSave, onError, editorRef]);
 
   const fetchWorkspaceUniverState = useCallback(
     async (silent = false) => {
@@ -173,12 +183,22 @@ export function DocumentSurface({
   }, [bytes, cleanPath, ext, effectiveReadOnly, fetchWorkspaceUniverState]);
 
   const fetchPagePreview = useCallback(async () => {
-    if (bytes || !cleanPath || (ext !== '.ofd' && ext !== '.pdf' && !LEGACY_OFFICE_EXTS.has(ext))) {
+    if (!isPagePreviewExt || (!bytes && !cleanPath)) {
       return;
     }
     setPageBundle(null);
     setPageErr('');
     try {
+      if (bytes) {
+        const bundle = await renderOfficeBufferPages(bytes, { name: displayTitle });
+        setPageBundle({
+          cacheKey: bundle.cacheKey,
+          pageCount: bundle.pageCount,
+          pages: bundle.pages,
+          pageImageUrl: bundle.pageImageUrl,
+        });
+        return;
+      }
       const resp = await fetch(
         instanceApiUrl(`api/dsh-web-library/preview-pages?path=${encodeURIComponent(cleanPath)}`),
         { credentials: 'same-origin' },
@@ -187,38 +207,73 @@ export function DocumentSurface({
       if (!resp.ok || !data || data.ok === false || !Array.isArray(data.pages) || !data.cacheKey) {
         throw new Error((data && (data.error || data.message)) || '生成高清版式预览页面失败');
       }
+      const ck = String(data.cacheKey);
       setPageBundle({
-        cacheKey: String(data.cacheKey),
+        cacheKey: ck,
         pageCount: Number(data.pageCount) || data.pages.length,
         pages: data.pages,
+        pageImageUrl: (pageNo) =>
+          instanceApiUrl(
+            `api/dsh-web-library/preview-page-image?key=${encodeURIComponent(ck)}&page=${pageNo}`,
+          ),
       });
     } catch (err) {
       setPageErr((err && err.message) || '生成高清版式预览页面失败');
     }
-  }, [bytes, cleanPath, ext]);
+  }, [bytes, cleanPath, displayTitle, isPagePreviewExt]);
 
   useEffect(() => {
-    if (bytes || !cleanPath || (ext !== '.ofd' && ext !== '.pdf' && !LEGACY_OFFICE_EXTS.has(ext))) {
+    if (!isPagePreviewExt || (!bytes && !cleanPath)) {
       return undefined;
     }
     setPageZoom(100);
     void fetchPagePreview();
     return undefined;
-  }, [bytes, cleanPath, ext, fetchPagePreview]);
+  }, [bytes, cleanPath, isPagePreviewExt, fetchPagePreview]);
 
   useEffect(() => {
-    if (bytes || !cleanPath || !TEXT_EXTS.has(ext)) return undefined;
+    const targetNo = Number(initialPage) || 1;
+    if (!pageBundle || targetNo <= 1 || !pagesContainerRef.current) return;
+    const node = pagesContainerRef.current.querySelector(`[data-page="${targetNo}"]`);
+    if (node && typeof node.scrollIntoView === 'function') {
+      node.scrollIntoView({ block: 'start', behavior: 'auto' });
+    }
+  }, [pageBundle, initialPage]);
+
+  useEffect(() => {
+    if (!bytes || !IMAGE_EXTS.has(ext) || typeof URL === 'undefined' || !URL.createObjectURL) {
+      setBlobImgUrl('');
+      return undefined;
+    }
+    const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    const url = URL.createObjectURL(new Blob([u8]));
+    setBlobImgUrl(url);
+    return () => {
+      try {
+        URL.revokeObjectURL(url);
+      } catch {}
+    };
+  }, [bytes, ext]);
+
+  useEffect(() => {
+    if (!TEXT_EXTS.has(ext) || (!bytes && !cleanPath)) return undefined;
     let cancelled = false;
     setTextContent(null);
     setTextErr('');
     const run = async () => {
       try {
-        const resp = await fetch(
-          instanceApiUrl(`api/dsh-web-library/download?path=${encodeURIComponent(cleanPath)}`),
-          { credentials: 'same-origin' },
-        );
-        if (!resp.ok) throw new Error('读取文本文件内容失败');
-        const buf = await resp.arrayBuffer();
+        let buf;
+        if (bytes) {
+          const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+          buf = u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength);
+        } else {
+          const resp = await fetch(
+            instanceApiUrl(`api/dsh-web-library/download?path=${encodeURIComponent(cleanPath)}`),
+            { credentials: 'same-origin' },
+          );
+          if (!resp.ok) throw new Error('读取文本文件内容失败');
+          buf = await resp.arrayBuffer();
+        }
         const slice = buf.byteLength > 512 * 1024 ? buf.slice(0, 512 * 1024) : buf;
         const decoded = new TextDecoder('utf-8', { fatal: false }).decode(slice);
         const suffix = buf.byteLength > 512 * 1024 ? '\n\n…（文件较大，仅展示前 512 KB 内容）' : '';
@@ -233,7 +288,7 @@ export function DocumentSurface({
     };
   }, [bytes, cleanPath, ext]);
 
-  if (bytes) {
+  if (isUniverBytes) {
     return (
       <div className={`q-doc-surface ${className}`.trim()} data-testid={testId}>
         {bufferErr ? (
@@ -248,7 +303,7 @@ export function DocumentSurface({
     );
   }
 
-  if (!cleanPath) {
+  if (!cleanPath && !bytes) {
     return (
       <div className={`q-doc-surface ${className}`.trim()} data-testid={testId}>
         <EmptyState icon="file" title="未选择预览文档" desc="请从列表中点击需要查看或编辑的文档。" />
@@ -457,7 +512,7 @@ export function DocumentSurface({
                 </Button>
               </>
             ) : null}
-            {isLegacy && !inspectActive ? (
+            {isLegacy && !bytes && !inspectActive ? (
               <Button
                 size="sm"
                 variant="primary"
@@ -484,15 +539,19 @@ export function DocumentSurface({
           ) : !pageBundle ? (
             <div className="q-doc-skel">正在生成《{displayTitle}》高清版式预览…</div>
           ) : (
-            <div className="q-doc-pages" data-testid="q-doc-pages">
+            <div className="q-doc-pages" data-testid="q-doc-pages" ref={pagesContainerRef}>
               {pageBundle.pages.map((p) => {
-                const pageUrl = instanceApiUrl(
-                  `api/dsh-web-library/preview-page-image?key=${encodeURIComponent(pageBundle.cacheKey)}&page=${p.page}`,
-                );
+                const pageUrl =
+                  typeof pageBundle.pageImageUrl === 'function'
+                    ? pageBundle.pageImageUrl(p.page)
+                    : instanceApiUrl(
+                        `api/dsh-web-library/preview-page-image?key=${encodeURIComponent(pageBundle.cacheKey)}&page=${p.page}`,
+                      );
                 const cardWidthPx = Math.round(780 * (pageZoom / 100));
                 return (
                   <figure
                     key={p.page}
+                    data-page={p.page}
                     className="q-doc-page-card"
                     style={{ width: `min(100%, ${cardWidthPx}px)` }}
                   >
@@ -516,9 +575,11 @@ export function DocumentSurface({
   }
 
   if (IMAGE_EXTS.has(ext)) {
-    const imgSrc = instanceApiUrl(
-      `api/dsh-web-library/download?path=${encodeURIComponent(cleanPath)}&inline=1`,
-    );
+    const imgSrc = bytes
+      ? blobImgUrl
+      : instanceApiUrl(
+          `api/dsh-web-library/download?path=${encodeURIComponent(cleanPath)}&inline=1`,
+        );
     return (
       <div className={`q-doc-surface ${className}`.trim()} data-testid={testId}>
         <div className="q-doc-stage q-doc-stage--image">

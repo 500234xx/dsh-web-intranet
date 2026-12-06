@@ -164,6 +164,26 @@ export function useHostTheme() {
   return theme;
 }
 
+export function getChartTokens(theme = 'light') {
+  const dark = theme === 'dark';
+  return {
+    dark,
+    brand: dark ? '#4CC3AE' : '#006B5B',
+    coop: dark ? '#5C7470' : '#9DB0AD',
+    danger: dark ? '#FF8A80' : '#C8372D',
+    warning: dark ? '#F0B45A' : '#A8650A',
+    text1: dark ? '#EAF2F3' : '#141A19',
+    text2: dark ? '#9FB2B6' : '#566160',
+    text3: dark ? '#728A8F' : '#727D7B',
+    grid: dark ? 'rgba(255,255,255,0.07)' : 'rgba(20,26,25,0.06)',
+    bg: dark ? '#161B1B' : '#FAFBFB',
+    tooltipBg: dark ? '#1A1F1F' : '#FFFFFF',
+    series: dark
+      ? ['#4CC3AE', '#6F9BAB', '#C9A868', '#9C88AE', '#9DAA74', '#5C6766']
+      : ['#006B5B', '#4F7A8A', '#A88A52', '#7D6A8C', '#7F8C5A', '#A9B2B0'],
+  };
+}
+
 export function stripPtcSuffix(presetId) {
   return String(presetId || 'standard').replace(/--ptc$/, '') || 'standard';
 }
@@ -594,14 +614,7 @@ export function fmtTime(val, { dateOnly = false } = {}) {
   return `${parts.year}-${parts.month}-${parts.day}`;
 }
 
-export function formatBytes(bytes, { emptyOnZero = false } = {}) {
-  const n = Number(bytes);
-  if (!Number.isFinite(n) || n <= 0) return emptyOnZero ? '' : '0 B';
-  if (n < 1024) return `${Math.round(n)} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(2)} MB`;
-  return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
-}
+export { formatBytes } from './officeBuffer.js';
 
 export function greetingNow() {
   const h = Number(

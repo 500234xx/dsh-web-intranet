@@ -664,6 +664,18 @@ export function apply(ctx) {
         var logo=${logoLiteral};
         window.__DSH_PRODUCT_NAME__=t;
         window.__DSH_BRAND_LOGO__=logo;
+        var rootEl=document.documentElement;
+        if(rootEl){
+          rootEl.lang='zh-CN';
+          rootEl.setAttribute('translate','no');
+          rootEl.classList.add('notranslate');
+        }
+        if(document.head&&!document.querySelector('meta[name="google"][content="notranslate"]')){
+          var gm=document.createElement('meta');
+          gm.name='google';
+          gm.content='notranslate';
+          document.head.appendChild(gm);
+        }
         var jhp=(location.pathname.match(/^\\/user\\/[^/]+/)||[''])[0];
         if(!document.getElementById('dsh-sgcc-fonts-css')){
           var fl=document.createElement('link');

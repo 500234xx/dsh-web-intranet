@@ -3,12 +3,9 @@ import { createPortal } from 'react-dom';
 import {
   Icon,
   QinghengRoot,
-  fillComposerInput,
   instanceApiUrl,
   useToast,
-  warmSession,
 } from '@dsh-web/ui';
-import { PBASE } from '../defaults.js';
 import { useRuntimeRoster } from '../runtimeBus.js';
 import {
   getCurrentModelMode,
@@ -51,8 +48,7 @@ function EquipmentBarInner({
   // 「极速 | 思考」双态逻辑档位（严禁暴露底层模型 ID，默认选中「极速」）
   const [modelMode, setModelMode] = useState(() => getCurrentModelMode());
 
-  // 短语音录入状态
-  const [voiceState, setVoiceState] = useState('idle'); // 'idle' | 'recording' | 'transcribing'
+  // 统一语音与会议纪要抽屉开关
   const [minutesOpen, setMinutesOpen] = useState(false);
   const [density, setDensity] = useState('normal'); // 'normal' | 'compact' | 'tight'
 
@@ -61,9 +57,6 @@ function EquipmentBarInner({
   const uploadInputRef = useRef(null);
   const toolsBtnRef = useRef(null);
   const menuRef = useRef(null);
-  const voiceRecRef = useRef(null);
-  const voiceStreamRef = useRef(null);
-  const voiceChunksRef = useRef([]);
 
   // 标记宿主输入框底栏左右槽位并监听输入框实际可用宽度，保障 1280x800 / 分屏态严格单行不折行
   useEffect(() => {
@@ -143,14 +136,6 @@ function EquipmentBarInner({
     return () => {
       cancelled = true;
       window.removeEventListener('dsh:open-meeting-minutes', onOpenMinutes);
-      if (voiceStreamRef.current) {
-        try {
-          voiceStreamRef.current.getTracks().forEach((t) => t.stop());
-        } catch {
-          // ignore
-        }
-        voiceStreamRef.current = null;
-      }
     };
   }, [sessions, remote]);
 
@@ -253,105 +238,6 @@ function EquipmentBarInner({
 
   const handleToggleBrowser = () => {
     toggleConnector('browser');
-  };
-
-  const handleShortVoiceClick = async () => {
-    if (voiceState === 'transcribing') return;
-    if (voiceState === 'recording') {
-      const rec = voiceRecRef.current;
-      if (rec && rec.state !== 'inactive') {
-        rec.stop();
-      }
-      return;
-    }
-
-    if (
-      typeof window === 'undefined' ||
-      !window.isSecureContext ||
-      !navigator.mediaDevices ||
-      typeof navigator.mediaDevices.getUserMedia !== 'function' ||
-      typeof MediaRecorder === 'undefined'
-    ) {
-      if (toast) {
-        toast(
-          '当前为非加密 HTTP 访问，浏览器限制直接调用麦克风；请开启 HTTPS 访问（并安装内网根证书），或点击「会议纪要」上传本地音频转写。',
-          'danger',
-        );
-      }
-      return;
-    }
-
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      voiceStreamRef.current = stream;
-      voiceChunksRef.current = [];
-      const rec = new MediaRecorder(stream);
-      voiceRecRef.current = rec;
-
-      rec.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) voiceChunksRef.current.push(ev.data);
-      };
-
-      rec.onstop = async () => {
-        if (voiceStreamRef.current) {
-          try {
-            voiceStreamRef.current.getTracks().forEach((t) => t.stop());
-          } catch {
-            // ignore
-          }
-          voiceStreamRef.current = null;
-        }
-        const blob = new Blob(voiceChunksRef.current, { type: rec.mimeType || 'audio/webm' });
-        if (blob.size === 0) {
-          setVoiceState('idle');
-          return;
-        }
-        setVoiceState('transcribing');
-        try {
-          await warmSession(PBASE);
-          const fd = new FormData();
-          fd.append('file', blob, 'voice-input.webm');
-          fd.append('model', 'whisper-1');
-          const r = await fetch(`${PBASE}/api/open/v1/speech/v1/audio/transcriptions`, {
-            method: 'POST',
-            credentials: 'include',
-            body: fd,
-          });
-          const data = await r.json().catch(() => ({}));
-          if (r.status === 503) {
-            if (toast) {
-              toast(
-                (data && (data.detail || data.error)) ||
-                  '平台尚未配置语音识别服务池，请管理员在「运营管理台 → 模型与算力路由」填写语音服务地址。',
-                'danger',
-              );
-            }
-            return;
-          }
-          if (!r.ok) {
-            throw new Error((data && (data.detail || data.error)) || `语音识别请求失败（HTTP ${r.status}）`);
-          }
-          const recognized = String(data?.text || '').trim();
-          if (recognized) {
-            fillComposerInput(recognized, { onlyIfEmpty: false });
-          } else if (toast) {
-            toast('未识别到清晰语音内容，请靠近麦克风重试');
-          }
-        } catch (err) {
-          if (toast) toast(err.message || '短语音转文字失败，请稍后重试', 'danger');
-        } finally {
-          setVoiceState('idle');
-        }
-      };
-
-      rec.start();
-      setVoiceState('recording');
-    } catch {
-      if (toast) {
-        toast('无法开启麦克风权限，请检查浏览器站点权限设置或改用上传音频文件', 'danger');
-      }
-      setVoiceState('idle');
-    }
   };
 
   const handleUploadFiles = async (e) => {
@@ -520,35 +406,13 @@ function EquipmentBarInner({
 
         <button
           type="button"
-          className="q-equip-btn"
-          data-testid="composer-meeting-minutes-btn"
-          title="长时防丢会议录音或上传音频，多人声纹分离并一键生成正式公文纪要或推送督办立项"
+          className={`q-equip-btn${minutesOpen ? ' q-equip-btn--active' : ''}`}
+          data-testid="composer-voice-btn"
+          title="语音输入与会议纪要：支持一句话语音转文字填入对话，以及长时防丢录音、上传音频、多人声纹分离与导出正式纪要"
           onClick={() => setMinutesOpen(true)}
         >
-          <Icon name="waveform" size={14} />
-          <span>会议纪要</span>
-        </button>
-
-        <button
-          type="button"
-          className={`q-equip-btn q-equip-btn--icon${voiceState === 'recording' ? ' q-equip-btn--recording' : ''}`}
-          disabled={voiceState === 'transcribing'}
-          data-testid="composer-voice-input-btn"
-          aria-label="语音输入"
-          title={
-            voiceState === 'transcribing'
-              ? '语音输入（正在识别转为文字…）'
-              : voiceState === 'recording'
-                ? '正在录音，再次点击结束并转为文字填入输入框'
-                : '语音输入（短语音转文字）'
-          }
-          onClick={() => void handleShortVoiceClick()}
-        >
-          {voiceState === 'transcribing' ? (
-            <span className="q-spin" aria-hidden="true" />
-          ) : (
-            <Icon name={voiceState === 'recording' ? 'stop' : 'mic'} size={15} />
-          )}
+          <Icon name="mic" size={14} />
+          <span>语音</span>
         </button>
 
         <button

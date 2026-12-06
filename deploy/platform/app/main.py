@@ -41,6 +41,7 @@ from app.foundation import (
     ConfigStore,
     KeepAliveStore,
     PlatformAccessStore,
+    RoleStore,
     ServiceStore,
     UserStatusStore,
     directory_snapshot,
@@ -1614,17 +1615,122 @@ def _keep_alive_tick() -> list[dict]:
     return results
 
 
+def _prewarm_enabled() -> bool:
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return False
+    raw = str(os.environ.get("DSH_PREWARM_ENABLED", "1") or "1").strip().lower()
+    return raw in ("1", "true", "yes", "on") and bool(HUB_API and SERVICE_TOKEN and GUARDIAN_URL)
+
+
+def _prewarm_candidate_usernames(limit: int = 12) -> list[str]:
+    """按优先级汇总热实例预热池目标账号（常驻保活 -> 平台管理员 -> 显式准入与定向赋权 -> 近期活跃成员），严禁唤醒未准入或停用账号。"""
+    ordered: list[str] = []
+    seen: set[str] = set()
+
+    def _push(raw_name: object) -> None:
+        u = str(raw_name or "").strip()
+        if not u or u in seen or not _AUTOMATION_USERNAME_RE.match(u):
+            return
+        if _is_instance_account_disabled(u) or not access_store.is_platform_access_allowed(u):
+            return
+        seen.add(u)
+        ordered.append(u)
+
+    for u in _active_keep_alive_usernames():
+        _push(u)
+    try:
+        for r in RoleStore(engine).list():
+            if r.get("role") == "platform-admin":
+                _push(r.get("username"))
+    except Exception:
+        pass
+    try:
+        pol = access_store.get_policy()
+        for u in (pol.get("allowed_users") or []):
+            _push(u)
+    except Exception:
+        pass
+    try:
+        with engine.connect() as conn:
+            rows_g = conn.execute(
+                text("SELECT DISTINCT username FROM user_capability_grants ORDER BY granted_at DESC LIMIT 64")
+            ).fetchall()
+            for r in rows_g:
+                _push(r[0])
+            rows_s = conn.execute(
+                text("SELECT username FROM seen_users ORDER BY last_seen DESC LIMIT 64")
+            ).fetchall()
+            for r in rows_s:
+                _push(r[0])
+    except Exception:
+        pass
+    return ordered[: max(1, min(limit, 200))]
+
+
+def _dispatch_prewarm(usernames: list[str]) -> dict:
+    """确保目标账号在 Hub 建档后，交由 guardian 按宿主机内存水位静默预热拉起。"""
+    if not usernames or not HUB_API or not SERVICE_TOKEN or not GUARDIAN_URL:
+        return {"ok": True, "queued": []}
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    for u in usernames:
+        q_u = urllib.parse.quote(u, safe="")
+        req_u = urllib.request.Request(
+            f"{HUB_API}/users/{q_u}",
+            data=b"{}",
+            headers={"Authorization": f"token {SERVICE_TOKEN}", "Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with opener.open(req_u, timeout=4.0):
+                pass
+        except Exception:
+            pass
+    try:
+        max_inst = max(1, int(os.environ.get("DSH_PREWARM_MAX_INSTANCES", "12") or 12))
+    except ValueError:
+        max_inst = 12
+    try:
+        min_mem = float(os.environ.get("DSH_PREWARM_MIN_FREE_MEM_PCT", "20") or 20)
+    except ValueError:
+        min_mem = 20.0
+    payload = json.dumps(
+        {"usernames": usernames, "max_instances": max_inst, "min_free_mem_pct": min_mem},
+        ensure_ascii=False,
+    ).encode("utf-8")
+    req_g = urllib.request.Request(
+        f"{GUARDIAN_URL}/instances/prewarm",
+        data=payload,
+        headers={"Authorization": f"Bearer {SERVICE_TOKEN}", "Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with opener.open(req_g, timeout=6.0) as resp:
+            return json.loads(resp.read().decode("utf-8") or "{}")
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+
+
 async def _keep_alive_daemon(stop_event: asyncio.Event) -> None:
-    """后台常驻保活守护协程（默认每 60s 巡检一轮）。"""
+    """后台常驻保活与启动热实例预热池守护协程（启动后自动预热准入热池，随后每 60s 巡检保活）。"""
     initial_delay = max(0.05, float(os.environ.get("DSH_KEEP_ALIVE_INITIAL_DELAY_SEC", "5") or 5))
     try:
         await asyncio.wait_for(stop_event.wait(), timeout=initial_delay)
         return
     except asyncio.TimeoutError:
         pass
+    prewarm_boot_done = False
     while not stop_event.is_set():
         try:
             await asyncio.to_thread(_keep_alive_tick)
+            if not prewarm_boot_done and _prewarm_enabled():
+                try:
+                    max_inst = max(1, int(os.environ.get("DSH_PREWARM_MAX_INSTANCES", "12") or 12))
+                except ValueError:
+                    max_inst = 12
+                cands = await asyncio.to_thread(_prewarm_candidate_usernames, max_inst)
+                res_pw = await asyncio.to_thread(_dispatch_prewarm, cands)
+                if res_pw.get("ok") or not cands:
+                    prewarm_boot_done = True
         except Exception:
             pass
         interval = max(1.0, float(os.environ.get("DSH_KEEP_ALIVE_INTERVAL_SEC", "60") or 60))
@@ -1655,6 +1761,29 @@ def ops_list_keep_alive(request: Request):
         "usernames": keep_alive_store.list_usernames(),
         "active_usernames": _active_keep_alive_usernames(),
     }
+
+
+async def ops_trigger_prewarm(request: Request):
+    """管理员按需触发热实例预热池（或预检当前优先预热候选名单）。"""
+    actor, err = _require_admin(request)
+    if err:
+        return err
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    try:
+        max_inst = max(1, min(200, int(body.get("max_instances") or os.environ.get("DSH_PREWARM_MAX_INSTANCES", "12") or 12)))
+    except ValueError:
+        max_inst = 12
+    cands = _prewarm_candidate_usernames(max_inst)
+    if body.get("dry_run"):
+        return {"ok": True, "candidates": cands, "max_instances": max_inst}
+    res_pw = await asyncio.to_thread(_dispatch_prewarm, cands)
+    audit_store.record(actor, "instance_prewarm_trigger", "pool", {"candidates": cands, "result": res_pw})
+    return {"ok": bool(res_pw.get("ok", True)), "candidates": cands, **res_pw}
 
 
 async def ops_set_keep_alive(username: str, request: Request):
@@ -3416,9 +3545,9 @@ def _default_runtime_quotas() -> dict:
         cpu = float(os.environ.get("DSH_INSTANCE_CPU_LIMIT", "2") or 2)
     except ValueError:
         cpu = 2.0
-    mem = (os.environ.get("DSH_INSTANCE_MEM_LIMIT", "2g") or "2g").strip().lower()
+    mem = (os.environ.get("DSH_INSTANCE_MEM_LIMIT", "4g") or "4g").strip().lower()
     if not _MEM_SPEC_RE.match(mem):
-        mem = "2g"
+        mem = "4g"
     try:
         pids = int(os.environ.get("DSH_INSTANCE_PIDS_LIMIT", "512") or 512)
     except ValueError:
@@ -3428,10 +3557,10 @@ def _default_runtime_quotas() -> dict:
     except ValueError:
         max_conc = 0
     try:
-        raw_idle_s = int(os.environ.get("DSH_IDLE_TIMEOUT", "7200") or 7200)
-        idle_m = max(1, max(60, raw_idle_s) // 60)
+        raw_idle_s = int(os.environ.get("DSH_IDLE_TIMEOUT", "86400") or 86400)
+        idle_m = max(1, min(1440, max(60, raw_idle_s) // 60))
     except ValueError:
-        idle_m = 120
+        idle_m = 1440
     try:
         browser_ms = os.environ.get("DSH_BROWSER_IDLE_MS", "")
         browser_m = int(browser_ms) // 60000 if browser_ms.strip() != "" else 2
@@ -4782,8 +4911,8 @@ def ops_stats_export_xlsx(request: Request):
 
     # Sheet 2: 分场景与能力运营明细
     ws2 = wb.create_sheet("分场景与能力运营明细")
-    ws2.append(["能力ID", "能力名称", "能力分类", "可见范围", "归口部门", "重点推广", "真实启用人数", "周期活跃人数(UV)", "关联会话数", "周期调用次数"])
-    _style_header(ws2, 10, [30, 24, 14, 14, 20, 12, 16, 18, 14, 16])
+    ws2.append(["能力ID", "能力名称", "能力分类", "可见范围", "归口部门", "真实启用人数", "周期活跃人数(UV)", "关联会话数", "周期调用次数"])
+    _style_header(ws2, 9, [30, 24, 14, 14, 20, 16, 18, 14, 16])
     for row in stats["by_capability"]:
         ws2.append(
             [
@@ -4792,14 +4921,13 @@ def ops_stats_export_xlsx(request: Request):
                 row["category"],
                 row["visibility_mode"],
                 row["owner_dept"],
-                "是" if row["featured"] else "否",
                 row["installed_users"],
                 row["active_users"],
                 row["session_count"],
                 row["call_count"],
             ]
         )
-        for c in range(1, 11):
+        for c in range(1, 10):
             ws2.cell(row=ws2.max_row, column=c).font = body_font
 
     # Sheet 3: 分单位部门成效
@@ -5004,6 +5132,11 @@ for prefix in ("", SERVICE_PATH):
         prefix + "/api/internal/keep-alive",
         api_internal_keep_alive,
         methods=["GET"],
+    )
+    app.add_api_route(
+        prefix + "/api/admin/instances/prewarm",
+        ops_trigger_prewarm,
+        methods=["POST"],
     )
     app.add_api_route(
         prefix + "/api/automation/trigger",

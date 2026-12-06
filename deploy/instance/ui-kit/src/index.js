@@ -4,6 +4,7 @@ export {
   ensureQinghengStyles,
   detectHostTheme,
   useHostTheme,
+  getChartTokens,
   stripPtcSuffix,
   copyToClipboard,
   expectedUrlUser,
@@ -64,5 +65,6 @@ export {
   DocumentSurface,
   mountOfficeBuffer,
   openDocumentSidebar,
+  renderOfficeBufferPages,
   resolveUniverViewerUrl,
 } from './document.jsx';

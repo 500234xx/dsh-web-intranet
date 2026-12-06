@@ -22,9 +22,9 @@ if [ "$(id -u)" = "0" ] && [ "${1:-}" != "--as-user" ]; then
     if [ -d /home/dsh/.dsh/storages ] && [ "$(stat -c '%u' /home/dsh/.dsh/storages 2>/dev/null || echo "$_DSH_UID")" = "0" ]; then
         chown -R dsh:dsh /home/dsh/.dsh 2>/dev/null || true
     fi
-    # 若宿主机挂载了扩展公文字库（/opt/dsh-fonts），刷新 fontconfig 索引
+    # 若宿主机挂载了扩展公文字库（/opt/dsh-fonts），后台异步刷新 fontconfig 索引（不阻塞冷启动，且仅在字库变更时更新）
     if [ -d /opt/dsh-fonts ] && ls /opt/dsh-fonts/*.[tToOwW]* >/dev/null 2>&1; then
-        fc-cache -f /opt/dsh-fonts >/dev/null 2>&1 || true
+        fc-cache /opt/dsh-fonts >/dev/null 2>&1 &
     fi
 
     # Landlock 内核支持检查：完全不支持则拒绝启动（命令沙箱是安全边界，
@@ -211,68 +211,83 @@ disable-pip-version-check = true
 break-system-packages = true
 PIPCONF
 
-    # 动态拉取平台容器出站白名单（/api/instance/egress-whitelist）并逐条写入 iptables
-    _apply_egress_rule() {
-        local _dst="$1" _port="$2" _proto="$3"
-        if [ "$_port" != "0" ]; then
-            if [ "$_proto" = "tcp" ] || [ "$_proto" = "udp" ]; then
-                iptables -A OUTPUT -d "$_dst" -p "$_proto" --dport "$_port" -j ACCEPT 2>/dev/null || true
-            else
-                iptables -A OUTPUT -d "$_dst" -p tcp --dport "$_port" -j ACCEPT 2>/dev/null || true
-                iptables -A OUTPUT -d "$_dst" -p udp --dport "$_port" -j ACCEPT 2>/dev/null || true
-            fi
-        else
-            if [ "$_proto" = "tcp" ] || [ "$_proto" = "udp" ]; then
-                iptables -A OUTPUT -d "$_dst" -p "$_proto" -j ACCEPT 2>/dev/null || true
-            else
-                iptables -A OUTPUT -d "$_dst" -j ACCEPT 2>/dev/null || true
-            fi
-        fi
-    }
+    # 动态拉取平台容器出站白名单（/api/instance/egress-whitelist）：
+    # 独立挂载 DSH_EGRESS_WL 链置于 REJECT 之前，网段/IP 立即生效，域名规则交由无令牌后台并发解析写入，
+    # 既严守 Default Deny 零空窗期，又彻底消除内网未解析域名同步 getent 阻塞实例冷启动 15s+ 的延迟。
+    iptables -N DSH_EGRESS_WL 2>/dev/null || iptables -F DSH_EGRESS_WL
+    iptables -A OUTPUT -j DSH_EGRESS_WL
+    # 未命中白名单的 internal 与 egress 出站流量一律立即拒绝（Default Deny）
+    iptables -A OUTPUT -j REJECT --reject-with icmp-port-unreachable
+    echo "[dsh-web] 双网出站默认拒绝策略（Default Deny + 白名单）已生效"
+
     if [ -n "${DSH_PLATFORM_URL:-}" ] && [ -n "${JUPYTERHUB_API_TOKEN:-}" ]; then
-        _wl_raw="$(curl -sS -m 10 -H "Authorization: token ${JUPYTERHUB_API_TOKEN}" \
+        _wl_raw="$(curl -sS -m 3 -H "Authorization: token ${JUPYTERHUB_API_TOKEN}" \
             "${DSH_PLATFORM_URL%/}/api/instance/egress-whitelist" 2>/dev/null || true)"
         if [ -n "$_wl_raw" ]; then
-            printf '%s' "$_wl_raw" | python3 -c '
-import json, sys
+            env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin WL_RAW="$_wl_raw" python3 - <<'PY' >/dev/null 2>&1 &
+from concurrent.futures import ThreadPoolExecutor
+import ipaddress, json, os, socket, subprocess
+
 try:
-    rules = json.load(sys.stdin).get("rules") or []
+    rules = json.loads(os.environ.get("WL_RAW") or "{}").get("rules") or []
 except Exception:
     rules = []
+
+def _add_rule(dst: str, port: int, proto: str) -> None:
+    protos = [proto] if proto in ("tcp", "udp") else (["tcp", "udp"] if port else ["all"])
+    for pr in protos:
+        cmd = ["iptables", "-A", "DSH_EGRESS_WL", "-d", dst]
+        if pr in ("tcp", "udp"):
+            cmd += ["-p", pr]
+        if port:
+            cmd += ["--dport", str(port)]
+        cmd += ["-j", "ACCEPT"]
+        subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+domain_jobs = []
 for r in rules:
     h = str(r.get("host") or "").strip()
-    p = r.get("port")
+    if not h or h.startswith("*."):
+        continue
+    try:
+        p = int(r.get("port") or 0)
+    except Exception:
+        p = 0
     proto = str(r.get("protocol") or "tcp").strip().lower()
     if proto in ("any", "*", ""):
         proto = "all"
     elif proto not in ("tcp", "udp", "all"):
         proto = "tcp"
-    if not h or h.startswith("*."):
+    if "/" in h:
+        _add_rule(h, p, proto)
         continue
-    print(f"{h}\t{p if p else 0}\t{proto}")
-' | while IFS=$'\t' read -r _wh _wp _wproto; do
-                [ -n "$_wh" ] || continue
-                case "$_wh" in
-                    */*)
-                        _apply_egress_rule "$_wh" "$_wp" "$_wproto"
-                        echo "[dsh-web] 出站白名单放行网段 $_wh:${_wp} (${_wproto})"
-                        ;;
-                    *)
-                        _wips="$(getent ahostsv4 "$_wh" 2>/dev/null | awk '{print $1}' | awk '!seen[$0]++' || true)"
-                        for _wip in $_wips; do
-                            _apply_egress_rule "$_wip" "$_wp" "$_wproto"
-                        done
-                        [ -n "$_wips" ] && echo "[dsh-web] 出站白名单放行 $_wh ($_wips):${_wp} (${_wproto})"
-                        ;;
-                esac
-            done
+    try:
+        ipaddress.ip_address(h)
+        _add_rule(h, p, proto)
+        continue
+    except ValueError:
+        domain_jobs.append((h, p, proto))
+
+def _resolve_one(item):
+    host, port, proto = item
+    seen = set()
+    try:
+        infos = socket.getaddrinfo(host, None, socket.AF_INET, socket.SOCK_STREAM)
+        for info in infos:
+            ip = info[4][0]
+            if ip and ip not in seen:
+                seen.add(ip)
+                _add_rule(ip, port, proto)
+    except Exception:
+        pass
+
+if domain_jobs:
+    with ThreadPoolExecutor(max_workers=min(8, len(domain_jobs))) as pool:
+        list(pool.map(_resolve_one, domain_jobs))
+PY
+            unset _wl_raw
         fi
     fi
-    unset -f _apply_egress_rule
-
-    # 未命中白名单的 internal 与 egress 出站流量一律立即拒绝（Default Deny）
-    iptables -A OUTPUT -j REJECT --reject-with icmp-port-unreachable
-    echo "[dsh-web] 双网出站默认拒绝策略（Default Deny + 白名单）已生效"
 
     if [ -d /root/.cache/ms-playwright ]; then
         chmod o+x /root /root/.cache /root/.cache/ms-playwright 2>/dev/null || true
@@ -638,12 +653,13 @@ if [ -d "$_GOLDEN_DIR" ] && [ -f "$_GOLDEN_DIR/package.json" ] && [ "$_EFF_SYS_P
     fi
 fi
 
+_FRESH_GOLDEN_CLONE=0
 if [ "$_NEED_GOLDEN_CLONE" = "1" ]; then
     echo "[dsh-web] 采用预烘焙黄金 Profile 秒级初始化运行环境 (${_OLD_BUNDLE_SHA:-fresh} -> ${_CUR_BUNDLE_SHA:-golden})" >&2
     rm -rf "$HOME/.cache/pnpm" "$HOME/.pnpm-state" "$HOME/.local/share/pnpm/store" \
            "$DSH_HOME/profiles/web" "$DSH_HOME/.reset-golden-profile" 2>/dev/null || true
     mkdir -p "$DSH_HOME/profiles"
-    cp -a "$_GOLDEN_DIR" "$DSH_HOME/profiles/web"
+    cp -al "$_GOLDEN_DIR" "$DSH_HOME/profiles/web" 2>/dev/null || cp -a "$_GOLDEN_DIR" "$DSH_HOME/profiles/web"
     python3 - "$DSH_HOME" "$_GOLDEN_DIR/.golden-meta.json" <<'PY'
 import json, pathlib, sys
 dsh_home = pathlib.Path(sys.argv[1])
@@ -657,6 +673,7 @@ if meta_file.is_file():
 PY
     [ -n "$_CUR_BUNDLE_SHA" ] && printf '%s\n' "$_CUR_BUNDLE_SHA" > "$_VOL_BUNDLE_STAMP"
     export DSH_BUNDLE_CACHE_RESET=1
+    _FRESH_GOLDEN_CLONE=1
 elif [ -n "$_CUR_BUNDLE_SHA" ] && [ "$_CUR_BUNDLE_SHA" != "$_OLD_BUNDLE_SHA" ]; then
     echo "[dsh-web] 检测到镜像插件制品指纹变更 (${_OLD_BUNDLE_SHA:-none} -> ${_CUR_BUNDLE_SHA})，重置 profile 插件缓存以平滑升级" >&2
     rm -rf "$HOME/.cache/pnpm" "$HOME/.pnpm-state" "$HOME/.local/share/pnpm/store" \
@@ -703,17 +720,21 @@ ln -sfn /tmp/fulfill.log /tmp/dsh-fulfill.log 2>/dev/null || true
 ln -sfn /tmp/dsh.log /tmp/dsh-web.log 2>/dev/null || true
 
 # web 进程启动时读取已装插件清单，后台才装上的要下次拉起才可见；
-# 且 15 秒兜底会杀掉没装完的 add，首启/升级重置必须同步装齐。
-# 仅在已装过且 pnpm node_modules 完整就绪（含 .modules.yaml）时走 15 秒后台快路径。
-if [ -f "$DSH_HOME/.deploy-plugins" ] \
+# 刚从镜像黄金 Profile 克隆完成且未覆盖默认骨架名单时，骨架插件已在黄金 Profile 内完整就绪，直接毫秒级放行；
+# 已装过且 pnpm node_modules 完整就绪（含 .modules.yaml）时走 15 秒快路径。
+if [ "$_FRESH_GOLDEN_CLONE" = "1" ] \
+    && [ "$_EFF_SYS_PLUGINS" = "$_DEFAULT_SYS_PLUGINS" ] \
+    && [ -f "$DSH_HOME/profiles/web/node_modules/.modules.yaml" ]; then
+    echo "[dsh-web] 黄金 Profile 骨架插件已就绪（零重装直通）" >/tmp/preinstall.log
+elif [ -f "$DSH_HOME/.deploy-plugins" ] \
     && [ "${DSH_BUNDLE_CACHE_RESET:-0}" != "1" ] \
     && [ -f "$DSH_HOME/profiles/web/node_modules/.modules.yaml" ]; then
     setsid sh /opt/dsh-web/preinstall-plugins.sh \
         >/tmp/preinstall.log 2>&1 &
     _pre_pid=$!
-    for _ in $(seq 1 75); do
+    for _ in $(seq 1 150); do
         kill -0 "$_pre_pid" 2>/dev/null || break
-        sleep 0.2
+        sleep 0.1
     done
     if kill -0 "$_pre_pid" 2>/dev/null; then
         echo "[dsh-web] 预装更新超过 15 秒，先启动服务" >&2
@@ -761,9 +782,9 @@ env -u JUPYTERHUB_API_TOKEN dsh web --patch /tmp/dsh-admin.patch.yml \
     > /tmp/dsh.log 2>&1 &
 DSH_PID=$!
 
-# 2. 等启动令牌行 "dsh web: http://...?token=..."（高频 150ms 轮询压缩冷热就绪延迟）
+# 2. 等启动令牌行 "dsh web: http://...?token=..."（高频 50ms 轮询压缩冷热就绪延迟）
 TOKEN_URL=""
-for _ in $(seq 1 4000); do
+for _ in $(seq 1 12000); do
     TOKEN_URL="$(grep -oE 'dsh web: https?://[^[:space:]]*' /tmp/dsh.log 2>/dev/null | head -1 || true)"
     TOKEN_URL="${TOKEN_URL#dsh web: }"
     if [ -n "${TOKEN_URL}" ]; then break; fi
@@ -773,7 +794,7 @@ for _ in $(seq 1 4000); do
         cat /tmp/dsh.log >&2
         exit 1
     fi
-    sleep 0.15
+    sleep 0.05
 done
 rm -f "$_HOST_HUB_TOK_FILE" "$_AUDIT_HUB_TOK_FILE" "$_BROWSER_HUB_TOK_FILE"
 if [ -z "${TOKEN_URL}" ]; then
@@ -789,12 +810,12 @@ TOKEN="${TOKEN_URL##*token=}"
 LOCAL_TOKEN_URL="http://127.0.0.1:3080/?token=${TOKEN}"
 
 SET_COOKIE=""
-for _ in $(seq 1 60); do
-    SET_COOKIE="$(curl -sS -D - -o /dev/null --max-time 10 \
+for _ in $(seq 1 120); do
+    SET_COOKIE="$(curl -sS -D - -o /dev/null --max-time 5 \
         -H "Host: ${AUTHORITY}" "${LOCAL_TOKEN_URL}" \
         | tr -d '\r' | sed -n 's/^[Ss]et-[Cc]ookie: \([^;]*\).*/\1/p' | head -1 || true)"
     if [ -n "${SET_COOKIE}" ]; then break; fi
-    sleep 0.15
+    sleep 0.05
 done
 if [ -z "${SET_COOKIE}" ]; then
     rm -f "$_PROXY_HUB_TOK_FILE"
@@ -818,5 +839,17 @@ python3 /opt/dsh-web/run-standaloneproxy.py \
     --address=127.0.0.1 --port=8889 --server-port=3080 \
     --activity-interval=0 \
     -- sleep infinity &
+
+# 等待 127.0.0.1:8889 完成监听后再打开 8888 对外入口，杜绝 Hub 首次探活撞上 502 ECONNREFUSED 触发指数退避
+python3 - <<'PY'
+import socket, time
+for _ in range(160):
+    try:
+        with socket.create_connection(("127.0.0.1", 8889), timeout=0.2):
+            break
+    except OSError:
+        time.sleep(0.05)
+PY
+
 export NODE_PATH=/usr/local/lib/node_modules
 exec env -u JUPYTERHUB_API_TOKEN DSH_PROXY_HUB_TOKEN_FILE="$_PROXY_HUB_TOK_FILE" node /opt/dsh-web/front-proxy.cjs

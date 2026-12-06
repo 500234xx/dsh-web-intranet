@@ -2,7 +2,7 @@
 
 实例与平台的能力按三层正交组织，**底层 100% 遵循原生 `@deepseek-ai/dsh@0.2.2-rc.2` 标准制品规范（已彻底废止 `dsh.kind: "skill"|"mcp"|"preset"` 假 npm 包及私有 `dsh.digitalEmployee` 字段）**：
 
-1. **系统必须件（Golden Profile 预烘焙，`DSH_PLUGINS`）**：镜像 `/opt/dsh-plugins/` 下的 6 个平台骨架插件（`dsh-web-nav`、`dsh-web-library`、`dsh-web-market`、`dsh-web-browser-sidebar`、`dsh-web-entry-menu`、`dsh-web-default-model`），在构建镜像时连同 11 款默认开启插件一并预烘焙至 `/opt/dsh-web/golden-profile`，实例秒级启动即就绪，不进入工具箱卡片、用户不可卸载。
+1. **系统必须件（Golden Profile 预烘焙，`DSH_PLUGINS`）**：镜像 `/opt/dsh-plugins/` 下的 6 个平台骨架插件（`dsh-web-nav`、`dsh-web-library`、`dsh-web-market`、`dsh-web-browser-sidebar`、`dsh-web-entry-menu`、`dsh-web-default-model`），在构建镜像时连同 10 款默认开启插件一并预烘焙至 `/opt/dsh-web/golden-profile`，配合 `guardian` 热实例预拉起池实现登录 `< 1s` 秒进，不进入工具箱卡片、用户不可卸载。
 2. **业务应用（`category = "app"`，原生 DSH Bundle 挂载、自动分库与原生 `Agent Preset` 联动）**：
    - 独立仓库开发的业务系统（如「督办」「项目审计」），打包为标准 npm `.tgz`（`package.json` 含 `dsh.bundle.patch`［支持单字符串或路径数组，如 `["./cordis.patch.yml", "./presets/audit-desktop/cordis.patch.yml"]`］与 `dsh.client`，标注 `dsh.appKind: "business-app"` 或挂载主面板）；
    - **随包原生数字员工自动提取入库**：若包内 YAML 声明了原生 `@deepseek-ai/dsh-agent-preset` 条目，平台导入时自动静态提取其 `id / name / description / order` 合入唯一【数字员工】表统一配置可见部门与开场引导词；获权且已装载该包的实例在首页展示该专员卡片并实建同名资料库目录，运行时 100% 保留其原生专属 Cordis 工具树绝不覆盖；
@@ -11,7 +11,7 @@
    - **数字员工（`preset`）**：支持在线可视化组装或由业务应用 `.tgz` 原生提取；同时按需开放去联网版原生 **`preset-cordis`（「DSH 扩展开发助手」）**，自带官方 `dsh-doc` 与内网规范技能 `skill-dsh-intranet-spec` 双知识库；
    - **技能（`skill`）**：标准 `.md` 或多文件 `.zip`（顶层含 `SKILL.md`）；内置通用办公技能与跨内网系统纯 API 免密跳转技能 `skill-sgcc-isc-jump`；
    - **MCP 工具连接（`mcp`）**：内置 4 款本地 `stdio` 连接器 + 在线配置远程 `Streamable-HTTP` 连接器；
-   - **功能插件（`plugin`）**：单一事实清单 `deploy/plugins-manifest.json` 维护 18 款纯离线插件（11 默认开启 + 7 按需开启）及第三方导入的原生 DSH Bundle `.tgz`（100% 保持公网原生标准包结构，展陈视频与手册由平台控制面旁路挂载）。
+   - **功能插件（`plugin`）**：单一事实清单 `deploy/plugins-manifest.json` 维护 14 款正交纯离线插件（10 默认开启 + 4 按需开启）及第三方导入的原生 DSH Bundle `.tgz`（100% 保持公网原生标准包结构，展陈视频与手册由平台控制面旁路挂载，无重点推广置顶噪音）。
 
 ## 原生 DSH Bundle 目录结构示例
 
@@ -31,7 +31,7 @@ my-dsh-extension/
 
 1. **原生 Manifest 与 Preset 语法**：校验 `package.json`、全部 `cordis.patch.yml` 及原生 `@deepseek-ai/dsh-agent-preset` 结构合法，拦截已废止的假 `.tgz` 方言。
 2. **内网离线依赖闭包**：核对 `dependencies` / `optionalDependencies` 在平台内网 `Verdaccio`（含 `@dsh-web/ui` 与 16 款黄金包及 Linux `x64` 二进制子包）全部可解。
-3. **`P-CHECK-1` 能力域与冲突正交**：能力职责唯一，不与现役插件冲突；严禁业务应用或功能插件私自捆绑 `superdoc`、`@onlyoffice/*` 等第二套重型办公编辑器（文档内嵌预览与受控改稿统一调用 `@dsh-web/ui` 的 `<DocumentSurface />`、`openDocumentSidebar()` 与 `mountOfficeBuffer()`）。
+3. **`P-CHECK-1` 能力域与冲突正交**：能力职责唯一，不与现役插件冲突；严禁业务应用或功能插件私自捆绑 `superdoc`、`@onlyoffice/*`、`@fortune-sheet/*`、`luckysheet` 等第二套办公文档或表格引擎（文档与表格内嵌预览、定位与受控改稿统一调用 `@dsh-web/ui` 的 `<DocumentSurface />`、`openDocumentSidebar()` 与 `mountOfficeBuffer()`）。
 4. **`P-CHECK-2` 槽位、浮层与青衡 `ui-lint`**：独占槽位与预览后缀零重叠，剥离已停用客户端注入项，无硬编码裸色值、Emoji 噪音或上游鲸鱼水印。
 5. **`P-CHECK-3` JupyterHub 子路径与 WSS 安全**：前端绝对路径请求适配 `/user/<username>` 子路径，HTTPS 下严禁降级 `ws:`。
 6. **`P-CHECK-4 & P-CHECK-5` 零矛盾与 100% 纯离线**：不挂载已禁用工具、不裸露 `/home/dsh` 路径、零公网 URL 与零遥测泄漏，并在 Node `vm` 沙箱通过 `client.js` 加载冒烟测试（全栈包同步核验 `service/Dockerfile` 与 `/healthz`）。

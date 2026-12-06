@@ -210,7 +210,7 @@ export async function renderUsers(view, toolsEl, opts = {}) {
   const assignableItems = (permRes.data && permRes.data.assignable_items) || [];
   const quotas = (qRes.data && qRes.data.quotas) || {};
   const quotaDefaults = (qRes.data && qRes.data.defaults) || {};
-  const memDefault = String(quotaDefaults.instance_mem_limit || '2g');
+  const memDefault = String(quotaDefaults.instance_mem_limit || '4g');
   const instMap = new Map(((instRes.data && instRes.data.instances) || []).map((it) => [it.username, it]));
 
   const validUserSet = new Set(users.map((u) => u.username));

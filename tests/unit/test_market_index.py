@@ -163,11 +163,11 @@ def test_market_detail_metadata_rides_through():
 
 
 def test_retired_builtin_ids_filtered_and_manifest_10_plugins_loaded():
-    """已列入 plugins-manifest.json retired_builtin_ids 的 7 款清退插件与历史旧包一律剔除，11 款纯离线在役插件（9 通用默认开启 + 2 专项按需开启，含 dsh-univer-office@0.6.2、dsh-sgcc-sso-auth@1.0.0 与 dsh-md-plus@0.6.2）保留。"""
+    """已列入 plugins-manifest.json retired_builtin_ids 的清退插件与历史旧包一律剔除，14 款纯离线在役插件（10 通用默认开启 + 4 专项按需开启）保留。"""
     manifest_plugins = load_workbench_plugins_from_manifest()
-    assert len(manifest_plugins) == 18
-    assert sum(1 for p in manifest_plugins if p["default_enabled"]) == 11
-    assert sum(1 for p in manifest_plugins if not p["default_enabled"]) == 7
+    assert len(manifest_plugins) == 14
+    assert sum(1 for p in manifest_plugins if p["default_enabled"]) == 10
+    assert sum(1 for p in manifest_plugins if not p["default_enabled"]) == 4
     assert any(p["item"] == "dsh-univer-office" and p["version"] == "0.6.2" and p["default_enabled"] is True for p in manifest_plugins)
     assert any(p["item"] == "dsh-sgcc-sso-auth" and p["version"] == "1.0.0" and p["default_enabled"] is True for p in manifest_plugins)
     assert any(p["item"] == "dsh-md-plus" and p["version"] == "0.6.2" and p["default_enabled"] is True for p in manifest_plugins)
@@ -188,11 +188,21 @@ def test_retired_builtin_ids_filtered_and_manifest_10_plugins_loaded():
         "@tt-a1i/archify-dsh",
         "dsh-context",
         "@deepseek-ai/dsh-experimental-voice-input-bundle",
+        "@caoxiaoa/dsh-office-desk",
+        "dsh-ppt-master-wrapper",
+        "@deepwhale-cn/dsh-doc-qc",
+        "dsh-doc-share",
         "mcp-office-toolkit",
         "mcp-enterprise-utils",
         "preset-platform-guide",
         "preset-doc-writer",
         "preset-portal-inspector",
+        "preset-table-reconciler",
+        "preset-contract-auditor",
+        "preset-web-researcher",
+        "preset-doc-publisher",
+        "preset-intranet-mail",
+        "skill-docx-audit",
         "skill-sgcc-gongwen",
     ):
         assert expected_retired in retired

@@ -157,14 +157,13 @@ def test_skill_platform_help_seeded_default_enabled_and_guide_preset_retired(hel
     client: TestClient = help_env["client"]
     catalog: CatalogStore = help_env["catalog"]
 
-    assert len(BUILTIN_DIGITAL_EMPLOYEES) == 6
-    assert sum(1 for e in BUILTIN_DIGITAL_EMPLOYEES if e.get("default_enabled", True)) == 5
-    assert all(e["item"] != "preset-platform-guide" for e in BUILTIN_DIGITAL_EMPLOYEES)
+    assert len(BUILTIN_DIGITAL_EMPLOYEES) == 1
+    assert sum(1 for e in BUILTIN_DIGITAL_EMPLOYEES if e.get("default_enabled", True)) == 0
+    assert BUILTIN_DIGITAL_EMPLOYEES[0]["item"] == "preset-cordis"
     assert [m["item"] for m in BUILTIN_GENERAL_MCPS] == ["mcp-pdf", "mcp-sqlite", "mcp-fetch", "mcp-time"]
     assert [s["item"] for s in BUILTIN_GENERAL_SKILLS] == [
         HELP_SKILL_ID,
         "skill-excel-reconcile",
-        "skill-docx-audit",
         "skill-pdf-toolkit",
         "sgcc-intranet-mail",
         "skill-sgcc-writing",
@@ -179,6 +178,8 @@ def test_skill_platform_help_seeded_default_enabled_and_guide_preset_retired(hel
 
     all_rows = {r["item"]: r for r in catalog.list_all()}
     assert "preset-platform-guide" not in all_rows
+    assert "preset-doc-publisher" not in all_rows
+    assert "skill-docx-audit" not in all_rows
     assert HELP_SKILL_ID in all_rows
     help_row = all_rows[HELP_SKILL_ID]
     assert help_row["title"] == "平台使用帮助"

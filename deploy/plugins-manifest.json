@@ -55,10 +55,10 @@
       "capability_domain": "office-preview-edit-suite",
       "local_tarball": "vendor-plugins/dsh-univer-office-0.6.2.tgz",
       "title": "Univer 全功能办公文档在线编辑套件",
-      "description": "内网去水印同源定制版，覆盖新版 Word/Excel/PPT 实时可视化预览即编辑与自动回存，以及旧版 .doc/.xls/.ppt 零篡改高保真只读预览与一键转新版。",
+      "description": "内网去水印同源定制版，覆盖新版 Word/Excel/PPT 实时可视化预览即编辑与自动回存，以及旧版 .doc/.xls/.ppt 与 .ofd 零篡改高保真逐页预览与一键转新版。",
       "surfaces": {
         "ui_slots": [
-          "sidebar.right.pane.tab#univer-exts:univer,xlsx,csv,tsv,docx,pptx,doc,xls,ppt"
+          "sidebar.right.pane.tab#univer-exts:univer,xlsx,csv,tsv,docx,pptx,doc,xls,ppt,ofd"
         ],
         "http_routes": [
           "/univer-api/*",
@@ -365,81 +365,6 @@
       }
     },
     {
-      "id": "@caoxiaoa/dsh-office-desk",
-      "npm_name": "@caoxiaoa/dsh-office-desk",
-      "version": "1.0.0",
-      "source": "community",
-      "license": "MIT",
-      "default_enabled": true,
-      "capability_domain": "composer-office-brief-shelf",
-      "title": "公文与汇报快捷提纲架",
-      "description": "在输入框旁提供请示、通知、会议纪要、周报与专项汇报结构化提纲模板架，一键追加至当前草稿而不冲掉已输入正文。",
-      "surfaces": {
-        "ui_slots": [
-          "multi:conversation.composer.dock#office-desk"
-        ],
-        "http_routes": [],
-        "subpath_mode": "none",
-        "agent_tools": [],
-        "commands": []
-      },
-      "conflicts_resolved": [],
-      "sanitize": {
-        "strip_engines": true
-      }
-    },
-    {
-      "id": "dsh-ppt-master-wrapper",
-      "npm_name": "dsh-ppt-master-wrapper",
-      "version": "6.10.1-r2",
-      "source": "community",
-      "license": "MIT",
-      "default_enabled": false,
-      "capability_domain": "editable-ppt-master-suite",
-      "title": "可编辑汇报 PPT 制作套件",
-      "description": "封装全流程可编辑演示文稿规划、版式编排与规范复核技能工具集，纯离线协同生成高质量专题汇报课件。",
-      "surfaces": {
-        "ui_slots": [],
-        "http_routes": [],
-        "subpath_mode": "none",
-        "agent_tools": [
-          "skill:ppt-master"
-        ],
-        "commands": []
-      },
-      "conflicts_resolved": [],
-      "sanitize": {
-        "drop_client": true,
-        "strip_engines": true,
-        "neutralize_public_net": true
-      }
-    },
-    {
-      "id": "@deepwhale-cn/dsh-doc-qc",
-      "npm_name": "@deepwhale-cn/dsh-doc-qc",
-      "version": "0.1.1",
-      "source": "community",
-      "license": "MIT",
-      "default_enabled": false,
-      "capability_domain": "document-delivery-quality-check",
-      "title": "正式材料交付前质检校对",
-      "description": "在公文与报告定稿交付前自动扫描挑出占位符残留、重复段落、超长段落、连续空行、半角标点混用与层级编号断档。",
-      "surfaces": {
-        "ui_slots": [],
-        "http_routes": [],
-        "subpath_mode": "none",
-        "agent_tools": [
-          "skill:doc-qc"
-        ],
-        "commands": []
-      },
-      "conflicts_resolved": [],
-      "sanitize": {
-        "drop_client": true,
-        "strip_engines": true
-      }
-    },
-    {
       "id": "@deepwhale-cn/dsh-doc-merge",
       "npm_name": "@deepwhale-cn/dsh-doc-merge",
       "version": "0.1.0",
@@ -448,7 +373,7 @@
       "default_enabled": false,
       "capability_domain": "multi-document-docx-merger",
       "title": "多部门材料一键合稿成册",
-      "description": "将多份业务处室提交的 Word、Markdown 或文本分稿按指定顺序合并为一份带自动目录与统一章节标题的 .docx 汇编文档。",
+      "description": "将多份分稿 Word、Markdown 或文本材料按指定顺序合并为一份带自动目录与统一章节标题的 .docx 汇编文档。",
       "surfaces": {
         "ui_slots": [],
         "http_routes": [],
@@ -456,31 +381,6 @@
         "agent_tools": [
           "skill:docx-merge"
         ],
-        "commands": []
-      },
-      "conflicts_resolved": [],
-      "sanitize": {
-        "strip_engines": true
-      }
-    },
-    {
-      "id": "dsh-doc-share",
-      "npm_name": "dsh-doc-share",
-      "version": "0.4.5",
-      "source": "community",
-      "license": "MIT",
-      "default_enabled": false,
-      "capability_domain": "conversation-executive-report-export",
-      "title": "对话一键生成汇报简报",
-      "description": "将多轮分析问答自动排版生成带封面、摘要指标与章节结构的精美汇报简报，支持离线导出高清图片或单页报告。",
-      "surfaces": {
-        "ui_slots": [
-          "multi:conversation.chat.assistant-actions#report",
-          "multi:conversation.session.header.utilities#report-conversation"
-        ],
-        "http_routes": [],
-        "subpath_mode": "none",
-        "agent_tools": [],
         "commands": []
       },
       "conflicts_resolved": [],
@@ -526,6 +426,10 @@
     "dsh-excel-chat",
     "@tt-a1i/archify-dsh",
     "dsh-context",
+    "@caoxiaoa/dsh-office-desk",
+    "dsh-ppt-master-wrapper",
+    "@deepwhale-cn/dsh-doc-qc",
+    "dsh-doc-share",
     "@deepseek-ai/dsh-experimental-auto-review",
     "@deepseek-ai/dsh-experimental-voice-input-bundle",
     "@deepseek-ai/dsh-experimental-cot-translation-bundle",
@@ -544,6 +448,12 @@
     "preset-compliance-reviewer",
     "preset-tech-architect",
     "preset-portal-inspector",
+    "preset-table-reconciler",
+    "preset-contract-auditor",
+    "preset-web-researcher",
+    "preset-doc-publisher",
+    "preset-intranet-mail",
+    "skill-docx-audit",
     "skill-sgcc-gongwen",
     "skill-exec-pptx",
     "skill-excel-ledger",

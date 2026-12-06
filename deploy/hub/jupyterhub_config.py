@@ -306,8 +306,8 @@ c.Authenticator.refresh_pre_spawn = True
 # ---- 空闲回收：浏览器关了、也没智能体任务在跑，超过时长就停实例 ----
 # 浏览器开着 DSH 页面本身算活跃（hub 侧记录），不用插件；
 # 任务在跑由实例里的 dsh-web-activity 插件上报（见 deploy/instance/）；
-# 员工在平台与业务应用页操作由 platform 节流续期。默认 2 小时（7200s），下限保护 >= 60s。
-IDLE_TIMEOUT = int(os.environ.get("DSH_IDLE_TIMEOUT", "7200"))
+# 员工在平台与业务应用页操作由 platform 节流续期。默认 24 小时（86400s），配合后台热实例预热池实现秒级直入工作台；下限保护 >= 60s。
+IDLE_TIMEOUT = int(os.environ.get("DSH_IDLE_TIMEOUT", "86400"))
 ACTIVITY_INTERVAL = int(os.environ.get("DSH_ACTIVITY_INTERVAL", "300"))
 if IDLE_TIMEOUT < 60:
     raise ValueError(
@@ -380,6 +380,8 @@ c.JupyterHub.services = [
             "DSH_APP_CPU_LIMIT": os.environ.get("DSH_APP_CPU_LIMIT", "2"),
             "DSH_APP_MEM_LIMIT": os.environ.get("DSH_APP_MEM_LIMIT", "512m"),
             "DSH_APP_OPEN_API_URL": os.environ.get("DSH_APP_OPEN_API_URL", "http://platform:8000/api/open/v1"),
+            "DSH_PREWARM_MAX_INSTANCES": os.environ.get("DSH_PREWARM_MAX_INSTANCES", "12"),
+            "DSH_PREWARM_MIN_FREE_MEM_PCT": os.environ.get("DSH_PREWARM_MIN_FREE_MEM_PCT", "20"),
         },
     },
     # 平台后端。url 让 hub 把 /services/platform/*
@@ -845,6 +847,7 @@ c.DockerSpawner.name_template = "dsh-web-{username}"
 # 每用户一个持久卷：DSH 数据目录（含 cookie 签名密钥、会话历史）和工作区都在里面
 c.DockerSpawner.volumes = {"dsh-web-{username}": "/home/dsh"}
 c.Spawner.port = 8888
+c.Spawner.poll_interval = 5
 # 并发拉起风暴里实例就绪慢于单发起：90s 在 A9 满载时不够；
 # 冷环境（CI runner、低配机）更慢，部署可用 DSH_SPAWN_HTTP_TIMEOUT 加预算
 c.Spawner.http_timeout = int(os.environ.get("DSH_SPAWN_HTTP_TIMEOUT", "180"))
@@ -1280,9 +1283,9 @@ async def _audit_post_stop(spawner):
 c.Spawner.pre_spawn_hook = _llm_pre_spawn_hook
 c.Spawner.post_stop_hook = _audit_post_stop
 
-# 实例资源上限（DockerSpawner 原生支持 cpu_limit/mem_limit；已剥离重型转换套件至公共 doc-service，默认单实例内存上限调优为 2g）
+# 实例资源上限（DockerSpawner 原生支持 cpu_limit/mem_limit；默认单实例内存上限调优为 4g 保障插件与大文档工作台流畅运行）
 _cpu = os.environ.get("DSH_INSTANCE_CPU_LIMIT")
-_mem = (os.environ.get("DSH_INSTANCE_MEM_LIMIT") or "2g").strip()
+_mem = (os.environ.get("DSH_INSTANCE_MEM_LIMIT") or "4g").strip()
 if _cpu:
     c.DockerSpawner.cpu_limit = float(_cpu)
 if _mem:

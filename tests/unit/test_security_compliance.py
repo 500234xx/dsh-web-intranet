@@ -1002,11 +1002,11 @@ def test_11_whoami_employ_no_automation_trigger_guardian_run_task_and_mock_isc(s
 
     assert not hasattr(identity_mod, "mirror_audit")
 
-    portal_emp = next(e for e in BUILTIN_DIGITAL_EMPLOYEES if e["item"] == "preset-web-researcher")
-    portal_prompt = portal_emp["spec"]["systemPrompt"]
-    assert "最多确认 1 次" in portal_prompt or "最多核实 1 次" in portal_prompt or "最多核实确认 1 次" in portal_prompt
-    assert "真实来源 URL" in portal_prompt or "实际访问来源 URL" in portal_prompt
-    assert "我已登录，继续任务" in portal_prompt
+    assert all(e["item"] != "preset-web-researcher" for e in BUILTIN_DIGITAL_EMPLOYEES)
+    market_host_prompt = (Path(__file__).resolve().parents[2] / "deploy/instance/plugins/dsh-web-market/host.js").read_text("utf-8")
+    assert "最多核实 1 次" in market_host_prompt
+    assert "实际来源网址" in market_host_prompt
+    assert "严禁索取密码" in market_host_prompt
 
     tc: TestClient = sec_platform["client"]
     main_mod = sec_platform["main"]

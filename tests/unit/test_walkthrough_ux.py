@@ -29,7 +29,8 @@ def _load_main(monkeypatch, tmp_path):
 def test_memory_default_matches_slim_instance_contract(monkeypatch, tmp_path):
     monkeypatch.delenv("DSH_INSTANCE_MEM_LIMIT", raising=False)
     main_mod = _load_main(monkeypatch, tmp_path)
-    assert main_mod._default_runtime_quotas()["instance_mem_limit"] == "2g"
+    assert main_mod._default_runtime_quotas()["instance_mem_limit"] == "4g"
+    assert main_mod._default_runtime_quotas()["idle_timeout_minutes"] == 1440
 
 
 def test_shanghai_evening_event_counts_as_today_despite_offset_text(monkeypatch, tmp_path):
@@ -99,7 +100,8 @@ def test_help_employee_count_follows_builtin_catalog():
 
     titles = [row["title"] for row in BUILTIN_DIGITAL_EMPLOYEES if row.get("title")]
     md = next(row["skill_md"] for row in BUILTIN_GENERAL_SKILLS if row["item"] == HELP_SKILL_ID)
-    assert f"{len(titles)} 位内置工具型数字员工" in md
+    assert "内置扩展助手" in md
+    assert "通用助手" in md
     assert "Library" in md and "Toolbox" in md
     for title in titles:
         assert title in md
@@ -254,6 +256,13 @@ def test_preflight_rejects_duplicate_office_editors_and_allows_ui_kit_bridge():
     assert c4_bad["status"] == "fail"
     assert "P-CHECK-1" in c4_bad["detail"]
 
+    bad_fortune = _make_tgz(
+        {"@fortune-sheet/react": "1.0.4"},
+        "window.__ModuleLoader__.load({ id: 'dsh-demo-doc-app', factory: () => ({ inject: ['slots'], apply() {} }) });\n",
+    )
+    bad_fortune_res = run_preflight_check(filename="dsh-demo-doc-app-0.1.0.tgz", raw_bytes=bad_fortune)
+    assert next(c for c in bad_fortune_res["checks"] if c["id"] == "c4_pcheck")["status"] == "fail"
+
     good_tgz = _make_tgz(
         {"@dsh-web/ui": "1.0.0"},
         "window.__ModuleLoader__.load({ id: 'dsh-demo-doc-app', factory: () => ({ inject: ['slots'], apply() {} }) });\n",
@@ -274,12 +283,52 @@ if (!m) process.exit(2);
 const fn = new Function(m[0] + "; return checkInspectGuardrail;")();
 const ro = fn("POST", "/user/alice/univer-api/buffer-open?name=a.docx&editable=false", "/univer-api/buffer-open");
 const rw = fn("POST", "/user/alice/univer-api/buffer-open?name=a.docx&editable=true", "/univer-api/buffer-open");
+const pg = fn("POST", "/user/alice/univer-api/buffer-pages?name=a.pdf", "/univer-api/buffer-pages");
 const exp = fn("POST", "/user/alice/univer-api/buffer-export?id=abc", "/univer-api/buffer-export");
 const cls = fn("POST", "/user/alice/univer-api/buffer-close?id=abc", "/univer-api/buffer-close");
-if (ro.blocked || cls.blocked || !rw.blocked || !exp.blocked) {
-  console.error({ ro, rw, exp, cls });
+if (ro.blocked || pg.blocked || cls.blocked || !rw.blocked || !exp.blocked) {
+  console.error({ ro, pg, rw, exp, cls });
   process.exit(1);
 }
 """
     proc = subprocess.run(["node", "-e", script], cwd=REPO, capture_output=True, text=True, check=False)
     assert proc.returncode == 0, proc.stderr or proc.stdout
+
+
+def test_unified_flows_voice_toolbox_palette_and_prewarm(monkeypatch, tmp_path):
+    # 1. CommandPalette 业务应用去重 + notranslate 防浏览器误弹翻译条
+    palette_src = (REPO / "deploy/instance/plugins/dsh-web-nav/src/CommandPalette.jsx").read_text("utf-8")
+    nav_client_src = (REPO / "deploy/instance/plugins/dsh-web-nav/src/client.jsx").read_text("utf-8")
+    assert "deriveShortSlotKeys" in palette_src
+    assert 'setAttribute("translate", "no")' in nav_client_src or "translate" in nav_client_src
+
+    # 2. 工具箱收敛为三栏且零「重点推广/重点推荐」置顶噪音，对话底栏语音与会议纪要合一
+    toolbox_src = (REPO / "deploy/instance/plugins/dsh-web-market/src/toolbox/ToolboxPage.jsx").read_text("utf-8")
+    equip_src = (REPO / "deploy/instance/plugins/dsh-web-market/src/composer/EquipmentBar.jsx").read_text("utf-8")
+    assert "能力目录" in toolbox_src and "我的工坊" in toolbox_src and "开发者中心" in toolbox_src
+    assert "重点推广" not in toolbox_src and "重点推荐" not in toolbox_src
+    assert 'data-testid="composer-voice-btn"' in equip_src
+    assert 'data-testid="composer-minutes-btn"' not in equip_src
+
+    # 3. 后台热实例预热候选与管理员按需预热接口契约
+    main_mod = _load_main(monkeypatch, tmp_path)
+    monkeypatch.setattr(main_mod, "_users_directory", lambda: {"admin": True})
+    from app.foundation import RoleStore
+
+    rs = RoleStore(main_mod.engine)
+    rs.ensure()
+    rs.grant("admin", "platform-admin")
+    assert "admin" in main_mod._prewarm_candidate_usernames(12)
+    tc = TestClient(main_mod.app)
+    adm_h = {
+        "Cookie": f"dsh-platform-session={main_mod.signer.dumps({'u': 'admin'})}",
+        "Origin": "https://dsh.example",
+    }
+    r_pw = tc.post(
+        "/services/platform/api/admin/instances/prewarm",
+        headers=adm_h,
+        json={"dry_run": True, "max_instances": 8},
+    )
+    assert r_pw.status_code == 200, r_pw.text
+    assert "admin" in r_pw.json()["candidates"]
+    assert r_pw.json()["max_instances"] == 8

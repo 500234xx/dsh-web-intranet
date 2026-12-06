@@ -1292,7 +1292,7 @@ def build_extension_starter_kit_zip() -> Path:
         "        headers=headers,\n"
         "        json={\n"
         "            'username': TARGET_USER,\n"
-        "            'preset_id': 'table-reconciler',\n"
+        "            'preset_id': 'standard',\n"
         "            'prompt': '核对个人上传与笔记目录下的昨日与今日巡检汇总表，将差异报告保存在资料库。',\n"
         "            'timeout_seconds': 180,\n"
         "        },\n"

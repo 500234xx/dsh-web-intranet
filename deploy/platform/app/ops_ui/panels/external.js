@@ -843,7 +843,7 @@ dsh-open convert ./红头通知.ofd --to pdf -o ./红头通知.pdf`;
     const curlAsyncAgent = `curl -X POST "${openBase}/agent/chat" \\
   -H "Authorization: Bearer ak-<替换为已授权 agent 的密钥>" \\
   -H "Content-Type: application/json" \\
-  -d '{"username":"wangrui","preset_id":"table-reconciler","message":"完成月度预算对账并生成差异表","async":true}'`;
+  -d '{"username":"wangrui","preset_id":"standard","message":"完成月度预算对账并生成差异表","async":true}'`;
 
     curlWrap.innerHTML = `
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px;">

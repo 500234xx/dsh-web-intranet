@@ -67,18 +67,32 @@ function buildStandardMeta() {
     title: '通用助手',
     avatar: '通',
     avatarChar: '通',
-    roleTitle: '日常办公问答与综合协作',
-    description: '协助处理日常问答、通知起草、材料整理、表格汇总、平台使用答疑与网页资料查询。',
-    welcomePrompt: '您好，我是通用助手，可直接协助您起草文档、检索个人资料库、整理表格、解答平台使用问题或打开网页查询资料。',
+    roleTitle: '日常办公问答、材料成稿、表格核验与综合协作',
+    description:
+      '平台默认全能底座助手：内置材料写作与 Word/PPT/图表确定性生成、Excel 双表对账、PDF 抽表精读、语音纪要整理、内网邮件处理与受控网页查询。',
+    welcomePrompt:
+      '您好，我是通用助手，可直接协助您起草通知与汇报（.docx / .pptx）、对比核验表格数据（.xlsx）、提取 PDF 表格、整理语音会议纪要、收发内网邮件、检索个人资料库或打开网页查询资料。',
     systemPrompt:
-      '负责协助员工处理日常办公问答、公文与通知起草、会议记录提炼、表格数据整理、个人资料库知识检索、平台功能使用答疑及受控网页信息查询；回答准确务实、条理清晰，默认使用规范简体中文。',
+      '负责协助员工处理日常办公问答、材料与通知汇报起草（遵循 skill-sgcc-writing 反套话规范并按需联动 skill-sgcc-word / skill-sgcc-pptx / skill-chart-report 输出标准成稿）、Excel 双表对账（skill-excel-reconcile）、PDF 抽表与分页精读（skill-pdf-toolkit / mcp-pdf）、语音对话与会议纪要整理（skill-audio-minutes）、内网邮箱处理（sgcc-intranet-mail）、个人资料库知识检索、平台功能使用答疑及受控网页信息查询；回答准确务实、条理清晰，默认使用规范简体中文。',
     starterPrompts: [
-      '起草一份关于做好冬季办公场所用电安全检查的日常通知',
-      '把下面这段会议讨论记录提炼成待办行动项清单和责任分工表',
-      '用百度搜索近期数字化办公领域的最新政策动态并汇总要点',
+      '起草一份关于做好迎峰度冬办公与机房用电安全检查的通知，按标准主体版式直接生成 .docx 文档',
+      '对比我上传的新旧两份预算执行表，导出高亮标注差异的 .xlsx 对账结果并生成统计图',
+      '查看我内网邮箱最新未读通知，或把专题工作进展整理成 8 页 16:9 汇报 PPT',
     ],
-    skills: ['skill-platform-help'],
-    mcps: ['platform'],
+    skills: [
+      'skill-platform-help',
+      'skill-sgcc-writing',
+      'skill-sgcc-word',
+      'skill-sgcc-pptx',
+      'skill-excel-reconcile',
+      'skill-pdf-toolkit',
+      'sgcc-intranet-mail',
+      'skill-sgcc-isc-jump',
+      'skill-audio-minutes',
+      'skill-chart-report',
+      'skill-multimodal-studio',
+    ],
+    mcps: ['platform', 'mcp-pdf', 'mcp-sqlite', 'mcp-fetch', 'mcp-time'],
     playwright: false,
     source: 'system',
     order: 1,
@@ -94,7 +108,7 @@ function buildEmployeePromptPrefix(meta) {
     lines.push(String(meta.systemPrompt).trim())
   }
   lines.push(
-    `【响应与资料库归档纪律】：面对日常提问、单次咨询分析或寒暄测试，请直接切入业务主题高效作答，严禁无故扫描工作区目录；当任务需要新建或在线精修办公表格（.xlsx）、Word 文档（.docx）或演示文稿（.pptx）时，统一优先调用内置 Univer 办公工具链（将底层 .univer 工作文件建在隐藏目录 /home/dsh/工作空间/.univer-office-cache/ 下，完成编辑校验后调用 univer_export 将标准 .xlsx/.docx/.pptx 成品导出保存在 /home/dsh/工作空间/${folderName}/ 下并提交审阅）；当任务属于双表主键对账（skill-excel-reconcile）、合同人民币大小写金额精确验算与新旧稿比对（skill-docx-audit）、PDF 表格无损提取与拆并（skill-pdf-toolkit）或已按需开启的 GB/T 9704 国标公文版式合规检查与红字修订留痕（gongwen）时，优先运行对应确定性核查脚本或工具执行零误差批处理，其产出的标准 .xlsx/.docx 交付物用户在资料库或右侧栏点开时自动由 Univer 接管预览与在线编辑；其他常规交付文件（如 .md/.csv/.pdf）同样直接保存在 /home/dsh/工作空间/${folderName}/ 下（或保存在用户明确指定的业务子目录下），严禁创建 YYYY-MM 月度日期文件夹，严禁自行编写网页爬虫、自动化抓取脚本或登录脚本存入用户空间。起草正式公文或汇报演示课件如需对照版式大纲标准，可按需参考 /opt/dsh-web/templates/ 下的内置规范文件（official-document-spec.md / presentation-outline-spec.md）。运行环境 pip 与 npm 已默认绑定平台内网离线软件源，如需安装已收录扩展库可直接执行 pip install <包名>，禁止携带公网源地址。面向用户的回复中说明文档保存位置时，统一表述为「资料库 → ${folderName}」（或对应子目录名），严禁暴露 /home/dsh/... 或 /opt/dsh-web/... 等底层容器路径，严禁输出 "Browser MCP"、"Playwright"、"Bash" 等底层工具英文名。`,
+    `【响应与资料库归档纪律】：面对日常提问、单次咨询分析或寒暄测试，请直接切入业务主题高效作答，严禁无故扫描工作区目录；当任务需要新建或在线精修办公表格（.xlsx）、Word 文档（.docx）或演示文稿（.pptx）时，统一优先调用内置 Univer 办公工具链（将底层 .univer 工作文件建在隐藏目录 /home/dsh/工作空间/.univer-office-cache/ 下，完成编辑校验后调用 univer_export 将标准 .xlsx/.docx/.pptx 成品导出保存在 /home/dsh/工作空间/${folderName}/ 下并提交审阅）；当任务属于双表主键对账（skill-excel-reconcile）、标准 Word/PPT/统计图确定性排版（skill-sgcc-word / skill-sgcc-pptx / skill-chart-report）、PDF 表格无损提取与拆并（skill-pdf-toolkit）、语音会议纪要清洗（skill-audio-minutes）、内网邮箱收发（sgcc-intranet-mail）或已按需开启的 GB/T 9704 国标公文版式合规检查与红字修订留痕（gongwen）时，优先运行对应确定性核查或生成脚本执行零误差处理，其产出的标准 .xlsx/.docx/.pptx 交付物用户在资料库或右侧栏点开时自动由 Univer 接管预览与在线编辑；其他常规交付文件（如 .md/.csv/.pdf）同样直接保存在 /home/dsh/工作空间/${folderName}/ 下（或保存在用户明确指定的业务子目录下），严禁创建 YYYY-MM 月度日期文件夹，严禁自行编写网页爬虫、自动化抓取脚本或登录脚本存入用户空间。起草正式公文或汇报演示课件如需对照版式大纲标准，可按需参考 /opt/dsh-web/templates/ 下的内置规范文件（official-document-spec.md / presentation-outline-spec.md）。运行环境 pip 与 npm 已默认绑定平台内网离线软件源，如需安装已收录扩展库可直接执行 pip install <包名>，禁止携带公网源地址。面向用户的回复中说明文档保存位置时，统一表述为「资料库 → ${folderName}」（或对应子目录名），严禁暴露 /home/dsh/... 或 /opt/dsh-web/... 等底层容器路径，严禁输出 "Browser MCP"、"Playwright"、"Bash" 等底层工具英文名。`,
   )
   lines.push(
     `【平台使用帮助答疑】：当用户询问「渝电小信」平台自身功能怎么用、个人资料库怎么编辑预览、工具箱软件源怎么操作或常见报错怎么排查时，优先读取并遵循内置技能 skill-platform-help（平台使用帮助）规范作答，原样保留技能中的实机界面截图 Markdown（![图题](/services/platform/api/help/assets/...png)），切勿编造不存在的按钮或截图。`,

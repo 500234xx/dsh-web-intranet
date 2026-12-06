@@ -52,7 +52,7 @@ LIST="$(mktemp)"
 RESET_NONCE_FILE="$(mktemp)"
 OK_FLAG="$(mktemp)"
 rm -f "$OK_FLAG"
-if curl -sS -m 30 -H "Authorization: token ${JUPYTERHUB_API_TOKEN}" \
+if curl -sS -m 8 -H "Authorization: token ${JUPYTERHUB_API_TOKEN}" \
     "${DSH_PLATFORM_URL}/api/instance/market" > "${LIST}.raw" 2>/dev/null; then
     python3 -c '
 import json, os, pathlib, re, sys
@@ -142,7 +142,7 @@ if [ -n "$REMOTE_RESET_NONCE" ] && [ "$REMOTE_RESET_NONCE" != "$LOCAL_RESET_NONC
     rm -rf "$DSH_HOME/profiles/web" "$DSH_HOME/.reset-golden-profile" 2>/dev/null || true
     if [ -d "$GOLDEN_DIR" ] && [ -f "$GOLDEN_DIR/package.json" ]; then
         mkdir -p "$DSH_HOME/profiles"
-        cp -a "$GOLDEN_DIR" "$DSH_HOME/profiles/web"
+        cp -al "$GOLDEN_DIR" "$DSH_HOME/profiles/web" 2>/dev/null || cp -a "$GOLDEN_DIR" "$DSH_HOME/profiles/web"
         python3 - "$DSH_HOME" "$GOLDEN_DIR/.golden-meta.json" <<'PY'
 import json, pathlib, sys
 dsh_home = pathlib.Path(sys.argv[1])
@@ -276,44 +276,83 @@ if nm_target.exists() or nm_target.is_symlink():
     fi
 done < "$CANDIDATES"
 
-# ② 再装：声明了且 profile 里没有的；同名但版本落后的自动升级；若遇到完整性缓存冲突自动清缓存重试一次
+# ② 再装：单次比对 profile 找出全部缺失或需升版的插件，优先单次批量调用 dsh plugin add -w 合并解析与安装（多应用冷启耗时减半），
+#    仅在批量安装报错时自动清缓存并逐包降级重试，兼顾极速启动与单包故障隔离。
 ADD_FAILED=0
-while IFS= read -r spec; do
-    [ -n "$spec" ] || continue
-    name="${spec%@*}"
-    ver="${spec##*@}"
-    have_ver="$(python3 -c '
-import json, sys
-deps = json.load(open(sys.argv[1], encoding="utf-8")).get("dependencies") or {}
-v = str(deps.get(sys.argv[2], ""))
-print("" if v.startswith("file:") else v.lstrip("^~"))
-' "$PROFILE_PKG" "$name" 2>/dev/null || true)"
-    if [ "$have_ver" = "$ver" ]; then
-        echo "[dsh-web] 声明履约 ${spec} 已在 profile（跳过）"
-        grep -qxF "$name" "$RECORD" || echo "$name" >> "$RECORD"
+TO_ADD_FILE="$(mktemp)"
+python3 - "$LIST" "$PROFILE_PKG" "$RECORD" > "$TO_ADD_FILE" <<'PY'
+import json, pathlib, sys
+
+list_file, pkg_file, rec_file = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3])
+deps = {}
+if pkg_file.is_file():
+    try:
+        deps = (json.loads(pkg_file.read_text("utf-8")).get("dependencies")) or {}
+    except Exception:
+        deps = {}
+
+recorded = set()
+if rec_file.is_file():
+    recorded = {ln.strip() for ln in rec_file.read_text("utf-8").splitlines() if ln.strip()}
+rec_changed = False
+
+for raw in list_file.read_text("utf-8").splitlines():
+    spec = raw.strip()
+    if not spec or "@" not in spec[1:]:
         continue
-    fi
-    if [ -n "$have_ver" ]; then
-        echo "[dsh-web] 声明履约升级 ${name} ${have_ver} → ${spec}" >&2
-    else
-        echo "[dsh-web] 声明履约安装 ${spec}" >&2
-    fi
-    if dsh plugin --profile web add -w "$spec" >/tmp/fulfill-add.log 2>&1; then
-        grep -qxF "$name" "$RECORD" || echo "$name" >> "$RECORD"
-    elif grep -qE "ERR_PNPM_TARBALL_INTEGRITY|ERR_PNPM_OUTDATED_LOCKFILE|ERR_PNPM_LOCKFILE" /tmp/fulfill-add.log 2>/dev/null; then
-        echo "[dsh-web] 检测到 ${spec} 缓存完整性冲突，清理 pnpm 缓存后立即重试" >&2
-        purge_pnpm_caches
-        if dsh plugin --profile web add -w "$spec" >/tmp/fulfill-add.log 2>&1; then
-            grep -qxF "$name" "$RECORD" || echo "$name" >> "$RECORD"
+    at_idx = spec.rfind("@")
+    name, ver = spec[:at_idx], spec[at_idx + 1 :]
+    raw_have = str(deps.get(name, ""))
+    have_ver = "" if raw_have.startswith("file:") else raw_have.lstrip("^~")
+    if have_ver == ver:
+        if name not in recorded:
+            recorded.add(name)
+            rec_changed = True
+        continue
+    print(f"{spec}\t{have_ver}")
+
+if rec_changed:
+    rec_file.write_text("\n".join(sorted(recorded)) + ("\n" if recorded else ""), "utf-8")
+PY
+
+if [ -s "$TO_ADD_FILE" ]; then
+    BATCH_SPECS=""
+    while IFS=$'\t' read -r spec have_ver; do
+        [ -n "$spec" ] || continue
+        name="${spec%@*}"
+        if [ -n "$have_ver" ]; then
+            echo "[dsh-web] 声明履约升级 ${name} ${have_ver} → ${spec}" >&2
         else
-            ADD_FAILED=1
-            echo "[dsh-web] 声明履约 ${spec} 重试仍失败（跳过，下次启动重试）" >&2
+            echo "[dsh-web] 声明履约安装 ${spec}" >&2
         fi
+        BATCH_SPECS="${BATCH_SPECS:+$BATCH_SPECS }${spec}"
+    done < "$TO_ADD_FILE"
+
+    # shellcheck disable=SC2086
+    if [ -n "$BATCH_SPECS" ] && dsh plugin --profile web add -w $BATCH_SPECS >/tmp/fulfill-add.log 2>&1; then
+        while IFS=$'\t' read -r spec _; do
+            [ -n "$spec" ] || continue
+            name="${spec%@*}"
+            grep -qxF "$name" "$RECORD" || echo "$name" >> "$RECORD"
+        done < "$TO_ADD_FILE"
     else
-        ADD_FAILED=1
-        echo "[dsh-web] 声明履约 ${spec} 失败（跳过，下次启动重试）" >&2
+        if grep -qE "ERR_PNPM_TARBALL_INTEGRITY|ERR_PNPM_OUTDATED_LOCKFILE|ERR_PNPM_LOCKFILE" /tmp/fulfill-add.log 2>/dev/null; then
+            echo "[dsh-web] 检测到批量安装缓存完整性冲突，清理 pnpm 缓存后逐项重试" >&2
+            purge_pnpm_caches
+        fi
+        while IFS=$'\t' read -r spec _; do
+            [ -n "$spec" ] || continue
+            name="${spec%@*}"
+            if dsh plugin --profile web add -w "$spec" >/tmp/fulfill-add.log 2>&1; then
+                grep -qxF "$name" "$RECORD" || echo "$name" >> "$RECORD"
+            else
+                ADD_FAILED=1
+                echo "[dsh-web] 声明履约 ${spec} 失败（跳过，下次启动重试）" >&2
+            fi
+        done < "$TO_ADD_FILE"
     fi
-done < "$LIST"
+fi
+rm -f "$TO_ADD_FILE"
 
 if [ "$ADD_FAILED" -eq 0 ] && [ -n "$CURRENT_BUNDLE_SHA" ]; then
     printf '%s\n' "$CURRENT_BUNDLE_SHA" > "$BUNDLE_STAMP"

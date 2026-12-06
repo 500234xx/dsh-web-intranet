@@ -571,6 +571,10 @@ class Handler(BaseHTTPRequestHandler):
             res_code, res_obj = self._reset_instance_plugins(body)
             self._json(res_code, res_obj)
             return
+        if parsed.path == "/instances/prewarm":
+            res_code, res_obj = self._prewarm_instances(body)
+            self._json(res_code, res_obj)
+            return
         self.send_response(404); self.end_headers()
 
     def _core_service_logs(self, svc: str, tail: int) -> tuple[int, dict]:
@@ -1298,7 +1302,108 @@ class Handler(BaseHTTPRequestHandler):
                 for user, val in ex.map(_one, targets):
                     if val:
                         out[user] = val
-        return {"stats": out}
+        return {"stats": out, "host_memory": _host_memory_summary()}
+
+    def _prewarm_instances(self, body: dict) -> tuple[int, dict]:
+        """按需将已获准入成员的个人工作台实例在后台静默预热拉起（自动遵守宿主机可用内存水位与最大预热数上限）。"""
+        raw_users = body.get("usernames") or []
+        if not isinstance(raw_users, list):
+            return 400, {"error": "usernames must be a list"}
+        clean_users = [
+            str(u).strip()
+            for u in raw_users
+            if str(u).strip() and _USERNAME_RE.fullmatch(str(u).strip())
+        ]
+        try:
+            max_inst = max(0, min(int(body.get("max_instances") or os.environ.get("DSH_PREWARM_MAX_INSTANCES", "12") or 12), 200))
+        except (TypeError, ValueError):
+            max_inst = 12
+        try:
+            min_free_pct = max(5.0, min(float(body.get("min_free_mem_pct") or os.environ.get("DSH_PREWARM_MIN_FREE_MEM_PCT", "20") or 20), 90.0))
+        except (TypeError, ValueError):
+            min_free_pct = 20.0
+
+        host_mem = _host_memory_summary()
+        avail_pct = host_mem.get("available_pct")
+        if isinstance(avail_pct, (int, float)) and avail_pct < min_free_pct:
+            return 200, {
+                "ok": True,
+                "spawned": [],
+                "skipped_reason": "low_memory",
+                "host_memory": host_mem,
+            }
+
+        running_users: set[str] = set()
+        for _, cli in _worker_docker_clients():
+            try:
+                for c in cli.containers.list():
+                    nm = c.name or ""
+                    if nm.startswith("dsh-web-") and not (c.labels or {}).get("com.docker.compose.container-number"):
+                        running_users.add(nm.removeprefix("dsh-web-"))
+            except Exception:
+                continue
+
+        if max_inst > 0 and len(running_users) >= max_inst:
+            return 200, {
+                "ok": True,
+                "spawned": [],
+                "running_count": len(running_users),
+                "skipped_reason": "pool_full",
+                "host_memory": host_mem,
+            }
+
+        to_spawn: list[str] = []
+        for u in clean_users:
+            if u in running_users:
+                continue
+            if max_inst > 0 and (len(running_users) + len(to_spawn)) >= max_inst:
+                break
+            to_spawn.append(u)
+
+        def _bg_warm(targets: list[str]) -> None:
+            for u in targets:
+                mem_now = _host_memory_summary()
+                ap = mem_now.get("available_pct")
+                if isinstance(ap, (int, float)) and ap < min_free_pct:
+                    break
+                q_u = urllib.parse.quote(u, safe="")
+                code = _hub_post(f"/users/{q_u}/server")
+                print(f"[guardian] 热实例池后台预热 {u} -> HTTP {code}", flush=True)
+                time.sleep(2.0)
+
+        if to_spawn:
+            threading.Thread(target=_bg_warm, args=(to_spawn,), daemon=True).start()
+
+        return 200, {
+            "ok": True,
+            "queued": to_spawn,
+            "running_count": len(running_users),
+            "host_memory": host_mem,
+        }
+
+
+def _host_memory_summary() -> dict:
+    """读取当前节点 /proc/meminfo 内存水位，为热实例预热池提供免超卖保护。"""
+    try:
+        total_kb = 0
+        avail_kb = 0
+        with open("/proc/meminfo", encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("MemTotal:"):
+                    total_kb = int(line.split()[1])
+                elif line.startswith("MemAvailable:"):
+                    avail_kb = int(line.split()[1])
+                if total_kb and avail_kb:
+                    break
+        if total_kb > 0:
+            return {
+                "total_mb": round(total_kb / 1024.0, 1),
+                "available_mb": round(avail_kb / 1024.0, 1),
+                "available_pct": round((avail_kb / total_kb) * 100.0, 1),
+            }
+    except Exception:
+        pass
+    return {}
 
 
 def main():

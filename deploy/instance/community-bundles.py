@@ -20,7 +20,7 @@
    - 为 @showin2333/dsh-plugin-share-image 移除官方鲸鱼与 HARNESS 字标，统一替换为「渝电小信」青衡品牌印记（#006b5b）；
    - 为 meow-memory 预置中文提示包（promptLang: 'zh'）与敏感凭据拒记红线（privacy.enabled: true），屏蔽暴露容器路径与引导手改配置的首次通知及无效设置轮询；
    - 为 gongwen-skill 阻断野生「公文写作模式（gongwen-writing）」预设注入、收敛职责边界提示词，并全量离线化公网 DoH/GitHub 字体/PyPI/政务搜索与网页核验请求；
-   - 为 dsh-ppt-master-wrapper 清洗全部示例公网 URL，确保纯内网离线零外部引用；
+   - 为 gongwen-skill 剥离前端弹窗、清零公网注册/激活接口，并统一使用通用离线公网 URL 清洗规则保障纯内网零外部引用；
    - 为社区插件浏览器端 client.js 执行 esbuild --target=chrome88 语法降级（跳过已降级或纯宿主包），兼容国网安全浏览器；
    - 为 dsh-mask 默认覆盖消息与工具结果双面脱敏（scope: [messages, tools]）并将脱敏还原目录绑定至个人工作空间受控子目录；
    - 对顶层社区插件确保 dsh.kind = "plugin"（绝不设 appKind = "business-app"），黄金前端包剥离 dsh 字段；
@@ -790,6 +790,8 @@ function __obReadRawBody(request, maxBytes = __OB_BUFFER_MAX_BYTES) {
     request.on("error", (err) => reject(err));
   });
 }
+const __OB_PAGE_EXTS = new Set([".pdf", ".ofd", ".doc", ".xls", ".ppt"]);
+const __OB_PAGE_ROOT = __obPath.join(__OB_BUFFER_ROOT, "pages");
 async function __obPruneBuffers() {
   const now = Date.now();
   for (const [id, entry] of __obBuffers.entries()) {
@@ -816,13 +818,24 @@ async function __obPruneBuffers() {
       await __obFsp.rm(evicted.dir, { recursive: true, force: true }).catch(() => {});
     }
   }
-}
-async function __obBufferOpen(service, rawBuf, rawName, editable) {
-  if (!Buffer.isBuffer(rawBuf) || rawBuf.length < 4) {
-    throw new UniverError("文稿字节内容为空或格式无效", "INVALID_REQUEST");
+  if (__obFs.existsSync(__OB_PAGE_ROOT)) {
+    const pageDirs = await __obFsp.readdir(__OB_PAGE_ROOT).catch(() => []);
+    for (const name of pageDirs) {
+      const subDir = __obPath.join(__OB_PAGE_ROOT, name);
+      const st = await __obFsp.stat(subDir).catch(() => null);
+      if (st && st.isDirectory() && now - st.mtimeMs > __OB_BUFFER_TTL_MS) {
+        await __obFsp.rm(subDir, { recursive: true, force: true }).catch(() => {});
+      }
+    }
   }
+}
+async function __obBufferOpen(service, rawBuf, rawName, editable, sheetHint, rangeHint) {
   const safeName = (__obPath.basename(String(rawName || "文稿.docx")).replace(/[\r\n\0/\\]+/g, "_").trim()) || "文稿.docx";
   const ext = __OB_EXTS.has(__obExt(safeName)) ? __obExt(safeName) : ".docx";
+  const minBytes = ext === ".csv" || ext === ".tsv" ? 1 : 4;
+  if (!Buffer.isBuffer(rawBuf) || rawBuf.length < minBytes) {
+    throw new UniverError("文稿字节内容为空或格式无效", "INVALID_REQUEST");
+  }
   if ((ext === ".docx" || ext === ".xlsx" || ext === ".pptx") && (rawBuf[0] !== 0x50 || rawBuf[1] !== 0x4b)) {
     throw new UniverError("Office 文稿字节头校验未通过（非有效 OOXML 包）", "INVALID_REQUEST");
   }
@@ -873,7 +886,11 @@ async function __obBufferOpen(service, rawBuf, rawName, editable) {
     };
     __obBuffers.set(bufferId, entry);
     __obBufferShadowIndex.add(shadowPath);
-    const viewerUrl = `${VIEWER_BASE}/?file=${encodeURIComponent(fileKeyOf(shadowPath))}&mode=embedded&scope=trunk&editable=${allowEdit ? "true" : "false"}&unit=${encodeURIComponent(unit.unitId)}&sessionId=__buffer__&title=${encodeURIComponent(safeName)}`;
+    let viewerUrl = `${VIEWER_BASE}/?file=${encodeURIComponent(fileKeyOf(shadowPath))}&mode=embedded&scope=trunk&editable=${allowEdit ? "true" : "false"}&unit=${encodeURIComponent(unit.unitId)}&sessionId=__buffer__&title=${encodeURIComponent(safeName)}`;
+    const cleanSheet = String(sheetHint || "").trim();
+    const cleanRange = String(rangeHint || "").trim();
+    if (cleanSheet) viewerUrl += `&sheet=${encodeURIComponent(cleanSheet)}`;
+    if (cleanRange) viewerUrl += `&range=${encodeURIComponent(cleanRange)}`;
     return {
       ok: true,
       bufferId,
@@ -888,6 +905,86 @@ async function __obBufferOpen(service, rawBuf, rawName, editable) {
     await __obFsp.rm(dir, { recursive: true, force: true }).catch(() => {});
     throw err;
   }
+}
+async function __obBufferPages(rawBuf, rawName) {
+  if (!Buffer.isBuffer(rawBuf) || rawBuf.length < 4) {
+    throw new UniverError("版式预览字节内容为空或格式无效", "INVALID_REQUEST");
+  }
+  await __obPruneBuffers();
+  const safeName = (__obPath.basename(String(rawName || "原件.pdf")).replace(/[\r\n\0/\\]+/g, "_").trim()) || "原件.pdf";
+  const ext = __obExt(safeName);
+  if (!__OB_PAGE_EXTS.has(ext)) {
+    throw new UniverError("仅支持对 .pdf / .ofd / .doc / .xls / .ppt 执行高清页图预览", "INVALID_REQUEST");
+  }
+  const cacheKey = __obCrypto.createHash("sha256").update(`v1:${ext}\0`).update(rawBuf).digest("hex").slice(0, 24);
+  const cacheDir = __obPath.join(__OB_PAGE_ROOT, cacheKey);
+  await __obFsp.mkdir(cacheDir, { recursive: true, mode: 0o700 });
+  const manifestPath = __obPath.join(cacheDir, "manifest.json");
+  const cachedManifest = await __obReadJson(manifestPath);
+  if (cachedManifest && Array.isArray(cachedManifest.pages) && cachedManifest.pages.length > 0) {
+    let allPresent = true;
+    for (const p of cachedManifest.pages) {
+      const pngPath = __obPath.join(cacheDir, `page-${String(p.page).padStart(4, "0")}.png`);
+      if (!__obFs.existsSync(pngPath)) {
+        allPresent = false;
+        break;
+      }
+    }
+    if (allPresent) {
+      return { ok: true, cacheKey, pageCount: Number(cachedManifest.pageCount) || cachedManifest.pages.length, pages: cachedManifest.pages, cached: true };
+    }
+  }
+  const openBase = String(process.env.DSH_OPEN_API_URL || "http://127.0.0.1:18935/api/open/v1").replace(/\/+$/, "");
+  const convResp = await fetch(`${openBase}/doc/convert`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      filename: safeName,
+      content_base64: rawBuf.toString("base64"),
+      target_format: "png_pages",
+      response_mode: "json",
+      dpi: 168,
+    }),
+    signal: AbortSignal.timeout(90000),
+  });
+  const convData = await convResp.json().catch(() => ({}));
+  if (!convResp.ok || !convData || convData.ok === false || !Array.isArray(convData.pages) || convData.pages.length === 0) {
+    throw new UniverError((convData && convData.error) || `公共文档版式渲染服务返回 HTTP ${convResp.status}`, "INVALID_REQUEST");
+  }
+  const pagesMeta = [];
+  for (const item of convData.pages) {
+    const pageNo = Number(item.page) || pagesMeta.length + 1;
+    const pngBytes = Buffer.from(String(item.content_base64 || ""), "base64");
+    if (!pngBytes.length) continue;
+    const finalPng = __obPath.join(cacheDir, `page-${String(pageNo).padStart(4, "0")}.png`);
+    const tmpPng = `${finalPng}.${process.pid}.${Date.now()}.tmp`;
+    await __obFsp.writeFile(tmpPng, pngBytes, { mode: 0o600 });
+    await __obFsp.rename(tmpPng, finalPng);
+    pagesMeta.push({ page: pageNo, width: Number(item.width) || 1240, height: Number(item.height) || 1754 });
+  }
+  if (!pagesMeta.length) {
+    throw new UniverError("文档未能生成有效预览页面", "INVALID_REQUEST");
+  }
+  const pageCount = Number(convData.page_count) || pagesMeta.length;
+  await __obWriteJsonAtomic(manifestPath, { pageCount, pages: pagesMeta });
+  return { ok: true, cacheKey, pageCount, pages: pagesMeta, cached: false };
+}
+async function __obReadBufferPagePng(rawKey, rawPage) {
+  const key = String(rawKey || "").trim().toLowerCase();
+  const pageNo = Number.parseInt(String(rawPage || ""), 10);
+  if (!/^[0-9a-f]{24}$/.test(key) || !Number.isInteger(pageNo) || pageNo < 1 || pageNo > 999) {
+    throw new UniverError("预览页图参数不合法", "INVALID_REQUEST");
+  }
+  const cacheDir = __obPath.resolve(__OB_PAGE_ROOT, key);
+  const pngPath = __obPath.resolve(cacheDir, `page-${String(pageNo).padStart(4, "0")}.png`);
+  if (__obPath.dirname(pngPath) !== cacheDir) {
+    throw new UniverError("预览页图路径越界", "INVALID_FILE_PATH");
+  }
+  const bytes = await __obFsp.readFile(pngPath).catch(() => null);
+  if (!bytes || !bytes.length) {
+    throw new UniverError("预览页图不存在或已过期", "INVALID_FILE_PATH");
+  }
+  return bytes;
 }
 async function __obBufferState(service, bufferId) {
   const entry = __obBuffers.get(String(bufferId || ""));
@@ -1236,15 +1333,44 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
                 "        let rawBuf;\n"
                 '        let nameParam = url.searchParams.get("name") || "文稿.docx";\n'
                 '        let editableParam = url.searchParams.get("editable") !== "false" && url.searchParams.get("editable") !== "0";\n'
+                '        let sheetParam = url.searchParams.get("sheet") || "";\n'
+                '        let rangeParam = url.searchParams.get("range") || "";\n'
                 '        if (ct.includes("application/json")) {\n'
                 "          const parsed = JSON.parse((await __obReadRawBody(request)).toString(\"utf8\") || \"{}\");\n"
                 '          rawBuf = Buffer.from(String(parsed?.base64 || ""), "base64");\n'
                 "          if (parsed?.name) nameParam = String(parsed.name);\n"
                 '          if (typeof parsed?.editable === "boolean") editableParam = parsed.editable;\n'
+                "          if (parsed?.sheet) sheetParam = String(parsed.sheet);\n"
+                "          if (parsed?.range) rangeParam = String(parsed.range);\n"
                 "        } else {\n"
                 "          rawBuf = await __obReadRawBody(request);\n"
                 "        }\n"
-                "        sendJson(response, 200, await __obBufferOpen(service, rawBuf, nameParam, editableParam));\n"
+                "        sendJson(response, 200, await __obBufferOpen(service, rawBuf, nameParam, editableParam, sheetParam, rangeParam));\n"
+                "        return;\n"
+                "      }\n"
+                '      if (request.method === "POST" && url.pathname === "/univer-api/buffer-pages") {\n'
+                '        const ct = String(request.headers["content-type"] || "").toLowerCase();\n'
+                "        let rawBuf;\n"
+                '        let nameParam = url.searchParams.get("name") || "原件.pdf";\n'
+                '        if (ct.includes("application/json")) {\n'
+                "          const parsed = JSON.parse((await __obReadRawBody(request)).toString(\"utf8\") || \"{}\");\n"
+                '          rawBuf = Buffer.from(String(parsed?.base64 || ""), "base64");\n'
+                "          if (parsed?.name) nameParam = String(parsed.name);\n"
+                "        } else {\n"
+                "          rawBuf = await __obReadRawBody(request);\n"
+                "        }\n"
+                "        sendJson(response, 200, await __obBufferPages(rawBuf, nameParam));\n"
+                "        return;\n"
+                "      }\n"
+                '      if (request.method === "GET" && url.pathname === "/univer-api/buffer-page-image") {\n'
+                '        const pngBytes = await __obReadBufferPagePng(url.searchParams.get("key"), url.searchParams.get("page"));\n'
+                "        response.writeHead(200, {\n"
+                '          "content-type": "image/png",\n'
+                '          "cache-control": "private, max-age=3600",\n'
+                '          "x-content-type-options": "nosniff",\n'
+                '          "content-length": String(pngBytes.length),\n'
+                "        });\n"
+                "        response.end(pngBytes);\n"
                 "        return;\n"
                 "      }\n"
                 '      if (request.method === "GET" && url.pathname === "/univer-api/buffer-state") {\n'
@@ -1306,11 +1432,16 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
       const [busyAction, setBusyAction] = React.useState(null);
       const [legacyConvertErr, setLegacyConvertErr] = React.useState("");
       const [iframeLoaded, setIframeLoaded] = React.useState(false);
+      const [pageBundle, setPageBundle] = React.useState(null);
+      const [pageErr, setPageErr] = React.useState("");
+      const [pageZoom, setPageZoom] = React.useState(100);
       const rawPathStr = String(props.path || "");
       const legacyMatch = rawPathStr.match(/\\.(doc|xls|ppt)$/i);
       const isLegacyOffice = Boolean(legacyMatch);
+      const isOfdDoc = /\\.ofd$/i.test(rawPathStr);
+      const isPageRenderDoc = isLegacyOffice || isOfdDoc;
       const legacyTargetExt = legacyMatch ? "." + legacyMatch[1].toLowerCase() + "x" : "";
-      const observation = useUniverStates(isLegacyOffice ? [] : [props.path], props.sessionId)[props.path];
+      const observation = useUniverStates(isPageRenderDoc ? [] : [props.path], props.sessionId)[props.path];
       const bridge = observation?.state?.officeBridge ?? null;
       const readOnlyPreview = typeof sessionStorage !== "undefined" && sessionStorage.getItem("dsh-office-open-mode") === "readonly";
       const baseTarget = reloadOverrideUrl ?? observation?.state?.viewerUrl ?? void 0;
@@ -1322,12 +1453,39 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
       }, [props.path, props.sessionId]);
       React.useEffect(() => {
         setIframeLoaded(false);
-      }, [isLegacyOffice, rawPathStr, url]);
-      if (isLegacyOffice) {
+      }, [isPageRenderDoc, rawPathStr, url]);
+      React.useEffect(() => {
+        if (!isPageRenderDoc || !rawPathStr) {
+          setPageBundle(null);
+          setPageErr("");
+          return;
+        }
+        let cancelled = false;
+        setPageBundle(null);
+        setPageErr("");
+        setPageZoom(100);
         const jhp = (typeof window !== "undefined" && window.location && (window.location.pathname.match(/^\\/user\\/[^/]+/) || [""])[0]) || "";
-        const pdfSrc = `${jhp}/api/dsh-web-library/legacy-preview-pdf?path=${encodeURIComponent(rawPathStr)}`;
+        fetch(`${window.location.origin}${jhp}/api/dsh-web-library/preview-pages?path=${encodeURIComponent(rawPathStr)}`, { credentials: "same-origin" })
+          .then((r) => r.json().then((d) => ({ ok: r.ok, d })).catch(() => ({ ok: false, d: {} })))
+          .then(({ ok, d }) => {
+            if (cancelled) return;
+            if (!ok || !d || d.ok === false || !Array.isArray(d.pages) || !d.cacheKey) {
+              setPageErr((d && (d.error || d.message)) || "生成高清版式页图失败");
+              return;
+            }
+            setPageBundle({ cacheKey: String(d.cacheKey), pageCount: Number(d.pageCount) || d.pages.length, pages: d.pages });
+          })
+          .catch((e) => {
+            if (!cancelled) setPageErr((e && e.message) || "生成高清版式页图失败");
+          });
+        return () => {
+          cancelled = true;
+        };
+      }, [isPageRenderDoc, rawPathStr]);
+      if (isPageRenderDoc) {
+        const jhp = (typeof window !== "undefined" && window.location && (window.location.pathname.match(/^\\/user\\/[^/]+/) || [""])[0]) || "";
         const handleConvertModern = async () => {
-          if (busyAction) return;
+          if (busyAction || !isLegacyOffice) return;
           setBusyAction("convert");
           setLegacyConvertErr("");
           try {
@@ -1350,6 +1508,11 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
             setBusyAction(null);
           }
         };
+        const barTitle = legacyConvertErr
+          ? "转换失败：" + legacyConvertErr
+          : isOfdDoc
+            ? "电子公文 / 数电发票高保真版式预览（保留红头与签章）"
+            : "旧版 97-2003 原件只读高保真预览（原文件零改动防篡改）";
         return React.createElement(
           "div",
           { className: "uvf_fileView", "data-surface": props.surface },
@@ -1360,40 +1523,61 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
               "div",
               { className: "uvf_officeStatus" },
               React.createElement("span", { className: legacyConvertErr ? "uvf_obDot uvf_obDot_err" : "uvf_obDot uvf_obDot_ok" }),
-              React.createElement(
-                "span",
-                { className: "uvf_officeStatusText" },
-                legacyConvertErr
-                  ? "转换失败：" + legacyConvertErr
-                  : "旧版 97-2003 原件只读高保真预览（原文件零改动防篡改）"
-              )
+              React.createElement("span", { className: "uvf_officeStatusText" }, barTitle)
             ),
             React.createElement(
               "div",
               { className: "uvf_officeActions" },
-              React.createElement(
-                "button",
-                {
-                  type: "button",
-                  className: "uvf_officeActBtn uvf_officeActBtn_primary",
-                  "data-testid": "legacy-convert-modern-btn",
-                  onClick: handleConvertModern,
-                  disabled: busyAction !== null,
-                  title: "在同目录生成可编辑新版副本并在 Univer 在线编辑（原件保持不变）",
-                },
-                busyAction === "convert" ? "正在转换..." : `转为可编辑新版（${legacyTargetExt}）`
-              )
+              pageBundle
+                ? React.createElement(
+                    React.Fragment,
+                    null,
+                    React.createElement("span", { className: "uvf_pageCountMeta" }, `共 ${pageBundle.pageCount} 页`),
+                    React.createElement("button", { type: "button", className: "uvf_officeActBtn", disabled: pageZoom <= 60, onClick: () => setPageZoom((z) => Math.max(60, z - 20)) }, "缩小"),
+                    React.createElement("button", { type: "button", className: "uvf_officeActBtn", onClick: () => setPageZoom(100) }, `${pageZoom}%`),
+                    React.createElement("button", { type: "button", className: "uvf_officeActBtn", disabled: pageZoom >= 200, onClick: () => setPageZoom((z) => Math.min(200, z + 20)) }, "放大")
+                  )
+                : null,
+              isLegacyOffice
+                ? React.createElement(
+                    "button",
+                    {
+                      type: "button",
+                      className: "uvf_officeActBtn uvf_officeActBtn_primary",
+                      "data-testid": "legacy-convert-modern-btn",
+                      onClick: handleConvertModern,
+                      disabled: busyAction !== null,
+                      title: "在同目录生成可编辑新版副本并在 Univer 在线编辑（原件保持不变）",
+                    },
+                    busyAction === "convert" ? "正在转换..." : `转为可编辑新版（${legacyTargetExt}）`
+                  )
+                : null
             )
           ),
           React.createElement(
             "div",
-            { className: "uvf_viewerShell" },
-            React.createElement("iframe", {
-              className: iframeLoaded ? "uvf_frame uvf_frame_ready" : "uvf_frame uvf_frame_loading",
-              src: pdfSrc,
-              title: props.title,
-              onLoad: () => setIframeLoaded(true),
-            })
+            { className: "uvf_viewerShell uvf_pageScrollShell" },
+            pageErr
+              ? React.createElement("div", { className: "uvf_note" }, pageErr)
+              : !pageBundle
+                ? React.createElement("div", { className: "uvf_note" }, "正在生成高清版式页图…")
+                : React.createElement(
+                    "div",
+                    { className: "uvf_pageStack", "data-testid": "univer-sidebar-page-cards" },
+                    pageBundle.pages.map((p) =>
+                      React.createElement(
+                        "figure",
+                        { key: p.page, className: "uvf_pageCard", style: { width: `min(100%, ${Math.round(760 * (pageZoom / 100))}px)` } },
+                        React.createElement("img", {
+                          className: "uvf_pageImg",
+                          src: `${jhp}/api/dsh-web-library/preview-page-image?key=${encodeURIComponent(pageBundle.cacheKey)}&page=${p.page}`,
+                          alt: `第 ${p.page} 页`,
+                          loading: p.page <= 2 ? "eager" : "lazy",
+                        }),
+                        React.createElement("figcaption", { className: "uvf_pageNo" }, `第 ${p.page} / ${pageBundle.pageCount} 页`)
+                      )
+                    )
+                  )
           )
         );
       }
@@ -1530,6 +1714,12 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
         ".uvf_fileView .uvf_frame{flex:1;width:100%;height:100%;border:0;transition:opacity 180ms ease}"
         ".uvf_fileView .uvf_frame_loading{opacity:0.04}"
         ".uvf_fileView .uvf_frame_ready{opacity:1}"
+        ".uvf_pageCountMeta{font-size:12px;color:var(--dsw-alias-label-secondary,#566174);margin-right:2px}"
+        ".uvf_pageScrollShell{overflow-y:auto;padding:16px}"
+        ".uvf_pageStack{display:flex;flex-direction:column;align-items:center;gap:14px;width:100%}"
+        ".uvf_pageCard{margin:0;background:#fff;border:1px solid var(--dsw-alias-border-l2,#dfe3eb);border-radius:8px;overflow:hidden;box-shadow:0 2px 8px rgba(15,23,42,0.06)}"
+        ".uvf_pageImg{display:block;width:100%;height:auto}"
+        ".uvf_pageNo{padding:6px 12px;text-align:center;font-size:11px;color:var(--dsw-alias-label-secondary,#566174);background:var(--dsw-alias-bg-layer-1,#f6f8f7);border-top:1px solid var(--dsw-alias-border-l2,#dfe3eb)}"
     )
 
     def _patch_univer_client(src: str) -> str:
@@ -1545,11 +1735,11 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
             )
         out = out.replace(
             'patterns: ["*.univer"]',
-            'patterns: ["*.univer", "*.xlsx", "*.csv", "*.tsv", "*.docx", "*.pptx", "*.doc", "*.xls", "*.ppt", "*.XLSX", "*.CSV", "*.TSV", "*.DOCX", "*.PPTX", "*.DOC", "*.XLS", "*.PPT"]',
+            'patterns: ["*.univer", "*.xlsx", "*.csv", "*.tsv", "*.docx", "*.pptx", "*.doc", "*.xls", "*.ppt", "*.ofd", "*.XLSX", "*.CSV", "*.TSV", "*.DOCX", "*.PPTX", "*.DOC", "*.XLS", "*.PPT", "*.OFD"]',
         )
         out = out.replace(
             'exts: ["univer"]',
-            'exts: ["univer", "xlsx", "csv", "tsv", "docx", "pptx", "doc", "xls", "ppt"]',
+            'exts: ["univer", "xlsx", "csv", "tsv", "docx", "pptx", "doc", "xls", "ppt", "ofd"]',
         )
         out = out.replace(
             "window.setInterval(() => void poll(), 900)",
@@ -1613,6 +1803,20 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
         '</div></div></div>'
     )
 
+    _UNIVER_ANCHOR_SCRIPT = (
+        '<script id="uvf-anchor-jump">(function(){try{'
+        'var q=new URLSearchParams(location.search),sh=(q.get("sheet")||"").trim(),rg=(q.get("range")||"").trim();'
+        'if(!sh&&!rg)return;var n=0,t=setInterval(function(){n++;var api=window.univerAPI,wb=api&&api.getActiveWorkbook&&api.getActiveWorkbook();'
+        'if(!wb){if(n>50)clearInterval(t);return;}clearInterval(t);try{'
+        'var s=null;if(sh){s=(wb.getSheetByName&&wb.getSheetByName(sh))||null;'
+        'if(!s&&wb.getSheets){var arr=wb.getSheets()||[],lo=sh.toLowerCase();for(var i=0;i<arr.length;i++){var nm=String((arr[i].getSheetName&&arr[i].getSheetName())||"");if(nm===sh||nm.toLowerCase()===lo){s=arr[i];break;}}'
+        'if(!s&&/^\\d+$/.test(sh)){var idx=parseInt(sh,10);s=arr[idx-1]||arr[idx]||null;}}'
+        'if(s&&wb.setActiveSheet)wb.setActiveSheet(s);else if(s&&s.activate)s.activate();}'
+        'var act=(wb.getActiveSheet&&wb.getActiveSheet())||s;if(act&&rg){var cr=rg.indexOf("!")>=0?rg.split("!").pop():rg;'
+        'var r=act.getRange&&act.getRange(cr);if(r){if(r.activate)r.activate();if(act.scrollToCell&&r.getRow)act.scrollToCell(Math.max(0,r.getRow()-2),Math.max(0,r.getColumn()-1));}}'
+        '}catch(_e){}},150);}catch(_e2){}})();</script>'
+    )
+
     def _patch_univer_viewer_html(src: str) -> str:
         out = src.replace('"/univer-viewer/assets/', '"./assets/')
         if "__DSH_COMPAT_URL__" not in out and "/dsh-compat/polyfill.js" not in out:
@@ -1628,6 +1832,8 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
             out = out.replace("</head>", f"  {font_link}\n</head>", 1)
         if "uvf-boot-skel" not in out and '<div id="app"></div>' in out:
             out = out.replace('<div id="app"></div>', _UNIVER_VIEWER_BOOT_SKELETON, 1)
+        if "uvf-anchor-jump" not in out and "</body>" in out:
+            out = out.replace("</body>", f"  {_UNIVER_ANCHOR_SCRIPT}\n</body>", 1)
         return out
 
     _patch_text_file(
@@ -3226,8 +3432,8 @@ _ALLOWED_OFFLINE_URL_HOSTS = (
 _PUBLIC_URL_RE = re.compile(r"https?://([a-zA-Z0-9.-]+)(?::\d+)?(?:/[^\s\"'`<>)\]]*)?")
 
 
-def _patch_ppt_master_wrapper(pkg_dir: Path) -> None:
-    """清洗 dsh-ppt-master-wrapper 内置模板、技能文档与脚本中的全部示例公网 URL，确保 100% 纯离线合规。"""
+def _scrub_public_urls_in_package(pkg_dir: Path) -> None:
+    """清洗声明 neutralize_public_net 的社区插件内全部示例公网 URL，确保 100% 纯离线合规。"""
     text_exts = {
         ".md",
         ".markdown",
@@ -3413,10 +3619,8 @@ def sanitize_package_files(pkg_dir: Path, pkg_name: str = "") -> None:
     spec_rules = (COMMUNITY_PLUGIN_SPECS.get(pkg_name) or {}).get("sanitize") or {}
     if pkg_name == "gongwen-skill":
         _patch_gongwen_skill(pkg_dir)
-    elif pkg_name == "dsh-ppt-master-wrapper":
-        _patch_ppt_master_wrapper(pkg_dir)
     elif spec_rules.get("neutralize_public_net"):
-        _patch_ppt_master_wrapper(pkg_dir)
+        _scrub_public_urls_in_package(pkg_dir)
 
     downlevel_plugin_client_js(pkg_dir, pkg_meta)
 

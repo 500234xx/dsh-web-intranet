@@ -85,6 +85,7 @@ __export(src_exports, {
   fillComposerInput: () => fillComposerInput,
   fmtTime: () => fmtTime,
   formatBytes: () => formatBytes,
+  getChartTokens: () => getChartTokens,
   getInspectContext: () => getInspectContext,
   greetingNow: () => greetingNow,
   installSessionWarmBridge: () => installSessionWarmBridge,
@@ -95,6 +96,7 @@ __export(src_exports, {
   openDocumentSidebar: () => openDocumentSidebar,
   peekSwrCache: () => peekSwrCache,
   platformFetch: () => platformFetch,
+  renderOfficeBufferPages: () => renderOfficeBufferPages,
   resolveUniverViewerUrl: () => resolveUniverViewerUrl,
   setInspectContext: () => setInspectContext,
   stripPtcSuffix: () => stripPtcSuffix,
@@ -176,7 +178,10 @@ var ICONS = {
   megaphone: ["m3 11 18-5v12L3 13v-2z", "M11.6 16.8a3 3 0 1 1-5.8-1.6"],
   feedback: ["M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"],
   compass: ["M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z", "m16.24 7.76-2.12 6.36-6.36 2.12 2.12-6.36 6.36-2.12Z"],
-  video: ["m22 8-6 4 6 4V8Z", "M2 6h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z"]
+  video: ["m22 8-6 4 6 4V8Z", "M2 6h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z"],
+  grid: ["M3 3h7v7H3z", "M14 3h7v7h-7z", "M14 14h7v7h-7z", "M3 14h7v7H3z"],
+  code: ["m16 18 6-6-6-6", "m8 6-6 6 6 6"],
+  volume: ["M11 5 6 9H2v6h4l5 4V5Z", "M15.54 8.46a5 5 0 0 1 0 7.07", "M19.07 4.93a10 10 0 0 1 0 14.14"]
 };
 function Icon({ name, size = 16, filled = false, className = "", title, style }) {
   const paths = ICONS[name] || ICONS.info;
@@ -211,6 +216,336 @@ var import_react2 = require("react");
 
 // deploy/instance/ui-kit/src/generatedStyles.js
 var QINGHENG_CSS = '/* 青衡设计系统（Qingheng DS）语义令牌 —— 唯一允许定义色值的文件 */\n:root {\n  --q-top-banner-h: 0px;\n}\n\n:root,\nbody,\n.q-root,\n[data-theme="light"] {\n  --q-gray-0: #FFFFFF;\n  --q-gray-25: #FAFBFB;\n  --q-gray-50: #F5F7F7;\n  --q-gray-100: #EEF1F1;\n  --q-gray-150: #E6EAEA;\n  --q-gray-200: #D9DFDE;\n  --q-gray-300: #C2CAC9;\n  --q-gray-400: #97A2A0;\n  --q-gray-500: #727D7B;\n  --q-gray-600: #566160;\n  --q-gray-700: #3D4746;\n  --q-gray-800: #262E2D;\n  --q-gray-900: #141A19;\n\n  --q-teal-50: #EDF6F4;\n  --q-teal-100: #D3EAE5;\n  --q-teal-300: #7FBFB2;\n  --q-teal-500: #14806E;\n  --q-teal-600: #006B5B;\n  --q-teal-700: #005A4C;\n  --q-teal-800: #00473C;\n\n  --q-red-50: #FDF3F2;\n  --q-red-600: #C8372D;\n  --q-amber-50: #FDF6EA;\n  --q-amber-600: #A8650A;\n\n  /* 三层表面 */\n  --q-bg: var(--dsw-alias-bg-base, #FFFFFF);\n  --q-surface-1: var(--dsw-alias-bg-layer-1, #FAFBFB);\n  --q-surface-2: var(--dsw-alias-bg-layer-2, #F5F7F7);\n  --q-surface-3: var(--dsw-alias-bg-layer-3, #EEF1F1);\n  --q-overlay: #FFFFFF;\n  --q-scrim: rgba(20, 26, 25, 0.32);\n\n  /* 文字灰阶 */\n  --q-text-1: var(--dsw-alias-label-primary, #141A19);\n  --q-text-2: var(--dsw-alias-label-secondary, #566160);\n  --q-text-3: var(--dsw-alias-label-tertiary, #727D7B);\n  --q-text-disabled: #A9B2B0;\n  --q-text-on-brand: #FFFFFF;\n\n  /* 线条 */\n  --q-line: var(--dsw-alias-border-l3, rgba(20, 26, 25, 0.08));\n  --q-line-strong: var(--dsw-alias-border-l2, rgba(20, 26, 25, 0.14));\n\n  /* 品牌与语义 */\n  --q-brand: #006B5B;\n  --q-brand-hover: #005A4C;\n  --q-brand-press: #00473C;\n  --q-brand-subtle: #EDF6F4;\n  --q-brand-text: #006B5B;\n  --q-focus: 0 0 0 3px rgba(0, 107, 91, 0.20);\n\n  --q-danger: #C8372D;\n  --q-danger-subtle: #FDF3F2;\n  --q-warning: #A8650A;\n  --q-warning-subtle: #FDF6EA;\n\n  /* 状态点 */\n  --q-dot-idle: #97A2A0;\n  --q-dot-active: #006B5B;\n  --q-dot-done: #566160;\n  --q-dot-warn: #C98A1A;\n  --q-dot-danger: #C8372D;\n\n  /* 浮层阴影与青衡 2.0 毛玻璃景深令牌 */\n  --q-glass-bg: rgba(255, 255, 255, 0.84);\n  --q-glass-blur: blur(14px);\n  --q-border-luminous: rgba(0, 107, 91, 0.16);\n  --q-glow-ambient: radial-gradient(640px 140px at 14% 0%, rgba(0, 107, 91, 0.07), transparent 72%);\n  --q-shadow-elevated: 0 0 0 1px rgba(20, 26, 25, 0.06), 0 14px 36px -6px rgba(20, 26, 25, 0.12), 0 4px 12px -2px rgba(0, 107, 91, 0.06);\n  --q-shimmer-grad: linear-gradient(90deg, #F5F7F7 0%, #E6ECEB 45%, #F5F7F7 90%);\n  --q-luminous-inset: inset 0 1px 0 rgba(255, 255, 255, 0.72);\n  --q-shadow-seg: 0 1px 3px rgba(20, 26, 25, 0.09);\n  --q-shadow-pop: 0 0 0 1px rgba(20, 26, 25, 0.07), 0 10px 28px rgba(20, 26, 25, 0.10);\n  --q-shadow-drawer: 0 0 0 1px rgba(20, 26, 25, 0.07), -18px 0 44px rgba(20, 26, 25, 0.12);\n  --q-shadow-modal: 0 0 0 1px rgba(20, 26, 25, 0.08), 0 24px 68px rgba(20, 26, 25, 0.18);\n\n  /* 低饱和头像 6 色板 */\n  --q-av-bg-0: #E6F0EE; --q-av-fg-0: #0F5247;\n  --q-av-bg-1: #E8EDF2; --q-av-fg-1: #2C4863;\n  --q-av-bg-2: #F1ECE4; --q-av-fg-2: #634A26;\n  --q-av-bg-3: #EEEAF1; --q-av-fg-3: #4E3B63;\n  --q-av-bg-4: #ECEFE6; --q-av-fg-4: #3F5228;\n  --q-av-bg-5: #EEF0F0; --q-av-fg-5: #3D4746;\n\n  /* 图表色板 */\n  --q-chart-1: #006B5B;\n  --q-chart-2: #4F7A8A;\n  --q-chart-3: #A88A52;\n  --q-chart-4: #7D6A8C;\n  --q-chart-5: #7F8C5A;\n  --q-chart-6: #9DB0AD;\n  --q-chart-grid: rgba(20, 26, 25, 0.06);\n\n  /* 字体与字阶 */\n  --q-font: "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;\n  --q-font-mono: "JetBrains Mono", "SF Mono", Consolas, "Liberation Mono", ui-monospace, monospace;\n\n  --q-fs-caption: 12px;\n  --q-fs-body-sm: 13px;\n  --q-fs-body: 14px;\n  --q-fs-title-sm: 15px;\n  --q-fs-title: 17px;\n  --q-fs-headline: 20px;\n  --q-fs-display: 28px;\n  --q-fs-read: 15px;\n  --q-fs-read-lg: 16px;\n\n  /* 间距与尺寸 */\n  --q-space-1: 4px;\n  --q-space-2: 8px;\n  --q-space-3: 12px;\n  --q-space-4: 16px;\n  --q-space-5: 20px;\n  --q-space-6: 24px;\n  --q-space-8: 32px;\n  --q-space-10: 40px;\n  --q-space-12: 48px;\n  --q-space-16: 64px;\n\n  --q-drawer-s: 480px;\n  --q-drawer-m: 720px;\n  --q-drawer-l: 960px;\n\n  --q-radius-xs: 4px;\n  --q-radius-sm: 6px;\n  --q-radius-md: 8px;\n  --q-radius-lg: 12px;\n\n  --q-ease: cubic-bezier(0.2, 0, 0, 1);\n  --q-dur-1: 120ms;\n  --q-dur-2: 180ms;\n  --q-dur-3: 240ms;\n\n  /* 组件层常用同源语义映射（跟随当前主题自动派发） */\n  --q-canvas: var(--q-bg);\n  --q-surface-0: var(--q-overlay);\n  --q-font-sans: var(--q-font);\n  --q-r-sm: var(--q-radius-sm);\n  --q-r-md: var(--q-radius-md);\n  --q-r-lg: var(--q-radius-lg);\n  --q-r-pill: 999px;\n  --q-warn: var(--q-warning);\n  --q-warn-bg: var(--q-warning-subtle);\n  --q-danger-bg: var(--q-danger-subtle);\n  --q-brand-ink: var(--q-text-on-brand);\n  --q-shadow-card: var(--q-shadow-pop);\n  --q-fs-title-lg: var(--q-fs-headline);\n  --q-lh-title-lg: 28px;\n  --q-lh-title-sm: 22px;\n  --q-dur-fast: var(--q-dur-1);\n  --q-skeleton: var(--q-shimmer-grad);\n  color-scheme: light;\n}\n\n.dark,\nhtml.dark,\nhtml.dark body,\nbody.dark,\n.q-root[data-theme="dark"],\n[data-theme="dark"],\n[data-theme="dark"] body,\n[data-color-scheme="dark"],\n[data-color-scheme="dark"] body,\n[data-color-mode="dark"],\n[data-color-mode="dark"] body,\n[data-ds-theme-source="dark"],\n[data-ds-theme-source="dark"] body,\n[data-ds-dark-theme],\n[data-ds-dark-theme] body,\n:root[data-q-theme="dark"],\n:root[data-q-theme="dark"] body {\n  --q-bg: var(--dsw-alias-bg-base, #111515);\n  --q-surface-1: var(--dsw-alias-bg-layer-1, #161B1B);\n  --q-surface-2: var(--dsw-alias-bg-layer-2, #1C2221);\n  --q-surface-3: var(--dsw-alias-bg-layer-3, #232A29);\n  --q-overlay: #1A1F1F;\n  --q-scrim: rgba(0, 0, 0, 0.56);\n\n  --q-text-1: var(--dsw-alias-label-primary, #E7EBEA);\n  --q-text-2: var(--dsw-alias-label-secondary, #A6AFAD);\n  --q-text-3: var(--dsw-alias-label-tertiary, #7D8785);\n  --q-text-disabled: #566060;\n  --q-text-on-brand: #06201B;\n\n  --q-line: var(--dsw-alias-border-l3, rgba(255, 255, 255, 0.08));\n  --q-line-strong: var(--dsw-alias-border-l2, rgba(255, 255, 255, 0.15));\n\n  --q-brand: #3FB29E;\n  --q-brand-hover: #5CC2B0;\n  --q-brand-press: #2E9886;\n  --q-brand-subtle: rgba(63, 178, 158, 0.14);\n  --q-brand-text: #6CCAB8;\n  --q-focus: 0 0 0 3px rgba(63, 178, 158, 0.32);\n\n  --q-danger: #F0796F;\n  --q-danger-subtle: rgba(240, 121, 111, 0.14);\n  --q-warning: #E2A54A;\n  --q-warning-subtle: rgba(226, 165, 74, 0.14);\n\n  --q-dot-idle: #6B7573;\n  --q-dot-active: #3FB29E;\n  --q-dot-done: #A6AFAD;\n  --q-dot-warn: #E2A54A;\n  --q-dot-danger: #F0796F;\n\n  --q-glass-bg: rgba(24, 30, 30, 0.84);\n  --q-glass-blur: blur(14px);\n  --q-border-luminous: rgba(92, 194, 176, 0.24);\n  --q-glow-ambient: radial-gradient(640px 140px at 14% 0%, rgba(63, 178, 158, 0.14), transparent 72%);\n  --q-shadow-elevated: 0 0 0 1px rgba(255, 255, 255, 0.09), 0 16px 40px -6px rgba(0, 0, 0, 0.54), 0 4px 12px -2px rgba(0, 0, 0, 0.34);\n  --q-shimmer-grad: linear-gradient(90deg, #1C2221 0%, #283130 45%, #1C2221 90%);\n  --q-luminous-inset: inset 0 1px 0 rgba(255, 255, 255, 0.08);\n  --q-shadow-seg: 0 1px 3px rgba(0, 0, 0, 0.42);\n  --q-shadow-pop: 0 0 0 1px rgba(255, 255, 255, 0.09), 0 10px 28px rgba(0, 0, 0, 0.48);\n  --q-shadow-drawer: 0 0 0 1px rgba(255, 255, 255, 0.09), -18px 0 44px rgba(0, 0, 0, 0.52);\n  --q-shadow-modal: 0 0 0 1px rgba(255, 255, 255, 0.10), 0 24px 68px rgba(0, 0, 0, 0.60);\n\n  --q-av-bg-0: rgba(63, 178, 158, 0.18); --q-av-fg-0: #7AD6C5;\n  --q-av-bg-1: rgba(111, 155, 171, 0.20); --q-av-fg-1: #B4D2DE;\n  --q-av-bg-2: rgba(201, 168, 104, 0.18); --q-av-fg-2: #E2C995;\n  --q-av-bg-3: rgba(156, 136, 174, 0.20); --q-av-fg-3: #D0C2DE;\n  --q-av-bg-4: rgba(157, 170, 116, 0.18); --q-av-fg-4: #C7D4A3;\n  --q-av-bg-5: rgba(166, 175, 173, 0.16); --q-av-fg-5: #CFD6D5;\n\n  --q-chart-1: #4CC3AE;\n  --q-chart-2: #6F9BAB;\n  --q-chart-3: #C9A868;\n  --q-chart-4: #9C88AE;\n  --q-chart-5: #9DAA74;\n  --q-chart-6: #5C7470;\n  --q-chart-grid: rgba(255, 255, 255, 0.07);\n  color-scheme: dark;\n}\n\n/* 青衡设计系统排版基线与双态布局骨架 */\n.q-root,\n.q-portal-root {\n  font-family: var(--q-font);\n  font-size: var(--q-fs-body);\n  line-height: 22px;\n  color: var(--q-text-1);\n  font-feature-settings: "tnum" 1;\n  -webkit-font-smoothing: antialiased;\n  box-sizing: border-box;\n}\n\n.q-root *,\n.q-root *::before,\n.q-root *::after,\n.q-portal-root *,\n.q-portal-root *::before,\n.q-portal-root *::after {\n  box-sizing: border-box;\n}\n\n.q-root {\n  width: 100%;\n  min-height: 100%;\n  background: var(--q-bg);\n}\n\n.q-page {\n  width: 100%;\n  max-width: 1440px;\n  margin: 0 auto;\n  padding: var(--q-space-6) var(--q-space-8) var(--q-space-10);\n}\n\n@media (max-width: 1024px) {\n  .q-page {\n    padding: var(--q-space-5) var(--q-space-5) var(--q-space-8);\n  }\n}\n\n/* 阅读与创作态版心（约 40 汉字/行） */\n.q-canvas-read {\n  width: 100%;\n  max-width: 720px;\n  margin: 0 auto;\n}\n\n.q-canvas-read--wide {\n  width: 100%;\n  max-width: 760px;\n  margin: 0 auto;\n}\n\n.q-prose {\n  font-size: var(--q-fs-read);\n  line-height: 26px;\n  color: var(--q-text-1);\n  text-wrap: pretty;\n  word-break: break-word;\n  white-space: pre-wrap;\n}\n\n.q-prose--lg {\n  font-size: var(--q-fs-read-lg);\n  line-height: 28px;\n}\n\n.q-prose p + p {\n  margin-top: var(--q-space-3);\n}\n\n.q-page-head {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: var(--q-space-4);\n  margin-bottom: var(--q-space-5);\n  padding: var(--q-space-2) 0;\n  background-image: var(--q-glow-ambient);\n  flex-wrap: wrap;\n}\n\n.q-topbar-ambient {\n  background-color: var(--q-glass-bg);\n  background-image: var(--q-glow-ambient);\n  backdrop-filter: blur(14px);\n  -webkit-backdrop-filter: blur(14px);\n  border-bottom: 1px solid var(--q-border-luminous);\n}\n\n.q-page-title {\n  margin: 0;\n  font-size: var(--q-fs-headline);\n  line-height: 28px;\n  font-weight: 600;\n  color: var(--q-text-1);\n  display: inline-flex;\n  align-items: center;\n  gap: var(--q-space-2);\n}\n\n.q-page-meta {\n  margin-top: 2px;\n  font-size: var(--q-fs-caption);\n  line-height: 18px;\n  color: var(--q-text-3);\n}\n\n.q-section {\n  margin-top: var(--q-space-8);\n}\n\n.q-section:first-child {\n  margin-top: 0;\n}\n\n.q-section-head {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: var(--q-space-3);\n  margin-bottom: var(--q-space-3);\n  flex-wrap: wrap;\n}\n\n.q-section-title {\n  margin: 0;\n  font-size: var(--q-fs-title-sm);\n  line-height: 22px;\n  font-weight: 600;\n  color: var(--q-text-1);\n  display: inline-flex;\n  align-items: center;\n  gap: var(--q-space-2);\n}\n\n/* 表面面板与青衡 2.0 景深微光卡片 */\n.q-panel {\n  background: var(--q-surface-1);\n  border: 1px solid var(--q-line);\n  box-shadow: var(--q-luminous-inset);\n  border-radius: var(--q-radius-lg);\n  padding: var(--q-space-6);\n  transition: transform var(--q-dur-2) var(--q-ease), opacity var(--q-dur-2) var(--q-ease), box-shadow var(--q-dur-2) var(--q-ease), border-color var(--q-dur-1) var(--q-ease);\n}\n\n.q-card {\n  background: var(--q-surface-0);\n  border: 1px solid var(--q-line);\n  border-radius: var(--q-radius-lg);\n  box-shadow: var(--q-luminous-inset);\n  padding: var(--q-space-4) var(--q-space-5);\n  will-change: transform, opacity;\n  transition: transform var(--q-dur-2) var(--q-ease), opacity var(--q-dur-2) var(--q-ease), box-shadow var(--q-dur-2) var(--q-ease), border-color var(--q-dur-1) var(--q-ease);\n}\n\n.q-card--interactive:hover {\n  transform: translateY(-1px);\n  border-color: var(--q-border-luminous);\n  box-shadow: var(--q-shadow-elevated);\n}\n\n.q-panel--compact {\n  padding: var(--q-space-4) var(--q-space-5);\n}\n\n.q-panel--highlight {\n  background: var(--q-brand-subtle);\n  border: 1px solid var(--q-border-luminous);\n  border-radius: var(--q-radius-lg);\n  padding: var(--q-space-5);\n}\n\n.q-toolbar {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: var(--q-space-3);\n  margin-bottom: var(--q-space-4);\n  flex-wrap: wrap;\n}\n\n.q-toolbar__group {\n  display: flex;\n  align-items: center;\n  gap: var(--q-space-2);\n  flex-wrap: wrap;\n}\n\n.q-code {\n  font-family: var(--q-font-mono);\n  font-size: var(--q-fs-caption);\n  line-height: 18px;\n  color: var(--q-text-3);\n  font-weight: 400;\n  white-space: nowrap;\n}\n\n.q-mono {\n  font-family: var(--q-font-mono);\n  font-variant-numeric: tabular-nums;\n}\n\n.q-sep {\n  color: var(--q-text-3);\n  margin: 0 var(--q-space-1);\n  user-select: none;\n}\n\n.q-nowrap {\n  white-space: nowrap;\n}\n\n.q-muted {\n  color: var(--q-text-2);\n}\n\n.q-subtle {\n  color: var(--q-text-3);\n  font-size: var(--q-fs-caption);\n  line-height: 18px;\n}\n\n@media (prefers-reduced-motion: reduce) {\n  .q-root *,\n  .q-portal-root * {\n    transition-duration: 0ms !important;\n    animation: none !important;\n  }\n}\n\n/* 青衡设计系统核心组件样式（q-* 命名空间，100% 令牌驱动） */\n\n/* 1. Button & IconButton */\n.q-btn {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  gap: 6px;\n  font: 500 var(--q-fs-body)/22px var(--q-font);\n  border: 1px solid transparent;\n  border-radius: var(--q-radius-md);\n  cursor: pointer;\n  white-space: nowrap;\n  text-decoration: none;\n  flex-shrink: 0;\n  will-change: transform, opacity;\n  transition: transform var(--q-dur-1) var(--q-ease), opacity var(--q-dur-1) var(--q-ease), background var(--q-dur-1) var(--q-ease), color var(--q-dur-1) var(--q-ease), border-color var(--q-dur-1) var(--q-ease), box-shadow var(--q-dur-1) var(--q-ease);\n}\n.q-btn:active:not([disabled]):not([aria-busy="true"]) {\n  transform: scale(0.985);\n}\n.q-btn--sm { height: 28px; padding: 0 10px; font-size: var(--q-fs-body-sm); line-height: 20px; border-radius: var(--q-radius-sm); }\n.q-btn--md { height: 32px; padding: 0 12px; }\n.q-btn--lg { height: 36px; padding: 0 16px; }\n\n.q-btn--primary { background: var(--q-brand); color: var(--q-text-on-brand); border-color: var(--q-border-luminous); box-shadow: var(--q-luminous-inset); }\n.q-btn--primary:hover { background: var(--q-brand-hover); }\n.q-btn--primary:active { background: var(--q-brand-press); }\n\n.q-btn--secondary { background: var(--q-surface-2); color: var(--q-text-1); border-color: var(--q-line); box-shadow: var(--q-luminous-inset); }\n.q-btn--secondary:hover { background: var(--q-surface-3); border-color: var(--q-border-luminous); }\n\n.q-btn--ghost { background: transparent; color: var(--q-text-2); }\n.q-btn--ghost:hover { background: var(--q-surface-2); color: var(--q-text-1); }\n\n.q-btn--danger { background: transparent; color: var(--q-danger); }\n.q-btn--danger:hover { background: var(--q-danger-subtle); }\n\n.q-btn--danger-solid { background: var(--q-danger); color: var(--q-gray-0); }\n.q-btn--danger-solid:hover { opacity: 0.92; }\n\n.q-btn:focus-visible,\n.q-icon-btn:focus-visible {\n  outline: none;\n  box-shadow: var(--q-focus);\n}\n\n.q-btn[disabled],\n.q-btn[aria-disabled="true"],\n.q-btn[aria-busy="true"],\n.q-icon-btn[disabled],\n.q-icon-btn[aria-disabled="true"] {\n  opacity: 0.45;\n  filter: grayscale(0.45);\n  cursor: not-allowed;\n  pointer-events: none;\n  box-shadow: none;\n}\n\n.q-icon {\n  display: inline-block;\n  vertical-align: middle;\n  flex-shrink: 0;\n}\n\n.q-spin {\n  width: 14px;\n  height: 14px;\n  border: 1.75px solid currentColor;\n  border-right-color: transparent;\n  border-radius: 999px;\n  animation: q-spin 0.65s linear infinite;\n  flex-shrink: 0;\n}\n\n@keyframes q-spin {\n  to { transform: rotate(360deg); }\n}\n\n.q-icon-btn {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 32px;\n  height: 32px;\n  padding: 0;\n  border: 0;\n  border-radius: var(--q-radius-md);\n  background: transparent;\n  color: var(--q-text-3);\n  cursor: pointer;\n  flex-shrink: 0;\n  transition: background var(--q-dur-1) var(--q-ease), color var(--q-dur-1) var(--q-ease);\n}\n.q-icon-btn--sm { width: 28px; height: 28px; border-radius: var(--q-radius-sm); }\n.q-icon-btn:hover { background: var(--q-surface-2); color: var(--q-text-1); }\n\n/* 2. Input / Search / Textarea / Field */\n.q-input {\n  height: 32px;\n  width: 100%;\n  padding: 0 12px;\n  font: 400 var(--q-fs-body)/22px var(--q-font);\n  color: var(--q-text-1);\n  background: var(--q-bg);\n  border: 1px solid var(--q-line-strong);\n  border-radius: var(--q-radius-md);\n  transition: border-color var(--q-dur-1) var(--q-ease), box-shadow var(--q-dur-1) var(--q-ease), width var(--q-dur-2) var(--q-ease);\n}\n.q-input--sm { height: 28px; padding: 0 10px; font-size: var(--q-fs-body-sm); border-radius: var(--q-radius-sm); }\n.q-input::placeholder,\n.q-textarea::placeholder { color: var(--q-text-3); }\n.q-input:hover,\n.q-textarea:hover { border-color: color-mix(in srgb, var(--q-text-1) 24%, transparent); }\n.q-input:focus,\n.q-textarea:focus { outline: none; border-color: var(--q-brand); box-shadow: var(--q-focus); }\n.q-input[aria-invalid="true"],\n.q-textarea[aria-invalid="true"] { border-color: var(--q-danger); }\n.q-input[readonly],\n.q-input[disabled],\n.q-textarea[readonly],\n.q-textarea[disabled] {\n  background: var(--q-surface-1);\n  color: var(--q-text-2);\n}\n\n.q-search-wrap {\n  position: relative;\n  display: inline-flex;\n  align-items: center;\n  width: 240px;\n  max-width: 100%;\n  transition: width var(--q-dur-2) var(--q-ease);\n}\n.q-search-wrap:focus-within { width: 300px; }\n.q-search-wrap__icon {\n  position: absolute;\n  left: 10px;\n  color: var(--q-text-3);\n  pointer-events: none;\n}\n.q-search-wrap .q-input { padding-left: 32px; padding-right: 28px; }\n.q-search-wrap__clear {\n  position: absolute;\n  right: 4px;\n  width: 22px;\n  height: 22px;\n  border: 0;\n  border-radius: var(--q-radius-xs);\n  background: transparent;\n  color: var(--q-text-3);\n  cursor: pointer;\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n}\n.q-search-wrap__clear:hover { color: var(--q-text-1); background: var(--q-surface-2); }\n\n.q-textarea {\n  width: 100%;\n  min-height: 88px;\n  padding: 8px 12px;\n  font: 400 var(--q-fs-body)/22px var(--q-font);\n  color: var(--q-text-1);\n  background: var(--q-bg);\n  border: 1px solid var(--q-line-strong);\n  border-radius: var(--q-radius-md);\n  resize: vertical;\n  transition: border-color var(--q-dur-1) var(--q-ease), box-shadow var(--q-dur-1) var(--q-ease);\n}\n.q-textarea--read {\n  font-size: var(--q-fs-read);\n  line-height: 26px;\n  padding: 12px 16px;\n  min-height: 160px;\n}\n.q-textarea--doc {\n  font-size: var(--q-fs-read-lg);\n  line-height: 28px;\n  padding: 16px 20px;\n  min-height: 360px;\n}\n\n.q-field { display: grid; gap: 6px; margin-bottom: var(--q-space-5); }\n.q-field:last-child { margin-bottom: 0; }\n.q-field__label {\n  font: 500 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-2);\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n}\n.q-field__hint { font: 400 var(--q-fs-caption)/18px var(--q-font); color: var(--q-text-3); }\n.q-field__error { font: 400 var(--q-fs-caption)/18px var(--q-font); color: var(--q-danger); }\n\n/* 3. Popover / Combobox / DropdownMenu */\n.q-combo { position: relative; display: inline-block; width: 100%; min-width: 140px; }\n.q-combo--inline { width: auto; min-width: 148px; }\n.q-combo__trigger {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 8px;\n  text-align: left;\n  cursor: pointer;\n}\n.q-combo__value {\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n  flex: 1;\n  min-width: 0;\n}\n.q-combo__placeholder { color: var(--q-text-3); }\n.q-combo__meta { color: var(--q-text-3); font-size: var(--q-fs-caption); }\n\n.q-pop {\n  background: var(--q-glass-bg);\n  backdrop-filter: blur(14px);\n  -webkit-backdrop-filter: blur(14px);\n  border: 1px solid var(--q-border-luminous);\n  color: var(--q-text-1);\n  border-radius: var(--q-radius-md);\n  box-shadow: var(--q-shadow-elevated);\n  padding: 4px;\n  max-height: 320px;\n  overflow-y: auto;\n  z-index: 1200;\n  animation: q-zoom-in var(--q-dur-1) var(--q-ease);\n}\n.q-combo__search-box { padding: 4px 4px 6px; position: sticky; top: 0; background: var(--q-glass-bg); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); z-index: 1; }\n.q-combo__group {\n  font: 500 var(--q-fs-caption)/18px var(--q-font);\n  color: var(--q-text-3);\n  padding: 8px 8px 4px;\n}\n.q-combo__option {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 12px;\n  min-height: 32px;\n  padding: 4px 8px;\n  border-radius: var(--q-radius-sm);\n  font-size: var(--q-fs-body);\n  line-height: 20px;\n  color: var(--q-text-1);\n  cursor: pointer;\n  border: 0;\n  width: 100%;\n  background: transparent;\n  text-align: left;\n}\n.q-combo__option:hover,\n.q-combo__option[data-active="true"] { background: var(--q-surface-2); }\n.q-combo__option[aria-selected="true"] { color: var(--q-brand-text); font-weight: 500; background: var(--q-brand-subtle); }\n.q-combo__option-sub { font-size: var(--q-fs-caption); color: var(--q-text-3); white-space: nowrap; }\n\n.q-menu-item {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  width: 100%;\n  height: 32px;\n  padding: 0 10px;\n  border: 0;\n  border-radius: var(--q-radius-sm);\n  background: transparent;\n  color: var(--q-text-1);\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  cursor: pointer;\n  text-align: left;\n  white-space: nowrap;\n}\n.q-menu-item:hover { background: var(--q-surface-2); }\n.q-menu-item[data-tone="danger"] { color: var(--q-danger); }\n.q-menu-item[data-tone="danger"]:hover { background: var(--q-danger-subtle); }\n.q-menu-sep { height: 1px; background: var(--q-line); margin: 4px 0; }\n\n/* 4. Tabs & Segmented */\n.q-tabs {\n  display: flex;\n  align-items: center;\n  gap: var(--q-space-6);\n  border-bottom: 1px solid var(--q-line);\n  margin-bottom: var(--q-space-5);\n  overflow-x: auto;\n  overflow-y: hidden;\n  scrollbar-width: none;\n}\n.q-tabs::-webkit-scrollbar { display: none; }\n.q-tabs--sm { gap: var(--q-space-4); margin-bottom: var(--q-space-3); }\n.q-tab {\n  position: relative;\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  padding: 10px 0;\n  border: 0;\n  background: transparent;\n  font: 500 var(--q-fs-body)/22px var(--q-font);\n  color: var(--q-text-2);\n  cursor: pointer;\n  white-space: nowrap;\n  flex-shrink: 0;\n  transition: color var(--q-dur-1) var(--q-ease);\n}\n.q-tabs--sm .q-tab { font-size: var(--q-fs-body-sm); padding: 8px 0; }\n.q-tab:hover { color: var(--q-text-1); }\n.q-tab[aria-selected="true"] { color: var(--q-text-1); font-weight: 600; }\n.q-tab[aria-selected="true"]::after {\n  content: "";\n  position: absolute;\n  left: 0;\n  right: 0;\n  bottom: 0;\n  height: 2px;\n  background: var(--q-brand);\n  border-radius: 2px;\n}\n\n.q-seg {\n  display: inline-flex;\n  align-items: center;\n  gap: 2px;\n  padding: 2px;\n  background: var(--q-surface-2);\n  border: 1px solid var(--q-line);\n  border-radius: var(--q-radius-md);\n}\n.q-seg__item {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  height: 28px;\n  padding: 0 12px;\n  border: 1px solid transparent;\n  border-radius: var(--q-radius-sm);\n  background: transparent;\n  color: var(--q-text-2);\n  font: 500 var(--q-fs-body-sm)/20px var(--q-font);\n  cursor: pointer;\n  white-space: nowrap;\n  will-change: transform, opacity;\n  transition: transform var(--q-dur-1) var(--q-ease), opacity var(--q-dur-1) var(--q-ease), background var(--q-dur-1) var(--q-ease), color var(--q-dur-1) var(--q-ease), border-color var(--q-dur-1) var(--q-ease), box-shadow var(--q-dur-1) var(--q-ease);\n}\n.q-seg__item:hover { color: var(--q-text-1); }\n.q-seg__item[aria-pressed="true"],\n.q-seg__item[aria-selected="true"] {\n  background: var(--q-bg);\n  color: var(--q-brand-text);\n  border-color: var(--q-border-luminous);\n  box-shadow: var(--q-shadow-seg), var(--q-luminous-inset);\n}\n\n/* 5. StatusDot / Tag / CountBadge */\n.q-status {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-2);\n  white-space: nowrap;\n}\n.q-status__dot {\n  width: 6px;\n  height: 6px;\n  border-radius: 999px;\n  background: var(--q-dot-idle);\n  flex-shrink: 0;\n}\n.q-status[data-tone="active"],\n.q-status[data-tone="ok"] { color: var(--q-text-1); }\n.q-status[data-tone="active"] .q-status__dot,\n.q-status[data-tone="ok"] .q-status__dot { background: var(--q-dot-active); }\n.q-status[data-tone="done"] { color: var(--q-text-2); }\n.q-status[data-tone="done"] .q-status__dot { background: var(--q-dot-done); }\n.q-status[data-tone="warn"] { color: var(--q-warning); }\n.q-status[data-tone="warn"] .q-status__dot { background: var(--q-dot-warn); }\n.q-status[data-tone="danger"] { color: var(--q-danger); font-weight: 500; }\n.q-status[data-tone="danger"] .q-status__dot { background: var(--q-dot-danger); }\n\n.q-tag {\n  display: inline-flex;\n  align-items: center;\n  gap: 4px;\n  height: 22px;\n  padding: 0 8px;\n  border-radius: var(--q-radius-xs);\n  background: var(--q-surface-2);\n  color: var(--q-text-2);\n  font: 400 var(--q-fs-caption)/22px var(--q-font);\n  white-space: nowrap;\n}\n.q-tag__rm {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 16px;\n  height: 16px;\n  padding: 0;\n  margin-right: -4px;\n  border: 0;\n  border-radius: var(--q-radius-xs);\n  background: transparent;\n  color: var(--q-text-3);\n  cursor: pointer;\n}\n.q-tag__rm:hover { color: var(--q-text-1); background: var(--q-surface-3); }\n\n.q-count {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  min-width: 18px;\n  height: 18px;\n  padding: 0 5px;\n  border-radius: 999px;\n  background: var(--q-surface-3);\n  color: var(--q-text-2);\n  font: 500 var(--q-fs-caption)/18px var(--q-font);\n  font-variant-numeric: tabular-nums;\n}\n.q-count[data-tone="danger"] { background: var(--q-danger); color: var(--q-gray-0); }\n.q-count[data-tone="warn"] { background: var(--q-warning-subtle); color: var(--q-warning); }\n.q-count[data-tone="brand"] { background: var(--q-brand-subtle); color: var(--q-brand-text); }\n\n/* 6. DataTable（无外框，固定右侧操作列 + 响应式列优先级） */\n.q-table-wrap {\n  width: 100%;\n  overflow-x: auto;\n  scrollbar-gutter: stable;\n}\n.q-table {\n  width: 100%;\n  border-collapse: separate;\n  border-spacing: 0;\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-1);\n}\n.q-table th {\n  position: sticky;\n  top: 0;\n  z-index: 2;\n  background: var(--q-bg);\n  height: 38px;\n  padding: 0 12px;\n  text-align: left;\n  vertical-align: middle;\n  font: 500 var(--q-fs-caption)/18px var(--q-font);\n  color: var(--q-text-3);\n  border-bottom: 1px solid var(--q-line);\n  white-space: nowrap;\n}\n.q-table td {\n  padding: 12px;\n  border-bottom: 1px solid var(--q-line);\n  vertical-align: middle;\n}\n.q-table--compact td { padding: 8px 12px; }\n.q-row { transition: background var(--q-dur-1) var(--q-ease); }\n.q-row--clickable { cursor: pointer; }\n.q-row:hover td { background: var(--q-surface-1); }\n.q-row[aria-selected="true"] td { background: var(--q-brand-subtle); }\n\n.q-cell-title {\n  font: 500 var(--q-fs-body)/22px var(--q-font);\n  color: var(--q-text-1);\n  display: -webkit-box;\n  -webkit-line-clamp: 2;\n  -webkit-box-orient: vertical;\n  overflow: hidden;\n}\n.q-cell-meta {\n  margin-top: 2px;\n  font: 400 var(--q-fs-caption)/18px var(--q-font);\n  color: var(--q-text-3);\n  display: flex;\n  align-items: center;\n  gap: 6px;\n  flex-wrap: wrap;\n}\n.q-col-main { min-width: 280px; }\n.q-col-person { min-width: 76px; white-space: nowrap; }\n.q-col-status { min-width: 160px; white-space: nowrap; }\n.q-table th.q-col-actions,\n.q-table td.q-col-actions,\n.q-col-actions {\n  position: sticky;\n  right: 0;\n  width: 1%;\n  white-space: nowrap;\n  background: var(--q-bg);\n  text-align: right;\n  vertical-align: middle;\n}\n.q-table th.q-col-actions {\n  z-index: 3;\n}\n.q-table td.q-col-actions > div,\n.q-actions {\n  display: inline-flex;\n  align-items: center;\n  justify-content: flex-end;\n  gap: 6px;\n  flex-wrap: nowrap;\n  white-space: nowrap;\n}\n.q-table td.q-col-actions .q-btn {\n  flex-shrink: 0;\n  white-space: nowrap;\n}\n.q-row:hover .q-col-actions { background: var(--q-surface-1); }\n.q-col-actions--hover .q-btn,\n.q-col-actions--hover .q-icon-btn { opacity: 0; transition: opacity var(--q-dur-1) var(--q-ease); }\n.q-row:hover .q-col-actions--hover .q-btn,\n.q-row:hover .q-col-actions--hover .q-icon-btn,\n.q-row:focus-within .q-col-actions--hover .q-btn,\n.q-row:focus-within .q-col-actions--hover .q-icon-btn,\n.q-col-actions[data-always="true"] .q-btn { opacity: 1; }\n@media (hover: none) {\n  .q-col-actions--hover .q-btn,\n  .q-col-actions--hover .q-icon-btn { opacity: 1; }\n}\n@media (max-width: 1100px) {\n  .q-table [data-pri="3"] { display: none; }\n}\n@media (max-width: 900px) {\n  .q-table [data-pri="2"] { display: none; }\n}\n\n/* 行内计数筛选器（台账工具栏） */\n.q-count-filters {\n  display: inline-flex;\n  align-items: center;\n  gap: var(--q-space-3);\n  flex-wrap: wrap;\n}\n.q-count-filter {\n  display: inline-flex;\n  align-items: center;\n  gap: 4px;\n  padding: 4px 2px;\n  border: 0;\n  background: transparent;\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-2);\n  cursor: pointer;\n  border-bottom: 2px solid transparent;\n}\n.q-count-filter b { font-weight: 600; color: var(--q-text-1); font-variant-numeric: tabular-nums; }\n.q-count-filter[data-tone="danger"] b { color: var(--q-danger); }\n.q-count-filter[data-tone="warn"] b { color: var(--q-warning); }\n.q-count-filter[aria-pressed="true"] {\n  color: var(--q-brand-text);\n  border-bottom-color: var(--q-brand);\n}\n\n/* 7. Drawer & Modal */\n.q-scrim {\n  position: fixed;\n  inset: 0;\n  background: var(--q-scrim);\n  z-index: 1000;\n  animation: q-fade var(--q-dur-2) var(--q-ease);\n}\n.q-scrim--modal {\n  z-index: 1099;\n}\n.q-drawer {\n  position: fixed;\n  top: 8px;\n  right: 8px;\n  bottom: 8px;\n  width: var(--q-drawer-m);\n  max-width: calc(100vw - 24px);\n  background: var(--q-glass-bg);\n  backdrop-filter: blur(14px);\n  -webkit-backdrop-filter: blur(14px);\n  border: 1px solid var(--q-border-luminous);\n  color: var(--q-text-1);\n  border-radius: var(--q-radius-lg);\n  box-shadow: var(--q-shadow-drawer);\n  display: flex;\n  flex-direction: column;\n  z-index: 1001;\n  will-change: transform, opacity;\n  animation: q-slide-in var(--q-dur-3) var(--q-ease);\n}\n.q-drawer--s { width: var(--q-drawer-s); }\n.q-drawer--m { width: var(--q-drawer-m); }\n.q-drawer--l { width: var(--q-drawer-l); }\n.q-drawer--xl { width: min(1040px, 76vw); }\n\n.q-drawer__head {\n  position: relative;\n  padding: 20px 24px 16px;\n  background-image: var(--q-glow-ambient);\n  border-bottom: 1px solid var(--q-line);\n}\n.q-drawer__eyebrow {\n  font: 400 var(--q-fs-caption)/18px var(--q-font);\n  color: var(--q-text-3);\n  margin-bottom: 4px;\n  display: flex;\n  align-items: center;\n  gap: 6px;\n}\n.q-drawer__title {\n  margin: 0;\n  font: 600 var(--q-fs-title)/24px var(--q-font);\n  color: var(--q-text-1);\n  padding-right: 72px;\n}\n.q-drawer__hold {\n  margin-top: 8px;\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-2);\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  flex-wrap: wrap;\n}\n.q-drawer__hold b { font-weight: 500; color: var(--q-text-1); }\n.q-drawer__tools {\n  position: absolute;\n  top: 16px;\n  right: 16px;\n  display: flex;\n  align-items: center;\n  gap: 4px;\n}\n.q-drawer__body {\n  flex: 1;\n  overflow-y: auto;\n  padding: 24px;\n}\n.q-drawer__foot {\n  display: flex;\n  align-items: center;\n  justify-content: flex-end;\n  gap: 8px;\n  padding: 12px 24px;\n  border-top: 1px solid var(--q-line);\n  background: var(--q-glass-bg);\n  backdrop-filter: blur(14px);\n  -webkit-backdrop-filter: blur(14px);\n  border-bottom-left-radius: var(--q-radius-lg);\n  border-bottom-right-radius: var(--q-radius-lg);\n}\n\n.q-modal-wrap {\n  position: fixed;\n  inset: 0;\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  padding: 24px;\n  z-index: 1100;\n}\n.q-modal {\n  position: relative;\n  width: 400px;\n  max-width: calc(100vw - 32px);\n  max-height: calc(100vh - 48px);\n  background: var(--q-glass-bg);\n  backdrop-filter: blur(14px);\n  -webkit-backdrop-filter: blur(14px);\n  border: 1px solid var(--q-border-luminous);\n  color: var(--q-text-1);\n  border-radius: var(--q-radius-lg);\n  box-shadow: var(--q-shadow-modal);\n  display: flex;\n  flex-direction: column;\n  z-index: 1101;\n  will-change: transform, opacity;\n  animation: q-zoom-in var(--q-dur-2) var(--q-ease);\n}\n.q-modal--m { width: 560px; }\n.q-modal--l { width: 720px; }\n.q-modal__head {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 12px;\n  padding: 20px 24px 12px;\n  background-image: var(--q-glow-ambient);\n}\n.q-modal__title { margin: 0; font: 600 var(--q-fs-title)/24px var(--q-font); color: var(--q-text-1); }\n.q-modal__body { padding: 4px 24px 20px; overflow-y: auto; font: 400 var(--q-fs-read)/26px var(--q-font); color: var(--q-text-2); white-space: pre-wrap; }\n.q-modal__foot { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 24px 20px; }\n\n@keyframes q-fade { from { opacity: 0; } to { opacity: 1; } }\n@keyframes q-slide-in { from { transform: translateX(20px); opacity: 0; } to { transform: none; opacity: 1; } }\n@keyframes q-zoom-in { from { transform: scale(0.97); opacity: 0; } to { transform: none; opacity: 1; } }\n\n/* 8. AttentionStrip / InlineNotice / Toast */\n.q-strip {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  width: 100%;\n  min-height: 40px;\n  padding: 8px 16px;\n  margin-bottom: var(--q-space-4);\n  border: 0;\n  border-radius: var(--q-radius-md);\n  background: var(--q-surface-1);\n  color: var(--q-text-2);\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  cursor: pointer;\n  text-align: left;\n  transition: background var(--q-dur-1) var(--q-ease);\n}\n.q-strip:hover { background: var(--q-surface-2); }\n.q-strip__go {\n  margin-left: auto;\n  color: var(--q-text-3);\n  display: inline-flex;\n  align-items: center;\n  gap: 2px;\n}\n\n.q-notice {\n  display: grid;\n  grid-template-columns: 1fr auto;\n  align-items: start;\n  gap: 12px;\n  padding: 12px 16px;\n  border-radius: var(--q-radius-md);\n  background: var(--q-surface-1);\n  color: var(--q-text-1);\n  margin-bottom: var(--q-space-4);\n}\n.q-notice:has(> svg),\n.q-notice:has(> .q-notice__icon) {\n  grid-template-columns: 16px 1fr auto;\n}\n.q-notice__icon { margin-top: 3px; color: var(--q-text-2); }\n.q-notice[data-tone="danger"] { background: var(--q-danger-subtle); }\n.q-notice[data-tone="danger"] .q-notice__icon,\n.q-notice[data-tone="danger"] .q-notice__title { color: var(--q-danger); }\n.q-notice[data-tone="warn"] { background: var(--q-warning-subtle); }\n.q-notice[data-tone="warn"] .q-notice__icon,\n.q-notice[data-tone="warn"] .q-notice__title { color: var(--q-warning); }\n.q-notice[data-tone="brand"] { background: var(--q-brand-subtle); }\n.q-notice[data-tone="brand"] .q-notice__icon,\n.q-notice[data-tone="brand"] .q-notice__title { color: var(--q-brand-text); }\n.q-notice__title { font: 500 var(--q-fs-body)/22px var(--q-font); color: var(--q-text-1); }\n.q-notice__body { margin-top: 4px; font: 400 var(--q-fs-read)/26px var(--q-font); color: var(--q-text-1); white-space: pre-wrap; }\n\n.q-toast-stack {\n  position: fixed;\n  bottom: 24px;\n  left: 50%;\n  transform: translateX(-50%);\n  display: flex;\n  flex-direction: column;\n  gap: 8px;\n  z-index: 1300;\n  pointer-events: none;\n}\n.q-toast {\n  pointer-events: auto;\n  min-width: 240px;\n  max-width: 480px;\n  padding: 10px 16px;\n  border-radius: var(--q-radius-md);\n  background: var(--q-text-1);\n  color: var(--q-bg);\n  font: 400 var(--q-fs-body)/22px var(--q-font);\n  box-shadow: var(--q-shadow-pop);\n  display: flex;\n  align-items: center;\n  gap: 8px;\n}\n.q-toast[data-tone="danger"] { background: var(--q-danger); color: var(--q-gray-0); }\n\n/* 9. MetricStrip（取代七彩顶线 KPI 卡） */\n.q-metrics {\n  display: grid;\n  grid-template-columns: repeat(auto-fit, minmax(136px, 1fr));\n  gap: 12px 0;\n  padding: 4px 0 var(--q-space-5);\n}\n.q-metric {\n  display: flex;\n  flex-direction: column;\n  align-items: flex-start;\n  gap: 4px;\n  padding: 6px 24px;\n  border: 0;\n  border-left: 1px solid var(--q-line);\n  background: transparent;\n  cursor: pointer;\n  text-align: left;\n  font: inherit;\n  border-radius: 0;\n}\n.q-metric--static { cursor: default; }\n.q-metric:first-child { border-left: 0; padding-left: 0; }\n.q-metric__label { font: 400 var(--q-fs-body-sm)/20px var(--q-font); color: var(--q-text-2); }\n.q-metric__value {\n  font: 600 var(--q-fs-display)/36px var(--q-font);\n  color: var(--q-text-1);\n  font-variant-numeric: tabular-nums;\n}\n.q-metric[data-zero="true"] .q-metric__value { color: var(--q-text-3); }\n.q-metric[data-tone="danger"]:not([data-zero="true"]) .q-metric__value { color: var(--q-danger); }\n.q-metric[data-tone="warn"]:not([data-zero="true"]) .q-metric__value { color: var(--q-warning); }\n.q-metric:not(.q-metric--static):hover .q-metric__label { color: var(--q-text-1); }\n.q-metric[aria-pressed="true"] .q-metric__label { color: var(--q-brand-text); font-weight: 500; }\n.q-metric[aria-pressed="true"] .q-metric__value {\n  text-decoration: underline 2px var(--q-brand);\n  text-underline-offset: 6px;\n}\n.q-metric__sub { font: 400 var(--q-fs-caption)/18px var(--q-font); color: var(--q-text-3); }\n\n/* 10. EmptyState & Skeleton */\n.q-empty {\n  display: grid;\n  justify-items: center;\n  gap: 8px;\n  padding: 56px 24px;\n  text-align: center;\n  color: var(--q-text-3);\n}\n.q-empty__title { font: 500 var(--q-fs-body)/22px var(--q-font); color: var(--q-text-1); }\n.q-empty__desc { font: 400 var(--q-fs-body-sm)/20px var(--q-font); color: var(--q-text-2); max-width: 420px; }\n.q-empty__actions { margin-top: 8px; display: flex; gap: 8px; }\n\n.q-skel,\n.q-skeleton {\n  background: var(--q-skeleton, var(--q-shimmer-grad));\n  background-size: 200% 100%;\n  animation: q-shimmer 1.4s linear infinite;\n  border-radius: var(--q-radius-xs);\n}\n@keyframes q-shimmer { to { background-position: -200% 0; } }\n\n/* 11. Timeline（收折流转历史，完整显示意见全文） */\n.q-history { margin-top: var(--q-space-6); }\n.q-history__toggle {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  padding: 4px 0;\n  border: 0;\n  background: transparent;\n  font: 500 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-2);\n  cursor: pointer;\n}\n.q-history__toggle:hover { color: var(--q-text-1); }\n.q-tl { list-style: none; margin: 12px 0 0; padding: 0; }\n.q-tl__item {\n  position: relative;\n  display: grid;\n  grid-template-columns: 96px 1fr;\n  gap: 12px;\n  padding: 0 0 16px 16px;\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-2);\n}\n.q-tl__item::before {\n  content: "";\n  position: absolute;\n  left: 0;\n  top: 7px;\n  width: 6px;\n  height: 6px;\n  border-radius: 999px;\n  background: var(--q-dot-done);\n}\n.q-tl__item::after {\n  content: "";\n  position: absolute;\n  left: 2.5px;\n  top: 17px;\n  bottom: 0;\n  width: 1px;\n  background: var(--q-line);\n}\n.q-tl__item:last-child::after { display: none; }\n.q-tl__item[data-tone="active"]::before { background: var(--q-dot-active); }\n.q-tl__item[data-tone="danger"]::before { background: var(--q-dot-danger); }\n.q-tl__item[data-tone="idle"]::before { background: var(--q-dot-idle); }\n.q-tl__time { color: var(--q-text-3); font-variant-numeric: tabular-nums; font-size: var(--q-fs-caption); }\n.q-tl__main b { font-weight: 500; color: var(--q-text-1); }\n.q-tl__comment {\n  grid-column: 2;\n  margin-top: 4px;\n  font: 400 var(--q-fs-read)/26px var(--q-font);\n  color: var(--q-text-1);\n  white-space: pre-wrap;\n}\n\n/* 12. Avatar / Switch / Dropzone（无虚线） / HelpTip / Diff */\n.q-avatar {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 32px;\n  height: 32px;\n  border-radius: 999px;\n  font: 600 var(--q-fs-body)/1 var(--q-font);\n  flex-shrink: 0;\n  user-select: none;\n}\n.q-avatar--employee { width: 40px; height: 40px; border-radius: 10px; font-size: var(--q-fs-title-sm); }\n.q-avatar--sm { width: 24px; height: 24px; border-radius: 6px; font-size: var(--q-fs-caption); }\n.q-avatar--employee.q-avatar--sm { width: 24px; height: 24px; border-radius: 6px; font-size: var(--q-fs-caption); }\n.q-avatar[data-slot="0"] { background: var(--q-av-bg-0); color: var(--q-av-fg-0); }\n.q-avatar[data-slot="1"] { background: var(--q-av-bg-1); color: var(--q-av-fg-1); }\n.q-avatar[data-slot="2"] { background: var(--q-av-bg-2); color: var(--q-av-fg-2); }\n.q-avatar[data-slot="3"] { background: var(--q-av-bg-3); color: var(--q-av-fg-3); }\n.q-avatar[data-slot="4"] { background: var(--q-av-bg-4); color: var(--q-av-fg-4); }\n.q-avatar[data-slot="5"] { background: var(--q-av-bg-5); color: var(--q-av-fg-5); }\n\n.q-switch {\n  position: relative;\n  display: inline-flex;\n  align-items: center;\n  width: 28px;\n  height: 16px;\n  padding: 2px;\n  border: 0;\n  border-radius: 999px;\n  background: var(--q-gray-300);\n  cursor: pointer;\n  flex-shrink: 0;\n  transition: background var(--q-dur-1) var(--q-ease);\n}\n.q-switch[aria-checked="true"] { background: var(--q-brand); }\n.q-switch__thumb {\n  width: 12px;\n  height: 12px;\n  border-radius: 999px;\n  background: var(--q-gray-0);\n  transition: transform var(--q-dur-1) var(--q-ease);\n}\n.q-switch[aria-checked="true"] .q-switch__thumb { transform: translateX(12px); }\n.q-switch[disabled] { opacity: 0.45; pointer-events: none; }\n\n.q-check {\n  display: inline-flex;\n  align-items: center;\n  gap: 8px;\n  font: 400 var(--q-fs-body)/22px var(--q-font);\n  color: var(--q-text-1);\n  cursor: pointer;\n}\n.q-check input[type="checkbox"],\n.q-check input[type="radio"] {\n  width: 16px;\n  height: 16px;\n  margin: 0;\n  accent-color: var(--q-brand);\n}\n\n/* 零虚线拖拽上传区 */\n.q-dropzone {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: var(--q-space-3);\n  padding: var(--q-space-4) var(--q-space-5);\n  border-radius: var(--q-radius-md);\n  background: var(--q-surface-1);\n  border: 1px solid transparent;\n  cursor: pointer;\n  transition: background var(--q-dur-1) var(--q-ease), border-color var(--q-dur-1) var(--q-ease);\n}\n.q-dropzone:hover,\n.q-dropzone[data-drag="true"] {\n  background: var(--q-surface-2);\n  border-color: var(--q-brand);\n}\n\n.q-helptip {\n  position: relative;\n  display: inline-flex;\n  align-items: center;\n  color: var(--q-text-3);\n  cursor: help;\n}\n.q-helptip__pop {\n  position: absolute;\n  left: 50%;\n  bottom: calc(100% + 8px);\n  transform: translateX(-50%);\n  width: max-content;\n  max-width: 280px;\n  padding: 8px 12px;\n  border-radius: var(--q-radius-md);\n  background: var(--q-glass-bg);\n  backdrop-filter: blur(14px);\n  -webkit-backdrop-filter: blur(14px);\n  border: 1px solid var(--q-border-luminous);\n  color: var(--q-text-2);\n  font: 400 var(--q-fs-caption)/18px var(--q-font);\n  box-shadow: var(--q-shadow-elevated);\n  z-index: 1250;\n  pointer-events: none;\n  white-space: normal;\n}\n\n/* 智能润色 / 智能汇编 前后对比面板 */\n.q-diff {\n  display: grid;\n  grid-template-columns: 1fr 1fr;\n  gap: var(--q-space-4);\n  padding: var(--q-space-4);\n  border-radius: var(--q-radius-md);\n  background: var(--q-surface-1);\n  margin: var(--q-space-3) 0;\n}\n@media (max-width: 760px) {\n  .q-diff { grid-template-columns: 1fr; }\n}\n.q-diff__col { display: flex; flex-direction: column; gap: 6px; min-width: 0; }\n.q-diff__head { font: 500 var(--q-fs-caption)/18px var(--q-font); color: var(--q-text-3); }\n.q-diff__box {\n  padding: 12px;\n  border-radius: var(--q-radius-sm);\n  background: var(--q-bg);\n  font: 400 var(--q-fs-read)/26px var(--q-font);\n  color: var(--q-text-1);\n  white-space: pre-wrap;\n  max-height: 280px;\n  overflow-y: auto;\n}\n.q-diff__box--new { background: var(--q-brand-subtle); }\n\n.q-drawer__body--flush {\n  padding: 0;\n  display: flex;\n  flex-direction: column;\n  overflow: hidden;\n  min-height: 0;\n}\n\n/* 全平台统一文档预览与受控缓冲编辑表面 */\n.q-doc-surface,\n.q-doc-surface__host,\n.q-doc-buffer {\n  flex: 1;\n  display: flex;\n  flex-direction: column;\n  width: 100%;\n  height: 100%;\n  min-height: 480px;\n  background: var(--q-surface-1);\n  position: relative;\n  overflow: hidden;\n}\n\n.q-doc-bar {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: var(--q-space-3);\n  min-height: 40px;\n  padding: 6px var(--q-space-4);\n  background: var(--q-surface-1);\n  border-bottom: 1px solid var(--q-line);\n  flex-shrink: 0;\n}\n\n.q-doc-bar__actions {\n  display: inline-flex;\n  align-items: center;\n  gap: var(--q-space-2);\n  flex-shrink: 0;\n}\n\n.q-doc-stage {\n  flex: 1;\n  min-height: 0;\n  display: flex;\n  flex-direction: column;\n  position: relative;\n  background: var(--q-surface-1);\n}\n\n.q-doc-stage--image {\n  align-items: center;\n  justify-content: center;\n  padding: var(--q-space-5);\n  overflow: auto;\n}\n\n.q-doc-stage--scroll {\n  overflow: auto;\n  background: var(--q-bg);\n}\n\n.q-doc-stage--pages {\n  overflow: auto;\n  background: var(--q-surface-2);\n}\n\n.q-doc-pages {\n  display: flex;\n  flex-direction: column;\n  align-items: center;\n  gap: var(--q-space-5);\n  padding: var(--q-space-5) var(--q-space-4) var(--q-space-8);\n  min-height: 100%;\n}\n\n.q-doc-page-card {\n  margin: 0;\n  display: flex;\n  flex-direction: column;\n  align-items: center;\n  gap: var(--q-space-2);\n  max-width: 100%;\n}\n\n.q-doc-page-img {\n  display: block;\n  width: 100%;\n  height: auto;\n  background: var(--q-gray-0);\n  border: 1px solid var(--q-line);\n  border-radius: var(--q-radius-xs);\n  box-shadow: var(--q-shadow-card);\n}\n\n.q-doc-page-no {\n  font: 400 var(--q-fs-caption)/18px var(--q-font);\n  color: var(--q-text-3);\n  font-variant-numeric: tabular-nums;\n}\n\n.q-doc-zoom-meta {\n  font: 500 var(--q-fs-caption)/18px var(--q-font);\n  color: var(--q-text-2);\n  font-variant-numeric: tabular-nums;\n  padding: 0 var(--q-space-1);\n}\n\n.q-doc-frame {\n  flex: 1;\n  width: 100%;\n  height: 100%;\n  border: 0;\n  background: var(--q-bg);\n  transition: opacity var(--q-dur-2) var(--q-ease);\n}\n\n.q-doc-frame--loading {\n  opacity: 0.04;\n}\n\n.q-doc-frame--ready {\n  opacity: 1;\n}\n\n.q-doc-skel {\n  position: absolute;\n  inset: 0;\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  padding: var(--q-space-6);\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-3);\n  background: var(--q-surface-1);\n  background-image: var(--q-shimmer-grad);\n  background-size: 240% 100%;\n  pointer-events: none;\n  z-index: 1;\n}\n\n.q-doc-image {\n  max-width: 100%;\n  max-height: 100%;\n  object-fit: contain;\n  border-radius: var(--q-radius-sm);\n  box-shadow: var(--q-shadow-card);\n}\n\n.q-doc-text {\n  margin: 0;\n  padding: var(--q-space-5);\n  font: 400 var(--q-fs-body-sm)/22px var(--q-font-mono);\n  color: var(--q-text-1);\n  white-space: pre-wrap;\n  word-break: break-word;\n}\n';
+
+// deploy/instance/ui-kit/src/officeBuffer.js
+function extOfPath(nameOrPath) {
+  const s = String(nameOrPath || "").trim();
+  const base = s.split("/").pop() || s;
+  const idx = base.lastIndexOf(".");
+  return idx < 0 ? "" : base.slice(idx).toLowerCase();
+}
+function formatBytes(bytes, { emptyOnZero = false } = {}) {
+  const n = Number(bytes);
+  if (!Number.isFinite(n) || n <= 0) return emptyOnZero ? "" : "0 B";
+  if (n < 1024) return `${Math.round(n)} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+  return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+function resolveJhubSubpath(loc = typeof window !== "undefined" ? window.location : null) {
+  if (!loc) return "";
+  const m = String(loc.pathname || "").match(/^\/user\/[^/]+/);
+  return m ? m[0] : "";
+}
+function resolveInstanceEndpoint(subPath, loc = typeof window !== "undefined" ? window.location : null) {
+  const clean = String(subPath || "").replace(/^\/+/, "");
+  const prefix = resolveJhubSubpath(loc);
+  return prefix ? `${prefix}/${clean}` : `/${clean}`;
+}
+function resolveUniverViewerUrl(rawUrl, locale = "zh-CN", loc) {
+  if (typeof rawUrl !== "string" || !rawUrl.trim()) return "";
+  const prefix = resolveJhubSubpath(loc);
+  let url = rawUrl.trim();
+  if (prefix && url.startsWith("/univer-viewer")) {
+    url = `${prefix}${url}`;
+  }
+  if (!/[?&]lang=/i.test(url)) {
+    url += `${url.includes("?") ? "&" : "?"}lang=${encodeURIComponent(locale)}`;
+  }
+  return url;
+}
+function isInspectReadOnlyActive() {
+  return Boolean(globalThis.__dshInspectContext && globalThis.__dshInspectContext.active);
+}
+async function mountOfficeBuffer(container, {
+  bytes,
+  name = "文稿.docx",
+  readOnly = false,
+  sheet = "",
+  range = "",
+  onDirty = () => {
+  },
+  onSave,
+  onError = () => {
+  },
+  pollIntervalMs = 1500,
+  timeoutMs = 3e4,
+  fetchImpl = typeof fetch === "function" ? fetch.bind(globalThis) : null
+} = {}) {
+  if (!container || typeof container.appendChild !== "function") {
+    throw new TypeError("文档编辑器需要有效的 HTML 容器节点");
+  }
+  const normalizedBytes = bytes instanceof Uint8Array ? bytes : bytes instanceof ArrayBuffer ? new Uint8Array(bytes) : null;
+  const ext = extOfPath(name) || ".docx";
+  const needsPkHeader = ext === ".docx" || ext === ".xlsx" || ext === ".pptx";
+  const minLen = ext === ".csv" || ext === ".tsv" ? 1 : 4;
+  if (!normalizedBytes || normalizedBytes.length < minLen || needsPkHeader && (normalizedBytes[0] !== 80 || normalizedBytes[1] !== 75)) {
+    throw new TypeError("文档编辑器需要有效的 Office 文稿字节流");
+  }
+  if (typeof fetchImpl !== "function") {
+    throw new Error("当前运行环境缺少 fetch 接口");
+  }
+  const effectiveReadOnly = Boolean(readOnly || isInspectReadOnlyActive());
+  const original = normalizedBytes.slice();
+  const doc = container.ownerDocument || document;
+  const wrapper = doc.createElement("section");
+  wrapper.className = "q-doc-buffer audit-word-editor";
+  wrapper.setAttribute("data-readonly", effectiveReadOnly ? "true" : "false");
+  const skel = doc.createElement("div");
+  skel.className = "q-doc-skel";
+  skel.setAttribute("aria-hidden", "true");
+  skel.textContent = "正在加载在线文稿界面…";
+  const iframe = doc.createElement("iframe");
+  iframe.className = "q-doc-frame q-doc-frame--loading";
+  iframe.title = String(name || "在线文稿");
+  iframe.setAttribute("data-univer-iframe", "buffer");
+  wrapper.appendChild(skel);
+  wrapper.appendChild(iframe);
+  container.appendChild(wrapper);
+  let disposed = false;
+  let bufferId = "";
+  let savedHeadRev = 0;
+  let currentHeadRev = 0;
+  let lastNotifiedDirty = false;
+  let savedBytes = original.slice();
+  let queue = Promise.resolve();
+  let pollTimer = null;
+  let bootTimer = null;
+  const reportError = (err) => {
+    const wrapped = err instanceof Error ? err : new Error(String(err || "在线文稿操作异常"));
+    onError(wrapped);
+    return wrapped;
+  };
+  const notifyDirtyIfChanged = () => {
+    if (disposed || effectiveReadOnly) return;
+    const isDirty = currentHeadRev !== savedHeadRev;
+    if (isDirty !== lastNotifiedDirty) {
+      lastNotifiedDirty = isDirty;
+      onDirty(isDirty);
+    }
+  };
+  const refreshStateOnce = async () => {
+    if (disposed || !bufferId) return currentHeadRev;
+    const stUrl = resolveInstanceEndpoint(`univer-api/buffer-state?id=${encodeURIComponent(bufferId)}`);
+    const resp = await fetchImpl(stUrl, { credentials: "same-origin" });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || !data || data.ok === false) {
+      throw new Error(data && data.message || "读取在线文稿修订状态失败");
+    }
+    if (typeof data.headRev === "number" && !Number.isNaN(data.headRev)) {
+      currentHeadRev = data.headRev;
+      notifyDirtyIfChanged();
+    }
+    return currentHeadRev;
+  };
+  const destroy = () => {
+    if (disposed) return;
+    disposed = true;
+    if (bootTimer) {
+      clearTimeout(bootTimer);
+      bootTimer = null;
+    }
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+    try {
+      wrapper.remove();
+    } catch {
+      if (wrapper.parentNode) wrapper.parentNode.removeChild(wrapper);
+    }
+    if (bufferId) {
+      const closeUrl = resolveInstanceEndpoint(`univer-api/buffer-close?id=${encodeURIComponent(bufferId)}`);
+      void fetchImpl(closeUrl, {
+        method: "POST",
+        credentials: "same-origin",
+        keepalive: true
+      }).catch(() => {
+      });
+    }
+  };
+  try {
+    const cleanSheet = String(sheet || "").trim();
+    const cleanRange = String(range || "").trim();
+    const openQs = new URLSearchParams({
+      name: String(name || "文稿.docx"),
+      editable: effectiveReadOnly ? "false" : "true"
+    });
+    if (cleanSheet) openQs.set("sheet", cleanSheet);
+    if (cleanRange) openQs.set("range", cleanRange);
+    const openUrl = resolveInstanceEndpoint(`univer-api/buffer-open?${openQs.toString()}`);
+    const openResp = await fetchImpl(openUrl, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "content-type": "application/octet-stream" },
+      body: original
+    });
+    const openData = await openResp.json().catch(() => ({}));
+    if (!openResp.ok || !openData || !openData.ok || !openData.bufferId || !openData.viewerUrl) {
+      throw new Error(
+        openData && openData.message || (openResp.status === 404 ? "当前环境尚未启用离线办公套件（dsh-univer-office），仍可直接导出原文件查看" : "打开在线文稿失败")
+      );
+    }
+    if (disposed) {
+      const staleUrl = resolveInstanceEndpoint(
+        `univer-api/buffer-close?id=${encodeURIComponent(openData.bufferId)}`
+      );
+      void fetchImpl(staleUrl, { method: "POST", credentials: "same-origin" }).catch(() => {
+      });
+      throw new Error("文稿编辑器已关闭");
+    }
+    bufferId = String(openData.bufferId);
+    savedHeadRev = Number(openData.headRev || 0);
+    currentHeadRev = savedHeadRev;
+    let viewerSrc = resolveUniverViewerUrl(openData.viewerUrl);
+    if (cleanSheet && !/[?&]sheet=/i.test(viewerSrc)) {
+      viewerSrc += `${viewerSrc.includes("?") ? "&" : "?"}sheet=${encodeURIComponent(cleanSheet)}`;
+    }
+    if (cleanRange && !/[?&]range=/i.test(viewerSrc)) {
+      viewerSrc += `${viewerSrc.includes("?") ? "&" : "?"}range=${encodeURIComponent(cleanRange)}`;
+    }
+    await new Promise((resolve, reject) => {
+      bootTimer = setTimeout(() => {
+        reject(new Error("在线文稿界面加载超时"));
+      }, timeoutMs);
+      const onLoad = () => {
+        if (bootTimer) {
+          clearTimeout(bootTimer);
+          bootTimer = null;
+        }
+        iframe.removeEventListener("load", onLoad);
+        skel.style.display = "none";
+        iframe.className = "q-doc-frame q-doc-frame--ready";
+        resolve();
+      };
+      iframe.addEventListener("load", onLoad);
+      iframe.src = viewerSrc;
+    });
+    if (!effectiveReadOnly && pollIntervalMs > 0) {
+      pollTimer = setInterval(() => {
+        void refreshStateOnce().catch(() => {
+        });
+      }, pollIntervalMs);
+    }
+  } catch (err) {
+    const wrapped = reportError(err);
+    destroy();
+    throw wrapped;
+  }
+  async function capture() {
+    if (disposed) throw new Error("文稿编辑器已关闭");
+    if (effectiveReadOnly) {
+      return { bytes: savedBytes.slice(), headRev: savedHeadRev };
+    }
+    await refreshStateOnce();
+    if (disposed) throw new Error("文稿编辑器已关闭");
+    if (currentHeadRev === savedHeadRev) {
+      return { bytes: savedBytes.slice(), headRev: savedHeadRev };
+    }
+    const expUrl = resolveInstanceEndpoint(`univer-api/buffer-export?id=${encodeURIComponent(bufferId)}`);
+    const expResp = await fetchImpl(expUrl, {
+      method: "POST",
+      credentials: "same-origin"
+    });
+    if (!expResp.ok) {
+      const errBody = await expResp.json().catch(() => ({}));
+      throw new Error(errBody && errBody.message || "导出在线文稿字节流失败");
+    }
+    const exported = new Uint8Array(await expResp.arrayBuffer());
+    if (disposed) throw new Error("文稿编辑器已关闭");
+    if (!exported.length) {
+      throw new Error("在线文稿未返回有效文件内容");
+    }
+    const headerRev = Number(expResp.headers.get("x-univer-head-rev"));
+    const resolvedRev = Number.isFinite(headerRev) ? headerRev : currentHeadRev;
+    currentHeadRev = resolvedRev;
+    return { bytes: exported, headRev: resolvedRev };
+  }
+  function serialize(task) {
+    const next = queue.then(task);
+    queue = next.catch(() => {
+    });
+    return next;
+  }
+  return {
+    get dirty() {
+      return !effectiveReadOnly && currentHeadRev !== savedHeadRev;
+    },
+    flush() {
+      return serialize(async () => (await capture()).bytes);
+    },
+    save() {
+      if (effectiveReadOnly) {
+        return Promise.reject(new Error("历史或已完成文稿仅供查看，请切换可编辑文稿后保存"));
+      }
+      if (typeof onSave !== "function") {
+        return Promise.reject(new Error("文稿保存接口未配置"));
+      }
+      return serialize(async () => {
+        const captured = await capture();
+        await onSave(captured.bytes.slice());
+        if (!disposed) {
+          savedBytes = captured.bytes.slice();
+          savedHeadRev = captured.headRev;
+          lastNotifiedDirty = currentHeadRev !== savedHeadRev;
+          onDirty(lastNotifiedDirty);
+        }
+        return captured.bytes;
+      });
+    },
+    destroy
+  };
+}
+async function renderOfficeBufferPages(bytes, {
+  name = "原件.pdf",
+  signal,
+  fetchImpl = typeof fetch === "function" ? fetch.bind(globalThis) : null,
+  loc
+} = {}) {
+  const normalizedBytes = bytes instanceof Uint8Array ? bytes : bytes instanceof ArrayBuffer ? new Uint8Array(bytes) : null;
+  if (!normalizedBytes || normalizedBytes.length < 4) {
+    throw new TypeError("版式预览需要有效的文档字节流");
+  }
+  if (typeof fetchImpl !== "function") {
+    throw new Error("当前运行环境缺少 fetch 接口");
+  }
+  const qs = new URLSearchParams({ name: String(name || "原件.pdf") });
+  const url = resolveInstanceEndpoint(`univer-api/buffer-pages?${qs.toString()}`, loc);
+  const resp = await fetchImpl(url, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "content-type": "application/octet-stream" },
+    body: normalizedBytes,
+    ...signal ? { signal } : {}
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok || !data || data.ok === false || !Array.isArray(data.pages) || !data.cacheKey) {
+    throw new Error(data && (data.message || data.error) || "生成原件高清版式页图失败");
+  }
+  const cacheKey = String(data.cacheKey);
+  return {
+    cacheKey,
+    pageCount: Number(data.pageCount) || data.pages.length,
+    pages: data.pages,
+    pageImageUrl(pageNo) {
+      return resolveInstanceEndpoint(
+        `univer-api/buffer-page-image?key=${encodeURIComponent(cacheKey)}&page=${Number(pageNo) || 1}`,
+        loc
+      );
+    }
+  };
+}
+async function openDocumentSidebar(relPath, options = {}) {
+  const cleanRel = String(relPath || "").replace(/\\/g, "/").replace(/^\/+/, "").trim();
+  if (!cleanRel || typeof window === "undefined") return false;
+  if (extOfPath(cleanRel) === ".ofd" && typeof window.__dshPreviewOfdInSidebar === "function") {
+    return Boolean(await window.__dshPreviewOfdInSidebar(cleanRel));
+  }
+  if (typeof window.__dshOpenNativeFilePreview === "function") {
+    return Boolean(await window.__dshOpenNativeFilePreview(cleanRel, options));
+  }
+  return false;
+}
 
 // deploy/instance/ui-kit/src/utils.js
 var STYLE_EL_ID = "qingheng-ds-styles";
@@ -356,6 +691,23 @@ function useHostTheme() {
     };
   }, []);
   return theme;
+}
+function getChartTokens(theme = "light") {
+  const dark = theme === "dark";
+  return {
+    dark,
+    brand: dark ? "#4CC3AE" : "#006B5B",
+    coop: dark ? "#5C7470" : "#9DB0AD",
+    danger: dark ? "#FF8A80" : "#C8372D",
+    warning: dark ? "#F0B45A" : "#A8650A",
+    text1: dark ? "#EAF2F3" : "#141A19",
+    text2: dark ? "#9FB2B6" : "#566160",
+    text3: dark ? "#728A8F" : "#727D7B",
+    grid: dark ? "rgba(255,255,255,0.07)" : "rgba(20,26,25,0.06)",
+    bg: dark ? "#161B1B" : "#FAFBFB",
+    tooltipBg: dark ? "#1A1F1F" : "#FFFFFF",
+    series: dark ? ["#4CC3AE", "#6F9BAB", "#C9A868", "#9C88AE", "#9DAA74", "#5C6766"] : ["#006B5B", "#4F7A8A", "#A88A52", "#7D6A8C", "#7F8C5A", "#A9B2B0"]
+  };
 }
 function stripPtcSuffix(presetId) {
   return String(presetId || "standard").replace(/--ptc$/, "") || "standard";
@@ -739,14 +1091,6 @@ function fmtTime(val, { dateOnly = false } = {}) {
     return `${parts.month}-${parts.day} ${parts.hour === "24" ? "00" : parts.hour}:${parts.minute}`;
   }
   return `${parts.year}-${parts.month}-${parts.day}`;
-}
-function formatBytes(bytes, { emptyOnZero = false } = {}) {
-  const n = Number(bytes);
-  if (!Number.isFinite(n) || n <= 0) return emptyOnZero ? "" : "0 B";
-  if (n < 1024) return `${Math.round(n)} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(2)} MB`;
-  return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 function greetingNow() {
   const h = Number(
@@ -1973,278 +2317,6 @@ function PolishDiffView({ originalText = "", suggestedText = "", title = "智能
 
 // deploy/instance/ui-kit/src/document.jsx
 var import_react4 = __toESM(require("react"), 1);
-
-// deploy/instance/ui-kit/src/officeBuffer.js
-function extOfPath(nameOrPath) {
-  const s = String(nameOrPath || "").trim();
-  const base = s.split("/").pop() || s;
-  const idx = base.lastIndexOf(".");
-  return idx < 0 ? "" : base.slice(idx).toLowerCase();
-}
-function resolveJhubSubpath(loc = typeof window !== "undefined" ? window.location : null) {
-  if (!loc) return "";
-  const m = String(loc.pathname || "").match(/^\/user\/[^/]+/);
-  return m ? m[0] : "";
-}
-function resolveInstanceEndpoint(subPath, loc = typeof window !== "undefined" ? window.location : null) {
-  const clean = String(subPath || "").replace(/^\/+/, "");
-  const prefix = resolveJhubSubpath(loc);
-  return prefix ? `${prefix}/${clean}` : `/${clean}`;
-}
-function resolveUniverViewerUrl(rawUrl, locale = "zh-CN", loc) {
-  if (typeof rawUrl !== "string" || !rawUrl.trim()) return "";
-  const prefix = resolveJhubSubpath(loc);
-  let url = rawUrl.trim();
-  if (prefix && url.startsWith("/univer-viewer")) {
-    url = `${prefix}${url}`;
-  }
-  if (!/[?&]lang=/i.test(url)) {
-    url += `${url.includes("?") ? "&" : "?"}lang=${encodeURIComponent(locale)}`;
-  }
-  return url;
-}
-function isInspectReadOnlyActive() {
-  return Boolean(globalThis.__dshInspectContext && globalThis.__dshInspectContext.active);
-}
-async function mountOfficeBuffer(container, {
-  bytes,
-  name = "文稿.docx",
-  readOnly = false,
-  onDirty = () => {
-  },
-  onSave,
-  onError = () => {
-  },
-  pollIntervalMs = 1500,
-  timeoutMs = 3e4,
-  fetchImpl = typeof fetch === "function" ? fetch.bind(globalThis) : null
-} = {}) {
-  if (!container || typeof container.appendChild !== "function") {
-    throw new TypeError("文档编辑器需要有效的 HTML 容器节点");
-  }
-  const normalizedBytes = bytes instanceof Uint8Array ? bytes : bytes instanceof ArrayBuffer ? new Uint8Array(bytes) : null;
-  const ext = extOfPath(name) || ".docx";
-  const needsPkHeader = ext === ".docx" || ext === ".xlsx" || ext === ".pptx";
-  if (!normalizedBytes || normalizedBytes.length < 4 || needsPkHeader && (normalizedBytes[0] !== 80 || normalizedBytes[1] !== 75)) {
-    throw new TypeError("文档编辑器需要有效的 Office 文稿字节流");
-  }
-  if (typeof fetchImpl !== "function") {
-    throw new Error("当前运行环境缺少 fetch 接口");
-  }
-  const effectiveReadOnly = Boolean(readOnly || isInspectReadOnlyActive());
-  const original = normalizedBytes.slice();
-  const doc = container.ownerDocument || document;
-  const wrapper = doc.createElement("section");
-  wrapper.className = "q-doc-buffer audit-word-editor";
-  wrapper.setAttribute("data-readonly", effectiveReadOnly ? "true" : "false");
-  const skel = doc.createElement("div");
-  skel.className = "q-doc-skel";
-  skel.setAttribute("aria-hidden", "true");
-  skel.textContent = "正在加载在线文稿界面…";
-  const iframe = doc.createElement("iframe");
-  iframe.className = "q-doc-frame q-doc-frame--loading";
-  iframe.title = String(name || "在线文稿");
-  iframe.setAttribute("data-univer-iframe", "buffer");
-  wrapper.appendChild(skel);
-  wrapper.appendChild(iframe);
-  container.appendChild(wrapper);
-  let disposed = false;
-  let bufferId = "";
-  let savedHeadRev = 0;
-  let currentHeadRev = 0;
-  let lastNotifiedDirty = false;
-  let savedBytes = original.slice();
-  let queue = Promise.resolve();
-  let pollTimer = null;
-  let bootTimer = null;
-  const reportError = (err) => {
-    const wrapped = err instanceof Error ? err : new Error(String(err || "在线文稿操作异常"));
-    onError(wrapped);
-    return wrapped;
-  };
-  const notifyDirtyIfChanged = () => {
-    if (disposed || effectiveReadOnly) return;
-    const isDirty = currentHeadRev !== savedHeadRev;
-    if (isDirty !== lastNotifiedDirty) {
-      lastNotifiedDirty = isDirty;
-      onDirty(isDirty);
-    }
-  };
-  const refreshStateOnce = async () => {
-    if (disposed || !bufferId) return currentHeadRev;
-    const stUrl = resolveInstanceEndpoint(`univer-api/buffer-state?id=${encodeURIComponent(bufferId)}`);
-    const resp = await fetchImpl(stUrl, { credentials: "same-origin" });
-    const data = await resp.json().catch(() => ({}));
-    if (!resp.ok || !data || data.ok === false) {
-      throw new Error(data && data.message || "读取在线文稿修订状态失败");
-    }
-    if (typeof data.headRev === "number" && !Number.isNaN(data.headRev)) {
-      currentHeadRev = data.headRev;
-      notifyDirtyIfChanged();
-    }
-    return currentHeadRev;
-  };
-  const destroy = () => {
-    if (disposed) return;
-    disposed = true;
-    if (bootTimer) {
-      clearTimeout(bootTimer);
-      bootTimer = null;
-    }
-    if (pollTimer) {
-      clearInterval(pollTimer);
-      pollTimer = null;
-    }
-    try {
-      wrapper.remove();
-    } catch {
-      if (wrapper.parentNode) wrapper.parentNode.removeChild(wrapper);
-    }
-    if (bufferId) {
-      const closeUrl = resolveInstanceEndpoint(`univer-api/buffer-close?id=${encodeURIComponent(bufferId)}`);
-      void fetchImpl(closeUrl, {
-        method: "POST",
-        credentials: "same-origin",
-        keepalive: true
-      }).catch(() => {
-      });
-    }
-  };
-  try {
-    const openQs = new URLSearchParams({
-      name: String(name || "文稿.docx"),
-      editable: effectiveReadOnly ? "false" : "true"
-    });
-    const openUrl = resolveInstanceEndpoint(`univer-api/buffer-open?${openQs.toString()}`);
-    const openResp = await fetchImpl(openUrl, {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "content-type": "application/octet-stream" },
-      body: original
-    });
-    const openData = await openResp.json().catch(() => ({}));
-    if (!openResp.ok || !openData || !openData.ok || !openData.bufferId || !openData.viewerUrl) {
-      throw new Error(
-        openData && openData.message || (openResp.status === 404 ? "当前环境尚未启用离线办公套件（dsh-univer-office），仍可直接导出原文件查看" : "打开在线文稿失败")
-      );
-    }
-    if (disposed) {
-      const staleUrl = resolveInstanceEndpoint(
-        `univer-api/buffer-close?id=${encodeURIComponent(openData.bufferId)}`
-      );
-      void fetchImpl(staleUrl, { method: "POST", credentials: "same-origin" }).catch(() => {
-      });
-      throw new Error("文稿编辑器已关闭");
-    }
-    bufferId = String(openData.bufferId);
-    savedHeadRev = Number(openData.headRev || 0);
-    currentHeadRev = savedHeadRev;
-    const viewerSrc = resolveUniverViewerUrl(openData.viewerUrl);
-    await new Promise((resolve, reject) => {
-      bootTimer = setTimeout(() => {
-        reject(new Error("在线文稿界面加载超时"));
-      }, timeoutMs);
-      const onLoad = () => {
-        if (bootTimer) {
-          clearTimeout(bootTimer);
-          bootTimer = null;
-        }
-        iframe.removeEventListener("load", onLoad);
-        skel.style.display = "none";
-        iframe.className = "q-doc-frame q-doc-frame--ready";
-        resolve();
-      };
-      iframe.addEventListener("load", onLoad);
-      iframe.src = viewerSrc;
-    });
-    if (!effectiveReadOnly && pollIntervalMs > 0) {
-      pollTimer = setInterval(() => {
-        void refreshStateOnce().catch(() => {
-        });
-      }, pollIntervalMs);
-    }
-  } catch (err) {
-    const wrapped = reportError(err);
-    destroy();
-    throw wrapped;
-  }
-  async function capture() {
-    if (disposed) throw new Error("文稿编辑器已关闭");
-    if (effectiveReadOnly) {
-      return { bytes: savedBytes.slice(), headRev: savedHeadRev };
-    }
-    await refreshStateOnce();
-    if (disposed) throw new Error("文稿编辑器已关闭");
-    if (currentHeadRev === savedHeadRev) {
-      return { bytes: savedBytes.slice(), headRev: savedHeadRev };
-    }
-    const expUrl = resolveInstanceEndpoint(`univer-api/buffer-export?id=${encodeURIComponent(bufferId)}`);
-    const expResp = await fetchImpl(expUrl, {
-      method: "POST",
-      credentials: "same-origin"
-    });
-    if (!expResp.ok) {
-      const errBody = await expResp.json().catch(() => ({}));
-      throw new Error(errBody && errBody.message || "导出在线文稿字节流失败");
-    }
-    const exported = new Uint8Array(await expResp.arrayBuffer());
-    if (disposed) throw new Error("文稿编辑器已关闭");
-    if (!exported.length) {
-      throw new Error("在线文稿未返回有效文件内容");
-    }
-    const headerRev = Number(expResp.headers.get("x-univer-head-rev"));
-    const resolvedRev = Number.isFinite(headerRev) ? headerRev : currentHeadRev;
-    currentHeadRev = resolvedRev;
-    return { bytes: exported, headRev: resolvedRev };
-  }
-  function serialize(task) {
-    const next = queue.then(task);
-    queue = next.catch(() => {
-    });
-    return next;
-  }
-  return {
-    get dirty() {
-      return !effectiveReadOnly && currentHeadRev !== savedHeadRev;
-    },
-    flush() {
-      return serialize(async () => (await capture()).bytes);
-    },
-    save() {
-      if (effectiveReadOnly) {
-        return Promise.reject(new Error("历史或已完成文稿仅供查看，请切换可编辑文稿后保存"));
-      }
-      if (typeof onSave !== "function") {
-        return Promise.reject(new Error("文稿保存接口未配置"));
-      }
-      return serialize(async () => {
-        const captured = await capture();
-        await onSave(captured.bytes.slice());
-        if (!disposed) {
-          savedBytes = captured.bytes.slice();
-          savedHeadRev = captured.headRev;
-          lastNotifiedDirty = currentHeadRev !== savedHeadRev;
-          onDirty(lastNotifiedDirty);
-        }
-        return captured.bytes;
-      });
-    },
-    destroy
-  };
-}
-async function openDocumentSidebar(relPath, options = {}) {
-  const cleanRel = String(relPath || "").replace(/\\/g, "/").replace(/^\/+/, "").trim();
-  if (!cleanRel || typeof window === "undefined") return false;
-  if (extOfPath(cleanRel) === ".ofd" && typeof window.__dshPreviewOfdInSidebar === "function") {
-    return Boolean(await window.__dshPreviewOfdInSidebar(cleanRel));
-  }
-  if (typeof window.__dshOpenNativeFilePreview === "function") {
-    return Boolean(await window.__dshOpenNativeFilePreview(cleanRel, options));
-  }
-  return false;
-}
-
-// deploy/instance/ui-kit/src/document.jsx
 var import_jsx_runtime2 = require("react/jsx-runtime");
 var UNIVER_EXTS = /* @__PURE__ */ new Set([".docx", ".xlsx", ".pptx", ".csv", ".tsv", ".univer"]);
 var LEGACY_OFFICE_EXTS = /* @__PURE__ */ new Set([".doc", ".xls", ".ppt"]);
@@ -2278,6 +2350,9 @@ function DocumentSurface({
   bytes = null,
   title = "",
   readOnly = false,
+  sheet = "",
+  range = "",
+  initialPage = 1,
   onToggleReadOnly,
   onDirty,
   onSave,
@@ -2298,7 +2373,10 @@ function DocumentSurface({
     () => extOfPath(bytes ? displayTitle : cleanPath || displayTitle),
     [bytes, cleanPath, displayTitle]
   );
+  const isPagePreviewExt = ext === ".ofd" || ext === ".pdf" || LEGACY_OFFICE_EXTS.has(ext);
+  const isUniverBytes = Boolean(bytes && (!ext || UNIVER_EXTS.has(ext)));
   const bufferHostRef = (0, import_react4.useRef)(null);
+  const pagesContainerRef = (0, import_react4.useRef)(null);
   const [bufferErr, setBufferErr] = (0, import_react4.useState)("");
   const [univerState, setUniverState] = (0, import_react4.useState)(null);
   const [univerErr, setUniverErr] = (0, import_react4.useState)("");
@@ -2311,8 +2389,9 @@ function DocumentSurface({
   const [legacyErr, setLegacyErr] = (0, import_react4.useState)("");
   const [textContent, setTextContent] = (0, import_react4.useState)(null);
   const [textErr, setTextErr] = (0, import_react4.useState)("");
+  const [blobImgUrl, setBlobImgUrl] = (0, import_react4.useState)("");
   (0, import_react4.useEffect)(() => {
-    if (!bytes || !bufferHostRef.current) return void 0;
+    if (!isUniverBytes || !bufferHostRef.current) return void 0;
     let cancelled = false;
     let activeHandle = null;
     setBufferErr("");
@@ -2320,6 +2399,8 @@ function DocumentSurface({
       bytes,
       name: displayTitle,
       readOnly: effectiveReadOnly,
+      sheet,
+      range,
       onDirty,
       onSave,
       onError: (e) => {
@@ -2341,7 +2422,7 @@ function DocumentSurface({
       if (editorRef && editorRef.current === activeHandle) editorRef.current = null;
       if (activeHandle) activeHandle.destroy();
     };
-  }, [bytes, displayTitle, effectiveReadOnly, onDirty, onSave, onError, editorRef]);
+  }, [isUniverBytes, bytes, displayTitle, effectiveReadOnly, sheet, range, onDirty, onSave, onError, editorRef]);
   const fetchWorkspaceUniverState = (0, import_react4.useCallback)(
     async (silent = false) => {
       if (!cleanPath || bytes || !UNIVER_EXTS.has(ext)) return;
@@ -2385,12 +2466,22 @@ function DocumentSurface({
     return () => clearInterval(t);
   }, [bytes, cleanPath, ext, effectiveReadOnly, fetchWorkspaceUniverState]);
   const fetchPagePreview = (0, import_react4.useCallback)(async () => {
-    if (bytes || !cleanPath || ext !== ".ofd" && ext !== ".pdf" && !LEGACY_OFFICE_EXTS.has(ext)) {
+    if (!isPagePreviewExt || !bytes && !cleanPath) {
       return;
     }
     setPageBundle(null);
     setPageErr("");
     try {
+      if (bytes) {
+        const bundle = await renderOfficeBufferPages(bytes, { name: displayTitle });
+        setPageBundle({
+          cacheKey: bundle.cacheKey,
+          pageCount: bundle.pageCount,
+          pages: bundle.pages,
+          pageImageUrl: bundle.pageImageUrl
+        });
+        return;
+      }
       const resp = await fetch(
         instanceApiUrl(`api/dsh-web-library/preview-pages?path=${encodeURIComponent(cleanPath)}`),
         { credentials: "same-origin" }
@@ -2399,36 +2490,69 @@ function DocumentSurface({
       if (!resp.ok || !data || data.ok === false || !Array.isArray(data.pages) || !data.cacheKey) {
         throw new Error(data && (data.error || data.message) || "生成高清版式预览页面失败");
       }
+      const ck = String(data.cacheKey);
       setPageBundle({
-        cacheKey: String(data.cacheKey),
+        cacheKey: ck,
         pageCount: Number(data.pageCount) || data.pages.length,
-        pages: data.pages
+        pages: data.pages,
+        pageImageUrl: (pageNo) => instanceApiUrl(
+          `api/dsh-web-library/preview-page-image?key=${encodeURIComponent(ck)}&page=${pageNo}`
+        )
       });
     } catch (err) {
       setPageErr(err && err.message || "生成高清版式预览页面失败");
     }
-  }, [bytes, cleanPath, ext]);
+  }, [bytes, cleanPath, displayTitle, isPagePreviewExt]);
   (0, import_react4.useEffect)(() => {
-    if (bytes || !cleanPath || ext !== ".ofd" && ext !== ".pdf" && !LEGACY_OFFICE_EXTS.has(ext)) {
+    if (!isPagePreviewExt || !bytes && !cleanPath) {
       return void 0;
     }
     setPageZoom(100);
     void fetchPagePreview();
     return void 0;
-  }, [bytes, cleanPath, ext, fetchPagePreview]);
+  }, [bytes, cleanPath, isPagePreviewExt, fetchPagePreview]);
   (0, import_react4.useEffect)(() => {
-    if (bytes || !cleanPath || !TEXT_EXTS.has(ext)) return void 0;
+    const targetNo = Number(initialPage) || 1;
+    if (!pageBundle || targetNo <= 1 || !pagesContainerRef.current) return;
+    const node = pagesContainerRef.current.querySelector(`[data-page="${targetNo}"]`);
+    if (node && typeof node.scrollIntoView === "function") {
+      node.scrollIntoView({ block: "start", behavior: "auto" });
+    }
+  }, [pageBundle, initialPage]);
+  (0, import_react4.useEffect)(() => {
+    if (!bytes || !IMAGE_EXTS.has(ext) || typeof URL === "undefined" || !URL.createObjectURL) {
+      setBlobImgUrl("");
+      return void 0;
+    }
+    const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    const url = URL.createObjectURL(new Blob([u8]));
+    setBlobImgUrl(url);
+    return () => {
+      try {
+        URL.revokeObjectURL(url);
+      } catch {
+      }
+    };
+  }, [bytes, ext]);
+  (0, import_react4.useEffect)(() => {
+    if (!TEXT_EXTS.has(ext) || !bytes && !cleanPath) return void 0;
     let cancelled = false;
     setTextContent(null);
     setTextErr("");
     const run = async () => {
       try {
-        const resp = await fetch(
-          instanceApiUrl(`api/dsh-web-library/download?path=${encodeURIComponent(cleanPath)}`),
-          { credentials: "same-origin" }
-        );
-        if (!resp.ok) throw new Error("读取文本文件内容失败");
-        const buf = await resp.arrayBuffer();
+        let buf;
+        if (bytes) {
+          const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+          buf = u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength);
+        } else {
+          const resp = await fetch(
+            instanceApiUrl(`api/dsh-web-library/download?path=${encodeURIComponent(cleanPath)}`),
+            { credentials: "same-origin" }
+          );
+          if (!resp.ok) throw new Error("读取文本文件内容失败");
+          buf = await resp.arrayBuffer();
+        }
         const slice = buf.byteLength > 512 * 1024 ? buf.slice(0, 512 * 1024) : buf;
         const decoded = new TextDecoder("utf-8", { fatal: false }).decode(slice);
         const suffix = buf.byteLength > 512 * 1024 ? "\n\n…（文件较大，仅展示前 512 KB 内容）" : "";
@@ -2442,7 +2566,7 @@ function DocumentSurface({
       cancelled = true;
     };
   }, [bytes, cleanPath, ext]);
-  if (bytes) {
+  if (isUniverBytes) {
     return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: `q-doc-surface ${className}`.trim(), "data-testid": testId, children: [
       bufferErr ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(EmptyState, { icon: "alert", title: "在线文稿未能打开", desc: bufferErr }) : null,
       /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
@@ -2455,7 +2579,7 @@ function DocumentSurface({
       )
     ] });
   }
-  if (!cleanPath) {
+  if (!cleanPath && !bytes) {
     return /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: `q-doc-surface ${className}`.trim(), "data-testid": testId, children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(EmptyState, { icon: "file", title: "未选择预览文档", desc: "请从列表中点击需要查看或编辑的文档。" }) });
   }
   if (UNIVER_EXTS.has(ext)) {
@@ -2653,7 +2777,7 @@ function DocumentSurface({
               }
             )
           ] }) : null,
-          isLegacy && !inspectActive ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+          isLegacy && !bytes && !inspectActive ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
             Button,
             {
               size: "sm",
@@ -2677,14 +2801,15 @@ function DocumentSurface({
         "正在生成《",
         displayTitle,
         "》高清版式预览…"
-      ] }) : /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "q-doc-pages", "data-testid": "q-doc-pages", children: pageBundle.pages.map((p) => {
-        const pageUrl = instanceApiUrl(
+      ] }) : /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "q-doc-pages", "data-testid": "q-doc-pages", ref: pagesContainerRef, children: pageBundle.pages.map((p) => {
+        const pageUrl = typeof pageBundle.pageImageUrl === "function" ? pageBundle.pageImageUrl(p.page) : instanceApiUrl(
           `api/dsh-web-library/preview-page-image?key=${encodeURIComponent(pageBundle.cacheKey)}&page=${p.page}`
         );
         const cardWidthPx = Math.round(780 * (pageZoom / 100));
         return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
           "figure",
           {
+            "data-page": p.page,
             className: "q-doc-page-card",
             style: { width: `min(100%, ${cardWidthPx}px)` },
             children: [
@@ -2712,7 +2837,7 @@ function DocumentSurface({
     ] });
   }
   if (IMAGE_EXTS.has(ext)) {
-    const imgSrc = instanceApiUrl(
+    const imgSrc = bytes ? blobImgUrl : instanceApiUrl(
       `api/dsh-web-library/download?path=${encodeURIComponent(cleanPath)}&inline=1`
     );
     return /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: `q-doc-surface ${className}`.trim(), "data-testid": testId, children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "q-doc-stage q-doc-stage--image", children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("img", { className: "q-doc-image", src: imgSrc, alt: displayTitle }) }) });
@@ -2754,108 +2879,30 @@ var DEFAULT_PRESETS = [
     title: "通用助手",
     avatar: "通",
     avatarChar: "通",
-    roleTitle: "日常办公问答与综合协作",
-    description: "协助处理日常问答、通知起草、材料整理、表格汇总、平台使用答疑与网页资料查询。",
+    roleTitle: "日常办公问答、材料成稿、表格核验与综合协作",
+    description: "平台默认全能底座助手：内置材料写作与 Word/PPT/图表确定性生成、Excel 双表对账、PDF 抽表精读、语音纪要整理、内网邮件处理与受控网页查询。",
     starterPrompts: [
-      "起草一份关于做好冬季办公场所用电安全检查的日常通知",
-      "把下面这段会议讨论记录提炼成待办行动项清单和责任分工表",
-      "查询近期数字化办公领域的最新政策动态并整理成要点简报"
+      "起草一份关于做好迎峰度冬办公与机房用电安全检查的通知，按标准主体版式直接生成 .docx 文档",
+      "对比我上传的新旧两份预算执行表，导出高亮标注差异的 .xlsx 对账结果并生成统计图",
+      "查看我内网邮箱最新未读通知，或把专题工作进展整理成 8 页 16:9 汇报 PPT"
     ],
-    skills: ["skill-platform-help"],
-    mcps: ["platform"],
+    skills: [
+      "skill-platform-help",
+      "skill-sgcc-writing",
+      "skill-sgcc-word",
+      "skill-sgcc-pptx",
+      "skill-excel-reconcile",
+      "skill-pdf-toolkit",
+      "sgcc-intranet-mail",
+      "skill-sgcc-isc-jump",
+      "skill-audio-minutes",
+      "skill-chart-report",
+      "skill-multimodal-studio"
+    ],
+    mcps: ["platform", "mcp-pdf", "mcp-sqlite", "mcp-fetch", "mcp-time"],
     playwright: false,
     source: "system",
     order: 1
-  },
-  {
-    presetId: "table-reconciler",
-    title: "表格对账与数据专员",
-    avatar: "表",
-    avatarChar: "表",
-    roleTitle: "数据核验 · 双表对账与统计分析",
-    description: "预绑 Excel 双表确定性对账脚本、SQLite 分析与时间工具，精准核对台账差异、清洗异常并绘制中文统计图表。",
-    starterPrompts: [
-      "对比我上传的新旧两份月度预算执行表，导出高亮标注差异的 .xlsx 对账结果",
-      "汇总这份各部门任务台账的完成率，排查空值异常并生成对比柱状图",
-      "把多份 CSV 明细导入本地分析库，按单位和月份统计趋势汇总表"
-    ],
-    skills: ["skill-excel-reconcile"],
-    mcps: ["platform", "mcp-sqlite", "mcp-time"],
-    playwright: false,
-    source: "catalog",
-    order: 10
-  },
-  {
-    presetId: "contract-auditor",
-    title: "合同与制度审校专员",
-    avatar: "合",
-    avatarChar: "合",
-    roleTitle: "法务内控 · 金额验算与新旧稿比对",
-    description: "预绑 Word 大小写金额验算脚本、PDF 表格提取工具与 PDF 分页精读连接器，精准排查合同风险与制度修订差异。",
-    starterPrompts: [
-      "审校这份采购合同 .docx，精确验算全文人民币大小写金额是否一致并排查缺失条款",
-      "逐段对比我上传的新旧两版管理制度 .docx，输出修订前后对照表",
-      "把这份长篇 PDF 技术规范书里的参数评分表无损提取为 Excel 表格"
-    ],
-    skills: ["skill-docx-audit", "skill-pdf-toolkit"],
-    mcps: ["platform", "mcp-pdf"],
-    playwright: false,
-    source: "catalog",
-    order: 20
-  },
-  {
-    presetId: "web-researcher",
-    title: "门户采编与调研专员",
-    avatar: "研",
-    avatarChar: "研",
-    roleTitle: "信息采编 · 网页速抓与门户巡检",
-    description: "融合网页正文速抓连接器与受控交互浏览器（遇登录页暂停手登），高效完成门户公告摘编、政策检索与值班巡检。",
-    starterPrompts: [
-      "查询近期电力与数字化办公领域的最新政策动态，整理成带来源链接的要点简报",
-      "抓取指定门户网站最新通知公告列表，汇总发布日期与核心事项",
-      "打开内网业务系统页面完成巡检（如需登录请在右侧面板暂停等待我手动登录）"
-    ],
-    skills: [],
-    mcps: ["platform", "mcp-fetch", "mcp-time"],
-    playwright: true,
-    source: "catalog",
-    order: 30
-  },
-  {
-    presetId: "doc-publisher",
-    title: "公文与汇报成稿专员",
-    avatar: "文",
-    avatarChar: "文",
-    roleTitle: "国网综合文秘 · 信息汇报、公文与 PPT 出稿",
-    description: "预绑国网材料写作规范与国网 Word 确定性排版脚本，覆盖重电/数智信通信息、工作汇报、通知请示纪要、方案计划、去 AI 味按领导意见改稿及 16:9 汇报 PPT 文案与标准 .docx 成稿。",
-    starterPrompts: [
-      "帮我写一篇 500 字左右的工作信息简讯（突出具体问题、针对性举措与实效），先出正文审定，不要 AI 套话",
-      "起草一份关于做好迎峰度冬办公与机房用电安全检查的通知，按国网标准主体版式直接生成 .docx 文档",
-      "把下面这段专题工作进展整理成面向领导的汇报提纲和 8 页 16:9 汇报 PPT 逐页文案"
-    ],
-    skills: ["skill-sgcc-writing", "skill-sgcc-word"],
-    mcps: ["platform", "mcp-time"],
-    playwright: false,
-    source: "catalog",
-    order: 40
-  },
-  {
-    presetId: "intranet-mail",
-    title: "内网邮件专员",
-    avatar: "邮",
-    avatarChar: "邮",
-    roleTitle: "内网邮箱 · 查收汇总、附件归档与拟稿",
-    description: "预绑国网内网邮箱纯 API 技能，免浏览器高速完成收件箱重点梳理、历史邮件检索、附件下载归档与规范拟稿发信。",
-    starterPrompts: [
-      "查看我内网邮箱收件箱最新 10 封邮件，按紧急程度提炼重点待办和截止时间",
-      "搜索内网邮箱中关于「通知」的最新邮件，把附件下载保存到我的资料库",
-      "帮我起草一封内网工作邮件，先列出收件人、主题和正文摘要等我确认后再发送"
-    ],
-    skills: ["sgcc-intranet-mail"],
-    mcps: ["platform", "mcp-time"],
-    playwright: false,
-    source: "catalog",
-    order: 45
   }
 ];
 function resolveCapabilityChar(rawTitle, fallback = "能") {
@@ -2869,19 +2916,11 @@ function resolveCapabilityChar(rawTitle, fallback = "能") {
 }
 function resolveEmployeeChar(meta) {
   if (!meta) return "通";
-  const presetMap = {
-    standard: "通",
-    "table-reconciler": "表",
-    "contract-auditor": "合",
-    "web-researcher": "研",
-    "doc-publisher": "文",
-    "intranet-mail": "邮"
-  };
   const pid = meta.presetId ? stripPtcSuffix(meta.presetId) : "";
-  if (pid && presetMap[pid]) return presetMap[pid];
+  if (pid === "standard") return "通";
+  if (pid === "cordis") return "研";
   const title = String(meta.title || "").trim();
-  if (title.includes("项目审计")) return "审";
-  if (title.includes("合同") && title.includes("审校")) return "合";
+  if (title.includes("项目审计") || title.includes("审计")) return "审";
   const explicit = String(
     meta.avatarChar || meta.preset && meta.preset.avatarChar || meta.avatar || ""
   ).trim();
@@ -3102,10 +3141,10 @@ var plugins_manifest_default = {
       capability_domain: "office-preview-edit-suite",
       local_tarball: "vendor-plugins/dsh-univer-office-0.6.2.tgz",
       title: "Univer 全功能办公文档在线编辑套件",
-      description: "内网去水印同源定制版，覆盖新版 Word/Excel/PPT 实时可视化预览即编辑与自动回存，以及旧版 .doc/.xls/.ppt 零篡改高保真只读预览与一键转新版。",
+      description: "内网去水印同源定制版，覆盖新版 Word/Excel/PPT 实时可视化预览即编辑与自动回存，以及旧版 .doc/.xls/.ppt 与 .ofd 零篡改高保真逐页预览与一键转新版。",
       surfaces: {
         ui_slots: [
-          "sidebar.right.pane.tab#univer-exts:univer,xlsx,csv,tsv,docx,pptx,doc,xls,ppt"
+          "sidebar.right.pane.tab#univer-exts:univer,xlsx,csv,tsv,docx,pptx,doc,xls,ppt,ofd"
         ],
         http_routes: [
           "/univer-api/*",
@@ -3412,81 +3451,6 @@ var plugins_manifest_default = {
       }
     },
     {
-      id: "@caoxiaoa/dsh-office-desk",
-      npm_name: "@caoxiaoa/dsh-office-desk",
-      version: "1.0.0",
-      source: "community",
-      license: "MIT",
-      default_enabled: true,
-      capability_domain: "composer-office-brief-shelf",
-      title: "公文与汇报快捷提纲架",
-      description: "在输入框旁提供请示、通知、会议纪要、周报与专项汇报结构化提纲模板架，一键追加至当前草稿而不冲掉已输入正文。",
-      surfaces: {
-        ui_slots: [
-          "multi:conversation.composer.dock#office-desk"
-        ],
-        http_routes: [],
-        subpath_mode: "none",
-        agent_tools: [],
-        commands: []
-      },
-      conflicts_resolved: [],
-      sanitize: {
-        strip_engines: true
-      }
-    },
-    {
-      id: "dsh-ppt-master-wrapper",
-      npm_name: "dsh-ppt-master-wrapper",
-      version: "6.10.1-r2",
-      source: "community",
-      license: "MIT",
-      default_enabled: false,
-      capability_domain: "editable-ppt-master-suite",
-      title: "可编辑汇报 PPT 制作套件",
-      description: "封装全流程可编辑演示文稿规划、版式编排与规范复核技能工具集，纯离线协同生成高质量专题汇报课件。",
-      surfaces: {
-        ui_slots: [],
-        http_routes: [],
-        subpath_mode: "none",
-        agent_tools: [
-          "skill:ppt-master"
-        ],
-        commands: []
-      },
-      conflicts_resolved: [],
-      sanitize: {
-        drop_client: true,
-        strip_engines: true,
-        neutralize_public_net: true
-      }
-    },
-    {
-      id: "@deepwhale-cn/dsh-doc-qc",
-      npm_name: "@deepwhale-cn/dsh-doc-qc",
-      version: "0.1.1",
-      source: "community",
-      license: "MIT",
-      default_enabled: false,
-      capability_domain: "document-delivery-quality-check",
-      title: "正式材料交付前质检校对",
-      description: "在公文与报告定稿交付前自动扫描挑出占位符残留、重复段落、超长段落、连续空行、半角标点混用与层级编号断档。",
-      surfaces: {
-        ui_slots: [],
-        http_routes: [],
-        subpath_mode: "none",
-        agent_tools: [
-          "skill:doc-qc"
-        ],
-        commands: []
-      },
-      conflicts_resolved: [],
-      sanitize: {
-        drop_client: true,
-        strip_engines: true
-      }
-    },
-    {
       id: "@deepwhale-cn/dsh-doc-merge",
       npm_name: "@deepwhale-cn/dsh-doc-merge",
       version: "0.1.0",
@@ -3495,7 +3459,7 @@ var plugins_manifest_default = {
       default_enabled: false,
       capability_domain: "multi-document-docx-merger",
       title: "多部门材料一键合稿成册",
-      description: "将多份业务处室提交的 Word、Markdown 或文本分稿按指定顺序合并为一份带自动目录与统一章节标题的 .docx 汇编文档。",
+      description: "将多份分稿 Word、Markdown 或文本材料按指定顺序合并为一份带自动目录与统一章节标题的 .docx 汇编文档。",
       surfaces: {
         ui_slots: [],
         http_routes: [],
@@ -3503,31 +3467,6 @@ var plugins_manifest_default = {
         agent_tools: [
           "skill:docx-merge"
         ],
-        commands: []
-      },
-      conflicts_resolved: [],
-      sanitize: {
-        strip_engines: true
-      }
-    },
-    {
-      id: "dsh-doc-share",
-      npm_name: "dsh-doc-share",
-      version: "0.4.5",
-      source: "community",
-      license: "MIT",
-      default_enabled: false,
-      capability_domain: "conversation-executive-report-export",
-      title: "对话一键生成汇报简报",
-      description: "将多轮分析问答自动排版生成带封面、摘要指标与章节结构的精美汇报简报，支持离线导出高清图片或单页报告。",
-      surfaces: {
-        ui_slots: [
-          "multi:conversation.chat.assistant-actions#report",
-          "multi:conversation.session.header.utilities#report-conversation"
-        ],
-        http_routes: [],
-        subpath_mode: "none",
-        agent_tools: [],
         commands: []
       },
       conflicts_resolved: [],
@@ -3573,6 +3512,10 @@ var plugins_manifest_default = {
     "dsh-excel-chat",
     "@tt-a1i/archify-dsh",
     "dsh-context",
+    "@caoxiaoa/dsh-office-desk",
+    "dsh-ppt-master-wrapper",
+    "@deepwhale-cn/dsh-doc-qc",
+    "dsh-doc-share",
     "@deepseek-ai/dsh-experimental-auto-review",
     "@deepseek-ai/dsh-experimental-voice-input-bundle",
     "@deepseek-ai/dsh-experimental-cot-translation-bundle",
@@ -3591,6 +3534,12 @@ var plugins_manifest_default = {
     "preset-compliance-reviewer",
     "preset-tech-architect",
     "preset-portal-inspector",
+    "preset-table-reconciler",
+    "preset-contract-auditor",
+    "preset-web-researcher",
+    "preset-doc-publisher",
+    "preset-intranet-mail",
+    "skill-docx-audit",
     "skill-sgcc-gongwen",
     "skill-exec-pptx",
     "skill-excel-ledger",
@@ -4907,7 +4856,12 @@ function MeetingMinutesDrawerInner({
   const [rawFullText, setRawFullText] = (0, import_react7.useState)("");
   const [speakerMap, setSpeakerMap] = (0, import_react7.useState)({});
   const [generatingDocx, setGeneratingDocx] = (0, import_react7.useState)(false);
+  const [quickVoiceState, setQuickVoiceState] = (0, import_react7.useState)("idle");
   const fileInputRef = (0, import_react7.useRef)(null);
+  const quickFileInputRef = (0, import_react7.useRef)(null);
+  const quickRecRef = (0, import_react7.useRef)(null);
+  const quickStreamRef = (0, import_react7.useRef)(null);
+  const quickChunksRef = (0, import_react7.useRef)([]);
   const recorderRef = (0, import_react7.useRef)(null);
   const streamRef = (0, import_react7.useRef)(null);
   const chunksMemRef = (0, import_react7.useRef)([]);
@@ -4926,6 +4880,13 @@ function MeetingMinutesDrawerInner({
       } catch {
       }
       streamRef.current = null;
+    }
+    if (quickStreamRef.current) {
+      try {
+        quickStreamRef.current.getTracks().forEach((t) => t.stop());
+      } catch {
+      }
+      quickStreamRef.current = null;
     }
   }, []);
   (0, import_react7.useEffect)(() => () => stopTracksAndTimer(), [stopTracksAndTimer]);
@@ -5170,6 +5131,96 @@ function MeetingMinutesDrawerInner({
       setDiarizing(false);
     }
   };
+  const transcribeQuickBlobToComposer = async (blob, filename = "voice-input.webm") => {
+    if (!blob || blob.size === 0) return;
+    setQuickVoiceState("transcribing");
+    setDiarizeError("");
+    try {
+      await warmSession(PBASE);
+      const fd = new FormData();
+      fd.append("file", blob, filename);
+      fd.append("model", "whisper-1");
+      const r = await fetch(`${PBASE}/api/open/v1/speech/v1/audio/transcriptions`, {
+        method: "POST",
+        credentials: "include",
+        body: fd
+      });
+      const data = await r.json().catch(() => ({}));
+      if (r.status === 503) {
+        throw new Error(
+          data && (data.detail || data.error) || "平台尚未配置语音识别服务池，请管理员在「运营管理台 → 运营管控 → 公共能力与密钥」填写语音服务地址。"
+        );
+      }
+      if (!r.ok) {
+        throw new Error(data && (data.detail || data.error) || `语音识别请求失败（HTTP ${r.status}）`);
+      }
+      const recognized = String(data?.text || "").trim();
+      if (!recognized) {
+        if (toast) toast("未识别到清晰语音内容，请靠近麦克风重试");
+        return;
+      }
+      fillComposerInput(recognized, { onlyIfEmpty: false });
+      onClose();
+      if (toast) toast("已将语音识别文字填入当前对话输入框");
+    } catch (err) {
+      setDiarizeError(err.message || "语音转文字失败，请稍后重试");
+    } finally {
+      setQuickVoiceState("idle");
+    }
+  };
+  const handleQuickDictateClick = async () => {
+    if (quickVoiceState === "transcribing") return;
+    if (quickVoiceState === "recording") {
+      const rec = quickRecRef.current;
+      if (rec && rec.state !== "inactive") rec.stop();
+      return;
+    }
+    setDiarizeError("");
+    if (!canUseLiveMic()) {
+      setDiarizeError("当前环境不支持直接开启浏览器麦克风，可点击旁侧「选择语音文件转文字」上传音频填入对话。");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      quickStreamRef.current = stream;
+      quickChunksRef.current = [];
+      const { mime, ext } = pickSupportedAudioMime();
+      const rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+      quickRecRef.current = rec;
+      rec.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) quickChunksRef.current.push(ev.data);
+      };
+      rec.onstop = () => {
+        if (quickStreamRef.current) {
+          try {
+            quickStreamRef.current.getTracks().forEach((t) => t.stop());
+          } catch {
+          }
+          quickStreamRef.current = null;
+        }
+        const blob = new Blob(quickChunksRef.current, { type: rec.mimeType || mime || "audio/webm" });
+        void transcribeQuickBlobToComposer(blob, `voice-input${ext}`);
+      };
+      rec.start();
+      setQuickVoiceState("recording");
+    } catch (err) {
+      setDiarizeError(`无法开启麦克风权限（${err?.message || "请检查站点麦克风授权"}），可改用选择语音文件转文字。`);
+      setQuickVoiceState("idle");
+    }
+  };
+  const handleQuickAudioFile = (e) => {
+    const file = e.target && e.target.files && e.target.files[0];
+    if (e.target) e.target.value = "";
+    if (!file) return;
+    void transcribeQuickBlobToComposer(file, file.name);
+  };
+  const handleInsertTranscriptToChat = () => {
+    const transcript = formattedDialogueText.trim();
+    if (!transcript) return;
+    fillComposerInput(transcript, { onlyIfEmpty: false });
+    onClose();
+    if (toast) toast("已将转写对话记录填入当前对话输入框");
+  };
   const handleGenerateOfficialDocx = async () => {
     const transcript = formattedDialogueText.trim();
     if (!transcript) {
@@ -5200,7 +5251,7 @@ ${transcript}
       onClose();
       const sid = await ensureBlankSessionWithPreset(
         { sessions, uiWorkspace, remote, layout },
-        "doc-publisher"
+        "standard"
       );
       const targetKey = sid || "draft";
       armCapabilityInSession(targetKey, { skillId: "skill-audio-minutes" });
@@ -5266,12 +5317,23 @@ ${transcript.slice(0, 12e3)}`;
     {
       open,
       size: "l",
-      eyebrow: "智能语音与公文协同",
-      title: "智能会议纪要工作台",
+      eyebrow: "智能语音与会议协同",
+      title: "语音输入与会议纪要",
       onClose,
       testId: "meeting-minutes-drawer",
       footer: /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(import_jsx_runtime5.Fragment, { children: [
         /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Button, { variant: "ghost", onClick: onClose, children: "关闭" }),
+        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
+          Button,
+          {
+            variant: "secondary",
+            icon: "message",
+            disabled: !hasTranscript,
+            "data-testid": "minutes-insert-chat-btn",
+            onClick: handleInsertTranscriptToChat,
+            children: "填入当前对话"
+          }
+        ),
         /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
           Button,
           {
@@ -5297,7 +5359,52 @@ ${transcript.slice(0, 12e3)}`;
         )
       ] }),
       children: /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 20 }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Field, { label: "会议主题名称", hint: "录音分片与转写文稿将自动归档至「个人资料库 → 个人上传与笔记 / 会议录音」", children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
+        /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "q-minutes-card", "data-testid": "voice-quick-dictate-card", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "q-minutes-card__head", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8 }, children: [
+              /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: "mic", size: 16 }),
+              /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-minutes-card__title", children: "快捷语音输入（直接转文字填入对话输入框）" })
+            ] }),
+            quickVoiceState === "recording" ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Tag, { tone: "brand", children: "正在聆听口述…" }) : null
+          ] }),
+          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("div", { className: "q-subtle", children: "日常提问或交办任务时，可直接口述一段语音或选择短语音文件，识别结果将自动填入当前对话输入框供您审阅发送。" }),
+          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
+            "input",
+            {
+              ref: quickFileInputRef,
+              type: "file",
+              accept: ".mp3,.m4a,.wav,.webm,.ogg,audio/*",
+              style: { display: "none" },
+              onChange: handleQuickAudioFile
+            }
+          ),
+          /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
+              Button,
+              {
+                variant: quickVoiceState === "recording" ? "danger" : "primary",
+                icon: quickVoiceState === "recording" ? "stop" : "mic",
+                busy: quickVoiceState === "transcribing",
+                disabled: recState !== "idle",
+                "data-testid": "voice-quick-dictate-btn",
+                onClick: () => void handleQuickDictateClick(),
+                children: quickVoiceState === "transcribing" ? "正在识别转文字…" : quickVoiceState === "recording" ? "结束口述并填入输入框" : "开始语音口述"
+              }
+            ),
+            /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
+              Button,
+              {
+                variant: "secondary",
+                icon: "upload",
+                disabled: quickVoiceState !== "idle" || recState !== "idle",
+                "data-testid": "voice-quick-upload-btn",
+                onClick: () => quickFileInputRef.current && quickFileInputRef.current.click(),
+                children: "选择语音文件转文字"
+              }
+            )
+          ] })
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Field, { label: "会议主题名称（长时会议纪要）", hint: "长时录音分片与转写文稿将自动归档至「个人资料库 → 个人上传与笔记 / 会议录音」", children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
           Input,
           {
             value: meetingTitle,
@@ -5459,7 +5566,6 @@ function EquipmentBarInner({
   const [uploading, setUploading] = (0, import_react8.useState)(false);
   const [menuPos, setMenuPos] = (0, import_react8.useState)({ top: 0, left: 0, openUp: false });
   const [modelMode, setModelMode] = (0, import_react8.useState)(() => getCurrentModelMode());
-  const [voiceState, setVoiceState] = (0, import_react8.useState)("idle");
   const [minutesOpen, setMinutesOpen] = (0, import_react8.useState)(false);
   const [density, setDensity] = (0, import_react8.useState)("normal");
   const prevKeyRef = (0, import_react8.useRef)(sessionKey);
@@ -5467,9 +5573,6 @@ function EquipmentBarInner({
   const uploadInputRef = (0, import_react8.useRef)(null);
   const toolsBtnRef = (0, import_react8.useRef)(null);
   const menuRef = (0, import_react8.useRef)(null);
-  const voiceRecRef = (0, import_react8.useRef)(null);
-  const voiceStreamRef = (0, import_react8.useRef)(null);
-  const voiceChunksRef = (0, import_react8.useRef)([]);
   (0, import_react8.useEffect)(() => {
     const barEl = barRef.current;
     if (!barEl || typeof window === "undefined") return void 0;
@@ -5530,13 +5633,6 @@ function EquipmentBarInner({
     return () => {
       cancelled = true;
       window.removeEventListener("dsh:open-meeting-minutes", onOpenMinutes);
-      if (voiceStreamRef.current) {
-        try {
-          voiceStreamRef.current.getTracks().forEach((t) => t.stop());
-        } catch {
-        }
-        voiceStreamRef.current = null;
-      }
     };
   }, [sessions, remote]);
   const handleSwitchModelMode = (0, import_react8.useCallback)(
@@ -5625,91 +5721,6 @@ function EquipmentBarInner({
   };
   const handleToggleBrowser = () => {
     toggleConnector("browser");
-  };
-  const handleShortVoiceClick = async () => {
-    if (voiceState === "transcribing") return;
-    if (voiceState === "recording") {
-      const rec = voiceRecRef.current;
-      if (rec && rec.state !== "inactive") {
-        rec.stop();
-      }
-      return;
-    }
-    if (typeof window === "undefined" || !window.isSecureContext || !navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function" || typeof MediaRecorder === "undefined") {
-      if (toast) {
-        toast(
-          "当前为非加密 HTTP 访问，浏览器限制直接调用麦克风；请开启 HTTPS 访问（并安装内网根证书），或点击「会议纪要」上传本地音频转写。",
-          "danger"
-        );
-      }
-      return;
-    }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      voiceStreamRef.current = stream;
-      voiceChunksRef.current = [];
-      const rec = new MediaRecorder(stream);
-      voiceRecRef.current = rec;
-      rec.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) voiceChunksRef.current.push(ev.data);
-      };
-      rec.onstop = async () => {
-        if (voiceStreamRef.current) {
-          try {
-            voiceStreamRef.current.getTracks().forEach((t) => t.stop());
-          } catch {
-          }
-          voiceStreamRef.current = null;
-        }
-        const blob = new Blob(voiceChunksRef.current, { type: rec.mimeType || "audio/webm" });
-        if (blob.size === 0) {
-          setVoiceState("idle");
-          return;
-        }
-        setVoiceState("transcribing");
-        try {
-          await warmSession(PBASE);
-          const fd = new FormData();
-          fd.append("file", blob, "voice-input.webm");
-          fd.append("model", "whisper-1");
-          const r = await fetch(`${PBASE}/api/open/v1/speech/v1/audio/transcriptions`, {
-            method: "POST",
-            credentials: "include",
-            body: fd
-          });
-          const data = await r.json().catch(() => ({}));
-          if (r.status === 503) {
-            if (toast) {
-              toast(
-                data && (data.detail || data.error) || "平台尚未配置语音识别服务池，请管理员在「运营管理台 → 模型与算力路由」填写语音服务地址。",
-                "danger"
-              );
-            }
-            return;
-          }
-          if (!r.ok) {
-            throw new Error(data && (data.detail || data.error) || `语音识别请求失败（HTTP ${r.status}）`);
-          }
-          const recognized = String(data?.text || "").trim();
-          if (recognized) {
-            fillComposerInput(recognized, { onlyIfEmpty: false });
-          } else if (toast) {
-            toast("未识别到清晰语音内容，请靠近麦克风重试");
-          }
-        } catch (err) {
-          if (toast) toast(err.message || "短语音转文字失败，请稍后重试", "danger");
-        } finally {
-          setVoiceState("idle");
-        }
-      };
-      rec.start();
-      setVoiceState("recording");
-    } catch {
-      if (toast) {
-        toast("无法开启麦克风权限，请检查浏览器站点权限设置或改用上传音频文件", "danger");
-      }
-      setVoiceState("idle");
-    }
   };
   const handleUploadFiles = async (e) => {
     const files = Array.from(e.target && e.target.files || []);
@@ -5885,27 +5896,14 @@ function EquipmentBarInner({
             "button",
             {
               type: "button",
-              className: "q-equip-btn",
-              "data-testid": "composer-meeting-minutes-btn",
-              title: "长时防丢会议录音或上传音频，多人声纹分离并一键生成正式公文纪要或推送督办立项",
+              className: `q-equip-btn${minutesOpen ? " q-equip-btn--active" : ""}`,
+              "data-testid": "composer-voice-btn",
+              title: "语音输入与会议纪要：支持一句话语音转文字填入对话，以及长时防丢录音、上传音频、多人声纹分离与导出正式纪要",
               onClick: () => setMinutesOpen(true),
               children: [
-                /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: "waveform", size: 14 }),
-                /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { children: "会议纪要" })
+                /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: "mic", size: 14 }),
+                /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { children: "语音" })
               ]
-            }
-          ),
-          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
-            "button",
-            {
-              type: "button",
-              className: `q-equip-btn q-equip-btn--icon${voiceState === "recording" ? " q-equip-btn--recording" : ""}`,
-              disabled: voiceState === "transcribing",
-              "data-testid": "composer-voice-input-btn",
-              "aria-label": "语音输入",
-              title: voiceState === "transcribing" ? "语音输入（正在识别转为文字…）" : voiceState === "recording" ? "正在录音，再次点击结束并转为文字填入输入框" : "语音输入（短语音转文字）",
-              onClick: () => void handleShortVoiceClick(),
-              children: voiceState === "transcribing" ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-spin", "aria-hidden": "true" }) : /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: voiceState === "recording" ? "stop" : "mic", size: 15 })
             }
           ),
           /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
@@ -7327,10 +7325,6 @@ var MARKET_CSS = `
 }
 
 /* 工具箱旁路展陈：归口标签、流式视频、操作手册与截图画廊 */
-.q-tb-item--featured {
-  border-color: var(--q-border-luminous);
-  background-image: var(--q-glow-ambient);
-}
 .q-tb-video-pill {
   display: inline-flex;
   align-items: center;
@@ -9655,7 +9649,6 @@ function CatalogGrid({ items = [], loading = false, togglingSet = null, onSelect
     const spec = it.spec || {};
     const p = spec.preset && typeof spec.preset === "object" ? { ...spec, ...spec.preset } : spec;
     const char = it.category === "preset" ? resolveEmployeeChar({ ...p, presetId: p.presetId || it.item, title: it.title }) : resolveCapabilityChar(it.title, "能");
-    const isFeatured = Boolean(it.featured);
     const ownerDept = String(it.owner_dept || "").trim();
     const enabledCount = Number(it.enabled_count);
     const hasEnabledCount = Number.isFinite(enabledCount) && enabledCount >= 0;
@@ -9665,7 +9658,7 @@ function CatalogGrid({ items = [], loading = false, togglingSet = null, onSelect
       {
         role: "button",
         tabIndex: 0,
-        className: `q-tb-item${isFeatured ? " q-tb-item--featured" : ""}`,
+        className: "q-tb-item",
         "data-testid": `catalog-card-${it.item}`,
         onClick: () => onSelectItem(it),
         onKeyDown: (e) => {
@@ -9686,7 +9679,6 @@ function CatalogGrid({ items = [], loading = false, togglingSet = null, onSelect
           /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-tb-item__body", children: [
             /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-tb-item__head", children: [
               /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "q-tb-item__title", children: it.title }),
-              isFeatured ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Tag, { tone: "brand", children: "重点推荐" }) : null,
               hasVideo ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "q-tb-video-pill", title: "含实机演示视频", children: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Icon, { name: "video", size: 12 }) }) : null
             ] }),
             /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "q-muted q-tb-item__desc", title: it.description || "", children: it.description || "点击查看详细说明" }),
@@ -9736,10 +9728,7 @@ function CatalogItemDrawer({
   restartingInstance = false,
   onRestartInstance,
   onClose,
-  onToggle,
-  onStartChat,
-  onUseCapability,
-  onClonePreset
+  onToggle
 }) {
   if (!item) return null;
   const spec = item.spec || {};
@@ -9747,7 +9736,6 @@ function CatalogItemDrawer({
   const char = item.category === "preset" ? resolveEmployeeChar({ ...p, presetId: p.presetId || item.item, title: item.title }) : resolveCapabilityChar(item.title, "能");
   const skills = Array.isArray(p.skills) ? p.skills : [];
   const mcps = Array.isArray(p.mcps) ? p.mcps : [];
-  const presetId = p.presetId || item.item;
   const demoVideoUrl = String(item.demo_video_url || "").trim();
   const manualUrl = String(item.manual_url || "").trim();
   const screenshots = Array.isArray(item.screenshots) ? item.screenshots.map((u) => String(u || "").trim()).filter(Boolean) : [];
@@ -9774,44 +9762,6 @@ function CatalogItemDrawer({
             "data-testid": "drawer-plugin-restart-btn",
             onClick: onRestartInstance,
             children: restartingInstance ? "正在重启…" : "立即重启工作台生效"
-          }
-        ) : null,
-        item.category === "preset" && item.enabled && onStartChat ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
-          Button,
-          {
-            variant: "primary",
-            icon: "message",
-            onClick: () => {
-              onClose();
-              onStartChat(presetId);
-            },
-            children: "发起对话"
-          }
-        ) : null,
-        item.category === "preset" && onClonePreset ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
-          Button,
-          {
-            variant: "secondary",
-            icon: "plus",
-            "data-testid": "catalog-clone-preset-btn",
-            onClick: () => {
-              onClose();
-              onClonePreset(item);
-            },
-            children: "复制为我的数字员工"
-          }
-        ) : null,
-        (item.category === "skill" || item.category === "mcp") && onUseCapability ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
-          Button,
-          {
-            variant: "primary",
-            icon: "message",
-            "data-testid": "catalog-use-in-chat-btn",
-            onClick: () => {
-              onClose();
-              onUseCapability(item);
-            },
-            children: item.enabled ? "去对话使用" : "开启并去对话使用"
           }
         ) : null,
         /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Button, { variant: "ghost", onClick: onClose, children: "关闭" })
@@ -9841,12 +9791,11 @@ function CatalogItemDrawer({
                 /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { style: { minWidth: 0 }, children: [
                   /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
                     /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { style: { fontWeight: 600, fontSize: 15, color: "var(--q-text-1)" }, children: item.title }),
-                    item.featured ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Tag, { tone: "brand", children: "重点推荐" }) : null,
                     item.ptc_enabled || p.ptcEnabled ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Tag, { children: "并发加速" }) : null
                   ] }),
                   /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "q-subtle", children: [
-                    item.source === "builtin" ? "平台预置" : item.source === "workshop" ? "工坊共享" : "组织分发",
-                    item.default_enabled ? " · 默认开启" : "",
+                    item.systemAgent ? "系统常驻助手" : item.source === "builtin" ? "平台预置" : item.source === "workshop" ? "工坊共享" : "组织分发",
+                    item.default_enabled || item.systemAgent ? " · 默认开启" : "",
                     hasEnabledCount ? ` · ${enabledCount} 人已启用` : ""
                   ] })
                 ] })
@@ -9857,9 +9806,12 @@ function CatalogItemDrawer({
                   Switch,
                   {
                     checked: Boolean(item.enabled),
-                    disabled: toggling,
-                    label: `启用 ${item.title}`,
-                    onChange: (next) => onToggle(item, next)
+                    disabled: Boolean(item.systemAgent) || toggling,
+                    label: item.systemAgent ? `${item.title} 为系统助手，始终可用` : `启用 ${item.title}`,
+                    onChange: (next) => {
+                      if (item.systemAgent) return;
+                      onToggle(item, next);
+                    }
                   }
                 )
               ] })
@@ -10000,7 +9952,7 @@ function CatalogItemDrawer({
             className: "q-subtle",
             children: [
               /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { children: `当前版本：v${item.version || "1.0.0"}` }),
-              /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { children: `开放范围：${item.visibility_mode === "public" ? "全员可用" : item.visibility_mode === "orgs" ? "本部门可用" : "指定成员可用"}` }),
+              /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { children: `开放范围：${item.systemAgent || item.visibility_mode === "public" ? "全员可用" : "指定成员可用"}` }),
               ownerDept ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { children: `归口部门：${ownerDept}` }) : null,
               ownerContact ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { children: `责任联系人：${ownerContact}` }) : null
             ]
@@ -11586,22 +11538,23 @@ function scanWorkshopLocalDrafts() {
     return tb - ta || a.key.localeCompare(b.key);
   });
 }
-function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
+function ToolboxPageInner() {
   const confirm = useConfirm();
   const toast = useToast();
   const [tab, setTab] = (0, import_react18.useState)("catalog");
   const [catFilter, setCatFilter] = (0, import_react18.useState)("preset");
+  const [devSection, setDevSection] = (0, import_react18.useState)("openapi");
   const [searchQ, setSearchQ] = (0, import_react18.useState)("");
   const [docsReady, setDocsReady] = (0, import_react18.useState)(false);
-  const [preflightOpen, setPreflightOpen] = (0, import_react18.useState)(false);
   const [preflightBusy, setPreflightBusy] = (0, import_react18.useState)(false);
   const [preflightResult, setPreflightResult] = (0, import_react18.useState)(null);
   const handleMainTabChange = (0, import_react18.useCallback)((nextTab) => {
-    setTab(nextTab);
-    if (nextTab === "workshop") {
-      setCatFilter((prev) => prev === "mirrors" || prev === "plugin" ? "preset" : prev);
+    const resolvedTab = nextTab === "developer-center" ? "service-center" : nextTab;
+    setTab(resolvedTab);
+    if (resolvedTab === "workshop") {
+      setCatFilter((prev) => prev === "plugin" ? "preset" : prev);
     }
-    if (nextTab === "service-center" && !docsReady) {
+    if (resolvedTab === "service-center" && !docsReady) {
       void warmSession(PBASE).finally(() => setDocsReady(true));
     }
   }, [docsReady]);
@@ -11776,6 +11729,16 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
     };
     const onNavigateToolbox = (ev) => {
       const detail = ev && ev.detail || {};
+      if (detail.category === "mirrors" || detail.devSection === "mirrors") {
+        handleMainTabChange("service-center");
+        setDevSection("mirrors");
+        return;
+      }
+      if (detail.devSection) {
+        handleMainTabChange("service-center");
+        setDevSection(detail.devSection);
+        return;
+      }
       if (detail.tab) handleMainTabChange(detail.tab);
       if (detail.category) setCatFilter(detail.category);
       if (detail.itemId) setDrawerItemId(detail.itemId);
@@ -11871,74 +11834,6 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
     },
     [confirm, toast, togglingSet]
   );
-  const launchPresetChat = (0, import_react18.useCallback)(
-    async (presetId) => {
-      await runtimeBus.refresh(false);
-      try {
-        await ensureBlankSessionWithPreset({ sessions, uiWorkspace, remote, layout }, presetId);
-      } catch {
-      }
-    },
-    [layout, uiWorkspace, sessions, remote]
-  );
-  const launchCapabilityInChat = (0, import_react18.useCallback)(
-    async (entry, { isWorkshop = false } = {}) => {
-      if (!entry) return;
-      const cat = entry.category;
-      const capId = isWorkshop ? `custom-${entry.slug}` : entry.item;
-      if (!capId) return;
-      if (!isWorkshop && !entry.enabled) {
-        setCatalogItems(
-          (prev) => prev.map((row) => row.item === capId ? { ...row, enabled: true, mine: true } : row)
-        );
-        try {
-          await platformFetch(PBASE, "/api/catalog/toggle", {
-            method: "POST",
-            body: { name: capId, enabled: true }
-          });
-        } catch (err) {
-          if (toast) toast(err.message || "启用能力失败，请稍后重试", "danger");
-          return;
-        }
-      }
-      await runtimeBus.refresh(true);
-      let sid = "";
-      try {
-        sid = await ensureBlankSessionWithPreset({ sessions, uiWorkspace, remote, layout }, "standard");
-      } catch {
-      }
-      armCapabilityInSession(sid || "draft", {
-        skillId: cat === "skill" ? capId : "",
-        mcpId: cat === "mcp" ? capId : ""
-      });
-      if (toast) toast(`已挂载「${entry.title || capId}」，可直接输入指令使用`);
-    },
-    [layout, uiWorkspace, sessions, remote, toast]
-  );
-  const handleClonePreset = (0, import_react18.useCallback)((catItem) => {
-    if (!catItem) return;
-    const rawSpec = catItem.spec || {};
-    const p = rawSpec.preset && typeof rawSpec.preset === "object" ? { ...rawSpec, ...rawSpec.preset } : rawSpec;
-    const char = resolveEmployeeChar({ ...p, presetId: p.presetId || catItem.item, title: catItem.title });
-    const clonedSeed = {
-      isCloneSeed: true,
-      title: `${catItem.title}（副本）`,
-      description: catItem.description || p.welcomePrompt || "",
-      spec: {
-        avatarChar: char,
-        roleTitle: p.roleTitle || "业务协作专员",
-        systemPrompt: p.systemPrompt || "",
-        skills: Array.isArray(p.skills) ? p.skills : [],
-        mcps: Array.isArray(p.mcps) && p.mcps.length > 0 ? p.mcps : ["platform"],
-        playwright: Boolean(p.playwright),
-        ptcEnabled: Boolean(p.ptcEnabled ?? p.ptc_enabled ?? catItem.ptc_enabled),
-        starterPrompts: Array.isArray(p.starterPrompts) ? p.starterPrompts : []
-      }
-    };
-    setTab("workshop");
-    setCatFilter("preset");
-    setEditorState({ category: "preset", item: clonedSeed });
-  }, []);
   const handleDeleteWorkshop = async (ws) => {
     const ok = confirm ? await confirm({
       title: `删除「${ws.title}」？`,
@@ -11964,7 +11859,7 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
       if (it.category !== catFilter) return false;
       if (!q) return true;
       return `${it.title || ""} ${it.description || ""} ${it.item || ""} ${it.owner_dept || ""}`.toLowerCase().includes(q);
-    }).sort((a, b) => Number(Boolean(b.featured)) - Number(Boolean(a.featured)));
+    });
   }, [visibleCatalog, catFilter, searchQ]);
   const filteredWorkshop = (0, import_react18.useMemo)(() => {
     const q = searchQ.trim().toLowerCase();
@@ -11975,8 +11870,8 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
     });
   }, [workshopItems, catFilter, searchQ]);
   const drawerItem = (0, import_react18.useMemo)(
-    () => drawerItemId ? catalogItems.find((x) => x.item === drawerItemId) || null : null,
-    [drawerItemId, catalogItems]
+    () => drawerItemId ? visibleCatalog.find((x) => x.item === drawerItemId) || null : null,
+    [drawerItemId, visibleCatalog]
   );
   const countsByCat = (0, import_react18.useMemo)(() => {
     const src = tab === "catalog" ? visibleCatalog : workshopItems;
@@ -12019,7 +11914,7 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
     /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { className: "q-tb-inner", children: [
       /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, flexWrap: "wrap" }, children: [
         /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("h1", { style: { margin: 0, fontSize: 20, lineHeight: "28px", fontWeight: 600 }, "data-testid": "toolbox-page-title", children: "工具箱" }),
-        tab === "service-center" ? /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { style: { display: "flex", gap: 8, flexWrap: "wrap" }, children: [
+        tab === "service-center" && devSection === "openapi" ? /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { style: { display: "flex", gap: 8, flexWrap: "wrap" }, children: [
           /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
             Button,
             {
@@ -12045,63 +11940,37 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
             }
           )
         ] }) : null,
-        tab === "workshop" ? /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { style: { display: "flex", gap: 8, flexWrap: "wrap" }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(
-            "a",
+        tab === "workshop" && !inspectActive ? /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { style: { display: "flex", gap: 8, flexWrap: "wrap" }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
+            Button,
             {
-              href: STARTER_KIT_HREF,
-              download: "extension-starter-kit.zip",
-              className: "q-btn q-btn--secondary q-btn--md",
-              "data-testid": "workshop-starter-kit-btn",
-              style: { textDecoration: "none" },
-              children: [
-                /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Icon, { name: "download", size: 16 }),
-                /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { children: "下载标准扩展脚手架包 (.zip)" })
-              ]
+              variant: "primary",
+              icon: "plus",
+              "data-testid": "workshop-create-preset-btn",
+              onClick: () => setEditorState({ category: "preset", item: null }),
+              children: "新建数字员工"
             }
           ),
           /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
             Button,
             {
               variant: "secondary",
-              icon: "shield",
-              "data-testid": "workshop-preflight-btn",
-              onClick: () => setPreflightOpen(true),
-              children: "兼容性自测"
+              icon: "plus",
+              "data-testid": "workshop-create-skill-btn",
+              onClick: () => setEditorState({ category: "skill", item: null }),
+              children: "新建技能"
             }
           ),
-          !inspectActive ? /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(import_jsx_runtime16.Fragment, { children: [
-            /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
-              Button,
-              {
-                variant: "primary",
-                icon: "plus",
-                "data-testid": "workshop-create-preset-btn",
-                onClick: () => setEditorState({ category: "preset", item: null }),
-                children: "新建数字员工"
-              }
-            ),
-            /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
-              Button,
-              {
-                variant: "secondary",
-                icon: "plus",
-                "data-testid": "workshop-create-skill-btn",
-                onClick: () => setEditorState({ category: "skill", item: null }),
-                children: "新建技能"
-              }
-            ),
-            /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
-              Button,
-              {
-                variant: "secondary",
-                icon: "plus",
-                "data-testid": "workshop-create-mcp-btn",
-                onClick: () => setEditorState({ category: "mcp", item: null }),
-                children: "接入扩展工具连接器"
-              }
-            )
-          ] }) : null
+          /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
+            Button,
+            {
+              variant: "secondary",
+              icon: "plus",
+              "data-testid": "workshop-create-mcp-btn",
+              onClick: () => setEditorState({ category: "mcp", item: null }),
+              children: "接入扩展工具连接器"
+            }
+          )
         ] }) : null
       ] }),
       /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
@@ -12111,13 +11980,25 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
           onChange: handleMainTabChange,
           testId: "toolbox-main-tabs",
           items: [
-            { value: "catalog", label: "能力广场", count: loading ? null : visibleCatalog.length, testId: "tab-catalog" },
-            { value: "service-center", label: "服务中心", testId: "tab-service-center" },
-            { value: "workshop", label: "我的工坊", count: loading ? null : workshopItems.length, testId: "tab-workshop" }
+            { value: "catalog", label: "能力目录", count: loading ? null : visibleCatalog.length, testId: "tab-catalog" },
+            { value: "workshop", label: "我的工坊", count: loading ? null : workshopItems.length, testId: "tab-workshop" },
+            { value: "service-center", label: "开发者中心", testId: "tab-service-center" }
           ]
         }
       ),
-      tab === "service-center" ? null : /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { className: "q-tb-toolbar", children: [
+      tab === "service-center" ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("div", { className: "q-tb-toolbar", children: /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
+        Segmented,
+        {
+          value: devSection,
+          onChange: setDevSection,
+          testId: "developer-center-seg",
+          items: [
+            { value: "openapi", label: "开放能力接口", testId: "dev-seg-openapi" },
+            { value: "mirrors", label: "内网软件源", testId: "toolbox-tab-mirrors" },
+            { value: "preflight", label: "扩展脚手架与自测", testId: "dev-seg-preflight" }
+          ]
+        }
+      ) }) : /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { className: "q-tb-toolbar", children: [
         /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
           Segmented,
           {
@@ -12128,8 +12009,7 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
               { value: "preset", label: "数字员工", count: loading ? null : countsByCat.preset, testId: "seg-preset" },
               { value: "skill", label: "技能", count: loading ? null : countsByCat.skill, testId: "seg-skill" },
               { value: "mcp", label: "扩展工具连接器", count: loading ? null : countsByCat.mcp, testId: "seg-mcp" },
-              { value: "plugin", label: "工作台插件", count: loading ? null : countsByCat.plugin, testId: "seg-plugin" },
-              { value: "mirrors", label: "内网软件源", testId: "toolbox-tab-mirrors" }
+              { value: "plugin", label: "工作台插件", count: loading ? null : countsByCat.plugin, testId: "seg-plugin" }
             ] : [
               { value: "preset", label: "数字员工", count: loading ? null : countsByCat.preset, testId: "seg-preset" },
               { value: "skill", label: "技能", count: loading ? null : countsByCat.skill, testId: "seg-skill" },
@@ -12137,7 +12017,7 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
             ]
           }
         ),
-        tab === "catalog" && catFilter === "mirrors" ? null : /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8 }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8 }, children: [
           /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
             SearchInput,
             {
@@ -12163,7 +12043,124 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
           )
         ] })
       ] }),
-      tab === "service-center" ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("div", { "data-testid": "toolbox-service-center-panel", style: { marginTop: 8 }, children: docsReady ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
+      tab === "service-center" ? devSection === "mirrors" ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(IntranetMirrorsPanel, {}) : devSection === "preflight" ? /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(
+        "section",
+        {
+          "data-testid": "developer-preflight-panel",
+          style: {
+            border: "1px solid var(--q-line)",
+            borderRadius: "var(--q-r-lg)",
+            background: "var(--q-surface-0)",
+            padding: "20px 24px",
+            display: "flex",
+            flexDirection: "column",
+            gap: 16
+          },
+          children: [
+            /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }, children: [
+              /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { children: [
+                /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("div", { style: { fontSize: 16, fontWeight: 600, color: "var(--q-text-1)" }, children: "扩展脚手架下载与离线兼容性自测（零副作用内存沙箱）" }),
+                /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("div", { className: "q-muted", style: { fontSize: 13, marginTop: 4, lineHeight: 1.6 }, children: "支持下载渝电小信标准扩展样板包，或上传原生 DSH 插件/业务应用包（.tgz）与技能包（.zip / .md），在内存沙箱一次性执行全部 7 项离线准入核验（不写入平台数据库或内网软件源）。" })
+              ] }),
+              /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(
+                "a",
+                {
+                  href: STARTER_KIT_HREF,
+                  download: "extension-starter-kit.zip",
+                  className: "q-btn q-btn--secondary q-btn--md",
+                  "data-testid": "workshop-starter-kit-btn",
+                  style: { textDecoration: "none" },
+                  children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Icon, { name: "download", size: 16 }),
+                    /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { children: "下载标准扩展脚手架包 (.zip)" })
+                  ]
+                }
+              )
+            ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("div", { className: "q-preflight-checks-grid", "data-testid": "workshop-preflight-7checks", children: PREFLIGHT_CHECKS_SPEC.map((itemText) => /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { className: "q-preflight-check-pill", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Icon, { name: "checkCircle", size: 14 }),
+              /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { children: itemText })
+            ] }, itemText)) }),
+            /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("div", { style: { display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }, children: /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("label", { style: { display: "inline-block" }, children: [
+              /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
+                "input",
+                {
+                  type: "file",
+                  accept: ".tgz,.gz,.zip,.md",
+                  disabled: preflightBusy,
+                  style: { display: "none" },
+                  onChange: handleRunPreflightFile
+                }
+              ),
+              /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
+                "span",
+                {
+                  className: "q-btn q-btn--primary q-btn--md",
+                  "data-testid": "workshop-preflight-btn",
+                  style: { cursor: preflightBusy ? "not-allowed" : "pointer" },
+                  children: preflightBusy ? "正在沙箱检测…" : "选择扩展包文件开始检测 (.tgz / .zip / .md)"
+                }
+              )
+            ] }) }),
+            preflightResult ? /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(
+              "div",
+              {
+                "data-testid": "workshop-preflight-report",
+                style: {
+                  border: "1px solid var(--q-line)",
+                  borderRadius: "var(--q-r-md)",
+                  padding: 12,
+                  background: "var(--q-surface-1)",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 8
+                },
+                children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }, children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("span", { style: { fontWeight: 600, fontSize: 13.5 }, children: [
+                      preflightResult.artifact_name || preflightResult.filename || "待检制品",
+                      preflightResult.detected_kind ? ` · ${preflightResult.detected_kind}` : ""
+                    ] }),
+                    /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
+                      StatusDot,
+                      {
+                        tone: preflightResult.passed ? "ok" : "danger",
+                        label: preflightResult.passed ? "全部通过，可安全入库" : "存在阻断项，需按提示修复"
+                      }
+                    )
+                  ] }),
+                  (preflightResult.checks || []).map((chk) => /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(
+                    "div",
+                    {
+                      style: {
+                        padding: "8px 10px",
+                        borderRadius: "var(--q-r-sm)",
+                        background: "var(--q-surface-0)",
+                        border: "1px solid var(--q-line)",
+                        fontSize: 12.5
+                      },
+                      children: [
+                        /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }, children: [
+                          /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { style: { fontWeight: 500 }, children: chk.title }),
+                          /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
+                            StatusDot,
+                            {
+                              tone: chk.status === "pass" ? "ok" : chk.status === "warn" ? "warn" : "danger",
+                              label: chk.status === "pass" ? "通过" : chk.status === "warn" ? "提示" : "未通过"
+                            }
+                          )
+                        ] }),
+                        chk.detail ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("div", { className: "q-muted", style: { marginTop: 4, lineHeight: 1.5 }, children: chk.detail }) : null
+                      ]
+                    },
+                    chk.id
+                  ))
+                ]
+              }
+            ) : null
+          ]
+        }
+      ) : /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("div", { "data-testid": "toolbox-service-center-panel", style: { marginTop: 8 }, children: docsReady ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
         "iframe",
         {
           src: `${PBASE}/api-docs`,
@@ -12171,14 +12168,14 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
           "data-testid": "service-center-iframe",
           style: {
             width: "100%",
-            height: "calc(100vh - 190px)",
+            height: "calc(100vh - 230px)",
             minHeight: 560,
             border: "1px solid var(--q-line)",
             borderRadius: "var(--q-r-md)",
             background: "var(--q-surface-0)"
           }
         }
-      ) : /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("div", { className: "q-muted", style: { padding: "32px 0", textAlign: "center", fontSize: 13 }, children: "正在准备同源接口手册会话…" }) }) : tab === "catalog" ? catFilter === "mirrors" ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(IntranetMirrorsPanel, {}) : /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(import_jsx_runtime16.Fragment, { children: [
+      ) : /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("div", { className: "q-muted", style: { padding: "32px 0", textAlign: "center", fontSize: 13 }, children: "正在准备同源接口手册会话…" }) }) : tab === "catalog" ? /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(import_jsx_runtime16.Fragment, { children: [
         catFilter === "plugin" && pluginPendingRestart ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
           InlineNotice,
           {
@@ -12297,7 +12294,6 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
           }
         ) : /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("div", { className: "q-tb-grid", "data-testid": "workshop-grid", children: filteredWorkshop.map((ws) => {
           const banned = ws.status === "banned";
-          const pid = ws.spec && ws.spec.presetId || `custom-${ws.slug}`;
           const pubReq = pubStatusByWorkshopKey.get(`id:${ws.id}`) || pubStatusByWorkshopKey.get(`${ws.category}:${ws.slug}`);
           const char = ws.category === "preset" ? resolveEmployeeChar({ ...ws.spec || {}, title: ws.title }) : resolveCapabilityChar(ws.title, "工");
           return /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(
@@ -12360,17 +12356,6 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
                   {
                     label: "工坊条目操作",
                     items: [
-                      ws.category === "preset" && !banned ? {
-                        key: "chat",
-                        icon: "message",
-                        label: "发起对话",
-                        onClick: () => launchPresetChat(pid)
-                      } : (ws.category === "skill" || ws.category === "mcp") && !banned ? {
-                        key: "use-chat",
-                        icon: "message",
-                        label: "去对话使用",
-                        onClick: () => launchCapabilityInChat(ws, { isWorkshop: true })
-                      } : null,
                       !banned ? {
                         key: "edit",
                         icon: "pencil",
@@ -12434,120 +12419,7 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
         restartingInstance,
         onRestartInstance: handleRestartInstance,
         onClose: () => setDrawerItemId(null),
-        onToggle: handleToggleItem,
-        onStartChat: launchPresetChat,
-        onUseCapability: (it) => launchCapabilityInChat(it),
-        onClonePreset: handleClonePreset
-      }
-    ),
-    /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
-      Modal,
-      {
-        open: preflightOpen,
-        size: "m",
-        title: "扩展包离线兼容性测试台（零副作用内存沙箱）",
-        testId: "workshop-preflight-modal",
-        onClose: () => setPreflightOpen(false),
-        footer: /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Button, { variant: "secondary", onClick: () => setPreflightOpen(false), children: "关闭" }),
-        children: /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 14 }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("div", { className: "q-muted", style: { fontSize: 13, lineHeight: 1.6 }, children: "支持上传原生 DSH 插件/业务应用包（.tgz）或技能包（.zip / .md），在零副作用内存沙箱一次性执行以下全部 7 项离线准入核验（不写入平台数据库或内网软件源）：" }),
-          /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("div", { className: "q-preflight-checks-grid", "data-testid": "workshop-preflight-7checks", children: PREFLIGHT_CHECKS_SPEC.map((itemText) => /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { className: "q-preflight-check-pill", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Icon, { name: "checkCircle", size: 14 }),
-            /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { children: itemText })
-          ] }, itemText)) }),
-          /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("label", { style: { display: "inline-block" }, children: [
-              /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
-                "input",
-                {
-                  type: "file",
-                  accept: ".tgz,.gz,.zip,.md",
-                  disabled: preflightBusy,
-                  style: { display: "none" },
-                  onChange: handleRunPreflightFile
-                }
-              ),
-              /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
-                "span",
-                {
-                  className: "q-btn q-btn--primary q-btn--md",
-                  style: { cursor: preflightBusy ? "not-allowed" : "pointer" },
-                  children: preflightBusy ? "正在沙箱检测…" : "选择扩展包文件开始检测 (.tgz / .zip / .md)"
-                }
-              )
-            ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(
-              "a",
-              {
-                href: STARTER_KIT_HREF,
-                download: "extension-starter-kit.zip",
-                className: "q-btn q-btn--secondary q-btn--md",
-                "data-testid": "preflight-starter-kit-btn",
-                style: { textDecoration: "none" },
-                children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Icon, { name: "download", size: 16 }),
-                  /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { children: "下载标准扩展脚手架包 (.zip)" })
-                ]
-              }
-            )
-          ] }),
-          preflightResult ? /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(
-            "div",
-            {
-              "data-testid": "workshop-preflight-report",
-              style: {
-                border: "1px solid var(--q-line)",
-                borderRadius: "var(--q-r-md)",
-                padding: 12,
-                background: "var(--q-surface-1)",
-                display: "flex",
-                flexDirection: "column",
-                gap: 8
-              },
-              children: [
-                /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }, children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("span", { style: { fontWeight: 600, fontSize: 13.5 }, children: [
-                    preflightResult.artifact_name || preflightResult.filename || "待检制品",
-                    preflightResult.detected_kind ? ` · ${preflightResult.detected_kind}` : ""
-                  ] }),
-                  /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
-                    StatusDot,
-                    {
-                      tone: preflightResult.passed ? "ok" : "danger",
-                      label: preflightResult.passed ? "全部通过，可安全入库" : "存在阻断项，需按提示修复"
-                    }
-                  )
-                ] }),
-                (preflightResult.checks || []).map((chk) => /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(
-                  "div",
-                  {
-                    style: {
-                      padding: "8px 10px",
-                      borderRadius: "var(--q-r-sm)",
-                      background: "var(--q-surface-0)",
-                      border: "1px solid var(--q-line)",
-                      fontSize: 12.5
-                    },
-                    children: [
-                      /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }, children: [
-                        /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { style: { fontWeight: 500 }, children: chk.title }),
-                        /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
-                          StatusDot,
-                          {
-                            tone: chk.status === "pass" ? "ok" : chk.status === "warn" ? "warn" : "danger",
-                            label: chk.status === "pass" ? "通过" : chk.status === "warn" ? "提示" : "未通过"
-                          }
-                        )
-                      ] }),
-                      chk.detail ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("div", { className: "q-muted", style: { marginTop: 4, lineHeight: 1.5 }, children: chk.detail }) : null
-                    ]
-                  },
-                  chk.id
-                ))
-              ]
-            }
-          ) : null
-        ] })
+        onToggle: handleToggleItem
       }
     )
   ] });
@@ -12604,8 +12476,7 @@ function apply(ctx) {
       const detail = ev && ev.detail || {};
       const doc = detail.doc;
       if (!doc || !doc.id && !doc.relPath) return;
-      const ext = String(doc.ext || "").toLowerCase();
-      const targetPreset = detail.presetId || (ext === ".docx" || ext === ".pptx" ? "doc-publisher" : ext === ".xlsx" || ext === ".xls" || ext === ".csv" ? "table-reconciler" : ext === ".pdf" ? "contract-auditor" : "standard");
+      const targetPreset = detail.presetId || "standard";
       const resolvedSessionId = await ensureBlankSessionWithPreset(
         {
           sessions: ctx.sessions,

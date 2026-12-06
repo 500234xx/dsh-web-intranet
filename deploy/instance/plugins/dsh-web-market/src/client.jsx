@@ -76,16 +76,7 @@ export function apply(ctx) {
       const doc = detail.doc;
       if (!doc || (!doc.id && !doc.relPath)) return;
 
-      const ext = String(doc.ext || '').toLowerCase();
-      const targetPreset =
-        detail.presetId ||
-        (ext === '.docx' || ext === '.pptx'
-          ? 'doc-publisher'
-          : ext === '.xlsx' || ext === '.xls' || ext === '.csv'
-            ? 'table-reconciler'
-            : ext === '.pdf'
-              ? 'contract-auditor'
-              : 'standard');
+      const targetPreset = detail.presetId || 'standard';
 
       const resolvedSessionId = await ensureBlankSessionWithPreset(
         {

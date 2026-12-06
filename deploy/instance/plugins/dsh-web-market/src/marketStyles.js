@@ -1152,10 +1152,6 @@ const MARKET_CSS = `
 }
 
 /* 工具箱旁路展陈：归口标签、流式视频、操作手册与截图画廊 */
-.q-tb-item--featured {
-  border-color: var(--q-border-luminous);
-  background-image: var(--q-glow-ambient);
-}
 .q-tb-video-pill {
   display: inline-flex;
   align-items: center;

@@ -24,7 +24,6 @@ import http.cookiejar
 import json
 import os
 import re
-import struct
 import time
 import urllib.error
 import urllib.parse
@@ -34,6 +33,8 @@ from collections import deque
 from datetime import datetime, timezone
 from typing import Any
 
+from app.builtin_scripts.sgcc_mail.sm_crypto import sm3_hex as _sm3_hex
+
 DEFAULT_ISC_BASE = "http://cas.cq.sgcc.com.cn"
 DEFAULT_PORTAL_BASE = "http://portalnew.cq.sgcc.com.cn"
 DEFAULT_PORTAL_ENTRY = "/up/pweb/desktop/index"
@@ -42,13 +43,8 @@ _COMPANY_SUFFIXES = ("公司", "分公司", "供电局", "电科院", "研究院
 _LEVEL_TYPES = ("省公司", "直属单位", "部门", "班组")
 _SENSITIVE_KEY_WORDS = ("password", "pwd", "mobile", "phone", "tel", "idcard", "sfz", "cookie", "token", "secret")
 
-# ---- 自包含极简 SM3 + Dave-Shapiro RSA（确保 platform 容器内独立运行，零跨目录依赖） ----
+# ---- 同源复用标准库 SM3 + Dave-Shapiro RSA（零第三方依赖） ----
 
-_M32 = 0xFFFFFFFF
-_SM3_IV = (
-    0x7380166F, 0x4914B2B9, 0x172442D7, 0xDA8A0600,
-    0xA96F30BC, 0x163138AA, 0xE38DEE4D, 0xB0FB0E4E,
-)
 _RCHARS = "ABCDEFGHJKMNPQRSTWXYZabcdefhijkmnprstwxyz2345678"
 
 _APP_ID_RE = re.compile(r'name=["\']appId["\'][^>]*value=["\']([^"\']+)["\']', re.I)
@@ -69,41 +65,6 @@ class PortalSyncError(RuntimeError):
     def __init__(self, message: str, *, code: str = ""):
         super().__init__(message)
         self.code = code
-
-
-def _rotl32(x: int, n: int) -> int:
-    n &= 31
-    return x & _M32 if n == 0 else ((x << n) | (x >> (32 - n))) & _M32
-
-
-def _sm3_hex(data: bytes | str) -> str:
-    raw = data.encode("utf-8") if isinstance(data, str) else bytes(data)
-    bit_len = len(raw) * 8
-    pad_zeros = (56 - (len(raw) + 1) % 64) % 64
-    padded = raw + b"\x80" + (b"\x00" * pad_zeros) + struct.pack(">Q", bit_len)
-    v = list(_SM3_IV)
-    for offset in range(0, len(padded), 64):
-        w = list(struct.unpack(">16I", padded[offset : offset + 64]))
-        for j in range(16, 68):
-            x = w[j - 16] ^ w[j - 9] ^ _rotl32(w[j - 3], 15)
-            p1 = x ^ _rotl32(x, 15) ^ _rotl32(x, 23)
-            w.append(p1 ^ _rotl32(w[j - 13], 7) ^ w[j - 6])
-        w1 = [w[j] ^ w[j + 4] for j in range(64)]
-        a, b, c, d, e, f, g, h = v
-        for j in range(64):
-            t_j = 0x79CC4519 if j < 16 else 0x7A879D8A
-            ss1 = _rotl32((_rotl32(a, 12) + e + _rotl32(t_j, j % 32)) & _M32, 7)
-            ss2 = ss1 ^ _rotl32(a, 12)
-            ff = (a ^ b ^ c) if j < 16 else ((a & b) | (a & c) | (b & c))
-            gg = (e ^ f ^ g) if j < 16 else ((e & f) | ((~e & _M32) & g))
-            tt1 = (ff + d + ss2 + w1[j]) & _M32
-            tt2 = (gg + h + ss1 + w[j]) & _M32
-            d, c, b, a = c, _rotl32(b, 9), a, tt1
-            h, g, f = g, _rotl32(f, 19), e
-            e = tt2 ^ _rotl32(tt2, 9) ^ _rotl32(tt2, 17)
-        for idx, val in enumerate((a, b, c, d, e, f, g, h)):
-            v[idx] ^= val
-    return struct.pack(">8I", *v).hex()
 
 
 def _rsa_encrypt_isc_password(modulus_hex: str, exponent_hex: str, password: str) -> str:

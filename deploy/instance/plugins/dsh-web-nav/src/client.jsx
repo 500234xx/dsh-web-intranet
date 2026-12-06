@@ -26,6 +26,11 @@ export function shouldAdoptChineseDefault(snapshot) {
 }
 
 function adoptChineseLocaleDefault(localeSvc) {
+  if (typeof document !== 'undefined' && document.documentElement) {
+    document.documentElement.lang = 'zh-CN';
+    document.documentElement.setAttribute('translate', 'no');
+    document.documentElement.classList.add('notranslate');
+  }
   if (!localeSvc || typeof localeSvc.getSnapshot !== 'function') return;
   let snap = null;
   try {

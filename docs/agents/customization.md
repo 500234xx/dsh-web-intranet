@@ -46,13 +46,13 @@
 
 ---
 
-## 五、能力目录中的 18 款纯离线工作台插件（单一清单源 `deploy/plugins-manifest.json`）
+## 五、能力目录中的 14 款纯离线工作台插件（单一清单源 `deploy/plugins-manifest.json`）
 
 上游官方可选 bundle（`market-bundles.py`）与精选纯离线社区/内网定制 DSH 插件（`community-bundles.py`）及平台目录种子（`catalog.py`）统一从 **`deploy/plugins-manifest.json`** 读取定义：
 
-- **默认开启（11 项纯离线通用办公、写材料增强、对话增强与内网认证插件）**：**`dsh-univer-office@0.6.2`**（去水印同源定制包）、**`dsh-sgcc-sso-auth@1.0.0`**（内网统一认证与邮箱会话弹窗）、**`dsh-ask-selection@0.2.1`**（会话回复与侧栏预览划词右键追问及局部改稿润色）、**`@caoxiaoa/dsh-office-desk@1.0.0`**（输入框请示/通知/纪要/周报/汇报提纲快捷模板架）、**`dsh-md-plus@0.6.2`**（Mermaid 流程图直渲与长表折叠）、**`dsh-genui@0.3.4`**（内联交互图表看板）、`@deepseek-ai/dsh-experimental-session-titles-bundle`、`@deepseek-ai/dsh-experimental-session-search`、`dsh-message-rewind@1.4.1`、`@showin2333/dsh-plugin-share-image@1.1.3`（「渝电小信」青衡品牌水印）、`meow-memory@0.33.4`（跨会话个人记忆）。
-- **放能力广场按需开启（7 项公文质检、合稿、PPT 课件、导图台账与脱敏专项插件）**：`gongwen-skill@2.17.0`（GB/T 9704 合规审校与修订留痕）、`dsh-mask@0.2.29`（敏感信息前置脱敏）、**`dsh-ppt-master-wrapper@6.10.1-r2`**（全流程可编辑 PPT 课件制作技能包）、**`@deepwhale-cn/dsh-doc-qc@0.1.1`**（成稿交付前占位符/断号/半角标点质检）、**`@deepwhale-cn/dsh-doc-merge@0.1.0`**（多处室分稿一键合并带自动目录 `.docx`）、**`dsh-doc-share@0.4.5`**（对话一键排版生成带封面摘要的单页汇报报告）、**`dsh-xmind-excel@1.0.6`**（`.xmind` 思维导图离线转结构化 `.xlsx` 推进台账）。
-- **已退役清退项（随 `retired_builtin_ids` 自动卸载）**：`dsh-office-kit`、`dsh-deepread`、`dsh-markdown-editor-typora`、`dsh-notify-me`、`dsh-drawai`、`dsh-file-review`、`dsh-agent-compare`、`dsh-office-tools`、`dsh-excel-chat`、`@tt-a1i/archify-dsh`、`dsh-context`、`mcp-office-toolkit`、`mcp-enterprise-utils` 及历史空壳专员与空壳技能。
+- **默认开启（10 项纯离线通用办公、对话增强与内网认证插件）**：**`dsh-univer-office@0.6.2`**（去水印同源定制包，含右侧栏 `.doc/.xls/.ppt/.ofd` 免 PDFium 高清页卡与瞬态字节缓冲）、**`dsh-sgcc-sso-auth@1.0.0`**（内网统一认证与邮箱会话弹窗）、**`dsh-ask-selection@0.2.1`**（会话回复与侧栏预览划词右键追问及局部改稿润色）、**`dsh-md-plus@0.6.2`**（Mermaid 流程图直渲与长表折叠）、**`dsh-genui@0.3.4`**（内联交互图表看板）、`@deepseek-ai/dsh-experimental-session-titles-bundle`、`@deepseek-ai/dsh-experimental-session-search`、`dsh-message-rewind@1.4.1`、`@showin2333/dsh-plugin-share-image@1.1.3`（「渝电小信」青衡品牌水印）、`meow-memory@0.33.4`（跨会话个人记忆）。
+- **放能力目录按需开启（4 项独特能力专项插件）**：`gongwen-skill@2.17.0`（GB/T 9704 合规审校与红字修订留痕）、`dsh-mask@0.2.29`（敏感信息前置脱敏）、**`@deepwhale-cn/dsh-doc-merge@0.1.0`**（多处室分稿一键合并带自动目录 `.docx`）、**`dsh-xmind-excel@1.0.6`**（`.xmind` 思维导图离线转结构化 `.xlsx` 推进台账）。
+- **已退役清退项（随 `retired_builtin_ids` 自动卸载）**：`dsh-office-kit`、`dsh-deepread`、`dsh-markdown-editor-typora`、`dsh-notify-me`、`dsh-drawai`、`dsh-file-review`、`dsh-agent-compare`、`dsh-office-tools`、`dsh-excel-chat`、`@tt-a1i/archify-dsh`、`dsh-context`、`@caoxiaoa/dsh-office-desk`、`dsh-ppt-master-wrapper`、`@deepwhale-cn/dsh-doc-qc`、`dsh-doc-share`、`mcp-office-toolkit`、`mcp-enterprise-utils` 及全部编造业务分身专员与重叠技能。
 
 ---
 
@@ -60,21 +60,20 @@
 
 凡向底座新增、升级或经 `/ops` 导入任何功能插件或业务应用（`.tgz`），必须通过以下六维正交审查（由 `tools/repo-check.py`、`POST /api/admin/catalog/preflight` 离线兼容性测试器与契约单测联合把关）：
 
-1. **`P-CHECK-1` 能力域唯一与存量冲突清零（Capability Orthogonality）**：每一细分能力域只立唯一主责插件（`capability_domain` 全局唯一），同类旧组件须在 `admin-patch.mjs`、`presets.mjs` 或 `retired_builtin_ids` 同步关停；全平台办公文档预览与受控改稿统一复用 `dsh-univer-office` 与 `@dsh-web/ui`（`<DocumentSurface />` / `mountOfficeBuffer()`），`preflight` 硬拦截捆绑 `superdoc` 等重复办公编辑器的扩展包。
+1. **`P-CHECK-1` 能力域唯一与存量冲突清零（Capability Orthogonality）**：每一细分能力域只立唯一主责插件（`capability_domain` 全局唯一），同类旧组件须在 `admin-patch.mjs`、`presets.mjs` 或 `retired_builtin_ids` 同步关停；全平台办公文档与表格预览、定位及受控改稿统一复用 `dsh-univer-office` 与 `@dsh-web/ui`（`<DocumentSurface />` / `mountOfficeBuffer()`），`preflight` 硬拦截捆绑 `superdoc`、`@onlyoffice/*`、`@fortune-sheet/*`、`luckysheet` 等重复文档或表格引擎的扩展包。
 2. **`P-CHECK-2` 前端槽位、浮层层级与品牌一致性（UI Slot, Z-Index & Brand Coherence）**：剥离已停用的 `ui-plugin-manager` / `ui-settings-plugins` 注入项，严禁普通功能插件挤占左侧一级主导航 `sidebar.panellist`，独占槽位与预览后缀零重叠，禁挂右下角常驻遮挡浮层，通过青衡 `ui-lint` 校验且无上游鲸鱼水印。
 3. **`P-CHECK-3` JupyterHub 子路径与 HTTPS/WSS 同源适配（Subpath & TLS Safety）**：前端请求必须适配 `/user/<username>` 子路径（`native_subpath` / `rpc_relative` / `jhub_patched`），HTTPS 下严禁降级 `ws:`。
 4. **`P-CHECK-4` 智能体工具、技能与数字员工提示词零矛盾（Agent Tool/Skill/Preset Coherence）**：严禁普通功能插件私注野生预设或挂载已禁用工具，严禁裸露 `/home/dsh/...` 容器路径；业务应用随包专员统一用原生 `@deepseek-ai/dsh-agent-preset` 声明。
 5. **`P-CHECK-5` 100% 纯离线与零公网/遥测泄漏（Zero Public Net & Telemetry）**：清零遥测上报、公网 DoH、在线自检、外部字体/CDN 链接，且全部依赖在内网 `Verdaccio` 离线可解并经 `chrome88` 语法兼容处理。
 6. **`P-CHECK-6` 单点清单结构化登记与沙箱门禁校验（Manifest Ledger & Automated Gate）**：内置插件登记于 `deploy/plugins-manifest.json`，外部上传包经 `preflight` 沙箱预检通过后入库。
 
-### 现役 18 款工作台插件正交边界与联动关系总表
+### 现役 14 款工作台插件正交边界与联动关系总表
 
 | 插件 ID | 唯一能力域（`capability_domain`） | 占用槽位 / 路由 / 工具面 | 与底座及其他插件的协同 / 互斥消解 |
 | --- | --- | --- | --- |
-| `dsh-univer-office@0.6.2` | `office-preview-edit-suite` | 右侧栏 `exts: univer/xlsx/csv/tsv/docx/pptx/doc/xls/ppt`；`/univer-api/*`、`/univer-viewer/*`、`/uf/*`（`jhub_patched` + WSS）；`univer_*` 工具与技能 | **现代办公文档预览即编辑唯一主责**；接入 49 款公文与办公真字库；`.ofd` 与老 `.doc/.xls/.ppt` 由 `dsh-web-library` 联动 `doc-service` 保真预览并一键转新版 |
+| `dsh-univer-office@0.6.2` | `office-preview-edit-suite` | 右侧栏 `exts: univer/xlsx/csv/tsv/docx/pptx/doc/xls/ppt/ofd`；`/univer-api/*`、`/univer-viewer/*`、`/uf/*`（`jhub_patched` + WSS）；`univer_*` 工具与技能 | **全平台办公文档与表格预览即编辑唯一主责**；支持工作表/单元格选区定位与瞬态字节页图；`.ofd` 与老 `.doc/.xls/.ppt` 统一渲染免 PDFium 高清可缩放页卡并支持一键转新版 |
 | `dsh-sgcc-sso-auth@1.0.0` | `intranet-sso-mail-auth` | `conversation.input.left#dsh-sgcc-sso-auth-btn` + `#q-portal-host` 登录弹窗；`/api/dsh-sgcc-sso/*`（`native_subpath`） | **内网统一认证与邮箱纯 API 会话同步唯一主责**；管理员巡检模式下由 `front-proxy.cjs` 服务端硬拦截 `403` |
 | `dsh-ask-selection@0.2.1` | `selection-contextual-rewrite` | `sidebar.right.tab.document.actions#ask-selection.registrar`、`conversation.input.overlay#ask-selection.dock` | **划词右键追问与局部改稿润色唯一主责**；纯离线零外部依赖 |
-| `@caoxiaoa/dsh-office-desk@1.0.0` | `composer-office-brief-shelf` | `conversation.composer.dock#office-desk` | **请示/通知/纪要/周报/汇报提纲快捷模板架唯一主责**；与 `meow-memory` 同挂 `multi:` 槽位互不干扰 |
 | `dsh-md-plus@0.6.2` | `markdown-diagram-code-enhance` | DOM 监听 `.md-code-block` 与 Markdown `table`；`/dsh-md-plus/*-runtime.js`（`jhub_patched`） | **对话内 Mermaid 流程图缩放导出与长表折叠唯一主责** |
 | `dsh-genui@0.3.4` | `inline-interactive-data-cards` | `conversation.chat.node#assistant-step`；`/api/dsh-genui/prompt`、`/dsh-genui/runtime.js`（`jhub_patched`） | **内联交互图表看板唯一主责** |
 | `@deepseek-ai/dsh-experimental-session-titles-bundle` | `session-title-generation` | 宿主事件生成多轮动态标题 | 自动禁用单首句 `session-title-llm`，走极速无思考模型池 |
@@ -84,8 +83,5 @@
 | `meow-memory@0.33.4` | `cross-session-personal-memory` | `conversation.composer.dock#meow-memory` / `session.header.actions#meow-memory`；`/meow-memory/*`（`jhub_patched`）；`memory_*` 工具；`/dream`、`/meow-trust` 命令 | 专管跨会话偏好与术语沉淀 |
 | `gongwen-skill@2.17.0`（按需） | `gbt9704-gongwen-compliance` | 纯宿主 `gongwen` 工具与 `gongwen-skill` 技能（`drop_client: true`） | 专项 GB/T 9704 版式审校与红字修订留痕工具 |
 | `dsh-mask@0.2.29`（按需） | `pre-llm-pii-masking` | 宿主拦截器；`mask_test` 工具；`/mask` 命令 | 模型入站前敏感个人信息正则脱敏 |
-| `dsh-ppt-master-wrapper@6.10.1-r2`（按需） | `editable-ppt-master-suite` | 纯宿主 `ppt-master` 技能与工具集（`drop_client: true` 剥离插件管理页配置卡并净化示例公网地址） | 专项复杂视觉演示课件编排，与轻量确定性 `skill-sgcc-pptx` 按需互补 |
-| `@deepwhale-cn/dsh-doc-qc@0.1.1`（按需） | `document-delivery-quality-check` | 纯宿主 `skill:doc-qc` 与 `dsh-doc-qc` CLI（`drop_client: true` 严防挤占左侧一级导航栏） | 成稿交付前占位符残留、重复段落、半角标点与断号自动质检 |
 | `@deepwhale-cn/dsh-doc-merge@0.1.0`（按需） | `multi-document-docx-merger` | 纯宿主 `skill:docx-merge`（内含离线 `mammoth` 依赖） | 多处室 Word/Markdown 分稿按序合并为带自动目录的 `.docx` |
-| `dsh-doc-share@0.4.5`（按需） | `conversation-executive-report-export` | `conversation.chat.assistant-actions#report`、`conversation.session.header.utilities#report-conversation` | 将长对话提炼排版为带封面与章节摘要的汇报报告导出 |
 | `dsh-xmind-excel@1.0.6`（按需） | `mindmap-xmind-to-excel-ledger` | 纯宿主 `xmind_inspect`、`xmind_to_excel` 工具与技能 | 将 `.xmind` 思维导图纯离线无损转换为结构化 `.xlsx` 工作推进台账 |

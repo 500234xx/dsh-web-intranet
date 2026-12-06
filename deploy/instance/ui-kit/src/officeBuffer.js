@@ -7,6 +7,15 @@ export function extOfPath(nameOrPath) {
   return idx < 0 ? '' : base.slice(idx).toLowerCase();
 }
 
+export function formatBytes(bytes, { emptyOnZero = false } = {}) {
+  const n = Number(bytes);
+  if (!Number.isFinite(n) || n <= 0) return emptyOnZero ? '' : '0 B';
+  if (n < 1024) return `${Math.round(n)} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+  return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
 export function resolveJhubSubpath(loc = typeof window !== 'undefined' ? window.location : null) {
   if (!loc) return '';
   const m = String(loc.pathname || '').match(/^\/user\/[^/]+/);
@@ -46,6 +55,8 @@ export async function mountOfficeBuffer(
     bytes,
     name = '文稿.docx',
     readOnly = false,
+    sheet = '',
+    range = '',
     onDirty = () => {},
     onSave,
     onError = () => {},
@@ -65,9 +76,10 @@ export async function mountOfficeBuffer(
         : null;
   const ext = extOfPath(name) || '.docx';
   const needsPkHeader = ext === '.docx' || ext === '.xlsx' || ext === '.pptx';
+  const minLen = ext === '.csv' || ext === '.tsv' ? 1 : 4;
   if (
     !normalizedBytes ||
-    normalizedBytes.length < 4 ||
+    normalizedBytes.length < minLen ||
     (needsPkHeader && (normalizedBytes[0] !== 0x50 || normalizedBytes[1] !== 0x4b))
   ) {
     throw new TypeError('文档编辑器需要有效的 Office 文稿字节流');
@@ -165,10 +177,14 @@ export async function mountOfficeBuffer(
   };
 
   try {
+    const cleanSheet = String(sheet || '').trim();
+    const cleanRange = String(range || '').trim();
     const openQs = new URLSearchParams({
       name: String(name || '文稿.docx'),
       editable: effectiveReadOnly ? 'false' : 'true',
     });
+    if (cleanSheet) openQs.set('sheet', cleanSheet);
+    if (cleanRange) openQs.set('range', cleanRange);
     const openUrl = resolveInstanceEndpoint(`univer-api/buffer-open?${openQs.toString()}`);
     const openResp = await fetchImpl(openUrl, {
       method: 'POST',
@@ -197,7 +213,13 @@ export async function mountOfficeBuffer(
     savedHeadRev = Number(openData.headRev || 0);
     currentHeadRev = savedHeadRev;
 
-    const viewerSrc = resolveUniverViewerUrl(openData.viewerUrl);
+    let viewerSrc = resolveUniverViewerUrl(openData.viewerUrl);
+    if (cleanSheet && !/[?&]sheet=/i.test(viewerSrc)) {
+      viewerSrc += `${viewerSrc.includes('?') ? '&' : '?'}sheet=${encodeURIComponent(cleanSheet)}`;
+    }
+    if (cleanRange && !/[?&]range=/i.test(viewerSrc)) {
+      viewerSrc += `${viewerSrc.includes('?') ? '&' : '?'}range=${encodeURIComponent(cleanRange)}`;
+    }
     await new Promise((resolve, reject) => {
       bootTimer = setTimeout(() => {
         reject(new Error('在线文稿界面加载超时'));
@@ -290,6 +312,57 @@ export async function mountOfficeBuffer(
       });
     },
     destroy,
+  };
+}
+
+/**
+ * 将 .pdf / .ofd / .doc / .xls / .ppt 原始字节流提交至宿主瞬态页图渲染接口，返回免 PDFium 高清 PNG 页图列表与 URL 构造器。
+ */
+export async function renderOfficeBufferPages(
+  bytes,
+  {
+    name = '原件.pdf',
+    signal,
+    fetchImpl = typeof fetch === 'function' ? fetch.bind(globalThis) : null,
+    loc,
+  } = {},
+) {
+  const normalizedBytes =
+    bytes instanceof Uint8Array
+      ? bytes
+      : bytes instanceof ArrayBuffer
+        ? new Uint8Array(bytes)
+        : null;
+  if (!normalizedBytes || normalizedBytes.length < 4) {
+    throw new TypeError('版式预览需要有效的文档字节流');
+  }
+  if (typeof fetchImpl !== 'function') {
+    throw new Error('当前运行环境缺少 fetch 接口');
+  }
+  const qs = new URLSearchParams({ name: String(name || '原件.pdf') });
+  const url = resolveInstanceEndpoint(`univer-api/buffer-pages?${qs.toString()}`, loc);
+  const resp = await fetchImpl(url, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'content-type': 'application/octet-stream' },
+    body: normalizedBytes,
+    ...(signal ? { signal } : {}),
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok || !data || data.ok === false || !Array.isArray(data.pages) || !data.cacheKey) {
+    throw new Error((data && (data.message || data.error)) || '生成原件高清版式页图失败');
+  }
+  const cacheKey = String(data.cacheKey);
+  return {
+    cacheKey,
+    pageCount: Number(data.pageCount) || data.pages.length,
+    pages: data.pages,
+    pageImageUrl(pageNo) {
+      return resolveInstanceEndpoint(
+        `univer-api/buffer-page-image?key=${encodeURIComponent(cacheKey)}&page=${Number(pageNo) || 1}`,
+        loc,
+      );
+    },
   };
 }
 

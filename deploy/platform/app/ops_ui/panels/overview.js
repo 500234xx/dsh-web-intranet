@@ -317,7 +317,6 @@ export async function renderOverview(view, toolsEl, opts = {}) {
                     <td>
                       <div style="display:flex;align-items:center;gap:6px;">
                         <span style="font-weight:500;">${esc(r.title || r.item)}</span>
-                        ${r.featured ? '<span class="q-tag">重点推广</span>' : ''}
                       </div>
                       <div class="q-subtle" style="font-family:var(--q-font-mono);font-size:11.5px;">${esc(r.item)}</div>
                     </td>

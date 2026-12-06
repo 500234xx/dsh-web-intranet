@@ -607,8 +607,8 @@ def test_open_gateway_categories_streaming_decision_diarize_subjects_and_async_a
     assert diarize_headers and diarize_headers[-1].get("x-dsh-caller") == "zhangsan"
     assert diarize_headers[-1].get("x-dsh-source") == "instance"
 
-    assert len(tc.get("/services/platform/api/open/v1/directory/presets", headers=zs_tok_h).json()["items"]) >= 5
-    assert len(tc.get("/services/platform/api/open/v1/directory/skills", headers=zs_tok_h).json()["items"]) >= 12
+    assert len(tc.get("/services/platform/api/open/v1/directory/presets", headers=zs_tok_h).json()["items"]) == 1
+    assert len(tc.get("/services/platform/api/open/v1/directory/skills", headers=zs_tok_h).json()["items"]) == 12
     assert (
         tc.post(
             "/services/platform/api/open/v1/library/upload?path=.trash/secret.txt",

@@ -20,7 +20,7 @@ import sgcc_auth  # noqa: E402
 def _default_attach_dir() -> str:
     ws_root = Path(os.environ.get("DSH_WORKSPACE_ROOT") or "/home/dsh/工作空间")
     if ws_root.is_dir():
-        target = ws_root / "内网邮件专员"
+        target = ws_root / "通用助手"
         target.mkdir(parents=True, exist_ok=True)
         return str(target)
     return "."

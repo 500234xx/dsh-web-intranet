@@ -439,6 +439,7 @@ class CatalogStore:
             if retired_ids:
                 ph = ", ".join(f":ret_{i}" for i in range(len(retired_ids)))
                 ret_params = {f"ret_{i}": rid for i, rid in enumerate(retired_ids)}
+                conn.execute(text(f"DELETE FROM user_capability_grants WHERE item_id IN ({ph})"), ret_params)
                 conn.execute(text(f"DELETE FROM user_enables WHERE item IN ({ph})"), ret_params)
                 conn.execute(text(f"DELETE FROM catalog_items WHERE item IN ({ph})"), ret_params)
 
@@ -806,7 +807,7 @@ class CatalogStore:
                     "  WHEN 'app' THEN 1 WHEN 'preset' THEN 2"
                     "  WHEN 'skill' THEN 3 WHEN 'mcp' THEN 4"
                     "  WHEN 'plugin' THEN 5 ELSE 6 END,"
-                    " featured DESC, default_enabled DESC, item ASC"
+                    " default_enabled DESC, item ASC"
                 ),
                 params,
             ).all()

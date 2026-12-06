@@ -6,7 +6,6 @@ import {
   EmptyState,
   Icon,
   InlineNotice,
-  Modal,
   QinghengRoot,
   SearchInput,
   Segmented,
@@ -25,9 +24,7 @@ import {
   warmSession,
 } from '@dsh-web/ui';
 import { PBASE, resolveCapabilityChar, resolveEmployeeChar, withSystemAssistant } from '../defaults.js';
-import { armCapabilityInSession } from '../composer/citationBus.js';
 import { runtimeBus } from '../runtimeBus.js';
-import { ensureBlankSessionWithPreset } from '../session/startPresetSession.js';
 import { WorkshopEditorPage } from '../workshop/WorkshopEditorPage.jsx';
 import { CatalogGrid } from './CatalogGrid.jsx';
 import { CatalogItemDrawer } from './CatalogItemDrawer.jsx';
@@ -93,24 +90,25 @@ function scanWorkshopLocalDrafts() {
   });
 }
 
-function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
+function ToolboxPageInner() {
   const confirm = useConfirm();
   const toast = useToast();
 
-  const [tab, setTab] = useState('catalog'); // 'catalog' | 'service-center' | 'workshop'
-  const [catFilter, setCatFilter] = useState('preset'); // 'preset' | 'skill' | 'mcp' | 'plugin' | 'mirrors'
+  const [tab, setTab] = useState('catalog'); // 'catalog' | 'workshop' | 'service-center' (开发者中心)
+  const [catFilter, setCatFilter] = useState('preset'); // 'preset' | 'skill' | 'mcp' | 'plugin'
+  const [devSection, setDevSection] = useState('openapi'); // 'openapi' | 'mirrors' | 'preflight'
   const [searchQ, setSearchQ] = useState('');
   const [docsReady, setDocsReady] = useState(false);
-  const [preflightOpen, setPreflightOpen] = useState(false);
   const [preflightBusy, setPreflightBusy] = useState(false);
   const [preflightResult, setPreflightResult] = useState(null);
 
   const handleMainTabChange = useCallback((nextTab) => {
-    setTab(nextTab);
-    if (nextTab === 'workshop') {
-      setCatFilter((prev) => (prev === 'mirrors' || prev === 'plugin' ? 'preset' : prev));
+    const resolvedTab = nextTab === 'developer-center' ? 'service-center' : nextTab;
+    setTab(resolvedTab);
+    if (resolvedTab === 'workshop') {
+      setCatFilter((prev) => (prev === 'plugin' ? 'preset' : prev));
     }
-    if (nextTab === 'service-center' && !docsReady) {
+    if (resolvedTab === 'service-center' && !docsReady) {
       void warmSession(PBASE).finally(() => setDocsReady(true));
     }
   }, [docsReady]);
@@ -307,6 +305,16 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
     };
     const onNavigateToolbox = (ev) => {
       const detail = (ev && ev.detail) || {};
+      if (detail.category === 'mirrors' || detail.devSection === 'mirrors') {
+        handleMainTabChange('service-center');
+        setDevSection('mirrors');
+        return;
+      }
+      if (detail.devSection) {
+        handleMainTabChange('service-center');
+        setDevSection(detail.devSection);
+        return;
+      }
       if (detail.tab) handleMainTabChange(detail.tab);
       if (detail.category) setCatFilter(detail.category);
       if (detail.itemId) setDrawerItemId(detail.itemId);
@@ -423,81 +431,6 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
     [confirm, toast, togglingSet],
   );
 
-  const launchPresetChat = useCallback(
-    async (presetId) => {
-      await runtimeBus.refresh(false);
-      try {
-        await ensureBlankSessionWithPreset({ sessions, uiWorkspace, remote, layout }, presetId);
-      } catch {
-        // ignore
-      }
-    },
-    [layout, uiWorkspace, sessions, remote],
-  );
-
-  const launchCapabilityInChat = useCallback(
-    async (entry, { isWorkshop = false } = {}) => {
-      if (!entry) return;
-      const cat = entry.category;
-      const capId = isWorkshop ? `custom-${entry.slug}` : entry.item;
-      if (!capId) return;
-
-      if (!isWorkshop && !entry.enabled) {
-        setCatalogItems((prev) =>
-          prev.map((row) => (row.item === capId ? { ...row, enabled: true, mine: true } : row)),
-        );
-        try {
-          await platformFetch(PBASE, '/api/catalog/toggle', {
-            method: 'POST',
-            body: { name: capId, enabled: true },
-          });
-        } catch (err) {
-          if (toast) toast(err.message || '启用能力失败，请稍后重试', 'danger');
-          return;
-        }
-      }
-
-      await runtimeBus.refresh(true);
-      let sid = '';
-      try {
-        sid = await ensureBlankSessionWithPreset({ sessions, uiWorkspace, remote, layout }, 'standard');
-      } catch {
-        // fallback to draft session key
-      }
-      armCapabilityInSession(sid || 'draft', {
-        skillId: cat === 'skill' ? capId : '',
-        mcpId: cat === 'mcp' ? capId : '',
-      });
-      if (toast) toast(`已挂载「${entry.title || capId}」，可直接输入指令使用`);
-    },
-    [layout, uiWorkspace, sessions, remote, toast],
-  );
-
-  const handleClonePreset = useCallback((catItem) => {
-    if (!catItem) return;
-    const rawSpec = catItem.spec || {};
-    const p = rawSpec.preset && typeof rawSpec.preset === 'object' ? { ...rawSpec, ...rawSpec.preset } : rawSpec;
-    const char = resolveEmployeeChar({ ...p, presetId: p.presetId || catItem.item, title: catItem.title });
-    const clonedSeed = {
-      isCloneSeed: true,
-      title: `${catItem.title}（副本）`,
-      description: catItem.description || p.welcomePrompt || '',
-      spec: {
-        avatarChar: char,
-        roleTitle: p.roleTitle || '业务协作专员',
-        systemPrompt: p.systemPrompt || '',
-        skills: Array.isArray(p.skills) ? p.skills : [],
-        mcps: Array.isArray(p.mcps) && p.mcps.length > 0 ? p.mcps : ['platform'],
-        playwright: Boolean(p.playwright),
-        ptcEnabled: Boolean(p.ptcEnabled ?? p.ptc_enabled ?? catItem.ptc_enabled),
-        starterPrompts: Array.isArray(p.starterPrompts) ? p.starterPrompts : [],
-      },
-    };
-    setTab('workshop');
-    setCatFilter('preset');
-    setEditorState({ category: 'preset', item: clonedSeed });
-  }, []);
-
   const handleDeleteWorkshop = async (ws) => {
     const ok = confirm
       ? await confirm({
@@ -524,15 +457,13 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
 
   const filteredCatalog = useMemo(() => {
     const q = searchQ.trim().toLowerCase();
-    return visibleCatalog
-      .filter((it) => {
-        if (it.category !== catFilter) return false;
-        if (!q) return true;
-        return `${it.title || ''} ${it.description || ''} ${it.item || ''} ${it.owner_dept || ''}`
-          .toLowerCase()
-          .includes(q);
-      })
-      .sort((a, b) => Number(Boolean(b.featured)) - Number(Boolean(a.featured)));
+    return visibleCatalog.filter((it) => {
+      if (it.category !== catFilter) return false;
+      if (!q) return true;
+      return `${it.title || ''} ${it.description || ''} ${it.item || ''} ${it.owner_dept || ''}`
+        .toLowerCase()
+        .includes(q);
+    });
   }, [visibleCatalog, catFilter, searchQ]);
 
   const filteredWorkshop = useMemo(() => {
@@ -545,8 +476,8 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
   }, [workshopItems, catFilter, searchQ]);
 
   const drawerItem = useMemo(
-    () => (drawerItemId ? catalogItems.find((x) => x.item === drawerItemId) || null : null),
-    [drawerItemId, catalogItems],
+    () => (drawerItemId ? visibleCatalog.find((x) => x.item === drawerItemId) || null : null),
+    [drawerItemId, visibleCatalog],
   );
 
   const countsByCat = useMemo(() => {
@@ -597,7 +528,7 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
             <h1 style={{ margin: 0, fontSize: 20, lineHeight: '28px', fontWeight: 600 }} data-testid="toolbox-page-title">
               工具箱
             </h1>
-            {tab === 'service-center' ? (
+            {tab === 'service-center' && devSection === 'openapi' ? (
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <Button
                   variant="secondary"
@@ -621,54 +552,32 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
                 </Button>
               </div>
             ) : null}
-            {tab === 'workshop' ? (
+            {tab === 'workshop' && !inspectActive ? (
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <a
-                  href={STARTER_KIT_HREF}
-                  download="extension-starter-kit.zip"
-                  className="q-btn q-btn--secondary q-btn--md"
-                  data-testid="workshop-starter-kit-btn"
-                  style={{ textDecoration: 'none' }}
+                <Button
+                  variant="primary"
+                  icon="plus"
+                  data-testid="workshop-create-preset-btn"
+                  onClick={() => setEditorState({ category: 'preset', item: null })}
                 >
-                  <Icon name="download" size={16} />
-                  <span>下载标准扩展脚手架包 (.zip)</span>
-                </a>
+                  新建数字员工
+                </Button>
                 <Button
                   variant="secondary"
-                  icon="shield"
-                  data-testid="workshop-preflight-btn"
-                  onClick={() => setPreflightOpen(true)}
+                  icon="plus"
+                  data-testid="workshop-create-skill-btn"
+                  onClick={() => setEditorState({ category: 'skill', item: null })}
                 >
-                  兼容性自测
+                  新建技能
                 </Button>
-                {!inspectActive ? (
-                  <>
-                    <Button
-                      variant="primary"
-                      icon="plus"
-                      data-testid="workshop-create-preset-btn"
-                      onClick={() => setEditorState({ category: 'preset', item: null })}
-                    >
-                      新建数字员工
-                    </Button>
-                    <Button
-                      variant="secondary"
-                      icon="plus"
-                      data-testid="workshop-create-skill-btn"
-                      onClick={() => setEditorState({ category: 'skill', item: null })}
-                    >
-                      新建技能
-                    </Button>
-                    <Button
-                      variant="secondary"
-                      icon="plus"
-                      data-testid="workshop-create-mcp-btn"
-                      onClick={() => setEditorState({ category: 'mcp', item: null })}
-                    >
-                      接入扩展工具连接器
-                    </Button>
-                  </>
-                ) : null}
+                <Button
+                  variant="secondary"
+                  icon="plus"
+                  data-testid="workshop-create-mcp-btn"
+                  onClick={() => setEditorState({ category: 'mcp', item: null })}
+                >
+                  接入扩展工具连接器
+                </Button>
               </div>
             ) : null}
           </div>
@@ -678,13 +587,26 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
             onChange={handleMainTabChange}
             testId="toolbox-main-tabs"
             items={[
-              { value: 'catalog', label: '能力广场', count: loading ? null : visibleCatalog.length, testId: 'tab-catalog' },
-              { value: 'service-center', label: '服务中心', testId: 'tab-service-center' },
+              { value: 'catalog', label: '能力目录', count: loading ? null : visibleCatalog.length, testId: 'tab-catalog' },
               { value: 'workshop', label: '我的工坊', count: loading ? null : workshopItems.length, testId: 'tab-workshop' },
+              { value: 'service-center', label: '开发者中心', testId: 'tab-service-center' },
             ]}
           />
 
-          {tab === 'service-center' ? null : (
+          {tab === 'service-center' ? (
+            <div className="q-tb-toolbar">
+              <Segmented
+                value={devSection}
+                onChange={setDevSection}
+                testId="developer-center-seg"
+                items={[
+                  { value: 'openapi', label: '开放能力接口', testId: 'dev-seg-openapi' },
+                  { value: 'mirrors', label: '内网软件源', testId: 'toolbox-tab-mirrors' },
+                  { value: 'preflight', label: '扩展脚手架与自测', testId: 'dev-seg-preflight' },
+                ]}
+              />
+            </div>
+          ) : (
           <div className="q-tb-toolbar">
             <Segmented
               value={catFilter}
@@ -697,7 +619,6 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
                       { value: 'skill', label: '技能', count: loading ? null : countsByCat.skill, testId: 'seg-skill' },
                       { value: 'mcp', label: '扩展工具连接器', count: loading ? null : countsByCat.mcp, testId: 'seg-mcp' },
                       { value: 'plugin', label: '工作台插件', count: loading ? null : countsByCat.plugin, testId: 'seg-plugin' },
-                      { value: 'mirrors', label: '内网软件源', testId: 'toolbox-tab-mirrors' },
                     ]
                   : [
                       { value: 'preset', label: '数字员工', count: loading ? null : countsByCat.preset, testId: 'seg-preset' },
@@ -706,88 +627,196 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
                     ]
               }
             />
-            {tab === 'catalog' && catFilter === 'mirrors' ? null : (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <SearchInput
-                  value={searchQ}
-                  onChange={setSearchQ}
-                  placeholder="搜索名称或职责说明…"
-                  style={{ width: 260 }}
-                />
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  icon="refresh"
-                  data-testid="toolbox-refresh-btn"
-                  onClick={() => {
-                    void loadAll(false);
-                    void runtimeBus.refresh(true);
-                  }}
-                >
-                  刷新
-                </Button>
-              </div>
-            )}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <SearchInput
+                value={searchQ}
+                onChange={setSearchQ}
+                placeholder="搜索名称或职责说明…"
+                style={{ width: 260 }}
+              />
+              <Button
+                size="sm"
+                variant="ghost"
+                icon="refresh"
+                data-testid="toolbox-refresh-btn"
+                onClick={() => {
+                  void loadAll(false);
+                  void runtimeBus.refresh(true);
+                }}
+              >
+                刷新
+              </Button>
+            </div>
           </div>
           )}
 
           {tab === 'service-center' ? (
-            <div data-testid="toolbox-service-center-panel" style={{ marginTop: 8 }}>
-              {docsReady ? (
-                <iframe
-                  src={`${PBASE}/api-docs`}
-                  title="渝电小信服务中心接口手册"
-                  data-testid="service-center-iframe"
-                  style={{
-                    width: '100%',
-                    height: 'calc(100vh - 190px)',
-                    minHeight: 560,
-                    border: '1px solid var(--q-line)',
-                    borderRadius: 'var(--q-r-md)',
-                    background: 'var(--q-surface-0)',
-                  }}
-                />
-              ) : (
-                <div className="q-muted" style={{ padding: '32px 0', textAlign: 'center', fontSize: 13 }}>
-                  正在准备同源接口手册会话…
-                </div>
-              )}
-            </div>
-          ) : tab === 'catalog' ? (
-            catFilter === 'mirrors' ? (
+            devSection === 'mirrors' ? (
               <IntranetMirrorsPanel />
-            ) : (
-              <>
-                {catFilter === 'plugin' && pluginPendingRestart ? (
-                  <InlineNotice
-                    tone="brand"
-                    testId="plugin-restart-notice"
-                    title="工作台底层插件启用状态已保存，将在重启工作台后加载或卸载生效"
-                    action={
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        icon="refresh"
-                        busy={restartingInstance}
-                        data-testid="plugin-restart-instance-btn"
-                        onClick={handleRestartInstance}
-                      >
-                        {restartingInstance ? '正在重启…' : '立即重启工作台生效'}
-                      </Button>
-                    }
+            ) : devSection === 'preflight' ? (
+              <section
+                data-testid="developer-preflight-panel"
+                style={{
+                  border: '1px solid var(--q-line)',
+                  borderRadius: 'var(--q-r-lg)',
+                  background: 'var(--q-surface-0)',
+                  padding: '20px 24px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 16,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+                  <div>
+                    <div style={{ fontSize: 16, fontWeight: 600, color: 'var(--q-text-1)' }}>
+                      扩展脚手架下载与离线兼容性自测（零副作用内存沙箱）
+                    </div>
+                    <div className="q-muted" style={{ fontSize: 13, marginTop: 4, lineHeight: 1.6 }}>
+                      支持下载渝电小信标准扩展样板包，或上传原生 DSH 插件/业务应用包（.tgz）与技能包（.zip / .md），在内存沙箱一次性执行全部 7 项离线准入核验（不写入平台数据库或内网软件源）。
+                    </div>
+                  </div>
+                  <a
+                    href={STARTER_KIT_HREF}
+                    download="extension-starter-kit.zip"
+                    className="q-btn q-btn--secondary q-btn--md"
+                    data-testid="workshop-starter-kit-btn"
+                    style={{ textDecoration: 'none' }}
                   >
-                    已保存的历史对话与资料库文档不受影响；您可按需继续勾选多项插件后统一重启。
-                  </InlineNotice>
+                    <Icon name="download" size={16} />
+                    <span>下载标准扩展脚手架包 (.zip)</span>
+                  </a>
+                </div>
+                <div className="q-preflight-checks-grid" data-testid="workshop-preflight-7checks">
+                  {PREFLIGHT_CHECKS_SPEC.map((itemText) => (
+                    <div key={itemText} className="q-preflight-check-pill">
+                      <Icon name="checkCircle" size={14} />
+                      <span>{itemText}</span>
+                    </div>
+                  ))}
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                  <label style={{ display: 'inline-block' }}>
+                    <input
+                      type="file"
+                      accept=".tgz,.gz,.zip,.md"
+                      disabled={preflightBusy}
+                      style={{ display: 'none' }}
+                      onChange={handleRunPreflightFile}
+                    />
+                    <span
+                      className="q-btn q-btn--primary q-btn--md"
+                      data-testid="workshop-preflight-btn"
+                      style={{ cursor: preflightBusy ? 'not-allowed' : 'pointer' }}
+                    >
+                      {preflightBusy ? '正在沙箱检测…' : '选择扩展包文件开始检测 (.tgz / .zip / .md)'}
+                    </span>
+                  </label>
+                </div>
+                {preflightResult ? (
+                  <div
+                    data-testid="workshop-preflight-report"
+                    style={{
+                      border: '1px solid var(--q-line)',
+                      borderRadius: 'var(--q-r-md)',
+                      padding: 12,
+                      background: 'var(--q-surface-1)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 8,
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                      <span style={{ fontWeight: 600, fontSize: 13.5 }}>
+                        {preflightResult.artifact_name || preflightResult.filename || '待检制品'}
+                        {preflightResult.detected_kind ? ` · ${preflightResult.detected_kind}` : ''}
+                      </span>
+                      <StatusDot
+                        tone={preflightResult.passed ? 'ok' : 'danger'}
+                        label={preflightResult.passed ? '全部通过，可安全入库' : '存在阻断项，需按提示修复'}
+                      />
+                    </div>
+                    {(preflightResult.checks || []).map((chk) => (
+                      <div
+                        key={chk.id}
+                        style={{
+                          padding: '8px 10px',
+                          borderRadius: 'var(--q-r-sm)',
+                          background: 'var(--q-surface-0)',
+                          border: '1px solid var(--q-line)',
+                          fontSize: 12.5,
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                          <span style={{ fontWeight: 500 }}>{chk.title}</span>
+                          <StatusDot
+                            tone={chk.status === 'pass' ? 'ok' : chk.status === 'warn' ? 'warn' : 'danger'}
+                            label={chk.status === 'pass' ? '通过' : chk.status === 'warn' ? '提示' : '未通过'}
+                          />
+                        </div>
+                        {chk.detail ? (
+                          <div className="q-muted" style={{ marginTop: 4, lineHeight: 1.5 }}>
+                            {chk.detail}
+                          </div>
+                        ) : null}
+                      </div>
+                    ))}
+                  </div>
                 ) : null}
-                <CatalogGrid
-                  items={filteredCatalog}
-                  loading={loading}
-                  togglingSet={togglingSet}
-                  onSelectItem={(it) => setDrawerItemId(it.item)}
-                  onToggleItem={handleToggleItem}
-                />
-              </>
+              </section>
+            ) : (
+              <div data-testid="toolbox-service-center-panel" style={{ marginTop: 8 }}>
+                {docsReady ? (
+                  <iframe
+                    src={`${PBASE}/api-docs`}
+                    title="渝电小信服务中心接口手册"
+                    data-testid="service-center-iframe"
+                    style={{
+                      width: '100%',
+                      height: 'calc(100vh - 230px)',
+                      minHeight: 560,
+                      border: '1px solid var(--q-line)',
+                      borderRadius: 'var(--q-r-md)',
+                      background: 'var(--q-surface-0)',
+                    }}
+                  />
+                ) : (
+                  <div className="q-muted" style={{ padding: '32px 0', textAlign: 'center', fontSize: 13 }}>
+                    正在准备同源接口手册会话…
+                  </div>
+                )}
+              </div>
             )
+          ) : tab === 'catalog' ? (
+            <>
+              {catFilter === 'plugin' && pluginPendingRestart ? (
+                <InlineNotice
+                  tone="brand"
+                  testId="plugin-restart-notice"
+                  title="工作台底层插件启用状态已保存，将在重启工作台后加载或卸载生效"
+                  action={
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      icon="refresh"
+                      busy={restartingInstance}
+                      data-testid="plugin-restart-instance-btn"
+                      onClick={handleRestartInstance}
+                    >
+                      {restartingInstance ? '正在重启…' : '立即重启工作台生效'}
+                    </Button>
+                  }
+                >
+                  已保存的历史对话与资料库文档不受影响；您可按需继续勾选多项插件后统一重启。
+                </InlineNotice>
+              ) : null}
+              <CatalogGrid
+                items={filteredCatalog}
+                loading={loading}
+                togglingSet={togglingSet}
+                onSelectItem={(it) => setDrawerItemId(it.item)}
+                onToggleItem={handleToggleItem}
+              />
+            </>
           ) : (
             <>
               {localDrafts.length > 0 ? (
@@ -896,7 +925,6 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
                 <div className="q-tb-grid" data-testid="workshop-grid">
                   {filteredWorkshop.map((ws) => {
                     const banned = ws.status === 'banned';
-                    const pid = (ws.spec && ws.spec.presetId) || `custom-${ws.slug}`;
                     const pubReq =
                       pubStatusByWorkshopKey.get(`id:${ws.id}`) ||
                       pubStatusByWorkshopKey.get(`${ws.category}:${ws.slug}`);
@@ -969,21 +997,6 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
                         <DropdownMenu
                           label="工坊条目操作"
                           items={[
-                            ws.category === 'preset' && !banned
-                              ? {
-                                  key: 'chat',
-                                  icon: 'message',
-                                  label: '发起对话',
-                                  onClick: () => launchPresetChat(pid),
-                                }
-                              : (ws.category === 'skill' || ws.category === 'mcp') && !banned
-                                ? {
-                                    key: 'use-chat',
-                                    icon: 'message',
-                                    label: '去对话使用',
-                                    onClick: () => launchCapabilityInChat(ws, { isWorkshop: true }),
-                                  }
-                                : null,
                             !banned
                               ? {
                                   key: 'edit',
@@ -1067,114 +1080,7 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
           onRestartInstance={handleRestartInstance}
           onClose={() => setDrawerItemId(null)}
           onToggle={handleToggleItem}
-          onStartChat={launchPresetChat}
-          onUseCapability={(it) => launchCapabilityInChat(it)}
-          onClonePreset={handleClonePreset}
         />
-
-        <Modal
-          open={preflightOpen}
-          size="m"
-          title="扩展包离线兼容性测试台（零副作用内存沙箱）"
-          testId="workshop-preflight-modal"
-          onClose={() => setPreflightOpen(false)}
-          footer={
-            <Button variant="secondary" onClick={() => setPreflightOpen(false)}>
-              关闭
-            </Button>
-          }
-        >
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-            <div className="q-muted" style={{ fontSize: 13, lineHeight: 1.6 }}>
-              支持上传原生 DSH 插件/业务应用包（.tgz）或技能包（.zip / .md），在零副作用内存沙箱一次性执行以下全部 7 项离线准入核验（不写入平台数据库或内网软件源）：
-            </div>
-            <div className="q-preflight-checks-grid" data-testid="workshop-preflight-7checks">
-              {PREFLIGHT_CHECKS_SPEC.map((itemText) => (
-                <div key={itemText} className="q-preflight-check-pill">
-                  <Icon name="checkCircle" size={14} />
-                  <span>{itemText}</span>
-                </div>
-              ))}
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-              <label style={{ display: 'inline-block' }}>
-                <input
-                  type="file"
-                  accept=".tgz,.gz,.zip,.md"
-                  disabled={preflightBusy}
-                  style={{ display: 'none' }}
-                  onChange={handleRunPreflightFile}
-                />
-                <span
-                  className="q-btn q-btn--primary q-btn--md"
-                  style={{ cursor: preflightBusy ? 'not-allowed' : 'pointer' }}
-                >
-                  {preflightBusy ? '正在沙箱检测…' : '选择扩展包文件开始检测 (.tgz / .zip / .md)'}
-                </span>
-              </label>
-              <a
-                href={STARTER_KIT_HREF}
-                download="extension-starter-kit.zip"
-                className="q-btn q-btn--secondary q-btn--md"
-                data-testid="preflight-starter-kit-btn"
-                style={{ textDecoration: 'none' }}
-              >
-                <Icon name="download" size={16} />
-                <span>下载标准扩展脚手架包 (.zip)</span>
-              </a>
-            </div>
-            {preflightResult ? (
-              <div
-                data-testid="workshop-preflight-report"
-                style={{
-                  border: '1px solid var(--q-line)',
-                  borderRadius: 'var(--q-r-md)',
-                  padding: 12,
-                  background: 'var(--q-surface-1)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 8,
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                  <span style={{ fontWeight: 600, fontSize: 13.5 }}>
-                    {preflightResult.artifact_name || preflightResult.filename || '待检制品'}
-                    {preflightResult.detected_kind ? ` · ${preflightResult.detected_kind}` : ''}
-                  </span>
-                  <StatusDot
-                    tone={preflightResult.passed ? 'ok' : 'danger'}
-                    label={preflightResult.passed ? '全部通过，可安全入库' : '存在阻断项，需按提示修复'}
-                  />
-                </div>
-                {(preflightResult.checks || []).map((chk) => (
-                  <div
-                    key={chk.id}
-                    style={{
-                      padding: '8px 10px',
-                      borderRadius: 'var(--q-r-sm)',
-                      background: 'var(--q-surface-0)',
-                      border: '1px solid var(--q-line)',
-                      fontSize: 12.5,
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                      <span style={{ fontWeight: 500 }}>{chk.title}</span>
-                      <StatusDot
-                        tone={chk.status === 'pass' ? 'ok' : chk.status === 'warn' ? 'warn' : 'danger'}
-                        label={chk.status === 'pass' ? '通过' : chk.status === 'warn' ? '提示' : '未通过'}
-                      />
-                    </div>
-                    {chk.detail ? (
-                      <div className="q-muted" style={{ marginTop: 4, lineHeight: 1.5 }}>
-                        {chk.detail}
-                      </div>
-                    ) : null}
-                  </div>
-                ))}
-              </div>
-            ) : null}
-          </div>
-        </Modal>
     </div>
   );
 }

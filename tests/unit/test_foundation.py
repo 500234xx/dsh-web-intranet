@@ -190,26 +190,23 @@ def test_catalog_store_business_app_auto_fulfill_and_user_enables():
         default_enabled=True,
         spec={"version": "0.2.0", "appKind": "business-app"},
     )
-    # 无需个人手工点安装，实例启动履约清单已自动包含该业务应用、内置数字员工及其预绑技能/连接器
+    # 无需个人手工点安装，实例启动履约清单已自动包含该业务应用与全员默认开启的通用技能/连接器（按需扩展助手默认不装）
     fulfilled = {r["item"]: r for r in store.list_instance_fulfillment("wux")["items"]}
     assert "dsh-web-supervision" in fulfilled
     assert fulfilled["dsh-web-supervision"]["category"] == "app"
-    assert "preset-table-reconciler" in fulfilled
-    assert "preset-contract-auditor" in fulfilled
-    assert "preset-web-researcher" in fulfilled
-    assert "preset-doc-publisher" in fulfilled
-    # 数字员工预绑的按需技能与 MCP 连接器随专员自动下发就绪
+    assert "preset-cordis" not in fulfilled
     assert "skill-excel-reconcile" in fulfilled
+    assert "skill-sgcc-writing" in fulfilled
     assert "mcp-sqlite" in fulfilled
 
-    # 用户可显式停用某个默认启用数字员工；当管理员重新设为默认开启时自动清除残留 disabled 覆盖
-    store.set_user_enable("wux", "preset-doc-publisher", False)
+    # 用户可显式停用某项默认启用技能；当管理员重新设为默认开启时自动清除残留 disabled 覆盖
+    store.set_user_enable("wux", "skill-excel-reconcile", False)
     after = {r["item"] for r in store.list_instance_fulfillment("wux")["items"]}
-    assert "preset-doc-publisher" not in after
-    assert "preset-table-reconciler" in after
-    store.update_acl("preset-doc-publisher", default_enabled=True)
+    assert "skill-excel-reconcile" not in after
+    assert "skill-sgcc-writing" in after
+    store.update_acl("skill-excel-reconcile", default_enabled=True)
     restored = {r["item"] for r in store.list_instance_fulfillment("wux")["items"]}
-    assert "preset-doc-publisher" in restored
+    assert "skill-excel-reconcile" in restored
 
     # 下架彻底清除目录与全员启用记录
     store.remove_item("dsh-web-supervision")
