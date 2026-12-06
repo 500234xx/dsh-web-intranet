@@ -439,10 +439,17 @@ def build_isc_oauth_logout_url(
 
 
 def platform_session_bootstrap_url(next_url: str | None) -> str:
-    """登录成功后先签发平台会话，再进入工作台，避免业务应用在 Cookie 就绪前打出 401。"""
+    """登录成功后先签发平台会话，再进入工作台，避免业务应用在 Cookie 就绪前打出 401。
+    若原始 next 已处于 service-platform OAuth 授权链中，直接放行以保留原 oauth_state，防止二次覆写报 bad oauth state。
+    """
     nxt = _safe_next_url(next_url) or "/hub/home"
     if nxt.startswith("/services/platform/oauth_"):
         return nxt
+    parsed = urllib.parse.urlsplit(nxt)
+    if parsed.path.rstrip("/") == "/hub/api/oauth2/authorize":
+        cid = (urllib.parse.parse_qs(parsed.query).get("client_id") or [""])[0]
+        if cid == "service-platform":
+            return nxt
     return "/services/platform/oauth_login?next=" + urllib.parse.quote(nxt, safe="")
 
 

@@ -1402,12 +1402,12 @@ function AccountSection() {
       /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
         Button,
         {
-          variant: "ghost",
+          variant: "secondary",
           "data-testid": "logout-btn",
           onClick: () => {
             location.href = "/hub/logout";
           },
-          children: "退出登录"
+          children: "退出登录 / 切换账号"
         }
       )
     ] })

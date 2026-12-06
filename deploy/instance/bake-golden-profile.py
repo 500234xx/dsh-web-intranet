@@ -4,7 +4,7 @@
 原理：
 1. 在本机 127.0.0.1 临时启动零公网依赖的内存 npm 只读源，直接索引 /opt/dsh-web/market-bundles/*.tgz；
 2. 以非 root 用户一次性将 6 个系统骨架插件（DSH_PLUGINS）与 plugins-manifest.json 中全部 default_enabled=true
-   的默认办公插件（共 9 款，含 dsh-univer-office 等）预装进黄金 web profile；
+   的默认办公插件（共 10 款，含 dsh-univer-office 等）预装进黄金 web profile；
 3. 移除临时锁文件中的本机临时端口痕迹并写入 .golden-meta.json 与 .bundle-sha256，清理 pnpm 临时 store 避免镜像体积膨胀；
 4. 运行期新用户首启、平台升级或点击「重置插件运行环境」时，直接秒级拷贝黄金 Profile（< 0.4s，0 次 pnpm 调用）。
 """
@@ -137,14 +137,16 @@ def main() -> None:
         allow_reuse_address = True
         daemon_threads = True
 
-    stage_root = Path(tempfile.mkdtemp(prefix="dsh-golden-bake-"))
+    # 直接使用 /tmp/dsh-gb-xxxx 作为临时 HOME，使 .dsh/profiles/web 路径深度固定为 5 层，
+    # 与运行期 /home/dsh/.dsh/profiles/web 完全一致（file+..+..+..+..+..+opt+dsh-plugins+*）。
+    stage_root = Path(tempfile.mkdtemp(prefix="dsh-gb-", dir="/tmp"))
     srv = ReusableTCPServer(("127.0.0.1", 0), LocalNpmHandler)
     port = srv.server_address[1]
     srv_thread = threading.Thread(target=srv.serve_forever, daemon=True)
     srv_thread.start()
 
     try:
-        fake_home = stage_root / "home"
+        fake_home = stage_root
         dsh_home = fake_home / ".dsh"
         dsh_home.mkdir(parents=True, exist_ok=True)
         pnpm_store_dir = Path(os.environ.get("NPM_CONFIG_STORE_DIR") or "/opt/dsh-web/pnpm-store")
@@ -191,11 +193,21 @@ def main() -> None:
         if not (built_prof / "package.json").is_file():
             raise RuntimeError("黄金 Profile 构建后缺少 package.json")
 
-        # 移除包含临时回环端口的 lockfile，保留完整已解析 node_modules 与 package.json
+        # 移除包含临时回环端口的 lockfile 与构建日志，并将 .modules.yaml 默认源归一化为内网 verdaccio
         for lock_rel in ("pnpm-lock.yaml", "node_modules/.pnpm/lock.yaml"):
             lp = built_prof / lock_rel
             if lp.is_file():
                 lp.unlink()
+        shutil.rmtree(built_prof / ".plugin-manager" / "logs", ignore_errors=True)
+        modules_yaml = built_prof / "node_modules" / ".modules.yaml"
+        if modules_yaml.is_file():
+            raw_mod = modules_yaml.read_text("utf-8")
+            modules_yaml.write_text(
+                raw_mod.replace(f"http://127.0.0.1:{port}/", "http://verdaccio:4873/").replace(
+                    f"http://127.0.0.1:{port}", "http://verdaccio:4873"
+                ),
+                encoding="utf-8",
+            )
 
         bundle_sha = ""
         sha_file = BUNDLES_DIR / ".bundle-sha256"

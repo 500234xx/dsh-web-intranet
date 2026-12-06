@@ -238,8 +238,8 @@ description: {HELP_SKILL_DESC}
 ## 四、工具箱三栏：能力目录（14 款纯离线插件）、我的工坊与开发者中心
 
 1. **能力目录与 14 款纯离线工作台插件（10 款通用默认开启 + 4 款专项按需开启）**：
-   - **10 款默认开启**：**Univer 全功能办公文档在线编辑套件（`dsh-univer-office`）**、**内网统一认证会话助手（`dsh-sgcc-sso`）**、**文档划词精准局部改写（`dsh-selection-edit`）**、**长文智能结构大纲侧栏（`dsh-doc-outline`）**、**对话排版增强与流程图直渲（`dsh-md-plus`）**、**对话内联交互图表看板（`dsh-genui`）**、动态刷新会话标题、跨历史会话检索、历史消息编辑与回滚、跨会话个人长期记忆（`meow-memory`）；
-   - **4 款按需开启**：国标公文格式修复与修订留痕（`gongwen-skill`）、敏感个人信息前置脱敏护栏（`dsh-mask`）、多源文档智能合稿与逐段审定（`dsh-doc-merge`）、流程图与思维导图一键转 Excel 台账（`dsh-diagram-to-excel`）。
+   - **10 款默认开启**：**Univer 全功能办公文档在线编辑套件（`dsh-univer-office`）**、**内网统一认证与邮箱账号弹窗（`dsh-sgcc-sso-auth`）**、**划词右键追问与局部改稿（`dsh-ask-selection`）**、**对话排版增强与流程图直渲（`dsh-md-plus`）**、**对话内联交互图表看板（`dsh-genui`）**、**对话勾选导出分享长图（`@showin2333/dsh-plugin-share-image`）**、动态刷新会话标题（`@deepseek-ai/dsh-experimental-session-titles-bundle`）、跨历史会话检索（`@deepseek-ai/dsh-experimental-session-search`）、历史消息编辑与回滚（`dsh-message-rewind`）、跨会话个人长期记忆（`meow-memory`）；
+   - **4 款按需开启**：国标公文格式修复与修订留痕（`gongwen-skill`）、敏感个人信息前置脱敏护栏（`dsh-mask`）、多部门材料一键合稿成册（`@deepwhale-cn/dsh-doc-merge`）、思维导图转 Excel 推进台账（`dsh-xmind-excel`）。
 2. **我的工坊**：零代码自建个人数字员工、技能与受控 MCP 连接器，并支持按 `public`（全员）或 `assigned`（指定人员）申报上架。
 3. **开发者中心**：一站式收口 **「开放能力接口」**（离线 Scalar OpenAPI 3.1 文档）、**「内网软件源」**（`pip / npm / 驱动工具包` 离线镜像与补包申请）及 **「扩展脚手架与兼容性自测」**（标准样板包下载与 7 项离线体检）。
 

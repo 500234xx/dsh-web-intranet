@@ -636,7 +636,7 @@ echo "[dsh-web] public-url: ${PUBLIC_URL} (authority: ${AUTHORITY})"
 node /opt/dsh-web/admin-patch.mjs
 
 # 0.4 黄金 Profile 秒级播种与镜像离线插件包指纹对账：
-# 镜像已预烘焙 /opt/dsh-web/golden-profile（含 6 个系统必须件 + 9 款默认开启办公插件）。
+# 镜像已预烘焙 /opt/dsh-web/golden-profile（含 6 个系统必须件 + 10 款默认开启办公插件）。
 # 首启、点击「重置插件运行环境」或镜像离线插件指纹升级时，直接秒级克隆黄金 Profile（< 0.4s，零 pnpm 调用），
 # 保留存量用户额外开启的业务应用/插件声明交由紧随其后的 fulfill-plugins.sh 做极小差量补齐。
 _GOLDEN_DIR="/opt/dsh-web/golden-profile"
@@ -652,23 +652,71 @@ if [ -f "$_VOL_BUNDLE_STAMP" ]; then
 fi
 _DEFAULT_SYS_PLUGINS="dsh-web-nav dsh-web-library dsh-web-market dsh-web-browser-sidebar dsh-web-entry-menu dsh-web-default-model"
 _EFF_SYS_PLUGINS="${DSH_PLUGINS-$_DEFAULT_SYS_PLUGINS}"
+_EFF_SYS_PLUGINS_NORM="$(printf '%s' "$_EFF_SYS_PLUGINS" | tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//')"
+
+_clone_golden_profile() {
+    rm -rf "$DSH_HOME/profiles/web" "$DSH_HOME/.reset-golden-profile" 2>/dev/null || true
+    mkdir -p "$DSH_HOME/profiles/web"
+    local _g_dev="" _p_dev=""
+    _g_dev="$(stat -c '%d' "$_GOLDEN_DIR" 2>/dev/null || true)"
+    _p_dev="$(stat -c '%d' "$DSH_HOME/profiles/web" 2>/dev/null || true)"
+    if [ -n "$_g_dev" ] && [ "$_g_dev" = "$_p_dev" ] && cp -al "$_GOLDEN_DIR/." "$DSH_HOME/profiles/web/" 2>/dev/null; then
+        :
+    else
+        rm -rf "$DSH_HOME/profiles/web" 2>/dev/null || true
+        mkdir -p "$DSH_HOME/profiles/web"
+        cp -a "$_GOLDEN_DIR/." "$DSH_HOME/profiles/web/"
+    fi
+}
+
+_check_sys_plugins_intact() {
+    python3 - "$DSH_HOME/profiles/web" "$1" <<'PY'
+import json, pathlib, sys
+
+prof_dir = pathlib.Path(sys.argv[1])
+req_pkgs = [p for p in sys.argv[2].split() if p]
+pkg_file = prof_dir / "package.json"
+if (prof_dir / "golden-profile").exists():
+    sys.exit(1)
+if not pkg_file.is_file() or not (prof_dir / "node_modules" / ".modules.yaml").is_file():
+    sys.exit(1)
+try:
+    data = json.loads(pkg_file.read_text("utf-8"))
+except Exception:
+    sys.exit(1)
+deps = data.get("dependencies") or {}
+bundles = ((data.get("dsh") or {}).get("profile") or {}).get("bundles")
+bundle_set = set(bundles) if isinstance(bundles, list) else set()
+for name in req_pkgs:
+    if name not in deps or name not in bundle_set:
+        sys.exit(1)
+    inst = prof_dir / "node_modules" / name
+    if not (inst / "package.json").is_file() and not (inst / "host.js").is_file():
+        sys.exit(1)
+sys.exit(0)
+PY
+}
 
 _NEED_GOLDEN_CLONE=0
-if [ -d "$_GOLDEN_DIR" ] && [ -f "$_GOLDEN_DIR/package.json" ] && [ "$_EFF_SYS_PLUGINS" = "$_DEFAULT_SYS_PLUGINS" ]; then
+_GOLDEN_CLONE_REASON=""
+if [ -d "$_GOLDEN_DIR" ] && [ -f "$_GOLDEN_DIR/package.json" ] && [ "$_EFF_SYS_PLUGINS_NORM" = "$_DEFAULT_SYS_PLUGINS" ]; then
     if [ ! -f "$DSH_HOME/profiles/web/package.json" ] || [ -f "$DSH_HOME/.reset-golden-profile" ]; then
         _NEED_GOLDEN_CLONE=1
+        _GOLDEN_CLONE_REASON="${_OLD_BUNDLE_SHA:-fresh} -> ${_CUR_BUNDLE_SHA:-golden}"
     elif [ -n "$_CUR_BUNDLE_SHA" ] && [ "$_CUR_BUNDLE_SHA" != "$_OLD_BUNDLE_SHA" ]; then
         _NEED_GOLDEN_CLONE=1
+        _GOLDEN_CLONE_REASON="${_OLD_BUNDLE_SHA:-none} -> ${_CUR_BUNDLE_SHA}"
+    elif ! _check_sys_plugins_intact "$_DEFAULT_SYS_PLUGINS"; then
+        _NEED_GOLDEN_CLONE=1
+        _GOLDEN_CLONE_REASON="heal-corrupted-profile -> ${_CUR_BUNDLE_SHA:-golden}"
     fi
 fi
 
 _FRESH_GOLDEN_CLONE=0
 if [ "$_NEED_GOLDEN_CLONE" = "1" ]; then
-    echo "[dsh-web] 采用预烘焙黄金 Profile 秒级初始化运行环境 (${_OLD_BUNDLE_SHA:-fresh} -> ${_CUR_BUNDLE_SHA:-golden})" >&2
-    rm -rf "$HOME/.cache/pnpm" "$HOME/.pnpm-state" "$HOME/.local/share/pnpm/store" \
-           "$DSH_HOME/profiles/web" "$DSH_HOME/.reset-golden-profile" 2>/dev/null || true
-    mkdir -p "$DSH_HOME/profiles"
-    cp -al "$_GOLDEN_DIR" "$DSH_HOME/profiles/web" 2>/dev/null || cp -a "$_GOLDEN_DIR" "$DSH_HOME/profiles/web"
+    echo "[dsh-web] 采用预烘焙黄金 Profile 秒级初始化运行环境 (${_GOLDEN_CLONE_REASON})" >&2
+    rm -rf "$HOME/.cache/pnpm" "$HOME/.pnpm-state" "$HOME/.local/share/pnpm/store" 2>/dev/null || true
+    _clone_golden_profile
     python3 - "$DSH_HOME" "$_GOLDEN_DIR/.golden-meta.json" <<'PY'
 import json, pathlib, sys
 dsh_home = pathlib.Path(sys.argv[1])
@@ -730,14 +778,14 @@ ln -sfn /tmp/dsh.log /tmp/dsh-web.log 2>/dev/null || true
 
 # web 进程启动时读取已装插件清单，后台才装上的要下次拉起才可见；
 # 刚从镜像黄金 Profile 克隆完成且未覆盖默认骨架名单时，骨架插件已在黄金 Profile 内完整就绪，直接毫秒级放行；
-# 已装过且 pnpm node_modules 完整就绪（含 .modules.yaml）时走 15 秒快路径。
+# 已装过且全部骨架插件与 pnpm node_modules 均完整就绪时走 15 秒快路径，否则同步补齐杜绝半截超时被杀。
 if [ "$_FRESH_GOLDEN_CLONE" = "1" ] \
-    && [ "$_EFF_SYS_PLUGINS" = "$_DEFAULT_SYS_PLUGINS" ] \
+    && [ "$_EFF_SYS_PLUGINS_NORM" = "$_DEFAULT_SYS_PLUGINS" ] \
     && [ -f "$DSH_HOME/profiles/web/node_modules/.modules.yaml" ]; then
     echo "[dsh-web] 黄金 Profile 骨架插件已就绪（零重装直通）" >/tmp/preinstall.log
 elif [ -f "$DSH_HOME/.deploy-plugins" ] \
     && [ "${DSH_BUNDLE_CACHE_RESET:-0}" != "1" ] \
-    && [ -f "$DSH_HOME/profiles/web/node_modules/.modules.yaml" ]; then
+    && _check_sys_plugins_intact "$_EFF_SYS_PLUGINS_NORM"; then
     setsid sh /opt/dsh-web/preinstall-plugins.sh \
         >/tmp/preinstall.log 2>&1 &
     _pre_pid=$!
@@ -752,7 +800,7 @@ elif [ -f "$DSH_HOME/.deploy-plugins" ] \
     fi
     wait "$_pre_pid" 2>/dev/null || true
 else
-    echo "[dsh-web] 首启：同步预装插件" >&2
+    echo "[dsh-web] 首启或补齐缺失骨架插件：同步预装插件" >&2
     sh /opt/dsh-web/preinstall-plugins.sh >/tmp/preinstall.log 2>&1
 fi
 

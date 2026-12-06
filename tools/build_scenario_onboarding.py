@@ -529,7 +529,7 @@ def _make_admission_review_workbook_bytes() -> bytes:
         ("扩展能力 / 业务场景名称", "", "语义化版本号", "1.0.0"),
         ("申请单位 / 承建团队", "", "技术负责人（ISC 实名账号）", ""),
         ("业务用途类别（5 选 1）", "5-全栈业务应用(app)", "装载通道（2 选 1）", "通道B-导入标准包(.tgz)"),
-        ("拟灰度试点组织范围（ISC 子树）", "", "默认启用策略", "按需开启(default_enabled=false)"),
+        ("可见范围与拟试点人员（public / assigned）", "指定范围(assigned)", "默认启用策略", "按需开启(default_enabled=false)"),
         ("自检红线汇总（自动计算）", f"='01_安全红线与技术准入评审'!E{r_sum}", "平台复核结论（自动计算）", f"='01_安全红线与技术准入评审'!H{r_sum}"),
     ]
     for idx, (k1, v1, k2, v2) in enumerate(form_rows, start=3):

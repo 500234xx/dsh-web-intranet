@@ -194,13 +194,13 @@ export function AccountSection() {
           {resettingPlugins ? '正在重置…' : '重置插件运行环境'}
         </Button>
         <Button
-          variant="ghost"
+          variant="secondary"
           data-testid="logout-btn"
           onClick={() => {
             location.href = '/hub/logout';
           }}
         >
-          退出登录
+          退出登录 / 切换账号
         </Button>
       </div>
     </div>

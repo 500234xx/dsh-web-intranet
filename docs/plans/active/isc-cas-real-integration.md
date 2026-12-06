@@ -210,7 +210,7 @@ DSH_DEFAULT_ACCESS_ORGS=<真实单位BIZORG_ID>
 | ID | 任务 | 状态 | 负责模块 / 交付物 |
 | --- | --- | --- | --- |
 | T1 | **进内网信息探针**：验证 CAS `service` 白名单可行性；脱敏实跑 `p3/serviceValidate` 补齐 `<cas:user>` 全字段字典；确认 SOAP/通讯录/静态导入组织来源；核实 `/isc_sso/logout` 回跳参数与探活 URL | DONE（内网实测留痕：组织名录改门户静态导入，SOAP 推送不通） | 内网只读探针记录（严禁含真实口令/未脱敏 XML） |
-| T2 | **拍板落档**：锁定路线 A/B/双模、JIT 默认准入策略与组织同步源；定版 ADR 并更新行为规格主页 | IN_PROGRESS（路线 B 已落地生产，待本 ADR 0007 评审定版） | `docs/adr/0007-isc-cas-real-integration.md`、[docs/specs/platform.md](../../specs/platform.md) |
+| T2 | **拍板落档**：锁定路线 A/B/双模、JIT 默认准入策略与组织同步源；定版 ADR 并更新行为规格主页 | DONE（[ADR 0007](../../adr/0007-isc-cas-real-integration.md) 已定版 Accepted，[platform.md](../../specs/platform.md) 已同步） | [0007-isc-cas-real-integration.md](../../adr/0007-isc-cas-real-integration.md)、[docs/specs/platform.md](../../specs/platform.md) |
 | T3 | **平台侧 JIT 自动注册接口**：新增受 `DSH_PLATFORM_API_TOKEN` 保护的 `POST /api/idp/jit_upsert`，幂等写入 `isc_users`（新行 `update_date=""` 不堵后续同步、已有行不冲刷丰富字段）+ `seen_users`，强制剥离 `password`/`pwd` 键并写审计 | DONE（待内网联调） | [foundation.py](../../../deploy/platform/app/foundation.py)、[foundation_http.py](../../../deploy/platform/app/foundation_http.py)、[main.py](../../../deploy/platform/app/main.py) |
 | T4 | **Hub 侧 `IscCasAuthenticator`（路线 A）**：实现 `/isc_sso/login` 跳转、`/hub/cas_callback` 回调、`p3/serviceValidate` XML+URL 解码 JSON 验票、强制脱敏、调 JIT + `/api/idp/user_groups` 双层准入、`/isc_sso/logout` 登出、多标签防串号与换号清 Cookie | DONE（待内网联调） | [isc_cas.py](../../../deploy/hub/isc_cas.py)、[isc_auth.py](../../../deploy/hub/isc_auth.py)、[jupyterhub_config.py](../../../deploy/hub/jupyterhub_config.py)、[04-core/compose.yml](../../../deploy/stacks/04-core/compose.yml) |
 | T5 | **【条件任务·仅无白名单走路线 B】`cas_direct` 直连登录**：实现纯标准库 CAS 3.0 `fm1` 账号密码表单直连（口令按前端 `aostaritEncrypt` 走 RSA 上行、防重放 SM3 三元组、`isIE8=false` 回退 SM2），`L-1005xx`/验证码透传即停、零口令落盘、日志脱敏与限流 | DONE（生产落地，内网 RSA 通道已实测取票） | [rsa_isc.py](../../../deploy/hub/rsa_isc.py)、[sm_crypto.py](../../../deploy/hub/sm_crypto.py)、[isc_cas.py](../../../deploy/hub/isc_cas.py)、[isc_auth.py](../../../deploy/hub/isc_auth.py)、[cas_login.html](../../../deploy/hub/templates/cas_login.html) |
@@ -229,10 +229,11 @@ DSH_DEFAULT_ACCESS_ORGS=<真实单位BIZORG_ID>
 - `2026-11-24`：确认重庆内网 `cas.cq.sgcc.com.cn/isc_sso` 实为 Apereo CAS 3.0，且白名单为逐条前缀注册制；否决「挂靠 llm/lcpt 等既有平台反代当宿主」（方案 C） — 理由：经 `<SYS_ADMIN账号>` 实测，门户配置仅外链装修、网关路由写死、应用注册 403 且 CAS 白名单拒跨域名回调。
 - `2026-12-01`：建立本执行单并约定保持 `DSH_IDP=isc` 不变、通过 `DSH_ISC_MODE` 区分 `cas_sso` / `cas_direct` — 理由：平台侧多处服务探活、名录投影与准入判断直接锚定 `DSH_IDP == "isc"`，细分子模式可将改动面收敛在 Hub 认证层并支持路线 B 向路线 A 零代码切换。
 - `2026-12-01`：暂不提前写死代码，待进内网完成 T1 探针并书面落档 T2 后再开工 — 理由：遵循「先对齐、先落档、后编码」工程铁律，避免未核实白名单与 `<cas:user>` 全字段前盲写返工。
+- `2026-12-06`：确认 [ADR 0007](../../adr/0007-isc-cas-real-integration.md) 已定版 `Accepted` 且正式门户登录已走查通过，将 `T2` 标为 `DONE`，仅保留真实内网全链路注销/换号/403 与 SOAP 同步验收项 `T9`–`T10`。
 
 ### Done Criteria（完成标准）
 
-- [ ] T1 四项进内网核实均已有真实输出留痕，T2 决策已落入 `docs/adr/0007-isc-cas-real-integration.md` 与 [docs/specs/platform.md](../../specs/platform.md)
+- [x] T1 四项进内网核实均已有真实输出留痕，T2 决策已落入 [0007-isc-cas-real-integration.md](../../adr/0007-isc-cas-real-integration.md) 与 [docs/specs/platform.md](../../specs/platform.md)
 - [ ] `python tools/verify.py fast` 0 FAILED，且 `python tools/repo-check.py --strict` 返回 `0 error(s), 0 warning(s)`（PR 附原始输出）
 - [ ] 安全红线全部通过测试验证：`passWord` 100% 脱敏零落盘零日志、未获准入账号双层 `403` 且零容器唤醒、若启用路线 B 则风控码零重试且口令零持久留存
 - [ ] 真内网完成 [release-acceptance.md](../../reviews/release-acceptance.md) `R01`/`R12` 实机验收并留痕，[README.md](../../../README.md) `U1` 已按实核销（未接真内网前须如实声明未验证边界）
