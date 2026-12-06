@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-12-01T05:28:45Z",
-  "updated_at": "2026-12-06T20:35:45Z",
+  "updated_at": "2026-12-06T20:51:23Z",
   "files": {
     ".gitattributes": {
       "role": "index",
@@ -59,9 +59,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "06983214af979016b2eef0420372eaff0d1770683c57295d0b616f70b75ebd0b",
-      "size": 160599,
-      "normalized_sha256": "06983214af979016b2eef0420372eaff0d1770683c57295d0b616f70b75ebd0b"
+      "sha256": "d841fc51a1bc7fcf07336ccbabde3a967850e0a75537bc077363e140aec09efb",
+      "size": 160616,
+      "normalized_sha256": "d841fc51a1bc7fcf07336ccbabde3a967850e0a75537bc077363e140aec09efb"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -682,9 +682,9 @@
     },
     "deploy/instance/fulfill-plugins.sh": {
       "role": "index",
-      "sha256": "652590ed188a92385a8383317281895baa53ef200dae82a01cef9b66211c593e",
-      "size": 20200,
-      "normalized_sha256": "652590ed188a92385a8383317281895baa53ef200dae82a01cef9b66211c593e"
+      "sha256": "4c3d83b4970e8a72ba1d950e6b8d8599f94d925f083051dacdaac2fd561042b7",
+      "size": 20180,
+      "normalized_sha256": "4c3d83b4970e8a72ba1d950e6b8d8599f94d925f083051dacdaac2fd561042b7"
     },
     "deploy/instance/host-token.mjs": {
       "role": "index",
@@ -2605,9 +2605,9 @@
     },
     "tests/unit/test_workbench_plugins_and_office_loop.py": {
       "role": "observe",
-      "sha256": "1a8ce647692f39b102a619db712ead3de84ab29b8853d85daccd130f17ffa48c",
-      "size": 147052,
-      "normalized_sha256": "1a8ce647692f39b102a619db712ead3de84ab29b8853d85daccd130f17ffa48c"
+      "sha256": "ab2c5f6a2157989c549f1f1dfd9b009c4b7935731ec5bc447913979a4aded1d0",
+      "size": 148032,
+      "normalized_sha256": "ab2c5f6a2157989c549f1f1dfd9b009c4b7935731ec5bc447913979a4aded1d0"
     },
     "tests/unit/test_xiaoxin_v4_backend.py": {
       "role": "observe",
