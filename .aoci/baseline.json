@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-12-01T05:28:45Z",
-  "updated_at": "2026-12-06T04:53:36Z",
+  "updated_at": "2026-12-06T05:26:57Z",
   "files": {
     ".gitattributes": {
       "role": "index",
@@ -59,9 +59,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "b4532cbe34d08de42cb8a4a52cace5a088f072666f9164fae5515c0d27579da5",
-      "size": 157868,
-      "normalized_sha256": "b4532cbe34d08de42cb8a4a52cace5a088f072666f9164fae5515c0d27579da5"
+      "sha256": "88ea4f503e1f684e5576d6538507ed165ec671cac6d86c2ebc9da8d9569129d1",
+      "size": 157894,
+      "normalized_sha256": "88ea4f503e1f684e5576d6538507ed165ec671cac6d86c2ebc9da8d9569129d1"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -143,9 +143,9 @@
     },
     "deploy/doc-service/app.py": {
       "role": "index",
-      "sha256": "913a1aed92403467acc5a73aef3c1f5f92f98ba7fa0fd9796676627f9ae5851c",
-      "size": 62685,
-      "normalized_sha256": "913a1aed92403467acc5a73aef3c1f5f92f98ba7fa0fd9796676627f9ae5851c"
+      "sha256": "52106a1c1d4fe5332d5694d311e99d5b98cfb36544ed15e0948d2741f9e85da8",
+      "size": 63819,
+      "normalized_sha256": "52106a1c1d4fe5332d5694d311e99d5b98cfb36544ed15e0948d2741f9e85da8"
     },
     "deploy/doc-service/requirements.txt": {
       "role": "index",
@@ -1959,9 +1959,9 @@
     },
     "deploy/stacks/04-core/compose.yml": {
       "role": "index",
-      "sha256": "a965b84a643dc8f20c318b346a7098177d9677ca0918a6189e054cc5611a9cab",
-      "size": 11182,
-      "normalized_sha256": "a965b84a643dc8f20c318b346a7098177d9677ca0918a6189e054cc5611a9cab"
+      "sha256": "e9d14892b1c12669d036fb992c1e54bc3e4570cd4d10559550f9b7e88832b5b4",
+      "size": 11261,
+      "normalized_sha256": "e9d14892b1c12669d036fb992c1e54bc3e4570cd4d10559550f9b7e88832b5b4"
     },
     "deploy/stacks/05-worker/compose.yml": {
       "role": "index",
