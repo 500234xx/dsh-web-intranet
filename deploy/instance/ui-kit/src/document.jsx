@@ -79,8 +79,9 @@ export function DocumentSurface({
   const [univerBusy, setUniverBusy] = useState('');
   const [iframeReady, setIframeReady] = useState(false);
 
-  const [ofdReady, setOfdReady] = useState(false);
-  const [ofdErr, setOfdErr] = useState('');
+  const [pageBundle, setPageBundle] = useState(null);
+  const [pageErr, setPageErr] = useState('');
+  const [pageZoom, setPageZoom] = useState(100);
 
   const [legacyConvertBusy, setLegacyConvertBusy] = useState(false);
   const [legacyErr, setLegacyErr] = useState('');
@@ -171,37 +172,39 @@ export function DocumentSurface({
     return () => clearInterval(t);
   }, [bytes, cleanPath, ext, effectiveReadOnly, fetchWorkspaceUniverState]);
 
-  useEffect(() => {
-    if (bytes || !cleanPath || ext !== '.ofd') return undefined;
-    let cancelled = false;
-    setOfdReady(false);
-    setOfdErr('');
-    setIframeReady(false);
-    const run = async () => {
-      try {
-        const url = inspectActive
-          ? instanceApiUrl(`api/dsh-web-library/ofd-preview-meta?path=${encodeURIComponent(cleanPath)}`)
-          : instanceApiUrl('api/dsh-web-library/preview-ofd');
-        const resp = await fetch(url, {
-          method: inspectActive ? 'GET' : 'POST',
-          credentials: 'same-origin',
-          headers: inspectActive ? undefined : { 'content-type': 'application/json' },
-          body: inspectActive ? undefined : JSON.stringify({ path: cleanPath }),
-        });
-        const data = await resp.json().catch(() => ({}));
-        if (!resp.ok || (data && data.ok === false)) {
-          throw new Error((data && (data.error || data.message)) || '转换预览 OFD 电子公文失败');
-        }
-        if (!cancelled) setOfdReady(true);
-      } catch (err) {
-        if (!cancelled) setOfdErr((err && err.message) || '转换预览 OFD 电子公文失败');
+  const fetchPagePreview = useCallback(async () => {
+    if (bytes || !cleanPath || (ext !== '.ofd' && ext !== '.pdf' && !LEGACY_OFFICE_EXTS.has(ext))) {
+      return;
+    }
+    setPageBundle(null);
+    setPageErr('');
+    try {
+      const resp = await fetch(
+        instanceApiUrl(`api/dsh-web-library/preview-pages?path=${encodeURIComponent(cleanPath)}`),
+        { credentials: 'same-origin' },
+      );
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || !data || data.ok === false || !Array.isArray(data.pages) || !data.cacheKey) {
+        throw new Error((data && (data.error || data.message)) || '生成高清版式预览页面失败');
       }
-    };
-    void run();
-    return () => {
-      cancelled = true;
-    };
-  }, [bytes, cleanPath, ext, inspectActive]);
+      setPageBundle({
+        cacheKey: String(data.cacheKey),
+        pageCount: Number(data.pageCount) || data.pages.length,
+        pages: data.pages,
+      });
+    } catch (err) {
+      setPageErr((err && err.message) || '生成高清版式预览页面失败');
+    }
+  }, [bytes, cleanPath, ext]);
+
+  useEffect(() => {
+    if (bytes || !cleanPath || (ext !== '.ofd' && ext !== '.pdf' && !LEGACY_OFFICE_EXTS.has(ext))) {
+      return undefined;
+    }
+    setPageZoom(100);
+    void fetchPagePreview();
+    return undefined;
+  }, [bytes, cleanPath, ext, fetchPagePreview]);
 
   useEffect(() => {
     if (bytes || !cleanPath || !TEXT_EXTS.has(ext)) return undefined;
@@ -386,45 +389,20 @@ export function DocumentSurface({
     );
   }
 
-  if (ext === '.ofd') {
-    const pdfSrc = instanceApiUrl(
-      `api/dsh-web-library/ofd-preview-pdf?path=${encodeURIComponent(cleanPath)}`,
-    );
-    return (
-      <div className={`q-doc-surface ${className}`.trim()} data-testid={testId}>
-        <div className="q-doc-bar" data-testid="q-doc-status-bar">
-          <StatusDot tone="active" label="电子公文 / 数电发票高保真版式预览（保留红头与签章）" />
-        </div>
-        <div className="q-doc-stage">
-          {ofdErr ? (
-            <EmptyState icon="alert" title="电子公文预览转换失败" desc={ofdErr} />
-          ) : !ofdReady ? (
-            <div className="q-doc-skel">正在生成《{displayTitle}》高清版式预览…</div>
-          ) : (
-            <>
-              {!iframeReady ? (
-                <div className="q-doc-skel">正在渲染《{displayTitle}》…</div>
-              ) : null}
-              <iframe
-                className={`q-doc-frame ${iframeReady ? 'q-doc-frame--ready' : 'q-doc-frame--loading'}`}
-                src={pdfSrc}
-                title={displayTitle}
-                onLoad={() => setIframeReady(true)}
-              />
-            </>
-          )}
-        </div>
-      </div>
-    );
-  }
+  if (ext === '.ofd' || ext === '.pdf' || LEGACY_OFFICE_EXTS.has(ext)) {
+    const isLegacy = LEGACY_OFFICE_EXTS.has(ext);
+    const targetModernExt = isLegacy ? `${ext}x` : '';
+    const statusTone = legacyErr ? 'danger' : ext === '.pdf' ? 'idle' : 'active';
+    const statusText = legacyErr
+      ? `转换失败：${legacyErr}`
+      : ext === '.ofd'
+        ? '电子公文 / 数电发票高保真版式预览（保留红头与签章）'
+        : isLegacy
+          ? '旧版 97-2003 原件只读保真预览（原文件零改动防篡改）'
+          : 'PDF 原件高保真版式只读预览';
 
-  if (LEGACY_OFFICE_EXTS.has(ext)) {
-    const targetModernExt = `${ext}x`;
-    const pdfSrc = instanceApiUrl(
-      `api/dsh-web-library/legacy-preview-pdf?path=${encodeURIComponent(cleanPath)}`,
-    );
     const handleConvert = async () => {
-      if (legacyConvertBusy || inspectActive) return;
+      if (!isLegacy || legacyConvertBusy || inspectActive) return;
       setLegacyConvertBusy(true);
       setLegacyErr('');
       try {
@@ -449,16 +427,37 @@ export function DocumentSurface({
     return (
       <div className={`q-doc-surface ${className}`.trim()} data-testid={testId}>
         <div className="q-doc-bar" data-testid="q-doc-status-bar">
-          <StatusDot
-            tone={legacyErr ? 'danger' : 'active'}
-            label={
-              legacyErr
-                ? `转换失败：${legacyErr}`
-                : '旧版 97-2003 原件只读保真预览（原文件零改动防篡改）'
-            }
-          />
-          {!inspectActive ? (
-            <div className="q-doc-bar__actions">
+          <StatusDot tone={statusTone} label={statusText} />
+          <div className="q-doc-bar__actions">
+            {pageBundle ? (
+              <>
+                <span className="q-doc-zoom-meta">共 {pageBundle.pageCount} 页</span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={pageZoom <= 60}
+                  onClick={() => setPageZoom((z) => Math.max(60, z - 20))}
+                >
+                  缩小
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setPageZoom(100)}
+                >
+                  {pageZoom}%
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={pageZoom >= 200}
+                  onClick={() => setPageZoom((z) => Math.min(200, z + 20))}
+                >
+                  放大
+                </Button>
+              </>
+            ) : null}
+            {isLegacy && !inspectActive ? (
               <Button
                 size="sm"
                 variant="primary"
@@ -467,39 +466,50 @@ export function DocumentSurface({
               >
                 {legacyConvertBusy ? '正在转换…' : `转为可编辑新版（${targetModernExt}）`}
               </Button>
+            ) : null}
+          </div>
+        </div>
+        <div className="q-doc-stage q-doc-stage--pages">
+          {pageErr ? (
+            <EmptyState
+              icon="alert"
+              title="版式预览渲染失败"
+              desc={pageErr}
+              action={
+                <Button size="sm" onClick={() => fetchPagePreview()}>
+                  重试
+                </Button>
+              }
+            />
+          ) : !pageBundle ? (
+            <div className="q-doc-skel">正在生成《{displayTitle}》高清版式预览…</div>
+          ) : (
+            <div className="q-doc-pages" data-testid="q-doc-pages">
+              {pageBundle.pages.map((p) => {
+                const pageUrl = instanceApiUrl(
+                  `api/dsh-web-library/preview-page-image?key=${encodeURIComponent(pageBundle.cacheKey)}&page=${p.page}`,
+                );
+                const cardWidthPx = Math.round(780 * (pageZoom / 100));
+                return (
+                  <figure
+                    key={p.page}
+                    className="q-doc-page-card"
+                    style={{ width: `min(100%, ${cardWidthPx}px)` }}
+                  >
+                    <img
+                      className="q-doc-page-img"
+                      src={pageUrl}
+                      alt={`${displayTitle} 第 ${p.page} 页`}
+                      loading={p.page <= 2 ? 'eager' : 'lazy'}
+                    />
+                    <figcaption className="q-doc-page-no">
+                      第 {p.page} / {pageBundle.pageCount} 页
+                    </figcaption>
+                  </figure>
+                );
+              })}
             </div>
-          ) : null}
-        </div>
-        <div className="q-doc-stage">
-          {!iframeReady ? (
-            <div className="q-doc-skel">正在渲染《{displayTitle}》保真预览…</div>
-          ) : null}
-          <iframe
-            className={`q-doc-frame ${iframeReady ? 'q-doc-frame--ready' : 'q-doc-frame--loading'}`}
-            src={pdfSrc}
-            title={displayTitle}
-            onLoad={() => setIframeReady(true)}
-          />
-        </div>
-      </div>
-    );
-  }
-
-  if (ext === '.pdf') {
-    const pdfSrc = instanceApiUrl(
-      `api/dsh-web-library/download?path=${encodeURIComponent(cleanPath)}&inline=1`,
-    );
-    return (
-      <div className={`q-doc-surface ${className}`.trim()} data-testid={testId}>
-        <div className="q-doc-bar" data-testid="q-doc-status-bar">
-          <StatusDot tone="idle" label="PDF 原件只读预览" />
-        </div>
-        <div className="q-doc-stage">
-          <iframe
-            className="q-doc-frame q-doc-frame--ready"
-            src={pdfSrc}
-            title={displayTitle}
-          />
+          )}
         </div>
       </div>
     );

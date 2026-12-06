@@ -2633,6 +2633,80 @@ exit 0
     assert (web_profile / "node_modules" / "dsh-web-sample" / "host.js").read_text("utf-8") == "// v3\n"
 
 
+def test_document_surface_page_renders_ofd_pdf_without_pdfium_iframe(tmp_path):
+    """验证 DocumentSurface 对 .ofd/.pdf/.doc 采用免 PDFium 的逐页 PNG 渲染缓存，兼容 Electron webview 与只读巡检。"""
+    import base64
+
+    doc_jsx = (REPO_ROOT / "deploy/instance/ui-kit/src/document.jsx").read_text("utf-8")
+    assert "api/dsh-web-library/preview-pages?path=" in doc_jsx
+    assert "api/dsh-web-library/preview-page-image?key=" in doc_jsx
+    assert 'data-testid="q-doc-pages"' in doc_jsx
+    assert "api/dsh-web-library/ofd-preview-pdf?path=" not in doc_jsx
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    sample_ofd = ws / "国网重庆电力正式通报.ofd"
+    sample_ofd.write_bytes(b"PK\x03\x04fake-ofd-bytes")
+    fake_png = base64.b64encode(b"\x89PNG\r\n\x1a\nfake-page-png").decode("ascii")
+
+    host_js = (REPO_ROOT / "deploy/instance/plugins/dsh-web-library/host.js").resolve()
+    script = f"""
+import http from 'node:http';
+import assert from 'node:assert/strict';
+
+const srv = http.createServer((req, res) => {{
+  let raw = '';
+  req.on('data', (c) => {{ raw += c; }});
+  req.on('end', () => {{
+    const body = JSON.parse(raw || '{{}}');
+    assert.equal(body.target_format, 'png_pages');
+    res.writeHead(200, {{ 'content-type': 'application/json' }});
+    res.end(JSON.stringify({{
+      ok: true,
+      page_count: 1,
+      pages: [{{ page: 1, width: 1240, height: 1754, content_base64: {json.dumps(fake_png)} }}],
+    }}));
+  }});
+}});
+
+await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+const port = srv.address().port;
+process.env.DSH_OPEN_API_URL = `http://127.0.0.1:${{port}}`;
+
+const mod = await import({json.dumps(host_js.as_uri())});
+const first = await mod.renderDocumentPreviewPages({json.dumps(str(ws))}, '国网重庆电力正式通报.ofd');
+assert.equal(first.cached, false);
+assert.equal(first.pageCount, 1);
+assert.match(first.cacheKey, /^[0-9a-f]{{24}}$/);
+
+const second = await mod.renderDocumentPreviewPages({json.dumps(str(ws))}, '国网重庆电力正式通报.ofd');
+assert.equal(second.cached, true);
+assert.equal(second.cacheKey, first.cacheKey);
+
+const pngPath = mod.resolveCachedPreviewPagePng({json.dumps(str(ws))}, first.cacheKey, '1');
+assert.ok(pngPath.endsWith('page-0001.png'));
+assert.throws(() => mod.resolveCachedPreviewPagePng({json.dumps(str(ws))}, '../escape', '1'));
+srv.close();
+"""
+    env = {
+        **os.environ,
+        "HTTP_PROXY": "",
+        "HTTPS_PROXY": "",
+        "http_proxy": "",
+        "https_proxy": "",
+        "NO_PROXY": "127.0.0.1,localhost",
+        "no_proxy": "127.0.0.1,localhost",
+    }
+    res = subprocess.run(
+        ["node", "--input-type=module", "-e", script],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode == 0, f"Node test failed: {res.stderr}\n{res.stdout}"
+
+
+
 
 
 

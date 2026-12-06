@@ -366,6 +366,128 @@ async function convertViaOpenDocService(filename, srcBuf, targetFormat) {
   return Buffer.from(await resp.arrayBuffer())
 }
 
+const PAGE_PREVIEW_EXTS = new Set(['.ofd', '.pdf', '.doc', '.xls', '.ppt'])
+
+async function convertPngPagesViaOpenDocService(filename, srcBuf, dpi = 168) {
+  const openBase = String(
+    process.env.DSH_OPEN_API_URL || `${PLATFORM}/api/open/v1`,
+  ).replace(/\/+$/, '')
+  const headers = { 'content-type': 'application/json' }
+  if (!openBase.includes('127.0.0.1:18935') && TOKEN) {
+    headers.authorization = `token ${TOKEN}`
+  }
+  const resp = await fetch(`${openBase}/doc/convert`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      filename,
+      content_base64: srcBuf.toString('base64'),
+      target_format: 'png_pages',
+      response_mode: 'json',
+      dpi,
+    }),
+    signal: AbortSignal.timeout(90_000),
+  })
+  const data = await resp.json().catch(() => ({}))
+  if (!resp.ok || !data || data.ok === false || !Array.isArray(data.pages) || data.pages.length === 0) {
+    throw new Error((data && data.error) || `公共文档版式渲染服务返回 HTTP ${resp.status}`)
+  }
+  return data
+}
+
+export async function renderDocumentPreviewPages(wsRoot = WS_ROOT, rawPath = '') {
+  const relCandidate = normalizeClientWorkspaceInput(wsRoot, rawPath)
+  const { fullPath, relPath, realRoot } = resolveSafeWorkspacePath(wsRoot, relCandidate)
+  if (!fs.existsSync(fullPath) || !fs.statSync(fullPath).isFile()) {
+    throw new LibraryPathError('原文件不存在', 404)
+  }
+  const ext = path.extname(fullPath).toLowerCase()
+  if (!PAGE_PREVIEW_EXTS.has(ext)) {
+    throw new LibraryPathError('仅支持对 .ofd / .pdf / .doc / .xls / .ppt 执行版式页图预览', 400)
+  }
+  const srcBuf = fs.readFileSync(fullPath)
+  const cacheKey = crypto
+    .createHash('sha256')
+    .update(`v1:${ext}\0`)
+    .update(srcBuf)
+    .digest('hex')
+    .slice(0, 24)
+  const cacheDir = path.join(realRoot, '.univer-office-cache', 'page-renders', cacheKey)
+  fs.mkdirSync(cacheDir, { recursive: true })
+  const manifestPath = path.join(cacheDir, 'manifest.json')
+  if (fs.existsSync(manifestPath)) {
+    try {
+      const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
+      if (
+        manifest &&
+        Array.isArray(manifest.pages) &&
+        manifest.pages.length > 0 &&
+        manifest.pages.every((p) => {
+          const pngFile = path.join(cacheDir, `page-${String(p.page).padStart(4, '0')}.png`)
+          return fs.existsSync(pngFile) && fs.statSync(pngFile).size > 0
+        })
+      ) {
+        return {
+          sourceRelPath: relPath,
+          cacheKey,
+          pageCount: Number(manifest.pageCount) || manifest.pages.length,
+          pages: manifest.pages,
+          cached: true,
+        }
+      }
+    } catch {}
+  }
+
+  const converted = await convertPngPagesViaOpenDocService(path.basename(fullPath), srcBuf, 168)
+  const pagesMeta = []
+  for (const item of converted.pages) {
+    const pageNo = Number(item.page) || pagesMeta.length + 1
+    const pngBytes = Buffer.from(String(item.content_base64 || ''), 'base64')
+    if (!pngBytes.length) continue
+    const finalPng = path.join(cacheDir, `page-${String(pageNo).padStart(4, '0')}.png`)
+    const tmpPng = `${finalPng}.${process.pid}.tmp`
+    fs.writeFileSync(tmpPng, pngBytes)
+    fs.renameSync(tmpPng, finalPng)
+    pagesMeta.push({
+      page: pageNo,
+      width: Number(item.width) || 1240,
+      height: Number(item.height) || 1754,
+    })
+  }
+  if (!pagesMeta.length) {
+    throw new Error('文档未能生成有效预览页面')
+  }
+  const pageCount = Number(converted.page_count) || pagesMeta.length
+  const tmpManifest = `${manifestPath}.${process.pid}.tmp`
+  fs.writeFileSync(tmpManifest, JSON.stringify({ pageCount, pages: pagesMeta }), 'utf8')
+  fs.renameSync(tmpManifest, manifestPath)
+  return {
+    sourceRelPath: relPath,
+    cacheKey,
+    pageCount,
+    pages: pagesMeta,
+    cached: false,
+  }
+}
+
+export function resolveCachedPreviewPagePng(wsRoot = WS_ROOT, rawKey = '', rawPage = '') {
+  const key = String(rawKey || '').trim().toLowerCase()
+  const pageNo = Number.parseInt(String(rawPage || ''), 10)
+  if (!/^[0-9a-f]{24}$/.test(key) || !Number.isInteger(pageNo) || pageNo < 1 || pageNo > 999) {
+    throw new LibraryPathError('预览页图参数不合法', 400)
+  }
+  const { realRoot } = resolveSafeWorkspacePath(wsRoot, '', { allowRoot: true })
+  const cacheDir = path.join(realRoot, '.univer-office-cache', 'page-renders', key)
+  const pngPath = path.resolve(cacheDir, `page-${String(pageNo).padStart(4, '0')}.png`)
+  if (path.dirname(pngPath) !== cacheDir || !pngPath.startsWith(`${realRoot}${path.sep}`)) {
+    throw new LibraryPathError('预览缓存路径越界', 403)
+  }
+  if (!fs.existsSync(pngPath) || !fs.statSync(pngPath).isFile()) {
+    throw new LibraryPathError('预览页图不存在或已过期', 404)
+  }
+  return pngPath
+}
+
 export async function renderLegacyOfficePreviewPdf(wsRoot = WS_ROOT, rawPath = '') {
   const relCandidate = normalizeClientWorkspaceInput(wsRoot, rawPath)
   const { fullPath, realRoot } = resolveSafeWorkspacePath(wsRoot, relCandidate)
@@ -2410,6 +2532,36 @@ export async function apply(ctx) {
           'x-content-type-options': 'nosniff',
           'cache-control': 'private, max-age=60',
         },
+      })
+    })
+
+    reg('/api/dsh-web-library/preview-pages', ['GET'], async (req) => {
+      const u = new URL(req.url || '/', 'http://127.0.0.1')
+      const targetRaw = u.searchParams.get('path') || ''
+      const res = await renderDocumentPreviewPages(WS_ROOT, targetRaw)
+      return jsonResp({ ok: true, ...res })
+    })
+
+    reg('/api/dsh-web-library/preview-page-image', ['GET', 'HEAD'], async (req) => {
+      const u = new URL(req.url || '/', 'http://127.0.0.1')
+      const pngPath = resolveCachedPreviewPagePng(
+        WS_ROOT,
+        u.searchParams.get('key') || '',
+        u.searchParams.get('page') || '',
+      )
+      const st = fs.statSync(pngPath)
+      const headers = {
+        'content-type': 'image/png',
+        'content-length': String(st.size),
+        'x-content-type-options': 'nosniff',
+        'cache-control': 'private, max-age=3600',
+      }
+      if (req?.method === 'HEAD') {
+        return new Response(null, { status: 200, headers })
+      }
+      return new Response(Readable.toWeb(fs.createReadStream(pngPath)), {
+        status: 200,
+        headers,
       })
     })
 
