@@ -47,6 +47,7 @@ from app.foundation import (
     directory_snapshot,
     get_product_name,
     get_user_brief,
+    is_managed_app_url,
     now_iso,
     scrub_secrets,
 )
@@ -694,7 +695,9 @@ class _AuthDenied(Exception):
 
 @app.exception_handler(_AuthDenied)
 async def _auth_denied(request: Request, exc: _AuthDenied):
-    if exc.status == 403:
+    req_path = request.url.path or ""
+    is_api_req = req_path.startswith("/api/") or "/api/" in req_path or req_path.endswith("/api")
+    if exc.status == 403 and not is_api_req:
         accept = (request.headers.get("accept") or "").lower()
         if "text/html" in accept and "application/json" not in accept:
             from fastapi.responses import HTMLResponse
@@ -705,6 +708,8 @@ async def _auth_denied(request: Request, exc: _AuthDenied):
                 status_code=403,
                 headers={"Cache-Control": "no-store"},
             )
+        return JSONResponse({"error": exc.message, "code": "not_authorized"}, status_code=403)
+    if exc.status == 403:
         return JSONResponse({"error": exc.message, "code": "not_authorized"}, status_code=403)
     return JSONResponse({"error": exc.message}, status_code=exc.status)
 
@@ -1318,6 +1323,8 @@ def ops_log_targets(request: Request):
         {"id": "verdaccio", "label": "离线前端/插件制品源 (verdaccio)"},
         {"id": "platform-db", "label": "平台主数据库 (platform-db)"},
     ]
+    svc_rows = service_store.list()
+    svc_by_name = {str(s.get("name") or "").strip().lower(): s for s in svc_rows}
     managed_apps: list[dict] = []
     managed_svc_set: set[str] = set()
     for ci in catalog_store.list_all():
@@ -1325,14 +1332,17 @@ def ops_log_targets(request: Request):
             continue
         msvc = str((ci.get("spec") or {}).get("managedService") or "").strip().lower()
         if msvc:
+            srow = svc_by_name.get(msvc)
+            if srow and srow.get("url") and not is_managed_app_url(srow.get("url")):
+                continue
             managed_svc_set.add(msvc)
             managed_apps.append({"svc": msvc, "title": ci.get("title") or ci["item"]})
 
     external_services: list[dict] = []
-    for s in service_store.list():
+    for s in svc_rows:
         sname = str(s.get("name") or "").strip().lower()
         surl = str(s.get("url") or "").strip()
-        if not sname or sname in managed_svc_set or "://dsh-app-" in surl:
+        if not sname or sname in managed_svc_set or is_managed_app_url(surl):
             continue
         external_services.append(
             {
@@ -1454,7 +1464,7 @@ async def ops_diagnostics_bundle(request: Request):
                 for srow in service_store.list():
                     sname = str(srow.get("name") or "").strip().lower()
                     surl = str(srow.get("url") or "").strip()
-                    if not sname or "://dsh-app-" in surl:
+                    if not sname or is_managed_app_url(surl):
                         continue
                     try:
                         hint = _extract_service_container_hint(surl)
@@ -1782,7 +1792,16 @@ async def ops_trigger_prewarm(request: Request):
     if body.get("dry_run"):
         return {"ok": True, "candidates": cands, "max_instances": max_inst}
     res_pw = await asyncio.to_thread(_dispatch_prewarm, cands)
-    audit_store.record(actor, "instance_prewarm_trigger", "pool", {"candidates": cands, "result": res_pw})
+    audit_store.record(
+        actor,
+        "instance_prewarm_trigger",
+        "pool",
+        {
+            "candidate_count": len(cands),
+            "candidates_csv": ",".join(cands)[:300],
+            "ok": bool(res_pw.get("ok", True)),
+        },
+    )
     return {"ok": bool(res_pw.get("ok", True)), "candidates": cands, **res_pw}
 
 

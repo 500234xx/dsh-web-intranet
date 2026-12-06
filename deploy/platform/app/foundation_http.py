@@ -35,6 +35,7 @@ from app.foundation import (
     ServiceStore,
     UserStatusStore,
     access,
+    clean_employee_copy,
     directory_snapshot,
     get_product_name,
     get_user_brief,
@@ -154,7 +155,7 @@ def _find_tls_ca_file() -> Path | None:
 def build_public_config_payload(engine) -> dict:
     conf = ConfigStore(engine).get_all()
     prod_name = get_product_name(engine)
-    login_notice = os.environ.get("DSH_LOGIN_NOTICE", "")
+    login_notice = clean_employee_copy(conf.get("login_notice") or os.environ.get("DSH_LOGIN_NOTICE", ""))
     announcement = parse_announcement_config(conf.get("announcement"))
     try:
         quota_mb = max(64, int(conf.get("library_quota_mb") or DEFAULT_LIBRARY_QUOTA_MB))
@@ -1394,6 +1395,7 @@ def register_foundation(
             "ok": True,
             "product_name": get_product_name(engine),
             "configured_product_name": str(conf.get("product_name") or ""),
+            "login_notice": clean_employee_copy(conf.get("login_notice") or os.environ.get("DSH_LOGIN_NOTICE", "")),
             "announcement": parse_announcement_config(conf.get("announcement")),
             "raw_announcement": str(conf.get("announcement") or ""),
             "library_quota_mb": int(conf.get("library_quota_mb") or DEFAULT_LIBRARY_QUOTA_MB),
@@ -1417,12 +1419,20 @@ def register_foundation(
             pname = str(body.get("product_name") or "").strip()[:60]
             config.set(actor, "product_name", pname)
             changed["product_name"] = pname
+        if "login_notice" in body:
+            lnotice = clean_employee_copy(body.get("login_notice"))[:200]
+            config.set(actor, "login_notice", lnotice)
+            changed["login_notice"] = lnotice
         if "announcement" in body:
             raw_ann = body.get("announcement")
             if isinstance(raw_ann, dict):
-                ann_str = json.dumps(raw_ann, ensure_ascii=False)
+                cleaned_ann = dict(raw_ann)
+                for _k in ("message", "text", "content"):
+                    if _k in cleaned_ann and cleaned_ann[_k] is not None:
+                        cleaned_ann[_k] = clean_employee_copy(cleaned_ann[_k])[:500]
+                ann_str = json.dumps(cleaned_ann, ensure_ascii=False)
             else:
-                ann_str = str(raw_ann or "").strip()[:600]
+                ann_str = clean_employee_copy(raw_ann)[:600]
             config.set(actor, "announcement", ann_str)
             changed["announcement"] = bool(ann_str)
         if "library_quota_mb" in body:
@@ -1967,12 +1977,24 @@ def register_foundation(
         except Exception:
             return _json_error(400, "bad json")
         try:
-            svc = services.register(
-                name,
-                str((body or {}).get("name") or ""),
-                str((body or {}).get("url") or ""),
-                healthz=str((body or {}).get("healthz") or "/healthz"),
-            )
+            bobj = body if isinstance(body, dict) else {}
+            if bobj.get("upsert"):
+                svc = services.upsert(
+                    name,
+                    str(bobj.get("name") or ""),
+                    str(bobj.get("url") or ""),
+                    healthz=str(bobj.get("healthz") or "/healthz"),
+                    title=str(bobj.get("title") or ""),
+                    token=str(bobj.get("token") or "") or None,
+                )
+            else:
+                svc = services.register(
+                    name,
+                    str(bobj.get("name") or ""),
+                    str(bobj.get("url") or ""),
+                    healthz=str(bobj.get("healthz") or "/healthz"),
+                    title=str(bobj.get("title") or ""),
+                )
         except ValueError as exc:
             return _json_error(400, str(exc))
         audit.record(name, "service_register", svc["name"],

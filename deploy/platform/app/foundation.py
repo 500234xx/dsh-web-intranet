@@ -74,6 +74,7 @@ ACTIONS = {
     "instance_start",
     "instance_stop",
     "instance_keep_alive_update",
+    "instance_prewarm_trigger",
     "automation_trigger",
     "automation_key_create",
     "automation_key_update",
@@ -711,6 +712,10 @@ CONFIG_KEYS = {
         "",
         "平台产品品牌显示名称（留空默认读取 DSH_PRODUCT_NAME 或『渝电小信』）",
     ),
+    "login_notice": (
+        "",
+        "统一认证登录页提示语（可选）",
+    ),
     "announcement": (
         "",
         "全局顶栏可关闭系统公告配置（JSON 或纯文本）",
@@ -721,7 +726,7 @@ CONFIG_KEYS = {
     ),
     "fast_mode_ptc_default": (
         "1",
-        "极速模式（dsh-fast）默认开启 PTC 编排开关（1/0）",
+        "极速模式（dsh-fast）默认开启并发工具加速开关（1/0）",
     ),
     "auto_thinking_upgrade": (
         "0",
@@ -750,6 +755,24 @@ def get_product_name(engine=None) -> str:
     return (os.environ.get("DSH_PRODUCT_NAME") or "").strip() or "渝电小信"
 
 
+_PTC_PAREN_RE = re.compile(r"\s*[（(][^）)]*(?<![A-Za-z0-9])PTC(?![A-Za-z0-9])[^）)]*[）)]", re.IGNORECASE)
+_PTC_BARE_RE = re.compile(
+    r"(?<![A-Za-z0-9])PTC(?![A-Za-z0-9])\s*(?:程序化|编程式)?(?:批量|并发)?(?:工具)?(?:编排|调用|加速)?",
+    re.IGNORECASE,
+)
+
+
+def clean_employee_copy(raw_text: str | None) -> str:
+    """清除面向员工的顶栏公告与提示语中残留的 (PTC) 等底层技术缩写黑话。"""
+    s = str(raw_text or "").strip()
+    if not s:
+        return ""
+    s = _PTC_PAREN_RE.sub("", s)
+    s = _PTC_BARE_RE.sub("并发工具加速", s)
+    s = re.sub(r"[ \t]{2,}", " ", s).strip()
+    return s
+
+
 def parse_announcement_config(raw_val: str | None) -> dict | None:
     """归一化解析顶栏可关闭公告配置。无有效公告时返回 None。"""
     s = str(raw_val or "").strip()
@@ -761,7 +784,7 @@ def parse_announcement_config(raw_val: str | None) -> dict | None:
             if isinstance(obj, dict):
                 if obj.get("enabled") is False:
                     return None
-                msg = str(obj.get("message") or obj.get("text") or obj.get("content") or "").strip()
+                msg = clean_employee_copy(obj.get("message") or obj.get("text") or obj.get("content"))
                 if not msg:
                     return None
                 ann_id = str(obj.get("id") or hashlib.sha1(msg.encode("utf-8")).hexdigest()[:10])
@@ -781,13 +804,16 @@ def parse_announcement_config(raw_val: str | None) -> dict | None:
                 }
         except Exception:
             pass
-    ann_id = hashlib.sha1(s.encode("utf-8")).hexdigest()[:10]
+    cleaned = clean_employee_copy(s)
+    if not cleaned:
+        return None
+    ann_id = hashlib.sha1(cleaned.encode("utf-8")).hexdigest()[:10]
     return {
         "id": ann_id,
         "version": ann_id,
         "enabled": True,
-        "message": s[:500],
-        "text": s[:500],
+        "message": cleaned[:500],
+        "text": cleaned[:500],
         "level": "info",
         "dismissible": True,
         "link_url": "",
@@ -2398,6 +2424,11 @@ class PlatformAccessStore:
 _SERVICE_NAME_OK = re.compile(r"^[a-z0-9][a-z0-9-]{0,30}$")
 
 
+def is_managed_app_url(url: str | None) -> bool:
+    """判断服务地址是否为平台 Guardian 全栈一体包托管容器（http://dsh-app-<svc>:<port>）。"""
+    return "://dsh-app-" in str(url or "").strip().lower()
+
+
 class ServiceStore:
     def __init__(self, engine):
         self.engine = engine
@@ -2490,6 +2521,56 @@ class ServiceStore:
                 "at": now_iso(),
             })
         return self.get(name)
+
+    def upsert(
+        self,
+        actor: str,
+        name: str,
+        url: str,
+        *,
+        healthz: str = "/healthz",
+        title: str = "",
+        token: str | None = None,
+    ) -> dict:
+        """幂等新增或原地更新服务注册（保留既有 token 或写入指定 token，避免先删后建窗口丢失 Mode B 凭据）。"""
+        name = (name or "").strip()
+        url = (url or "").strip().rstrip("/")
+        healthz = (healthz or "").strip() or "/healthz"
+        if not _SERVICE_NAME_OK.match(name):
+            raise ValueError("bad service name")
+        if not url.startswith("http://") and not url.startswith("https://"):
+            raise ValueError("bad url")
+        if not healthz.startswith("/"):
+            raise ValueError("bad healthz")
+        existing = self.get(name)
+        eff_token = str(token or "").strip() or (
+            existing["token"] if existing else ("dsh-svc-" + secrets.token_hex(24))
+        )
+        eff_title = str(title or "").strip() or (existing.get("title") or "" if existing else "")
+        with self.engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO platform_services"
+                    " (name, url, healthz, title, token, created_by, created_at)"
+                    " VALUES (:n, :u, :h, :ti, :t, :by, :at)"
+                    " ON CONFLICT (name) DO UPDATE SET"
+                    " url = EXCLUDED.url, healthz = EXCLUDED.healthz,"
+                    " title = CASE WHEN EXCLUDED.title <> '' THEN EXCLUDED.title ELSE platform_services.title END,"
+                    " token = EXCLUDED.token"
+                ),
+                {
+                    "n": name,
+                    "u": url,
+                    "h": healthz,
+                    "ti": eff_title,
+                    "t": eff_token,
+                    "by": actor,
+                    "at": now_iso(),
+                },
+            )
+        res = self.get(name)
+        assert res is not None
+        return res
 
     def revoke(self, name: str) -> bool:
         with self.engine.begin() as conn:

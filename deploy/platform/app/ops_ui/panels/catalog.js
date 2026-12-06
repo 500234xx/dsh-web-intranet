@@ -472,7 +472,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
             </label>
             <label style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid var(--q-line);border-radius:var(--q-r-md);cursor:pointer;">
               <div>
-                <div style="font-size:13.5px;font-weight:500;">开启 PTC 程序化批量工具编排</div>
+                <div style="font-size:13.5px;font-weight:500;">开启并发工具加速（批量工具编排）</div>
                 <div class="q-subtle">允许该数字员工在单轮沙箱脚本内批量编排多步工具调用，提升复杂查表与审校效率</div>
               </div>
               <input type="checkbox" id="vis-ptc-check" ${ptcEnabled ? 'checked' : ''} />
@@ -1280,7 +1280,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                   ? `
                 <label style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding-top:8px;border-top:1px solid var(--q-line);cursor:pointer;">
                   <div>
-                    <div style="font-size:13.5px;font-weight:500;">开启 PTC 批量工具编排</div>
+                    <div style="font-size:13.5px;font-weight:500;">开启并发工具加速</div>
                     <div class="q-subtle">允许该数字员工在沙箱内单轮组合调用多步工具</div>
                   </div>
                   <input type="checkbox" id="acl-ptc" ${ptcEnabled ? 'checked' : ''} />

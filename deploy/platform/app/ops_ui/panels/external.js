@@ -400,6 +400,18 @@ export async function renderExternal(view, toolsEl, opts = {}) {
             allowedWrap.style.display = vmodeSel.value === 'assigned' ? 'flex' : 'none';
           };
         }
+        const adapterSel = el.querySelector('#svc-adapter-select');
+        const healthInp = el.querySelector('#svc-health-input');
+        if (adapterSel && healthInp) {
+          adapterSel.onchange = () => {
+            const curHp = (healthInp.value || '').trim();
+            if (adapterSel.value === 'openai_structured' && (curHp === '' || curHp === '/healthz' || curHp === '/health/liveliness')) {
+              healthInp.value = '/models';
+            } else if (adapterSel.value === 'system_one' && curHp === '/models') {
+              healthInp.value = '/healthz';
+            }
+          };
+        }
 
         el.querySelector('#svc-probe-btn').onclick = async (ev) => {
           const rawUrls = (el.querySelector('#svc-urls-input')?.value || '')
@@ -419,6 +431,7 @@ export async function renderExternal(view, toolsEl, opts = {}) {
             body: {
               id: svc?.id || '',
               url: rawUrls[0],
+              adapter: el.querySelector('#svc-adapter-select')?.value || svc?.adapter || '',
               health_path: (el.querySelector('#svc-health-input')?.value || '/healthz').trim(),
               auth_token: rawTok || (svc?.has_auth_token ? '******' : ''),
               headers: parseCustomHeadersText(el.querySelector('#svc-headers-input')?.value || ''),

@@ -1070,6 +1070,48 @@ def _install_keep_alive_cull_guard():
 _install_keep_alive_cull_guard()
 
 
+_HUB_SERVICE_API_PATH_RE = _re.compile(r"^/(?:hub/)?services/[^/]+/(?:api(?:/|$)|healthz$)", _re.I)
+
+
+def is_hub_service_api_request(path_or_uri: str, accept_header: str = "") -> bool:
+    """识别打到 Hub 层但属于 /services/<svc>/api/*（或 /healthz）的接口请求，避免回落渲染 HTML 门户错误页。"""
+    clean_path = str(path_or_uri or "").split("?", 1)[0].strip()
+    if _HUB_SERVICE_API_PATH_RE.match(clean_path):
+        return True
+    if clean_path.startswith(("/services/", "/hub/services/")) and "application/json" in str(accept_header or "").lower():
+        return True
+    return False
+
+
+def _install_service_api_json_error_guard():
+    """当场景服务尚未挂载进 CHP 或发生代理异常时，对 /services/<svc>/api/* 严格返回结构化 JSON 而非 HTML 页面。"""
+    try:
+        from jupyterhub.handlers.base import BaseHandler
+    except Exception:
+        return
+    if getattr(BaseHandler.write_error, "_dsh_json_api_guard", False):
+        return
+    orig_write_error = BaseHandler.write_error
+
+    def write_error(self, status_code, **kwargs):
+        req = getattr(self, "request", None)
+        req_path = getattr(req, "path", "") or getattr(req, "uri", "") if req is not None else ""
+        accept_hdr = (req.headers.get("Accept") if req is not None and getattr(req, "headers", None) else "") or ""
+        if is_hub_service_api_request(req_path, accept_hdr):
+            self.set_header("Content-Type", "application/json; charset=utf-8")
+            self.set_header("Cache-Control", "no-store")
+            msg = f"业务服务接口暂未挂载或不可达（HTTP {status_code}），请稍后重试或切换同源应用网关"
+            self.finish(json.dumps({"error": msg, "status_code": int(status_code)}, ensure_ascii=False))
+            return
+        return orig_write_error(self, status_code, **kwargs)
+
+    write_error._dsh_json_api_guard = True
+    BaseHandler.write_error = write_error
+
+
+_install_service_api_json_error_guard()
+
+
 def is_internal_oauth_rbac_authorized(handler, user, oauth_client, requested_scopes=None) -> bool:
     """判断内部 OAuth 客户端是否已通过 JupyterHub RBAC 范围校验并可免除英文 Authorize 二次确认页。
 

@@ -62,6 +62,48 @@ RESERVED_SERVICE_IDS = {
 }
 DECISION_ADAPTERS = ("system_one", "openai_structured")
 
+
+def _is_openai_v1_upstream(adapter: str, urls: list[str] | tuple[str, ...]) -> bool:
+    """判断是否为 OpenAI Structured 适配器或以 /v1 结尾的模型网关节点。"""
+    if str(adapter or "").strip().lower() == "openai_structured":
+        return True
+    return any(str(u or "").strip().rstrip("/").endswith("/v1") for u in (urls or ()))
+
+
+def _effective_health_path(
+    adapter: str,
+    urls: list[str] | tuple[str, ...],
+    raw_health_path: str = "",
+    default_spec_hp: str = "/healthz",
+) -> str:
+    """解析上游服务有效健康检查路径：openai_structured 或 /v1 节点默认走 /models，避免打 /v1/healthz 误报 404。"""
+    hp = str(raw_health_path or "").strip()
+    if hp and not hp.startswith("/"):
+        hp = "/" + hp
+    if _is_openai_v1_upstream(adapter, urls) and hp in ("", "/healthz"):
+        return "/models"
+    return hp or default_spec_hp or "/healthz"
+
+
+def _internal_model_gateway_token_for_url(url: str) -> str:
+    """仅当目标节点与平台内置 model-gateway 同源且未显式填写令牌时，自动复用 LITELLM_MASTER_KEY 探活与调用。"""
+    master = (os.environ.get("LITELLM_MASTER_KEY") or "").strip()
+    if not master:
+        return ""
+    parsed_target = urllib.parse.urlparse(str(url or "").strip())
+    if not parsed_target.scheme or not parsed_target.netloc:
+        return ""
+    target_origin = f"{parsed_target.scheme.lower()}://{parsed_target.netloc.lower()}"
+    internal_origins: set[str] = set()
+    for raw_gw in (
+        os.environ.get("DSH_MODEL_GATEWAY_URL") or "http://model-gateway:4000",
+        os.environ.get("DSH_LLM_GATEWAY_URL") or "http://model-gateway:4000/v1",
+    ):
+        pg = urllib.parse.urlparse(str(raw_gw).strip())
+        if pg.scheme and pg.netloc:
+            internal_origins.add(f"{pg.scheme.lower()}://{pg.netloc.lower()}")
+    return master if target_origin in internal_origins else ""
+
 DEFAULT_OPEN_CATEGORIES: tuple[tuple[str, str, int], ...] = (
     ("agent", "智能体对话与会话", 10),
     ("llm", "模型路由与快速决策", 20),
@@ -555,7 +597,7 @@ class OpenCapabilityRegistry:
             "title": "极速/思考两档逻辑模型路由网关",
             "category_id": "llm",
             "category": "模型路由与快速决策",
-            "description": "默认提供 dsh-fast（极速模式：默认关思考+开 PTC）与 dsh-default（思考模式）及 dsh-vl，支持 System-One 200ms 自动升档与多节点负载均衡。",
+            "description": "默认提供 dsh-fast（极速模式：默认关闭思考并开启并发工具加速）与 dsh-default（思考模式）及 dsh-vl，支持快速决策 200ms 自动升档与多节点负载均衡。",
             "mode": "native",
             "rest_examples": ["/api/open/v1/llm/v1/chat/completions", "/api/open/v1/llm/v1/models"],
             "mcp_tools": LLM_MCP_TOOLS,
@@ -846,6 +888,12 @@ class OpenCapabilityRegistry:
             adapter_val = str(ov.get("adapter") or spec.get("default_adapter") or "").strip().lower()
             if sid == "decision" and adapter_val not in DECISION_ADAPTERS:
                 adapter_val = "system_one"
+            eff_hp = _effective_health_path(
+                adapter_val,
+                urls,
+                str(ov.get("health_path") or ""),
+                str(spec.get("health_path") or "/healthz"),
+            )
             out.append(
                 {
                     **spec,
@@ -857,6 +905,7 @@ class OpenCapabilityRegistry:
                     "urls": urls,
                     "url_source": url_source,
                     "adapter": adapter_val,
+                    "health_path": eff_hp,
                     "upstream_model": str(ov.get("upstream_model") or ""),
                     "auth_token": str(ov.get("auth_token") or ""),
                     "headers": dict(ov["headers"]) if isinstance(ov.get("headers"), dict) else {},
@@ -876,6 +925,7 @@ class OpenCapabilityRegistry:
                 if isinstance(raw_au, list)
                 else []
             )
+            cust_adp = str(custom.get("adapter") or "")
             out.append(
                 {
                     "id": sid,
@@ -889,9 +939,14 @@ class OpenCapabilityRegistry:
                     "allowed_users": allowed_users,
                     "urls": urls,
                     "url_source": "ops",
-                    "adapter": str(custom.get("adapter") or ""),
+                    "adapter": cust_adp,
                     "upstream_model": str(custom.get("upstream_model") or ""),
-                    "health_path": str(custom.get("health_path") or "/healthz"),
+                    "health_path": _effective_health_path(
+                        cust_adp,
+                        urls,
+                        str(custom.get("health_path") or ""),
+                        "/healthz",
+                    ),
                     "upstream_mcp_path": str(custom.get("upstream_mcp_path") or ""),
                     "auth_token": str(custom.get("auth_token") or ""),
                     "headers": dict(custom["headers"]) if isinstance(custom.get("headers"), dict) else {},
@@ -968,6 +1023,18 @@ class OpenCapabilityRegistry:
                 entry["adapter"] = adp
             if "upstream_model" in payload:
                 entry["upstream_model"] = str(payload.get("upstream_model") or "").strip()[:120]
+            eff_adp = str(entry.get("adapter") or builtin_map[sid].get("default_adapter") or "").strip().lower()
+            raw_hp_in = (
+                str(payload.get("health_path") or "").strip()
+                if "health_path" in payload
+                else str(entry.get("health_path") or "").strip()
+            )
+            entry["health_path"] = _effective_health_path(
+                eff_adp,
+                validated_urls,
+                raw_hp_in,
+                str(builtin_map[sid].get("health_path") or "/healthz"),
+            )
             overrides[sid] = entry
         else:
             if not validated_urls:
@@ -1109,37 +1176,63 @@ def _diagnose_probe_status(status_code: int | None, err_msg: str = "") -> str:
     return f"网络连接失败或响应超时：{err_msg[:120] or '目标不可达'}"
 
 
-def _probe_node(url: str, health_path: str, token: str = "", extra_headers: dict[str, str] | None = None) -> dict:
-    """节点健康探测：严格仅 200 <= status < 400 判定为健康（ok=True）。"""
-    target = url.rstrip("/") + (health_path if health_path.startswith("/") else f"/{health_path}")
+def _build_probe_targets(url: str, health_path: str) -> list[str]:
+    base = str(url or "").strip().rstrip("/")
+    norm_hp = health_path if str(health_path or "").startswith("/") else f"/{str(health_path or 'healthz').lstrip('/')}"
+    targets = [f"{base}{norm_hp}"]
+    if base.endswith("/v1") and norm_hp != "/models":
+        # 当上游为 /v1 前缀（如 http://model-gateway:4000/v1）且 /health/liveliness 或 /healthz 返回 404 时，自动探测标准 /models
+        targets.append(f"{base}/models")
+    return targets
+
+
+def _build_probe_headers(url: str, token: str = "", extra_headers: dict[str, str] | None = None) -> dict[str, str]:
     headers: dict[str, str] = dict(extra_headers or {})
-    if token and not any(k.lower() == "authorization" for k in headers):
-        headers["Authorization"] = f"Bearer {token}"
+    eff_tok = str(token or "").strip() or _internal_model_gateway_token_for_url(url)
+    if eff_tok and not any(k.lower() == "authorization" for k in headers):
+        headers["Authorization"] = f"Bearer {eff_tok}"
+    return headers
+
+
+def _format_probe_response(url: str, resp: httpx.Response, ms: int) -> dict:
+    ok = 200 <= resp.status_code < 400
+    inflight = None
+    max_conc = None
+    if resp.headers.get("content-type", "").startswith("application/json"):
+        try:
+            j = resp.json()
+            if isinstance(j, dict):
+                inflight = j.get("inflight")
+                max_conc = j.get("max_concurrency")
+        except Exception:
+            pass
+    return {
+        "url": url,
+        "ok": ok,
+        "status_code": resp.status_code,
+        "ms": ms,
+        "detail": resp.status_code,
+        "diagnosis_zh": _diagnose_probe_status(resp.status_code),
+        "remote_inflight": inflight,
+        "max_concurrency": max_conc,
+    }
+
+
+def _probe_node(url: str, health_path: str, token: str = "", extra_headers: dict[str, str] | None = None) -> dict:
+    """节点健康探测：严格仅 200 <= status < 400 判定为健康（ok=True），/v1 前缀 404 时平滑回退探测 /models。"""
+    targets = _build_probe_targets(url, health_path)
+    headers = _build_probe_headers(url, token, extra_headers)
     t0 = time.monotonic()
     try:
-        r = httpx.get(target, headers=headers, timeout=2.5, trust_env=False)
+        r = None
+        for idx, target in enumerate(targets):
+            r = httpx.get(target, headers=headers, timeout=2.5, trust_env=False)
+            if r.status_code == 404 and idx + 1 < len(targets):
+                continue
+            break
+        assert r is not None
         ms = int((time.monotonic() - t0) * 1000)
-        ok = 200 <= r.status_code < 400
-        inflight = None
-        max_conc = None
-        if r.headers.get("content-type", "").startswith("application/json"):
-            try:
-                j = r.json()
-                if isinstance(j, dict):
-                    inflight = j.get("inflight")
-                    max_conc = j.get("max_concurrency")
-            except Exception:
-                pass
-        return {
-            "url": url,
-            "ok": ok,
-            "status_code": r.status_code,
-            "ms": ms,
-            "detail": r.status_code,
-            "diagnosis_zh": _diagnose_probe_status(r.status_code),
-            "remote_inflight": inflight,
-            "max_concurrency": max_conc,
-        }
+        return _format_probe_response(url, r, ms)
     except Exception as exc:
         ms = int((time.monotonic() - t0) * 1000)
         err_s = scrub_secrets(str(exc))[:120]
@@ -1159,36 +1252,20 @@ async def _probe_node_async(
     token: str = "",
     extra_headers: dict[str, str] | None = None,
 ) -> dict:
-    target = url.rstrip("/") + (health_path if health_path.startswith("/") else f"/{health_path}")
-    headers: dict[str, str] = dict(extra_headers or {})
-    if token and not any(k.lower() == "authorization" for k in headers):
-        headers["Authorization"] = f"Bearer {token}"
+    targets = _build_probe_targets(url, health_path)
+    headers = _build_probe_headers(url, token, extra_headers)
     t0 = time.monotonic()
     try:
         cli = get_shared_async_client()
-        r = await cli.get(target, headers=headers, timeout=3.0)
+        r = None
+        for idx, target in enumerate(targets):
+            r = await cli.get(target, headers=headers, timeout=3.0)
+            if r.status_code == 404 and idx + 1 < len(targets):
+                continue
+            break
+        assert r is not None
         ms = int((time.monotonic() - t0) * 1000)
-        ok = 200 <= r.status_code < 400
-        inflight = None
-        max_conc = None
-        if r.headers.get("content-type", "").startswith("application/json"):
-            try:
-                j = r.json()
-                if isinstance(j, dict):
-                    inflight = j.get("inflight")
-                    max_conc = j.get("max_concurrency")
-            except Exception:
-                pass
-        return {
-            "url": url,
-            "ok": ok,
-            "status_code": r.status_code,
-            "ms": ms,
-            "detail": r.status_code,
-            "diagnosis_zh": _diagnose_probe_status(r.status_code),
-            "remote_inflight": inflight,
-            "max_concurrency": max_conc,
-        }
+        return _format_probe_response(url, r, ms)
     except Exception as exc:
         ms = int((time.monotonic() - t0) * 1000)
         err_s = scrub_secrets(str(exc))[:120]
@@ -1633,6 +1710,11 @@ async def _evaluate_decision_pool(
         }
         for node_url in candidates:
             base = node_url.rstrip("/")
+            node_headers = dict(headers)
+            if not any(k.lower() == "authorization" for k in node_headers):
+                auto_tok = _internal_model_gateway_token_for_url(node_url)
+                if auto_tok:
+                    node_headers["Authorization"] = f"Bearer {auto_tok}"
             if base.endswith("/chat/completions"):
                 ep_urls = [base]
             elif base.endswith("/v1"):
@@ -1644,7 +1726,7 @@ async def _evaluate_decision_pool(
             try:
                 resp = None
                 for idx, ep in enumerate(ep_urls):
-                    resp = await cli.post(ep, json=oai_payload, headers=headers, timeout=timeout_sec)
+                    resp = await cli.post(ep, json=oai_payload, headers=node_headers, timeout=timeout_sec)
                     if resp.status_code == 404 and idx + 1 < len(ep_urls):
                         continue
                     break
@@ -3243,9 +3325,13 @@ def register_open_gateway_routes(
 
         sid = str(body.get("id") or body.get("service_id") or "").strip().lower()
         existing = registry.get_definition(sid) if sid else None
-        health_path = str(body.get("health_path") or (existing or {}).get("health_path") or "/healthz").strip()
-        if not health_path.startswith("/"):
-            health_path = "/" + health_path
+        probe_adapter = str(body.get("adapter") or (existing or {}).get("adapter") or "").strip().lower()
+        health_path = _effective_health_path(
+            probe_adapter,
+            [clean_url],
+            str(body.get("health_path") or ""),
+            str((existing or {}).get("health_path") or "/healthz"),
+        )
         tok = str(body.get("auth_token") or "").strip()
         if tok == "******" and existing:
             tok = str(existing.get("auth_token") or "")

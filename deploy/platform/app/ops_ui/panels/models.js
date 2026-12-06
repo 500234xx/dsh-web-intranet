@@ -343,7 +343,7 @@ export async function renderModels(view, toolsEl) {
             <label style="display:flex;align-items:flex-start;gap:10px;padding:10px 12px;border-radius:var(--q-r-md);background:var(--q-surface-0);border:1px solid var(--q-line);cursor:pointer;">
               <input type="checkbox" name="fast_mode_ptc_default" ${fastPtcDefault ? 'checked' : ''} style="margin-top:3px;" />
               <div>
-                <div style="font-weight:600;font-size:13.5px;color:var(--q-text-1);">极速档默认开启 PTC（程序化批量工具编排）</div>
+                <div style="font-weight:600;font-size:13.5px;color:var(--q-text-1);">极速档默认开启并发工具加速（批量工具编排）</div>
                 <div class="q-subtle" style="font-size:12px;">开启后，极速模式在单轮沙箱脚本内串联多步工具调用，显著降低多轮往返时延</div>
               </div>
             </label>

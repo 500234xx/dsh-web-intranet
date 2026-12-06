@@ -38,6 +38,7 @@ from app.foundation import (
     directory_snapshot,
     get_platform_internal_url,
     get_user_brief,
+    is_managed_app_url,
     now_iso,
     scrub_secrets,
 )
@@ -3350,14 +3351,22 @@ def register_catalog_routes(
         cat = (request.query_params.get("category") or "").strip()
         rows = [_mask_catalog_item_for_browser(r) for r in catalog.list_all(category=cat)]
         counts = catalog.enabled_user_counts()
-        has_managed = any((r.get("spec") or {}).get("managedService") for r in rows)
+        ext_svc_names = {
+            str(s.get("name") or "").strip().lower()
+            for s in services.list()
+            if s.get("name") and not is_managed_app_url(s.get("url"))
+        }
+        has_managed = any(
+            ((r.get("spec") or {}).get("managedService") or "") not in ("", *ext_svc_names)
+            for r in rows
+        )
         rt_map = _fetch_managed_apps_status() if has_managed else {}
         for r in rows:
             r["installed_users"] = counts.get(r["item"], 0)
             r["versions"] = [{"version": r["version"], "source": {"type": "npm", "registry": _registry()}}]
             r["mine"] = False
             msvc = (r.get("spec") or {}).get("managedService")
-            if msvc:
+            if msvc and msvc not in ext_svc_names:
                 r["managed_runtime"] = rt_map.get(msvc) or {}
         return {"items": rows}
 
@@ -3429,10 +3438,9 @@ def register_catalog_routes(
             "logs": raw_logs,
         }
 
-    async def _cleanup_managed_service(svc_name: str) -> None:
+    async def _remove_managed_container_only(svc_name: str) -> None:
         if not svc_name:
             return
-        services.revoke(svc_name)
         g_url, pf_tok = _guardian_ctx()
         try:
             async with httpx.AsyncClient(timeout=15.0) as gcli:
@@ -3443,6 +3451,14 @@ def register_catalog_routes(
                 )
         except Exception:
             pass
+
+    async def _cleanup_managed_service(svc_name: str) -> None:
+        if not svc_name:
+            return
+        cur_svc = services.get(svc_name)
+        if cur_svc and is_managed_app_url(cur_svc.get("url")):
+            services.revoke(svc_name)
+        await _remove_managed_container_only(svc_name)
 
     async def admin_publish_tgz(request: Request):
         """上传 .tgz 上架至能力目录（跨仓标准接线 POST /api/admin/catalog）：
@@ -3509,107 +3525,204 @@ def register_catalog_routes(
         category = "app" if is_business_app else "plugin"
 
         managed_svc_name = ""
+        bound_svc_name = ""
+        prev_external_svc: dict | None = None
+        created_new_managed_svc = False
         if service_tar is not None:
-            managed_svc_name = be_cfg["service_name"]
+            svc_name = be_cfg["service_name"]
+            bound_svc_name = svc_name
             be_port = be_cfg["port"]
             be_healthz = be_cfg["healthz"]
-            target_url = f"http://dsh-app-{managed_svc_name}:{be_port}"
+            target_url = f"http://dsh-app-{svc_name}:{be_port}"
             mkt_pre = dsh.get("market") if isinstance(dsh.get("market"), dict) else {}
             svc_title = str(mkt_pre.get("title") or dsh.get("title") or pkg).strip()
 
-            existing_svc = services.get(managed_svc_name)
-            if existing_svc and existing_svc.get("url") != target_url:
-                services.revoke(managed_svc_name)
-                existing_svc = None
-            if not existing_svc:
-                existing_svc = services.register(
+            deploy_mode = (request.query_params.get("deploy_mode") or "").strip().lower()
+            force_managed = deploy_mode == "managed" or (
+                request.query_params.get("force_managed") or ""
+            ).strip().lower() in ("1", "true", "yes")
+            skip_backend = deploy_mode in ("external", "frontend") or (
+                request.query_params.get("skip_backend") or ""
+            ).strip().lower() in ("1", "true", "yes")
+
+            existing_svc = services.get(svc_name)
+            has_external_mode_b = bool(
+                existing_svc
+                and existing_svc.get("url")
+                and not is_managed_app_url(existing_svc.get("url"))
+            )
+            if (
+                not has_external_mode_b
+                and not force_managed
+                and existing_svc
+                and is_managed_app_url(existing_svc.get("url"))
+            ):
+                # 自愈：若历史记录被误写为未运行的 dsh-app-<svc>，而独立 Mode B 容器 http://<svc>:<port> 在线健康，自动恢复为 Mode B
+                managed_alive = False
+                standalone_url = f"http://{svc_name}:{be_port}"
+                standalone_alive = False
+                try:
+                    async with httpx.AsyncClient(timeout=2.0) as _pcli:
+                        try:
+                            _mr = await _pcli.get(f"{existing_svc['url'].rstrip('/')}{be_healthz}")
+                            managed_alive = _mr.status_code < 500
+                        except httpx.HTTPError:
+                            managed_alive = False
+                        if not managed_alive:
+                            try:
+                                _sr = await _pcli.get(f"{standalone_url}{be_healthz}")
+                                standalone_alive = _sr.status_code == 200
+                            except httpx.HTTPError:
+                                standalone_alive = False
+                except Exception:
+                    pass
+                if not managed_alive and standalone_alive:
+                    existing_svc = services.upsert(
+                        actor,
+                        svc_name,
+                        standalone_url,
+                        healthz=be_healthz,
+                        title=svc_title,
+                        token=existing_svc["token"],
+                    )
+                    has_external_mode_b = True
+
+            if skip_backend or (has_external_mode_b and not force_managed):
+                # 外部独立服务（Mode B，如 http://supervision:8000）已注册激活或显式仅发布前端目录元数据时：
+                # 绝不覆盖 platform_services 的 URL 与 token，也不拉起竞争的 dsh-app-* 容器。
+                if has_external_mode_b and existing_svc and not existing_svc.get("title") and svc_title:
+                    services.upsert(
+                        actor,
+                        svc_name,
+                        existing_svc["url"],
+                        healthz=existing_svc.get("healthz") or "/healthz",
+                        title=svc_title,
+                        token=existing_svc["token"],
+                    )
+            else:
+                managed_svc_name = svc_name
+                if has_external_mode_b and existing_svc:
+                    prev_external_svc = dict(existing_svc)
+                created_new_managed_svc = existing_svc is None
+                svc_tok = (
+                    existing_svc["token"]
+                    if (existing_svc and is_managed_app_url(existing_svc.get("url")))
+                    else ("dsh-svc-" + secrets.token_hex(24))
+                )
+
+                llm_vkey = ""
+                gw_base = (gateway_url_fn() if callable(gateway_url_fn) else os.environ.get("DSH_MODEL_GATEWAY_URL", "")).rstrip("/")
+                if gw_base and master_key:
+                    try:
+                        async with httpx.AsyncClient(timeout=8.0) as kcli:
+                            kr = await kcli.post(
+                                f"{gw_base.removesuffix('/v1')}/key/generate",
+                                headers={"Authorization": f"Bearer {master_key}"},
+                                json={"key_alias": f"dsh-app-{managed_svc_name}", "metadata": {"app": managed_svc_name}},
+                            )
+                            if kr.status_code == 200:
+                                llm_vkey = str(kr.json().get("key") or "")
+                    except Exception:
+                        pass
+
+                guardian_url, pf_tok = _guardian_ctx()
+                app_db_url = await asyncio.to_thread(ensure_managed_app_database, catalog.engine, managed_svc_name)
+                pub_orig = (os.environ.get("DSH_PUBLIC_ORIGIN") or "").strip().rstrip("/")
+                pf_internal = get_platform_internal_url()
+                dep_env = {
+                    "DSH_PLATFORM_URL": pf_internal,
+                    "DSH_SERVICE_TOKEN": svc_tok,
+                    "DSH_APP_DB_URL": app_db_url,
+                    "DSH_OPEN_API_URL": f"{pf_internal}/api/open/v1",
+                    "DSH_DEFAULT_MODEL": (default_model_fn() if callable(default_model_fn) else "dsh-default"),
+                    **({"DSH_PUBLIC_ORIGIN": pub_orig} if pub_orig else {}),
+                    **({"DSH_LLM_BASE_URL": f"{gw_base.removesuffix('/v1')}/v1"} if gw_base else {}),
+                    **({"DSH_LLM_API_KEY": llm_vkey} if llm_vkey else {}),
+                }
+                try:
+                    async with httpx.AsyncClient(timeout=90.0) as gcli:
+                        gr = await gcli.post(
+                            f"{guardian_url}/apps/deploy",
+                            headers={"Authorization": f"Bearer {pf_tok}"},
+                            json={
+                                "service_name": managed_svc_name,
+                                "version": version,
+                                "port": be_port,
+                                "service_tar_b64": base64.b64encode(service_tar).decode("ascii"),
+                                "env": dep_env,
+                            },
+                        )
+                    if gr.status_code != 200:
+                        err_detail = (gr.json().get("error") if gr.headers.get("content-type", "").startswith("application/json") else gr.text[:240])
+                        return _err(502, f"部署全栈应用后端容器失败: {err_detail}")
+                except httpx.HTTPError as exc:
+                    return _err(502, f"连接容器编排守护服务失败: {exc}")
+
+                if created_new_managed_svc:
+                    services.upsert(
+                        actor,
+                        managed_svc_name,
+                        target_url,
+                        healthz=be_healthz,
+                        title=svc_title,
+                        token=svc_tok,
+                    )
+
+                healthy = False
+                probe_url = f"{target_url}{be_healthz}"
+                async with httpx.AsyncClient(timeout=3.0) as hcli:
+                    for _ in range(40):
+                        try:
+                            hr = await hcli.get(probe_url)
+                            if hr.status_code == 200:
+                                healthy = True
+                                break
+                        except httpx.HTTPError:
+                            pass
+                        await asyncio.sleep(0.5)
+                if not healthy:
+                    logs_tail = ""
+                    try:
+                        async with httpx.AsyncClient(timeout=6.0) as gcli:
+                            lr = await gcli.get(
+                                f"{guardian_url}/apps/logs",
+                                params={"service_name": managed_svc_name},
+                                headers={"Authorization": f"Bearer {pf_tok}"},
+                            )
+                            if lr.status_code == 200:
+                                logs_tail = str(lr.json().get("logs") or "")[-300:]
+                    except Exception:
+                        pass
+                    if prev_external_svc is not None:
+                        await _remove_managed_container_only(managed_svc_name)
+                    elif created_new_managed_svc or not existing_cat:
+                        await _cleanup_managed_service(managed_svc_name)
+                    return _err(502, f"一体包后端服务 {probe_url} 启动自检超时。日志摘要: {logs_tail or '无输出'}")
+
+                services.upsert(
                     actor,
                     managed_svc_name,
                     target_url,
                     healthz=be_healthz,
                     title=svc_title,
+                    token=svc_tok,
                 )
-            svc_tok = existing_svc["token"]
 
-            llm_vkey = ""
-            gw_base = (gateway_url_fn() if callable(gateway_url_fn) else os.environ.get("DSH_MODEL_GATEWAY_URL", "")).rstrip("/")
-            if gw_base and master_key:
-                try:
-                    async with httpx.AsyncClient(timeout=8.0) as kcli:
-                        kr = await kcli.post(
-                            f"{gw_base.removesuffix('/v1')}/key/generate",
-                            headers={"Authorization": f"Bearer {master_key}"},
-                            json={"key_alias": f"dsh-app-{managed_svc_name}", "metadata": {"app": managed_svc_name}},
-                        )
-                        if kr.status_code == 200:
-                            llm_vkey = str(kr.json().get("key") or "")
-                except Exception:
-                    pass
-
-            guardian_url, pf_tok = _guardian_ctx()
-            app_db_url = await asyncio.to_thread(ensure_managed_app_database, catalog.engine, managed_svc_name)
-            pub_orig = (os.environ.get("DSH_PUBLIC_ORIGIN") or "").strip().rstrip("/")
-            pf_internal = get_platform_internal_url()
-            dep_env = {
-                "DSH_PLATFORM_URL": pf_internal,
-                "DSH_SERVICE_TOKEN": svc_tok,
-                "DSH_APP_DB_URL": app_db_url,
-                "DSH_OPEN_API_URL": f"{pf_internal}/api/open/v1",
-                "DSH_DEFAULT_MODEL": (default_model_fn() if callable(default_model_fn) else "dsh-default"),
-                **({"DSH_PUBLIC_ORIGIN": pub_orig} if pub_orig else {}),
-                **({"DSH_LLM_BASE_URL": f"{gw_base.removesuffix('/v1')}/v1"} if gw_base else {}),
-                **({"DSH_LLM_API_KEY": llm_vkey} if llm_vkey else {}),
-            }
-            try:
-                async with httpx.AsyncClient(timeout=90.0) as gcli:
-                    gr = await gcli.post(
-                        f"{guardian_url}/apps/deploy",
-                        headers={"Authorization": f"Bearer {pf_tok}"},
-                        json={
-                            "service_name": managed_svc_name,
-                            "version": version,
-                            "port": be_port,
-                            "service_tar_b64": base64.b64encode(service_tar).decode("ascii"),
-                            "env": dep_env,
-                        },
-                    )
-                if gr.status_code != 200:
-                    err_detail = (gr.json().get("error") if gr.headers.get("content-type", "").startswith("application/json") else gr.text[:240])
-                    if not existing_cat:
-                        services.revoke(managed_svc_name)
-                    return _err(502, f"部署全栈应用后端容器失败: {err_detail}")
-            except httpx.HTTPError as exc:
-                if not existing_cat:
-                    services.revoke(managed_svc_name)
-                return _err(502, f"连接容器编排守护服务失败: {exc}")
-
-            healthy = False
-            probe_url = f"{target_url}{be_healthz}"
-            async with httpx.AsyncClient(timeout=3.0) as hcli:
-                for _ in range(40):
-                    try:
-                        hr = await hcli.get(probe_url)
-                        if hr.status_code == 200:
-                            healthy = True
-                            break
-                    except httpx.HTTPError:
-                        pass
-                    await asyncio.sleep(0.5)
-            if not healthy:
-                logs_tail = ""
-                try:
-                    async with httpx.AsyncClient(timeout=6.0) as gcli:
-                        lr = await gcli.get(
-                            f"{guardian_url}/apps/logs",
-                            params={"service_name": managed_svc_name},
-                            headers={"Authorization": f"Bearer {pf_tok}"},
-                        )
-                        if lr.status_code == 200:
-                            logs_tail = str(lr.json().get("logs") or "")[-300:]
-                except Exception:
-                    pass
+        async def _rollback_managed_on_publish_err() -> None:
+            if not managed_svc_name:
+                return
+            if prev_external_svc is not None:
+                services.upsert(
+                    actor,
+                    managed_svc_name,
+                    prev_external_svc["url"],
+                    healthz=prev_external_svc.get("healthz") or "/healthz",
+                    title=prev_external_svc.get("title") or "",
+                    token=prev_external_svc["token"],
+                )
+                await _remove_managed_container_only(managed_svc_name)
+            elif created_new_managed_svc and not existing_cat:
                 await _cleanup_managed_service(managed_svc_name)
-                return _err(502, f"一体包后端服务 {probe_url} 启动自检超时。日志摘要: {logs_tail or '无输出'}")
 
         has_host_service = False
         explicit_host_boot = dsh.get("requiresHostBoot")
@@ -3622,15 +3735,13 @@ def register_catalog_routes(
         try:
             native_presets = extract_native_presets_from_tgz(frontend_data, manifest)
         except Exception as exc:
-            if managed_svc_name and not existing_cat:
-                await _cleanup_managed_service(managed_svc_name)
+            await _rollback_managed_on_publish_err()
             return _err(400, f"解析 cordis.patch.yml 随包预设失败: {exc}")
 
         reg = _registry()
         ok, status_msg = publish_tgz_to_registry(frontend_data, manifest, reg)
         if not ok:
-            if managed_svc_name and not existing_cat:
-                await _cleanup_managed_service(managed_svc_name)
+            await _rollback_managed_on_publish_err()
             code = 409 if "已在源上且内容不同" in status_msg else 502
             return _err(code, status_msg)
 
@@ -3657,6 +3768,9 @@ def register_catalog_routes(
             "requiresHostBoot",
             "market",
             "appKind",
+            "serviceName",
+            "managedService",
+            "managedGatewayPrefix",
             "mcp",
             "preset",
             "skill_md",
@@ -3672,6 +3786,7 @@ def register_catalog_routes(
             **({"requiresHostBoot": True} if explicit_host_boot is True else {}),
             **({"nativePresets": native_presets} if native_presets else {}),
             **({"market": mkt} if mkt else {}),
+            **({"serviceName": bound_svc_name} if bound_svc_name else {}),
             **(
                 {
                     "managedService": managed_svc_name,
@@ -4082,7 +4197,7 @@ def register_catalog_routes(
         if source == "browser" and is_write_method:
             csrf_err = verify_same_origin_write(request, os.environ.get("DSH_PUBLIC_ORIGIN", ""))
             if csrf_err is not None:
-                return csrf_err
+                return _err(403, csrf_err)
 
         clean_svc = str(service_name or "").strip().lower()
         svc_row = services.get(clean_svc)
@@ -4092,7 +4207,13 @@ def register_catalog_routes(
         app_row = None
         for row in catalog.list_all(category="app"):
             sp = row.get("spec") or {}
-            if sp.get("managedService") == clean_svc or row["item"] == f"dsh-web-{clean_svc}":
+            be_meta = sp.get("backend") if isinstance(sp.get("backend"), dict) else {}
+            if (
+                sp.get("managedService") == clean_svc
+                or sp.get("serviceName") == clean_svc
+                or be_meta.get("serviceName") == clean_svc
+                or row["item"] in (clean_svc, f"dsh-web-{clean_svc}")
+            ):
                 app_row = row
                 break
         if app_row is None:
@@ -4119,6 +4240,16 @@ def register_catalog_routes(
         fwd_headers["X-DSH-User"] = uname
         fwd_headers["X-DSH-Source"] = source
         fwd_headers["X-DSH-Is-Admin"] = "1" if (source == "browser" and "platform-admin" in roles_of(uname)) else "0"
+        if not is_managed_app_url(upstream_base):
+            # 外部独立服务（Mode B）不采信客户端裸 X-DSH-User，仅透传已经本网关验真过的平台会话 Cookie 或实例令牌
+            if source == "browser":
+                sess_ck = request.cookies.get("dsh-platform-session")
+                if sess_ck:
+                    fwd_headers["Cookie"] = f"dsh-platform-session={sess_ck}"
+            elif source == "instance":
+                raw_auth = (request.headers.get("authorization") or "").strip()
+                if raw_auth.lower().startswith("token "):
+                    fwd_headers["Authorization"] = raw_auth
         orig_host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",")[0].strip()
         if orig_host:
             fwd_headers["X-Forwarded-Host"] = orig_host
@@ -4138,8 +4269,28 @@ def register_catalog_routes(
         except httpx.HTTPError as exc:
             return _err(502, f"业务应用后端暂不可达: {exc}")
 
-        # 按 日 × 用户 × 应用 轻量幂等记入 usage_daily（排除静态资源子请求与巡检请求）
         low_rel = rel_path.lower()
+        is_api_sub = (
+            low_rel == "api"
+            or low_rel.startswith("api/")
+            or "/api/" in f"/{low_rel}"
+            or low_rel == "healthz"
+            or "application/json" in (request.headers.get("accept") or "").lower()
+        )
+        if up_resp.status_code >= 400 and is_api_sub:
+            up_ct = (up_resp.headers.get("content-type") or "").lower()
+            trimmed_body = (up_resp.content or b"").lstrip()[:32].lower()
+            if "text/html" in up_ct or trimmed_body.startswith((b"<!doctype", b"<html")):
+                return JSONResponse(
+                    {
+                        "error": f"业务应用后端接口异常（HTTP {up_resp.status_code}）",
+                        "status_code": up_resp.status_code,
+                        "service": clean_svc,
+                    },
+                    status_code=up_resp.status_code,
+                )
+
+        # 按 日 × 用户 × 应用 轻量幂等记入 usage_daily（排除静态资源子请求与巡检请求）
         is_static_sub = (
             low_rel.endswith(
                 (

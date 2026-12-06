@@ -1961,3 +1961,259 @@ def test_backend_p1_p2_hardening_allowed_users_warnings_counts_grants_sync_and_h
     assert "@media (min-width: 768px) and (max-width: 999px)" in docs_html
     assert ".references-layout > .t-doc__sidebar" in docs_html
 
+
+@pytest.mark.unit
+def test_mode_a_b_service_protection_prewarm_audit_decision_models_probe_and_ptc_jargon_cleanup(
+    v4_platform, monkeypatch
+):
+    """验证：
+    1) 外部 Mode B 服务已注册时上传全栈 .tgz 不覆盖 URL/token、不误启 dsh-app-*，强制切 Mode A 失败自动无损保留 Mode B，
+       历史误写为死 dsh-app-* 时在独立容器健康下自动自愈回 Mode B，且 /apps/{svc}/api/* 永不泄漏 HTML；
+    2) POST /api/admin/instances/prewarm 正式触发返回 200 并落 instance_prewarm_trigger 审计，ops_ui/core.js 含中文名；
+    3) decision 在 openai_structured / /v1 上游下默认 health_path='/models'，且 /v1/health/liveliness 404 时平滑回退探测 /models；
+    4) 员工端公告、登录提示语与开放能力目录自动剥离（PTC）/(PTC) 技术缩写黑话。
+    """
+    import tarfile
+
+    tc: TestClient = v4_platform["client"]
+    main_mod = v4_platform["main"]
+    adm_h = {**_ck(v4_platform["cookies"]["admin"]), "Origin": "https://xiaoxin.cq.sgcc.test:31081"}
+    zs_h = {**_ck(v4_platform["cookies"]["zhangsan"]), "Origin": "https://xiaoxin.cq.sgcc.test:31081"}
+
+    monkeypatch.setenv("MARKET_BOT_PASSWORD", "test-bot-pw-123456")
+    monkeypatch.setenv("LITELLM_MASTER_KEY", "sk-internal-gw-master-999")
+
+    # ---- 1. Mode B 外部服务保护 + 全栈 .tgz 上传 + /apps/{svc}/api/* JSON 错误护栏 ----
+    main_mod.service_store.seed("bizflow", "http://bizflow:8000", "dsh-svc-mode-b-keep-001", title="")
+
+    tgz_buf = io.BytesIO()
+    with tarfile.open(fileobj=tgz_buf, mode="w:gz") as tf:
+        pkg_bytes = json.dumps(
+            {
+                "name": "dsh-web-bizflow",
+                "version": "2.2.0",
+                "dsh": {
+                    "kind": "plugin",
+                    "appKind": "business-app",
+                    "title": "业务协同看板",
+                    "backend": {"serviceName": "bizflow", "port": 8000, "healthz": "/healthz"},
+                },
+            },
+            ensure_ascii=False,
+        ).encode("utf-8")
+        for arc_name, raw_bytes in (
+            ("package/package.json", pkg_bytes),
+            ("package/lib/client.js", b"window.__BizflowBundle__ = 1;\n"),
+            ("package/service/app.py", b"from fastapi import FastAPI\napp = FastAPI()\n"),
+        ):
+            ti = tarfile.TarInfo(arc_name)
+            ti.size = len(raw_bytes)
+            tf.addfile(ti, io.BytesIO(raw_bytes))
+    tgz_payload = tgz_buf.getvalue()
+
+    guardian_deploy_calls: list[dict] = []
+    upstream_forwarded: list[dict] = []
+    real_async_client = httpx.AsyncClient
+
+    def _mock_async_handler(req: httpx.Request) -> httpx.Response:
+        url = str(req.url)
+        if "/apps/deploy" in url:
+            guardian_deploy_calls.append(json.loads((req.content or b"{}").decode("utf-8")))
+            return httpx.Response(500, json={"error": "docker build failed"})
+        if "/apps/remove" in url:
+            return httpx.Response(200, json={"ok": True})
+        if url == "http://dsh-app-bizflow:8000/healthz":
+            raise httpx.ConnectError("Name or service not known")
+        if url == "http://bizflow:8000/healthz":
+            return httpx.Response(200, json={"ok": True, "service": "bizflow"})
+        if url.startswith("http://bizflow:8000/api/html-err"):
+            return httpx.Response(
+                404,
+                text="<!DOCTYPE html><html lang='zh-CN'><head><title>渝电小信 · 访问提示</title></head><body>404</body></html>",
+                headers={"content-type": "text/html; charset=utf-8"},
+            )
+        if url.startswith("http://bizflow:8000/"):
+            upstream_forwarded.append(
+                {
+                    "url": url,
+                    "method": req.method,
+                    "headers": {k.lower(): v for k, v in req.headers.items()},
+                }
+            )
+            return httpx.Response(200, json={"ok": True, "user": req.headers.get("x-dsh-user")})
+        if url == "http://model-gateway:4000/v1/health/liveliness":
+            return httpx.Response(404, json={"detail": "Not Found"})
+        if url == "http://model-gateway:4000/v1/models":
+            auth = req.headers.get("authorization") or ""
+            if "sk-internal-gw-master-999" in auth or "sk-explicit-dec" in auth:
+                return httpx.Response(200, json={"data": [{"id": "dsh-fast"}]})
+            return httpx.Response(401, json={"error": "missing key"})
+        return httpx.Response(200, json={"ok": True})
+
+    mock_transport_cli = real_async_client(transport=httpx.MockTransport(_mock_async_handler))
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        lambda **kw: real_async_client(transport=httpx.MockTransport(_mock_async_handler)),
+    )
+    import app.open_gateway as gw_mod
+
+    monkeypatch.setattr(gw_mod, "get_shared_async_client", lambda: mock_transport_cli)
+    monkeypatch.setattr(httpx, "put", lambda url, **kw: httpx.Response(201, json={"ok": True, "token": "vtok"}))
+
+    # 1a) 默认上传 .tgz：保留 Mode B http://bizflow:8000 与原 token，不调 guardian /apps/deploy
+    r_pub = tc.post(
+        "/services/platform/api/admin/catalog?visibility_mode=assigned&usernames=zhangsan",
+        content=tgz_payload,
+        headers=adm_h,
+    )
+    assert r_pub.status_code == 200, r_pub.text
+    assert guardian_deploy_calls == []
+    svc_after = main_mod.service_store.get("bizflow")
+    assert svc_after is not None
+    assert svc_after["url"] == "http://bizflow:8000"
+    assert svc_after["token"] == "dsh-svc-mode-b-keep-001"
+    assert svc_after["title"] == "业务协同看板"
+    pub_spec = r_pub.json()["item"]["spec"]
+    assert pub_spec.get("serviceName") == "bizflow"
+    assert "managedService" not in pub_spec
+
+    # 1b) 显式 ?force_managed=1 但 guardian 构建失败时，Mode B 服务 URL 与 token 严禁被破坏
+    r_force_fail = tc.post(
+        "/services/platform/api/admin/catalog?force_managed=1",
+        content=tgz_payload,
+        headers=adm_h,
+    )
+    assert r_force_fail.status_code == 502
+    assert len(guardian_deploy_calls) == 1
+    svc_preserved = main_mod.service_store.get("bizflow")
+    assert svc_preserved is not None
+    assert svc_preserved["url"] == "http://bizflow:8000"
+    assert svc_preserved["token"] == "dsh-svc-mode-b-keep-001"
+
+    # 1c) 同源网关 /services/platform/apps/bizflow/api/*：Mode B 透传验真会话 Cookie、跨源 POST 403 JSON、上游 HTML 404 转结构化 JSON
+    r_app_ok = tc.get("/services/platform/apps/bizflow/api/tasks", headers=zs_h)
+    assert r_app_ok.status_code == 200, r_app_ok.text
+    assert r_app_ok.json()["user"] == "zhangsan"
+    assert "dsh-platform-session=" in upstream_forwarded[-1]["headers"].get("cookie", "")
+
+    r_csrf_bad = tc.post(
+        "/services/platform/apps/bizflow/api/tasks",
+        headers={**_ck(v4_platform["cookies"]["zhangsan"]), "Origin": "https://evil.example.com"},
+        json={"title": "x"},
+    )
+    assert r_csrf_bad.status_code == 403
+    assert r_csrf_bad.headers["content-type"].startswith("application/json")
+    assert "拦截" in r_csrf_bad.json()["error"]
+
+    r_html_sanitized = tc.get("/services/platform/apps/bizflow/api/html-err", headers=zs_h)
+    assert r_html_sanitized.status_code == 404
+    assert r_html_sanitized.headers["content-type"].startswith("application/json")
+    assert "<!DOCTYPE" not in r_html_sanitized.text
+    assert r_html_sanitized.json()["service"] == "bizflow"
+
+    # 1d) 自愈：若历史库记录被误写为未运行的 http://dsh-app-bizflow:8000，重传 .tgz 自动自愈恢复为在线 http://bizflow:8000 且保留原 token
+    main_mod.service_store.upsert("admin", "bizflow", "http://dsh-app-bizflow:8000", token="dsh-svc-mode-b-keep-001")
+    guardian_deploy_calls.clear()
+    r_heal = tc.post("/services/platform/api/admin/catalog", content=tgz_payload, headers=adm_h)
+    assert r_heal.status_code == 200, r_heal.text
+    assert guardian_deploy_calls == []
+    svc_healed = main_mod.service_store.get("bizflow")
+    assert svc_healed is not None
+    assert svc_healed["url"] == "http://bizflow:8000"
+    assert svc_healed["token"] == "dsh-svc-mode-b-keep-001"
+
+    # 1e) 下架 Mode B 目录项绝不误删外部已登记的 platform_services['bizflow']
+    monkeypatch.setattr(httpx, "get", lambda url, **kw: httpx.Response(200, json={"_rev": "1-a", "versions": {"2.2.0": {}}}))
+    monkeypatch.setattr(httpx, "request", lambda method, url, **kw: httpx.Response(200, json={"ok": True}))
+    assert tc.delete("/services/platform/api/admin/catalog/dsh-web-bizflow", headers=adm_h).status_code == 200
+    assert main_mod.service_store.get("bizflow") is not None
+
+    # 1f) Hub 层 /services/<svc>/api/* JSON 错误识别护栏契约（非 API 页面仍走中文 HTML 模板）
+    jhub_src = (REPO_ROOT / "deploy" / "hub" / "jupyterhub_config.py").read_text(encoding="utf-8")
+    assert "def is_hub_service_api_request(" in jhub_src
+    assert "_install_service_api_json_error_guard()" in jhub_src
+    ns_hub: dict = {"_re": __import__("re")}
+    m_fn_start = jhub_src.index("_HUB_SERVICE_API_PATH_RE =")
+    m_fn_end = jhub_src.index("def _install_service_api_json_error_guard")
+    exec(jhub_src[m_fn_start:m_fn_end], ns_hub)
+    is_svc_api = ns_hub["is_hub_service_api_request"]
+    assert is_svc_api("/services/bizflow/api/tasks?page=1") is True
+    assert is_svc_api("/services/bizflow/healthz") is True
+    assert is_svc_api("/user/zhangsan/") is False
+    assert is_svc_api("/hub/login") is False
+
+    # ---- 2. POST /api/admin/instances/prewarm 正式触发 200 + 审计动作 + 中文标签 ----
+    monkeypatch.setattr(
+        main_mod,
+        "_dispatch_prewarm",
+        lambda cands: {"ok": True, "queued": list(cands)},
+    )
+    r_pw = tc.post(
+        "/services/platform/api/admin/instances/prewarm",
+        headers=adm_h,
+        json={"dry_run": False, "max_instances": 4},
+    )
+    assert r_pw.status_code == 200, r_pw.text
+    assert r_pw.json()["ok"] is True
+    recent_actions = [row["action"] for row in main_mod.audit_store.list(20)]
+    assert "instance_prewarm_trigger" in recent_actions
+    core_js_txt = (REPO_ROOT / "deploy" / "platform" / "app" / "ops_ui" / "core.js").read_text(encoding="utf-8")
+    assert "instance_prewarm_trigger: '触发热实例池预热'" in core_js_txt
+
+    # ---- 3. decision OpenService 默认 /models 与 /v1/health/liveliness 404 自动回退 /models ----
+    r_dec_save = tc.post(
+        "/services/platform/api/admin/open-services",
+        headers=adm_h,
+        json={
+            "id": "decision",
+            "urls": ["http://model-gateway:4000/v1"],
+            "adapter": "openai_structured",
+            "health_path": "/healthz",
+        },
+    )
+    assert r_dec_save.status_code == 200, r_dec_save.text
+    assert r_dec_save.json()["service"]["health_path"] == "/models"
+
+    # 即使显式传 /health/liveliness 在 /v1 下返回 404，拨测与目录快照仍优雅回退探测 /v1/models 并判为 online
+    r_probe = tc.post(
+        "/services/platform/api/admin/open-services/probe",
+        headers=adm_h,
+        json={
+            "id": "decision",
+            "url": "http://model-gateway:4000/v1",
+            "adapter": "openai_structured",
+            "health_path": "/health/liveliness",
+        },
+    )
+    assert r_probe.status_code == 200, r_probe.text
+    assert r_probe.json()["ok"] is True
+    assert r_probe.json()["status_code"] == 200
+
+    main_mod.open_capability_registry._health_snapshot_ts = 0.0
+    cat_services = tc.get("/services/platform/api/open/v1/catalog", headers=adm_h).json()["services"]
+    dec_item = next(s for s in cat_services if s["id"] == "decision")
+    assert dec_item["status"] == "online"
+    assert all("PTC" not in (s.get("description") or "") for s in cat_services)
+
+    # ---- 4. 员工端公告与公开配置自动清洗（PTC）/(PTC) 技术黑话 ----
+    from app.foundation import ConfigStore
+
+    ConfigStore(main_mod.engine).set(
+        "admin",
+        "announcement",
+        json.dumps(
+            {
+                "version": "2026-12-04.1",
+                "text": "渝电小信正式升级上线：默认极速（PTC）与思考双档对话已就绪。",
+            },
+            ensure_ascii=False,
+        ),
+    )
+    pub_cfg = tc.get("/services/platform/api/public/config").json()
+    ann_out = pub_cfg["announcement"]
+    assert ann_out is not None
+    assert "PTC" not in ann_out["message"] and "（PTC）" not in ann_out["message"]
+    assert "默认极速与思考双档对话已就绪" in ann_out["message"]
+
+
