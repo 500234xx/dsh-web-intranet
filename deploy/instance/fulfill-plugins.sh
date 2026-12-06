@@ -381,16 +381,15 @@ for raw in list_file.read_text("utf-8").splitlines():
             rec_changed = True
         continue
     reason = "digest" if (have_ver == ver and digest_mismatch) else "version"
-    print(f"{spec}\t{have_ver}\t{reason}\t{want_sha}")
+    print(f"{spec}|{have_ver or '-'}|{reason}|{want_sha}")
 
 if rec_changed:
     rec_file.write_text("\n".join(sorted(recorded)) + ("\n" if recorded else ""), "utf-8")
 PY
 
 if [ -s "$TO_ADD_FILE" ]; then
-    _TAB="$(printf '\t')"
     HAS_DIGEST_REINSTALL=0
-    while IFS="$_TAB" read -r spec have_ver reason _; do
+    while IFS='|' read -r spec have_ver reason _; do
         [ -n "$spec" ] || continue
         if [ "$reason" = "digest" ]; then
             HAS_DIGEST_REINSTALL=1
@@ -400,7 +399,7 @@ if [ -s "$TO_ADD_FILE" ]; then
 
     if [ "$HAS_DIGEST_REINSTALL" -eq 1 ]; then
         purge_pnpm_caches
-        while IFS="$_TAB" read -r spec have_ver reason _; do
+        while IFS='|' read -r spec have_ver reason _; do
             [ -n "$spec" ] || continue
             [ "$reason" = "digest" ] || continue
             name="${spec%@*}"
@@ -411,12 +410,12 @@ if [ -s "$TO_ADD_FILE" ]; then
     fi
 
     BATCH_SPECS=""
-    while IFS="$_TAB" read -r spec have_ver reason _; do
+    while IFS='|' read -r spec have_ver reason _; do
         [ -n "$spec" ] || continue
         name="${spec%@*}"
         if [ "$reason" = "digest" ]; then
             :
-        elif [ -n "$have_ver" ]; then
+        elif [ -n "$have_ver" ] && [ "$have_ver" != "-" ]; then
             echo "[dsh-web] 声明履约升级 ${name} ${have_ver} → ${spec}" >&2
         else
             echo "[dsh-web] 声明履约安装 ${spec}" >&2
@@ -427,23 +426,23 @@ if [ -s "$TO_ADD_FILE" ]; then
     ADDED_OK_FILE="$(mktemp)"
     # shellcheck disable=SC2086
     if [ -n "$BATCH_SPECS" ] && dsh plugin --profile web add -w $BATCH_SPECS >/tmp/fulfill-add.log 2>&1; then
-        while IFS="$_TAB" read -r spec _ _ want_sha; do
+        while IFS='|' read -r spec _ _ want_sha; do
             [ -n "$spec" ] || continue
             name="${spec%@*}"
             grep -qxF "$name" "$RECORD" || echo "$name" >> "$RECORD"
-            printf '%s\t%s\n' "$name" "$want_sha" >> "$ADDED_OK_FILE"
+            printf '%s|%s\n' "$name" "$want_sha" >> "$ADDED_OK_FILE"
         done < "$TO_ADD_FILE"
     else
         if grep -qE "ERR_PNPM_TARBALL_INTEGRITY|ERR_PNPM_OUTDATED_LOCKFILE|ERR_PNPM_LOCKFILE" /tmp/fulfill-add.log 2>/dev/null; then
             echo "[dsh-web] 检测到批量安装缓存完整性冲突，清理 pnpm 缓存后逐项重试" >&2
             purge_pnpm_caches
         fi
-        while IFS="$_TAB" read -r spec _ _ want_sha; do
+        while IFS='|' read -r spec _ _ want_sha; do
             [ -n "$spec" ] || continue
             name="${spec%@*}"
             if dsh plugin --profile web add -w "$spec" >/tmp/fulfill-add.log 2>&1; then
                 grep -qxF "$name" "$RECORD" || echo "$name" >> "$RECORD"
-                printf '%s\t%s\n' "$name" "$want_sha" >> "$ADDED_OK_FILE"
+                printf '%s|%s\n' "$name" "$want_sha" >> "$ADDED_OK_FILE"
             else
                 ADD_FAILED=1
                 echo "[dsh-web] 声明履约 ${spec} 失败（跳过，下次启动重试）" >&2
@@ -465,9 +464,9 @@ if not isinstance(saved, dict):
     saved = {}
 changed = False
 for ln in ok_path.read_text("utf-8").splitlines():
-    if "\t" not in ln:
+    if "|" not in ln:
         continue
-    pkg_name, sha = ln.split("\t", 1)
+    pkg_name, sha = ln.split("|", 1)
     pkg_name, sha = pkg_name.strip(), sha.strip().lower()
     if pkg_name and sha and saved.get(pkg_name) != sha:
         saved[pkg_name] = sha

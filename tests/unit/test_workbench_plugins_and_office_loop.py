@@ -3223,6 +3223,28 @@ exit 0
         ]
         digests3 = json.loads((dsh_home / ".market-pkg-digests.json").read_text("utf-8"))
         assert digests3 == {"dsh-web-demo-app": sha_v2}
+
+        # 4) 全新安装包（have_ver 为空，防 POSIX IFS 折叠空列）：记录「声明履约安装」并写入新包摘要
+        sha_new_pkg = "3" * 64
+        state["items"].append(
+            {
+                "kind": "plugin",
+                "item": "dsh-web-fresh-app",
+                "title": "新装应用",
+                "spec": {"version": "1.0.0", "tarballSha256": sha_new_pkg},
+            }
+        )
+        dsh_log.write_text("", encoding="utf-8")
+        proc4 = subprocess.run(
+            ["sh", str(REPO_ROOT / "deploy/instance/fulfill-plugins.sh")],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        assert proc4.returncode == 0, proc4.stderr
+        assert "声明履约安装 dsh-web-fresh-app@1.0.0" in proc4.stderr
+        digests4 = json.loads((dsh_home / ".market-pkg-digests.json").read_text("utf-8"))
+        assert digests4 == {"dsh-web-demo-app": sha_v2, "dsh-web-fresh-app": sha_new_pkg}
     finally:
         srv.shutdown()
         srv.server_close()
