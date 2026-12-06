@@ -1,6 +1,6 @@
 import React, { memo, useEffect, useState } from 'react';
 import { Avatar, stripPtcSuffix } from '@dsh-web/ui';
-import { resolveEmployeeChar } from '../defaults.js';
+import { resolveActivePresetMeta, resolveEmployeeChar } from '../defaults.js';
 import { useRuntimeRoster } from '../runtimeBus.js';
 
 function readSessionPresetId(sessions, sessionId) {
@@ -25,11 +25,7 @@ export const TurnSpeaker = memo(function TurnSpeaker({ sessionId, sessions }) {
     });
   }, [sessions, sessionId]);
 
-  const meta = presets.find((p) => p.presetId === presetId) || {
-    presetId,
-    title: presetId === 'standard' ? '通用助手' : presetId,
-    roleTitle: '',
-  };
+  const meta = resolveActivePresetMeta(presetId, presets);
   const char = resolveEmployeeChar(meta);
 
   return (

@@ -170,7 +170,8 @@ export function apply(ctx) {
       .replace(/^\/+/, '')
       .trim();
     if (!cleanRel || !ctx.sidebarRight) return false;
-    const readOnly = options.readOnly !== false;
+    const inspectActive = Boolean(globalThis.__dshInspectContext?.active);
+    const readOnly = Boolean(inspectActive || options.readOnly === true);
     const keepPanel = options.keepPanel !== false;
     if (typeof sessionStorage !== 'undefined') {
       sessionStorage.setItem('dsh-office-open-mode', readOnly ? 'readonly' : 'edit');
@@ -267,7 +268,7 @@ export function apply(ctx) {
 
   if (typeof window !== 'undefined') {
     window.__dshOpenNativeFilePreview = (rel, options) =>
-      openInNativeSidebar(rel, { readOnly: true, keepPanel: true, ...(options || {}) });
+      openInNativeSidebar(rel, { readOnly: false, keepPanel: true, ...(options || {}) });
     window.__dshPreviewOfdInSidebar = previewOfdInNativeSidebar;
 
     // 监听对话流文件卡片或 Univer 右侧分屏首次展开（仅在关闭 -> 打开上升沿触发，保留用户随时手动重展开左侧栏的自由）

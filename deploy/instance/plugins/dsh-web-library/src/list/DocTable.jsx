@@ -172,13 +172,13 @@ export function DocTable({
         const isOfd = lowerExt === '.ofd';
         const isLegacyOffice =
           lowerExt === '.doc' || lowerExt === '.xls' || lowerExt === '.ppt';
+        const isPptx = lowerExt === '.pptx';
         const isUniverEditable =
           lowerExt === '.univer' ||
           lowerExt === '.xlsx' ||
           lowerExt === '.csv' ||
           lowerExt === '.tsv' ||
-          lowerExt === '.docx' ||
-          lowerExt === '.pptx';
+          lowerExt === '.docx';
         return (
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
             <Button
@@ -218,10 +218,12 @@ export function DocTable({
                   label: isOfd
                     ? '在侧栏保真预览（电子公文/发票）'
                     : isUniverEditable
-                      ? '在侧栏预览与在线编辑'
-                      : isLegacyOffice
-                        ? '只读高保真预览（原件零篡改）'
-                        : '在侧栏打开预览',
+                      ? '在线编辑（修改自动保存）'
+                      : isPptx
+                        ? '逐页高清版式预览'
+                        : isLegacyOffice
+                          ? '只读高保真预览（原件零篡改）'
+                          : '打开预览',
                   onClick: () => (isOfd && onPreviewOfd ? onPreviewOfd(row) : onOpenRow(row)),
                 },
                 ...(isLegacyOffice && onConvertLegacyFile

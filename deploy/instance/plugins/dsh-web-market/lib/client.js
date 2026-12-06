@@ -98,6 +98,7 @@ __export(src_exports, {
   platformFetch: () => platformFetch,
   renderOfficeBufferPages: () => renderOfficeBufferPages,
   resolveUniverViewerUrl: () => resolveUniverViewerUrl,
+  sanitizeServerErrorText: () => sanitizeServerErrorText,
   setInspectContext: () => setInspectContext,
   stripPtcSuffix: () => stripPtcSuffix,
   submitComposerInput: () => submitComposerInput,
@@ -988,10 +989,22 @@ function warmSession(_serviceBase = "/services/platform", force = false) {
   })();
   return state.inflight;
 }
+function sanitizeServerErrorText(raw) {
+  const text = String(raw || "").trim();
+  if (!text) return "";
+  if (/^(?:<!doctype\s+html|<html[\s>]|<head[\s>]|<body[\s>]|<style[\s>]|<script[\s>]|<!--)/i.test(
+    text
+  ) || /<\/html>/i.test(text)) {
+    return "";
+  }
+  return text.length > 260 ? `${text.slice(0, 260)}…` : text;
+}
 function mapApiError(status, payload) {
   const rawErr = payload?.error;
   const code = typeof rawErr === "object" && rawErr?.code || payload?.code || "";
-  const serverMsg = (typeof rawErr === "object" ? rawErr?.message : rawErr) || payload?.detail || payload?.message || "";
+  const serverMsg = sanitizeServerErrorText(
+    (typeof rawErr === "object" ? rawErr?.message : rawErr) || payload?.detail || payload?.message || ""
+  );
   if (status === 401) {
     return { code: code || "unauthorized", message: "登录状态已过期，请重新登录", status };
   }
@@ -1051,7 +1064,7 @@ async function platformFetch(serviceBase, path, options = {}) {
       body
     });
   }
-  const ct = res.headers.get("content-type") || "";
+  const ct = (res.headers.get("content-type") || "").toLowerCase();
   const data = ct.includes("application/json") ? await res.json().catch(() => ({})) : await res.text().catch(() => "");
   if (!res.ok) {
     const mapped = mapApiError(res.status, typeof data === "object" ? data : { message: data });
@@ -1059,6 +1072,12 @@ async function platformFetch(serviceBase, path, options = {}) {
     err.status = mapped.status;
     err.code = mapped.code;
     err.payload = data;
+    throw err;
+  }
+  if (typeof data === "string" && (!sanitizeServerErrorText(data) && data.trim().startsWith("<"))) {
+    const err = new Error("服务网关返回了非接口页面，请刷新页面后重试");
+    err.status = 502;
+    err.code = "unexpected_html";
     throw err;
   }
   return data;
@@ -2318,7 +2337,8 @@ function PolishDiffView({ originalText = "", suggestedText = "", title = "智能
 // deploy/instance/ui-kit/src/document.jsx
 var import_react4 = __toESM(require("react"), 1);
 var import_jsx_runtime2 = require("react/jsx-runtime");
-var UNIVER_EXTS = /* @__PURE__ */ new Set([".docx", ".xlsx", ".pptx", ".csv", ".tsv", ".univer"]);
+var UNIVER_EXTS = /* @__PURE__ */ new Set([".docx", ".xlsx", ".csv", ".tsv", ".univer"]);
+var PAGE_PREVIEW_EXTS = /* @__PURE__ */ new Set([".ofd", ".pdf", ".pptx", ".doc", ".xls", ".ppt"]);
 var LEGACY_OFFICE_EXTS = /* @__PURE__ */ new Set([".doc", ".xls", ".ppt"]);
 var IMAGE_EXTS = /* @__PURE__ */ new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"]);
 var TEXT_EXTS = /* @__PURE__ */ new Set([
@@ -2353,7 +2373,6 @@ function DocumentSurface({
   sheet = "",
   range = "",
   initialPage = 1,
-  onToggleReadOnly,
   onDirty,
   onSave,
   onError,
@@ -2373,10 +2392,11 @@ function DocumentSurface({
     () => extOfPath(bytes ? displayTitle : cleanPath || displayTitle),
     [bytes, cleanPath, displayTitle]
   );
-  const isPagePreviewExt = ext === ".ofd" || ext === ".pdf" || LEGACY_OFFICE_EXTS.has(ext);
+  const isPagePreviewExt = PAGE_PREVIEW_EXTS.has(ext);
   const isUniverBytes = Boolean(bytes && (!ext || UNIVER_EXTS.has(ext)));
   const bufferHostRef = (0, import_react4.useRef)(null);
   const pagesContainerRef = (0, import_react4.useRef)(null);
+  const univerHaltedRef = (0, import_react4.useRef)(false);
   const [bufferErr, setBufferErr] = (0, import_react4.useState)("");
   const [univerState, setUniverState] = (0, import_react4.useState)(null);
   const [univerErr, setUniverErr] = (0, import_react4.useState)("");
@@ -2426,7 +2446,9 @@ function DocumentSurface({
   const fetchWorkspaceUniverState = (0, import_react4.useCallback)(
     async (silent = false) => {
       if (!cleanPath || bytes || !UNIVER_EXTS.has(ext)) return;
+      if (silent && univerHaltedRef.current) return;
       if (!silent) {
+        univerHaltedRef.current = false;
         setUniverErr("");
         setUniverState(null);
         setIframeReady(false);
@@ -2442,8 +2464,12 @@ function DocumentSurface({
         });
         const data = await resp.json().catch(() => ({}));
         if (!resp.ok || !data || data.ok === false || !data.viewerUrl) {
+          if (resp.status >= 400 && resp.status < 500) {
+            univerHaltedRef.current = true;
+          }
           throw new Error(data && data.message || "读取在线办公文档状态失败");
         }
+        univerHaltedRef.current = false;
         setUniverState((prev) => {
           if (prev && prev.viewerUrl === data.viewerUrl && prev.officeBridge?.saveStatus === data.officeBridge?.saveStatus && prev.officeBridge?.savedAt === data.officeBridge?.savedAt) {
             return prev;
@@ -2643,16 +2669,6 @@ function DocumentSurface({
       /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "q-doc-bar", "data-testid": "q-doc-status-bar", children: [
         /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(StatusDot, { tone, label: statusLabel }),
         /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "q-doc-bar__actions", children: [
-          !inspectActive && typeof onToggleReadOnly === "function" ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
-            Button,
-            {
-              size: "sm",
-              variant: effectiveReadOnly ? "primary" : "secondary",
-              onClick: () => onToggleReadOnly(!effectiveReadOnly),
-              "data-testid": "q-doc-toggle-edit-btn",
-              children: effectiveReadOnly ? "切换在线编辑" : "切回只读预览"
-            }
-          ) : null,
           !effectiveReadOnly ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
             Button,
             {
@@ -2707,11 +2723,11 @@ function DocumentSurface({
       ] }) })
     ] });
   }
-  if (ext === ".ofd" || ext === ".pdf" || LEGACY_OFFICE_EXTS.has(ext)) {
+  if (isPagePreviewExt) {
     const isLegacy = LEGACY_OFFICE_EXTS.has(ext);
     const targetModernExt = isLegacy ? `${ext}x` : "";
     const statusTone = legacyErr ? "danger" : ext === ".pdf" ? "idle" : "active";
-    const statusText = legacyErr ? `转换失败：${legacyErr}` : ext === ".ofd" ? "电子公文 / 数电发票高保真版式预览（保留红头与签章）" : isLegacy ? "旧版 97-2003 原件只读保真预览（原文件零改动防篡改）" : "PDF 原件高保真版式只读预览";
+    const statusText = legacyErr ? `转换失败：${legacyErr}` : ext === ".ofd" ? "电子公文 / 数电发票高保真版式预览（保留红头与签章）" : ext === ".pptx" ? "演示文稿逐页高清版式预览" : isLegacy ? "旧版 97-2003 原件只读保真预览（原文件零改动防篡改）" : "PDF 原件高保真版式只读预览";
     const handleConvert = async () => {
       if (!isLegacy || legacyConvertBusy || inspectActive) return;
       setLegacyConvertBusy(true);
@@ -2913,6 +2929,20 @@ function resolveCapabilityChar(rawTitle, fallback = "能") {
   const alpha = s.match(/[A-Za-z]/);
   if (alpha) return alpha[0].toUpperCase();
   return s.slice(0, 1) || fallback;
+}
+function resolveActivePresetMeta(rawPresetId, activePresets = DEFAULT_PRESETS) {
+  const cleanId = stripPtcSuffix(rawPresetId || "standard").replace(/^preset-/, "").trim() || "standard";
+  const list = Array.isArray(activePresets) && activePresets.length > 0 ? activePresets : DEFAULT_PRESETS;
+  const matched = list.find((p) => p && stripPtcSuffix(p.presetId) === cleanId);
+  if (matched) return matched;
+  const std = list.find((p) => p && stripPtcSuffix(p.presetId) === "standard") || DEFAULT_PRESETS[0];
+  return std || {
+    presetId: "standard",
+    title: "通用助手",
+    avatar: "通",
+    avatarChar: "通",
+    roleTitle: ""
+  };
 }
 function resolveEmployeeChar(meta) {
   if (!meta) return "通";
@@ -4730,7 +4760,8 @@ function waitForMainViewBlankSession(sessions, timeoutMs = 4e3) {
   });
 }
 async function ensureBlankSessionWithPreset({ sessions, uiWorkspace, remote, layout }, targetPreset = "standard", { timeoutMs = 4e3 } = {}) {
-  const basePreset = stripPtcSuffix(targetPreset || "standard");
+  const rawBase = stripPtcSuffix(targetPreset || "standard");
+  const basePreset = runtimeBus.loaded ? resolveActivePresetMeta(rawBase, runtimeBus.presets).presetId || "standard" : rawBase;
   const wantPtc = shouldEnablePtcForPreset(basePreset);
   const effectivePreset = wantPtc ? `${basePreset}--ptc` : basePreset;
   const agentPresets = getAgentPresetsRemote(remote);
@@ -7516,12 +7547,7 @@ var HeaderBadge = (0, import_react10.memo)(function HeaderBadge2({ sessionId, se
     });
   }, [sessions, sessionId]);
   if (!snap.visible) return null;
-  const pid = snap.presetId;
-  const meta = presets.find((p) => p.presetId === pid) || {
-    presetId: pid,
-    title: pid === "standard" ? "通用助手" : pid,
-    roleTitle: ""
-  };
+  const meta = resolveActivePresetMeta(snap.presetId, presets);
   const char = resolveEmployeeChar(meta);
   const slot = avatarSlot(meta.presetId || meta.title || char);
   const tip = [meta.title, meta.roleTitle].filter(Boolean).join(" · ");
@@ -7563,11 +7589,7 @@ var TurnSpeaker = (0, import_react11.memo)(function TurnSpeaker2({ sessionId, se
       setPresetId((prev) => prev === next ? prev : next);
     });
   }, [sessions, sessionId]);
-  const meta = presets.find((p) => p.presetId === presetId) || {
-    presetId,
-    title: presetId === "standard" ? "通用助手" : presetId,
-    roleTitle: ""
-  };
+  const meta = resolveActivePresetMeta(presetId, presets);
   const char = resolveEmployeeChar(meta);
   return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(
     "div",
@@ -7854,7 +7876,8 @@ function installSidebarEmployeeGrouping(ctx) {
       const sid = key.replace(/^session:/, "");
       const sObj = byId[sid];
       const rawPid = sObj && sObj.projectionValues && sObj.projectionValues.agentPreset || "standard";
-      const pid = stripPtcSuffix(rawPid);
+      const resolvedMeta = resolveActivePresetMeta(rawPid, runtimeBus.presets);
+      const pid = resolvedMeta.presetId || "standard";
       const ts = Number(sObj && (sObj.updatedAt || sObj.createdAt) || 0);
       const isBlank = sObj ? Boolean(sObj.blank) : !rowEl.querySelector(":scope > span:nth-child(3)");
       return { rowEl, key, sid, pid, ts, isBlank, origIdx: firstSeenOrder.get(key) || 0 };
@@ -7945,10 +7968,8 @@ function installSidebarEmployeeGrouping(ctx) {
       for (const pid of orderedPids) {
         const groupRows = buckets.get(pid) || [];
         const isCollapsed = Boolean(collapsedGroups[pid]);
-        const pMeta = presetTitleMap[pid] || {
-          presetId: pid,
-          title: pid === "standard" ? "通用助手" : pid
-        };
+        const pMeta = presetTitleMap[pid] || resolveActivePresetMeta(pid, runtimeBus.presets);
+        const canStartNew = Boolean(presetTitleMap[pid] || pid === "standard");
         const glyph = resolveEmployeeChar(pMeta);
         const hd = document.createElement("div");
         hd.className = "dsh-emp-group-hd";
@@ -7963,21 +7984,23 @@ function installSidebarEmployeeGrouping(ctx) {
         badge.textContent = glyph;
         const titleSpan = document.createElement("span");
         titleSpan.style.cssText = "overflow:hidden;text-overflow:ellipsis;white-space:nowrap";
-        titleSpan.textContent = String(pMeta.title || pid);
+        titleSpan.textContent = String(pMeta.title || "通用助手");
         leftWrap.appendChild(arrow);
         leftWrap.appendChild(badge);
         leftWrap.appendChild(titleSpan);
-        const plusBtn = document.createElement("button");
-        plusBtn.type = "button";
-        plusBtn.className = "dsh-emp-group-add";
-        plusBtn.title = `以「${String(pMeta.title || pid)}」发起新对话`;
-        plusBtn.textContent = "+";
-        plusBtn.onclick = (ev) => {
-          ev.stopPropagation();
-          startForEmployee(pid);
-        };
         hd.appendChild(leftWrap);
-        hd.appendChild(plusBtn);
+        if (canStartNew) {
+          const plusBtn = document.createElement("button");
+          plusBtn.type = "button";
+          plusBtn.className = "dsh-emp-group-add";
+          plusBtn.title = `以「${String(pMeta.title || "通用助手")}」发起新对话`;
+          plusBtn.textContent = "+";
+          plusBtn.onclick = (ev) => {
+            ev.stopPropagation();
+            startForEmployee(pid);
+          };
+          hd.appendChild(plusBtn);
+        }
         hd.onclick = () => {
           collapsedGroups[pid] = !collapsedGroups[pid];
           lastAppliedSig = "";

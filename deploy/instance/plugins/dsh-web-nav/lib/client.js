@@ -511,10 +511,22 @@ function warmSession(_serviceBase = "/services/platform", force = false) {
   })();
   return state.inflight;
 }
+function sanitizeServerErrorText(raw) {
+  const text = String(raw || "").trim();
+  if (!text) return "";
+  if (/^(?:<!doctype\s+html|<html[\s>]|<head[\s>]|<body[\s>]|<style[\s>]|<script[\s>]|<!--)/i.test(
+    text
+  ) || /<\/html>/i.test(text)) {
+    return "";
+  }
+  return text.length > 260 ? `${text.slice(0, 260)}…` : text;
+}
 function mapApiError(status, payload) {
   const rawErr = payload?.error;
   const code = typeof rawErr === "object" && rawErr?.code || payload?.code || "";
-  const serverMsg = (typeof rawErr === "object" ? rawErr?.message : rawErr) || payload?.detail || payload?.message || "";
+  const serverMsg = sanitizeServerErrorText(
+    (typeof rawErr === "object" ? rawErr?.message : rawErr) || payload?.detail || payload?.message || ""
+  );
   if (status === 401) {
     return { code: code || "unauthorized", message: "登录状态已过期，请重新登录", status };
   }
@@ -574,7 +586,7 @@ async function platformFetch(serviceBase, path, options = {}) {
       body
     });
   }
-  const ct = res.headers.get("content-type") || "";
+  const ct = (res.headers.get("content-type") || "").toLowerCase();
   const data = ct.includes("application/json") ? await res.json().catch(() => ({})) : await res.text().catch(() => "");
   if (!res.ok) {
     const mapped = mapApiError(res.status, typeof data === "object" ? data : { message: data });
@@ -582,6 +594,12 @@ async function platformFetch(serviceBase, path, options = {}) {
     err.status = mapped.status;
     err.code = mapped.code;
     err.payload = data;
+    throw err;
+  }
+  if (typeof data === "string" && (!sanitizeServerErrorText(data) && data.trim().startsWith("<"))) {
+    const err = new Error("服务网关返回了非接口页面，请刷新页面后重试");
+    err.status = 502;
+    err.code = "unexpected_html";
     throw err;
   }
   return data;
@@ -2049,7 +2067,6 @@ function detectActiveSessionContext(sessions) {
   let sessionId = "";
   let sessionTitle = "";
   let presetId = "";
-  let domPresetTitle = "";
   try {
     const byId = sessions?.list?.getSnapshot?.()?.byId || {};
     const mainActive = Object.values(byId).find(
@@ -2074,15 +2091,11 @@ function detectActiveSessionContext(sessions) {
       const mapped = presetMap.get(sessionId);
       if (mapped) presetId = stripPtcSuffix(mapped);
     }
-    if (typeof document !== "undefined") {
+    if (typeof document !== "undefined" && !presetId) {
       const badge = document.querySelector("[data-active-preset-id]");
       if (badge) {
-        if (!presetId) {
-          const attr = badge.getAttribute("data-active-preset-id");
-          if (attr) presetId = stripPtcSuffix(attr);
-        }
-        const nameEl = badge.querySelector(".q-header-preset__name");
-        domPresetTitle = String((nameEl ? nameEl.textContent : "") || "").trim();
+        const attr = badge.getAttribute("data-active-preset-id");
+        if (attr) presetId = stripPtcSuffix(attr);
       }
     }
   }
@@ -2092,18 +2105,17 @@ function detectActiveSessionContext(sessions) {
   return {
     sessionId,
     sessionTitle,
-    presetId: stripPtcSuffix(presetId || "standard"),
-    domPresetTitle
+    presetId: stripPtcSuffix(presetId || "standard")
   };
 }
-function resolveEmployeeDisplayName(presetId, runtimeData, domPresetTitle) {
-  const cleanId = stripPtcSuffix(presetId || "standard");
+function resolveActiveFeedbackEmployee(presetId, runtimeData) {
+  const cleanId = stripPtcSuffix(presetId || "standard").replace(/^preset-/, "").trim() || "standard";
   const roster = Array.isArray(runtimeData?.presets || runtimeData?.roster) ? runtimeData.presets || runtimeData.roster : [];
   const matched = roster.find((p) => p && stripPtcSuffix(p.presetId) === cleanId);
-  if (matched && matched.title) return String(matched.title).trim();
-  if (cleanId === "standard") return "通用助手";
-  if (domPresetTitle && domPresetTitle !== cleanId) return domPresetTitle;
-  return cleanId;
+  if (matched && matched.title) {
+    return { presetId: stripPtcSuffix(matched.presetId), title: String(matched.title).trim() };
+  }
+  return { presetId: "standard", title: "通用助手" };
 }
 function formatSessionDisplayTitle(sessionId, sessionTitle) {
   const cleanTitle = String(sessionTitle || "").trim();
@@ -2124,8 +2136,7 @@ function FeedbackModalInner({ open, onClose, sessions }) {
   const [ctxMeta, setCtxMeta] = (0, import_react9.useState)({
     sessionId: "",
     sessionTitle: "",
-    presetId: "standard",
-    domPresetTitle: ""
+    presetId: "standard"
   });
   const [runtimeData, setRuntimeData] = (0, import_react9.useState)(() => peekSwrCache(SWR_RUNTIME_KEY2) || null);
   const [historyList, setHistoryList] = (0, import_react9.useState)([]);
@@ -2166,10 +2177,11 @@ function FeedbackModalInner({ open, onClose, sessions }) {
     });
     void loadHistory();
   }, [open, sessions, loadHistory]);
-  const employeeDisplayName = (0, import_react9.useMemo)(
-    () => resolveEmployeeDisplayName(ctxMeta.presetId, runtimeData, ctxMeta.domPresetTitle),
-    [ctxMeta.presetId, ctxMeta.domPresetTitle, runtimeData]
+  const activeEmployee = (0, import_react9.useMemo)(
+    () => resolveActiveFeedbackEmployee(ctxMeta.presetId, runtimeData),
+    [ctxMeta.presetId, runtimeData]
   );
+  const employeeDisplayName = activeEmployee.title;
   const sessionDisplayTitle = (0, import_react9.useMemo)(
     () => formatSessionDisplayTitle(ctxMeta.sessionId, ctxMeta.sessionTitle),
     [ctxMeta.sessionId, ctxMeta.sessionTitle]
@@ -2190,7 +2202,7 @@ function FeedbackModalInner({ open, onClose, sessions }) {
         method: "POST",
         body: {
           session_id: ctxMeta.sessionId || "",
-          preset_id: ctxMeta.presetId || "standard",
+          preset_id: activeEmployee.presetId || "standard",
           category,
           content: trimmed,
           error_summary: String(errorSummary || "").trim()

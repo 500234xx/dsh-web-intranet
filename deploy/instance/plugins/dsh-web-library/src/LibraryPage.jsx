@@ -312,7 +312,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
     setSearchHits(null);
   };
 
-  const openInPageDrawer = useCallback((fileOrRel, { readOnly = true } = {}) => {
+  const openInPageDrawer = useCallback((fileOrRel, { readOnly = false } = {}) => {
     const rel =
       typeof fileOrRel === 'string'
         ? fileOrRel
@@ -325,7 +325,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
     const title =
       (typeof fileOrRel === 'object' && fileOrRel && fileOrRel.title) ||
       cleanRel.split('/').pop() ||
-      '资料预览';
+      '在线文档';
     const parentLabel = cleanRel.includes('/')
       ? cleanRel.split('/').slice(0, -1).join(' / ')
       : '资料库根目录';
@@ -340,7 +340,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
 
   const handleOpenNativeSidebar = useCallback(
     async (fileOrRel, options = {}) => {
-      const readOnly = options.readOnly !== false;
+      const readOnly = Boolean(options.readOnly);
       if (openInPageDrawer(fileOrRel, { readOnly })) return;
       const rel =
         typeof fileOrRel === 'string'
@@ -408,7 +408,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
       void handlePreviewOfd(row);
       return;
     }
-    void handleOpenNativeSidebar(row, { readOnly: true });
+    void handleOpenNativeSidebar(row, { readOnly: false });
   };
 
   const attachScopeOnFreshSession = useCallback(
@@ -1311,7 +1311,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
         size="xl"
         bodyFlush
         eyebrow={previewDrawer ? `个人资料库 · ${previewDrawer.parentLabel}` : undefined}
-        title={previewDrawer ? previewDrawer.title : '文档预览'}
+        title={previewDrawer ? previewDrawer.title : '在线文档'}
         onClose={() => setPreviewDrawer(null)}
         testId="library-document-drawer"
         tools={
@@ -1353,10 +1353,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
           <DocumentSurface
             path={previewDrawer.relPath}
             title={previewDrawer.title}
-            readOnly={previewDrawer.readOnly}
-            onToggleReadOnly={(nextRo) =>
-              setPreviewDrawer((prev) => (prev ? { ...prev, readOnly: Boolean(nextRo) } : prev))
-            }
+            readOnly={Boolean(previewDrawer.readOnly)}
             onConverted={async (newFile) => {
               await loadTree(true, true);
               if (newFile && newFile.relPath) {

@@ -366,7 +366,7 @@ async function convertViaOpenDocService(filename, srcBuf, targetFormat) {
   return Buffer.from(await resp.arrayBuffer())
 }
 
-const PAGE_PREVIEW_EXTS = new Set(['.ofd', '.pdf', '.doc', '.xls', '.ppt'])
+const PAGE_PREVIEW_EXTS = new Set(['.ofd', '.pdf', '.pptx', '.doc', '.xls', '.ppt'])
 
 async function convertPngPagesViaOpenDocService(filename, srcBuf, dpi = 168) {
   const openBase = String(
@@ -403,7 +403,7 @@ export async function renderDocumentPreviewPages(wsRoot = WS_ROOT, rawPath = '')
   }
   const ext = path.extname(fullPath).toLowerCase()
   if (!PAGE_PREVIEW_EXTS.has(ext)) {
-    throw new LibraryPathError('仅支持对 .ofd / .pdf / .doc / .xls / .ppt 执行版式页图预览', 400)
+    throw new LibraryPathError('仅支持对 .ofd / .pdf / .pptx / .doc / .xls / .ppt 执行版式页图预览', 400)
   }
   const srcBuf = fs.readFileSync(fullPath)
   const cacheKey = crypto

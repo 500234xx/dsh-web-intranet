@@ -5,6 +5,11 @@
 # 令牌只出现在容器内部，浏览器和地址栏永远看不到。
 set -euo pipefail
 
+# 确保容器 PID 1 始终为 tini 僵尸进程回收器（即使外部编排覆写 entrypoint 直接执行 start.sh 亦受控回收）
+if [ "$$" = "1" ] && command -v tini >/dev/null 2>&1; then
+    exec tini -g -- "$0" "$@"
+fi
+
 # ============ root 初始化段 ============
 # 容器以 root 起跑只为三件事：修卷权限、Landlock 内核检查、iptables 分段
 # （internal 只放行平台服务、egress 全放开）；随后降权到 dsh 用户重跑本
@@ -22,9 +27,9 @@ if [ "$(id -u)" = "0" ] && [ "${1:-}" != "--as-user" ]; then
     if [ -d /home/dsh/.dsh/storages ] && [ "$(stat -c '%u' /home/dsh/.dsh/storages 2>/dev/null || echo "$_DSH_UID")" = "0" ]; then
         chown -R dsh:dsh /home/dsh/.dsh 2>/dev/null || true
     fi
-    # 若宿主机挂载了扩展公文字库（/opt/dsh-fonts），后台异步刷新 fontconfig 索引（不阻塞冷启动，且仅在字库变更时更新）
+    # 若宿主机挂载了扩展公文字库（/opt/dsh-fonts），双 fork 交由 PID 1 (tini) 托管异步刷新 fontconfig 索引，杜绝遗留僵尸进程
     if [ -d /opt/dsh-fonts ] && ls /opt/dsh-fonts/*.[tToOwW]* >/dev/null 2>&1; then
-        fc-cache /opt/dsh-fonts >/dev/null 2>&1 &
+        ( fc-cache /opt/dsh-fonts >/dev/null 2>&1 & )
     fi
 
     # Landlock 内核支持检查：完全不支持则拒绝启动（命令沙箱是安全边界，
@@ -161,40 +166,42 @@ PY
         _ACTIVE_PAIRS="${_ACTIVE_PAIRS}${_ip}:${_p}"$'\n'
     done <<< "$_INITIAL_RESOLVED"
 
-    # 启动只读、无令牌环境的 root 守护子进程：每 10 秒复核核心服务 DNS，
+    # 启动只读、无令牌环境的 root 守护子进程（双 fork 托管至 PID 1 tini）：每 10 秒复核核心服务 DNS，
     # 当任意核心子栈容器重建换 IP 时先加新规、再删旧规，实现 0 丢包热刷新且维持实例间严格隔离。
-    env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin \
-        CORE_TARGETS="$_CORE_TARGETS" \
-        INIT_PAIRS="$_ACTIVE_PAIRS" \
-        /bin/bash -c '
-        active_pairs="$INIT_PAIRS"
-        while sleep 10; do
-            next_pairs=""
-            while IFS=$'\''\t'\'' read -r h p; do
-                [ -n "$h" ] && [ -n "$p" ] || continue
-                ips="$(getent ahostsv4 "$h" 2>/dev/null | awk '\''{print $1}'\'' | awk '\''!seen[$0]++'\'' || true)"
-                for ip in $ips; do
-                    next_pairs="${next_pairs}${ip}:${p}"$'\''\n'\''
-                done
-            done <<< "$CORE_TARGETS"
-            next_sorted="$(printf "%s" "$next_pairs" | sed "/^$/d" | sort -u)"
-            prev_sorted="$(printf "%s" "$active_pairs" | sed "/^$/d" | sort -u)"
-            [ -n "$next_sorted" ] || continue
-            [ "$next_sorted" != "$prev_sorted" ] || continue
-            while IFS=: read -r nip nport; do
-                [ -n "$nip" ] && [ -n "$nport" ] || continue
-                iptables -C DSH_CORE_OUT -d "$nip" -p tcp --dport "$nport" -j ACCEPT 2>/dev/null \
-                    || iptables -A DSH_CORE_OUT -d "$nip" -p tcp --dport "$nport" -j ACCEPT 2>/dev/null || true
-            done <<< "$next_sorted"
-            while IFS=: read -r oip oport; do
-                [ -n "$oip" ] && [ -n "$oport" ] || continue
-                if ! printf "%s\n" "$next_sorted" | grep -qxF "${oip}:${oport}"; then
-                    iptables -D DSH_CORE_OUT -d "$oip" -p tcp --dport "$oport" -j ACCEPT 2>/dev/null || true
-                fi
-            done <<< "$prev_sorted"
-            active_pairs="$next_sorted"
-        done
-    ' >/dev/null 2>&1 &
+    (
+        env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin \
+            CORE_TARGETS="$_CORE_TARGETS" \
+            INIT_PAIRS="$_ACTIVE_PAIRS" \
+            /bin/bash -c '
+            active_pairs="$INIT_PAIRS"
+            while sleep 10; do
+                next_pairs=""
+                while IFS=$'\''\t'\'' read -r h p; do
+                    [ -n "$h" ] && [ -n "$p" ] || continue
+                    ips="$(getent ahostsv4 "$h" 2>/dev/null | awk '\''{print $1}'\'' | awk '\''!seen[$0]++'\'' || true)"
+                    for ip in $ips; do
+                        next_pairs="${next_pairs}${ip}:${p}"$'\''\n'\''
+                    done
+                done <<< "$CORE_TARGETS"
+                next_sorted="$(printf "%s" "$next_pairs" | sed "/^$/d" | sort -u)"
+                prev_sorted="$(printf "%s" "$active_pairs" | sed "/^$/d" | sort -u)"
+                [ -n "$next_sorted" ] || continue
+                [ "$next_sorted" != "$prev_sorted" ] || continue
+                while IFS=: read -r nip nport; do
+                    [ -n "$nip" ] && [ -n "$nport" ] || continue
+                    iptables -C DSH_CORE_OUT -d "$nip" -p tcp --dport "$nport" -j ACCEPT 2>/dev/null \
+                        || iptables -A DSH_CORE_OUT -d "$nip" -p tcp --dport "$nport" -j ACCEPT 2>/dev/null || true
+                done <<< "$next_sorted"
+                while IFS=: read -r oip oport; do
+                    [ -n "$oip" ] && [ -n "$oport" ] || continue
+                    if ! printf "%s\n" "$next_sorted" | grep -qxF "${oip}:${oport}"; then
+                        iptables -D DSH_CORE_OUT -d "$oip" -p tcp --dport "$oport" -j ACCEPT 2>/dev/null || true
+                    fi
+                done <<< "$prev_sorted"
+                active_pairs="$next_sorted"
+            done
+        ' >/dev/null 2>&1 &
+    )
     unset _CORE_TARGETS _INITIAL_RESOLVED _ACTIVE_PAIRS
     unset -f _resolve_core_ip_ports
 
@@ -224,7 +231,8 @@ PIPCONF
         _wl_raw="$(curl -sS -m 3 -H "Authorization: token ${JUPYTERHUB_API_TOKEN}" \
             "${DSH_PLATFORM_URL%/}/api/instance/egress-whitelist" 2>/dev/null || true)"
         if [ -n "$_wl_raw" ]; then
-            env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin WL_RAW="$_wl_raw" python3 - <<'PY' >/dev/null 2>&1 &
+            (
+                env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin WL_RAW="$_wl_raw" python3 - <<'PY' >/dev/null 2>&1 &
 from concurrent.futures import ThreadPoolExecutor
 import ipaddress, json, os, socket, subprocess
 
@@ -285,6 +293,7 @@ if domain_jobs:
     with ThreadPoolExecutor(max_workers=min(8, len(domain_jobs))) as pool:
         list(pool.map(_resolve_one, domain_jobs))
 PY
+            )
             unset _wl_raw
         fi
     fi
@@ -741,6 +750,7 @@ elif [ -f "$DSH_HOME/.deploy-plugins" ] \
         kill -- "-$_pre_pid" 2>/dev/null \
             || kill "$_pre_pid" 2>/dev/null || true
     fi
+    wait "$_pre_pid" 2>/dev/null || true
 else
     echo "[dsh-web] 首启：同步预装插件" >&2
     sh /opt/dsh-web/preinstall-plugins.sh >/tmp/preinstall.log 2>&1
@@ -764,23 +774,33 @@ chmod 0600 "$_HOST_HUB_TOK_FILE"
 chmod 0600 "$_AUDIT_HUB_TOK_FILE" "$_BROWSER_HUB_TOK_FILE" "$_PROXY_HUB_TOK_FILE"
 umask "$_old_umask"
 
-# 只记新出现的命令和网址，不回放旧会话，也不上传对话原文。
-env -u JUPYTERHUB_API_TOKEN DSH_HOST_HUB_TOKEN_FILE="$_AUDIT_HUB_TOK_FILE" \
-    node /opt/dsh-web/audit-watch.mjs >/tmp/audit-watch.log 2>&1 &
+# 只记新出现的命令和网址，不回放旧会话，也不上传对话原文（双 fork 托管至 PID 1 tini）。
+(
+    env -u JUPYTERHUB_API_TOKEN DSH_HOST_HUB_TOKEN_FILE="$_AUDIT_HUB_TOK_FILE" \
+        node /opt/dsh-web/audit-watch.mjs >/tmp/audit-watch.log 2>&1 &
+)
 
 # 受控浏览器按需唤醒：browser-gate 监听 8931 MCP 端口，
 # 首次网页自动操作调用时按需拉起个人持久会话 Chromium（遇到登录页自动暂停并支持右侧面板实时手登）。
-env -u JUPYTERHUB_API_TOKEN DSH_BROWSER_HUB_TOKEN_FILE="$_BROWSER_HUB_TOK_FILE" \
-    node /opt/dsh-web/browser-gate.mjs >/tmp/dsh-browser-gate.log 2>&1 &
+(
+    env -u JUPYTERHUB_API_TOKEN DSH_BROWSER_HUB_TOKEN_FILE="$_BROWSER_HUB_TOK_FILE" \
+        node /opt/dsh-web/browser-gate.mjs >/tmp/dsh-browser-gate.log 2>&1 &
+)
 
 # 1. 起 DSH：只监听容器内 127.0.0.1，默认工作目录固定为单一工作空间
 # --patch 是 dsh 启动器参数，必须放在 web 之后、app 参数之前才会被解析
 cd "$_WS_DIR"
-env -u JUPYTERHUB_API_TOKEN dsh web --patch /tmp/dsh-admin.patch.yml \
-    --no-open --host 127.0.0.1 --port 3080 \
-    --public-url "${PUBLIC_URL}" --trusted-host "${AUTHORITY}" \
-    > /tmp/dsh.log 2>&1 &
-DSH_PID=$!
+_DSH_BOOT_PID_FILE="/tmp/.dsh-web-boot.pid"
+rm -f "$_DSH_BOOT_PID_FILE"
+(
+    env -u JUPYTERHUB_API_TOKEN dsh web --patch /tmp/dsh-admin.patch.yml \
+        --no-open --host 127.0.0.1 --port 3080 \
+        --public-url "${PUBLIC_URL}" --trusted-host "${AUTHORITY}" \
+        > /tmp/dsh.log 2>&1 &
+    printf '%s\n' "$!" > "$_DSH_BOOT_PID_FILE"
+)
+DSH_PID="$(tr -d '[:space:]' < "$_DSH_BOOT_PID_FILE" 2>/dev/null || true)"
+rm -f "$_DSH_BOOT_PID_FILE"
 
 # 2. 等启动令牌行 "dsh web: http://...?token=..."（高频 50ms 轮询压缩冷热就绪延迟）
 TOKEN_URL=""
@@ -835,10 +855,12 @@ c.StandaloneProxyServer.request_headers_override = {
 }
 EOF
 
-python3 /opt/dsh-web/run-standaloneproxy.py \
-    --address=127.0.0.1 --port=8889 --server-port=3080 \
-    --activity-interval=0 \
-    -- sleep infinity &
+(
+    python3 /opt/dsh-web/run-standaloneproxy.py \
+        --address=127.0.0.1 --port=8889 --server-port=3080 \
+        --activity-interval=0 \
+        -- sleep infinity &
+)
 
 # 等待 127.0.0.1:8889 完成监听后再打开 8888 对外入口，杜绝 Hub 首次探活撞上 502 ECONNREFUSED 触发指数退避
 python3 - <<'PY'

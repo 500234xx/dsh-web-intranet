@@ -74,7 +74,7 @@ _SANITIZE_REV_RULE_KEYS = (
     "mask_intranet_defaults",
     "neutralize_public_net",
 )
-_INTRANET_SANITIZE_REV = 12
+_INTRANET_SANITIZE_REV = 13
 
 # Univer Viewer（同源 iframe）按需复用实例宿主 /dsh-compat/polyfill.js 离线兼容包（纯 ES5，现代浏览器零开销直通）
 _UNIVER_VIEWER_COMPAT_TAG = (
@@ -733,7 +733,8 @@ async function __obBuildOfficeState(service, authorized, sessionId, forceReload 
       saveError: liveStatus.error,
     },
   };
-  return typeof sessionId === "string" ? withSessionScope(enriched, sessionId) : enriched;
+  const effectiveSid = typeof sessionId === "string" && sessionId.trim().length > 0 ? sessionId.trim() : "__workspace__";
+  return withSessionScope(enriched, effectiveSid);
 }
 function __obResolveDefaultWorkspaceRoot() {
   const candidates = [
@@ -749,17 +750,33 @@ function __obResolveDefaultWorkspaceRoot() {
   throw new UniverError("默认工作空间目录不可用", "SESSION_SCOPE_UNAVAILABLE");
 }
 function __obResolveWorkspaceFile(rawValue) {
-  const raw = String(rawValue || "").trim();
+  let raw = String(rawValue || "").trim();
   if (!raw || raw.includes("\0")) {
     throw new UniverError("file is required", "INVALID_REQUEST");
   }
+  if (raw.startsWith("dsh-resource://file/")) {
+    const rest = raw.slice("dsh-resource://file/".length).split(/[?#]/)[0] || "";
+    const parts = rest.split("/");
+    if (parts[0] === "session" && parts.length >= 3) {
+      raw = parts.slice(2).map(decodeURIComponent).join("/");
+    } else if (parts[0] === "absolute" && parts.length >= 2) {
+      raw = "/" + parts.slice(1).map(decodeURIComponent).join("/");
+    }
+  }
   const rootReal = __obResolveDefaultWorkspaceRoot();
   const normalizedRel = raw.replace(/\\/g, "/").replace(/^\/+/, "");
-  const candidate = __obPath.isAbsolute(raw) ? __obPath.resolve(raw) : __obPath.resolve(rootReal, normalizedRel);
-  let targetReal;
-  try {
-    targetReal = __obFs.realpathSync(candidate);
-  } catch {
+  const candidates = __obPath.isAbsolute(raw)
+    ? [__obPath.resolve(raw), ...(normalizedRel ? [__obPath.resolve(rootReal, normalizedRel)] : [])]
+    : [__obPath.resolve(rootReal, normalizedRel)];
+  let targetReal = null;
+  for (const cand of candidates) {
+    try {
+      const resolved = __obFs.realpathSync(cand);
+      targetReal = resolved;
+      break;
+    } catch {}
+  }
+  if (!targetReal) {
     throw new UniverError("目标办公文件不存在", "INVALID_FILE_PATH");
   }
   if (targetReal === rootReal || !targetReal.startsWith(rootReal + __obPath.sep)) {
@@ -790,7 +807,7 @@ function __obReadRawBody(request, maxBytes = __OB_BUFFER_MAX_BYTES) {
     request.on("error", (err) => reject(err));
   });
 }
-const __OB_PAGE_EXTS = new Set([".pdf", ".ofd", ".doc", ".xls", ".ppt"]);
+const __OB_PAGE_EXTS = new Set([".pdf", ".ofd", ".pptx", ".doc", ".xls", ".ppt"]);
 const __OB_PAGE_ROOT = __obPath.join(__OB_BUFFER_ROOT, "pages");
 async function __obPruneBuffers() {
   const now = Date.now();
@@ -914,7 +931,7 @@ async function __obBufferPages(rawBuf, rawName) {
   const safeName = (__obPath.basename(String(rawName || "原件.pdf")).replace(/[\r\n\0/\\]+/g, "_").trim()) || "原件.pdf";
   const ext = __obExt(safeName);
   if (!__OB_PAGE_EXTS.has(ext)) {
-    throw new UniverError("仅支持对 .pdf / .ofd / .doc / .xls / .ppt 执行高清页图预览", "INVALID_REQUEST");
+    throw new UniverError("仅支持对 .pdf / .ofd / .pptx / .doc / .xls / .ppt 执行高清页图预览", "INVALID_REQUEST");
   }
   const cacheKey = __obCrypto.createHash("sha256").update(`v1:${ext}\0`).update(rawBuf).digest("hex").slice(0, 24);
   const cacheDir = __obPath.join(__OB_PAGE_ROOT, cacheKey);
@@ -1178,12 +1195,10 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
                 "}",
                 _UNIVER_OFFICE_HOST_BRIDGE_SNIPPET
                 + "\nasync function resolveAuthorizedFile(value, sessionId, sessions, resolvePath, sandbox) {\n"
-                '  if (typeof value !== "string" || value.length === 0) {\n'
+                '  if (typeof value !== "string" || value.trim().length === 0) {\n'
                 '    throw new UniverError("file is required", "INVALID_REQUEST");\n'
                 "  }\n"
-                '  if (typeof sessionId !== "string" || sessionId.length === 0) {\n'
-                '    throw new UniverError("sessionId is required", "INVALID_REQUEST");\n'
-                "  }\n"
+                '  sessionId = typeof sessionId === "string" && sessionId.trim().length > 0 ? sessionId.trim() : "__workspace__";\n'
                 '  if (sessionId === "__buffer__") {\n'
                 "    if (!__obBufferShadowIndex.has(value)) {\n"
                 '      throw new UniverError("文稿缓冲会话无效或已过期", "SESSION_SCOPE_DENIED");\n'
@@ -1191,10 +1206,36 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
                 "    return { workspace: __obPath.dirname(value), path: value };\n"
                 "  }\n"
                 '  if (sessionId === "__workspace__") {\n'
-                "    return __obResolveWorkspaceFile(value);\n"
+                "    const wsAuth = __obResolveWorkspaceFile(value);\n"
+                "    return resolvePath(wsAuth.workspace, wsAuth.path);\n"
                 "  }\n"
-                "  const scope = sessionFileScope(sessions.get(SessionId(sessionId)), sandbox?.());\n"
-                "  return resolvePath(scope, value);\n"
+                "  let liveErr = null;\n"
+                "  try {\n"
+                '    const liveSession = typeof sessions?.get === "function" ? sessions.get(SessionId(sessionId)) : void 0;\n'
+                "    if (liveSession && liveSession.header?.cwd) {\n"
+                "      let scope;\n"
+                "      try {\n"
+                "        scope = sessionFileScope(liveSession, sandbox?.());\n"
+                "      } catch {\n"
+                "        scope = workspacePath(liveSession.header.cwd);\n"
+                "      }\n"
+                "      return await resolvePath(scope, value);\n"
+                "    }\n"
+                "  } catch (err) {\n"
+                "    liveErr = err;\n"
+                '    if (err instanceof UniverError && err.code === "FILE_PERMISSION_DENIED") {\n'
+                "      throw err;\n"
+                "    }\n"
+                "  }\n"
+                "  try {\n"
+                "    const wsAuth = __obResolveWorkspaceFile(value);\n"
+                "    return await resolvePath(wsAuth.workspace, wsAuth.path);\n"
+                "  } catch (wsErr) {\n"
+                '    if (wsErr instanceof UniverError && (wsErr.code === "SESSION_SCOPE_DENIED" || wsErr.code === "FILE_PERMISSION_DENIED")) {\n'
+                "      throw wsErr;\n"
+                "    }\n"
+                "    throw liveErr || wsErr;\n"
+                "  }\n"
                 "}",
                 1,
             )
@@ -1211,13 +1252,14 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
                 '  return typeof sessionId === "string" ? withSessionScope(state, sessionId) : state;\n'
                 "}",
                 "async function stateRoute(service, sessions, file, sessionId, sandbox, forceReadOnly = false) {\n"
+                '  const effSessionId = typeof sessionId === "string" && sessionId.trim().length > 0 ? sessionId.trim() : "__workspace__";\n'
                 "  if (typeof file === \"string\" && __isObFile(file)) {\n"
-                "    const authorizedOffice = await resolveAuthorizedFile(file, sessionId, sessions, resolveReadableFile, sandbox);\n"
-                "    return __obBuildOfficeState(service, authorizedOffice, sessionId, false, forceReadOnly);\n"
+                "    const authorizedOffice = await resolveAuthorizedFile(file, effSessionId, sessions, resolveReadableFile, sandbox);\n"
+                "    return __obBuildOfficeState(service, authorizedOffice, effSessionId, false, forceReadOnly);\n"
                 "  }\n"
                 "  const authorized = await resolveAuthorizedFile(\n"
                 "    file,\n"
-                "    sessionId,\n"
+                "    effSessionId,\n"
                 "    sessions,\n"
                 "    resolveReadableUniverPath,\n"
                 "    sandbox\n"
@@ -1226,7 +1268,7 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
                 "  const state = forceReadOnly && rawState && typeof rawState.viewerUrl === \"string\"\n"
                 "    ? { ...rawState, viewerUrl: rawState.viewerUrl.replace(/editable=true/g, \"editable=false\") }\n"
                 "    : rawState;\n"
-                '  return typeof sessionId === "string" ? withSessionScope(state, sessionId) : state;\n'
+                "  return withSessionScope(state, effSessionId);\n"
                 "}",
                 1,
             )
@@ -1439,11 +1481,14 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
       const legacyMatch = rawPathStr.match(/\\.(doc|xls|ppt)$/i);
       const isLegacyOffice = Boolean(legacyMatch);
       const isOfdDoc = /\\.ofd$/i.test(rawPathStr);
-      const isPageRenderDoc = isLegacyOffice || isOfdDoc;
+      const isPptxDoc = /\\.pptx$/i.test(rawPathStr);
+      const isPageRenderDoc = isLegacyOffice || isOfdDoc || isPptxDoc;
       const legacyTargetExt = legacyMatch ? "." + legacyMatch[1].toLowerCase() + "x" : "";
-      const observation = useUniverStates(isPageRenderDoc ? [] : [props.path], props.sessionId)[props.path];
+      const effSessionId = typeof props.sessionId === "string" && props.sessionId.trim().length > 0 ? props.sessionId.trim() : "__workspace__";
+      const observation = useUniverStates(isPageRenderDoc ? [] : [props.path], effSessionId)[props.path];
       const bridge = observation?.state?.officeBridge ?? null;
-      const readOnlyPreview = typeof sessionStorage !== "undefined" && sessionStorage.getItem("dsh-office-open-mode") === "readonly";
+      const inspectActive = Boolean(typeof globalThis !== "undefined" && globalThis.__dshInspectContext && globalThis.__dshInspectContext.active);
+      const readOnlyPreview = inspectActive;
       const baseTarget = reloadOverrideUrl ?? observation?.state?.viewerUrl ?? void 0;
       const localized = baseTarget === void 0 ? void 0 : localizeViewerUrl(baseTarget, viewerLocale);
       const url = !readOnlyPreview || typeof localized !== "string" ? localized : localized.replace(/editable=true/g, "editable=false");
@@ -1512,7 +1557,9 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
           ? "转换失败：" + legacyConvertErr
           : isOfdDoc
             ? "电子公文 / 数电发票高保真版式预览（保留红头与签章）"
-            : "旧版 97-2003 原件只读高保真预览（原文件零改动防篡改）";
+            : isPptxDoc
+              ? "演示文稿逐页高清版式预览"
+              : "旧版 97-2003 原件只读高保真预览（原文件零改动防篡改）";
         return React.createElement(
           "div",
           { className: "uvf_fileView", "data-surface": props.surface },
@@ -1588,7 +1635,7 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
           const fresh = await request("/univer-api/office-reload", {
             method: "POST",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify({ file: props.path, sessionId: props.sessionId }),
+            body: JSON.stringify({ file: props.path, sessionId: effSessionId, readOnly: readOnlyPreview }),
           });
           if (fresh && typeof fresh.viewerUrl === "string") {
             setReloadOverrideUrl(fresh.viewerUrl);
@@ -1599,13 +1646,13 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
         }
       };
       const handleForceSave = async () => {
-        if (busyAction) return;
+        if (busyAction || readOnlyPreview) return;
         setBusyAction("save");
         try {
           await request("/univer-api/office-save", {
             method: "POST",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify({ file: props.path, sessionId: props.sessionId }),
+            body: JSON.stringify({ file: props.path, sessionId: effSessionId }),
           });
         } catch {
         } finally {
@@ -1745,6 +1792,172 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
             "window.setInterval(() => void poll(), 900)",
             "window.setInterval(() => void poll(), 3000)",
         )
+        if "__uvf4xxCooldown" not in out:
+            out = out.replace(
+                "    function getFileState(file, sessionId, signal) {\n"
+                "      return request(\n"
+                "        `/univer-api/state?file=${encodeURIComponent(file)}&sessionId=${encodeURIComponent(sessionId)}`,\n"
+                "        { signal }\n"
+                "      );\n"
+                "    }",
+                "    const __uvf4xxCooldown = new Map();\n"
+                "    function __uvfClearStateCooldown() {\n"
+                "      __uvf4xxCooldown.clear();\n"
+                "    }\n"
+                "    async function getFileState(file, sessionId, signal) {\n"
+                '      const effSid = typeof sessionId === "string" && sessionId.trim().length > 0 ? sessionId.trim() : "__workspace__";\n'
+                '      const roFlag = typeof globalThis !== "undefined" && globalThis.__dshInspectContext && globalThis.__dshInspectContext.active ? "&readonly=1" : "";\n'
+                '      const cacheKey = `${effSid}\\0${file}\\0${roFlag}`;\n'
+                "      const hit = __uvf4xxCooldown.get(cacheKey);\n"
+                "      if (hit && Date.now() < hit.until) {\n"
+                "        throw hit.error;\n"
+                "      }\n"
+                "      try {\n"
+                "        const res = await request(\n"
+                "          `/univer-api/state?file=${encodeURIComponent(file)}&sessionId=${encodeURIComponent(effSid)}${roFlag}`,\n"
+                "          { signal }\n"
+                "        );\n"
+                "        __uvf4xxCooldown.delete(cacheKey);\n"
+                "        return res;\n"
+                "      } catch (err) {\n"
+                "        if (err instanceof UniverApiError && err.status >= 400 && err.status < 500) {\n"
+                "          __uvf4xxCooldown.set(cacheKey, { error: err, until: Date.now() + 5000 });\n"
+                "        }\n"
+                "        throw err;\n"
+                "      }\n"
+                "    }",
+                1,
+            )
+            out = out.replace(
+                "    async function request(path, init) {\n",
+                "    async function request(path, init) {\n"
+                '      if (init && init.method && String(init.method).toUpperCase() !== "GET" && typeof __uvfClearStateCooldown === "function") {\n'
+                "        __uvfClearStateCooldown();\n"
+                "      }\n",
+                1,
+            )
+            out = out.replace(
+                "    function useUniverStates(files, sessionId, onObservation) {\n"
+                "      const [cache, setCache] = React.useState({ sessionId, files: {} });\n"
+                '      const key = files.join("\\0");\n'
+                "      React.useEffect(() => {\n"
+                '        const trackedFiles = key === "" ? [] : key.split("\\0");\n'
+                "        const tracked = new Set(trackedFiles);\n"
+                "        setCache((current) => ({\n"
+                "          sessionId,\n"
+                "          files: current.sessionId === sessionId ? Object.fromEntries(Object.entries(current.files).filter(([file]) => tracked.has(file))) : {}\n"
+                "        }));\n"
+                "        if (trackedFiles.length === 0) return;\n"
+                "        const controller = new AbortController();\n"
+                "        let polling = false;\n"
+                "        const poll = async () => {\n"
+                "          if (polling) return;\n"
+                "          polling = true;\n"
+                "          for (const file of trackedFiles) {\n"
+                "            try {\n"
+                "              const state = await getFileState(file, sessionId, controller.signal);\n"
+                "              if (controller.signal.aborted) return;\n"
+                "              onObservation?.(file, state);\n"
+                "              setCache((previous) => ({ sessionId, files: { ...previous.files, [file]: { state } } }));\n"
+                "            } catch (cause) {\n"
+                "              if (controller.signal.aborted) return;\n"
+                "              const error = cause instanceof Error ? cause : new Error(String(cause));\n"
+                "              if (isMissingUniverFile(error)) onObservation?.(file, null);\n"
+                "              const rejected = error instanceof UniverApiError && error.status >= 400 && error.status < 500;\n"
+                "              setCache((previous) => ({\n"
+                "                sessionId,\n"
+                "                files: {\n"
+                "                  ...previous.files,\n"
+                "                  [file]: rejected ? { error } : { ...previous.files[file], error }\n"
+                "                }\n"
+                "              }));\n"
+                "            }\n"
+                "          }\n"
+                "          polling = false;\n"
+                "        };\n"
+                "        void poll();\n"
+                "        const timer = window.setInterval(() => void poll(), 3000);\n"
+                "        const onVisibility = () => {\n"
+                '          if (document.visibilityState === "visible") void poll();\n'
+                "        };\n"
+                '        document.addEventListener("visibilitychange", onVisibility);\n'
+                "        return () => {\n"
+                "          controller.abort();\n"
+                "          window.clearInterval(timer);\n"
+                '          document.removeEventListener("visibilitychange", onVisibility);\n'
+                "        };\n"
+                "      }, [key, sessionId, onObservation]);\n"
+                "      return cache.sessionId === sessionId ? cache.files : {};\n"
+                "    }",
+                "    function useUniverStates(files, sessionId, onObservation) {\n"
+                '      const effSessionId = typeof sessionId === "string" && sessionId.trim().length > 0 ? sessionId.trim() : "__workspace__";\n'
+                "      const [cache, setCache] = React.useState({ sessionId: effSessionId, files: {} });\n"
+                "      const onObservationRef = React.useRef(onObservation);\n"
+                "      onObservationRef.current = onObservation;\n"
+                '      const key = files.join("\\0");\n'
+                "      React.useEffect(() => {\n"
+                '        const trackedFiles = key === "" ? [] : key.split("\\0");\n'
+                "        const tracked = new Set(trackedFiles);\n"
+                "        setCache((current) => ({\n"
+                "          sessionId: effSessionId,\n"
+                "          files: current.sessionId === effSessionId ? Object.fromEntries(Object.entries(current.files).filter(([file]) => tracked.has(file))) : {}\n"
+                "        }));\n"
+                "        if (trackedFiles.length === 0) return;\n"
+                "        const controller = new AbortController();\n"
+                "        const rejectedFiles = new Set();\n"
+                "        let polling = false;\n"
+                "        let timer = 0;\n"
+                "        const poll = async () => {\n"
+                "          if (polling) return;\n"
+                "          const pendingFiles = trackedFiles.filter((f) => !rejectedFiles.has(f));\n"
+                "          if (pendingFiles.length === 0) {\n"
+                "            if (timer) { window.clearInterval(timer); timer = 0; }\n"
+                "            return;\n"
+                "          }\n"
+                "          polling = true;\n"
+                "          for (const file of pendingFiles) {\n"
+                "            try {\n"
+                "              const state = await getFileState(file, effSessionId, controller.signal);\n"
+                "              if (controller.signal.aborted) return;\n"
+                "              onObservationRef.current?.(file, state);\n"
+                "              setCache((previous) => ({ sessionId: effSessionId, files: { ...previous.files, [file]: { state } } }));\n"
+                "            } catch (cause) {\n"
+                "              if (controller.signal.aborted) return;\n"
+                "              const error = cause instanceof Error ? cause : new Error(String(cause));\n"
+                "              if (isMissingUniverFile(error)) onObservationRef.current?.(file, null);\n"
+                "              const rejected = error instanceof UniverApiError && error.status >= 400 && error.status < 500;\n"
+                "              if (rejected) rejectedFiles.add(file);\n"
+                "              setCache((previous) => ({\n"
+                "                sessionId: effSessionId,\n"
+                "                files: {\n"
+                "                  ...previous.files,\n"
+                "                  [file]: rejected ? { error } : { ...previous.files[file], error }\n"
+                "                }\n"
+                "              }));\n"
+                "            }\n"
+                "          }\n"
+                "          if (rejectedFiles.size >= trackedFiles.length && timer) {\n"
+                "            window.clearInterval(timer);\n"
+                "            timer = 0;\n"
+                "          }\n"
+                "          polling = false;\n"
+                "        };\n"
+                "        void poll();\n"
+                "        timer = window.setInterval(() => void poll(), 3000);\n"
+                "        const onVisibility = () => {\n"
+                '          if (document.visibilityState === "visible") void poll();\n'
+                "        };\n"
+                '        document.addEventListener("visibilitychange", onVisibility);\n'
+                "        return () => {\n"
+                "          controller.abort();\n"
+                "          if (timer) window.clearInterval(timer);\n"
+                '          document.removeEventListener("visibilitychange", onVisibility);\n'
+                "        };\n"
+                "      }, [key, effSessionId]);\n"
+                "      return cache.sessionId === effSessionId ? cache.files : {};\n"
+                "    }",
+                1,
+            )
         if "univer-office-autobridge-bar" not in out:
             out = re.sub(
                 r"function UniverPreviewBody\(props\)\s*\{.*?\n    \}\n\n    // src/client/components/univer-file-viewer\.tsx",

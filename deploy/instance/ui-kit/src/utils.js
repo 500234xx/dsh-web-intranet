@@ -506,10 +506,29 @@ export function warmSession(_serviceBase = '/services/platform', force = false) 
   return state.inflight;
 }
 
+export function sanitizeServerErrorText(raw) {
+  const text = String(raw || '').trim();
+  if (!text) return '';
+  if (
+    /^(?:<!doctype\s+html|<html[\s>]|<head[\s>]|<body[\s>]|<style[\s>]|<script[\s>]|<!--)/i.test(
+      text,
+    ) ||
+    /<\/html>/i.test(text)
+  ) {
+    return '';
+  }
+  return text.length > 260 ? `${text.slice(0, 260)}…` : text;
+}
+
 function mapApiError(status, payload) {
   const rawErr = payload?.error;
   const code = (typeof rawErr === 'object' && rawErr?.code) || payload?.code || '';
-  const serverMsg = (typeof rawErr === 'object' ? rawErr?.message : rawErr) || payload?.detail || payload?.message || '';
+  const serverMsg = sanitizeServerErrorText(
+    (typeof rawErr === 'object' ? rawErr?.message : rawErr) ||
+      payload?.detail ||
+      payload?.message ||
+      '',
+  );
   if (status === 401) {
     return { code: code || 'unauthorized', message: '登录状态已过期，请重新登录', status };
   }
@@ -570,7 +589,7 @@ export async function platformFetch(serviceBase, path, options = {}) {
       body,
     });
   }
-  const ct = res.headers.get('content-type') || '';
+  const ct = (res.headers.get('content-type') || '').toLowerCase();
   const data = ct.includes('application/json') ? await res.json().catch(() => ({})) : await res.text().catch(() => '');
   if (!res.ok) {
     const mapped = mapApiError(res.status, typeof data === 'object' ? data : { message: data });
@@ -578,6 +597,12 @@ export async function platformFetch(serviceBase, path, options = {}) {
     err.status = mapped.status;
     err.code = mapped.code;
     err.payload = data;
+    throw err;
+  }
+  if (typeof data === 'string' && (!sanitizeServerErrorText(data) && data.trim().startsWith('<'))) {
+    const err = new Error('服务网关返回了非接口页面，请刷新页面后重试');
+    err.status = 502;
+    err.code = 'unexpected_html';
     throw err;
   }
   return data;

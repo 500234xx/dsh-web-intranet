@@ -3,6 +3,7 @@ import {
   applyPresetDefaultEquipment,
   setActiveEquipmentSession,
 } from '../composer/citationBus.js';
+import { resolveActivePresetMeta } from '../defaults.js';
 import { runtimeBus } from '../runtimeBus.js';
 
 export { stripPtcSuffix };
@@ -146,7 +147,10 @@ export async function ensureBlankSessionWithPreset(
   targetPreset = 'standard',
   { timeoutMs = 4000 } = {},
 ) {
-  const basePreset = stripPtcSuffix(targetPreset || 'standard');
+  const rawBase = stripPtcSuffix(targetPreset || 'standard');
+  const basePreset = runtimeBus.loaded
+    ? resolveActivePresetMeta(rawBase, runtimeBus.presets).presetId || 'standard'
+    : rawBase;
   const wantPtc = shouldEnablePtcForPreset(basePreset);
   const effectivePreset = wantPtc ? `${basePreset}--ptc` : basePreset;
   const agentPresets = getAgentPresetsRemote(remote);

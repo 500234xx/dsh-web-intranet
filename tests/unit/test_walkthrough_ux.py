@@ -133,11 +133,12 @@ def test_chinese_default_does_not_override_saved_english():
     assert should({"locale": "zh"}) is False
 
 
-def test_library_open_stays_on_panel_and_marks_readonly_preview():
+def test_library_open_stays_on_panel_and_defaults_direct_edit():
     src = (REPO / "deploy/instance/plugins/dsh-web-library/src/client.jsx").read_text(encoding="utf-8")
     assert "dsh-office-open-mode" in src
     assert "keepPanel" in src
-    assert "readOnly: true, keepPanel: true" in src
+    assert "readOnly: false, keepPanel: true" in src
+    assert "Boolean(inspectActive || options.readOnly === true)" in src
 
 
 def test_tidy_preview_is_invoked_before_confirm():

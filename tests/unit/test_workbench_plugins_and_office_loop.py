@@ -2668,6 +2668,218 @@ srv.close();
     assert res.returncode == 0, f"Node test failed: {res.stderr}\n{res.stdout}"
 
 
+def test_univer_unhydrated_session_resolution_4xx_cooldown_and_retired_presets(tmp_path):
+    """验证未水合历史 sessionId 回退工作空间解析（消除 400 轮询风暴）、.docx/.xlsx 默认直编与 .pptx 页图预览、已退役数字员工折叠归位、OAuth 并发 state 隔离及 start.sh 零僵尸派生。"""
+    import types
+
+    cb = _load_script_module("community_bundles_v4_fix", "deploy/instance/community-bundles.py")
+
+    # 1. 解压真实 dsh-univer-office-0.6.2.tgz 并用 Node 实测未水合 session-... 解析工作空间文件与越界拦截
+    u_extract = tmp_path / "univer_v4"
+    u_extract.mkdir(parents=True)
+    with tarfile.open(REPO_ROOT / "deploy/instance/vendor-plugins/dsh-univer-office-0.6.2.tgz", "r:gz") as tf:
+        if hasattr(tarfile, "data_filter"):
+            tf.extractall(u_extract, filter="data")
+        else:
+            tf.extractall(u_extract)
+    u_dir = u_extract / "package"
+    cb.patch_plugin_jupyterhub_subpath(u_dir, "dsh-univer-office")
+
+    u_host = (u_dir / "lib" / "index.js").read_text("utf-8")
+    u_client = (u_dir / "lib" / "client.js").read_text("utf-8")
+    assert "__uvf4xxCooldown" in u_client
+    assert "rejectedFiles.add(file)" in u_client
+    assert "const isPptxDoc = /\\.pptx$/i.test(rawPathStr);" in u_client
+    assert "const readOnlyPreview = inspectActive;" in u_client
+
+    ws_root = tmp_path / "工作空间"
+    (ws_root / "个人上传与笔记").mkdir(parents=True)
+    (ws_root / "公文与汇报成稿专员").mkdir(parents=True)
+    (ws_root / ".trash").mkdir(parents=True)
+    doc_a = ws_root / "个人上传与笔记" / "渝电小信试运行方案.docx"
+    doc_b = ws_root / "公文与汇报成稿专员" / "周度总结.docx"
+    doc_trash = ws_root / ".trash" / "已删方案.docx"
+    for p in (doc_a, doc_b, doc_trash):
+        p.write_bytes(b"PK\x03\x04fake-docx")
+
+    resolve_start = u_host.index("// === DSH Intranet Office Bridge:")
+    resolve_end = u_host.index("async function stateRoute(")
+    resolve_snippet = u_host[resolve_start:resolve_end]
+
+    uikit_src_dir = (REPO_ROOT / "deploy/instance/ui-kit/src").resolve()
+    utils_raw = (uikit_src_dir / "utils.js").read_text("utf-8")
+    utils_tmp = tmp_path / "utils_test.mjs"
+    utils_tmp.write_text(
+        utils_raw.replace(
+            "import { useEffect, useRef, useState } from 'react';",
+            "const useEffect = () => {}, useRef = () => ({}), useState = () => [];",
+        )
+        .replace("'./generatedStyles.js'", json.dumps((uikit_src_dir / "generatedStyles.js").as_uri()))
+        .replace("'./officeBuffer.js'", json.dumps((uikit_src_dir / "officeBuffer.js").as_uri())),
+        encoding="utf-8",
+    )
+    defaults_src = (REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/defaults.js").read_text("utf-8")
+    defaults_tmp = tmp_path / "defaults_test.mjs"
+    defaults_tmp.write_text(
+        defaults_src.replace("'@dsh-web/ui'", json.dumps(utils_tmp.as_uri())),
+        encoding="utf-8",
+    )
+
+    node_test = tmp_path / "verify_univer_and_presets.mjs"
+    node_test.write_text(
+        f"""
+import assert from "node:assert/strict";
+import {{ createRequire }} from "node:module";
+import path from "node:path";
+import fs from "node:fs/promises";
+const require = createRequire(import.meta.url);
+
+class UniverError extends Error {{
+  constructor(message, code) {{
+    super(message);
+    this.code = code;
+  }}
+}}
+const SessionId = (s) => s;
+const workspacePath = (w) => w;
+const scopeCwd = (s) => (typeof s === "string" ? s : s.cwd);
+function sessionFileScope(session) {{
+  if (!session || !session.header?.cwd) {{
+    throw new UniverError("A live session with a workspace is required.", "SESSION_SCOPE_UNAVAILABLE");
+  }}
+  return session.header.cwd;
+}}
+async function resolveReadableFile(scope, val) {{
+  const root = await fs.realpath(scope);
+  const cand = path.isAbsolute(val) ? path.resolve(val) : path.resolve(root, val);
+  const real = await fs.realpath(cand).catch(() => {{
+    throw new UniverError("path does not exist", "INVALID_FILE_PATH");
+  }});
+  if (!real.startsWith(root + path.sep)) {{
+    throw new UniverError("outside workspace", "SESSION_SCOPE_DENIED");
+  }}
+  return {{ workspace: root, path: real }};
+}}
+
+process.env.DSH_WORKSPACE_DIR = {json.dumps(str(ws_root))};
+{resolve_snippet}
+
+// a) 历史未水合会话（sessions.get 返回 undefined）访问工作空间相对路径 -> 200 OK 解析成功
+const emptySessions = {{ get: () => undefined }};
+const resA = await resolveAuthorizedFile(
+  "个人上传与笔记/渝电小信试运行方案.docx",
+  "session-48ad6994-6a10-40a7-a479-f1acbf501784",
+  emptySessions,
+  resolveReadableFile,
+  () => undefined,
+);
+assert.equal(resA.path, await fs.realpath({json.dumps(str(doc_a))}));
+
+// b) 活跃会话 cwd 在子目录，但打开另一子目录的工作空间相对路径 -> 自动回退工作空间根解析成功
+const subCwdSessions = {{
+  get: () => ({{ header: {{ cwd: {json.dumps(str(ws_root / "公文与汇报成稿专员"))} }} }}),
+}};
+const resB = await resolveAuthorizedFile(
+  "个人上传与笔记/渝电小信试运行方案.docx",
+  "session-live-sub",
+  subCwdSessions,
+  resolveReadableFile,
+  () => undefined,
+);
+assert.equal(resB.path, await fs.realpath({json.dumps(str(doc_a))}));
+
+// c) 越界与回收站路径严格返回 SESSION_SCOPE_DENIED (403)
+await assert.rejects(
+  () => resolveAuthorizedFile(".trash/已删方案.docx", "session-48ad", emptySessions, resolveReadableFile, () => undefined),
+  (err) => err.code === "SESSION_SCOPE_DENIED",
+);
+await assert.rejects(
+  () => resolveAuthorizedFile("../../etc/passwd", "session-48ad", emptySessions, resolveReadableFile, () => undefined),
+  (err) => err.code === "SESSION_SCOPE_DENIED" || err.code === "INVALID_FILE_PATH",
+);
+
+// d) 已退役数字员工 ID 统一折叠为 standard（通用助手），活跃自建与业务应用原生员工原样保留
+const {{ resolveActivePresetMeta, DEFAULT_PRESETS }} = await import({json.dumps(defaults_tmp.as_uri())});
+const activeRoster = [
+  ...DEFAULT_PRESETS,
+  {{ presetId: "custom-grid-helper", title: "电网台账助手", source: "workshop" }},
+  {{ presetId: "audit-specialist", title: "项目审计专员", nativePreset: true, source: "app" }},
+];
+for (const retired of [
+  "doc-publisher",
+  "doc-publisher--ptc",
+  "intranet-mail",
+  "table-reconciler",
+  "spreadsheet-analyst",
+  "meeting-secretary",
+  "slide-designer",
+  "browser-operator",
+  "preset-platform-guide",
+]) {{
+  const folded = resolveActivePresetMeta(retired, activeRoster);
+  assert.equal(folded.presetId, "standard");
+  assert.equal(folded.title, "通用助手");
+}}
+assert.equal(resolveActivePresetMeta("custom-grid-helper--ptc", activeRoster).presetId, "custom-grid-helper");
+assert.equal(resolveActivePresetMeta("audit-specialist", activeRoster).title, "项目审计专员");
+
+// e) sanitizeServerErrorText 过滤 HTML 门户错误页，杜绝 <!DOCTYPE html> 进入 UI 横幅
+const {{ sanitizeServerErrorText }} = await import({json.dumps(utils_tmp.as_uri())});
+assert.equal(sanitizeServerErrorText("<!DOCTYPE html><html lang='zh-CN'><title>访问提示</title></html>"), "");
+assert.equal(sanitizeServerErrorText("服务连接超时，请稍后重试"), "服务连接超时，请稍后重试");
+""",
+        encoding="utf-8",
+    )
+    proc = subprocess.run(
+        ["node", str(node_test)],
+        env={**os.environ, "HTTP_PROXY": "", "HTTPS_PROXY": ""},
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 0, f"Node verification failed:\n{proc.stderr}\n{proc.stdout}"
+
+    # 2. 验证 run-standaloneproxy.py 冷加载并发 state Cookie 独立后缀签发（无入站 Cookie 时亦写 extra_state['cookie_name']）
+    proxy_mod = _load_script_module("run_standaloneproxy_race_test", "deploy/instance/run-standaloneproxy.py")
+    issued_cookies: list[tuple[str, str]] = []
+
+    class _FakeHubAuth:
+        state_cookie_name = "jupyterhub-user-dengjunlin-oauth-state"
+        cookie_path = "/user/dengjunlin/"
+
+        def set_state_cookie(self, handler, next_url=None):
+            return "legacy"
+
+        def generate_state(self, next_url=None, **extra_state):
+            return json.dumps({"next_url": next_url or "", **extra_state})
+
+        def _set_cookie(self, _handler, name, value, **_kwargs):
+            issued_cookies.append((name, value))
+
+        def _clear_cookie(self, *_args, **_kwargs):
+            pass
+
+    fake_auth = _FakeHubAuth()
+    proxy_mod._install_concurrent_safe_state_cookies(fake_auth)
+    empty_handler_a = types.SimpleNamespace(request=types.SimpleNamespace(cookies={}))
+    empty_handler_b = types.SimpleNamespace(request=types.SimpleNamespace(cookies={}))
+    st_a = fake_auth.set_state_cookie(empty_handler_a, next_url="/user/dengjunlin/")
+    st_b = fake_auth.set_state_cookie(empty_handler_b, next_url="/user/dengjunlin/api/ping")
+    assert len(issued_cookies) == 2
+    name_a, _ = issued_cookies[0]
+    name_b, _ = issued_cookies[1]
+    assert name_a.startswith("jupyterhub-user-dengjunlin-oauth-state-")
+    assert name_b.startswith("jupyterhub-user-dengjunlin-oauth-state-")
+    assert name_a != name_b
+    assert json.loads(st_a)["cookie_name"] == name_a
+    assert json.loads(st_b)["cookie_name"] == name_b
+
+    # 3. 验证 start.sh 确保 tini PID 1 托管并对后台子进程执行子 shell 双重派生，杜绝 [python3] <defunct>
+    start_sh = (REPO_ROOT / "deploy/instance/start.sh").read_text("utf-8")
+    assert 'exec tini -g -- "$0" "$@"' in start_sh
+    assert 'wait "$_pre_pid" 2>/dev/null || true' in start_sh
+    subprocess.run(["bash", "-n", str(REPO_ROOT / "deploy/instance/start.sh")], check=True)
+
+
 
 
 

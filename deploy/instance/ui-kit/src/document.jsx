@@ -11,7 +11,8 @@ import { ensureQinghengStyles, getInspectContext, instanceApiUrl } from './utils
 
 export { mountOfficeBuffer, openDocumentSidebar, renderOfficeBufferPages, resolveUniverViewerUrl };
 
-const UNIVER_EXTS = new Set(['.docx', '.xlsx', '.pptx', '.csv', '.tsv', '.univer']);
+const UNIVER_EXTS = new Set(['.docx', '.xlsx', '.csv', '.tsv', '.univer']);
+const PAGE_PREVIEW_EXTS = new Set(['.ofd', '.pdf', '.pptx', '.doc', '.xls', '.ppt']);
 const LEGACY_OFFICE_EXTS = new Set(['.doc', '.xls', '.ppt']);
 const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp']);
 const TEXT_EXTS = new Set([
@@ -50,7 +51,6 @@ export function DocumentSurface({
   sheet = '',
   range = '',
   initialPage = 1,
-  onToggleReadOnly,
   onDirty,
   onSave,
   onError,
@@ -74,11 +74,12 @@ export function DocumentSurface({
     () => extOfPath(bytes ? displayTitle : cleanPath || displayTitle),
     [bytes, cleanPath, displayTitle],
   );
-  const isPagePreviewExt = ext === '.ofd' || ext === '.pdf' || LEGACY_OFFICE_EXTS.has(ext);
+  const isPagePreviewExt = PAGE_PREVIEW_EXTS.has(ext);
   const isUniverBytes = Boolean(bytes && (!ext || UNIVER_EXTS.has(ext)));
 
   const bufferHostRef = useRef(null);
   const pagesContainerRef = useRef(null);
+  const univerHaltedRef = useRef(false);
   const [bufferErr, setBufferErr] = useState('');
 
   const [univerState, setUniverState] = useState(null);
@@ -136,7 +137,9 @@ export function DocumentSurface({
   const fetchWorkspaceUniverState = useCallback(
     async (silent = false) => {
       if (!cleanPath || bytes || !UNIVER_EXTS.has(ext)) return;
+      if (silent && univerHaltedRef.current) return;
       if (!silent) {
+        univerHaltedRef.current = false;
         setUniverErr('');
         setUniverState(null);
         setIframeReady(false);
@@ -152,8 +155,12 @@ export function DocumentSurface({
         });
         const data = await resp.json().catch(() => ({}));
         if (!resp.ok || !data || data.ok === false || !data.viewerUrl) {
+          if (resp.status >= 400 && resp.status < 500) {
+            univerHaltedRef.current = true;
+          }
           throw new Error((data && data.message) || '读取在线办公文档状态失败');
         }
+        univerHaltedRef.current = false;
         setUniverState((prev) => {
           if (
             prev &&
@@ -380,16 +387,6 @@ export function DocumentSurface({
         <div className="q-doc-bar" data-testid="q-doc-status-bar">
           <StatusDot tone={tone} label={statusLabel} />
           <div className="q-doc-bar__actions">
-            {!inspectActive && typeof onToggleReadOnly === 'function' ? (
-              <Button
-                size="sm"
-                variant={effectiveReadOnly ? 'primary' : 'secondary'}
-                onClick={() => onToggleReadOnly(!effectiveReadOnly)}
-                data-testid="q-doc-toggle-edit-btn"
-              >
-                {effectiveReadOnly ? '切换在线编辑' : '切回只读预览'}
-              </Button>
-            ) : null}
             {!effectiveReadOnly ? (
               <Button
                 size="sm"
@@ -444,7 +441,7 @@ export function DocumentSurface({
     );
   }
 
-  if (ext === '.ofd' || ext === '.pdf' || LEGACY_OFFICE_EXTS.has(ext)) {
+  if (isPagePreviewExt) {
     const isLegacy = LEGACY_OFFICE_EXTS.has(ext);
     const targetModernExt = isLegacy ? `${ext}x` : '';
     const statusTone = legacyErr ? 'danger' : ext === '.pdf' ? 'idle' : 'active';
@@ -452,9 +449,11 @@ export function DocumentSurface({
       ? `转换失败：${legacyErr}`
       : ext === '.ofd'
         ? '电子公文 / 数电发票高保真版式预览（保留红头与签章）'
-        : isLegacy
-          ? '旧版 97-2003 原件只读保真预览（原文件零改动防篡改）'
-          : 'PDF 原件高保真版式只读预览';
+        : ext === '.pptx'
+          ? '演示文稿逐页高清版式预览'
+          : isLegacy
+            ? '旧版 97-2003 原件只读保真预览（原文件零改动防篡改）'
+            : 'PDF 原件高保真版式只读预览';
 
     const handleConvert = async () => {
       if (!isLegacy || legacyConvertBusy || inspectActive) return;

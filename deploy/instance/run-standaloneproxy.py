@@ -11,9 +11,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import re
+import secrets
+import time
 from pathlib import Path
 
 
@@ -45,6 +48,52 @@ def _load_or_create_cookie_secret() -> bytes:
         return os.urandom(32)
 
 
+def _install_concurrent_safe_state_cookies(hub_auth) -> None:
+    """确保冷加载首屏多请求并发触发 OAuth 时每次签发独立随机后缀 state Cookie，杜绝同名互相覆盖。"""
+    if hub_auth is None or getattr(hub_auth, "_dsh_concurrent_state_patched", False):
+        return
+    orig_set_state_cookie = getattr(hub_auth, "set_state_cookie", None)
+    if not callable(orig_set_state_cookie):
+        return
+
+    def _set_unique_state_cookie(handler, next_url=None):
+        prefix = f"{hub_auth.state_cookie_name}-"
+        req_cookies = getattr(getattr(handler, "request", None), "cookies", None)
+        if req_cookies:
+            suffixed = [k for k in list(req_cookies.keys()) if k.startswith(prefix)]
+            if len(suffixed) > 12:
+                for stale_name in suffixed[:-12]:
+                    hub_auth._clear_cookie(handler, stale_name, path=hub_auth.cookie_path)
+
+        gen_state = getattr(hub_auth, "generate_state", None)
+        set_cookie_fn = getattr(hub_auth, "_set_cookie", None)
+        if callable(gen_state) and callable(set_cookie_fn):
+            suffix = secrets.token_urlsafe(9).replace("-", "").replace("_", "")[:12] or secrets.token_hex(6)
+            cookie_name = f"{hub_auth.state_cookie_name}-{suffix}"
+            extra_state = {"cookie_name": cookie_name}
+            b64_state = gen_state(next_url, **extra_state)
+            set_cookie_fn(
+                handler,
+                cookie_name,
+                b64_state,
+                expires_days=None,
+                expires=time.time() + 600,
+            )
+            return b64_state
+
+        return orig_set_state_cookie(handler, next_url=next_url)
+
+    hub_auth.set_state_cookie = _set_unique_state_cookie
+    hub_auth._dsh_concurrent_state_patched = True
+
+
+def _safe_local_redirect_url(raw_next: str | None, fallback: str) -> str:
+    val = (raw_next or "").strip()
+    if val and val.startswith("/") and not val.startswith("//") and "\r" not in val and "\n" not in val:
+        return val
+    return fallback
+
+
 def _build_server_class():
     from jupyterhub.services.auth import HubOAuthenticated, HubOAuthCallbackHandler
     from jupyter_server_proxy.standalone.app import StandaloneProxyServer
@@ -52,8 +101,21 @@ def _build_server_class():
     from tornado.log import app_log
     from tornado.web import HTTPError, RedirectHandler
 
+    _inflight_auth_futures: set[asyncio.Future] = set()
+
     class ResilientHubOAuthCallbackHandler(HubOAuthCallbackHandler):
-        """严格验证当前 state 签名 Cookie，仅清除当前已消费项，保护并发请求在途 state。"""
+        """严格验证当前 state 签名 Cookie，仅在匹配或会话已建立时清除当前单条 Cookie，保护并发在途 state。"""
+
+        def _resolve_authenticated_user(self):
+            try:
+                get_user_fn = getattr(self.hub_auth, "get_user", None)
+                if callable(get_user_fn):
+                    user = get_user_fn(self)
+                    if user:
+                        return user
+            except Exception:
+                pass
+            return self.current_user
 
         async def get(self):
             error = self.get_argument("error", False)
@@ -70,21 +132,27 @@ def _build_server_class():
                 raise HTTPError(400, "OAuth state is missing. Try logging in again.")
 
             cookie_name = self.hub_auth.get_state_cookie_name(arg_state)
-            cookie_state = self.get_secure_cookie(cookie_name)
-            if cookie_state:
-                self.hub_auth._clear_cookie(self, cookie_name, path=self.hub_auth.cookie_path)
-            else:
-                if self.current_user:
+            raw_cookie_state = self.get_secure_cookie(cookie_name)
+            cookie_state = (
+                raw_cookie_state.decode("ascii", "replace")
+                if isinstance(raw_cookie_state, bytes)
+                else raw_cookie_state
+            )
+
+            if cookie_state != arg_state:
+                if _inflight_auth_futures:
+                    await asyncio.wait(list(_inflight_auth_futures), timeout=2.5)
+                if self._resolve_authenticated_user():
                     app_log.info("OAuth state already superseded by authenticated session; redirecting.")
-                    self.hub_auth._clear_cookie(self, cookie_name, path=self.hub_auth.cookie_path)
-                    next_url = self.hub_auth.get_next_url(arg_state)
-                    self.redirect(next_url or self.hub_auth.base_url)
+                    if cookie_name != self.hub_auth.state_cookie_name:
+                        self.hub_auth._clear_cookie(self, cookie_name, path=self.hub_auth.cookie_path)
+                    next_url = _safe_local_redirect_url(
+                        self.hub_auth.get_next_url(arg_state),
+                        self.hub_auth.base_url,
+                    )
+                    self.redirect(next_url)
                     return
 
-            if isinstance(cookie_state, bytes):
-                cookie_state = cookie_state.decode("ascii", "replace")
-
-            if arg_state != cookie_state:
                 app_log.warning(
                     "oauth state argument %r != cookie %s=%r",
                     arg_state,
@@ -93,20 +161,32 @@ def _build_server_class():
                 )
                 raise HTTPError(403, "oauth state does not match. Try logging in again.")
 
-            next_url = self.hub_auth.get_next_url(cookie_state)
-            self.hub_auth.clear_oauth_state(cookie_state)
-
-            token = await self.hub_auth.token_for_code(code, sync=False)
-            session_id = self.hub_auth.get_session_id(self)
-            user_model = await self.hub_auth.user_for_token(
-                token, session_id=session_id, sync=False
+            # 仅在 arg_state == cookie_state 校验通过后清除当前单条 state Cookie，绝不提前误删并发回调的同名 Cookie
+            self.hub_auth._clear_cookie(self, cookie_name, path=self.hub_auth.cookie_path)
+            next_url = _safe_local_redirect_url(
+                self.hub_auth.get_next_url(cookie_state),
+                self.hub_auth.base_url,
             )
-            if user_model is None:
-                raise HTTPError(500, "oauth callback failed to identify a user")
 
-            app_log.info("Logged-in user %s", user_model["name"])
-            self.hub_auth.set_cookie(self, token)
-            self.redirect(next_url or self.hub_auth.base_url)
+            loop = asyncio.get_running_loop()
+            done_fut = loop.create_future()
+            _inflight_auth_futures.add(done_fut)
+            try:
+                token = await self.hub_auth.token_for_code(code, sync=False)
+                session_id = self.hub_auth.get_session_id(self)
+                user_model = await self.hub_auth.user_for_token(
+                    token, session_id=session_id, sync=False
+                )
+                if user_model is None:
+                    raise HTTPError(500, "oauth callback failed to identify a user")
+
+                app_log.info("Logged-in user %s", user_model["name"])
+                self.hub_auth.set_cookie(self, token)
+                self.redirect(next_url)
+            finally:
+                if not done_fut.done():
+                    done_fut.set_result(True)
+                _inflight_auth_futures.discard(done_fut)
 
     class StaticManifestHandler(web.RequestHandler):
         """静态直出无敏感信息的 Web Manifest，避免浏览器匿名拉取触发 OAuth/CORS 报错。"""
@@ -184,6 +264,7 @@ def _build_server_class():
             if hub_auth_cls is not None and hasattr(hub_auth_cls, "instance"):
                 hub_auth = hub_auth_cls.instance(config=self.config)
                 hub_auth.cache_max_age = 600
+                _install_concurrent_safe_state_cookies(hub_auth)
 
             base_url = re.escape(self.base_url)
             return web.Application(

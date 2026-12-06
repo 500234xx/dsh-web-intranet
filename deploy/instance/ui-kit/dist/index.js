@@ -875,10 +875,22 @@ function warmSession(_serviceBase = "/services/platform", force = false) {
   })();
   return state.inflight;
 }
+function sanitizeServerErrorText(raw) {
+  const text = String(raw || "").trim();
+  if (!text) return "";
+  if (/^(?:<!doctype\s+html|<html[\s>]|<head[\s>]|<body[\s>]|<style[\s>]|<script[\s>]|<!--)/i.test(
+    text
+  ) || /<\/html>/i.test(text)) {
+    return "";
+  }
+  return text.length > 260 ? `${text.slice(0, 260)}…` : text;
+}
 function mapApiError(status, payload) {
   const rawErr = payload?.error;
   const code = typeof rawErr === "object" && rawErr?.code || payload?.code || "";
-  const serverMsg = (typeof rawErr === "object" ? rawErr?.message : rawErr) || payload?.detail || payload?.message || "";
+  const serverMsg = sanitizeServerErrorText(
+    (typeof rawErr === "object" ? rawErr?.message : rawErr) || payload?.detail || payload?.message || ""
+  );
   if (status === 401) {
     return { code: code || "unauthorized", message: "登录状态已过期，请重新登录", status };
   }
@@ -938,7 +950,7 @@ async function platformFetch(serviceBase, path, options = {}) {
       body
     });
   }
-  const ct = res.headers.get("content-type") || "";
+  const ct = (res.headers.get("content-type") || "").toLowerCase();
   const data = ct.includes("application/json") ? await res.json().catch(() => ({})) : await res.text().catch(() => "");
   if (!res.ok) {
     const mapped = mapApiError(res.status, typeof data === "object" ? data : { message: data });
@@ -946,6 +958,12 @@ async function platformFetch(serviceBase, path, options = {}) {
     err.status = mapped.status;
     err.code = mapped.code;
     err.payload = data;
+    throw err;
+  }
+  if (typeof data === "string" && (!sanitizeServerErrorText(data) && data.trim().startsWith("<"))) {
+    const err = new Error("服务网关返回了非接口页面，请刷新页面后重试");
+    err.status = 502;
+    err.code = "unexpected_html";
     throw err;
   }
   return data;
@@ -2205,7 +2223,8 @@ function PolishDiffView({ originalText = "", suggestedText = "", title = "智能
 // deploy/instance/ui-kit/src/document.jsx
 import React3, { useCallback as useCallback2, useEffect as useEffect3, useMemo as useMemo2, useRef as useRef3, useState as useState3 } from "react";
 import { Fragment as Fragment2, jsx as jsx2, jsxs as jsxs2 } from "react/jsx-runtime";
-var UNIVER_EXTS = /* @__PURE__ */ new Set([".docx", ".xlsx", ".pptx", ".csv", ".tsv", ".univer"]);
+var UNIVER_EXTS = /* @__PURE__ */ new Set([".docx", ".xlsx", ".csv", ".tsv", ".univer"]);
+var PAGE_PREVIEW_EXTS = /* @__PURE__ */ new Set([".ofd", ".pdf", ".pptx", ".doc", ".xls", ".ppt"]);
 var LEGACY_OFFICE_EXTS = /* @__PURE__ */ new Set([".doc", ".xls", ".ppt"]);
 var IMAGE_EXTS = /* @__PURE__ */ new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"]);
 var TEXT_EXTS = /* @__PURE__ */ new Set([
@@ -2240,7 +2259,6 @@ function DocumentSurface({
   sheet = "",
   range = "",
   initialPage = 1,
-  onToggleReadOnly,
   onDirty,
   onSave,
   onError,
@@ -2260,10 +2278,11 @@ function DocumentSurface({
     () => extOfPath(bytes ? displayTitle : cleanPath || displayTitle),
     [bytes, cleanPath, displayTitle]
   );
-  const isPagePreviewExt = ext === ".ofd" || ext === ".pdf" || LEGACY_OFFICE_EXTS.has(ext);
+  const isPagePreviewExt = PAGE_PREVIEW_EXTS.has(ext);
   const isUniverBytes = Boolean(bytes && (!ext || UNIVER_EXTS.has(ext)));
   const bufferHostRef = useRef3(null);
   const pagesContainerRef = useRef3(null);
+  const univerHaltedRef = useRef3(false);
   const [bufferErr, setBufferErr] = useState3("");
   const [univerState, setUniverState] = useState3(null);
   const [univerErr, setUniverErr] = useState3("");
@@ -2313,7 +2332,9 @@ function DocumentSurface({
   const fetchWorkspaceUniverState = useCallback2(
     async (silent = false) => {
       if (!cleanPath || bytes || !UNIVER_EXTS.has(ext)) return;
+      if (silent && univerHaltedRef.current) return;
       if (!silent) {
+        univerHaltedRef.current = false;
         setUniverErr("");
         setUniverState(null);
         setIframeReady(false);
@@ -2329,8 +2350,12 @@ function DocumentSurface({
         });
         const data = await resp.json().catch(() => ({}));
         if (!resp.ok || !data || data.ok === false || !data.viewerUrl) {
+          if (resp.status >= 400 && resp.status < 500) {
+            univerHaltedRef.current = true;
+          }
           throw new Error(data && data.message || "读取在线办公文档状态失败");
         }
+        univerHaltedRef.current = false;
         setUniverState((prev) => {
           if (prev && prev.viewerUrl === data.viewerUrl && prev.officeBridge?.saveStatus === data.officeBridge?.saveStatus && prev.officeBridge?.savedAt === data.officeBridge?.savedAt) {
             return prev;
@@ -2530,16 +2555,6 @@ function DocumentSurface({
       /* @__PURE__ */ jsxs2("div", { className: "q-doc-bar", "data-testid": "q-doc-status-bar", children: [
         /* @__PURE__ */ jsx2(StatusDot, { tone, label: statusLabel }),
         /* @__PURE__ */ jsxs2("div", { className: "q-doc-bar__actions", children: [
-          !inspectActive && typeof onToggleReadOnly === "function" ? /* @__PURE__ */ jsx2(
-            Button,
-            {
-              size: "sm",
-              variant: effectiveReadOnly ? "primary" : "secondary",
-              onClick: () => onToggleReadOnly(!effectiveReadOnly),
-              "data-testid": "q-doc-toggle-edit-btn",
-              children: effectiveReadOnly ? "切换在线编辑" : "切回只读预览"
-            }
-          ) : null,
           !effectiveReadOnly ? /* @__PURE__ */ jsx2(
             Button,
             {
@@ -2594,11 +2609,11 @@ function DocumentSurface({
       ] }) })
     ] });
   }
-  if (ext === ".ofd" || ext === ".pdf" || LEGACY_OFFICE_EXTS.has(ext)) {
+  if (isPagePreviewExt) {
     const isLegacy = LEGACY_OFFICE_EXTS.has(ext);
     const targetModernExt = isLegacy ? `${ext}x` : "";
     const statusTone = legacyErr ? "danger" : ext === ".pdf" ? "idle" : "active";
-    const statusText = legacyErr ? `转换失败：${legacyErr}` : ext === ".ofd" ? "电子公文 / 数电发票高保真版式预览（保留红头与签章）" : isLegacy ? "旧版 97-2003 原件只读保真预览（原文件零改动防篡改）" : "PDF 原件高保真版式只读预览";
+    const statusText = legacyErr ? `转换失败：${legacyErr}` : ext === ".ofd" ? "电子公文 / 数电发票高保真版式预览（保留红头与签章）" : ext === ".pptx" ? "演示文稿逐页高清版式预览" : isLegacy ? "旧版 97-2003 原件只读保真预览（原文件零改动防篡改）" : "PDF 原件高保真版式只读预览";
     const handleConvert = async () => {
       if (!isLegacy || legacyConvertBusy || inspectActive) return;
       setLegacyConvertBusy(true);
@@ -2803,6 +2818,7 @@ export {
   platformFetch,
   renderOfficeBufferPages,
   resolveUniverViewerUrl,
+  sanitizeServerErrorText,
   setInspectContext,
   stripPtcSuffix,
   submitComposerInput,

@@ -1,6 +1,6 @@
 import React, { memo, useEffect, useState } from 'react';
 import { avatarSlot, stripPtcSuffix } from '@dsh-web/ui';
-import { resolveEmployeeChar } from '../defaults.js';
+import { resolveActivePresetMeta, resolveEmployeeChar } from '../defaults.js';
 import { useRuntimeRoster } from '../runtimeBus.js';
 
 function readHeaderSessionState(sessions, sessionId) {
@@ -34,12 +34,7 @@ export const HeaderBadge = memo(function HeaderBadge({ sessionId, sessions }) {
 
   if (!snap.visible) return null;
 
-  const pid = snap.presetId;
-  const meta = presets.find((p) => p.presetId === pid) || {
-    presetId: pid,
-    title: pid === 'standard' ? '通用助手' : pid,
-    roleTitle: '',
-  };
+  const meta = resolveActivePresetMeta(snap.presetId, presets);
   const char = resolveEmployeeChar(meta);
   const slot = avatarSlot(meta.presetId || meta.title || char);
   const tip = [meta.title, meta.roleTitle].filter(Boolean).join(' · ');

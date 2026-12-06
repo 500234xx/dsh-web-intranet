@@ -1835,10 +1835,10 @@ export async function apply(ctx) {
       return { presetId: 'standard', folderName: '通用助手' }
     }
     const rosterHit = presetManager.getRoster().find((m) => m.presetId === basePresetId)
-    const regName =
-      ctx.agentPresets?.definitions?.get?.(basePresetId)?.config?.name ||
-      ctx.agentPresets?.definitions?.get?.(presetId)?.config?.name
-    const rawTitle = rosterHit?.title || regName || '通用助手'
+    if (!rosterHit) {
+      return { presetId: 'standard', folderName: '通用助手' }
+    }
+    const rawTitle = rosterHit.title || '通用助手'
     return {
       presetId: basePresetId,
       folderName: sanitizeEmployeeFolderName(rawTitle),

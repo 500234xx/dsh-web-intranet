@@ -45,7 +45,6 @@ function detectActiveSessionContext(sessions) {
   let sessionId = '';
   let sessionTitle = '';
   let presetId = '';
-  let domPresetTitle = '';
   try {
     const byId = sessions?.list?.getSnapshot?.()?.byId || {};
     const mainActive = Object.values(byId).find(
@@ -80,15 +79,11 @@ function detectActiveSessionContext(sessions) {
       const mapped = presetMap.get(sessionId);
       if (mapped) presetId = stripPtcSuffix(mapped);
     }
-    if (typeof document !== 'undefined') {
+    if (typeof document !== 'undefined' && !presetId) {
       const badge = document.querySelector('[data-active-preset-id]');
       if (badge) {
-        if (!presetId) {
-          const attr = badge.getAttribute('data-active-preset-id');
-          if (attr) presetId = stripPtcSuffix(attr);
-        }
-        const nameEl = badge.querySelector('.q-header-preset__name');
-        domPresetTitle = String((nameEl ? nameEl.textContent : '') || '').trim();
+        const attr = badge.getAttribute('data-active-preset-id');
+        if (attr) presetId = stripPtcSuffix(attr);
       }
     }
   }
@@ -101,20 +96,22 @@ function detectActiveSessionContext(sessions) {
     sessionId,
     sessionTitle,
     presetId: stripPtcSuffix(presetId || 'standard'),
-    domPresetTitle,
   };
 }
 
-function resolveEmployeeDisplayName(presetId, runtimeData, domPresetTitle) {
-  const cleanId = stripPtcSuffix(presetId || 'standard');
+function resolveActiveFeedbackEmployee(presetId, runtimeData) {
+  const cleanId =
+    stripPtcSuffix(presetId || 'standard')
+      .replace(/^preset-/, '')
+      .trim() || 'standard';
   const roster = Array.isArray(runtimeData?.presets || runtimeData?.roster)
     ? runtimeData.presets || runtimeData.roster
     : [];
   const matched = roster.find((p) => p && stripPtcSuffix(p.presetId) === cleanId);
-  if (matched && matched.title) return String(matched.title).trim();
-  if (cleanId === 'standard') return '通用助手';
-  if (domPresetTitle && domPresetTitle !== cleanId) return domPresetTitle;
-  return cleanId;
+  if (matched && matched.title) {
+    return { presetId: stripPtcSuffix(matched.presetId), title: String(matched.title).trim() };
+  }
+  return { presetId: 'standard', title: '通用助手' };
 }
 
 function formatSessionDisplayTitle(sessionId, sessionTitle) {
@@ -139,7 +136,6 @@ function FeedbackModalInner({ open, onClose, sessions }) {
     sessionId: '',
     sessionTitle: '',
     presetId: 'standard',
-    domPresetTitle: '',
   });
   const [runtimeData, setRuntimeData] = useState(() => peekSwrCache(SWR_RUNTIME_KEY) || null);
 
@@ -185,10 +181,11 @@ function FeedbackModalInner({ open, onClose, sessions }) {
     void loadHistory();
   }, [open, sessions, loadHistory]);
 
-  const employeeDisplayName = useMemo(
-    () => resolveEmployeeDisplayName(ctxMeta.presetId, runtimeData, ctxMeta.domPresetTitle),
-    [ctxMeta.presetId, ctxMeta.domPresetTitle, runtimeData],
+  const activeEmployee = useMemo(
+    () => resolveActiveFeedbackEmployee(ctxMeta.presetId, runtimeData),
+    [ctxMeta.presetId, runtimeData],
   );
+  const employeeDisplayName = activeEmployee.title;
   const sessionDisplayTitle = useMemo(
     () => formatSessionDisplayTitle(ctxMeta.sessionId, ctxMeta.sessionTitle),
     [ctxMeta.sessionId, ctxMeta.sessionTitle],
@@ -210,7 +207,7 @@ function FeedbackModalInner({ open, onClose, sessions }) {
         method: 'POST',
         body: {
           session_id: ctxMeta.sessionId || '',
-          preset_id: ctxMeta.presetId || 'standard',
+          preset_id: activeEmployee.presetId || 'standard',
           category,
           content: trimmed,
           error_summary: String(errorSummary || '').trim(),

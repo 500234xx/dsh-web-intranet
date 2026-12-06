@@ -1,5 +1,4 @@
-import { stripPtcSuffix } from '@dsh-web/ui';
-import { resolveEmployeeChar } from '../defaults.js';
+import { resolveActivePresetMeta, resolveEmployeeChar } from '../defaults.js';
 import { runtimeBus } from '../runtimeBus.js';
 import { ensureBlankSessionWithPreset } from '../session/startPresetSession.js';
 
@@ -121,7 +120,8 @@ export function installSidebarEmployeeGrouping(ctx) {
       const sid = key.replace(/^session:/, '');
       const sObj = byId[sid];
       const rawPid = (sObj && sObj.projectionValues && sObj.projectionValues.agentPreset) || 'standard';
-      const pid = stripPtcSuffix(rawPid);
+      const resolvedMeta = resolveActivePresetMeta(rawPid, runtimeBus.presets);
+      const pid = resolvedMeta.presetId || 'standard';
       const ts = Number((sObj && (sObj.updatedAt || sObj.createdAt)) || 0);
       const isBlank = sObj ? Boolean(sObj.blank) : !rowEl.querySelector(':scope > span:nth-child(3)');
       return { rowEl, key, sid, pid, ts, isBlank, origIdx: firstSeenOrder.get(key) || 0 };
@@ -233,10 +233,8 @@ export function installSidebarEmployeeGrouping(ctx) {
       for (const pid of orderedPids) {
         const groupRows = buckets.get(pid) || [];
         const isCollapsed = Boolean(collapsedGroups[pid]);
-        const pMeta = presetTitleMap[pid] || {
-          presetId: pid,
-          title: pid === 'standard' ? '通用助手' : pid,
-        };
+        const pMeta = presetTitleMap[pid] || resolveActivePresetMeta(pid, runtimeBus.presets);
+        const canStartNew = Boolean(presetTitleMap[pid] || pid === 'standard');
         const glyph = resolveEmployeeChar(pMeta);
 
         const hd = document.createElement('div');
@@ -257,24 +255,25 @@ export function installSidebarEmployeeGrouping(ctx) {
 
         const titleSpan = document.createElement('span');
         titleSpan.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
-        titleSpan.textContent = String(pMeta.title || pid);
+        titleSpan.textContent = String(pMeta.title || '通用助手');
 
         leftWrap.appendChild(arrow);
         leftWrap.appendChild(badge);
         leftWrap.appendChild(titleSpan);
 
-        const plusBtn = document.createElement('button');
-        plusBtn.type = 'button';
-        plusBtn.className = 'dsh-emp-group-add';
-        plusBtn.title = `以「${String(pMeta.title || pid)}」发起新对话`;
-        plusBtn.textContent = '+';
-        plusBtn.onclick = (ev) => {
-          ev.stopPropagation();
-          startForEmployee(pid);
-        };
-
         hd.appendChild(leftWrap);
-        hd.appendChild(plusBtn);
+        if (canStartNew) {
+          const plusBtn = document.createElement('button');
+          plusBtn.type = 'button';
+          plusBtn.className = 'dsh-emp-group-add';
+          plusBtn.title = `以「${String(pMeta.title || '通用助手')}」发起新对话`;
+          plusBtn.textContent = '+';
+          plusBtn.onclick = (ev) => {
+            ev.stopPropagation();
+            startForEmployee(pid);
+          };
+          hd.appendChild(plusBtn);
+        }
         hd.onclick = () => {
           collapsedGroups[pid] = !collapsedGroups[pid];
           lastAppliedSig = '';

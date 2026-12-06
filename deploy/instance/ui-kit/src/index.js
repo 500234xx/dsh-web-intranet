@@ -17,6 +17,7 @@ export {
   warmSession,
   installSessionWarmBridge,
   platformFetch,
+  sanitizeServerErrorText,
   fmtTime,
   formatBytes,
   greetingNow,
