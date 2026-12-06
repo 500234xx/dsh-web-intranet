@@ -2798,8 +2798,9 @@ await assert.rejects(
   (err) => err.code === "SESSION_SCOPE_DENIED" || err.code === "INVALID_FILE_PATH",
 );
 
-// d) 已退役数字员工 ID 统一折叠为 standard（通用助手），活跃自建与业务应用原生员工原样保留
-const {{ resolveActivePresetMeta, DEFAULT_PRESETS }} = await import({json.dumps(defaults_tmp.as_uri())});
+// d) 已退役数字员工 ID 统一由 @dsh-web/ui 同源折叠为 standard（通用助手），活跃自建与业务应用原生员工原样保留
+const {{ DEFAULT_PRESETS }} = await import({json.dumps(defaults_tmp.as_uri())});
+const {{ resolveActivePresetMeta, sanitizeServerErrorText }} = await import({json.dumps(utils_tmp.as_uri())});
 const activeRoster = [
   ...DEFAULT_PRESETS,
   {{ presetId: "custom-grid-helper", title: "电网台账助手", source: "workshop" }},
@@ -2819,12 +2820,16 @@ for (const retired of [
   const folded = resolveActivePresetMeta(retired, activeRoster);
   assert.equal(folded.presetId, "standard");
   assert.equal(folded.title, "通用助手");
+  const foldedFromRuntimeObj = resolveActivePresetMeta(retired, {{ presets: activeRoster }});
+  assert.equal(foldedFromRuntimeObj.presetId, "standard");
+  assert.equal(foldedFromRuntimeObj.title, "通用助手");
 }}
 assert.equal(resolveActivePresetMeta("custom-grid-helper--ptc", activeRoster).presetId, "custom-grid-helper");
-assert.equal(resolveActivePresetMeta("audit-specialist", activeRoster).title, "项目审计专员");
+assert.equal(resolveActivePresetMeta("audit-specialist", {{ presets: activeRoster }}).title, "项目审计专员");
+assert.equal(resolveActivePresetMeta("doc-publisher", null).presetId, "standard");
+assert.equal(resolveActivePresetMeta("doc-publisher", null).title, "通用助手");
 
 // e) sanitizeServerErrorText 过滤 HTML 门户错误页，杜绝 <!DOCTYPE html> 进入 UI 横幅
-const {{ sanitizeServerErrorText }} = await import({json.dumps(utils_tmp.as_uri())});
 assert.equal(sanitizeServerErrorText("<!DOCTYPE html><html lang='zh-CN'><title>访问提示</title></html>"), "");
 assert.equal(sanitizeServerErrorText("服务连接超时，请稍后重试"), "服务连接超时，请稍后重试");
 """,
@@ -2873,16 +2878,11 @@ assert.equal(sanitizeServerErrorText("服务连接超时，请稍后重试"), "�
     assert json.loads(st_a)["cookie_name"] == name_a
     assert json.loads(st_b)["cookie_name"] == name_b
 
-    # 3. 验证 start.sh 确保 tini PID 1 托管并对后台子进程执行子 shell 双重派生，杜绝 [python3] <defunct>
+    # 3. 验证 start.sh 确保 tini PID 1 托管并对后台子进程执行子 shell 双重派生，杜绝 [python3] <defunct>；工作坊界面零（PTC）黑话
     start_sh = (REPO_ROOT / "deploy/instance/start.sh").read_text("utf-8")
     assert 'exec tini -g -- "$0" "$@"' in start_sh
     assert 'wait "$_pre_pid" 2>/dev/null || true' in start_sh
     subprocess.run(["bash", "-n", str(REPO_ROOT / "deploy/instance/start.sh")], check=True)
-
-
-
-
-
-
-
+    workshop_editor = (REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/workshop/WorkshopEditorPage.jsx").read_text("utf-8")
+    assert "（PTC）" not in workshop_editor and "(PTC)" not in workshop_editor
 

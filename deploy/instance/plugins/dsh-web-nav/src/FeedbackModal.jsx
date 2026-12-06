@@ -13,6 +13,7 @@ import {
   instanceApiUrl,
   peekSwrCache,
   platformFetch,
+  resolveActivePresetMeta,
   stripPtcSuffix,
   swrFetch,
   useToast,
@@ -99,21 +100,6 @@ function detectActiveSessionContext(sessions) {
   };
 }
 
-function resolveActiveFeedbackEmployee(presetId, runtimeData) {
-  const cleanId =
-    stripPtcSuffix(presetId || 'standard')
-      .replace(/^preset-/, '')
-      .trim() || 'standard';
-  const roster = Array.isArray(runtimeData?.presets || runtimeData?.roster)
-    ? runtimeData.presets || runtimeData.roster
-    : [];
-  const matched = roster.find((p) => p && stripPtcSuffix(p.presetId) === cleanId);
-  if (matched && matched.title) {
-    return { presetId: stripPtcSuffix(matched.presetId), title: String(matched.title).trim() };
-  }
-  return { presetId: 'standard', title: '通用助手' };
-}
-
 function formatSessionDisplayTitle(sessionId, sessionTitle) {
   const cleanTitle = String(sessionTitle || '').trim();
   if (cleanTitle && !isRawSessionId(cleanTitle)) {
@@ -182,7 +168,7 @@ function FeedbackModalInner({ open, onClose, sessions }) {
   }, [open, sessions, loadHistory]);
 
   const activeEmployee = useMemo(
-    () => resolveActiveFeedbackEmployee(ctxMeta.presetId, runtimeData),
+    () => resolveActivePresetMeta(ctxMeta.presetId, runtimeData),
     [ctxMeta.presetId, runtimeData],
   );
   const employeeDisplayName = activeEmployee.title;

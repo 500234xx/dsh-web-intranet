@@ -1,6 +1,6 @@
 import React, { memo, useEffect, useState } from 'react';
-import { avatarSlot, stripPtcSuffix } from '@dsh-web/ui';
-import { resolveActivePresetMeta, resolveEmployeeChar } from '../defaults.js';
+import { avatarSlot, resolveActivePresetMeta, stripPtcSuffix } from '@dsh-web/ui';
+import { resolveEmployeeChar } from '../defaults.js';
 import { useRuntimeRoster } from '../runtimeBus.js';
 
 function readHeaderSessionState(sessions, sessionId) {

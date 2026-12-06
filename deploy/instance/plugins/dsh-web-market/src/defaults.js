@@ -48,26 +48,6 @@ export function resolveCapabilityChar(rawTitle, fallback = '能') {
   return s.slice(0, 1) || fallback;
 }
 
-export function resolveActivePresetMeta(rawPresetId, activePresets = DEFAULT_PRESETS) {
-  const cleanId =
-    stripPtcSuffix(rawPresetId || 'standard')
-      .replace(/^preset-/, '')
-      .trim() || 'standard';
-  const list = Array.isArray(activePresets) && activePresets.length > 0 ? activePresets : DEFAULT_PRESETS;
-  const matched = list.find((p) => p && stripPtcSuffix(p.presetId) === cleanId);
-  if (matched) return matched;
-  const std = list.find((p) => p && stripPtcSuffix(p.presetId) === 'standard') || DEFAULT_PRESETS[0];
-  return (
-    std || {
-      presetId: 'standard',
-      title: '通用助手',
-      avatar: '通',
-      avatarChar: '通',
-      roleTitle: '',
-    }
-  );
-}
-
 export function resolveEmployeeChar(meta) {
   if (!meta) return '通';
   const pid = meta.presetId ? stripPtcSuffix(meta.presetId) : '';

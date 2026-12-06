@@ -6,6 +6,7 @@ export {
   useHostTheme,
   getChartTokens,
   stripPtcSuffix,
+  resolveActivePresetMeta,
   copyToClipboard,
   expectedUrlUser,
   getInspectContext,

@@ -316,7 +316,7 @@ export async function mountOfficeBuffer(
 }
 
 /**
- * 将 .pdf / .ofd / .doc / .xls / .ppt 原始字节流提交至宿主瞬态页图渲染接口，返回免 PDFium 高清 PNG 页图列表与 URL 构造器。
+ * 将 .pdf / .ofd / .pptx / .doc / .xls / .ppt 原始字节流提交至宿主瞬态页图渲染接口，返回免 PDFium 高清 PNG 页图列表与 URL 构造器。
  */
 export async function renderOfficeBufferPages(
   bytes,

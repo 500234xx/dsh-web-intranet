@@ -901,7 +901,7 @@ export function WorkshopEditorPage({
               >
                 <div>
                   <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--q-text-1)' }}>
-                    启用编程式并发工具加速（PTC）
+                    启用编程式并发工具加速
                   </div>
                   <div className="q-subtle">
                     开启后可在单轮内并发编排多步文档核对与数据计算，显著提速批量办公任务
@@ -909,7 +909,7 @@ export function WorkshopEditorPage({
                 </div>
                 <Switch
                   checked={ptcEnabled}
-                  label="启用编程式并发工具加速（PTC）"
+                  label="启用编程式并发工具加速"
                   testId="ws-ptc-switch"
                   onChange={setPtcEnabled}
                 />

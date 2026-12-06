@@ -599,6 +599,34 @@ function getChartTokens(theme = "light") {
 function stripPtcSuffix(presetId) {
   return String(presetId || "standard").replace(/--ptc$/, "") || "standard";
 }
+var FALLBACK_STANDARD_PRESET = Object.freeze({
+  presetId: "standard",
+  title: "通用助手",
+  avatar: "通",
+  avatarChar: "通",
+  roleTitle: ""
+});
+function resolveActivePresetMeta(rawPresetId, activePresets = []) {
+  const cleanId = stripPtcSuffix(rawPresetId || "standard").replace(/^preset-/, "").trim() || "standard";
+  const list = Array.isArray(activePresets) ? activePresets : Array.isArray(activePresets?.presets || activePresets?.roster) ? activePresets.presets || activePresets.roster : [];
+  const matched = list.find((p) => p && stripPtcSuffix(p.presetId) === cleanId);
+  if (matched) {
+    return {
+      ...matched,
+      presetId: stripPtcSuffix(matched.presetId),
+      title: String(matched.title || "通用助手").trim() || "通用助手"
+    };
+  }
+  const std = list.find((p) => p && stripPtcSuffix(p.presetId) === "standard");
+  if (std) {
+    return {
+      ...std,
+      presetId: "standard",
+      title: String(std.title || "通用助手").trim() || "通用助手"
+    };
+  }
+  return FALLBACK_STANDARD_PRESET;
+}
 async function copyToClipboard(text) {
   const value = String(text || "");
   if (!value) return false;
@@ -2817,6 +2845,7 @@ export {
   peekSwrCache,
   platformFetch,
   renderOfficeBufferPages,
+  resolveActivePresetMeta,
   resolveUniverViewerUrl,
   sanitizeServerErrorText,
   setInspectContext,

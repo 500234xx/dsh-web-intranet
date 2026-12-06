@@ -1,12 +1,9 @@
-import { stripPtcSuffix } from '@dsh-web/ui';
+import { resolveActivePresetMeta, stripPtcSuffix } from '@dsh-web/ui';
 import {
   applyPresetDefaultEquipment,
   setActiveEquipmentSession,
 } from '../composer/citationBus.js';
-import { resolveActivePresetMeta } from '../defaults.js';
 import { runtimeBus } from '../runtimeBus.js';
-
-export { stripPtcSuffix };
 
 export function getCurrentModelMode() {
   if (typeof globalThis !== 'undefined' && globalThis.__dshModelMode === 'thinking') {

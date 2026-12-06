@@ -607,6 +607,13 @@ function useHostTheme() {
   }, []);
   return theme;
 }
+var FALLBACK_STANDARD_PRESET = Object.freeze({
+  presetId: "standard",
+  title: "通用助手",
+  avatar: "通",
+  avatarChar: "通",
+  roleTitle: ""
+});
 function expectedUrlUser() {
   if (typeof location === "undefined") return "";
   const m = location.pathname.match(/^\/user\/([^/]+)(?:\/|$)/);

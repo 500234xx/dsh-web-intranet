@@ -288,6 +288,13 @@ function useHostTheme() {
   }, []);
   return theme;
 }
+var FALLBACK_STANDARD_PRESET = Object.freeze({
+  presetId: "standard",
+  title: "通用助手",
+  avatar: "通",
+  avatarChar: "通",
+  roleTitle: ""
+});
 function fmtTime(val, { dateOnly = false } = {}) {
   if (!val) return "—";
   const raw = String(val).trim();

@@ -1,4 +1,5 @@
-import { resolveActivePresetMeta, resolveEmployeeChar } from '../defaults.js';
+import { resolveActivePresetMeta } from '@dsh-web/ui';
+import { resolveEmployeeChar } from '../defaults.js';
 import { runtimeBus } from '../runtimeBus.js';
 import { ensureBlankSessionWithPreset } from '../session/startPresetSession.js';
 

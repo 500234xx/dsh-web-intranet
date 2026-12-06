@@ -97,6 +97,7 @@ __export(src_exports, {
   peekSwrCache: () => peekSwrCache,
   platformFetch: () => platformFetch,
   renderOfficeBufferPages: () => renderOfficeBufferPages,
+  resolveActivePresetMeta: () => resolveActivePresetMeta,
   resolveUniverViewerUrl: () => resolveUniverViewerUrl,
   sanitizeServerErrorText: () => sanitizeServerErrorText,
   setInspectContext: () => setInspectContext,
@@ -712,6 +713,34 @@ function getChartTokens(theme = "light") {
 }
 function stripPtcSuffix(presetId) {
   return String(presetId || "standard").replace(/--ptc$/, "") || "standard";
+}
+var FALLBACK_STANDARD_PRESET = Object.freeze({
+  presetId: "standard",
+  title: "通用助手",
+  avatar: "通",
+  avatarChar: "通",
+  roleTitle: ""
+});
+function resolveActivePresetMeta(rawPresetId, activePresets = []) {
+  const cleanId = stripPtcSuffix(rawPresetId || "standard").replace(/^preset-/, "").trim() || "standard";
+  const list = Array.isArray(activePresets) ? activePresets : Array.isArray(activePresets?.presets || activePresets?.roster) ? activePresets.presets || activePresets.roster : [];
+  const matched = list.find((p) => p && stripPtcSuffix(p.presetId) === cleanId);
+  if (matched) {
+    return {
+      ...matched,
+      presetId: stripPtcSuffix(matched.presetId),
+      title: String(matched.title || "通用助手").trim() || "通用助手"
+    };
+  }
+  const std = list.find((p) => p && stripPtcSuffix(p.presetId) === "standard");
+  if (std) {
+    return {
+      ...std,
+      presetId: "standard",
+      title: String(std.title || "通用助手").trim() || "通用助手"
+    };
+  }
+  return FALLBACK_STANDARD_PRESET;
 }
 async function copyToClipboard(text) {
   const value = String(text || "");
@@ -2929,20 +2958,6 @@ function resolveCapabilityChar(rawTitle, fallback = "能") {
   const alpha = s.match(/[A-Za-z]/);
   if (alpha) return alpha[0].toUpperCase();
   return s.slice(0, 1) || fallback;
-}
-function resolveActivePresetMeta(rawPresetId, activePresets = DEFAULT_PRESETS) {
-  const cleanId = stripPtcSuffix(rawPresetId || "standard").replace(/^preset-/, "").trim() || "standard";
-  const list = Array.isArray(activePresets) && activePresets.length > 0 ? activePresets : DEFAULT_PRESETS;
-  const matched = list.find((p) => p && stripPtcSuffix(p.presetId) === cleanId);
-  if (matched) return matched;
-  const std = list.find((p) => p && stripPtcSuffix(p.presetId) === "standard") || DEFAULT_PRESETS[0];
-  return std || {
-    presetId: "standard",
-    title: "通用助手",
-    avatar: "通",
-    avatarChar: "通",
-    roleTitle: ""
-  };
 }
 function resolveEmployeeChar(meta) {
   if (!meta) return "通";
@@ -9247,14 +9262,14 @@ function WorkshopEditorPage({
               },
               children: [
                 /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { style: { fontSize: 13, fontWeight: 500, color: "var(--q-text-1)" }, children: "启用编程式并发工具加速（PTC）" }),
+                  /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { style: { fontSize: 13, fontWeight: 500, color: "var(--q-text-1)" }, children: "启用编程式并发工具加速" }),
                   /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { className: "q-subtle", children: "开启后可在单轮内并发编排多步文档核对与数据计算，显著提速批量办公任务" })
                 ] }),
                 /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
                   Switch,
                   {
                     checked: ptcEnabled,
-                    label: "启用编程式并发工具加速（PTC）",
+                    label: "启用编程式并发工具加速",
                     testId: "ws-ptc-switch",
                     onChange: setPtcEnabled
                   }

@@ -297,6 +297,34 @@ function useHostTheme() {
 function stripPtcSuffix(presetId) {
   return String(presetId || "standard").replace(/--ptc$/, "") || "standard";
 }
+var FALLBACK_STANDARD_PRESET = Object.freeze({
+  presetId: "standard",
+  title: "通用助手",
+  avatar: "通",
+  avatarChar: "通",
+  roleTitle: ""
+});
+function resolveActivePresetMeta(rawPresetId, activePresets = []) {
+  const cleanId = stripPtcSuffix(rawPresetId || "standard").replace(/^preset-/, "").trim() || "standard";
+  const list = Array.isArray(activePresets) ? activePresets : Array.isArray(activePresets?.presets || activePresets?.roster) ? activePresets.presets || activePresets.roster : [];
+  const matched = list.find((p) => p && stripPtcSuffix(p.presetId) === cleanId);
+  if (matched) {
+    return {
+      ...matched,
+      presetId: stripPtcSuffix(matched.presetId),
+      title: String(matched.title || "通用助手").trim() || "通用助手"
+    };
+  }
+  const std = list.find((p) => p && stripPtcSuffix(p.presetId) === "standard");
+  if (std) {
+    return {
+      ...std,
+      presetId: "standard",
+      title: String(std.title || "通用助手").trim() || "通用助手"
+    };
+  }
+  return FALLBACK_STANDARD_PRESET;
+}
 var INSPECT_STORAGE_KEYS = [
   "dsh.inspect.active",
   "dsh.inspect.owner",
@@ -2108,15 +2136,6 @@ function detectActiveSessionContext(sessions) {
     presetId: stripPtcSuffix(presetId || "standard")
   };
 }
-function resolveActiveFeedbackEmployee(presetId, runtimeData) {
-  const cleanId = stripPtcSuffix(presetId || "standard").replace(/^preset-/, "").trim() || "standard";
-  const roster = Array.isArray(runtimeData?.presets || runtimeData?.roster) ? runtimeData.presets || runtimeData.roster : [];
-  const matched = roster.find((p) => p && stripPtcSuffix(p.presetId) === cleanId);
-  if (matched && matched.title) {
-    return { presetId: stripPtcSuffix(matched.presetId), title: String(matched.title).trim() };
-  }
-  return { presetId: "standard", title: "通用助手" };
-}
 function formatSessionDisplayTitle(sessionId, sessionTitle) {
   const cleanTitle = String(sessionTitle || "").trim();
   if (cleanTitle && !isRawSessionId(cleanTitle)) {
@@ -2178,7 +2197,7 @@ function FeedbackModalInner({ open, onClose, sessions }) {
     void loadHistory();
   }, [open, sessions, loadHistory]);
   const activeEmployee = (0, import_react9.useMemo)(
-    () => resolveActiveFeedbackEmployee(ctxMeta.presetId, runtimeData),
+    () => resolveActivePresetMeta(ctxMeta.presetId, runtimeData),
     [ctxMeta.presetId, runtimeData]
   );
   const employeeDisplayName = activeEmployee.title;
