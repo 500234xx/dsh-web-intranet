@@ -119,8 +119,9 @@ def test_public_config_from_env(admin):
 
 
 def test_toolbox_roundtrip(admin):
-    """工具箱管理面（ADR 0001）：tgz 上架只进目录、个人可声明安装与卸载、下架彻底清目录与声明。
-    suite 已砍（三类白名单），MCP 上架即探测。"""
+    """工具箱管理面：技能/MCP 走在线可视化配置（/api/admin/catalog/visual），
+    .tgz 上传口（/api/admin/catalog）严守原生插件/业务应用（kind='plugin'）边界；
+    个人可切换启用偏好、下架彻底清目录与声明。"""
     import io
     import json as _json
     import tarfile
@@ -135,16 +136,23 @@ def test_toolbox_roundtrip(admin):
         return buf.getvalue()
 
     pkg = f"e2e-tbx-{uuid.uuid4().hex[:5]}"
-    manifest = {
-        "name": pkg, "version": "0.1.0", "description": "e2e 工具箱用例",
-        "dsh": {"kind": "skill", "title": "工具箱测试技能"},
-    }
-    r = admin.post(f"{ADMIN_API}/catalog", data=pack(manifest),
-                   headers={"content-type": "application/octet-stream"},
-                   timeout=30)
+    r = admin.post(
+        f"{ADMIN_API}/catalog/visual",
+        json={
+            "category": "skill",
+            "item": pkg,
+            "title": "工具箱测试技能",
+            "description": "e2e 工具箱用例",
+            "skill_md": "---\nname: e2e-tbx\n---\n\n# 工具箱测试技能\ne2e 自动化验证技能。\n",
+            "default_enabled": False,
+            "visibility_mode": "public",
+        },
+        timeout=30,
+    )
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["name"] == pkg and body["kind"] == "skill"
+    assert body.get("ok") is True
+    assert body["item"]["item"] == pkg and body["item"]["kind"] == "skill"
 
     items = admin.get(f"{ADMIN_API}/catalog", timeout=20).json()["items"]
     row = next((i for i in items if i["item"] == pkg), None)
@@ -164,39 +172,53 @@ def test_toolbox_roundtrip(admin):
     idx = admin.get(f"{ORIGIN}/services/platform/plugin-index.json", timeout=15).json()
     assert next(i for i in idx["plugins"] if i["name"] == pkg)["mine"] is False
 
-    # O3：suite 已砍——白名单外一律 400
-    for bad_kind in ("suite", "library"):
-        bad = dict(manifest)
-        bad["dsh"] = {"kind": bad_kind}
+    # .tgz 通道严守边界：非 plugin（含 skill/mcp/suite/library）一律 400
+    for bad_kind in ("skill", "mcp", "suite", "library"):
+        bad = {
+            "name": f"e2e-bad-{bad_kind}-{uuid.uuid4().hex[:4]}",
+            "version": "0.1.0",
+            "dsh": {"kind": bad_kind},
+        }
         r = admin.post(f"{ADMIN_API}/catalog", data=pack(bad),
                        headers={"content-type": "application/octet-stream"},
                        timeout=15)
-        assert r.status_code == 400, bad_kind
+        assert r.status_code == 400, (bad_kind, r.text)
 
-    # O3：MCP 上架即校验——transport 是注册入口必填字段，缺失 400 人话
-    no_tr = f"e2e-mcp-{uuid.uuid4().hex[:5]}"
-    bad_tr = {
-        "name": no_tr, "version": "0.1.0",
-        "dsh": {"kind": "mcp", "title": "缺 transport 用例",
-                "mcp": {"url": "http://hub:8081/hub/api"}},
-    }
-    r = admin.post(f"{ADMIN_API}/catalog", data=pack(bad_tr),
-                   headers={"content-type": "application/octet-stream"},
-                   timeout=30)
-    assert r.status_code == 400 and "transport" in r.json()["error"], r.text
+    # MCP 可视化登记安全护栏：不支持协议/stdio 400、核心内部组件 SSRF 403
+    r = admin.post(
+        f"{ADMIN_API}/catalog/visual",
+        json={
+            "category": "mcp",
+            "item": f"e2e-mcp-{uuid.uuid4().hex[:5]}",
+            "title": "非法协议用例",
+            "transport": "websocket",
+            "url": "http://example.invalid/mcp",
+        },
+        timeout=15,
+    )
+    assert r.status_code == 400 and "协议" in r.json().get("error", ""), r.text
 
-    # O3：MCP 上架即探测——清单里的服务地址不可达即拒收
-    mcp_pkg = f"e2e-mcp-{uuid.uuid4().hex[:5]}"
-    mcp = {
-        "name": mcp_pkg, "version": "0.1.0",
-        "dsh": {"kind": "mcp", "title": "探测用例",
-                "mcp": {"transport": "streamable-http",
-                        "url": "http://no-such-host-e2e:1/mcp"}},
-    }
-    r = admin.post(f"{ADMIN_API}/catalog", data=pack(mcp),
-                   headers={"content-type": "application/octet-stream"},
-                   timeout=30)
-    assert r.status_code == 400 and "不可达" in r.json()["error"], r.text
+    r = admin.post(
+        f"{ADMIN_API}/catalog/visual",
+        json={
+            "category": "mcp",
+            "item": f"e2e-mcp-{uuid.uuid4().hex[:5]}",
+            "title": "核心内网 SSRF 用例",
+            "transport": "streamable-http",
+            "url": "http://hub:8081/hub/api",
+        },
+        timeout=15,
+    )
+    assert r.status_code == 403 and "禁止" in r.json().get("error", ""), r.text
+
+    # MCP 在线拨测：不可达或未在白名单的远程地址明确拒收（403/502）
+    r = admin.post(
+        f"{ADMIN_API}/catalog/test-mcp",
+        json={"url": "http://no-such-host-e2e:1/mcp"},
+        timeout=30,
+    )
+    err_msg = r.json().get("error", "")
+    assert r.status_code in (403, 502) and ("白名单" in err_msg or "失败" in err_msg), (r.status_code, r.text)
 
     # 下架撤目录 + 清空全体用户的启用声明（audit 的 plugin_unpublish 带 kind）
     r = admin.delete(f"{ADMIN_API}/catalog/{pkg}", timeout=30)

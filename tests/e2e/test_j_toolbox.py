@@ -7,9 +7,6 @@
   「工具箱」、青衡「能力广场 / 我的工坊」双页签、分类筛选含「技能」、无「添加插件」
 - 技能卡片热启停闭环（catalog-card-* / catalog-switch-*）：未启用 → 开启 → 已开启 → 关闭
 """
-import io
-import json
-import tarfile
 import uuid
 
 import pytest
@@ -58,28 +55,26 @@ def test_instance_restart_endpoint(stack):
 
 
 def test_toolbox_full_page(stack):
-    """工具箱整页三态闭环（浏览器级）：上架一个真技能包走完
-    未安装 → 待重启生效 → 重启后已安装 → 卸载回未安装侧。"""
+    """工具箱整页三态闭环（浏览器级）：经在线可视化接口上架技能并验证热启停与下架清场。"""
     s = _platform_session()
     name = f"e2e-tbx-skill-{uuid.uuid4().hex[:5]}"
 
-    buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
-        manifest = {
-            "name": name, "version": "0.1.0", "description": "e2e 整页用例",
-            "dsh": {"kind": "skill", "title": "整页三态测试技能"},
-        }
-        for path, payload in (
-            ("package/package.json", json.dumps(manifest).encode()),
-            ("package/SKILL.md",
-             ("---\nname: e2e-tbx-skill\n---\n\n# e2e 整页测试技能\n"
-              "占位技能：仅验证工具箱声明装载链路。\n").encode()),
-        ):
-            info = tarfile.TarInfo(path)
-            info.size = len(payload)
-            tf.addfile(info, io.BytesIO(payload))
-    r = s.post(f"{ADMIN_API}/catalog", data=buf.getvalue(),
-               headers={"content-type": "application/octet-stream"}, timeout=30)
+    r = s.post(
+        f"{ADMIN_API}/catalog/visual",
+        json={
+            "category": "skill",
+            "item": name,
+            "title": "整页三态测试技能",
+            "description": "e2e 整页用例",
+            "skill_md": (
+                "---\nname: e2e-tbx-skill\n---\n\n# e2e 整页测试技能\n"
+                "占位技能：仅验证工具箱声明装载链路。\n"
+            ),
+            "default_enabled": False,
+            "visibility_mode": "public",
+        },
+        timeout=30,
+    )
     assert r.status_code == 200, r.text
 
     with sync_playwright() as pw:

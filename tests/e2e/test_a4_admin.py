@@ -260,17 +260,79 @@ def test_admin_resets_password(managed):
     s, _ = login(user_d, USER_C_PW2)
 
 
-def test_admin_cannot_open_other_users_dsh(managed):
+def test_cross_user_isolation_and_admin_readonly_inspect(managed):
+    """跨账号隔离与 ADR 0009 管理员只读巡检护栏：
+    - 普通非管理员跨人访问他人实例或调启停接口一律 403/404；
+    - platform-admin 可经 front-proxy 服务端只读护栏进入他人实例查看原生轨迹，
+      写删/内网凭据/终端/Univer 保存一律 403 inspect_readonly 并记录 admin_inspect_instance 审计。
+    """
     su, _ = login(USER_C, USER_C_PW)
     wait_spawned(su, USER_C)   # 用本人会话把实例跑起来
+    open_dsh(su, USER_C)
+
     sa, _ = login(ADMIN, ADMIN_PW)
+    user_e = f"usere{uuid.uuid4().hex[:5]}"
+    assert create_via_admin_page(sa, user_e, USER_C_PW).status_code == 200
+    se, _ = login(user_e, USER_C_PW)
+    # 普通非管理员绝不可跨人访问他人实例，也不能代管他人实例生命周期
+    r = se.get(f"{ORIGIN}/user/{USER_C}/", timeout=15, allow_redirects=True)
+    assert r.status_code in (403, 404), f"普通用户跨人访问应被拒: {r.status_code} {r.url}"
+    r = se.post(
+        f"{ORIGIN}/hub/api/users/{USER_C}/servers/",
+        headers={"X-XSRFToken": xsrf_of(se)},
+        timeout=15,
+    )
+    assert r.status_code in (403, 404), f"普通用户跨人启停应被拒: {r.status_code}"
+
+    # ADR 0009：platform-admin 经服务端只读护栏进入他人实例，inspect_mode=True
     r = sa.get(f"{ORIGIN}/user/{USER_C}/", timeout=15, allow_redirects=True)
-    assert r.status_code in (403, 404)
-    # 也不能代管他人实例生命周期（没有 admin:servers；
-    # JupyterHub 对无权资源回 404 不暴露存在性）
-    r = sa.post(f"{ORIGIN}/hub/api/users/{USER_C}/servers/",
-                headers={"X-XSRFToken": xsrf_of(sa)}, timeout=15)
-    assert r.status_code in (403, 404)
+    assert r.status_code == 200, f"管理员只读巡检进入失败: {r.status_code} {r.url}"
+    st = sa.get(f"{ORIGIN}/user/{USER_C}/api/dsh-web-inspect/status", timeout=15)
+    assert st.status_code == 200, st.text
+    st_body = st.json()
+    assert st_body.get("inspect_mode") is True, st_body
+    assert st_body.get("owner") == USER_C and st_body.get("inspector") == ADMIN, st_body
+
+    # 服务端只读护栏硬拦截：工作区写删、内网凭据、终端、Univer 保存全部 403 inspect_readonly
+    for method, path, expected_reason in (
+        ("POST", "api/dsh-web-library/mkdir", "workspace_write_disabled_in_inspect_mode"),
+        ("GET", "api/dsh-sgcc-sso/status", "sso_credentials_disabled_in_inspect_mode"),
+        ("GET", "api/terminal", "terminal_disabled_in_inspect_mode"),
+        ("POST", "univer-api/office-save", "univer_write_disabled_in_inspect_mode"),
+    ):
+        rr = sa.request(
+            method,
+            f"{ORIGIN}/user/{USER_C}/{path}",
+            json={} if method == "POST" else None,
+            timeout=15,
+        )
+        assert rr.status_code == 403, (
+            f"{method} /{path} 应被只读巡检护栏 403 拦截: {rr.status_code} {rr.text[:200]}"
+        )
+        err_body = rr.json()
+        assert err_body.get("code") == "inspect_readonly", err_body
+        assert err_body.get("reason") == expected_reason, err_body
+
+    # 巡检进入异步上报 admin_inspect_instance 审计流水
+    r_pf = sa.get(f"{ORIGIN}/services/platform/oauth_login", timeout=30, allow_redirects=True)
+    assert r_pf.status_code != 401, f"平台会话没拿到: {r_pf.status_code} {r_pf.url}"
+    deadline = time.time() + 10
+    found_audit = False
+    while time.time() < deadline:
+        ev = sa.get(
+            f"{ORIGIN}/services/platform/api/admin/audit?action=admin_inspect_instance&limit=20",
+            timeout=15,
+        ).json().get("events", [])
+        if any(
+            e.get("actor") == ADMIN
+            and e.get("target") == USER_C
+            and (e.get("detail") or {}).get("read_only") is True
+            for e in ev
+        ):
+            found_audit = True
+            break
+        time.sleep(0.5)
+    assert found_audit, f"未记录 {ADMIN} 只读巡检 {USER_C} 的 admin_inspect_instance 审计"
 
 
 def test_admin_cannot_unauthorize_self():

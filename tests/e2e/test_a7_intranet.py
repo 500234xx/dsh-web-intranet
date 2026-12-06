@@ -101,9 +101,10 @@ def test_patch_carries_first_run_suppression(stack):
     assert json.loads(conf_raw)["welcome_notice_version"] == "2026-09-28.1"
     disabled = {e["id"] for e in patch if e.get("disabled") is True}
     for must in ("deepseek-account", "web-search-deepseek", "otel",
-                 "session-log-deepseek", "ui-model-selection"):
+                 "session-log-deepseek", "ui-model-selection",
+                 "ui-message-feedback", "message-feedback", "command-feedback"):
         assert must in disabled, f"{must} 未在补丁里禁用"
-    for restored in ("schedule", "message-feedback"):
+    for restored in ("schedule",):
         assert restored not in disabled, f"{restored} 仍被禁用"
     for taken_over in ("ui-plugin-manager", "ui-plugin-market", "ui-settings-general"):
         assert taken_over in disabled, f"{taken_over} 未禁用"
