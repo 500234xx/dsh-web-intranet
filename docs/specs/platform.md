@@ -25,7 +25,7 @@
 ### 2. 单一清晰功能动线、全能「通用助手」、统一「语音」入口与贴心交互
 
 - **五维单一清晰动线（严禁多处入口交叉重复、严禁底座编造虚拟业务专员）**：
-  - **日常通用办公唯一归口「通用助手」**：底座默认仅暴露全能 **「通用助手」（`standard`）**（直接统揽全套通用文档/表格/PPT/PDF/统计图/语音转写纪要/多模态网关/内网邮箱与受控网页能力）及默认关闭的研发用 **`preset-cordis`（「DSH 扩展开发助手」）**，彻底下线编造的采购合同审校、预算对账、门户采编、公文分身、邮件分身等虚拟专员；真实业务数字员工（如「项目审计专员」）仅随已授权业务应用包挂载，结构化台账类系统（如「督办」）仅挂左侧独立业务应用工作台、不在对话区重复塞分身专员；
+  - **日常通用办公唯一归口「通用助手」**：底座默认仅暴露全能 **「通用助手」（`standard`）**（直接统揽全套通用文档/表格/PPT/PDF/统计图/语音转写纪要/多模态网关/内网邮箱与受控网页能力；历史会话中已退役的旧预设 ID 自动折叠归入「通用助手」，不渲染英文组头或无效新建按钮）及默认关闭的研发用 **`preset-cordis`（「DSH 扩展开发助手」）**，彻底下线编造的采购合同审校、预算对账、门户采编、公文分身、邮件分身等虚拟专员；真实业务数字员工（如「项目审计专员」）仅随已授权业务应用包挂载，结构化台账类系统（如「督办」）仅挂左侧独立业务应用工作台、不在对话区重复塞分身专员；
   - **`Ctrl/Cmd + K` 全局指令面板严格归一化去重**：业务应用槽位短名（如 `audit`、`supervision`）与安装包名（如 `dsh-web-audit`、`dsh-web-supervision`）统一归一化去重，独立业务应用（「数字化审计」「督办」）与对话数字员工（「项目审计专员」）严格分栏不重名。
 - **后台自定模型 + 前端对模型无感知 + 「极速 / 思考」极简两档 + 动态 `PTC`**：
   - 管理员在 `/ops → 模型路由配置` 自由指定「极速档」与「思考档」上游模型池及思考参数协议方言（`qwen3_vllm` / `deepseek_glm` / `openai_reasoning` / `non_thinking`），0 秒热生效；
@@ -48,7 +48,7 @@
 - **49 款全场景真字库、`.ofd` 全文检索打通与全平台 100% 统一 Univer / 高清版式体验**：
   - `/opt/dsh-fonts` 只读挂载 49 款国网方正公文字库、Windows 中易/GB2312、微软雅黑/等线、生僻字扩展（ExtB/ExtG）与数学公式真字库，`65-sgcc-doc-aliases.conf` 置顶真字族，`dsh-web-branding.mjs` 内存缓存 `fonts.css` 并异步流式 + `ETag/304` 下发；
   - `doc-service` 复用无头 LibreOffice、OpenJDK 17 + Apache-2.0 `OFDRW` 与 PyMuPDF 原生支持 `.ofd`、`.pdf` 与新旧 Office 转逐页高清 PNG 及结构化抽取；个人资料库全文索引（`LibraryStore`）同源优先调用 `doc-service` `POST /v1/extract`，打通 `.ofd` 与旧版 `.doc/.xls/.ppt` 全文分块检索；
-  - `.xlsx/.csv/.tsv/.docx/.pptx/.univer` 由 `dsh-univer-office@0.6.2` 独家接管，支持免会话依赖 `/univer-api/workspace-open`、受控字节缓冲 `/univer-api/buffer-{open,state,export,close}`（含只读模式下的初始工作表 `sheet` 与单元格选区 `range` 高亮定位）及瞬态字节版式页图 `/univer-api/buffer-{pages,page-image}`；对话右侧栏打开 `.doc/.xls/.ppt/.ofd` 同样统一渲染免 PDFium 高清可缩放 PNG 页卡（彻底淘汰侧栏裸 PDF `<iframe>`），使资料库、对话右侧栏、审计成果与查看原文、督办附件与周月报在线预览拥有 100% 一致的 `Univer` + 青衡高清版式体验。
+  - `.xlsx/.csv/.tsv/.docx/.univer` 由 `dsh-univer-office@0.6.2` 独家接管，在个人资料库、对话右侧分屏、`<DocumentSurface />`、`mountOfficeBuffer()` 及各业务应用场景中**打开即默认直进 Univer 在线可编辑态（`readOnly=false`，零二段式「切换在线编辑」按钮；仅在 `platform-admin` 跨人原生轨迹巡检态或显式历史快照态下强制只读）**，支持未水合历史 `sessionId` 自动回退个人工作空间解析、免会话依赖 `/univer-api/workspace-open`、受控字节缓冲 `/univer-api/buffer-{open,state,export,close}`（含初始工作表 `sheet` 与单元格选区 `range` 定位）及瞬态字节版式页图 `/univer-api/buffer-{pages,page-image}`；`.ofd`、`.pdf`、`.pptx` 及旧版 `.doc/.xls/.ppt` 在资料库、对话右侧栏与业务应用场景中统一渲染免 PDFium 高清可缩放逐页 PNG 版式卡片（彻底淘汰侧栏裸 PDF `<iframe>`，旧版 Office 支持一键转新版直进 Univer 在线编辑），使资料库、对话右侧栏、审计成果与查看原文、督办附件与周月报拥有 100% 一致的 `Univer` 直接编辑 + 青衡高清版式体验。
 
 ### 5. 双向真流式开放网关（`/api/open/v1/*`）、System-One 决策服务与离线 Scalar 服务中心
 
@@ -85,3 +85,4 @@
 | 2026-12-05（全方位审查加固与一致性收敛） | ① 封堵管理员浏览器会话借开放网关跨人读写通道（跨人调用统一收口 `ak-*` + `subjects`），统一 `agent/chat` `timeout_sec` 透传、全路径 `X-DSH-Caller` 注入及权限变更前置全量校验（零半提交）；② Excel 导入授权列留空保留原授权、显式「清空」才清除并支持试跑预检，个人工坊上架收敛为 `public/assigned` 二选一，资料库上传/录音强制配额 `413` 拦截；③ 修复巡检态 `sessionStorage` 残留、反馈列表与工单状态默认误关单、`.docx` 分屏预览与前端青衡细节 | 本文件 / deploy/platform/app/* / deploy/instance/* |
 | 2026-12-06（全平台统一 Univer/版式体验、单一功能动线、去编造专员与热实例秒进） | ① 全栈预览与编辑收敛至 `Univer` + 免 PDFium 高清逐页版式图（补齐 `sheet/range` 定位、`/univer-api/buffer-pages` 瞬态页图与侧栏 `.doc/.xls/.ppt/.ofd` 页卡渲染，打通资料库 `doc-service` `.ofd` 全文检索，`P-CHECK-1` 同步拦截 `@fortune-sheet/*` 等重复表格引擎）；② 梳理全平台单一动线：取消全部「重点推广置顶」，工具箱重组为 `能力目录 \| 我的工坊 \| 开发者中心` 三栏，底栏合并为唯一「语音」入口，修复 `Ctrl+K` 业务应用重复与缺图标及英文翻译条，下线 5 个编造分身专员、`skill-docx-audit` 与 4 款重叠插件（收敛为全能「通用助手」+ 14 款正交插件）；③ 实例默认升至 `4g`、消除 DNS 与串行装包阻塞（冷启 `~5s`），新增 `guardian` 热实例预拉起池实现准入员工登录 `< 1s` 秒进工作区 | 本文件 / GLOSSARY.md / docs/architecture.md / docs/agents/customization.md / deploy/* |
 | 2026-12-07（配套离线语音服务 `../voice-desk` E88/E89 对接落档） | 明确 `speech` 能力域与独立仓 `../voice-desk`（`Qwen3-ASR-1.7B` + CPU `Nemotron 3` ONNX INT8 分人 + `FireRedVAD` + 默认 118 条电力词典）的 `/healthz` 与 `/v1/audio/transcriptions`（`diarize=true` / `diarized_json`）标准对接契约、V100/T4 `float16` 与 3080 `bf16` 部署参数及双仓解耦迭代红线 | 本文件 / docs/architecture.md / docs/deployment.md / deploy/.env.example / deploy/platform/app/open_gateway.py |
+| 2026-12-07（Univer 默认直编、Mode A/B 双网关防覆写与实例稳定性加固） | ① `.docx/.xlsx/.csv/.tsv/.univer` 全站默认直进 Univer 可编辑态（`readOnly=false`，仅 `platform-admin` 巡检态或显式历史快照态只读），`.pptx` 统一归入高清逐页版式预览，补齐未水合历史 `sessionId` 工作空间解析回退与客户端 `4xx` 轮询熔断；② 修复 `.tgz` 上架覆写外部 Mode B `platform_services` 路由断流并强制 `/api/*` 返回结构化 JSON；③ 补齐容器 `tini` 僵尸子进程收尸、冷加载并发 OAuth `extra_state` Cookie 防踩踏、历史退役预设自动折叠归入「通用助手」、`instance_prewarm_trigger` 审计、`openai_structured` `/v1/models` 健康探测及员工端 `PTC` 黑话剥离 | 本文件 / GLOSSARY.md / deploy/platform/app/* / deploy/hub/* / deploy/instance/* |
