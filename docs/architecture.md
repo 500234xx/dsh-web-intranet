@@ -64,7 +64,7 @@ flowchart TB
 
     subgraph EXT["外部已部署算力与企业基础设施（万物皆服务热插拔）"]
         ISC["重庆 ISC_SSO 统一认证源"]
-        AI["外部已部署模型与多模态服务池<br/>(极速/思考大模型 · System-One 快速决策 · OCR/MinerU · FunASR 声纹语音 · 生图)"]
+        AI["外部已部署模型与多模态服务池<br/>(极速/思考大模型 · System-One 快速决策 · OCR/MinerU · voice-desk 语音转写与声纹分离 · 生图)"]
     end
 
     ELB --> HUB

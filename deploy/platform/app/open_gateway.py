@@ -650,7 +650,7 @@ class OpenCapabilityRegistry:
             "title": "双层语音转写、说话人分离与合成服务（ASR/Diarize/TTS）",
             "category_id": "multimodal",
             "category": "视觉与语音多模态",
-            "description": "支持 Faster-Whisper 标准转写、说话人分离（diarize=true / /speech/diarize）及流式语音合成（TTS）。",
+            "description": "支持 OpenAI 兼容语音转写（默认对接 voice-desk Qwen3-ASR / Faster-Whisper）、多人声纹分离（diarize=true / /speech/diarize，如 Nemotron 3 ONNX CPU）及流式语音合成（TTS）。",
             "mode": "upstream_pool",
             "env_var": "DSH_SPEECH_SERVICE_URLS",
             "default_urls": "",

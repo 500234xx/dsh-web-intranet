@@ -88,6 +88,7 @@ cd deploy
 | `DSH_HUB_API_PORT` / `DSH_PLATFORM_PORT` / `DSH_EGRESS_PORT` / `DSH_LLM_GATEWAY_PORT` | `32101` / `32102` / `32103` / `32104` | 控制面各核心组件内网端口 |
 | `DSH_PYPI_PORT` / `DSH_PYPI_ADMIN_PORT` / `DSH_VERDACCIO_PORT` | `32105` / `32106` / `32107` | 三合一离线软件源端口 |
 | `DSH_DOC_SERVICE_URLS` | `http://doc-service:8090` | 公共文档转换引擎地址池（多副本逗号分隔，如 `:32110,:32111`） |
+| `DSH_SPEECH_SERVICE_URLS` | 留空待接入（如 `http://<VOICE_DESK_HOST>:8020`） | 外部语音转写与声纹分离上游池（配套独立仓 `../voice-desk` `voice-desk-server`，支持多卡逗号分隔 `least-inflight` 负载均衡，亦可在 `/ops` 热配） |
 | `DSH_DOCKER_HOSTS` | 留空走本机 sock | 员工容器专职 Worker 节点 Docker 地址池 |
 | `DSH_WORKER_PORT_RANGE` / `DSH_APP_PORT_RANGE` | `32300-32499` / `32200-32299` | 员工容器与托管组件服务确定性宿主端口池 |
 | `DSH_INSTANCE_SECCOMP` | `auto` | 实例 seccomp 策略（默认 `auto`：宿主机 Docker `< 20.10.18` 时自动附带 `seccomp=unconfined` 放行内核 Landlock 系统调用 444/445/446，避免 `errno=38` 拒启；`>= 20.10.18` 保持默认 seccomp） |
@@ -129,3 +130,41 @@ python tools/isc_probe.py oauth2 \
 ```
 
 确认通过后，更新 `deploy/.env`（`DSH_ISC_MODE=oauth2`、`DSH_ISC_CLIENT_ID=<ISC颁发的CLIENT_ID>`、`DSH_ISC_OAUTH_RESPONSE_TYPE=token`、`DSH_ISC_OAUTH_TOKEN_METHOD=auto`、`DSH_ISC_JIT_PROVISION=1`）并执行 `./dshctl.sh up core` 即可切换生效。（若部分历史局点仍按 CAS 3.0 `service` 白名单接入，底座同步保留 `DSH_ISC_MODE=cas_sso` + `/hub/cas_callback` 兼容模式，详见 [ADR 0007](adr/0007-isc-cas-real-integration.md)。）
+
+---
+
+## 五、配套内网语音服务（`../voice-desk`）对接、离线部署与后续迭代约定
+
+「渝电小信」对话底栏 **「语音」** 入口与开放网关 `speech` 能力域（`/api/open/v1/speech/*`、`dsh-open asr/diarize`、`speech_asr` MCP）默认对接同级独立 GPU 服务仓库 **`../voice-desk`**（`voice-desk-server`，E89 及以上基线；遵循纯底座边界，本仓不内置 ASR/分离模型与 GPU 推理代码）。
+
+### 5.1 模型栈、硬件适配与默认内置资源（`voice-desk-server` E88/E89）
+
+| 组件 | 选型与许可 | 运行设备 | 核心特性与回退策略 |
+| --- | --- | --- | --- |
+| **语音转写（ASR）** | `Qwen/Qwen3-ASR-1.7B`（`vLLM 0.14` `AsyncLLM` 连续批处理） | GPU（约 `3.9 GiB` fp16 权重，总显存 `~10.6 GiB`） | **V100（`sm_70`）/ T4（`sm_75`）**：设 `VD_DTYPE=float16`（自动走 `FLASHINFER + TORCH_SDPA`，无 bf16/FA2）；**RTX 3080+（`sm_86+`）**：默认 `VD_DTYPE=auto`（`bf16`）；T4 `float16` 与 3080 `bf16` 实测转写结果逐字节一致 |
+| **说话人分离（Diarization）** | `DimQ1/nemotron-3-diarization-onnx/int8`（NVIDIA Nemotron 3 ONNX INT8，OpenMDW-1.1，约 `105 MB`） | **纯 CPU**（`onnxruntime`，禁用自旋防抢 vLLM 核，**0 GPU 显存**） | 离线 30.4s AOSC/FIFO 状态机，10ms 精度、支持至多 8 人与重叠发言，按首次出场输出 `发言人 1 / 发言人 2 / ...`；权重缺失时自动平滑回退离线 VAD + `参会者`（`diarization: "vad_fallback"`） |
+| **人声检测（VAD）** | `xukaituo/FireRedVAD`（Apache-2.0，`0.6M` 约 `2.2 MB`，离线 `VAD/` + 10ms 流式 `Stream-VAD/`） | **纯 CPU** | 显著降低静音误触发与漏检；权重或依赖缺失时平滑回退 `silero-vad==6.2.1` |
+| **时间戳对齐** | `Qwen/Qwen3-ForcedAligner-0.6B` | GPU（仅原生会议离线精对齐按需独占锁） | `inference_session_guard` 读写租约隔离，冲突时 `/v1/audio/transcriptions` 诚实返回 `503` |
+| **默认行业词典（E88）** | `app/defaults/hotwords.bundle.json`（118 条电力热词与替换规则） | 随镜像打包 | 仅在全新空 `/data` 首次启动落盘；现场已有词典（含空词典）与 `llm.json` 升级零覆盖 |
+
+### 5.2 开放网关路由映射与接通方式
+
+1. **配置上游地址（二选一，均零改码）**：
+   - 在 `deploy/.env` 填写 `DSH_SPEECH_SERVICE_URLS=http://<VOICE_DESK_HOST>:8020`（双卡并行可填逗号分隔池 `http://<VOICE_DESK_HOST>:8020,http://<VOICE_DESK_HOST>:8021`，自动 `least-inflight` 负载均衡），然后执行 `./dshctl.sh up core`；
+   - 或直接在 `/services/platform/ops → 运营管控 → 工具箱与组件服务 → speech` 在线保存上游节点列表并点击拨测，0 秒热生效。
+2. **网关到 `voice-desk-server` 契约映射（`deploy/platform/app/open_gateway.py`）**：
+   - **健康探针**：`GET /healthz` → 返回 `200`（`ok: true`、`asr_model`、`diarization_available: true`、`diarization_backend: "nemotron3"`、`vad_backend: "firered"`）；引擎未就绪或降级返回 `503`。
+   - **短语音听写 / 标准转写**：`POST /api/open/v1/speech/v1/audio/transcriptions`（或 `/speech/asr`）→ 透传至 `POST /v1/audio/transcriptions`（支持 `language`、`prompt`、`response_format=json|text|verbose_json|diarized_json`，上传上限 `256 MB`）。
+   - **多人会议录音说话人分离**：`POST /api/open/v1/speech/diarize`（及 `dsh-open diarize`、`skill-audio-minutes`）→ 网关自动补齐 `diarize=true`、`response_format=diarized_json` 转发至 `POST /v1/audio/transcriptions`，返回带时间戳与 `发言人 1 / 发言人 2 / ...` 的分段 JSON。
+   - **MCP 工具**：`POST /api/open/v1/speech/mcp` 的 `speech_asr` 工具同样转发至 `/v1/audio/transcriptions`。
+   - **TTS 说明**：`voice-desk-server` 专注 ASR 与多人声纹分离，不提供 `/v1/audio/speech`（TTS）；如需语音合成需另接兼容 OpenAI TTS 的上游节点。
+
+### 5.3 GPU 机离线部署与双仓后续迭代红线
+
+- **离线整包构建与验收（在 `../voice-desk` 仓库执行）**：
+  - 构建 4 模型离线整包（约 `10.6 GiB`）：`voice-desk-server/offline/build-offline.ps1 -RuntimeBaseImage voice-desk-server:runtime-e89-amd64 -Force`；
+  - `--network none` 全链路实机验收：`voice-desk-server/offline/verify-offline.ps1`；
+  - 目标 GPU 机（Ubuntu x86_64 + V100 32GB）部署：解压整包后执行 `./deploy.sh`（默认绑定宿主 `0.0.0.0:8020`，上线前按内网最小权限配置 `ufw` ACL 仅放行平台 `platform` 节点访问；双卡按 `docker compose --profile dual-gpu up -d` 同步拉起 `:8020` 与 `:8021`）。
+- **双仓迭代解耦约定**：
+  - `../voice-desk` 原生桌面端（Electron 1.0.1 叭哥说工作台）使用的 `/api/meetings`、`/ws/live`（E43 `source_roles_v1`）与本平台使用的 OpenAI 兼容层（`app/routes_openai.py`、`app/diarize.py`）严格隔离，互不破坏；
+  - 后续在 `../voice-desk` 迭代模型或参数时，只需保持 `GET /healthz`（含 `ok` / `diarization_backend` / `vad_backend`）与 `POST /v1/audio/transcriptions`（`diarize=true` / `diarized_json`）契约稳定，本平台侧零代码改动即可热升级；若本平台侧扩展新表单字段（如 `num_speakers` 透传），在 `open_gateway.py` 与 `dsh-open` 同步透传并补单测即可。
