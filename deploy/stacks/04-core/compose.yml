@@ -182,6 +182,7 @@ services:
       - "${DSH_DOC_SERVICE_BIND:-127.0.0.1}:${DSH_DOC_SERVICE_PORT:-32110}:8090"
     volumes:
       - ${DSH_EXTRA_FONTS_DIR:-../../fonts}:/opt/dsh-fonts:ro
+      - ${DSH_EXTRA_FONTS_DIR:-../../fonts}:/usr/local/share/fonts/dsh-sgcc:ro
     networks:
       - internal
     healthcheck:

@@ -243,6 +243,32 @@ def _extract_ofd_xml_pages(raw_bytes: bytes, max_pages: int = 200) -> list[dict]
         return pages_out
 
 
+def _prepare_ofdrw_font_home() -> str | None:
+    """确保 ofdrw-renderer FontLoader（不跟随目录软链、扫描 /usr/local/share/fonts 与 ${user.home}/.fonts）能读取 /opt/dsh-fonts。"""
+    mounted_local = Path("/usr/local/share/fonts/dsh-sgcc")
+    if mounted_local.is_dir() and any(mounted_local.iterdir()):
+        return None
+    src = Path(os.environ.get("DSH_FONTS_DIR") or "/opt/dsh-fonts")
+    if not src.is_dir():
+        return None
+    font_files = [
+        f for f in src.iterdir() if f.is_file() and f.suffix.lower() in {".ttf", ".otf", ".ttc"}
+    ]
+    if not font_files:
+        return None
+    home_dir = Path(tempfile.gettempdir()) / "dsh-ofdrw-font-home"
+    dot_fonts = home_dir / ".fonts"
+    dot_fonts.mkdir(parents=True, exist_ok=True)
+    for f in font_files:
+        dest = dot_fonts / f.name
+        if not dest.exists():
+            try:
+                os.link(f, dest)
+            except OSError:
+                shutil.copy2(f, dest)
+    return str(home_dir)
+
+
 def _invoke_ofdrw_renderer(ofd_path: Path, out_dir: Path, max_pages: int = 200) -> None:
     """调用内置 ofdrw-renderer.jar 渲染含电子签章（StampAnnot）的高清 PNG 与逐页文本。"""
     java_bin = _resolve_bin("java/bin/java", ("java",))
@@ -252,10 +278,12 @@ def _invoke_ofdrw_renderer(ofd_path: Path, out_dir: Path, max_pages: int = 200) 
     if not jar_path:
         raise FileNotFoundError("当前文档服务未找到 ofdrw-renderer.jar（/opt/dsh-runtime/ofdrw-renderer.jar）")
     out_dir.mkdir(parents=True, exist_ok=True)
-    _run_bounded_cmd(
+    cmd = [java_bin, "-Djava.awt.headless=true"]
+    font_home = _prepare_ofdrw_font_home()
+    if font_home:
+        cmd.append(f"-Duser.home={font_home}")
+    cmd.extend(
         [
-            java_bin,
-            "-Djava.awt.headless=true",
             "-cp",
             jar_path,
             "cn.dsh.audit.ofd.RenderMain",
@@ -264,7 +292,10 @@ def _invoke_ofdrw_renderer(ofd_path: Path, out_dir: Path, max_pages: int = 200) 
             str(max(1, min(int(max_pages or 200), 500))),
             "100000000",
             "5000",
-        ],
+        ]
+    )
+    _run_bounded_cmd(
+        cmd,
         cwd=out_dir,
     )
 
