@@ -2,7 +2,7 @@
 1. 承接实例容器受控 Chromium（--proxy-server）与容器 HTTP(S)_PROXY 出站流量；
 2. 每 2 秒向 platform 拉取最新联网访问策略（mode='open' 默认放行模式 | mode='whitelist' 严格白名单模式），
    后台切换模式或增删域名 0 秒实时生效，无需重启任何用户实例容器；
-3. 双模式均强制阻断云主机元数据（169.254.0.0/16）、回环地址与未显式放行的内网私有网段（防 SSRF 横向探测）；
+3. 双模式均强制阻断云主机元数据（169.254.0.0/16）、回环地址，以及未显式放行的内网 IP / 带点域名（防 SSRF）。默认放行模式下，无点号的编排服务名仍允许访问其内网地址；
 4. 支持根域自动继承子域（登记 baidu.com 自动放行 baidu.com 与 *.baidu.com）及活跃浏览窗口内常见静态资源域名放行。
 """
 from __future__ import annotations
@@ -11,6 +11,7 @@ import asyncio
 import ipaddress
 import json
 import os
+import re
 import socket
 import time
 import urllib.parse
@@ -201,6 +202,18 @@ def _rule_matches(host: str, port: int, resolved_ips: list[str], rule: dict) -> 
         return _domain_matches(host, r_host)
 
 
+def _is_single_label_service(host: str) -> bool:
+    """编排内部服务名：不含点、不是 IP。带点的域名和裸 IP 仍走白名单。"""
+    name = (host or "").strip().lower().strip("[]")
+    if not name or "." in name or "/" in name or ":" in name:
+        return False
+    try:
+        ipaddress.ip_address(name)
+        return False
+    except ValueError:
+        return bool(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?", name))
+
+
 def _is_forbidden_ip(ip_str: str) -> tuple[bool, bool]:
     """返回 (always_forbidden, is_private_internal)。"""
     try:
@@ -257,8 +270,12 @@ async def check_destination(host: str, port: int) -> tuple[bool, str, list[str]]
     if (host, int(port)) in _policy_cache["public_hosts"]:
         explicitly_allowed = True
 
-    # 3. 私有内网网段（10/172.16/192.168）无论何种模式均须显式白名单放行，防止探测内部容器
+    # 3. 私有网段默认须显式放行，防止用 IP 探测内部容器。
+    #    默认放行模式下，无点号的服务名（如编排里的 supervision、audit）视为平台内部服务，不要求逐条加白。
     if has_private and not explicitly_allowed:
+        if mode == "open" and _is_single_label_service(host):
+            _policy_cache["last_allow_hit_at"] = time.monotonic()
+            return True, "open_mode_internal_service", ips
         return (
             False,
             f"内网地址 {host}:{port} 未在「联网访问控制」白名单中显式授权",

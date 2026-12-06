@@ -1,11 +1,9 @@
 import React from 'react';
-import { Avatar, EmptyState, Icon, Skeleton, Switch, Tag, useDelayedLoading } from '@dsh-web/ui';
+import { Avatar, EmptyState, Icon, Skeleton, Switch, Tag } from '@dsh-web/ui';
 import { resolveCapabilityChar, resolveEmployeeChar } from '../defaults.js';
 
-export function CatalogGrid({ items = [], loading = false, onSelectItem, onToggleItem }) {
-  const showSkel = useDelayedLoading(loading, 300);
-
-  if (loading && showSkel && items.length === 0) {
+export function CatalogGrid({ items = [], loading = false, togglingSet = null, onSelectItem, onToggleItem }) {
+  if (loading && items.length === 0) {
     return (
       <div className="q-tb-grid">
         {Array.from({ length: 6 }).map((_, i) => (
@@ -88,9 +86,13 @@ export function CatalogGrid({ items = [], loading = false, onSelectItem, onToggl
             </div>
             <Switch
               checked={Boolean(it.enabled)}
-              label={`启用 ${it.title}`}
+              disabled={Boolean(it.systemAgent) || Boolean(togglingSet && togglingSet.has(it.item))}
+              label={it.systemAgent ? `${it.title} 为系统助手，始终可用` : `启用 ${it.title}`}
               testId={`catalog-switch-${it.item}`}
-              onChange={(next) => onToggleItem(it, next)}
+              onChange={(next) => {
+                if (it.systemAgent) return;
+                onToggleItem(it, next);
+              }}
             />
           </div>
         );

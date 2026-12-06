@@ -164,21 +164,29 @@ export function apply(ctx) {
   });
   const t = ctx.locale.bind(NS);
 
-  const openInNativeSidebar = async (rawRelPath) => {
+  const openInNativeSidebar = async (rawRelPath, options = {}) => {
     const cleanRel = String(rawRelPath || '')
       .replace(/\\/g, '/')
       .replace(/^\/+/, '')
       .trim();
     if (!cleanRel || !ctx.sidebarRight) return false;
+    const readOnly = options.readOnly !== false;
+    const keepPanel = options.keepPanel !== false;
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.setItem('dsh-office-open-mode', readOnly ? 'readonly' : 'edit');
+    }
 
-    if (ctx.layout && typeof ctx.layout.closePanel === 'function') {
-      ctx.layout.closePanel();
-    } else if (ctx.layout && typeof ctx.layout.selectPanel === 'function') {
-      ctx.layout.selectPanel(null);
+    if (!keepPanel) {
+      if (ctx.layout && typeof ctx.layout.closePanel === 'function') {
+        ctx.layout.closePanel();
+      } else if (ctx.layout && typeof ctx.layout.selectPanel === 'function') {
+        ctx.layout.selectPanel(null);
+      }
     }
 
     let sessionId = resolveMountedOrActiveSessionId(ctx);
-    if (!sessionId) {
+    if (keepPanel && !sessionId) return false;
+    if (!sessionId && !keepPanel) {
       if (typeof window !== 'undefined' && typeof window.__dshStartPresetSession === 'function') {
         sessionId = (await window.__dshStartPresetSession('standard')) || '';
       } else if (ctx.uiWorkspace && typeof ctx.uiWorkspace.startSession === 'function') {
@@ -240,6 +248,17 @@ export function apply(ctx) {
           body: { path: cleanRel },
         });
     if (res && res.preview_rel_path) {
+      const sourceTitle = String(res.source_title || '').trim();
+      if (sourceTitle && typeof sessionStorage !== 'undefined') {
+        try {
+          const key = 'dsh-office-public-labels';
+          const all = JSON.parse(sessionStorage.getItem(key) || '{}');
+          all[String(res.preview_rel_path)] = sourceTitle;
+          sessionStorage.setItem(key, JSON.stringify(all));
+        } catch {
+          // 标题记忆失败时仍打开预览，界面只显示文件名
+        }
+      }
       const ok = await openInNativeSidebar(res.preview_rel_path);
       if (ok) return true;
     }
@@ -247,7 +266,8 @@ export function apply(ctx) {
   };
 
   if (typeof window !== 'undefined') {
-    window.__dshOpenNativeFilePreview = openInNativeSidebar;
+    window.__dshOpenNativeFilePreview = (rel, options) =>
+      openInNativeSidebar(rel, { readOnly: true, keepPanel: true, ...(options || {}) });
     window.__dshPreviewOfdInSidebar = previewOfdInNativeSidebar;
 
     // 监听对话流文件卡片或 Univer 右侧分屏首次展开（仅在关闭 -> 打开上升沿触发，保留用户随时手动重展开左侧栏的自由）

@@ -753,6 +753,7 @@ def test_library_frontend_pure_personal_tree_and_workbench_contracts():
         assert removed_dep not in pkg_json.get("dependencies", {})
 
     tree_nav_src = (lib_dir / "src/nav/FolderTreeNav.jsx").read_text("utf-8")
+    trash_copy_src = (lib_dir / "src/libraryCopy.js").read_text("utf-8")
     lib_page_src = (lib_dir / "src/LibraryPage.jsx").read_text("utf-8")
     doc_table_src = (lib_dir / "src/list/DocTable.jsx").read_text("utf-8")
     client_src = (lib_dir / "src/client.jsx").read_text("utf-8")
@@ -760,7 +761,8 @@ def test_library_frontend_pure_personal_tree_and_workbench_contracts():
 
     assert "个人资料库" in tree_nav_src
     assert "全部资料" in tree_nav_src
-    assert "回收站" in tree_nav_src
+    assert "回收站" in trash_copy_src
+    assert "trashNavLabel" in tree_nav_src
     assert "新建文件夹" in lib_page_src
     assert "新建文档" not in lib_page_src
     assert "上传文件" in lib_page_src

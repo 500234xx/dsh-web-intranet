@@ -2,7 +2,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon } from './icons.js';
-import { avatarSlot, ensureQinghengStyles, fmtTime, useDelayedLoading, useHostTheme } from './utils.js';
+import { avatarSlot, ensureQinghengStyles, fmtTime, useHostTheme } from './utils.js';
 
 const ThemeRootContext = createContext({ theme: 'light', portalNode: null });
 const ConfirmContext = createContext(null);
@@ -669,8 +669,6 @@ export function DataTable({
   ariaLabel = '数据列表',
   testId,
 }) {
-  const showSkel = useDelayedLoading(loading, 260);
-
   if (error) {
     return (
       <EmptyState
@@ -682,7 +680,8 @@ export function DataTable({
     );
   }
 
-  if (loading && showSkel && rows.length === 0) {
+  // 首屏没有行时立刻进入骨架，避免延迟窗口把空表或「暂无数据」当成真实结果。
+  if (loading && rows.length === 0) {
     return <TableSkeleton rows={6} />;
   }
 

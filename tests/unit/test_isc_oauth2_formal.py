@@ -464,7 +464,7 @@ def test_isc_oauth2_implicit_fragment_bridge_and_real_cq_profile_closure(monkeyp
     assert "passWord" not in jit_payloads[0]
     assert "Authorization" not in profile_headers_seen[0]  # userdata_token_method=url 时不附多余 Authorization 头
     # 跨账号 next_url (/user/someone_else/) 自动归位到 /user/cqisc/
-    assert cb_post.redirected_to == "/user/cqisc/"
+    assert cb_post.redirected_to == "/services/platform/oauth_login?next=%2Fuser%2Fcqisc%2F"
     # 另一标签页 state 仍保留在池中未误删
     rem_states = mod._decode_cookie_states(cb_post.cookies["oauthenticator-state"].decode("utf-8"))
     assert "st-other-tab" in rem_states and "st-implicit-1" not in rem_states

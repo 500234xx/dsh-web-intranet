@@ -27,26 +27,9 @@ const DEFAULT_CORE_SERVICES = [
   { id: 'egress-proxy', label: '受控出站代理 (egress-proxy)' },
 ];
 
-const FEEDBACK_STATUS_LABELS = {
-  open: '待处理',
-  in_progress: '处理中',
-  resolved: '已解决',
-  closed: '已关闭',
-};
-
-const FEEDBACK_CATEGORY_LABELS = {
-  quality: '回复质量',
-  tool: '工具/插件异常',
-  ui: '界面体验',
-  suggestion: '功能建议',
-  other: '其他',
-  general: '常规反馈',
-};
-
-function feedbackCategoryLabel(raw) {
-  const k = String(raw || '').trim().toLowerCase();
-  if (!k) return '常规反馈';
-  return FEEDBACK_CATEGORY_LABELS[k] || String(raw);
+function labelFrom(items, value, fallback) {
+  const hit = (items || []).find((it) => it && it.value === value);
+  return hit && hit.label ? hit.label : fallback;
 }
 
 function feedbackPresetLabel(raw) {
@@ -74,6 +57,8 @@ async function renderFeedbackTickets(view, toolsEl) {
   if (!view.isConnected) return;
 
   const tickets = fbRes.ok && Array.isArray(fbRes.data?.tickets) ? fbRes.data.tickets : [];
+  const statusItems = fbRes.ok && Array.isArray(fbRes.data?.statuses) ? fbRes.data.statuses : [];
+  const categoryItems = fbRes.ok && Array.isArray(fbRes.data?.categories) ? fbRes.data.categories : [];
   const runningUsers = new Set(
     ((instRes.data && instRes.data.instances) || [])
       .filter((it) => it.running)
@@ -88,17 +73,19 @@ async function renderFeedbackTickets(view, toolsEl) {
       html: `
         <form id="fb-reply-form" style="display:flex;flex-direction:column;gap:14px;">
           <div class="ops-card ops-card--subtle" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px;">
-            <div style="font-size:13px;font-weight:600;">提单人：${esc(submitterLabel)} · 分类：${esc(feedbackCategoryLabel(tk.category))}</div>
+            <div style="font-size:13px;font-weight:600;">提单人：${esc(submitterLabel)} · 分类：${esc(tk.category_label || labelFrom(categoryItems, tk.category, tk.category || ''))}</div>
             <div style="font-size:13px;color:var(--q-text-1);white-space:pre-wrap;">${esc(tk.content)}</div>
             ${tk.error_summary ? `<code style="font-size:12px;color:var(--q-danger);white-space:pre-wrap;">${esc(tk.error_summary)}</code>` : ''}
           </div>
           <div class="q-field">
             <label class="q-field__label">工单流转状态</label>
             <select class="q-input" name="status">
-              <option value="open" ${tk.status === 'open' ? 'selected' : ''}>待处理</option>
-              <option value="in_progress" ${tk.status === 'in_progress' ? 'selected' : ''}>处理中</option>
-              <option value="resolved" ${tk.status === 'resolved' ? 'selected' : ''}>已解决</option>
-              <option value="closed" ${tk.status === 'closed' ? 'selected' : ''}>已关闭</option>
+              ${statusItems
+                .map(
+                  (s) =>
+                    `<option value="${esc(s.value)}" ${tk.status === s.value ? 'selected' : ''}>${esc(s.label)}</option>`,
+                )
+                .join('')}
             </select>
           </div>
           <div class="q-field">
@@ -147,9 +134,13 @@ async function renderFeedbackTickets(view, toolsEl) {
         </div>
         <div class="q-seg" role="group">
           <button type="button" class="q-seg__item" aria-pressed="${feedbackStatusFilter === ''}" data-fb-st="">全部</button>
-          <button type="button" class="q-seg__item" aria-pressed="${feedbackStatusFilter === 'open'}" data-fb-st="open">待处理</button>
-          <button type="button" class="q-seg__item" aria-pressed="${feedbackStatusFilter === 'in_progress'}" data-fb-st="in_progress">处理中</button>
-          <button type="button" class="q-seg__item" aria-pressed="${feedbackStatusFilter === 'resolved'}" data-fb-st="resolved">已解决</button>
+          ${statusItems
+            .filter((s) => s.value !== 'closed')
+            .map(
+              (s) =>
+                `<button type="button" class="q-seg__item" aria-pressed="${feedbackStatusFilter === s.value}" data-fb-st="${esc(s.value)}">${esc(s.label)}</button>`,
+            )
+            .join('')}
         </div>
       </div>
 
@@ -197,9 +188,9 @@ async function renderFeedbackTickets(view, toolsEl) {
                       <td class="q-nowrap">
                         <span class="q-status" data-tone="${tone}">
                           <i class="q-status__dot"></i>
-                          <span>${esc(FEEDBACK_STATUS_LABELS[t.status] || t.status)}</span>
+                          <span>${esc(t.status_label || labelFrom(statusItems, t.status, t.status || ''))}</span>
                         </span>
-                        <div class="q-subtle" style="font-size:12px;margin-top:2px;">${esc(feedbackCategoryLabel(t.category))}</div>
+                        <div class="q-subtle" style="font-size:12px;margin-top:2px;">${esc(t.category_label || labelFrom(categoryItems, t.category, t.category || ''))}</div>
                       </td>
                       <td>
                         <div style="white-space:pre-wrap;word-break:break-word;">${esc(t.content)}</div>

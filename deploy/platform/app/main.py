@@ -486,9 +486,51 @@ def _sanitize_next_url(raw_next: str | None) -> str:
     return val
 
 
+def _iframe_session_bridge_html(next_url: str) -> str:
+    """嵌入窗口不能跟着跳到 Hub：Hub 的 frame-ancestors 'none' 会把 iframe 刷成空白。"""
+    payload = json.dumps(next_url)
+    return f"""<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>正在准备登录状态</title>
+<style>
+body {{ margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center;
+  font:14px/1.6 "PingFang SC","Microsoft YaHei",sans-serif; color:#3D4746; background:#fff; }}
+</style></head>
+<body><p data-testid="iframe-session-bridge">正在准备登录状态，请稍候…</p>
+<script>
+const nextUrl = {payload};
+const retryKey = "dsh-frame-session-retry";
+function go() {{ location.replace(nextUrl); }}
+window.addEventListener("message", (ev) => {{
+  if (ev.origin !== location.origin) return;
+  const data = ev.data || {{}};
+  if (data.type === "dsh-warm-session-done" && data.ok) go();
+}});
+if (window.parent && window.parent !== window) {{
+  if (sessionStorage.getItem(retryKey) === nextUrl) {{
+    document.body.textContent = "登录状态未能在嵌入窗口中完成。请使用「新窗口全屏打开」。";
+  }} else {{
+    sessionStorage.setItem(retryKey, nextUrl);
+    window.parent.postMessage({{ type: "dsh-warm-session" }}, location.origin);
+  }}
+}} else {{
+  location.replace("/services/platform/oauth_login?next=" + encodeURIComponent(nextUrl));
+}}
+</script></body></html>"""
+
+
 async def oauth_login(request: Request):
     state = secrets.token_urlsafe(16)
     next_url = _sanitize_next_url(request.query_params.get("next", "/"))
+    if (request.headers.get("sec-fetch-dest") or "").strip().lower() == "iframe":
+        from fastapi.responses import HTMLResponse
+
+        return HTMLResponse(
+            _iframe_session_bridge_html(next_url),
+            headers={
+                "Cache-Control": "no-store",
+                "Content-Security-Policy": "frame-ancestors 'self'",
+            },
+        )
     query = urllib.parse.urlencode(
         {
             "client_id": CLIENT_ID,
@@ -3148,6 +3190,55 @@ async def ops_swap_backup(request: Request):
 
 # ---- 工作台：/ops 首屏一屏看全 ----
 
+def parse_event_timestamp(raw):
+    """把审计时间戳归一成带时区的 UTC datetime。无法解析时返回 None。"""
+    if raw is None:
+        return None
+    if isinstance(raw, datetime.datetime):
+        dt = raw
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=datetime.timezone.utc)
+        return dt.astimezone(datetime.timezone.utc)
+    text_val = str(raw).strip()
+    if not text_val:
+        return None
+    try:
+        dt = datetime.datetime.fromisoformat(text_val.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    return dt.astimezone(datetime.timezone.utc)
+
+
+def timestamp_in_half_open(raw, start: datetime.datetime, end: datetime.datetime) -> bool:
+    dt = parse_event_timestamp(raw)
+    if dt is None:
+        return False
+    return start <= dt < end
+
+
+def _distinct_ids_in_window(conn, *, table: str, id_sql: str, ts_sql: str, start, end, where_sql: str = "") -> set[str]:
+    """按真实时间窗统计，避免把不同偏移量的 ISO 文本做字符串比较。"""
+    floor = (start - datetime.timedelta(days=1)).strftime("%Y-%m-%d")
+    extra = f" AND ({where_sql})" if where_sql else ""
+    rows = conn.execute(
+        text(
+            f"SELECT {id_sql} AS ident, {ts_sql} AS ts FROM {table}"
+            f" WHERE {ts_sql} >= :floor{extra}"
+        ),
+        {"floor": floor},
+    ).all()
+    found: set[str] = set()
+    for row in rows:
+        ident = str(row.ident or "").strip()
+        if not ident:
+            continue
+        if timestamp_in_half_open(row.ts, start, end):
+            found.add(ident)
+    return found
+
+
 def ops_overview(request: Request):
     name, err = _require_admin(request)
     if err:
@@ -3185,38 +3276,36 @@ def ops_overview(request: Request):
     sh_day_end = sh_day_start + datetime.timedelta(days=1)
     utc_start_dt = sh_day_start.astimezone(datetime.timezone.utc)
     utc_end_dt = sh_day_end.astimezone(datetime.timezone.utc)
-    seen_start = (
-        utc_start_dt
-        if engine.dialect.name == "postgresql"
-        else utc_start_dt.strftime("%Y-%m-%d %H:%M:%S")
-    )
-    seen_end = (
-        utc_end_dt
-        if engine.dialect.name == "postgresql"
-        else utc_end_dt.strftime("%Y-%m-%d %H:%M:%S")
-    )
     with engine.connect() as conn:
-        active_today = conn.execute(
-            text(
-                "SELECT COUNT(*) FROM seen_users"
-                " WHERE last_seen >= :s AND last_seen < :e"
-                " AND username <> 'automation'"
-                " AND username NOT LIKE 'key:%'"
-                " AND username NOT LIKE 'service:%'"
+        active_names = _distinct_ids_in_window(
+            conn,
+            table="seen_users",
+            id_sql="username",
+            ts_sql="last_seen",
+            start=utc_start_dt,
+            end=utc_end_dt,
+            where_sql="username <> 'automation' AND username NOT LIKE 'key:%' AND username NOT LIKE 'service:%'",
+        )
+        session_ids = _distinct_ids_in_window(
+            conn,
+            table="action_log",
+            id_sql="session_id",
+            ts_sql="at",
+            start=utc_start_dt,
+            end=utc_end_dt,
+            where_sql=(
+                "session_id <> '' AND action <> 'admin_inspect_instance'"
+                " AND actor <> 'automation' AND actor NOT LIKE 'key:%' AND actor NOT LIKE 'service:%'"
             ),
-            {"s": seen_start, "e": seen_end},
-        ).scalar() or 0
-        sessions_today = conn.execute(
-            text(
-                "SELECT COUNT(DISTINCT session_id) FROM action_log"
-                " WHERE session_id <> '' AND at >= :s AND at < :e"
-                " AND action <> 'admin_inspect_instance'"
-                " AND actor <> 'automation'"
-                " AND actor NOT LIKE 'key:%'"
-                " AND actor NOT LIKE 'service:%'"
-            ),
-            {"s": utc_start_dt.isoformat(), "e": utc_end_dt.isoformat()},
-        ).scalar() or 0
+        )
+    if users.status_code == 200:
+        for u in users.json():
+            uname = str(u.get("name") or "").strip()
+            servers = (u.get("servers") or {}).values()
+            if uname and any(s.get("ready") for s in servers):
+                active_names.add(uname)
+    active_today = len(active_names)
+    sessions_today = len(session_ids)
     health = ops_health(request)["services"]
     unhealthy = [s["name"] for s in health if not s.get("ok") and not s.get("optional")]
     _sync_noise = {
@@ -3785,8 +3874,38 @@ async def ops_set_user_status(username: str, request: Request):
 
 # ---- 问题反馈工单、管理员原生轨迹巡检核验与三 Sheet 运营统计导出 ----
 
+# 员工提单与运维工单共用这一套分类、状态文案。改这里，两边接口一起变。
+FEEDBACK_CATEGORY_LABELS = {
+    "quality": "回答质量",
+    "tool": "文档与工具",
+    "ui": "界面体验",
+    "suggestion": "功能建议",
+    "other": "其他问题",
+    "general": "常规反馈",
+}
+FEEDBACK_STATUS_LABELS = {
+    "open": "待处理",
+    "in_progress": "处理中",
+    "resolved": "已解决",
+    "closed": "已关闭",
+}
+
+
+def feedback_vocabulary() -> dict:
+    return {
+        "categories": [
+            {"value": key, "label": label}
+            for key, label in FEEDBACK_CATEGORY_LABELS.items()
+            if key != "general"
+        ],
+        "statuses": [
+            {"value": key, "label": label} for key, label in FEEDBACK_STATUS_LABELS.items()
+        ],
+    }
+
+
 class FeedbackStore:
-    STATUSES = ("open", "in_progress", "resolved", "closed")
+    STATUSES = tuple(FEEDBACK_STATUS_LABELS)
 
     def __init__(self, db_engine):
         self.engine = db_engine
@@ -3832,6 +3951,10 @@ class FeedbackStore:
             "error_summary": str(r.error_summary or ""),
             "status": str(r.status or "open"),
             "admin_reply": str(r.admin_reply or ""),
+            "status_label": FEEDBACK_STATUS_LABELS.get(str(r.status or "open"), str(r.status or "")),
+            "category_label": FEEDBACK_CATEGORY_LABELS.get(
+                str(r.category or "general"), str(r.category or "")
+            ),
             "created_at": str(r.created_at or ""),
             "updated_at": str(r.updated_at or ""),
             "inspect_url": f"/user/{q_u}/#inspect_session={q_s}" if (uname and sid) else (f"/user/{q_u}/" if uname else ""),
@@ -3976,7 +4099,11 @@ def api_list_my_feedback(request: Request):
     uname, source = _identify(request)
     if not uname or source not in ("browser", "instance"):
         return JSONResponse({"error": "login required"}, status_code=401)
-    return {"ok": True, "tickets": feedback_store.list_tickets(username=uname, limit=100)}
+    return {
+        "ok": True,
+        "tickets": feedback_store.list_tickets(username=uname, limit=100),
+        **feedback_vocabulary(),
+    }
 
 
 def ops_list_feedback(request: Request):
@@ -3999,6 +4126,7 @@ def ops_list_feedback(request: Request):
         "pending_count": pending_cnt,
         "open_count": pending_cnt,
         "tickets": items,
+        **feedback_vocabulary(),
     }
 
 

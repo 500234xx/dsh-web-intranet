@@ -1,5 +1,6 @@
 import React from 'react';
 import { Icon, IconButton, formatBytes } from '@dsh-web/ui';
+import { trashFootNote, trashNavLabel } from '../libraryCopy.js';
 
 function FolderTreeBranch({
   nodes = [],
@@ -58,7 +59,7 @@ function FolderTreeBranch({
             <span className="q-lib-tree-name">{node.name}</span>
           </button>
 
-          <span className="q-lib-tree-count">{node.fileCount || 0}</span>
+          <CountOrPending value={node.fileCount || 0} pending={false} />
 
           <button
             type="button"
@@ -91,8 +92,16 @@ function FolderTreeBranch({
   });
 }
 
+function CountOrPending({ value, pending }) {
+  if (pending) {
+    return <span className="q-lib-tree-count" aria-hidden="true" />;
+  }
+  return <span className="q-lib-tree-count">{value}</span>;
+}
+
 export function FolderTreeNav({
   rootNode,
+  loading = false,
   selectedPath = '',
   trashActive = false,
   trashCount = 0,
@@ -104,7 +113,8 @@ export function FolderTreeNav({
   onNewSubfolder,
 }) {
   const topFolders = ((rootNode && rootNode.children) || []).filter((c) => c.is_folder);
-  const totalFiles = (rootNode && rootNode.fileCount) || 0;
+  const pending = Boolean(loading && !rootNode);
+  const totalFiles = pending ? null : (rootNode && rootNode.fileCount) || 0;
 
   const usedBytes = Math.max(0, Number(quota?.used_bytes || 0));
   const quotaMb = Math.max(1, Number(quota?.quota_mb || 2048));
@@ -143,7 +153,7 @@ export function FolderTreeNav({
             <Icon name="layers" size={15} />
             <span className="q-lib-tree-name">全部资料</span>
           </button>
-          <span className="q-lib-tree-count">{totalFiles}</span>
+          <CountOrPending value={totalFiles || 0} pending={pending} />
         </div>
 
         <FolderTreeBranch
@@ -166,7 +176,7 @@ export function FolderTreeNav({
           onClick={() => (onSelectTrash ? onSelectTrash() : undefined)}
         >
           <Icon name="trash" size={15} />
-          <span className="q-lib-tree-name">回收站（7天保留）</span>
+          <span className="q-lib-tree-name">{trashNavLabel}</span>
           <span className="q-lib-tree-count">{trashCount}</span>
         </button>
 
@@ -187,7 +197,7 @@ export function FolderTreeNav({
         </div>
 
         <div className="q-lib-nav-foot">
-          对话生成的正式成果自动归入对应数字员工文件夹；删除文件在回收站保留 7 天。
+          {trashFootNote}
         </div>
       </div>
     </aside>

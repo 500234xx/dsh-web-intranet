@@ -10,7 +10,8 @@ from __future__ import annotations
 import base64
 from pathlib import Path
 
-from .help_kb import (
+from .help_kb import (  # noqa: E402
+    apply_employee_roster,
     HELP_SKILL_DESC,
     HELP_SKILL_ID,
     HELP_SKILL_TITLE,
@@ -1082,3 +1083,9 @@ BUILTIN_DIGITAL_EMPLOYEES = [
         },
     },
 ]
+
+_HELP_ROW = next(row for row in BUILTIN_GENERAL_SKILLS if row["item"] == HELP_SKILL_ID)
+_HELP_ROW["skill_md"] = apply_employee_roster(
+    _HELP_ROW["skill_md"],
+    [str(row.get("title") or "") for row in BUILTIN_DIGITAL_EMPLOYEES],
+)

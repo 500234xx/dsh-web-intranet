@@ -21,18 +21,6 @@ import { PBASE, useIdentity } from './identity.js';
 
 const SWR_RUNTIME_KEY = 'cmdk:runtime-state';
 
-const CATEGORY_ITEMS = [
-  { value: 'quality', label: '回答质量' },
-  { value: 'tool', label: '文档与工具' },
-  { value: 'ui', label: '界面体验' },
-  { value: 'suggestion', label: '功能建议' },
-  { value: 'other', label: '其他问题' },
-];
-
-const CATEGORY_LABEL_MAP = {
-  ...Object.fromEntries(CATEGORY_ITEMS.map((c) => [c.value, c.label])),
-  general: '常规反馈',
-};
 
 function isRawSessionId(text) {
   return /^session-[a-z0-9_-]+$/i.test(String(text || '').trim());
@@ -157,6 +145,8 @@ function FeedbackModalInner({ open, onClose, sessions }) {
 
   const [historyList, setHistoryList] = useState([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
+  const [categories, setCategories] = useState([]);
+  const [statuses, setStatuses] = useState([]);
 
   const loadHistory = useCallback(async () => {
     setLoadingHistory(true);
@@ -164,6 +154,8 @@ function FeedbackModalInner({ open, onClose, sessions }) {
       const res = await platformFetch(PBASE, '/api/feedback/mine');
       const items = Array.isArray(res?.tickets) ? res.tickets : Array.isArray(res) ? res : [];
       setHistoryList(items);
+      if (Array.isArray(res?.categories) && res.categories.length) setCategories(res.categories);
+      if (Array.isArray(res?.statuses) && res.statuses.length) setStatuses(res.statuses);
     } catch (err) {
       if (toast) toast(err.message || '加载反馈记录失败', 'danger');
     } finally {
@@ -190,10 +182,8 @@ function FeedbackModalInner({ open, onClose, sessions }) {
         if (d) setRuntimeData(d);
       })
       .catch(() => {});
-    if (tab === 'history') {
-      void loadHistory();
-    }
-  }, [open, tab, sessions, loadHistory]);
+    void loadHistory();
+  }, [open, sessions, loadHistory]);
 
   const employeeDisplayName = useMemo(
     () => resolveEmployeeDisplayName(ctxMeta.presetId, runtimeData, ctxMeta.domPresetTitle),
@@ -292,7 +282,11 @@ function FeedbackModalInner({ open, onClose, sessions }) {
         {tab === 'submit' ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <Field label="反馈类别">
-              <Segmented value={category} onChange={setCategory} items={CATEGORY_ITEMS} />
+              {categories.length ? (
+                <Segmented value={category} onChange={setCategory} items={categories} />
+              ) : (
+                <div className="q-subtle">正在读取反馈分类…</div>
+              )}
             </Field>
             <Field label="问题描述或改进建议" required>
               <Textarea
@@ -324,22 +318,24 @@ function FeedbackModalInner({ open, onClose, sessions }) {
         ) : (
           <div className="q-fb-history-list" data-testid="feedback-history-list">
             {historyList.map((item, idx) => {
-              const replyText = String(
-                item.reply || item.admin_reply || item.resolution || '',
-              ).trim();
+              const replyText = String(item.admin_reply || '').trim();
               const statusRaw = String(item.status || '').toLowerCase();
-              const resolved =
-                Boolean(replyText) || statusRaw === 'resolved' || statusRaw === 'replied' || statusRaw === 'closed';
+              const statusLabel =
+                item.status_label ||
+                statuses.find((s) => s.value === statusRaw)?.label ||
+                statusRaw;
+              const categoryLabel =
+                item.category_label ||
+                categories.find((c) => c.value === item.category)?.label ||
+                item.category ||
+                '问题反馈';
+              const tone = statusRaw === 'resolved' || statusRaw === 'closed' ? 'brand' : 'neutral';
               return (
                 <div key={item.ticket_id || item.id || idx} className="q-fb-item">
                   <div className="q-fb-item__head">
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <Tag tone={resolved ? 'brand' : 'neutral'}>
-                        {resolved ? '已回复' : '待处理'}
-                      </Tag>
-                      <span style={{ fontWeight: 500, color: 'var(--q-text-1)' }}>
-                        {CATEGORY_LABEL_MAP[item.category] || item.category || '问题反馈'}
-                      </span>
+                      <Tag tone={tone}>{statusLabel}</Tag>
+                      <span style={{ fontWeight: 500, color: 'var(--q-text-1)' }}>{categoryLabel}</span>
                     </div>
                     <span className="q-subtle">{fmtTime(item.created_at || item.at)}</span>
                   </div>

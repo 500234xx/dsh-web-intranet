@@ -18,7 +18,6 @@ import {
   fmtTime,
   formatBytes,
   platformFetch,
-  useDelayedLoading,
   useToast,
 } from '@dsh-web/ui';
 import { PBASE } from '../defaults.js';
@@ -135,6 +134,7 @@ export function IntranetMirrorsPanel() {
   const [npmCat, setNpmCat] = useState('all');
   const [artifactCat, setArtifactCat] = useState('all');
   const [showDeps, setShowDeps] = useState(false);
+  const depsFoldResolved = useRef(false);
   const [keyword, setKeyword] = useState('');
 
   const [selectedPypi, setSelectedPypi] = useState([]);
@@ -164,7 +164,6 @@ export function IntranetMirrorsPanel() {
 
   const [loading, setLoading] = useState(true);
   const [errors, setErrors] = useState({ pypi: '', npm: '', artifacts: '' });
-  const showSkel = useDelayedLoading(loading, 240);
 
   // 缺包需求申请抽屉状态
   const [reqDrawerOpen, setReqDrawerOpen] = useState(false);
@@ -234,6 +233,15 @@ export function IntranetMirrorsPanel() {
         });
       }
       setErrors(nextErr);
+      if (!depsFoldResolved.current && (pypiRes || npmRes)) {
+        const projects = pypiRes && Array.isArray(pypiRes.projects) ? pypiRes.projects : [];
+        const packages = npmRes && Array.isArray(npmRes.packages) ? npmRes.packages : [];
+        const loadedButUnfeatured =
+          (projects.length > 0 && projects.every((p) => p && p.featured === false)) ||
+          (packages.length > 0 && packages.every((p) => p && p.featured === false));
+        if (loadedButUnfeatured) setShowDeps(true);
+        depsFoldResolved.current = true;
+      }
       if (!silent) setLoading(false);
     },
     [loadMyRequests],
@@ -613,19 +621,19 @@ export function IntranetMirrorsPanel() {
             {
               value: 'pypi',
               label: 'Python (pip)',
-              count: pypiData.projects.length,
+              count: loading ? null : pypiData.projects.length,
               testId: 'mirrors-tab-pypi',
             },
             {
               value: 'npm',
               label: 'Node (npm)',
-              count: npmData.packages.length,
+              count: loading ? null : npmData.packages.length,
               testId: 'mirrors-tab-npm',
             },
             {
               value: 'artifacts',
               label: '驱动与工具包',
-              count: artData.items.length,
+              count: loading ? null : artData.items.length,
               testId: 'mirrors-tab-artifacts',
             },
           ]}
@@ -900,7 +908,7 @@ export function IntranetMirrorsPanel() {
               items={PYPI_CATEGORIES.map((c) => ({
                 value: c.value,
                 label: c.label,
-                count: pypiCountsByCat[c.value] ?? 0,
+                count: loading ? null : (pypiCountsByCat[c.value] ?? 0),
                 testId: `mirrors-pypi-cat-${c.value}`,
               }))}
             />
@@ -934,7 +942,7 @@ export function IntranetMirrorsPanel() {
               items={npmCategoryItems.map((c) => ({
                 value: c.value,
                 label: c.label,
-                count: npmCountsByCat[c.value] ?? 0,
+                count: loading ? null : (npmCountsByCat[c.value] ?? 0),
                 testId: `mirrors-npm-cat-${c.value}`,
               }))}
             />
@@ -1085,7 +1093,7 @@ export function IntranetMirrorsPanel() {
             </Button>
           }
         />
-      ) : loading && showSkel ? (
+      ) : loading ? (
         <div className="q-mirror-list" aria-hidden="true">
           {Array.from({ length: 5 }).map((_, idx) => (
             <div key={idx} className="q-mirror-row">

@@ -1639,7 +1639,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                   </div>
                 </td>
                 <td class="q-nowrap"><span class="q-tag">${esc(catLabel(it.category))}</span></td>
-                <td class="q-muted q-nowrap" style="min-width:176px;white-space:nowrap;">${esc(visSummary(it))} · ${Number(it.enabled_user_count || 0)} 人启用</td>
+                <td class="q-muted q-nowrap" style="min-width:176px;white-space:nowrap;" data-testid="catalog-enabled-users-${esc(it.item)}">${esc(visSummary(it))} · ${Number(it.enabled_user_count || it.installed_users || 0)} 人启用</td>
                 <td class="q-nowrap" style="min-width:96px;white-space:nowrap;">
                   <button
                     type="button"

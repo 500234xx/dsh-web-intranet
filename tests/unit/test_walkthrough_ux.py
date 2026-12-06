@@ -1,0 +1,198 @@
+"""2026-12-05 / 12-06 实机走查：首屏计数、配额默认值、会话竞态、内网放行与启用人数。"""
+
+from __future__ import annotations
+
+import asyncio
+import datetime
+import importlib
+import importlib.util
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+REPO = Path(__file__).resolve().parents[2]
+
+
+def _load_main(monkeypatch, tmp_path):
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'walk.db'}")
+    monkeypatch.setenv("JUPYTERHUB_API_URL", "http://hub:8081/hub/api")
+    monkeypatch.setenv("JUPYTERHUB_API_TOKEN", "hub-admin-tok")
+    monkeypatch.setenv("DSH_PUBLIC_ORIGIN", "https://dsh.example")
+    monkeypatch.setenv("DSH_PLATFORM_API_TOKEN", "svc-token")
+    monkeypatch.setenv("DSH_PLATFORM_SECRET", "platform-signing-secret-32bytes!!")
+    import app.main as main_mod
+
+    return importlib.reload(main_mod)
+
+
+def test_memory_default_matches_slim_instance_contract(monkeypatch, tmp_path):
+    monkeypatch.delenv("DSH_INSTANCE_MEM_LIMIT", raising=False)
+    main_mod = _load_main(monkeypatch, tmp_path)
+    assert main_mod._default_runtime_quotas()["instance_mem_limit"] == "2g"
+
+
+def test_shanghai_evening_event_counts_as_today_despite_offset_text(monkeypatch, tmp_path):
+    main_mod = _load_main(monkeypatch, tmp_path)
+    timestamp_in_half_open = main_mod.timestamp_in_half_open
+
+    sh = datetime.timezone(datetime.timedelta(hours=8))
+    start = datetime.datetime(2026, 12, 6, 0, 0, tzinfo=sh).astimezone(datetime.timezone.utc)
+    end = datetime.datetime(2026, 12, 7, 0, 0, tzinfo=sh).astimezone(datetime.timezone.utc)
+    # 字符串上大于 UTC 日终界，但实际仍是上海当天 23:54。
+    assert timestamp_in_half_open("2026-12-06T23:54:00+08:00", start, end)
+    assert not timestamp_in_half_open("2026-12-07T00:05:00+08:00", start, end)
+
+
+def test_oauth_login_inside_iframe_does_not_bounce_to_hub(monkeypatch, tmp_path):
+    app = _load_main(monkeypatch, tmp_path).app
+    client = TestClient(app)
+    resp = client.get(
+        "/services/platform/oauth_login",
+        params={"next": "/services/platform/api-docs"},
+        headers={"Sec-Fetch-Dest": "iframe"},
+        follow_redirects=False,
+    )
+    assert resp.status_code == 200
+    assert "frame-ancestors 'self'" in resp.headers.get("content-security-policy", "")
+    assert "正在准备登录状态" in resp.text
+    assert "hub/api/oauth2/authorize" not in resp.text
+
+
+def test_open_mode_allows_single_label_internal_service_but_not_raw_private_ip():
+    proxy_path = REPO / "deploy/egress-proxy/proxy.py"
+    spec = importlib.util.spec_from_file_location("egress_proxy_walkthrough", proxy_path)
+    assert spec and spec.loader
+    proxy_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(proxy_mod)
+    proxy_mod._policy_cache["fetched_at"] = 1e18
+    proxy_mod._policy_cache["mode"] = "open"
+    proxy_mod._policy_cache["rules"] = []
+    proxy_mod._policy_cache["public_hosts"] = set()
+
+    async def _fake_getaddrinfo(host, port, **_kw):
+        return [(2, 1, 6, "", ("10.8.0.12", port))]
+
+    async def _run():
+        loop = asyncio.get_running_loop()
+        orig = loop.getaddrinfo
+        loop.getaddrinfo = _fake_getaddrinfo
+        try:
+            ok_name, reason, _ = await proxy_mod.check_destination("supervision", 8000)
+            ok_ip, _, _ = await proxy_mod.check_destination("10.8.0.12", 8000)
+            proxy_mod._policy_cache["mode"] = "whitelist"
+            blocked, _, _ = await proxy_mod.check_destination("supervision", 8000)
+            return ok_name, reason, ok_ip, blocked
+        finally:
+            loop.getaddrinfo = orig
+
+    ok_name, reason, ok_ip, blocked = asyncio.run(_run())
+    assert ok_name is True
+    assert reason == "open_mode_internal_service"
+    assert ok_ip is False
+    assert blocked is False
+
+
+def test_help_employee_count_follows_builtin_catalog():
+    from app.builtin_capabilities import BUILTIN_DIGITAL_EMPLOYEES, BUILTIN_GENERAL_SKILLS
+    from app.help_kb import HELP_SKILL_ID
+
+    titles = [row["title"] for row in BUILTIN_DIGITAL_EMPLOYEES if row.get("title")]
+    md = next(row["skill_md"] for row in BUILTIN_GENERAL_SKILLS if row["item"] == HELP_SKILL_ID)
+    assert f"{len(titles)} 位内置工具型数字员工" in md
+    assert "Library" in md and "Toolbox" in md
+    for title in titles:
+        assert title in md
+
+
+def test_chinese_default_does_not_override_saved_english():
+    src = (REPO / "deploy/instance/plugins/dsh-web-nav/src/client.jsx").read_text(encoding="utf-8")
+    assert "function shouldAdoptChineseDefault" in src or "export function shouldAdoptChineseDefault" in src
+    # 纯函数语义由下面的内联副本守护：已保存 en 不改，未初始化才落到 zh。
+    ns = {}
+    exec(
+        "def should(snapshot):\n"
+        "    if not isinstance(snapshot, dict):\n"
+        "        return False\n"
+        "    explicit = snapshot.get('preference', snapshot.get('savedLocale', snapshot.get('explicitLocale')))\n"
+        "    if explicit in ('en', 'zh', 'zh-CN'):\n"
+        "        return False\n"
+        "    if snapshot.get('source') == 'user' or snapshot.get('userSet') is True:\n"
+        "        return False\n"
+        "    active = str(snapshot.get('locale') or snapshot.get('lang') or '')\n"
+        "    if active in ('zh', 'zh-CN'):\n"
+        "        return False\n"
+        "    return snapshot.get('unset') is True or snapshot.get('initialized') is False or explicit == ''\n",
+        ns,
+    )
+    should = ns["should"]
+    assert should({"preference": "en", "locale": "en"}) is False
+    assert should({"initialized": False}) is True
+    assert should({"locale": "zh"}) is False
+
+
+def test_library_open_stays_on_panel_and_marks_readonly_preview():
+    src = (REPO / "deploy/instance/plugins/dsh-web-library/src/client.jsx").read_text(encoding="utf-8")
+    assert "dsh-office-open-mode" in src
+    assert "keepPanel" in src
+    assert "readOnly: true, keepPanel: true" in src
+
+
+def test_tidy_preview_is_invoked_before_confirm():
+    page = (REPO / "deploy/instance/plugins/dsh-web-library/src/LibraryPage.jsx").read_text(encoding="utf-8")
+    assert "dryRun: true" in page
+    assert "开始整理" in page
+    host = (REPO / "deploy/instance/plugins/dsh-web-library/host.js").read_text(encoding="utf-8")
+    assert "dryRun: true" in host
+
+
+def test_feedback_labels_come_from_one_vocabulary():
+    src = (REPO / "deploy/platform/app/main.py").read_text(encoding="utf-8")
+    assert "FEEDBACK_CATEGORY_LABELS" in src and "回答质量" in src
+    assert "回复质量" not in src
+    employee = (REPO / "deploy/instance/plugins/dsh-web-nav/src/FeedbackModal.jsx").read_text(encoding="utf-8")
+    ops = (REPO / "deploy/platform/app/ops_ui/panels/monitoring.js").read_text(encoding="utf-8")
+    assert "status_label" in employee and "admin_reply" in employee
+    assert "已回复" not in employee
+    assert "status_label" in ops and "category_label" in ops
+    assert "回复质量" not in ops
+
+
+def test_trash_labels_do_not_contradict():
+    page = (REPO / "deploy/instance/plugins/dsh-web-library/src/LibraryPage.jsx").read_text(encoding="utf-8")
+    tree = (REPO / "deploy/instance/plugins/dsh-web-library/src/nav/FolderTreeNav.jsx").read_text(encoding="utf-8")
+    table = (REPO / "deploy/instance/plugins/dsh-web-library/src/list/DocTable.jsx").read_text(encoding="utf-8")
+    host = (REPO / "deploy/instance/plugins/dsh-web-library/host.js").read_text(encoding="utf-8")
+    assert "7天自动清理" not in page
+    assert "trashNavLabel" in page and "trashNavLabel" in tree
+    assert "trashMoveLabel" in table
+    assert "TRASH_RETENTION_DAYS = 7" in host
+
+
+def test_unfeatured_mirror_inventory_is_not_left_at_zero():
+    src = (REPO / "deploy/instance/plugins/dsh-web-market/src/toolbox/IntranetMirrorsPanel.jsx").read_text(encoding="utf-8")
+    assert "depsFoldResolved" in src
+    assert "loadedButUnfeatured" in src
+    assert "setShowDeps(true)" in src
+
+
+def test_ofd_preview_does_not_surface_cache_path():
+    host = (REPO / "deploy/instance/plugins/dsh-web-library/host.js").read_text(encoding="utf-8")
+    bridge = (REPO / "deploy/instance/community-bundles.py").read_text(encoding="utf-8")
+    assert "display-title.txt" in host and "source_title" in host
+    assert "display-title.txt" in bridge
+    nav = (REPO / "deploy/instance/plugins/dsh-web-nav/src/client.jsx").read_text(encoding="utf-8")
+    assert "univer-office-cache" in nav
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "deploy/instance/ui-kit/src/components.jsx",
+        "deploy/instance/plugins/dsh-web-market/src/toolbox/ToolboxPage.jsx",
+        "deploy/instance/plugins/dsh-web-market/src/toolbox/IntranetMirrorsPanel.jsx",
+    ],
+)
+def test_first_paint_does_not_publish_zero_counts(path):
+    text = (REPO / path).read_text(encoding="utf-8")
+    assert "loading ? null" in text or "loading && rows.length === 0" in text

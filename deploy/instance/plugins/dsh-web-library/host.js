@@ -419,6 +419,8 @@ export async function renderOfdPreviewPdf(wsRoot = WS_ROOT, rawPath = '') {
     throw new LibraryPathError('预览缓存路径校验未通过', 403)
   }
   const previewRelPath = `${cacheSubDir}/${outName}`
+  const sourceTitle = `${cleanOriginalStem}.ofd`
+  fs.writeFileSync(path.join(cacheDir, 'display-title.txt'), `${sourceTitle}\n`, 'utf8')
 
   if (fs.existsSync(cachedPdf) && fs.statSync(cachedPdf).size > 0) {
     return {
@@ -426,6 +428,7 @@ export async function renderOfdPreviewPdf(wsRoot = WS_ROOT, rawPath = '') {
       previewRelPath,
       pdfFullPath: cachedPdf,
       filename: outName,
+      sourceTitle,
       cached: true,
     }
   }
@@ -439,6 +442,7 @@ export async function renderOfdPreviewPdf(wsRoot = WS_ROOT, rawPath = '') {
     previewRelPath,
     pdfFullPath: cachedPdf,
     filename: outName,
+    sourceTitle,
     cached: false,
   }
 }
@@ -1358,13 +1362,16 @@ export function runWorkspaceTidy({
   recentTurnsFile = RECENT_TURNS_FILE,
   turnsOverride = null,
   nowMs = Date.now(),
+  dryRun = false,
 } = {}) {
   const { fullPath: realWs } = resolveSafeWorkspacePath(wsRoot, '', { allowRoot: true })
-  const attRes = syncChatAttachmentsToPersonalFolder({
-    wsRoot: realWs,
-    attachmentsDir,
-    stateFile: attachmentStateFile,
-  })
+  const attRes = dryRun
+    ? { synced: 0 }
+    : syncChatAttachmentsToPersonalFolder({
+        wsRoot: realWs,
+        attachmentsDir,
+        stateFile: attachmentStateFile,
+      })
 
   const turns = Array.isArray(turnsOverride)
     ? turnsOverride
@@ -1379,7 +1386,7 @@ export function runWorkspaceTidy({
     try {
       const lst = fs.lstatSync(legacyUniverDir)
       if (!lst.isSymbolicLink() && lst.isDirectory()) {
-        fs.rmSync(legacyUniverDir, { recursive: true, force: true })
+        if (!dryRun) fs.rmSync(legacyUniverDir, { recursive: true, force: true })
         cleanedTempCount += 1
       }
     } catch {}
@@ -1396,10 +1403,14 @@ export function runWorkspaceTidy({
     if (!ent.isFile()) continue
     const full = path.join(realWs, ent.name)
     if (isCleanableTempFile(ent.name, { includeLog: false })) {
-      try {
-        fs.unlinkSync(full)
+      if (dryRun) {
         cleanedTempCount += 1
-      } catch {}
+      } else {
+        try {
+          fs.unlinkSync(full)
+          cleanedTempCount += 1
+        } catch {}
+      }
       continue
     }
     if (ent.name.startsWith('.')) continue
@@ -1417,6 +1428,14 @@ export function runWorkspaceTidy({
     if (!safeName) continue
 
     const targetDirFull = path.join(realWs, targetFolder)
+    if (dryRun) {
+      moved.push({
+        from: ent.name,
+        to: `${targetFolder}/${safeName}`,
+        folder: targetFolder,
+      })
+      continue
+    }
     fs.mkdirSync(targetDirFull, { recursive: true })
     const allocated = allocateNonConflictingPath(targetDirFull, safeName)
     try {
@@ -1440,10 +1459,14 @@ export function runWorkspaceTidy({
       if (ent.isSymbolicLink() || ent.isDirectory() || !ent.isFile()) continue
       const full = path.join(resolvedHome, ent.name)
       if (isCleanableTempFile(ent.name, { includeLog: false })) {
-        try {
-          fs.unlinkSync(full)
+        if (dryRun) {
           cleanedTempCount += 1
-        } catch {}
+        } else {
+          try {
+            fs.unlinkSync(full)
+            cleanedTempCount += 1
+          } catch {}
+        }
         continue
       }
       if (ent.name.startsWith('.')) continue
@@ -1463,6 +1486,14 @@ export function runWorkspaceTidy({
       if (!safeName) continue
 
       const targetDirFull = path.join(realWs, targetFolder)
+      if (dryRun) {
+        moved.push({
+          from: ent.name,
+          to: `${targetFolder}/${safeName}`,
+          folder: targetFolder,
+        })
+        continue
+      }
       fs.mkdirSync(targetDirFull, { recursive: true })
       const allocated = allocateNonConflictingPath(targetDirFull, safeName)
       try {
@@ -2326,6 +2357,7 @@ export async function apply(ctx) {
         preview_rel_path: res.previewRelPath,
         preview_url: `/api/dsh-web-library/ofd-preview-pdf?path=${encodeURIComponent(res.sourceRelPath)}`,
         filename: res.filename,
+        source_title: res.sourceTitle,
         cached: res.cached,
       })
     })
@@ -2340,6 +2372,7 @@ export async function apply(ctx) {
         preview_rel_path: res.previewRelPath,
         preview_url: `/api/dsh-web-library/ofd-preview-pdf?path=${encodeURIComponent(res.sourceRelPath)}`,
         filename: res.filename,
+        source_title: res.sourceTitle,
         cached: res.cached,
       })
     })
@@ -2388,9 +2421,14 @@ export async function apply(ctx) {
       return jsonResp({ ok: true, ...res })
     })
 
-    reg('/api/dsh-web-library/tidy', ['POST'], async () => {
+    reg('/api/dsh-web-library/tidy', ['POST'], async (req) => {
+      const body = await req.json().catch(() => ({}))
+      if (body && body.dryRun) {
+        const preview = runWorkspaceTidy({ dryRun: true })
+        return jsonResp({ ok: true, dryRun: true, ...preview })
+      }
       const res = await runTidyAndSync()
-      return jsonResp({ ok: true, ...res })
+      return jsonResp({ ok: true, dryRun: false, ...res })
     })
   }
 
