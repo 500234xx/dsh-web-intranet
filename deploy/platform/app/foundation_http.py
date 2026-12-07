@@ -1284,6 +1284,7 @@ def register_foundation(
                     or os.environ.get("DSH_PLATFORM_API_TOKEN", "").strip()
                 )
                 mock_form = {
+                    "user_id": uid,
                     "login_name": login_name,
                     "real_name": real_name,
                     "position_name": pos_txt,

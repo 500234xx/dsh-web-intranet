@@ -1001,13 +1001,15 @@ async def admin_user_save(
     bizorg_id: str = Form(""),
     extra_bizorg_id: str = Form(""),
     password: str = Form(""),
+    user_id: str = Form(""),
 ):
     clean_login = login_name.strip()
     if not clean_login:
         return JSONResponse({"error": "login_name required"}, status_code=400)
     prev = USERS.get(clean_login)
+    # 新建账号优先沿用平台目录已分配的 USER_ID，避免同一登录名在 isc_users 落两条不同 USER_ID 记录
     user = dict(prev) if prev else {
-        "USER_ID": "u-" + secrets.token_hex(4),
+        "USER_ID": user_id.strip()[:100] or ("u-" + secrets.token_hex(4)),
         "LOGIN_NAME": clean_login,
     }
     orgs_val = [x for x in (bizorg_id.strip(), extra_bizorg_id.strip()) if x]

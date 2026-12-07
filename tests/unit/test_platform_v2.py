@@ -2264,7 +2264,8 @@ def test_ops_manual_user_idp_modes_and_zero_password_retention(tmp_path, monkeyp
     assert mock_hit[2]["password"] == secret_pwd
     assert mock_hit[2]["company_name"] == "重庆公司"
     assert mock_hit[2]["dept_name"] == "数字化部"
-
+    # 平台与模拟 ISC 共用同一 USER_ID，防止同一登录名在 isc_users 落两条记录
+    assert mock_hit[2]["user_id"] == r_manual.json()["user_id"]
     # 核验平台用户列表中单位、部门、一步受限授权与准入状态完整生效，且不被 o1 覆盖
     r_after = tc.get("/services/platform/api/admin/users/permissions")
     u_row = next(u for u in r_after.json()["users"] if u["username"] == "zhengyuanbing")
