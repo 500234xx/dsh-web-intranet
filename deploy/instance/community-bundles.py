@@ -74,7 +74,7 @@ _SANITIZE_REV_RULE_KEYS = (
     "mask_intranet_defaults",
     "neutralize_public_net",
 )
-_INTRANET_SANITIZE_REV = 13
+_INTRANET_SANITIZE_REV = 14
 
 # Univer Viewer（同源 iframe）按需复用实例宿主 /dsh-compat/polyfill.js 离线兼容包（纯 ES5，现代浏览器零开销直通）
 _UNIVER_VIEWER_COMPAT_TAG = (
@@ -2117,6 +2117,110 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
 
 
 _UNIVER_NATIVE_CHARSPACE_HELPER_TPL = """    const __DOCX_CHARSPACE_TWIPS_PER_4096PT = 4096 / 20;
+    const __CJK_FULLWIDTH_RE = /[\\u2E80-\\u9FFF\\uF900-\\uFAFF\\uFE30-\\uFE6F\\uFF01-\\uFF60\\uFFE0-\\uFFE6]/;
+    function __measureCellVisualUnits(rawText) {
+      const s = String(rawText || "");
+      if (!s) return 0;
+      let best = 0;
+      for (const line of s.split(/\\r?\\n/)) {
+        const clipped = line.length > 80 ? line.slice(0, 80) : line;
+        let u = 0;
+        for (const ch of clipped) {
+          u += __CJK_FULLWIDTH_RE.test(ch) ? 2 : 1;
+        }
+        if (u > best) best = u;
+      }
+      return best;
+    }
+    async function __autoFitImportedWorkbookColumns(outEnvelope, collabMod) {
+      if (!outEnvelope || !outEnvelope.snapshot || !outEnvelope.snapshot.workbook) return outEnvelope;
+      try {
+        const wbData = await collabMod.transformSnapshotToWorkbookData(outEnvelope.snapshot, outEnvelope.sheetBlocks);
+        if (!wbData || !wbData.sheets || typeof wbData.sheets !== "object") return outEnvelope;
+        let touched = false;
+        for (const sh of Object.values(wbData.sheets)) {
+          if (!sh || typeof sh !== "object") continue;
+          if (!(typeof sh.defaultColumnWidth === "number" && sh.defaultColumnWidth >= 80)) {
+            sh.defaultColumnWidth = 88;
+            touched = true;
+          }
+          const merges = Array.isArray(sh.mergeData) ? sh.mergeData : [];
+          const spansMultiCols = (rIdx, cIdx) => {
+            for (const m of merges) {
+              if (
+                m &&
+                m.startColumn !== m.endColumn &&
+                rIdx >= m.startRow &&
+                rIdx <= m.endRow &&
+                cIdx >= m.startColumn &&
+                cIdx <= m.endColumn
+              ) {
+                return true;
+              }
+            }
+            return false;
+          };
+          const maxUnitsByCol = new Map();
+          const cellData = sh.cellData && typeof sh.cellData === "object" ? sh.cellData : {};
+          let scannedRows = 0;
+          for (const [rKey, rowObj] of Object.entries(cellData)) {
+            if (scannedRows >= 300) break;
+            scannedRows += 1;
+            const rNum = Number(rKey);
+            if (!rowObj || typeof rowObj !== "object" || !Number.isFinite(rNum)) continue;
+            for (const [cKey, cell] of Object.entries(rowObj)) {
+              const cNum = Number(cKey);
+              if (!cell || typeof cell !== "object" || !Number.isFinite(cNum)) continue;
+              if (spansMultiCols(rNum, cNum)) continue;
+              let txt = "";
+              if (cell.p && cell.p.body && typeof cell.p.body.dataStream === "string") {
+                txt = cell.p.body.dataStream.replace(/[\\r\\n]+$/g, "");
+              } else if (cell.v !== void 0 && cell.v !== null) {
+                txt = String(cell.v);
+              }
+              if (!txt) continue;
+              const units = __measureCellVisualUnits(txt);
+              if (units > (maxUnitsByCol.get(cNum) || 0)) {
+                maxUnitsByCol.set(cNum, units);
+              }
+            }
+          }
+          if (!sh.columnData || typeof sh.columnData !== "object") {
+            sh.columnData = {};
+          }
+          for (const [cNum, units] of maxUnitsByCol.entries()) {
+            const existing = sh.columnData[cNum] ?? sh.columnData[String(cNum)];
+            if (existing != null && existing.w != null) continue;
+            const targetW = Math.min(320, Math.max(80, Math.ceil(units * 7.5 + 22)));
+            sh.columnData[cNum] = { ...(existing || {}), w: targetW };
+            touched = true;
+          }
+        }
+        if (!touched) return outEnvelope;
+        const normalized = normalizeWorkbookSheetOrder(wbData);
+        const uid =
+          normalized.id ||
+          (outEnvelope.snapshot.workbook && outEnvelope.snapshot.workbook.unitID) ||
+          outEnvelope.snapshot.unitID ||
+          "xlsx-unit";
+        normalized.id = uid;
+        const collector = createSnapshotCollector();
+        const { snapshot: rebuilt } = await collabMod.transformWorkbookDataToSnapshot(
+          { metadata: void 0 },
+          normalized,
+          outEnvelope.snapshot.unitID || uid,
+          outEnvelope.snapshot.rev ?? 1,
+          collector.service
+        );
+        return {
+          ...outEnvelope,
+          snapshot: rebuilt,
+          sheetBlocks: collector.sheetBlocks
+        };
+      } catch {
+        return outEnvelope;
+      }
+    }
     async function __scaleNativeDocSnapshotCharSpace(rawSnapshot, collabMod, factor) {
       if (!rawSnapshot || !rawSnapshot.doc || !rawSnapshot.doc.originalMeta) return rawSnapshot;
       const docData = collabMod.transformSnapshotToDocumentData(rawSnapshot);
@@ -2187,9 +2291,13 @@ _UNIVER_GLYPH_WIDTH_MIN_RE = re.compile(
     r"\(E=\(S\?\.width\?\?T\)\+\((\w+)\.hasCJK\(l\)\?a:a/2\),"
 )
 
+_UNIVER_DEFAULT_PADDING_UNMIN_RE = re.compile(
+    r"DEFAULT_PADDING_DATA\s*=\s*\{\s*t:\s*0,\s*b:\s*2,\s*l:\s*2,\s*r:\s*2\s*\}"
+)
+
 
 def _patch_univer_doc_grid_charspace(pkg_dir: Path) -> None:
-    """在 dsh-univer-office 原生快照导入导出边界与四套排版引擎中修复 OOXML w:docGrid/@w:charSpace 204.8 倍字距与网格步长缺陷。"""
+    """在 dsh-univer-office 原生快照导入导出边界与四套排版引擎中修复 OOXML w:docGrid/@w:charSpace 缺陷，并优化 .xlsx 单元格水平留白与缺省列宽自适应。"""
 
     def _patch_exchange_boundary(src: str) -> str:
         if "__scaleNativeDocSnapshotCharSpace" in src:
@@ -2219,6 +2327,9 @@ def _patch_univer_doc_grid_charspace(pkg_dir: Path) -> None:
             + "            ...__out,\n"
             + f"            snapshot: await __scaleNativeDocSnapshotCharSpace(__out.snapshot, {collab_var}, 1 / __DOCX_CHARSPACE_TWIPS_PER_4096PT)\n"
             + "          };\n"
+            + "        }\n"
+            + "        if (__out.snapshot && __out.snapshot.workbook) {\n"
+            + f"          __out = await __autoFitImportedWorkbookColumns(__out, {collab_var});\n"
             + "        }\n"
             + "        return __out;"
         )
@@ -2262,6 +2373,11 @@ def _patch_univer_doc_grid_charspace(pkg_dir: Path) -> None:
             r"(E=Math.max(1,(S?.width??T)+(\1.hasCJK(l)?a:a/2)),",
             out,
         )
+        out = _UNIVER_DEFAULT_PADDING_UNMIN_RE.sub(
+            "DEFAULT_PADDING_DATA = { t: 2, b: 3, l: 6, r: 6 }",
+            out,
+        )
+        out = out.replace("{t:0,b:2,l:2,r:2}", "{t:2,b:3,l:6,r:6}")
         return out
 
     artifacts_dir = pkg_dir / "artifacts"

@@ -12,7 +12,7 @@ import {
 import { openNativeTrajectoryInspector, renderAudit } from './audit.js';
 import { renderSecurity } from './security.js';
 
-let activeSection = 'logs'; // 'logs' | 'feedback' | 'security' | 'audit'
+let activeSection = 'feedback'; // 'feedback' | 'logs' | 'security' | 'audit'
 let logScope = 'core'; // 'core' | 'service' | 'instance' | 'app'
 let logTarget = 'platform';
 let logTail = 200;
@@ -154,12 +154,12 @@ async function renderFeedbackTickets(view, toolsEl) {
         <table class="q-table" data-testid="ops-feedback-table">
           <thead>
             <tr>
-              <th style="width:148px;">提交时间</th>
-              <th style="width:148px;">提单员工</th>
-              <th style="width:124px;">分类与状态</th>
-              <th>问题描述与错误摘要</th>
-              <th style="width:220px;">管理员回复</th>
-              <th class="q-col-actions" style="width:230px;">操作</th>
+              <th style="width:132px;">提交时间</th>
+              <th style="width:136px;">提单员工</th>
+              <th style="width:116px;">分类与状态</th>
+              <th style="min-width:220px;">问题描述与错误摘要</th>
+              <th style="width:180px;">管理员回复</th>
+              <th class="q-col-actions">操作</th>
             </tr>
           </thead>
           <tbody>
@@ -189,7 +189,7 @@ async function renderFeedbackTickets(view, toolsEl) {
                         </span>
                         <div class="q-subtle" style="font-size:12px;margin-top:2px;">${esc(t.category_label || labelFrom(categoryItems, t.category, t.category || ''))}</div>
                       </td>
-                      <td>
+                      <td style="min-width:220px;">
                         <div style="white-space:pre-wrap;word-break:break-word;">${esc(t.content)}</div>
                         ${t.error_summary ? `<div class="q-subtle" style="font-family:var(--q-font-mono);font-size:12px;margin-top:4px;">摘要：${esc(t.error_summary)}</div>` : ''}
                       </td>
@@ -550,30 +550,42 @@ export async function renderMonitoring(view, toolsEl, opts = {}) {
     activeSection = opts.tab;
   }
 
+  const monGuides = {
+    feedback: '集中受理员工提交的问题反馈，支持直接回复处理进展，并可一键新标签页打开对应会话的只读原生轨迹定位原因。',
+    logs: '免登录服务器 SSH，在线查看平台核心服务、外部托管应用与个人工作台容器的实时运行日志及健康诊断。',
+    security: '统一管理个人容器出站网络围栏策略（默认放行配黑名单 / 严格白名单零秒热切）并支持实时拨测域名连通性。',
+    audit: '全量记录管理员操作、模型变更与智能体关键行为审计流水，支持 CSV 导出与受控浏览器红框关键帧只读巡检。',
+  };
+
   view.innerHTML = `
-    <div class="q-seg" role="group" aria-label="运维监控分栏" id="ops-monitoring-seg" style="align-self:flex-start;">
-      <button type="button" class="q-seg__item" aria-pressed="${activeSection === 'logs'}" data-mon-sec="logs">
-        链路诊断与容器日志
-      </button>
-      <button type="button" class="q-seg__item" aria-pressed="${activeSection === 'feedback'}" data-mon-sec="feedback">
-        用户问题反馈工单
-      </button>
-      <button type="button" class="q-seg__item" aria-pressed="${activeSection === 'security'}" data-mon-sec="security">
-        安全围栏策略
-      </button>
-      <button type="button" class="q-seg__item" aria-pressed="${activeSection === 'audit'}" data-mon-sec="audit">
-        统一运行与审计日志
-      </button>
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+      <div class="q-seg" role="group" aria-label="运维监控分栏" id="ops-monitoring-seg">
+        <button type="button" class="q-seg__item" aria-pressed="${activeSection === 'feedback'}" data-mon-sec="feedback">
+          用户反馈工单
+        </button>
+        <button type="button" class="q-seg__item" aria-pressed="${activeSection === 'logs'}" data-mon-sec="logs">
+          容器运行日志与诊断
+        </button>
+        <button type="button" class="q-seg__item" aria-pressed="${activeSection === 'security'}" data-mon-sec="security">
+          安全围栏策略
+        </button>
+        <button type="button" class="q-seg__item" aria-pressed="${activeSection === 'audit'}" data-mon-sec="audit">
+          统一运行与审计日志
+        </button>
+      </div>
+      <span class="q-subtle" id="ops-monitoring-guide">${esc(monGuides[activeSection] || '')}</span>
     </div>
     <div id="ops-monitoring-subview" style="display:flex;flex-direction:column;gap:20px;"></div>
   `;
 
   const subView = view.querySelector('#ops-monitoring-subview');
+  const guideEl = view.querySelector('#ops-monitoring-guide');
 
   const mountActive = async () => {
     view.querySelectorAll('[data-mon-sec]').forEach((b) => {
       b.setAttribute('aria-pressed', b.getAttribute('data-mon-sec') === activeSection ? 'true' : 'false');
     });
+    if (guideEl) guideEl.textContent = monGuides[activeSection] || '';
     if (!subView) return;
     const subPanel = document.createElement('div');
     subPanel.style.display = 'contents';

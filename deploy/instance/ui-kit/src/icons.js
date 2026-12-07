@@ -70,6 +70,9 @@ const ICONS = {
   grid: ['M3 3h7v7H3z', 'M14 3h7v7h-7z', 'M14 14h7v7h-7z', 'M3 14h7v7H3z'],
   code: ['m16 18 6-6-6-6', 'm8 6-6 6 6 6'],
   volume: ['M11 5 6 9H2v6h4l5 4V5Z', 'M15.54 8.46a5 5 0 0 1 0 7.07', 'M19.07 4.93a10 10 0 0 1 0 14.14'],
+  recordCircle: ['M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z', 'M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z'],
+  pptSlide: ['M3 4h18v12H3z', 'M8 20h8', 'M12 16v4', 'M7 8h4', 'M7 12h6', 'M15 8v4h2'],
+  pieChart: ['M21.21 15.89A10 10 0 1 1 8 2.83', 'M22 12A10 10 0 0 0 12 2v10z'],
 };
 
 export function Icon({ name, size = 16, filled = false, className = '', title, style }) {

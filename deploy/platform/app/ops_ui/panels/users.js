@@ -43,20 +43,21 @@ export async function renderUsers(view, toolsEl, opts = {}) {
       html: `
         <form id="excel-perm-import-form" style="display:flex;flex-direction:column;gap:14px;">
           <div class="q-notice">
-            以用户为中心极简管理：无需拼装虚构多级组织编号树。模板 Sheet 1 填写「登录账号、姓名、所属单位、所属部门、岗位、允许登录平台(是/否)、授权能力ID清单」，Sheet 2 自动附带当前平台已上架场景与能力实时字典供对照复制。
+            标准三步安全导入：<b>1. 下载双表模板</b>（Sheet 2 自动附带实时已上架能力字典） → <b>2. 点击「预检校验（不落库）」</b>预览新增/更新行数与错行明细 → <b>3. 确认无误后点击「确认正式导入」</b>（授权列留空保留原权限，填写「清空」才清除）。
           </div>
           <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 12px;border-radius:var(--q-r-md);background:var(--q-surface-1);border:1px solid var(--q-line);">
-            <span class="q-subtle">下载含实时能力字典的标准双表 Excel 模板：</span>
+            <span class="q-subtle">第一步：下载含实时能力字典的标准双表 Excel 模板</span>
             <a class="q-btn q-btn--secondary q-btn--sm" href="${BASE}/api/admin/users/import-template.xlsx" download>下载用户赋权模板 (.xlsx)</a>
           </div>
           <div class="q-field">
-            <label class="q-field__label">选择填写完成的 .xlsx 文件（幂等新建或更新文本属性、登录准入与能力赋权）</label>
+            <label class="q-field__label">第二步：选择填写完成的 .xlsx 文件（自动按账号新建或更新属性、准入开关与能力赋权）</label>
             <input class="q-input" type="file" id="excel-perm-file" accept=".xlsx" required style="padding-top:6px;" />
           </div>
           <div id="excel-perm-result"></div>
-          <div style="display:flex;justify-content:flex-end;gap:8px;">
+          <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;">
             <button type="button" class="q-btn q-btn--ghost q-btn--md" id="excel-perm-cancel">取消</button>
-            <button type="submit" class="q-btn q-btn--primary q-btn--md" id="excel-perm-submit">开始导入赋权</button>
+            <button type="button" class="q-btn q-btn--secondary q-btn--md" id="excel-perm-dryrun" data-testid="excel-perm-dryrun">预检校验（不落库）</button>
+            <button type="submit" class="q-btn q-btn--primary q-btn--md" id="excel-perm-submit">确认正式导入</button>
           </div>
         </form>
       `,
@@ -64,49 +65,116 @@ export async function renderUsers(view, toolsEl, opts = {}) {
         el.querySelector('#excel-perm-cancel').onclick = closeModal;
         const fileInp = el.querySelector('#excel-perm-file');
         const resSlot = el.querySelector('#excel-perm-result');
+        const dryBtn = el.querySelector('#excel-perm-dryrun');
         const subBtn = el.querySelector('#excel-perm-submit');
 
-        el.querySelector('#excel-perm-import-form').onsubmit = async (ev) => {
-          ev.preventDefault();
+        const renderErrorTableHtml = (errs) => `
+          <div class="q-table-wrap" style="max-height:180px;overflow:auto;">
+            <table class="q-table q-table--compact">
+              <thead><tr><th style="width:84px;">Excel 行号</th><th style="width:110px;">账号</th><th>错误原因明细</th></tr></thead>
+              <tbody>
+                ${errs
+                  .map(
+                    (er) =>
+                      `<tr class="q-row"><td class="q-nowrap">第 ${esc(er.row)} 行</td><td class="q-nowrap"><code>${esc(er.username || '—')}</code></td><td style="color:var(--q-danger);">${esc(er.error)}</td></tr>`,
+                  )
+                  .join('')}
+              </tbody>
+            </table>
+          </div>
+        `;
+
+        const runExcelImport = async (isDryRun) => {
           const f = fileInp.files && fileInp.files[0];
           if (!f) {
             toast('请先选择 .xlsx 文件', 'warn');
             return;
           }
+          dryBtn.disabled = true;
           subBtn.disabled = true;
-          subBtn.textContent = '正在校验导入…';
-          resSlot.innerHTML = `<div class="q-notice">正在逐行校验并同步用户准入与能力授权…</div>`;
+          if (isDryRun) {
+            dryBtn.textContent = '正在预检…';
+            resSlot.innerHTML = `<div class="q-notice">正在逐行预检表格格式与能力 ID（不修改数据库）…</div>`;
+          } else {
+            subBtn.textContent = '正在校验导入…';
+            resSlot.innerHTML = `<div class="q-notice">正在逐行校验并同步用户准入与能力授权…</div>`;
+          }
           const fd = new FormData();
           fd.append('file', f);
+          if (isDryRun) fd.append('dry_run', '1');
           const r = await api('/admin/users/import-excel', { method: 'POST', body: fd });
+          dryBtn.disabled = false;
           subBtn.disabled = false;
+          dryBtn.textContent = '预检校验（不落库）';
           subBtn.textContent = '开始导入赋权';
           const d = r.data || {};
           const errs = Array.isArray(d.errors) ? d.errors : [];
           if (!r.ok && !errs.length) {
-            resSlot.innerHTML = `<div class="q-notice" data-tone="danger">${esc(r.error || '导入失败')}</div>`;
+            resSlot.innerHTML = `<div class="q-notice" data-tone="danger">${esc(r.error || (isDryRun ? '预检失败' : '导入失败'))}</div>`;
             return;
           }
           const importedCnt = Number(d.imported_count ?? 0);
+          if (isDryRun) {
+            const createdCnt = Number(d.created_count ?? 0);
+            const updatedCnt = Number(d.updated_count ?? 0);
+            const previewRows = Array.isArray(d.preview) ? d.preview : [];
+            const previewTableHtml = previewRows.length
+              ? `
+                <div class="q-table-wrap" style="max-height:180px;overflow:auto;">
+                  <table class="q-table q-table--compact" data-testid="excel-dryrun-preview-table">
+                    <thead>
+                      <tr>
+                        <th style="width:76px;">行号</th>
+                        <th style="width:76px;">变更</th>
+                        <th style="width:140px;">账号与姓名</th>
+                        <th>单位 / 部门</th>
+                        <th style="width:88px;">登录准入</th>
+                        <th class="q-col-num" style="width:96px;">赋权项数</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      ${previewRows
+                        .slice(0, 30)
+                        .map(
+                          (pr) => `
+                        <tr class="q-row">
+                          <td class="q-nowrap">第 ${esc(pr.row)} 行</td>
+                          <td class="q-nowrap"><span class="q-tag" data-tone="${pr.action === 'create' ? 'brand' : ''}">${pr.action === 'create' ? '新增' : '更新'}</span></td>
+                          <td class="q-nowrap"><code>${esc(pr.username)}</code> ${esc(pr.real_name || '')}</td>
+                          <td class="q-muted">${esc([pr.unit_name, pr.dept_name].filter(Boolean).join(' / ') || '—')}</td>
+                          <td class="q-nowrap">${pr.allowed ? '允许登录' : '拦截'}</td>
+                          <td class="q-col-num">${Array.isArray(pr.next_grants) ? pr.next_grants.length : 0}</td>
+                        </tr>
+                      `,
+                        )
+                        .join('')}
+                    </tbody>
+                  </table>
+                </div>
+              `
+              : '';
+            resSlot.innerHTML = `
+              <div style="display:flex;flex-direction:column;gap:8px;" data-testid="excel-dryrun-summary">
+                <div class="q-notice" data-tone="${errs.length ? 'warn' : 'brand'}">
+                  预检完成（未落库）：共解析 <b>${importedCnt}</b> 行有效记录（预计新增 <b>${createdCnt}</b> 人、更新 <b>${updatedCnt}</b> 人）${
+                    errs.length
+                      ? `；发现 <b>${errs.length}</b> 行格式或能力 ID 问题待修正：`
+                      : '，格式与能力 ID 全部通过校验，可点击「开始导入赋权」正式生效。'
+                  }
+                </div>
+                ${errs.length ? renderErrorTableHtml(errs) : ''}
+                ${previewTableHtml}
+              </div>
+            `;
+            return;
+          }
           if (errs.length > 0) {
             resSlot.innerHTML = `
               <div style="display:flex;flex-direction:column;gap:8px;">
                 <div class="q-notice" data-tone="warn">
                   已成功导入 <b>${importedCnt}</b> 行；发现 <b>${errs.length}</b> 行格式或能力 ID 问题待修正：
                 </div>
-                <div class="q-table-wrap" style="max-height:180px;overflow:auto;">
-                  <table class="q-table q-table--compact">
-                    <thead><tr><th style="width:72px;">Excel行号</th><th style="width:110px;">账号</th><th>错误原因明细</th></tr></thead>
-                    <tbody>
-                      ${errs
-                        .map(
-                          (er) =>
-                            `<tr><td>第 ${esc(er.row)} 行</td><td><code>${esc(er.username || '—')}</code></td><td style="color:var(--q-danger);">${esc(er.error)}</td></tr>`,
-                        )
-                        .join('')}
-                    </tbody>
-                  </table>
-                </div>
+                ${renderErrorTableHtml(errs)}
               </div>
             `;
             if (importedCnt > 0) void renderUsers(view, toolsEl, opts);
@@ -115,6 +183,15 @@ export async function renderUsers(view, toolsEl, opts = {}) {
           closeModal();
           toast(`导入完成：成功更新 ${importedCnt} 名用户的档案与能力赋权`);
           void renderUsers(view, toolsEl, opts);
+        };
+
+        dryBtn.onclick = () => {
+          void runExcelImport(true);
+        };
+
+        el.querySelector('#excel-perm-import-form').onsubmit = (ev) => {
+          ev.preventDefault();
+          void runExcelImport(false);
         };
       },
     });
@@ -628,13 +705,13 @@ export async function renderUsers(view, toolsEl, opts = {}) {
           <table class="q-table" data-testid="ops-users-permissions-table">
             <thead>
               <tr>
-                <th style="width:40px;"><input type="checkbox" id="users-select-all" ${allPageSelected ? 'checked' : ''} aria-label="全选本页列表" /></th>
+                <th class="q-col-check"><input type="checkbox" id="users-select-all" ${allPageSelected ? 'checked' : ''} aria-label="全选本页列表" /></th>
                 <th style="width:154px;">姓名与账号</th>
                 <th>所属单位 / 部门 / 岗位</th>
                 <th style="width:116px;">登录准入</th>
                 <th style="width:156px;">已定向赋权能力</th>
                 <th style="width:168px;">工作台状态</th>
-                <th class="q-col-actions" style="width:240px;">操作</th>
+                <th class="q-col-actions">操作</th>
               </tr>
             </thead>
             <tbody>
@@ -666,7 +743,7 @@ export async function renderUsers(view, toolsEl, opts = {}) {
 
                         return `
                       <tr class="q-row">
-                        <td><input type="checkbox" data-sel-user="${esc(u.username)}" ${selectedUserSet.has(u.username) ? 'checked' : ''} /></td>
+                        <td class="q-col-check"><input type="checkbox" data-sel-user="${esc(u.username)}" ${selectedUserSet.has(u.username) ? 'checked' : ''} /></td>
                         <td class="q-nowrap">
                           <div style="display:flex;align-items:center;gap:6px;">
                             <span style="font-weight:600;">${esc(u.real_name || u.username)}</span>

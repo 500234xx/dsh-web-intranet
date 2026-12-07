@@ -54,7 +54,6 @@ export function resolveEmployeeChar(meta) {
   if (pid === 'standard') return '通';
   if (pid === 'cordis') return '研';
   const title = String(meta.title || '').trim();
-  if (title.includes('项目审计') || title.includes('审计')) return '审';
   const explicit = String(
     meta.avatarChar || (meta.preset && meta.preset.avatarChar) || meta.avatar || '',
   ).trim();

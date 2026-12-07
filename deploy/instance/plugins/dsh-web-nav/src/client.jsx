@@ -1,6 +1,11 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
-import { ensureQinghengStyles, installSessionWarmBridge, warmSession } from '@dsh-web/ui';
+import {
+  ensureQinghengStyles,
+  getInspectContext,
+  installSessionWarmBridge,
+  warmSession,
+} from '@dsh-web/ui';
 import * as P from '@deepseek-ai/dsh-client-ui-primitives';
 import * as Slots from '@deepseek-ai/dsh-client-ui-slots';
 import { AccountSection } from './AccountSection.jsx';
@@ -131,9 +136,42 @@ export const inject = {
   workspaces: { required: false },
 };
 
+let inspectSsoFetchGuarded = false;
+
+function installInspectModeSsoGuard() {
+  if (inspectSsoFetchGuarded || typeof window === 'undefined' || typeof window.fetch !== 'function') {
+    return;
+  }
+  inspectSsoFetchGuarded = true;
+  const origFetch = window.fetch.bind(window);
+  window.fetch = function guardedInspectFetch(input, init) {
+    try {
+      const hash = String((window.location && window.location.hash) || '');
+      const inspectCtx = getInspectContext();
+      const inInspect = Boolean((inspectCtx && inspectCtx.active) || /[#&?]inspect_session=/.test(hash));
+      if (inInspect) {
+        const method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+        const rawUrl = typeof input === 'string' ? input : String((input && input.url) || '');
+        if (method === 'GET' && /\/api\/dsh-sgcc-sso\/status(?:\?|$)/.test(rawUrl)) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({ configured: false, logged_in: false, inspect_mode: true }),
+              { status: 200, headers: { 'content-type': 'application/json' } },
+            ),
+          );
+        }
+      }
+    } catch {
+      // ignore and delegate to native fetch
+    }
+    return origFetch(input, init);
+  };
+}
+
 export function apply(ctx) {
   ensureQinghengStyles();
   ensureHostCleanupStyles();
+  installInspectModeSsoGuard();
   installSessionWarmBridge();
   void warmSession();
   adoptChineseLocaleDefault(ctx && ctx.locale);

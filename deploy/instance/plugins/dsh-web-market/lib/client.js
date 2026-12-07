@@ -77,6 +77,7 @@ __export(src_exports, {
   Tag: () => Tag,
   Textarea: () => Textarea,
   Timeline: () => Timeline,
+  appendComposerInput: () => appendComposerInput,
   avatarSlot: () => avatarSlot,
   copyToClipboard: () => copyToClipboard,
   detectHostTheme: () => detectHostTheme,
@@ -183,7 +184,10 @@ var ICONS = {
   video: ["m22 8-6 4 6 4V8Z", "M2 6h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z"],
   grid: ["M3 3h7v7H3z", "M14 3h7v7h-7z", "M14 14h7v7h-7z", "M3 14h7v7H3z"],
   code: ["m16 18 6-6-6-6", "m8 6-6 6 6 6"],
-  volume: ["M11 5 6 9H2v6h4l5 4V5Z", "M15.54 8.46a5 5 0 0 1 0 7.07", "M19.07 4.93a10 10 0 0 1 0 14.14"]
+  volume: ["M11 5 6 9H2v6h4l5 4V5Z", "M15.54 8.46a5 5 0 0 1 0 7.07", "M19.07 4.93a10 10 0 0 1 0 14.14"],
+  recordCircle: ["M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z", "M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z"],
+  pptSlide: ["M3 4h18v12H3z", "M8 20h8", "M12 16v4", "M7 8h4", "M7 12h6", "M15 8v4h2"],
+  pieChart: ["M21.21 15.89A10 10 0 1 1 8 2.83", "M22 12A10 10 0 0 0 12 2v10z"]
 };
 function Icon({ name, size = 16, filled = false, className = "", title, style }) {
   const paths = ICONS[name] || ICONS.info;
@@ -217,7 +221,7 @@ var BRAND_LOGO_DATA_URI = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d
 var import_react2 = require("react");
 
 // deploy/instance/ui-kit/src/generatedStyles.js
-var QINGHENG_CSS = '/* 青衡设计系统（Qingheng DS）语义令牌 —— 唯一允许定义色值的文件 */\n:root {\n  --q-top-banner-h: 0px;\n}\n\n:root,\nbody,\n.q-root,\n[data-theme="light"] {\n  --q-gray-0: #FFFFFF;\n  --q-gray-25: #FAFBFB;\n  --q-gray-50: #F5F7F7;\n  --q-gray-100: #EEF1F1;\n  --q-gray-150: #E6EAEA;\n  --q-gray-200: #D9DFDE;\n  --q-gray-300: #C2CAC9;\n  --q-gray-400: #97A2A0;\n  --q-gray-500: #727D7B;\n  --q-gray-600: #566160;\n  --q-gray-700: #3D4746;\n  --q-gray-800: #262E2D;\n  --q-gray-900: #141A19;\n\n  --q-teal-50: #EDF6F4;\n  --q-teal-100: #D3EAE5;\n  --q-teal-300: #7FBFB2;\n  --q-teal-500: #14806E;\n  --q-teal-600: #006B5B;\n  --q-teal-700: #005A4C;\n  --q-teal-800: #00473C;\n\n  --q-red-50: #FDF3F2;\n  --q-red-600: #C8372D;\n  --q-amber-50: #FDF6EA;\n  --q-amber-600: #A8650A;\n\n  /* 三层表面 */\n  --q-bg: var(--dsw-alias-bg-base, #FFFFFF);\n  --q-surface-1: var(--dsw-alias-bg-layer-1, #FAFBFB);\n  --q-surface-2: var(--dsw-alias-bg-layer-2, #F5F7F7);\n  --q-surface-3: var(--dsw-alias-bg-layer-3, #EEF1F1);\n  --q-overlay: #FFFFFF;\n  --q-scrim: rgba(20, 26, 25, 0.32);\n\n  /* 文字灰阶 */\n  --q-text-1: var(--dsw-alias-label-primary, #141A19);\n  --q-text-2: var(--dsw-alias-label-secondary, #566160);\n  --q-text-3: var(--dsw-alias-label-tertiary, #727D7B);\n  --q-text-disabled: #A9B2B0;\n  --q-text-on-brand: #FFFFFF;\n\n  /* 线条 */\n  --q-line: var(--dsw-alias-border-l3, rgba(20, 26, 25, 0.08));\n  --q-line-strong: var(--dsw-alias-border-l2, rgba(20, 26, 25, 0.14));\n\n  /* 品牌与语义 */\n  --q-brand: #006B5B;\n  --q-brand-hover: #005A4C;\n  --q-brand-press: #00473C;\n  --q-brand-subtle: #EDF6F4;\n  --q-brand-text: #006B5B;\n  --q-focus: 0 0 0 3px rgba(0, 107, 91, 0.20);\n\n  --q-danger: #C8372D;\n  --q-danger-subtle: #FDF3F2;\n  --q-warning: #A8650A;\n  --q-warning-subtle: #FDF6EA;\n\n  /* 状态点 */\n  --q-dot-idle: #97A2A0;\n  --q-dot-active: #006B5B;\n  --q-dot-done: #566160;\n  --q-dot-warn: #C98A1A;\n  --q-dot-danger: #C8372D;\n\n  /* 浮层阴影与青衡 2.0 毛玻璃景深令牌 */\n  --q-glass-bg: rgba(255, 255, 255, 0.84);\n  --q-glass-blur: blur(14px);\n  --q-border-luminous: rgba(0, 107, 91, 0.16);\n  --q-glow-ambient: radial-gradient(640px 140px at 14% 0%, rgba(0, 107, 91, 0.07), transparent 72%);\n  --q-shadow-elevated: 0 0 0 1px rgba(20, 26, 25, 0.06), 0 14px 36px -6px rgba(20, 26, 25, 0.12), 0 4px 12px -2px rgba(0, 107, 91, 0.06);\n  --q-shimmer-grad: linear-gradient(90deg, #F5F7F7 0%, #E6ECEB 45%, #F5F7F7 90%);\n  --q-luminous-inset: inset 0 1px 0 rgba(255, 255, 255, 0.72);\n  --q-shadow-seg: 0 1px 3px rgba(20, 26, 25, 0.09);\n  --q-shadow-pop: 0 0 0 1px rgba(20, 26, 25, 0.07), 0 10px 28px rgba(20, 26, 25, 0.10);\n  --q-shadow-drawer: 0 0 0 1px rgba(20, 26, 25, 0.07), -18px 0 44px rgba(20, 26, 25, 0.12);\n  --q-shadow-modal: 0 0 0 1px rgba(20, 26, 25, 0.08), 0 24px 68px rgba(20, 26, 25, 0.18);\n\n  /* 低饱和头像 6 色板 */\n  --q-av-bg-0: #E6F0EE; --q-av-fg-0: #0F5247;\n  --q-av-bg-1: #E8EDF2; --q-av-fg-1: #2C4863;\n  --q-av-bg-2: #F1ECE4; --q-av-fg-2: #634A26;\n  --q-av-bg-3: #EEEAF1; --q-av-fg-3: #4E3B63;\n  --q-av-bg-4: #ECEFE6; --q-av-fg-4: #3F5228;\n  --q-av-bg-5: #EEF0F0; --q-av-fg-5: #3D4746;\n\n  /* 图表色板 */\n  --q-chart-1: #006B5B;\n  --q-chart-2: #4F7A8A;\n  --q-chart-3: #A88A52;\n  --q-chart-4: #7D6A8C;\n  --q-chart-5: #7F8C5A;\n  --q-chart-6: #9DB0AD;\n  --q-chart-grid: rgba(20, 26, 25, 0.06);\n\n  /* 字体与字阶 */\n  --q-font: "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;\n  --q-font-mono: "JetBrains Mono", "SF Mono", Consolas, "Liberation Mono", ui-monospace, monospace;\n\n  --q-fs-caption: 12px;\n  --q-fs-body-sm: 13px;\n  --q-fs-body: 14px;\n  --q-fs-title-sm: 15px;\n  --q-fs-title: 17px;\n  --q-fs-headline: 20px;\n  --q-fs-display: 28px;\n  --q-fs-read: 15px;\n  --q-fs-read-lg: 16px;\n\n  /* 间距与尺寸 */\n  --q-space-1: 4px;\n  --q-space-2: 8px;\n  --q-space-3: 12px;\n  --q-space-4: 16px;\n  --q-space-5: 20px;\n  --q-space-6: 24px;\n  --q-space-8: 32px;\n  --q-space-10: 40px;\n  --q-space-12: 48px;\n  --q-space-16: 64px;\n\n  --q-drawer-s: 480px;\n  --q-drawer-m: 720px;\n  --q-drawer-l: 960px;\n\n  --q-radius-xs: 4px;\n  --q-radius-sm: 6px;\n  --q-radius-md: 8px;\n  --q-radius-lg: 12px;\n\n  --q-ease: cubic-bezier(0.2, 0, 0, 1);\n  --q-dur-1: 120ms;\n  --q-dur-2: 180ms;\n  --q-dur-3: 240ms;\n\n  /* 组件层常用同源语义映射（跟随当前主题自动派发） */\n  --q-canvas: var(--q-bg);\n  --q-surface-0: var(--q-overlay);\n  --q-font-sans: var(--q-font);\n  --q-r-sm: var(--q-radius-sm);\n  --q-r-md: var(--q-radius-md);\n  --q-r-lg: var(--q-radius-lg);\n  --q-r-pill: 999px;\n  --q-warn: var(--q-warning);\n  --q-warn-bg: var(--q-warning-subtle);\n  --q-danger-bg: var(--q-danger-subtle);\n  --q-brand-ink: var(--q-text-on-brand);\n  --q-shadow-card: var(--q-shadow-pop);\n  --q-fs-title-lg: var(--q-fs-headline);\n  --q-lh-title-lg: 28px;\n  --q-lh-title-sm: 22px;\n  --q-dur-fast: var(--q-dur-1);\n  --q-skeleton: var(--q-shimmer-grad);\n  color-scheme: light;\n}\n\n.dark,\nhtml.dark,\nhtml.dark body,\nbody.dark,\n.q-root[data-theme="dark"],\n[data-theme="dark"],\n[data-theme="dark"] body,\n[data-color-scheme="dark"],\n[data-color-scheme="dark"] body,\n[data-color-mode="dark"],\n[data-color-mode="dark"] body,\n[data-ds-theme-source="dark"],\n[data-ds-theme-source="dark"] body,\n[data-ds-dark-theme],\n[data-ds-dark-theme] body,\n:root[data-q-theme="dark"],\n:root[data-q-theme="dark"] body {\n  --q-bg: var(--dsw-alias-bg-base, #111515);\n  --q-surface-1: var(--dsw-alias-bg-layer-1, #161B1B);\n  --q-surface-2: var(--dsw-alias-bg-layer-2, #1C2221);\n  --q-surface-3: var(--dsw-alias-bg-layer-3, #232A29);\n  --q-overlay: #1A1F1F;\n  --q-scrim: rgba(0, 0, 0, 0.56);\n\n  --q-text-1: var(--dsw-alias-label-primary, #E7EBEA);\n  --q-text-2: var(--dsw-alias-label-secondary, #A6AFAD);\n  --q-text-3: var(--dsw-alias-label-tertiary, #7D8785);\n  --q-text-disabled: #566060;\n  --q-text-on-brand: #06201B;\n\n  --q-line: var(--dsw-alias-border-l3, rgba(255, 255, 255, 0.08));\n  --q-line-strong: var(--dsw-alias-border-l2, rgba(255, 255, 255, 0.15));\n\n  --q-brand: #3FB29E;\n  --q-brand-hover: #5CC2B0;\n  --q-brand-press: #2E9886;\n  --q-brand-subtle: rgba(63, 178, 158, 0.14);\n  --q-brand-text: #6CCAB8;\n  --q-focus: 0 0 0 3px rgba(63, 178, 158, 0.32);\n\n  --q-danger: #F0796F;\n  --q-danger-subtle: rgba(240, 121, 111, 0.14);\n  --q-warning: #E2A54A;\n  --q-warning-subtle: rgba(226, 165, 74, 0.14);\n\n  --q-dot-idle: #6B7573;\n  --q-dot-active: #3FB29E;\n  --q-dot-done: #A6AFAD;\n  --q-dot-warn: #E2A54A;\n  --q-dot-danger: #F0796F;\n\n  --q-glass-bg: rgba(24, 30, 30, 0.84);\n  --q-glass-blur: blur(14px);\n  --q-border-luminous: rgba(92, 194, 176, 0.24);\n  --q-glow-ambient: radial-gradient(640px 140px at 14% 0%, rgba(63, 178, 158, 0.14), transparent 72%);\n  --q-shadow-elevated: 0 0 0 1px rgba(255, 255, 255, 0.09), 0 16px 40px -6px rgba(0, 0, 0, 0.54), 0 4px 12px -2px rgba(0, 0, 0, 0.34);\n  --q-shimmer-grad: linear-gradient(90deg, #1C2221 0%, #283130 45%, #1C2221 90%);\n  --q-luminous-inset: inset 0 1px 0 rgba(255, 255, 255, 0.08);\n  --q-shadow-seg: 0 1px 3px rgba(0, 0, 0, 0.42);\n  --q-shadow-pop: 0 0 0 1px rgba(255, 255, 255, 0.09), 0 10px 28px rgba(0, 0, 0, 0.48);\n  --q-shadow-drawer: 0 0 0 1px rgba(255, 255, 255, 0.09), -18px 0 44px rgba(0, 0, 0, 0.52);\n  --q-shadow-modal: 0 0 0 1px rgba(255, 255, 255, 0.10), 0 24px 68px rgba(0, 0, 0, 0.60);\n\n  --q-av-bg-0: rgba(63, 178, 158, 0.18); --q-av-fg-0: #7AD6C5;\n  --q-av-bg-1: rgba(111, 155, 171, 0.20); --q-av-fg-1: #B4D2DE;\n  --q-av-bg-2: rgba(201, 168, 104, 0.18); --q-av-fg-2: #E2C995;\n  --q-av-bg-3: rgba(156, 136, 174, 0.20); --q-av-fg-3: #D0C2DE;\n  --q-av-bg-4: rgba(157, 170, 116, 0.18); --q-av-fg-4: #C7D4A3;\n  --q-av-bg-5: rgba(166, 175, 173, 0.16); --q-av-fg-5: #CFD6D5;\n\n  --q-chart-1: #4CC3AE;\n  --q-chart-2: #6F9BAB;\n  --q-chart-3: #C9A868;\n  --q-chart-4: #9C88AE;\n  --q-chart-5: #9DAA74;\n  --q-chart-6: #5C7470;\n  --q-chart-grid: rgba(255, 255, 255, 0.07);\n  color-scheme: dark;\n}\n\n/* 青衡设计系统排版基线与双态布局骨架 */\n.q-root,\n.q-portal-root {\n  font-family: var(--q-font);\n  font-size: var(--q-fs-body);\n  line-height: 22px;\n  color: var(--q-text-1);\n  font-feature-settings: "tnum" 1;\n  -webkit-font-smoothing: antialiased;\n  box-sizing: border-box;\n}\n\n.q-root *,\n.q-root *::before,\n.q-root *::after,\n.q-portal-root *,\n.q-portal-root *::before,\n.q-portal-root *::after {\n  box-sizing: border-box;\n}\n\n.q-root {\n  width: 100%;\n  min-height: 100%;\n  background: var(--q-bg);\n}\n\n.q-page {\n  width: 100%;\n  max-width: 1440px;\n  margin: 0 auto;\n  padding: var(--q-space-6) var(--q-space-8) var(--q-space-10);\n}\n\n@media (max-width: 1024px) {\n  .q-page {\n    padding: var(--q-space-5) var(--q-space-5) var(--q-space-8);\n  }\n}\n\n/* 阅读与创作态版心（约 40 汉字/行） */\n.q-canvas-read {\n  width: 100%;\n  max-width: 720px;\n  margin: 0 auto;\n}\n\n.q-canvas-read--wide {\n  width: 100%;\n  max-width: 760px;\n  margin: 0 auto;\n}\n\n.q-prose {\n  font-size: var(--q-fs-read);\n  line-height: 26px;\n  color: var(--q-text-1);\n  text-wrap: pretty;\n  word-break: break-word;\n  white-space: pre-wrap;\n}\n\n.q-prose--lg {\n  font-size: var(--q-fs-read-lg);\n  line-height: 28px;\n}\n\n.q-prose p + p {\n  margin-top: var(--q-space-3);\n}\n\n.q-page-head {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: var(--q-space-4);\n  margin-bottom: var(--q-space-5);\n  padding: var(--q-space-2) 0;\n  background-image: var(--q-glow-ambient);\n  flex-wrap: wrap;\n}\n\n.q-topbar-ambient {\n  background-color: var(--q-glass-bg);\n  background-image: var(--q-glow-ambient);\n  backdrop-filter: blur(14px);\n  -webkit-backdrop-filter: blur(14px);\n  border-bottom: 1px solid var(--q-border-luminous);\n}\n\n.q-page-title {\n  margin: 0;\n  font-size: var(--q-fs-headline);\n  line-height: 28px;\n  font-weight: 600;\n  color: var(--q-text-1);\n  display: inline-flex;\n  align-items: center;\n  gap: var(--q-space-2);\n}\n\n.q-page-meta {\n  margin-top: 2px;\n  font-size: var(--q-fs-caption);\n  line-height: 18px;\n  color: var(--q-text-3);\n}\n\n.q-section {\n  margin-top: var(--q-space-8);\n}\n\n.q-section:first-child {\n  margin-top: 0;\n}\n\n.q-section-head {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: var(--q-space-3);\n  margin-bottom: var(--q-space-3);\n  flex-wrap: wrap;\n}\n\n.q-section-title {\n  margin: 0;\n  font-size: var(--q-fs-title-sm);\n  line-height: 22px;\n  font-weight: 600;\n  color: var(--q-text-1);\n  display: inline-flex;\n  align-items: center;\n  gap: var(--q-space-2);\n}\n\n/* 表面面板与青衡 2.0 景深微光卡片 */\n.q-panel {\n  background: var(--q-surface-1);\n  border: 1px solid var(--q-line);\n  box-shadow: var(--q-luminous-inset);\n  border-radius: var(--q-radius-lg);\n  padding: var(--q-space-6);\n  transition: transform var(--q-dur-2) var(--q-ease), opacity var(--q-dur-2) var(--q-ease), box-shadow var(--q-dur-2) var(--q-ease), border-color var(--q-dur-1) var(--q-ease);\n}\n\n.q-card {\n  background: var(--q-surface-0);\n  border: 1px solid var(--q-line);\n  border-radius: var(--q-radius-lg);\n  box-shadow: var(--q-luminous-inset);\n  padding: var(--q-space-4) var(--q-space-5);\n  will-change: transform, opacity;\n  transition: transform var(--q-dur-2) var(--q-ease), opacity var(--q-dur-2) var(--q-ease), box-shadow var(--q-dur-2) var(--q-ease), border-color var(--q-dur-1) var(--q-ease);\n}\n\n.q-card--interactive:hover {\n  transform: translateY(-1px);\n  border-color: var(--q-border-luminous);\n  box-shadow: var(--q-shadow-elevated);\n}\n\n.q-panel--compact {\n  padding: var(--q-space-4) var(--q-space-5);\n}\n\n.q-panel--highlight {\n  background: var(--q-brand-subtle);\n  border: 1px solid var(--q-border-luminous);\n  border-radius: var(--q-radius-lg);\n  padding: var(--q-space-5);\n}\n\n.q-toolbar {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: var(--q-space-3);\n  margin-bottom: var(--q-space-4);\n  flex-wrap: wrap;\n}\n\n.q-toolbar__group {\n  display: flex;\n  align-items: center;\n  gap: var(--q-space-2);\n  flex-wrap: wrap;\n}\n\n.q-code {\n  font-family: var(--q-font-mono);\n  font-size: var(--q-fs-caption);\n  line-height: 18px;\n  color: var(--q-text-3);\n  font-weight: 400;\n  white-space: nowrap;\n}\n\n.q-mono {\n  font-family: var(--q-font-mono);\n  font-variant-numeric: tabular-nums;\n}\n\n.q-sep {\n  color: var(--q-text-3);\n  margin: 0 var(--q-space-1);\n  user-select: none;\n}\n\n.q-nowrap {\n  white-space: nowrap;\n}\n\n.q-muted {\n  color: var(--q-text-2);\n}\n\n.q-subtle {\n  color: var(--q-text-3);\n  font-size: var(--q-fs-caption);\n  line-height: 18px;\n}\n\n@media (prefers-reduced-motion: reduce) {\n  .q-root *,\n  .q-portal-root * {\n    transition-duration: 0ms !important;\n    animation: none !important;\n  }\n}\n\n/* 青衡设计系统核心组件样式（q-* 命名空间，100% 令牌驱动） */\n\n/* 1. Button & IconButton */\n.q-btn {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  gap: 6px;\n  font: 500 var(--q-fs-body)/22px var(--q-font);\n  border: 1px solid transparent;\n  border-radius: var(--q-radius-md);\n  cursor: pointer;\n  white-space: nowrap;\n  text-decoration: none;\n  flex-shrink: 0;\n  will-change: transform, opacity;\n  transition: transform var(--q-dur-1) var(--q-ease), opacity var(--q-dur-1) var(--q-ease), background var(--q-dur-1) var(--q-ease), color var(--q-dur-1) var(--q-ease), border-color var(--q-dur-1) var(--q-ease), box-shadow var(--q-dur-1) var(--q-ease);\n}\n.q-btn:active:not([disabled]):not([aria-busy="true"]) {\n  transform: scale(0.985);\n}\n.q-btn--sm { height: 28px; padding: 0 10px; font-size: var(--q-fs-body-sm); line-height: 20px; border-radius: var(--q-radius-sm); }\n.q-btn--md { height: 32px; padding: 0 12px; }\n.q-btn--lg { height: 36px; padding: 0 16px; }\n\n.q-btn--primary { background: var(--q-brand); color: var(--q-text-on-brand); border-color: var(--q-border-luminous); box-shadow: var(--q-luminous-inset); }\n.q-btn--primary:hover { background: var(--q-brand-hover); }\n.q-btn--primary:active { background: var(--q-brand-press); }\n\n.q-btn--secondary { background: var(--q-surface-2); color: var(--q-text-1); border-color: var(--q-line); box-shadow: var(--q-luminous-inset); }\n.q-btn--secondary:hover { background: var(--q-surface-3); border-color: var(--q-border-luminous); }\n\n.q-btn--ghost { background: transparent; color: var(--q-text-2); }\n.q-btn--ghost:hover { background: var(--q-surface-2); color: var(--q-text-1); }\n\n.q-btn--danger { background: transparent; color: var(--q-danger); }\n.q-btn--danger:hover { background: var(--q-danger-subtle); }\n\n.q-btn--danger-solid { background: var(--q-danger); color: var(--q-gray-0); }\n.q-btn--danger-solid:hover { opacity: 0.92; }\n\n.q-btn:focus-visible,\n.q-icon-btn:focus-visible {\n  outline: none;\n  box-shadow: var(--q-focus);\n}\n\n.q-btn[disabled],\n.q-btn[aria-disabled="true"],\n.q-btn[aria-busy="true"],\n.q-icon-btn[disabled],\n.q-icon-btn[aria-disabled="true"] {\n  opacity: 0.45;\n  filter: grayscale(0.45);\n  cursor: not-allowed;\n  pointer-events: none;\n  box-shadow: none;\n}\n\n.q-icon {\n  display: inline-block;\n  vertical-align: middle;\n  flex-shrink: 0;\n}\n\n.q-spin {\n  width: 14px;\n  height: 14px;\n  border: 1.75px solid currentColor;\n  border-right-color: transparent;\n  border-radius: 999px;\n  animation: q-spin 0.65s linear infinite;\n  flex-shrink: 0;\n}\n\n@keyframes q-spin {\n  to { transform: rotate(360deg); }\n}\n\n.q-icon-btn {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 32px;\n  height: 32px;\n  padding: 0;\n  border: 0;\n  border-radius: var(--q-radius-md);\n  background: transparent;\n  color: var(--q-text-3);\n  cursor: pointer;\n  flex-shrink: 0;\n  transition: background var(--q-dur-1) var(--q-ease), color var(--q-dur-1) var(--q-ease);\n}\n.q-icon-btn--sm { width: 28px; height: 28px; border-radius: var(--q-radius-sm); }\n.q-icon-btn:hover { background: var(--q-surface-2); color: var(--q-text-1); }\n\n/* 2. Input / Search / Textarea / Field */\n.q-input {\n  height: 32px;\n  width: 100%;\n  padding: 0 12px;\n  font: 400 var(--q-fs-body)/22px var(--q-font);\n  color: var(--q-text-1);\n  background: var(--q-bg);\n  border: 1px solid var(--q-line-strong);\n  border-radius: var(--q-radius-md);\n  transition: border-color var(--q-dur-1) var(--q-ease), box-shadow var(--q-dur-1) var(--q-ease), width var(--q-dur-2) var(--q-ease);\n}\n.q-input--sm { height: 28px; padding: 0 10px; font-size: var(--q-fs-body-sm); border-radius: var(--q-radius-sm); }\n.q-input::placeholder,\n.q-textarea::placeholder { color: var(--q-text-3); }\n.q-input:hover,\n.q-textarea:hover { border-color: color-mix(in srgb, var(--q-text-1) 24%, transparent); }\n.q-input:focus,\n.q-textarea:focus { outline: none; border-color: var(--q-brand); box-shadow: var(--q-focus); }\n.q-input[aria-invalid="true"],\n.q-textarea[aria-invalid="true"] { border-color: var(--q-danger); }\n.q-input[readonly],\n.q-input[disabled],\n.q-textarea[readonly],\n.q-textarea[disabled] {\n  background: var(--q-surface-1);\n  color: var(--q-text-2);\n}\n\n.q-search-wrap {\n  position: relative;\n  display: inline-flex;\n  align-items: center;\n  width: 240px;\n  max-width: 100%;\n  transition: width var(--q-dur-2) var(--q-ease);\n}\n.q-search-wrap:focus-within { width: 300px; }\n.q-search-wrap__icon {\n  position: absolute;\n  left: 10px;\n  color: var(--q-text-3);\n  pointer-events: none;\n}\n.q-search-wrap .q-input { padding-left: 32px; padding-right: 28px; }\n.q-search-wrap__clear {\n  position: absolute;\n  right: 4px;\n  width: 22px;\n  height: 22px;\n  border: 0;\n  border-radius: var(--q-radius-xs);\n  background: transparent;\n  color: var(--q-text-3);\n  cursor: pointer;\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n}\n.q-search-wrap__clear:hover { color: var(--q-text-1); background: var(--q-surface-2); }\n\n.q-textarea {\n  width: 100%;\n  min-height: 88px;\n  padding: 8px 12px;\n  font: 400 var(--q-fs-body)/22px var(--q-font);\n  color: var(--q-text-1);\n  background: var(--q-bg);\n  border: 1px solid var(--q-line-strong);\n  border-radius: var(--q-radius-md);\n  resize: vertical;\n  transition: border-color var(--q-dur-1) var(--q-ease), box-shadow var(--q-dur-1) var(--q-ease);\n}\n.q-textarea--read {\n  font-size: var(--q-fs-read);\n  line-height: 26px;\n  padding: 12px 16px;\n  min-height: 160px;\n}\n.q-textarea--doc {\n  font-size: var(--q-fs-read-lg);\n  line-height: 28px;\n  padding: 16px 20px;\n  min-height: 360px;\n}\n\n.q-field { display: grid; gap: 6px; margin-bottom: var(--q-space-5); }\n.q-field:last-child { margin-bottom: 0; }\n.q-field__label {\n  font: 500 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-2);\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n}\n.q-field__hint { font: 400 var(--q-fs-caption)/18px var(--q-font); color: var(--q-text-3); }\n.q-field__error { font: 400 var(--q-fs-caption)/18px var(--q-font); color: var(--q-danger); }\n\n/* 3. Popover / Combobox / DropdownMenu */\n.q-combo { position: relative; display: inline-block; width: 100%; min-width: 140px; }\n.q-combo--inline { width: auto; min-width: 148px; }\n.q-combo__trigger {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 8px;\n  text-align: left;\n  cursor: pointer;\n}\n.q-combo__value {\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n  flex: 1;\n  min-width: 0;\n}\n.q-combo__placeholder { color: var(--q-text-3); }\n.q-combo__meta { color: var(--q-text-3); font-size: var(--q-fs-caption); }\n\n.q-pop {\n  background: var(--q-glass-bg);\n  backdrop-filter: blur(14px);\n  -webkit-backdrop-filter: blur(14px);\n  border: 1px solid var(--q-border-luminous);\n  color: var(--q-text-1);\n  border-radius: var(--q-radius-md);\n  box-shadow: var(--q-shadow-elevated);\n  padding: 4px;\n  max-height: 320px;\n  overflow-y: auto;\n  z-index: 1200;\n  animation: q-zoom-in var(--q-dur-1) var(--q-ease);\n}\n.q-combo__search-box { padding: 4px 4px 6px; position: sticky; top: 0; background: var(--q-glass-bg); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); z-index: 1; }\n.q-combo__group {\n  font: 500 var(--q-fs-caption)/18px var(--q-font);\n  color: var(--q-text-3);\n  padding: 8px 8px 4px;\n}\n.q-combo__option {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 12px;\n  min-height: 32px;\n  padding: 4px 8px;\n  border-radius: var(--q-radius-sm);\n  font-size: var(--q-fs-body);\n  line-height: 20px;\n  color: var(--q-text-1);\n  cursor: pointer;\n  border: 0;\n  width: 100%;\n  background: transparent;\n  text-align: left;\n}\n.q-combo__option:hover,\n.q-combo__option[data-active="true"] { background: var(--q-surface-2); }\n.q-combo__option[aria-selected="true"] { color: var(--q-brand-text); font-weight: 500; background: var(--q-brand-subtle); }\n.q-combo__option-sub { font-size: var(--q-fs-caption); color: var(--q-text-3); white-space: nowrap; }\n\n.q-menu-item {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  width: 100%;\n  height: 32px;\n  padding: 0 10px;\n  border: 0;\n  border-radius: var(--q-radius-sm);\n  background: transparent;\n  color: var(--q-text-1);\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  cursor: pointer;\n  text-align: left;\n  white-space: nowrap;\n}\n.q-menu-item:hover { background: var(--q-surface-2); }\n.q-menu-item[data-tone="danger"] { color: var(--q-danger); }\n.q-menu-item[data-tone="danger"]:hover { background: var(--q-danger-subtle); }\n.q-menu-sep { height: 1px; background: var(--q-line); margin: 4px 0; }\n\n/* 4. Tabs & Segmented */\n.q-tabs {\n  display: flex;\n  align-items: center;\n  gap: var(--q-space-6);\n  border-bottom: 1px solid var(--q-line);\n  margin-bottom: var(--q-space-5);\n  overflow-x: auto;\n  overflow-y: hidden;\n  scrollbar-width: none;\n}\n.q-tabs::-webkit-scrollbar { display: none; }\n.q-tabs--sm { gap: var(--q-space-4); margin-bottom: var(--q-space-3); }\n.q-tab {\n  position: relative;\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  padding: 10px 0;\n  border: 0;\n  background: transparent;\n  font: 500 var(--q-fs-body)/22px var(--q-font);\n  color: var(--q-text-2);\n  cursor: pointer;\n  white-space: nowrap;\n  flex-shrink: 0;\n  transition: color var(--q-dur-1) var(--q-ease);\n}\n.q-tabs--sm .q-tab { font-size: var(--q-fs-body-sm); padding: 8px 0; }\n.q-tab:hover { color: var(--q-text-1); }\n.q-tab[aria-selected="true"] { color: var(--q-text-1); font-weight: 600; }\n.q-tab[aria-selected="true"]::after {\n  content: "";\n  position: absolute;\n  left: 0;\n  right: 0;\n  bottom: 0;\n  height: 2px;\n  background: var(--q-brand);\n  border-radius: 2px;\n}\n\n.q-seg {\n  display: inline-flex;\n  align-items: center;\n  gap: 2px;\n  padding: 2px;\n  background: var(--q-surface-2);\n  border: 1px solid var(--q-line);\n  border-radius: var(--q-radius-md);\n}\n.q-seg__item {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  height: 28px;\n  padding: 0 12px;\n  border: 1px solid transparent;\n  border-radius: var(--q-radius-sm);\n  background: transparent;\n  color: var(--q-text-2);\n  font: 500 var(--q-fs-body-sm)/20px var(--q-font);\n  cursor: pointer;\n  white-space: nowrap;\n  will-change: transform, opacity;\n  transition: transform var(--q-dur-1) var(--q-ease), opacity var(--q-dur-1) var(--q-ease), background var(--q-dur-1) var(--q-ease), color var(--q-dur-1) var(--q-ease), border-color var(--q-dur-1) var(--q-ease), box-shadow var(--q-dur-1) var(--q-ease);\n}\n.q-seg__item:hover { color: var(--q-text-1); }\n.q-seg__item[aria-pressed="true"],\n.q-seg__item[aria-selected="true"] {\n  background: var(--q-bg);\n  color: var(--q-brand-text);\n  border-color: var(--q-border-luminous);\n  box-shadow: var(--q-shadow-seg), var(--q-luminous-inset);\n}\n\n/* 5. StatusDot / Tag / CountBadge */\n.q-status {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-2);\n  white-space: nowrap;\n}\n.q-status__dot {\n  width: 6px;\n  height: 6px;\n  border-radius: 999px;\n  background: var(--q-dot-idle);\n  flex-shrink: 0;\n}\n.q-status[data-tone="active"],\n.q-status[data-tone="ok"] { color: var(--q-text-1); }\n.q-status[data-tone="active"] .q-status__dot,\n.q-status[data-tone="ok"] .q-status__dot { background: var(--q-dot-active); }\n.q-status[data-tone="done"] { color: var(--q-text-2); }\n.q-status[data-tone="done"] .q-status__dot { background: var(--q-dot-done); }\n.q-status[data-tone="warn"] { color: var(--q-warning); }\n.q-status[data-tone="warn"] .q-status__dot { background: var(--q-dot-warn); }\n.q-status[data-tone="danger"] { color: var(--q-danger); font-weight: 500; }\n.q-status[data-tone="danger"] .q-status__dot { background: var(--q-dot-danger); }\n\n.q-tag {\n  display: inline-flex;\n  align-items: center;\n  gap: 4px;\n  height: 22px;\n  padding: 0 8px;\n  border-radius: var(--q-radius-xs);\n  background: var(--q-surface-2);\n  color: var(--q-text-2);\n  font: 400 var(--q-fs-caption)/22px var(--q-font);\n  white-space: nowrap;\n}\n.q-tag__rm {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 16px;\n  height: 16px;\n  padding: 0;\n  margin-right: -4px;\n  border: 0;\n  border-radius: var(--q-radius-xs);\n  background: transparent;\n  color: var(--q-text-3);\n  cursor: pointer;\n}\n.q-tag__rm:hover { color: var(--q-text-1); background: var(--q-surface-3); }\n\n.q-count {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  min-width: 18px;\n  height: 18px;\n  padding: 0 5px;\n  border-radius: 999px;\n  background: var(--q-surface-3);\n  color: var(--q-text-2);\n  font: 500 var(--q-fs-caption)/18px var(--q-font);\n  font-variant-numeric: tabular-nums;\n}\n.q-count[data-tone="danger"] { background: var(--q-danger); color: var(--q-gray-0); }\n.q-count[data-tone="warn"] { background: var(--q-warning-subtle); color: var(--q-warning); }\n.q-count[data-tone="brand"] { background: var(--q-brand-subtle); color: var(--q-brand-text); }\n\n/* 6. DataTable（无外框，固定右侧操作列 + 响应式列优先级） */\n.q-table-wrap {\n  width: 100%;\n  overflow-x: auto;\n  scrollbar-gutter: stable;\n}\n.q-table {\n  width: 100%;\n  border-collapse: separate;\n  border-spacing: 0;\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-1);\n}\n.q-table th {\n  position: sticky;\n  top: 0;\n  z-index: 2;\n  background: var(--q-bg);\n  height: 38px;\n  padding: 0 12px;\n  text-align: left;\n  vertical-align: middle;\n  font: 500 var(--q-fs-caption)/18px var(--q-font);\n  color: var(--q-text-3);\n  border-bottom: 1px solid var(--q-line);\n  white-space: nowrap;\n}\n.q-table td {\n  padding: 12px;\n  border-bottom: 1px solid var(--q-line);\n  vertical-align: middle;\n}\n.q-table--compact td { padding: 8px 12px; }\n.q-row { transition: background var(--q-dur-1) var(--q-ease); }\n.q-row--clickable { cursor: pointer; }\n.q-row:hover td { background: var(--q-surface-1); }\n.q-row[aria-selected="true"] td { background: var(--q-brand-subtle); }\n\n.q-cell-title {\n  font: 500 var(--q-fs-body)/22px var(--q-font);\n  color: var(--q-text-1);\n  display: -webkit-box;\n  -webkit-line-clamp: 2;\n  -webkit-box-orient: vertical;\n  overflow: hidden;\n}\n.q-cell-meta {\n  margin-top: 2px;\n  font: 400 var(--q-fs-caption)/18px var(--q-font);\n  color: var(--q-text-3);\n  display: flex;\n  align-items: center;\n  gap: 6px;\n  flex-wrap: wrap;\n}\n.q-col-main { min-width: 280px; }\n.q-col-person { min-width: 76px; white-space: nowrap; }\n.q-col-status { min-width: 160px; white-space: nowrap; }\n.q-table th.q-col-actions,\n.q-table td.q-col-actions,\n.q-col-actions {\n  position: sticky;\n  right: 0;\n  width: 1%;\n  white-space: nowrap;\n  background: var(--q-bg);\n  text-align: right;\n  vertical-align: middle;\n}\n.q-table th.q-col-actions {\n  z-index: 3;\n}\n.q-table td.q-col-actions > div,\n.q-actions {\n  display: inline-flex;\n  align-items: center;\n  justify-content: flex-end;\n  gap: 6px;\n  flex-wrap: nowrap;\n  white-space: nowrap;\n}\n.q-table td.q-col-actions .q-btn {\n  flex-shrink: 0;\n  white-space: nowrap;\n}\n.q-row:hover .q-col-actions { background: var(--q-surface-1); }\n.q-col-actions--hover .q-btn,\n.q-col-actions--hover .q-icon-btn { opacity: 0; transition: opacity var(--q-dur-1) var(--q-ease); }\n.q-row:hover .q-col-actions--hover .q-btn,\n.q-row:hover .q-col-actions--hover .q-icon-btn,\n.q-row:focus-within .q-col-actions--hover .q-btn,\n.q-row:focus-within .q-col-actions--hover .q-icon-btn,\n.q-col-actions[data-always="true"] .q-btn { opacity: 1; }\n@media (hover: none) {\n  .q-col-actions--hover .q-btn,\n  .q-col-actions--hover .q-icon-btn { opacity: 1; }\n}\n@media (max-width: 1100px) {\n  .q-table [data-pri="3"] { display: none; }\n}\n@media (max-width: 900px) {\n  .q-table [data-pri="2"] { display: none; }\n}\n\n/* 行内计数筛选器（台账工具栏） */\n.q-count-filters {\n  display: inline-flex;\n  align-items: center;\n  gap: var(--q-space-3);\n  flex-wrap: wrap;\n}\n.q-count-filter {\n  display: inline-flex;\n  align-items: center;\n  gap: 4px;\n  padding: 4px 2px;\n  border: 0;\n  background: transparent;\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-2);\n  cursor: pointer;\n  border-bottom: 2px solid transparent;\n}\n.q-count-filter b { font-weight: 600; color: var(--q-text-1); font-variant-numeric: tabular-nums; }\n.q-count-filter[data-tone="danger"] b { color: var(--q-danger); }\n.q-count-filter[data-tone="warn"] b { color: var(--q-warning); }\n.q-count-filter[aria-pressed="true"] {\n  color: var(--q-brand-text);\n  border-bottom-color: var(--q-brand);\n}\n\n/* 7. Drawer & Modal */\n.q-scrim {\n  position: fixed;\n  top: var(--q-top-banner-h, 0px);\n  right: 0;\n  bottom: 0;\n  left: 0;\n  background: var(--q-scrim);\n  z-index: 1000;\n  animation: q-fade var(--q-dur-2) var(--q-ease);\n}\n.q-scrim--modal {\n  z-index: 1099;\n}\n.q-drawer {\n  position: fixed;\n  top: calc(var(--q-top-banner-h, 0px) + 8px);\n  right: 8px;\n  bottom: 8px;\n  width: var(--q-drawer-m);\n  max-width: calc(100vw - 24px);\n  background: var(--q-glass-bg);\n  backdrop-filter: blur(14px);\n  -webkit-backdrop-filter: blur(14px);\n  border: 1px solid var(--q-border-luminous);\n  color: var(--q-text-1);\n  border-radius: var(--q-radius-lg);\n  box-shadow: var(--q-shadow-drawer);\n  display: flex;\n  flex-direction: column;\n  z-index: 1001;\n  will-change: transform, opacity;\n  animation: q-slide-in var(--q-dur-3) var(--q-ease);\n}\n.q-drawer--s { width: var(--q-drawer-s); }\n.q-drawer--m { width: var(--q-drawer-m); }\n.q-drawer--l { width: var(--q-drawer-l); }\n.q-drawer--xl { width: min(1040px, 76vw); }\n\n.q-drawer__head {\n  position: relative;\n  padding: 20px 24px 16px;\n  background-image: var(--q-glow-ambient);\n  border-bottom: 1px solid var(--q-line);\n}\n.q-drawer__eyebrow {\n  font: 400 var(--q-fs-caption)/18px var(--q-font);\n  color: var(--q-text-3);\n  margin-bottom: 4px;\n  display: flex;\n  align-items: center;\n  gap: 6px;\n}\n.q-drawer__title {\n  margin: 0;\n  font: 600 var(--q-fs-title)/24px var(--q-font);\n  color: var(--q-text-1);\n  padding-right: 72px;\n}\n.q-drawer__hold {\n  margin-top: 8px;\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-2);\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  flex-wrap: wrap;\n}\n.q-drawer__hold b { font-weight: 500; color: var(--q-text-1); }\n.q-drawer__tools {\n  position: absolute;\n  top: 16px;\n  right: 16px;\n  display: flex;\n  align-items: center;\n  gap: 4px;\n}\n.q-drawer__body {\n  flex: 1;\n  overflow-y: auto;\n  padding: 24px;\n}\n.q-drawer__foot {\n  display: flex;\n  align-items: center;\n  justify-content: flex-end;\n  gap: 8px;\n  padding: 12px 24px;\n  border-top: 1px solid var(--q-line);\n  background: var(--q-glass-bg);\n  backdrop-filter: blur(14px);\n  -webkit-backdrop-filter: blur(14px);\n  border-bottom-left-radius: var(--q-radius-lg);\n  border-bottom-right-radius: var(--q-radius-lg);\n}\n\n.q-modal-wrap {\n  position: fixed;\n  top: var(--q-top-banner-h, 0px);\n  right: 0;\n  bottom: 0;\n  left: 0;\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  padding: 24px;\n  z-index: 1100;\n}\n.q-modal {\n  position: relative;\n  width: 400px;\n  max-width: calc(100vw - 32px);\n  max-height: calc(100vh - var(--q-top-banner-h, 0px) - 48px);\n  background: var(--q-glass-bg);\n  backdrop-filter: blur(14px);\n  -webkit-backdrop-filter: blur(14px);\n  border: 1px solid var(--q-border-luminous);\n  color: var(--q-text-1);\n  border-radius: var(--q-radius-lg);\n  box-shadow: var(--q-shadow-modal);\n  display: flex;\n  flex-direction: column;\n  z-index: 1101;\n  will-change: transform, opacity;\n  animation: q-zoom-in var(--q-dur-2) var(--q-ease);\n}\n.q-modal--m { width: 560px; }\n.q-modal--l { width: 720px; }\n.q-modal__head {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 12px;\n  padding: 20px 24px 12px;\n  background-image: var(--q-glow-ambient);\n}\n.q-modal__title { margin: 0; font: 600 var(--q-fs-title)/24px var(--q-font); color: var(--q-text-1); }\n.q-modal__body { padding: 4px 24px 20px; overflow-y: auto; font: 400 var(--q-fs-read)/26px var(--q-font); color: var(--q-text-2); white-space: pre-wrap; }\n.q-modal__foot { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 24px 20px; }\n\n@keyframes q-fade { from { opacity: 0; } to { opacity: 1; } }\n@keyframes q-slide-in { from { transform: translateX(20px); opacity: 0; } to { transform: none; opacity: 1; } }\n@keyframes q-zoom-in { from { transform: scale(0.97); opacity: 0; } to { transform: none; opacity: 1; } }\n\n/* 8. AttentionStrip / InlineNotice / Toast */\n.q-strip {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  width: 100%;\n  min-height: 40px;\n  padding: 8px 16px;\n  margin-bottom: var(--q-space-4);\n  border: 0;\n  border-radius: var(--q-radius-md);\n  background: var(--q-surface-1);\n  color: var(--q-text-2);\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  cursor: pointer;\n  text-align: left;\n  transition: background var(--q-dur-1) var(--q-ease);\n}\n.q-strip:hover { background: var(--q-surface-2); }\n.q-strip__go {\n  margin-left: auto;\n  color: var(--q-text-3);\n  display: inline-flex;\n  align-items: center;\n  gap: 2px;\n}\n\n.q-notice {\n  display: grid;\n  grid-template-columns: 1fr auto;\n  align-items: start;\n  gap: 12px;\n  padding: 12px 16px;\n  border-radius: var(--q-radius-md);\n  background: var(--q-surface-1);\n  color: var(--q-text-1);\n  margin-bottom: var(--q-space-4);\n}\n.q-notice:has(> svg),\n.q-notice:has(> .q-notice__icon) {\n  grid-template-columns: 16px 1fr auto;\n}\n.q-notice__icon { margin-top: 3px; color: var(--q-text-2); }\n.q-notice[data-tone="danger"] { background: var(--q-danger-subtle); }\n.q-notice[data-tone="danger"] .q-notice__icon,\n.q-notice[data-tone="danger"] .q-notice__title { color: var(--q-danger); }\n.q-notice[data-tone="warn"] { background: var(--q-warning-subtle); }\n.q-notice[data-tone="warn"] .q-notice__icon,\n.q-notice[data-tone="warn"] .q-notice__title { color: var(--q-warning); }\n.q-notice[data-tone="brand"] { background: var(--q-brand-subtle); }\n.q-notice[data-tone="brand"] .q-notice__icon,\n.q-notice[data-tone="brand"] .q-notice__title { color: var(--q-brand-text); }\n.q-notice__title { font: 500 var(--q-fs-body)/22px var(--q-font); color: var(--q-text-1); }\n.q-notice__body { margin-top: 4px; font: 400 var(--q-fs-read)/26px var(--q-font); color: var(--q-text-1); white-space: pre-wrap; }\n\n.q-toast-stack {\n  position: fixed;\n  bottom: 24px;\n  left: 50%;\n  transform: translateX(-50%);\n  display: flex;\n  flex-direction: column;\n  gap: 8px;\n  z-index: 1300;\n  pointer-events: none;\n}\n.q-toast {\n  pointer-events: auto;\n  min-width: 240px;\n  max-width: 480px;\n  padding: 10px 16px;\n  border-radius: var(--q-radius-md);\n  background: var(--q-text-1);\n  color: var(--q-bg);\n  font: 400 var(--q-fs-body)/22px var(--q-font);\n  box-shadow: var(--q-shadow-pop);\n  display: flex;\n  align-items: center;\n  gap: 8px;\n}\n.q-toast[data-tone="danger"] { background: var(--q-danger); color: var(--q-gray-0); }\n\n/* 9. MetricStrip（取代七彩顶线 KPI 卡） */\n.q-metrics {\n  display: grid;\n  grid-template-columns: repeat(auto-fit, minmax(136px, 1fr));\n  gap: 12px 0;\n  padding: 4px 0 var(--q-space-5);\n}\n.q-metric {\n  display: flex;\n  flex-direction: column;\n  align-items: flex-start;\n  gap: 4px;\n  padding: 6px 24px;\n  border: 0;\n  border-left: 1px solid var(--q-line);\n  background: transparent;\n  cursor: pointer;\n  text-align: left;\n  font: inherit;\n  border-radius: 0;\n}\n.q-metric--static { cursor: default; }\n.q-metric:first-child { border-left: 0; padding-left: 0; }\n.q-metric__label { font: 400 var(--q-fs-body-sm)/20px var(--q-font); color: var(--q-text-2); }\n.q-metric__value {\n  font: 600 var(--q-fs-display)/36px var(--q-font);\n  color: var(--q-text-1);\n  font-variant-numeric: tabular-nums;\n}\n.q-metric[data-zero="true"] .q-metric__value { color: var(--q-text-3); }\n.q-metric[data-tone="danger"]:not([data-zero="true"]) .q-metric__value { color: var(--q-danger); }\n.q-metric[data-tone="warn"]:not([data-zero="true"]) .q-metric__value { color: var(--q-warning); }\n.q-metric:not(.q-metric--static):hover .q-metric__label { color: var(--q-text-1); }\n.q-metric[aria-pressed="true"] .q-metric__label { color: var(--q-brand-text); font-weight: 500; }\n.q-metric[aria-pressed="true"] .q-metric__value {\n  text-decoration: underline 2px var(--q-brand);\n  text-underline-offset: 6px;\n}\n.q-metric__sub { font: 400 var(--q-fs-caption)/18px var(--q-font); color: var(--q-text-3); }\n\n/* 10. EmptyState & Skeleton */\n.q-empty {\n  display: grid;\n  justify-items: center;\n  gap: 8px;\n  padding: 56px 24px;\n  text-align: center;\n  color: var(--q-text-3);\n}\n.q-empty__title { font: 500 var(--q-fs-body)/22px var(--q-font); color: var(--q-text-1); }\n.q-empty__desc { font: 400 var(--q-fs-body-sm)/20px var(--q-font); color: var(--q-text-2); max-width: 420px; }\n.q-empty__actions { margin-top: 8px; display: flex; gap: 8px; }\n\n.q-skel,\n.q-skeleton {\n  background: var(--q-skeleton, var(--q-shimmer-grad));\n  background-size: 200% 100%;\n  animation: q-shimmer 1.4s linear infinite;\n  border-radius: var(--q-radius-xs);\n}\n@keyframes q-shimmer { to { background-position: -200% 0; } }\n\n/* 11. Timeline（收折流转历史，完整显示意见全文） */\n.q-history { margin-top: var(--q-space-6); }\n.q-history__toggle {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  padding: 4px 0;\n  border: 0;\n  background: transparent;\n  font: 500 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-2);\n  cursor: pointer;\n}\n.q-history__toggle:hover { color: var(--q-text-1); }\n.q-tl { list-style: none; margin: 12px 0 0; padding: 0; }\n.q-tl__item {\n  position: relative;\n  display: grid;\n  grid-template-columns: 96px 1fr;\n  gap: 12px;\n  padding: 0 0 16px 16px;\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-2);\n}\n.q-tl__item::before {\n  content: "";\n  position: absolute;\n  left: 0;\n  top: 7px;\n  width: 6px;\n  height: 6px;\n  border-radius: 999px;\n  background: var(--q-dot-done);\n}\n.q-tl__item::after {\n  content: "";\n  position: absolute;\n  left: 2.5px;\n  top: 17px;\n  bottom: 0;\n  width: 1px;\n  background: var(--q-line);\n}\n.q-tl__item:last-child::after { display: none; }\n.q-tl__item[data-tone="active"]::before { background: var(--q-dot-active); }\n.q-tl__item[data-tone="danger"]::before { background: var(--q-dot-danger); }\n.q-tl__item[data-tone="idle"]::before { background: var(--q-dot-idle); }\n.q-tl__time { color: var(--q-text-3); font-variant-numeric: tabular-nums; font-size: var(--q-fs-caption); }\n.q-tl__main b { font-weight: 500; color: var(--q-text-1); }\n.q-tl__comment {\n  grid-column: 2;\n  margin-top: 4px;\n  font: 400 var(--q-fs-read)/26px var(--q-font);\n  color: var(--q-text-1);\n  white-space: pre-wrap;\n}\n\n/* 12. Avatar / Switch / Dropzone（无虚线） / HelpTip / Diff */\n.q-avatar {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 32px;\n  height: 32px;\n  border-radius: 999px;\n  font: 600 var(--q-fs-body)/1 var(--q-font);\n  flex-shrink: 0;\n  user-select: none;\n}\n.q-avatar--employee { width: 40px; height: 40px; border-radius: 10px; font-size: var(--q-fs-title-sm); }\n.q-avatar--sm { width: 24px; height: 24px; border-radius: 6px; font-size: var(--q-fs-caption); }\n.q-avatar--employee.q-avatar--sm { width: 24px; height: 24px; border-radius: 6px; font-size: var(--q-fs-caption); }\n.q-avatar[data-slot="0"] { background: var(--q-av-bg-0); color: var(--q-av-fg-0); }\n.q-avatar[data-slot="1"] { background: var(--q-av-bg-1); color: var(--q-av-fg-1); }\n.q-avatar[data-slot="2"] { background: var(--q-av-bg-2); color: var(--q-av-fg-2); }\n.q-avatar[data-slot="3"] { background: var(--q-av-bg-3); color: var(--q-av-fg-3); }\n.q-avatar[data-slot="4"] { background: var(--q-av-bg-4); color: var(--q-av-fg-4); }\n.q-avatar[data-slot="5"] { background: var(--q-av-bg-5); color: var(--q-av-fg-5); }\n\n.q-switch {\n  position: relative;\n  display: inline-flex;\n  align-items: center;\n  width: 28px;\n  height: 16px;\n  padding: 2px;\n  border: 0;\n  border-radius: 999px;\n  background: var(--q-gray-300);\n  cursor: pointer;\n  flex-shrink: 0;\n  transition: background var(--q-dur-1) var(--q-ease);\n}\n.q-switch[aria-checked="true"] { background: var(--q-brand); }\n.q-switch__thumb {\n  width: 12px;\n  height: 12px;\n  border-radius: 999px;\n  background: var(--q-gray-0);\n  transition: transform var(--q-dur-1) var(--q-ease);\n}\n.q-switch[aria-checked="true"] .q-switch__thumb { transform: translateX(12px); }\n.q-switch[disabled] { opacity: 0.45; pointer-events: none; }\n\n.q-check {\n  display: inline-flex;\n  align-items: center;\n  gap: 8px;\n  font: 400 var(--q-fs-body)/22px var(--q-font);\n  color: var(--q-text-1);\n  cursor: pointer;\n}\n.q-check input[type="checkbox"],\n.q-check input[type="radio"] {\n  width: 16px;\n  height: 16px;\n  margin: 0;\n  accent-color: var(--q-brand);\n}\n\n/* 零虚线拖拽上传区 */\n.q-dropzone {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: var(--q-space-3);\n  padding: var(--q-space-4) var(--q-space-5);\n  border-radius: var(--q-radius-md);\n  background: var(--q-surface-1);\n  border: 1px solid transparent;\n  cursor: pointer;\n  transition: background var(--q-dur-1) var(--q-ease), border-color var(--q-dur-1) var(--q-ease);\n}\n.q-dropzone:hover,\n.q-dropzone[data-drag="true"] {\n  background: var(--q-surface-2);\n  border-color: var(--q-brand);\n}\n\n.q-helptip {\n  position: relative;\n  display: inline-flex;\n  align-items: center;\n  color: var(--q-text-3);\n  cursor: help;\n}\n.q-helptip__pop {\n  position: absolute;\n  left: 50%;\n  bottom: calc(100% + 8px);\n  transform: translateX(-50%);\n  width: max-content;\n  max-width: 280px;\n  padding: 8px 12px;\n  border-radius: var(--q-radius-md);\n  background: var(--q-glass-bg);\n  backdrop-filter: blur(14px);\n  -webkit-backdrop-filter: blur(14px);\n  border: 1px solid var(--q-border-luminous);\n  color: var(--q-text-2);\n  font: 400 var(--q-fs-caption)/18px var(--q-font);\n  box-shadow: var(--q-shadow-elevated);\n  z-index: 1250;\n  pointer-events: none;\n  white-space: normal;\n}\n\n/* 智能润色 / 智能汇编 前后对比面板 */\n.q-diff {\n  display: grid;\n  grid-template-columns: 1fr 1fr;\n  gap: var(--q-space-4);\n  padding: var(--q-space-4);\n  border-radius: var(--q-radius-md);\n  background: var(--q-surface-1);\n  margin: var(--q-space-3) 0;\n}\n@media (max-width: 760px) {\n  .q-diff { grid-template-columns: 1fr; }\n}\n.q-diff__col { display: flex; flex-direction: column; gap: 6px; min-width: 0; }\n.q-diff__head { font: 500 var(--q-fs-caption)/18px var(--q-font); color: var(--q-text-3); }\n.q-diff__box {\n  padding: 12px;\n  border-radius: var(--q-radius-sm);\n  background: var(--q-bg);\n  font: 400 var(--q-fs-read)/26px var(--q-font);\n  color: var(--q-text-1);\n  white-space: pre-wrap;\n  max-height: 280px;\n  overflow-y: auto;\n}\n.q-diff__box--new { background: var(--q-brand-subtle); }\n\n.q-drawer__body--flush {\n  padding: 0;\n  display: flex;\n  flex-direction: column;\n  overflow: hidden;\n  min-height: 0;\n}\n\n/* 全平台统一文档预览与受控缓冲编辑表面 */\n.q-doc-surface,\n.q-doc-surface__host,\n.q-doc-buffer {\n  flex: 1;\n  display: flex;\n  flex-direction: column;\n  width: 100%;\n  height: 100%;\n  min-height: 480px;\n  background: var(--q-surface-1);\n  position: relative;\n  overflow: hidden;\n}\n\n.q-doc-bar {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: var(--q-space-3);\n  min-height: 40px;\n  padding: 6px var(--q-space-4);\n  background: var(--q-surface-1);\n  border-bottom: 1px solid var(--q-line);\n  flex-shrink: 0;\n}\n\n.q-doc-bar__actions {\n  display: inline-flex;\n  align-items: center;\n  gap: var(--q-space-2);\n  flex-shrink: 0;\n}\n\n.q-doc-stage {\n  flex: 1;\n  min-height: 0;\n  display: flex;\n  flex-direction: column;\n  position: relative;\n  background: var(--q-surface-1);\n}\n\n.q-doc-stage--image {\n  align-items: center;\n  justify-content: center;\n  padding: var(--q-space-5);\n  overflow: auto;\n}\n\n.q-doc-stage--scroll {\n  overflow: auto;\n  background: var(--q-bg);\n}\n\n.q-doc-stage--pages {\n  overflow: auto;\n  background: var(--q-surface-2);\n}\n\n.q-doc-pages {\n  display: flex;\n  flex-direction: column;\n  align-items: center;\n  gap: var(--q-space-5);\n  padding: var(--q-space-5) var(--q-space-4) var(--q-space-8);\n  min-height: 100%;\n}\n\n.q-doc-page-card {\n  margin: 0;\n  display: flex;\n  flex-direction: column;\n  align-items: center;\n  gap: var(--q-space-2);\n  max-width: 100%;\n}\n\n.q-doc-page-img {\n  display: block;\n  width: 100%;\n  height: auto;\n  background: var(--q-gray-0);\n  border: 1px solid var(--q-line);\n  border-radius: var(--q-radius-xs);\n  box-shadow: var(--q-shadow-card);\n}\n\n.q-doc-page-no {\n  font: 400 var(--q-fs-caption)/18px var(--q-font);\n  color: var(--q-text-3);\n  font-variant-numeric: tabular-nums;\n}\n\n.q-doc-zoom-meta {\n  font: 500 var(--q-fs-caption)/18px var(--q-font);\n  color: var(--q-text-2);\n  font-variant-numeric: tabular-nums;\n  padding: 0 var(--q-space-1);\n}\n\n.q-doc-frame {\n  flex: 1;\n  width: 100%;\n  height: 100%;\n  border: 0;\n  background: var(--q-bg);\n  transition: opacity var(--q-dur-2) var(--q-ease);\n}\n\n.q-doc-frame--loading {\n  opacity: 0.04;\n}\n\n.q-doc-frame--ready {\n  opacity: 1;\n}\n\n.q-doc-skel {\n  position: absolute;\n  inset: 0;\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  padding: var(--q-space-6);\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-3);\n  background: var(--q-surface-1);\n  background-image: var(--q-shimmer-grad);\n  background-size: 240% 100%;\n  pointer-events: none;\n  z-index: 1;\n}\n\n.q-doc-image {\n  max-width: 100%;\n  max-height: 100%;\n  object-fit: contain;\n  border-radius: var(--q-radius-sm);\n  box-shadow: var(--q-shadow-card);\n}\n\n.q-doc-text {\n  margin: 0;\n  padding: var(--q-space-5);\n  font: 400 var(--q-fs-body-sm)/22px var(--q-font-mono);\n  color: var(--q-text-1);\n  white-space: pre-wrap;\n  word-break: break-word;\n}\n';
+var QINGHENG_CSS = '/* 青衡设计系统（Qingheng DS）语义令牌 —— 唯一允许定义色值的文件 */\n:root {\n  --q-top-banner-h: 0px;\n}\n\n:root,\nbody,\n.q-root,\n[data-theme="light"] {\n  --q-gray-0: #FFFFFF;\n  --q-gray-25: #FAFBFB;\n  --q-gray-50: #F5F7F7;\n  --q-gray-100: #EEF1F1;\n  --q-gray-150: #E6EAEA;\n  --q-gray-200: #D9DFDE;\n  --q-gray-300: #C2CAC9;\n  --q-gray-400: #97A2A0;\n  --q-gray-500: #727D7B;\n  --q-gray-600: #566160;\n  --q-gray-700: #3D4746;\n  --q-gray-800: #262E2D;\n  --q-gray-900: #141A19;\n\n  --q-teal-50: #EDF6F4;\n  --q-teal-100: #D3EAE5;\n  --q-teal-300: #7FBFB2;\n  --q-teal-500: #14806E;\n  --q-teal-600: #006B5B;\n  --q-teal-700: #005A4C;\n  --q-teal-800: #00473C;\n\n  --q-red-50: #FDF3F2;\n  --q-red-600: #C8372D;\n  --q-amber-50: #FDF6EA;\n  --q-amber-600: #A8650A;\n\n  /* 三层表面 */\n  --q-bg: var(--dsw-alias-bg-base, #FFFFFF);\n  --q-surface-1: var(--dsw-alias-bg-layer-1, #FAFBFB);\n  --q-surface-2: var(--dsw-alias-bg-layer-2, #F5F7F7);\n  --q-surface-3: var(--dsw-alias-bg-layer-3, #EEF1F1);\n  --q-overlay: #FFFFFF;\n  --q-scrim: rgba(20, 26, 25, 0.32);\n\n  /* 文字灰阶 */\n  --q-text-1: var(--dsw-alias-label-primary, #141A19);\n  --q-text-2: var(--dsw-alias-label-secondary, #566160);\n  --q-text-3: var(--dsw-alias-label-tertiary, #727D7B);\n  --q-text-disabled: #A9B2B0;\n  --q-text-on-brand: #FFFFFF;\n\n  /* 线条 */\n  --q-line: var(--dsw-alias-border-l3, rgba(20, 26, 25, 0.08));\n  --q-line-strong: var(--dsw-alias-border-l2, rgba(20, 26, 25, 0.14));\n\n  /* 品牌与语义 */\n  --q-brand: #006B5B;\n  --q-brand-hover: #005A4C;\n  --q-brand-press: #00473C;\n  --q-brand-subtle: #EDF6F4;\n  --q-brand-text: #006B5B;\n  --q-focus: 0 0 0 3px rgba(0, 107, 91, 0.20);\n\n  --q-danger: #C8372D;\n  --q-danger-subtle: #FDF3F2;\n  --q-warning: #A8650A;\n  --q-warning-subtle: #FDF6EA;\n\n  /* 状态点 */\n  --q-dot-idle: #97A2A0;\n  --q-dot-active: #006B5B;\n  --q-dot-done: #566160;\n  --q-dot-warn: #C98A1A;\n  --q-dot-danger: #C8372D;\n\n  /* 浮层阴影与青衡 2.0 毛玻璃景深令牌 */\n  --q-glass-bg: rgba(255, 255, 255, 0.84);\n  --q-glass-blur: blur(14px);\n  --q-border-luminous: rgba(0, 107, 91, 0.16);\n  --q-glow-ambient: radial-gradient(640px 140px at 14% 0%, rgba(0, 107, 91, 0.07), transparent 72%);\n  --q-shadow-elevated: 0 0 0 1px rgba(20, 26, 25, 0.06), 0 14px 36px -6px rgba(20, 26, 25, 0.12), 0 4px 12px -2px rgba(0, 107, 91, 0.06);\n  --q-shimmer-grad: linear-gradient(90deg, #F5F7F7 0%, #E6ECEB 45%, #F5F7F7 90%);\n  --q-luminous-inset: inset 0 1px 0 rgba(255, 255, 255, 0.72);\n  --q-shadow-seg: 0 1px 3px rgba(20, 26, 25, 0.09);\n  --q-shadow-pop: 0 0 0 1px rgba(20, 26, 25, 0.07), 0 10px 28px rgba(20, 26, 25, 0.10);\n  --q-shadow-drawer: 0 0 0 1px rgba(20, 26, 25, 0.07), -18px 0 44px rgba(20, 26, 25, 0.12);\n  --q-shadow-modal: 0 0 0 1px rgba(20, 26, 25, 0.08), 0 24px 68px rgba(20, 26, 25, 0.18);\n\n  /* 低饱和头像 6 色板 */\n  --q-av-bg-0: #E6F0EE; --q-av-fg-0: #0F5247;\n  --q-av-bg-1: #E8EDF2; --q-av-fg-1: #2C4863;\n  --q-av-bg-2: #F1ECE4; --q-av-fg-2: #634A26;\n  --q-av-bg-3: #EEEAF1; --q-av-fg-3: #4E3B63;\n  --q-av-bg-4: #ECEFE6; --q-av-fg-4: #3F5228;\n  --q-av-bg-5: #EEF0F0; --q-av-fg-5: #3D4746;\n\n  /* 图表色板 */\n  --q-chart-1: #006B5B;\n  --q-chart-2: #4F7A8A;\n  --q-chart-3: #A88A52;\n  --q-chart-4: #7D6A8C;\n  --q-chart-5: #7F8C5A;\n  --q-chart-6: #9DB0AD;\n  --q-chart-grid: rgba(20, 26, 25, 0.06);\n\n  /* 字体与字阶 */\n  --q-font: "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;\n  --q-font-mono: "JetBrains Mono", "SF Mono", Consolas, "Liberation Mono", ui-monospace, monospace;\n\n  --q-fs-caption: 12px;\n  --q-fs-body-sm: 13px;\n  --q-fs-body: 14px;\n  --q-fs-title-sm: 15px;\n  --q-fs-title: 17px;\n  --q-fs-headline: 20px;\n  --q-fs-display: 28px;\n  --q-fs-read: 15px;\n  --q-fs-read-lg: 16px;\n\n  /* 间距与尺寸 */\n  --q-space-1: 4px;\n  --q-space-2: 8px;\n  --q-space-3: 12px;\n  --q-space-4: 16px;\n  --q-space-5: 20px;\n  --q-space-6: 24px;\n  --q-space-8: 32px;\n  --q-space-10: 40px;\n  --q-space-12: 48px;\n  --q-space-16: 64px;\n\n  --q-drawer-s: 480px;\n  --q-drawer-m: 720px;\n  --q-drawer-l: 960px;\n\n  --q-radius-xs: 4px;\n  --q-radius-sm: 6px;\n  --q-radius-md: 8px;\n  --q-radius-lg: 12px;\n\n  --q-ease: cubic-bezier(0.2, 0, 0, 1);\n  --q-dur-1: 120ms;\n  --q-dur-2: 180ms;\n  --q-dur-3: 240ms;\n\n  /* 组件层常用同源语义映射（跟随当前主题自动派发） */\n  --q-canvas: var(--q-bg);\n  --q-surface-0: var(--q-overlay);\n  --q-font-sans: var(--q-font);\n  --q-r-sm: var(--q-radius-sm);\n  --q-r-md: var(--q-radius-md);\n  --q-r-lg: var(--q-radius-lg);\n  --q-r-pill: 999px;\n  --q-warn: var(--q-warning);\n  --q-warn-bg: var(--q-warning-subtle);\n  --q-danger-bg: var(--q-danger-subtle);\n  --q-brand-ink: var(--q-text-on-brand);\n  --q-shadow-card: var(--q-shadow-pop);\n  --q-fs-title-lg: var(--q-fs-headline);\n  --q-lh-title-lg: 28px;\n  --q-lh-title-sm: 22px;\n  --q-dur-fast: var(--q-dur-1);\n  --q-skeleton: var(--q-shimmer-grad);\n  color-scheme: light;\n}\n\n.dark,\nhtml.dark,\nhtml.dark body,\nbody.dark,\n.q-root[data-theme="dark"],\n[data-theme="dark"],\n[data-theme="dark"] body,\n[data-color-scheme="dark"],\n[data-color-scheme="dark"] body,\n[data-color-mode="dark"],\n[data-color-mode="dark"] body,\n[data-ds-theme-source="dark"],\n[data-ds-theme-source="dark"] body,\n[data-ds-dark-theme],\n[data-ds-dark-theme] body,\n:root[data-q-theme="dark"],\n:root[data-q-theme="dark"] body {\n  --q-bg: var(--dsw-alias-bg-base, #111515);\n  --q-surface-1: var(--dsw-alias-bg-layer-1, #161B1B);\n  --q-surface-2: var(--dsw-alias-bg-layer-2, #1C2221);\n  --q-surface-3: var(--dsw-alias-bg-layer-3, #232A29);\n  --q-overlay: #1A1F1F;\n  --q-scrim: rgba(0, 0, 0, 0.56);\n\n  --q-text-1: var(--dsw-alias-label-primary, #E7EBEA);\n  --q-text-2: var(--dsw-alias-label-secondary, #A6AFAD);\n  --q-text-3: var(--dsw-alias-label-tertiary, #7D8785);\n  --q-text-disabled: #566060;\n  --q-text-on-brand: #06201B;\n\n  --q-line: var(--dsw-alias-border-l3, rgba(255, 255, 255, 0.08));\n  --q-line-strong: var(--dsw-alias-border-l2, rgba(255, 255, 255, 0.15));\n\n  --q-brand: #3FB29E;\n  --q-brand-hover: #5CC2B0;\n  --q-brand-press: #2E9886;\n  --q-brand-subtle: rgba(63, 178, 158, 0.14);\n  --q-brand-text: #6CCAB8;\n  --q-focus: 0 0 0 3px rgba(63, 178, 158, 0.32);\n\n  --q-danger: #F0796F;\n  --q-danger-subtle: rgba(240, 121, 111, 0.14);\n  --q-warning: #E2A54A;\n  --q-warning-subtle: rgba(226, 165, 74, 0.14);\n\n  --q-dot-idle: #6B7573;\n  --q-dot-active: #3FB29E;\n  --q-dot-done: #A6AFAD;\n  --q-dot-warn: #E2A54A;\n  --q-dot-danger: #F0796F;\n\n  --q-glass-bg: rgba(24, 30, 30, 0.84);\n  --q-glass-blur: blur(14px);\n  --q-border-luminous: rgba(92, 194, 176, 0.24);\n  --q-glow-ambient: radial-gradient(640px 140px at 14% 0%, rgba(63, 178, 158, 0.14), transparent 72%);\n  --q-shadow-elevated: 0 0 0 1px rgba(255, 255, 255, 0.09), 0 16px 40px -6px rgba(0, 0, 0, 0.54), 0 4px 12px -2px rgba(0, 0, 0, 0.34);\n  --q-shimmer-grad: linear-gradient(90deg, #1C2221 0%, #283130 45%, #1C2221 90%);\n  --q-luminous-inset: inset 0 1px 0 rgba(255, 255, 255, 0.08);\n  --q-shadow-seg: 0 1px 3px rgba(0, 0, 0, 0.42);\n  --q-shadow-pop: 0 0 0 1px rgba(255, 255, 255, 0.09), 0 10px 28px rgba(0, 0, 0, 0.48);\n  --q-shadow-drawer: 0 0 0 1px rgba(255, 255, 255, 0.09), -18px 0 44px rgba(0, 0, 0, 0.52);\n  --q-shadow-modal: 0 0 0 1px rgba(255, 255, 255, 0.10), 0 24px 68px rgba(0, 0, 0, 0.60);\n\n  --q-av-bg-0: rgba(63, 178, 158, 0.18); --q-av-fg-0: #7AD6C5;\n  --q-av-bg-1: rgba(111, 155, 171, 0.20); --q-av-fg-1: #B4D2DE;\n  --q-av-bg-2: rgba(201, 168, 104, 0.18); --q-av-fg-2: #E2C995;\n  --q-av-bg-3: rgba(156, 136, 174, 0.20); --q-av-fg-3: #D0C2DE;\n  --q-av-bg-4: rgba(157, 170, 116, 0.18); --q-av-fg-4: #C7D4A3;\n  --q-av-bg-5: rgba(166, 175, 173, 0.16); --q-av-fg-5: #CFD6D5;\n\n  --q-chart-1: #4CC3AE;\n  --q-chart-2: #6F9BAB;\n  --q-chart-3: #C9A868;\n  --q-chart-4: #9C88AE;\n  --q-chart-5: #9DAA74;\n  --q-chart-6: #5C7470;\n  --q-chart-grid: rgba(255, 255, 255, 0.07);\n  color-scheme: dark;\n}\n\n/* 青衡设计系统排版基线与双态布局骨架 */\n.q-root,\n.q-portal-root {\n  font-family: var(--q-font);\n  font-size: var(--q-fs-body);\n  line-height: 22px;\n  color: var(--q-text-1);\n  font-feature-settings: "tnum" 1;\n  -webkit-font-smoothing: antialiased;\n  box-sizing: border-box;\n}\n\n.q-root *,\n.q-root *::before,\n.q-root *::after,\n.q-portal-root *,\n.q-portal-root *::before,\n.q-portal-root *::after {\n  box-sizing: border-box;\n}\n\n.q-root {\n  width: 100%;\n  min-height: 100%;\n  background: var(--q-bg);\n}\n\n.q-page {\n  width: 100%;\n  max-width: 1440px;\n  margin: 0 auto;\n  padding: var(--q-space-6) var(--q-space-8) var(--q-space-10);\n}\n\n@media (max-width: 1024px) {\n  .q-page {\n    padding: var(--q-space-5) var(--q-space-5) var(--q-space-8);\n  }\n}\n\n/* 阅读与创作态版心（约 40 汉字/行） */\n.q-canvas-read {\n  width: 100%;\n  max-width: 720px;\n  margin: 0 auto;\n}\n\n.q-canvas-read--wide {\n  width: 100%;\n  max-width: 760px;\n  margin: 0 auto;\n}\n\n.q-prose {\n  font-size: var(--q-fs-read);\n  line-height: 26px;\n  color: var(--q-text-1);\n  text-wrap: pretty;\n  word-break: break-word;\n  white-space: pre-wrap;\n}\n\n.q-prose--lg {\n  font-size: var(--q-fs-read-lg);\n  line-height: 28px;\n}\n\n.q-prose p + p {\n  margin-top: var(--q-space-3);\n}\n\n.q-prose table:not(.q-table),\n.q-modal__body table:not(.q-table),\n.q-drawer__body table:not(.q-table) {\n  width: 100%;\n  margin: var(--q-space-3) 0;\n  border-collapse: collapse;\n  border-spacing: 0;\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  font-variant-numeric: tabular-nums;\n  white-space: normal;\n}\n\n.q-prose table:not(.q-table) th,\n.q-prose table:not(.q-table) td,\n.q-modal__body table:not(.q-table) th,\n.q-modal__body table:not(.q-table) td,\n.q-drawer__body table:not(.q-table) th,\n.q-drawer__body table:not(.q-table) td {\n  padding: 8px 12px;\n  border: 1px solid var(--q-line);\n  vertical-align: middle;\n  box-sizing: border-box;\n}\n\n.q-prose table:not(.q-table) th:not([align]):not([style*="text-align"]),\n.q-prose table:not(.q-table) td:not([align]):not([style*="text-align"]),\n.q-modal__body table:not(.q-table) th:not([align]):not([style*="text-align"]),\n.q-modal__body table:not(.q-table) td:not([align]):not([style*="text-align"]),\n.q-drawer__body table:not(.q-table) th:not([align]):not([style*="text-align"]),\n.q-drawer__body table:not(.q-table) td:not([align]):not([style*="text-align"]) {\n  text-align: left;\n}\n\n.q-prose table:not(.q-table) th,\n.q-modal__body table:not(.q-table) th,\n.q-drawer__body table:not(.q-table) th {\n  background: var(--q-surface-1);\n  font: 600 var(--q-fs-caption)/18px var(--q-font);\n  color: var(--q-text-2);\n  white-space: nowrap;\n}\n\n.q-page-head {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: var(--q-space-4);\n  margin-bottom: var(--q-space-5);\n  padding: var(--q-space-2) 0;\n  background-image: var(--q-glow-ambient);\n  flex-wrap: wrap;\n}\n\n.q-topbar-ambient {\n  background-color: var(--q-glass-bg);\n  background-image: var(--q-glow-ambient);\n  backdrop-filter: blur(14px);\n  -webkit-backdrop-filter: blur(14px);\n  border-bottom: 1px solid var(--q-border-luminous);\n}\n\n.q-page-title {\n  margin: 0;\n  font-size: var(--q-fs-headline);\n  line-height: 28px;\n  font-weight: 600;\n  color: var(--q-text-1);\n  display: inline-flex;\n  align-items: center;\n  gap: var(--q-space-2);\n}\n\n.q-page-meta {\n  margin-top: 2px;\n  font-size: var(--q-fs-caption);\n  line-height: 18px;\n  color: var(--q-text-3);\n}\n\n.q-section {\n  margin-top: var(--q-space-8);\n}\n\n.q-section:first-child {\n  margin-top: 0;\n}\n\n.q-section-head {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: var(--q-space-3);\n  margin-bottom: var(--q-space-3);\n  flex-wrap: wrap;\n}\n\n.q-section-title {\n  margin: 0;\n  font-size: var(--q-fs-title-sm);\n  line-height: 22px;\n  font-weight: 600;\n  color: var(--q-text-1);\n  display: inline-flex;\n  align-items: center;\n  gap: var(--q-space-2);\n}\n\n/* 表面面板与青衡 2.0 景深微光卡片 */\n.q-panel {\n  background: var(--q-surface-1);\n  border: 1px solid var(--q-line);\n  box-shadow: var(--q-luminous-inset);\n  border-radius: var(--q-radius-lg);\n  padding: var(--q-space-6);\n  transition: transform var(--q-dur-2) var(--q-ease), opacity var(--q-dur-2) var(--q-ease), box-shadow var(--q-dur-2) var(--q-ease), border-color var(--q-dur-1) var(--q-ease);\n}\n\n.q-card {\n  background: var(--q-surface-0);\n  border: 1px solid var(--q-line);\n  border-radius: var(--q-radius-lg);\n  box-shadow: var(--q-luminous-inset);\n  padding: var(--q-space-4) var(--q-space-5);\n  will-change: transform, opacity;\n  transition: transform var(--q-dur-2) var(--q-ease), opacity var(--q-dur-2) var(--q-ease), box-shadow var(--q-dur-2) var(--q-ease), border-color var(--q-dur-1) var(--q-ease);\n}\n\n.q-card--interactive:hover {\n  transform: translateY(-1px);\n  border-color: var(--q-border-luminous);\n  box-shadow: var(--q-shadow-elevated);\n}\n\n.q-panel--compact {\n  padding: var(--q-space-4) var(--q-space-5);\n}\n\n.q-panel--highlight {\n  background: var(--q-brand-subtle);\n  border: 1px solid var(--q-border-luminous);\n  border-radius: var(--q-radius-lg);\n  padding: var(--q-space-5);\n}\n\n.q-toolbar {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: var(--q-space-3);\n  margin-bottom: var(--q-space-4);\n  flex-wrap: wrap;\n}\n\n.q-toolbar__group {\n  display: flex;\n  align-items: center;\n  gap: var(--q-space-2);\n  flex-wrap: wrap;\n}\n\n.q-code {\n  font-family: var(--q-font-mono);\n  font-size: var(--q-fs-caption);\n  line-height: 18px;\n  color: var(--q-text-3);\n  font-weight: 400;\n  white-space: nowrap;\n}\n\n.q-mono {\n  font-family: var(--q-font-mono);\n  font-variant-numeric: tabular-nums;\n}\n\n.q-sep {\n  color: var(--q-text-3);\n  margin: 0 var(--q-space-1);\n  user-select: none;\n}\n\n.q-nowrap {\n  white-space: nowrap;\n}\n\n.q-muted {\n  color: var(--q-text-2);\n}\n\n.q-subtle {\n  color: var(--q-text-3);\n  font-size: var(--q-fs-caption);\n  line-height: 18px;\n}\n\n@media (prefers-reduced-motion: reduce) {\n  .q-root *,\n  .q-portal-root * {\n    transition-duration: 0ms !important;\n    animation: none !important;\n  }\n}\n\n/* 青衡设计系统核心组件样式（q-* 命名空间，100% 令牌驱动） */\n\n/* 1. Button & IconButton */\n.q-btn {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  gap: 6px;\n  font: 500 var(--q-fs-body)/22px var(--q-font);\n  border: 1px solid transparent;\n  border-radius: var(--q-radius-md);\n  cursor: pointer;\n  white-space: nowrap;\n  text-decoration: none;\n  flex-shrink: 0;\n  will-change: transform, opacity;\n  transition: transform var(--q-dur-1) var(--q-ease), opacity var(--q-dur-1) var(--q-ease), background var(--q-dur-1) var(--q-ease), color var(--q-dur-1) var(--q-ease), border-color var(--q-dur-1) var(--q-ease), box-shadow var(--q-dur-1) var(--q-ease);\n}\n.q-btn:active:not([disabled]):not([aria-busy="true"]) {\n  transform: scale(0.985);\n}\n.q-btn--sm { height: 28px; padding: 0 10px; font-size: var(--q-fs-body-sm); line-height: 20px; border-radius: var(--q-radius-sm); }\n.q-btn--md { height: 32px; padding: 0 12px; }\n.q-btn--lg { height: 36px; padding: 0 16px; }\n\n.q-btn--primary { background: var(--q-brand); color: var(--q-text-on-brand); border-color: var(--q-border-luminous); box-shadow: var(--q-luminous-inset); }\n.q-btn--primary:hover { background: var(--q-brand-hover); }\n.q-btn--primary:active { background: var(--q-brand-press); }\n\n.q-btn--secondary { background: var(--q-surface-2); color: var(--q-text-1); border-color: var(--q-line); box-shadow: var(--q-luminous-inset); }\n.q-btn--secondary:hover { background: var(--q-surface-3); border-color: var(--q-border-luminous); }\n\n.q-btn--ghost { background: transparent; color: var(--q-text-2); }\n.q-btn--ghost:hover { background: var(--q-surface-2); color: var(--q-text-1); }\n\n.q-btn--danger { background: transparent; color: var(--q-danger); }\n.q-btn--danger:hover { background: var(--q-danger-subtle); }\n\n.q-btn--danger-solid { background: var(--q-danger); color: var(--q-gray-0); }\n.q-btn--danger-solid:hover { opacity: 0.92; }\n\n.q-btn:focus-visible,\n.q-icon-btn:focus-visible {\n  outline: none;\n  box-shadow: var(--q-focus);\n}\n\n.q-btn[disabled],\n.q-btn[aria-disabled="true"],\n.q-btn[aria-busy="true"],\n.q-icon-btn[disabled],\n.q-icon-btn[aria-disabled="true"] {\n  opacity: 0.45;\n  filter: grayscale(0.45);\n  cursor: not-allowed;\n  pointer-events: none;\n  box-shadow: none;\n}\n\n.q-icon {\n  display: inline-block;\n  vertical-align: middle;\n  flex-shrink: 0;\n}\n\n.q-spin {\n  width: 14px;\n  height: 14px;\n  border: 1.75px solid currentColor;\n  border-right-color: transparent;\n  border-radius: 999px;\n  animation: q-spin 0.65s linear infinite;\n  flex-shrink: 0;\n}\n\n@keyframes q-spin {\n  to { transform: rotate(360deg); }\n}\n\n.q-icon-btn {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 32px;\n  height: 32px;\n  padding: 0;\n  border: 0;\n  border-radius: var(--q-radius-md);\n  background: transparent;\n  color: var(--q-text-3);\n  cursor: pointer;\n  flex-shrink: 0;\n  transition: background var(--q-dur-1) var(--q-ease), color var(--q-dur-1) var(--q-ease);\n}\n.q-icon-btn--sm { width: 28px; height: 28px; border-radius: var(--q-radius-sm); }\n.q-icon-btn:hover { background: var(--q-surface-2); color: var(--q-text-1); }\n\n/* 2. Input / Search / Textarea / Field */\n.q-input {\n  height: 32px;\n  width: 100%;\n  padding: 0 12px;\n  font: 400 var(--q-fs-body)/22px var(--q-font);\n  color: var(--q-text-1);\n  background: var(--q-bg);\n  border: 1px solid var(--q-line-strong);\n  border-radius: var(--q-radius-md);\n  transition: border-color var(--q-dur-1) var(--q-ease), box-shadow var(--q-dur-1) var(--q-ease), width var(--q-dur-2) var(--q-ease);\n}\n.q-input--sm { height: 28px; padding: 0 10px; font-size: var(--q-fs-body-sm); border-radius: var(--q-radius-sm); }\n.q-input::placeholder,\n.q-textarea::placeholder { color: var(--q-text-3); }\n.q-input:hover,\n.q-textarea:hover { border-color: color-mix(in srgb, var(--q-text-1) 24%, transparent); }\n.q-input:focus,\n.q-textarea:focus { outline: none; border-color: var(--q-brand); box-shadow: var(--q-focus); }\n.q-input[aria-invalid="true"],\n.q-textarea[aria-invalid="true"] { border-color: var(--q-danger); }\n.q-input[readonly],\n.q-input[disabled],\n.q-textarea[readonly],\n.q-textarea[disabled] {\n  background: var(--q-surface-1);\n  color: var(--q-text-2);\n}\n\n.q-search-wrap {\n  position: relative;\n  display: inline-flex;\n  align-items: center;\n  width: 240px;\n  max-width: 100%;\n  transition: width var(--q-dur-2) var(--q-ease);\n}\n.q-search-wrap:focus-within { width: 300px; }\n.q-search-wrap__icon {\n  position: absolute;\n  left: 10px;\n  color: var(--q-text-3);\n  pointer-events: none;\n}\n.q-search-wrap .q-input { padding-left: 32px; padding-right: 28px; }\n.q-search-wrap__clear {\n  position: absolute;\n  right: 4px;\n  width: 22px;\n  height: 22px;\n  border: 0;\n  border-radius: var(--q-radius-xs);\n  background: transparent;\n  color: var(--q-text-3);\n  cursor: pointer;\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n}\n.q-search-wrap__clear:hover { color: var(--q-text-1); background: var(--q-surface-2); }\n\n.q-textarea {\n  width: 100%;\n  min-height: 88px;\n  padding: 8px 12px;\n  font: 400 var(--q-fs-body)/22px var(--q-font);\n  color: var(--q-text-1);\n  background: var(--q-bg);\n  border: 1px solid var(--q-line-strong);\n  border-radius: var(--q-radius-md);\n  resize: vertical;\n  transition: border-color var(--q-dur-1) var(--q-ease), box-shadow var(--q-dur-1) var(--q-ease);\n}\n.q-textarea--read {\n  font-size: var(--q-fs-read);\n  line-height: 26px;\n  padding: 12px 16px;\n  min-height: 160px;\n}\n.q-textarea--doc {\n  font-size: var(--q-fs-read-lg);\n  line-height: 28px;\n  padding: 16px 20px;\n  min-height: 360px;\n}\n\n.q-field { display: grid; gap: 6px; margin-bottom: var(--q-space-5); }\n.q-field:last-child { margin-bottom: 0; }\n.q-field__label {\n  font: 500 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-2);\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n}\n.q-field__hint { font: 400 var(--q-fs-caption)/18px var(--q-font); color: var(--q-text-3); }\n.q-field__error { font: 400 var(--q-fs-caption)/18px var(--q-font); color: var(--q-danger); }\n\n/* 3. Popover / Combobox / DropdownMenu */\n.q-combo { position: relative; display: inline-block; width: 100%; min-width: 140px; }\n.q-combo--inline { width: auto; min-width: 148px; }\n.q-combo__trigger {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 8px;\n  text-align: left;\n  cursor: pointer;\n}\n.q-combo__value {\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n  flex: 1;\n  min-width: 0;\n}\n.q-combo__placeholder { color: var(--q-text-3); }\n.q-combo__meta { color: var(--q-text-3); font-size: var(--q-fs-caption); }\n\n.q-pop {\n  background: var(--q-glass-bg);\n  backdrop-filter: blur(14px);\n  -webkit-backdrop-filter: blur(14px);\n  border: 1px solid var(--q-border-luminous);\n  color: var(--q-text-1);\n  border-radius: var(--q-radius-md);\n  box-shadow: var(--q-shadow-elevated);\n  padding: 4px;\n  max-height: 320px;\n  overflow-y: auto;\n  z-index: 1200;\n  animation: q-zoom-in var(--q-dur-1) var(--q-ease);\n}\n.q-combo__search-box { padding: 4px 4px 6px; position: sticky; top: 0; background: var(--q-glass-bg); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); z-index: 1; }\n.q-combo__group {\n  font: 500 var(--q-fs-caption)/18px var(--q-font);\n  color: var(--q-text-3);\n  padding: 8px 8px 4px;\n}\n.q-combo__option {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 12px;\n  min-height: 32px;\n  padding: 4px 8px;\n  border-radius: var(--q-radius-sm);\n  font-size: var(--q-fs-body);\n  line-height: 20px;\n  color: var(--q-text-1);\n  cursor: pointer;\n  border: 0;\n  width: 100%;\n  background: transparent;\n  text-align: left;\n}\n.q-combo__option:hover,\n.q-combo__option[data-active="true"] { background: var(--q-surface-2); }\n.q-combo__option[aria-selected="true"] { color: var(--q-brand-text); font-weight: 500; background: var(--q-brand-subtle); }\n.q-combo__option-sub { font-size: var(--q-fs-caption); color: var(--q-text-3); white-space: nowrap; }\n\n.q-menu-item {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  width: 100%;\n  height: 32px;\n  padding: 0 10px;\n  border: 0;\n  border-radius: var(--q-radius-sm);\n  background: transparent;\n  color: var(--q-text-1);\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  cursor: pointer;\n  text-align: left;\n  white-space: nowrap;\n}\n.q-menu-item:hover { background: var(--q-surface-2); }\n.q-menu-item[data-tone="danger"] { color: var(--q-danger); }\n.q-menu-item[data-tone="danger"]:hover { background: var(--q-danger-subtle); }\n.q-menu-sep { height: 1px; background: var(--q-line); margin: 4px 0; }\n\n/* 4. Tabs & Segmented */\n.q-tabs {\n  display: flex;\n  align-items: center;\n  gap: var(--q-space-6);\n  border-bottom: 1px solid var(--q-line);\n  margin-bottom: var(--q-space-5);\n  overflow-x: auto;\n  overflow-y: hidden;\n  scrollbar-width: none;\n}\n.q-tabs::-webkit-scrollbar { display: none; }\n.q-tabs--sm { gap: var(--q-space-4); margin-bottom: var(--q-space-3); }\n.q-tab {\n  position: relative;\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  padding: 10px 0;\n  border: 0;\n  background: transparent;\n  font: 500 var(--q-fs-body)/22px var(--q-font);\n  color: var(--q-text-2);\n  cursor: pointer;\n  white-space: nowrap;\n  flex-shrink: 0;\n  transition: color var(--q-dur-1) var(--q-ease);\n}\n.q-tabs--sm .q-tab { font-size: var(--q-fs-body-sm); padding: 8px 0; }\n.q-tab:hover { color: var(--q-text-1); }\n.q-tab[aria-selected="true"] { color: var(--q-text-1); font-weight: 600; }\n.q-tab[aria-selected="true"]::after {\n  content: "";\n  position: absolute;\n  left: 0;\n  right: 0;\n  bottom: 0;\n  height: 2px;\n  background: var(--q-brand);\n  border-radius: 2px;\n}\n\n.q-seg {\n  display: inline-flex;\n  align-items: center;\n  gap: 2px;\n  padding: 2px;\n  background: var(--q-surface-2);\n  border: 1px solid var(--q-line);\n  border-radius: var(--q-radius-md);\n}\n.q-seg__item {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  height: 28px;\n  padding: 0 12px;\n  border: 1px solid transparent;\n  border-radius: var(--q-radius-sm);\n  background: transparent;\n  color: var(--q-text-2);\n  font: 500 var(--q-fs-body-sm)/20px var(--q-font);\n  cursor: pointer;\n  white-space: nowrap;\n  will-change: transform, opacity;\n  transition: transform var(--q-dur-1) var(--q-ease), opacity var(--q-dur-1) var(--q-ease), background var(--q-dur-1) var(--q-ease), color var(--q-dur-1) var(--q-ease), border-color var(--q-dur-1) var(--q-ease), box-shadow var(--q-dur-1) var(--q-ease);\n}\n.q-seg__item:hover { color: var(--q-text-1); }\n.q-seg__item[aria-pressed="true"],\n.q-seg__item[aria-selected="true"] {\n  background: var(--q-bg);\n  color: var(--q-brand-text);\n  border-color: var(--q-border-luminous);\n  box-shadow: var(--q-shadow-seg), var(--q-luminous-inset);\n}\n\n/* 5. StatusDot / Tag / CountBadge */\n.q-status {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-2);\n  white-space: nowrap;\n}\n.q-status__dot {\n  width: 6px;\n  height: 6px;\n  border-radius: 999px;\n  background: var(--q-dot-idle);\n  flex-shrink: 0;\n}\n.q-status[data-tone="active"],\n.q-status[data-tone="ok"] { color: var(--q-text-1); }\n.q-status[data-tone="active"] .q-status__dot,\n.q-status[data-tone="ok"] .q-status__dot { background: var(--q-dot-active); }\n.q-status[data-tone="done"] { color: var(--q-text-2); }\n.q-status[data-tone="done"] .q-status__dot { background: var(--q-dot-done); }\n.q-status[data-tone="warn"] { color: var(--q-warning); }\n.q-status[data-tone="warn"] .q-status__dot { background: var(--q-dot-warn); }\n.q-status[data-tone="danger"] { color: var(--q-danger); font-weight: 500; }\n.q-status[data-tone="danger"] .q-status__dot { background: var(--q-dot-danger); }\n\n.q-tag {\n  display: inline-flex;\n  align-items: center;\n  gap: 4px;\n  height: 22px;\n  padding: 0 8px;\n  border-radius: var(--q-radius-xs);\n  background: var(--q-surface-2);\n  color: var(--q-text-2);\n  font: 400 var(--q-fs-caption)/22px var(--q-font);\n  white-space: nowrap;\n}\n.q-tag[data-tone="brand"],\n.q-tag[data-tone="ok"],\n.q-tag[data-tone="active"] {\n  background: var(--q-brand-subtle);\n  color: var(--q-brand-text);\n}\n.q-tag[data-tone="warn"] {\n  background: var(--q-warning-subtle);\n  color: var(--q-warning);\n}\n.q-tag[data-tone="danger"] {\n  background: var(--q-danger-subtle);\n  color: var(--q-danger);\n}\n.q-tag__rm {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 16px;\n  height: 16px;\n  padding: 0;\n  margin-right: -4px;\n  border: 0;\n  border-radius: var(--q-radius-xs);\n  background: transparent;\n  color: var(--q-text-3);\n  cursor: pointer;\n}\n.q-tag__rm:hover { color: var(--q-text-1); background: var(--q-surface-3); }\n\n.q-count {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  min-width: 18px;\n  height: 18px;\n  padding: 0 5px;\n  border-radius: 999px;\n  background: var(--q-surface-3);\n  color: var(--q-text-2);\n  font: 500 var(--q-fs-caption)/18px var(--q-font);\n  font-variant-numeric: tabular-nums;\n}\n.q-count[data-tone="danger"] { background: var(--q-danger); color: var(--q-gray-0); }\n.q-count[data-tone="warn"] { background: var(--q-warning-subtle); color: var(--q-warning); }\n.q-count[data-tone="brand"] { background: var(--q-brand-subtle); color: var(--q-brand-text); }\n\n/* 6. DataTable（无外框，固定右侧操作列 + 响应式列优先级） */\n.q-table-wrap {\n  width: 100%;\n  overflow-x: auto;\n  scrollbar-gutter: stable;\n}\n.q-table {\n  width: 100%;\n  border-collapse: separate;\n  border-spacing: 0;\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  font-variant-numeric: tabular-nums;\n  color: var(--q-text-1);\n}\n.q-table th,\n.q-table td {\n  box-sizing: border-box;\n}\n.q-table th {\n  position: sticky;\n  top: 0;\n  z-index: 2;\n  background: var(--q-bg);\n  height: 38px;\n  padding: 0 12px;\n  text-align: left;\n  vertical-align: middle;\n  font: 500 var(--q-fs-caption)/18px var(--q-font);\n  color: var(--q-text-3);\n  border-bottom: 1px solid var(--q-line);\n  white-space: nowrap;\n}\n.q-table td {\n  padding: 12px;\n  text-align: left;\n  border-bottom: 1px solid var(--q-line);\n  vertical-align: middle;\n}\n.q-table--compact td { padding: 8px 12px; }\n.q-table tfoot th,\n.q-table tfoot td {\n  padding: 10px 12px;\n  text-align: left;\n  background: var(--q-surface-1);\n  font-weight: 600;\n  color: var(--q-text-1);\n  border-top: 1px solid var(--q-line-strong);\n  border-bottom: 1px solid var(--q-line);\n  vertical-align: middle;\n}\n.q-table--compact tfoot th,\n.q-table--compact tfoot td { padding: 8px 12px; }\n.q-table th > svg,\n.q-table td > svg {\n  vertical-align: middle;\n}\n.q-table input[type="checkbox"],\n.q-table input[type="radio"] {\n  width: 16px;\n  height: 16px;\n  margin: 0;\n  vertical-align: middle;\n  accent-color: var(--q-brand);\n  cursor: pointer;\n}\n.q-row { transition: background var(--q-dur-1) var(--q-ease); }\n.q-row--clickable { cursor: pointer; }\n.q-row:hover td { background: var(--q-surface-1); }\n.q-row[aria-selected="true"] td,\n.q-row[aria-selected="true"] td.q-col-actions { background: var(--q-brand-subtle); }\n\n.q-cell-title {\n  font: 500 var(--q-fs-body)/22px var(--q-font);\n  color: var(--q-text-1);\n  display: -webkit-box;\n  -webkit-line-clamp: 2;\n  -webkit-box-orient: vertical;\n  overflow: hidden;\n}\n.q-cell-meta {\n  margin-top: 2px;\n  font: 400 var(--q-fs-caption)/18px var(--q-font);\n  color: var(--q-text-3);\n  display: flex;\n  align-items: center;\n  gap: 6px;\n  flex-wrap: wrap;\n}\n.q-col-main { min-width: 280px; }\n.q-col-person { min-width: 76px; white-space: nowrap; }\n.q-col-status { min-width: 160px; white-space: nowrap; }\n.q-table th.q-col-num,\n.q-table td.q-col-num,\n.q-col-num {\n  text-align: right;\n  font-variant-numeric: tabular-nums;\n  white-space: nowrap;\n}\n.q-table th.q-col-center,\n.q-table td.q-col-center,\n.q-col-center {\n  text-align: center;\n  white-space: nowrap;\n}\n.q-table th.q-col-check,\n.q-table td.q-col-check,\n.q-col-check {\n  width: 40px;\n  min-width: 40px;\n  max-width: 40px;\n  padding-left: 10px;\n  padding-right: 10px;\n  text-align: center;\n  vertical-align: middle;\n}\n.q-table th.q-col-actions,\n.q-table td.q-col-actions,\n.q-col-actions {\n  position: sticky;\n  right: 0;\n  width: 1%;\n  white-space: nowrap;\n  background: var(--q-bg);\n  text-align: right;\n  vertical-align: middle;\n}\n.q-table th.q-col-actions {\n  z-index: 3;\n}\n.q-card .q-table th,\n.q-card .q-table th.q-col-actions,\n.q-card .q-table td.q-col-actions {\n  background: var(--q-surface-0);\n}\n.q-card .q-row:hover td,\n.q-card .q-row:hover td.q-col-actions {\n  background: var(--q-surface-1);\n}\n.q-panel .q-table th,\n.q-panel .q-table th.q-col-actions,\n.q-panel .q-table td.q-col-actions {\n  background: var(--q-surface-1);\n}\n.q-panel .q-row:hover td,\n.q-panel .q-row:hover td.q-col-actions {\n  background: var(--q-surface-2);\n}\n.q-table td.q-col-actions > div,\n.q-actions {\n  display: inline-flex;\n  align-items: center;\n  justify-content: flex-end;\n  gap: 6px;\n  flex-wrap: nowrap;\n  white-space: nowrap;\n}\n.q-table td.q-col-actions .q-btn {\n  flex-shrink: 0;\n  white-space: nowrap;\n}\n.q-row:hover .q-col-actions { background: var(--q-surface-1); }\n.q-col-actions--hover .q-btn,\n.q-col-actions--hover .q-icon-btn { opacity: 0; transition: opacity var(--q-dur-1) var(--q-ease); }\n.q-row:hover .q-col-actions--hover .q-btn,\n.q-row:hover .q-col-actions--hover .q-icon-btn,\n.q-row:focus-within .q-col-actions--hover .q-btn,\n.q-row:focus-within .q-col-actions--hover .q-icon-btn,\n.q-col-actions[data-always="true"] .q-btn { opacity: 1; }\n@media (hover: none) {\n  .q-col-actions--hover .q-btn,\n  .q-col-actions--hover .q-icon-btn { opacity: 1; }\n}\n@media (max-width: 1100px) {\n  .q-table [data-pri="3"] { display: none; }\n}\n@media (max-width: 900px) {\n  .q-table [data-pri="2"] { display: none; }\n}\n\n/* 行内计数筛选器（台账工具栏） */\n.q-count-filters {\n  display: inline-flex;\n  align-items: center;\n  gap: var(--q-space-3);\n  flex-wrap: wrap;\n}\n.q-count-filter {\n  display: inline-flex;\n  align-items: center;\n  gap: 4px;\n  padding: 4px 2px;\n  border: 0;\n  background: transparent;\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-2);\n  cursor: pointer;\n  border-bottom: 2px solid transparent;\n}\n.q-count-filter b { font-weight: 600; color: var(--q-text-1); font-variant-numeric: tabular-nums; }\n.q-count-filter[data-tone="danger"] b { color: var(--q-danger); }\n.q-count-filter[data-tone="warn"] b { color: var(--q-warning); }\n.q-count-filter[aria-pressed="true"] {\n  color: var(--q-brand-text);\n  border-bottom-color: var(--q-brand);\n}\n\n/* 7. Drawer & Modal */\n.q-scrim {\n  position: fixed;\n  top: var(--q-top-banner-h, 0px);\n  right: 0;\n  bottom: 0;\n  left: 0;\n  background: var(--q-scrim);\n  z-index: 1000;\n  animation: q-fade var(--q-dur-2) var(--q-ease);\n}\n.q-scrim--modal {\n  z-index: 1099;\n}\n.q-drawer {\n  position: fixed;\n  top: calc(var(--q-top-banner-h, 0px) + 8px);\n  right: 8px;\n  bottom: 8px;\n  width: var(--q-drawer-m);\n  max-width: calc(100vw - 24px);\n  background: var(--q-glass-bg);\n  backdrop-filter: blur(14px);\n  -webkit-backdrop-filter: blur(14px);\n  border: 1px solid var(--q-border-luminous);\n  color: var(--q-text-1);\n  border-radius: var(--q-radius-lg);\n  box-shadow: var(--q-shadow-drawer);\n  display: flex;\n  flex-direction: column;\n  z-index: 1001;\n  will-change: transform, opacity;\n  animation: q-slide-in var(--q-dur-3) var(--q-ease);\n}\n.q-drawer--s { width: var(--q-drawer-s); }\n.q-drawer--m { width: var(--q-drawer-m); }\n.q-drawer--l { width: var(--q-drawer-l); }\n.q-drawer--xl { width: min(1040px, 76vw); }\n\n.q-drawer__head {\n  position: relative;\n  padding: 20px 24px 16px;\n  background-image: var(--q-glow-ambient);\n  border-bottom: 1px solid var(--q-line);\n}\n.q-drawer__eyebrow {\n  font: 400 var(--q-fs-caption)/18px var(--q-font);\n  color: var(--q-text-3);\n  margin-bottom: 4px;\n  display: flex;\n  align-items: center;\n  gap: 6px;\n}\n.q-drawer__title {\n  margin: 0;\n  font: 600 var(--q-fs-title)/24px var(--q-font);\n  color: var(--q-text-1);\n  padding-right: 72px;\n}\n.q-drawer__hold {\n  margin-top: 8px;\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-2);\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  flex-wrap: wrap;\n}\n.q-drawer__hold b { font-weight: 500; color: var(--q-text-1); }\n.q-drawer__tools {\n  position: absolute;\n  top: 16px;\n  right: 16px;\n  display: flex;\n  align-items: center;\n  gap: 4px;\n}\n.q-drawer__body {\n  flex: 1;\n  overflow-y: auto;\n  padding: 24px;\n}\n.q-drawer__foot {\n  display: flex;\n  align-items: center;\n  justify-content: flex-end;\n  gap: 8px;\n  padding: 12px 24px;\n  border-top: 1px solid var(--q-line);\n  background: var(--q-glass-bg);\n  backdrop-filter: blur(14px);\n  -webkit-backdrop-filter: blur(14px);\n  border-bottom-left-radius: var(--q-radius-lg);\n  border-bottom-right-radius: var(--q-radius-lg);\n}\n\n.q-modal-wrap {\n  position: fixed;\n  top: var(--q-top-banner-h, 0px);\n  right: 0;\n  bottom: 0;\n  left: 0;\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  padding: 24px;\n  z-index: 1100;\n}\n.q-modal {\n  position: relative;\n  width: 400px;\n  max-width: calc(100vw - 32px);\n  max-height: calc(100vh - var(--q-top-banner-h, 0px) - 48px);\n  background: var(--q-glass-bg);\n  backdrop-filter: blur(14px);\n  -webkit-backdrop-filter: blur(14px);\n  border: 1px solid var(--q-border-luminous);\n  color: var(--q-text-1);\n  border-radius: var(--q-radius-lg);\n  box-shadow: var(--q-shadow-modal);\n  display: flex;\n  flex-direction: column;\n  z-index: 1101;\n  will-change: transform, opacity;\n  animation: q-zoom-in var(--q-dur-2) var(--q-ease);\n}\n.q-modal--m { width: 560px; }\n.q-modal--l { width: 720px; }\n.q-modal__head {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 12px;\n  padding: 20px 24px 12px;\n  background-image: var(--q-glow-ambient);\n}\n.q-modal__title { margin: 0; font: 600 var(--q-fs-title)/24px var(--q-font); color: var(--q-text-1); }\n.q-modal__body { padding: 4px 24px 20px; overflow-y: auto; font: 400 var(--q-fs-read)/26px var(--q-font); color: var(--q-text-2); white-space: pre-wrap; }\n.q-modal__foot { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 24px 20px; }\n\n@keyframes q-fade { from { opacity: 0; } to { opacity: 1; } }\n@keyframes q-slide-in { from { transform: translateX(20px); opacity: 0; } to { transform: none; opacity: 1; } }\n@keyframes q-zoom-in { from { transform: scale(0.97); opacity: 0; } to { transform: none; opacity: 1; } }\n\n/* 8. AttentionStrip / InlineNotice / Toast */\n.q-strip {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  width: 100%;\n  min-height: 40px;\n  padding: 8px 16px;\n  margin-bottom: var(--q-space-4);\n  border: 0;\n  border-radius: var(--q-radius-md);\n  background: var(--q-surface-1);\n  color: var(--q-text-2);\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  cursor: pointer;\n  text-align: left;\n  transition: background var(--q-dur-1) var(--q-ease);\n}\n.q-strip:hover { background: var(--q-surface-2); }\n.q-strip__go {\n  margin-left: auto;\n  color: var(--q-text-3);\n  display: inline-flex;\n  align-items: center;\n  gap: 2px;\n}\n\n.q-notice {\n  display: grid;\n  grid-template-columns: 1fr auto;\n  align-items: start;\n  gap: 12px;\n  padding: 12px 16px;\n  border-radius: var(--q-radius-md);\n  background: var(--q-surface-1);\n  color: var(--q-text-1);\n  margin-bottom: var(--q-space-4);\n}\n.q-notice:has(> svg),\n.q-notice:has(> .q-notice__icon) {\n  grid-template-columns: 16px 1fr auto;\n}\n.q-notice__icon { margin-top: 3px; color: var(--q-text-2); }\n.q-notice[data-tone="danger"] { background: var(--q-danger-subtle); }\n.q-notice[data-tone="danger"] .q-notice__icon,\n.q-notice[data-tone="danger"] .q-notice__title { color: var(--q-danger); }\n.q-notice[data-tone="warn"] { background: var(--q-warning-subtle); }\n.q-notice[data-tone="warn"] .q-notice__icon,\n.q-notice[data-tone="warn"] .q-notice__title { color: var(--q-warning); }\n.q-notice[data-tone="brand"] { background: var(--q-brand-subtle); }\n.q-notice[data-tone="brand"] .q-notice__icon,\n.q-notice[data-tone="brand"] .q-notice__title { color: var(--q-brand-text); }\n.q-notice__title { font: 500 var(--q-fs-body)/22px var(--q-font); color: var(--q-text-1); }\n.q-notice__body { margin-top: 4px; font: 400 var(--q-fs-read)/26px var(--q-font); color: var(--q-text-1); white-space: pre-wrap; }\n\n.q-toast-stack {\n  position: fixed;\n  bottom: 24px;\n  left: 50%;\n  transform: translateX(-50%);\n  display: flex;\n  flex-direction: column;\n  gap: 8px;\n  z-index: 1300;\n  pointer-events: none;\n}\n.q-toast {\n  pointer-events: auto;\n  min-width: 240px;\n  max-width: 480px;\n  padding: 10px 16px;\n  border-radius: var(--q-radius-md);\n  background: var(--q-text-1);\n  color: var(--q-bg);\n  font: 400 var(--q-fs-body)/22px var(--q-font);\n  box-shadow: var(--q-shadow-pop);\n  display: flex;\n  align-items: center;\n  gap: 8px;\n}\n.q-toast[data-tone="danger"] { background: var(--q-danger); color: var(--q-gray-0); }\n\n/* 9. MetricStrip（取代七彩顶线 KPI 卡） */\n.q-metrics {\n  display: grid;\n  grid-template-columns: repeat(auto-fit, minmax(136px, 1fr));\n  gap: 12px 0;\n  padding: 4px 0 var(--q-space-5);\n}\n.q-metric {\n  display: flex;\n  flex-direction: column;\n  align-items: flex-start;\n  gap: 4px;\n  padding: 6px 24px;\n  border: 0;\n  border-left: 1px solid var(--q-line);\n  background: transparent;\n  cursor: pointer;\n  text-align: left;\n  font: inherit;\n  border-radius: 0;\n}\n.q-metric--static { cursor: default; }\n.q-metric:first-child { border-left: 0; padding-left: 0; }\n.q-metric__label { font: 400 var(--q-fs-body-sm)/20px var(--q-font); color: var(--q-text-2); }\n.q-metric__value {\n  font: 600 var(--q-fs-display)/36px var(--q-font);\n  color: var(--q-text-1);\n  font-variant-numeric: tabular-nums;\n}\n.q-metric[data-zero="true"] .q-metric__value { color: var(--q-text-3); }\n.q-metric[data-tone="danger"]:not([data-zero="true"]) .q-metric__value { color: var(--q-danger); }\n.q-metric[data-tone="warn"]:not([data-zero="true"]) .q-metric__value { color: var(--q-warning); }\n.q-metric:not(.q-metric--static):hover .q-metric__label { color: var(--q-text-1); }\n.q-metric[aria-pressed="true"] .q-metric__label { color: var(--q-brand-text); font-weight: 500; }\n.q-metric[aria-pressed="true"] .q-metric__value {\n  text-decoration: underline 2px var(--q-brand);\n  text-underline-offset: 6px;\n}\n.q-metric__sub { font: 400 var(--q-fs-caption)/18px var(--q-font); color: var(--q-text-3); }\n\n/* 10. EmptyState & Skeleton */\n.q-empty {\n  display: grid;\n  justify-items: center;\n  gap: 8px;\n  padding: 56px 24px;\n  text-align: center;\n  color: var(--q-text-3);\n}\n.q-empty__title { font: 500 var(--q-fs-body)/22px var(--q-font); color: var(--q-text-1); }\n.q-empty__desc { font: 400 var(--q-fs-body-sm)/20px var(--q-font); color: var(--q-text-2); max-width: 420px; }\n.q-empty__actions { margin-top: 8px; display: flex; gap: 8px; }\n\n.q-skel,\n.q-skeleton {\n  background: var(--q-skeleton, var(--q-shimmer-grad));\n  background-size: 200% 100%;\n  animation: q-shimmer 1.4s linear infinite;\n  border-radius: var(--q-radius-xs);\n}\n@keyframes q-shimmer { to { background-position: -200% 0; } }\n\n/* 11. Timeline（收折流转历史，完整显示意见全文） */\n.q-history { margin-top: var(--q-space-6); }\n.q-history__toggle {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  padding: 4px 0;\n  border: 0;\n  background: transparent;\n  font: 500 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-2);\n  cursor: pointer;\n}\n.q-history__toggle:hover { color: var(--q-text-1); }\n.q-tl { list-style: none; margin: 12px 0 0; padding: 0; }\n.q-tl__item {\n  position: relative;\n  display: grid;\n  grid-template-columns: 96px 1fr;\n  gap: 12px;\n  padding: 0 0 16px 16px;\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-2);\n}\n.q-tl__item::before {\n  content: "";\n  position: absolute;\n  left: 0;\n  top: 7px;\n  width: 6px;\n  height: 6px;\n  border-radius: 999px;\n  background: var(--q-dot-done);\n}\n.q-tl__item::after {\n  content: "";\n  position: absolute;\n  left: 2.5px;\n  top: 17px;\n  bottom: 0;\n  width: 1px;\n  background: var(--q-line);\n}\n.q-tl__item:last-child::after { display: none; }\n.q-tl__item[data-tone="active"]::before { background: var(--q-dot-active); }\n.q-tl__item[data-tone="danger"]::before { background: var(--q-dot-danger); }\n.q-tl__item[data-tone="idle"]::before { background: var(--q-dot-idle); }\n.q-tl__time { color: var(--q-text-3); font-variant-numeric: tabular-nums; font-size: var(--q-fs-caption); }\n.q-tl__main b { font-weight: 500; color: var(--q-text-1); }\n.q-tl__comment {\n  grid-column: 2;\n  margin-top: 4px;\n  font: 400 var(--q-fs-read)/26px var(--q-font);\n  color: var(--q-text-1);\n  white-space: pre-wrap;\n}\n\n/* 12. Avatar / Switch / Dropzone（无虚线） / HelpTip / Diff */\n.q-avatar {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 32px;\n  height: 32px;\n  border-radius: 999px;\n  font: 600 var(--q-fs-body)/1 var(--q-font);\n  flex-shrink: 0;\n  user-select: none;\n}\n.q-avatar--employee { width: 40px; height: 40px; border-radius: 10px; font-size: var(--q-fs-title-sm); }\n.q-avatar--sm { width: 24px; height: 24px; border-radius: 6px; font-size: var(--q-fs-caption); }\n.q-avatar--employee.q-avatar--sm { width: 24px; height: 24px; border-radius: 6px; font-size: var(--q-fs-caption); }\n.q-avatar[data-slot="0"] { background: var(--q-av-bg-0); color: var(--q-av-fg-0); }\n.q-avatar[data-slot="1"] { background: var(--q-av-bg-1); color: var(--q-av-fg-1); }\n.q-avatar[data-slot="2"] { background: var(--q-av-bg-2); color: var(--q-av-fg-2); }\n.q-avatar[data-slot="3"] { background: var(--q-av-bg-3); color: var(--q-av-fg-3); }\n.q-avatar[data-slot="4"] { background: var(--q-av-bg-4); color: var(--q-av-fg-4); }\n.q-avatar[data-slot="5"] { background: var(--q-av-bg-5); color: var(--q-av-fg-5); }\n\n.q-switch {\n  position: relative;\n  display: inline-flex;\n  align-items: center;\n  width: 28px;\n  height: 16px;\n  padding: 2px;\n  border: 0;\n  border-radius: 999px;\n  background: var(--q-gray-300);\n  cursor: pointer;\n  flex-shrink: 0;\n  transition: background var(--q-dur-1) var(--q-ease);\n}\n.q-switch[aria-checked="true"] { background: var(--q-brand); }\n.q-switch__thumb {\n  width: 12px;\n  height: 12px;\n  border-radius: 999px;\n  background: var(--q-gray-0);\n  transition: transform var(--q-dur-1) var(--q-ease);\n}\n.q-switch[aria-checked="true"] .q-switch__thumb { transform: translateX(12px); }\n.q-switch[disabled] { opacity: 0.45; pointer-events: none; }\n\n.q-check {\n  display: inline-flex;\n  align-items: center;\n  gap: 8px;\n  font: 400 var(--q-fs-body)/22px var(--q-font);\n  color: var(--q-text-1);\n  cursor: pointer;\n}\n.q-check input[type="checkbox"],\n.q-check input[type="radio"] {\n  width: 16px;\n  height: 16px;\n  margin: 0;\n  accent-color: var(--q-brand);\n}\n\n/* 零虚线拖拽上传区 */\n.q-dropzone {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: var(--q-space-3);\n  padding: var(--q-space-4) var(--q-space-5);\n  border-radius: var(--q-radius-md);\n  background: var(--q-surface-1);\n  border: 1px solid transparent;\n  cursor: pointer;\n  transition: background var(--q-dur-1) var(--q-ease), border-color var(--q-dur-1) var(--q-ease);\n}\n.q-dropzone:hover,\n.q-dropzone[data-drag="true"] {\n  background: var(--q-surface-2);\n  border-color: var(--q-brand);\n}\n\n.q-helptip {\n  position: relative;\n  display: inline-flex;\n  align-items: center;\n  color: var(--q-text-3);\n  cursor: help;\n}\n.q-helptip__pop {\n  position: absolute;\n  left: 50%;\n  bottom: calc(100% + 8px);\n  transform: translateX(-50%);\n  width: max-content;\n  max-width: 280px;\n  padding: 8px 12px;\n  border-radius: var(--q-radius-md);\n  background: var(--q-glass-bg);\n  backdrop-filter: blur(14px);\n  -webkit-backdrop-filter: blur(14px);\n  border: 1px solid var(--q-border-luminous);\n  color: var(--q-text-2);\n  font: 400 var(--q-fs-caption)/18px var(--q-font);\n  box-shadow: var(--q-shadow-elevated);\n  z-index: 1250;\n  pointer-events: none;\n  white-space: normal;\n}\n\n/* 智能润色 / 智能汇编 前后对比面板 */\n.q-diff {\n  display: grid;\n  grid-template-columns: 1fr 1fr;\n  gap: var(--q-space-4);\n  padding: var(--q-space-4);\n  border-radius: var(--q-radius-md);\n  background: var(--q-surface-1);\n  margin: var(--q-space-3) 0;\n}\n@media (max-width: 760px) {\n  .q-diff { grid-template-columns: 1fr; }\n}\n.q-diff__col { display: flex; flex-direction: column; gap: 6px; min-width: 0; }\n.q-diff__head { font: 500 var(--q-fs-caption)/18px var(--q-font); color: var(--q-text-3); }\n.q-diff__box {\n  padding: 12px;\n  border-radius: var(--q-radius-sm);\n  background: var(--q-bg);\n  font: 400 var(--q-fs-read)/26px var(--q-font);\n  color: var(--q-text-1);\n  white-space: pre-wrap;\n  max-height: 280px;\n  overflow-y: auto;\n}\n.q-diff__box--new { background: var(--q-brand-subtle); }\n\n.q-drawer__body--flush {\n  padding: 0;\n  display: flex;\n  flex-direction: column;\n  overflow: hidden;\n  min-height: 0;\n}\n\n/* 全平台统一文档预览与受控缓冲编辑表面 */\n.q-doc-surface,\n.q-doc-surface__host,\n.q-doc-buffer {\n  flex: 1;\n  display: flex;\n  flex-direction: column;\n  width: 100%;\n  height: 100%;\n  min-height: 480px;\n  background: var(--q-surface-1);\n  position: relative;\n  overflow: hidden;\n}\n\n.q-doc-bar {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: var(--q-space-3);\n  min-height: 40px;\n  padding: 6px var(--q-space-4);\n  background: var(--q-surface-1);\n  border-bottom: 1px solid var(--q-line);\n  flex-shrink: 0;\n}\n\n.q-doc-bar__actions {\n  display: inline-flex;\n  align-items: center;\n  gap: var(--q-space-2);\n  flex-shrink: 0;\n}\n\n.q-doc-stage {\n  flex: 1;\n  min-height: 0;\n  display: flex;\n  flex-direction: column;\n  position: relative;\n  background: var(--q-surface-1);\n}\n\n.q-doc-stage--image {\n  align-items: center;\n  justify-content: center;\n  padding: var(--q-space-5);\n  overflow: auto;\n}\n\n.q-doc-stage--scroll {\n  overflow: auto;\n  background: var(--q-bg);\n}\n\n.q-doc-stage--pages {\n  overflow: auto;\n  background: var(--q-surface-2);\n}\n\n.q-doc-pages {\n  display: flex;\n  flex-direction: column;\n  align-items: center;\n  gap: var(--q-space-5);\n  padding: var(--q-space-5) var(--q-space-4) var(--q-space-8);\n  min-height: 100%;\n}\n\n.q-doc-page-card {\n  margin: 0;\n  display: flex;\n  flex-direction: column;\n  align-items: center;\n  gap: var(--q-space-2);\n  max-width: 100%;\n}\n\n.q-doc-page-img {\n  display: block;\n  width: 100%;\n  height: auto;\n  background: var(--q-gray-0);\n  border: 1px solid var(--q-line);\n  border-radius: var(--q-radius-xs);\n  box-shadow: var(--q-shadow-card);\n}\n\n.q-doc-page-no {\n  font: 400 var(--q-fs-caption)/18px var(--q-font);\n  color: var(--q-text-3);\n  font-variant-numeric: tabular-nums;\n}\n\n.q-doc-zoom-meta {\n  font: 500 var(--q-fs-caption)/18px var(--q-font);\n  color: var(--q-text-2);\n  font-variant-numeric: tabular-nums;\n  padding: 0 var(--q-space-1);\n}\n\n.q-doc-frame {\n  flex: 1;\n  width: 100%;\n  height: 100%;\n  border: 0;\n  background: var(--q-bg);\n  transition: opacity var(--q-dur-2) var(--q-ease);\n}\n\n.q-doc-frame--loading {\n  opacity: 0.04;\n}\n\n.q-doc-frame--ready {\n  opacity: 1;\n}\n\n.q-doc-skel {\n  position: absolute;\n  inset: 0;\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  padding: var(--q-space-6);\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-3);\n  background: var(--q-surface-1);\n  background-image: var(--q-shimmer-grad);\n  background-size: 240% 100%;\n  pointer-events: none;\n  z-index: 1;\n}\n\n.q-doc-image {\n  max-width: 100%;\n  max-height: 100%;\n  object-fit: contain;\n  border-radius: var(--q-radius-sm);\n  box-shadow: var(--q-shadow-card);\n}\n\n.q-doc-text {\n  margin: 0;\n  padding: var(--q-space-5);\n  font: 400 var(--q-fs-body-sm)/22px var(--q-font-mono);\n  color: var(--q-text-1);\n  white-space: pre-wrap;\n  word-break: break-word;\n}\n';
 
 // deploy/instance/ui-kit/src/officeBuffer.js
 function extOfPath(nameOrPath) {
@@ -551,7 +555,7 @@ async function openDocumentSidebar(relPath, options = {}) {
 
 // deploy/instance/ui-kit/src/utils.js
 var STYLE_EL_ID = "qingheng-ds-styles";
-var QINGHENG_STYLE_VERSION = "6";
+var QINGHENG_STYLE_VERSION = "9";
 var hostThemeObserverInstalled = false;
 function parseBgLuminance(rawBg) {
   const s = String(rawBg || "").trim();
@@ -1236,6 +1240,39 @@ function fillComposerInput(promptText, { onlyIfEmpty = false } = {}) {
   ta.focus();
   return true;
 }
+function appendComposerInput(snippetText) {
+  const clean = String(snippetText || "").trim();
+  if (typeof document === "undefined" || !clean) return false;
+  const ce = document.querySelector('[data-composer-seat] [contenteditable="true"]') || document.querySelector('[data-composer-input="true"]') || document.querySelector('[contenteditable="true"][role="textbox"]') || document.querySelector('[contenteditable="true"]');
+  if (ce) {
+    const existing2 = String(ce.textContent || "");
+    if (!existing2.trim()) {
+      return fillComposerInput(clean, { onlyIfEmpty: false });
+    }
+    const sep = /[\s\n]$/.test(existing2) ? "" : " ";
+    const toInsert = `${sep}${clean}`;
+    ce.focus();
+    try {
+      const sel = window.getSelection && window.getSelection();
+      if (sel && document.createRange) {
+        const range = document.createRange();
+        range.selectNodeContents(ce);
+        range.collapse(false);
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+      const ok = typeof document.execCommand === "function" && document.execCommand("insertText", false, toInsert);
+      if (ok) return true;
+    } catch {
+    }
+    return fillComposerInput(`${existing2.replace(/\s+$/, "")} ${clean}`, { onlyIfEmpty: false });
+  }
+  const ta = document.querySelector("textarea");
+  if (!ta) return false;
+  const existing = String(ta.value || "");
+  const nextVal = existing.trim() ? `${existing.replace(/\s+$/, "")} ${clean}` : clean;
+  return fillComposerInput(nextVal, { onlyIfEmpty: false });
+}
 function submitComposerInput(promptText, { onlyIfEmpty = true } = {}) {
   const filled = fillComposerInput(promptText, { onlyIfEmpty });
   if (!filled || typeof document === "undefined") return false;
@@ -1279,7 +1316,7 @@ function submitComposerInput(promptText, { onlyIfEmpty = true } = {}) {
       }
       if (card) {
         const buttons = Array.from(card.querySelectorAll("button:not([disabled])")).filter(
-          (btn) => !btn.closest('[data-testid="composer-equipment-bar"]') && !btn.closest('[data-testid="composer-citation-strip"]') && btn.getAttribute("aria-label") !== "Add files or run commands" && !isStopOrCancelBtn(btn) && !btn.hasAttribute("aria-haspopup") && btn.getAttribute("aria-expanded") === null
+          (btn) => !btn.closest('[data-testid="composer-equipment-bar"]') && !btn.closest('[data-testid="composer-citation-strip"]') && !btn.closest("[data-dsh-dictation-host]") && btn.getAttribute("data-testid") !== "composer-voice-btn" && btn.getAttribute("aria-label") !== "Add files or run commands" && !isStopOrCancelBtn(btn) && !btn.hasAttribute("aria-haspopup") && btn.getAttribute("aria-expanded") === null
         );
         const sendBtn = buttons[buttons.length - 1];
         if (sendBtn) {
@@ -1875,8 +1912,8 @@ function StatusDot({ tone = "idle", label, children, className = "" }) {
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: label ?? children })
   ] });
 }
-function Tag({ icon, onRemove, children, className = "" }) {
-  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: `q-tag ${className}`.trim(), children: [
+function Tag({ icon, tone, onRemove, children, className = "" }) {
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: `q-tag ${className}`.trim(), "data-tone": tone || void 0, children: [
     icon ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Icon, { name: icon, size: 13 }) : null,
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children }),
     onRemove ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { type: "button", className: "q-tag__rm", "aria-label": "移除", onClick: (e) => {
@@ -1923,16 +1960,25 @@ function DataTable({
     return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(EmptyState, { icon: "inbox", title: emptyTitle, desc: emptyDesc, action: emptyAction });
   }
   return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "q-table-wrap", role: "region", "aria-label": ariaLabel, "data-testid": testId, children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("table", { className: `q-table ${compact ? "q-table--compact" : ""}`.trim(), children: [
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("thead", { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tr", { children: columns.map((col) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-      "th",
-      {
-        "data-pri": col.priority || void 0,
-        className: col.isActions ? "q-col-actions" : col.className || "",
-        style: col.width ? { width: col.width } : void 0,
-        children: col.title || ""
-      },
-      col.key
-    )) }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("thead", { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tr", { children: columns.map((col) => {
+      const alignCls = col.align === "right" ? "q-col-num" : col.align === "center" ? "q-col-center" : "";
+      const thCls = col.isActions ? ["q-col-actions", col.className].filter(Boolean).join(" ") : [alignCls, col.className].filter(Boolean).join(" ");
+      const colStyle = col.width || col.minWidth || col.maxWidth ? {
+        ...col.width ? { width: col.width } : null,
+        ...col.minWidth ? { minWidth: col.minWidth } : null,
+        ...col.maxWidth ? { maxWidth: col.maxWidth } : null
+      } : void 0;
+      return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        "th",
+        {
+          "data-pri": col.priority || void 0,
+          className: thCls || void 0,
+          style: colStyle,
+          children: col.title || ""
+        },
+        col.key
+      );
+    }) }) }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tbody", { children: rows.map((row, idx) => {
       const key = typeof rowKey === "function" ? rowKey(row, idx) : row[rowKey] ?? idx;
       const isSel = selectedKey != null && String(selectedKey) === String(key);
@@ -1948,14 +1994,23 @@ function DataTable({
           } : void 0,
           children: columns.map((col) => {
             const always = typeof col.alwaysShowActions === "function" ? col.alwaysShowActions(row) : Boolean(col.alwaysShowActions);
+            const alignCls = col.align === "right" ? "q-col-num" : col.align === "center" ? "q-col-center" : "";
+            const tdCls = col.isActions ? ["q-col-actions", always ? "" : "q-col-actions--hover", col.className].filter(Boolean).join(" ") : [alignCls, col.className].filter(Boolean).join(" ");
+            const tdStyle = col.minWidth || col.maxWidth ? {
+              ...col.minWidth ? { minWidth: col.minWidth } : null,
+              ...col.maxWidth ? { maxWidth: col.maxWidth } : null
+            } : void 0;
+            const cellContent = col.render ? col.render(row, idx) : row[col.key];
+            const isWrappedActions = import_react3.default.isValidElement(cellContent) && typeof cellContent.type === "string" && String(cellContent.props?.className || "").includes("q-actions");
             return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
               "td",
               {
                 "data-pri": col.priority || void 0,
                 "data-always": col.isActions && always ? "true" : void 0,
-                className: col.isActions ? `q-col-actions ${always ? "" : "q-col-actions--hover"}`.trim() : col.className || "",
+                className: tdCls || void 0,
+                style: tdStyle,
                 onClick: col.isActions ? (e) => e.stopPropagation() : void 0,
-                children: col.render ? col.render(row, idx) : row[col.key]
+                children: col.isActions && cellContent != null && !isWrappedActions ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "q-actions", children: cellContent }) : cellContent
               },
               col.key
             );
@@ -2965,7 +3020,6 @@ function resolveEmployeeChar(meta) {
   if (pid === "standard") return "通";
   if (pid === "cordis") return "研";
   const title = String(meta.title || "").trim();
-  if (title.includes("项目审计") || title.includes("审计")) return "审";
   const explicit = String(
     meta.avatarChar || meta.preset && meta.preset.avatarChar || meta.avatar || ""
   ).trim();
@@ -4830,8 +4884,8 @@ async function ensureBlankSessionWithPreset({ sessions, uiWorkspace, remote, lay
 
 // deploy/instance/plugins/dsh-web-market/src/composer/MeetingMinutesDrawer.jsx
 var import_react7 = __toESM(require("react"), 1);
-var Slots = __toESM(require("@deepseek-ai/dsh-client-ui-slots"), 1);
-var import_jsx_runtime5 = require("react/jsx-runtime");
+
+// deploy/instance/plugins/dsh-web-market/src/composer/audioUtils.js
 function fmtSec(sec) {
   const s = Math.max(0, Math.floor(Number(sec) || 0));
   const m = Math.floor(s / 60);
@@ -4859,33 +4913,16 @@ function canUseLiveMic() {
     window.isSecureContext && navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === "function" && typeof MediaRecorder !== "undefined"
   );
 }
-function findAuthorizedSupervisionPanelId(slots) {
-  try {
-    const entries = slots && typeof slots.entries === "function" && slots.entries("sidebar.panellist") || [];
-    for (const s of entries) {
-      const id = String(s.options && s.options.id || "");
-      const label = String(Slots.resolveSlotLabel(s.options && s.options.label) || "");
-      if (/supervision|督办/i.test(`${id} ${label}`)) {
-        return id;
-      }
-    }
-  } catch {
-  }
-  for (const app of runtimeBus.apps || []) {
-    if (app && /supervision|督办/i.test(`${app.item || ""} ${app.title || ""}`)) {
-      return app.item;
-    }
-  }
-  return "";
-}
+
+// deploy/instance/plugins/dsh-web-market/src/composer/MeetingMinutesDrawer.jsx
+var import_jsx_runtime5 = require("react/jsx-runtime");
 function MeetingMinutesDrawerInner({
   open,
   onClose,
   sessions,
   uiWorkspace,
   remote,
-  layout,
-  slots
+  layout
 }) {
   const toast = useToast();
   const [meetingTitle, setMeetingTitle] = (0, import_react7.useState)("");
@@ -4902,12 +4939,7 @@ function MeetingMinutesDrawerInner({
   const [rawFullText, setRawFullText] = (0, import_react7.useState)("");
   const [speakerMap, setSpeakerMap] = (0, import_react7.useState)({});
   const [generatingDocx, setGeneratingDocx] = (0, import_react7.useState)(false);
-  const [quickVoiceState, setQuickVoiceState] = (0, import_react7.useState)("idle");
   const fileInputRef = (0, import_react7.useRef)(null);
-  const quickFileInputRef = (0, import_react7.useRef)(null);
-  const quickRecRef = (0, import_react7.useRef)(null);
-  const quickStreamRef = (0, import_react7.useRef)(null);
-  const quickChunksRef = (0, import_react7.useRef)([]);
   const recorderRef = (0, import_react7.useRef)(null);
   const streamRef = (0, import_react7.useRef)(null);
   const chunksMemRef = (0, import_react7.useRef)([]);
@@ -4926,13 +4958,6 @@ function MeetingMinutesDrawerInner({
       } catch {
       }
       streamRef.current = null;
-    }
-    if (quickStreamRef.current) {
-      try {
-        quickStreamRef.current.getTracks().forEach((t) => t.stop());
-      } catch {
-      }
-      quickStreamRef.current = null;
     }
   }, []);
   (0, import_react7.useEffect)(() => () => stopTracksAndTimer(), [stopTracksAndTimer]);
@@ -5004,7 +5029,7 @@ function MeetingMinutesDrawerInner({
     setDiarizeError("");
     if (!canUseLiveMic()) {
       setDiarizeError(
-        "当前访问地址未开启 HTTPS 安全连接，浏览器限制直接调用麦克风录音。您可直接点击右侧「上传本地音频」选择 .mp3 / .m4a / .wav / .webm 会议录音文件（不受 HTTP/HTTPS 限制），或改用 HTTPS 地址访问。"
+        "当前访问地址未开启 HTTPS 安全连接，浏览器限制直接调用麦克风录音。请直接点击右侧「上传会议录音文件」选择 .mp3 / .m4a / .wav / .webm 音频文件（不受 HTTP/HTTPS 限制），或改用 HTTPS 地址访问。"
       );
       return;
     }
@@ -5035,7 +5060,7 @@ function MeetingMinutesDrawerInner({
     } catch (err) {
       stopTracksAndTimer();
       setDiarizeError(
-        `无法访问麦克风（${err?.message || "权限被拒绝或未检测到音频输入设备"}），也可直接上传本地音频文件进行转写。`
+        `无法访问麦克风（${err?.message || "权限被拒绝或未检测到音频输入设备"}），可直接上传本地会议录音文件进行转写。`
       );
     }
   };
@@ -5094,7 +5119,7 @@ function MeetingMinutesDrawerInner({
         setSavedRelPath(finData.file.relPath);
         setSavedBytes(finData.file.size_bytes || fullBlob.size);
         setAudioFilename(finData.file.title || `会议录音${ext}`);
-        if (toast) toast(`录音已归档至资料库：${finData.file.relPath}`);
+        if (toast) toast(`录音已归档至个人资料库：${finData.file.relPath}`);
       } else {
         setAudioFilename(`${meetingTitle.trim() || "现场会议录音"}${ext}`);
       }
@@ -5135,7 +5160,7 @@ function MeetingMinutesDrawerInner({
   };
   const handleRunDiarize = async () => {
     if (!audioBlob) {
-      if (toast) toast("请先完成现场录音或选择本地会议音频文件", "danger");
+      if (toast) toast("请先完成实时会议录音或选择本地会议录音文件", "danger");
       return;
     }
     setDiarizing(true);
@@ -5152,7 +5177,7 @@ function MeetingMinutesDrawerInner({
       const data = await resp.json().catch(() => ({}));
       if (resp.status === 503) {
         throw new Error(
-          data && (data.detail || data.error) || "平台尚未在管理后台配置多人声纹分离与语音转写服务池，请联系管理员在「运营管理台」配置语音服务地址。"
+          data && (data.detail || data.error) || "平台尚未在管理后台配置语音转写与多人声纹分离服务池，请联系管理员在「运营管理台 → 运营管控 → 公共能力与密钥」配置语音服务地址。"
         );
       }
       if (!resp.ok) {
@@ -5170,102 +5195,25 @@ function MeetingMinutesDrawerInner({
         if (sp && !(sp in initMap)) initMap[sp] = sp;
       }
       setSpeakerMap(initMap);
-      if (toast) toast("多人声纹分离转写已完成，可在上方修改参会人真实姓名");
+      if (toast) toast("多人声纹分离转写已完成，可在下方核对并替换参会人真实姓名");
     } catch (err) {
       setDiarizeError(err.message || "声纹分离转写失败，请检查语音服务状态");
     } finally {
       setDiarizing(false);
     }
   };
-  const transcribeQuickBlobToComposer = async (blob, filename = "voice-input.webm") => {
-    if (!blob || blob.size === 0) return;
-    setQuickVoiceState("transcribing");
-    setDiarizeError("");
-    try {
-      await warmSession(PBASE);
-      const fd = new FormData();
-      fd.append("file", blob, filename);
-      fd.append("model", "whisper-1");
-      const r = await fetch(`${PBASE}/api/open/v1/speech/v1/audio/transcriptions`, {
-        method: "POST",
-        credentials: "include",
-        body: fd
-      });
-      const data = await r.json().catch(() => ({}));
-      if (r.status === 503) {
-        throw new Error(
-          data && (data.detail || data.error) || "平台尚未配置语音识别服务池，请管理员在「运营管理台 → 运营管控 → 公共能力与密钥」填写语音服务地址。"
-        );
-      }
-      if (!r.ok) {
-        throw new Error(data && (data.detail || data.error) || `语音识别请求失败（HTTP ${r.status}）`);
-      }
-      const recognized = String(data?.text || "").trim();
-      if (!recognized) {
-        if (toast) toast("未识别到清晰语音内容，请靠近麦克风重试");
-        return;
-      }
-      fillComposerInput(recognized, { onlyIfEmpty: false });
-      onClose();
-      if (toast) toast("已将语音识别文字填入当前对话输入框");
-    } catch (err) {
-      setDiarizeError(err.message || "语音转文字失败，请稍后重试");
-    } finally {
-      setQuickVoiceState("idle");
-    }
-  };
-  const handleQuickDictateClick = async () => {
-    if (quickVoiceState === "transcribing") return;
-    if (quickVoiceState === "recording") {
-      const rec = quickRecRef.current;
-      if (rec && rec.state !== "inactive") rec.stop();
-      return;
-    }
-    setDiarizeError("");
-    if (!canUseLiveMic()) {
-      setDiarizeError("当前环境不支持直接开启浏览器麦克风，可点击旁侧「选择语音文件转文字」上传音频填入对话。");
-      return;
-    }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      quickStreamRef.current = stream;
-      quickChunksRef.current = [];
-      const { mime, ext } = pickSupportedAudioMime();
-      const rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
-      quickRecRef.current = rec;
-      rec.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) quickChunksRef.current.push(ev.data);
-      };
-      rec.onstop = () => {
-        if (quickStreamRef.current) {
-          try {
-            quickStreamRef.current.getTracks().forEach((t) => t.stop());
-          } catch {
-          }
-          quickStreamRef.current = null;
-        }
-        const blob = new Blob(quickChunksRef.current, { type: rec.mimeType || mime || "audio/webm" });
-        void transcribeQuickBlobToComposer(blob, `voice-input${ext}`);
-      };
-      rec.start();
-      setQuickVoiceState("recording");
-    } catch (err) {
-      setDiarizeError(`无法开启麦克风权限（${err?.message || "请检查站点麦克风授权"}），可改用选择语音文件转文字。`);
-      setQuickVoiceState("idle");
-    }
-  };
-  const handleQuickAudioFile = (e) => {
-    const file = e.target && e.target.files && e.target.files[0];
-    if (e.target) e.target.value = "";
-    if (!file) return;
-    void transcribeQuickBlobToComposer(file, file.name);
+  const handleCopyTranscript = async () => {
+    const transcript = formattedDialogueText.trim();
+    if (!transcript) return;
+    const ok = await copyToClipboard(transcript);
+    if (toast) toast(ok ? "已复制会议转写全文至剪贴板" : "复制失败，请手动选中文本复制");
   };
   const handleInsertTranscriptToChat = () => {
     const transcript = formattedDialogueText.trim();
     if (!transcript) return;
     fillComposerInput(transcript, { onlyIfEmpty: false });
     onClose();
-    if (toast) toast("已将转写对话记录填入当前对话输入框");
+    if (toast) toast("已将会议转写实录填入当前对话输入框");
   };
   const handleGenerateOfficialDocx = async () => {
     const transcript = formattedDialogueText.trim();
@@ -5314,7 +5262,7 @@ ${transcript}
           targetKey
         );
       }
-      const prompt = savedTranscriptRel ? `请读取已关联的会议转写稿《${upData.file.title || mdFilename}》，结合 skill-audio-minutes 与 skill-sgcc-word 技能规范，提炼会议议题、讨论共识与议定待办责任清单，生成符合 GB/T 9704 国标公文版式的正式《${cleanTitle}.docx》会议纪要文档。` : `请结合 skill-audio-minutes 与 skill-sgcc-word 技能规范，将以下会议转写记录提炼整理为符合 GB/T 9704 国标公文版式的正式《${cleanTitle}.docx》会议纪要文档：
+      const prompt = savedTranscriptRel ? `请读取已关联的会议转写稿《${upData.file.title || mdFilename}》，结合 skill-audio-minutes 与 skill-sgcc-word 技能规范，提炼会议议题、讨论共识与议定待办责任清单，生成符合 GB/T 9704 国标公文版式的正式《${cleanTitle}.docx》会议纪要文档并存入个人资料库。` : `请结合 skill-audio-minutes 与 skill-sgcc-word 技能规范，将以下会议转写记录提炼整理为符合 GB/T 9704 国标公文版式的正式《${cleanTitle}.docx》会议纪要文档并存入个人资料库：
 
 ${transcript.slice(0, 12e3)}`;
       submitComposerInput(prompt, { onlyIfEmpty: false });
@@ -5324,51 +5272,67 @@ ${transcript.slice(0, 12e3)}`;
       setGeneratingDocx(false);
     }
   };
-  const handlePushToSupervision = () => {
-    const transcript = formattedDialogueText.trim();
-    if (!transcript) {
-      if (toast) toast("请先执行声纹分离转写获得会议记录后再推送立项", "danger");
-      return;
-    }
-    const intentPayload = {
-      type: "create_from_minutes",
-      title: meetingTitle.trim() || "会议议定督办事项",
-      text: transcript,
-      segments: renamedSegments,
-      at: (/* @__PURE__ */ new Date()).toISOString()
-    };
-    try {
-      sessionStorage.setItem("dsh.scenario.intent", JSON.stringify(intentPayload));
-    } catch {
-    }
-    window.dispatchEvent(new CustomEvent("dsh:scenario-intent", { detail: intentPayload }));
-    const supPanelId = findAuthorizedSupervisionPanelId(slots);
-    onClose();
-    if (supPanelId && layout) {
-      try {
-        if (typeof layout.selectPanel === "function") layout.selectPanel(supPanelId);
-        else if (typeof layout.openPanel === "function") layout.openPanel(supPanelId);
-        if (toast) toast("已将会议议定事项推送至督办工作台立项");
-        return;
-      } catch {
-      }
-    }
-    if (toast) {
-      toast("议定事项已就绪并写入跨场景总线，请在左侧打开已授权的督办应用完成立项");
-    }
-  };
   const hasTranscript = renamedSegments.length > 0 || Boolean(rawFullText.trim());
+  const hasDraftState = Boolean(audioBlob || hasTranscript || savedRelPath || meetingTitle.trim());
+  const handleResetSession = (0, import_react7.useCallback)(() => {
+    stopTracksAndTimer();
+    recorderRef.current = null;
+    chunksMemRef.current = [];
+    recordingIdRef.current = "";
+    setRecState("idle");
+    setElapsedSec(0);
+    setSavedChunks(0);
+    setSavedBytes(0);
+    setSavedRelPath("");
+    setAudioBlob(null);
+    setAudioFilename("");
+    setDiarizeError("");
+    setRawSegments([]);
+    setRawFullText("");
+    setSpeakerMap({});
+    setMeetingTitle("");
+    if (toast) toast("已清空当前会议音频与转写内容");
+  }, [stopTracksAndTimer, toast]);
+  const handleDrawerClose = (0, import_react7.useCallback)(() => {
+    if (recState !== "idle") {
+      stopTracksAndTimer();
+      recorderRef.current = null;
+      setRecState("idle");
+    }
+    if (onClose) onClose();
+  }, [recState, stopTracksAndTimer, onClose]);
   return /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
     Drawer,
     {
-      open,
+      open: Boolean(open),
       size: "l",
-      eyebrow: "智能语音与会议协同",
-      title: "语音输入与会议纪要",
-      onClose,
+      eyebrow: "会议实时转写与纪要成稿",
+      title: "记录会议",
+      onClose: handleDrawerClose,
       testId: "meeting-minutes-drawer",
       footer: /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(import_jsx_runtime5.Fragment, { children: [
-        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Button, { variant: "ghost", onClick: onClose, children: "关闭" }),
+        hasDraftState ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
+          Button,
+          {
+            variant: "ghost",
+            disabled: recState !== "idle" || diarizing || generatingDocx,
+            "data-testid": "minutes-reset-btn",
+            onClick: handleResetSession,
+            children: "清空重置"
+          }
+        ) : null,
+        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Button, { variant: "ghost", onClick: handleDrawerClose, children: "关闭" }),
+        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
+          Button,
+          {
+            variant: "secondary",
+            icon: "copy",
+            disabled: !hasTranscript,
+            "data-testid": "minutes-copy-transcript-btn",
+            onClick: () => void handleCopyTranscript(),
+            children: "复制转写文本"
+          }
+        ),
         /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
           Button,
           {
@@ -5378,17 +5342,6 @@ ${transcript.slice(0, 12e3)}`;
             "data-testid": "minutes-insert-chat-btn",
             onClick: handleInsertTranscriptToChat,
             children: "填入当前对话"
-          }
-        ),
-        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
-          Button,
-          {
-            variant: "secondary",
-            icon: "external",
-            disabled: !hasTranscript,
-            "data-testid": "minutes-push-supervision-btn",
-            onClick: handlePushToSupervision,
-            children: "推送议定事项至督办立项"
           }
         ),
         /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
@@ -5405,69 +5358,31 @@ ${transcript.slice(0, 12e3)}`;
         )
       ] }),
       children: /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 20 }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "q-minutes-card", "data-testid": "voice-quick-dictate-card", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "q-minutes-card__head", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8 }, children: [
-              /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: "mic", size: 16 }),
-              /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-minutes-card__title", children: "快捷语音输入（直接转文字填入对话输入框）" })
-            ] }),
-            quickVoiceState === "recording" ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Tag, { tone: "brand", children: "正在聆听口述…" }) : null
-          ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("div", { className: "q-subtle", children: "日常提问或交办任务时，可直接口述一段语音或选择短语音文件，识别结果将自动填入当前对话输入框供您审阅发送。" }),
-          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
-            "input",
-            {
-              ref: quickFileInputRef,
-              type: "file",
-              accept: ".mp3,.m4a,.wav,.webm,.ogg,audio/*",
-              style: { display: "none" },
-              onChange: handleQuickAudioFile
-            }
-          ),
-          /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
-              Button,
+        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
+          Field,
+          {
+            label: "会议主题名称",
+            hint: "录音原件、转写文稿与生成的 .docx 正式纪要将自动归档至「个人资料库 → 个人上传与笔记 / 会议录音」，可直接在 Univer 在线编辑",
+            children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
+              Input,
               {
-                variant: quickVoiceState === "recording" ? "danger" : "primary",
-                icon: quickVoiceState === "recording" ? "stop" : "mic",
-                busy: quickVoiceState === "transcribing",
-                disabled: recState !== "idle",
-                "data-testid": "voice-quick-dictate-btn",
-                onClick: () => void handleQuickDictateClick(),
-                children: quickVoiceState === "transcribing" ? "正在识别转文字…" : quickVoiceState === "recording" ? "结束口述并填入输入框" : "开始语音口述"
-              }
-            ),
-            /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
-              Button,
-              {
-                variant: "secondary",
-                icon: "upload",
-                disabled: quickVoiceState !== "idle" || recState !== "idle",
-                "data-testid": "voice-quick-upload-btn",
-                onClick: () => quickFileInputRef.current && quickFileInputRef.current.click(),
-                children: "选择语音文件转文字"
+                value: meetingTitle,
+                onChange: (e) => setMeetingTitle(e.target.value),
+                placeholder: "例如：迎峰度冬保供电专题调度例会",
+                "data-testid": "minutes-title-input"
               }
             )
-          ] })
-        ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Field, { label: "会议主题名称（长时会议纪要）", hint: "长时录音分片与转写文稿将自动归档至「个人资料库 → 个人上传与笔记 / 会议录音」", children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
-          Input,
-          {
-            value: meetingTitle,
-            onChange: (e) => setMeetingTitle(e.target.value),
-            placeholder: "例如：迎峰度冬保供电专题调度例会",
-            "data-testid": "minutes-title-input"
           }
-        ) }),
+        ),
         /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "q-minutes-card", children: [
           /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "q-minutes-card__head", children: [
             /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8 }, children: [
-              /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: "mic", size: 16 }),
-              /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-minutes-card__title", children: "1. 现场防丢录音 / 上传会议音频" })
+              /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: "recordCircle", size: 16 }),
+              /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-minutes-card__title", children: "1. 开始实时会议录音 / 上传会议录音文件" })
             ] }),
             recState !== "idle" ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Tag, { tone: "brand", children: recState === "paused" ? `已暂停 · ${fmtSec(elapsedSec)}` : `录音中 · ${fmtSec(elapsedSec)}` }) : audioFilename ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Tag, { tone: "brand", children: `已就绪：${audioFilename}` }) : null
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("div", { className: "q-subtle", children: "现场录音每 30 秒自动分片落盘至个人资料库，即使意外关闭浏览器标签页也不会丢失已录片段；同样支持直接选择本地 .mp3 / .m4a / .wav / .webm 录音文件。" }),
+          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("div", { className: "q-subtle", children: "实时会议录音每 30 秒自动分片落盘至个人资料库，即使意外关闭浏览器标签页也不会丢失已录片段；也可直接选择本地 .mp3 / .m4a / .wav / .webm 会议录音文件。" }),
           /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
             "input",
             {
@@ -5483,10 +5398,10 @@ ${transcript.slice(0, 12e3)}`;
               Button,
               {
                 variant: "primary",
-                icon: "mic",
+                icon: "recordCircle",
                 "data-testid": "minutes-start-record-btn",
                 onClick: handleStartRecording,
-                children: "开始现场防丢录音"
+                children: "开始实时会议录音"
               }
             ) : /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(import_jsx_runtime5.Fragment, { children: [
               /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
@@ -5520,7 +5435,7 @@ ${transcript.slice(0, 12e3)}`;
                 disabled: recState !== "idle",
                 "data-testid": "minutes-upload-audio-btn",
                 onClick: () => fileInputRef.current && fileInputRef.current.click(),
-                children: "上传本地音频（.mp3/.m4a/.wav/.webm）"
+                children: "上传会议录音文件（.mp3/.m4a/.wav/.webm）"
               }
             ),
             /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
@@ -5537,11 +5452,11 @@ ${transcript.slice(0, 12e3)}`;
             )
           ] }),
           savedChunks > 0 || savedRelPath ? /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "q-minutes-status-line", "data-testid": "minutes-autosave-status", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { children: `已自动落盘防丢保存 ${savedChunks} 个分片（${formatBytes(savedBytes)}）` }),
+            /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { children: savedChunks > 0 ? `已自动落盘防丢保存 ${savedChunks} 个分片（${formatBytes(savedBytes)}）` : `已归档音频原件（${formatBytes(savedBytes)}）` }),
             savedRelPath ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { children: `保存位置：${savedRelPath}` }) : null
           ] }) : null
         ] }),
-        diarizeError ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(InlineNotice, { tone: "warn", title: "语音录制或转写提示", children: diarizeError }) : null,
+        diarizeError ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(InlineNotice, { tone: "warn", title: "会议录音或转写提示", children: diarizeError }) : null,
         hasTranscript ? /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "q-minutes-card", "data-testid": "minutes-transcript-section", children: [
           /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "q-minutes-card__head", children: [
             /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8 }, children: [
@@ -5551,7 +5466,7 @@ ${transcript.slice(0, 12e3)}`;
             /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Tag, { children: `共识别 ${distinctSpeakers.length || 1} 位发言人 · ${renamedSegments.length} 段发言` })
           ] }),
           distinctSpeakers.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "q-minutes-speaker-bar", "data-testid": "minutes-speaker-rename-bar", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("div", { className: "q-subtle", style: { marginBottom: 6 }, children: "发言人姓名映射（输入真实参会人姓名后，下方全部对话流与导出的纪要将实时批量替换）：" }),
+            /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("div", { className: "q-subtle", style: { marginBottom: 6 }, children: "发言人姓名映射（输入真实参会人姓名后，下方全部对话流与生成的 .docx 纪要将实时批量替换）：" }),
             /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("div", { className: "q-minutes-speaker-grid", children: distinctSpeakers.map((origSp) => /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "q-minutes-speaker-chip", children: [
               /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-minutes-speaker-orig", children: origSp }),
               /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-sep", children: "→" }),
@@ -5584,17 +5499,112 @@ ${transcript.slice(0, 12e3)}`;
   );
 }
 function MeetingMinutesDrawer(props) {
-  if (!props.open) return null;
-  return /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(QinghengRoot, { children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(MeetingMinutesDrawerInner, { ...props }) });
+  const [everOpened, setEverOpened] = (0, import_react7.useState)(Boolean(props.open));
+  (0, import_react7.useEffect)(() => {
+    if (props.open) setEverOpened(true);
+  }, [props.open]);
+  if (!everOpened && !props.open) return null;
+  return /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(QinghengRoot, { children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(MeetingMinutesDrawerInner, { ...props, open: Boolean(props.open) }) });
 }
 
 // deploy/instance/plugins/dsh-web-market/src/composer/EquipmentBar.jsx
 var import_jsx_runtime6 = require("react/jsx-runtime");
+var OFFICE_SCENES = [
+  {
+    id: "writing",
+    label: "帮我写作",
+    icon: "penLine",
+    testId: "composer-scene-writing-btn",
+    skills: ["skill-sgcc-writing", "skill-sgcc-word"],
+    placeholder: "输入公文、汇报、通知或总结主题，为您起草标准版式文稿…"
+  },
+  {
+    id: "ppt",
+    label: "PPT 生成",
+    icon: "pptSlide",
+    testId: "composer-scene-ppt-btn",
+    skills: ["skill-sgcc-pptx", "skill-chart-report"],
+    placeholder: "输入汇报主题、大纲或关联参考材料，为您生成 16:9 演示文稿…"
+  },
+  {
+    id: "data",
+    label: "数据分析",
+    icon: "pieChart",
+    testId: "composer-scene-data-btn",
+    skills: ["skill-excel-diff", "skill-chart-report"],
+    placeholder: "上传或引用表格数据，为您执行多表比对、口径统计与图表生成…"
+  },
+  {
+    id: "minutes",
+    label: "记录会议",
+    icon: "recordCircle",
+    testId: "composer-scene-minutes-btn",
+    action: "open-minutes"
+  }
+];
 function cleanToolTitle(m) {
   if (!m) return "扩展工具连接器";
   if (m.id === "browser") return "网页操作";
   if (m.id === "platform") return "个人资料库检索";
   return String(m.title || m.id).trim();
+}
+function applyComposerPlaceholder(nextPlaceholder) {
+  if (typeof document === "undefined") return;
+  const card = document.querySelector("[data-composer-card]") || document.querySelector("[data-composer-seat]");
+  if (!card) return;
+  const ta = card.querySelector("textarea");
+  if (ta) {
+    if (ta.dataset.dshOrigPh === void 0) {
+      ta.dataset.dshOrigPh = ta.getAttribute("placeholder") || "";
+    }
+    ta.setAttribute("placeholder", nextPlaceholder || ta.dataset.dshOrigPh || "");
+  }
+  const ce = card.querySelector('[contenteditable="true"]');
+  if (ce) {
+    if (ce.dataset.dshOrigAriaPh === void 0) {
+      ce.dataset.dshOrigAriaPh = ce.getAttribute("aria-placeholder") || "";
+    }
+    if (nextPlaceholder) {
+      ce.setAttribute("aria-placeholder", nextPlaceholder);
+    } else if (ce.dataset.dshOrigAriaPh) {
+      ce.setAttribute("aria-placeholder", ce.dataset.dshOrigAriaPh);
+    } else {
+      ce.removeAttribute("aria-placeholder");
+    }
+    const phCandidates = Array.from(
+      card.querySelectorAll('[data-placeholder], [class*="placeholder" i]')
+    );
+    phCandidates.forEach((node) => {
+      if (node === ce || node.contains(ce) || node.children.length > 0) return;
+      if (node.dataset.dshOrigText === void 0) {
+        node.dataset.dshOrigText = node.textContent || "";
+      }
+      node.textContent = nextPlaceholder || node.dataset.dshOrigText || "";
+    });
+  }
+}
+function readSgccSsoStatus() {
+  if (typeof document === "undefined") return { mounted: false, loggedIn: false, label: "" };
+  const btn = document.getElementById("dsh-sgcc-sso-auth-btn") || document.querySelector('[data-testid="composer-sgcc-sso-btn"]');
+  if (!btn) return { mounted: false, loggedIn: false, label: "" };
+  const txt = String(btn.textContent || "").trim();
+  const titleAttr = String(btn.getAttribute("title") || "");
+  const loggedIn = Boolean(btn.querySelector('.q-sgcc-dot--on, [data-status="on"]')) || /已登录|已认证/.test(`${txt} ${titleAttr}`);
+  return { mounted: true, loggedIn, label: txt };
+}
+function computeUpwardPopoverPos(anchorEl, popWidth = 256) {
+  if (!anchorEl || typeof window === "undefined") {
+    return { left: 16, top: void 0, bottom: 80, openUp: true };
+  }
+  const rect = anchorEl.getBoundingClientRect();
+  const openUp = rect.top > 210 || window.innerHeight - rect.bottom < 260;
+  const left = Math.max(8, Math.min(rect.left, window.innerWidth - popWidth - 12));
+  return {
+    left,
+    top: openUp ? void 0 : rect.bottom + 8,
+    bottom: openUp ? window.innerHeight - rect.top + 8 : void 0,
+    openUp
+  };
 }
 function EquipmentBarInner({
   sessionId,
@@ -5608,21 +5618,61 @@ function EquipmentBarInner({
   const { skills, mcps } = useRuntimeRoster();
   const sessionKey = sessionId || "draft";
   const [equip, setEquip] = (0, import_react8.useState)(() => getSessionEquipment(sessionKey));
-  const [menuOpen, setMenuOpen] = (0, import_react8.useState)(false);
-  const [uploading, setUploading] = (0, import_react8.useState)(false);
-  const [menuPos, setMenuPos] = (0, import_react8.useState)({ top: 0, left: 0, openUp: false });
   const [modelMode, setModelMode] = (0, import_react8.useState)(() => getCurrentModelMode());
+  const [modeMenuOpen, setModeMenuOpen] = (0, import_react8.useState)(false);
+  const [modeMenuPos, setModeMenuPos] = (0, import_react8.useState)({ left: 0, top: void 0, bottom: 80, openUp: true });
+  const [activeScene, setActiveScene] = (0, import_react8.useState)("");
+  const sceneOwnedSkillsRef = (0, import_react8.useRef)([]);
+  const [moreOpen, setMoreOpen] = (0, import_react8.useState)(false);
+  const [moreView, setMoreView] = (0, import_react8.useState)("main");
+  const [morePos, setMorePos] = (0, import_react8.useState)({ left: 0, top: void 0, bottom: 80, openUp: true });
+  const [ssoStatus, setSsoStatus] = (0, import_react8.useState)(() => readSgccSsoStatus());
   const [minutesOpen, setMinutesOpen] = (0, import_react8.useState)(false);
+  const [uploading, setUploading] = (0, import_react8.useState)(false);
   const [density, setDensity] = (0, import_react8.useState)("normal");
+  const [dictationHost, setDictationHost] = (0, import_react8.useState)(null);
+  const [dictState, setDictState] = (0, import_react8.useState)("idle");
+  const [dictSec, setDictSec] = (0, import_react8.useState)(0);
+  const [dictFallbackOpen, setDictFallbackOpen] = (0, import_react8.useState)(false);
+  const [dictFallbackMsg, setDictFallbackMsg] = (0, import_react8.useState)("");
+  const [dictFallbackPos, setDictFallbackPos] = (0, import_react8.useState)({ left: 0, top: void 0, bottom: 80, openUp: true });
   const prevKeyRef = (0, import_react8.useRef)(sessionKey);
   const barRef = (0, import_react8.useRef)(null);
   const uploadInputRef = (0, import_react8.useRef)(null);
-  const toolsBtnRef = (0, import_react8.useRef)(null);
-  const menuRef = (0, import_react8.useRef)(null);
+  const dictFileInputRef = (0, import_react8.useRef)(null);
+  const modeBtnRef = (0, import_react8.useRef)(null);
+  const modeMenuRef = (0, import_react8.useRef)(null);
+  const moreBtnRef = (0, import_react8.useRef)(null);
+  const moreMenuRef = (0, import_react8.useRef)(null);
+  const voiceBtnRef = (0, import_react8.useRef)(null);
+  const dictFallbackRef = (0, import_react8.useRef)(null);
+  const dictRecRef = (0, import_react8.useRef)(null);
+  const dictStreamRef = (0, import_react8.useRef)(null);
+  const dictChunksRef = (0, import_react8.useRef)([]);
+  const dictCancelRef = (0, import_react8.useRef)(false);
+  const dictTimerRef = (0, import_react8.useRef)(null);
+  const stopDictationResources = (0, import_react8.useCallback)(() => {
+    if (dictTimerRef.current) {
+      clearInterval(dictTimerRef.current);
+      dictTimerRef.current = null;
+    }
+    if (dictStreamRef.current) {
+      try {
+        dictStreamRef.current.getTracks().forEach((t) => t.stop());
+      } catch {
+      }
+      dictStreamRef.current = null;
+    }
+  }, []);
+  (0, import_react8.useEffect)(() => () => {
+    stopDictationResources();
+    applyComposerPlaceholder("");
+  }, [stopDictationResources]);
   (0, import_react8.useEffect)(() => {
     const barEl = barRef.current;
     if (!barEl || typeof window === "undefined") return void 0;
     const cardEl = barEl.closest("[data-composer-card]") || barEl.closest("[data-composer-seat]") || barEl.parentElement;
+    let mountedHost = null;
     if (cardEl) {
       let cur = barEl.parentElement;
       let toolbarEl = null;
@@ -5641,16 +5691,29 @@ function EquipmentBarInner({
         if (leftSlotEl && leftSlotEl !== toolbarEl) {
           leftSlotEl.setAttribute("data-dsh-composer-left", "true");
         }
+        let rightSlotEl = null;
         Array.from(toolbarEl.children).forEach((child) => {
           if (!child.contains(barEl) && child.tagName !== "INPUT" && !child.hidden && child.getAttribute("type") !== "file") {
             child.setAttribute("data-dsh-composer-right", "true");
+            rightSlotEl = child;
           }
         });
+        if (rightSlotEl) {
+          let hostSpan = rightSlotEl.querySelector('[data-dsh-dictation-host="true"]');
+          if (!hostSpan) {
+            hostSpan = document.createElement("span");
+            hostSpan.setAttribute("data-dsh-dictation-host", "true");
+            hostSpan.className = "q-dictation-host";
+            rightSlotEl.insertBefore(hostSpan, rightSlotEl.firstChild);
+          }
+          mountedHost = hostSpan;
+          setDictationHost(hostSpan);
+        }
       }
     }
     const updateDensity = () => {
       const w = cardEl && cardEl.clientWidth || window.innerWidth || 1440;
-      const next = w < 620 ? "tight" : w < 840 ? "compact" : "normal";
+      const next = w < 460 ? "tight" : w < 760 ? "compact" : "normal";
       setDensity((prev) => prev === next ? prev : next);
     };
     updateDensity();
@@ -5663,6 +5726,9 @@ function EquipmentBarInner({
     return () => {
       if (ro) ro.disconnect();
       window.removeEventListener("resize", updateDensity);
+      if (mountedHost && mountedHost.parentElement) {
+        mountedHost.parentElement.removeChild(mountedHost);
+      }
     };
   }, []);
   (0, import_react8.useEffect)(() => {
@@ -5683,6 +5749,7 @@ function EquipmentBarInner({
   }, [sessions, remote]);
   const handleSwitchModelMode = (0, import_react8.useCallback)(
     async (nextMode) => {
+      setModeMenuOpen(false);
       if (nextMode !== "fast" && nextMode !== "thinking") return;
       if (nextMode === modelMode) return;
       const prevMode = modelMode;
@@ -5715,8 +5782,17 @@ function EquipmentBarInner({
   (0, import_react8.useEffect)(() => {
     setActiveEquipmentSession(sessionKey);
     const migrated = migrateDraftEquipmentIfNeeded(prevKeyRef.current, sessionKey);
+    const changedSession = prevKeyRef.current !== sessionKey;
     prevKeyRef.current = sessionKey;
-    setEquip(migrated || getSessionEquipment(sessionKey));
+    const nextEquip = migrated || getSessionEquipment(sessionKey);
+    setEquip(nextEquip);
+    if (changedSession && sessionKey !== "draft") {
+      const matched = OFFICE_SCENES.find(
+        (sc) => Array.isArray(sc.skills) && sc.skills.every((id) => nextEquip.skills.includes(id))
+      );
+      setActiveScene(matched ? matched.id : "");
+      applyComposerPlaceholder(matched ? matched.placeholder || "" : "");
+    }
     if (sessionId && !globalThis.__dshInspectContext?.active) {
       fetch(instanceApiUrl("api/dsh-web-market/session-equip"), {
         method: "POST",
@@ -5738,14 +5814,24 @@ function EquipmentBarInner({
     });
   }, [sessionKey, sessionId]);
   (0, import_react8.useEffect)(() => {
-    if (!menuOpen) return void 0;
+    if (!modeMenuOpen && !moreOpen && !dictFallbackOpen) return void 0;
     const onDocDown = (e) => {
-      if (menuRef.current && !menuRef.current.contains(e.target) && toolsBtnRef.current && !toolsBtnRef.current.contains(e.target)) {
-        setMenuOpen(false);
+      if (modeMenuOpen && modeMenuRef.current && !modeMenuRef.current.contains(e.target) && modeBtnRef.current && !modeBtnRef.current.contains(e.target)) {
+        setModeMenuOpen(false);
+      }
+      if (moreOpen && moreMenuRef.current && !moreMenuRef.current.contains(e.target) && moreBtnRef.current && !moreBtnRef.current.contains(e.target)) {
+        setMoreOpen(false);
+      }
+      if (dictFallbackOpen && dictFallbackRef.current && !dictFallbackRef.current.contains(e.target) && voiceBtnRef.current && !voiceBtnRef.current.contains(e.target)) {
+        setDictFallbackOpen(false);
       }
     };
     const onKey = (e) => {
-      if (e.key === "Escape") setMenuOpen(false);
+      if (e.key === "Escape") {
+        setModeMenuOpen(false);
+        setMoreOpen(false);
+        setDictFallbackOpen(false);
+      }
     };
     document.addEventListener("mousedown", onDocDown);
     document.addEventListener("keydown", onKey);
@@ -5753,7 +5839,7 @@ function EquipmentBarInner({
       document.removeEventListener("mousedown", onDocDown);
       document.removeEventListener("keydown", onKey);
     };
-  }, [menuOpen]);
+  }, [modeMenuOpen, moreOpen, dictFallbackOpen]);
   const toggleSkill = (id) => {
     const cur = getSessionEquipment(sessionKey);
     const nextSkills = cur.skills.includes(id) ? cur.skills.filter((x) => x !== id) : [...cur.skills, id];
@@ -5765,8 +5851,33 @@ function EquipmentBarInner({
     const nextMcps = wasArmed ? cur.mcps.filter((x) => x !== id) : [...cur.mcps, id];
     syncEquipmentToHost(sessionKey, { ...cur, mcps: nextMcps });
   };
-  const handleToggleBrowser = () => {
-    toggleConnector("browser");
+  const handleSceneClick = (scene) => {
+    if (scene.action === "open-minutes") {
+      setMoreOpen(false);
+      setMinutesOpen(true);
+      return;
+    }
+    const cur = getSessionEquipment(sessionKey);
+    const prevOwned = sceneOwnedSkillsRef.current || [];
+    if (activeScene === scene.id) {
+      const dropSet = /* @__PURE__ */ new Set([...prevOwned, ...scene.skills || []]);
+      const nextSkills = cur.skills.filter((id) => !dropSet.has(id));
+      sceneOwnedSkillsRef.current = [];
+      setActiveScene("");
+      applyComposerPlaceholder("");
+      syncEquipmentToHost(sessionKey, { ...cur, skills: nextSkills });
+      return;
+    }
+    const baseSkills = cur.skills.filter((id) => !prevOwned.includes(id));
+    const newlyAdded = (scene.skills || []).filter((id) => !baseSkills.includes(id));
+    const mergedSkills = Array.from(/* @__PURE__ */ new Set([...baseSkills, ...scene.skills || []]));
+    sceneOwnedSkillsRef.current = newlyAdded;
+    setActiveScene(scene.id);
+    applyComposerPlaceholder(scene.placeholder || "");
+    syncEquipmentToHost(sessionKey, { ...cur, skills: mergedSkills });
+    setMoreOpen(false);
+    const ce = document.querySelector('[data-composer-seat] [contenteditable="true"]') || document.querySelector('[contenteditable="true"][role="textbox"]');
+    if (ce) ce.focus();
   };
   const handleUploadFiles = async (e) => {
     const files = Array.from(e.target && e.target.files || []);
@@ -5799,38 +5910,177 @@ function EquipmentBarInner({
             title: data.file.title || f.name,
             ext: data.file.ext || ""
           });
+        } else if (!resp.ok && toast) {
+          toast(data && (data.error || data.detail) || `上传《${f.name}》失败`, "danger");
         }
       }
       if (uploadedItems.length > 0) {
         attachCitationToSession(uploadedItems, sessionKey);
+        if (toast) toast(`已上传 ${uploadedItems.length} 份文件至个人资料库并关联当前对话`);
       }
     } catch {
+      if (toast) toast("上传文件异常，请稍后重试", "danger");
     } finally {
       setUploading(false);
     }
   };
   const openLibraryPicker = () => {
+    setMoreOpen(false);
     if (typeof window.__dshLibraryPickModal === "function") {
       window.__dshLibraryPickModal((picked) => {
         attachCitationToSession(picked, sessionKey);
       });
     }
   };
-  const openToolsMenu = () => {
-    if (menuOpen) {
-      setMenuOpen(false);
+  const openModeMenu = () => {
+    if (modeMenuOpen) {
+      setModeMenuOpen(false);
       return;
     }
-    if (toolsBtnRef.current) {
-      const rect = toolsBtnRef.current.getBoundingClientRect();
-      const openUp = rect.bottom + 300 > window.innerHeight && rect.top > 240;
-      setMenuPos({
-        left: Math.max(8, Math.min(rect.left, window.innerWidth - 270)),
-        top: openUp ? rect.top - 6 : rect.bottom + 6,
-        openUp
-      });
+    setMoreOpen(false);
+    setDictFallbackOpen(false);
+    setModeMenuPos(computeUpwardPopoverPos(modeBtnRef.current, 264));
+    setModeMenuOpen(true);
+  };
+  const openMoreMenu = () => {
+    if (moreOpen) {
+      setMoreOpen(false);
+      return;
     }
-    setMenuOpen(true);
+    setModeMenuOpen(false);
+    setDictFallbackOpen(false);
+    setMoreView("main");
+    setSsoStatus(readSgccSsoStatus());
+    setMorePos(computeUpwardPopoverPos(moreBtnRef.current, 264));
+    setMoreOpen(true);
+  };
+  const triggerSgccSsoModal = () => {
+    setMoreOpen(false);
+    const hiddenBtn = typeof document !== "undefined" && (document.getElementById("dsh-sgcc-sso-auth-btn") || document.querySelector('[data-testid="composer-sgcc-sso-btn"]'));
+    if (hiddenBtn) {
+      hiddenBtn.click();
+    } else if (toast) {
+      toast("当前账号未启用内网统一认证扩展，可在工具箱开启后使用");
+    }
+  };
+  const transcribeDictationBlob = (0, import_react8.useCallback)(
+    async (blob, filename = "dictation.webm") => {
+      if (!blob || blob.size === 0) {
+        setDictState("idle");
+        return;
+      }
+      setDictState("transcribing");
+      try {
+        await warmSession(PBASE);
+        const fd = new FormData();
+        fd.append("file", blob, filename);
+        fd.append("model", "whisper-1");
+        const r = await fetch(`${PBASE}/api/open/v1/speech/v1/audio/transcriptions`, {
+          method: "POST",
+          credentials: "include",
+          body: fd
+        });
+        const data = await r.json().catch(() => ({}));
+        if (r.status === 503) {
+          throw new Error(
+            data && (data.detail || data.error) || "平台尚未配置语音转写服务池，请联系管理员在运营管理台挂载语音服务地址。"
+          );
+        }
+        if (!r.ok) {
+          throw new Error(data && (data.detail || data.error) || `语音转文字失败（HTTP ${r.status}）`);
+        }
+        const recognized = String(data?.text || "").trim();
+        if (!recognized) {
+          if (toast) toast("未识别到清晰语音，请靠近麦克风重试");
+          return;
+        }
+        appendComposerInput(recognized);
+      } catch (err) {
+        if (toast) toast(err.message || "语音转文字失败，请稍后重试", "danger");
+      } finally {
+        setDictState("idle");
+        setDictSec(0);
+      }
+    },
+    [toast]
+  );
+  const handleStartDictation = async () => {
+    if (dictState !== "idle") return;
+    setModeMenuOpen(false);
+    setMoreOpen(false);
+    if (!canUseLiveMic()) {
+      setDictFallbackMsg(
+        "当前连接未开启 HTTPS 或浏览器限制直接调用麦克风，可选择本地短语音自动转文字填入输入框。"
+      );
+      setDictFallbackPos(computeUpwardPopoverPos(voiceBtnRef.current, 272));
+      setDictFallbackOpen(true);
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      dictStreamRef.current = stream;
+      dictChunksRef.current = [];
+      dictCancelRef.current = false;
+      setDictSec(0);
+      const { mime, ext } = pickSupportedAudioMime();
+      const rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+      dictRecRef.current = rec;
+      rec.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) dictChunksRef.current.push(ev.data);
+      };
+      rec.onstop = () => {
+        stopDictationResources();
+        if (dictCancelRef.current) {
+          dictChunksRef.current = [];
+          setDictState("idle");
+          setDictSec(0);
+          return;
+        }
+        const blob = new Blob(dictChunksRef.current, { type: rec.mimeType || mime || "audio/webm" });
+        void transcribeDictationBlob(blob, `dictation${ext}`);
+      };
+      rec.start();
+      setDictState("recording");
+      dictTimerRef.current = setInterval(() => {
+        setDictSec((s) => s + 1);
+      }, 1e3);
+    } catch (err) {
+      stopDictationResources();
+      setDictState("idle");
+      setDictFallbackMsg(
+        `无法开启麦克风（${err?.message || "权限未授予"}），也可选择本地短语音转文字填入输入框。`
+      );
+      setDictFallbackPos(computeUpwardPopoverPos(voiceBtnRef.current, 272));
+      setDictFallbackOpen(true);
+    }
+  };
+  const handleFinishDictation = () => {
+    dictCancelRef.current = false;
+    const rec = dictRecRef.current;
+    if (rec && rec.state !== "inactive") {
+      rec.stop();
+    } else {
+      stopDictationResources();
+      setDictState("idle");
+    }
+  };
+  const handleCancelDictation = () => {
+    dictCancelRef.current = true;
+    const rec = dictRecRef.current;
+    if (rec && rec.state !== "inactive") {
+      rec.stop();
+    } else {
+      stopDictationResources();
+      setDictState("idle");
+      setDictSec(0);
+    }
+  };
+  const handleDictFallbackFile = (e) => {
+    const file = e.target && e.target.files && e.target.files[0];
+    if (e.target) e.target.value = "";
+    setDictFallbackOpen(false);
+    if (!file) return;
+    void transcribeDictationBlob(file, file.name);
   };
   const selectableSkills = (0, import_react8.useMemo)(
     () => (skills || []).filter((s) => s && (s.enabled !== false || equip.skills.includes(s.id))),
@@ -5842,12 +6092,72 @@ function EquipmentBarInner({
     ),
     [mcps, equip.mcps]
   );
+  const visibleInlineScenes = (0, import_react8.useMemo)(() => {
+    if (density === "normal") return OFFICE_SCENES;
+    if (density === "compact") {
+      return OFFICE_SCENES.filter(
+        (sc, idx) => idx < 2 || sc.id === activeScene
+      );
+    }
+    return OFFICE_SCENES.filter((sc) => sc.id === activeScene);
+  }, [density, activeScene]);
+  const collapsedSkillScenes = (0, import_react8.useMemo)(() => {
+    const inlineIds = new Set(visibleInlineScenes.map((s) => s.id));
+    return OFFICE_SCENES.filter((sc) => sc.id !== "minutes" && !inlineIds.has(sc.id));
+  }, [visibleInlineScenes]);
   const browserArmed = equip.mcps.includes("browser");
+  const pdfToolkitArmed = equip.skills.includes("skill-pdf-toolkit");
   const activeNonBrowserMcps = equip.mcps.filter((id) => id !== "browser");
   const activeToolsCount = equip.skills.length + activeNonBrowserMcps.length;
   const citeCount = equip.citations.length;
   const hasAllScope = equip.citations.some((c) => c.scope === "all" || c.id === "__library_all__");
   const hasToolsDropdown = selectableSkills.length > 0 || nonBrowserTools.length > 0;
+  const extraActiveCount = (citeCount > 0 ? 1 : 0) + (browserArmed ? 1 : 0) + (pdfToolkitArmed ? 1 : 0) + activeNonBrowserMcps.length;
+  const dictationWidget = /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("div", { className: "q-dictation-wrap", children: dictState === "recording" ? /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "q-dictation-live", "data-testid": "composer-dictation-live", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-dictation-pulse", "aria-hidden": "true" }),
+    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-dictation-timer", children: fmtSec(dictSec) }),
+    /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
+      "button",
+      {
+        type: "button",
+        className: "q-dictation-act q-dictation-act--done",
+        "data-testid": "dictation-finish-btn",
+        title: "完成口述并转文字填入输入框",
+        onClick: handleFinishDictation,
+        children: [
+          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: "check", size: 13 }),
+          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { children: "完成" })
+        ]
+      }
+    ),
+    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+      "button",
+      {
+        type: "button",
+        className: "q-dictation-act q-dictation-act--cancel",
+        "data-testid": "dictation-cancel-btn",
+        "aria-label": "取消语音输入",
+        title: "取消本次语音口述",
+        onClick: handleCancelDictation,
+        children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: "x", size: 13 })
+      }
+    )
+  ] }) : dictState === "transcribing" ? /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "q-dictation-live q-dictation-live--busy", "data-testid": "composer-dictation-busy", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: "waveform", size: 14 }),
+    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { children: "转文字中…" })
+  ] }) : /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+    "button",
+    {
+      ref: voiceBtnRef,
+      type: "button",
+      className: "q-dictation-btn",
+      "data-testid": "composer-voice-btn",
+      "aria-label": "语音转文字",
+      title: "语音转文字：口述内容直接插入当前对话输入框",
+      onClick: () => void handleStartDictation(),
+      children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: "mic", size: 15 })
+    }
+  ) });
   return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(import_jsx_runtime6.Fragment, { children: [
     /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
       "input",
@@ -5859,6 +6169,16 @@ function EquipmentBarInner({
         onChange: handleUploadFiles
       }
     ),
+    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+      "input",
+      {
+        ref: dictFileInputRef,
+        type: "file",
+        accept: ".mp3,.m4a,.wav,.webm,.ogg,audio/*",
+        style: { display: "none" },
+        onChange: handleDictFallbackFile
+      }
+    ),
     /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
       "div",
       {
@@ -5867,134 +6187,67 @@ function EquipmentBarInner({
         "data-density": density,
         "data-testid": "composer-equipment-bar",
         children: [
+          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-equip-divider", "aria-hidden": "true" }),
           /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
-            "div",
+            "button",
             {
-              className: "q-mode-pill",
-              role: "group",
-              "aria-label": "响应速度与思考深度档位",
+              ref: modeBtnRef,
+              type: "button",
+              className: `q-mode-trigger${modeMenuOpen ? " is-open" : ""}${modelMode === "thinking" ? " is-thinking" : ""}`,
+              "aria-haspopup": "menu",
+              "aria-expanded": modeMenuOpen ? "true" : "false",
               "data-testid": "composer-model-mode-pill",
+              title: modelMode === "thinking" ? "当前：思考模式（擅长复杂推理与深度分析），点击切换" : "当前：极速模式（快速获取答案与日常办公），点击切换",
+              onClick: openModeMenu,
               children: [
-                /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
-                  "button",
-                  {
-                    type: "button",
-                    className: `q-mode-pill__item${modelMode === "fast" ? " is-active" : ""}`,
-                    "aria-pressed": modelMode === "fast" ? "true" : "false",
-                    "data-testid": "model-mode-fast-btn",
-                    title: "极速档：秒级响应并启用并发批处理工具加速，适合日常问答、公文起草与批量核查",
-                    onClick: () => void handleSwitchModelMode("fast"),
-                    children: [
-                      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: "bolt", size: 13 }),
-                      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { children: "极速" })
-                    ]
-                  }
-                ),
-                /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
-                  "button",
-                  {
-                    type: "button",
-                    className: `q-mode-pill__item${modelMode === "thinking" ? " is-active" : ""}`,
-                    "aria-pressed": modelMode === "thinking" ? "true" : "false",
-                    "data-testid": "model-mode-thinking-btn",
-                    title: "思考档：开启多步深度逻辑推演，适合复杂制度比对、专题方案设计与疑难分析",
-                    onClick: () => void handleSwitchModelMode("thinking"),
-                    children: [
-                      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: "spark", size: 13 }),
-                      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { children: "思考" })
-                    ]
-                  }
-                )
+                /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: modelMode === "thinking" ? "spark" : "bolt", size: 13 }),
+                /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { children: modelMode === "thinking" ? "思考" : "极速" }),
+                /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: "chevronRight", size: 12, className: "q-mode-trigger__chev" })
               ]
             }
           ),
+          visibleInlineScenes.map((scene) => {
+            const isMinutes = scene.action === "open-minutes";
+            const isActive = isMinutes ? minutesOpen : activeScene === scene.id;
+            return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
+              "button",
+              {
+                type: "button",
+                className: `q-scene-pill${isActive ? " is-active" : ""}`,
+                "aria-pressed": !isMinutes ? isActive ? "true" : "false" : void 0,
+                "data-testid": scene.testId,
+                onClick: () => handleSceneClick(scene),
+                children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: scene.icon, size: 13 }),
+                  /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { children: scene.label })
+                ]
+              },
+              scene.id
+            );
+          }),
           /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
             "button",
             {
+              ref: moreBtnRef,
               type: "button",
-              className: "q-equip-btn",
-              disabled: uploading,
-              "data-testid": "composer-upload-file-btn",
-              title: "从本地电脑上传参考文档或表格（自动存入资料库「个人上传与笔记」并关联至本轮对话）",
-              onClick: () => uploadInputRef.current && uploadInputRef.current.click(),
+              className: `q-scene-pill q-scene-pill--more${moreOpen || extraActiveCount > 0 ? " is-active" : ""}`,
+              "aria-haspopup": "menu",
+              "aria-expanded": moreOpen ? "true" : "false",
+              "data-testid": "composer-more-btn",
+              title: "展开更多办公场景、个人资料库引用、网页操作与技能连接器",
+              onClick: openMoreMenu,
               children: [
-                /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: "upload", size: 14 }),
-                /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { children: uploading ? "上传中…" : "上传" })
+                /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: "grid", size: 13 }),
+                /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { children: uploading ? "上传中…" : "更多" }),
+                extraActiveCount > 0 ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-equip-count", children: extraActiveCount }) : null
               ]
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
-            "button",
-            {
-              type: "button",
-              className: `q-equip-btn${citeCount > 0 ? " q-equip-btn--active" : ""}`,
-              "data-testid": "composer-cite-library-btn",
-              title: "关联全量个人资料库、指定文件夹或多份参考文件",
-              onClick: openLibraryPicker,
-              children: [
-                /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: "book", size: 14 }),
-                /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { children: "资料库" }),
-                citeCount > 0 ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-equip-count", children: hasAllScope ? "全库" : citeCount }) : null
-              ]
-            }
-          ),
-          /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
-            "button",
-            {
-              type: "button",
-              className: `q-equip-btn${minutesOpen ? " q-equip-btn--active" : ""}`,
-              "data-testid": "composer-voice-btn",
-              title: "语音输入与会议纪要：支持一句话语音转文字填入对话，以及长时防丢录音、上传音频、多人声纹分离与导出正式纪要",
-              onClick: () => setMinutesOpen(true),
-              children: [
-                /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: "mic", size: 14 }),
-                /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { children: "语音" })
-              ]
-            }
-          ),
-          /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
-            "button",
-            {
-              type: "button",
-              className: `q-equip-btn q-equip-btn--capsule${browserArmed ? " q-equip-btn--active" : ""}`,
-              "aria-pressed": browserArmed ? "true" : "false",
-              "aria-label": "网页操作",
-              "data-testid": "composer-browser-toggle-btn",
-              title: "开启后可自动打开网页采集信息，遇到登录页自动弹出右侧面板供人工登录接管",
-              onClick: handleToggleBrowser,
-              children: [
-                /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: "globe", size: 14 }),
-                /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("span", { className: "q-equip-cap-label", children: [
-                  "网页",
-                  /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-equip-cap-sub", children: "操作" })
-                ] })
-              ]
-            }
-          ),
-          hasToolsDropdown ? /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
-            "button",
-            {
-              ref: toolsBtnRef,
-              type: "button",
-              className: `q-equip-btn q-equip-btn--capsule${activeToolsCount > 0 ? " q-equip-btn--active" : ""}`,
-              "aria-expanded": menuOpen ? "true" : "false",
-              "aria-label": "技能与工具",
-              "data-testid": "composer-tools-btn",
-              title: "按需勾选专业办公技能与扩展工具连接器",
-              onClick: openToolsMenu,
-              children: [
-                /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: "layers", size: 14 }),
-                /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("span", { className: "q-equip-cap-label", children: [
-                  "技能",
-                  /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-equip-cap-sub", children: "与工具" })
-                ] }),
-                activeToolsCount > 0 ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-equip-count", children: activeToolsCount }) : null
-              ]
-            }
-          ) : null
+          !dictationHost ? dictationWidget : null
         ]
       }
     ),
+    dictationHost ? (0, import_react_dom2.createPortal)(dictationWidget, dictationHost) : null,
     /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
       MeetingMinutesDrawer,
       {
@@ -6007,21 +6260,236 @@ function EquipmentBarInner({
         slots
       }
     ),
-    menuOpen && typeof document !== "undefined" ? (0, import_react_dom2.createPortal)(
+    modeMenuOpen && typeof document !== "undefined" ? (0, import_react_dom2.createPortal)(
       /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
         "div",
         {
-          ref: menuRef,
-          className: "q-equip-menu",
-          "data-testid": "composer-tools-menu",
+          ref: modeMenuRef,
+          className: "q-composer-pop q-mode-pop",
+          role: "menu",
+          "data-testid": "composer-model-mode-menu",
           style: {
             position: "fixed",
-            left: menuPos.left,
-            top: menuPos.openUp ? void 0 : menuPos.top,
-            bottom: menuPos.openUp ? window.innerHeight - menuPos.top : void 0,
-            zIndex: 1200
+            left: modeMenuPos.left,
+            top: modeMenuPos.top,
+            bottom: modeMenuPos.bottom,
+            zIndex: 1220
           },
           children: [
+            /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
+              "button",
+              {
+                type: "button",
+                role: "menuitemradio",
+                "aria-checked": modelMode === "fast" ? "true" : "false",
+                className: `q-mode-pop__opt${modelMode === "fast" ? " is-selected" : ""}`,
+                "data-testid": "model-mode-fast-btn",
+                onClick: () => void handleSwitchModelMode("fast"),
+                children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-mode-pop__icon", children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: "bolt", size: 15 }) }),
+                  /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("span", { className: "q-mode-pop__body", children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-mode-pop__title", children: "极速" }),
+                    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-mode-pop__desc", children: "快速获取答案与日常办公" })
+                  ] }),
+                  /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-mode-pop__check", children: modelMode === "fast" ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: "check", size: 15 }) : null })
+                ]
+              }
+            ),
+            /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
+              "button",
+              {
+                type: "button",
+                role: "menuitemradio",
+                "aria-checked": modelMode === "thinking" ? "true" : "false",
+                className: `q-mode-pop__opt${modelMode === "thinking" ? " is-selected" : ""}`,
+                "data-testid": "model-mode-thinking-btn",
+                onClick: () => void handleSwitchModelMode("thinking"),
+                children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-mode-pop__icon", children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: "spark", size: 15 }) }),
+                  /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("span", { className: "q-mode-pop__body", children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-mode-pop__title", children: "思考" }),
+                    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-mode-pop__desc", children: "擅长复杂推理与深度分析" })
+                  ] }),
+                  /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-mode-pop__check", children: modelMode === "thinking" ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: "check", size: 15 }) : null })
+                ]
+              }
+            )
+          ]
+        }
+      ),
+      document.body
+    ) : null,
+    moreOpen && typeof document !== "undefined" ? (0, import_react_dom2.createPortal)(
+      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+        "div",
+        {
+          ref: moreMenuRef,
+          className: "q-composer-pop q-more-pop",
+          "data-testid": moreView === "tools" ? "composer-tools-menu" : "composer-more-menu",
+          style: {
+            position: "fixed",
+            left: morePos.left,
+            top: morePos.top,
+            bottom: morePos.bottom,
+            zIndex: 1220
+          },
+          children: moreView === "main" ? /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(import_jsx_runtime6.Fragment, { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "q-more-pop__sec", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
+                "button",
+                {
+                  type: "button",
+                  className: "q-more-pop__item",
+                  "data-testid": "more-item-minutes",
+                  onClick: () => {
+                    setMoreOpen(false);
+                    setMinutesOpen(true);
+                  },
+                  children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: "recordCircle", size: 15 }),
+                    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-more-pop__label", children: "记录会议" }),
+                    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-more-pop__meta", children: "录音转纪要" })
+                  ]
+                }
+              ),
+              collapsedSkillScenes.map((sc) => {
+                const on = activeScene === sc.id;
+                return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
+                  "button",
+                  {
+                    type: "button",
+                    className: `q-more-pop__item${on ? " is-active" : ""}`,
+                    "data-testid": `more-scene-${sc.id}`,
+                    onClick: () => handleSceneClick(sc),
+                    children: [
+                      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: sc.icon, size: 15 }),
+                      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-more-pop__label", children: sc.label }),
+                      on ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: "check", size: 14 }) : null
+                    ]
+                  },
+                  sc.id
+                );
+              }),
+              /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
+                "button",
+                {
+                  type: "button",
+                  className: `q-more-pop__item${pdfToolkitArmed ? " is-active" : ""}`,
+                  "data-testid": "more-item-pdf-toolkit",
+                  onClick: () => toggleSkill("skill-pdf-toolkit"),
+                  children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: "fileText", size: 15 }),
+                    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-more-pop__label", children: "文档解析转换" }),
+                    pdfToolkitArmed ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: "check", size: 14 }) : /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-more-pop__meta", children: "PDF/OFD" })
+                  ]
+                }
+              )
+            ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "q-more-pop__sec", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
+                "button",
+                {
+                  type: "button",
+                  className: `q-more-pop__item${citeCount > 0 ? " is-active" : ""}`,
+                  "data-testid": "composer-cite-library-btn",
+                  onClick: openLibraryPicker,
+                  children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: "book", size: 15 }),
+                    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-more-pop__label", children: "引用个人资料库" }),
+                    citeCount > 0 ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-equip-count", children: hasAllScope ? "全库" : citeCount }) : null
+                  ]
+                }
+              ),
+              /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
+                "button",
+                {
+                  type: "button",
+                  className: "q-more-pop__item",
+                  disabled: uploading,
+                  "data-testid": "composer-upload-file-btn",
+                  onClick: () => {
+                    setMoreOpen(false);
+                    if (uploadInputRef.current) uploadInputRef.current.click();
+                  },
+                  children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: "upload", size: 15 }),
+                    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-more-pop__label", children: "上传大文件至资料库" }),
+                    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-more-pop__meta", children: "200MB" })
+                  ]
+                }
+              ),
+              /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
+                "button",
+                {
+                  type: "button",
+                  className: `q-more-pop__item${browserArmed ? " is-active" : ""}`,
+                  "data-testid": "composer-browser-toggle-btn",
+                  onClick: () => toggleConnector("browser"),
+                  children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: "globe", size: 15 }),
+                    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-more-pop__label", children: "网页操作" }),
+                    browserArmed ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: "check", size: 14 }) : /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-more-pop__meta", children: "受控浏览器" })
+                  ]
+                }
+              ),
+              hasToolsDropdown ? /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
+                "button",
+                {
+                  type: "button",
+                  className: `q-more-pop__item${activeToolsCount > 0 ? " is-active" : ""}`,
+                  "data-testid": "composer-tools-btn",
+                  onClick: () => setMoreView("tools"),
+                  children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: "layers", size: 15 }),
+                    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-more-pop__label", children: "技能与连接器" }),
+                    /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("span", { className: "q-more-pop__right", children: [
+                      activeToolsCount > 0 ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-equip-count", children: activeToolsCount }) : null,
+                      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: "chevronRight", size: 13 })
+                    ] })
+                  ]
+                }
+              ) : null,
+              ssoStatus.mounted ? /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
+                "button",
+                {
+                  type: "button",
+                  className: `q-more-pop__item${ssoStatus.loggedIn ? " is-active" : ""}`,
+                  "data-testid": "more-item-sgcc-sso",
+                  onClick: triggerSgccSsoModal,
+                  children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: "shield", size: 15 }),
+                    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-more-pop__label", children: "内网统一认证" }),
+                    /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("span", { className: "q-more-pop__right", children: [
+                      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+                        "span",
+                        {
+                          className: `q-sso-dot${ssoStatus.loggedIn ? " is-on" : ""}`,
+                          "aria-hidden": "true"
+                        }
+                      ),
+                      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-more-pop__meta", children: ssoStatus.loggedIn ? "已认证" : "去登录" })
+                    ] })
+                  ]
+                }
+              ) : null
+            ] })
+          ] }) : /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "q-equip-menu__inner", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "q-more-pop__back-row", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
+                "button",
+                {
+                  type: "button",
+                  className: "q-more-pop__back",
+                  "data-testid": "composer-tools-back-btn",
+                  onClick: () => setMoreView("main"),
+                  children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: "arrowLeft", size: 13 }),
+                    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { children: "返回" })
+                  ]
+                }
+              ),
+              /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-more-pop__sub-title", children: "技能与连接器" })
+            ] }),
             selectableSkills.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "q-equip-menu__sec", children: [
               /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("div", { className: "q-equip-menu__hd", children: "办公技能" }),
               selectableSkills.map((s) => {
@@ -6060,6 +6528,40 @@ function EquipmentBarInner({
                 );
               })
             ] }) : null
+          ] })
+        }
+      ),
+      document.body
+    ) : null,
+    dictFallbackOpen && typeof document !== "undefined" ? (0, import_react_dom2.createPortal)(
+      /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
+        "div",
+        {
+          ref: dictFallbackRef,
+          className: "q-composer-pop q-dict-pop",
+          "data-testid": "dictation-fallback-popover",
+          style: {
+            position: "fixed",
+            left: dictFallbackPos.left,
+            top: dictFallbackPos.top,
+            bottom: dictFallbackPos.bottom,
+            zIndex: 1220
+          },
+          children: [
+            /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("div", { className: "q-dict-pop__msg", children: dictFallbackMsg }),
+            /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
+              "button",
+              {
+                type: "button",
+                className: "q-more-pop__item is-active",
+                "data-testid": "dictation-upload-audio-btn",
+                onClick: () => dictFileInputRef.current && dictFileInputRef.current.click(),
+                children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: "upload", size: 14 }),
+                  /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-more-pop__label", children: "选择本地短语音转文字" })
+                ]
+              }
+            )
           ]
         }
       ),
@@ -6153,7 +6655,12 @@ function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
     const nextId = targetId === activePresetId && targetId !== "standard" ? "standard" : targetId;
     await ensureBlankSessionWithPreset({ sessions, uiWorkspace, remote }, nextId);
   };
-  const greetingText = displayName ? `${greetingNow()}，${displayName}` : greetingNow();
+  const inspectCtx = getInspectContext();
+  const targetOwner = inspectCtx && inspectCtx.targetOwner || expectedUrlUser();
+  const isInspectMode = Boolean(
+    inspectCtx && inspectCtx.active || typeof window !== "undefined" && /[#&?]inspect_session=/.test(String(window.location.hash || ""))
+  );
+  const greetingText = isInspectMode ? `只读巡检视图 · 成员 ${targetOwner || "当前实例"}` : displayName ? `${greetingNow()}，${displayName}` : greetingNow();
   const baseSlice = presets.slice(0, 9);
   const visiblePresets = baseSlice.some((p) => p.presetId === activePresetId) || !matchedActiveMeta ? baseSlice : [...baseSlice.slice(0, 8), matchedActiveMeta];
   return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "q-hero-wrap", "data-theme": hostTheme, "data-testid": "digital-employee-hero-cards", children: [
@@ -6585,60 +7092,6 @@ var MARKET_CSS = `
 .q-equip-bar::-webkit-scrollbar {
   display: none;
 }
-.q-equip-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  height: 28px;
-  padding: 0 7px;
-  border: 1px solid transparent;
-  border-radius: var(--q-r-md);
-  background: transparent;
-  color: var(--q-text-2);
-  font-size: 12.5px;
-  line-height: 1;
-  font-weight: 500;
-  font-family: var(--q-font-sans);
-  white-space: nowrap !important;
-  flex-shrink: 0;
-  cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
-}
-.q-equip-btn--icon {
-  width: 28px;
-  padding: 0;
-  gap: 0;
-  border-radius: var(--q-r-md);
-}
-.q-equip-btn--capsule {
-  height: 26px;
-  padding: 0 7px;
-  gap: 4px;
-  font-size: 12px;
-  border-radius: var(--q-r-pill);
-  border-color: var(--q-line);
-  background: var(--q-surface-1);
-}
-.q-equip-btn:hover {
-  background: var(--q-surface-2);
-  color: var(--q-text-1);
-}
-.q-equip-btn--capsule:hover {
-  border-color: var(--q-line-strong);
-}
-.q-equip-btn[aria-pressed="true"],
-.q-equip-btn--active {
-  background: var(--q-brand-subtle);
-  border-color: var(--q-border-luminous);
-  color: var(--q-brand);
-  font-weight: 600;
-}
-.q-equip-btn[aria-pressed="true"]:hover,
-.q-equip-btn--active:hover {
-  background: var(--q-brand-subtle);
-  color: var(--q-brand-hover);
-}
 .q-equip-count {
   display: inline-flex;
   align-items: center;
@@ -6658,48 +7111,9 @@ var MARKET_CSS = `
   .q-equip-bar {
     gap: 3px;
   }
-  .q-equip-btn {
-    padding: 0 6px;
-    gap: 3px;
-    font-size: 12px;
-  }
-  .q-equip-btn--icon {
-    width: 26px;
-    height: 26px;
-    padding: 0;
-  }
-  .q-equip-btn--capsule {
-    padding: 0 6px;
-    gap: 3px;
-  }
-}
-.q-equip-bar[data-density="compact"] .q-equip-cap-sub,
-.q-equip-bar[data-density="tight"] .q-equip-cap-sub {
-  display: none;
-}
-.q-equip-bar[data-density="tight"] .q-equip-cap-label {
-  display: none;
-}
-.q-equip-bar[data-density="tight"] .q-equip-btn--capsule {
-  padding: 0 6px;
-  min-width: 26px;
 }
 
-/* 「技能与工具」浮层菜单 */
-.q-equip-menu {
-  min-width: 220px;
-  max-width: 288px;
-  max-height: 340px;
-  overflow-y: auto;
-  padding: 6px;
-  border-radius: var(--q-r-md);
-  background: var(--q-glass-bg);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  border: 1px solid var(--q-border-luminous);
-  box-shadow: var(--q-shadow-elevated);
-  font-family: var(--q-font-sans);
-}
+/* 「技能与连接器」二级勾选清单 */
 .q-equip-menu__sec + .q-equip-menu__sec {
   margin-top: 6px;
   padding-top: 6px;
@@ -7231,19 +7645,322 @@ var MARKET_CSS = `
 }
 
 /* 「极速 | 思考」双态胶囊与语音录入控制条 */
-.q-mode-pill {
+.q-mode-trigger {
   display: inline-flex;
   align-items: center;
-  gap: 1px;
-  padding: 2px;
+  gap: 4px;
+  height: 28px;
+  padding: 0 9px 0 8px;
   border-radius: var(--q-r-pill);
-  background: var(--q-surface-2);
+  background: var(--q-surface-1);
   border: 1px solid var(--q-line);
-  margin-right: 2px;
-  flex-shrink: 0;
+  color: var(--q-text-1);
+  font: 600 12.5px/1 var(--q-font);
   white-space: nowrap !important;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color var(--q-dur-1) var(--q-ease), border-color var(--q-dur-1) var(--q-ease), color var(--q-dur-1) var(--q-ease);
 }
-.q-mode-pill__item {
+.q-mode-trigger:hover,
+.q-mode-trigger.is-open {
+  background: var(--q-surface-2);
+  border-color: var(--q-line-strong);
+}
+.q-mode-trigger.is-thinking {
+  background: var(--q-brand-subtle);
+  border-color: var(--q-border-luminous);
+  color: var(--q-brand-text);
+}
+.q-mode-trigger__chev {
+  color: var(--q-text-3);
+  transition: transform var(--q-dur-1) var(--q-ease);
+}
+.q-mode-trigger.is-open .q-mode-trigger__chev {
+  transform: rotate(-90deg);
+}
+.q-equip-divider {
+  width: 1px;
+  height: 16px;
+  background: var(--q-line-strong);
+  margin: 0 3px 0 1px;
+  flex-shrink: 0;
+}
+.q-scene-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--q-r-pill);
+  border: 1px solid var(--q-line);
+  background: var(--q-surface-0);
+  color: var(--q-text-2);
+  font: 500 12.5px/1 var(--q-font);
+  white-space: nowrap !important;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color var(--q-dur-1) var(--q-ease), border-color var(--q-dur-1) var(--q-ease), color var(--q-dur-1) var(--q-ease);
+}
+.q-scene-pill:hover {
+  background: var(--q-surface-2);
+  border-color: var(--q-line-strong);
+  color: var(--q-text-1);
+}
+.q-scene-pill.is-active {
+  background: var(--q-brand-subtle);
+  border-color: var(--q-border-luminous);
+  color: var(--q-brand-text);
+  font-weight: 600;
+}
+@media (max-width: 1366px) {
+  .q-mode-trigger {
+    padding: 0 7px;
+    gap: 3px;
+    font-size: 12px;
+  }
+  .q-scene-pill {
+    padding: 0 8px;
+    gap: 4px;
+    font-size: 12px;
+  }
+}
+
+/* 向上圆角弹出浮层卡片（极速/思考卡片 + 更多菜单 + 短语音提示） */
+.q-composer-pop {
+  border-radius: var(--q-r-lg);
+  background: var(--q-glass-bg);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid var(--q-border-luminous);
+  box-shadow: var(--q-shadow-elevated);
+  font-family: var(--q-font);
+  color: var(--q-text-1);
+}
+.q-mode-pop {
+  width: 264px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.q-mode-pop__opt {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: var(--q-r-md);
+  background: transparent;
+  color: var(--q-text-1);
+  text-align: left;
+  cursor: pointer;
+  font-family: var(--q-font);
+  transition: background-color var(--q-dur-1) var(--q-ease);
+}
+.q-mode-pop__opt:hover {
+  background: var(--q-surface-2);
+}
+.q-mode-pop__opt.is-selected {
+  background: var(--q-brand-subtle);
+}
+.q-mode-pop__icon {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--q-r-sm);
+  background: var(--q-surface-2);
+  color: var(--q-text-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.q-mode-pop__opt.is-selected .q-mode-pop__icon {
+  background: var(--q-surface-0);
+  color: var(--q-brand-text);
+}
+.q-mode-pop__body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.q-mode-pop__title {
+  font: 600 13.5px/18px var(--q-font);
+  color: var(--q-text-1);
+}
+.q-mode-pop__opt.is-selected .q-mode-pop__title {
+  color: var(--q-brand-text);
+}
+.q-mode-pop__desc {
+  font: 400 11.5px/16px var(--q-font);
+  color: var(--q-text-3);
+}
+.q-mode-pop__check {
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--q-brand-text);
+  flex-shrink: 0;
+}
+
+.q-more-pop {
+  width: 256px;
+  max-height: 368px;
+  overflow-y: auto;
+  padding: 6px;
+}
+.q-more-pop__sec + .q-more-pop__sec {
+  margin-top: 5px;
+  padding-top: 5px;
+  border-top: 1px solid var(--q-line);
+}
+.q-more-pop__item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--q-r-sm);
+  background: transparent;
+  color: var(--q-text-1);
+  font: 500 13px/18px var(--q-font);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--q-dur-1) var(--q-ease), color var(--q-dur-1) var(--q-ease);
+}
+.q-more-pop__item:hover:not(:disabled) {
+  background: var(--q-surface-2);
+}
+.q-more-pop__item.is-active {
+  color: var(--q-brand-text);
+  background: var(--q-brand-subtle);
+}
+.q-more-pop__label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.q-more-pop__meta {
+  font: 400 11.5px/16px var(--q-font);
+  color: var(--q-text-3);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.q-more-pop__right {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--q-text-3);
+  flex-shrink: 0;
+}
+.q-sso-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--q-r-pill);
+  background: var(--q-dot-idle);
+}
+.q-sso-dot.is-on {
+  background: var(--q-dot-active);
+}
+.q-more-pop__back-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 6px 6px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--q-line);
+}
+.q-more-pop__back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: var(--q-r-sm);
+  background: transparent;
+  color: var(--q-brand-text);
+  font: 500 12px/16px var(--q-font);
+  cursor: pointer;
+}
+.q-more-pop__back:hover {
+  background: var(--q-surface-2);
+}
+.q-more-pop__sub-title {
+  font: 600 12px/16px var(--q-font);
+  color: var(--q-text-3);
+}
+
+/* 右下角独立圆形麦克风（纯对话语音转文字） */
+.q-dictation-host,
+.q-dictation-wrap {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+.q-dictation-btn {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: var(--q-r-pill);
+  border: 1px solid var(--q-line-strong);
+  background: var(--q-surface-0);
+  color: var(--q-text-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color var(--q-dur-1) var(--q-ease), border-color var(--q-dur-1) var(--q-ease), color var(--q-dur-1) var(--q-ease);
+}
+.q-dictation-btn:hover {
+  background: var(--q-brand-subtle);
+  border-color: var(--q-brand);
+  color: var(--q-brand-text);
+}
+.q-dictation-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 6px 0 10px;
+  border-radius: var(--q-r-pill);
+  border: 1px solid var(--q-border-luminous);
+  background: var(--q-brand-subtle);
+  color: var(--q-brand-text);
+  font: 500 12px/1 var(--q-font);
+  white-space: nowrap;
+}
+.q-dictation-live--busy {
+  padding: 0 10px;
+}
+.q-dictation-pulse {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--q-r-pill);
+  background: var(--q-danger);
+  animation: q-dict-pulse 1.1s ease-in-out infinite;
+}
+@keyframes q-dict-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.4; transform: scale(0.82); }
+}
+.q-dictation-timer {
+  font-family: var(--q-font-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--q-text-1);
+}
+.q-dictation-act {
   display: inline-flex;
   align-items: center;
   gap: 3px;
@@ -7251,33 +7968,63 @@ var MARKET_CSS = `
   padding: 0 7px;
   border: 0;
   border-radius: var(--q-r-pill);
+  font: 600 11.5px/1 var(--q-font);
+  cursor: pointer;
+}
+.q-dictation-act--done {
+  background: var(--q-brand);
+  color: var(--q-text-on-brand);
+}
+.q-dictation-act--done:hover {
+  background: var(--q-brand-hover);
+}
+.q-dictation-act--cancel {
+  padding: 0 5px;
   background: transparent;
   color: var(--q-text-2);
-  font: 500 12px/18px var(--q-font);
-  white-space: nowrap !important;
-  flex-shrink: 0;
-  cursor: pointer;
-  transition: background-color var(--q-dur-1) var(--q-ease), color var(--q-dur-1) var(--q-ease), box-shadow var(--q-dur-1) var(--q-ease);
 }
-@media (max-width: 1366px) {
-  .q-mode-pill__item {
-    padding: 0 6px;
-    gap: 2px;
-  }
+.q-dictation-act--cancel:hover {
+  background: var(--q-surface-0);
+  color: var(--q-danger);
 }
-.q-mode-pill__item:hover {
-  color: var(--q-text-1);
+.q-dict-pop {
+  width: 272px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
-.q-mode-pill__item.is-active {
-  background: var(--q-bg);
+.q-dict-pop__msg {
+  font: 400 12px/18px var(--q-font);
+  color: var(--q-text-2);
+  padding: 0 2px;
+}
+.q-tb-guide-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: var(--q-r-md);
+  background: var(--q-surface-1);
+  border: 1px solid var(--q-line);
+  color: var(--q-text-2);
+  font: 400 13px/20px var(--q-font);
+}
+.q-tb-guide-banner .q-icon {
   color: var(--q-brand-text);
-  font-weight: 600;
-  box-shadow: var(--q-shadow-seg);
+  flex-shrink: 0;
 }
-.q-equip-btn--recording {
-  background: var(--q-danger-subtle) !important;
-  border-color: var(--q-danger) !important;
-  color: var(--q-danger) !important;
+.q-skill-md-fold {
+  border: 1px solid var(--q-line);
+  border-radius: var(--q-r-md);
+  background: var(--q-surface-0);
+  padding: 8px 12px;
+}
+.q-skill-md-fold__sum {
+  font: 600 13px/20px var(--q-font);
+  color: var(--q-brand-text);
+  cursor: pointer;
+  user-select: none;
 }
 
 /* 智能会议纪要抽屉面板 */
@@ -7524,13 +8271,20 @@ var MARKET_CSS = `
   color: var(--q-brand-text);
 }
 `;
+var MARKET_CSS_VER = "3";
 function ensureMarketStyles() {
   if (typeof document === "undefined") return;
-  if (document.getElementById("dsh-web-market-css")) return;
-  const el = document.createElement("style");
-  el.id = "dsh-web-market-css";
-  el.textContent = MARKET_CSS;
-  document.head.appendChild(el);
+  let el = document.getElementById("dsh-web-market-css");
+  if (!el) {
+    el = document.createElement("style");
+    el.id = "dsh-web-market-css";
+    el.dataset.ver = MARKET_CSS_VER;
+    el.textContent = MARKET_CSS;
+    document.head.appendChild(el);
+  } else if (el.dataset.ver !== MARKET_CSS_VER) {
+    el.dataset.ver = MARKET_CSS_VER;
+    el.textContent = MARKET_CSS;
+  }
 }
 
 // deploy/instance/plugins/dsh-web-market/src/session/HeaderBadge.jsx
@@ -8532,6 +9286,8 @@ def main():
     ws.append(["检查项", "核对结果", "备注"])
     ws.append(["数据处理运行环境", "正常就绪", "支持表格统计与文档生成"])
     ws.append(["传入参数", " ".join(args) if args else "默认自检模式", "可直接读写 Word / Excel / PDF"])
+    for col_letter, width in (("A", 22), ("B", 24), ("C", 34)):
+        ws.column_dimensions[col_letter].width = width
     out_name = "技能试运行核查表.xlsx"
     wb.save(os.path.join(out_dir, out_name))
     print("脚本已在隔离沙箱中执行完成")
@@ -9915,13 +10671,13 @@ function CatalogItemDrawer({
             /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { children: `离线软件包标识：${item.item}` }),
             /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { style: { marginTop: 4 }, children: "切换工作台插件开关后，点击顶部「立即重启工作台生效」即可完成个人工作台底层加载或卸载；涉及办公预览、文档编辑与流程图生成的插件统一与个人「资料库」无缝衔接。" })
           ] }) : null,
-          item.category === "skill" && typeof spec.skill_md === "string" && spec.skill_md.trim() ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { style: { marginTop: 14 }, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { className: "q-section-title", style: { marginBottom: 8 }, children: "技能要点摘录" }),
+          item.category === "skill" && typeof spec.skill_md === "string" && spec.skill_md.trim() ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("details", { className: "q-skill-md-fold", "data-testid": "catalog-skill-md-fold", style: { marginTop: 14 }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("summary", { className: "q-skill-md-fold__sum", children: "查看技能底层执行说明（SKILL.md）" }),
             /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
               "pre",
               {
                 style: {
-                  margin: 0,
+                  margin: "8px 0 0",
                   padding: 12,
                   borderRadius: "var(--q-r-md)",
                   background: "var(--q-surface-1)",
@@ -11928,6 +12684,18 @@ function ToolboxPageInner() {
     }
     return map;
   }, [pubRequests]);
+  const activePubRequests = (0, import_react18.useMemo)(() => {
+    const wsIdSet = new Set(workshopItems.map((w) => String(w.id)));
+    const wsSlugSet = new Set(
+      workshopItems.map((w) => `${w.category}:${w.slug || w.item || ""}`)
+    );
+    return pubRequests.filter((r) => {
+      if (!r) return false;
+      if (r.status === "approved") return true;
+      if (r.workshop_item_id) return wsIdSet.has(String(r.workshop_item_id));
+      return wsSlugSet.has(`${r.category}:${r.slug || ""}`);
+    });
+  }, [pubRequests, workshopItems]);
   if (editorState) {
     return /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("div", { style: { height: "100%", overflowY: "auto" }, children: /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
       WorkshopEditorPage,
@@ -12024,6 +12792,10 @@ function ToolboxPageInner() {
           ]
         }
       ),
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { className: "q-tb-guide-banner", "data-testid": "toolbox-tab-guide", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Icon, { name: "info", size: 15 }),
+        /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { children: tab === "catalog" ? "开启或关闭您需要的数字员工、技能与工作台插件；点击任意卡片可查看演示视频、操作手册与归口部门。" : tab === "workshop" ? "零代码组装个人专属数字员工、技能与工具连接器，保存即刻出现在新会话首页，并可申请共享给同事。" : "面向脚本与扩展研发人员：切换下方子页签查阅开放接口手册、拉取内网离线依赖包或执行扩展包离线兼容性自测。" })
+      ] }),
       tab === "service-center" ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("div", { className: "q-tb-toolbar", children: /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
         Segmented,
         {
@@ -12031,9 +12803,9 @@ function ToolboxPageInner() {
           onChange: setDevSection,
           testId: "developer-center-seg",
           items: [
-            { value: "openapi", label: "开放能力接口", testId: "dev-seg-openapi" },
-            { value: "mirrors", label: "内网软件源", testId: "toolbox-tab-mirrors" },
-            { value: "preflight", label: "扩展脚手架与自测", testId: "dev-seg-preflight" }
+            { value: "openapi", label: "开放接口手册", testId: "dev-seg-openapi" },
+            { value: "mirrors", label: "内网离线软件源", testId: "toolbox-tab-mirrors" },
+            { value: "preflight", label: "扩展包离线自测与脚手架", testId: "dev-seg-preflight" }
           ]
         }
       ) }) : /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { className: "q-tb-toolbar", children: [
@@ -12415,9 +13187,9 @@ function ToolboxPageInner() {
             ws.id
           );
         }) }),
-        pubRequests.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("section", { style: { marginTop: 12, paddingTop: 16, borderTop: "1px solid var(--q-line)" }, children: [
+        activePubRequests.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("section", { style: { marginTop: 12, paddingTop: 16, borderTop: "1px solid var(--q-line)" }, children: [
           /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("div", { className: "q-section-title", style: { marginBottom: 10 }, children: "上架审核记录" }),
-          /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("div", { style: { display: "flex", flexDirection: "column" }, children: pubRequests.map((r) => /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(
+          /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("div", { style: { display: "flex", flexDirection: "column" }, children: activePubRequests.map((r) => /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(
             "div",
             {
               style: {
@@ -12533,6 +13305,12 @@ function apply(ctx) {
         },
         resolvedSessionId || "draft"
       );
+      setTimeout(() => {
+        const ce = typeof document !== "undefined" && document.querySelector(
+          '[data-composer-seat] [contenteditable="true"], [contenteditable="true"][role="textbox"], [data-composer-card] textarea'
+        );
+        if (ce && typeof ce.focus === "function") ce.focus();
+      }, 90);
     };
     ctx.effect(() => {
       window.addEventListener("dsh:draft-with-doc", onDraftWithDoc);

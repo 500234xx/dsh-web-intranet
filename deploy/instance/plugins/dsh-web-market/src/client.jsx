@@ -97,6 +97,14 @@ export function apply(ctx) {
         },
         resolvedSessionId || 'draft',
       );
+      setTimeout(() => {
+        const ce =
+          typeof document !== 'undefined' &&
+          document.querySelector(
+            '[data-composer-seat] [contenteditable="true"], [contenteditable="true"][role="textbox"], [data-composer-card] textarea',
+          );
+        if (ce && typeof ce.focus === 'function') ce.focus();
+      }, 90);
     };
 
     ctx.effect(() => {

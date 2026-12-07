@@ -301,10 +301,10 @@ export async function renderOverview(view, toolsEl, opts = {}) {
               <th style="width:96px;">类型</th>
               <th style="width:96px;">可见范围</th>
               <th style="width:136px;">归口部门</th>
-              <th style="width:110px;">真实启用人数</th>
-              <th style="width:110px;">活跃人数 (UV)</th>
-              <th style="width:100px;">关联会话</th>
-              <th style="width:100px;">调用次数</th>
+              <th class="q-col-num" style="width:110px;">真实启用人数</th>
+              <th class="q-col-num" style="width:110px;">活跃人数 (UV)</th>
+              <th class="q-col-num" style="width:100px;">关联会话</th>
+              <th class="q-col-num" style="width:100px;">调用次数</th>
             </tr>
           </thead>
           <tbody>
@@ -320,13 +320,13 @@ export async function renderOverview(view, toolsEl, opts = {}) {
                       </div>
                       <div class="q-subtle" style="font-family:var(--q-font-mono);font-size:11.5px;">${esc(r.item)}</div>
                     </td>
-                    <td><span class="q-tag">${esc(CAT_LABELS[r.category] || r.category)}</span></td>
-                    <td class="q-subtle">${r.visibility_mode === 'public' ? '全员公开' : '指定人员'}</td>
+                    <td class="q-nowrap"><span class="q-tag">${esc(CAT_LABELS[r.category] || r.category)}</span></td>
+                    <td class="q-subtle q-nowrap">${r.visibility_mode === 'public' ? '全员公开' : '指定人员'}</td>
                     <td class="q-subtle">${esc(r.owner_dept || '—')}</td>
-                    <td style="font-weight:500;">${Number(r.installed_users || 0)}</td>
-                    <td>${Number(r.active_users || 0)}</td>
-                    <td class="q-subtle">${Number(r.session_count || 0)}</td>
-                    <td style="font-weight:500;">${Number(r.call_count || 0)}</td>
+                    <td class="q-col-num" style="font-weight:500;">${Number(r.installed_users || 0)}</td>
+                    <td class="q-col-num">${Number(r.active_users || 0)}</td>
+                    <td class="q-col-num q-subtle">${Number(r.session_count || 0)}</td>
+                    <td class="q-col-num" style="font-weight:500;">${Number(r.call_count || 0)}</td>
                   </tr>
                 `,
                     )
@@ -351,11 +351,11 @@ export async function renderOverview(view, toolsEl, opts = {}) {
             <tr>
               <th>所属单位</th>
               <th>所属部门</th>
-              <th style="width:104px;">登记人数</th>
-              <th style="width:104px;">已准入人数</th>
-              <th style="width:116px;">活跃人数 (UV)</th>
-              <th style="width:116px;">智能体会话数</th>
-              <th style="width:116px;">能力调用次数</th>
+              <th class="q-col-num" style="width:104px;">登记人数</th>
+              <th class="q-col-num" style="width:104px;">已准入人数</th>
+              <th class="q-col-num" style="width:116px;">活跃人数 (UV)</th>
+              <th class="q-col-num" style="width:116px;">智能体会话数</th>
+              <th class="q-col-num" style="width:116px;">能力调用次数</th>
             </tr>
           </thead>
           <tbody>
@@ -367,11 +367,11 @@ export async function renderOverview(view, toolsEl, opts = {}) {
                   <tr class="q-row">
                     <td style="font-weight:500;">${esc(r.unit_name || '未填单位')}</td>
                     <td class="q-muted">${esc(r.dept_name || '未填部门')}</td>
-                    <td>${Number(r.total_users || 0)}</td>
-                    <td>${Number(r.authorized_users || 0)}</td>
-                    <td style="font-weight:500;">${Number(r.active_users || 0)}</td>
-                    <td>${Number(r.session_count || 0)}</td>
-                    <td>${Number(r.call_count || 0)}</td>
+                    <td class="q-col-num">${Number(r.total_users || 0)}</td>
+                    <td class="q-col-num">${Number(r.authorized_users || 0)}</td>
+                    <td class="q-col-num" style="font-weight:500;">${Number(r.active_users || 0)}</td>
+                    <td class="q-col-num">${Number(r.session_count || 0)}</td>
+                    <td class="q-col-num">${Number(r.call_count || 0)}</td>
                   </tr>
                 `,
                     )
@@ -380,13 +380,13 @@ export async function renderOverview(view, toolsEl, opts = {}) {
             }
           </tbody>
           <tfoot>
-            <tr class="q-row" style="background:var(--q-surface-1);font-weight:600;">
+            <tr class="q-row">
               <td colspan="2">全局总计（按唯一账号 DISTINCT 去重）</td>
-              <td>${Number(dedup.total_users || 0)}</td>
-              <td>${Number(dedup.authorized_users || 0)}</td>
-              <td>${Number(dedup.active_users || 0)}</td>
-              <td>${Number(dedup.session_count || 0)}</td>
-              <td>${Number(dedup.call_count || 0)}</td>
+              <td class="q-col-num">${Number(dedup.total_users || 0)}</td>
+              <td class="q-col-num">${Number(dedup.authorized_users || 0)}</td>
+              <td class="q-col-num">${Number(dedup.active_users || 0)}</td>
+              <td class="q-col-num">${Number(dedup.session_count || 0)}</td>
+              <td class="q-col-num">${Number(dedup.call_count || 0)}</td>
             </tr>
           </tfoot>
         </table>
@@ -491,9 +491,9 @@ export async function renderOverview(view, toolsEl, opts = {}) {
             <table class="q-table q-table--compact">
               <thead>
                 <tr>
-                  <th style="width:112px;">时间</th>
-                  <th style="width:108px;">操作人</th>
-                  <th style="width:148px;">事件类型</th>
+                  <th style="width:96px;">时间</th>
+                  <th style="width:104px;">操作人</th>
+                  <th style="width:128px;">事件类型</th>
                   <th>关联对象</th>
                 </tr>
               </thead>
@@ -504,12 +504,13 @@ export async function renderOverview(view, toolsEl, opts = {}) {
                         .slice(0, 8)
                         .map((e) => {
                           const actorName = auditActorLabel(e.actor, userNameMap);
+                          const targetText = auditTargetLabel(e, catalogTitleMap) || '—';
                           return `
                       <tr class="q-row">
                         <td class="q-subtle q-nowrap">${esc(fmtTime(e.at))}</td>
-                        <td class="q-nowrap">${esc(actorName)}</td>
-                        <td><span class="q-tag">${esc(actionLabel(e.action))}</span></td>
-                        <td class="q-muted" style="max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(auditTargetLabel(e, catalogTitleMap) || '—')}</td>
+                        <td class="q-nowrap" style="max-width:104px;overflow:hidden;text-overflow:ellipsis;" title="${esc(actorName)}">${esc(actorName)}</td>
+                        <td class="q-nowrap"><span class="q-tag">${esc(actionLabel(e.action))}</span></td>
+                        <td class="q-muted" style="max-width:168px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(targetText)}">${esc(targetText)}</td>
                       </tr>
                     `;
                         })

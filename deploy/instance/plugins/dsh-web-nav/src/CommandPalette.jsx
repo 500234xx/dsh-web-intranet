@@ -222,10 +222,10 @@ export function CommandPalette({ slots, layout, shortcuts }) {
       entries.push({
         id: 'act:meeting-minutes',
         group: '快捷动作',
-        icon: 'mic',
-        title: '语音输入与会议纪要（语音转文字 / 防丢录音 / 声纹分离）',
-        subtitle: '一句话语音转文字填入对话，或长录音分角色转写导出正式纪要与督办立项',
-        keywords: '语音 会议纪要 录音 转写 声纹 督办 voice minutes audio',
+        icon: 'recordCircle',
+        title: '记录会议（实时防丢录音 / 上传音频 / 声纹分离转纪要）',
+        subtitle: '现场分片防丢录音或上传会议音频，多人声纹分离并一键生成可编辑 .docx 正式会议纪要',
+        keywords: '记录会议 会议纪要 录音 转写 声纹 音频 minutes audio',
         run: async () => {
           activatePanelById(layout, null);
           if (typeof window.__dshStartPresetSession === 'function') {

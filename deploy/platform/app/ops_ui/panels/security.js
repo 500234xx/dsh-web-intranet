@@ -46,11 +46,13 @@ export async function renderSecurity(view, toolsEl) {
             <td><code>${esc(rawTarget || '—')}</code></td>
             <td class="q-muted">${esc(det.reason || '未在白名单登记或命中安全黑名单')}</td>
             <td class="q-col-actions">
-              ${
-                canQuickAllow
-                  ? `<button type="button" class="q-btn q-btn--secondary q-btn--sm" data-quick-allow="${esc(hostOnly)}">加入白名单</button>`
-                  : `<span class="q-subtle">系统禁段</span>`
-              }
+              <div class="q-actions">
+                ${
+                  canQuickAllow
+                    ? `<button type="button" class="q-btn q-btn--secondary q-btn--sm" data-quick-allow="${esc(hostOnly)}">加入白名单</button>`
+                    : `<span class="q-subtle">系统禁段</span>`
+                }
+              </div>
             </td>
           </tr>
         `;
@@ -201,7 +203,7 @@ export async function renderSecurity(view, toolsEl) {
               <th>说明</th>
               <th style="width:104px;">状态</th>
               <th style="width:170px;">创建人 / 时间</th>
-              <th class="q-col-actions" style="width:140px;">操作</th>
+              <th class="q-col-actions">操作</th>
             </tr>
           </thead>
           <tbody>
@@ -212,16 +214,16 @@ export async function renderSecurity(view, toolsEl) {
                       const isDeny = String(r.rule_type || 'allow').toLowerCase() === 'deny';
                       return `
                   <tr class="q-row">
-                    <td>
+                    <td class="q-nowrap">
                       <span class="q-status" data-tone="${isDeny ? 'danger' : 'ok'}">
                         <i class="q-status__dot"></i>
                         <span>${isDeny ? '禁止访问 (黑名单)' : '允许访问 (白名单)'}</span>
                       </span>
                     </td>
                     <td><code>${esc(r.target || r.host || '')}</code></td>
-                    <td class="q-subtle">${r.port ? esc(r.port) : '全部端口'}</td>
+                    <td class="q-subtle q-nowrap">${r.port ? esc(r.port) : '全部端口'}</td>
                     <td class="q-muted">${esc(r.description || '—')}</td>
-                    <td>
+                    <td class="q-nowrap">
                       <span class="q-status" data-tone="${r.enabled ? 'ok' : 'idle'}">
                         <i class="q-status__dot"></i>
                         <span>${r.enabled ? '生效中' : '已停用'}</span>
@@ -229,7 +231,7 @@ export async function renderSecurity(view, toolsEl) {
                     </td>
                     <td class="q-subtle q-nowrap">${esc(r.created_by || 'admin')} · ${esc(fmtTime(r.created_at))}</td>
                     <td class="q-col-actions">
-                      <div style="display:inline-flex;gap:6px;">
+                      <div class="q-actions">
                         <button type="button" class="q-btn q-btn--secondary q-btn--sm" data-toggle-wl="${r.id}" data-next="${r.enabled ? '0' : '1'}">
                           ${r.enabled ? '停用' : '启用'}
                         </button>

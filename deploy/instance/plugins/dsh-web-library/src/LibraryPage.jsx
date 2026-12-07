@@ -420,6 +420,14 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
       if (typeof window !== 'undefined' && typeof window.__dshInsertLibraryCitation === 'function') {
         window.__dshInsertLibraryCitation(citation, sessionId || undefined);
       }
+      if (typeof document !== 'undefined') {
+        setTimeout(() => {
+          const ce = document.querySelector(
+            '[data-composer-seat] [contenteditable="true"], [contenteditable="true"][role="textbox"], [data-composer-card] textarea',
+          );
+          if (ce && typeof ce.focus === 'function') ce.focus();
+        }, 90);
+      }
       if (toast) {
         const label =
           citation && citation.scope === 'folder'
@@ -488,6 +496,14 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
           title: displayName,
           ext: fileRow.ext || '',
         });
+      }
+      if (typeof document !== 'undefined') {
+        setTimeout(() => {
+          const ce = document.querySelector(
+            '[data-composer-seat] [contenteditable="true"], [contenteditable="true"][role="textbox"], [data-composer-card] textarea',
+          );
+          if (ce && typeof ce.focus === 'function') ce.focus();
+        }, 90);
       }
       if (toast) toast(`已将《${displayName}》挂载至当前对话引用条带`);
     },
@@ -1071,8 +1087,19 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
                     title: '原所在位置',
                     priority: '2',
                     width: '220px',
+                    maxWidth: '220px',
                     render: (row) => (
-                      <span className="q-muted q-nowrap" title={row.origPath}>
+                      <span
+                        className="q-muted q-nowrap"
+                        style={{
+                          display: 'inline-block',
+                          maxWidth: '196px',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          verticalAlign: 'middle',
+                        }}
+                        title={row.origPath}
+                      >
                         {row.parentPath || '根目录'}
                       </span>
                     ),
@@ -1080,25 +1107,28 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
                   {
                     key: 'size_bytes',
                     title: '大小',
+                    align: 'right',
                     priority: '3',
-                    width: '104px',
-                    render: (row) => <span className="q-subtle">{formatBytes(row.size_bytes)}</span>,
+                    width: '112px',
+                    render: (row) => <span className="q-subtle q-nowrap">{formatBytes(row.size_bytes)}</span>,
                   },
                   {
                     key: 'deletedAt',
                     title: '删除时间',
+                    className: 'q-nowrap',
                     priority: '2',
-                    width: '140px',
-                    render: (row) => <span className="q-subtle">{fmtTime(row.deletedAt)}</span>,
+                    width: '152px',
+                    render: (row) => <span className="q-subtle q-nowrap">{fmtTime(row.deletedAt)}</span>,
                   },
                   {
                     key: 'actions',
                     title: '操作',
+                    width: '188px',
+                    minWidth: '172px',
                     isActions: true,
                     alwaysShowActions: true,
-                    width: '188px',
                     render: (row) => (
-                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <div className="q-actions">
                         <Button
                           size="sm"
                           variant="secondary"

@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { QINGHENG_CSS } from './generatedStyles.js';
 
 const STYLE_EL_ID = 'qingheng-ds-styles';
-const QINGHENG_STYLE_VERSION = '6';
+const QINGHENG_STYLE_VERSION = '9';
 let hostThemeObserverInstalled = false;
 
 function parseBgLuminance(rawBg) {
@@ -789,6 +789,47 @@ export function fillComposerInput(promptText, { onlyIfEmpty = false } = {}) {
   return true;
 }
 
+export function appendComposerInput(snippetText) {
+  const clean = String(snippetText || '').trim();
+  if (typeof document === 'undefined' || !clean) return false;
+  const ce =
+    document.querySelector('[data-composer-seat] [contenteditable="true"]') ||
+    document.querySelector('[data-composer-input="true"]') ||
+    document.querySelector('[contenteditable="true"][role="textbox"]') ||
+    document.querySelector('[contenteditable="true"]');
+  if (ce) {
+    const existing = String(ce.textContent || '');
+    if (!existing.trim()) {
+      return fillComposerInput(clean, { onlyIfEmpty: false });
+    }
+    const sep = /[\s\n]$/.test(existing) ? '' : ' ';
+    const toInsert = `${sep}${clean}`;
+    ce.focus();
+    try {
+      const sel = window.getSelection && window.getSelection();
+      if (sel && document.createRange) {
+        const range = document.createRange();
+        range.selectNodeContents(ce);
+        range.collapse(false);
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+      const ok =
+        typeof document.execCommand === 'function' &&
+        document.execCommand('insertText', false, toInsert);
+      if (ok) return true;
+    } catch {
+      // Fall back to full text replacement below
+    }
+    return fillComposerInput(`${existing.replace(/\s+$/, '')} ${clean}`, { onlyIfEmpty: false });
+  }
+  const ta = document.querySelector('textarea');
+  if (!ta) return false;
+  const existing = String(ta.value || '');
+  const nextVal = existing.trim() ? `${existing.replace(/\s+$/, '')} ${clean}` : clean;
+  return fillComposerInput(nextVal, { onlyIfEmpty: false });
+}
+
 export function submitComposerInput(promptText, { onlyIfEmpty = true } = {}) {
   const filled = fillComposerInput(promptText, { onlyIfEmpty });
   if (!filled || typeof document === 'undefined') return false;
@@ -843,6 +884,8 @@ export function submitComposerInput(promptText, { onlyIfEmpty = true } = {}) {
           (btn) =>
             !btn.closest('[data-testid="composer-equipment-bar"]') &&
             !btn.closest('[data-testid="composer-citation-strip"]') &&
+            !btn.closest('[data-dsh-dictation-host]') &&
+            btn.getAttribute('data-testid') !== 'composer-voice-btn' &&
             btn.getAttribute('aria-label') !== 'Add files or run commands' &&
             !isStopOrCancelBtn(btn) &&
             !btn.hasAttribute('aria-haspopup') &&

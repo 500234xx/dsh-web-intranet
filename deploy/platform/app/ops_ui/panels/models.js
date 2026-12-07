@@ -10,11 +10,95 @@ import {
 } from '../core.js';
 
 const DIALECT_LABELS = {
-  none: '标准无推理开关 (none)',
-  qwen3_vllm: 'Qwen3 / vLLM (enable_thinking)',
-  deepseek_glm: 'DeepSeek / GLM (thinking.type)',
-  openai_reasoning: 'OpenAI Reasoning (reasoning_effort)',
+  none: '标准对话',
+  qwen3_vllm: 'Qwen3 / vLLM',
+  deepseek_glm: 'DeepSeek / GLM / Seed',
+  openai_reasoning: 'OpenAI Reasoning',
 };
+
+const PROVIDER_PRESETS = [
+  {
+    key: 'vllm',
+    label: 'vLLM / SGLang',
+    placeholder: 'http://<内网推理节点IP>:8000/v1',
+    keyHint: '内网推理框架默认免密钥，可留空',
+  },
+  {
+    key: 'mindie',
+    label: '昇腾 MindIE',
+    placeholder: 'http://<昇腾节点IP>:1025/v1',
+    keyHint: '昇腾推理服务兼容 /v1 接口，免密钥可留空',
+  },
+  {
+    key: 'ollama',
+    label: 'Ollama',
+    placeholder: 'http://<推理节点IP>:11434/v1',
+    keyHint: 'Ollama 服务建议保留末尾 /v1，密钥可留空',
+  },
+  {
+    key: 'ark',
+    label: '火山方舟',
+    placeholder: 'https://ark.cn-beijing.volces.com/api/v3',
+    keyHint: '填写火山方舟 API Key，支持拉取或填写接入点编码',
+  },
+  {
+    key: 'bailian',
+    label: '阿里云百炼',
+    placeholder: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    keyHint: '填写百炼 API Key，点击下方按钮拉取可用模型',
+  },
+  {
+    key: 'openai',
+    label: '通用 OpenAI 兼容',
+    placeholder: 'http://<网关或服务地址>:<端口>/v1',
+    keyHint: '兼容 One-API / New-API / LiteLLM 等任意标准端点',
+  },
+];
+
+const TIER_DISPLAY_META = {
+  'dsh-fast': {
+    title: '1. 极速对话池（默认档）',
+    desc: '员工日常提问默认命中，对混合推理模型自动注入关闭思考参数，首字秒级响应。',
+  },
+  'dsh-default': {
+    title: '2. 深度思考池',
+    desc: '自动开启多步思维链推理，处理复杂方案设计、制度比对与跨表综合研判。',
+  },
+  'dsh-vl': {
+    title: '3. 视觉理解池',
+    desc: '处理截图、扫描件与图表识读请求；未单独勾选时自动复用深度思考池节点。',
+  },
+};
+
+const CHECK_SVG =
+  '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:3px;"><path d="M20 6 9 17l-5-5"/></svg>';
+
+export function inferThinkingDialect(modelName) {
+  const s = String(modelName || '').trim().toLowerCase();
+  if (!s) return 'none';
+  if (s.includes('qwen3')) return 'qwen3_vllm';
+  if (
+    s.includes('deepseek-v3') ||
+    s.includes('deepseek-r1') ||
+    s.includes('glm-4.5') ||
+    s.includes('glm-z1') ||
+    s.includes('seed')
+  ) {
+    return 'deepseek_glm';
+  }
+  if (/(?:^|[-_/])(o1|o3|o4|gpt-5)(?:$|[-_/.0-9])/.test(s)) {
+    return 'openai_reasoning';
+  }
+  return 'none';
+}
+
+function previewCompletionsEndpoint(rawUrl) {
+  const s = String(rawUrl || '').trim().replace(/\/+$/, '');
+  if (!s) return '将沿用平台默认模型网关上游地址';
+  if (s.endsWith('/chat/completions')) return s;
+  if (/\/v\d+$/i.test(s)) return `${s}/chat/completions`;
+  return `${s}/v1/chat/completions`;
+}
 
 function slugifyPoolId(modelName, existingIds) {
   let base = String(modelName || '')
@@ -24,7 +108,7 @@ function slugifyPoolId(modelName, existingIds) {
     .slice(0, 52);
   if (!base || !/^[a-z0-9]/.test(base)) base = 'model';
   if (!existingIds.has(base)) return base;
-  for (let i = 2; i < 100; i += 1) {
+  for (let i = 2; i < 200; i += 1) {
     const candidate = `${base.slice(0, 56)}-${i}`;
     if (!existingIds.has(candidate)) return candidate;
   }
@@ -32,206 +116,456 @@ function slugifyPoolId(modelName, existingIds) {
 }
 
 export async function renderModels(view, toolsEl) {
-  let currentPrimaryId = 'dsh-default';
   let existingPoolIds = new Set();
+  let currentPool = [];
 
-  const openPoolNodeModal = (existingNode = null) => {
+  const openPoolNodeModal = (existingNode = null, cloneFromNode = null) => {
     const isEdit = Boolean(existingNode);
-    const curHeadersText = formatCustomHeadersText(existingNode?.headers);
-    const curDialect = String(existingNode?.thinking_dialect || 'none');
+    const seedNode = existingNode || cloneFromNode || null;
+    const initUrl = seedNode?.endpoint_url || seedNode?.base_url || '';
+    const curHeadersText = formatCustomHeadersText(seedNode?.headers);
+    const curDialect = isEdit ? String(existingNode?.thinking_dialect || 'none') : 'auto';
+    let activePreset = PROVIDER_PRESETS[0];
 
     openModal({
-      title: isEdit ? `编辑候选推理节点 · ${existingNode.name}` : '登记上游候选推理节点',
+      title: isEdit
+        ? `编辑已接入模型 · ${existingNode.name}`
+        : cloneFromNode
+          ? `同地址批量补加模型 · ${initUrl}`
+          : '接入模型服务（支持一键拉取多选批量接入）',
       size: 'm',
       html: `
         <form id="pool-node-form" style="display:flex;flex-direction:column;gap:14px;">
-          <div class="q-subtle" style="line-height:1.55;">
-            统一兼容内网 AI 开放平台与原生大模型服务（vLLM / Ollama / MindIE / OpenAI 兼容端点）：按原样填写接口地址与思考开关方言，同一混合思考模型挂载至「极速模式」时将自动注入关思考参数、挂载至「思考模式」时自动注入开思考参数。
-          </div>
-          <div class="q-field">
-            <label class="q-field__label">上游接口地址（完整 Base URL 或 /chat/completions 地址，留空沿用默认网关上游）</label>
-            <input class="q-input" name="endpoint_url" value="${esc(existingNode?.endpoint_url || existingNode?.base_url || '')}" placeholder="例如 http://<上游主机>:<端口>/v1" />
-          </div>
-          <div style="display:grid;grid-template-columns:1fr 140px;gap:12px;">
-            <div class="q-field">
-              <label class="q-field__label">Bearer 调用密钥（可选，单向存储不回显）</label>
-              <input class="q-input" type="password" name="api_key" autocomplete="new-password" placeholder="${existingNode?.has_api_key ? '已配置密钥，留空保持原值' : '留空表示无 Bearer 或改用下方自定义请求头'}" />
-            </div>
-            <div class="q-field">
-              <label class="q-field__label">负载均衡权重 (1-100)</label>
-              <input class="q-input" type="number" name="weight" min="1" max="100" value="${esc(existingNode?.weight ?? 1)}" required />
-            </div>
-          </div>
-          <div class="q-field">
-            <label class="q-field__label">思考开关协议方言（thinking_dialect）</label>
-            <select class="q-input" name="thinking_dialect">
-              <option value="none" ${curDialect === 'none' ? 'selected' : ''}>标准对话模型（不注入额外思考参数）</option>
-              <option value="qwen3_vllm" ${curDialect === 'qwen3_vllm' ? 'selected' : ''}>Qwen3 / vLLM（极速关 chat_template_kwargs.enable_thinking）</option>
-              <option value="deepseek_glm" ${curDialect === 'deepseek_glm' ? 'selected' : ''}>DeepSeek-V3.1+ / GLM-4.5+（极速注入 thinking.type=disabled）</option>
-              <option value="openai_reasoning" ${curDialect === 'openai_reasoning' ? 'selected' : ''}>OpenAI Reasoning 兼容（极速 low / 思考 high）</option>
-            </select>
-          </div>
-          <div class="q-field">
-            <label class="q-field__label">自定义鉴权 HTTP 请求头（可选，每行一条 Key: Value；****** 表示保留原值）</label>
-            <textarea class="q-input" name="custom_headers" rows="3" placeholder="例如：&#10;X-App-Key: your-app-key&#10;api-key: your-secret" style="font-family:var(--q-font-mono);font-size:12.5px;">${esc(curHeadersText)}</textarea>
-          </div>
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
-            <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="btn-discover-models">探测上游模型列表</button>
-            <span class="q-subtle" id="discover-hint">填写上方接口地址与鉴权凭据后，可一键拉取可用模型并自动填入</span>
-          </div>
-          <div id="discover-result-slot"></div>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
-            <div class="q-field">
-              <label class="q-field__label">上游真实模型名</label>
-              <input class="q-input" name="upstream" value="${esc(existingNode?.upstream || '')}" placeholder="例如 Qwen3-32B" required />
-            </div>
-            <div class="q-field">
-              <label class="q-field__label">管理台展示名称</label>
-              <input class="q-input" name="name" value="${esc(existingNode?.name || '')}" placeholder="例如 千问3-32B（生产节点A）" required />
-            </div>
-          </div>
-          <div class="q-field">
-            <label class="q-field__label">池内节点标识（小写字母、数字与连字符）</label>
-            <input class="q-input" name="id" value="${esc(existingNode?.id || '')}" placeholder="例如 qwen3-node-a" ${isEdit ? 'disabled' : 'required'} />
-          </div>
           ${
             isEdit
               ? ''
               : `
-            <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
-              <input type="checkbox" name="set_as_primary" value="1" />
-              <span>保存后立即加入思考模式主力池（${esc(currentPrimaryId)}）</span>
-            </label>
+            <div style="display:flex;flex-direction:column;gap:6px;">
+              <span class="q-field__label">1. 选择服务商或推理框架预设（自动切换地址格式与鉴权提示）</span>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;" id="provider-preset-bar" data-testid="provider-preset-bar">
+                ${PROVIDER_PRESETS.map(
+                  (pr, idx) => `
+                  <button
+                    type="button"
+                    class="ops-filter-pill"
+                    aria-pressed="${idx === 0 ? 'true' : 'false'}"
+                    data-provider-preset="${esc(pr.key)}"
+                  >${esc(pr.label)}</button>
+                `,
+                ).join('')}
+              </div>
+            </div>
           `
           }
-          <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:6px;">
+
+          <div style="display:grid;grid-template-columns:1.35fr 1fr;gap:12px;align-items:start;">
+            <div class="q-field">
+              <label class="q-field__label">${isEdit ? '接口地址 (Base URL)' : '2. 接口地址 (Base URL)'}</label>
+              <input
+                class="q-input"
+                name="endpoint_url"
+                id="modal-ep-input"
+                value="${esc(initUrl)}"
+                placeholder="${esc(activePreset.placeholder)}"
+              />
+              <span class="q-subtle" id="modal-ep-preview" style="font-size:11.5px;font-family:var(--q-font-mono);word-break:break-all;">
+                预览请求端点：${esc(previewCompletionsEndpoint(initUrl))}
+              </span>
+            </div>
+            <div class="q-field">
+              <label class="q-field__label">API Key（内网免密推理可留空）</label>
+              <input
+                class="q-input"
+                type="password"
+                name="api_key"
+                autocomplete="new-password"
+                placeholder="${seedNode?.has_api_key ? '已配置密钥，留空沿用原密钥' : activePreset.keyHint}"
+              />
+              <span class="q-subtle" id="modal-key-hint" style="font-size:11.5px;">${esc(activePreset.keyHint)}</span>
+            </div>
+          </div>
+
+          ${
+            isEdit
+              ? `
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+              <div class="q-field">
+                <label class="q-field__label">上游真实模型名</label>
+                <input class="q-input" name="upstream" value="${esc(existingNode.upstream || '')}" required />
+              </div>
+              <div class="q-field">
+                <label class="q-field__label">管理台展示名称</label>
+                <input class="q-input" name="name" value="${esc(existingNode.name || '')}" required />
+              </div>
+            </div>
+          `
+              : `
+            <div class="ops-card ops-card--subtle" style="padding:12px 14px;display:flex;flex-direction:column;gap:10px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+                <span style="font-size:13px;font-weight:600;color:var(--q-text-1);">3. 获取并勾选要接入的模型（支持一次勾选多个批量添加）</span>
+                <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="btn-discover-models" data-testid="btn-discover-models">
+                  连接并获取模型列表
+                </button>
+              </div>
+              <div id="discover-result-slot">
+                <div class="q-subtle" style="font-size:12px;">点击右侧「连接并获取模型列表」自动拉取多选列表；若上游未开放列表接口，可直接在下方手动输入。</div>
+              </div>
+              <div class="q-field" style="gap:4px;">
+                <label class="q-field__label" style="font-size:12px;color:var(--q-text-2);">手动补充模型名（可选，多个模型名用英文逗号或换行分隔）</label>
+                <textarea
+                  class="q-input"
+                  name="manual_models"
+                  id="manual-models-input"
+                  rows="2"
+                  placeholder="例如：Qwen3-32B, DeepSeek-V3.1 或每行填写一个模型名"
+                  style="font-family:var(--q-font-mono);font-size:12.5px;"
+                ></textarea>
+              </div>
+            </div>
+          `
+          }
+
+          <details class="ops-adv-fold" ${curHeadersText ? 'open' : ''} style="border:1px solid var(--q-line);border-radius:var(--q-r-md);padding:8px 12px;background:var(--q-surface-0);">
+            <summary style="cursor:pointer;font-size:12.5px;font-weight:600;color:var(--q-text-2);user-select:none;">
+              高级选项（负载均衡权重 / 自定义请求头 / 思考协议微调）
+            </summary>
+            <div style="display:flex;flex-direction:column;gap:12px;padding-top:10px;">
+              <div style="display:grid;grid-template-columns:160px 1fr;gap:12px;">
+                <div class="q-field">
+                  <label class="q-field__label">负载均衡权重 (1-100)</label>
+                  <input class="q-input q-input--sm" type="number" name="weight" min="1" max="100" value="${esc(existingNode?.weight ?? 10)}" required />
+                </div>
+                <div class="q-field">
+                  <label class="q-field__label">思考参数协议微调</label>
+                  <select class="q-input q-input--sm" name="thinking_dialect">
+                    ${
+                      isEdit
+                        ? ''
+                        : `<option value="auto" ${curDialect === 'auto' ? 'selected' : ''}>按模型名自动识别（推荐：自动适配 Qwen3 / DeepSeek / Seed / o3）</option>`
+                    }
+                    <option value="none" ${curDialect === 'none' ? 'selected' : ''}>标准无推理开关 (none)</option>
+                    <option value="qwen3_vllm" ${curDialect === 'qwen3_vllm' ? 'selected' : ''}>Qwen3 / vLLM (enable_thinking)</option>
+                    <option value="deepseek_glm" ${curDialect === 'deepseek_glm' ? 'selected' : ''}>DeepSeek / GLM / Seed (thinking.type)</option>
+                    <option value="openai_reasoning" ${curDialect === 'openai_reasoning' ? 'selected' : ''}>OpenAI Reasoning (reasoning_effort)</option>
+                  </select>
+                </div>
+              </div>
+              <div class="q-field">
+                <label class="q-field__label">自定义鉴权 HTTP 请求头（可选，每行一条 Key: Value；****** 表示保留原值）</label>
+                <textarea class="q-input" name="custom_headers" rows="2" placeholder="例如：&#10;X-App-Key: your-app-key" style="font-family:var(--q-font-mono);font-size:12.5px;">${esc(curHeadersText)}</textarea>
+              </div>
+            </div>
+          </details>
+
+          <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:4px;">
             <button type="button" class="q-btn q-btn--ghost q-btn--md" id="pool-cancel">取消</button>
-            <button type="submit" class="q-btn q-btn--primary q-btn--md">${isEdit ? '保存节点修改' : '保存候选节点'}</button>
+            <button type="submit" class="q-btn q-btn--primary q-btn--md" id="pool-submit-btn">
+              ${isEdit ? '保存修改' : '批量接入所选模型'}
+            </button>
           </div>
         </form>
       `,
       onMount: (el) => {
         const form = el.querySelector('#pool-node-form');
-        const epInput = form.querySelector('input[name="endpoint_url"]');
+        const epInput = form.querySelector('#modal-ep-input');
+        const epPreview = form.querySelector('#modal-ep-preview');
         const keyInput = form.querySelector('input[name="api_key"]');
+        const keyHint = form.querySelector('#modal-key-hint');
         const hdrInput = form.querySelector('textarea[name="custom_headers"]');
-        const upstreamInput = form.querySelector('input[name="upstream"]');
-        const nameInput = form.querySelector('input[name="name"]');
-        const idInput = form.querySelector('input[name="id"]');
         const discoverBtn = form.querySelector('#btn-discover-models');
         const discoverSlot = form.querySelector('#discover-result-slot');
 
-        let lastAutoName = '';
-        let lastAutoId = '';
+        let discoveredModels = [];
+        const checkedModels = new Set();
 
-        const applySelectedModel = (modelId) => {
-          const val = String(modelId || '').trim();
-          if (!val) return;
-          upstreamInput.value = val;
-          if (!nameInput.value.trim() || nameInput.value.trim() === lastAutoName) {
-            nameInput.value = val;
-            lastAutoName = val;
-          }
-          if (!isEdit && (!idInput.value.trim() || idInput.value.trim() === lastAutoId)) {
-            const slug = slugifyPoolId(val, existingPoolIds);
-            idInput.value = slug;
-            lastAutoId = slug;
+        const syncEpPreview = () => {
+          if (epPreview) {
+            epPreview.textContent = `预览请求端点：${previewCompletionsEndpoint(epInput.value)}`;
           }
         };
+        epInput?.addEventListener('input', syncEpPreview);
 
-        discoverBtn.onclick = async () => {
-          const baseUrl = epInput.value.trim();
-          const apiKey = keyInput.value.trim();
-          const headers = parseCustomHeadersText(hdrInput.value);
-          if (!baseUrl) {
-            discoverSlot.innerHTML = `<div class="q-notice" data-tone="danger">请先填写上游接口地址</div>`;
-            epInput.focus();
-            return;
-          }
-          discoverBtn.disabled = true;
-          discoverBtn.textContent = '探测中…';
-          discoverSlot.innerHTML = `<div class="q-notice">正在由服务端探测上游可用模型列表…</div>`;
-          const r = await api('/admin/model-pool/discover', {
-            method: 'POST',
-            body: { base_url: baseUrl, api_key: apiKey, headers },
-          });
-          discoverBtn.disabled = false;
-          discoverBtn.textContent = '探测上游模型列表';
+        el.querySelectorAll('[data-provider-preset]').forEach((btn) => {
+          btn.onclick = () => {
+            const pKey = btn.getAttribute('data-provider-preset');
+            const found = PROVIDER_PRESETS.find((x) => x.key === pKey) || PROVIDER_PRESETS[0];
+            activePreset = found;
+            el.querySelectorAll('[data-provider-preset]').forEach((b) => {
+              b.setAttribute('aria-pressed', b === btn ? 'true' : 'false');
+            });
+            if (epInput) epInput.placeholder = found.placeholder;
+            if (keyInput && !seedNode?.has_api_key) keyInput.placeholder = found.keyHint;
+            if (keyHint) keyHint.textContent = found.keyHint;
+          };
+        });
 
-          if (!r.ok) {
-            discoverSlot.innerHTML = `<div class="q-notice" data-tone="danger">${esc(r.error || '探测失败')}</div>`;
-            return;
-          }
-          const data = r.data || {};
-          const list = Array.isArray(data.models) ? data.models : [];
-          if (!list.length) {
-            discoverSlot.innerHTML = `<div class="q-notice">已连通上游（耗时 ${esc(data.ms)} ms），但接口未返回模型条目，请手动填写模型名。</div>`;
-            return;
-          }
+        const renderDiscoveredChecklist = (filterKw = '') => {
+          if (!discoverSlot) return;
+          const kw = String(filterKw || '').trim().toLowerCase();
+          const curEpNorm = String(epInput?.value || '').trim().replace(/\/+$/, '');
+          const alreadyUpstreams = new Set(
+            currentPool
+              .filter((p) => String(p.endpoint_url || p.base_url || '').replace(/\/+$/, '') === curEpNorm)
+              .map((p) => p.upstream),
+          );
+          const filtered = discoveredModels.filter((m) => !kw || m.toLowerCase().includes(kw));
+
           discoverSlot.innerHTML = `
-            <div class="q-field" style="gap:6px;">
-              <label class="q-field__label">已探测到 ${list.length} 个可用模型（耗时 ${esc(data.ms)} ms），选择后自动填入下方</label>
-              <select class="q-input" id="discovered-model-select">
-                ${list.map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join('')}
-              </select>
+            <div style="display:flex;flex-direction:column;gap:8px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                <input
+                  type="search"
+                  class="q-input q-input--sm"
+                  id="disc-model-search"
+                  placeholder="搜索已拉取的 ${discoveredModels.length} 个模型…"
+                  value="${esc(filterKw)}"
+                  style="flex:1;min-width:160px;"
+                />
+                <div style="display:flex;align-items:center;gap:6px;">
+                  <span class="q-subtle" id="disc-selected-count" style="font-weight:600;color:var(--q-brand-text);">已勾选 ${checkedModels.size} 个</span>
+                  <button type="button" class="q-btn q-btn--ghost q-btn--sm" id="disc-select-all">全选</button>
+                  <button type="button" class="q-btn q-btn--ghost q-btn--sm" id="disc-clear-all">清空</button>
+                </div>
+              </div>
+              <div class="ops-org-list" style="max-height:192px;padding:6px 8px;background:var(--q-surface-0);" data-testid="discovered-models-checklist">
+                ${
+                  filtered.length
+                    ? filtered
+                        .map((m) => {
+                          const exists = alreadyUpstreams.has(m);
+                          const dialectAuto = inferThinkingDialect(m);
+                          return `
+                          <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 4px;cursor:${exists ? 'default' : 'pointer'};font-size:12.5px;opacity:${exists ? '0.65' : '1'};">
+                            <span style="display:flex;align-items:center;gap:8px;min-width:0;">
+                              <input
+                                type="checkbox"
+                                data-disc-model="${esc(m)}"
+                                ${checkedModels.has(m) ? 'checked' : ''}
+                                ${exists ? 'disabled' : ''}
+                              />
+                              <code style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(m)}</code>
+                            </span>
+                            <span style="display:inline-flex;align-items:center;gap:4px;flex-shrink:0;">
+                              ${dialectAuto !== 'none' ? `<span class="q-tag">${esc(DIALECT_LABELS[dialectAuto])}</span>` : ''}
+                              ${exists ? '<span class="q-tag">已接入</span>' : ''}
+                            </span>
+                          </label>
+                        `;
+                        })
+                        .join('')
+                    : `<div class="q-subtle" style="padding:10px;text-align:center;">无匹配的模型名称</div>`
+                }
+              </div>
             </div>
           `;
-          const sel = discoverSlot.querySelector('#discovered-model-select');
-          applySelectedModel(list[0]);
-          sel.onchange = () => applySelectedModel(sel.value);
+
+          const searchInp = discoverSlot.querySelector('#disc-model-search');
+          searchInp?.addEventListener('input', (ev) => {
+            const pos = ev.target.selectionStart || 0;
+            renderDiscoveredChecklist(ev.target.value);
+            const nextInp = discoverSlot.querySelector('#disc-model-search');
+            if (nextInp) {
+              nextInp.focus();
+              try {
+                nextInp.setSelectionRange(pos, pos);
+              } catch {
+                // ignore
+              }
+            }
+          });
+
+          const countEl = discoverSlot.querySelector('#disc-selected-count');
+          discoverSlot.querySelectorAll('[data-disc-model]').forEach((cb) => {
+            cb.onchange = () => {
+              const m = cb.getAttribute('data-disc-model');
+              if (!m) return;
+              if (cb.checked) checkedModels.add(m);
+              else checkedModels.delete(m);
+              if (countEl) countEl.textContent = `已勾选 ${checkedModels.size} 个`;
+            };
+          });
+
+          discoverSlot.querySelector('#disc-select-all')?.addEventListener('click', () => {
+            filtered.forEach((m) => {
+              if (!alreadyUpstreams.has(m)) checkedModels.add(m);
+            });
+            renderDiscoveredChecklist(searchInp?.value || '');
+          });
+
+          discoverSlot.querySelector('#disc-clear-all')?.addEventListener('click', () => {
+            checkedModels.clear();
+            renderDiscoveredChecklist(searchInp?.value || '');
+          });
         };
+
+        if (discoverBtn) {
+          discoverBtn.onclick = async () => {
+            const baseUrl = epInput.value.trim();
+            const rawKey = keyInput.value.trim();
+            const apiKey = rawKey || (seedNode?.has_api_key ? '******' : '');
+            const headers = parseCustomHeadersText(hdrInput.value);
+            if (!baseUrl) {
+              discoverSlot.innerHTML = `<div class="q-notice" data-tone="danger">请先填写上方接口地址 (Base URL)</div>`;
+              epInput.focus();
+              return;
+            }
+            discoverBtn.disabled = true;
+            discoverBtn.textContent = '正在连接获取…';
+            discoverSlot.innerHTML = `<div class="q-notice">正在连接上游服务获取可用模型列表…</div>`;
+            const r = await api('/admin/model-pool/discover', {
+              method: 'POST',
+              body: {
+                base_url: baseUrl,
+                api_key: apiKey,
+                headers,
+                ...(seedNode?.id ? { model_id: seedNode.id } : {}),
+              },
+            });
+            discoverBtn.disabled = false;
+            discoverBtn.textContent = '连接并获取模型列表';
+
+            if (!r.ok) {
+              discoverSlot.innerHTML = `<div class="q-notice" data-tone="danger">${esc(r.error || '获取模型列表失败，可在下方手动输入模型名')}</div>`;
+              return;
+            }
+            const data = r.data || {};
+            const list = Array.isArray(data.models) ? data.models : [];
+            if (!list.length) {
+              discoverSlot.innerHTML = `<div class="q-notice">已连通上游（耗时 ${esc(data.ms)} ms），但未返回模型列表，请在下方手动输入模型名。</div>`;
+              return;
+            }
+            discoveredModels = list;
+            checkedModels.clear();
+            const curEpNorm = baseUrl.replace(/\/+$/, '');
+            const alreadyUpstreams = new Set(
+              currentPool
+                .filter((p) => String(p.endpoint_url || p.base_url || '').replace(/\/+$/, '') === curEpNorm)
+                .map((p) => p.upstream),
+            );
+            const firstNew = list.find((m) => !alreadyUpstreams.has(m));
+            if (list.length === 1 && firstNew) {
+              checkedModels.add(firstNew);
+            }
+            renderDiscoveredChecklist('');
+          };
+        }
 
         el.querySelector('#pool-cancel').onclick = closeModal;
         form.onsubmit = async (ev) => {
           ev.preventDefault();
-          const submitBtn = form.querySelector('button[type="submit"]');
-          if (submitBtn) submitBtn.disabled = true;
+          const submitBtn = form.querySelector('#pool-submit-btn');
           const fd = new FormData(form);
-          const poolId = isEdit ? existingNode.id : String(fd.get('id') || '').trim();
+          const endpointUrl = String(fd.get('endpoint_url') || '').trim();
           const rawKey = String(fd.get('api_key') || '').trim();
-          const payload = {
-            id: poolId,
-            name: String(fd.get('name') || '').trim(),
-            upstream: String(fd.get('upstream') || '').trim(),
-            endpoint_url: String(fd.get('endpoint_url') || '').trim(),
-            weight: Number.parseInt(String(fd.get('weight') || '1'), 10) || 1,
-            thinking_dialect: String(fd.get('thinking_dialect') || 'none').trim(),
-            headers: parseCustomHeadersText(String(fd.get('custom_headers') || '')),
-          };
-          if (rawKey) {
-            payload.api_key = rawKey;
-          } else if (isEdit && existingNode.has_api_key) {
-            payload.api_key = '******';
-          }
-          const r = await api(isEdit ? `/admin/model-pool/${encodeURIComponent(poolId)}` : '/admin/model-pool', {
-            method: isEdit ? 'PUT' : 'POST',
-            body: payload,
-          });
-          if (!r.ok) {
-            if (submitBtn) submitBtn.disabled = false;
-            toast(r.error || '保存节点失败', 'danger');
+          const weight = Math.max(1, Math.min(100, Number.parseInt(String(fd.get('weight') || '10'), 10) || 10));
+          const dialectSel = String(fd.get('thinking_dialect') || 'auto').trim();
+          const headers = parseCustomHeadersText(String(fd.get('custom_headers') || ''));
+
+          if (isEdit) {
+            if (submitBtn) submitBtn.disabled = true;
+            const payload = {
+              id: existingNode.id,
+              name: String(fd.get('name') || '').trim(),
+              upstream: String(fd.get('upstream') || '').trim(),
+              endpoint_url: endpointUrl,
+              weight,
+              thinking_dialect: dialectSel === 'auto' ? inferThinkingDialect(fd.get('upstream')) : dialectSel,
+              headers,
+            };
+            if (rawKey) payload.api_key = rawKey;
+            else if (existingNode.has_api_key) payload.api_key = '******';
+
+            const r = await api(`/admin/model-pool/${encodeURIComponent(existingNode.id)}`, {
+              method: 'PUT',
+              body: payload,
+            });
+            if (!r.ok) {
+              if (submitBtn) submitBtn.disabled = false;
+              toast(r.error || '保存模型修改失败', 'danger');
+              return;
+            }
+            closeModal();
+            toast(`已更新模型「${payload.name}」`);
+            void renderModels(view, toolsEl);
             return;
           }
-          const setPrimary = !isEdit && fd.get('set_as_primary') === '1';
-          if (setPrimary) {
-            const sw = await api('/admin/model-tiers', {
-              method: 'POST',
-              body: {
-                mapping: { [currentPrimaryId]: poolId },
-                primary_pool: poolId,
-              },
-            });
-            closeModal();
-            if (sw.ok) {
-              toast(`已登记并设为 ${currentPrimaryId} 主用节点`);
-            } else {
-              toast(`节点已保存，但绑定逻辑池失败：${sw.error || '请手动勾选绑定'}`, 'danger');
-            }
-          } else {
-            closeModal();
-            toast(isEdit ? `已更新节点 ${payload.name}` : `已登记候选节点 ${payload.name}`);
+
+          const manualRaw = String(fd.get('manual_models') || '');
+          const manualList = manualRaw
+            .split(/[,，\r\n]+/)
+            .map((s) => s.trim())
+            .filter(Boolean);
+          const wantedUpstreams = Array.from(new Set([...checkedModels, ...manualList]));
+          if (!wantedUpstreams.length) {
+            toast('请至少勾选 1 个模型或在手动输入框填写模型名', 'warn');
+            return;
           }
-          void renderModels(view, toolsEl);
+
+          if (submitBtn) submitBtn.disabled = true;
+          const usedIds = new Set(existingPoolIds);
+          const batchItems = wantedUpstreams.map((upName) => {
+            const genId = slugifyPoolId(upName, usedIds);
+            usedIds.add(genId);
+            const item = {
+              id: genId,
+              name: upName,
+              upstream: upName,
+              endpoint_url: endpointUrl,
+              weight,
+              thinking_dialect: dialectSel === 'auto' ? inferThinkingDialect(upName) : dialectSel,
+              headers,
+            };
+            if (rawKey) item.api_key = rawKey;
+            return item;
+          });
+
+          if (batchItems.length === 1) {
+            const singleRes = await api('/admin/model-pool', {
+              method: 'POST',
+              body: batchItems[0],
+            });
+            if (!singleRes.ok) {
+              if (submitBtn) submitBtn.disabled = false;
+              toast(singleRes.error || '接入模型失败', 'danger');
+              return;
+            }
+            closeModal();
+            toast(`已成功接入模型「${batchItems[0].name}」`);
+            void renderModels(view, toolsEl);
+            return;
+          }
+
+          const batchRes = await api('/admin/model-pool', {
+            method: 'POST',
+            body: { models: batchItems },
+          });
+          if (batchRes.ok) {
+            closeModal();
+            toast(`已批量接入 ${batchItems.length} 个模型`);
+            void renderModels(view, toolsEl);
+            return;
+          }
+
+          // 兼容单条写入路径：逐项提交确保零丢失
+          let okCount = 0;
+          let lastErr = batchRes.error || '';
+          for (const item of batchItems) {
+            const sr = await api('/admin/model-pool', { method: 'POST', body: item });
+            if (sr.ok) okCount += 1;
+            else lastErr = sr.error || lastErr;
+          }
+          if (submitBtn) submitBtn.disabled = false;
+          if (okCount > 0) {
+            closeModal();
+            toast(
+              okCount === batchItems.length
+                ? `已批量接入 ${okCount} 个模型`
+                : `已接入 ${okCount}/${batchItems.length} 个模型（部分提示：${lastErr}）`,
+            );
+            void renderModels(view, toolsEl);
+          } else {
+            toast(lastErr || '批量接入模型失败', 'danger');
+          }
         };
       },
     });
@@ -239,94 +573,130 @@ export async function renderModels(view, toolsEl) {
 
   if (toolsEl) {
     toolsEl.innerHTML = `
-      <button type="button" class="q-btn q-btn--primary q-btn--sm" id="btn-add-pool-model">+ 新增候选节点</button>
+      <button type="button" class="q-btn q-btn--primary q-btn--sm" id="btn-add-pool-model">+ 接入模型服务</button>
       <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="btn-models-refresh">刷新</button>
     `;
     toolsEl.querySelector('#btn-models-refresh').onclick = () => renderModels(view, toolsEl);
-    toolsEl.querySelector('#btn-add-pool-model').onclick = () => openPoolNodeModal(null);
+    toolsEl.querySelector('#btn-add-pool-model').onclick = () => openPoolNodeModal(null, null);
   }
 
-  const mRes = await api('/admin/model-tiers');
+  const [mRes, openRes] = await Promise.all([
+    api('/admin/model-tiers'),
+    api('/admin/open-services'),
+  ]);
+  if (!view.isConnected) return;
+
   const md = mRes.data || {};
   const primaryId = md.primary_id || 'dsh-default';
   const defaultChatModel = md.default_model || 'dsh-fast';
   const fastPtcDefault = md.fast_mode_ptc_default !== false;
   const autoThinkingUpgrade = Boolean(md.auto_thinking_upgrade);
   const pool = md.pool || [];
+  currentPool = pool;
   const tiers = Array.isArray(md.tiers) && md.tiers.length
     ? md.tiers
     : [
-        { id: 'dsh-fast', name: '渝电小信 · 极速模式', fallbackTier: 'dsh-default' },
-        { id: 'dsh-default', name: '渝电小信 · 思考模式' },
-        { id: 'dsh-vl', name: '渝电小信 · 多模态视觉池', fallbackTier: 'dsh-default' },
+        { id: 'dsh-fast', name: '极速对话池', fallbackTier: 'dsh-default' },
+        { id: 'dsh-default', name: '深度思考池' },
+        { id: 'dsh-vl', name: '视觉理解池', fallbackTier: 'dsh-default' },
       ];
-  currentPrimaryId = primaryId;
   existingPoolIds = new Set(pool.map((p) => p.id));
   const explicitRoutes = md.pool_routes || {};
   const effectiveRoutes = md.effective_routes || {};
-  const mapping = md.mapping || {};
-  const curPrimaryPool = mapping[primaryId] || (pool[0] && pool[0].id) || '';
-  const curBackupPool = md.backup_pool || '';
+
+  const openServices = Array.isArray(openRes.data?.services) ? openRes.data.services : [];
+  const decisionSvc = openServices.find((s) => s && s.id === 'decision') || null;
+  const decUrls = Array.isArray(decisionSvc?.urls) ? decisionSvc.urls : [];
+  const decUpstreamModel = String(decisionSvc?.upstream_model || '').trim();
+
+  // 自动反推当前已绑定的池内决策模型节点
+  const matchedDecisionPoolNode = (() => {
+    const boundNode = String(decisionSvc?.bound_pool_node || md.decision_pool_node || '').trim();
+    if (boundNode && existingPoolIds.has(boundNode)) return boundNode;
+    if (!decUrls.length) return '';
+    const firstUrl = String(decUrls[0] || '').replace(/\/+$/, '');
+    const byUrlAndModel = pool.find(
+      (p) =>
+        String(p.endpoint_url || p.base_url || '').replace(/\/+$/, '') === firstUrl &&
+        p.upstream === decUpstreamModel,
+    );
+    if (byUrlAndModel) return byUrlAndModel.id;
+    const byModelId = pool.find((p) => p.id === decUpstreamModel || p.upstream === decUpstreamModel);
+    return byModelId ? byModelId.id : '';
+  })();
+
+  const hasExternalDecision = Boolean(!matchedDecisionPoolNode && decUrls.length > 0);
+  const decisionTone =
+    decisionSvc?.status === 'online'
+      ? 'ok'
+      : decisionSvc?.status === 'unconfigured' || !decisionSvc
+        ? 'idle'
+        : 'danger';
+  const decisionStatusText =
+    decisionSvc?.status === 'online'
+      ? matchedDecisionPoolNode
+        ? `在线（已绑定 ${matchedDecisionPoolNode}）`
+        : '在线（独立决策服务）'
+      : decisionSvc?.status === 'unconfigured' || !decisionSvc
+        ? '未绑定决策小模型'
+        : '决策节点不可达';
 
   view.innerHTML = `
-    <section class="ops-section">
-      <div class="q-section-head">
-        <div>
-          <span class="q-section-title">极速 / 思考双档逻辑模型池与多节点负载均衡</span>
-          <span class="q-subtle" style="margin-left:8px;">当前工作台默认档位：<code>${esc(defaultChatModel)}</code></span>
-        </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="btn-probe-primary">一键在线拨测 (${esc(defaultChatModel)})</button>
-          <button type="button" class="q-btn q-btn--primary q-btn--sm" id="btn-swap-backup" ${!curBackupPool || curBackupPool === curPrimaryPool ? 'disabled' : ''}>
-            一键主备热切换
-          </button>
-        </div>
-      </div>
+    <div id="probe-result-slot"></div>
 
-      <div id="probe-result-slot"></div>
+    <form id="model-map-form" style="display:flex;flex-direction:column;gap:20px;">
+      <!-- 上半部分：系统模型路由设置（三大对话池实时分流占比 + 同页智能升档与并发加速） -->
+      <section class="ops-section" data-testid="ops-models-step-2">
+        <div class="q-section-head">
+          <div style="display:flex;flex-direction:column;gap:3px;">
+            <span class="q-section-title">系统模型设置（极速 / 思考 / 视觉三大对话池负载均衡）</span>
+            <span class="q-subtle">在每张卡片内勾选 1 个或多个模型即按权重自动分流负载均衡；任一节点超时异常时，网关自动将流量无感切换至池内其余健康节点。</span>
+          </div>
+          <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="btn-probe-primary">拨测默认对话池</button>
+        </div>
 
-      <form id="model-map-form" style="display:flex;flex-direction:column;gap:14px;">
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;">
+        <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;align-items:stretch;" class="ops-tier-grid">
           ${tiers
             .map((t) => {
               const tid = t.id;
+              const meta = TIER_DISPLAY_META[tid] || { title: t.name || tid, desc: '' };
               const explicitList = Array.isArray(explicitRoutes[tid]) ? explicitRoutes[tid] : [];
               const effList = Array.isArray(effectiveRoutes[tid]) ? effectiveRoutes[tid] : [];
               const checkedSet = new Set(explicitList.length ? explicitList : tid === primaryId ? effList : []);
-              const modeHint =
-                tid === 'dsh-fast'
-                  ? '工作台默认档：对混合推理节点自动注入关闭思考参数，首字秒回'
-                  : tid === 'dsh-default'
-                    ? '深度推理档：自动开启思维链推理，处理复杂长文审校与跨表规划'
-                    : '图像与扫描件多模态理解池';
-              const inheritedHint =
-                !explicitList.length && t.inherited_from
-                  ? `未单独勾选节点，当前自动回退复用 ${t.inherited_from}（按档位注入思考开关）`
-                  : `已绑定 ${effList.length} 个负载均衡节点`;
               return `
-                <div class="ops-card" style="display:flex;flex-direction:column;gap:10px;">
-                  <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-                    <div>
-                      <div style="display:flex;align-items:center;gap:6px;">
-                        <span style="font-weight:600;font-size:14.5px;color:var(--q-text-1);">${esc(t.name)}</span>
-                        ${tid === defaultChatModel ? '<span class="q-tag">默认档</span>' : ''}
+                <div class="ops-card" style="display:flex;flex-direction:column;gap:10px;height:100%;box-sizing:border-box;" data-tier-card="${esc(tid)}">
+                  <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">
+                    <div style="min-width:0;">
+                      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                        <span style="font-weight:600;font-size:14.5px;color:var(--q-text-1);">${esc(meta.title)}</span>
+                        ${tid === defaultChatModel ? '<span class="q-tag" data-tone="brand">默认档</span>' : ''}
                       </div>
-                      <code style="font-size:12px;color:var(--q-text-3);">${esc(tid)}</code>
+                      <code style="font-size:11.5px;color:var(--q-text-3);">${esc(tid)}</code>
                     </div>
-                    <button type="button" class="q-btn q-btn--ghost q-btn--sm" data-probe-tier="${esc(tid)}">拨测</button>
+                    <button type="button" class="q-btn q-btn--secondary q-btn--sm" data-probe-tier="${esc(tid)}">在线拨测</button>
                   </div>
-                  <div class="q-subtle">${esc(modeHint)}</div>
-                  <div class="q-subtle" style="font-size:12px;">${esc(inheritedHint)}</div>
-                  <div class="ops-org-list" style="max-height:168px;padding:6px 8px;">
+                  <div class="q-subtle" style="min-height:36px;">${esc(meta.desc)}</div>
+                  <div class="q-subtle" style="font-size:12px;font-weight:500;color:var(--q-brand-text);" data-tier-summary="${esc(tid)}"></div>
+                  <div class="ops-org-list" style="flex:1;max-height:196px;padding:6px 8px;">
                     ${pool
                       .map(
                         (p) => `
-                        <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 4px;cursor:pointer;font-size:13px;">
+                        <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 4px;cursor:pointer;font-size:13px;">
                           <span style="display:flex;align-items:center;gap:8px;min-width:0;">
-                            <input type="checkbox" data-tier-node="${esc(tid)}" value="${esc(p.id)}" ${checkedSet.has(p.id) ? 'checked' : ''} />
-                            <span class="q-nowrap" style="font-weight:500;">${esc(p.name)}</span>
+                            <input
+                              type="checkbox"
+                              data-tier-node="${esc(tid)}"
+                              data-node-weight="${esc(p.weight ?? 1)}"
+                              value="${esc(p.id)}"
+                              ${checkedSet.has(p.id) ? 'checked' : ''}
+                            />
+                            <span class="q-nowrap" style="font-weight:500;overflow:hidden;text-overflow:ellipsis;">${esc(p.name)}</span>
                           </span>
-                          <span class="q-subtle q-nowrap">权重 ${esc(p.weight ?? 1)}</span>
+                          <span
+                            class="q-subtle q-nowrap"
+                            style="font-variant-numeric:tabular-nums;"
+                            data-node-share="${esc(tid)}:${esc(p.id)}"
+                          >${esc(p.weight ?? 1)}</span>
                         </label>
                       `,
                       )
@@ -338,100 +708,155 @@ export async function renderModels(view, toolsEl) {
             .join('')}
         </div>
 
-        <div class="ops-card ops-card--subtle" style="display:flex;flex-direction:column;gap:12px;">
+        <!-- 同页智能升档判断小模型与多步工具并发加速 -->
+        <div class="ops-card ops-card--subtle" data-testid="ops-models-step-3" style="display:flex;flex-direction:column;gap:14px;">
           <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px;">
-            <label style="display:flex;align-items:flex-start;gap:10px;padding:10px 12px;border-radius:var(--q-r-md);background:var(--q-surface-0);border:1px solid var(--q-line);cursor:pointer;">
+            <label style="display:flex;align-items:flex-start;gap:10px;padding:14px 16px;border-radius:var(--q-r-md);background:var(--q-surface-0);border:1px solid var(--q-line);cursor:pointer;">
               <input type="checkbox" name="fast_mode_ptc_default" ${fastPtcDefault ? 'checked' : ''} style="margin-top:3px;" />
-              <div>
-                <div style="font-weight:600;font-size:13.5px;color:var(--q-text-1);">极速档默认开启并发工具加速（批量工具编排）</div>
-                <div class="q-subtle" style="font-size:12px;">开启后，极速模式在单轮沙箱脚本内串联多步工具调用，显著降低多轮往返时延</div>
+              <div style="display:flex;flex-direction:column;gap:4px;">
+                <div style="font-weight:600;font-size:14px;color:var(--q-text-1);">多步工具并发执行加速</div>
+                <div class="q-subtle" style="font-size:12.5px;line-height:1.55;">
+                  单轮自动合并连续工具调用，大幅缩短查资料、多表比对与生成文档的等待时间。
+                </div>
               </div>
             </label>
-            <label style="display:flex;align-items:flex-start;gap:10px;padding:10px 12px;border-radius:var(--q-r-md);background:var(--q-surface-0);border:1px solid var(--q-line);cursor:pointer;">
-              <input type="checkbox" name="auto_thinking_upgrade" ${autoThinkingUpgrade ? 'checked' : ''} style="margin-top:3px;" />
-              <div>
-                <div style="font-weight:600;font-size:13.5px;color:var(--q-text-1);">启用 decision System-One 前置自动升档</div>
-                <div class="q-subtle" style="font-size:12px;">当开放网关已配置健康 <code>decision</code> 节点时，200ms 超时内评估 <code>need_thinking &gt; 0.85</code> 自动转思考模式（超时或未配 0ms 直走极速档）</div>
+
+            <div style="display:flex;flex-direction:column;gap:10px;padding:14px 16px;border-radius:var(--q-r-md);background:var(--q-surface-0);border:1px solid var(--q-line);">
+              <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">
+                <label style="display:flex;align-items:flex-start;gap:10px;cursor:pointer;flex:1;">
+                  <input type="checkbox" name="auto_thinking_upgrade" id="chk-auto-thinking-upgrade" ${autoThinkingUpgrade ? 'checked' : ''} style="margin-top:3px;" />
+                  <div style="display:flex;flex-direction:column;gap:4px;">
+                    <div style="font-weight:600;font-size:14px;color:var(--q-text-1);">复杂问题自动升档至「深度思考池」</div>
+                    <div class="q-subtle" style="font-size:12.5px;line-height:1.55;">
+                      员工在默认极速档提问时，由轻量小模型在 200ms 内预判难度；遇复杂分析自动转入深度思考池，超时零阻塞直走极速池。
+                    </div>
+                  </div>
+                </label>
+                <span class="q-status q-nowrap" data-tone="${decisionTone}" data-testid="decision-svc-status">
+                  <i class="q-status__dot"></i>
+                  <span>${esc(decisionStatusText)}</span>
+                </span>
               </div>
-            </label>
+
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding-top:8px;border-top:1px solid var(--q-line);">
+                <span style="font-size:12.5px;font-weight:600;color:var(--q-text-2);white-space:nowrap;">智能升档判断小模型：</span>
+                <select
+                  class="q-input q-input--sm"
+                  name="decision_pool_node"
+                  id="decision-pool-node-sel"
+                  data-testid="decision-pool-node-select"
+                  style="flex:1;min-width:200px;"
+                >
+                  ${
+                    hasExternalDecision
+                      ? `<option value="__keep_external__" selected>保持当前独立决策服务 (${esc(decUrls[0])})</option>`
+                      : ''
+                  }
+                  <option value="" ${!matchedDecisionPoolNode && !hasExternalDecision ? 'selected' : ''}>— 选择已接入的轻量小模型 —</option>
+                  ${pool
+                    .map(
+                      (p) => `
+                    <option value="${esc(p.id)}" ${p.id === matchedDecisionPoolNode ? 'selected' : ''}>
+                      ${esc(p.name)} (${esc(p.upstream)})
+                    </option>
+                  `,
+                    )
+                    .join('')}
+                </select>
+                <button
+                  type="button"
+                  class="q-btn q-btn--secondary q-btn--sm"
+                  id="btn-probe-decision"
+                  data-testid="btn-probe-decision"
+                >
+                  测速决策模型
+                </button>
+              </div>
+            </div>
           </div>
 
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding-top:4px;border-top:1px solid var(--q-line);">
-            <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;flex:1;min-width:260px;">
-              <span style="font-weight:600;font-size:14px;">热备灾备节点：</span>
-              <select class="q-input" name="backup_pool" style="max-width:340px;">
-                <option value="">— 暂不指定热备节点 —</option>
-                ${pool
-                  .map(
-                    (p) => `
-                  <option value="${esc(p.id)}" ${p.id === curBackupPool ? 'selected' : ''}>
-                    ${esc(p.name)} (${esc(p.upstream)})
-                  </option>
-                `,
-                  )
-                  .join('')}
-              </select>
-              <span class="q-subtle">修改节点权重、思考方言或切换主备后立即在线生效。</span>
-            </div>
-            <button type="submit" class="q-btn q-btn--primary q-btn--md">保存模型池路由与策略</button>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding-top:4px;border-top:1px solid var(--q-line);">
+            <span class="q-subtle">保存后三大对话池权重分流与智能升档配置立即在线生效。</span>
+            <button type="submit" class="q-btn q-btn--primary q-btn--md" data-testid="btn-save-model-routes">
+              保存系统模型路由设置
+            </button>
           </div>
         </div>
-      </form>
-    </section>
+      </section>
+    </form>
 
-    <section class="ops-section">
+    <!-- 下半部分：已接入模型列表（单行一键测速 + 同地址快速补加模型） -->
+    <section class="ops-section" data-testid="ops-models-step-1">
       <div class="q-section-head">
-        <span class="q-section-title">候选推理节点池 (${pool.length})</span>
+        <div style="display:flex;flex-direction:column;gap:3px;">
+          <span class="q-section-title">已接入模型列表 (${pool.length})</span>
+          <span class="q-subtle">支持不绑对话池直接单行点击「测速」验证连通与响应耗时；点击「+ 同地址加模型」可复用同一接口地址快速多选补加模型。</span>
+        </div>
+        <button type="button" class="q-btn q-btn--primary q-btn--sm" id="btn-step1-add-node">+ 接入模型服务</button>
       </div>
       <div class="q-table-wrap">
-        <table class="q-table q-table--compact">
+        <table class="q-table q-table--compact" data-testid="ops-model-pool-table">
           <thead>
             <tr>
-              <th>展示名称</th>
-              <th>池内标识</th>
-              <th>真实上游模型名</th>
-              <th>思考开关方言</th>
-              <th>接口地址与鉴权头</th>
-              <th style="width:76px;">权重</th>
-              <th style="width:104px;">来源</th>
-              <th class="q-col-actions" style="width:152px;">操作</th>
+              <th>模型展示名称</th>
+              <th>真实模型编码</th>
+              <th>接口地址与鉴权</th>
+              <th>思考协议</th>
+              <th class="q-col-num" style="width:72px;">权重</th>
+              <th style="width:140px;">连通测速</th>
+              <th class="q-col-actions">操作</th>
             </tr>
           </thead>
           <tbody>
-            ${pool
-              .map((p) => {
-                const hdrKeys = Object.keys(p.headers || {});
-                const authBadges = [
-                  p.has_api_key ? 'Bearer' : '',
-                  ...hdrKeys.map((k) => `Header:${k}`),
-                ].filter(Boolean);
-                const dialectKey = String(p.thinking_dialect || 'none');
-                return `
-              <tr class="q-row">
-                <td style="font-weight:500;">${esc(p.name)}</td>
-                <td><code>${esc(p.id)}</code></td>
-                <td><code>${esc(p.upstream)}</code></td>
-                <td><span class="q-tag">${esc(DIALECT_LABELS[dialectKey] || dialectKey)}</span></td>
-                <td>
-                  <div class="q-subtle">${esc(p.endpoint_url || p.base_url || '默认网关上游')}</div>
-                  ${authBadges.length ? `<div class="q-subtle" style="font-size:11.5px;">鉴权：${esc(authBadges.join(' · '))}</div>` : ''}
-                </td>
-                <td><span class="q-tag">${esc(p.weight ?? 1)}</span></td>
-                <td><span class="q-tag">${p.source === 'env' ? '系统预置' : '管理台添加'}</span></td>
-                <td class="q-col-actions">
-                  ${
-                    p.source !== 'env'
-                      ? `<div class="q-actions">
-                          <button type="button" class="q-btn q-btn--secondary q-btn--sm" data-edit-pool="${esc(p.id)}">编辑</button>
-                          <button type="button" class="q-btn q-btn--danger q-btn--sm" data-del-pool="${esc(p.id)}">移除</button>
-                        </div>`
-                      : ''
-                  }
-                </td>
-              </tr>
-            `;
-              })
-              .join('')}
+            ${
+              pool.length
+                ? pool
+                    .map((p) => {
+                      const hdrKeys = Object.keys(p.headers || {});
+                      const authBadges = [
+                        p.has_api_key ? 'API Key' : '',
+                        ...hdrKeys.map((k) => `Header:${k}`),
+                      ].filter(Boolean);
+                      const dialectKey = String(p.thinking_dialect || 'none');
+                      const epText = p.endpoint_url || p.base_url || '';
+                      return `
+                    <tr class="q-row">
+                      <td class="q-nowrap">
+                        <div style="font-weight:600;color:var(--q-text-1);">${esc(p.name)}</div>
+                        <div class="q-subtle" style="font-size:11.5px;"><code>${esc(p.id)}</code> · ${p.source === 'env' ? '预置' : '管理台接入'}</div>
+                      </td>
+                      <td style="max-width:210px;word-break:break-all;"><code>${esc(p.upstream)}</code></td>
+                      <td style="min-width:190px;">
+                        <div class="q-subtle" style="font-family:var(--q-font-mono);font-size:12px;">${esc(epText || '默认网关上游')}</div>
+                        ${authBadges.length ? `<div class="q-subtle" style="font-size:11.5px;">鉴权：${esc(authBadges.join(' · '))}</div>` : ''}
+                      </td>
+                      <td class="q-nowrap"><span class="q-tag">${esc(DIALECT_LABELS[dialectKey] || dialectKey)}</span></td>
+                      <td class="q-col-num"><strong>${esc(p.weight ?? 1)}</strong></td>
+                      <td class="q-nowrap">
+                        <span class="q-subtle" style="font-size:12px;font-variant-numeric:tabular-nums;" data-node-probe-slot="${esc(p.id)}">点击右侧测速</span>
+                      </td>
+                      <td class="q-col-actions">
+                        <div class="q-actions">
+                          <button type="button" class="q-btn q-btn--secondary q-btn--sm" data-probe-node="${esc(p.id)}">测速</button>
+                          ${
+                            epText
+                              ? `<button type="button" class="q-btn q-btn--secondary q-btn--sm" data-clone-endpoint="${esc(p.id)}">+ 同地址加模型</button>`
+                              : ''
+                          }
+                          ${
+                            p.source !== 'env'
+                              ? `<button type="button" class="q-btn q-btn--ghost q-btn--sm" data-edit-pool="${esc(p.id)}">编辑</button>
+                                 <button type="button" class="q-btn q-btn--danger q-btn--sm" data-del-pool="${esc(p.id)}">删除</button>`
+                              : ''
+                          }
+                        </div>
+                      </td>
+                    </tr>
+                  `;
+                    })
+                    .join('')
+                : `<tr><td colspan="7" class="q-subtle" style="text-align:center;padding:24px;">暂无已接入模型，请点击右上角「+ 接入模型服务」一键获取并多选添加。</td></tr>`
+            }
           </tbody>
         </table>
       </div>
@@ -439,8 +864,56 @@ export async function renderModels(view, toolsEl) {
   `;
 
   const poolMap = new Map(pool.map((p) => [p.id, p]));
-  const primaryDisplay = poolMap.get(curPrimaryPool)?.name || curPrimaryPool;
-  const backupDisplay = poolMap.get(curBackupPool)?.name || curBackupPool;
+
+  // 实时计算并展示每张对话池卡片内勾选节点的流量分流百分比（如 70% / 30%）
+  const refreshTierShares = (tid) => {
+    const boxes = Array.from(view.querySelectorAll(`input[data-tier-node="${tid}"]`));
+    const checkedBoxes = boxes.filter((cb) => cb.checked);
+    const totalWeight = checkedBoxes.reduce(
+      (acc, cb) => acc + Math.max(1, Number(cb.getAttribute('data-node-weight') || 1)),
+      0,
+    );
+
+    boxes.forEach((cb) => {
+      const nid = cb.value;
+      const w = Math.max(1, Number(cb.getAttribute('data-node-weight') || 1));
+      const shareEl = view.querySelector(`[data-node-share="${tid}:${nid}"]`);
+      if (!shareEl) return;
+      if (cb.checked && totalWeight > 0) {
+        const pct = Math.round((w / totalWeight) * 100);
+        shareEl.textContent = `权重 ${w} · ${pct}%`;
+        shareEl.style.color = 'var(--q-brand-text)';
+        shareEl.style.fontWeight = '600';
+      } else {
+        shareEl.textContent = `权重 ${w}`;
+        shareEl.style.color = '';
+        shareEl.style.fontWeight = '';
+      }
+    });
+
+    const summaryEl = view.querySelector(`[data-tier-summary="${tid}"]`);
+    if (summaryEl) {
+      if (checkedBoxes.length > 0) {
+        summaryEl.textContent =
+          checkedBoxes.length > 1
+            ? `已启用 ${checkedBoxes.length} 个模型按权重分流（自动故障转移）`
+            : `已绑定 1 个模型直连响应`;
+      } else if (tid !== primaryId) {
+        summaryEl.textContent = '未单独勾选，自动复用「深度思考池」模型';
+      } else {
+        summaryEl.textContent = '请至少勾选 1 个模型';
+      }
+    }
+  };
+
+  for (const t of tiers) {
+    refreshTierShares(t.id);
+    view.querySelectorAll(`input[data-tier-node="${t.id}"]`).forEach((cb) => {
+      cb.addEventListener('change', () => refreshTierShares(t.id));
+    });
+  }
+
+  view.querySelector('#btn-step1-add-node')?.addEventListener('click', () => openPoolNodeModal(null, null));
 
   view.querySelector('#model-map-form')?.addEventListener('submit', async (ev) => {
     ev.preventDefault();
@@ -451,70 +924,167 @@ export async function renderModels(view, toolsEl) {
       poolRoutes[t.id] = checked;
     }
     if (!poolRoutes[primaryId] || poolRoutes[primaryId].length === 0) {
-      toast(`思考主力池 ${primaryId} 至少需勾选 1 个上游节点`, 'warn');
+      toast('「深度思考池」至少需要勾选 1 个已接入模型', 'warn');
       return;
     }
+    const autoUpgradeChecked = Boolean(ev.target.querySelector('input[name="auto_thinking_upgrade"]')?.checked);
+    const selectedDecisionNode = String(ev.target.querySelector('#decision-pool-node-sel')?.value || '').trim();
+    if (autoUpgradeChecked && !selectedDecisionNode) {
+      toast('开启「复杂问题自动升档」时，请在同卡片下拉框选择智能升档判断小模型', 'warn');
+      return;
+    }
+
     if (subBtn) subBtn.disabled = true;
-    const fd = new FormData(ev.target);
-    const nextBackup = String(fd.get('backup_pool') || '').trim();
+
+    // 同步绑定或清空开放网关 decision 快速决策服务节点（由服务端直接复制节点鉴权凭据或网关路由）
+    if (selectedDecisionNode && selectedDecisionNode !== '__keep_external__') {
+      const picked = poolMap.get(selectedDecisionNode);
+      if (picked) {
+        const nodeEp = String(picked.endpoint_url || picked.base_url || '').trim();
+        const decRes = await api('/admin/open-services', {
+          method: 'POST',
+          body: {
+            id: 'decision',
+            bind_pool_node: picked.id,
+            ...(nodeEp ? { urls: [nodeEp] } : {}),
+            adapter: 'openai_structured',
+            upstream_model: nodeEp ? picked.upstream : picked.id,
+            health_path: '/models',
+          },
+        });
+        if (!decRes.ok) {
+          if (subBtn) subBtn.disabled = false;
+          toast(decRes.error || '绑定智能升档决策小模型失败', 'danger');
+          return;
+        }
+      }
+    } else if (!selectedDecisionNode && matchedDecisionPoolNode) {
+      const decClear = await api('/admin/open-services', {
+        method: 'POST',
+        body: {
+          id: 'decision',
+          bind_pool_node: '',
+          urls: [],
+          adapter: 'system_one',
+          upstream_model: '',
+          health_path: '/healthz',
+        },
+      });
+      if (!decClear.ok) {
+        if (subBtn) subBtn.disabled = false;
+        toast(decClear.error || '解绑智能升档决策小模型失败', 'danger');
+        return;
+      }
+    }
+
     const r = await api('/admin/model-tiers', {
       method: 'POST',
       body: {
         pool_routes: poolRoutes,
         primary_pool: poolRoutes[primaryId][0],
-        backup_pool: nextBackup,
         fast_mode_ptc_default: Boolean(ev.target.querySelector('input[name="fast_mode_ptc_default"]')?.checked),
-        auto_thinking_upgrade: Boolean(ev.target.querySelector('input[name="auto_thinking_upgrade"]')?.checked),
+        auto_thinking_upgrade: autoUpgradeChecked,
       },
     });
     if (subBtn) subBtn.disabled = false;
     if (r.ok) {
-      toast('极速/思考两档模型路由与自动升档策略已保存生效');
+      toast('系统模型路由与智能升档配置已保存生效');
       void renderModels(view, toolsEl);
     } else {
-      toast(r.error || '保存模型池配置失败', 'danger');
+      toast(r.error || '保存系统模型设置失败', 'danger');
     }
   });
 
-  view.querySelector('#btn-swap-backup')?.addEventListener('click', async () => {
-    const ok = await confirmModal({
-      title: '执行一键主备热切换？',
-      body: `将立即把思考主力池流量从「${primaryDisplay}」切换至热备节点「${backupDisplay}」，在线员工无感知无缝衔接。`,
-      confirmText: '确认热切换',
-    });
-    if (!ok) return;
-    const r = await api('/admin/model-swap', { method: 'POST', body: {} });
-    if (r.ok) {
-      const nextName = poolMap.get(r.data.primary_pool)?.name || r.data.primary_pool;
-      toast(`已完成热切换：当前主用为「${nextName}」`);
-      void renderModels(view, toolsEl);
-    } else {
-      toast(r.error || '主备热切换失败', 'danger');
-    }
-  });
-
-  const runProbeTier = async (tierId, triggerBtn) => {
+  const runProbeTier = async (tierId, triggerBtn, labelText = tierId) => {
     if (triggerBtn) triggerBtn.disabled = true;
     const slot = view.querySelector('#probe-result-slot');
-    slot.innerHTML = `<div class="q-notice">正在向逻辑模型池 <code>${esc(tierId)}</code> 发送真实对话拨测请求…</div>`;
+    slot.innerHTML = `<div class="q-notice">正在拨测 <b>${esc(labelText)}</b> 连通性与首字耗时…</div>`;
     const r = await api(`/admin/model-test/${encodeURIComponent(tierId)}`, { noCache: true });
     if (triggerBtn) triggerBtn.disabled = false;
     const d = r.data || {};
     if (r.ok && d.ok) {
-      slot.innerHTML = `<div class="q-notice">逻辑池 <code>${esc(tierId)}</code> 在线拨测通过（耗时 ${esc(d.ms)} ms · 命中上游 ${esc(d.upstream)}）：${esc(d.snippet || 'ok')}</div>`;
+      slot.innerHTML = `<div class="q-notice" style="color:var(--q-brand-text);">${CHECK_SVG}<b>${esc(labelText)}</b> 拨测通过（耗时 ${esc(d.ms)} ms · 命中模型 ${esc(d.upstream)}）：${esc(d.snippet || 'ok')}</div>`;
     } else {
-      slot.innerHTML = `<div class="q-notice" data-tone="danger">逻辑池 <code>${esc(tierId)}</code> 在线拨测异常：${esc(d.error || r.error || '上游无响应')}</div>`;
+      slot.innerHTML = `<div class="q-notice" data-tone="danger"><b>${esc(labelText)}</b> 拨测异常：${esc(d.error || r.error || '上游无响应')}</div>`;
     }
   };
 
   view.querySelector('#btn-probe-primary')?.addEventListener('click', (ev) => {
-    void runProbeTier(defaultChatModel, ev.currentTarget);
+    const meta = TIER_DISPLAY_META[defaultChatModel];
+    void runProbeTier(defaultChatModel, ev.currentTarget, (meta && meta.title) || defaultChatModel);
   });
 
   view.querySelectorAll('[data-probe-tier]').forEach((btn) => {
     btn.onclick = () => {
       const tid = btn.getAttribute('data-probe-tier') || primaryId;
-      void runProbeTier(tid, btn);
+      const meta = TIER_DISPLAY_META[tid];
+      void runProbeTier(tid, btn, (meta && meta.title) || tid);
+    };
+  });
+
+  view.querySelector('#btn-probe-decision')?.addEventListener('click', async (ev) => {
+    const btn = ev.currentTarget;
+    const selVal = String(view.querySelector('#decision-pool-node-sel')?.value || '').trim();
+    const slot = view.querySelector('#probe-result-slot');
+    if (!selVal) {
+      toast('请先在下拉框中选择一个轻量小模型', 'warn');
+      return;
+    }
+    if (selVal === '__keep_external__' && decUrls[0]) {
+      btn.disabled = true;
+      slot.innerHTML = `<div class="q-notice">正在拨测独立决策服务连通性…</div>`;
+      const pr = await api('/admin/open-services/probe', {
+        method: 'POST',
+        body: {
+          id: 'decision',
+          url: decUrls[0],
+          adapter: decisionSvc?.adapter || 'system_one',
+          health_path: decisionSvc?.health_path || '/healthz',
+          auth_token: decisionSvc?.has_auth_token ? '******' : '',
+        },
+      });
+      btn.disabled = false;
+      const pd = pr.data || {};
+      if (pr.ok && pd.ok) {
+        slot.innerHTML = `<div class="q-notice" style="color:var(--q-brand-text);">${CHECK_SVG}独立决策服务连通正常（HTTP ${esc(pd.status_code)} · ${esc(pd.ms)} ms）</div>`;
+      } else {
+        slot.innerHTML = `<div class="q-notice" data-tone="danger">独立决策服务不可达：${esc(pd.diagnosis_zh || pr.error || '连接失败')}</div>`;
+      }
+      return;
+    }
+    const nodeName = poolMap.get(selVal)?.name || selVal;
+    await runProbeTier(selVal, btn, `智能升档小模型（${nodeName}）`);
+  });
+
+  // 单行直接测速（无需先绑定对话池即可原地显示耗时或报错原因）
+  view.querySelectorAll('[data-probe-node]').forEach((btn) => {
+    btn.onclick = async () => {
+      const nid = btn.getAttribute('data-probe-node');
+      if (!nid) return;
+      const rowSlot = view.querySelector(`[data-node-probe-slot="${nid}"]`);
+      btn.disabled = true;
+      if (rowSlot) {
+        rowSlot.textContent = '测速中…';
+        rowSlot.style.color = 'var(--q-text-2)';
+      }
+      const r = await api(`/admin/model-test/${encodeURIComponent(nid)}`, { noCache: true });
+      btn.disabled = false;
+      const d = r.data || {};
+      if (!rowSlot) return;
+      if (r.ok && d.ok) {
+        rowSlot.innerHTML = `<span style="color:var(--q-brand-text);font-weight:600;">${CHECK_SVG}${esc(d.ms)} ms</span>`;
+      } else {
+        const errTxt = String(d.error || r.error || '连接失败');
+        rowSlot.innerHTML = `<span style="color:var(--q-danger);font-weight:500;" title="${esc(errTxt)}">${esc(errTxt.slice(0, 26))}</span>`;
+      }
+    };
+  });
+
+  view.querySelectorAll('[data-clone-endpoint]').forEach((btn) => {
+    btn.onclick = () => {
+      const id = btn.getAttribute('data-clone-endpoint');
+      const found = poolMap.get(id);
+      if (found) openPoolNodeModal(null, found);
     };
   });
 
@@ -522,25 +1092,26 @@ export async function renderModels(view, toolsEl) {
     btn.onclick = () => {
       const id = btn.getAttribute('data-edit-pool');
       const found = poolMap.get(id);
-      if (found) openPoolNodeModal(found);
+      if (found) openPoolNodeModal(found, null);
     };
   });
 
   view.querySelectorAll('[data-del-pool]').forEach((btn) => {
     btn.onclick = async () => {
       const id = btn.getAttribute('data-del-pool');
+      const found = poolMap.get(id);
       const ok = await confirmModal({
-        title: `移除候选节点「${id}」？`,
-        confirmText: '确认移除',
+        title: `删除已接入模型「${found?.name || id}」？`,
+        confirmText: '确认删除',
         tone: 'danger',
       });
       if (!ok) return;
       const r = await api(`/admin/model-pool/${encodeURIComponent(id)}`, { method: 'DELETE' });
       if (r.ok) {
-        toast(`已移除候选节点 ${id}`);
+        toast(`已删除模型 ${found?.name || id}`);
         void renderModels(view, toolsEl);
       } else {
-        toast(r.error || '移除失败', 'danger');
+        toast(r.error || '删除失败', 'danger');
       }
     };
   });

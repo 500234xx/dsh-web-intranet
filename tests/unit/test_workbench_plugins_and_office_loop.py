@@ -350,19 +350,23 @@ def test_community_bundles_jupyterhub_subpath_and_intranet_purification(tmp_path
     assert 'replace(/^\\/user\\/[^/]+/,"")' in u_idx
     assert "t.protocol===`https:`||t.protocol===`wss:`?`wss:`:`ws:`" in u_idx
     assert "location.origin+_jhp" in u_idx
-    assert cb._INTRANET_SANITIZE_REV >= 8
+    assert cb._INTRANET_SANITIZE_REV >= 14
     subprocess.run(["node", "--check", str(u_dir / "lib" / "index.js")], check=True)
     subprocess.run(["node", "--check", str(u_dir / "lib" / "client.js")], check=True)
 
-    # 1b. 验证 OOXML w:docGrid/@w:charSpace (1/4096 pt vs twips 204.8x) 原生快照缩放往返与 4 套排版引擎步长加法修复
+    # 1b. 验证 OOXML w:docGrid/@w:charSpace 原生快照缩放往返、4 套排版引擎步长加法修复，以及 .xlsx 单元格留白与缺省列宽自适应
     u_worker_path = u_dir / "artifacts" / "unit-content-worker.mjs"
     u_gw_path = u_dir / "artifacts" / "gateway.cjs"
     rm_files = sorted((u_dir / "artifacts" / "render-machine" / "assets").glob("index-*.js"))
     wc_files = sorted((u_dir / "artifacts" / "worker-chunks").glob("chunk-*.mjs"))
     assert rm_files and wc_files
+    assert "{t:2,b:3,l:6,r:6}" in u_es
+    assert "{t:2,b:3,l:6,r:6}" in rm_files[0].read_text("utf-8")
+    assert "DEFAULT_PADDING_DATA = { t: 2, b: 3, l: 6, r: 6 }" in u_gw_path.read_text("utf-8")
     for ex_path in (u_worker_path, u_gw_path):
         ex_src = ex_path.read_text("utf-8")
         assert "__scaleNativeDocSnapshotCharSpace" in ex_src
+        assert "__autoFitImportedWorkbookColumns" in ex_src
         assert "1 / __DOCX_CHARSPACE_TWIPS_PER_4096PT" in ex_src
         assert "snapshot && snapshot.snapshot && snapshot.snapshot.doc" in ex_src
         subprocess.run(["node", "--check", str(ex_path)], check=True)
@@ -373,6 +377,8 @@ def test_community_bundles_jupyterhub_subpath_and_intranet_purification(tmp_path
             art_txt = artifact_js.read_text("utf-8")
             assert "charSpaceApply *= defaultTabStop" not in art_txt
             assert "&&(i=e),i*=t,i}" not in art_txt
+            assert "{t:0,b:2,l:2,r:2}" not in art_txt
+            assert "DEFAULT_PADDING_DATA = {\n      t: 0," not in art_txt
 
     worker_src = u_worker_path.read_text("utf-8")
     cut_idx = worker_src.index("// src/workers/unit-content/entry.ts")
@@ -471,6 +477,52 @@ for (const fn of [getCharSpaceApply, {es_fn_name}]) {{
   assert.equal(fn(-50, 21.33, 2, 1), 1);
   assert.equal(fn(4 / 3, 21.33, 1, 1), 21.33);
 }}
+
+// 验证 .xlsx 导入期缺省列宽自适应：合并单元格横幅不污染首列宽度、缺省列按内容拓宽、显式列宽保持不变
+await exch.exportToBuffer(
+  {{
+    id: "wb-autofit-1",
+    rev: 1,
+    name: "巡检计划.xlsx",
+    appVersion: "0.6.2",
+    locale: "zhCN",
+    styles: {{}},
+    sheetOrder: ["sheet-01"],
+    sheets: {{
+      "sheet-01": {{
+        id: "sheet-01",
+        name: "巡检台账",
+        rowCount: 20,
+        columnCount: 8,
+        defaultColumnWidth: 73,
+        defaultRowHeight: 24,
+        mergeData: [{{ startRow: 0, endRow: 0, startColumn: 0, endColumn: 4 }}],
+        columnData: {{ 4: {{ w: 150 }} }},
+        rowData: {{}},
+        cellData: {{
+          0: {{ 0: {{ v: "2026年度全公司骨干通信光缆与调度自动化专项巡检总台账（跨列合并标题不应撑宽首列）" }} }},
+          1: {{ 0: {{ v: "序号" }}, 1: {{ v: "任务名称" }}, 2: {{ v: "电压等级" }}, 3: {{ v: "负责班组" }}, 4: {{ v: "备注" }} }},
+          2: {{ 0: {{ v: 1 }}, 1: {{ v: "骨干光缆年度巡检与隐患排查计划" }}, 2: {{ v: 220 }}, 3: {{ v: "通信运维一班" }}, 4: {{ v: "按计划推进" }} }},
+        }},
+      }},
+    }},
+    resources: [],
+  }},
+  {{ type: core.UniverInstanceType.UNIVER_SHEET, format: "xlsx" }}
+);
+const nativeWbPayload = capturedExport;
+globalThis.__mockBinding.exchangeImportToSnapshot = async () => nativeWbPayload;
+const importedSheetMem = await exch.importBuffer(Buffer.from("PK"), {{
+  type: core.UniverInstanceType.UNIVER_SHEET,
+  fileName: "巡检计划.xlsx",
+}});
+const shOut = importedSheetMem.sheets["sheet-01"];
+assert.equal(shOut.defaultColumnWidth, 88);
+assert.equal(shOut.columnData[0].w, 80);
+assert.ok(shOut.columnData[1].w >= 220);
+assert.equal(shOut.columnData[2].w, 82);
+assert.equal(shOut.columnData[3].w, 112);
+assert.equal(shOut.columnData[4].w, 150);
 """,
         encoding="utf-8",
     )
@@ -3248,5 +3300,272 @@ exit 0
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_frontend_table_cell_alignment_and_zero_flex_on_table_cells():
+    """回归门禁：全平台前端表格严禁在 <th>/<td> 上直接挂载 display:flex，表头与单元格对齐类一致，且样式版本已同步更新。"""
+    ui_src_dirs = [
+        REPO_ROOT / "deploy/instance/ui-kit/src",
+        REPO_ROOT / "deploy/instance/plugins/dsh-web-library/src",
+        REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src",
+        REPO_ROOT / "deploy/instance/plugins/dsh-web-nav/src",
+        REPO_ROOT / "deploy/instance/plugins/dsh-web-browser-sidebar/src",
+        REPO_ROOT / "deploy/platform/app/ops_ui",
+    ]
+    inline_cell_flex_re = re.compile(
+        r"<(?:th|td)\b[^>]*?(?:style\s*=\s*(?:\"[^\"]*display\s*:\s*(?:inline-)?flex|{{[^}]*display\s*:\s*['\"](?:inline-)?flex))",
+        re.IGNORECASE | re.DOTALL,
+    )
+    css_cell_flex_re = re.compile(
+        r"(?:^|[},])\s*(?:\.q-table\s+)?(?:th|td)\s*\{[^}]*display\s*:\s*(?:inline-)?flex",
+        re.IGNORECASE | re.MULTILINE,
+    )
+
+    for root in ui_src_dirs:
+        for fp in sorted(root.rglob("*")):
+            if not fp.is_file() or fp.suffix not in {".js", ".jsx", ".css", ".html"}:
+                continue
+            txt = fp.read_text("utf-8")
+            assert not inline_cell_flex_re.search(txt), f"禁止在 <th>/<td> 上直接设置 flex: {fp}"
+            if fp.suffix == ".css":
+                assert not css_cell_flex_re.search(txt), f"禁止在 CSS th/td 规则上设置 flex: {fp}"
+
+    # 1. @dsh-web/ui 版本号与表格对齐样式令牌门禁
+    ui_utils = (REPO_ROOT / "deploy/instance/ui-kit/src/utils.js").read_text("utf-8")
+    ver_m = re.search(r"QINGHENG_STYLE_VERSION\s*=\s*'(\d+)'", ui_utils)
+    assert ver_m and int(ver_m.group(1)) >= 7
+
+    built_css = (REPO_ROOT / "deploy/instance/ui-kit/dist/qingheng.css").read_text("utf-8")
+    ops_qingheng_css = (REPO_ROOT / "deploy/platform/app/ops_ui/qingheng.css").read_text("utf-8")
+    assert built_css == ops_qingheng_css
+    for required_rule in (
+        ".q-table th.q-col-num",
+        ".q-table td.q-col-num",
+        ".q-table th.q-col-center",
+        ".q-table td.q-col-center",
+        ".q-table th.q-col-check",
+        ".q-table td.q-col-check",
+        ".q-table tfoot td",
+        '.q-table input[type="checkbox"]',
+        '.q-prose table:not(.q-table) th:not([align]):not([style*="text-align"])',
+        '.q-tag[data-tone="brand"]',
+    ):
+        assert required_rule in built_css, f"qingheng.css 缺失关键表格对齐规则: {required_rule}"
+
+    # 2. 工作台内置插件表格、会议纪要状态保持、分屏标签与菜单去重门禁
+    doc_table_jsx = (
+        REPO_ROOT / "deploy/instance/plugins/dsh-web-library/src/list/DocTable.jsx"
+    ).read_text("utf-8")
+    assert "key: 'size_bytes'" in doc_table_jsx and "align: 'right'" in doc_table_jsx
+    assert "key: 'askFolder'" not in doc_table_jsx and "key: 'subfolder'" not in doc_table_jsx
+    assert "key: 'open'" not in doc_table_jsx and "key: 'cite'" not in doc_table_jsx
+    lib_page_jsx = (
+        REPO_ROOT / "deploy/instance/plugins/dsh-web-library/src/LibraryPage.jsx"
+    ).read_text("utf-8")
+    assert "align: 'right'" in lib_page_jsx
+    minutes_jsx = (
+        REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/composer/MeetingMinutesDrawer.jsx"
+    ).read_text("utf-8")
+    assert "if (!props.open) return null;" not in minutes_jsx
+    assert 'data-testid="minutes-reset-btn"' in minutes_jsx
+    assert 'title="记录会议"' in minutes_jsx
+    assert "已归档音频原件" in minutes_jsx
+    assert "minutes-push-supervision-btn" not in minutes_jsx
+    assert "quickVoiceState" not in minutes_jsx
+    equip_jsx = (
+        REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/composer/EquipmentBar.jsx"
+    ).read_text("utf-8")
+    assert "w < 460 ? 'tight'" in equip_jsx
+    assert 'data-testid="composer-model-mode-pill"' in equip_jsx
+    assert 'data-testid="composer-model-mode-menu"' in equip_jsx
+    assert "快速获取答案与日常办公" in equip_jsx and "擅长复杂推理与深度分析" in equip_jsx
+    for scene_tid in (
+        "composer-scene-writing-btn",
+        "composer-scene-ppt-btn",
+        "composer-scene-data-btn",
+        "composer-scene-minutes-btn",
+    ):
+        assert scene_tid in equip_jsx
+    assert 'data-testid="composer-more-btn"' in equip_jsx
+    assert 'data-testid="composer-voice-btn"' in equip_jsx
+    assert 'data-testid="dictation-finish-btn"' in equip_jsx
+    assert "dsh-sgcc-sso-auth-btn" in equip_jsx
+    host_cleanup = (
+        REPO_ROOT / "deploy/instance/plugins/dsh-web-nav/src/hostCleanupCss.js"
+    ).read_text("utf-8")
+    assert '[data-chat-group-part="response"] table:not(.q-table)' in host_cleanup
+    assert "#dsh-sgcc-sso-auth-btn" in host_cleanup
+    nav_client_jsx = (
+        REPO_ROOT / "deploy/instance/plugins/dsh-web-nav/src/client.jsx"
+    ).read_text("utf-8")
+    assert "installInspectModeSsoGuard" in nav_client_jsx and "dsh-sgcc-sso" in nav_client_jsx
+    hero_jsx = (
+        REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/hero/HeroPresetGrid.jsx"
+    ).read_text("utf-8")
+    assert "只读巡检视图 · 成员" in hero_jsx
+    cat_drawer_jsx = (
+        REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/toolbox/CatalogItemDrawer.jsx"
+    ).read_text("utf-8")
+    assert "<details" in cat_drawer_jsx and "查看技能底层执行说明（SKILL.md）" in cat_drawer_jsx
+    toolbox_jsx = (
+        REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/toolbox/ToolboxPage.jsx"
+    ).read_text("utf-8")
+    assert "activePubRequests" in toolbox_jsx and 'data-testid="toolbox-tab-guide"' in toolbox_jsx
+    assert "开放接口手册" in toolbox_jsx and "内网离线软件源" in toolbox_jsx and "扩展包离线自测与脚手架" in toolbox_jsx
+    fb_modal = (
+        REPO_ROOT / "deploy/instance/plugins/dsh-web-nav/src/FeedbackModal.jsx"
+    ).read_text("utf-8")
+    assert "description=" not in fb_modal and 'desc="您提交的问题反馈与管理员处理回复将在此处集中展示。"' in fb_modal
+
+    # 2b. 纯底座边界门禁：前端插件与管理台零督办/审计垂直场景硬编码耦合
+    for fe_root in (
+        REPO_ROOT / "deploy/instance/plugins",
+        REPO_ROOT / "deploy/instance/ui-kit/src",
+        REPO_ROOT / "deploy/platform/app/ops_ui",
+    ):
+        for p in fe_root.rglob("*"):
+            if not p.is_file() or p.suffix not in {".js", ".jsx", ".mjs", ".css", ".html"}:
+                continue
+            if "node_modules" in p.parts:
+                continue
+            txt = p.read_text("utf-8")
+            for forbidden_biz in ("supervision", "督办", "项目审计", "数字化审计"):
+                assert forbidden_biz not in txt, f"{p} 残留业务耦合字样: {forbidden_biz}"
+
+    # 3. /ops 管理台缓存指纹、暗色粘性列背景同步、Excel 预检、Cherry/Dify 模型接入与关键列对齐门禁
+    ops_html = (REPO_ROOT / "deploy/platform/app/ops_ui/index.html").read_text("utf-8")
+    assert "ops-assets/qingheng.css?v=20261207d" in ops_html
+    assert "ops-assets/ops.css?v=20261207d" in ops_html
+    assert "ops-assets/core.js?v=20261207d" in ops_html
+
+    ops_css = (REPO_ROOT / "deploy/platform/app/ops_ui/ops.css").read_text("utf-8")
+    assert (
+        ".ops-main .q-table td.q-col-actions" in ops_css
+        and ".ops-card--subtle .q-table td.q-col-actions" in ops_css
+    )
+    for retired_sel in (
+        "ops-card-pair",
+        "ops-split-layout",
+        "ops-tree-panel",
+        "ops-tree-head",
+        "ops-tree-row",
+        "ops-tree-toggle",
+        "ops-tree-label",
+        "ops-tree-count",
+    ):
+        assert retired_sel not in ops_css, f"ops.css 残留已退役组织树孤立选择器: {retired_sel}"
+
+    ext_js = (REPO_ROOT / "deploy/platform/app/ops_ui/panels/external.js").read_text("utf-8")
+    assert "width:264px;min-width:252px;" in ext_js
+    assert '<th class="q-col-actions">节点治理</th>' in ext_js
+    assert 'data-testid="ops-native-services-table"' in ext_js
+    assert 'data-testid="ak-scope-presets"' in ext_js
+    assert "打开服务中心（接口手册）" not in ext_js
+
+    models_js = (REPO_ROOT / "deploy/platform/app/ops_ui/panels/models.js").read_text("utf-8")
+    assert 'data-testid="provider-preset-bar"' in models_js
+    assert 'data-testid="discovered-models-checklist"' in models_js
+    assert 'data-testid="decision-pool-node-select"' in models_js
+    assert "bind_pool_node" in models_js
+    assert "data-probe-node=" in models_js and "data-clone-endpoint=" in models_js
+    assert "inferThinkingDialect" in models_js
+    assert "btn-swap-backup" not in models_js and 'name="backup_pool"' not in models_js
+
+    cat_js = (REPO_ROOT / "deploy/platform/app/ops_ui/panels/catalog.js").read_text("utf-8")
+    assert "needCatalog" in cat_js and "needMirrors" in cat_js
+    assert "@deepseek-ai/dsh-agent-preset" not in cat_js
+
+    ov_js = (REPO_ROOT / "deploy/platform/app/ops_ui/panels/overview.js").read_text("utf-8")
+    assert ov_js.count('class="q-col-num"') >= 20
+
+    users_js = (REPO_ROOT / "deploy/platform/app/ops_ui/panels/users.js").read_text("utf-8")
+    assert '<th class="q-col-check">' in users_js and '<td class="q-col-check">' in users_js
+    assert 'data-testid="excel-perm-dryrun"' in users_js and "fd.append('dry_run', '1')" in users_js
+
+
+def test_open_gateway_decision_bind_pool_node_env_and_secret_credentials(monkeypatch):
+    """回归门禁：decision 绑定池内轻量模型同时兼容 env 预置模型（走 model-gateway/v1）与控制台带密钥/自定义头模型（服务端无损复制鉴权）。"""
+    from sqlalchemy import create_engine
+    from sqlalchemy.pool import StaticPool
+
+    from app.foundation import ConfigStore
+    from app.open_gateway import OpenCapabilityRegistry, _assemble_catalog_snapshot
+
+    monkeypatch.setenv(
+        "LLM_MODELS",
+        json.dumps([{"id": "doubao-seed-2-0-mini", "name": "豆包极速小模型", "upstream": "ep-mini-001"}]),
+    )
+    monkeypatch.setenv("DSH_MODEL_GATEWAY_URL", "http://model-gateway:4000")
+    monkeypatch.delenv("DSH_LLM_GATEWAY_URL", raising=False)
+
+    eng = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    cfg = ConfigStore(eng)
+    cfg.ensure()
+    cfg.set(
+        "admin",
+        "model_pool",
+        json.dumps(
+            [
+                {
+                    "id": "qwen3-mini-ark",
+                    "name": "千问3轻量节点",
+                    "upstream": "Qwen3-4B-Instruct",
+                    "endpoint_url": "http://10.88.12.9:8000/v1",
+                    "api_key": "sk-secret-pool-key",
+                    "headers": {"X-App-Key": "intranet-secret-hdr"},
+                }
+            ]
+        ),
+    )
+
+    reg = OpenCapabilityRegistry(eng)
+    reg.ensure()
+
+    # 1. 绑定 env 预置模型（无 endpoint_url -> 自动指向 model-gateway/v1 且 upstream_model = node.id）
+    saved_env = reg.upsert_service(
+        "admin",
+        {"id": "decision", "bind_pool_node": "doubao-seed-2-0-mini", "adapter": "openai_structured"},
+    )
+    assert saved_env["urls"] == ["http://model-gateway:4000/v1"]
+    assert saved_env["upstream_model"] == "doubao-seed-2-0-mini"
+    assert saved_env["adapter"] == "openai_structured"
+    assert saved_env["health_path"] == "/models"
+    assert saved_env["bound_pool_node"] == "doubao-seed-2-0-mini"
+    assert saved_env["auth_token"] == ""
+
+    snap = _assemble_catalog_snapshot(
+        reg,
+        reg.list_definitions(),
+        {},
+        public_origin="https://dsh.example",
+        include_node_details=True,
+    )
+    dec_snap = next(s for s in snap if s["id"] == "decision")
+    assert dec_snap["bound_pool_node"] == "doubao-seed-2-0-mini"
+
+    # 2. 绑定管理台添加的带密钥与自定义 Header 节点 -> 服务端无损复制真实凭据，不丢失密钥
+    saved_console = reg.upsert_service(
+        "admin",
+        {"id": "decision", "bind_pool_node": "qwen3-mini-ark", "adapter": "openai_structured"},
+    )
+    assert saved_console["urls"] == ["http://10.88.12.9:8000/v1"]
+    assert saved_console["upstream_model"] == "Qwen3-4B-Instruct"
+    assert saved_console["auth_token"] == "sk-secret-pool-key"
+    assert saved_console["headers"] == {"X-App-Key": "intranet-secret-hdr"}
+    assert saved_console["bound_pool_node"] == "qwen3-mini-ark"
+    assert saved_console["health_path"] == "/models"
+
+    # 3. 切换为外部独立 System-One 服务或清空时自动清除 bound_pool_node
+    saved_ext = reg.upsert_service(
+        "admin",
+        {"id": "decision", "urls": ["http://10.88.99.2:8090"], "adapter": "system_one"},
+    )
+    assert saved_ext["bound_pool_node"] == ""
+    assert saved_ext["adapter"] == "system_one"
+
 
 

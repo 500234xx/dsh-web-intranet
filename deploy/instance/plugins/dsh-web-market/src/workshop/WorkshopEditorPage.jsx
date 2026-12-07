@@ -100,6 +100,8 @@ def main():
     ws.append(["检查项", "核对结果", "备注"])
     ws.append(["数据处理运行环境", "正常就绪", "支持表格统计与文档生成"])
     ws.append(["传入参数", " ".join(args) if args else "默认自检模式", "可直接读写 Word / Excel / PDF"])
+    for col_letter, width in (("A", 22), ("B", 24), ("C", 34)):
+        ws.column_dimensions[col_letter].width = width
     out_name = "技能试运行核查表.xlsx"
     wb.save(os.path.join(out_dir, out_name))
     print("脚本已在隔离沙箱中执行完成")

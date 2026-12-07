@@ -29,6 +29,23 @@ html body[data-ds-dark-theme] {
 [data-dsh-composer-toolbar="true"] input[type="file"] {
   display: none !important;
 }
+/* 隐藏内网统一认证在底栏的常驻文字胶囊（保留 React 实例与登录弹窗挂载，统一由「更多 → 内网统一认证」唤起） */
+#dsh-sgcc-sso-auth-btn,
+[data-testid="composer-sgcc-sso-btn"] {
+  position: absolute !important;
+  width: 0 !important;
+  height: 0 !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border: 0 !important;
+  overflow: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  clip: rect(0 0 0 0) !important;
+}
+[data-dsh-composer-right="true"] {
+  gap: 8px !important;
+}
 [data-composer-card] :is(div, footer, section):has([data-testid="composer-equipment-bar"]):not(:has([contenteditable="true"])):not(:has([role="textbox"])):not(:has(textarea)) {
   display: flex !important;
   flex-wrap: nowrap !important;
@@ -919,6 +936,37 @@ html[data-dsh-inspect-mode="true"] button[aria-label*="Terminal" i] {
   color: var(--q-brand-text);
 }
 
+/* 对话回答与宿主 Markdown 表格统一对齐基线（消除浏览器默认 th 居中偏斜、表头竖排折行与数字错位，保留显式 align） */
+[data-chat-group-part="response"] table:not(.q-table),
+[class*="_markdown"] table:not(.q-table),
+[class*="_prose"] table:not(.q-table) {
+  border-collapse: collapse;
+  border-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
+[data-chat-group-part="response"] table:not(.q-table) th,
+[data-chat-group-part="response"] table:not(.q-table) td,
+[class*="_markdown"] table:not(.q-table) th,
+[class*="_markdown"] table:not(.q-table) td,
+[class*="_prose"] table:not(.q-table) th,
+[class*="_prose"] table:not(.q-table) td {
+  vertical-align: middle;
+  box-sizing: border-box;
+}
+[data-chat-group-part="response"] table:not(.q-table) th:not([align]):not([style*="text-align"]),
+[data-chat-group-part="response"] table:not(.q-table) td:not([align]):not([style*="text-align"]),
+[class*="_markdown"] table:not(.q-table) th:not([align]):not([style*="text-align"]),
+[class*="_markdown"] table:not(.q-table) td:not([align]):not([style*="text-align"]),
+[class*="_prose"] table:not(.q-table) th:not([align]):not([style*="text-align"]),
+[class*="_prose"] table:not(.q-table) td:not([align]):not([style*="text-align"]) {
+  text-align: left;
+}
+[data-chat-group-part="response"] table:not(.q-table) th,
+[class*="_markdown"] table:not(.q-table) th,
+[class*="_prose"] table:not(.q-table) th {
+  white-space: nowrap;
+}
+
 button:disabled,
 button[aria-disabled="true"],
 [role="button"][aria-disabled="true"] {
@@ -981,12 +1029,20 @@ function installWorkspaceSubtitleScrubber() {
   else document.addEventListener('DOMContentLoaded', attach, { once: true });
 }
 
+const HOST_CLEANUP_VER = '3';
+
 export function ensureHostCleanupStyles() {
   if (typeof document === 'undefined') return;
   installWorkspaceSubtitleScrubber();
-  if (document.getElementById('dsh-web-nav-cleanup-css')) return;
-  const style = document.createElement('style');
-  style.id = 'dsh-web-nav-cleanup-css';
-  style.textContent = HOST_CLEANUP_CSS;
-  document.head.appendChild(style);
+  let style = document.getElementById('dsh-web-nav-cleanup-css');
+  if (!style) {
+    style = document.createElement('style');
+    style.id = 'dsh-web-nav-cleanup-css';
+    style.dataset.ver = HOST_CLEANUP_VER;
+    style.textContent = HOST_CLEANUP_CSS;
+    document.head.appendChild(style);
+  } else if (style.dataset.ver !== HOST_CLEANUP_VER) {
+    style.dataset.ver = HOST_CLEANUP_VER;
+    style.textContent = HOST_CLEANUP_CSS;
+  }
 }

@@ -61,8 +61,19 @@ export function DocTable({
           title: '所在文件夹',
           priority: '2',
           width: '188px',
+          maxWidth: '188px',
           render: (row) => (
-            <span className="q-muted q-nowrap" title={row.parentPath || '根目录'}>
+            <span
+              className="q-muted q-nowrap"
+              style={{
+                display: 'inline-block',
+                maxWidth: '164px',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                verticalAlign: 'middle',
+              }}
+              title={row.parentPath || '根目录'}
+            >
               {row.parentPath || '根目录'}
             </span>
           ),
@@ -71,29 +82,30 @@ export function DocTable({
     {
       key: 'size_bytes',
       title: '大小',
+      align: 'right',
       priority: '3',
-      width: '96px',
+      width: '108px',
       render: (row) => (
-        <span className="q-subtle">{row.is_folder ? '—' : formatBytes(row.size_bytes)}</span>
+        <span className="q-subtle q-nowrap">{row.is_folder ? '—' : formatBytes(row.size_bytes)}</span>
       ),
     },
     {
       key: 'updated_at',
       title: '最近更新',
+      className: 'q-nowrap',
       priority: '2',
-      width: '136px',
-      render: (row) => <span className="q-subtle">{fmtTime(row.updated_at)}</span>,
+      width: '148px',
+      render: (row) => <span className="q-subtle q-nowrap">{fmtTime(row.updated_at)}</span>,
     },
     {
       key: 'actions',
       title: '操作',
       isActions: true,
       alwaysShowActions: true,
-      width: '200px',
       render: (row) => {
         if (row.is_folder) {
           return (
-            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <div className="q-actions">
               {onCiteFolder ? (
                 <Button
                   size="sm"
@@ -125,22 +137,6 @@ export function DocTable({
                   </button>
                 }
                 items={[
-                  ...(onCiteFolder
-                    ? [
-                        {
-                          key: 'askFolder',
-                          icon: 'message',
-                          label: '基于本目录提问',
-                          onClick: () => onCiteFolder(row),
-                        },
-                      ]
-                    : []),
-                  {
-                    key: 'subfolder',
-                    icon: 'plus',
-                    label: '新建子文件夹',
-                    onClick: () => onNewSubfolder(row.relPath),
-                  },
                   {
                     key: 'move',
                     icon: 'folder',
@@ -172,15 +168,8 @@ export function DocTable({
         const isOfd = lowerExt === '.ofd';
         const isLegacyOffice =
           lowerExt === '.doc' || lowerExt === '.xls' || lowerExt === '.ppt';
-        const isPptx = lowerExt === '.pptx';
-        const isUniverEditable =
-          lowerExt === '.univer' ||
-          lowerExt === '.xlsx' ||
-          lowerExt === '.csv' ||
-          lowerExt === '.tsv' ||
-          lowerExt === '.docx';
         return (
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <div className="q-actions">
             <Button
               size="sm"
               variant="ghost"
@@ -212,20 +201,6 @@ export function DocTable({
                 </button>
               }
               items={[
-                {
-                  key: 'open',
-                  icon: 'fileText',
-                  label: isOfd
-                    ? '在侧栏保真预览（电子公文/发票）'
-                    : isUniverEditable
-                      ? '在线编辑（修改自动保存）'
-                      : isPptx
-                        ? '逐页高清版式预览'
-                        : isLegacyOffice
-                          ? '只读高保真预览（原件零篡改）'
-                          : '打开预览',
-                  onClick: () => (isOfd && onPreviewOfd ? onPreviewOfd(row) : onOpenRow(row)),
-                },
                 ...(isLegacyOffice && onConvertLegacyFile
                   ? [
                       {
@@ -236,12 +211,6 @@ export function DocTable({
                       },
                     ]
                   : []),
-                {
-                  key: 'cite',
-                  icon: 'message',
-                  label: '在对话中引用',
-                  onClick: () => onCiteFile(row),
-                },
                 {
                   key: 'draft',
                   icon: 'penLine',
