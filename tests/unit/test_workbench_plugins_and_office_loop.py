@@ -1025,10 +1025,14 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
     assert "@showin2333/dsh-plugin-share-image" not in {
         x["item"] for x in client.get("/api/catalog", headers=bob_brw).json()["items"]
     }
+    assert client.delete("/api/admin/catalog/dsh-univer-office", headers=adm_brw).status_code == 400
     assert (
         client.delete("/api/admin/catalog/%40showin2333/dsh-plugin-share-image", headers=adm_brw).status_code
-        == 400
+        == 200
     )
+    assert "@showin2333/dsh-plugin-share-image" not in {
+        x["item"] for x in client.get("/api/catalog", headers=alice_brw).json()["items"]
+    }
 
 
 @pytest.mark.linux_only

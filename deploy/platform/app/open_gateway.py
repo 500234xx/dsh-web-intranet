@@ -1379,6 +1379,18 @@ class OpenCapabilityRegistry:
         self._sync_catalog_plugin_row(actor, res)
         return res
 
+    def set_expose_as_plugin(self, actor: str, service_id: str, expose: bool) -> bool:
+        """同步开关开放服务的目录 MCP 投影状态（不重刷目录以免下架时双向递归）。"""
+        sid = str(service_id or "").strip().lower()
+        if not sid:
+            return False
+        overrides = self._load_overrides()
+        if sid not in overrides:
+            return False
+        overrides[sid]["expose_as_plugin"] = bool(expose)
+        self._save_overrides(actor or "admin", overrides)
+        return True
+
     def _sync_catalog_plugin_row(self, actor: str, defn: dict) -> None:
         """将勾选 expose_as_plugin 的开放服务自动投射为 CatalogStore 一等公民 MCP 连接器（open-svc-<id>）。"""
         sid = str(defn.get("id") or "").strip().lower()
@@ -3907,7 +3919,39 @@ def register_open_gateway_routes(
         _record_open_audit(caller, sid, sub or "root", ok=resp.status_code < 400)
         return resp
 
-    def _compute_service_refs() -> dict[str, list[dict[str, str]]]:
+    app.state.open_gateway_unexpose_mcp = lambda sid, actor="admin": registry.set_expose_as_plugin(actor, sid, False)
+
+    def _collect_linked_catalog_items() -> dict[str, list[dict[str, str]]]:
+        linked: dict[str, list[dict[str, str]]] = {}
+        try:
+            cat_store = CatalogStore(engine)
+            cat_store.ensure()
+            all_rows = cat_store.list_all()
+        except Exception:
+            all_rows = []
+        seen: set[tuple[str, str]] = set()
+        for it in all_rows:
+            item_id = str(it.get("item") or "").strip()
+            if not item_id:
+                continue
+            reqs = list(it.get("required_services") or [])
+            for sid in reqs:
+                clean_sid = str(sid or "").strip().lower()
+                if not clean_sid or (clean_sid, item_id) in seen:
+                    continue
+                seen.add((clean_sid, item_id))
+                linked.setdefault(clean_sid, []).append(
+                    {
+                        "item": item_id,
+                        "title": str(it.get("title") or item_id),
+                        "category": str(it.get("category") or "skill"),
+                    }
+                )
+        return linked
+
+    def _compute_service_refs(
+        linked_by_svc: dict[str, list[dict[str, str]]] | None = None,
+    ) -> dict[str, list[dict[str, str]]]:
         snap_t = model_tiers_snapshot_fn()
         sys1_c = (
             snap_t.get("system_one_router")
@@ -3923,6 +3967,21 @@ def register_open_gateway_routes(
             slot_bindings=bindings_list,
             open_services=defs,
         )
+        linked_map = linked_by_svc if linked_by_svc is not None else _collect_linked_catalog_items()
+        for defn in defs:
+            sid = str(defn.get("id") or "").strip().lower()
+            if not sid or defn.get("builtin"):
+                continue
+            for c_item in linked_map.get(sid, []):
+                if c_item["item"] == f"open-svc-{sid}":
+                    continue
+                s_refs.setdefault(sid, []).append(
+                    {
+                        "kind": "catalog_item",
+                        "id": c_item["item"],
+                        "label": f"能力目录「{c_item['title']}」",
+                    }
+                )
         return s_refs
 
     async def ops_list_open_services(request: Request):
@@ -3937,13 +3996,16 @@ def register_open_gateway_routes(
             default_internal_token=service_token,
             force_refresh=force_ref,
         )
-        cats, bindings, s_refs = await asyncio.gather(
+        cats, bindings, linked_map = await asyncio.gather(
             asyncio.to_thread(registry.list_categories),
             asyncio.to_thread(cap_bindings.list_bindings),
-            asyncio.to_thread(_compute_service_refs),
+            asyncio.to_thread(_collect_linked_catalog_items),
         )
+        s_refs = await asyncio.to_thread(_compute_service_refs, linked_map)
         for item in snap:
-            item["referenced_by"] = s_refs.get(item["id"], [])
+            sid = item["id"]
+            item["referenced_by"] = s_refs.get(sid, [])
+            item["linked_capabilities"] = linked_map.get(sid, [])
         return {
             "ok": True,
             "public_origin": public_origin,

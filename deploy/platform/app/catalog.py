@@ -299,6 +299,114 @@ def sanitize_skill_frontmatter(skill_md: str, item_id: str, description: str = "
 
 BUILTIN_WORKBENCH_PLUGINS = load_workbench_plugins_from_manifest()
 RETIRED_BUILTIN_IDS = retired_builtin_ids()
+CORE_FOUNDATION_CATALOG_IDS: frozenset[str] = frozenset(
+    {"preset-standard", "dsh-univer-office", "skill-platform-help"}
+)
+DELETED_BUILTINS_CONFIG_KEY = "catalog_deleted_builtins"
+DEFAULT_BUILTIN_REQUIRED_SERVICES: dict[str, list[str]] = {
+    "skill-audio-minutes": ["speech"],
+    "skill-multimodal-studio": ["speech", "vision", "decision", "image", "embedding"],
+    "skill-pdf-toolkit": ["doc"],
+    "dsh-univer-office": ["doc"],
+}
+_VALID_SVC_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
+_DANGEROUS_STDIO_ENV_KEYS: frozenset[str] = frozenset(
+    {
+        "LD_PRELOAD",
+        "LD_LIBRARY_PATH",
+        "NODE_OPTIONS",
+        "PYTHONPATH",
+        "PYTHONSTARTUP",
+        "BASH_ENV",
+        "ENV",
+    }
+)
+
+
+def _normalize_required_services(raw_val) -> list[str]:
+    """清洗并去重能力条目声明依赖的 HTTP 基础引擎 / 服务标识列表。"""
+    if not isinstance(raw_val, list):
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in raw_val[:20]:
+        sid = str(item or "").strip().lower()
+        if sid and sid not in seen and _VALID_SVC_ID_RE.match(sid):
+            seen.add(sid)
+            out.append(sid)
+    return out
+
+
+def _resolve_item_required_services(item_id: str, spec: dict) -> list[str]:
+    """解析能力条目当前生效的依赖服务 ID 列表（显式声明优先，其次 open-svc 关联或内置默认）。"""
+    sp = spec if isinstance(spec, dict) else {}
+    if "required_services" in sp and isinstance(sp.get("required_services"), list):
+        return _normalize_required_services(sp.get("required_services"))
+    svc_id = str(sp.get("service_id") or "").strip().lower()
+    if svc_id and _VALID_SVC_ID_RE.match(svc_id):
+        return [svc_id]
+    if str(item_id or "").startswith("open-svc-"):
+        inferred = str(item_id).removeprefix("open-svc-").strip().lower()
+        if _VALID_SVC_ID_RE.match(inferred):
+            return [inferred]
+    return list(DEFAULT_BUILTIN_REQUIRED_SERVICES.get(str(item_id or "").strip(), []))
+
+
+def _normalize_stdio_mcp(raw_body: dict, prev_mcp: dict | None = None) -> dict:
+    """按行业标准 MCP stdio (command/args/env) 校验并构建持久化载荷，继承 ****** 掩码密钥。"""
+    prev = prev_mcp if isinstance(prev_mcp, dict) else {}
+    cmd = str(raw_body.get("command") if "command" in raw_body else (prev.get("command") or "")).strip()
+    if not cmd or len(cmd) > 120 or ".." in cmd or re.search(r"[\r\n\x00;|&$`<>]", cmd):
+        raise ValueError("stdio 命令格式非法：必须为 1~120 字符可执行名或安全路径，禁止换行及 Shell 元字符")
+
+    if "args" in raw_body:
+        raw_args = raw_body.get("args")
+        if raw_args is None:
+            args_list: list[str] = []
+        elif isinstance(raw_args, list):
+            args_list = []
+            for a in raw_args[:32]:
+                sa = str(a if a is not None else "")
+                if any(ch in sa for ch in ("\r", "\n", "\x00")):
+                    raise ValueError("stdio 参数不得包含换行或空字符")
+                if sa != "":
+                    args_list.append(sa[:300])
+        else:
+            raise ValueError("stdio 参数列表 args 必须为字符串数组")
+    else:
+        args_list = [str(x)[:300] for x in (prev.get("args") or []) if str(x) != ""][:32]
+
+    prev_env = prev.get("env") if isinstance(prev.get("env"), dict) else {}
+    clean_env: dict[str, str] = {}
+    if "env" in raw_body:
+        raw_env = raw_body.get("env")
+        if isinstance(raw_env, dict):
+            for k, v in list(raw_env.items())[:40]:
+                sk = str(k or "").strip()
+                if not sk:
+                    continue
+                if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", sk):
+                    raise ValueError(f"环境变量名 {sk} 格式非法")
+                if sk.upper() in _DANGEROUS_STDIO_ENV_KEYS:
+                    raise ValueError(f"安全策略禁止设置环境变量 {sk}")
+                sv = str(v if v is not None else "")[:2000]
+                if any(ch in sv for ch in ("\r", "\n", "\x00")):
+                    raise ValueError(f"环境变量 {sk} 值不得包含换行或空字符")
+                if sv == "******" and sk in prev_env:
+                    clean_env[sk] = str(prev_env[sk])[:2000]
+                elif sv != "******":
+                    clean_env[sk] = sv
+    else:
+        clean_env = {str(k): str(v) for k, v in prev_env.items()}
+
+    cwd = str(raw_body.get("cwd") or prev.get("cwd") or "/home/dsh/工作空间").strip()[:240]
+    return {
+        "transport": "stdio",
+        "command": cmd,
+        "args": args_list,
+        **({"env": clean_env} if clean_env else {}),
+        **({"cwd": cwd} if cwd else {}),
+    }
 
 
 class CatalogStore:
@@ -454,15 +562,59 @@ class CatalogStore:
         except Exception:
             pass
 
+    def _load_deleted_builtins(self) -> set[str]:
+        raw = ConfigStore(self.engine).get_all().get(DELETED_BUILTINS_CONFIG_KEY) or "[]"
+        try:
+            arr = json.loads(raw)
+        except Exception:
+            arr = []
+        if not isinstance(arr, list):
+            return set()
+        return {
+            str(x).strip()
+            for x in arr
+            if str(x or "").strip() and str(x).strip() not in CORE_FOUNDATION_CATALOG_IDS
+        }
+
+    def _mark_builtin_deleted(self, actor: str, item_id: str) -> None:
+        sid = str(item_id or "").strip()
+        if not sid or sid in CORE_FOUNDATION_CATALOG_IDS:
+            return
+        cur = self._load_deleted_builtins()
+        if sid in cur:
+            return
+        cur.add(sid)
+        ConfigStore(self.engine).set(
+            actor or "admin",
+            DELETED_BUILTINS_CONFIG_KEY,
+            json.dumps(sorted(cur), ensure_ascii=False),
+        )
+
+    def _unmark_builtin_deleted(self, actor: str, item_id: str) -> None:
+        sid = str(item_id or "").strip()
+        if not sid:
+            return
+        cur = self._load_deleted_builtins()
+        if sid not in cur:
+            return
+        cur.discard(sid)
+        ConfigStore(self.engine).set(
+            actor or "admin",
+            DELETED_BUILTINS_CONFIG_KEY,
+            json.dumps(sorted(cur), ensure_ascii=False),
+        )
+
     def seed_builtins(self) -> None:
         self.ensure()
         now = now_iso()
         manifest_plugins = load_workbench_plugins_from_manifest()
-        retired_ids = sorted(retired_builtin_ids())
+        retired_ids = retired_builtin_ids()
+        deleted_builtins = self._load_deleted_builtins() - CORE_FOUNDATION_CATALOG_IDS
+        prune_ids = sorted(set(retired_ids) | deleted_builtins)
         with self.engine.begin() as conn:
-            if retired_ids:
-                ph = ", ".join(f":ret_{i}" for i in range(len(retired_ids)))
-                ret_params = {f"ret_{i}": rid for i, rid in enumerate(retired_ids)}
+            if prune_ids:
+                ph = ", ".join(f":ret_{i}" for i in range(len(prune_ids)))
+                ret_params = {f"ret_{i}": rid for i, rid in enumerate(prune_ids)}
                 conn.execute(text(f"DELETE FROM user_capability_grants WHERE item_id IN ({ph})"), ret_params)
                 conn.execute(text(f"DELETE FROM user_enables WHERE item IN ({ph})"), ret_params)
                 conn.execute(text(f"DELETE FROM catalog_items WHERE item IN ({ph})"), ret_params)
@@ -477,6 +629,8 @@ class CatalogStore:
             promoted_default_on: list[str] = []
 
             for b in BUILTIN_DIGITAL_EMPLOYEES:
+                if b["item"] in deleted_builtins:
+                    continue
                 emp_def_on = 1 if b.get("default_enabled", True) else 0
                 conn.execute(
                     text(
@@ -504,6 +658,8 @@ class CatalogStore:
                     },
                 )
             for sk in BUILTIN_GENERAL_SKILLS:
+                if sk["item"] in deleted_builtins:
+                    continue
                 sk_spec = {
                     "version": sk["version"],
                     "skill_md": sk["skill_md"],
@@ -535,6 +691,8 @@ class CatalogStore:
                     },
                 )
             for mc in BUILTIN_GENERAL_MCPS:
+                if mc["item"] in deleted_builtins:
+                    continue
                 mc_spec = mc.get("spec") or {"version": mc["version"], "mcp": mc["mcp"]}
                 conn.execute(
                     text(
@@ -563,6 +721,8 @@ class CatalogStore:
                 )
             default_reg = os.environ.get("DSH_NPM_REGISTRY", "http://verdaccio:4873").rstrip("/")
             for pl in manifest_plugins:
+                if pl["item"] in deleted_builtins:
+                    continue
                 pl_spec = {
                     "version": pl["version"],
                     "npm_name": pl.get("npm_name") or pl["item"],
@@ -600,6 +760,8 @@ class CatalogStore:
                 *BUILTIN_GENERAL_MCPS,
                 *manifest_plugins,
             ):
+                if entry["item"] in deleted_builtins:
+                    continue
                 if entry.get("default_enabled") and entry["item"] in previously_off_builtins:
                     promoted_default_on.append(entry["item"])
             if promoted_default_on:
@@ -642,6 +804,8 @@ class CatalogStore:
             "owner_contact": str(getattr(r, "owner_contact", "") or ""),
             "featured": bool(getattr(r, "featured", False)),
             "ptc_enabled": ptc_val,
+            "core_protected": str(r.item) in CORE_FOUNDATION_CATALOG_IDS,
+            "required_services": _resolve_item_required_services(str(r.item), spec),
             "spec": spec,
             "source": r.source or "admin",
             "created_by": r.created_by or "",
@@ -990,6 +1154,7 @@ class CatalogStore:
                     text("DELETE FROM user_enables WHERE item = :item AND state = 'disabled'"),
                     {"item": item},
                 )
+        self._unmark_builtin_deleted(actor, item)
         return self.get_item(item)
 
     def update_acl(
@@ -1010,6 +1175,7 @@ class CatalogStore:
         owner_contact: str | None = None,
         featured: bool | None = None,
         ptc_enabled: bool | None = None,
+        required_services: list[str] | None = None,
     ) -> dict | None:
         cur = self.get_item(item)
         if not cur:
@@ -1034,6 +1200,8 @@ class CatalogStore:
         next_spec = dict(cur.get("spec") or {})
         if cur["category"] == "preset" and ptc_enabled is not None:
             next_spec["ptc_enabled"] = next_ptc
+        if required_services is not None:
+            next_spec["required_services"] = _normalize_required_services(required_services)
         with self.engine.begin() as conn:
             conn.execute(
                 text(
@@ -1834,6 +2002,12 @@ def _mask_catalog_item_for_browser(row: dict) -> dict:
             mcp_copy = dict(sp_copy["mcp"])
             if isinstance(mcp_copy.get("headers"), dict):
                 mcp_copy["headers"] = _mask_catalog_mcp_headers(mcp_copy["headers"])
+            if isinstance(mcp_copy.get("env"), dict):
+                mcp_copy["env"] = {
+                    str(ek): ("******" if (str(ev or "") and _is_secret_env_key(str(ek))) else str(ev or ""))
+                    for ek, ev in mcp_copy["env"].items()
+                    if str(ek or "").strip()
+                }
             sp_copy["mcp"] = mcp_copy
             changed = True
         if isinstance(sp_copy.get("runtime_config"), dict):
@@ -3276,18 +3450,8 @@ def register_catalog_routes(
                     if isinstance(body.get("keep_files"), list):
                         keep_set = {str(p or "").strip() for p in body["keep_files"] if str(p or "").strip()}
                         files = [f for f in files if f.get("path") in keep_set]
-                if "files" in body:
-                    try:
-                        files = _normalize_inline_skill_files(body.get("files"))
-                    except ValueError as exc:
-                        return _err(400, str(exc))
-                else:
-                    files = list(prev_spec.get("files") or [])
-                    if isinstance(body.get("keep_files"), list):
-                        keep_set = {str(p or "").strip() for p in body["keep_files"] if str(p or "").strip()}
-                        files = [f for f in files if f.get("path") in keep_set]
             if not skill_md:
-                return _err(400, "请填写技能规范正文或上传包含 SKILL.md 的技能包（.md / .zip / .tgz）")
+                return _err(400, "请填写技能规范正文或上传包含 SKILL.md 的技能包（.zip / .md）")
             if not desc:
                 desc = extract_skill_summary(skill_md, title)
             skill_md = sanitize_skill_frontmatter(skill_md, item_id, desc or title)
@@ -3303,12 +3467,15 @@ def register_catalog_routes(
             if req_transport in ("http", "sse"):
                 req_transport = "streamable-http"
             if req_transport == "stdio":
-                if not existing or prev_mcp.get("transport") != "stdio":
-                    return _err(400, "在线可视化新建仅开放受控远程 HTTP 连接器；本地 stdio 或容器一体包请走导入标准包 (.tgz)")
+                replace_spec = True
+                try:
+                    stdio_mcp = _normalize_stdio_mcp(body, prev_mcp=prev_mcp)
+                except ValueError as exc:
+                    return _err(400, str(exc))
                 spec_payload = {
-                    **prev_spec,
+                    **({k: v for k, v in prev_spec.items() if k in ("service_id", "tool_names", "auto_bind_standard")}),
                     "version": version,
-                    "mcp": dict(prev_mcp),
+                    "mcp": stdio_mcp,
                 }
             elif req_transport == "streamable-http":
                 replace_spec = not bool(prev_spec.get("managedService"))
@@ -3323,7 +3490,7 @@ def register_catalog_routes(
                     else dict(prev_headers)
                 )
                 spec_payload = {
-                    **({k: v for k, v in prev_spec.items() if k in ("managedService", "managedGatewayPrefix")}),
+                    **({k: v for k, v in prev_spec.items() if k in ("managedService", "managedGatewayPrefix", "service_id", "tool_names", "auto_bind_standard")}),
                     "version": version,
                     "mcp": {
                         "transport": "streamable-http",
@@ -3335,6 +3502,11 @@ def register_catalog_routes(
                 return _err(400, f"不支持的连接器协议: {req_transport}")
             if not desc:
                 desc = f"{title}扩展工具连接服务"
+
+        if "required_services" in body:
+            spec_payload["required_services"] = _normalize_required_services(body.get("required_services"))
+        elif "required_services" in prev_spec and isinstance(prev_spec.get("required_services"), list):
+            spec_payload["required_services"] = _normalize_required_services(prev_spec.get("required_services"))
 
         saved = catalog.upsert_item(
             actor,
@@ -4536,6 +4708,7 @@ def register_catalog_routes(
                 owner_contact=body.get("owner_contact") if "owner_contact" in body else None,
                 featured=body.get("featured") if "featured" in body else None,
                 ptc_enabled=body.get("ptc_enabled") if "ptc_enabled" in body else None,
+                required_services=body.get("required_services") if "required_services" in body else None,
             )
         except ValueError as exc:
             return _err(400, str(exc))
@@ -4563,6 +4736,50 @@ def register_catalog_routes(
         )
         return {"ok": True, "item": _mask_catalog_item_for_browser(updated)}
 
+    async def admin_export_skill_zip(item: str, request: Request):
+        """将任意在架技能按 agentskills.io 标准导出为 <slug>/SKILL.md + 附属文件 .zip 包。"""
+        actor, err = _admin(request)
+        if err:
+            return err
+        del actor
+        item = urllib.parse.unquote(item).strip()
+        row = catalog.get_item(item)
+        if not row:
+            return _err(404, "not found")
+        if row.get("category") != "skill":
+            return _err(400, "仅支持对技能（skill）条目导出标准 .zip 包")
+        spec = row.get("spec") if isinstance(row.get("spec"), dict) else {}
+        safe_slug = re.sub(r"[^a-zA-Z0-9._-]+", "-", str(row.get("item") or "skill").strip()).strip(".-") or "skill"
+        skill_md = str(spec.get("skill_md") or "").strip()
+        if not skill_md:
+            skill_md = sanitize_skill_frontmatter("", row["item"], row.get("description") or row.get("title") or row["item"])
+
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr(f"{safe_slug}/SKILL.md", skill_md.encode("utf-8"))
+            for f in spec.get("files") or []:
+                if not isinstance(f, dict):
+                    continue
+                rel = str(f.get("path") or "").replace("\\", "/").strip().lstrip("./")
+                if not rel or ".." in rel.split("/") or rel.lower() == "skill.md":
+                    continue
+                if "content_b64" in f and f.get("content_b64") is not None:
+                    try:
+                        raw_bytes = base64.b64decode(str(f["content_b64"]))
+                    except Exception:
+                        continue
+                elif "content" in f and f.get("content") is not None:
+                    raw_bytes = str(f["content"]).encode("utf-8")
+                else:
+                    continue
+                zf.writestr(f"{safe_slug}/{rel}", raw_bytes)
+        zip_bytes = buf.getvalue()
+        return Response(
+            content=zip_bytes,
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="{safe_slug}.zip"'},
+        )
+
     async def admin_unpublish_catalog(name_arg: str, request: Request):
         actor, err = _admin(request)
         if err:
@@ -4571,33 +4788,48 @@ def register_catalog_routes(
         if not _PKG_NAME_RE.match(name_arg):
             return _err(400, "bad name")
         cur = catalog.get_item(name_arg)
-        if cur and cur["source"] == "builtin":
-            return _err(400, "平台内置官方能力不可下架删除，可通过取消「默认启用」或调整可见范围管控")
+        if name_arg in CORE_FOUNDATION_CATALOG_IDS:
+            return _err(400, "系统核心底座组件（通用助手 / Univer 套件 / 平台使用帮助）不可下架")
+        is_builtin_row = bool(cur and cur.get("source") == "builtin")
         reg = _registry()
         quoted = urllib.parse.quote(name_arg, safe="@/")
         doc_found = False
-        try:
-            doc = httpx.get(f"{reg}/{quoted}", timeout=10)
-            if doc.status_code == 200:
-                doc_found = True
-                rev = doc.json().get("_rev")
-                auth_hdrs = verdaccio_auth_headers(reg)
-                dr = _httpx_request_compat("DELETE", f"{reg}/{quoted}/-rev/{rev}", headers=auth_hdrs, timeout=30)
-                if dr.status_code in (401, 403):
-                    auth_hdrs = verdaccio_auth_headers(reg, force_refresh=True)
-                    _httpx_request_compat("DELETE", f"{reg}/{quoted}/-rev/{rev}", headers=auth_hdrs, timeout=30)
-        except httpx.HTTPError:
-            pass
+        if not is_builtin_row:
+            try:
+                doc = httpx.get(f"{reg}/{quoted}", timeout=10)
+                if doc.status_code == 200:
+                    doc_found = True
+                    rev = doc.json().get("_rev")
+                    auth_hdrs = verdaccio_auth_headers(reg)
+                    dr = _httpx_request_compat("DELETE", f"{reg}/{quoted}/-rev/{rev}", headers=auth_hdrs, timeout=30)
+                    if dr.status_code in (401, 403):
+                        auth_hdrs = verdaccio_auth_headers(reg, force_refresh=True)
+                        _httpx_request_compat("DELETE", f"{reg}/{quoted}/-rev/{rev}", headers=auth_hdrs, timeout=30)
+            except httpx.HTTPError:
+                pass
         if not cur and not doc_found:
             return _err(404, "not found")
+        if is_builtin_row:
+            catalog._mark_builtin_deleted(actor, name_arg)
         removed = catalog.remove_item(name_arg)
-        invalidate_verdaccio_cache(name_arg)
+        if not is_builtin_row:
+            invalidate_verdaccio_cache(name_arg)
         for child_p in catalog.list_all(category="preset"):
             if child_p.get("source") == "app_bundle" and (child_p.get("spec") or {}).get("sourceApp") == name_arg:
                 catalog.remove_item(child_p["item"])
         managed_svc = ((removed or cur or {}).get("spec") or {}).get("managedService")
         if managed_svc:
             await _cleanup_managed_service(managed_svc)
+        exposed_sid = str(((removed or cur or {}).get("spec") or {}).get("service_id") or "").strip().lower()
+        if not exposed_sid and name_arg.startswith("open-svc-"):
+            exposed_sid = name_arg.removeprefix("open-svc-").strip().lower()
+        if exposed_sid:
+            unexpose_fn = getattr(request.app.state, "open_gateway_unexpose_mcp", None)
+            if callable(unexpose_fn):
+                try:
+                    await asyncio.to_thread(unexpose_fn, exposed_sid, actor)
+                except Exception as exc:
+                    logger.warning("同步关闭开放服务 %s 的 MCP 投影失败: %s", exposed_sid, exc)
         kind = removed["kind"] if removed else "plugin"
         audit.record(actor, "plugin_unpublish", name_arg, {"kind": kind, **({"managed_service": managed_svc} if managed_svc else {})})
         return {"ok": True}
@@ -5206,6 +5438,7 @@ def register_catalog_routes(
     app.add_api_route(prefix + "/api/admin/apps/{service_name}/logs", admin_managed_app_logs, methods=["GET"])
     app.add_api_route(prefix + "/api/admin/apps/{service_name}/runtime-config", admin_get_app_runtime_config, methods=["GET"])
     app.add_api_route(prefix + "/api/admin/apps/{service_name}/runtime-config", admin_put_app_runtime_config, methods=["PUT"])
+    app.add_api_route(prefix + "/api/admin/catalog/{item:path}/export-skill", admin_export_skill_zip, methods=["GET"])
     app.add_api_route(prefix + "/api/admin/catalog/{item:path}/media", admin_upload_catalog_media, methods=["POST"])
     app.add_api_route(prefix + "/api/admin/catalog/{item:path}", admin_patch_catalog, methods=["PATCH"])
     app.add_api_route(prefix + "/api/admin/catalog/{name_arg:path}", admin_unpublish_catalog, methods=["DELETE"])

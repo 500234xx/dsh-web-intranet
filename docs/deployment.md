@@ -17,7 +17,9 @@
 | 1 | **服务器与存储** | `1 × 16C/32G (x86_64)` + `500 GB` 本地盘（推荐 Ubuntu 22.04/24.04 内核，开启 Landlock LSM） | `5 × 16C/32G (x86_64)`（每台 `100 GB` 系统盘）+ **节点 1 挂载 `2 TB` 云块盘（EVS）**；节点 3~5 宿主机内核须开启 Landlock LSM |
 | 2 | **至少 1 套大模型推理接口** | 内网已部署的对话或视觉多模态大模型推理服务（自建 vLLM / SGLang / MindIE，如 Qwen3-32B / DeepSeek-R1 / Qwen2.5-VL / Qwen3-VL；**或**向重庆内网人工智能平台 `http://25.64.72.153:19000/lmp-cloud-ias-server/api/llm/chat/completions/V2` 申请应用密钥） | 同左；建议按 `极速`（轻量快速响应）与 `思考`（强推理/多模态）准备多节点地址做负载均衡 |
 | 3 | **网络与高端口放行** | 仅需放行宿主机对外 **`:31081`**（如走 ELB 需开启 WebSocket，空闲超时 `>= 600s`） | ELB 仅对外暴露 **`:31081`**（WebSocket 超时 `>= 600s`，`:31082` 留作灰度备口）；5 台机器内网互通放行 `32101 ~ 32499` |
-| 4 | **首批管理员与人员表** | 提前确认 `1～2` 名平台管理员域账号（填入 `DSH_PLATFORM_ADMINS`） | 同步准备一份待授权员工花名册 `.xlsx`（上线后在 `/ops → 人员与权限` 可下载标准模板一表导入） |
+| 4 | **首批管理员与人员表** | 提前确认 `1～2` 名平台管理员域账号（填入 `DSH_PLATFORM_ADMINS`） | 同步准备一份待授权员工花名册 `.xlsx`（上线后在 `/ops → 人员与权限` 下载标准模板一表导入） |
+
+> **字库已随包内置**：`deploy/fonts/` 已内置全套 **49 款真实国网公文与常用办公字库**（含方正超粗黑、方正小标宋、仿宋_GB2312、方正黑体/楷体、微软雅黑、中易/西文字库等），随 `doc-service` 与工作台容器自动挂载至 `/opt/dsh-fonts:ro`，现场部署**无需额外找字体或拷字库**。
 
 ### 1.2 全栈 `31081 ~ 32499` 高端口分配表
 
@@ -162,34 +164,31 @@ DSH_ISC_JIT_PROVISION=1
 
 | 你想开启的进阶功能 | 是否需额外部署独立服务 | 推荐硬件与配套服务选型 | 部署后在 DSH 平台哪里接入 |
 | --- | --- | --- | --- |
-| **A. 国网红头公文字体不串行精确渲染** | 否（直接拷入字库） | 单位正版 `.ttf/.ttc` 字库（方正小标宋、仿宋_GB2312、楷体_GB2312 等） | 放入 `/data/fonts` → `.env` 设 `DSH_EXTRA_FONTS_DIR=/data/fonts` |
-| **B. 扫描件 / 票据 / 图片 OCR 识别** | **可选**（支持视觉的大模型可零部署复用） | ① 复用 `Qwen2.5-VL` / `Qwen3-VL`；或 ② 独立部署开源 `RapidOCR` / `PaddleOCR` HTTP 服务 | `/ops → 服务与模型 → HTTP 服务与基础引擎 → vision → 配置` |
-| **C. 对话语音输入 +「记录会议」声纹分离纪要** | **是**（需 GPU 机 + 开启底座 HTTPS） | 独立部署 **`../voice-desk`**（1 张 V100/T4/3080+ GPU，约 `10.6 GiB` 离线包，起 `:8020`） | `/ops → 服务与模型 → HTTP 服务与基础引擎 → speech → 配置` |
-| **D. 毫秒级前置自动升档（System-One 决策路由）** | 仅开启自动升档时需要 | 部署 **TypeSafe Jev** 决策引擎（提供 `/v1/systemone` 接口，轻量 CPU/GPU） | `HTTP 服务与基础引擎 → decision → 配置` 填入 `/v1/systemone` 地址，再到 `路由与编排` 开启前置路由 |
-| **E. 文生图与外部向量检索（Embedding）** | 按需 | 兼容 OpenAI `/v1/images/generations` 的生图服务 / BGE-M3 TEI/vLLM 向量服务 | `/ops → 服务与模型 → HTTP 服务与基础引擎 → image` 或 `embedding → 配置` |
-| **F. 把单位业务 HTTP 接口接成 Skill / MCP 工具** | 按需（复用已有内网业务系统） | 单位已有 REST API 或远程 Streamable-HTTP / SSE MCP 服务 | `/ops → 服务与模型 → + 接入 HTTP 服务`（可点 **「转 MCP」**）；或 `/ops → 能力目录 → + 新建连接器` |
-| **G. 上线独立全栈业务应用（如重点工作督办、数字化审计）** | 从对应独立业务仓打 `.tgz` | 节点 2 预留托管容器空间（`32200~32299`，`guardian` 自动拉起，无需手工起容器） | `/ops → 能力目录 → 导入标准包 (.tgz)`，再到 `人员与权限` 按人赋权 |
+| **A. 扫描件 / 票据 / 图片 OCR 识别** | **可选**（支持视觉的大模型可零部署复用） | ① 复用 `Qwen2.5-VL` / `Qwen3-VL`；或 ② 独立部署开源 `RapidOCR` / `PaddleOCR` HTTP 服务 | `/ops → 服务与模型 → HTTP 服务与基础引擎 → vision → 配置` |
+| **B. 对话语音输入 +「记录会议」声纹分离纪要** | **是**（需 GPU 机 + 开启底座 HTTPS） | 独立部署 **`../voice-desk`**（1 张 V100/T4/3080+ GPU，约 `10.6 GiB` 离线包，起 `:8020`） | `/ops → 服务与模型 → HTTP 服务与基础引擎 → speech → 配置` |
+| **C. 毫秒级前置自动升档（System-One 决策路由）** | 仅开启自动升档时需要 | 部署 **TypeSafe Jev** 决策引擎（提供 `/v1/systemone` 接口，轻量 CPU/GPU） | `HTTP 服务与基础引擎 → decision → 配置` 填入 `/v1/systemone` 地址，再到 `路由与编排` 开启前置路由 |
+| **D. 文生图与外部向量检索（Embedding）** | 按需 | 兼容 OpenAI `/v1/images/generations` 的生图服务 / BGE-M3 TEI/vLLM 向量服务 | `/ops → 服务与模型 → HTTP 服务与基础引擎 → image` 或 `embedding → 配置` |
+| **E. 把单位业务 HTTP 接口接成 Skill / MCP 工具** | 按需（复用已有内网业务系统） | 单位已有 REST API 或远程/本地（`HTTP/SSE` 或 `stdio`）标准 MCP 工具 | `/ops → 服务与模型 → + 接入 HTTP 服务`（可点 **「转 MCP」**）；或 `/ops → 能力目录 → 工具连接器 (MCP)` |
+| **F. 上线独立全栈业务应用（如重点工作督办、数字化审计）** | 从对应独立业务仓打 `.tgz` | 节点 2 预留托管容器空间（`32200~32299`，`guardian` 自动拉起，无需手工起容器） | `/ops → 能力目录 → 业务应用 → 导入标准包 (.tgz)`，再到 `人员与权限` 按人赋权 |
 
 ### 3.2 各进阶能力推荐部署与接入操作指引
 
-1. **进阶 A｜国网公文字体无损渲染**
-   - `doc-service` 镜像已预置 49 款开源真字库；如需匹配党政/国网公文专有版权字体，仅需把正版 `.ttf/.ttc` 字体文件拷入宿主机的 `/data/fonts/`，在 `deploy/.env` 设置 `DSH_EXTRA_FONTS_DIR=/data/fonts`，执行 `./dshctl.sh up core` 即可由 `doc-service` 与工作台 `fonts.css` 自动加载。
-2. **进阶 B｜扫描件、票据与图片文字识别（`vision`）**
+1. **进阶 A｜扫描件、票据与图片文字识别（`vision`）**
    - **路线 1（零额外部署，推荐优先）**：若你在基础部署阶段已接入支持视觉的多模态大模型（如 Qwen2.5-VL / Qwen3-VL），直接在 `/ops → 服务与模型 → HTTP 服务与基础引擎 → vision → 配置` 将供给方式选为 **「复用对话大模型档位看图（推荐）」** 并保存，列表状态即变为绿色 `复用模型 (dsh-fast)`。
    - **路线 2（高并发专职 OCR 集群）**：当日常存在大批量扫描票据、PDF 影印版流水化提取需求时，在空闲 CPU/GPU 服务器部署开源 `RapidOCR` 或 `PaddleOCR` 封装服务（暴露 `/v1/ocr`），回到 `vision → 配置` 切换为 **「使用下方独立 OCR 服务实例」** 并填入完整实例地址、拨测保存。
-3. **进阶 C｜对话语音转文字与「记录会议」多人声纹分离（`speech`）**
+2. **进阶 B｜对话语音转文字与「记录会议」多人声纹分离（`speech`）**
    - **前置条件**：必须在基础阶段第 3 步开启了 **HTTPS**（否则浏览器因非安全上下文禁止网页调用麦克风）；
    - **推荐部署**：使用同级独立语音服务仓库 **`../voice-desk`（`voice-desk-server` E89+）**，在 GPU 服务器（`V100 32G` / `T4` / `RTX 3080+`）解压约 `10.6 GiB` 离线包执行 `./deploy.sh` 拉起 `:8020`（详细构建与硬件参数见 [第五节](#五配套内网语音服务voice-desk对接离线部署与后续迭代约定)）；
    - **接入平台**：在 `/ops → 服务与模型 → HTTP 服务与基础引擎 → speech → 配置` 填入 `http://<VOICE_DESK_IP>:8020`（双卡可填两行做权重均衡）并点击「保存前拨测」，通过后工作台右下角麦克风按钮与「记录会议」工作台即刻就绪。
-4. **进阶 D｜System-One 前置毫秒级快速升档决策（`decision`）**
+3. **进阶 C｜System-One 前置毫秒级快速升档决策（`decision`）**
    - **不部署时**：在 `/ops → 路由与编排 → 逻辑档位与前置路由` 保持「System-One 前置决策路由」开关关闭，员工自己按需选择 `极速` 或 `思考` 即可，平台零报错、零性能损耗。
    - **开启自动升档时**：部署 **TypeSafe Jev** 引擎（对外提供 `/v1/systemone`），在 `/ops → 服务与模型 → HTTP 服务与基础引擎 → decision → 配置` 填入完整地址 `http://<JEV_IP>:8080/v1/systemone`；点击 **「调试」** 可直接在内置双栏 Jev 纯 JSON 调试器中测试 `noul / choice / score` 概率输出，确认正常后再去 `路由与编排` 开启前置升档开关与阈值。
-5. **进阶 E｜AI 文生图（`image`）与向量检索（`embedding`）**
+4. **进阶 D｜AI 文生图（`image`）与向量检索（`embedding`）**
    - 分别在内网 GPU 服务器启动兼容 OpenAI Images 协议的生图服务（`/v1/images/generations`）或 TEI/vLLM 向量服务（`/v1/embeddings`），并在 `/ops → 服务与模型 → HTTP 服务与基础引擎` 对应行的 **「配置」** 中填入实例地址及鉴权，保存后统一经 `/api/open/v1/image/*` 与 `/api/open/v1/embedding/*` 向技能和业务应用供能。
-6. **进阶 F｜接入单位现有内网 HTTP 业务接口 / 标准 MCP 工具**
+5. **进阶 E｜接入单位现有内网 HTTP 业务接口 / 标准 MCP 工具**
    - **接普通内网 HTTP 接口**：进入 `/ops → 服务与模型 → HTTP 服务与基础引擎 → + 接入 HTTP 服务`，填入服务名称、标识（如 `asset-api`）、实例 URL 及 Bearer/自定义 Header 密钥；保存后容器内 `Skill` 脚本可免密请求 `http://127.0.0.1:18935/api/open/v1/asset-api/*`（鉴权密钥由网关服务端自动代注，绝不进员工容器）。
-   - **将 HTTP 接口直接变成智能体工具（转 MCP）**：在刚刚接入的服务行点击 **「转 MCP」**，粘贴 OpenAPI 3.0/3.1 (YAML/JSON) 或 `cURL` 命令解析预览工具列表后一键上架；若外部系统本身已是标准 Streamable-HTTP / SSE MCP 服务，直接在 `/ops → 能力目录 → 服务连接器 → + 新建连接器` 填 URL 或粘贴 `{"mcpServers": {...}}` JSON 即可。
-7. **进阶 G｜按需部署独立业务场景应用（如重点工作督办、数字化审计）**
+   - **将 HTTP 接口直接变成智能体工具（转 MCP）**：在刚刚接入的服务行点击 **「转 MCP」**，粘贴 OpenAPI 3.0/3.1 (YAML/JSON) 或 `cURL` 命令解析预览工具列表后一键上架；若外部系统本身已是标准远程 `Streamable-HTTP / SSE` 或本地 `stdio` MCP 工具，直接在 `/ops → 能力目录 → 工具连接器 (MCP) → + 新建连接器` 填写或粘贴标准 `{"mcpServers": {...}}` JSON 即可。
+6. **进阶 F｜按需部署独立业务场景应用（如重点工作督办、数字化审计）**
    - 从各自独立仓库（如 `../dsh-supervision`、`../dsh-audit-plugin`）打包标准 `.tgz` 制品包；
    - **方式 1（随离线包静默带入）**：打包离线包前将 `.tgz` 放入 `EXTRA_BUNDLES_DIR` 目录，现场跑 `install.sh` 自动完成安装；
    - **方式 2（运行期热上架）**：随时登录 `/ops → 能力目录 → 业务应用`，点击右上角 **「导入标准包 (.tgz)」** 上传，含 `service/Dockerfile` 的全栈包会自动构建镜像并在 `32200~32299` 拉起容器（已配置热参数可点击 **「运行参数」** `< 1s` 调整默认模型档位、内存和超时），最后前往 **「人员与权限 → 按能力批量选人」** 勾选授权员工即可使用。
@@ -235,7 +234,7 @@ cd deploy
 | `DSH_DOCKER_HOSTS` | 留空走本机 sock | 员工容器专职 Worker 节点 Docker 地址池 |
 | `DSH_WORKER_PORT_RANGE` / `DSH_APP_PORT_RANGE` | `32300-32499` / `32200-32299` | 员工容器与托管组件服务确定性宿主端口池 |
 | `DSH_INSTANCE_SECCOMP` | `auto` | 实例 seccomp 策略（默认 `auto`：宿主机 Docker `< 20.10.18` 时自动附带 `seccomp=unconfined` 放行 Landlock） |
-| `DSH_USER_DATA_ROOT` / `DSH_EXTRA_FONTS_DIR` | 留空走命名卷 | 生产共享目录根路径（如 `/data/users`）与正版公文字库热挂载路径（如 `/data/fonts`） |
+| `DSH_USER_DATA_ROOT` / `DSH_EXTRA_FONTS_DIR` | 留空走命名卷 / 内置 49 字库 | 生产共享目录根路径（如 `/data/users`）与可选外部追加字库目录（内置 `deploy/fonts/` 已含 49 款真实公文字库，默认无需配置） |
 | `DSH_IDLE_TIMEOUT` | `86400` | 实例默认空闲自动休眠秒数（24 小时；`keep_alive` 用户免回收） |
 | `DSH_IDP` / `DSH_ISC_MODE` | `isc` / `oauth2`（或 `cas_direct`） | 统一身份源与认证模式：`oauth2`（正式 OAuth2.0）\| `cas_direct`（首日免审批过渡）\| `cas_sso`（CAS 3.0 兼容） |
 

@@ -1246,12 +1246,33 @@ export async function renderExternal(view, toolsEl, opts = {}) {
               ? s.referenced_by.filter((r) => r && r.kind !== 'capability_slot' && r.type !== 'capability_slot')
               : [];
             const refHtml = activeRefs.length ? `<div style="margin-top:6px;">${renderImpactBadges(activeRefs)}</div>` : '';
+            const linkedCaps = Array.isArray(s.linked_capabilities) ? s.linked_capabilities : [];
+            const catShortLabel = (c) => (c === 'app' ? '应用' : c === 'preset' ? '员工' : c === 'skill' ? '技能' : c === 'mcp' ? 'MCP' : '插件');
+            const nativeHint =
+              s.id === 'speech'
+                ? '<span class="q-tag">工作台原生：对话语音听写 (ASR)</span>'
+                : s.id === 'doc'
+                  ? '<span class="q-tag">工作台原生：文档预览与版式转换</span>'
+                  : '';
+            const linkedHtml =
+              linkedCaps.length || nativeHint
+                ? `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:6px;">
+                    <span class="q-subtle" style="font-size:12px;">支撑能力：</span>
+                    ${nativeHint}
+                    ${linkedCaps
+                      .map(
+                        (cap) =>
+                          `<button type="button" class="q-tag" data-tone="brand" style="cursor:pointer;border:1px solid var(--q-line);" data-jump-cat-item="${esc(cap.item)}" title="点击跳转到能力目录「${esc(cap.title)}」">${esc(catShortLabel(cap.category))}：${esc(cap.title)} ↗</button>`,
+                      )
+                      .join('')}
+                  </div>`
+                : '';
             return `
               <tr class="q-row">
                 <td style="width:264px;min-width:252px;">
                   <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                     <span style="font-weight:600;color:var(--q-text-1);">${esc(s.title)}</span>
-                    ${s.expose_as_plugin ? '<span class="q-tag" data-tone="brand">服务连接器</span>' : ''}
+                    ${s.expose_as_plugin ? '<span class="q-tag" data-tone="brand">MCP 连接器</span>' : ''}
                   </div>
                   <div class="q-subtle" style="font-family:var(--q-font-mono);font-size:12px;">${esc(s.id)} · ${esc(s.category || '')}${s.adapter ? ` · ${esc(s.adapter)}` : ''}${epCount ? ` · ${epCount} 端点` : ''}</div>
                 </td>
@@ -1264,6 +1285,7 @@ export async function renderExternal(view, toolsEl, opts = {}) {
                 <td>
                   <div class="q-subtle" style="line-height:1.5;">${esc(s.description || '')}</div>
                   ${nodeBadges}
+                  ${linkedHtml}
                   ${refHtml}
                 </td>
                 <td class="q-nowrap">
@@ -1367,6 +1389,12 @@ export async function renderExternal(view, toolsEl, opts = {}) {
           });
         };
       });
+      apiHost.querySelectorAll('[data-jump-cat-item]').forEach((btn) => {
+        btn.onclick = () => {
+          const item = btn.getAttribute('data-jump-cat-item') || '';
+          if (item) void switchPanel('catalog', { focusItem: item, pushHistory: true });
+        };
+      });
       apiHost.querySelectorAll('[data-to-mcp-svc]').forEach((btn) => {
         btn.onclick = () => {
           const sid = btn.getAttribute('data-to-mcp-svc') || '';
@@ -1390,7 +1418,7 @@ export async function renderExternal(view, toolsEl, opts = {}) {
           }
           const ok = await confirmModal({
             title: `移除外部服务「${stitle}」？`,
-            body: `确认移除服务「${stitle}」吗？若已生成服务连接器，将一并清理下架。`,
+            body: `确认移除服务「${stitle}」吗？若已生成 MCP 连接器，将一并清理下架。`,
             confirmText: '确认移除',
             tone: 'danger',
           });

@@ -885,7 +885,7 @@ def test_v44_ops_ui_convergence_and_audit_invariant():
 
     arch_md = (REPO_ROOT / "docs" / "architecture.md").read_text(encoding="utf-8")
 
-    assert "20261208e" in index_html
+    assert "20261208f" in index_html and "20261208e" not in index_html
     assert "ops-api-client-iframe" not in core_js and "/api/admin/api-client/frame" not in core_js
     assert "openModelDebugDrawer" in core_js and "openJevDebugDrawer" in core_js and "openHttpDebugDrawer" in core_js
 
@@ -903,3 +903,178 @@ def test_v44_ops_ui_convergence_and_audit_invariant():
     assert "vis-users-inp" not in catalog_js and "data-vis-user-cb" not in catalog_js
     assert "ops-mcp-onboarding-drawer" in catalog_js and "ops-mcp-debug-drawer" in catalog_js
     assert "parseMcpServersJsonText" in catalog_js and "parseSkillMarkdownMeta" in catalog_js
+
+
+def test_v45_catalog_standards_true_unpublish_and_service_linkage(v4_platform):
+    """v4.5: 核心 3 项保护、内置能力真下架不复活、标准 Skill/MCP 契约与服务双向联动。"""
+    import base64
+    import io
+    import zipfile
+
+    client: TestClient = v4_platform["client"]
+    adm = v4_platform["admin_headers"]
+    catalog_store = v4_platform["main"].catalog_store
+
+    # 1) 核心 3 项受保护不可下架
+    for core_id in ("preset-standard", "dsh-univer-office", "skill-platform-help"):
+        r_core = client.delete(f"/services/platform/api/admin/catalog/{core_id}", headers=adm)
+        assert r_core.status_code == 400, (core_id, r_core.text)
+
+    # 2) 其他内置项真下架，且 seed_builtins() 不会复活
+    for bi_id in ("mcp-fetch", "skill-audio-minutes", "gongwen-skill", "preset-cordis"):
+        r_del = client.delete(f"/services/platform/api/admin/catalog/{bi_id}", headers=adm)
+        assert r_del.status_code == 200, (bi_id, r_del.text)
+
+    catalog_store.seed_builtins()
+    live_ids = {it["item"] for it in client.get("/services/platform/api/admin/catalog", headers=adm).json()["items"]}
+    for bi_id in ("mcp-fetch", "skill-audio-minutes", "gongwen-skill", "preset-cordis"):
+        assert bi_id not in live_ids
+
+    # 重新上架可清除墓碑并恢复可见
+    r_reup = client.post(
+        "/services/platform/api/admin/catalog/visual",
+        headers=adm,
+        json={
+            "category": "skill",
+            "item": "gongwen-skill",
+            "title": "公文写作规范",
+            "description": "重新引入",
+            "skill_md": "# 公文\n",
+        },
+    )
+    assert r_reup.status_code == 200, r_reup.text
+    assert any(it["item"] == "gongwen-skill" for it in client.get("/services/platform/api/admin/catalog", headers=adm).json()["items"])
+
+    # 3) 标准 stdio MCP 接入 + env 敏感键掩码 + 危险变量拦截
+    r_bad_env = client.post(
+        "/services/platform/api/admin/catalog/visual",
+        headers=adm,
+        json={
+            "category": "mcp",
+            "transport": "stdio",
+            "title": "危险变量探测",
+            "command": "node",
+            "args": ["-e", "1"],
+            "env": {"LD_PRELOAD": "/tmp/evil.so"},
+        },
+    )
+    assert r_bad_env.status_code == 400
+
+    r_stdio = client.post(
+        "/services/platform/api/admin/catalog/visual",
+        headers=adm,
+        json={
+            "category": "mcp",
+            "transport": "stdio",
+            "title": "知识图谱记忆",
+            "description": "stdio 标准 MCP",
+            "command": "npx",
+            "args": ["-y", "@modelcontextprotocol/server-memory"],
+            "env": {"API_TOKEN": "sec-stdio-123456", "LOG_LEVEL": "info"},
+        },
+    )
+    assert r_stdio.status_code == 200, r_stdio.text
+    stdio_item = r_stdio.json()["item"]
+    stdio_id = stdio_item["item"]
+    assert stdio_item["spec"]["mcp"]["env"]["API_TOKEN"] == "******"
+    assert stdio_item["spec"]["mcp"]["env"]["LOG_LEVEL"] == "info"
+
+    # 编辑保存 ****** 保留原密钥
+    r_stdio_edit = client.post(
+        "/services/platform/api/admin/catalog/visual",
+        headers=adm,
+        json={
+            "category": "mcp",
+            "item": stdio_id,
+            "transport": "stdio",
+            "title": "知识图谱记忆 v2",
+            "description": "stdio 标准 MCP",
+            "command": "npx",
+            "args": ["-y", "@modelcontextprotocol/server-memory"],
+            "env": {"API_TOKEN": "******", "LOG_LEVEL": "debug"},
+        },
+    )
+    assert r_stdio_edit.status_code == 200, r_stdio_edit.text
+    raw_row = catalog_store.get_item(stdio_id)
+    assert raw_row["spec"]["mcp"]["env"]["API_TOKEN"] == "sec-stdio-123456"
+    assert raw_row["spec"]["mcp"]["env"]["LOG_LEVEL"] == "debug"
+
+    # 4) 标准 Skill .zip 导出与再导入闭环
+    r_zip = client.get("/services/platform/api/admin/catalog/skill-pdf-toolkit/export-skill", headers=adm)
+    assert r_zip.status_code == 200, r_zip.text
+    assert "application/zip" in r_zip.headers.get("content-type", "")
+    with zipfile.ZipFile(io.BytesIO(r_zip.content)) as zf:
+        names = zf.namelist()
+        assert any(n.endswith("SKILL.md") for n in names), names
+
+    r_reimp = client.post(
+        "/services/platform/api/admin/catalog/visual",
+        headers=adm,
+        json={
+            "category": "skill",
+            "title": "PDF 导出包重导测试",
+            "archive_b64": base64.b64encode(r_zip.content).decode("ascii"),
+            "filename": "skill-pdf-toolkit.zip",
+        },
+    )
+    assert r_reimp.status_code == 200, r_reimp.text
+    assert r_reimp.json()["item"]["spec"]["skill_md"]
+
+    # 5) 选项 A 双向联动：基础引擎 linked_capabilities + 409 删除拦截 + open-svc 下架自动关闭 expose_as_plugin
+    r_svcs = client.get("/services/platform/api/admin/open-services", headers=adm)
+    assert r_svcs.status_code == 200
+    svcs_by_id = {s["id"]: s for s in r_svcs.json()["services"]}
+    # skill-audio-minutes 已在第 2 步下架，因此不再出现在 speech.linked_capabilities 中
+    speech_linked = {c["item"] for c in svcs_by_id["speech"].get("linked_capabilities", [])}
+    assert "skill-audio-minutes" not in speech_linked
+    doc_linked = {c["item"] for c in svcs_by_id["doc"].get("linked_capabilities", [])}
+    assert {"skill-pdf-toolkit", "dsh-univer-office"}.issubset(doc_linked)
+
+    r_csvc = client.post(
+        "/services/platform/api/admin/open-services",
+        headers=adm,
+        json={
+            "id": "svc-link-test",
+            "title": "联动测试服务",
+            "urls": ["http://10.88.9.20:8080"],
+            "endpoints": [{"method": "GET", "path": "/health", "operation_id": "health", "summary": "探活"}],
+            "expose_as_plugin": True,
+        },
+    )
+    assert r_csvc.status_code == 200, r_csvc.text
+
+    r_dep_preset = client.post(
+        "/services/platform/api/admin/catalog/visual",
+        headers=adm,
+        json={
+            "category": "preset",
+            "item": "preset-link-test",
+            "title": "联动专员",
+            "description": "依赖测试服务",
+            "systemPrompt": "仅用于测试服务依赖拦截。",
+            "required_services": ["svc-link-test"],
+        },
+    )
+    assert r_dep_preset.status_code == 200, r_dep_preset.text
+
+    # 被其他目录项依赖时，禁止删除该 HTTP 服务
+    r_del_blocked = client.delete("/services/platform/api/admin/open-services/svc-link-test", headers=adm)
+    assert r_del_blocked.status_code == 409, r_del_blocked.text
+
+    # 下架衍生 open-svc-svc-link-test 后，自动关闭原服务的 expose_as_plugin
+    r_del_mcp = client.delete("/services/platform/api/admin/catalog/open-svc-svc-link-test", headers=adm)
+    assert r_del_mcp.status_code == 200, r_del_mcp.text
+    r_svcs_after = client.get("/services/platform/api/admin/open-services", headers=adm)
+    svc_after = next(s for s in r_svcs_after.json()["services"] if s["id"] == "svc-link-test")
+    assert svc_after["expose_as_plugin"] is False
+
+    # 6) 前端静态契约断言
+    ops_dir = REPO_ROOT / "deploy" / "platform" / "app" / "ops_ui"
+    cat_js = (ops_dir / "panels" / "catalog.js").read_text(encoding="utf-8")
+    ext_js = (ops_dir / "panels" / "external.js").read_text(encoding="utf-8")
+    assert "标准进程包 (.tgz)" not in cat_js
+    assert 'data-mcp-mode="stdio"' in cat_js
+    assert "export-skill" in cat_js
+    assert "data-jump-svc" in cat_js
+    assert "配置与展陈" in cat_js
+    assert "data-jump-cat-item" in ext_js
