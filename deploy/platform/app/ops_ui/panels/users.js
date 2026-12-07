@@ -12,6 +12,7 @@ import {
   formatUserDept,
   formatUserPost,
   helpTip,
+  mountListEditor,
   openDrawer,
   openModal,
   renderChineseFilePickerHtml,
@@ -19,11 +20,17 @@ import {
   toast,
 } from '../core.js';
 
-let subTab = 'list'; // 'list' | 'quotas'
+let subTab = 'list'; // 'list' | 'by_capability' | 'quotas'
 let searchKw = '';
-let statusFilter = 'all'; // 'all' | 'authorized' | 'unauthorized' | 'running' | 'admin' | 'granted'
+let unitFilter = '';
+let deptFilter = '';
+let statusFilter = 'all'; // 'all' | 'authorized' | 'unauthorized' | 'running' | 'admin' | 'granted' | 'non_isc'
 let pageSize = 50;
 let currentPage = 1;
+let selectedCapItem = '';
+let capUserSearch = '';
+let capUnitFilter = '';
+let capDeptFilter = '';
 const selectedUserSet = new Set();
 
 const CAT_LABELS = {
@@ -34,9 +41,22 @@ const CAT_LABELS = {
   mcp: '服务连接器',
 };
 
+function encodeCatalogItemPath(itemId) {
+  return String(itemId || '')
+    .split('/')
+    .map((seg) => encodeURIComponent(seg))
+    .join('/');
+}
+
 export async function renderUsers(view, toolsEl, opts = {}) {
-  if (opts.tab === 'quotas') subTab = 'quotas';
-  else if (opts.tab) subTab = 'list';
+  if (opts.tab === 'quotas' || opts.tab === 'by_capability' || opts.tab === 'list') {
+    subTab = opts.tab;
+  } else if (opts.tab) {
+    subTab = 'list';
+  }
+  if (opts.item) {
+    selectedCapItem = String(opts.item).trim();
+  }
 
   const openExcelImportModal = () => {
     openModal({
@@ -112,7 +132,7 @@ export async function renderUsers(view, toolsEl, opts = {}) {
           dryBtn.disabled = false;
           subBtn.disabled = false;
           dryBtn.textContent = '预检校验（不落库）';
-          subBtn.textContent = '开始导入赋权';
+          subBtn.textContent = '确认正式导入';
           const d = r.data || {};
           const errs = Array.isArray(d.errors) ? d.errors : [];
           if (!r.ok && !errs.length) {
@@ -191,10 +211,7 @@ export async function renderUsers(view, toolsEl, opts = {}) {
           void renderUsers(view, toolsEl, opts);
         };
 
-        dryBtn.onclick = () => {
-          void runExcelImport(true);
-        };
-
+        dryBtn.onclick = () => void runExcelImport(true);
         el.querySelector('#excel-perm-import-form').onsubmit = (ev) => {
           ev.preventDefault();
           void runExcelImport(false);
@@ -208,144 +225,124 @@ export async function renderUsers(view, toolsEl, opts = {}) {
   let deptsList = [];
   let assignableList = [];
 
-  const openManualUserModal = (existing = null) => {
-    const mode = String(idpInfo?.mode || 'isc');
-    const canSetPassword = mode === 'mock_isc' || mode === 'local';
-    const isExistingAdmin = Array.isArray(existing?.roles) && existing.roles.includes('platform-admin');
-    const defaultAllowed = existing ? Boolean(existing.allowed || isExistingAdmin) : true;
-    const restrictedItems = assignableList.filter((it) => it.visibility_mode !== 'public');
-    const preGrantedSet = new Set(
-      Array.isArray(existing?.granted_items)
-        ? existing.granted_items
-        : Array.isArray(existing?.granted_item_ids)
-          ? existing.granted_item_ids
-          : [],
-    );
-    const modeHint =
-      mode === 'isc'
-        ? '当前认证源为国网 ISC 统一认证（平台不保存任何口令），成员使用既有域账号单点登录，此处仅登记账号、准入开关与专项权限。'
-        : mode === 'mock_isc'
-          ? '当前认证源为模拟 ISC 联调环境（平台不留存口令），设置口令后直通认证源并一步开通准入与专项权限。'
-          : '当前认证源为平台本地账号认证，口令将加盐哈希保存在认证网关。';
-
+  const openCleanupNonIscModal = async () => {
     openModal({
-      title: existing ? `编辑成员与权限 · ${existing.username}` : '新增或更新成员',
+      title: '清理非 ISC 本地测试账号',
       size: 'm',
-      html: `
-        <form id="manual-user-form" style="display:flex;flex-direction:column;gap:12px;">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-            <span class="q-subtle" style="font-size:12.5px;">认证源：<b>${esc(idpInfo.label || mode)}</b>${helpTip(modeHint)}</span>
-          </div>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
-            <div class="q-field">
-              <label class="q-field__label">登录账号${helpTip('须与统一身份账号标识（iscAdCode）一致')}</label>
-              <input class="q-input" name="login_name" value="${esc(existing?.username || '')}" ${existing ? 'readonly' : 'required'} placeholder="例如 zhangsan" />
+      html: `<div id="cleanup-non-isc-slot" class="q-subtle" style="padding:12px;">正在扫描非 ISC 来源测试账号（平台管理员账号受硬保护不会被清理）…</div>`,
+      onMount: async (el) => {
+        const slot = el.querySelector('#cleanup-non-isc-slot');
+        const dryRes = await api('/admin/users/cleanup-non-isc', {
+          method: 'POST',
+          body: { dry_run: true },
+        });
+        if (!dryRes.ok) {
+          slot.innerHTML = `<div class="q-notice" data-tone="danger">${esc(dryRes.error || '扫描失败')}</div>`;
+          return;
+        }
+        const candidates = Array.isArray(dryRes.data?.candidates) ? dryRes.data.candidates : [];
+        const protectedAdmins = Array.isArray(dryRes.data?.protected_admins) ? dryRes.data.protected_admins : [];
+        const picked = new Set(candidates.map((c) => c.username));
+
+        slot.innerHTML = `
+          <div style="display:flex;flex-direction:column;gap:14px;">
+            <div class="q-notice" data-tone="${candidates.length ? 'warn' : 'brand'}">
+              <div>
+                ${
+                  candidates.length
+                    ? `共检出 <b>${candidates.length}</b> 个非 ISC 来源（手工测试/游离）账号，正式上线前建议复核后清理；<b>${protectedAdmins.length}</b> 名管理员账号与所有 ISC 同步账号均受保护不会被删除。`
+                    : '未发现非 ISC 来源的测试账号，当前名录全部为受保护管理员或正式 ISC 同步账号。'
+                }
+              </div>
             </div>
-            <div class="q-field">
-              <label class="q-field__label">姓名</label>
-              <input class="q-input" name="real_name" value="${esc(existing?.real_name || '')}" required placeholder="例如 张三" />
-            </div>
-          </div>
-          ${
-            canSetPassword
-              ? `
-            <div class="q-field">
-              <label class="q-field__label">登录口令</label>
-              <input class="q-input" type="password" name="password" autocomplete="new-password" placeholder="${existing ? '留空保持原口令不变' : '留空默认设为统一测试口令'}" />
-            </div>
-          `
-              : ''
-          }
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
-            <div class="q-field">
-              <label class="q-field__label">所属单位（可选或直输文本）</label>
-              <input class="q-input" name="company_name" list="ops-manual-units-list" value="${esc(existing?.unit_name || existing?.company_name || '')}" placeholder="例如 重庆公司" />
-              <datalist id="ops-manual-units-list">
-                ${unitsList.map((un) => `<option value="${esc(un)}"></option>`).join('')}
-              </datalist>
-            </div>
-            <div class="q-field">
-              <label class="q-field__label">所属部门（可选或直输文本）</label>
-              <input class="q-input" name="dept_name" list="ops-manual-depts-list" value="${esc(existing?.dept_name || existing?.dept || '')}" placeholder="例如 数字化部" />
-              <datalist id="ops-manual-depts-list">
-                ${deptsList.map((dp) => `<option value="${esc(dp)}"></option>`).join('')}
-              </datalist>
-            </div>
-          </div>
-          <div class="q-field">
-            <label class="q-field__label">岗位名称（可选文本）</label>
-            <input class="q-input" name="position_name" value="${esc(existing?.position || '')}" placeholder="例如 主任 / 专责" />
-          </div>
-          <label style="display:flex;align-items:center;gap:8px;cursor:${isExistingAdmin ? 'default' : 'pointer'};font-size:13px;padding:4px 0;">
-            <input type="checkbox" name="allowed" ${defaultAllowed ? 'checked' : ''} ${isExistingAdmin ? 'disabled' : ''} />
-            <span style="font-weight:500;color:var(--q-text-1);">同时开通平台登录准入</span>
-            <span class="q-subtle">（勾选后保存即可直接登录工作台）</span>
-          </label>
-          <div class="q-field">
-            <label class="q-field__label">直接勾选受限业务应用与能力（可选）</label>
-            <div class="ops-org-list" style="max-height:168px;padding:6px 10px;">
-              ${
-                restrictedItems.length
-                  ? restrictedItems
+            ${
+              candidates.length
+                ? `
+              <div class="q-table-wrap" style="max-height:260px;overflow:auto;">
+                <table class="q-table q-table--compact" data-testid="cleanup-non-isc-table">
+                  <thead>
+                    <tr>
+                      <th style="width:40px;"><input type="checkbox" id="cleanup-sel-all" checked /></th>
+                      <th>账号</th>
+                      <th>姓名</th>
+                      <th>来源</th>
+                      <th>部门</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${candidates
                       .map(
-                        (it) => `
-                    <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 2px;cursor:pointer;font-size:12.5px;">
-                      <span style="display:flex;align-items:center;gap:8px;min-width:0;">
-                        <input type="checkbox" data-manual-grant="${esc(it.item)}" ${preGrantedSet.has(it.item) ? 'checked' : ''} />
-                        <span style="font-weight:500;">${esc(it.title)}</span>
-                      </span>
-                      <span class="q-tag">${esc(CAT_LABELS[it.category] || it.category)}</span>
-                    </label>
-                  `,
+                        (c) => `
+                      <tr class="q-row">
+                        <td><input type="checkbox" data-cleanup-u="${esc(c.username)}" checked /></td>
+                        <td><code>${esc(c.username)}</code></td>
+                        <td>${esc(c.real_name || '')}</td>
+                        <td><span class="q-tag">${esc(c.source === 'local' ? '本地建档' : c.source || '非ISC')}</span></td>
+                        <td class="q-subtle">${esc(c.dept || '—')}</td>
+                      </tr>
+                    `,
                       )
-                      .join('')
-                  : `<div class="q-subtle" style="padding:10px;text-align:center;">当前全部上架能力均为「全员公开」，准入后默认可用</div>`
+                      .join('')}
+                  </tbody>
+                </table>
+              </div>
+            `
+                : ''
+            }
+            <div style="display:flex;justify-content:flex-end;gap:8px;">
+              <button type="button" class="q-btn q-btn--ghost q-btn--md" id="cleanup-cancel">关闭</button>
+              ${
+                candidates.length
+                  ? `<button type="button" class="q-btn q-btn--danger-solid q-btn--md" id="cleanup-confirm">确认清理所选 (${candidates.length})</button>`
+                  : ''
               }
             </div>
           </div>
-          <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:4px;">
-            <button type="button" class="q-btn q-btn--ghost q-btn--md" id="manual-u-cancel">取消</button>
-            <button type="submit" class="q-btn q-btn--primary q-btn--md" id="manual-u-submit">保存成员</button>
-          </div>
-        </form>
-      `,
-      onMount: (el) => {
-        el.querySelector('#manual-u-cancel').onclick = closeModal;
-        el.querySelector('#manual-user-form').onsubmit = async (ev) => {
-          ev.preventDefault();
-          const fd = new FormData(ev.target);
-          const submitBtn = el.querySelector('#manual-u-submit');
-          const allowedInput = el.querySelector('input[name="allowed"]');
-          const allowedVal = isExistingAdmin ? true : Boolean(allowedInput ? allowedInput.checked : true);
-          const pwd = canSetPassword ? String(fd.get('password') || '') : '';
-          const pickedGrants = Array.from(el.querySelectorAll('[data-manual-grant]:checked'))
-            .map((cb) => cb.getAttribute('data-manual-grant'))
-            .filter(Boolean);
-          const payload = {
-            login_name: String(fd.get('login_name') || '').trim(),
-            real_name: String(fd.get('real_name') || '').trim(),
-            company_name: String(fd.get('company_name') || '').trim(),
-            dept_name: String(fd.get('dept_name') || '').trim(),
-            position_name: String(fd.get('position_name') || '').trim(),
-            allowed: allowedVal,
-            ...(restrictedItems.length > 0 ? { granted_items: pickedGrants } : {}),
-            ...(pwd ? { password: pwd } : {}),
-          };
-          if (submitBtn) submitBtn.disabled = true;
-          const r = await api('/admin/idp/manual-user', {
-            method: 'POST',
-            body: payload,
+        `;
+
+        slot.querySelector('#cleanup-cancel').onclick = closeModal;
+        const confirmBtn = slot.querySelector('#cleanup-confirm');
+        const syncPickedCount = () => {
+          if (confirmBtn) {
+            confirmBtn.textContent = `确认清理所选 (${picked.size})`;
+            confirmBtn.disabled = picked.size === 0;
+          }
+        };
+        slot.querySelector('#cleanup-sel-all')?.addEventListener('change', (e) => {
+          slot.querySelectorAll('[data-cleanup-u]').forEach((cb) => {
+            cb.checked = e.target.checked;
+            const u = cb.getAttribute('data-cleanup-u');
+            if (e.target.checked) picked.add(u);
+            else picked.delete(u);
           });
-          if (submitBtn) submitBtn.disabled = false;
-          if (!r.ok) {
-            toast(r.error || '保存用户失败', 'danger');
+          syncPickedCount();
+        });
+        slot.querySelectorAll('[data-cleanup-u]').forEach((cb) => {
+          cb.onchange = () => {
+            const u = cb.getAttribute('data-cleanup-u');
+            if (cb.checked) picked.add(u);
+            else picked.delete(u);
+            syncPickedCount();
+          };
+        });
+        confirmBtn?.addEventListener('click', async () => {
+          const targets = Array.from(picked);
+          if (!targets.length) return;
+          confirmBtn.disabled = true;
+          confirmBtn.textContent = '清理中…';
+          const execRes = await api('/admin/users/cleanup-non-isc', {
+            method: 'POST',
+            body: { dry_run: false, usernames: targets },
+          });
+          confirmBtn.disabled = false;
+          if (!execRes.ok) {
+            toast(execRes.error || '批量清理失败', 'danger');
             return;
           }
           closeModal();
-          const syncHint = r.data && r.data.password_synced ? '（登录口令已同步生效）' : '';
-          toast(`已保存成员 ${r.data.username}${syncHint}`);
+          toast(`已清理 ${execRes.data?.deleted_count ?? targets.length} 个非 ISC 测试账号`);
           void renderUsers(view, toolsEl, opts);
-        };
+        });
       },
     });
   };
@@ -353,20 +350,20 @@ export async function renderUsers(view, toolsEl, opts = {}) {
   if (toolsEl) {
     toolsEl.innerHTML = `
       <a class="q-btn q-btn--secondary q-btn--sm" href="${BASE}/api/admin/users/import-template.xlsx" download>下载导入模板 (.xlsx)</a>
-      <button type="button" class="q-btn q-btn--primary q-btn--sm" id="btn-users-import-excel">Excel 批量导入</button>
-      <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="btn-users-manual-add">+ 新增/更新成员</button>
+      <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="btn-users-import-excel">Excel 批量导入</button>
+      <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="btn-users-cleanup-non-isc">清理非 ISC 测试账号</button>
+      <button type="button" class="q-btn q-btn--primary q-btn--sm" id="btn-users-manual-add">+ 手工建档</button>
       <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="btn-users-refresh">刷新</button>
     `;
-    toolsEl.querySelector('#btn-users-import-excel').onclick = openExcelImportModal;
-    toolsEl.querySelector('#btn-users-manual-add').onclick = () => openManualUserModal(null);
-    toolsEl.querySelector('#btn-users-refresh').onclick = () => renderUsers(view, toolsEl, opts);
   }
 
   const [permRes, qRes, instRes] = await Promise.all([
-    api('/admin/users/permissions'),
-    api('/admin/runtime-quotas'),
-    api('/admin/instances'),
+    api('/admin/users/permissions', { noCache: true }),
+    api('/admin/runtime-quotas', { noCache: true }),
+    api('/admin/instances', { noCache: true }),
   ]);
+  if (!view.isConnected) return;
+
   const users = (permRes.data && permRes.data.users) || [];
   if (permRes.data && permRes.data.idp_info && permRes.data.idp_info.mode) {
     idpInfo = permRes.data.idp_info;
@@ -395,6 +392,8 @@ export async function renderUsers(view, toolsEl, opts = {}) {
 
   const isUserAdmin = (u) => Array.isArray(u.roles) && u.roles.includes('platform-admin');
   const isUserAuthorized = (u) => u.enabled !== false && (isUserAdmin(u) || Boolean(u.allowed));
+  const isNonIscUser = (u) => String(u.source || (u.user_id && !String(u.user_id).startsWith('manual-') ? 'isc' : 'local')).toLowerCase() !== 'isc';
+
   const getUserAssignedGrants = (u) => {
     const raw = Array.isArray(u.granted_items)
       ? u.granted_items
@@ -416,8 +415,12 @@ export async function renderUsers(view, toolsEl, opts = {}) {
 
   const getBaseFilteredUsers = () => {
     const terms = searchKw.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    if (!terms.length) return users;
     return users.filter((u) => {
+      const uUnit = String(u.unit_name || u.company_name || '').trim();
+      const uDept = String(u.dept_name || u.dept || '').trim();
+      if (unitFilter && uUnit !== unitFilter) return false;
+      if (deptFilter && uDept !== deptFilter) return false;
+      if (!terms.length) return true;
       const gList = Array.isArray(u.granted_items) ? u.granted_items : [];
       const capText = gList
         .map((id) => {
@@ -426,7 +429,7 @@ export async function renderUsers(view, toolsEl, opts = {}) {
         })
         .join(' ');
       const pubText = isUserAuthorized(u) ? publicCapTokensText : '';
-      const haystack = `${u.real_name || ''} ${u.username || ''} ${u.employ_no || ''} ${u.unit_name || u.company_name || ''} ${u.dept_name || u.dept || ''} ${u.position || ''} ${capText} ${pubText}`.toLowerCase();
+      const haystack = `${u.real_name || ''} ${u.username || ''} ${u.employ_no || ''} ${u.user_id || ''} ${uUnit} ${uDept} ${u.position_name || u.position || ''} ${u.job || ''} ${u.duty || ''} ${capText} ${pubText}`.toLowerCase();
       return terms.every((t) => haystack.includes(t));
     });
   };
@@ -437,8 +440,327 @@ export async function renderUsers(view, toolsEl, opts = {}) {
     if (st === 'running') return Boolean(u.running);
     if (st === 'admin') return isUserAdmin(u);
     if (st === 'granted') return hasGrantedCap(u);
+    if (st === 'non_isc') return isNonIscUser(u);
     return true;
   };
+
+  const openUserProfileAndPermDrawer = (existing = null) => {
+    const isEdit = Boolean(existing);
+    const mode = String(idpInfo?.mode || 'isc');
+    const canSetPassword = mode === 'mock_isc' || mode === 'local';
+    const isAdm = isEdit && isUserAdmin(existing);
+    const isSelfAdm = isAdm && currentUser.username && existing.username === currentUser.username;
+    let draftAllowed = existing ? Boolean(existing.allowed || isAdm) : true;
+    let draftEnabled = existing ? existing.enabled !== false : true;
+    const grantedSet = new Set(existing ? getUserAssignedGrants(existing) : []);
+    const assignedItems = assignableItems.filter((it) => it.visibility_mode !== 'public');
+    const publicItems = assignableItems.filter((it) => it.visibility_mode === 'public');
+    let capSearchKw = '';
+
+    const modeHint =
+      mode === 'isc'
+        ? '当前认证源为国网 ISC（平台零口令存储）；手工补正的字段自动标记 manual_override，不会被后续 ISC 同步的空字段覆盖。'
+        : '当前认证源支持直通设密（平台库零口令留存）；可一并完善完整 ISC 字段并开通登录与能力授权。';
+
+    openDrawer({
+      eyebrow: isEdit ? '成员完整档案与权限' : '手工建档与直通赋权',
+      title: isEdit ? `${existing.real_name || existing.username} (${existing.username})` : '新建成员档案与权限',
+      size: 'l',
+      html: `
+        <form id="udw-full-form" style="display:flex;flex-direction:column;gap:14px;">
+          <div class="ops-card ops-card--subtle" style="padding:12px 16px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+            <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+              <span class="q-subtle" style="font-size:12.5px;">认证源：<b>${esc(idpInfo.label || mode)}</b>${helpTip(modeHint)}</span>
+              ${
+                isEdit
+                  ? `<span class="q-tag" data-tone="${isNonIscUser(existing) ? '' : 'brand'}">${isNonIscUser(existing) ? '本地建档' : 'ISC 同步'}</span>`
+                  : ''
+              }
+              ${existing?.manual_override ? '<span class="q-tag">手工档案已保护</span>' : ''}
+            </div>
+            ${
+              isEdit && !isSelfAdm
+                ? `<button type="button" class="q-btn q-btn--secondary q-btn--sm" id="udw-toggle-admin">${isAdm ? '撤除平台管理员' : '授予平台管理员'}</button>`
+                : isSelfAdm
+                  ? '<span class="q-tag" data-tone="brand">当前登录管理员</span>'
+                  : ''
+            }
+          </div>
+
+          <section class="ops-card" style="padding:14px 16px;display:flex;flex-direction:column;gap:12px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+              <span style="font-size:13.5px;font-weight:600;color:var(--q-text-1);">1. 登录准入与专项能力授权</span>
+              <div style="display:flex;gap:18px;align-items:center;flex-wrap:wrap;">
+                <label style="display:inline-flex;align-items:center;gap:6px;cursor:${isAdm ? 'default' : 'pointer'};font-size:13px;font-weight:600;">
+                  <input type="checkbox" id="udw-allowed" ${draftAllowed ? 'checked' : ''} ${isAdm ? 'disabled' : ''} />
+                  <span>允许登录平台</span>
+                </label>
+                <label style="display:inline-flex;align-items:center;gap:6px;cursor:${isAdm ? 'default' : 'pointer'};font-size:13px;">
+                  <input type="checkbox" id="udw-enabled" ${draftEnabled ? 'checked' : ''} ${isAdm ? 'disabled' : ''} />
+                  <span>启用该账号</span>
+                </label>
+              </div>
+            </div>
+            <div class="q-field">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                <label class="q-field__label">专项能力授权（共 ${assignedItems.length} 项指定授权能力）</label>
+                <input type="search" class="q-input q-input--sm" id="udw-cap-search" placeholder="筛选专项能力…" style="width:210px;" />
+              </div>
+              <div class="ops-org-list" id="udw-cap-list" style="max-height:176px;padding:6px 10px;"></div>
+            </div>
+          </section>
+
+          <section class="ops-card" style="padding:14px 16px;display:flex;flex-direction:column;gap:12px;">
+            <span style="font-size:13.5px;font-weight:600;color:var(--q-text-1);">2. 基本身份与组织归属</span>
+            <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;">
+              <div class="q-field">
+                <label class="q-field__label">登录账号 *</label>
+                <input class="q-input" name="login_name" value="${esc(existing?.username || '')}" ${isEdit ? 'readonly' : 'required'} placeholder="如 zhangsan" />
+              </div>
+              <div class="q-field">
+                <label class="q-field__label">真实姓名 *</label>
+                <input class="q-input" name="real_name" value="${esc(existing?.real_name || '')}" required placeholder="如 张三" />
+              </div>
+              <div class="q-field">
+                <label class="q-field__label">员工工号</label>
+                <input class="q-input" name="employ_no" value="${esc(existing?.employ_no || '')}" placeholder="如 E10086" />
+              </div>
+            </div>
+
+            <div style="display:grid;grid-template-columns:1fr 1fr 150px;gap:12px;">
+              <div class="q-field">
+                <label class="q-field__label">所属单位</label>
+                <input class="q-input" name="company_name" list="ops-manual-units-list" value="${esc(existing?.unit_name || existing?.company_name || '')}" placeholder="例如 国网重庆市电力公司" />
+                <datalist id="ops-manual-units-list">${unitsList.map((un) => `<option value="${esc(un)}"></option>`).join('')}</datalist>
+              </div>
+              <div class="q-field">
+                <label class="q-field__label">所属部门</label>
+                <input class="q-input" name="dept_name" list="ops-manual-depts-list" value="${esc(existing?.dept_name || existing?.dept || '')}" placeholder="例如 数字化部" />
+                <datalist id="ops-manual-depts-list">${deptsList.map((dp) => `<option value="${esc(dp)}"></option>`).join('')}</datalist>
+              </div>
+              <div class="q-field">
+                <label class="q-field__label">人员状态</label>
+                <select class="q-input" name="user_status">
+                  <option value="1" ${(existing?.user_status || '1') === '1' ? 'selected' : ''}>正常在岗</option>
+                  <option value="0" ${existing?.user_status === '0' ? 'selected' : ''}>停用/调离</option>
+                </select>
+              </div>
+            </div>
+
+            ${
+              canSetPassword
+                ? `
+              <div class="q-field">
+                <label class="q-field__label">认证源登录口令${helpTip('仅在提交瞬间透传外部认证源校验或改密，平台数据库绝不留存任何口令。')}</label>
+                <input class="q-input" type="password" name="password" autocomplete="new-password" placeholder="${isEdit ? '留空保持原口令不变' : '留空将使用认证源默认测试口令'}" />
+              </div>
+            `
+                : ''
+            }
+          </section>
+
+          <details class="ops-adv-fold" ${isEdit ? '' : 'open'} style="border:1px solid var(--q-line);border-radius:var(--q-r-md);padding:12px 16px;background:var(--q-surface-0);">
+            <summary style="cursor:pointer;font-size:13.5px;font-weight:600;color:var(--q-text-1);user-select:none;">
+              3. 扩展岗位、联系方式与兼职组织（ISC 完整档案）
+            </summary>
+            <div style="display:flex;flex-direction:column;gap:12px;padding-top:12px;">
+              <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;">
+                <div class="q-field">
+                  <label class="q-field__label">统一认证用户标识</label>
+                  <input class="q-input" name="user_id" value="${esc(existing?.user_id || '')}" placeholder="自动生成或填入统一标识" style="font-family:var(--q-font-mono);" />
+                </div>
+                <div class="q-field">
+                  <label class="q-field__label">岗位名称</label>
+                  <input class="q-input" name="position_name" value="${esc(existing?.position_name || existing?.position || '')}" placeholder="如 主任 / 专责" />
+                </div>
+                <div class="q-field">
+                  <label class="q-field__label">岗位编码</label>
+                  <input class="q-input" name="position_code" value="${esc(existing?.position_code || '')}" placeholder="可选岗位编码" style="font-family:var(--q-font-mono);" />
+                </div>
+              </div>
+
+              <div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:12px;">
+                <div class="q-field">
+                  <label class="q-field__label">职务</label>
+                  <input class="q-input" name="duty" value="${esc(existing?.duty || '')}" placeholder="可选" />
+                </div>
+                <div class="q-field">
+                  <label class="q-field__label">职称/工种</label>
+                  <input class="q-input" name="job" value="${esc(existing?.job || '')}" placeholder="可选" />
+                </div>
+                <div class="q-field">
+                  <label class="q-field__label">手机号码</label>
+                  <input class="q-input" name="mobile" value="${esc(existing?.mobile || '')}" placeholder="可选" />
+                </div>
+                <div class="q-field">
+                  <label class="q-field__label">电子邮箱</label>
+                  <input class="q-input" name="email" value="${esc(existing?.email || '')}" placeholder="可选" />
+                </div>
+              </div>
+
+              <div class="q-field">
+                <span class="q-field__label">兼职/多归属业务组织编码 ${helpTip('支持绑定一个或多个 ISC 业务组织编码；空表表示仅按主组织显示。')}</span>
+                <div id="udw-bizorgs-editor"></div>
+              </div>
+
+              <div class="q-field">
+                <label class="q-field__label">全员公开能力（准入后默认可用 · 共 ${publicItems.length} 项）</label>
+                <div style="display:flex;flex-wrap:wrap;gap:6px;">
+                  ${publicItems.map((it) => `<span class="q-tag">${esc(it.title)}</span>`).join('')}
+                </div>
+              </div>
+            </div>
+          </details>
+        </form>
+      `,
+      footerHtml: `
+        <button type="button" class="q-btn q-btn--ghost q-btn--md" id="udw-cancel">取消</button>
+        <button type="submit" form="udw-full-form" class="q-btn q-btn--primary q-btn--md" id="udw-save">${isEdit ? '保存档案与授权' : '保存并建档'}</button>
+      `,
+      onMount: (root) => {
+        root.querySelector('#udw-cancel').onclick = closeDrawer;
+        const initBizorgs = Array.isArray(existing?.bizorg_ids) && existing.bizorg_ids.length
+          ? existing.bizorg_ids
+          : existing?.bizorg_id
+            ? [existing.bizorg_id]
+            : [];
+        const bizorgsEditor = mountListEditor(root.querySelector('#udw-bizorgs-editor'), initBizorgs, {
+          colLabel: 'ISC 业务组织编码',
+          addLabel: '添加归属组织编码',
+          placeholder: '如 402881...',
+          emptyText: '暂无多归属组织编码',
+        });
+
+        root.querySelector('#udw-allowed')?.addEventListener('change', (e) => {
+          draftAllowed = e.target.checked;
+        });
+        root.querySelector('#udw-enabled')?.addEventListener('change', (e) => {
+          draftEnabled = e.target.checked;
+        });
+
+        const capListEl = root.querySelector('#udw-cap-list');
+        const paintCapChecklist = () => {
+          if (!capListEl) return;
+          const k = capSearchKw.trim().toLowerCase();
+          const list = assignedItems.filter((it) => !k || `${it.title || ''} ${it.item}`.toLowerCase().includes(k));
+          capListEl.innerHTML = list.length
+            ? list
+                .map(
+                  (it) => `
+                  <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 4px;cursor:pointer;font-size:13px;">
+                    <span style="display:flex;align-items:center;gap:8px;min-width:0;">
+                      <input type="checkbox" data-udw-grant="${esc(it.item)}" ${grantedSet.has(it.item) ? 'checked' : ''} />
+                      <span style="font-weight:500;">${esc(it.title)}</span>
+                      <code style="font-size:11.5px;color:var(--q-text-3);">${esc(it.item)}</code>
+                    </span>
+                    <span class="q-tag">${esc(CAT_LABELS[it.category] || it.category)}</span>
+                  </label>
+                `,
+                )
+                .join('')
+            : '<div class="q-subtle" style="padding:12px;text-align:center;">无匹配的受限（指定人员）能力条目</div>';
+
+          capListEl.querySelectorAll('[data-udw-grant]').forEach((cb) => {
+            cb.onchange = () => {
+              const id = cb.getAttribute('data-udw-grant');
+              if (cb.checked) grantedSet.add(id);
+              else grantedSet.delete(id);
+            };
+          });
+        };
+        paintCapChecklist();
+        bindLiveSearchInput(root.querySelector('#udw-cap-search'), (val) => {
+          capSearchKw = val;
+          paintCapChecklist();
+        });
+
+        root.querySelector('#udw-toggle-admin')?.addEventListener('click', async () => {
+          const ok = await confirmModal({
+            title: isAdm ? `撤除「${existing.username}」平台管理员权限？` : `授予「${existing.username}」平台管理员权限？`,
+            body: isAdm
+              ? '撤除后将同步移出 Hub platform-admin 组并立即关闭管理台访问权限。'
+              : '授予后将同步加入 Hub platform-admin 组，可管理用户权限、开放服务与只读轨迹巡检。',
+            confirmText: isAdm ? '确认撤除' : '确认授予',
+            tone: isAdm ? 'danger' : 'primary',
+          });
+          if (!ok) return;
+          const r = await api('/admin/roles', {
+            method: isAdm ? 'DELETE' : 'POST',
+            body: { username: existing.username, role: 'platform-admin' },
+          });
+          if (r.ok) {
+            closeDrawer();
+            toast('管理员角色已实时同步生效');
+            void renderUsers(view, toolsEl, opts);
+          } else {
+            toast(r.error || '变更角色失败', 'danger');
+          }
+        });
+
+        root.querySelector('#udw-full-form').onsubmit = async (ev) => {
+          ev.preventDefault();
+          const fd = new FormData(ev.target);
+          const saveBtn = root.querySelector('#udw-save');
+          const loginName = isEdit ? existing.username : String(fd.get('login_name') || '').trim();
+          const pwd = canSetPassword ? String(fd.get('password') || '') : '';
+          const payload = {
+            login_name: loginName,
+            real_name: String(fd.get('real_name') || '').trim(),
+            user_id: String(fd.get('user_id') || '').trim(),
+            company_name: String(fd.get('company_name') || '').trim(),
+            dept_name: String(fd.get('dept_name') || '').trim(),
+            bizorg_ids: bizorgsEditor.getValues(),
+            employ_no: String(fd.get('employ_no') || '').trim(),
+            position_name: String(fd.get('position_name') || '').trim(),
+            position_code: String(fd.get('position_code') || '').trim(),
+            duty: String(fd.get('duty') || '').trim(),
+            job: String(fd.get('job') || '').trim(),
+            mobile: String(fd.get('mobile') || '').trim(),
+            email: String(fd.get('email') || '').trim(),
+            user_status: String(fd.get('user_status') || '1').trim(),
+            allowed: isAdm ? true : draftAllowed,
+            ...(assignedItems.length > 0 ? { granted_items: Array.from(grantedSet) } : {}),
+            ...(pwd ? { password: pwd } : {}),
+          };
+          if (saveBtn) saveBtn.disabled = true;
+          const r = await api('/admin/idp/manual-user', { method: 'POST', body: payload });
+          if (!r.ok) {
+            if (saveBtn) saveBtn.disabled = false;
+            toast(r.error || '保存成员档案失败', 'danger');
+            return;
+          }
+          if (!isAdm) {
+            const br = await api('/admin/users/permissions/batch', {
+              method: 'POST',
+              body: {
+                usernames: [loginName],
+                allowed: draftAllowed,
+                enabled: draftEnabled,
+                grant_mode: 'replace',
+                granted_items: Array.from(grantedSet),
+              },
+            });
+            if (!br.ok) {
+              if (saveBtn) saveBtn.disabled = false;
+              toast(br.error || '同步权限开关失败', 'danger');
+              return;
+            }
+          }
+          if (saveBtn) saveBtn.disabled = false;
+          closeDrawer();
+          toast(`已保存「${payload.real_name || loginName}」的完整档案与权限`);
+          void renderUsers(view, toolsEl, opts);
+        };
+      },
+    });
+  };
+
+  if (toolsEl) {
+    toolsEl.querySelector('#btn-users-import-excel').onclick = openExcelImportModal;
+    toolsEl.querySelector('#btn-users-cleanup-non-isc').onclick = () => void openCleanupNonIscModal();
+    toolsEl.querySelector('#btn-users-manual-add').onclick = () => openUserProfileAndPermDrawer(null);
+    toolsEl.querySelector('#btn-users-refresh').onclick = () => void renderUsers(view, toolsEl, opts);
+  }
 
   const openBatchGrantModal = (targetUsernames) => {
     const restrictedItems = assignableItems.filter((it) => it.visibility_mode !== 'public');
@@ -462,53 +784,49 @@ export async function renderUsers(view, toolsEl, opts = {}) {
                     .map(
                       (it) => `
                   <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 4px;cursor:pointer;font-size:13px;">
-                    <span style="display:flex;align-items:center;gap:8px;min-width:0;">
-                      <input type="checkbox" data-batch-item="${esc(it.item)}" />
+                    <span style="display:flex;align-items:center;gap:8px;">
+                      <input type="checkbox" name="grant_item" value="${esc(it.item)}" />
                       <span style="font-weight:500;">${esc(it.title)}</span>
+                      <code style="font-size:11.5px;color:var(--q-text-3);">${esc(it.item)}</code>
                     </span>
                     <span class="q-tag">${esc(CAT_LABELS[it.category] || it.category)}</span>
                   </label>
                 `,
                     )
                     .join('')
-                : `<div class="q-subtle" style="padding:16px;text-align:center;">当前全部上架能力均为「全员公开」，暂无受限指定人员能力</div>`
+                : `<div class="q-subtle" style="padding:16px;text-align:center;">当前所有上架能力均为「默认公开」，可在「能力目录 → 授权与展陈」或「按能力批量选人」中设为指定人员后再赋权</div>`
             }
           </div>
           <div style="display:flex;justify-content:flex-end;gap:8px;">
-            <button type="button" class="q-btn q-btn--ghost q-btn--md" id="batch-grant-cancel">取消</button>
-            <button type="submit" class="q-btn q-btn--primary q-btn--md" id="batch-grant-save">确认批量应用</button>
+            <button type="button" class="q-btn q-btn--ghost q-btn--md" id="bg-cancel">取消</button>
+            <button type="submit" class="q-btn q-btn--primary q-btn--md" id="bg-submit" ${restrictedItems.length === 0 ? 'disabled' : ''}>应用权限变更</button>
           </div>
         </form>
       `,
       onMount: (el) => {
-        el.querySelector('#batch-grant-cancel').onclick = closeModal;
+        el.querySelector('#bg-cancel').onclick = closeModal;
         el.querySelector('#batch-grant-form').onsubmit = async (ev) => {
           ev.preventDefault();
           const fd = new FormData(ev.target);
-          const mode = String(fd.get('grant_mode') || 'add');
-          const picked = Array.from(el.querySelectorAll('[data-batch-item]:checked')).map((cb) =>
-            cb.getAttribute('data-batch-item'),
-          );
-          if (mode !== 'replace' && !picked.length) {
-            toast('请至少勾选 1 项受限能力', 'warn');
+          const grantMode = String(fd.get('grant_mode') || 'add');
+          const picked = Array.from(el.querySelectorAll('input[name="grant_item"]:checked')).map((c) => c.value);
+          if (grantMode !== 'replace' && picked.length === 0) {
+            toast('请至少选择 1 项能力条目', 'warn');
             return;
           }
-          const btn = el.querySelector('#batch-grant-save');
-          if (btn) btn.disabled = true;
+          const subBtn = el.querySelector('#bg-submit');
+          if (subBtn) subBtn.disabled = true;
           const r = await api('/admin/users/permissions/batch', {
             method: 'POST',
-            body: {
-              usernames: targetUsernames,
-              grant_mode: mode,
-              granted_items: picked,
-            },
+            body: { usernames: targetUsernames, grant_mode: grantMode, granted_items: picked },
           });
-          if (btn) btn.disabled = false;
+          if (subBtn) subBtn.disabled = false;
           if (!r.ok) {
-            toast(r.error || '批量赋权失败', 'danger');
+            toast(r.error || '批量权限变更失败', 'danger');
             return;
           }
           closeModal();
+          selectedUserSet.clear();
           toast(`已为 ${targetUsernames.length} 名成员批量更新能力授权`);
           void renderUsers(view, toolsEl, opts);
         };
@@ -516,145 +834,186 @@ export async function renderUsers(view, toolsEl, opts = {}) {
     });
   };
 
-  const openUserPermissionDrawer = (u) => {
-    const isAdm = (u.roles || []).includes('platform-admin');
-    const isSelfAdm = isAdm && currentUser.username && u.username === currentUser.username;
-    let draftAllowed = Boolean(u.allowed);
-    let draftEnabled = u.enabled !== false;
-    const grantedSet = new Set(getUserAssignedGrants(u));
-    const publicItems = assignableItems.filter((it) => it.visibility_mode === 'public');
-    const assignedItems = assignableItems.filter((it) => it.visibility_mode !== 'public');
+  const paintByCapabilityView = () => {
+    const capCandidates = assignableItems.filter((it) => it.item !== 'preset-standard');
+    if (!selectedCapItem || !capCandidates.some((it) => it.item === selectedCapItem)) {
+      selectedCapItem = capCandidates[0]?.item || '';
+    }
+    const curItem = capCandidates.find((it) => it.item === selectedCapItem) || null;
+    let draftVisMode = curItem?.visibility_mode || 'assigned';
+    const grantedUserSet = new Set(
+      users
+        .filter((u) => Array.isArray(u.granted_items) && u.granted_items.includes(selectedCapItem))
+        .map((u) => u.username),
+    );
 
-    openDrawer({
-      eyebrow: '成员权限与档案',
-      title: `${u.real_name || u.username} (${u.username})`,
-      size: 'm',
-      html: `
-        <div style="display:flex;flex-direction:column;gap:16px;">
-          <div class="ops-card ops-card--subtle" style="padding:14px 16px;display:flex;flex-direction:column;gap:10px;">
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
-              <div>
-                <div style="font-weight:600;color:var(--q-text-1);">允许登录平台${helpTip('关闭准入或停用账号将 0ms 清除身份缓存并立即下线在线工作台实例。')}</div>
+    const slot = view.querySelector('#users-bycap-slot');
+    if (!slot) return;
+    if (!capCandidates.length) {
+      slot.innerHTML = '<div class="ops-card">暂无可供按人授权的能力条目。</div>';
+      return;
+    }
+
+    slot.innerHTML = `
+      <div style="display:grid;grid-template-columns:300px minmax(0,1fr);gap:16px;align-items:start;">
+        <section class="ops-card" style="padding:14px;display:flex;flex-direction:column;gap:8px;max-height:640px;overflow-y:auto;">
+          <div style="font-size:13.5px;font-weight:600;color:var(--q-text-1);">选择目标能力 (${capCandidates.length})</div>
+          ${capCandidates
+            .map(
+              (it) => `
+              <button
+                type="button"
+                class="ops-nav__item"
+                style="justify-content:space-between;text-align:left;"
+                aria-current="${it.item === selectedCapItem ? 'page' : 'false'}"
+                data-pick-cap="${esc(it.item)}"
+              >
+                <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(it.title)}</span>
+                <span class="q-tag">${esc(CAT_LABELS[it.category] || it.category)}</span>
+              </button>
+            `,
+            )
+            .join('')}
+        </section>
+
+        <section class="ops-card" style="padding:18px 20px;display:flex;flex-direction:column;gap:14px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+            <div>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <h3 style="margin:0;font-size:16px;font-weight:600;">${esc(curItem?.title || '')}</h3>
+                <code style="font-size:12px;color:var(--q-text-3);">${esc(selectedCapItem)}</code>
               </div>
-              <input type="checkbox" id="udw-allowed" ${draftAllowed || isAdm ? 'checked' : ''} ${isAdm ? 'disabled' : ''} />
+              <div class="q-subtle" style="font-size:12px;">切换「指定人员」并勾选成员，保存后立即对相关业务应用及伴生数字员工同步生效。</div>
             </div>
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding-top:8px;border-top:1px solid var(--q-line);">
-              <div>
-                <div style="font-weight:600;color:var(--q-text-1);">账号启用状态</div>
-                <div class="q-subtle">${esc(formatUserDept(u, '未填写单位/部门'))}${formatUserPost(u) ? ` · ${esc(formatUserPost(u))}` : ''}</div>
-              </div>
-              <input type="checkbox" id="udw-enabled" ${draftEnabled ? 'checked' : ''} ${isAdm ? 'disabled' : ''} />
-            </div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;padding-top:6px;">
-              <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="udw-edit-profile">${idpInfo.mode === 'isc' ? '修改单位/部门/姓名' : '修改资料与口令'}</button>
-              ${
-                isSelfAdm
-                  ? `<button type="button" class="q-btn q-btn--secondary q-btn--sm" disabled>当前登录管理员</button>`
-                  : `<button type="button" class="q-btn q-btn--secondary q-btn--sm" id="udw-toggle-admin">${isAdm ? '撤除平台管理员' : '授予平台管理员'}</button>`
-              }
+            <div style="display:flex;align-items:center;gap:8px;">
+              <select class="q-input q-input--sm" id="bycap-vmode-sel" style="width:152px;">
+                <option value="assigned" ${draftVisMode === 'assigned' ? 'selected' : ''}>指定人员可见</option>
+                <option value="public" ${draftVisMode === 'public' ? 'selected' : ''}>全员默认公开</option>
+              </select>
+              <button type="button" class="q-btn q-btn--primary q-btn--sm" id="bycap-save-btn">保存该能力授权名单</button>
             </div>
           </div>
 
-          <div class="q-field">
-            <label class="q-field__label">专项权限${helpTip('勾选为该成员开通仅限指定人员可见的业务应用、数字员工、技能或连接器。')}</label>
-            <div class="ops-org-list" style="max-height:300px;padding:8px 10px;">
-              ${
-                assignedItems.length
-                  ? assignedItems
-                      .map(
-                        (it) => `
-                    <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 4px;cursor:pointer;font-size:13px;">
-                      <span style="display:flex;align-items:center;gap:8px;min-width:0;">
-                        <input type="checkbox" data-udw-grant="${esc(it.item)}" ${grantedSet.has(it.item) ? 'checked' : ''} />
-                        <span style="font-weight:500;">${esc(it.title)}</span>
-                        <code style="font-size:11.5px;color:var(--q-text-3);">${esc(it.item)}</code>
-                      </span>
-                      <span class="q-tag">${esc(CAT_LABELS[it.category] || it.category)}</span>
-                    </label>
-                  `,
-                      )
-                      .join('')
-                  : `<div class="q-subtle" style="padding:16px;text-align:center;">当前暂无受限（指定人员）能力条目</div>`
-              }
-            </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <select class="q-input q-input--sm" id="bycap-unit-sel" style="width:160px;">
+              <option value="">全部单位</option>
+              ${units.map((un) => `<option value="${esc(un)}" ${capUnitFilter === un ? 'selected' : ''}>${esc(un)}</option>`).join('')}
+            </select>
+            <select class="q-input q-input--sm" id="bycap-dept-sel" style="width:160px;">
+              <option value="">全部部门</option>
+              ${depts.map((dp) => `<option value="${esc(dp)}" ${capDeptFilter === dp ? 'selected' : ''}>${esc(dp)}</option>`).join('')}
+            </select>
+            <input type="search" class="q-input q-input--sm" id="bycap-user-search" value="${esc(capUserSearch)}" placeholder="按姓名、账号或工号搜索成员…" style="flex:1;min-width:180px;" />
+            <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="bycap-sel-filtered">全选筛选</button>
+            <button type="button" class="q-btn q-btn--ghost q-btn--sm" id="bycap-clr-all">清空</button>
+            <span class="q-subtle" id="bycap-cnt" style="font-weight:600;color:var(--q-brand-text);">已选 ${grantedUserSet.size} 人</span>
           </div>
 
-          <div class="q-field">
-            <label class="q-field__label">全员公开能力（准入后默认可用 · 共 ${publicItems.length} 项）</label>
-            <div style="display:flex;flex-wrap:wrap;gap:6px;">
-              ${publicItems.map((it) => `<span class="q-tag">${esc(it.title)}</span>`).join('')}
-            </div>
+          <div class="q-table-wrap" style="max-height:420px;overflow:auto;">
+            <table class="q-table q-table--compact" data-testid="ops-bycap-users-table">
+              <thead>
+                <tr>
+                  <th style="width:42px;">授权</th>
+                  <th>姓名与账号</th>
+                  <th>单位 / 部门 / 岗位</th>
+                  <th style="width:96px;">登录准入</th>
+                </tr>
+              </thead>
+              <tbody id="bycap-tbody"></tbody>
+            </table>
           </div>
-        </div>
-      `,
-      footerHtml: `
-        <button type="button" class="q-btn q-btn--ghost q-btn--md" id="udw-cancel">取消</button>
-        <button type="button" class="q-btn q-btn--primary q-btn--md" id="udw-save">保存用户权限</button>
-      `,
-      onMount: (root) => {
-        root.querySelector('#udw-cancel').onclick = closeDrawer;
-        root.querySelector('#udw-allowed')?.addEventListener('change', (e) => {
-          draftAllowed = e.target.checked;
-        });
-        root.querySelector('#udw-enabled')?.addEventListener('change', (e) => {
-          draftEnabled = e.target.checked;
-        });
-        root.querySelectorAll('[data-udw-grant]').forEach((cb) => {
-          cb.onchange = () => {
-            const id = cb.getAttribute('data-udw-grant');
-            if (cb.checked) grantedSet.add(id);
-            else grantedSet.delete(id);
-          };
-        });
-        root.querySelector('#udw-edit-profile').onclick = () => {
-          closeDrawer();
-          openManualUserModal(u);
+        </section>
+      </div>
+    `;
+
+    slot.querySelectorAll('[data-pick-cap]').forEach((b) => {
+      b.onclick = () => {
+        selectedCapItem = b.getAttribute('data-pick-cap') || '';
+        paintByCapabilityView();
+      };
+    });
+
+    const getCapFilteredUsers = () => {
+      const k = capUserSearch.trim().toLowerCase();
+      return users.filter((u) => {
+        const uUnit = String(u.unit_name || u.company_name || '').trim();
+        const uDept = String(u.dept_name || u.dept || '').trim();
+        if (capUnitFilter && uUnit !== capUnitFilter) return false;
+        if (capDeptFilter && uDept !== capDeptFilter) return false;
+        if (!k) return true;
+        return `${u.real_name || ''} ${u.username || ''} ${u.employ_no || ''} ${uUnit} ${uDept}`.toLowerCase().includes(k);
+      });
+    };
+
+    const paintCapRows = () => {
+      const tbody = slot.querySelector('#bycap-tbody');
+      const cntEl = slot.querySelector('#bycap-cnt');
+      if (cntEl) cntEl.textContent = `已选 ${grantedUserSet.size} 人`;
+      if (!tbody) return;
+      const rows = getCapFilteredUsers();
+      tbody.innerHTML = rows.length
+        ? rows
+            .map(
+              (u) => `
+              <tr class="q-row">
+                <td><input type="checkbox" data-bycap-u="${esc(u.username)}" ${grantedUserSet.has(u.username) ? 'checked' : ''} /></td>
+                <td class="q-nowrap"><strong>${esc(u.real_name || u.username)}</strong> <code class="q-subtle">${esc(u.username)}</code></td>
+                <td class="q-muted">${esc(formatUserDept(u, '—'))}${formatUserPost(u) ? ` · ${esc(formatUserPost(u))}` : ''}</td>
+                <td class="q-nowrap">${isUserAuthorized(u) ? '<span class="q-tag" data-tone="brand">已准入</span>' : '<span class="q-tag">未准入</span>'}</td>
+              </tr>
+            `,
+            )
+            .join('')
+        : '<tr><td colspan="4" class="q-subtle" style="text-align:center;padding:20px;">无匹配成员</td></tr>';
+
+      tbody.querySelectorAll('[data-bycap-u]').forEach((cb) => {
+        cb.onchange = () => {
+          const uname = cb.getAttribute('data-bycap-u');
+          if (cb.checked) grantedUserSet.add(uname);
+          else grantedUserSet.delete(uname);
+          if (cntEl) cntEl.textContent = `已选 ${grantedUserSet.size} 人`;
         };
-        root.querySelector('#udw-toggle-admin')?.addEventListener('click', async () => {
-          const ok = await confirmModal({
-            title: isAdm ? `撤除「${u.username}」平台管理员权限？` : `授予「${u.username}」平台管理员权限？`,
-            body: isAdm
-              ? '撤除后将同步移出 Hub platform-admin 组并立即关闭管理台访问权限。'
-              : '授予后将同步加入 Hub platform-admin 组，可管理用户权限、开放服务与只读轨迹巡检。',
-            confirmText: isAdm ? '确认撤除' : '确认授予',
-            tone: isAdm ? 'danger' : 'primary',
-          });
-          if (!ok) return;
-          const r = await api('/admin/roles', {
-            method: isAdm ? 'DELETE' : 'POST',
-            body: { username: u.username, role: 'platform-admin' },
-          });
-          if (r.ok) {
-            closeDrawer();
-            toast('管理员角色已实时同步生效');
-            void renderUsers(view, toolsEl, opts);
-          } else {
-            toast(r.error || '变更角色失败', 'danger');
-          }
-        });
-        root.querySelector('#udw-save').onclick = async (ev) => {
-          const btn = ev.currentTarget;
-          btn.disabled = true;
-          const body = {
-            usernames: [u.username],
-            grant_mode: 'replace',
-            granted_items: Array.from(grantedSet),
-          };
-          if (!isAdm) {
-            body.allowed = draftAllowed;
-            body.enabled = draftEnabled;
-          }
-          const r = await api('/admin/users/permissions/batch', { method: 'POST', body });
-          btn.disabled = false;
-          if (!r.ok) {
-            toast(r.error || '保存用户权限失败', 'danger');
-            return;
-          }
-          closeDrawer();
-          toast(`已保存「${u.real_name || u.username}」的准入与能力授权`);
-          void renderUsers(view, toolsEl, opts);
-        };
-      },
+      });
+    };
+
+    paintCapRows();
+    bindLiveSearchInput(slot.querySelector('#bycap-user-search'), (kw) => {
+      capUserSearch = kw;
+      paintCapRows();
+    });
+    slot.querySelector('#bycap-unit-sel')?.addEventListener('change', (e) => {
+      capUnitFilter = e.target.value;
+      paintCapRows();
+    });
+    slot.querySelector('#bycap-dept-sel')?.addEventListener('change', (e) => {
+      capDeptFilter = e.target.value;
+      paintCapRows();
+    });
+    slot.querySelector('#bycap-vmode-sel')?.addEventListener('change', (e) => {
+      draftVisMode = e.target.value;
+    });
+    slot.querySelector('#bycap-sel-filtered')?.addEventListener('click', () => {
+      for (const u of getCapFilteredUsers()) grantedUserSet.add(u.username);
+      paintCapRows();
+    });
+    slot.querySelector('#bycap-clr-all')?.addEventListener('click', () => {
+      grantedUserSet.clear();
+      paintCapRows();
+    });
+    slot.querySelector('#bycap-save-btn')?.addEventListener('click', async (ev) => {
+      const btn = ev.currentTarget;
+      btn.disabled = true;
+      const r = await api(`/admin/catalog/${encodeCatalogItemPath(selectedCapItem)}/grants`, {
+        method: 'PUT',
+        body: { usernames: Array.from(grantedUserSet), visibility_mode: draftVisMode },
+      });
+      btn.disabled = false;
+      if (!r.ok) {
+        toast(r.error || '保存能力授权名单失败', 'danger');
+        return;
+      }
+      toast(`已保存「${curItem?.title || selectedCapItem}」的授权名单（${grantedUserSet.size} 人）`);
+      void renderUsers(view, toolsEl, opts);
     });
   };
 
@@ -671,11 +1030,14 @@ export async function renderUsers(view, toolsEl, opts = {}) {
       }
       <div class="q-tabs" role="tablist">
         <button type="button" class="q-tab" role="tab" aria-selected="${subTab === 'list'}" data-utab="list">
-          <span>用户与权限</span>
+          <span>成员与能力授权</span>
           <span class="q-count">${curAuthCount}/${users.length}</span>
         </button>
+        <button type="button" class="q-tab" role="tab" aria-selected="${subTab === 'by_capability'}" data-utab="by_capability">
+          <span>按能力批量选人</span>
+        </button>
         <button type="button" class="q-tab" role="tab" aria-selected="${subTab === 'quotas'}" data-utab="quotas">
-          <span>运行配额</span>
+          <span>实例运行配额</span>
         </button>
       </div>
 
@@ -702,7 +1064,15 @@ export async function renderUsers(view, toolsEl, opts = {}) {
 
         <div class="ops-toolbar">
           <div class="ops-filters" style="flex:1 1 auto;">
-            <input type="search" class="q-input q-input--sm" id="users-search-inp" value="${esc(searchKw)}" placeholder="搜索姓名、账号、工号、单位、部门、岗位或已开通能力（支持空格多词）…" style="flex:1 1 320px;max-width:520px;" />
+            <select class="q-input q-input--sm" id="users-unit-filter" style="width:170px;">
+              <option value="">全部单位 (${units.length})</option>
+              ${units.map((un) => `<option value="${esc(un)}" ${unitFilter === un ? 'selected' : ''}>${esc(un)}</option>`).join('')}
+            </select>
+            <select class="q-input q-input--sm" id="users-dept-filter" style="width:170px;">
+              <option value="">全部部门 (${depts.length})</option>
+              ${depts.map((dp) => `<option value="${esc(dp)}" ${deptFilter === dp ? 'selected' : ''}>${esc(dp)}</option>`).join('')}
+            </select>
+            <input type="search" class="q-input q-input--sm" id="users-search-inp" value="${esc(searchKw)}" placeholder="搜索姓名、账号、工号、单位、部门、岗位或已开通能力（支持空格多词）…" style="flex:1 1 280px;max-width:460px;" />
           </div>
           <span class="q-subtle" id="users-range-indicator" data-testid="ops-users-range-indicator"></span>
         </div>
@@ -714,10 +1084,10 @@ export async function renderUsers(view, toolsEl, opts = {}) {
             <thead>
               <tr>
                 <th class="q-col-check"><input type="checkbox" id="users-select-all" aria-label="全选本页列表" /></th>
-                <th style="width:154px;">姓名与账号</th>
+                <th style="width:180px;">姓名与账号</th>
                 <th>所属单位 / 部门 / 岗位</th>
                 <th style="width:116px;">登录准入</th>
-                <th style="width:168px;">能力权限</th>
+                <th style="min-width:190px;">已授能力明细</th>
                 <th style="width:168px;">工作台状态</th>
                 <th class="q-col-actions">操作</th>
               </tr>
@@ -728,7 +1098,9 @@ export async function renderUsers(view, toolsEl, opts = {}) {
 
         <div class="ops-pagination" id="users-pagination-slot" data-testid="ops-users-pagination"></div>
       `
-          : `
+          : subTab === 'by_capability'
+            ? '<div id="users-bycap-slot" style="display:contents;"></div>'
+            : `
         <form id="quotas-form" class="ops-card" style="max-width:780px;">
           <div class="q-section-title">工作台资源配额与回收策略${helpTip('修改后对新启动或重启的工作台生效。')}</div>
           <div class="ops-form-grid">
@@ -772,7 +1144,7 @@ export async function renderUsers(view, toolsEl, opts = {}) {
     view.querySelectorAll('[data-utab]').forEach((b) => {
       b.onclick = () => {
         subTab = b.dataset.utab;
-        syncSubTabHash(subTab === 'quotas' ? 'foundation/quotas' : 'foundation/users', { push: true });
+        syncSubTabHash(subTab === 'list' ? 'users' : `users/${subTab}`, { push: true });
         paint();
       };
     });
@@ -803,6 +1175,11 @@ export async function renderUsers(view, toolsEl, opts = {}) {
           toast(r.error || '保存配额失败', 'danger');
         }
       });
+      return;
+    }
+
+    if (subTab === 'by_capability') {
+      paintByCapabilityView();
       return;
     }
 
@@ -863,6 +1240,7 @@ export async function renderUsers(view, toolsEl, opts = {}) {
         running: 0,
         admin: 0,
         granted: 0,
+        non_isc: 0,
       };
       for (const u of baseFiltered) {
         if (isUserAuthorized(u)) pillCounts.authorized += 1;
@@ -870,6 +1248,7 @@ export async function renderUsers(view, toolsEl, opts = {}) {
         if (u.running) pillCounts.running += 1;
         if (isUserAdmin(u)) pillCounts.admin += 1;
         if (hasGrantedCap(u)) pillCounts.granted += 1;
+        if (isNonIscUser(u)) pillCounts.non_isc += 1;
       }
 
       const filtered = statusFilter === 'all' ? baseFiltered : baseFiltered.filter((u) => matchStatusFilter(u, statusFilter));
@@ -883,9 +1262,7 @@ export async function renderUsers(view, toolsEl, opts = {}) {
 
       const allPageSelected = pageUsers.length > 0 && pageUsers.every((u) => selectedUserSet.has(u.username));
       const allFilteredSelected =
-        totalFiltered > 0 &&
-        selectedUserSet.size >= totalFiltered &&
-        filtered.every((u) => selectedUserSet.has(u.username));
+        totalFiltered > 0 && selectedUserSet.size >= totalFiltered && filtered.every((u) => selectedUserSet.has(u.username));
       const quickPills = [
         { key: 'all', label: '全部', count: pillCounts.all },
         { key: 'authorized', label: '已准入', count: pillCounts.authorized },
@@ -893,6 +1270,7 @@ export async function renderUsers(view, toolsEl, opts = {}) {
         { key: 'running', label: '实例运行中', count: pillCounts.running },
         { key: 'admin', label: '平台管理员', count: pillCounts.admin },
         { key: 'granted', label: '有专项权限', count: pillCounts.granted },
+        { key: 'non_isc', label: '非 ISC 本地账号', count: pillCounts.non_isc },
       ];
 
       const pillsSlot = view.querySelector('#users-pills-slot');
@@ -917,9 +1295,7 @@ export async function renderUsers(view, toolsEl, opts = {}) {
       }
 
       const rangeEl = view.querySelector('#users-range-indicator');
-      if (rangeEl) {
-        rangeEl.textContent = `第 ${totalFiltered > 0 ? startIdx + 1 : 0}–${endIdx} 条 / 共 ${totalFiltered} 人`;
-      }
+      if (rangeEl) rangeEl.textContent = `第 ${totalFiltered > 0 ? startIdx + 1 : 0}–${endIdx} 条 / 共 ${totalFiltered} 人`;
 
       const batchSlot = view.querySelector('#users-batch-slot');
       if (batchSlot) {
@@ -977,7 +1353,8 @@ export async function renderUsers(view, toolsEl, opts = {}) {
         tbody.innerHTML = pageUsers.length
           ? pageUsers
               .map((u) => {
-                const isAdm = (u.roles || []).includes('platform-admin');
+                const isAdm = isUserAdmin(u);
+                const isSelf = currentUser.username && u.username === currentUser.username;
                 const pfAllowed = isAdm || Boolean(u.allowed);
                 const keepAlive = Boolean(u.keep_alive);
                 const inst = instMap.get(u.username) || {};
@@ -985,7 +1362,13 @@ export async function renderUsers(view, toolsEl, opts = {}) {
                   u.running && inst.mem_mb != null
                     ? `${inst.mem_mb} MB${inst.cpu_pct != null ? ` · CPU ${inst.cpu_pct}%` : ''}`
                     : '';
-                const grantCount = getUserAssignedGrants(u).length;
+                const grants = getUserAssignedGrants(u);
+                const capBadges = grants.slice(0, 2).map((cid) => {
+                  const title = assignedCapMeta.get(cid)?.title || cid;
+                  return `<span class="q-tag" data-tone="brand">${esc(title)}</span>`;
+                });
+                const moreCount = grants.length > 2 ? grants.length - 2 : 0;
+
                 let statusTone = 'idle';
                 let statusText = '休眠待唤醒';
                 if (!u.enabled) {
@@ -1003,11 +1386,13 @@ export async function renderUsers(view, toolsEl, opts = {}) {
                   <tr class="q-row">
                     <td class="q-col-check"><input type="checkbox" data-sel-user="${esc(u.username)}" ${selectedUserSet.has(u.username) ? 'checked' : ''} /></td>
                     <td class="q-nowrap">
-                      <div style="display:flex;align-items:center;gap:6px;">
+                      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                         <span style="font-weight:600;">${esc(u.real_name || u.username)}</span>
                         ${isAdm ? '<span class="q-tag">管理员</span>' : ''}
+                        <span class="q-tag" data-tone="${isNonIscUser(u) ? '' : 'brand'}">${isNonIscUser(u) ? '本地' : 'ISC'}</span>
+                        ${u.manual_override ? '<span class="q-tag">已覆写</span>' : ''}
                       </div>
-                      <div class="q-subtle" style="font-family:var(--q-font-mono);font-size:12px;">${esc(u.username)}</div>
+                      <div class="q-subtle" style="font-family:var(--q-font-mono);font-size:12px;">${esc(u.username)}${u.employ_no ? ` · ${esc(u.employ_no)}` : ''}</div>
                     </td>
                     <td>
                       <div class="q-muted">${esc(formatUserDept(u, '—'))}</div>
@@ -1019,8 +1404,12 @@ export async function renderUsers(view, toolsEl, opts = {}) {
                         <span>${pfAllowed ? '允许登录' : '已拦截'}</span>
                       </label>
                     </td>
-                    <td class="q-nowrap">
-                      <span class="q-tag">默认公开${grantCount > 0 ? ` + 专项 ${grantCount} 项` : ''}</span>
+                    <td>
+                      <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">
+                        <span class="q-tag">默认公开</span>
+                        ${capBadges.join('')}
+                        ${moreCount > 0 ? `<span class="q-tag">+${moreCount}</span>` : ''}
+                      </div>
                     </td>
                     <td class="q-nowrap">
                       <div style="display:flex;align-items:center;gap:6px;">
@@ -1034,7 +1423,7 @@ export async function renderUsers(view, toolsEl, opts = {}) {
                     </td>
                     <td class="q-col-actions">
                       <div class="q-actions">
-                        <button type="button" class="q-btn q-btn--primary q-btn--sm" data-open-perm-drawer="${esc(u.username)}">权限设置</button>
+                        <button type="button" class="q-btn q-btn--primary q-btn--sm" data-open-perm-drawer="${esc(u.username)}">档案与授权</button>
                         <button
                           type="button"
                           class="q-btn q-btn--secondary q-btn--sm"
@@ -1048,6 +1437,11 @@ export async function renderUsers(view, toolsEl, opts = {}) {
                             : u.enabled && pfAllowed
                               ? `<button type="button" class="q-btn q-btn--ghost q-btn--sm" data-start-inst="${esc(u.username)}">唤醒</button>`
                               : ''
+                        }
+                        ${
+                          !isAdm && !isSelf
+                            ? `<button type="button" class="q-btn q-btn--danger q-btn--sm" data-del-user="${esc(u.username)}" data-del-name="${esc(u.real_name || u.username)}">删除</button>`
+                            : ''
                         }
                       </div>
                     </td>
@@ -1088,9 +1482,8 @@ export async function renderUsers(view, toolsEl, opts = {}) {
 
         tbody.querySelectorAll('[data-open-perm-drawer]').forEach((btn) => {
           btn.onclick = () => {
-            const uname = btn.getAttribute('data-open-perm-drawer');
-            const found = users.find((x) => x.username === uname);
-            if (found) openUserPermissionDrawer(found);
+            const found = users.find((x) => x.username === btn.getAttribute('data-open-perm-drawer'));
+            if (found) openUserProfileAndPermDrawer(found);
           };
         });
 
@@ -1149,6 +1542,27 @@ export async function renderUsers(view, toolsEl, opts = {}) {
             }
           };
         });
+
+        tbody.querySelectorAll('[data-del-user]').forEach((btn) => {
+          btn.onclick = async () => {
+            const uname = btn.getAttribute('data-del-user');
+            const dname = btn.getAttribute('data-del-name') || uname;
+            const ok = await confirmModal({
+              title: `确认删除成员「${dname} (${uname})」？`,
+              body: '将移除该账号在平台库内的准入、授权与组织记录，并同步停机下线其 Hub 会话（管理员账号受保护禁止删除）。',
+              confirmText: '确认删除',
+              tone: 'danger',
+            });
+            if (!ok) return;
+            const r = await api(`/admin/users/${encodeURIComponent(uname)}`, { method: 'DELETE' });
+            if (!r.ok) {
+              toast(r.error || '删除成员失败', 'danger');
+              return;
+            }
+            toast(`已删除成员「${dname}」`);
+            void renderUsers(view, toolsEl, opts);
+          };
+        });
       }
 
       const pagSlot = view.querySelector('#users-pagination-slot');
@@ -1187,6 +1601,16 @@ export async function renderUsers(view, toolsEl, opts = {}) {
       }
     };
 
+    view.querySelector('#users-unit-filter')?.addEventListener('change', (e) => {
+      unitFilter = e.target.value;
+      currentPage = 1;
+      paintListResults();
+    });
+    view.querySelector('#users-dept-filter')?.addEventListener('change', (e) => {
+      deptFilter = e.target.value;
+      currentPage = 1;
+      paintListResults();
+    });
     const searchInp = view.querySelector('#users-search-inp');
     if (searchInp) {
       bindLiveSearchInput(

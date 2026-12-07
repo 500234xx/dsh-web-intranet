@@ -108,6 +108,13 @@
   transition: border-color var(--q-dur-1) var(--q-ease), box-shadow var(--q-dur-1) var(--q-ease), width var(--q-dur-2) var(--q-ease);
 }
 .q-input--sm { height: 28px; padding: 0 10px; font-size: var(--q-fs-body-sm); border-radius: var(--q-radius-sm); }
+select.q-input {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-right: 26px;
+  line-height: normal;
+}
 .q-input::placeholder,
 .q-textarea::placeholder { color: var(--q-text-3); }
 .q-input:hover,
@@ -439,6 +446,7 @@
 .q-count[data-tone="danger"] { background: var(--q-danger); color: var(--q-gray-0); }
 .q-count[data-tone="warn"] { background: var(--q-warning-subtle); color: var(--q-warning); }
 .q-count[data-tone="brand"] { background: var(--q-brand-subtle); color: var(--q-brand-text); }
+.q-count[hidden] { display: none; }
 
 /* 6. DataTable（无外框，固定右侧操作列 + 响应式列优先级） */
 .q-table-wrap {

@@ -39,52 +39,111 @@ if raw_extra:
 
 
 def normalize_api_base(raw_url: str) -> str:
-    clean = str(raw_url or "").strip().rstrip("/")
-    if clean.endswith("/chat/completions"):
-        clean = clean[: -len("/chat/completions")].rstrip("/")
-    return clean
+    clean = str(raw_url or "").strip()
+    if not clean:
+        return ""
+    if "?" in clean:
+        path_part, q_part = clean.split("?", 1)
+    else:
+        path_part, q_part = clean, ""
+    path_part = path_part.rstrip("/")
+    for suffix in ("/chat/completions", "/models"):
+        if path_part.endswith(suffix):
+            path_part = path_part[: -len(suffix)].rstrip("/")
+    return f"{path_part}?{q_part}" if q_part else path_part
 
 
-def params_for(item: dict) -> dict:
+PROTOCOL_PREFIXES = ("openai", "anthropic", "deepseek", "dashscope", "volcengine", "ollama_chat")
+
+
+def format_litellm_model(upstream: str, protocol: str = "openai") -> str:
+    u = str(upstream or "").strip()
+    if not u:
+        return "openai/"
+    if "/" in u:
+        head = u.split("/", 1)[0].strip().lower()
+        if head in PROTOCOL_PREFIXES:
+            return u
+    proto = str(protocol or "openai").strip().lower()
+    if proto not in PROTOCOL_PREFIXES:
+        proto = "openai"
+    return f"{proto}/{u}"
+
+
+def _build_node_entries(item: dict) -> list[dict]:
     upstream = str(item["upstream"]).strip()
-    raw_url = str(item.get("endpoint_url") or item.get("base_url") or "").strip()
-    api_base = normalize_api_base(raw_url) if raw_url else "os.environ/LLM_UPSTREAM_BASE_URL"
+    protocol = str(item.get("protocol") or "openai").strip().lower()
+    model_str = format_litellm_model(upstream, protocol)
+    env_headers = env_extra_headers
     node_headers = item.get("headers") if isinstance(item.get("headers"), dict) else {}
     merged_headers = {
-        **env_extra_headers,
+        **env_headers,
         **{str(k).strip(): str(v) for k, v in node_headers.items() if str(k).strip()},
     }
+    raw_query = item.get("query_params") if isinstance(item.get("query_params"), dict) else {}
+    query_params = {str(k).strip(): str(v) for k, v in raw_query.items() if str(k).strip()}
+    auth_mode = str(item.get("auth_mode") or "").strip().lower()
     raw_key = str(item.get("api_key") or "").strip()
-    if raw_key:
+    if auth_mode in ("none", "custom_headers", "query"):
+        api_key = "__dsh_no_bearer__"
+    elif raw_key:
         api_key = raw_key
-    elif merged_headers:
-        api_key = "custom-header-auth"
+    elif merged_headers or query_params:
+        api_key = "__dsh_no_bearer__"
     else:
         api_key = "os.environ/LLM_UPSTREAM_API_KEY"
 
-    p = {
-        "model": f"openai/{upstream}",
-        "api_base": api_base,
-        "api_key": api_key,
-    }
-    if merged_headers:
-        p["extra_headers"] = merged_headers
-    try:
-        weight = int(item.get("weight") or 1)
-    except (TypeError, ValueError):
-        weight = 1
-    if weight > 1:
-        p["weight"] = min(weight, 100)
-    return p
+    endpoints = item.get("endpoints") if isinstance(item.get("endpoints"), list) else []
+    ep_rows = []
+    for ep in endpoints:
+        if isinstance(ep, dict):
+            u = str(ep.get("url") or ep.get("endpoint_url") or "").strip()
+            w = ep.get("weight")
+        else:
+            u = str(ep or "").strip()
+            w = None
+        if u:
+            ep_rows.append((u, w))
+    if not ep_rows:
+        raw_url = str(item.get("endpoint_url") or item.get("base_url") or "").strip()
+        ep_rows.append((raw_url, item.get("weight")))
+
+    out = []
+    for ep_url, ep_w in ep_rows:
+        api_base = normalize_api_base(ep_url) if ep_url else "os.environ/LLM_UPSTREAM_BASE_URL"
+        if query_params and api_base and not api_base.startswith("os.environ/"):
+            import urllib.parse as _up
+            sep = "&" if "?" in api_base else "?"
+            api_base = f"{api_base}{sep}{_up.urlencode(query_params)}"
+        p = {
+            "model": model_str,
+            "api_base": api_base,
+            "api_key": api_key,
+        }
+        if merged_headers:
+            p["extra_headers"] = merged_headers
+        if query_params:
+            p["extra_query"] = query_params
+        default_body = item.get("default_body") if isinstance(item.get("default_body"), dict) else {}
+        if default_body:
+            p["extra_body"] = dict(default_body)
+        try:
+            weight = int(ep_w if ep_w is not None else (item.get("weight") or 1))
+        except (TypeError, ValueError):
+            weight = 1
+        if weight > 1:
+            p["weight"] = min(weight, 100)
+        out.append({"model_name": item["id"], "litellm_params": p})
+    return out
 
 
 entries = []
 for m in models:
     if not isinstance(m, dict) or not m.get("id") or not m.get("upstream"):
         sys.exit(f"LLM_MODELS 条目缺 id/upstream: {m!r}")
-    entries.append({"model_name": m["id"], "litellm_params": params_for(m)})
+    entries.extend(_build_node_entries(m))
 
-# 逻辑模型池部署（dsh-default / dsh-fast / dsh-vl）不进静态 config：
+# 逻辑模型池部署（dsh-default / dsh-fast 等）不进静态 config：
 # 统一由 platform 经 LiteLLM 管理 API 落 DB（STORE_MODEL_IN_DB），支持多节点负载均衡热增删与回退。
 config = {
     "model_list": entries,
@@ -99,6 +158,54 @@ config = {
 }
 with open("/app/litellm-config.yaml", "w") as f:
     json.dump(config, f)
+
+with open("/app/sitecustomize.py", "w", encoding="utf-8") as sf:
+    sf.write('''import urllib.parse as _up
+import openai as _openai
+
+_SENTINEL = "__dsh_no_bearer__"
+
+def _patch_openai_client():
+    _orig_sync_auth = _openai.OpenAI.auth_headers.fget
+    _orig_async_auth = _openai.AsyncOpenAI.auth_headers.fget
+    _openai.OpenAI.auth_headers = property(
+        lambda self: {} if getattr(self, "api_key", None) == _SENTINEL else _orig_sync_auth(self)
+    )
+    _openai.AsyncOpenAI.auth_headers = property(
+        lambda self: {} if getattr(self, "api_key", None) == _SENTINEL else _orig_async_auth(self)
+    )
+
+    _orig_sync_init = _openai.OpenAI.__init__
+    _orig_async_init = _openai.AsyncOpenAI.__init__
+
+    def _split_base_query(kwargs):
+        bu = kwargs.get("base_url")
+        if isinstance(bu, str) and "?" in bu:
+            base_part, q_part = bu.split("?", 1)
+            q_dict = dict(_up.parse_qsl(q_part, keep_blank_values=True))
+            if q_dict:
+                existing_q = kwargs.get("default_query") or {}
+                merged_q = {**q_dict, **(existing_q if isinstance(existing_q, dict) else {})}
+                kwargs["base_url"] = base_part
+                kwargs["default_query"] = merged_q
+
+    def _wrapped_sync_init(self, *args, **kwargs):
+        _split_base_query(kwargs)
+        return _orig_sync_init(self, *args, **kwargs)
+
+    def _wrapped_async_init(self, *args, **kwargs):
+        _split_base_query(kwargs)
+        return _orig_async_init(self, *args, **kwargs)
+
+    _openai.OpenAI.__init__ = _wrapped_sync_init
+    _openai.AsyncOpenAI.__init__ = _wrapped_async_init
+
+try:
+    _patch_openai_client()
+except Exception:
+    pass
+''')
 PY
 
+export PYTHONPATH="/app${PYTHONPATH:+:$PYTHONPATH}"
 exec litellm --config /app/litellm-config.yaml --port 4000 --host 0.0.0.0

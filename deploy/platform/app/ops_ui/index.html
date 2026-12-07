@@ -5,9 +5,9 @@
   <meta name="google" content="notranslate">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>渝电小信 · 运营管理台</title>
-  <link rel="icon" type="image/png" href="ops-assets/brand-logo.png?v=20261207h">
+  <link rel="icon" type="image/png" href="ops-assets/brand-logo.png?v=20261208d">
   <script type="importmap">
-    {"imports":{"./ops-assets/core.js":"./ops-assets/core.js?v=20261207h"}}
+    {"imports":{"./ops-assets/core.js":"./ops-assets/core.js?v=20261208d","./ops-assets/panels/external.js":"./ops-assets/panels/external.js?v=20261208d"}}
   </script>
   <script id="dsh-compat-shim">
     (function () {
@@ -63,8 +63,8 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="ops-assets/qingheng.css?v=20261207h">
-  <link rel="stylesheet" href="ops-assets/ops.css?v=20261207h">
+  <link rel="stylesheet" href="ops-assets/qingheng.css?v=20261208d">
+  <link rel="stylesheet" href="ops-assets/ops.css?v=20261208d">
 </head>
 <body class="q-root" data-theme="light">
   <script id="ops-early-theme">
@@ -84,7 +84,7 @@
   <div class="ops-shell">
     <aside class="ops-sidebar" aria-label="运营管理导航">
       <div class="ops-brand">
-        <img class="ops-brand__logo" id="ops-brand-logo" src="ops-assets/brand-logo.png?v=20261207e" width="32" height="32" alt="渝电小信">
+        <img class="ops-brand__logo" id="ops-brand-logo" src="ops-assets/brand-logo.png?v=20261208b" width="32" height="32" alt="渝电小信">
         <div class="ops-brand__meta">
           <div class="ops-brand__name" id="ops-brand-name">渝电小信</div>
           <div class="ops-brand__sub">运营管理台</div>
@@ -93,17 +93,26 @@
 
       <nav class="ops-nav" id="ops-nav">
         <button type="button" class="ops-nav__item" data-panel="overview" aria-current="page">
-          <span>数据看板</span>
+          <span>运行总览</span>
         </button>
-        <button type="button" class="ops-nav__item" data-panel="operations">
-          <span>运营管控</span>
+        <button type="button" class="ops-nav__item" data-panel="resources">
+          <span>服务与模型</span>
+        </button>
+        <button type="button" class="ops-nav__item" data-panel="orchestration">
+          <span>路由与编排</span>
+        </button>
+        <button type="button" class="ops-nav__item" data-panel="catalog">
+          <span>能力目录</span>
           <span class="q-count" data-tone="warn" id="ops-pending-badge" hidden>0</span>
         </button>
-        <button type="button" class="ops-nav__item" data-panel="monitoring">
-          <span>运维监控</span>
+        <button type="button" class="ops-nav__item" data-panel="users">
+          <span>人员与权限</span>
         </button>
-        <button type="button" class="ops-nav__item" data-panel="foundation">
-          <span>基础管控</span>
+        <button type="button" class="ops-nav__item" data-panel="audit">
+          <span>操作审计</span>
+        </button>
+        <button type="button" class="ops-nav__item" data-panel="infra">
+          <span>运维与安全</span>
         </button>
       </nav>
 
@@ -120,7 +129,7 @@
 
     <main class="ops-main">
       <header class="ops-topbar">
-        <h1 class="ops-topbar__title" id="ops-page-title">数据看板</h1>
+        <h1 class="ops-topbar__title" id="ops-page-title">运行总览</h1>
         <div class="ops-topbar__right">
           <div class="ops-topbar__tools" id="ops-topbar-tools"></div>
           <button type="button" class="q-btn q-btn--ghost q-btn--sm" id="ops-btn-theme-toggle" data-testid="ops-theme-toggle" title="切换浅色 / 深色外观">深色</button>
@@ -142,6 +151,6 @@
     <div class="q-toast-stack" id="ops-toast-stack" role="status" aria-live="polite"></div>
   </div>
 
-  <script type="module" src="ops-assets/core.js?v=20261207h"></script>
+  <script type="module" src="ops-assets/core.js?v=20261208d"></script>
 </body>
 </html>

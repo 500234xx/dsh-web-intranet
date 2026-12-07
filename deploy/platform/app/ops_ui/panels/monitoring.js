@@ -11,10 +11,12 @@ import {
   syncSubTabHash,
   toast,
 } from '../core.js';
-import { openNativeTrajectoryInspector, renderAudit } from './audit.js';
+import { openNativeTrajectoryInspector } from './audit.js';
+import { renderCatalog } from './catalog.js';
+import { triggerPlatformBackupExport } from './external.js';
 import { renderSecurity } from './security.js';
 
-let activeSection = 'feedback'; // 'feedback' | 'logs' | 'security' | 'audit'
+let activeSection = 'feedback'; // 'feedback' | 'logs' | 'security' | 'mirrors'
 let logScope = 'core'; // 'core' | 'service' | 'instance' | 'app'
 let logTarget = 'platform';
 let logTail = 200;
@@ -330,11 +332,9 @@ async function renderDiagnosticsAndLogs(view, toolsEl) {
 
   if (toolsEl) {
     toolsEl.innerHTML = `
-      <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="btn-diag-sys-ann">顶栏公告配置</button>
       <button type="button" class="q-btn q-btn--primary q-btn--sm" id="btn-export-diag-zip">导出脱敏诊断包 (.zip)</button>
       <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="btn-diag-refresh">刷新</button>
     `;
-    toolsEl.querySelector('#btn-diag-sys-ann').onclick = () => void openSystemSettingsModal();
     toolsEl.querySelector('#btn-diag-refresh').onclick = () => renderDiagnosticsAndLogs(view, toolsEl);
     toolsEl.querySelector('#btn-export-diag-zip').onclick = (ev) => {
       const targetUser = logScope === 'instance' ? logTarget : '';
@@ -345,8 +345,10 @@ async function renderDiagnosticsAndLogs(view, toolsEl) {
   view.innerHTML = `
     <section class="ops-card" style="display:flex;flex-direction:column;gap:12px;">
       <div class="q-section-head" style="margin-bottom:0;">
-        <span class="q-section-title">核心链路实时连通状态</span>
-        <span class="q-subtle">自动掩码敏感密钥与令牌，全程免登录服务器排查故障</span>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <span class="q-section-title">核心链路实时连通状态</span>
+          ${helpTip('自动掩码敏感密钥与令牌，全程免登录服务器排查故障。')}
+        </div>
       </div>
       <div class="ops-health-grid">
         ${healthList
@@ -548,9 +550,9 @@ async function renderDiagnosticsAndLogs(view, toolsEl) {
 }
 
 export async function renderMonitoring(view, toolsEl, opts = {}) {
-  if (opts.section && ['logs', 'feedback', 'security', 'audit'].includes(opts.section)) {
+  if (opts.section && ['logs', 'feedback', 'security', 'mirrors'].includes(opts.section)) {
     activeSection = opts.section;
-  } else if (opts.tab && ['feedback', 'security', 'audit'].includes(opts.tab)) {
+  } else if (opts.tab && ['feedback', 'logs', 'security', 'mirrors'].includes(opts.tab)) {
     activeSection = opts.tab;
   }
 
@@ -558,12 +560,12 @@ export async function renderMonitoring(view, toolsEl, opts = {}) {
     feedback: '集中受理员工提交的问题反馈，支持回复处理进展并一键新标签页查看只读原生轨迹。',
     logs: '免登录服务器终端，在线查看平台核心服务、托管应用与个人工作台容器的实时日志及健康诊断。',
     security: '统一管理个人容器出站网络围栏策略（默认放行配黑名单 / 严格白名单零秒热切）并支持实时拨测域名连通性。',
-    audit: '全量记录管理员操作、模型变更与智能体行为审计流水，支持导出 CSV 与红框关键帧只读巡检。',
+    mirrors: '维护内网离线 Python / Node / 驱动软件源清单，并支持一键导出平台全量逻辑备份归档包。',
   };
 
   view.innerHTML = `
     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-      <div class="q-seg" role="group" aria-label="运维监控分栏" id="ops-monitoring-seg">
+      <div class="q-seg" role="group" aria-label="系统运维分栏" id="ops-monitoring-seg">
         <button type="button" class="q-seg__item" aria-pressed="${activeSection === 'feedback'}" data-mon-sec="feedback">
           问题反馈
         </button>
@@ -571,10 +573,10 @@ export async function renderMonitoring(view, toolsEl, opts = {}) {
           诊断与日志
         </button>
         <button type="button" class="q-seg__item" aria-pressed="${activeSection === 'security'}" data-mon-sec="security">
-          联网控制
+          联网与安全
         </button>
-        <button type="button" class="q-seg__item" aria-pressed="${activeSection === 'audit'}" data-mon-sec="audit">
-          操作审计
+        <button type="button" class="q-seg__item" aria-pressed="${activeSection === 'mirrors'}" data-mon-sec="mirrors">
+          离线源与备份
         </button>
       </div>
       <span id="ops-monitoring-guide">${helpTip(monGuides[activeSection] || '')}</span>
@@ -606,16 +608,48 @@ export async function renderMonitoring(view, toolsEl, opts = {}) {
     } else if (activeSection === 'security') {
       await renderSecurity(subPanel, subTools);
     } else {
-      await renderAudit(subPanel, subTools);
+      const mirrorWrap = document.createElement('div');
+      mirrorWrap.style.display = 'flex';
+      mirrorWrap.style.flexDirection = 'column';
+      mirrorWrap.style.gap = '20px';
+
+      const catSlot = document.createElement('div');
+      catSlot.style.display = 'contents';
+      catSlot.innerHTML = buildPanelSkeletonHtml();
+
+      const backupCard = document.createElement('section');
+      backupCard.className = 'ops-card';
+      backupCard.innerHTML = `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;">
+          <div style="display:flex;align-items:center;gap:4px;">
+            <span class="q-section-title">平台逻辑数据一键备份</span>
+            ${helpTip('导出包含平台 26 张核心逻辑表（用户权限、能力目录、开放服务、接入密钥、反馈工单、日统计与审计流水）及 SHA-256 校验清单的 .tar.gz 归档包。')}
+          </div>
+          <button type="button" class="q-btn q-btn--primary q-btn--md" id="fnd-export-backup-btn">导出逻辑备份包 (.tar.gz)</button>
+        </div>
+      `;
+      mirrorWrap.appendChild(catSlot);
+      mirrorWrap.appendChild(backupCard);
+      subPanel.replaceChildren(mirrorWrap);
+
+      const exportBtn = backupCard.querySelector('#fnd-export-backup-btn');
+      if (exportBtn) {
+        exportBtn.onclick = () => void triggerPlatformBackupExport(exportBtn);
+      }
+      await renderCatalog(catSlot, subTools, {
+        ...opts,
+        tab: 'mirrors',
+        mirrorsOnly: true,
+      });
     }
   };
 
-  syncSubTabHash(`monitoring/${activeSection}`, { push: false });
+  syncSubTabHash(activeSection === 'feedback' ? 'infra' : `infra/${activeSection}`, { push: false });
 
   view.querySelectorAll('[data-mon-sec]').forEach((b) => {
     b.onclick = () => {
-      activeSection = b.getAttribute('data-mon-sec') || 'logs';
-      syncSubTabHash(`monitoring/${activeSection}`, { push: true });
+      activeSection = b.getAttribute('data-mon-sec') || 'feedback';
+      syncSubTabHash(activeSection === 'feedback' ? 'infra' : `infra/${activeSection}`, { push: true });
       void mountActive();
     };
   });

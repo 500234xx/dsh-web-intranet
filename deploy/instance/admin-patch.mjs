@@ -234,6 +234,7 @@ function buildBasePatch(inserts) {
               id: model.id,
               name: model.name,
               contextWindow: model.contextWindow,
+              input: Array.isArray(model.input) && model.input.length ? model.input : ["text", "image"],
             })),
           },
         },

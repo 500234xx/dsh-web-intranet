@@ -56,11 +56,11 @@ CAPABILITY_SLOT_SPECS: tuple[dict[str, Any], ...] = (
     {
         "slot_id": "vision_ocr",
         "title": "票据扫描件与图片 OCR 识别",
-        "description": "驱动 /api/open/v1/vision/ocr 与内置 vision_ocr 工具；可绑定外部 OCR 服务池，或直接绑定多模态视觉模型档位（如 dsh-vl）。",
+        "description": "驱动 /api/open/v1/vision/ocr 与内置 vision_ocr 工具；可绑定外部 OCR 服务池，或直接绑定支持多模态输入的逻辑模型档位（如 dsh-fast）。",
         "supports_model_tier": True,
         "default_target_type": "service",
         "default_service_id": "vision",
-        "default_model_tier": "dsh-vl",
+        "default_model_tier": "dsh-fast",
         "default_path": "/v1/ocr",
         "default_method": "POST",
         "default_prompt": "请精确识别并输出图片中的全部文字与表格（保持原有段落与 Markdown 表格结构，不要解释或添油加醋）。",
@@ -845,6 +845,9 @@ class CapabilityBindingStore:
             ttype = str(ov.get("target_type") or spec["default_target_type"]).strip().lower()
             if ttype not in ("service", "model_tier") or (ttype == "model_tier" and not spec["supports_model_tier"]):
                 ttype = spec["default_target_type"]
+            raw_mtier = str(ov.get("model_tier") or "").strip()
+            if not raw_mtier or raw_mtier == "dsh-vl":
+                raw_mtier = str(spec.get("default_model_tier") or "dsh-fast")
             out.append(
                 {
                     "slot_id": slot_id,
@@ -853,7 +856,7 @@ class CapabilityBindingStore:
                     "supports_model_tier": bool(spec["supports_model_tier"]),
                     "target_type": ttype,
                     "service_id": str(ov.get("service_id") or spec["default_service_id"]).strip().lower(),
-                    "model_tier": str(ov.get("model_tier") or spec.get("default_model_tier") or "dsh-vl").strip(),
+                    "model_tier": raw_mtier,
                     "path": str(ov.get("path") or spec["default_path"]).strip(),
                     "method": str(ov.get("method") or spec["default_method"]).strip().upper(),
                     "prompt": str(ov.get("prompt") or spec.get("default_prompt") or "").strip()[:1000],
@@ -896,7 +899,7 @@ class CapabilityBindingStore:
             cur[sid] = {
                 "target_type": ttype,
                 "service_id": str(raw_cfg.get("service_id") or spec["default_service_id"]).strip().lower()[:32],
-                "model_tier": str(raw_cfg.get("model_tier") or spec.get("default_model_tier") or "dsh-vl").strip()[:64],
+                "model_tier": str(raw_cfg.get("model_tier") or spec.get("default_model_tier") or "dsh-fast").strip()[:64],
                 "path": path_val[:240],
                 "method": method_val,
                 "prompt": str(raw_cfg.get("prompt") or spec.get("default_prompt") or "").strip()[:1000],
@@ -937,7 +940,7 @@ async def execute_vision_ocr_via_model_tier(
     if llm_gateway_key:
         hdrs["Authorization"] = f"Bearer {llm_gateway_key}"
     payload = {
-        "model": model_tier or "dsh-vl",
+        "model": model_tier or "dsh-fast",
         "messages": [
             {
                 "role": "user",

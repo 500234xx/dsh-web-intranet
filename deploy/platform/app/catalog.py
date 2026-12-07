@@ -234,6 +234,29 @@ def sanitize_skill_name(raw_id: str) -> str:
     return cleaned[:64] or "custom-skill"
 
 
+def extract_skill_name(skill_md: str, fallback: str = "") -> str:
+    """从 SKILL.md 的 YAML frontmatter (name/title) 或一级标题提取展示名称。"""
+    text_md = str(skill_md or "").strip()
+    if text_md.startswith("---"):
+        end_idx = text_md.find("\n---", 3)
+        if end_idx > 0:
+            fm = text_md[3:end_idx]
+            for pat in (r"(?m)^title\s*:\s*(.+)$", r"(?m)^name\s*:\s*(.+)$"):
+                m = re.search(pat, fm)
+                if m:
+                    val = m.group(1).strip().strip("\"'")
+                    if val:
+                        return val[:120]
+            text_md = text_md[end_idx + 4 :].strip()
+    for ln in text_md.splitlines():
+        s = ln.strip()
+        if s.startswith("#"):
+            heading = re.sub(r"^#+\s*", "", s).strip()
+            if heading:
+                return heading[:120]
+    return str(fallback or "").strip()[:120]
+
+
 def extract_skill_summary(skill_md: str, fallback: str = "") -> str:
     """当未手动填写技能简介时，自动从 SKILL.md 的 description 字段或首段正文提取干净摘要。"""
     text_md = str(skill_md or "").strip()
@@ -1749,6 +1772,16 @@ def _normalize_app_runtime_config(raw_cfg: dict | None, prev_cfg: dict | None = 
     except (TypeError, ValueError) as exc:
         raise ValueError("CPU 配额必须为 0.25 ~ 16 之间的数字") from exc
 
+    raw_timeout = (
+        src.get("proxy_timeout_sec")
+        if "proxy_timeout_sec" in src
+        else prev.get("proxy_timeout_sec", os.environ.get("DSH_APP_PROXY_TIMEOUT_SEC", "300"))
+    )
+    try:
+        proxy_timeout_sec = max(15, min(1800, int(raw_timeout if raw_timeout not in ("", None) else 300)))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("反向代理流式超时时间必须是 15 ~ 1800 之间的整数秒") from exc
+
     env_overrides: dict[str, str] = {}
     if "env_overrides" in src:
         raw_env = src.get("env_overrides")
@@ -1784,6 +1817,7 @@ def _normalize_app_runtime_config(raw_cfg: dict | None, prev_cfg: dict | None = 
         "default_model_tier": model_tier,
         "mem_limit": mem_limit,
         "cpu_limit": cpu_limit,
+        "proxy_timeout_sec": proxy_timeout_sec,
         "env_overrides": env_overrides,
     }
 
@@ -3128,9 +3162,25 @@ def register_catalog_routes(
             return _err(400, "在线可视化配置仅支持数字员工（preset）、技能（skill）或扩展工具连接器（mcp）")
 
         title = str(body.get("title") or "").strip()[:120]
+        desc = str(body.get("description") or "").strip()[:600]
+        pre_skill_md = ""
+        pre_skill_files: list[dict] = []
+        if cat == "skill":
+            if body.get("archive_b64"):
+                try:
+                    raw = base64.b64decode(body["archive_b64"])
+                    parsed_md, pre_skill_files = parse_uploaded_skill_archive(raw, str(body.get("filename") or ""))
+                    pre_skill_md = str(body.get("skill_md") or "").strip() or parsed_md
+                except ValueError as exc:
+                    return _err(400, str(exc))
+            else:
+                pre_skill_md = str(body.get("skill_md") or "").strip()
+            if not title and pre_skill_md:
+                fname_base = os.path.splitext(os.path.basename(str(body.get("filename") or "")))[0]
+                fallback_fname = "" if fname_base.lower() == "skill" else fname_base
+                title = extract_skill_name(pre_skill_md, fallback_fname)
         if not title:
             return _err(400, "请填写名称")
-        desc = str(body.get("description") or "").strip()[:600]
 
         raw_item = str(body.get("item") or "").strip()
         existing = None
@@ -3212,16 +3262,20 @@ def register_catalog_routes(
             }
         elif cat == "skill":
             replace_spec = True
-            files: list[dict] = []
+            skill_md = pre_skill_md
             if body.get("archive_b64"):
-                try:
-                    raw = base64.b64decode(body["archive_b64"])
-                    parsed_md, files = parse_uploaded_skill_archive(raw, str(body.get("filename") or ""))
-                    skill_md = str(body.get("skill_md") or "").strip() or parsed_md
-                except ValueError as exc:
-                    return _err(400, str(exc))
+                files = pre_skill_files
             else:
-                skill_md = str(body.get("skill_md") or "").strip()
+                if "files" in body:
+                    try:
+                        files = _normalize_inline_skill_files(body.get("files"))
+                    except ValueError as exc:
+                        return _err(400, str(exc))
+                else:
+                    files = list(prev_spec.get("files") or [])
+                    if isinstance(body.get("keep_files"), list):
+                        keep_set = {str(p or "").strip() for p in body["keep_files"] if str(p or "").strip()}
+                        files = [f for f in files if f.get("path") in keep_set]
                 if "files" in body:
                     try:
                         files = _normalize_inline_skill_files(body.get("files"))
@@ -3327,11 +3381,33 @@ def register_catalog_routes(
 
         item_key = str(body.get("item") or "").strip()
         existing = catalog.get_item(item_key) if item_key else None
-        prev_mcp = ((existing or {}).get("spec") or {}).get("mcp") if existing else {}
-        if not isinstance(prev_mcp, dict):
-            prev_mcp = {}
-
+        prev_spec = (existing or {}).get("spec") if isinstance((existing or {}).get("spec"), dict) else {}
+        prev_mcp = prev_spec.get("mcp") if isinstance(prev_spec.get("mcp"), dict) else {}
         url = str(body.get("url") or prev_mcp.get("url") or "").strip()
+        raw_call_tool = body.get("call_tool") if isinstance(body.get("call_tool"), dict) else None
+
+        # 平台内部 OpenAPI 编译生成的 MCP（open-svc-<id>）走进程内免自环调试，既避免单进程互锁也能直测 tools/list 与 tools/call
+        parsed_u = urllib.parse.urlparse(url) if url else urllib.parse.urlparse("")
+        m_open_mcp = re.search(r"/api/open/v1/([a-z0-9][a-z0-9-]*)/mcp/?$", (parsed_u.path or "").lower())
+        internal_sid = ""
+        if item_key.startswith("open-svc-") and (not url or m_open_mcp or (parsed_u.hostname or "").lower() in ("127.0.0.1", "localhost", "platform")):
+            internal_sid = (m_open_mcp.group(1) if m_open_mcp else str(prev_spec.get("service_id") or item_key.removeprefix("open-svc-"))).strip().lower()
+        elif m_open_mcp and (parsed_u.hostname or "").lower() in ("", "127.0.0.1", "localhost", "platform"):
+            internal_sid = m_open_mcp.group(1).strip().lower()
+
+        if internal_sid:
+            debug_fn = getattr(request.app.state, "open_gateway_debug_mcp", None)
+            if callable(debug_fn):
+                res_obj = await debug_fn(internal_sid, actor=actor, call_tool=raw_call_tool)
+                if res_obj is not None:
+                    audit.record(
+                        actor,
+                        "mcp_probe",
+                        f"open-svc:{internal_sid}",
+                        {"tool_count": res_obj.get("tool_count", 0), "ms": res_obj.get("ms", 0), "called": bool(raw_call_tool)},
+                    )
+                    return res_obj
+
         ok_url, err_code, url_reason = _validate_mcp_connector_url(url, egress, _service_hosts())
         if not ok_url:
             return _err(err_code, url_reason)
@@ -3353,8 +3429,9 @@ def register_catalog_routes(
         t0 = _time.monotonic()
         tools_out: list[dict] = []
         server_info: dict = {}
+        call_result: dict | None = None
         try:
-            async with httpx.AsyncClient(timeout=8.0, follow_redirects=False) as cli:
+            async with httpx.AsyncClient(timeout=12.0, follow_redirects=False) as cli:
                 init_resp = await cli.post(
                     url,
                     headers=req_headers,
@@ -3411,8 +3488,41 @@ def register_catalog_routes(
                                 {
                                     "name": str(t.get("name") or "")[:80],
                                     "description": str(t.get("description") or "")[:200],
+                                    "inputSchema": (
+                                        t.get("inputSchema")
+                                        if isinstance(t.get("inputSchema"), dict)
+                                        else {"type": "object", "properties": {}}
+                                    ),
                                 }
                             )
+
+                if raw_call_tool and str(raw_call_tool.get("name") or "").strip():
+                    call_name = str(raw_call_tool["name"]).strip()
+                    call_args = raw_call_tool.get("arguments") if isinstance(raw_call_tool.get("arguments"), dict) else {}
+                    call_resp = await cli.post(
+                        url,
+                        headers=follow_headers,
+                        json={
+                            "jsonrpc": "2.0",
+                            "id": 3,
+                            "method": "tools/call",
+                            "params": {"name": call_name, "arguments": call_args},
+                        },
+                    )
+                    elapsed_ms = int((_time.monotonic() - t0) * 1000)
+                    call_json = _parse_mcp_rpc_body(call_resp)
+                    if call_resp.status_code >= 400:
+                        call_result = {
+                            "content": [{"type": "text", "text": f"HTTP {call_resp.status_code}: {call_resp.text[:800]}"}],
+                            "isError": True,
+                        }
+                    elif isinstance(call_json, dict) and isinstance(call_json.get("error"), dict):
+                        err_msg = call_json["error"].get("message") or json.dumps(call_json["error"], ensure_ascii=False)
+                        call_result = {"content": [{"type": "text", "text": str(err_msg)}], "isError": True}
+                    elif isinstance(call_json, dict) and isinstance(call_json.get("result"), dict):
+                        call_result = call_json["result"]
+                    else:
+                        call_result = {"content": [{"type": "text", "text": call_resp.text[:1200]}], "isError": False}
         except httpx.HTTPError as exc:
             return _err(502, f"连接远程 MCP 服务失败：{exc}")
 
@@ -3420,14 +3530,15 @@ def register_catalog_routes(
             actor,
             "mcp_probe",
             url[:120],
-            {"tool_count": len(tools_out), "ms": elapsed_ms},
+            {"tool_count": len(tools_out), "ms": elapsed_ms, "called": bool(raw_call_tool)},
         )
         return {
-            "ok": True,
+            "ok": True if call_result is None else not bool(call_result.get("isError")),
             "ms": elapsed_ms,
             "server_info": server_info,
             "tool_count": len(tools_out),
             "tools": tools_out,
+            **({"call_result": call_result} if call_result is not None else {}),
         }
 
     def _guardian_ctx() -> tuple[str, str]:
@@ -3747,49 +3858,15 @@ def register_catalog_routes(
                     else ("dsh-svc-" + secrets.token_hex(24))
                 )
 
-                llm_vkey = ""
-                gw_base = (gateway_url_fn() if callable(gateway_url_fn) else os.environ.get("DSH_MODEL_GATEWAY_URL", "")).rstrip("/")
-                if gw_base and master_key:
-                    gw_admin = gw_base.removesuffix("/v1")
-                    key_alias = f"dsh-app-{managed_svc_name}"
-                    key_hdrs = {"Authorization": f"Bearer {master_key}"}
-                    try:
-                        async with httpx.AsyncClient(timeout=8.0) as kcli:
-                            kr = await kcli.post(
-                                f"{gw_admin}/key/generate",
-                                headers=key_hdrs,
-                                json={"key_alias": key_alias, "metadata": {"app": managed_svc_name}},
-                            )
-                            if kr.status_code != 200:
-                                # 二次上传/平滑升级时 LiteLLM 要求 key_alias 唯一，先回收同名旧虚拟密钥再重签
-                                await kcli.post(
-                                    f"{gw_admin}/key/delete",
-                                    headers=key_hdrs,
-                                    json={"key_aliases": [key_alias]},
-                                )
-                                kr = await kcli.post(
-                                    f"{gw_admin}/key/generate",
-                                    headers=key_hdrs,
-                                    json={"key_alias": key_alias, "metadata": {"app": managed_svc_name}},
-                                )
-                            if kr.status_code != 200:
-                                kr = await kcli.post(
-                                    f"{gw_admin}/key/generate",
-                                    headers=key_hdrs,
-                                    json={
-                                        "key_alias": f"{key_alias}-{secrets.token_hex(4)}",
-                                        "metadata": {"app": managed_svc_name},
-                                    },
-                                )
-                            if kr.status_code == 200:
-                                llm_vkey = str(kr.json().get("key") or "")
-                    except Exception:
-                        pass
-
-                guardian_url, pf_tok = _guardian_ctx()
-                app_db_url = await asyncio.to_thread(ensure_managed_app_database, catalog.engine, managed_svc_name)
-                pub_orig = (os.environ.get("DSH_PUBLIC_ORIGIN") or "").strip().rstrip("/")
                 pf_internal = get_platform_internal_url()
+                pub_orig = os.environ.get("DSH_PUBLIC_ORIGIN", "").strip().rstrip("/")
+                guardian_url, pf_tok = _guardian_ctx()
+                if not guardian_url or not pf_tok:
+                    return _err(503, "容器编排守护服务或平台令牌未配置")
+                try:
+                    app_db_url = ensure_managed_app_database(catalog.engine, managed_svc_name)
+                except Exception as exc:
+                    return _err(500, f"为全栈应用准备独立数据库失败: {exc}")
                 saved_rt_cfg = _normalize_app_runtime_config(
                     ((existing_cat or {}).get("spec") or {}).get("runtime_config")
                 )
@@ -3797,6 +3874,7 @@ def register_catalog_routes(
                     saved_rt_cfg.get("default_model_tier")
                     or (default_model_fn() if callable(default_model_fn) else "dsh-default")
                 )
+                # 单令牌收敛：托管容器直接通过平台开放网关调用模型与公共能力，零双令牌漂移
                 dep_env = {
                     **(saved_rt_cfg.get("env_overrides") or {}),
                     "DSH_PLATFORM_URL": pf_internal,
@@ -3805,8 +3883,8 @@ def register_catalog_routes(
                     "DSH_OPEN_API_URL": f"{pf_internal}/api/open/v1",
                     "DSH_DEFAULT_MODEL": eff_default_model,
                     **({"DSH_PUBLIC_ORIGIN": pub_orig} if pub_orig else {}),
-                    **({"DSH_LLM_BASE_URL": f"{gw_base.removesuffix('/v1')}/v1"} if gw_base else {}),
-                    **({"DSH_LLM_API_KEY": llm_vkey} if llm_vkey else {}),
+                    "DSH_LLM_BASE_URL": f"{pf_internal}/api/open/v1/llm/v1",
+                    "DSH_LLM_API_KEY": svc_tok,
                 }
                 try:
                     async with httpx.AsyncClient(timeout=90.0) as gcli:
@@ -4334,11 +4412,15 @@ def register_catalog_routes(
         eff_model = next_rt.get("default_model_tier") or (
             default_model_fn() if callable(default_model_fn) else "dsh-default"
         )
+        svc_row = services.get(svc)
+        pf_internal = get_platform_internal_url()
         dep_env = {
             **(next_rt.get("env_overrides") or {}),
             "DSH_DEFAULT_MODEL": eff_model,
+            "DSH_OPEN_API_URL": f"{pf_internal}/api/open/v1",
+            "DSH_LLM_BASE_URL": f"{pf_internal}/api/open/v1/llm/v1",
+            **({"DSH_LLM_API_KEY": str(svc_row["token"])} if svc_row and svc_row.get("token") else {}),
         }
-        svc_row = services.get(svc)
         is_managed_active = bool(svc_row and is_managed_app_url(svc_row.get("url")))
         reconfigured_container = False
         health_ok = None
@@ -4590,18 +4672,10 @@ def register_catalog_routes(
         if orig_proto:
             fwd_headers["X-Forwarded-Proto"] = orig_proto
 
+        rt_cfg = _normalize_app_runtime_config((app_row.get("spec") or {}).get("runtime_config"))
+        proxy_timeout = float(rt_cfg.get("proxy_timeout_sec") or 300)
         req_body = await request.body()
-        try:
-            async with httpx.AsyncClient(timeout=30.0) as pcli:
-                up_resp = await pcli.request(
-                    request.method,
-                    target_url,
-                    headers=fwd_headers,
-                    content=req_body,
-                )
-        except httpx.HTTPError as exc:
-            return _err(502, f"业务应用后端暂不可达: {exc}")
-
+        pcli = httpx.AsyncClient(timeout=httpx.Timeout(proxy_timeout, connect=10.0), trust_env=False, follow_redirects=False)
         low_rel = rel_path.lower()
         is_api_sub = (
             low_rel == "api"
@@ -4610,20 +4684,6 @@ def register_catalog_routes(
             or low_rel == "healthz"
             or "application/json" in (request.headers.get("accept") or "").lower()
         )
-        if up_resp.status_code >= 400 and is_api_sub:
-            up_ct = (up_resp.headers.get("content-type") or "").lower()
-            trimmed_body = (up_resp.content or b"").lstrip()[:32].lower()
-            if "text/html" in up_ct or trimmed_body.startswith((b"<!doctype", b"<html")):
-                return JSONResponse(
-                    {
-                        "error": f"业务应用后端接口异常（HTTP {up_resp.status_code}）",
-                        "status_code": up_resp.status_code,
-                        "service": clean_svc,
-                    },
-                    status_code=up_resp.status_code,
-                )
-
-        # 按 日 × 用户 × 应用 轻量幂等记入 usage_daily（排除静态资源子请求与巡检请求）
         is_static_sub = (
             low_rel.endswith(
                 (
@@ -4633,6 +4693,75 @@ def register_catalog_routes(
             )
             or low_rel.startswith(("assets/", "static/", "_next/", "favicon"))
         )
+
+        if not (hasattr(pcli, "build_request") and hasattr(pcli, "send")):
+            try:
+                async with pcli:
+                    up_resp = await pcli.request(request.method, target_url, headers=fwd_headers, content=req_body)
+            except httpx.HTTPError as exc:
+                return _err(502, f"业务应用后端暂不可达: {exc}")
+            up_ct = (up_resp.headers.get("content-type") or "").lower()
+            trimmed_body = (up_resp.content or b"").lstrip()[:32].lower()
+            if up_resp.status_code >= 400 and is_api_sub and ("text/html" in up_ct or trimmed_body.startswith((b"<!doctype", b"<html"))):
+                return JSONResponse(
+                    {
+                        "error": f"业务应用后端接口异常（HTTP {up_resp.status_code}）",
+                        "status_code": up_resp.status_code,
+                        "service": clean_svc,
+                    },
+                    status_code=up_resp.status_code,
+                )
+            if (
+                up_resp.status_code < 500
+                and not is_static_sub
+                and request.method.upper() != "OPTIONS"
+                and request.headers.get("x-dsh-inspect") != "1"
+            ):
+                record_usage_daily(catalog.engine, item_kind="app", item_id=app_row["item"], username=uname)
+            resp_headers = {
+                k: v
+                for k, v in up_resp.headers.items()
+                if k.lower() not in ("content-encoding", "transfer-encoding", "content-length", "connection")
+            }
+            return Response(content=up_resp.content, status_code=up_resp.status_code, headers=resp_headers)
+
+        up_req = pcli.build_request(
+            request.method,
+            target_url,
+            headers=fwd_headers,
+            content=req_body,
+        )
+        try:
+            up_resp = await pcli.send(up_req, stream=True)
+        except httpx.HTTPError as exc:
+            await pcli.aclose()
+            return _err(502, f"业务应用后端暂不可达: {exc}")
+
+        up_ct = (up_resp.headers.get("content-type") or "").lower()
+        if up_resp.status_code >= 400 and is_api_sub:
+            try:
+                err_bytes = await up_resp.aread()
+            finally:
+                await up_resp.aclose()
+                await pcli.aclose()
+            trimmed_body = (err_bytes or b"").lstrip()[:32].lower()
+            if "text/html" in up_ct or trimmed_body.startswith((b"<!doctype", b"<html")):
+                return JSONResponse(
+                    {
+                        "error": f"业务应用后端接口异常（HTTP {up_resp.status_code}）",
+                        "status_code": up_resp.status_code,
+                        "service": clean_svc,
+                    },
+                    status_code=up_resp.status_code,
+                )
+            resp_headers = {
+                k: v
+                for k, v in up_resp.headers.items()
+                if k.lower() not in ("content-encoding", "transfer-encoding", "content-length", "connection")
+            }
+            return Response(content=err_bytes, status_code=up_resp.status_code, headers=resp_headers)
+
+        # 按 日 × 用户 × 应用 轻量幂等记入 usage_daily（排除静态资源子请求与巡检请求）
         if (
             up_resp.status_code < 500
             and not is_static_sub
@@ -4651,7 +4780,24 @@ def register_catalog_routes(
             if k.lower() in ("content-encoding", "transfer-encoding", "content-length", "connection"):
                 continue
             resp_headers[k] = v
-        return Response(content=up_resp.content, status_code=up_resp.status_code, headers=resp_headers)
+        if "text/event-stream" in up_ct:
+            resp_headers.setdefault("Cache-Control", "no-cache")
+            resp_headers.setdefault("X-Accel-Buffering", "no")
+
+        async def _stream_app():
+            try:
+                async for chunk in up_resp.aiter_bytes():
+                    yield chunk
+            finally:
+                await up_resp.aclose()
+                await pcli.aclose()
+
+        return StreamingResponse(
+            _stream_app(),
+            status_code=up_resp.status_code,
+            media_type=up_resp.headers.get("content-type"),
+            headers=resp_headers,
+        )
 
     async def proxy_managed_app_root(service_name: str, request: Request):
         return await proxy_managed_app(service_name, "", request)

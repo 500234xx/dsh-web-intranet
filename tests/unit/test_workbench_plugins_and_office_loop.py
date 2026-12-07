@@ -3441,9 +3441,9 @@ def test_frontend_table_cell_alignment_and_zero_flex_on_table_cells():
 
     # 3. /ops 管理台缓存指纹、暗色粘性列背景同步、Excel 预检、Cherry/Dify 模型接入与关键列对齐门禁
     ops_html = (REPO_ROOT / "deploy/platform/app/ops_ui/index.html").read_text("utf-8")
-    assert re.search(r"ops-assets/qingheng\.css\?v=20261207[d-z]", ops_html)
-    assert re.search(r"ops-assets/ops\.css\?v=20261207[d-z]", ops_html)
-    assert re.search(r"ops-assets/core\.js\?v=20261207[d-z]", ops_html)
+    assert re.search(r"ops-assets/qingheng\.css\?v=2026120(?:7[d-z]|8[a-z])", ops_html)
+    assert re.search(r"ops-assets/ops\.css\?v=2026120(?:7[d-z]|8[a-z])", ops_html)
+    assert re.search(r"ops-assets/core\.js\?v=2026120(?:7[d-z]|8[a-z])", ops_html)
 
     ops_css = (REPO_ROOT / "deploy/platform/app/ops_ui/ops.css").read_text("utf-8")
     assert (
@@ -3466,16 +3466,22 @@ def test_frontend_table_cell_alignment_and_zero_flex_on_table_cells():
     assert "width:264px;min-width:252px;" in ext_js
     assert '<th class="q-col-actions">节点治理</th>' in ext_js
     assert 'data-testid="ops-native-services-table"' in ext_js
-    assert 'data-testid="ak-scope-presets"' in ext_js
+    assert 'data-testid="ops-model-pool-table"' in ext_js
+    assert 'id="model-instances-editor"' in ext_js and 'id="svc-instances-editor"' in ext_js
+    assert 'data-testid="provider-preset-bar"' not in ext_js
+    assert 'data-testid="discovered-models-checklist"' not in ext_js
+    assert "data-probe-node=" in ext_js and "data-clone-endpoint=" in ext_js
     assert "打开服务中心（接口手册）" not in ext_js
 
     models_js = (REPO_ROOT / "deploy/platform/app/ops_ui/panels/models.js").read_text("utf-8")
-    assert 'data-testid="provider-preset-bar"' in models_js
-    assert 'data-testid="discovered-models-checklist"' in models_js
-    assert 'data-testid="decision-pool-node-select"' in models_js
-    assert "bind_pool_node" in models_js
-    assert "data-probe-node=" in models_js and "data-clone-endpoint=" in models_js
-    assert "inferThinkingDialect" in models_js
+    assert 'data-testid="ak-scope-presets"' in models_js
+    assert 'data-testid="system-one-jev-card"' in models_js
+    assert 'data-testid="decision-pool-node-select"' not in models_js
+    assert 'data-orch-tab="slots"' not in models_js
+    assert "reasoning_effort" in models_js
+    assert 'data-testid="ops-playground-card"' in models_js
+    assert "inferThinkingDialect" not in models_js
+    assert "dsh-vl" not in models_js
     assert "btn-swap-backup" not in models_js and 'name="backup_pool"' not in models_js
 
     cat_js = (REPO_ROOT / "deploy/platform/app/ops_ui/panels/catalog.js").read_text("utf-8")

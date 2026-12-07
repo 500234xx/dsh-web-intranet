@@ -753,7 +753,7 @@ def test_main_mcp_jsonrpc_and_ops_model_endpoints(tmp_path, monkeypatch):
     r_probe = tc.get("/services/platform/api/admin/model-test/dsh-default")
     assert r_probe.status_code == 200
     assert r_probe.json()["ok"] is True
-    assert chat_calls[-1]["reasoning_effort"] == "minimal"
+    assert chat_calls[-1]["reasoning_effort"] == "high"
 
     # 若上游模型不支持 reasoning_effort 返回 400，自动去掉该参数重试成功
     reject_reasoning_once["flag"] = True
@@ -1993,7 +1993,7 @@ def test_ops_model_pool_clone_probe_and_three_tiers(tmp_path, monkeypatch):
     monkeypatch.setenv("DSH_PLATFORM_API_TOKEN", "svc-tok-mp")
     monkeypatch.setenv("DSH_PLATFORM_SECRET", "mp-secret-key-for-unit-tests-32b!")
     monkeypatch.setenv("LITELLM_MASTER_KEY", "sk-litellm-master")
-    # 仅配置 2 个档位时，_tier_defs() 必须自动补齐缺失的 dsh-vl 视觉理解池
+    # 配置极速与思考 2 档位，_tier_defs() 仅保留 2 个内置档（已退役单独 dsh-vl 档位）
     monkeypatch.setenv(
         "DSH_MODEL_TIERS",
         json.dumps(
@@ -2007,7 +2007,7 @@ def test_ops_model_pool_clone_probe_and_three_tiers(tmp_path, monkeypatch):
     import app.main as main_mod
 
     importlib.reload(main_mod)
-    assert [t["id"] for t in main_mod._tier_defs()] == ["dsh-fast", "dsh-default", "dsh-vl"]
+    assert [t["id"] for t in main_mod._tier_defs()] == ["dsh-fast", "dsh-default"]
     assert main_mod._normalize_model_api_base("http://10.0.0.18:8000/v1/models") == "http://10.0.0.18:8000/v1"
     assert main_mod._normalize_model_api_base("http://10.0.0.18:8000/v1/chat/completions") == "http://10.0.0.18:8000/v1"
 
@@ -2074,7 +2074,7 @@ def test_ops_model_pool_clone_probe_and_three_tiers(tmp_path, monkeypatch):
             "base_url": "http://10.0.0.18:8000",
             "api_key": "",
             "headers": {"X-Gateway-Auth": "******"},
-            "tiers": ["dsh-vl"],
+            "tiers": ["dsh-fast"],
         },
     )
     assert r_add_clone.status_code == 200, r_add_clone.text

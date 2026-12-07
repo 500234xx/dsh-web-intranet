@@ -44,9 +44,10 @@ from app.foundation import (
 )
 from app.model_orchestrator import (
     apply_tier_request_overrides,
-    build_thinking_dialect_params,
+    compute_resource_references,
     evaluate_system_one_route,
     load_system_one_router_config,
+    normalize_auth_mode,
     normalize_model_api_base,
 )
 from app.open_api_bridge import (
@@ -590,6 +591,88 @@ def _parse_env_urls(var_name: str, default_val: str = "") -> list[str]:
     return [u.strip().rstrip("/") for u in val.split(",") if u.strip()]
 
 
+def _normalize_instances_from_record(rec: dict, urls: list[str]) -> list[dict]:
+    raw_inst = rec.get("instances") if isinstance(rec.get("instances"), list) else []
+    by_url = {
+        str(x.get("url") or "").strip().rstrip("/"): x
+        for x in raw_inst
+        if isinstance(x, dict) and str(x.get("url") or "").strip()
+    }
+    out: list[dict] = []
+    for u in urls:
+        clean_u = str(u or "").strip().rstrip("/")
+        if not clean_u:
+            continue
+        matched = by_url.get(clean_u) or {}
+        try:
+            w = max(1, min(100, int(matched.get("weight") or 1)))
+        except (TypeError, ValueError):
+            w = 1
+        item: dict[str, Any] = {"url": clean_u, "weight": w}
+        k = str(matched.get("api_key") or "").strip()
+        if k:
+            item["api_key"] = k
+        out.append(item)
+    return out
+
+
+def _parse_service_instances_payload(
+    raw_instances: list,
+    *,
+    prev_instances: list[dict] | None = None,
+) -> tuple[list[dict], list[str]]:
+    prev_list = [p for p in (prev_instances or []) if isinstance(p, dict)]
+    prev_by_url = {
+        str(p.get("url") or "").rstrip("/"): str(p.get("api_key") or "").strip()
+        for p in prev_list
+        if str(p.get("api_key") or "").strip()
+    }
+    clean_inst: list[dict] = []
+    clean_urls: list[str] = []
+    for idx, item in enumerate(raw_instances[:16]):
+        if isinstance(item, dict):
+            raw_u = str(item.get("url") or "").strip()
+            try:
+                w = max(1, min(100, int(item.get("weight") or 1)))
+            except (TypeError, ValueError):
+                w = 1
+            rk = str(item.get("api_key") or "").strip()
+        else:
+            raw_u = str(item or "").strip()
+            w = 1
+            rk = ""
+        if not raw_u:
+            continue
+        vu = validate_upstream_service_url(raw_u)
+        eff_k = prev_by_url.get(vu, "") if rk == "******" else rk
+        if rk == "******" and not eff_k and idx < len(prev_list):
+            eff_k = str(prev_list[idx].get("api_key") or "").strip()
+        rec: dict[str, Any] = {"url": vu, "weight": w}
+        if eff_k:
+            rec["api_key"] = eff_k
+        clean_inst.append(rec)
+        clean_urls.append(vu)
+    return clean_inst, clean_urls
+
+
+def _mask_service_instances(raw_instances: Any) -> list[dict]:
+    out: list[dict] = []
+    for inst in raw_instances if isinstance(raw_instances, list) else []:
+        if not isinstance(inst, dict):
+            continue
+        u = str(inst.get("url") or "").strip()
+        if not u:
+            continue
+        out.append(
+            {
+                "url": u,
+                "weight": int(inst.get("weight") or 1),
+                "has_api_key": bool(inst.get("api_key") or inst.get("has_api_key")),
+            }
+        )
+    return out
+
+
 class OpenCapabilityRegistry:
     """统一开放公共能力目录、有序服务分类与动态后端节点池注册中心。"""
 
@@ -916,6 +999,7 @@ class OpenCapabilityRegistry:
             ov_eps = normalize_service_endpoints(ov.get("endpoints"))
             ov_expose = bool(ov.get("expose_as_plugin", False))
             ov_autobind = bool(ov.get("auto_bind_standard", True))
+            ov_instances = _normalize_instances_from_record(ov, urls)
             compiled_ov_tools = (
                 strip_internal_mcp_tool_fields(
                     compile_endpoints_to_mcp_tools(sid, spec["title"], ov_eps, always_include_generic_if_empty=ov_expose and not spec.get("mcp_tools"))
@@ -936,12 +1020,21 @@ class OpenCapabilityRegistry:
                     "allowed_users": [],
                     "urls": urls,
                     "url_source": url_source,
+                    "instances": ov_instances,
                     "adapter": adapter_val,
                     "health_path": eff_hp,
                     "upstream_model": str(ov.get("upstream_model") or ""),
                     "bound_pool_node": str(ov.get("bound_pool_node") or ""),
                     "auth_token": str(ov.get("auth_token") or ""),
+                    "auth_mode": normalize_auth_mode(
+                        ov.get("auth_mode"),
+                        has_api_key=bool(ov.get("auth_token")),
+                        has_headers=bool(ov.get("headers")),
+                        has_query=bool(ov.get("query_params")),
+                    ),
                     "headers": dict(ov["headers"]) if isinstance(ov.get("headers"), dict) else {},
+                    "query_params": dict(ov["query_params"]) if isinstance(ov.get("query_params"), dict) else {},
+                    "default_body": dict(ov["default_body"]) if isinstance(ov.get("default_body"), dict) else {},
                     "endpoints": ov_eps,
                     "expose_as_plugin": ov_expose,
                     "auto_bind_standard": ov_autobind,
@@ -988,6 +1081,7 @@ class OpenCapabilityRegistry:
                     "visibility_mode": vmode,
                     "allowed_users": allowed_users,
                     "urls": urls,
+                    "instances": _normalize_instances_from_record(custom, urls),
                     "url_source": "ops",
                     "adapter": cust_adp,
                     "upstream_model": str(custom.get("upstream_model") or ""),
@@ -999,7 +1093,15 @@ class OpenCapabilityRegistry:
                     ),
                     "upstream_mcp_path": str(custom.get("upstream_mcp_path") or ""),
                     "auth_token": str(custom.get("auth_token") or ""),
+                    "auth_mode": normalize_auth_mode(
+                        custom.get("auth_mode"),
+                        has_api_key=bool(custom.get("auth_token")),
+                        has_headers=bool(custom.get("headers")),
+                        has_query=bool(custom.get("query_params")),
+                    ),
                     "headers": dict(custom["headers"]) if isinstance(custom.get("headers"), dict) else {},
+                    "query_params": dict(custom["query_params"]) if isinstance(custom.get("query_params"), dict) else {},
+                    "default_body": dict(custom["default_body"]) if isinstance(custom.get("default_body"), dict) else {},
                     "endpoints": cust_eps,
                     "expose_as_plugin": cust_expose,
                     "auto_bind_standard": cust_autobind,
@@ -1042,24 +1144,13 @@ class OpenCapabilityRegistry:
         target = str(node_id or "").strip()
         if not target:
             return None
-        merged: dict[str, dict] = {}
-        try:
-            env_models = json.loads(os.environ.get("LLM_MODELS") or "[]")
-            if isinstance(env_models, list):
-                for m in env_models:
-                    if isinstance(m, dict) and m.get("id"):
-                        merged[str(m["id"]).strip()] = dict(m)
-        except ValueError:
-            pass
+        from app.model_orchestrator import merge_env_and_stored_pool
+
         try:
             raw_pool = ConfigStore(self.engine).get_all().get("model_pool") or "[]"
-            stored_models = json.loads(raw_pool)
-            if isinstance(stored_models, list):
-                for m in stored_models:
-                    if isinstance(m, dict) and m.get("id"):
-                        merged[str(m["id"]).strip()] = dict(m)
         except Exception:
-            pass
+            raw_pool = "[]"
+        merged = merge_env_and_stored_pool(os.environ.get("LLM_MODELS"), raw_pool)
         return merged.get(target)
 
     def upsert_service(self, actor: str, payload: dict) -> dict:
@@ -1071,15 +1162,21 @@ class OpenCapabilityRegistry:
             raise ValueError(f"服务标识 '{sid}' 为平台内置保留服务 ID，禁止自定义覆盖")
 
         raw_urls = payload.get("urls")
-        if isinstance(raw_urls, str):
-            url_list = [u.strip() for u in raw_urls.split(",") if u.strip()]
-        elif isinstance(raw_urls, list):
-            url_list = [str(u).strip() for u in raw_urls if str(u).strip()]
-        else:
-            url_list = []
-        validated_urls = [validate_upstream_service_url(u) for u in url_list]
-
+        raw_instances = payload.get("instances") if isinstance(payload.get("instances"), list) else None
         overrides = self._load_overrides()
+        prev_rec = overrides.get(sid) if isinstance(overrides.get(sid), dict) else {}
+        prev_instances = _normalize_instances_from_record(prev_rec, prev_rec.get("urls") or [])
+        if raw_instances is not None:
+            clean_instances, validated_urls = _parse_service_instances_payload(raw_instances, prev_instances=prev_instances)
+        else:
+            if isinstance(raw_urls, str):
+                url_list = [u.strip() for u in raw_urls.split(",") if u.strip()]
+            elif isinstance(raw_urls, list):
+                url_list = [str(u).strip() for u in raw_urls if str(u).strip()]
+            else:
+                url_list = []
+            validated_urls = [validate_upstream_service_url(u) for u in url_list]
+            clean_instances = _normalize_instances_from_record({"instances": prev_instances}, validated_urls)
         if sid in builtin_map:
             if builtin_map[sid]["mode"] != "upstream_pool":
                 raise ValueError(f"内置原生服务 '{sid}' 无需配置外部节点池")
@@ -1116,6 +1213,7 @@ class OpenCapabilityRegistry:
                 entry["health_path"] = _effective_health_path("openai_structured", resolved_urls, "/models", "/models")
             else:
                 entry["urls"] = validated_urls
+                entry["instances"] = clean_instances
                 if sid == "decision":
                     entry["bound_pool_node"] = ""
                 if "auth_token" in payload and payload["auth_token"] != "******":
@@ -1145,6 +1243,17 @@ class OpenCapabilityRegistry:
                     raw_hp_in,
                     str(builtin_map[sid].get("health_path") or "/healthz"),
                 )
+            if "auth_mode" in payload:
+                entry["auth_mode"] = normalize_auth_mode(
+                    payload.get("auth_mode"),
+                    has_api_key=bool(entry.get("auth_token")),
+                    has_headers=bool(entry.get("headers")),
+                    has_query=bool(entry.get("query_params")),
+                )
+            if "query_params" in payload and isinstance(payload.get("query_params"), dict):
+                entry["query_params"] = {str(k).strip(): str(v) for k, v in payload["query_params"].items() if str(k).strip()}
+            if "default_body" in payload and isinstance(payload.get("default_body"), dict):
+                entry["default_body"] = dict(payload["default_body"])
             if "endpoints" in payload:
                 entry["endpoints"] = normalize_service_endpoints(payload.get("endpoints"))
             if "expose_as_plugin" in payload:
@@ -1225,6 +1334,24 @@ class OpenCapabilityRegistry:
                 if "auto_bind_standard" in payload
                 else bool(prev.get("auto_bind_standard", True))
             )
+            q_params = (
+                {str(k).strip(): str(v) for k, v in payload["query_params"].items() if str(k).strip()}
+                if "query_params" in payload and isinstance(payload.get("query_params"), dict)
+                else (dict(prev.get("query_params") or {}) if isinstance(prev.get("query_params"), dict) else {})
+            )
+            def_body = (
+                dict(payload["default_body"])
+                if "default_body" in payload and isinstance(payload.get("default_body"), dict)
+                else (dict(prev.get("default_body") or {}) if isinstance(prev.get("default_body"), dict) else {})
+            )
+            eff_auth_mode = normalize_auth_mode(
+                payload.get("auth_mode") if "auth_mode" in payload else prev.get("auth_mode"),
+                has_api_key=bool(tok),
+                has_headers=bool(merged_hdrs),
+                has_query=bool(q_params),
+            )
+            if eff_auth_mode == "none":
+                tok = ""
             overrides[sid] = {
                 "custom": True,
                 "title": title,
@@ -1234,10 +1361,14 @@ class OpenCapabilityRegistry:
                 "visibility_mode": raw_vmode,
                 "allowed_users": clean_allowed_users,
                 "urls": validated_urls,
+                "instances": clean_instances,
                 "health_path": health_path,
                 "upstream_mcp_path": mcp_path,
+                "auth_mode": eff_auth_mode,
                 "auth_token": tok,
                 "headers": merged_hdrs,
+                "query_params": q_params,
+                "default_body": def_body,
                 "endpoints": eps,
                 "expose_as_plugin": expose_plugin,
                 "auto_bind_standard": auto_bind_std,
@@ -1362,11 +1493,16 @@ def _diagnose_probe_status(status_code: int | None, err_msg: str = "") -> str:
 def _build_probe_targets(url: str, health_path: str) -> list[str]:
     base = str(url or "").strip().rstrip("/")
     norm_hp = health_path if str(health_path or "").startswith("/") else f"/{str(health_path or 'healthz').lstrip('/')}"
-    targets = [f"{base}{norm_hp}"]
+    parsed = urllib.parse.urlsplit(base)
+    path_clean = (parsed.path or "").rstrip("/")
+    targets: list[str] = []
+    if path_clean and not re.fullmatch(r"/(?:api/)?v\d+", path_clean, re.IGNORECASE) and parsed.scheme and parsed.netloc:
+        targets.append(f"{parsed.scheme}://{parsed.netloc}{norm_hp}")
+    targets.append(f"{base}{norm_hp}")
     if base.endswith("/v1") and norm_hp != "/models":
         # 当上游为 /v1 前缀（如 http://model-gateway:4000/v1）且 /health/liveliness 或 /healthz 返回 404 时，自动探测标准 /models
         targets.append(f"{base}/models")
-    return targets
+    return list(dict.fromkeys(targets))
 
 
 def _build_probe_headers(url: str, token: str = "", extra_headers: dict[str, str] | None = None) -> dict[str, str]:
@@ -1606,11 +1742,17 @@ def _assemble_catalog_snapshot(
             entry["bound_pool_node"] = d.get("bound_pool_node") or ""
         if include_node_details:
             entry["urls"] = d.get("urls") or []
+            entry["instances"] = _mask_service_instances(
+                d.get("instances") or [{"url": u, "weight": 1} for u in (d.get("urls") or [])]
+            )
             entry["url_source"] = d.get("url_source") or "env"
             entry["health_path"] = d.get("health_path") or "/healthz"
             entry["upstream_mcp_path"] = d.get("upstream_mcp_path") or ""
+            entry["auth_mode"] = d.get("auth_mode") or "bearer"
             entry["has_auth_token"] = bool(d.get("auth_token"))
             entry["headers"] = _mask_upstream_headers(d.get("headers"))
+            entry["query_params"] = dict(d.get("query_params") or {}) if isinstance(d.get("query_params"), dict) else {}
+            entry["default_body"] = dict(d.get("default_body") or {}) if isinstance(d.get("default_body"), dict) else {}
             entry["allowed_users"] = list(d.get("allowed_users") or [])
             entry["allowed_user_count"] = len(entry["allowed_users"])
             entry["endpoints"] = list(d.get("endpoints") or [])
@@ -1697,35 +1839,66 @@ async def _forward_to_pool(
                 fwd_headers[str(ek).strip()] = str(ev)
 
     tok = defn.get("auth_token") or (default_internal_token if defn["id"] == "doc" else "")
-    if tok and not any(k.lower() == "authorization" for k in fwd_headers):
+    svc_auth_mode = str(defn.get("auth_mode") or "").strip().lower()
+    if svc_auth_mode in ("", "bearer") and tok and not any(k.lower() == "authorization" for k in fwd_headers):
         fwd_headers["Authorization"] = f"Bearer {tok}"
+
+    default_body = defn.get("default_body") if isinstance(defn.get("default_body"), dict) else {}
+    if override_json is not None and isinstance(override_json, dict) and default_body:
+        raw_body = json.dumps({**default_body, **override_json}, ensure_ascii=False).encode("utf-8")
 
     # 单候选节点且无 override 时直接双向流式透传请求体，多候选节点缓存请求体以支持 502/503 故障重试
     stream_req_body = (
         request is not None
         and override_json is None
         and override_files is None
+        and not default_body
         and len(candidates) == 1
         and method not in ("GET", "HEAD")
     )
     if not stream_req_body and raw_body is None and override_files is None:
         raw_body = await request.body() if request is not None else b""
+    if default_body and raw_body is not None and override_json is None and method in ("POST", "PUT", "PATCH"):
+        ctype_now = (fwd_headers.get("Content-Type") or fwd_headers.get("content-type") or "").lower()
+        if not raw_body or "application/json" in ctype_now:
+            try:
+                parsed_b = json.loads(raw_body.decode("utf-8")) if raw_body else {}
+                if isinstance(parsed_b, dict):
+                    raw_body = json.dumps({**default_body, **parsed_b}, ensure_ascii=False).encode("utf-8")
+                    fwd_headers.setdefault("Content-Type", "application/json")
+            except Exception:
+                pass
 
-    query_str = (
+    svc_q = defn.get("query_params") if isinstance(defn.get("query_params"), dict) else {}
+    base_q_str = (
         urllib.parse.urlencode(override_query)
         if override_query
         else (request.url.query if request is not None else "")
     )
+    if svc_q:
+        svc_q_str = urllib.parse.urlencode(svc_q)
+        query_str = f"{svc_q_str}&{base_q_str}" if base_q_str else svc_q_str
+    else:
+        query_str = base_q_str
     clean_sub = subpath.lstrip("/")
     cli = get_shared_async_client()
     should_buffer = buffer_response or (request is None)
     last_err = ""
+    inst_key_map = {
+        str(inst.get("url") or "").strip().rstrip("/"): str(inst.get("api_key") or "").strip()
+        for inst in (defn.get("instances") or [])
+        if isinstance(inst, dict) and str(inst.get("api_key") or "").strip()
+    }
 
     for node_url in candidates:
         target = f"{node_url}/{clean_sub}" if clean_sub else node_url
-        if query_str and (override_query or (override_json is None and override_files is None)):
+        if query_str and (svc_q or override_query or (override_json is None and override_files is None)):
             sep = "&" if "?" in target else "?"
             target = f"{target}{sep}{query_str}"
+        hop_headers = dict(fwd_headers)
+        inst_key = inst_key_map.get(node_url.rstrip("/"), "")
+        if inst_key:
+            hop_headers["Authorization"] = f"Bearer {inst_key}"
         registry.pool.acquire(node_url)
         released = False
         try:
@@ -1735,21 +1908,21 @@ async def _forward_to_pool(
                     target,
                     files=override_files,
                     data=override_data or {},
-                    headers=fwd_headers,
+                    headers=hop_headers,
                 )
             elif stream_req_body and request is not None:
                 req_obj = cli.build_request(
                     method,
                     target,
                     content=request.stream(),
-                    headers=fwd_headers,
+                    headers=hop_headers,
                 )
             else:
                 req_obj = cli.build_request(
                     method,
                     target,
                     content=raw_body or b"",
-                    headers=fwd_headers,
+                    headers=hop_headers,
                 )
 
             resp = await cli.send(req_obj, stream=True)
@@ -1829,11 +2002,19 @@ def _validate_decision_questions(questions: Any) -> dict[str, dict]:
         q_type = str(q.get("type") or "").strip().lower()
         if q_type not in ("noul", "choice", "score"):
             raise ValueError(f"问题 '{q_key}' 的 type 仅支持 noul、choice 或 score（当前：{q_type}）")
+        q_copy = dict(q)
         if q_type == "choice":
             choices = q.get("choices")
-            if not isinstance(choices, list) or len(choices) < 1:
-                raise ValueError(f"choice 类型问题 '{q_key}' 必须提供非空 choices 数组")
-        cleaned[q_key] = dict(q)
+            criteria = q.get("criteria")
+            if isinstance(choices, list) and len(choices) >= 1:
+                pass
+            elif isinstance(criteria, dict) and len(criteria) >= 1:
+                q_copy["choices"] = [str(ck) for ck in criteria.keys()]
+            elif isinstance(criteria, list) and len(criteria) >= 1:
+                q_copy["choices"] = [str(cv) for cv in criteria]
+            else:
+                raise ValueError(f"choice 类型问题 '{q_key}' 必须提供非空 criteria 字典或 choices 数组")
+        cleaned[q_key] = q_copy
     return cleaned
 
 
@@ -1864,6 +2045,11 @@ async def _evaluate_decision_pool(
 
     cli = get_shared_async_client()
     last_err = ""
+    inst_key_map = {
+        str(inst.get("url") or "").strip().rstrip("/"): str(inst.get("api_key") or "").strip()
+        for inst in (defn.get("instances") or [])
+        if isinstance(inst, dict) and str(inst.get("api_key") or "").strip()
+    }
 
     if adapter == "openai_structured":
         props: dict[str, Any] = {}
@@ -1965,24 +2151,36 @@ async def _evaluate_decision_pool(
                 registry.pool.release(node_url, failed=failed)
         return 502, {"error": f"decision 服务节点池不可达：{last_err}", "code": "upstream_unavailable"}
 
-    # 默认 adapter == "system_one"：原样转发至 Strands Decider / Von 等 System-One 兼容端点
-    s1_body = {"state": state, "questions": questions}
+    # 默认 adapter == "system_one"：100% 遵循 Jev / Von 原生 /v1/systemone 结构化概率判别契约
+    s1_body: dict[str, Any] = {"state": state, "questions": questions}
+    if str(defn.get("upstream_model") or "").strip():
+        s1_body["model"] = str(defn.get("upstream_model") or "").strip()
     for node_url in candidates:
         base = node_url.rstrip("/")
-        if base.endswith("/evaluate"):
+        parsed_path = (urllib.parse.urlsplit(base).path or "").rstrip("/")
+        if parsed_path:
+            # 管理员已填写完整接口路径（如 http://jev:8090/v1/systemone 或 /evaluate），严格原样 POST 不再拼接
             ep_urls = [base]
         else:
-            ep_urls = [f"{base}/evaluate", f"{base}/v1/decision/evaluate"]
+            ep_urls = [f"{base}/evaluate", f"{base}/v1/systemone"]
+        node_headers = dict(headers)
+        inst_key = inst_key_map.get(base, "")
+        if inst_key:
+            node_headers["Authorization"] = f"Bearer {inst_key}"
         registry.pool.acquire(node_url)
         failed = False
+        t_eval0 = time.monotonic()
         try:
             resp = None
+            hit_ep = ep_urls[0]
             for idx, ep in enumerate(ep_urls):
-                resp = await cli.post(ep, json=s1_body, headers=headers, timeout=timeout_sec)
+                hit_ep = ep
+                resp = await cli.post(ep, json=s1_body, headers=node_headers, timeout=timeout_sec)
                 if resp.status_code == 404 and idx + 1 < len(ep_urls):
                     continue
                 break
             assert resp is not None
+            ms_eval = int((time.monotonic() - t_eval0) * 1000)
             if resp.status_code in (502, 503, 504) and len(candidates) > 1:
                 failed = True
                 last_err = f"HTTP {resp.status_code}"
@@ -1992,12 +2190,14 @@ async def _evaluate_decision_pool(
             data = resp.json()
             if isinstance(data, dict):
                 if "answers" not in data:
-                    data = {"ok": True, "adapter": "system_one", "answers": data}
+                    data = {"ok": True, "adapter": "system_one", "hit_url": hit_ep, "ms": ms_eval, "answers": data}
                 else:
                     data.setdefault("ok", True)
                     data.setdefault("adapter", "system_one")
+                    data.setdefault("hit_url", hit_ep)
+                    data.setdefault("ms", ms_eval)
                 return 200, data
-            return 200, {"ok": True, "adapter": "system_one", "answers": data}
+            return 200, {"ok": True, "adapter": "system_one", "hit_url": hit_ep, "ms": ms_eval, "answers": data}
         except Exception as exc:
             failed = True
             last_err = f"{node_url}: {exc}"
@@ -2092,6 +2292,11 @@ def register_open_gateway_routes(
             matched = automation_keys.verify_and_touch(bearer, service_id=required_scope or "catalog")
             if matched is None:
                 return None, JSONResponse({"error": "无效或已吊销的接入密钥（Bearer ak-...）"}, status_code=401)
+            if matched.get("_rate_limited_reason"):
+                return None, JSONResponse(
+                    {"error": matched["_rate_limited_reason"], "code": "rate_limited"},
+                    status_code=429,
+                )
             if required_scope and not AutomationKeyStore.allows_scope(matched, required_scope):
                 return None, JSONResponse(
                     {
@@ -3426,21 +3631,13 @@ def register_open_gateway_routes(
                 if not primary_nid:
                     primary_nid = str(mapping.get(target_tier) or "")
                 node_info = pool_map.get(primary_nid)
+                injected_effort = False
                 if tier_def is not None:
-                    apply_tier_request_overrides(
+                    parsed_req, injected_effort = apply_tier_request_overrides(
                         parsed_req,
                         tier_def,
                         node_info,
-                        build_dialect_params_fn=build_thinking_dialect_params,
                     )
-                elif target_tier in ("dsh-fast", "dsh-default") and isinstance(node_info, dict):
-                    d_params = build_thinking_dialect_params(
-                        str(node_info.get("thinking_dialect") or "none"),
-                        enable_thinking=(target_tier == "dsh-default"),
-                    )
-                    for dk, dv in d_params.items():
-                        if dk not in parsed_req:
-                            parsed_req[dk] = dv
 
                 fallback_tier_id = str((tier_def or {}).get("fallbackTier") or "").strip()
                 if fallback_tier_id == target_tier:
@@ -3462,6 +3659,13 @@ def register_open_gateway_routes(
                     async def _llm_sse_stream():
                         try:
                             async with cli.stream("POST", target_url, content=send_bytes, headers=up_headers) as sresp:
+                                if sresp.status_code == 400 and injected_effort:
+                                    retry_req = {k: v for k, v in parsed_req.items() if k != "reasoning_effort"}
+                                    retry_bytes = json.dumps(retry_req, ensure_ascii=False).encode("utf-8")
+                                    async with cli.stream("POST", target_url, content=retry_bytes, headers=up_headers) as rresp:
+                                        async for chunk in rresp.aiter_bytes():
+                                            yield chunk
+                                    return
                                 if sresp.status_code in (502, 503, 504) and fallback_tier_id:
                                     fb_bytes = json.dumps(
                                         {**parsed_req, "model": fallback_tier_id}, ensure_ascii=False
@@ -3484,6 +3688,10 @@ def register_open_gateway_routes(
                     )
                 try:
                     resp = await cli.post(target_url, content=send_bytes, headers=up_headers)
+                    if resp.status_code == 400 and injected_effort:
+                        retry_req = {k: v for k, v in parsed_req.items() if k != "reasoning_effort"}
+                        retry_bytes = json.dumps(retry_req, ensure_ascii=False).encode("utf-8")
+                        resp = await cli.post(target_url, content=retry_bytes, headers=up_headers)
                     if resp.status_code in (502, 503, 504) and fallback_tier_id:
                         fb_bytes = json.dumps({**parsed_req, "model": fallback_tier_id}, ensure_ascii=False).encode(
                             "utf-8"
@@ -3699,6 +3907,24 @@ def register_open_gateway_routes(
         _record_open_audit(caller, sid, sub or "root", ok=resp.status_code < 400)
         return resp
 
+    def _compute_service_refs() -> dict[str, list[dict[str, str]]]:
+        snap_t = model_tiers_snapshot_fn()
+        sys1_c = (
+            snap_t.get("system_one_router")
+            if isinstance(snap_t.get("system_one_router"), dict)
+            else load_system_one_router_config(engine, snap_t.get("tiers") or [])
+        )
+        bindings_list = cap_bindings.list_bindings()
+        defs = registry.list_definitions()
+        _, s_refs = compute_resource_references(
+            pool_map={},
+            tier_defs=[],
+            sys1_cfg=sys1_c,
+            slot_bindings=bindings_list,
+            open_services=defs,
+        )
+        return s_refs
+
     async def ops_list_open_services(request: Request):
         _, err = require_admin(request)
         if err is not None:
@@ -3711,10 +3937,13 @@ def register_open_gateway_routes(
             default_internal_token=service_token,
             force_refresh=force_ref,
         )
-        cats, bindings = await asyncio.gather(
+        cats, bindings, s_refs = await asyncio.gather(
             asyncio.to_thread(registry.list_categories),
             asyncio.to_thread(cap_bindings.list_bindings),
+            asyncio.to_thread(_compute_service_refs),
         )
+        for item in snap:
+            item["referenced_by"] = s_refs.get(item["id"], [])
         return {
             "ok": True,
             "public_origin": public_origin,
@@ -3935,6 +4164,32 @@ def register_open_gateway_routes(
             tok = service_token
         hdrs = _merge_upstream_headers(body.get("headers"), (existing or {}).get("headers"))
 
+        if sid == "decision" and probe_adapter in ("", "system_one"):
+            parsed_p = (urllib.parse.urlsplit(clean_url).path or "").rstrip("/")
+            jev_targets = [clean_url] if parsed_p else [f"{clean_url}/v1/systemone", f"{clean_url}/evaluate"]
+            jev_headers = _build_probe_headers(clean_url, tok, hdrs)
+            jev_body = {"state": "ping", "questions": {"ok": {"type": "noul", "instructions": "health ping"}}}
+            t0 = time.monotonic()
+            cli = get_shared_async_client()
+            try:
+                resp_j = None
+                for idx, jt in enumerate(jev_targets):
+                    resp_j = await cli.post(jt, json=jev_body, headers=jev_headers, timeout=4.0)
+                    if resp_j.status_code in (404, 405) and idx + 1 < len(jev_targets):
+                        continue
+                    break
+                if resp_j is not None and 200 <= resp_j.status_code < 400:
+                    return {
+                        "ok": True,
+                        "url": clean_url,
+                        "health_path": parsed_p or "/v1/systemone",
+                        "status_code": resp_j.status_code,
+                        "ms": int((time.monotonic() - t0) * 1000),
+                        "diagnosis_zh": f"Jev / System-One 接口连通正常（HTTP {resp_j.status_code}）",
+                    }
+            except Exception:
+                pass
+
         res = await _probe_node_async(clean_url, health_path, tok, hdrs)
         return {
             "ok": bool(res.get("ok")),
@@ -3974,6 +4229,7 @@ def register_open_gateway_routes(
         safe_saved = {k: v for k, v in saved.items() if k != "auth_token"}
         safe_saved["has_auth_token"] = bool(saved.get("auth_token"))
         safe_saved["headers"] = _mask_upstream_headers(saved.get("headers"))
+        safe_saved["instances"] = _mask_service_instances(saved.get("instances"))
         return {"ok": True, "service": safe_saved}
 
     async def ops_delete_open_service(service_id: str, request: Request):
@@ -3981,6 +4237,18 @@ def register_open_gateway_routes(
         if err is not None:
             return err
         assert actor is not None
+        sid = str(service_id or "").strip().lower()
+        s_refs = await asyncio.to_thread(_compute_service_refs)
+        refs = s_refs.get(sid) or []
+        if refs:
+            labels = "、".join(r["label"] for r in refs)
+            return JSONResponse(
+                {
+                    "error": f"服务 '{sid}' 正被 {labels} 引用，请先解绑后再删除或重置",
+                    "referenced_by": refs,
+                },
+                status_code=409,
+            )
         ok = await asyncio.to_thread(registry.delete_or_reset_service, actor, service_id)
         if not ok:
             return JSONResponse({"error": "未找到对应的自定义服务或节点覆盖配置"}, status_code=404)
@@ -4053,6 +4321,74 @@ def register_open_gateway_routes(
             return JSONResponse({"error": str(exc), "code": "category_not_empty"}, status_code=409)
         audit.record(actor, "open_category_delete", category_id, {})
         return {"ok": True, "category_id": category_id}
+
+    async def _debug_service_mcp(service_id: str, *, actor: str, call_tool: dict | None = None) -> dict | None:
+        sid_clean = str(service_id or "").strip().lower()
+        defn = await asyncio.to_thread(registry.get_definition, sid_clean)
+        if defn is None:
+            return None
+        t0 = time.monotonic()
+        tools_out = [
+            {
+                "name": str(t.get("name") or "")[:80],
+                "description": str(t.get("description") or "")[:200],
+                "inputSchema": (
+                    t.get("inputSchema")
+                    if isinstance(t.get("inputSchema"), dict)
+                    else {"type": "object", "properties": {}}
+                ),
+            }
+            for t in (defn.get("mcp_tools") or [])[:60]
+            if isinstance(t, dict) and t.get("name")
+        ]
+        server_info = {
+            "name": f"dsh-open-{sid_clean}",
+            "version": "1.0.0",
+            "title": str(defn.get("title") or sid_clean),
+        }
+        if isinstance(call_tool, dict) and str(call_tool.get("name") or "").strip():
+            call_name = str(call_tool["name"]).strip()
+            call_args = call_tool.get("arguments") if isinstance(call_tool.get("arguments"), dict) else {}
+            caller = {
+                "kind": "admin",
+                "actor": actor,
+                "key_id": "ops-admin",
+                "name": "Ops MCP Debugger",
+                "privileged_idp": True,
+                "username": actor,
+                "subjects": [],
+            }
+            try:
+                call_res = await _call_domain_mcp_tool(caller, call_name, call_args)
+            except ValueError as exc:
+                call_res = {
+                    "content": [{"type": "text", "text": str(exc)}],
+                    "isError": True,
+                }
+            except Exception as exc:
+                call_res = {
+                    "content": [{"type": "text", "text": f"调用上游服务异常：{exc}"}],
+                    "isError": True,
+                }
+            elapsed_ms = int((time.monotonic() - t0) * 1000)
+            return {
+                "ok": not bool(call_res.get("isError")),
+                "ms": elapsed_ms,
+                "server_info": server_info,
+                "tool_count": len(tools_out),
+                "tools": tools_out,
+                "call_result": call_res,
+            }
+        elapsed_ms = int((time.monotonic() - t0) * 1000)
+        return {
+            "ok": True,
+            "ms": elapsed_ms,
+            "server_info": server_info,
+            "tool_count": len(tools_out),
+            "tools": tools_out,
+        }
+
+    app.state.open_gateway_debug_mcp = _debug_service_mcp
 
     async def open_service_root(service_id: str, request: Request):
         return await open_service_rest(service_id, "", request)

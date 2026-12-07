@@ -164,16 +164,22 @@ def test_v3_port_matrix_and_golden_profile_contracts():
     front_proxy = (REPO_ROOT / "deploy/instance/front-proxy.cjs").read_text(encoding="utf-8")
     assert "8889" in front_proxy and "TRUSTED_HOSTS" in front_proxy
 
-    # 极简四板块 /ops 导航且已清理废弃 governance.js
+    # 扁平七项 /ops 导航且已清理废弃 operations.js / foundation.js / governance.js
     index_html = (REPO_ROOT / "deploy/platform/app/ops_ui/index.html").read_text(encoding="utf-8")
     for panel_id, label in (
-        ('data-panel="overview"', "数据看板"),
-        ('data-panel="operations"', "运营管控"),
-        ('data-panel="monitoring"', "运维监控"),
-        ('data-panel="foundation"', "基础管控"),
+        ('data-panel="overview"', "运行总览"),
+        ('data-panel="resources"', "服务与模型"),
+        ('data-panel="orchestration"', "路由与编排"),
+        ('data-panel="catalog"', "能力目录"),
+        ('data-panel="users"', "人员与权限"),
+        ('data-panel="audit"', "操作审计"),
+        ('data-panel="infra"', "运维与安全"),
     ):
         assert panel_id in index_html and label in index_html
+    assert "应用与能力中心" not in index_html
     assert not (REPO_ROOT / "deploy/platform/app/ops_ui/panels/governance.js").exists()
+    assert not (REPO_ROOT / "deploy/platform/app/ops_ui/panels/operations.js").exists()
+    assert not (REPO_ROOT / "deploy/platform/app/ops_ui/panels/foundation.js").exists()
 
     # ISC 正式三模认证契约（oauth2 正式路线 A + cas_direct 过渡路线 B + cas_sso 兼容模式）
     isc_auth_src = (REPO_ROOT / "deploy/hub/isc_auth.py").read_text(encoding="utf-8")

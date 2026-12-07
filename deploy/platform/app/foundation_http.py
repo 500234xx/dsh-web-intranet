@@ -223,24 +223,16 @@ def _find_tls_ca_file() -> Path | None:
 _DEFAULT_PUBLIC_SEED_TIERS = [
     {"id": "dsh-fast", "name": "渝电小信 · 极速模式", "fallbackTier": "dsh-default", "contextWindow": 128000},
     {"id": "dsh-default", "name": "渝电小信 · 思考模式", "default": "intranet-chat", "contextWindow": 200000},
-    {"id": "dsh-vl", "name": "渝电小信 · 多模态视觉池", "fallbackTier": "dsh-default", "contextWindow": 128000},
 ]
 
 
 def _load_public_pool_map(conf: dict) -> dict[str, dict]:
-    pool: dict[str, dict] = {}
-    try:
-        env_models = json.loads(os.environ.get("LLM_MODELS") or "[]")
-    except ValueError:
-        env_models = []
-    try:
-        extra_models = json.loads(conf.get("model_pool") or "[]")
-    except ValueError:
-        extra_models = []
-    for item in list(env_models) + (extra_models if isinstance(extra_models, list) else []):
-        if isinstance(item, dict) and item.get("id"):
-            pool[str(item["id"]).strip()] = item
-    return pool
+    from app.model_orchestrator import merge_env_and_stored_pool
+
+    return merge_env_and_stored_pool(
+        os.environ.get("LLM_MODELS"),
+        conf.get("model_pool"),
+    )
 
 
 def build_public_config_payload(engine) -> dict:
@@ -1249,8 +1241,8 @@ def register_foundation(
                 with engine.connect() as conn:
                     old_row = conn.execute(
                         sqla_text(
-                            "SELECT user_id, bizorg_id, base_org_id, position_name,"
-                            " duty, employ_no, email, raw"
+                            "SELECT user_id, bizorg_id, base_org_id, position_name, position_code,"
+                            " duty, employ_no, email, mobile, job, user_status, raw"
                             " FROM isc_users WHERE login_name = :ln"
                             " ORDER BY is_deleted ASC, update_date DESC LIMIT 1"
                         ),
@@ -1292,21 +1284,44 @@ def register_foundation(
             else:
                 pos_txt = str(old_row.position_name if old_row else "").strip()[:200]
 
+            pos_code_txt = (
+                str(body.get("position_code") or "").strip()[:40]
+                if "position_code" in body
+                else str(old_row.position_code if old_row else "").strip()[:40]
+            )
             duty_txt = (
                 str(body.get("duty") or "").strip()[:100]
                 if "duty" in body
                 else str(old_row.duty if old_row else "").strip()[:100]
+            )
+            job_txt = (
+                str(body.get("job") or "").strip()[:120]
+                if "job" in body
+                else str(old_row.job if old_row else "").strip()[:120]
             )
             employ_txt = (
                 str(body.get("employ_no") or "").strip()[:60]
                 if "employ_no" in body
                 else str(old_row.employ_no if old_row else "").strip()[:60]
             )
+            mobile_txt = (
+                str(body.get("mobile") or "").strip()[:60]
+                if "mobile" in body
+                else str(old_row.mobile if old_row else "").strip()[:60]
+            )
             email_txt = (
                 str(body.get("email") or "").strip()[:120]
                 if "email" in body
                 else str(old_row.email if old_row else "").strip()[:120]
             )
+            base_org_txt = (
+                str(body.get("base_org_id") or "").strip()[:100]
+                if "base_org_id" in body
+                else (org_ids[0] if org_ids else (str(old_row.base_org_id) if old_row and old_row.base_org_id else ""))
+            )
+            raw_src_in = str(body.get("source") or prev_raw.get("source") or ("local" if not is_existing_user else "")).strip().lower()
+            if raw_src_in not in ("isc", "local"):
+                raw_src_in = "local" if uid.startswith("manual-") else "isc"
             is_del = "1" if str(body.get("is_deleted") or "") == "1" else "0"
             has_allowed = "allowed" in body and body.get("allowed") is not None
             is_adm_target = (login_name == actor) or ("platform-admin" in set(roles_of(login_name) or ()))
@@ -1411,22 +1426,24 @@ def register_foundation(
 
             ts_now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
             rec = {
+                **prev_raw,
                 "USER_ID": uid,
                 "LOGIN_NAME": login_name,
                 "REAL_NAME": real_name,
-                "USER_STATUS": "0" if str(body.get("user_status") or "1").strip() == "0" else "1",
+                "USER_STATUS": "0" if str(body.get("user_status") if "user_status" in body else (old_row.user_status if old_row else "1")).strip() == "0" else "1",
                 "BIZORG_ID": org_ids if len(org_ids) > 1 else (org_ids[0] if org_ids else ""),
-                "BASE_ORG_ID": (
-                    org_ids[0]
-                    if org_ids
-                    else (str(old_row.base_org_id) if old_row and old_row.base_org_id else "")
-                ),
+                "BASE_ORG_ID": base_org_txt,
                 "COMPANY_NAME": unit_txt,
                 "DEPT_NAME": dept_txt,
                 "POSITION_NAME": pos_txt,
+                "POSITION_CODE": pos_code_txt,
                 "DUTY": duty_txt,
+                "JOB": job_txt,
                 "EMPLOY_NO": employ_txt,
+                "MOBILE": mobile_txt,
                 "EMAIL": email_txt,
+                "source": raw_src_in,
+                "manual_override": True,
                 "IS_DELETED": is_del,
                 "UPDATE_DATE": ts_now,
             }
@@ -1834,14 +1851,26 @@ def register_foundation(
                 depts_set.add(dept_name)
             rows_out.append(
                 {
+                    "user_id": u.get("user_id") or "",
                     "username": uname,
                     "real_name": u.get("real_name") or "",
                     "unit_name": unit_name,
                     "company_name": unit_name,
                     "dept_name": dept_name,
                     "dept": u.get("dept_path") or dept_name,
+                    "bizorg_id": u.get("bizorg_id") or "",
+                    "bizorg_ids": list(u.get("bizorg_ids") or []),
                     "position": u.get("position_name") or "",
+                    "position_name": u.get("position_name") or "",
+                    "position_code": u.get("position_code") or "",
+                    "duty": u.get("duty") or "",
+                    "job": u.get("job") or "",
                     "employ_no": u.get("employ_no") or "",
+                    "mobile": u.get("mobile") or "",
+                    "email": u.get("email") or "",
+                    "user_status": u.get("user_status") or "1",
+                    "source": u.get("source") or ("isc" if u.get("user_id") else "local"),
+                    "manual_override": bool(u.get("manual_override", False)),
                     "enabled": bool(u.get("enabled", not UserStatusStore(engine).is_disabled(uname))),
                     "allowed": bool(pf_allowed),
                     "platform_allowed": bool(pf_allowed),
@@ -2357,6 +2386,216 @@ def register_foundation(
         audit.record(name, "permission_change", target_user, {"revoke": target_role})
         return {"ok": True, "warnings": warnings}
 
+    def _hard_delete_user_records(target_uname: str) -> None:
+        """彻底清理指定非管理员成员在平台库及 Hub 中的全部台账（保留业务应用独立分库）。"""
+        with engine.begin() as conn:
+            uids = [
+                str(r.user_id)
+                for r in conn.execute(
+                    sqla_text("SELECT user_id FROM isc_users WHERE login_name = :ln"),
+                    {"ln": target_uname},
+                )
+            ]
+            for uid in uids:
+                conn.execute(sqla_text("DELETE FROM isc_user_orgs WHERE user_id = :uid"), {"uid": uid})
+            conn.execute(sqla_text("DELETE FROM isc_users WHERE login_name = :ln"), {"ln": target_uname})
+            for tbl in (
+                "seen_users",
+                "platform_user_access",
+                "user_capability_grants",
+                "user_enables",
+                "platform_disabled_users",
+                "platform_user_roles",
+            ):
+                try:
+                    conn.execute(sqla_text(f"DELETE FROM {tbl} WHERE username = :u"), {"u": target_uname})
+                except Exception:
+                    pass
+        try:
+            keep_alive.set(target_uname, False)
+        except Exception:
+            pass
+
+    def _is_non_isc_test_account(uname: str, u_row: dict | None, admin_set: set[str], actor: str) -> bool:
+        if not uname or uname == actor or uname in admin_set:
+            return False
+        if not u_row:
+            return True
+        src = str(u_row.get("source") or "").strip().lower()
+        uid = str(u_row.get("user_id") or "").strip().lower()
+        if src == "local" or uid.startswith("manual-"):
+            return True
+        return False
+
+    async def put_admin_catalog_item_grants(item_id: str, request: Request):
+        """按能力视角反向批量勾选/设置该能力（应用/数字员工/技能/连接器/插件）的授权成员名单，双向实时同步。"""
+        actor, err = _guard_admin(request)
+        if err:
+            return err
+        if catalog is None:
+            return _json_error(400, "能力目录未初始化")
+        clean_item = urllib.parse.unquote(item_id or "").strip()
+        row = catalog.get_item(clean_item)
+        if not row:
+            return _json_error(404, f"能力目录中不存在项: {clean_item}")
+        if clean_item == "preset-standard":
+            return _json_error(400, "通用助手常驻全员公开，不可收紧为定向授权")
+        try:
+            body = await request.json()
+        except Exception:
+            return _json_error(400, "bad json")
+        if not isinstance(body, dict):
+            return _json_error(400, "bad json")
+
+        raw_users = body.get("usernames")
+        if not isinstance(raw_users, list):
+            return _json_error(400, "usernames 必须是账号字符串数组")
+        target_users = access_policy._clean_str_list(raw_users)
+        vis_mode = body.get("visibility_mode")
+        if vis_mode is not None:
+            vm = str(vis_mode).strip().lower()
+            if vm not in ("public", "assigned"):
+                return _json_error(400, "visibility_mode 仅支持 public 或 assigned")
+        else:
+            vm = None
+
+        updated = catalog.update_acl(
+            clean_item,
+            actor=actor,
+            visibility_mode=vm,
+            usernames=target_users,
+        )
+        if not updated:
+            return _json_error(404, f"更新能力授权失败: {clean_item}")
+        if updated.get("category") == "app":
+            for child_p in catalog.list_all(category="preset"):
+                if child_p.get("source") == "app_bundle" and (child_p.get("spec") or {}).get("sourceApp") == clean_item:
+                    catalog.update_acl(
+                        child_p["item"],
+                        actor=actor,
+                        visibility_mode=updated["visibility_mode"],
+                        usernames=updated["usernames"],
+                    )
+        warnings: list[str] = []
+        _evict(warnings=warnings)
+        audit.record(
+            actor,
+            "catalog_acl_update",
+            clean_item,
+            {
+                "via": "per_capability_grants",
+                "visibility_mode": updated["visibility_mode"],
+                "user_count": len(updated["usernames"]),
+            },
+        )
+        return {
+            "ok": True,
+            "item": updated["item"],
+            "visibility_mode": updated["visibility_mode"],
+            "usernames": updated["usernames"],
+            "warnings": warnings,
+        }
+
+    def delete_admin_user(username: str, request: Request):
+        """单删平台成员（强制保护 platform-admin 与当前操作人），同步移除 Hub 实例及会话。"""
+        actor, err = _guard_admin(request)
+        if err:
+            return err
+        target_u = urllib.parse.unquote(username or "").strip()
+        if not target_u:
+            return _json_error(400, "用户名不能为空")
+        if target_u == actor or "platform-admin" in set(roles_of(target_u) or ()) or "platform-admin" in set(roles.roles_of(target_u) or ()):
+            return _json_error(400, f"禁止删除平台管理员或当前本人账号（{target_u}）")
+        _hard_delete_user_records(target_u)
+        warnings: list[str] = []
+        kick_res = stop_and_kick_hub_user(target_u, service_token=service_token)
+        warnings.extend(kick_res["warnings"])
+        _kick_deleted([target_u])
+        _evict(target_u, warnings=warnings)
+        audit.record(actor, "admin_user_delete", target_u, {"kicked": kick_res["kicked"]})
+        return {"ok": True, "username": target_u, "warnings": warnings}
+
+    async def post_admin_cleanup_non_isc_users(request: Request):
+        """正式上线前清理本地测试账号：支持 dry_run=true 预览与正式批量清理，硬保护管理员与 ISC 来源账号。"""
+        actor, err = _guard_admin(request)
+        if err:
+            return err
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        if not isinstance(body, dict):
+            return _json_error(400, "bad json")
+        dry_run = bool(body.get("dry_run", True))
+        requested_subset = body.get("usernames") if isinstance(body.get("usernames"), list) else None
+        subset_set = {str(x).strip() for x in requested_subset if str(x).strip()} if requested_subset is not None else None
+
+        snap = directory_snapshot(engine)
+        users_by_name = {u["username"]: u for u in (snap.get("users") or []) if u.get("username")}
+        admin_set = {r["username"] for r in roles.list() if r.get("role") == "platform-admin" and r.get("username")}
+        admin_set |= {u for u in users_by_name if "platform-admin" in set(roles_of(u) or ())}
+        if actor:
+            admin_set.add(actor)
+
+        # 覆盖仅在 seen_users / explicit_map / grants_map 中出现而不在 isc_users 的游离本地测试账号
+        candidate_names = set(users_by_name.keys()) | set(access_policy.list_user_access_map().keys())
+        if catalog is not None:
+            candidate_names |= set(catalog.list_all_grants_by_user().keys())
+
+        candidates: list[dict] = []
+        protected: list[str] = []
+        for uname in sorted(candidate_names):
+            if subset_set is not None and uname not in subset_set:
+                continue
+            u_row = users_by_name.get(uname)
+            if uname in admin_set:
+                protected.append(uname)
+                continue
+            if _is_non_isc_test_account(uname, u_row, admin_set, actor):
+                candidates.append(
+                    {
+                        "username": uname,
+                        "real_name": (u_row or {}).get("real_name") or uname,
+                        "source": (u_row or {}).get("source") or "local",
+                        "user_id": (u_row or {}).get("user_id") or "",
+                        "dept": (u_row or {}).get("dept_path") or "",
+                    }
+                )
+
+        if dry_run:
+            return {
+                "ok": True,
+                "dry_run": True,
+                "count": len(candidates),
+                "candidates": candidates,
+                "protected_admins": sorted(admin_set),
+            }
+
+        deleted_names: list[str] = []
+        warnings: list[str] = []
+        for c in candidates:
+            uname = c["username"]
+            _hard_delete_user_records(uname)
+            kick_res = stop_and_kick_hub_user(uname, service_token=service_token)
+            warnings.extend(kick_res["warnings"])
+            deleted_names.append(uname)
+        if deleted_names:
+            _kick_deleted(deleted_names)
+        _evict(warnings=warnings)
+        audit.record(
+            actor,
+            "admin_users_cleanup_non_isc",
+            f"count:{len(deleted_names)}",
+            {"deleted": deleted_names[:30], "total": len(deleted_names)},
+        )
+        return {
+            "ok": True,
+            "dry_run": False,
+            "deleted_count": len(deleted_names),
+            "deleted": deleted_names,
+            "warnings": warnings,
+        }
+
     app.add_api_route(prefix + "/api/foundation/me", foundation_me, methods=["GET"])
     app.add_api_route(prefix + "/api/audit", post_audit, methods=["POST"])
     app.add_api_route(prefix + "/api/admin/audit", get_audit, methods=["GET"])
@@ -2407,6 +2646,21 @@ def register_foundation(
         prefix + "/api/admin/users/import-excel",
         post_admin_users_import_excel,
         methods=["POST"],
+    )
+    app.add_api_route(
+        prefix + "/api/admin/users/cleanup-non-isc",
+        post_admin_cleanup_non_isc_users,
+        methods=["POST"],
+    )
+    app.add_api_route(
+        prefix + "/api/admin/users/{username}",
+        delete_admin_user,
+        methods=["DELETE"],
+    )
+    app.add_api_route(
+        prefix + "/api/admin/catalog/{item_id:path}/grants",
+        put_admin_catalog_item_grants,
+        methods=["PUT"],
     )
     app.add_api_route(
         prefix + "/api/services", list_services, methods=["GET"]

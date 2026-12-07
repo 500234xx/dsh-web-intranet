@@ -242,7 +242,7 @@ def _check_constants_and_tiers(root: Path) -> list[str]:
         errors.append("deploy/platform/app/main.py: 文件缺失")
     else:
         tier_ids = _extract_default_model_tier_ids(main_py.read_text(encoding="utf-8"))
-        required_tiers = {"dsh-fast", "dsh-default", "dsh-vl"}
+        required_tiers = {"dsh-fast", "dsh-default"}
         missing = sorted(required_tiers - tier_ids)
         if missing:
             errors.append(

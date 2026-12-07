@@ -36,7 +36,7 @@ def dyn_platform(monkeypatch, tmp_path):
         "LLM_MODELS",
         json.dumps(
             [
-                {"id": "qwen3-32b", "name": "Qwen3-32B", "upstream": "Qwen3-32B", "weight": 10, "thinking_dialect": "qwen3_vllm"},
+                {"id": "qwen3-32b", "name": "Qwen3-32B", "upstream": "Qwen3-32B", "weight": 10, "protocol": "openai"},
                 {"id": "qwen25-vl", "name": "Qwen2.5-VL", "upstream": "Qwen2.5-VL-72B", "weight": 10},
                 {"id": "tiny-router", "name": "TinyRouter", "upstream": "Qwen2.5-7B", "endpoint_url": "http://10.90.10.12:8000/v1"},
             ]
@@ -337,7 +337,7 @@ def test_service_three_way_integration_mcp_plugin_openapi_and_cap_binding(dyn_pl
     assert r_del.status_code == 200
     assert main_mod.catalog_store.get_item("open-svc-grid-rule") is None
 
-    # 2. Rebind vision_ocr capability slot -> model_tier dsh-vl
+    # 2. Rebind vision_ocr capability slot -> model_tier dsh-fast (and auto-migrate legacy dsh-vl -> dsh-fast)
     r_bind = client.put(
         "/services/platform/api/admin/open-capability-bindings",
         headers=adm,
@@ -345,7 +345,7 @@ def test_service_three_way_integration_mcp_plugin_openapi_and_cap_binding(dyn_pl
             "bindings": {
                 "vision_ocr": {
                     "target_type": "model_tier",
-                    "model_tier": "dsh-vl",
+                    "model_tier": "dsh-fast",
                     "prompt": "仅输出图片文字",
                 }
             }
@@ -354,7 +354,7 @@ def test_service_three_way_integration_mcp_plugin_openapi_and_cap_binding(dyn_pl
     assert r_bind.status_code == 200, r_bind.text
     ocr_slot = next(b for b in r_bind.json()["bindings"] if b["slot_id"] == "vision_ocr")
     assert ocr_slot["target_type"] == "model_tier"
-    assert ocr_slot["model_tier"] == "dsh-vl"
+    assert ocr_slot["model_tier"] == "dsh-fast"
 
     vision_calls: list[dict] = []
 
@@ -379,7 +379,7 @@ def test_service_three_way_integration_mcp_plugin_openapi_and_cap_binding(dyn_pl
     )
     assert r_ocr.status_code == 200, r_ocr.text
     assert r_ocr.json()["text"] == "识别结果：设备正常"
-    assert vision_calls and vision_calls[0]["json"]["model"] == "dsh-vl"
+    assert vision_calls and vision_calls[0]["json"]["model"] == "dsh-fast"
 
 
 def test_standard_assistant_editable_survives_seed_and_unpublish_protected(dyn_platform):
@@ -444,7 +444,7 @@ def test_dynamic_model_tiers_and_system_one_router_orchestration(dyn_platform, m
                 "enabled": True,
                 "visible_in_chat": True,
                 "is_default": True,
-                "thinking_mode": "force_on",
+                "reasoning_effort": "high",
                 "routing_strategy": "least-busy",
                 "nodes": [{"id": "qwen3-32b", "weight": 80}],
             }

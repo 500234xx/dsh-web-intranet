@@ -65,20 +65,30 @@ from app.library import (
     register_library_routes,
 )
 from app.model_orchestrator import (
+    AUTH_MODES,
+    LLM_PROTOCOLS,
     MODEL_TIER_DEFS_KEY,
+    NO_BEARER_SENTINEL,
+    REASONING_EFFORTS,
     ROUTING_STRATEGIES,
-    THINKING_DIALECTS,
-    THINKING_MODES,
+    append_query_params,
     build_public_chat_model_tiers,
-    build_thinking_dialect_params,
+    compute_resource_references,
     evaluate_system_one_route,
+    format_litellm_model,
     load_dynamic_tier_defs,
+    load_gateway_resilience,
     load_system_one_router_config,
+    normalize_auth_mode,
     normalize_model_api_base,
-    normalize_thinking_dialect,
+    normalize_protocol,
+    normalize_reasoning_effort,
+    resolve_exact_llm_target_url,
+    save_gateway_resilience,
     save_system_one_router_config,
     validate_and_prepare_tier_defs,
 )
+from app.open_api_bridge import CapabilityBindingStore
 from app.open_gateway import (
     OpenCapabilityRegistry,
     _evaluate_decision_pool,
@@ -2210,9 +2220,16 @@ async def ops_create_automation_key(request: Request):
     name = str((body or {}).get("name") or "").strip() if isinstance(body, dict) else ""
     raw_scopes = body.get("scopes") if isinstance(body, dict) and "scopes" in body else None
     raw_subjects = body.get("subjects") if isinstance(body, dict) and "subjects" in body else None
+    rpm_lim = body.get("rpm_limit") if isinstance(body, dict) and "rpm_limit" in body else None
+    day_lim = body.get("daily_limit") if isinstance(body, dict) and "daily_limit" in body else (body.get("daily_token_limit") if isinstance(body, dict) and "daily_token_limit" in body else None)
     try:
         item, raw_token = automation_key_store.create_key(
-            actor, name, scopes=raw_scopes, subjects=raw_subjects
+            actor,
+            name,
+            scopes=raw_scopes,
+            subjects=raw_subjects,
+            rpm_limit=rpm_lim,
+            daily_limit=day_lim,
         )
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
@@ -2225,6 +2242,8 @@ async def ops_create_automation_key(request: Request):
             "prefix": item["prefix"],
             "scopes_cnt": len(item["scopes"]),
             "subjects_cnt": len(item.get("subjects") or []),
+            "rpm_limit": item.get("rpm_limit", 0),
+            "daily_limit": item.get("daily_limit", 0),
         },
     )
     return {"ok": True, "item": item, "api_key": raw_token}
@@ -2240,6 +2259,8 @@ async def ops_update_automation_key(key_id: str, request: Request):
         return JSONResponse({"error": "请求体必须是合法 JSON"}, status_code=400)
     if not isinstance(body, dict):
         return JSONResponse({"error": "请求体必须是 JSON 对象"}, status_code=400)
+    rpm_lim = body.get("rpm_limit") if "rpm_limit" in body else None
+    day_lim = body.get("daily_limit") if "daily_limit" in body else (body.get("daily_token_limit") if "daily_token_limit" in body else None)
     try:
         updated = automation_key_store.update_key(
             actor,
@@ -2247,6 +2268,8 @@ async def ops_update_automation_key(key_id: str, request: Request):
             scopes=body.get("scopes") if "scopes" in body else None,
             subjects=body.get("subjects") if "subjects" in body else None,
             name=body.get("name") if "name" in body else None,
+            rpm_limit=rpm_lim,
+            daily_limit=day_lim,
         )
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
@@ -2260,6 +2283,8 @@ async def ops_update_automation_key(key_id: str, request: Request):
             "key_id": updated["id"],
             "scopes_cnt": len(updated["scopes"]),
             "subjects_cnt": len(updated.get("subjects") or []),
+            "rpm_limit": updated.get("rpm_limit", 0),
+            "daily_limit": updated.get("daily_limit", 0),
         },
     )
     return {"ok": True, "item": updated}
@@ -2481,23 +2506,18 @@ _DEFAULT_MODEL_TIERS = [
         "id": "dsh-fast",
         "name": "渝电小信 · 极速模式",
         "fallbackTier": "dsh-default",
+        "reasoning_effort": "none",
         "contextWindow": 128000,
     },
     {
         "id": "dsh-default",
         "name": "渝电小信 · 思考模式",
         "default": "intranet-chat",
+        "reasoning_effort": "high",
         "contextWindow": 200000,
-    },
-    {
-        "id": "dsh-vl",
-        "name": "渝电小信 · 多模态视觉池",
-        "fallbackTier": "dsh-default",
-        "contextWindow": 128000,
     },
 ]
 
-_normalize_thinking_dialect = normalize_thinking_dialect
 _normalize_model_api_base = normalize_model_api_base
 
 
@@ -2553,24 +2573,29 @@ def _mask_model_headers(headers) -> dict[str, str]:
     return {str(k): "******" for k in headers if str(k).strip()}
 
 
-def _pool() -> dict:
-    """池 = 部署侧 LLM_MODELS 播种 + 运营台加的模型节点（存平台库，支持完整端点 URL、自定义 Header 字典与权重）。"""
-    pool = {}
-    try:
-        models = json.loads(os.environ.get("LLM_MODELS") or "[]")
-    except ValueError:
-        models = []
-    from app.foundation import ConfigStore
+def _env_seed_models() -> dict[str, dict]:
+    """解析部署环境变量 LLM_MODELS 提供的初始种子模型节点。"""
+    from app.model_orchestrator import parse_pool_records
 
-    try:
-        extra = json.loads(
-            ConfigStore(engine).get_all().get("model_pool") or "[]")
-    except ValueError:
-        extra = []
-    for m in list(models) + [x for x in extra if isinstance(x, dict)]:
-        if isinstance(m, dict) and m.get("id"):
-            pool[m["id"]] = m
-    return pool
+    return {str(m["id"]).strip(): m for m in parse_pool_records(os.environ.get("LLM_MODELS"))}
+
+
+def _pool_raw_records() -> list[dict]:
+    from app.foundation import ConfigStore
+    from app.model_orchestrator import parse_pool_records
+
+    return parse_pool_records(ConfigStore(engine).get_all().get("model_pool"))
+
+
+def _pool() -> dict:
+    """池 = 部署侧 LLM_MODELS 初始种子（支持在线编辑覆盖与墓碑删除） + 运营台加的模型节点。"""
+    from app.foundation import ConfigStore
+    from app.model_orchestrator import merge_env_and_stored_pool
+
+    return merge_env_and_stored_pool(
+        os.environ.get("LLM_MODELS"),
+        ConfigStore(engine).get_all().get("model_pool"),
+    )
 
 
 def _tier_routes() -> dict[str, list[str]]:
@@ -2640,14 +2665,56 @@ def _litellm(method: str, path: str, body=None) -> httpx.Response:
         json=body, timeout=15)
 
 
+def _node_endpoints(m: dict, *, mask_keys: bool = False) -> list[dict]:
+    raw_eps = m.get("endpoints") if isinstance(m.get("endpoints"), list) else []
+    out: list[dict] = []
+    for ep in raw_eps:
+        if isinstance(ep, dict):
+            u = str(ep.get("url") or ep.get("endpoint_url") or "").strip().rstrip("/")
+            if not u:
+                continue
+            try:
+                w = max(1, min(100, int(ep.get("weight") or m.get("weight") or 1)))
+            except (TypeError, ValueError):
+                w = 1
+            ep_key = str(ep.get("api_key") or "").strip()
+            has_key = bool(ep_key or ep.get("has_api_key"))
+            item: dict = {"url": u, "weight": w}
+            if mask_keys:
+                item["has_api_key"] = has_key
+            elif ep_key:
+                item["api_key"] = ep_key
+            out.append(item)
+        elif isinstance(ep, str) and ep.strip():
+            item = {"url": ep.strip().rstrip("/"), "weight": max(1, min(100, int(m.get("weight") or 1)))}
+            if mask_keys:
+                item["has_api_key"] = False
+            out.append(item)
+    if out:
+        return out
+    single = str(m.get("endpoint_url") or m.get("base_url") or "").strip().rstrip("/")
+    try:
+        sw = max(1, min(100, int(m.get("weight") or 1)))
+    except (TypeError, ValueError):
+        sw = 1
+    item = {"url": single, "weight": sw}
+    if mask_keys:
+        item["has_api_key"] = False
+    return [item]
+
+
 def _litellm_params_for_node(
     m: dict,
     *,
     tier_id: str = "",
     tier_def: dict | None = None,
     weight_override: int | None = None,
+    endpoint_url_override: str | None = None,
+    endpoint_api_key_override: str | None = None,
 ) -> dict:
-    raw_url = str(m.get("endpoint_url") or m.get("base_url") or "").strip()
+    raw_url = str(
+        endpoint_url_override if endpoint_url_override is not None else (m.get("endpoint_url") or m.get("base_url") or "")
+    ).strip()
     api_base = _normalize_model_api_base(raw_url) if raw_url else "os.environ/LLM_UPSTREAM_BASE_URL"
     env_extra: dict[str, str] = {}
     raw_env_extra = (os.environ.get("LLM_UPSTREAM_EXTRA_HEADERS") or "").strip()
@@ -2663,15 +2730,32 @@ def _litellm_params_for_node(
         **env_extra,
         **{str(k).strip(): str(v) for k, v in node_hdrs.items() if str(k).strip()},
     }
-    raw_key = str(m.get("api_key") or "").strip()
-    if raw_key:
+    raw_q = m.get("query_params") if isinstance(m.get("query_params"), dict) else {}
+    query_params = {str(k).strip(): str(v) for k, v in raw_q.items() if str(k).strip()}
+    auth_mode = normalize_auth_mode(
+        m.get("auth_mode"),
+        has_api_key=bool(str(endpoint_api_key_override or m.get("api_key") or "").strip()),
+        has_headers=bool(merged_hdrs),
+        has_query=bool(query_params),
+    )
+    ep_key = str(endpoint_api_key_override or "").strip()
+    raw_key = ep_key or str(m.get("api_key") or "").strip()
+    if ep_key:
+        api_key = ep_key
+    elif auth_mode in ("none", "custom_headers", "query"):
+        api_key = NO_BEARER_SENTINEL
+    elif raw_key:
         api_key = raw_key
-    elif merged_hdrs:
-        api_key = "custom-header-auth"
+    elif merged_hdrs or query_params:
+        api_key = NO_BEARER_SENTINEL
     else:
         api_key = "os.environ/LLM_UPSTREAM_API_KEY"
+
+    if query_params and api_base and not api_base.startswith("os.environ/"):
+        api_base = append_query_params(api_base, query_params)
+
     params: dict = {
-        "model": f"openai/{m['upstream']}",
+        "model": format_litellm_model(m["upstream"], m.get("protocol")),
         "api_base": api_base,
         "api_key": api_key,
     }
@@ -2679,6 +2763,8 @@ def _litellm_params_for_node(
         params["extra_headers"] = merged_hdrs
     elif raw_env_extra and not env_extra:
         params["extra_headers"] = "os.environ/LLM_UPSTREAM_EXTRA_HEADERS"
+    if query_params:
+        params["extra_query"] = query_params
     try:
         weight = int(weight_override if weight_override is not None else (m.get("weight") or 1))
     except (TypeError, ValueError):
@@ -2686,28 +2772,28 @@ def _litellm_params_for_node(
     if weight > 1:
         params["weight"] = min(weight, 100)
 
-    dialect = _normalize_thinking_dialect(m.get("thinking_dialect"))
-    t_mode = str((tier_def or {}).get("thinking_mode") or "").strip().lower()
-    if t_mode not in THINKING_MODES:
-        t_mode = "force_off" if tier_id == "dsh-fast" else ("force_on" if tier_id == "dsh-default" else "passthrough")
-    if dialect != "none" and t_mode in ("force_on", "force_off"):
-        dialect_payload = build_thinking_dialect_params(
-            dialect, enable_thinking=(t_mode == "force_on")
-        )
-        if "reasoning_effort" in dialect_payload:
-            params["reasoning_effort"] = dialect_payload["reasoning_effort"]
-        elif dialect_payload:
-            params["extra_body"] = dict(dialect_payload)
+    r_effort = normalize_reasoning_effort(
+        (tier_def or {}).get("reasoning_effort"),
+        tier_id=tier_id,
+        legacy_thinking_mode=(tier_def or {}).get("thinking_mode"),
+    )
+    if r_effort:
+        params["reasoning_effort"] = r_effort
 
+    merged_eb: dict = {}
+    node_body = m.get("default_body")
+    if isinstance(node_body, dict) and node_body:
+        merged_eb.update(node_body)
     tier_extra_body = (tier_def or {}).get("extra_body")
     if isinstance(tier_extra_body, dict) and tier_extra_body:
-        existing_eb = params.get("extra_body") if isinstance(params.get("extra_body"), dict) else {}
-        params["extra_body"] = {**existing_eb, **tier_extra_body}
+        merged_eb.update(tier_extra_body)
+    if merged_eb:
+        params["extra_body"] = merged_eb
     return params
 
 
 def _apply_tier_nodes(tier_id: str, pool_ids: list[str], *, tier_def: dict | None = None) -> str | None:
-    """将逻辑模型池同步至 LiteLLM：先清该 model_name 旧部署，再逐节点注册以实现多节点加权负载均衡与故障转移。"""
+    """将逻辑模型池同步至 LiteLLM：先清该 model_name 旧部署，再逐节点及多端点权重注册。"""
     pool_map = _pool()
     valid_nodes = [pid for pid in pool_ids if pid in pool_map]
     if not valid_nodes:
@@ -2726,16 +2812,23 @@ def _apply_tier_nodes(tier_id: str, pool_ids: list[str], *, tier_def: dict | Non
                     _litellm("POST", "/model/delete",
                              {"id": (d.get("model_info") or {}).get("id")})
         for pid in valid_nodes:
-            params = _litellm_params_for_node(
-                pool_map[pid],
-                tier_id=tier_id,
-                tier_def=tdef,
-                weight_override=node_weights.get(pid),
-            )
-            r = _litellm("POST", "/model/new",
-                         {"model_name": tier_id, "litellm_params": params})
-            if r.status_code != 200:
-                return f"model/new({pid}) HTTP {r.status_code}: {r.text[:150]}"
+            node_obj = pool_map[pid]
+            eps = _node_endpoints(node_obj)
+            has_tier_w = pid in node_weights
+            for idx, ep in enumerate(eps):
+                w_override = (node_weights[pid] if has_tier_w and idx == 0 else ep["weight"])
+                params = _litellm_params_for_node(
+                    node_obj,
+                    tier_id=tier_id,
+                    tier_def=tdef,
+                    weight_override=w_override,
+                    endpoint_url_override=ep["url"] if ep["url"] else None,
+                    endpoint_api_key_override=str(ep.get("api_key") or "").strip() or None,
+                )
+                r = _litellm("POST", "/model/new",
+                             {"model_name": tier_id, "litellm_params": params})
+                if r.status_code != 200:
+                    return f"model/new({pid}) HTTP {r.status_code}: {r.text[:150]}"
     except httpx.HTTPError as exc:
         return str(exc)[:200]
     return None
@@ -2825,6 +2918,17 @@ def ops_model_tiers(request: Request):
     decision_configured = bool(dec_defn.get("urls")) or (
         s1_router.get("provider_mode") == "pool_node" and bool(s1_router.get("bound_pool_node"))
     )
+    pool_map = _pool()
+    stored_ids = {str(x["id"]) for x in _pool_stored()}
+    slot_bindings = CapabilityBindingStore(engine).list_bindings()
+    llm_refs, _ = compute_resource_references(
+        pool_map=pool_map,
+        tier_defs=tdefs,
+        sys1_cfg=s1_router,
+        slot_bindings=slot_bindings,
+        open_services=[],
+    )
+    gw_resilience = load_gateway_resilience(engine)
     return {
         "primary_id": primary_id,
         "default_model": default_chat_id,
@@ -2833,9 +2937,11 @@ def ops_model_tiers(request: Request):
         "auto_thinking_upgrade": auto_upgrade,
         "decision_configured": decision_configured,
         "system_one_router": s1_router,
+        "gateway_resilience": gw_resilience,
         "routing_strategies": list(ROUTING_STRATEGIES),
-        "thinking_modes": list(THINKING_MODES),
-        "thinking_dialects": list(THINKING_DIALECTS),
+        "reasoning_efforts": list(REASONING_EFFORTS),
+        "llm_protocols": list(LLM_PROTOCOLS),
+        "auth_modes": list(AUTH_MODES),
         "chat_model_tiers": chat_tiers,
         "tiers": [
             {
@@ -2850,16 +2956,26 @@ def ops_model_tiers(request: Request):
                 "id": k,
                 "name": m.get("name", k),
                 "upstream": m["upstream"],
-                "source": "env" if k in env_ids else "console",
+                "protocol": normalize_protocol(m.get("protocol")),
+                "auth_mode": normalize_auth_mode(
+                    m.get("auth_mode"),
+                    has_api_key=bool(m.get("api_key")),
+                    has_headers=bool(m.get("headers")),
+                    has_query=bool(m.get("query_params")),
+                ),
+                "source": "console" if k in stored_ids else ("env" if k in env_ids else "console"),
                 "base_url": m.get("base_url", ""),
                 "endpoint_url": m.get("endpoint_url") or m.get("base_url", ""),
+                "endpoints": _node_endpoints(m),
                 "weight": int(m.get("weight") or 1),
-                "thinking_dialect": _normalize_thinking_dialect(m.get("thinking_dialect")),
                 "has_api_key": bool(m.get("api_key")),
                 "headers": _mask_model_headers(m.get("headers")),
+                "query_params": (dict(m.get("query_params")) if isinstance(m.get("query_params"), dict) else {}),
+                "default_body": (dict(m.get("default_body")) if isinstance(m.get("default_body"), dict) else {}),
+                "referenced_by": llm_refs.get(k, []),
                 "contextWindow": m.get("contextWindow", ""),
             }
-            for k, m in _pool().items()
+            for k, m in pool_map.items()
         ],
         "mapping": tmap,
         "pool_routes": explicit_routes,
@@ -2869,14 +2985,7 @@ def ops_model_tiers(request: Request):
 
 
 def _pool_stored() -> list:
-    from app.foundation import ConfigStore
-
-    try:
-        extra = json.loads(
-            ConfigStore(engine).get_all().get("model_pool") or "[]")
-    except ValueError:
-        extra = []
-    return [x for x in extra if isinstance(x, dict) and x.get("id")]
+    return [x for x in _pool_raw_records() if not x.get("_deleted")]
 
 
 _FORBIDDEN_MODEL_PROBE_HOSTS = {
@@ -2962,31 +3071,40 @@ async def ops_discover_pool_models(request: Request):
     raw_valid, url_err = _validate_upstream_model_base_url(raw_probe_url)
     if url_err or not raw_valid:
         return JSONResponse({"error": url_err or "无效的上游接口地址"}, 400)
-    had_explicit_models_suffix = raw_valid.endswith("/models")
+    had_explicit_models_suffix = raw_valid.split("?", 1)[0].endswith("/models")
     clean_base = _normalize_model_api_base(raw_valid)
 
     lookup_id = str(body.get("model_id") or body.get("clone_from_id") or "").strip()
     existing_node = _pool().get(lookup_id) or {}
+    q_params = _normalize_kv_dict(body.get("query_params") if "query_params" in body else existing_node.get("query_params"))
+    auth_mode_raw = body.get("auth_mode") if "auth_mode" in body else existing_node.get("auth_mode")
     api_key = str(body.get("api_key") or "").strip()
     if api_key in ("******", "") and lookup_id and existing_node.get("api_key"):
         if api_key == "******" or body.get("clone_from_id"):
             api_key = str(existing_node.get("api_key") or "").strip()
     custom_hdrs = _merge_model_headers(body.get("headers"), existing_node.get("headers"))
     headers = {"Accept": "application/json", **custom_hdrs}
-    if api_key and not any(k.lower() == "authorization" for k in headers):
+    auth_mode = normalize_auth_mode(
+        auth_mode_raw,
+        has_api_key=bool(api_key),
+        has_headers=bool(custom_hdrs),
+        has_query=bool(q_params),
+    )
+    if auth_mode == "bearer" and api_key and not any(k.lower() == "authorization" for k in headers):
         headers["Authorization"] = f"Bearer {api_key}"
 
-    if re.search(r"/v\d+$", clean_base, re.IGNORECASE):
-        candidates = [(f"{clean_base}/models", clean_base)]
+    base_path_only = clean_base.split("?", 1)[0]
+    if re.search(r"/v\d+$", base_path_only, re.IGNORECASE):
+        candidates = [(append_query_params(f"{base_path_only}/models", q_params), append_query_params(clean_base, q_params))]
     elif had_explicit_models_suffix:
         candidates = [
-            (f"{clean_base}/models", clean_base),
-            (f"{clean_base}/v1/models", f"{clean_base}/v1"),
+            (append_query_params(f"{base_path_only}/models", q_params), append_query_params(clean_base, q_params)),
+            (append_query_params(f"{base_path_only}/v1/models", q_params), append_query_params(f"{base_path_only}/v1", q_params)),
         ]
     else:
         candidates = [
-            (f"{clean_base}/v1/models", f"{clean_base}/v1"),
-            (f"{clean_base}/models", clean_base),
+            (append_query_params(f"{base_path_only}/v1/models", q_params), append_query_params(f"{base_path_only}/v1", q_params)),
+            (append_query_params(f"{base_path_only}/models", q_params), append_query_params(clean_base, q_params)),
         ]
 
     started = time.time()
@@ -3072,24 +3190,89 @@ def _slugify_unique_pool_id(raw_hint: str, taken_ids: set[str]) -> str:
     return cand
 
 
-def _infer_thinking_dialect(upstream_name: str) -> str:
-    low = str(upstream_name or "").strip().lower()
-    if "qwen3" in low:
-        return "qwen3_vllm"
-    if any(tok in low for tok in ("deepseek-v3", "deepseek-r1", "glm-4.5", "glm-z1", "seed")):
-        return "deepseek_glm"
-    if any(
-        re.search(rf"(?:^|[/._-]){tok}(?:$|[/._-])", low)
-        for tok in ("o1", "o3", "o4", "gpt-5")
-    ):
-        return "openai_reasoning"
-    return "none"
+def _normalize_kv_dict(raw_obj) -> dict[str, str]:
+    if not isinstance(raw_obj, dict):
+        return {}
+    out: dict[str, str] = {}
+    for k, v in raw_obj.items():
+        ck = str(k or "").strip()[:80]
+        if ck:
+            out[ck] = str(v if v is not None else "")[:512]
+    return out
+
+
+def _normalize_default_body_dict(raw_obj) -> dict:
+    if raw_obj in (None, ""):
+        return {}
+    if isinstance(raw_obj, str):
+        parsed = json.loads(raw_obj)
+        if not isinstance(parsed, dict):
+            raise ValueError("default_body 必须是 JSON 对象")
+        return parsed
+    if isinstance(raw_obj, dict):
+        return dict(raw_obj)
+    raise ValueError("default_body 必须是 JSON 对象")
+
+
+def _normalize_endpoints_input(
+    raw_eps,
+    fallback_weight: int = 1,
+    prev_eps: list[dict] | None = None,
+) -> tuple[list[dict], JSONResponse | None]:
+    if not isinstance(raw_eps, list):
+        return [], None
+    prev_list = [p for p in (prev_eps or []) if isinstance(p, dict)]
+    prev_key_by_url = {
+        str(p.get("url") or p.get("endpoint_url") or "").strip().rstrip("/"): str(p.get("api_key") or "").strip()
+        for p in prev_list
+        if str(p.get("api_key") or "").strip()
+    }
+    out: list[dict] = []
+    for idx, ep in enumerate(raw_eps[:16]):
+        if isinstance(ep, dict):
+            raw_u = str(ep.get("url") or ep.get("endpoint_url") or "").strip().rstrip("/")
+            w_raw = ep.get("weight")
+            raw_ep_key = str(ep.get("api_key") or "").strip()
+        else:
+            raw_u = str(ep or "").strip().rstrip("/")
+            w_raw = None
+            raw_ep_key = ""
+        if not raw_u:
+            continue
+        valid_u, u_err = _validate_upstream_model_base_url(raw_u)
+        if u_err or not valid_u:
+            return [], JSONResponse({"error": u_err or "端点地址不合法"}, 400)
+        try:
+            w = max(1, min(100, int(w_raw if w_raw is not None else fallback_weight)))
+        except (TypeError, ValueError):
+            w = fallback_weight
+        item: dict = {"url": valid_u, "weight": w}
+        if raw_ep_key == "******":
+            kept = prev_key_by_url.get(valid_u, "")
+            if not kept and idx < len(prev_list):
+                kept = str(prev_list[idx].get("api_key") or "").strip()
+            if kept:
+                item["api_key"] = kept
+        elif raw_ep_key:
+            item["api_key"] = raw_ep_key
+        out.append(item)
+    return out, None
 
 
 def _mask_pool_entry_for_response(entry: dict) -> dict:
-    safe_model = {k: v for k, v in entry.items() if k not in ("api_key", "headers")}
+    safe_model = {k: v for k, v in entry.items() if k not in ("api_key", "headers", "api_key_enc")}
     safe_model["has_api_key"] = bool(entry.get("api_key"))
     safe_model["headers"] = _mask_model_headers(entry.get("headers"))
+    safe_model["protocol"] = normalize_protocol(entry.get("protocol"))
+    safe_model["auth_mode"] = normalize_auth_mode(
+        entry.get("auth_mode"),
+        has_api_key=bool(entry.get("api_key")),
+        has_headers=bool(entry.get("headers")),
+        has_query=bool(entry.get("query_params")),
+    )
+    safe_model["endpoints"] = _node_endpoints(entry, mask_keys=True)
+    safe_model["query_params"] = dict(entry.get("query_params") or {}) if isinstance(entry.get("query_params"), dict) else {}
+    safe_model["default_body"] = dict(entry.get("default_body") or {}) if isinstance(entry.get("default_body"), dict) else {}
     return safe_model
 
 
@@ -3100,7 +3283,7 @@ def _validate_and_build_pool_entry(
     defaults: dict | None = None,
     existing_pool: dict | None = None,
 ) -> tuple[dict | None, JSONResponse | None]:
-    """校验单个候选模型入参并构造持久化字典（支持显式 id、省略 id 自动生成 slug，以及 clone_from_id 继承密钥与脱敏请求头）。"""
+    """校验单个候选模型入参并构造持久化字典（支持多协议、显式鉴权模式、Query/Body 与多节点端点）。"""
     defs = defaults if isinstance(defaults, dict) else {}
     pool_lookup = existing_pool if isinstance(existing_pool, dict) else {}
     clone_id = str(raw_item.get("clone_from_id") or defs.get("clone_from_id") or "").strip()
@@ -3121,6 +3304,21 @@ def _validate_and_build_pool_entry(
             return None, JSONResponse({"error": f"池里已有 {mid}"}, 409)
     else:
         mid = _slugify_unique_pool_id(str(raw_item.get("name") or upstream), taken_ids)
+
+    raw_weight = raw_item.get("weight") if "weight" in raw_item else defs.get("weight")
+    try:
+        weight = max(1, min(100, int(raw_weight or 1)))
+    except (TypeError, ValueError):
+        weight = 1
+
+    raw_eps_src = raw_item.get("endpoints") if "endpoints" in raw_item else defs.get("endpoints")
+    endpoints_list, ep_list_err = _normalize_endpoints_input(
+        raw_eps_src,
+        weight,
+        prev_eps=_node_endpoints(clone_src) if clone_src else None,
+    )
+    if ep_list_err is not None:
+        return None, ep_list_err
 
     raw_ep_src = (
         raw_item.get("endpoint_url")
@@ -3144,18 +3342,16 @@ def _validate_and_build_pool_entry(
         )
     )
     raw_ep = str(raw_ep_src or "").strip().rstrip("/")
+    if not raw_ep and endpoints_list:
+        raw_ep = endpoints_list[0]["url"]
     if raw_ep:
         valid_ep, ep_err = _validate_upstream_model_base_url(raw_ep)
         if ep_err or not valid_ep:
             return None, JSONResponse({"error": ep_err or "接口地址不合法"}, 400)
         raw_ep = valid_ep
+        if not endpoints_list:
+            endpoints_list = [{"url": raw_ep, "weight": weight}]
     norm_base = _normalize_model_api_base(raw_ep) if raw_ep else ""
-
-    raw_weight = raw_item.get("weight") if "weight" in raw_item else defs.get("weight")
-    try:
-        weight = max(1, min(100, int(raw_weight or 1)))
-    except (TypeError, ValueError):
-        weight = 1
 
     clone_prev_hdrs = clone_src.get("headers") if (clone_src and isinstance(clone_src.get("headers"), dict)) else None
     if "headers" in defs:
@@ -3170,35 +3366,61 @@ def _validate_and_build_pool_entry(
         else base_hdrs
     )
 
-    raw_dialect_val = raw_item.get("thinking_dialect") if "thinking_dialect" in raw_item else defs.get("thinking_dialect")
-    raw_dialect = str(raw_dialect_val or "none").strip().lower()
-    if raw_dialect == "auto":
-        raw_dialect = _infer_thinking_dialect(upstream)
-    if raw_dialect not in THINKING_DIALECTS:
-        return None, JSONResponse({"error": f"不支持的 thinking_dialect: {raw_dialect}"}, 400)
+    q_src = raw_item.get("query_params") if "query_params" in raw_item else (defs.get("query_params") if "query_params" in defs else (clone_src.get("query_params") if clone_src else None))
+    query_params = _normalize_kv_dict(q_src)
+
+    try:
+        db_src = raw_item.get("default_body") if "default_body" in raw_item else (defs.get("default_body") if "default_body" in defs else (clone_src.get("default_body") if clone_src else None))
+        default_body = _normalize_default_body_dict(db_src)
+    except ValueError as exc:
+        return None, JSONResponse({"error": str(exc)}, 400)
+
+    proto_raw = raw_item.get("protocol") if "protocol" in raw_item else (defs.get("protocol") or (clone_src.get("protocol") if clone_src else "openai"))
+    protocol = normalize_protocol(proto_raw)
+
+    raw_key_src = raw_item.get("api_key") if "api_key" in raw_item else defs.get("api_key")
+    raw_key = str(raw_key_src or "").strip()
+    final_key = ""
+    if raw_key and raw_key != "******":
+        final_key = raw_key
+    elif clone_src and (raw_key == "******" or not raw_key):
+        if clone_src.get("api_key"):
+            final_key = str(clone_src["api_key"])
+
+    auth_mode_raw = raw_item.get("auth_mode") if "auth_mode" in raw_item else (defs.get("auth_mode") or (clone_src.get("auth_mode") if clone_src else ""))
+    auth_mode = normalize_auth_mode(
+        auth_mode_raw,
+        has_api_key=bool(final_key),
+        has_headers=bool(custom_headers),
+        has_query=bool(query_params),
+    )
+    if auth_mode == "none":
+        final_key = ""
 
     display_name = str(raw_item.get("name") or upstream.split("/")[-1] or mid).strip()[:80] or mid
     entry: dict = {
         "id": mid,
         "name": display_name,
         "upstream": upstream,
+        "protocol": protocol,
+        "auth_mode": auth_mode,
         "weight": weight,
-        "thinking_dialect": raw_dialect,
     }
     if raw_ep:
         entry["endpoint_url"] = raw_ep
         entry["base_url"] = norm_base
-    raw_key_src = raw_item.get("api_key") if "api_key" in raw_item else defs.get("api_key")
-    raw_key = str(raw_key_src or "").strip()
-    if raw_key and raw_key != "******":
-        entry["api_key"] = raw_key
-    elif clone_src:
-        if clone_src.get("api_key"):
-            entry["api_key"] = str(clone_src["api_key"])
-        if clone_src.get("api_key_enc"):
-            entry["api_key_enc"] = str(clone_src["api_key_enc"])
+    if endpoints_list:
+        entry["endpoints"] = endpoints_list
+    if final_key:
+        entry["api_key"] = final_key
+    elif clone_src and clone_src.get("api_key_enc") and auth_mode != "none":
+        entry["api_key_enc"] = str(clone_src["api_key_enc"])
     if custom_headers:
         entry["headers"] = custom_headers
+    if query_params:
+        entry["query_params"] = query_params
+    if default_body:
+        entry["default_body"] = default_body
     ctx_win = raw_item.get("contextWindow") if "contextWindow" in raw_item else defs.get("contextWindow")
     if ctx_win:
         entry["contextWindow"] = ctx_win
@@ -3245,18 +3467,22 @@ async def ops_add_pool_model(request: Request):
             assert entry is not None
             built_entries.append(entry)
 
-        stored = _pool_stored()
-        stored.extend(built_entries)
-        ConfigStore(engine).set(name, "model_pool", json.dumps(stored, ensure_ascii=False))
-        added_ids = [e["id"] for e in built_entries]
+        added_ids = {e["id"] for e in built_entries}
+        raw_records = [
+            x for x in _pool_raw_records()
+            if not (x.get("_deleted") and x.get("id") in added_ids)
+        ]
+        raw_records.extend(built_entries)
+        ConfigStore(engine).set(name, "model_pool", json.dumps(raw_records, ensure_ascii=False))
+        added_id_list = [e["id"] for e in built_entries]
         audit_store.record(
             name,
             "model_pool_add",
-            ",".join(added_ids)[:120],
+            ",".join(added_id_list)[:120],
             {
                 "batch": True,
                 "added_count": len(built_entries),
-                "ids": added_ids[:50],
+                "ids": added_id_list[:50],
                 "upstreams": [e["upstream"] for e in built_entries[:50]],
             },
         )
@@ -3277,9 +3503,12 @@ async def ops_add_pool_model(request: Request):
         return v_err
     assert entry is not None
 
-    stored = _pool_stored()
-    stored.append(entry)
-    ConfigStore(engine).set(name, "model_pool", json.dumps(stored, ensure_ascii=False))
+    raw_records = [
+        x for x in _pool_raw_records()
+        if not (x.get("_deleted") and x.get("id") == entry["id"])
+    ]
+    raw_records.append(entry)
+    ConfigStore(engine).set(name, "model_pool", json.dumps(raw_records, ensure_ascii=False))
     custom_headers = entry.get("headers") if isinstance(entry.get("headers"), dict) else {}
     audit_store.record(
         name,
@@ -3296,7 +3525,7 @@ async def ops_add_pool_model(request: Request):
 
 
 async def ops_update_pool_model(model_id: str, request: Request):
-    """编辑已有台加模型节点（保留 ****** 未改动的密钥与自定义 Header，并热重放所有关联逻辑模型池）。"""
+    """编辑已有模型节点（支持台加节点及初始种子节点在线覆盖，保留 ****** 未改动的密钥与自定义 Header，热重放关联档位与 System-One）。"""
     name, err = _require_admin(request)
     if err:
         return err
@@ -3308,75 +3537,138 @@ async def ops_update_pool_model(model_id: str, request: Request):
         return JSONResponse({"error": "bad json"}, 400)
     from app.foundation import ConfigStore
 
-    stored = _pool_stored()
-    idx = next((i for i, x in enumerate(stored) if x.get("id") == model_id), -1)
-    if idx < 0:
-        return JSONResponse({"error": "未找到对应的台加模型节点（部署侧基底不可改）"}, 404)
-    prev = dict(stored[idx])
+    raw_records = _pool_raw_records()
+    deleted_ids = {str(x["id"]) for x in raw_records if x.get("_deleted")}
+    idx = next((i for i, x in enumerate(raw_records) if x.get("id") == model_id and not x.get("_deleted")), -1)
+    if idx >= 0:
+        prev = dict(raw_records[idx])
+    else:
+        seed_entry = _env_seed_models().get(model_id) if model_id not in deleted_ids else None
+        if not seed_entry:
+            return JSONResponse({"error": "未找到对应的模型节点"}, 404)
+        prev = dict(seed_entry)
     upstream = str(body.get("upstream") if "upstream" in body else prev.get("upstream") or "").strip()
     if not upstream or len(upstream) > 200:
         return JSONResponse({"error": "要填真实上游模型名"}, 400)
-    raw_ep = (
-        str(body.get("endpoint_url") if "endpoint_url" in body else body.get("base_url", prev.get("endpoint_url") or prev.get("base_url") or ""))
-        .strip()
-        .rstrip("/")
-    )
-    if raw_ep:
-        valid_ep, ep_err = _validate_upstream_model_base_url(raw_ep)
-        if ep_err or not valid_ep:
-            return JSONResponse({"error": ep_err or "接口地址不合法"}, 400)
-        raw_ep = valid_ep
     try:
         weight = max(1, min(100, int(body.get("weight", prev.get("weight") or 1))))
     except (TypeError, ValueError):
         weight = 1
 
-    raw_dialect = str(body.get("thinking_dialect", prev.get("thinking_dialect") or "none")).strip().lower()
-    if raw_dialect not in THINKING_DIALECTS:
-        return JSONResponse({"error": f"不支持的 thinking_dialect: {raw_dialect}"}, 400)
+    if "endpoints" in body:
+        endpoints_list, ep_list_err = _normalize_endpoints_input(
+            body.get("endpoints"),
+            weight,
+            prev_eps=_node_endpoints(prev),
+        )
+        if ep_list_err is not None:
+            return ep_list_err
+    else:
+        endpoints_list = _node_endpoints(prev)
 
-    updated: dict = {
-        "id": model_id,
-        "name": str(body.get("name") or prev.get("name") or model_id)[:80],
-        "upstream": upstream,
-        "weight": weight,
-        "thinking_dialect": raw_dialect,
-    }
+    raw_ep = (
+        str(body.get("endpoint_url") if "endpoint_url" in body else body.get("base_url", prev.get("endpoint_url") or prev.get("base_url") or ""))
+        .strip()
+        .rstrip("/")
+    )
+    if not raw_ep and endpoints_list:
+        raw_ep = endpoints_list[0]["url"]
     if raw_ep:
-        updated["endpoint_url"] = raw_ep
-        updated["base_url"] = _normalize_model_api_base(raw_ep)
-    if "api_key" in body:
-        rk = str(body.get("api_key") or "").strip()
-        if rk == "******" and prev.get("api_key"):
-            updated["api_key"] = prev["api_key"]
-        elif rk and rk != "******":
-            updated["api_key"] = rk
-    elif prev.get("api_key"):
-        updated["api_key"] = prev["api_key"]
+        valid_ep, ep_err = _validate_upstream_model_base_url(raw_ep)
+        if ep_err or not valid_ep:
+            return JSONResponse({"error": ep_err or "接口地址不合法"}, 400)
+        raw_ep = valid_ep
+        if not endpoints_list:
+            endpoints_list = [{"url": raw_ep, "weight": weight}]
+    else:
+        endpoints_list = []
 
+    protocol = normalize_protocol(body.get("protocol") if "protocol" in body else prev.get("protocol"))
     merged_hdrs = (
         _merge_model_headers(body.get("headers"), prev.get("headers"))
         if "headers" in body
         else (dict(prev["headers"]) if isinstance(prev.get("headers"), dict) else {})
     )
+    query_params = (
+        _normalize_kv_dict(body.get("query_params"))
+        if "query_params" in body
+        else (dict(prev["query_params"]) if isinstance(prev.get("query_params"), dict) else {})
+    )
+    try:
+        default_body = (
+            _normalize_default_body_dict(body.get("default_body"))
+            if "default_body" in body
+            else (dict(prev["default_body"]) if isinstance(prev.get("default_body"), dict) else {})
+        )
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, 400)
+
+    final_key = ""
+    if "api_key" in body:
+        rk = str(body.get("api_key") or "").strip()
+        if rk == "******" and prev.get("api_key"):
+            final_key = str(prev["api_key"])
+        elif rk and rk != "******":
+            final_key = rk
+    elif prev.get("api_key"):
+        final_key = str(prev["api_key"])
+
+    auth_mode = normalize_auth_mode(
+        body.get("auth_mode") if "auth_mode" in body else prev.get("auth_mode"),
+        has_api_key=bool(final_key),
+        has_headers=bool(merged_hdrs),
+        has_query=bool(query_params),
+    )
+    if auth_mode == "none":
+        final_key = ""
+
+    updated: dict = {
+        "id": model_id,
+        "name": str(body.get("name") or prev.get("name") or model_id)[:80],
+        "upstream": upstream,
+        "protocol": protocol,
+        "auth_mode": auth_mode,
+        "weight": weight,
+    }
+    if raw_ep:
+        updated["endpoint_url"] = raw_ep
+        updated["base_url"] = _normalize_model_api_base(raw_ep)
+    if endpoints_list:
+        updated["endpoints"] = endpoints_list
+    if final_key:
+        updated["api_key"] = final_key
     if merged_hdrs:
         updated["headers"] = merged_hdrs
+    if query_params:
+        updated["query_params"] = query_params
+    if default_body:
+        updated["default_body"] = default_body
     if body.get("contextWindow", prev.get("contextWindow")):
         updated["contextWindow"] = body.get("contextWindow", prev.get("contextWindow"))
     if body.get("maxOutput", prev.get("maxOutput")):
         updated["maxOutput"] = body.get("maxOutput", prev.get("maxOutput"))
 
-    stored[idx] = updated
-    ConfigStore(engine).set(name, "model_pool", json.dumps(stored, ensure_ascii=False))
+    if idx >= 0:
+        raw_records[idx] = updated
+    else:
+        raw_records = [x for x in raw_records if x.get("id") != model_id]
+        raw_records.append(updated)
+    ConfigStore(engine).set(name, "model_pool", json.dumps(raw_records, ensure_ascii=False))
     eff_routes, _ = _effective_tier_routes()
     for tid, nids in eff_routes.items():
         if model_id in nids:
             _apply_tier_nodes(tid, nids)
+    dec_svc = open_capability_registry.get_definition("decision") or {}
+    if dec_svc.get("bound_pool_node") == model_id:
+        open_capability_registry.upsert_service(
+            name,
+            {"id": "decision", "bind_pool_node": model_id, "adapter": "openai_structured"},
+        )
     audit_store.record(
         name,
         "model_pool_update",
         model_id,
-        {"upstream": upstream, "weight": weight, "header_keys": sorted(merged_hdrs.keys())},
+        {"upstream": upstream, "protocol": protocol, "auth_mode": auth_mode, "weight": weight, "header_keys": sorted(merged_hdrs.keys())},
     )
     return {"ok": True, "model": _mask_pool_entry_for_response(updated)}
 
@@ -3387,20 +3679,39 @@ async def ops_remove_pool_model(model_id: str, request: Request):
         return err
     from app.foundation import ConfigStore
 
-    stored = _pool_stored()
-    rest = [x for x in stored if x["id"] != model_id]
-    if len(rest) == len(stored):
-        return JSONResponse({"error": "没有这个台加模型（部署侧基底不可删）"},
-                            404)
-    referenced_in_routes = any(model_id in nids for nids in _tier_routes().values())
-    referenced_in_defs = any(
-        any(isinstance(n, dict) and n.get("id") == model_id for n in (t.get("nodes") or []))
-        for t in _tier_defs()
+    pool_map = _pool()
+    if model_id not in pool_map:
+        return JSONResponse({"error": "未找到对应的模型节点"}, 404)
+    tdefs = _tier_defs()
+    s1_cfg = load_system_one_router_config(engine, tdefs)
+    llm_refs, _ = compute_resource_references(
+        pool_map=pool_map,
+        tier_defs=tdefs,
+        sys1_cfg=s1_cfg,
+        slot_bindings=CapabilityBindingStore(engine).list_bindings(),
+        open_services=[],
     )
-    if referenced_in_routes or referenced_in_defs or model_id in _tier_map().values() or model_id == _backup_pool_id():
+    refs = list(llm_refs.get(model_id) or [])
+    if model_id == _backup_pool_id():
+        refs.append({"kind": "backup", "id": "model_backup", "label": "全局热备节点"})
+    if not refs:
+        if any(model_id in nids for nids in _tier_routes().values()) or model_id in _tier_map().values():
+            refs.append({"kind": "tier", "id": "route", "label": "逻辑模型路由"})
+    if refs:
+        labels = "、".join(r["label"] for r in refs)
         return JSONResponse(
-            {"error": f"{model_id} 正被逻辑模型池或热备映射引用，请先调整路由池后再移除"}, 409)
-    ConfigStore(engine).set(name, "model_pool", json.dumps(rest, ensure_ascii=False))
+            {
+                "error": f"{model_id} 正被 {labels} 引用，请先在路由或编排中解绑后再删除",
+                "referenced_by": refs,
+            },
+            409,
+        )
+    if len(pool_map) <= 1:
+        return JSONResponse({"error": "资源库至少需保留 1 个可用大模型节点"}, 400)
+    next_records = [x for x in _pool_raw_records() if x.get("id") != model_id]
+    if model_id in _env_seed_models():
+        next_records.append({"id": model_id, "_deleted": True})
+    ConfigStore(engine).set(name, "model_pool", json.dumps(next_records, ensure_ascii=False))
     audit_store.record(name, "model_pool_remove", model_id, {})
     return {"ok": True}
 
@@ -3414,14 +3725,155 @@ def _redact_model_probe_text(raw_text: str, secrets: list[str]) -> str:
     return cleaned[:200]
 
 
+def _parse_llm_reply_payload(r_json: dict) -> tuple[str, str, dict | None, str]:
+    reply_text = ""
+    reasoning_text = ""
+    model_used = str(r_json.get("model") or "")
+    usage = r_json.get("usage") if isinstance(r_json.get("usage"), dict) else None
+    choices = r_json.get("choices")
+    if isinstance(choices, list) and choices:
+        msg_obj = (choices[0].get("message") or {}) if isinstance(choices[0], dict) else {}
+        reply_text = str(msg_obj.get("content") or "")
+        reasoning_text = str(msg_obj.get("reasoning_content") or msg_obj.get("reasoning") or "")
+    elif isinstance(r_json.get("content"), list):
+        reply_parts: list[str] = []
+        think_parts: list[str] = []
+        for blk in r_json["content"]:
+            if not isinstance(blk, dict):
+                continue
+            btype = str(blk.get("type") or "")
+            if btype == "thinking" and blk.get("thinking"):
+                think_parts.append(str(blk["thinking"]))
+            elif btype == "text" and blk.get("text"):
+                reply_parts.append(str(blk["text"]))
+        reply_text = "".join(reply_parts)
+        reasoning_text = "\n".join(think_parts)
+    return reply_text, reasoning_text, usage, model_used
+
+
+async def _probe_llm_instance_once(
+    client: httpx.AsyncClient,
+    *,
+    inst_url: str,
+    protocol: str,
+    upstream: str,
+    base_headers: dict[str, str],
+    default_key: str,
+    inst_key: str,
+    auth_mode: str,
+    q_params: dict[str, str],
+    probe_messages: list[dict],
+    max_toks: int,
+    effort_to_send: str = "",
+    default_body: dict | None = None,
+    secret_vals: list[str] | None = None,
+) -> dict:
+    """向单个大模型完整实例地址直发真实推理探活/调试请求（零 /models 依赖，不拼接已有完整路径）。"""
+    valid_ep, ep_err = _validate_upstream_model_base_url(inst_url)
+    if ep_err or not valid_ep:
+        return {"url": inst_url, "ok": False, "ms": 0, "error": ep_err or "接口地址不合法"}
+
+    proto = normalize_protocol(protocol)
+    raw_target = resolve_exact_llm_target_url(valid_ep, proto)
+    target_url = append_query_params(raw_target, q_params)
+    norm_base = append_query_params(_normalize_model_api_base(raw_target), q_params)
+
+    req_headers: dict[str, str] = dict(base_headers or {})
+    eff_key = str(inst_key or "").strip() or (
+        str(default_key or "").strip() if auth_mode == "bearer" else ""
+    )
+    secrets = list(secret_vals or [])
+    if eff_key:
+        secrets.append(eff_key)
+        if proto == "anthropic":
+            if not any(k.lower() in ("x-api-key", "authorization") for k in req_headers):
+                req_headers["x-api-key"] = eff_key
+        elif not any(k.lower() == "authorization" for k in req_headers):
+            req_headers["Authorization"] = f"Bearer {eff_key}"
+    if proto == "anthropic":
+        req_headers.setdefault("anthropic-version", "2023-06-01")
+
+    base_payload: dict = {
+        **(default_body if isinstance(default_body, dict) else {}),
+        "model": upstream,
+        "max_tokens": max_toks,
+        "messages": probe_messages,
+    }
+    t0 = time.time()
+    try:
+        if effort_to_send and proto != "anthropic":
+            r = await client.post(
+                target_url,
+                headers=req_headers,
+                json={**base_payload, "reasoning_effort": effort_to_send},
+            )
+            if r.status_code == 400:
+                r = await client.post(target_url, headers=req_headers, json=base_payload)
+        else:
+            r = await client.post(target_url, headers=req_headers, json=base_payload)
+    except httpx.HTTPError as exc:
+        return {
+            "url": valid_ep,
+            "target_url": target_url,
+            "resolved_base_url": norm_base,
+            "ok": False,
+            "ms": int((time.time() - t0) * 1000),
+            "error": _redact_model_probe_text(str(exc), secrets),
+        }
+
+    ms = int((time.time() - t0) * 1000)
+    if r.status_code != 200:
+        return {
+            "url": valid_ep,
+            "target_url": target_url,
+            "resolved_base_url": norm_base,
+            "ok": False,
+            "status_code": r.status_code,
+            "ms": ms,
+            "error": f"HTTP {r.status_code}: {_redact_model_probe_text(r.text, secrets)}",
+        }
+    reply_text, reasoning_text, usage, model_used = ("", "", None, "")
+    try:
+        r_json = r.json()
+        if isinstance(r_json, dict):
+            reply_text, reasoning_text, usage, model_used = _parse_llm_reply_payload(r_json)
+    except ValueError:
+        pass
+    return {
+        "url": valid_ep,
+        "target_url": target_url,
+        "resolved_base_url": norm_base,
+        "ok": True,
+        "status_code": r.status_code,
+        "ms": ms,
+        "reply": reply_text,
+        "reasoning_content": reasoning_text,
+        "usage": usage,
+        "model": model_used,
+    }
+
+
 async def ops_model_test(tier_id: str, request: Request):
-    """在线拨测：支持逻辑模型池 ID（经 LiteLLM）或候选池节点 ID（有独立端点时直连该节点真实上游，无需先绑定池）。"""
-    name, err = _require_admin(request)
+    """在线拨测与沙箱实测：支持逻辑模型池（经 LiteLLM）或候选节点，支持传入自定义 prompt/messages 与返回思考正文。"""
+    _name, err = _require_admin(request)
     if err:
         return err
+    req_body: dict = {}
+    if request.method == "POST":
+        try:
+            raw_b = await request.body()
+            if raw_b and raw_b.strip():
+                parsed_b = json.loads(raw_b)
+                if isinstance(parsed_b, dict):
+                    req_body = parsed_b
+        except Exception:
+            req_body = {}
+
+    tdefs = _tier_defs()
+    tdefs_by_id = {t["id"]: t for t in tdefs}
     tmap = _tier_map()
     pool_map = _pool()
-    valid_tiers = {t["id"] for t in _tier_defs()}
+    valid_tiers = set(tdefs_by_id.keys())
 
     is_candidate_node = tier_id not in valid_tiers and tier_id in pool_map
     if tier_id in valid_tiers:
@@ -3439,7 +3891,29 @@ async def ops_model_test(tier_id: str, request: Request):
         "pool": pool_id,
         "upstream": upstream_name,
     }
-    probe_messages = [{"role": "user", "content": "回复一个字：ok"}]
+    custom_prompt = str(req_body.get("prompt") or "").strip()
+    custom_msgs = req_body.get("messages") if isinstance(req_body.get("messages"), list) and req_body.get("messages") else None
+    is_playground = bool(custom_prompt or custom_msgs)
+    probe_messages = (
+        custom_msgs
+        if custom_msgs is not None
+        else ([{"role": "user", "content": custom_prompt}] if custom_prompt else [{"role": "user", "content": "回复一个字：ok"}])
+    )
+    try:
+        max_toks = max(1, min(4096, int(req_body.get("max_tokens") or (1024 if is_playground else 16))))
+    except (TypeError, ValueError):
+        max_toks = 1024 if is_playground else 16
+    tier_def = tdefs_by_id.get(tier_id)
+    tier_effort = ""
+    if "reasoning_effort" in req_body and req_body.get("reasoning_effort") is not None:
+        tier_effort = normalize_reasoning_effort(req_body.get("reasoning_effort"))
+    elif tier_def:
+        tier_effort = normalize_reasoning_effort(
+            tier_def.get("reasoning_effort"),
+            tier_id=tier_id,
+            legacy_thinking_mode=tier_def.get("thinking_mode"),
+        )
+    out["reasoning_effort"] = tier_effort
 
     async def _post_chat_with_reasoning_fallback(
         client: httpx.AsyncClient,
@@ -3447,107 +3921,145 @@ async def ops_model_test(tier_id: str, request: Request):
         req_headers: dict[str, str],
         model_name: str,
     ) -> httpx.Response:
-        base_payload = {
+        base_payload: dict = {
             "model": model_name,
-            "max_tokens": 16,
+            "max_tokens": max_toks,
             "messages": probe_messages,
         }
-        resp = await client.post(
-            target_url,
-            headers=req_headers,
-            json={**base_payload, "reasoning_effort": "minimal"},
-        )
-        if resp.status_code == 400:
+        effort_to_send = tier_effort if is_playground else (tier_effort or "minimal")
+        if effort_to_send:
             resp = await client.post(
                 target_url,
                 headers=req_headers,
-                json=base_payload,
+                json={**base_payload, "reasoning_effort": effort_to_send},
             )
-        return resp
+            if resp.status_code == 400:
+                resp = await client.post(
+                    target_url,
+                    headers=req_headers,
+                    json=base_payload,
+                )
+            return resp
+        return await client.post(target_url, headers=req_headers, json=base_payload)
 
     secret_vals: list[str] = [_LITELLM_KEY]
     started = time.time()
-    resolved_base_url: str | None = None
-    persisted_v1_base = False
+    gw_timeout = float(load_gateway_resilience(engine).get("timeout_sec") or 30)
 
-    if is_candidate_node:
-        raw_ep = str(m.get("endpoint_url") or m.get("base_url") or m.get("api_base") or "").strip()
-        if raw_ep:
-            valid_ep, ep_err = _validate_upstream_model_base_url(raw_ep)
-            if ep_err or not valid_ep:
-                return JSONResponse({"error": ep_err or "接口地址不合法"}, 400)
-            norm_base = _normalize_model_api_base(valid_ep)
-            env_extra: dict[str, str] = {}
-            raw_env_extra = (os.environ.get("LLM_UPSTREAM_EXTRA_HEADERS") or "").strip()
-            if raw_env_extra:
-                try:
-                    parsed_extra = json.loads(raw_env_extra)
-                    if isinstance(parsed_extra, dict):
-                        env_extra = {str(k): str(v) for k, v in parsed_extra.items() if str(k).strip()}
-                except ValueError:
-                    pass
-            node_hdrs = m.get("headers") if isinstance(m.get("headers"), dict) else {}
-            req_headers: dict[str, str] = {
-                **env_extra,
-                **{str(k).strip(): str(v) for k, v in node_hdrs.items() if str(k).strip()},
-            }
-            secret_vals.extend(str(v) for v in req_headers.values())
-            raw_key = str(m.get("api_key") or "").strip()
-            if raw_key:
-                secret_vals.append(raw_key)
-                if not any(k.lower() == "authorization" for k in req_headers):
-                    req_headers["Authorization"] = f"Bearer {raw_key}"
-            target_model = upstream_name or tier_id
-            url_candidates: list[tuple[str, str]] = [(f"{norm_base}/chat/completions", norm_base)]
-            if not re.search(r"/v\d+$", norm_base, re.IGNORECASE):
-                url_candidates.append((f"{norm_base}/v1/chat/completions", f"{norm_base}/v1"))
-            resolved_base_url = norm_base
+    cand_eps = [ep for ep in _node_endpoints(m) if ep.get("url")] if is_candidate_node else []
+    if is_candidate_node and cand_eps:
+        q_params = _normalize_kv_dict(m.get("query_params"))
+        env_extra: dict[str, str] = {}
+        raw_env_extra = (os.environ.get("LLM_UPSTREAM_EXTRA_HEADERS") or "").strip()
+        if raw_env_extra:
             try:
-                async with httpx.AsyncClient(timeout=20.0, follow_redirects=False) as client:
-                    r = await _post_chat_with_reasoning_fallback(
-                        client, url_candidates[0][0], req_headers, target_model
+                parsed_extra = json.loads(raw_env_extra)
+                if isinstance(parsed_extra, dict):
+                    env_extra = {str(k): str(v) for k, v in parsed_extra.items() if str(k).strip()}
+            except ValueError:
+                pass
+        node_hdrs = m.get("headers") if isinstance(m.get("headers"), dict) else {}
+        req_headers: dict[str, str] = {
+            **env_extra,
+            **{str(k).strip(): str(v) for k, v in node_hdrs.items() if str(k).strip()},
+        }
+        secret_vals.extend(str(v) for v in req_headers.values())
+        raw_key = str(m.get("api_key") or "").strip()
+        if raw_key:
+            secret_vals.append(raw_key)
+        auth_mode = normalize_auth_mode(
+            m.get("auth_mode"),
+            has_api_key=bool(raw_key),
+            has_headers=bool(req_headers),
+            has_query=bool(q_params),
+        )
+        proto = normalize_protocol(m.get("protocol"))
+        target_model = upstream_name or tier_id
+        effort_to_send = tier_effort if is_playground else (tier_effort or "minimal")
+        default_body = m.get("default_body") if isinstance(m.get("default_body"), dict) else {}
+
+        inst_results: list[dict] = []
+        async with httpx.AsyncClient(timeout=min(gw_timeout, 60.0), follow_redirects=False) as client:
+            for ep in cand_eps:
+                res = await _probe_llm_instance_once(
+                    client,
+                    inst_url=ep["url"],
+                    protocol=proto,
+                    upstream=target_model,
+                    base_headers=req_headers,
+                    default_key=raw_key,
+                    inst_key=str(ep.get("api_key") or ""),
+                    auth_mode=auth_mode,
+                    q_params=q_params,
+                    probe_messages=probe_messages,
+                    max_toks=max_toks,
+                    effort_to_send=effort_to_send,
+                    default_body=default_body,
+                    secret_vals=secret_vals,
+                )
+                inst_results.append({k: res.get(k) for k in ("url", "target_url", "ok", "ms", "status_code", "error") if res.get(k) is not None})
+                if res.get("ok") and "reply" not in out:
+                    out["hit_url"] = res.get("target_url") or res.get("url")
+                    out["resolved_base_url"] = res.get("resolved_base_url")
+                    reply_text = str(res.get("reply") or "")
+                    reasoning_text = str(res.get("reasoning_content") or "")
+                    if res.get("model"):
+                        out["model"] = str(res["model"])
+                    if isinstance(res.get("usage"), dict):
+                        out["usage"] = res["usage"]
+                    out.update(
+                        ok=True,
+                        ms=int(res.get("ms") or ((time.time() - started) * 1000)),
+                        snippet=str(reply_text or reasoning_text)[:120],
+                        reply=reply_text,
+                        reasoning_content=reasoning_text,
                     )
-                    if r.status_code == 404 and len(url_candidates) > 1:
-                        r = await _post_chat_with_reasoning_fallback(
-                            client, url_candidates[1][0], req_headers, target_model
-                        )
-                        if r.status_code == 200:
-                            resolved_base_url = url_candidates[1][1]
-            except httpx.HTTPError as exc:
-                out.update(ok=False, error=_redact_model_probe_text(str(exc), secret_vals))
-                return out
-            if r.status_code == 200 and resolved_base_url and resolved_base_url != norm_base:
+                    if is_playground:
+                        break
+        out["instances"] = inst_results
+        if out.get("ok"):
+            if (
+                is_candidate_node
+                and cand_eps
+                and out.get("resolved_base_url")
+                and not urllib.parse.urlsplit(cand_eps[0]["url"]).path.strip("/")
+            ):
                 from app.foundation import ConfigStore
 
-                stored = _pool_stored()
-                s_idx = next((i for i, x in enumerate(stored) if x.get("id") == tier_id), -1)
-                if s_idx >= 0:
-                    stored[s_idx]["endpoint_url"] = resolved_base_url
-                    stored[s_idx]["base_url"] = resolved_base_url
-                    ConfigStore(engine).set(name, "model_pool", json.dumps(stored, ensure_ascii=False))
-                    persisted_v1_base = True
-                    eff_routes, _ = _effective_tier_routes()
-                    for tid_k, nids in eff_routes.items():
-                        if tier_id in nids:
-                            _apply_tier_nodes(tid_k, nids)
-        else:
-            litellm_hdrs = {"Authorization": f"Bearer {_LITELLM_KEY}"}
-            try:
-                async with httpx.AsyncClient(timeout=20.0) as client:
+                healed = str(out["resolved_base_url"]).strip()
+                raw_records = _pool_raw_records()
+                for rec in raw_records:
+                    if rec.get("id") == pool_id and not rec.get("_deleted"):
+                        rec["endpoint_url"] = healed
+                        rec["base_url"] = healed
+                        if isinstance(rec.get("endpoints"), list) and rec["endpoints"]:
+                            rec["endpoints"][0]["url"] = healed
+                        ConfigStore(engine).set(_name or "admin", "model_pool", json.dumps(raw_records, ensure_ascii=False))
+                        break
+            out["ms"] = int((time.time() - started) * 1000)
+            return out
+        first_err = next((x.get("error") for x in inst_results if x.get("error")), "上游未返回 200")
+        out.update(ok=False, ms=int((time.time() - started) * 1000), error=first_err)
+        return out
+
+    if is_candidate_node:
+        litellm_hdrs = {"Authorization": f"Bearer {_LITELLM_KEY}"}
+        try:
+            async with httpx.AsyncClient(timeout=min(gw_timeout, 60.0)) as client:
+                r = await _post_chat_with_reasoning_fallback(
+                    client, f"{_LITELLM}/chat/completions", litellm_hdrs, tier_id
+                )
+                if r.status_code in (400, 404) and upstream_name and upstream_name != tier_id:
                     r = await _post_chat_with_reasoning_fallback(
-                        client, f"{_LITELLM}/chat/completions", litellm_hdrs, tier_id
+                        client, f"{_LITELLM}/chat/completions", litellm_hdrs, upstream_name
                     )
-                    if r.status_code in (400, 404) and upstream_name and upstream_name != tier_id:
-                        r = await _post_chat_with_reasoning_fallback(
-                            client, f"{_LITELLM}/chat/completions", litellm_hdrs, upstream_name
-                        )
-            except httpx.HTTPError as exc:
-                out.update(ok=False, error=_redact_model_probe_text(str(exc), secret_vals))
-                return out
+        except httpx.HTTPError as exc:
+            out.update(ok=False, error=_redact_model_probe_text(str(exc), secret_vals))
+            return out
     else:
         litellm_hdrs = {"Authorization": f"Bearer {_LITELLM_KEY}"}
         try:
-            async with httpx.AsyncClient(timeout=30) as client:
+            async with httpx.AsyncClient(timeout=max(30.0, min(gw_timeout, 120.0))) as client:
                 r = await _post_chat_with_reasoning_fallback(
                     client, f"{_LITELLM}/chat/completions", litellm_hdrs, tier_id
                 )
@@ -3556,10 +4068,6 @@ async def ops_model_test(tier_id: str, request: Request):
             return out
 
     out["ms"] = int((time.time() - started) * 1000)
-    if resolved_base_url:
-        out["resolved_base_url"] = resolved_base_url
-        if persisted_v1_base:
-            out["persisted_base_url"] = resolved_base_url
     if r.status_code != 200:
         out.update(
             ok=False,
@@ -3567,17 +4075,23 @@ async def ops_model_test(tier_id: str, request: Request):
         )
         return out
     try:
-        msg_obj = ((r.json().get("choices") or [{}])[0].get("message") or {})
-        raw_content = msg_obj.get("content") or msg_obj.get("reasoning_content") or ""
-        snippet = str(raw_content)[:120]
+        r_json = r.json()
+        reply_text, reasoning_text, usage, model_used = _parse_llm_reply_payload(r_json) if isinstance(r_json, dict) else ("", "", None, "")
+        snippet = str(reply_text or reasoning_text)[:120]
+        if model_used:
+            out["model"] = model_used
+        if usage is not None:
+            out["usage"] = usage
     except ValueError:
+        reply_text = ""
+        reasoning_text = ""
         snippet = ""
-    out.update(ok=True, snippet=snippet)
+    out.update(ok=True, snippet=snippet, reply=reply_text, reasoning_content=reasoning_text)
     return out
 
 
 async def ops_probe_draft_pool_model(request: Request):
-    """未落库草稿节点连接拨测：自动探测 /v1/chat/completions 回退并返回 resolved_base_url（零密钥回显）。"""
+    """未落库草稿节点连接拨测：直接向每个完整实例地址发 max_tokens=1 真实请求探活（零 /models 依赖、支持每实例独立密钥）。"""
     _name, err = _require_admin(request)
     if err:
         return err
@@ -3588,54 +4102,89 @@ async def ops_probe_draft_pool_model(request: Request):
     if not isinstance(body, dict):
         return JSONResponse({"error": "bad json"}, 400)
 
-    raw_url = str(body.get("endpoint_url") or body.get("base_url") or "").strip()
-    valid_ep, ep_err = _validate_upstream_model_base_url(raw_url)
-    if ep_err or not valid_ep:
-        return JSONResponse({"error": ep_err or "接口地址不合法"}, 400)
-    norm_base = _normalize_model_api_base(valid_ep)
     upstream = str(body.get("upstream") or body.get("model") or "").strip()
     if not upstream:
         return JSONResponse({"error": "要填真实上游模型名"}, 400)
 
     lookup_id = str(body.get("model_id") or body.get("clone_from_id") or "").strip()
     existing_node = _pool().get(lookup_id) or {}
+    raw_eps = body.get("endpoints")
+    prev_eps = _node_endpoints(existing_node) if existing_node else None
+    ep_list: list[dict] = []
+    if isinstance(raw_eps, list) and raw_eps:
+        ep_list, ep_err = _normalize_endpoints_input(raw_eps, 1, prev_eps=prev_eps)
+        if ep_err is not None:
+            return ep_err
+    if not ep_list:
+        raw_url = str(body.get("endpoint_url") or body.get("base_url") or existing_node.get("endpoint_url") or existing_node.get("base_url") or "").strip()
+        if not raw_url:
+            return JSONResponse({"error": "至少需要填写 1 个实例接口地址"}, 400)
+        ep_list = [{"url": raw_url, "weight": 1}]
+
+    q_params = _normalize_kv_dict(body.get("query_params") if "query_params" in body else existing_node.get("query_params"))
     api_key = str(body.get("api_key") or "").strip()
     if api_key in ("******", "") and lookup_id and existing_node.get("api_key"):
         if api_key == "******" or body.get("clone_from_id"):
             api_key = str(existing_node.get("api_key") or "").strip()
     custom_hdrs = _merge_model_headers(body.get("headers"), existing_node.get("headers"))
-    req_headers: dict[str, str] = {**custom_hdrs}
-    secret_vals = [str(v) for v in req_headers.values()]
+    secret_vals = [str(v) for v in custom_hdrs.values()]
     if api_key:
         secret_vals.append(api_key)
-        if not any(k.lower() == "authorization" for k in req_headers):
-            req_headers["Authorization"] = f"Bearer {api_key}"
-
-    url_candidates: list[tuple[str, str]] = [(f"{norm_base}/chat/completions", norm_base)]
-    if not re.search(r"/v\d+$", norm_base, re.IGNORECASE):
-        url_candidates.append((f"{norm_base}/v1/chat/completions", f"{norm_base}/v1"))
-    resolved_base = norm_base
-    probe_payload = {"model": upstream, "max_tokens": 16, "messages": [{"role": "user", "content": "回复一个字：ok"}]}
-    started = time.time()
+    auth_mode = normalize_auth_mode(
+        body.get("auth_mode") if "auth_mode" in body else existing_node.get("auth_mode"),
+        has_api_key=bool(api_key),
+        has_headers=bool(custom_hdrs),
+        has_query=bool(q_params),
+    )
+    proto = normalize_protocol(body.get("protocol") if "protocol" in body else existing_node.get("protocol"))
     try:
-        async with httpx.AsyncClient(timeout=20.0, follow_redirects=False) as client:
-            r = await client.post(url_candidates[0][0], headers=req_headers, json=probe_payload)
-            if r.status_code == 404 and len(url_candidates) > 1:
-                r = await client.post(url_candidates[1][0], headers=req_headers, json=probe_payload)
-                if r.status_code == 200:
-                    resolved_base = url_candidates[1][1]
-    except httpx.HTTPError as exc:
-        return {"ok": False, "error": _redact_model_probe_text(str(exc), secret_vals)}
+        default_body = _normalize_default_body_dict(body.get("default_body") if "default_body" in body else existing_node.get("default_body"))
+    except ValueError:
+        default_body = {}
 
-    elapsed_ms = int((time.time() - started) * 1000)
-    if r.status_code != 200:
-        return {
-            "ok": False,
-            "ms": elapsed_ms,
-            "resolved_base_url": resolved_base,
-            "error": f"HTTP {r.status_code}: {_redact_model_probe_text(r.text, secret_vals)}",
-        }
-    return {"ok": True, "ms": elapsed_ms, "resolved_base_url": resolved_base, "upstream": upstream}
+    started = time.time()
+    inst_results: list[dict] = []
+    async with httpx.AsyncClient(timeout=20.0, follow_redirects=False) as client:
+        for ep in ep_list:
+            res = await _probe_llm_instance_once(
+                client,
+                inst_url=ep["url"],
+                protocol=proto,
+                upstream=upstream,
+                base_headers=custom_hdrs,
+                default_key=api_key,
+                inst_key=str(ep.get("api_key") or ""),
+                auth_mode=auth_mode,
+                q_params=q_params,
+                probe_messages=[{"role": "user", "content": "hi"}],
+                max_toks=1,
+                default_body=default_body,
+                secret_vals=secret_vals,
+            )
+            inst_results.append({
+                "url": res.get("url") or ep["url"],
+                "target_url": res.get("target_url") or ep["url"],
+                "ok": bool(res.get("ok")),
+                "ms": int(res.get("ms") or 0),
+                **({"status_code": res["status_code"]} if res.get("status_code") is not None else {}),
+                **({"error": res["error"]} if res.get("error") else {}),
+            })
+
+    total_ms = int((time.time() - started) * 1000)
+    ok_all = bool(inst_results) and all(x["ok"] for x in inst_results)
+    first_ok = next((x for x in inst_results if x["ok"]), None)
+    first_fail = next((x for x in inst_results if not x["ok"]), None)
+    return {
+        "ok": ok_all,
+        "ms": (first_ok["ms"] if first_ok else total_ms),
+        "healthy_count": sum(1 for x in inst_results if x["ok"]),
+        "total_count": len(inst_results),
+        "hit_url": (first_ok or inst_results[0]).get("target_url", ""),
+        "resolved_base_url": _normalize_model_api_base(ep_list[0]["url"]),
+        "upstream": upstream,
+        "instances": inst_results,
+        **({"error": first_fail["error"]} if (not ok_all and first_fail and first_fail.get("error")) else {}),
+    }
 
 
 def _sync_tier_routes_into_defs(
@@ -3917,6 +4466,48 @@ async def ops_delete_model_tier_def(tier_id: str, request: Request):
         "default_model": default_id,
         "chat_model_tiers": chat_tiers,
     }
+
+
+async def ops_get_gateway_resilience(request: Request):
+    """读取网关全局超时、重试与熔断韧性配置。"""
+    _name, err = _require_admin(request)
+    if err:
+        return err
+    return {"ok": True, "gateway_resilience": load_gateway_resilience(engine)}
+
+
+async def ops_put_gateway_resilience(request: Request):
+    """保存网关全局超时、重试与熔断韧性配置并尽力同步 LiteLLM 路由设置。"""
+    name, err = _require_admin(request)
+    if err:
+        return err
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "bad json"}, 400)
+    try:
+        saved = save_gateway_resilience(engine, name, body)
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, 400)
+    sync_err = ""
+    try:
+        r = _litellm(
+            "POST",
+            "/config/update",
+            {
+                "router_settings": {
+                    "num_retries": saved["num_retries"],
+                    "allowed_fails": saved["allowed_fails"],
+                    "cooldown_time": saved["cooldown_sec"],
+                }
+            },
+        )
+        if r.status_code >= 400:
+            sync_err = f"LiteLLM HTTP {r.status_code}"
+    except Exception as exc:
+        sync_err = str(exc)[:120]
+    audit_store.record(name, "admin_gateway_resilience", "gateway_resilience", saved)
+    return {"ok": True, "gateway_resilience": saved, **({"litellm_sync_note": sync_err} if sync_err else {})}
 
 
 async def ops_put_model_router(request: Request):
@@ -5823,8 +6414,15 @@ for prefix in ("", SERVICE_PATH):
                     "id": k,
                     "name": m.get("name", k),
                     "upstream": m.get("upstream", ""),
+                    "protocol": normalize_protocol(m.get("protocol")),
+                    "auth_mode": normalize_auth_mode(
+                        m.get("auth_mode"),
+                        has_api_key=bool(m.get("api_key")),
+                        has_headers=bool(m.get("headers")),
+                        has_query=bool(m.get("query_params")),
+                    ),
+                    "endpoints": _node_endpoints(m),
                     "weight": int(m.get("weight") or 1),
-                    "thinking_dialect": _normalize_thinking_dialect(m.get("thinking_dialect")),
                     "contextWindow": m.get("contextWindow", ""),
                 }
                 for k, m in _pool().items()
@@ -5978,6 +6576,14 @@ for prefix in ("", SERVICE_PATH):
     )
     app.add_api_route(
         prefix + "/api/admin/model-router", ops_put_model_router,
+        methods=["PUT"],
+    )
+    app.add_api_route(
+        prefix + "/api/admin/gateway-resilience", ops_get_gateway_resilience,
+        methods=["GET"],
+    )
+    app.add_api_route(
+        prefix + "/api/admin/gateway-resilience", ops_put_gateway_resilience,
         methods=["PUT"],
     )
     app.add_api_route(

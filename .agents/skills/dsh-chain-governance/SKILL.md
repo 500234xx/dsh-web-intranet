@@ -34,11 +34,11 @@ description: "渝电小信（dsh-web-intranet）七大端到端架构与治理�
   - **平台数据库零口令留存**：`platform-db`（含 `isc_users.raw` 与 `action_log`）严禁存储任何明文或密文业务登录口令；`mock_isc` 与 `local` 模式下口令仅在请求内存中直通认证源并立即擦除。
   - 零组织树强依赖鉴权；单实例默认内存配额 `4g`，空闲自动休眠默认 `1440` 分钟（`24` 小时）。
 
-### 链路 3：三层动态模型节点、逻辑档位编排与可选前置快判
-- **端到端路径**：`/ops → 运营管控 → 模型路由配置`（`models.js` + `main.py`：① 候选节点库探测/测速/`+ 同地址加模型` `clone_from_id` 继承密钥与掩码请求头 + 内嵌离线 `@scalar/api-client` `/chat/completions` 发包调试 → ② 动态逻辑模型档位 CRUD/排序［出厂种子 `_DEFAULT_MODEL_TIERS` 保底包含 `dsh-fast` / `dsh-default` / `dsh-vl`，运行时允许自由增删改排并配置节点权重策略、跨档回退、`thinking_mode`、`extra_body` JSON、`ptc_enabled`、`visible_in_chat`］→ ③ 可选可编排 System-One 前置路由与在线单句试路由）→ 实例本机回环 `127.0.0.1:18935/api/open/v1/llm/v1` → `open_gateway` + `model-gateway`（LiteLLM）→ 工作台动态档位胶囊与场景模型选择器。
+### 链路 3：统一资源接入、三页签逻辑档位编排（标准 `reasoning_effort`）与原生 Jev 快判
+- **端到端路径**：`/ops → 服务与模型` & `路由与编排`（`external.js` + `models.js` + `main.py`：① 服务与模型采用「大模型服务 | HTTP 服务与基础引擎」双页签：大模型 5 要素接入［名称、model 编码、OpenAI/Anthropic 协议、免鉴权/Bearer/自定义头、1~N 全量实例地址含权重与可选独立 Key、可选上下文窗口］且全量地址直探不测 `/models`，`LLM_MODELS` 初始种子 100% 在线可编辑与带墓碑删除［至少保留 1 节点］；HTTP 服务与基础引擎 4 要素接入并保留分类管理，`vision` 支持独立 OCR 或直用对话档位，配青衡原生单层调试抽屉［模型对话调试 / 原生 Jev `/v1/systemone` 双栏纯 JSON 调试 / 原生 HTTP 调试］与一键「转 MCP」 → ② 路由与编排收敛为 **3 页签**「逻辑档位与前置路由 | 在线对话与 A/B 沙箱 | 外部调用密钥」，由单一逻辑档位抽屉编排 CRUD/排序、通用标准 `reasoning_effort`、`extra_body` JSON、`ptc_enabled`、`visible_in_chat` 并消费原生 System-One `noul` 概率前置升档及全局网关超时熔断）→ 实例本机回环 `127.0.0.1:18935/api/open/v1/llm/v1` → `open_gateway`（含 400 自动剥离 `reasoning_effort` 重试）+ `model-gateway`（LiteLLM）→ 工作台动态档位胶囊与场景模型选择器。
 - **硬契约与不变式**：
-  - `_DEFAULT_MODEL_TIERS` 出厂种子必须完整包含 `dsh-fast`、`dsh-default`、`dsh-vl` 三个默认档位模板；运行时修改 `model_tiers` 须保证至少保留 1 个启用且绑定节点的默认对话档位。
-  - `_normalize_model_api_base` 同时剥离尾部 `/chat/completions` 与 `/models`；`discover` 与 `probe` 在 `/v1` 回退探测成功后返回 `resolved_base_url` 并持久化回写，确保预览、`[测速]` 与 LiteLLM 对话命中同一 URL。
+  - `_DEFAULT_MODEL_TIERS` 出厂种子包含 `dsh-fast`、`dsh-default` 两个默认对话档位模板（所有对话档位在 `admin-patch.mjs` 原生声明 `["text", "image"]` 多模态输入）；运行时修改 `model_tiers` 须保证至少保留 1 个启用且绑定节点的默认对话档位。
+  - `resolve_exact_llm_target_url` 与 `_normalize_model_api_base` 对完整接口地址做到所填即所发（不额外拼接路径或强依赖 `/models`），支持每实例独立 `api_key` 同步至 LiteLLM；无 `api_key` 且采用自定义 Header / 免鉴权模式时绝不发送伪造 `Bearer` 头。
 
 ### 链路 4：原生语音、会议纪要、资料库与文档表面
 - **端到端路径**：
@@ -49,10 +49,10 @@ description: "渝电小信（dsh-web-intranet）七大端到端架构与治理�
   - 对话短语音 100% 复用宿主原生槽位，严禁自造聊天框 DOM 注入麦克风轮子或残留“单一「语音」入口”旧文案。
   - **文档格式能力边界**：仅 `.docx / .xlsx / .csv / .tsv / .univer` 默认直进 Univer 0.6.2 在线编辑并自动回存；`.pptx / .pdf / .ofd` 及旧版 `.doc / .xls / .ppt` 统一走 `doc-service` 高清逐页版式只读预览（旧版 `.doc / .xls` 可一键转新版后编辑），**严禁在任何清单、帮助或手册中宣称 `.pptx / PPT` 支持 Univer 在线编辑**。
 
-### 链路 5：纯底座、独立场景 `.tgz` 热参数与「万物皆服务、一切皆插件」
+### 链路 5：纯底座、独立场景 `.tgz` 热参数与开放标准 MCP / Skill 接入
 - **端到端路径**：
-  - ① 独立业务场景仓库（一场景一独立仓）→ `/api/admin/catalog/preflight` 七项沙箱预检 → `catalog.py` 拆包发布 Verdaccio + 独立分库 `dsh_app_<id>` + `guardian` 托管容器（`:32200~32299`，支持 `/ops → 能力目录` 在线配置默认模型档位、配额与掩码环境变量并在 `<1s` 免重打包热重建）→ 实例 `fulfill-plugins.sh` 与 `hotAppsManager` 热装载；
-  - ② `/ops → 公共能力与服务编排`（离线内置 MIT `@scalar/api-client` 在线发包调试 + `cURL`/OpenAPI 3.1/Postman 导入 + 勾选 `expose_as_plugin` 自动编译为 `/api/open/v1/<id>/mcp` 并投射为目录连接器 `open-svc-<id>` 自动热绑定至「通用助手」+ 标准能力槽 `speech_asr / speech_diarize / vision_ocr / doc_engine / image_gen / embedding` 在线重绑）。
+  - ① 独立业务场景仓库（一场景一独立仓）→ `/api/admin/catalog/preflight` 七项沙箱预检 → `catalog.py` 拆包发布 Verdaccio + 分库 `dsh_app_<id>` + `guardian` 托管容器（`:32200~32299`，单令牌 `DSH_SERVICE_TOKEN` 同时直通 `/api/open/v1` 与 `/api/open/v1/llm/v1`，支持 `/ops → 能力目录` 在线配置默认模型档位、配额、`proxy_timeout_sec`［默认 `300s` 流式反代］与掩码环境变量并在 `<1s` 免重打包热重载）→ 实例 `fulfill-plugins.sh` 与 `hotAppsManager` 热装载；
+  - ② `/ops → 能力目录` 统一标准接入（`Skill` 100% 兼容 `agentskills.io` `SKILL.md`；`MCP` 支持远程 URL / 粘贴 `mcpServers` JSON / `.tgz (stdio)` / 导入 OpenAPI 转 MCP `open-svc-<id>`，配原生 `tools/list` + `tools/call` 工具试跑）与 `/ops → 服务与模型 → HTTP 服务与基础引擎`（4 要素极简接入 + 一键「转 MCP」+ 原生 HTTP/Jev 调试抽屉，独立全屏 `/api-docs` 保留 Scalar 接口手册）。
 - **硬契约与不变式**：
   - **纯底座边界红线**：`dsh-web-intranet` 运行时代码（`deploy/platform/app`、`deploy/instance/plugins/*/src` 等）严禁硬编码任何垂直业务场景名称、路由、表结构或种子数据。
 

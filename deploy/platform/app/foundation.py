@@ -144,6 +144,9 @@ ACTIONS = {
     "model_tier_def_delete",
     "model_router_update",
     "app_runtime_config_update",
+    "admin_gateway_resilience",
+    "admin_user_delete",
+    "admin_users_cleanup_non_isc",
 }
 
 # 实例令牌只能记自己的动作。账号、权限、上下架由 hub 的服务令牌记。
@@ -754,6 +757,14 @@ CONFIG_KEYS = {
         "",
         "新实名登录用户默认准入策略（allow_public | deny_until_granted）",
     ),
+    "gateway_resilience": (
+        "{}",
+        "网关全局超时、重试与熔断韧性配置 JSON（timeout_sec/num_retries/allowed_fails/cooldown_sec）",
+    ),
+    "automation_key_quotas": (
+        "{}",
+        "ak-* 接入密钥按密钥限流与日配额策略 JSON（{key_id: {rpm_limit, daily_token_limit}}）",
+    ),
     "managed_app_db_passwords": (
         "{}",
         "全栈托管应用独立数据库密码映射（内部敏感键）",
@@ -1155,25 +1166,58 @@ class IscSyncStore:
                 continue
             # 先读旧行 login_name：真实 ISC 增量删除可能只传 USER_ID + IS_DELETED=1
             old_row = conn.execute(
-                text("SELECT login_name FROM isc_users WHERE user_id=:u"),
+                text(
+                    "SELECT login_name, real_name, user_status, bizorg_id,"
+                    " position_name, position_code, duty, employ_no, base_org_id,"
+                    " email, mobile, job, raw"
+                    " FROM isc_users WHERE user_id=:u"
+                ),
                 {"u": uid},
             ).first()
             login = self._s(r.get("LOGIN_NAME"), 200) or (
                 (old_row.login_name or "") if old_row else ""
             )
+            old_raw = parse_raw_json_col(old_row.raw if old_row is not None else None)
+            old_manual_override = bool(old_raw.get("manual_override"))
+            new_manual_override = bool(r.get("manual_override"))
+            merged_rec = dict(r)
+            if old_manual_override and not new_manual_override:
+                # 保护管理员在 /ops 手工完善的全量 ISC 字段不被后续空字段同步覆盖
+                merged_rec["manual_override"] = True
+                for fk, col_attr in (
+                    ("REAL_NAME", "real_name"),
+                    ("POSITION_NAME", "position_name"),
+                    ("POSITION_CODE", "position_code"),
+                    ("DUTY", "duty"),
+                    ("EMPLOY_NO", "employ_no"),
+                    ("BASE_ORG_ID", "base_org_id"),
+                    ("EMAIL", "email"),
+                    ("MOBILE", "mobile"),
+                    ("JOB", "job"),
+                ):
+                    if not self._s(merged_rec.get(fk), 200) and old_row is not None:
+                        old_v = str(getattr(old_row, col_attr, "") or "").strip()
+                        if old_v:
+                            merged_rec[fk] = old_v
+                for rk in ("COMPANY_NAME", "DEPT_NAME", "source"):
+                    if not str(merged_rec.get(rk) or "").strip() and str(old_raw.get(rk) or "").strip():
+                        merged_rec[rk] = str(old_raw[rk])
+                if not self._org_ids(merged_rec.get("BIZORG_ID")) and old_row is not None and old_row.bizorg_id:
+                    merged_rec["BIZORG_ID"] = str(old_row.bizorg_id)
+
             conn.execute(
                 text("DELETE FROM isc_users WHERE user_id=:u"), {"u": uid}
             )
             conn.execute(
                 text("DELETE FROM isc_user_orgs WHERE user_id=:u"), {"u": uid}
             )
-            if self._inactive(r):
+            if self._inactive(merged_rec):
                 if login:
                     self._deleted_logins.append(login)
             else:
                 if login:
                     self._ensured_logins.append(login)
-            org_ids = self._org_ids(r.get("BIZORG_ID"))
+            org_ids = self._org_ids(merged_rec.get("BIZORG_ID"))
             primary_org = org_ids[0] if org_ids else ""
             conn.execute(text(
                 "INSERT INTO isc_users (user_id, login_name, real_name,"
@@ -1185,22 +1229,22 @@ class IscSyncStore:
             ), {
                 "a": uid,
                 "b": login,
-                "c": self._s(r.get("REAL_NAME"), 200),
-                "d": self._s(r.get("USER_STATUS"), 40),
+                "c": self._s(merged_rec.get("REAL_NAME"), 200),
+                "d": self._s(merged_rec.get("USER_STATUS"), 40),
                 "e": primary_org,
-                "f": self._s(r.get("POSITION_NAME"), 200),
-                "pc": self._s(r.get("POSITION_CODE"), 40),
-                "du": self._s(r.get("DUTY"), 100),
-                "em": self._s(r.get("EMPLOY_NO"), 60),
-                "bo": self._ext(r, "BASE_ORG_ID", 100),
-                "mail": self._s(r.get("EMAIL"), 120),
-                "mob": self._s(r.get("MOBILE"), 60),
-                "job": self._s(r.get("JOB"), 120),
-                "g": 1 if self._deleted(r) else 0,
+                "f": self._s(merged_rec.get("POSITION_NAME"), 200),
+                "pc": self._s(merged_rec.get("POSITION_CODE"), 40),
+                "du": self._s(merged_rec.get("DUTY"), 100),
+                "em": self._s(merged_rec.get("EMPLOY_NO"), 60),
+                "bo": self._ext(merged_rec, "BASE_ORG_ID", 100),
+                "mail": self._s(merged_rec.get("EMAIL"), 120),
+                "mob": self._s(merged_rec.get("MOBILE"), 60),
+                "job": self._s(merged_rec.get("JOB"), 120),
+                "g": 1 if self._deleted(merged_rec) else 0,
                 "h": ud,
-                "i": json.dumps(r, ensure_ascii=False),
+                "i": json.dumps(merged_rec, ensure_ascii=False),
             })
-            if not self._deleted(r):
+            if not self._deleted(merged_rec):
                 for idx, oid in enumerate(org_ids):
                     conn.execute(text(
                         "INSERT INTO isc_user_orgs (user_id, bizorg_id, is_primary, update_date)"
@@ -1655,6 +1699,13 @@ def directory_snapshot(engine) -> dict:
                     or raw_obj.get("dept_name")
                     or ""
                 ).strip()
+                raw_source = str(raw_obj.get("source") or "").strip().lower()
+                if raw_source in ("isc", "local"):
+                    user_source = raw_source
+                elif str(r.user_id or "").startswith("manual-") or bool(raw_obj.get("manual_override") and not str(r.user_id or "").startswith("isc")):
+                    user_source = "local"
+                else:
+                    user_source = "isc"
                 latest_users[ln] = {
                     "user_id": r.user_id,
                     "username": ln,
@@ -1672,6 +1723,8 @@ def directory_snapshot(engine) -> dict:
                     "email": r.email or "",
                     "mobile": r.mobile or "",
                     "job": r.job or "",
+                    "source": user_source,
+                    "manual_override": bool(raw_obj.get("manual_override")),
                     "_txt_company": txt_company,
                     "_txt_dept": txt_dept,
                 }
@@ -2958,9 +3011,10 @@ class MirrorGovernanceStore:
 
 
 class AutomationKeyStore:
-    """外部公共服务与自动化唤醒分权 API 密钥管理（automation_keys 表，仅存 SHA-256 哈希，支持 scopes 与 subjects 人员边界）。"""
+    """外部公共服务与自动化唤醒分权 API 密钥管理（automation_keys 表，仅存 SHA-256 哈希，支持 scopes / subjects 与 RPM/日配额限流）。"""
 
     CONFIG_KEY = "automation_api_keys"
+    QUOTAS_CONFIG_KEY = "automation_key_quotas"
     DEFAULT_NEW_SCOPES = ("automation", "doc", "idp")
     LEGACY_FALLBACK_SCOPES = ("automation",)
     SCOPE_ID_RE = re.compile(r"^(\*|[a-z][a-z0-9_-]{1,31})$")
@@ -2968,6 +3022,42 @@ class AutomationKeyStore:
 
     def __init__(self, engine):
         self.engine = engine
+
+    def _load_quotas_map(self) -> dict[str, dict]:
+        try:
+            raw = ConfigStore(self.engine).get_all().get(self.QUOTAS_CONFIG_KEY) or "{}"
+            parsed = json.loads(raw) if raw else {}
+            return parsed if isinstance(parsed, dict) else {}
+        except Exception:
+            return {}
+
+    def _save_quotas_map(self, actor: str, qmap: dict[str, dict]) -> None:
+        ConfigStore(self.engine).set(
+            str(actor or "admin")[:120],
+            self.QUOTAS_CONFIG_KEY,
+            json.dumps(qmap, ensure_ascii=False),
+        )
+
+    @staticmethod
+    def _normalize_quota_fields(rpm_limit=None, daily_limit=None) -> dict:
+        out = {"rpm_limit": 0, "daily_limit": 0}
+        if rpm_limit not in (None, ""):
+            try:
+                v = int(rpm_limit)
+                if v < 0 or v > 100000:
+                    raise ValueError("rpm_limit 须在 0~100000 之间")
+                out["rpm_limit"] = v
+            except ValueError as exc:
+                raise ValueError(f"每分钟限流 rpm_limit 不合法：{exc}") from exc
+        if daily_limit not in (None, ""):
+            try:
+                v = int(daily_limit)
+                if v < 0 or v > 100000000:
+                    raise ValueError("daily_limit 须在 0~100000000 之间")
+                out["daily_limit"] = v
+            except ValueError as exc:
+                raise ValueError(f"每日调用配额 daily_limit 不合法：{exc}") from exc
+        return out
 
     def ensure(self) -> None:
         ConfigStore(self.engine).ensure()
@@ -3180,10 +3270,17 @@ class AutomationKeyStore:
             "created_by": str(row.get("created_by") or ""),
             "created_at": str(row.get("created_at") or ""),
             "last_used_at": str(row.get("last_used_at") or ""),
+            "rpm_limit": int(row.get("rpm_limit") or 0),
+            "daily_limit": int(row.get("daily_limit") or 0),
         }
 
     def list_keys(self) -> list[dict]:
         rows = self._load_raw()
+        qmap = self._load_quotas_map()
+        for r in rows:
+            q = qmap.get(r["id"]) or {}
+            r["rpm_limit"] = int(q.get("rpm_limit") or 0)
+            r["daily_limit"] = int(q.get("daily_limit") or 0)
         rows.sort(key=lambda r: str(r.get("created_at") or ""), reverse=True)
         return [self._public_view(r) for r in rows]
 
@@ -3193,12 +3290,16 @@ class AutomationKeyStore:
         name: str,
         scopes: list[str] | tuple[str, ...] | None = None,
         subjects: list[str] | tuple[str, ...] | str | None = None,
+        *,
+        rpm_limit: int | None = None,
+        daily_limit: int | None = None,
     ) -> tuple[dict, str]:
         clean_name = str(name or "").strip()
         if not clean_name or len(clean_name) > 80:
             raise ValueError("密钥名称不能为空且不超过 80 个字符")
         norm_scopes = self.normalize_scopes(scopes, default_new=True)
         norm_subjects = self.normalize_subjects(subjects)
+        norm_q = self._normalize_quota_fields(rpm_limit, daily_limit)
         rows = self._load_raw()
         if len(rows) >= 50:
             raise ValueError("接入密钥数量已达上限（50 个），请先吊销不再使用的旧密钥")
@@ -3219,6 +3320,8 @@ class AutomationKeyStore:
             "created_by": created_by,
             "created_at": created_at,
             "last_used_at": "",
+            "rpm_limit": norm_q["rpm_limit"],
+            "daily_limit": norm_q["daily_limit"],
         }
         with self.engine.begin() as conn:
             conn.execute(
@@ -3240,6 +3343,10 @@ class AutomationKeyStore:
                     "cat": created_at,
                 },
             )
+        if norm_q["rpm_limit"] or norm_q["daily_limit"]:
+            qmap = self._load_quotas_map()
+            qmap[key_id] = norm_q
+            self._save_quotas_map(created_by, qmap)
         return self._public_view(rec), raw_token
 
     def update_key(
@@ -3250,6 +3357,8 @@ class AutomationKeyStore:
         scopes: list[str] | tuple[str, ...] | None = None,
         subjects: list[str] | tuple[str, ...] | str | None = None,
         name: str | None = None,
+        rpm_limit: int | None = None,
+        daily_limit: int | None = None,
     ) -> dict | None:
         kid = str(key_id or "").strip()
         if not kid:
@@ -3267,6 +3376,18 @@ class AutomationKeyStore:
             if not clean_name or len(clean_name) > 80:
                 raise ValueError("密钥名称不能为空且不超过 80 个字符")
             target["name"] = clean_name
+        qmap = self._load_quotas_map()
+        cur_q = dict(qmap.get(kid) or {"rpm_limit": 0, "daily_limit": 0})
+        if rpm_limit is not None or daily_limit is not None:
+            norm_q = self._normalize_quota_fields(
+                rpm_limit if rpm_limit is not None else cur_q.get("rpm_limit", 0),
+                daily_limit if daily_limit is not None else cur_q.get("daily_limit", 0),
+            )
+            qmap[kid] = norm_q
+            self._save_quotas_map(actor, qmap)
+            cur_q = norm_q
+        target["rpm_limit"] = int(cur_q.get("rpm_limit") or 0)
+        target["daily_limit"] = int(cur_q.get("daily_limit") or 0)
         with self.engine.begin() as conn:
             conn.execute(
                 text(
@@ -3292,8 +3413,42 @@ class AutomationKeyStore:
             return None
         with self.engine.begin() as conn:
             conn.execute(text("DELETE FROM automation_keys WHERE key_id = :id"), {"id": kid})
+        qmap = self._load_quotas_map()
+        if kid in qmap:
+            qmap.pop(kid, None)
+            self._save_quotas_map(actor, qmap)
         self._runtime_stats().pop(kid, None)
         return self._public_view(removed)
+
+    def check_and_consume_quota(self, key_id: str) -> str | None:
+        """检查并消费该密钥的 RPM / 日限额（返回空串表示放行，否则返回超限提示文案）。"""
+        import time as _t
+
+        qmap = self._load_quotas_map()
+        q = qmap.get(key_id) or {}
+        rpm_lim = int(q.get("rpm_limit") or 0)
+        day_lim = int(q.get("daily_limit") or 0)
+        if rpm_lim <= 0 and day_lim <= 0:
+            return None
+        stats = self._runtime_stats()
+        meta = stats.setdefault(key_id, {"call_count": 0, "last_service": "", "rpm_ts": [], "day_key": "", "day_count": 0})
+        now_mono = _t.monotonic()
+        if rpm_lim > 0:
+            ts_list = [t for t in (meta.get("rpm_ts") or []) if now_mono - t < 60.0]
+            if len(ts_list) >= rpm_lim:
+                meta["rpm_ts"] = ts_list
+                return f"已触发密钥每分钟限流（{rpm_lim} 次/分），请稍后重试"
+            ts_list.append(now_mono)
+            meta["rpm_ts"] = ts_list
+        if day_lim > 0:
+            today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+            if meta.get("day_key") != today:
+                meta["day_key"] = today
+                meta["day_count"] = 0
+            if int(meta.get("day_count") or 0) >= day_lim:
+                return f"已达到密钥每日调用配额上限（{day_lim} 次/日）"
+            meta["day_count"] = int(meta.get("day_count") or 0) + 1
+        return None
 
     def verify_and_touch(self, provided_token: str, *, service_id: str = "") -> dict | None:
         tok = str(provided_token or "").strip()
@@ -3309,6 +3464,16 @@ class AutomationKeyStore:
                 break
         if matched is None:
             return None
+        qmap = self._load_quotas_map()
+        q = qmap.get(matched["id"]) or {}
+        matched["rpm_limit"] = int(q.get("rpm_limit") or 0)
+        matched["daily_limit"] = int(q.get("daily_limit") or 0)
+        rate_err = self.check_and_consume_quota(matched["id"])
+        if rate_err:
+            matched["_rate_limited_reason"] = rate_err
+            view = self._public_view(matched)
+            view["_rate_limited_reason"] = rate_err
+            return view
         now = now_iso()
         matched["last_used_at"] = now
         stats = self._runtime_stats()

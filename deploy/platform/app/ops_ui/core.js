@@ -1,7 +1,10 @@
-import { renderOverview } from './panels/overview.js';
-import { renderOperations } from './panels/operations.js';
+import { renderAudit } from './panels/audit.js';
+import { renderCatalog } from './panels/catalog.js';
+import { renderExternal } from './panels/external.js';
+import { renderModels } from './panels/models.js';
 import { renderMonitoring } from './panels/monitoring.js';
-import { renderFoundation } from './panels/foundation.js';
+import { renderOverview } from './panels/overview.js';
+import { renderUsers } from './panels/users.js';
 
 export const BASE = location.pathname.startsWith('/services/platform') ? '/services/platform' : '';
 export const currentUser = { username: '', display_name: '' };
@@ -328,6 +331,9 @@ const ACTION_MAP = {
   open_category_upsert: '维护开放服务分类',
   open_category_delete: '删除开放服务分类',
   open_service_probe: '拨测开放服务节点',
+  admin_gateway_resilience: '更新网关超时与熔断策略',
+  admin_user_delete: '删除非同步人员账号',
+  admin_users_cleanup_non_isc: '批量清理非门户测试账号',
   system_settings_update: '更新平台公告与全局参数',
   announcement_update: '更新平台品牌与公告设置',
   preflight_check: '执行扩展包离线兼容性预检',
@@ -417,7 +423,6 @@ export function toolNameLabel(rawTool) {
   if (!raw) return '';
   if (raw === 'dsh-default') return `${currentProductName}思考模型`;
   if (raw === 'dsh-fast') return `${currentProductName}极速模型`;
-  if (raw === 'dsh-vl') return `${currentProductName}视觉模型`;
   if (TOOL_NAME_MAP[raw]) return TOOL_NAME_MAP[raw];
   const stripped = raw.replace(/^mcp__[^_]+__/, '');
   if (TOOL_NAME_MAP[stripped]) return TOOL_NAME_MAP[stripped];
@@ -1359,46 +1364,455 @@ export function mountKvEditor(
 }
 
 /**
- * 打开嵌入离线 @scalar/api-client 的在线发包调试抽屉（所有鉴权密钥由服务端代理注入，零泄露）。
+ * 晴衡原生单层大模型接口调试抽屉（直打管理端探测接口，展示耗时、命中实例、思考正文与回复文本）。
  */
-export function openApiDebuggerDrawer({ title = '在线接口调试工作台', serviceId = '', modelNodeId = '', draftSpec = null } = {}) {
-  const qs = new URLSearchParams();
-  if (serviceId) qs.set('service_id', serviceId);
-  if (modelNodeId) qs.set('model_node_id', modelNodeId);
-  qs.set('theme', readOpsTheme());
-  const frameSrc = `${BASE}/api/admin/api-client/frame?${qs.toString()}`;
-
+export function openModelDebugDrawer({ title = '', modelNodeId = '', tierId = '', node = null } = {}) {
+  const targetId = String(node?.id || modelNodeId || tierId || '').trim();
+  const displayName = String(title || (node?.name ? `模型接口调试 · ${node.name}` : `模型接口调试 · ${targetId}`)).trim();
   openDrawer({
-    eyebrow: '离线接口调试台',
-    title,
-    size: 'xl',
+    eyebrow: '模型调试台',
+    title: displayName,
+    size: 'l',
     html: `
-      <div style="display:flex;flex-direction:column;gap:10px;height:100%;">
-        <div class="q-subtle" style="font-size:12.5px;">
-          所有请求经平台受控代理发往目标节点；已保存的密钥与鉴权请求头自动在服务端注入，支持实时查看状态码、耗时与响应体。
+      <div style="display:flex;flex-direction:column;gap:14px;" data-testid="ops-model-debug-drawer">
+        <div class="q-field">
+          <span class="q-field__label">系统指令（可选）</span>
+          <textarea class="q-textarea" id="dbg-llm-sys" rows="2" placeholder="可选系统设定，留空直接发送用户测试消息"></textarea>
         </div>
-        <iframe id="ops-api-client-iframe" class="ops-api-frame" src="${esc(frameSrc)}" title="${esc(title)}"></iframe>
+        <div style="display:grid;grid-template-columns:1fr 140px;gap:12px;align-items:end;">
+          <div class="q-field">
+            <span class="q-field__label">测试消息 (User Message)</span>
+            <textarea class="q-textarea" id="dbg-llm-user" rows="3" placeholder="输入测试指令">请用一句话确认服务在线状态。</textarea>
+          </div>
+          <div class="q-field">
+            <span class="q-field__label">Max Tokens</span>
+            <input class="q-input" id="dbg-llm-maxtok" type="number" min="1" max="4096" value="256" />
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <span class="q-subtle" style="font-size:12px;font-family:var(--q-font-mono);">${esc(node?.upstream || targetId)}</span>
+          <button type="button" class="q-btn q-btn--primary q-btn--md" id="dbg-llm-send-btn">发送测试请求</button>
+        </div>
+        <div id="dbg-llm-result">
+          <div class="q-subtle" style="padding:18px;text-align:center;border:1px solid var(--q-line);border-radius:var(--q-r-md);">
+            点击「发送测试请求」后在此展示真实响应耗时、命中实例 URL 与原始响应。
+          </div>
+        </div>
       </div>
     `,
-    footerHtml: `<button type="button" class="q-btn q-btn--primary q-btn--md" id="api-debug-close">关闭调试台</button>`,
+    footerHtml: `<button type="button" class="q-btn q-btn--secondary q-btn--md" id="api-debug-close">关闭</button>`,
     onMount: (root) => {
       const closeBtn = root.querySelector('#api-debug-close');
       if (closeBtn) closeBtn.onclick = closeDrawer;
-      const iframe = root.querySelector('#ops-api-client-iframe');
-      if (iframe && draftSpec) {
-        iframe.addEventListener('load', () => {
-          try {
-            iframe.contentWindow?.postMessage(
-              { type: 'dsh:scalar-debug-spec', spec: draftSpec, title },
-              location.origin
-            );
-          } catch {
-            // ignore cross-frame race
-          }
+      const sendBtn = root.querySelector('#dbg-llm-send-btn');
+      const resBox = root.querySelector('#dbg-llm-result');
+      if (!sendBtn || !resBox) return;
+      sendBtn.onclick = async () => {
+        const sysTxt = String(root.querySelector('#dbg-llm-sys')?.value || '').trim();
+        const userTxt = String(root.querySelector('#dbg-llm-user')?.value || '').trim();
+        const maxTok = Math.max(1, Math.min(4096, Number(root.querySelector('#dbg-llm-maxtok')?.value || 256) || 256));
+        if (!userTxt) {
+          toast('请输入测试消息', 'warn');
+          return;
+        }
+        const messages = [];
+        if (sysTxt) messages.push({ role: 'system', content: sysTxt });
+        messages.push({ role: 'user', content: userTxt });
+        sendBtn.disabled = true;
+        sendBtn.textContent = '请求中…';
+        const r = await api(`/admin/model-pool/${encodeURIComponent(targetId)}/probe`, {
+          method: 'POST',
+          body: { messages, max_tokens: maxTok },
         });
-      }
+        sendBtn.disabled = false;
+        sendBtn.textContent = '发送测试请求';
+        const d = r.data || {};
+        if (!r.ok || !d.ok) {
+          resBox.innerHTML = `<div class="q-notice" data-tone="danger"><div>${esc(d.error || r.error || '请求上游失败')}</div></div>`;
+          return;
+        }
+        const rawJson = JSON.stringify(d, null, 2);
+        resBox.innerHTML = `
+          <div style="display:flex;flex-direction:column;gap:10px;">
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+              <span class="q-tag" data-tone="ok">耗时 ${esc(d.ms ?? 0)} ms</span>
+              ${d.hit_url ? `<span class="q-tag">${esc(d.hit_url)}</span>` : ''}
+              ${d.usage?.total_tokens ? `<span class="q-tag">Tokens ${esc(d.usage.total_tokens)}</span>` : ''}
+            </div>
+            ${
+              d.reasoning_content
+                ? `<div class="ops-card ops-card--subtle" style="padding:10px 12px;"><div class="q-subtle" style="font-size:11.5px;margin-bottom:4px;">思考过程 (reasoning_content)</div><pre style="margin:0;white-space:pre-wrap;font-size:12.5px;color:var(--q-text-2);">${esc(d.reasoning_content)}</pre></div>`
+                : ''
+            }
+            <div class="ops-card" style="padding:12px 14px;">
+              <div class="q-subtle" style="font-size:11.5px;margin-bottom:6px;">模型响应</div>
+              <pre style="margin:0;white-space:pre-wrap;font-size:13px;line-height:1.55;color:var(--q-text-1);">${esc(d.reply || '')}</pre>
+            </div>
+            <details class="ops-zero-details">
+              <summary><span>查看完整响应 JSON</span></summary>
+              <pre style="margin:8px 0 0;max-height:220px;overflow:auto;font-size:12px;font-family:var(--q-font-mono);">${esc(rawJson)}</pre>
+            </details>
+          </div>
+        `;
+      };
     },
   });
+}
+
+/**
+ * 晴衡原生 TypeSafe Jev (/v1/systemone) 双栏结构化概率评估调试抽屉。
+ */
+export function openJevDebugDrawer({ title = 'System-One (Jev) 在线评估调试', service = null, draftUrl = '' } = {}) {
+  const JEV_TEMPLATES = {
+    noul: {
+      label: '复杂度判别 (noul)',
+      state: { user_prompt: '请对比近三年电网设备故障台账，按电压等级汇总重复缺陷并给出整治方案。' },
+      questions: {
+        needs_deep_reasoning: {
+          type: 'noul',
+          instructions: '判断该问题是否需要深度多步推理或跨表对比分析（true 表示开启深度思考）',
+        },
+      },
+    },
+    choice: {
+      label: '意图分诊 (choice)',
+      state: { user_prompt: '查一下南岸区变电站上周日巡检未闭环的隐患记录' },
+      questions: {
+        route_domain: {
+          type: 'choice',
+          instructions: '判断用户请求所属业务域',
+          criteria: {
+            technical: '技术故障与运维排查',
+            document: '文档整理与规范校核',
+            general: '常规办公问答',
+          },
+        },
+      },
+    },
+    score: {
+      label: '风险评分 (score)',
+      state: { summary: '配变重过载预警持续 6 小时，尚未落实负荷转供措施。' },
+      questions: {
+        urgency: {
+          type: 'score',
+          instructions: '评估处置紧急程度（0.0 到 1.0）',
+        },
+      },
+    },
+  };
+
+  const svcUrls = Array.isArray(service?.urls) ? service.urls.filter(Boolean) : [];
+  const defaultTargetUrl = String(draftUrl || svcUrls[0] || '').trim();
+  const initialJson = JSON.stringify({ state: JEV_TEMPLATES.noul.state, questions: JEV_TEMPLATES.noul.questions }, null, 2);
+
+  openDrawer({
+    eyebrow: 'TypeSafe Jev · /v1/systemone',
+    title,
+    size: 'xl',
+    html: `
+      <div style="display:flex;flex-direction:column;gap:14px;" data-testid="ops-jev-debug-drawer">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+            <span class="q-subtle" style="font-size:12.5px;">标准输入模版：</span>
+            ${Object.entries(JEV_TEMPLATES)
+              .map(([k, tpl]) => `<button type="button" class="q-btn q-btn--secondary q-btn--xs" data-jev-tpl="${esc(k)}">${esc(tpl.label)}</button>`)
+              .join('')}
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <select class="q-input q-input--sm" id="dbg-jev-mode" style="width:210px;">
+              ${svcUrls.length ? '<option value="gateway">经网关调用 (/api/open/v1/decision/evaluate)</option>' : ''}
+              <option value="proxy" ${svcUrls.length ? '' : 'selected'}>直连实例端点 (经管理代理)</option>
+            </select>
+            <button type="button" class="q-btn q-btn--primary q-btn--sm" id="dbg-jev-run-btn">执行概率评估</button>
+          </div>
+        </div>
+
+        <div id="dbg-jev-url-wrap" style="display:${svcUrls.length ? 'none' : 'flex'};flex-direction:column;gap:4px;">
+          <span class="q-field__label">目标 /v1/systemone 完整地址</span>
+          <input class="q-input q-input--sm" id="dbg-jev-url-inp" value="${esc(defaultTargetUrl)}" placeholder="http://10.x.x.x:8080/v1/systemone" style="font-family:var(--q-font-mono);" />
+        </div>
+
+        <div style="display:grid;grid-template-columns:1.05fr 1fr;gap:14px;align-items:stretch;">
+          <div class="ops-card" style="padding:14px;display:flex;flex-direction:column;gap:8px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;">
+              <span style="font-size:13px;font-weight:600;color:var(--q-text-1);">请求体（state + questions）</span>
+              <span class="q-subtle" style="font-size:11.5px;font-family:var(--q-font-mono);">POST application/json</span>
+            </div>
+            <textarea class="q-textarea" id="dbg-jev-payload" rows="16" style="font-family:var(--q-font-mono);font-size:12.5px;line-height:1.5;">${esc(initialJson)}</textarea>
+          </div>
+
+          <div class="ops-card" style="padding:14px;display:flex;flex-direction:column;gap:10px;" id="dbg-jev-output">
+            <div style="font-size:13px;font-weight:600;color:var(--q-text-1);">结构化评估结果（answers）</div>
+            <div class="q-subtle" style="padding:28px 12px;text-align:center;border:1px solid var(--q-line);border-radius:var(--q-r-md);">
+              点击右上角「执行概率评估」，右侧将直观呈现每个问题的概率分布与纯 JSON 输出。
+            </div>
+          </div>
+        </div>
+      </div>
+    `,
+    footerHtml: `<button type="button" class="q-btn q-btn--secondary q-btn--md" id="api-debug-close">关闭</button>`,
+    onMount: (root) => {
+      const closeBtn = root.querySelector('#api-debug-close');
+      if (closeBtn) closeBtn.onclick = closeDrawer;
+      const modeSel = root.querySelector('#dbg-jev-mode');
+      const urlWrap = root.querySelector('#dbg-jev-url-wrap');
+      const urlInp = root.querySelector('#dbg-jev-url-inp');
+      const payloadTa = root.querySelector('#dbg-jev-payload');
+      const outBox = root.querySelector('#dbg-jev-output');
+      const runBtn = root.querySelector('#dbg-jev-run-btn');
+
+      modeSel?.addEventListener('change', () => {
+        if (urlWrap) urlWrap.style.display = modeSel.value === 'proxy' ? 'flex' : 'none';
+      });
+      root.querySelectorAll('[data-jev-tpl]').forEach((btn) => {
+        btn.onclick = () => {
+          const tpl = JEV_TEMPLATES[btn.getAttribute('data-jev-tpl') || 'noul'];
+          if (tpl && payloadTa) {
+            payloadTa.value = JSON.stringify({ state: tpl.state, questions: tpl.questions }, null, 2);
+          }
+        };
+      });
+      if (!runBtn || !outBox || !payloadTa) return;
+
+      runBtn.onclick = async () => {
+        let parsed;
+        try {
+          parsed = JSON.parse(payloadTa.value || '{}');
+        } catch (err) {
+          toast(`请求体 JSON 格式错误：${err.message}`, 'danger');
+          return;
+        }
+        const mode = modeSel?.value || 'gateway';
+        runBtn.disabled = true;
+        runBtn.textContent = '评估中…';
+        let ok = false;
+        let ms = 0;
+        let resObj = {};
+        let errTxt = '';
+
+        if (mode === 'gateway') {
+          const t0 = performance.now();
+          try {
+            const resp = await fetch(`${BASE}/api/open/v1/decision/evaluate`, {
+              method: 'POST',
+              credentials: 'same-origin',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(parsed),
+            });
+            ms = Math.round(performance.now() - t0);
+            resObj = await resp.json().catch(() => ({}));
+            ok = resp.ok && !resObj.error;
+            if (!ok) errTxt = resObj.error || `HTTP ${resp.status}`;
+          } catch (err) {
+            errTxt = String(err?.message || err);
+          }
+        } else {
+          const targetUrl = String(urlInp?.value || '').trim();
+          if (!targetUrl) {
+            runBtn.disabled = false;
+            runBtn.textContent = '执行概率评估';
+            toast('请填写目标 /v1/systemone 地址', 'warn');
+            return;
+          }
+          const r = await api('/admin/api-client/proxy', {
+            method: 'POST',
+            body: { service_id: service?.id || 'decision', method: 'POST', url: targetUrl, body: parsed },
+          });
+          ms = Number(r.data?.ms || 0);
+          ok = Boolean(r.ok && r.data?.status_code >= 200 && r.data?.status_code < 400);
+          if (r.data?.body_json && typeof r.data.body_json === 'object') resObj = r.data.body_json;
+          else {
+            try {
+              resObj = JSON.parse(r.data?.body_text || '{}');
+            } catch {
+              resObj = { raw: r.data?.body_text || r.error || '' };
+            }
+          }
+          if (!ok) errTxt = resObj.error || r.error || `HTTP ${r.data?.status_code || r.status}`;
+        }
+
+        runBtn.disabled = false;
+        runBtn.textContent = '执行概率评估';
+        if (!ok) {
+          outBox.innerHTML = `
+            <div style="font-size:13px;font-weight:600;color:var(--q-text-1);">结构化评估结果</div>
+            <div class="q-notice" data-tone="danger"><div>${esc(errTxt)}</div></div>
+          `;
+          return;
+        }
+        const answers = resObj.answers && typeof resObj.answers === 'object' ? resObj.answers : resObj;
+        const cardsHtml = Object.entries(answers)
+          .map(([k, v]) => {
+            let pctText = '';
+            let probNum = null;
+            if (typeof v === 'number') {
+              probNum = Math.max(0, Math.min(1, v));
+              pctText = `${(probNum * 100).toFixed(1)}%`;
+            } else if (v && typeof v === 'object') {
+              if (typeof v.noul === 'number') {
+                probNum = Math.max(0, Math.min(1, v.noul));
+                pctText = `noul=${(probNum * 100).toFixed(1)}%`;
+              } else if (typeof v.score === 'number') {
+                probNum = Math.max(0, Math.min(1, v.score));
+                pctText = `score=${probNum.toFixed(3)}`;
+              } else if (v.choice) {
+                pctText = String(v.choice);
+                if (typeof v.confidence === 'number') probNum = Math.max(0, Math.min(1, v.confidence));
+              }
+            }
+            const barW = probNum !== null ? Math.round(probNum * 100) : 0;
+            return `
+              <div class="ops-card ops-card--subtle" style="padding:10px 12px;display:flex;flex-direction:column;gap:6px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                  <code style="font-size:12.5px;font-weight:600;">${esc(k)}</code>
+                  <span class="q-tag" data-tone="brand">${esc(pctText || JSON.stringify(v))}</span>
+                </div>
+                ${
+                  probNum !== null
+                    ? `<div style="height:6px;background:var(--q-surface-2);border-radius:999px;overflow:hidden;"><div style="height:100%;width:${barW}%;background:var(--q-brand);"></div></div>`
+                    : ''
+                }
+              </div>
+            `;
+          })
+          .join('');
+        outBox.innerHTML = `
+          <div style="display:flex;align-items:center;justify-content:space-between;">
+            <span style="font-size:13px;font-weight:600;color:var(--q-text-1);">结构化评估结果 (answers)</span>
+            <span class="q-tag" data-tone="ok">${esc(resObj.ms ?? ms)} ms</span>
+          </div>
+          ${cardsHtml || '<div class="q-subtle">已返回空结果</div>'}
+          <pre style="margin:0;flex:1;max-height:220px;overflow:auto;padding:10px;border-radius:var(--q-r-sm);background:var(--q-surface-0);border:1px solid var(--q-line);font-size:12px;font-family:var(--q-font-mono);">${esc(JSON.stringify(resObj, null, 2))}</pre>
+        `;
+      };
+    },
+  });
+}
+
+/**
+ * 晴衡原生单层 HTTP 服务发包调试抽屉（经受控代理 /admin/api-client/proxy 发送并自动代注存储密钥）。
+ */
+export function openHttpDebugDrawer({ title = '', service = null, serviceId = '', draftUrl = '' } = {}) {
+  const sid = String(service?.id || serviceId || '').trim();
+  const baseUrl = String(draftUrl || (Array.isArray(service?.urls) ? service.urls[0] : '') || '').trim();
+  const healthPath = String(service?.health_path || '/').trim() || '/';
+  const displayTitle = String(title || (service?.title ? `HTTP 服务调试 · ${service.title}` : `HTTP 服务调试 · ${sid}`)).trim();
+
+  openDrawer({
+    eyebrow: 'HTTP 在线调试台',
+    title: displayTitle,
+    size: 'l',
+    html: `
+      <div style="display:flex;flex-direction:column;gap:14px;" data-testid="ops-http-debug-drawer">
+        <div style="display:grid;grid-template-columns:120px 1fr auto;gap:8px;align-items:center;">
+          <select class="q-input" id="dbg-http-method">
+            ${['GET', 'POST', 'PUT', 'PATCH', 'DELETE']
+              .map((m) => `<option value="${m}">${m}</option>`)
+              .join('')}
+          </select>
+          <input class="q-input" id="dbg-http-url" value="${esc(baseUrl ? `${baseUrl.replace(/\/+$/, '')}${healthPath.startsWith('/') ? healthPath : '/' + healthPath}` : '')}" placeholder="输入完整测试 URL（自动注入该服务已存鉴权密钥与请求头）" style="font-family:var(--q-font-mono);" />
+          <button type="button" class="q-btn q-btn--primary q-btn--md" id="dbg-http-send-btn">发送请求</button>
+        </div>
+
+        <details class="ops-adv-fold" style="border:1px solid var(--q-line);border-radius:var(--q-r-md);padding:10px 12px;">
+          <summary style="cursor:pointer;font-size:13px;font-weight:600;color:var(--q-text-1);">追加调试请求头 / JSON 请求体</summary>
+          <div style="display:flex;flex-direction:column;gap:12px;padding-top:10px;">
+            <div class="q-field">
+              <span class="q-field__label">临时请求头（可选，与已保存密钥自动合并）</span>
+              <div id="dbg-http-hdrs"></div>
+            </div>
+            <div class="q-field">
+              <span class="q-field__label">JSON / 文本请求体（POST/PUT/PATCH 时发送）</span>
+              <textarea class="q-textarea" id="dbg-http-body" rows="5" placeholder='{"key": "value"}' style="font-family:var(--q-font-mono);font-size:12.5px;"></textarea>
+            </div>
+          </div>
+        </details>
+
+        <div id="dbg-http-result">
+          <div class="q-subtle" style="padding:18px;text-align:center;border:1px solid var(--q-line);border-radius:var(--q-r-md);">
+            点击「发送请求」后经平台代理安全发出，并在此展示状态码、耗时、响应头与响应体。
+          </div>
+        </div>
+      </div>
+    `,
+    footerHtml: `<button type="button" class="q-btn q-btn--secondary q-btn--md" id="api-debug-close">关闭</button>`,
+    onMount: (root) => {
+      const closeBtn = root.querySelector('#api-debug-close');
+      if (closeBtn) closeBtn.onclick = closeDrawer;
+      const hdrEditor = mountKvEditor(root.querySelector('#dbg-http-hdrs'), {}, {
+        keyLabel: 'Header',
+        valLabel: 'Value',
+        addLabel: '添加请求头',
+        emptyText: '暂无额外请求头',
+      });
+      const sendBtn = root.querySelector('#dbg-http-send-btn');
+      const resBox = root.querySelector('#dbg-http-result');
+      if (!sendBtn || !resBox) return;
+
+      sendBtn.onclick = async () => {
+        const method = String(root.querySelector('#dbg-http-method')?.value || 'GET').toUpperCase();
+        const url = String(root.querySelector('#dbg-http-url')?.value || '').trim();
+        const rawBody = String(root.querySelector('#dbg-http-body')?.value || '').trim();
+        if (!url) {
+          toast('请填写目标请求 URL', 'warn');
+          return;
+        }
+        let bodyPayload = undefined;
+        if (rawBody && !['GET', 'HEAD'].includes(method)) {
+          try {
+            bodyPayload = JSON.parse(rawBody);
+          } catch {
+            bodyPayload = rawBody;
+          }
+        }
+        sendBtn.disabled = true;
+        sendBtn.textContent = '发送中…';
+        const r = await api('/admin/api-client/proxy', {
+          method: 'POST',
+          body: {
+            ...(sid ? { service_id: sid } : {}),
+            method,
+            url,
+            headers: hdrEditor.getObject(),
+            ...(bodyPayload !== undefined ? { body: bodyPayload } : {}),
+          },
+        });
+        sendBtn.disabled = false;
+        sendBtn.textContent = '发送请求';
+        const d = r.data || {};
+        if (!r.ok) {
+          resBox.innerHTML = `<div class="q-notice" data-tone="danger"><div>${esc(d.error || r.error || '代理请求失败')}</div></div>`;
+          return;
+        }
+        const okStatus = Number(d.status_code || 0) >= 200 && Number(d.status_code || 0) < 400;
+        const bodyOut = d.body_json !== undefined ? JSON.stringify(d.body_json, null, 2) : String(d.body_text || '');
+        resBox.innerHTML = `
+          <div style="display:flex;flex-direction:column;gap:10px;">
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+              <span class="q-tag" data-tone="${okStatus ? 'ok' : 'danger'}">HTTP ${esc(d.status_code)}</span>
+              <span class="q-tag">耗时 ${esc(d.ms ?? 0)} ms</span>
+            </div>
+            <pre style="margin:0;max-height:320px;overflow:auto;padding:12px;border-radius:var(--q-r-md);background:var(--q-surface-0);border:1px solid var(--q-line);font-size:12.5px;font-family:var(--q-font-mono);white-space:pre-wrap;">${esc(bodyOut || '(空响应体)')}</pre>
+          </div>
+        `;
+      };
+    },
+  });
+}
+
+/**
+ * 统一调试入口分发：按资源形态拉起对应的晴衡原生单层调试抽屉（零套娃 iframe）。
+ */
+export function openApiDebuggerDrawer({ title = '', serviceId = '', modelNodeId = '', service = null, node = null, kind = '', draftUrl = '' } = {}) {
+  const sid = String(service?.id || serviceId || '').trim();
+  const nid = String(node?.id || modelNodeId || '').trim();
+  if (kind === 'model' || nid) {
+    return openModelDebugDrawer({ title, modelNodeId: nid, node });
+  }
+  if (kind === 'jev' || sid === 'decision') {
+    return openJevDebugDrawer({ title: title || 'System-One (Jev) 在线评估调试', service, draftUrl });
+  }
+  return openHttpDebugDrawer({ title, service, serviceId: sid, draftUrl });
 }
 
 export function openDrawer({ eyebrow = '', title, size = 'm', html = '', footerHtml = '', onMount }) {
@@ -1575,70 +1989,112 @@ export function openGlobalHealthDrawer() {
 }
 
 const PANELS = {
-  overview: { title: '数据看板', render: renderOverview },
-  operations: { title: '运营管控', render: renderOperations },
-  monitoring: { title: '运维监控', render: renderMonitoring },
-  foundation: { title: '基础管控', render: renderFoundation },
+  overview: { title: '运行总览', render: renderOverview },
+  resources: { title: '服务与模型', render: renderExternal },
+  orchestration: { title: '路由与编排', render: renderModels },
+  catalog: {
+    title: '能力目录',
+    render: (view, tools, opts = {}) => renderCatalog(view, tools, { excludeMirrors: true, ...opts }),
+  },
+  users: { title: '人员与权限', render: renderUsers },
+  audit: { title: '操作审计', render: renderAudit },
+  infra: { title: '运维与安全', render: renderMonitoring },
 };
 
 const LEGACY_PANEL_MAP = {
-  users: { panel: 'foundation', opts: { section: 'users', tab: 'list' } },
-  quotas: { panel: 'foundation', opts: { section: 'users', tab: 'quotas' } },
-  mirrors: { panel: 'foundation', opts: { section: 'mirrors' } },
-  catalog: { panel: 'operations', opts: { section: 'catalog' } },
-  models: { panel: 'operations', opts: { section: 'models' } },
-  external: { panel: 'operations', opts: { section: 'services' } },
-  services: { panel: 'operations', opts: { section: 'services' } },
-  feedback: { panel: 'monitoring', opts: { section: 'feedback' } },
-  logs: { panel: 'monitoring', opts: { section: 'logs' } },
-  governance: { panel: 'monitoring', opts: { section: 'logs' } },
-  security: { panel: 'monitoring', opts: { section: 'security' } },
-  audit: { panel: 'monitoring', opts: { section: 'audit' } },
+  users: { panel: 'users', opts: { tab: 'list' } },
+  quotas: { panel: 'users', opts: { tab: 'quotas' } },
+  mirrors: { panel: 'infra', opts: { section: 'mirrors' } },
+  catalog: { panel: 'catalog', opts: {} },
+  models: { panel: 'orchestration', opts: {} },
+  external: { panel: 'resources', opts: {} },
+  services: { panel: 'resources', opts: {} },
+  feedback: { panel: 'infra', opts: { section: 'feedback' } },
+  logs: { panel: 'infra', opts: { section: 'logs' } },
+  diagnostics: { panel: 'infra', opts: { section: 'logs' } },
+  governance: { panel: 'infra', opts: { section: 'logs' } },
+  security: { panel: 'infra', opts: { section: 'security' } },
+  audit: { panel: 'audit', opts: {} },
 };
 
 const SUB_ROUTE_MAP = {
-  'operations/catalog': { panel: 'operations', opts: { section: 'catalog' } },
-  'operations/external': { panel: 'operations', opts: { section: 'services' } },
-  'operations/services': { panel: 'operations', opts: { section: 'services' } },
-  'operations/models': { panel: 'operations', opts: { section: 'models' } },
-  'monitoring/feedback': { panel: 'monitoring', opts: { section: 'feedback' } },
-  'monitoring/logs': { panel: 'monitoring', opts: { section: 'logs' } },
-  'monitoring/security': { panel: 'monitoring', opts: { section: 'security' } },
-  'monitoring/audit': { panel: 'monitoring', opts: { section: 'audit' } },
-  'foundation/users': { panel: 'foundation', opts: { section: 'users', tab: 'list' } },
-  'foundation/quotas': { panel: 'foundation', opts: { section: 'users', tab: 'quotas' } },
-  'foundation/mirrors': { panel: 'foundation', opts: { section: 'mirrors' } },
+  'operations/catalog': { panel: 'catalog', opts: {} },
+  'operations/external': { panel: 'resources', opts: {} },
+  'operations/services': { panel: 'resources', opts: {} },
+  'operations/models': { panel: 'orchestration', opts: {} },
+  'monitoring/feedback': { panel: 'infra', opts: { section: 'feedback' } },
+  'monitoring/logs': { panel: 'infra', opts: { section: 'logs' } },
+  'monitoring/security': { panel: 'infra', opts: { section: 'security' } },
+  'monitoring/mirrors': { panel: 'infra', opts: { section: 'mirrors' } },
+  'monitoring/audit': { panel: 'audit', opts: {} },
+  'foundation/users': { panel: 'users', opts: { tab: 'list' } },
+  'foundation/quotas': { panel: 'users', opts: { tab: 'quotas' } },
+  'foundation/mirrors': { panel: 'infra', opts: { section: 'mirrors' } },
+  'infra/feedback': { panel: 'infra', opts: { section: 'feedback' } },
+  'infra/logs': { panel: 'infra', opts: { section: 'logs' } },
+  'infra/diagnostics': { panel: 'infra', opts: { section: 'logs' } },
+  'infra/security': { panel: 'infra', opts: { section: 'security' } },
+  'infra/mirrors': { panel: 'infra', opts: { section: 'mirrors' } },
+  'users/list': { panel: 'users', opts: { tab: 'list' } },
+  'users/by_capability': { panel: 'users', opts: { tab: 'by_capability' } },
+  'users/quotas': { panel: 'users', opts: { tab: 'quotas' } },
 };
 
 function buildCanonicalHashPath(key, opts = {}) {
-  if (key === 'operations') {
-    const sec = opts.section || 'catalog';
-    if (sec === 'models') return 'operations/models';
-    if (sec === 'services' || sec === 'external') return 'operations/external';
-    return 'operations/catalog';
+  if (key === 'resources' || key === 'orchestration' || key === 'catalog') {
+    const tab = String(opts.tab || '').trim();
+    return tab && tab !== 'all' ? `${key}/${tab}` : key;
   }
-  if (key === 'monitoring') {
-    const sec = opts.section || opts.tab || 'feedback';
-    if (sec === 'audit' || sec === 'security' || sec === 'logs' || sec === 'feedback') {
-      return `monitoring/${sec}`;
-    }
-    return 'monitoring/feedback';
+  if (key === 'users') {
+    const tab = String(opts.tab || '').trim();
+    if (tab === 'quotas' || tab === 'by_capability') return `users/${tab}`;
+    return 'users';
   }
-  if (key === 'foundation') {
-    if (opts.section === 'mirrors') return 'foundation/mirrors';
-    if (opts.tab === 'quotas' || opts.section === 'quotas') return 'foundation/quotas';
-    return 'foundation/users';
+  if (key === 'infra') {
+    const sec = String(opts.section || opts.tab || 'feedback').trim();
+    if (sec === 'logs' || sec === 'security' || sec === 'mirrors') return `infra/${sec}`;
+    return 'infra';
   }
+  if (key === 'audit') return 'audit';
   return 'overview';
 }
 
 function resolvePanelTarget(panelKey, opts = {}) {
   const cleanKey = String(panelKey || '').trim().replace(/^#+/, '').replace(/^\/+|\/+$/g, '');
+  if (cleanKey === 'operations') {
+    const sec = String(opts.section || 'catalog').trim();
+    if (sec === 'models' || sec === 'orchestration') return { key: 'orchestration', mergedOpts: { ...opts } };
+    if (sec === 'services' || sec === 'external' || sec === 'resources') return { key: 'resources', mergedOpts: { ...opts } };
+    return { key: 'catalog', mergedOpts: { ...opts } };
+  }
+  if (cleanKey === 'foundation') {
+    const sec = String(opts.section || opts.tab || 'users').trim();
+    if (sec === 'mirrors') return { key: 'infra', mergedOpts: { ...opts, section: 'mirrors' } };
+    if (sec === 'quotas') return { key: 'users', mergedOpts: { ...opts, tab: 'quotas' } };
+    return { key: 'users', mergedOpts: { tab: 'list', ...opts } };
+  }
+  if (cleanKey === 'monitoring') {
+    const sec = String(opts.section || opts.tab || 'feedback').trim();
+    if (sec === 'audit') return { key: 'audit', mergedOpts: { ...opts } };
+    return { key: 'infra', mergedOpts: { ...opts, section: sec } };
+  }
   if (SUB_ROUTE_MAP[cleanKey]) {
     return {
       key: SUB_ROUTE_MAP[cleanKey].panel,
       mergedOpts: { ...SUB_ROUTE_MAP[cleanKey].opts, ...opts },
     };
+  }
+  const slashIdx = cleanKey.indexOf('/');
+  if (slashIdx > 0) {
+    const head = cleanKey.slice(0, slashIdx);
+    const tail = cleanKey.slice(slashIdx + 1);
+    if (PANELS[head]) {
+      const merged = head === 'infra' ? { section: tail, ...opts } : { tab: tail, ...opts };
+      return { key: head, mergedOpts: merged };
+    }
+  }
+  if (PANELS[cleanKey]) {
+    return { key: cleanKey, mergedOpts: opts };
   }
   if (LEGACY_PANEL_MAP[cleanKey]) {
     return {
@@ -1647,7 +2103,7 @@ function resolvePanelTarget(panelKey, opts = {}) {
     };
   }
   return {
-    key: PANELS[cleanKey] ? cleanKey : 'overview',
+    key: 'overview',
     mergedOpts: opts,
   };
 }

@@ -550,7 +550,7 @@ def test_open_gateway_categories_streaming_decision_diarize_subjects_and_async_a
     assert r_dec_oai.json()["adapter"] == "openai_structured"
     assert r_dec_oai.json()["answers"]["need_thinking"] == pytest.approx(0.94)
 
-    # 5. 两档模型路由：thinking_dialect 注入 + auto_thinking_upgrade 将复杂 dsh-fast 自动升档为 dsh-default
+    # 5. 两档模型路由：标准 reasoning_effort 注入 + auto_thinking_upgrade 将复杂 dsh-fast 自动升档为 dsh-default
     from app.foundation import ConfigStore
 
     ConfigStore(main_mod.engine).set("admin", "auto_thinking_upgrade", "1")
@@ -562,7 +562,7 @@ def test_open_gateway_categories_streaming_decision_diarize_subjects_and_async_a
             "name": "DeepSeek-R1 内网节点",
             "upstream": "openai/deepseek-r1",
             "api_base": "http://llm-think:8000/v1",
-            "thinking_dialect": "deepseek_glm",
+            "protocol": "deepseek",
         },
     )
     tc.post(
@@ -586,7 +586,7 @@ def test_open_gateway_categories_streaming_decision_diarize_subjects_and_async_a
     assert r_chat.status_code == 200
     assert r_chat.headers.get("x-dsh-upgraded-model") == "dsh-default"
     assert llm_bodies[-1]["model"] == "dsh-default"
-    assert llm_bodies[-1].get("thinking") == {"type": "enabled"}
+    assert llm_bodies[-1].get("reasoning_effort") == "high"
 
     # 6. speech/diarize 与 directory/presets + directory/skills + library/* 防隐藏路径越界
     assert (

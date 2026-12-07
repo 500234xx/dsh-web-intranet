@@ -594,9 +594,9 @@ def test_candidate_model_direct_probe_and_batch_model_pool_api(fast_boot_app, mo
             "headers": {"X-Vendor-Secret": "hdr-secret-999"},
             "weight": 4,
             "models": [
-                {"upstream": "Qwen/Qwen3-32B", "thinking_dialect": "auto"},
+                {"upstream": "Qwen/Qwen3-32B", "protocol": "openai", "auth_mode": "custom_headers"},
                 {"upstream": "Qwen/Qwen3-32B", "name": "Qwen3 备用实例", "weight": 2},
-                {"id": "cand-deepseek-v3", "upstream": "deepseek-ai/DeepSeek-V3", "thinking_dialect": "auto"},
+                {"id": "cand-deepseek-v3", "upstream": "deepseek-ai/DeepSeek-V3", "protocol": "deepseek"},
             ],
         },
     )
@@ -612,8 +612,9 @@ def test_candidate_model_direct_probe_and_batch_model_pool_api(fast_boot_app, mo
     assert ids[0] == "qwen-qwen3-32b"
     assert ids[1] != ids[0] and ids[1].startswith("qwen3")
     assert ids[2] == "cand-deepseek-v3"
-    assert bdata["models"][0]["thinking_dialect"] == "qwen3_vllm"
-    assert bdata["models"][2]["thinking_dialect"] == "deepseek_glm"
+    assert bdata["models"][0]["protocol"] == "openai"
+    assert bdata["models"][0]["auth_mode"] == "custom_headers"
+    assert bdata["models"][2]["protocol"] == "deepseek"
     assert bdata["models"][0]["has_api_key"] is True
     assert bdata["models"][0]["headers"] == {"X-Vendor-Secret": "******"}
 
