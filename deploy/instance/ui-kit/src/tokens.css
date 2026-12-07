@@ -156,6 +156,7 @@ body,
   --q-danger-bg: var(--q-danger-subtle);
   --q-brand-ink: var(--q-text-on-brand);
   --q-shadow-card: var(--q-shadow-pop);
+  --q-shadow-md: var(--q-shadow-pop);
   --q-fs-title-lg: var(--q-fs-headline);
   --q-lh-title-lg: 28px;
   --q-lh-title-sm: 22px;

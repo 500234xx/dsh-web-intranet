@@ -898,12 +898,13 @@ def test_plugins_manifest_seed_purge_and_market_index_filtering(tmp_path, monkey
         rem_enables = [r.item for r in conn.execute(text("SELECT item FROM user_enables")).all()]
     assert not (set(rem_enables) & retired)
 
-    # 1 位按需开启扩展研发助手 + 12 项内置通用技能 + 4 款官方本地 MCP 连接器 + plugins-manifest.json 全部 14 款纯离线插件准确播种
+    # 1 名全员默认「通用助手」+ 1 名按需开启「扩展开发助手」+ 12 项内置通用技能 + 4 款官方本地 MCP 连接器 + plugins-manifest.json 全部 14 款纯离线插件准确播种
     presets = [r for r in all_items.values() if r["category"] == "preset"]
     skills = [r for r in all_items.values() if r["category"] == "skill"]
     mcps = [r for r in all_items.values() if r["category"] == "mcp"]
     plugins = [r for r in all_items.values() if r["category"] == "plugin"]
-    assert len(presets) == 1
+    assert len(presets) == 2
+    assert any(p["item"] == "preset-standard" and p["default_enabled"] is True for p in presets)
     assert any(p["item"] == "preset-cordis" and p["default_enabled"] is False for p in presets)
     assert {s["item"] for s in skills} == {
         "skill-platform-help",
@@ -941,16 +942,16 @@ def test_plugins_manifest_seed_purge_and_market_index_filtering(tmp_path, monkey
 
     for must_on, ver in (
         ("dsh-univer-office", "0.6.2"),
-        ("dsh-sgcc-sso-auth", "1.0.0"),
         ("dsh-md-plus", "0.6.2"),
         ("dsh-genui", "0.3.4"),
         ("dsh-message-rewind", "1.4.1"),
         ("@showin2333/dsh-plugin-share-image", "1.1.3"),
-        ("meow-memory", "0.33.4"),
     ):
         assert all_items[must_on]["default_enabled"] is True
         assert all_items[must_on]["version"] == ver
     for opt_market, ver in (
+        ("meow-memory", "0.33.4"),
+        ("dsh-sgcc-sso-auth", "1.0.0"),
         ("gongwen-skill", "2.17.0"),
         ("dsh-mask", "0.2.29"),
     ):
@@ -1818,8 +1819,8 @@ def test_builtin_presets_hygiene_and_tgz_ops_hardening(v2_env, monkeypatch):
     import httpx
     from app.catalog import BUILTIN_DIGITAL_EMPLOYEES, split_tgz_frontend_and_service
 
-    # 1. 内置扩展研发助手严禁出现 /home/dsh 等底层容器路径或已退役能力引用
-    assert len(BUILTIN_DIGITAL_EMPLOYEES) == 1
+    # 1. 内置「通用助手」与按需「扩展开发助手」严禁出现 /home/dsh 等底层容器路径或已退役能力引用
+    assert len(BUILTIN_DIGITAL_EMPLOYEES) == 2
     valid_mcp_ids = {"platform", "mcp-pdf", "mcp-sqlite", "mcp-fetch", "mcp-time"}
     valid_skill_ids = {
         "skill-platform-help",

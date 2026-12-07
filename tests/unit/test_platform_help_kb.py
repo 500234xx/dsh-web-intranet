@@ -157,9 +157,9 @@ def test_skill_platform_help_seeded_default_enabled_and_guide_preset_retired(hel
     client: TestClient = help_env["client"]
     catalog: CatalogStore = help_env["catalog"]
 
-    assert len(BUILTIN_DIGITAL_EMPLOYEES) == 1
-    assert sum(1 for e in BUILTIN_DIGITAL_EMPLOYEES if e.get("default_enabled", True)) == 0
-    assert BUILTIN_DIGITAL_EMPLOYEES[0]["item"] == "preset-cordis"
+    assert len(BUILTIN_DIGITAL_EMPLOYEES) == 2
+    assert sum(1 for e in BUILTIN_DIGITAL_EMPLOYEES if e.get("default_enabled", True)) == 1
+    assert {e["item"] for e in BUILTIN_DIGITAL_EMPLOYEES} == {"preset-standard", "preset-cordis"}
     assert [m["item"] for m in BUILTIN_GENERAL_MCPS] == ["mcp-pdf", "mcp-sqlite", "mcp-fetch", "mcp-time"]
     assert [s["item"] for s in BUILTIN_GENERAL_SKILLS] == [
         HELP_SKILL_ID,

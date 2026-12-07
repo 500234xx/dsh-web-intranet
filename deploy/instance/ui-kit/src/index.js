@@ -41,6 +41,7 @@ export {
   SearchInput,
   Textarea,
   Field,
+  HelpTip,
   Combobox,
   PersonPicker,
   DropdownMenu,

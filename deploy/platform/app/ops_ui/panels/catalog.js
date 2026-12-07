@@ -1,6 +1,7 @@
 import {
   api,
   bindChineseFilePicker,
+  bindLiveSearchInput,
   closeDrawer,
   closeModal,
   confirmModal,
@@ -9,6 +10,9 @@ import {
   fmtBytes,
   fmtDateTime,
   fmtTime,
+  helpTip,
+  mountKvEditor,
+  mountListEditor,
   openDrawer,
   openModal,
   openOneTimeTokenModal,
@@ -57,7 +61,7 @@ function catLabel(cat) {
   if (cat === 'app') return '业务应用';
   if (cat === 'preset') return '数字员工';
   if (cat === 'skill') return '技能';
-  if (cat === 'mcp') return '扩展工具连接器';
+  if (cat === 'mcp') return '服务连接器';
   if (cat === 'plugin') return '工作台插件';
   return '能力';
 }
@@ -311,6 +315,11 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
     const isMcp = category === 'mcp';
     const spec = (editItem && editItem.spec) || {};
     const p = spec.preset && typeof spec.preset === 'object' ? { ...spec, ...spec.preset } : spec;
+    const isSystemAssistant = Boolean(
+      isPreset && editItem && (editItem.item === 'preset-standard' || p.presetId === 'standard' || p.systemAgent),
+    );
+    const isNativePreset = Boolean(isPreset && editItem && editItem.source_kind === 'app_bundle');
+    const sysPromptOptional = isSystemAssistant || isNativePreset;
     const mcpSpec = spec.mcp && typeof spec.mcp === 'object' ? spec.mcp : {};
     const isStdioMcp = isMcp && mcpSpec.transport === 'stdio';
 
@@ -318,10 +327,10 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
     let selectedMcps = new Set(
       (Array.isArray(p.mcps) ? p.mcps : []).filter((id) => id && id !== 'platform'),
     );
-    let visMode = editItem && editItem.visibility_mode !== 'public' ? 'assigned' : 'public';
+    let visMode = isSystemAssistant ? 'public' : (editItem && editItem.visibility_mode !== 'public' ? 'assigned' : 'public');
     let selectedUserSet = new Set((editItem && editItem.usernames) || []);
     let selectedUsers = ((editItem && editItem.usernames) || []).join(', ');
-    let defEnabled = editItem ? Boolean(editItem.default_enabled) : !isMcp;
+    let defEnabled = isSystemAssistant ? true : (editItem ? Boolean(editItem.default_enabled) : !isMcp);
     let pwEnabled = Boolean(p.playwright);
     let ptcEnabled = Boolean((editItem && editItem.ptc_enabled) || p.ptc_enabled);
     let ownerDept = String((editItem && editItem.owner_dept) || '');
@@ -334,16 +343,14 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
 
     const existingHeadersObj =
       mcpSpec.headers && typeof mcpSpec.headers === 'object' ? mcpSpec.headers : {};
-    let headerRows = Object.entries(existingHeadersObj).map(([k, v]) => ({
-      key: k,
-      val: v === '******' ? '' : String(v || ''),
-      masked: v === '******',
-    }));
-    if (!headerRows.length && isMcp && !isStdioMcp && !editItem) {
-      headerRows = [{ key: 'Authorization', val: '', masked: false }];
-    }
+    const initialHeadersObj =
+      Object.keys(existingHeadersObj).length || !isMcp || isStdioMcp || editItem
+        ? existingHeadersObj
+        : { Authorization: '' };
 
-    const starterLines = Array.isArray(p.starterPrompts) ? p.starterPrompts.join('\n') : '';
+    const initStarterPrompts = Array.isArray(p.starterPrompts)
+      ? p.starterPrompts.map((s) => String(s || '').trim()).filter(Boolean)
+      : [];
     const rawSkillMd =
       typeof spec.skill_md === 'string' ? spec.skill_md.replace(/^---[\s\S]*?---\s*/, '').trim() : '';
 
@@ -366,32 +373,41 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
           .join(' ')
       : '';
 
+    let starterEditor = null;
+    let mcpHdrEditor = null;
+
     openDrawer({
       eyebrow: isPreset
-        ? '数字员工插件 · 在线配置'
+        ? '数字员工 · 在线配置'
         : isSkill
-          ? '技能插件 · 在线配置（纯规范 / 模板资料 / 复合脚本）'
-          : '扩展工具连接器 · 在线配置',
+          ? '技能 · 在线配置'
+          : '服务连接器 · 在线配置',
       title: editItem
         ? `编辑「${editItem.title}」`
         : isPreset
           ? '新建官方数字员工'
           : isSkill
             ? '新建技能'
-            : '新建扩展工具连接器',
+            : '新建服务连接器',
       size: 'm',
       html: `
         <form id="visual-catalog-form" style="display:flex;flex-direction:column;gap:16px;">
           ${
             isPreset
               ? `
+            ${
+              isSystemAssistant
+                ? ''
+                : `
             <div class="ops-card ops-card--subtle" style="padding:14px 16px;gap:10px;">
-              <div style="font-size:13px;font-weight:600;">一句话智能生成岗位配置</div>
+              <div style="font-size:13px;font-weight:600;">一句话智能生成岗位配置${helpTip('输入岗位需求一句话即可自动草拟头像、简介、开场提问、职责规范及推荐技能。')}</div>
               <div style="display:flex;gap:8px;">
-                <input class="q-input" id="vis-ai-idea" placeholder="例如：帮我做一个每周核对机房巡检表并生成隐患通报的专员" />
+                <input class="q-input" id="vis-ai-idea" placeholder="例如：每周核对巡检表并生成通报的专员" />
                 <button type="button" class="q-btn q-btn--secondary q-btn--md" id="vis-ai-draft-btn">智能生成</button>
               </div>
             </div>
+            `
+            }
             <div style="display:grid;grid-template-columns:96px minmax(0,1fr) minmax(0,1fr);gap:12px;">
               <div class="q-field">
                 <label class="q-field__label">单字头像</label>
@@ -399,11 +415,11 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
               </div>
               <div class="q-field">
                 <label class="q-field__label">数字员工名称</label>
-                <input class="q-input" name="title" value="${esc(editItem ? editItem.title : '')}" placeholder="例如：安监通报拟稿专员" required />
+                <input class="q-input" name="title" value="${esc(editItem ? editItem.title : '')}" placeholder="例如：安全通报拟稿专员" required />
               </div>
               <div class="q-field">
                 <label class="q-field__label">职责头衔</label>
-                <input class="q-input" name="roleTitle" value="${esc(p.roleTitle || '业务协作 · 专项助手')}" placeholder="例如：安全管理 · 隐患通报" />
+                <input class="q-input" name="roleTitle" value="${esc(p.roleTitle || '业务协作 · 专项助手')}" placeholder="例如：日常协作 · 综合助手" />
               </div>
             </div>
           `
@@ -416,24 +432,24 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
           }
 
           <div class="q-field">
-            <label class="q-field__label">适用场景简介（员工在首页与工具箱看到的说明）</label>
-            <input class="q-input" name="description" value="${esc(editItem ? editItem.description : '')}" placeholder="用平实易懂的一句话说明能帮员工解决什么日常任务" required />
+            <label class="q-field__label">适用场景简介${helpTip('员工在工作台首页与工具箱看到的一句话说明。')}</label>
+            <input class="q-input" name="description" value="${esc(editItem ? editItem.description : '')}" placeholder="用平实的一句话说明能帮员工解决什么任务" required />
           </div>
 
           ${
             isPreset
               ? `
             <div class="q-field">
-              <label class="q-field__label">典型开场示例（每行一条，建议填写 3 条日常可直接点击的提问）</label>
-              <textarea class="q-textarea" name="starterPrompts" style="min-height:84px;" placeholder="例如：\n起草一份冬季办公场所用电安全检查通知\n把下面的巡检记录整理成隐患整改清单表\n汇总本月各部门安全检查完成情况">${esc(starterLines)}</textarea>
+              <label class="q-field__label">典型开场提问${helpTip('空白新会话输入框下方展示的可点击推荐提问胶囊，建议 3~5 条，支持上下调序。')}</label>
+              <div id="vis-starter-prompts-table"></div>
             </div>
             <div class="q-field">
-              <label class="q-field__label">岗位职责与输出准则</label>
-              <textarea class="q-textarea" name="systemPrompt" style="min-height:150px;" placeholder="分条写明岗位目标、排版格式要求与数据核对边界…" required>${esc(p.systemPrompt || '')}</textarea>
+              <label class="q-field__label">岗位职责与输出准则${helpTip(sysPromptOptional ? '留空时沿用系统默认基线准则；填写后将作为附加角色指令即时生效。' : '写明岗位目标、排版格式要求与数据核对边界。')}</label>
+              <textarea class="q-textarea" name="systemPrompt" style="min-height:140px;" placeholder="${sysPromptOptional ? '可选：填写附加角色指令（留空则使用默认基线）…' : '分条写明岗位目标、排版格式要求与数据核对边界…'}" ${sysPromptOptional ? '' : 'required'}>${esc(p.systemPrompt || '')}</textarea>
             </div>
             <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;">
               <div class="q-field">
-                <label class="q-field__label">关联技能（按需勾选，随专员自动挂载）</label>
+                <label class="q-field__label">关联技能${helpTip('随该数字员工默认自动挂载的技能。')}</label>
                 <div class="ops-org-list" style="max-height:150px;">
                   ${
                     candidateSkills.length
@@ -452,7 +468,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                 </div>
               </div>
               <div class="q-field">
-                <label class="q-field__label">关联扩展工具连接器（按需勾选）</label>
+                <label class="q-field__label">关联服务连接器${helpTip('随该数字员工默认挂载的外部服务工具连接器。')}</label>
                 <div class="ops-org-list" style="max-height:150px;">
                   ${
                     candidateMcps.length
@@ -472,17 +488,11 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
               </div>
             </div>
             <label style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid var(--q-line);border-radius:var(--q-r-md);cursor:pointer;">
-              <div>
-                <div style="font-size:13.5px;font-weight:500;">默认开启网页操作能力</div>
-                <div class="q-subtle">开启后可直接打开内外部网页抓取信息，遇到登录页自动暂停由本人亲手登录</div>
-              </div>
+              <span style="font-size:13.5px;font-weight:500;">默认开启网页操作能力${helpTip('开启后可直接打开受控网页抓取信息，遇到登录页自动暂停由员工亲手登录。')}</span>
               <input type="checkbox" id="vis-pw-check" ${pwEnabled ? 'checked' : ''} />
             </label>
             <label style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid var(--q-line);border-radius:var(--q-r-md);cursor:pointer;">
-              <div>
-                <div style="font-size:13.5px;font-weight:500;">开启并发工具加速（批量工具编排）</div>
-                <div class="q-subtle">允许该数字员工在单轮沙箱脚本内批量编排多步工具调用，提升复杂查表与审校效率</div>
-              </div>
+              <span style="font-size:13.5px;font-weight:500;">开启多工具并行加速${helpTip('允许在单轮沙箱内并行编排多步工具调用，提升复杂查表与批量核验效率。')}</span>
               <input type="checkbox" id="vis-ptc-check" ${ptcEnabled ? 'checked' : ''} />
             </label>
           `
@@ -490,10 +500,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                 ? `
             <div class="ops-card ops-card--subtle" style="padding:12px 14px;gap:8px;">
               <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
-                <div>
-                  <div style="font-size:13px;font-weight:600;">导入多形态技能包（可选 · 支持 .md / .zip / .tgz）</div>
-                  <div class="q-subtle">兼容三类标准技能：① 纯规范文档（单文件 SKILL.md）；② 制度参考与模板包（含 references/、templates/、assets/）；③ 复合脚本包（含 scripts/*）</div>
-                </div>
+                <div style="font-size:13px;font-weight:600;">导入技能包 (.md / .zip / .tgz)${helpTip('支持纯规范 SKILL.md、含 references/templates/assets 的模板包，或含 scripts/ 的复合脚本包。')}</div>
                 <label class="q-btn q-btn--secondary q-btn--sm" style="cursor:pointer;">
                   <span id="vis-skill-zip-label">选择技能包文件</span>
                   <input type="file" accept=".md,.zip,.tgz,.tar.gz" id="vis-skill-zip-inp" style="display:none;" />
@@ -503,7 +510,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                 existingFiles.length
                   ? `
                 <div id="vis-existing-files-box" style="padding-top:6px;border-top:1px solid var(--q-line);display:flex;flex-direction:column;gap:4px;">
-                  <div class="q-subtle">当前已随包托管的附属资源/模板/脚本（${existingFiles.length} 个，取消勾选可移除）：</div>
+                  <div class="q-subtle">已托管附属文件（${existingFiles.length} 个，取消勾选可移除）：</div>
                   <div style="display:flex;flex-wrap:wrap;gap:8px;">
                     ${existingFiles
                       .map(
@@ -522,40 +529,33 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
               }
             </div>
             <div class="q-field">
-              <label class="q-field__label">技能规范正文（SKILL.md，纯规范技能可直接在此编写；若已选压缩包可留空自动解析）</label>
-              <textarea class="q-textarea" name="skill_md" style="min-height:200px;" placeholder="编写作业流程标准、行文审校清单、参考资料（references/*）阅读指引或附属脚本（scripts/*）调用说明…">${esc(rawSkillMd)}</textarea>
+              <label class="q-field__label">技能规范正文 (SKILL.md)${helpTip('纯规范技能可直接在此编写；若已选择压缩包可留空由系统自动提取。')}</label>
+              <textarea class="q-textarea" name="skill_md" style="min-height:200px;" placeholder="编写作业标准、审校清单、参考资料或附属脚本调用说明…">${esc(rawSkillMd)}</textarea>
             </div>
           `
                 : isStdioMcp
                   ? `
             <div class="ops-card ops-card--subtle" style="padding:12px 14px;gap:6px;">
               <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-                <span style="font-size:13px;font-weight:600;">本地标准进程连接器（stdio）</span>
+                <span style="font-size:13px;font-weight:600;">本地进程连接器 (stdio)</span>
                 <span class="q-tag">实例沙箱内运行</span>
               </div>
-              <div class="q-subtle">底层启动命令（只读保护，修改命令请通过导入标准包 .tgz 升级）：</div>
               <code style="font-size:12px;padding:6px 8px;border-radius:var(--q-r-sm);background:var(--q-surface-0);border:1px solid var(--q-line);word-break:break-all;">${esc(stdioCmdLine)}</code>
             </div>
           `
                   : `
             <div class="ops-card ops-card--subtle" style="padding:14px 16px;gap:12px;">
               <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-                <div>
-                  <div style="font-size:13px;font-weight:600;">远程 HTTP 协议连接配置（Streamable-HTTP）</div>
-                  <div class="q-subtle">接入内网或受控白名单内的标准 MCP 工具服务；若需部署自带容器的一体包，请点击顶栏「导入标准包 (.tgz)」</div>
-                </div>
+                <div style="font-size:13px;font-weight:600;">远程 HTTP 连接配置${helpTip('接入内网或白名单内的标准工具服务；自带容器的一体包请使用「导入标准包 (.tgz)」。')}</div>
                 <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="vis-mcp-test-btn">一键测试连通并预览工具</button>
               </div>
               <div class="q-field">
-                <label class="q-field__label">服务连接地址（URL）</label>
+                <label class="q-field__label">服务连接地址 (URL)</label>
                 <input class="q-input" name="mcpUrl" id="vis-mcp-url" value="${esc(mcpSpec.url || '')}" placeholder="例如：http://10.20.30.50:8080/mcp" required />
               </div>
               <div class="q-field">
-                <div style="display:flex;align-items:center;justify-content:space-between;">
-                  <label class="q-field__label">鉴权请求头（可选 · 密钥单向掩码存储不回显）</label>
-                  <button type="button" class="q-btn q-btn--ghost q-btn--sm" id="vis-mcp-add-hdr">+ 添加请求头</button>
-                </div>
-                <div id="vis-mcp-headers-list" style="display:flex;flex-direction:column;gap:8px;"></div>
+                <label class="q-field__label">鉴权请求头${helpTip('密钥单向掩码存储，留空或保持 ****** 即沿用已存密钥。')}</label>
+                <div id="vis-mcp-headers-list"></div>
               </div>
               <div id="vis-mcp-test-result" hidden></div>
             </div>
@@ -563,16 +563,20 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
           }
 
           <div class="q-field" style="padding-top:8px;border-top:1px solid var(--q-line);">
-            <label class="q-field__label">可见范围（以用户为中心授权）</label>
+            <label class="q-field__label">可见范围${helpTip('控制全员可见或仅限指定人员可见；系统主助手固定对全体准入成员可见。')}</label>
             <div class="q-seg" role="group" id="vis-scope-seg">
-              <button type="button" class="q-seg__item" aria-pressed="${visMode === 'public'}" data-vmode="public">全员公开 (public)</button>
-              <button type="button" class="q-seg__item" aria-pressed="${visMode === 'assigned'}" data-vmode="assigned">指定人员 (assigned)</button>
+              <button type="button" class="q-seg__item" aria-pressed="${visMode === 'public'}" data-vmode="public">默认公开 (public)</button>
+              ${
+                isSystemAssistant
+                  ? ''
+                  : `<button type="button" class="q-seg__item" aria-pressed="${visMode === 'assigned'}" data-vmode="assigned">指定人员 (assigned)</button>`
+              }
             </div>
           </div>
 
-          <div id="vis-users-box" ${visMode === 'assigned' ? '' : 'hidden'}>
+          <div id="vis-users-box" ${visMode === 'assigned' && !isSystemAssistant ? '' : 'hidden'}>
             <div class="q-field">
-              <label class="q-field__label">勾选或填写授权人员账号（逗号分隔）</label>
+              <label class="q-field__label">已授权员工账号${helpTip('可在下方搜索或直接勾选成员；亦支持填写逗号分隔的账号名。')}</label>
               <input class="q-input" id="vis-users-inp" value="${esc(selectedUsers)}" placeholder="例如 zhangsan, lisi" />
               <div class="ops-org-list" style="max-height:150px;margin-top:6px;">
                 ${users
@@ -591,21 +595,18 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
 
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
             <div class="q-field">
-              <label class="q-field__label">归口业务部门（可选）</label>
+              <label class="q-field__label">归口部门（可选）</label>
               <input class="q-input" name="owner_dept" value="${esc(ownerDept)}" placeholder="例如 数字化工作部" />
             </div>
             <div class="q-field">
-              <label class="q-field__label">业务联系人 / 运维群（可选）</label>
+              <label class="q-field__label">联系人 / 运维群（可选）</label>
               <input class="q-input" name="owner_contact" value="${esc(ownerContact)}" placeholder="例如 张工 / 支撑群" />
             </div>
           </div>
 
-          <label style="display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;">
-            <div>
-              <div style="font-size:13.5px;font-weight:500;">在授权范围内默认启用</div>
-              <div class="q-subtle">启用后员工无需去工具箱手动开启即可直接使用</div>
-            </div>
-            <input type="checkbox" id="vis-def-enabled" ${defEnabled ? 'checked' : ''} />
+          <label style="display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:${isSystemAssistant ? 'default' : 'pointer'};">
+            <span style="font-size:13.5px;font-weight:500;">授权范围内默认启用${helpTip('启用后成员无需前往工具箱手动打开开关即可直接使用。')}</span>
+            <input type="checkbox" id="vis-def-enabled" ${defEnabled ? 'checked' : ''} ${isSystemAssistant ? 'disabled' : ''} />
           </label>
         </form>
       `,
@@ -616,6 +617,32 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
       onMount: (root) => {
         const form = root.querySelector('#visual-catalog-form');
         root.querySelector('#vis-cancel').onclick = closeDrawer;
+        if (isPreset) {
+          starterEditor = mountListEditor(
+            root.querySelector('#vis-starter-prompts-table'),
+            initStarterPrompts,
+            {
+              colLabel: '开场提问语句',
+              addLabel: '添加开场提问',
+              placeholder: '例如：帮我整理一份项目周报范例',
+              emptyText: '暂无开场提问，点击下方添加',
+              maxRows: 8,
+            },
+          );
+        }
+        if (isMcp && !isStdioMcp) {
+          mcpHdrEditor = mountKvEditor(
+            root.querySelector('#vis-mcp-headers-list'),
+            initialHeadersObj,
+            {
+              keyLabel: 'Header 名称',
+              valLabel: 'Header 值',
+              addLabel: '添加请求头',
+              keyPlaceholder: '例如 Authorization',
+              valPlaceholder: '例如 Bearer sk-xxx',
+            },
+          );
+        }
 
         root.querySelectorAll('[data-vis-skill]').forEach((cb) => {
           cb.onchange = () => {
@@ -674,62 +701,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
           reader.readAsDataURL(f);
         });
 
-        const collectHeadersObj = () => {
-          const out = {};
-          for (const row of headerRows) {
-            const k = String(row.key || '').trim();
-            if (!k) continue;
-            const v = String(row.val || '').trim();
-            if (v) out[k] = v;
-            else if (row.masked) out[k] = '******';
-          }
-          return out;
-        };
-
-        const renderHeaderRows = () => {
-          const host = root.querySelector('#vis-mcp-headers-list');
-          if (!host) return;
-          if (!headerRows.length) {
-            host.innerHTML = `<div class="q-subtle">未配置额外请求头（如服务无需鉴权可直接留空）</div>`;
-            return;
-          }
-          host.innerHTML = headerRows
-            .map(
-              (r, idx) => `
-              <div style="display:grid;grid-template-columns:160px minmax(0,1fr) 64px;gap:8px;align-items:center;">
-                <input class="q-input q-input--sm" data-hdr-k="${idx}" value="${esc(r.key)}" placeholder="Header 名，如 Authorization" />
-                <input class="q-input q-input--sm" type="password" autocomplete="new-password" data-hdr-v="${idx}" value="${esc(r.val)}" placeholder="${r.masked ? '已保存密钥（留空保持不变）' : '例如 Bearer sk-xxx'}" />
-                <button type="button" class="q-btn q-btn--ghost q-btn--sm" data-hdr-del="${idx}">移除</button>
-              </div>
-            `,
-            )
-            .join('');
-          host.querySelectorAll('[data-hdr-k]').forEach((inp) => {
-            inp.oninput = () => {
-              const i = Number(inp.getAttribute('data-hdr-k'));
-              if (headerRows[i]) headerRows[i].key = inp.value;
-            };
-          });
-          host.querySelectorAll('[data-hdr-v]').forEach((inp) => {
-            inp.oninput = () => {
-              const i = Number(inp.getAttribute('data-hdr-v'));
-              if (headerRows[i]) headerRows[i].val = inp.value;
-            };
-          });
-          host.querySelectorAll('[data-hdr-del]').forEach((btn) => {
-            btn.onclick = () => {
-              const i = Number(btn.getAttribute('data-hdr-del'));
-              headerRows.splice(i, 1);
-              renderHeaderRows();
-            };
-          });
-        };
         if (isMcp && !isStdioMcp) {
-          renderHeaderRows();
-          root.querySelector('#vis-mcp-add-hdr')?.addEventListener('click', () => {
-            headerRows.push({ key: '', val: '', masked: false });
-            renderHeaderRows();
-          });
           root.querySelector('#vis-mcp-test-btn')?.addEventListener('click', async (ev) => {
             const urlVal = String(root.querySelector('#vis-mcp-url')?.value || '').trim();
             if (!urlVal) {
@@ -743,13 +715,13 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
             btn.textContent = '正在探测…';
             if (resBox) {
               resBox.hidden = false;
-              resBox.innerHTML = `<div class="q-subtle">正在执行 MCP 握手与 tools/list 探测…</div>`;
+              resBox.innerHTML = `<div class="q-subtle">正在执行服务握手与工具列表探测…</div>`;
             }
             const r = await api('/admin/catalog/test-mcp', {
               method: 'POST',
               body: {
                 url: urlVal,
-                headers: collectHeadersObj(),
+                headers: mcpHdrEditor ? mcpHdrEditor.getObject() : {},
                 ...(editItem ? { item: editItem.item } : {}),
               },
             });
@@ -839,8 +811,8 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
           if (d.roleTitle) form.querySelector('[name="roleTitle"]').value = d.roleTitle;
           if (d.description) form.querySelector('[name="description"]').value = d.description;
           if (d.systemPrompt) form.querySelector('[name="systemPrompt"]').value = d.systemPrompt;
-          if (Array.isArray(d.starterPrompts) && d.starterPrompts.length) {
-            form.querySelector('[name="starterPrompts"]').value = d.starterPrompts.join('\n');
+          if (Array.isArray(d.starterPrompts) && d.starterPrompts.length && starterEditor) {
+            starterEditor.setValues(d.starterPrompts);
           }
           if (Array.isArray(d.skills)) {
             selectedSkills = new Set(d.skills);
@@ -886,17 +858,14 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
           };
           if (isPreset) {
             const sysPrompt = String(fd.get('systemPrompt') || '').trim();
-            if (!sysPrompt) {
+            if (!sysPrompt && !sysPromptOptional) {
               toast('请填写岗位职责与输出准则', 'warn');
               return;
             }
             payload.avatarChar = String(fd.get('avatarChar') || title.slice(0, 1) || '专').trim().slice(0, 1);
             payload.roleTitle = String(fd.get('roleTitle') || '').trim();
             payload.systemPrompt = sysPrompt;
-            payload.starterPrompts = String(fd.get('starterPrompts') || '')
-              .split('\n')
-              .map((s) => s.trim())
-              .filter(Boolean);
+            payload.starterPrompts = starterEditor ? starterEditor.getValues() : [];
             payload.skills = Array.from(selectedSkills);
             payload.mcps = ['platform', ...Array.from(selectedMcps)];
             payload.playwright = pwEnabled;
@@ -923,7 +892,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
             }
             payload.transport = 'streamable-http';
             payload.url = urlVal;
-            payload.headers = collectHeadersObj();
+            payload.headers = mcpHdrEditor ? mcpHdrEditor.getObject() : {};
           }
 
           const subBtn = ev.currentTarget;
@@ -1190,61 +1159,44 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
         };
 
         const renderInner = () => {
-          const kw = userKw.trim().toLowerCase();
-          const filteredUsers = users.filter((u) => {
-            if (!kw) return true;
-            return `${u.real_name || ''} ${u.username || ''} ${u.company_name || ''} ${u.dept || ''}`
-              .toLowerCase()
-              .includes(kw);
-          });
+          const isSystemItem = Boolean(
+            item.item === 'preset-standard' ||
+              (item.spec && (item.spec.systemAgent || (item.spec.preset && item.spec.preset.systemAgent))),
+          );
+          if (isSystemItem) visMode = 'public';
 
           inner.innerHTML = `
             <div style="display:flex;flex-direction:column;gap:16px;">
               <div class="q-field">
-                <label class="q-field__label">可见范围模式（以用户为中心授权）</label>
+                <label class="q-field__label">可见范围模式${helpTip('全员公开：所有已获准入成员默认可用；指定人员：仅勾选或导入清单中的人员可见。')}</label>
                 <div class="q-seg" role="group">
-                  <button type="button" class="q-seg__item" aria-pressed="${visMode === 'public'}" data-vis="public">全员公开 (public)</button>
-                  <button type="button" class="q-seg__item" aria-pressed="${visMode === 'assigned'}" data-vis="assigned">指定人员 (assigned)</button>
+                  <button type="button" class="q-seg__item" aria-pressed="${visMode === 'public'}" data-vis="public">默认公开 (public)</button>
+                  ${
+                    isSystemItem
+                      ? ''
+                      : `<button type="button" class="q-seg__item" aria-pressed="${visMode === 'assigned'}" data-vis="assigned">指定人员 (assigned)</button>`
+                  }
                 </div>
               </div>
 
               ${
-                visMode === 'assigned'
+                visMode === 'assigned' && !isSystemItem
                   ? `
                 <div class="q-field">
                   <label class="q-field__label">已授权员工账号（共勾选 <span id="acl-u-cnt">${selectedUserSet.size}</span> 人）</label>
-                  <input class="q-input q-input--sm" id="acl-users-inp" value="${esc(selectedUsers)}" placeholder="支持直接粘贴账号（逗号分隔）或在下方检索勾选" />
+                  <input class="q-input q-input--sm" id="acl-users-inp" value="${esc(selectedUsers)}" placeholder="支持填写账号（逗号分隔）或在下方检索勾选" />
                   <input type="search" class="q-input q-input--sm" id="acl-user-search" value="${esc(userKw)}" placeholder="按姓名、账号或单位搜索员工…" style="margin-top:6px;" />
-                  <div class="ops-org-list" style="max-height:190px;margin-top:6px;">
-                    ${
-                      filteredUsers.length
-                        ? filteredUsers
-                            .map(
-                              (u) => `
-                        <label class="ops-org-item" style="justify-content:space-between;">
-                          <span>
-                            <input type="checkbox" data-acl-user="${esc(u.username)}" ${selectedUserSet.has(u.username) ? 'checked' : ''} />
-                            <span style="font-weight:500;">${esc(u.real_name || u.username)}</span>
-                            <span class="q-subtle">(${esc(u.username)})</span>
-                          </span>
-                          <span class="q-subtle">${esc(u.company_name || u.dept || '')}</span>
-                        </label>
-                      `,
-                            )
-                            .join('')
-                        : `<div class="q-subtle" style="padding:14px;text-align:center;">无匹配员工</div>`
-                    }
-                  </div>
+                  <div class="ops-org-list" id="acl-users-list" style="max-height:190px;margin-top:6px;"></div>
                 </div>
               `
-                  : `<div class="q-notice">设为全员公开后，所有获平台登录准入的员工均可在工具箱查看并使用该能力。</div>`
+                  : `<div class="q-notice">所有获平台登录准入的员工均可在工具箱查看并使用该能力。</div>`
               }
 
               <div class="ops-card ops-card--subtle" style="padding:14px 16px;display:flex;flex-direction:column;gap:12px;">
-                <div style="font-size:13.5px;font-weight:600;color:var(--q-text-1);">控制面旁路展陈媒体（不侵入标准 .tgz 包体）</div>
+                <div style="font-size:13.5px;font-weight:600;color:var(--q-text-1);">旁路展陈媒体${helpTip('在平台控制面侧挂管理演示视频、操作手册与截图，不侵入标准 .tgz 包体结构。')}</div>
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
                   <div style="min-width:0;flex:1;">
-                    <div style="font-size:13px;font-weight:500;">演示视频 (.mp4 / .webm · 原生支持拖动进度条)</div>
+                    <div style="font-size:13px;font-weight:500;">演示视频 (.mp4 / .webm)</div>
                     <div class="q-subtle" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${demoVideoUrl ? `<a href="${esc(demoVideoUrl)}" target="_blank" rel="noopener">${esc(demoVideoUrl)}</a>` : '尚未上传演示视频'}</div>
                   </div>
                   <label class="q-btn q-btn--secondary q-btn--sm" style="cursor:pointer;">
@@ -1289,25 +1241,61 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                 item.category === 'preset'
                   ? `
                 <label style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding-top:8px;border-top:1px solid var(--q-line);cursor:pointer;">
-                  <div>
-                    <div style="font-size:13.5px;font-weight:500;">开启并发工具加速</div>
-                    <div class="q-subtle">允许该数字员工在沙箱内单轮组合调用多步工具</div>
-                  </div>
+                  <span style="font-size:13.5px;font-weight:500;">开启多工具并行加速${helpTip('允许该数字员工在沙箱内单轮并行调用多步工具。')}</span>
                   <input type="checkbox" id="acl-ptc" ${ptcEnabled ? 'checked' : ''} />
                 </label>
               `
                   : ''
               }
 
-              <label style="display:flex;align-items:center;justify-content:space-between;gap:12px;${item.category === 'preset' ? '' : 'padding-top:8px;border-top:1px solid var(--q-line);'}cursor:pointer;">
-                <div>
-                  <div style="font-size:13.5px;font-weight:500;">授权范围内默认开启</div>
-                  <div class="q-subtle">开启后无需员工手动前往工具箱打开开关</div>
-                </div>
-                <input type="checkbox" id="acl-def-enabled" ${defEnabled ? 'checked' : ''} />
+              <label style="display:flex;align-items:center;justify-content:space-between;gap:12px;${item.category === 'preset' ? '' : 'padding-top:8px;border-top:1px solid var(--q-line);'}cursor:${isSystemItem ? 'default' : 'pointer'};">
+                <span style="font-size:13.5px;font-weight:500;">授权范围内默认开启${helpTip('开启后无需员工手动前往工具箱打开开关。')}</span>
+                <input type="checkbox" id="acl-def-enabled" ${isSystemItem || defEnabled ? 'checked' : ''} ${isSystemItem ? 'disabled' : ''} />
               </label>
             </div>
           `;
+
+          const paintAclUsersList = () => {
+            const listHost = inner.querySelector('#acl-users-list');
+            if (!listHost) return;
+            const kw = userKw.trim().toLowerCase();
+            const filteredUsers = users.filter((u) => {
+              if (!kw) return true;
+              return `${u.real_name || ''} ${u.username || ''} ${u.company_name || ''} ${u.dept || ''}`
+                .toLowerCase()
+                .includes(kw);
+            });
+            listHost.innerHTML = filteredUsers.length
+              ? filteredUsers
+                  .map(
+                    (u) => `
+                <label class="ops-org-item" style="justify-content:space-between;">
+                  <span>
+                    <input type="checkbox" data-acl-user="${esc(u.username)}" ${selectedUserSet.has(u.username) ? 'checked' : ''} />
+                    <span style="font-weight:500;">${esc(u.real_name || u.username)}</span>
+                    <span class="q-subtle">(${esc(u.username)})</span>
+                  </span>
+                  <span class="q-subtle">${esc(u.company_name || u.dept || '')}</span>
+                </label>
+              `,
+                  )
+                  .join('')
+              : `<div class="q-subtle" style="padding:14px;text-align:center;">无匹配员工</div>`;
+            listHost.querySelectorAll('[data-acl-user]').forEach((cb) => {
+              cb.onchange = () => {
+                const un = cb.getAttribute('data-acl-user');
+                if (cb.checked) selectedUserSet.add(un);
+                else selectedUserSet.delete(un);
+                selectedUsers = Array.from(selectedUserSet).join(', ');
+                const inp = inner.querySelector('#acl-users-inp');
+                if (inp) inp.value = selectedUsers;
+                const cntEl = inner.querySelector('#acl-u-cnt');
+                if (cntEl) cntEl.textContent = String(selectedUserSet.size);
+              };
+            });
+          };
+
+          paintAclUsersList();
 
           inner.querySelectorAll('[data-vis]').forEach((b) => {
             b.onclick = () => {
@@ -1331,29 +1319,17 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
             });
           });
 
-          inner.querySelector('#acl-user-search')?.addEventListener('input', (e) => {
-            userKw = e.target.value;
-            const pos = e.target.selectionStart;
-            renderInner();
-            const sEl = inner.querySelector('#acl-user-search');
-            if (sEl) {
-              sEl.focus();
-              if (pos != null) sEl.setSelectionRange(pos, pos);
-            }
-          });
-
-          inner.querySelectorAll('[data-acl-user]').forEach((cb) => {
-            cb.onchange = () => {
-              const un = cb.getAttribute('data-acl-user');
-              if (cb.checked) selectedUserSet.add(un);
-              else selectedUserSet.delete(un);
-              selectedUsers = Array.from(selectedUserSet).join(', ');
-              const inp = inner.querySelector('#acl-users-inp');
-              if (inp) inp.value = selectedUsers;
-              const cntEl = inner.querySelector('#acl-u-cnt');
-              if (cntEl) cntEl.textContent = String(selectedUserSet.size);
-            };
-          });
+          const aclSearchInp = inner.querySelector('#acl-user-search');
+          if (aclSearchInp) {
+            bindLiveSearchInput(
+              aclSearchInp,
+              (val) => {
+                userKw = val;
+                paintAclUsersList();
+              },
+              { debounceMs: 80 },
+            );
+          }
 
           inner.querySelector('#acl-owner-dept')?.addEventListener('input', (e) => {
             ownerDept = e.target.value;
@@ -1492,6 +1468,99 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
     });
   };
 
+  const openManagedAppRuntimeDrawer = async (svcName, appTitle) => {
+    const [cfgRes, mtRes] = await Promise.all([
+      api(`/admin/apps/${encodeURIComponent(svcName)}/runtime-config`, { noCache: true }),
+      api('/admin/model-tiers'),
+    ]);
+    if (!cfgRes.ok) {
+      toast(cfgRes.error || '加载应用运行参数失败', 'danger');
+      return;
+    }
+    const cfg = (cfgRes.data && cfgRes.data.runtime_config) || {};
+    const tiers = (mtRes.data && mtRes.data.tiers) || [];
+    let envKvEditor = null;
+
+    openDrawer({
+      eyebrow: '独立应用运行参数热配置',
+      title: `${appTitle || svcName} · 运行参数`,
+      size: 'm',
+      html: `
+        <form id="app-rtcfg-form" style="display:flex;flex-direction:column;gap:14px;">
+          <div class="q-field">
+            <label class="q-field__label">默认逻辑模型档位${helpTip('指定该应用在独立服务后端调用平台模型网关时的默认模型档位；修改后即时重建容器配置，保留数据库数据。')}</label>
+            <select class="q-input" name="default_model_tier">
+              <option value="" ${!cfg.default_model_tier ? 'selected' : ''}>跟随平台默认对话档位</option>
+              ${tiers
+                .map(
+                  (t) =>
+                    `<option value="${esc(t.id)}" ${cfg.default_model_tier === t.id ? 'selected' : ''}>${esc(t.name || t.id)} (${esc(t.id)})</option>`,
+                )
+                .join('')}
+            </select>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+            <div class="q-field">
+              <label class="q-field__label">容器内存上限</label>
+              <input class="q-input" name="mem_limit" value="${esc(cfg.mem_limit || '1g')}" placeholder="例如 1g / 2g / 4g" required />
+            </div>
+            <div class="q-field">
+              <label class="q-field__label">容器 CPU 核数上限</label>
+              <input class="q-input" name="cpu_limit" type="number" step="0.5" min="0.5" max="16" value="${esc(cfg.cpu_limit ?? 2)}" required />
+            </div>
+          </div>
+          <div class="q-field">
+            <label class="q-field__label">运行环境变量覆盖${helpTip('向托管应用容器注入环境变量（如业务阈值、开关等）；含敏感名称的变量值保存后按 ****** 掩码存储。')}</label>
+            <div id="app-rtcfg-env-table"></div>
+          </div>
+        </form>
+      `,
+      footerHtml: `
+        <button type="button" class="q-btn q-btn--ghost q-btn--md" id="app-rtcfg-cancel">取消</button>
+        <button type="button" class="q-btn q-btn--primary q-btn--md" id="app-rtcfg-save">保存并秒级热更新</button>
+      `,
+      onMount: (root) => {
+        root.querySelector('#app-rtcfg-cancel').onclick = closeDrawer;
+        envKvEditor = mountKvEditor(
+          root.querySelector('#app-rtcfg-env-table'),
+          cfg.env_overrides || {},
+          {
+            keyLabel: '环境变量名',
+            valLabel: '变量值',
+            addLabel: '添加环境变量',
+            keyPlaceholder: '例如 AUDIT_MAX_CONCURRENCY',
+            valPlaceholder: '变量值',
+          },
+        );
+        root.querySelector('#app-rtcfg-save').onclick = async (ev) => {
+          const btn = ev.currentTarget;
+          const form = root.querySelector('#app-rtcfg-form');
+          const fd = new FormData(form);
+          btn.disabled = true;
+          btn.textContent = '热更新中…';
+          const r = await api(`/admin/apps/${encodeURIComponent(svcName)}/runtime-config`, {
+            method: 'PUT',
+            body: {
+              default_model_tier: String(fd.get('default_model_tier') || '').trim(),
+              mem_limit: String(fd.get('mem_limit') || '1g').trim(),
+              cpu_limit: Number(fd.get('cpu_limit') || 2),
+              env_overrides: envKvEditor ? envKvEditor.getObject() : {},
+            },
+          });
+          btn.disabled = false;
+          btn.textContent = '保存并秒级热更新';
+          if (!r.ok) {
+            toast(r.error || '更新应用运行参数失败', 'danger');
+            return;
+          }
+          closeDrawer();
+          toast(r.data && r.data.reconfigured ? `「${appTitle || svcName}」容器配置已热更新生效` : '已保存运行参数');
+          void renderCatalog(view, toolsEl, { tab: 'apps' });
+        };
+      },
+    });
+  };
+
   const openWorkshopDetailDrawer = (entry, isPublishReq = false) => {
     const spec = (isPublishReq ? entry.payload : entry.spec) || {};
     const cat = entry.category || 'preset';
@@ -1599,6 +1668,10 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                 const managedBadgeText = rtOk ? '全栈一体包 · 后端运行正常' : `全栈一体包 · 容器异常 (${rt.status || '未运行'})`;
                 const canVisualEdit =
                   it.category === 'preset' || it.category === 'skill' || it.category === 'mcp';
+                const isSystemAssistant = Boolean(
+                  it.category === 'preset' && (it.item === 'preset-standard' || pr.presetId === 'standard' || pr.systemAgent),
+                );
+                const canUnpublish = it.source !== 'builtin' && !isSystemAssistant;
                 const fTag = formTagLabel(it);
                 return `
               <tr class="q-row">
@@ -1608,6 +1681,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                     <div style="min-width:0;">
                       <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                         <span style="font-weight:600;color:var(--q-text-1);">${esc(it.title)}</span>
+                        ${isSystemAssistant ? `<span class="q-tag">默认主助手</span>` : ''}
                         ${fTag ? `<span class="q-tag">${esc(fTag)}</span>` : ''}
                         ${it.demo_video_url ? `<span class="q-tag">含视频</span>` : ''}
                         ${it.manual_url ? `<span class="q-tag">含手册</span>` : ''}
@@ -1628,9 +1702,10 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                     type="button"
                     class="q-btn q-btn--ghost q-btn--sm"
                     style="padding:0 8px;margin-left:-8px;"
-                    title="点击直接切换授权范围内默认开启或按需开启"
+                    title="${isSystemAssistant ? '默认主助手固定开启' : '点击切换授权范围内默认开启或按需开启'}"
                     data-toggle-def="${esc(it.item)}"
                     data-cur-def="${it.default_enabled ? '1' : '0'}"
+                    ${isSystemAssistant ? 'disabled' : ''}
                   >
                     <span class="q-status" data-tone="${it.default_enabled ? 'ok' : 'idle'}">
                       <i class="q-status__dot"></i>
@@ -1642,7 +1717,8 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                   <div class="q-actions">
                     ${
                       hasManagedBackend
-                        ? `<button type="button" class="q-btn q-btn--secondary q-btn--sm" data-logs-svc="${esc(managedSvc)}" data-logs-title="${esc(it.title)}">运行日志</button>`
+                        ? `<button type="button" class="q-btn q-btn--secondary q-btn--sm" data-rtcfg-svc="${esc(managedSvc)}" data-rtcfg-title="${esc(it.title)}">运行参数</button>
+                           <button type="button" class="q-btn q-btn--secondary q-btn--sm" data-logs-svc="${esc(managedSvc)}" data-logs-title="${esc(it.title)}">运行日志</button>`
                         : ''
                     }
                     ${
@@ -1652,7 +1728,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                     }
                     <button type="button" class="q-btn q-btn--secondary q-btn--sm" data-acl-item="${esc(it.item)}">授权与展陈</button>
                     ${
-                      it.source !== 'builtin'
+                      canUnpublish
                         ? `<button type="button" class="q-btn q-btn--danger q-btn--sm" data-del-item="${esc(it.item)}" data-del-title="${esc(it.title)}" data-has-svc="${hasManagedBackend ? '1' : '0'}">下架</button>`
                         : ''
                     }
@@ -2584,7 +2660,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
           <span class="q-count">${skillItems.length}</span>
         </button>
         <button type="button" class="q-tab" role="tab" aria-selected="${subTab === 'mcps'}" data-ctab="mcps" data-cat-tab="mcps">
-          <span>扩展工具连接器</span>
+          <span>服务连接器</span>
           <span class="q-count">${mcpItems.length}</span>
         </button>
         <button type="button" class="q-tab" role="tab" aria-selected="${subTab === 'plugins'}" data-ctab="plugins" data-cat-tab="plugins">
@@ -2602,7 +2678,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
         `
         }
         <button type="button" class="q-tab" role="tab" aria-selected="${subTab === 'reviews'}" data-ctab="reviews" data-cat-tab="reviews">
-          <span>审核与合规巡检</span>
+          <span>上架审批</span>
           <span class="q-count" data-tone="${pendingReqs.length ? 'warn' : ''}">${pendingReqs.length || wsItems.length}</span>
         </button>
       </div>
@@ -2613,7 +2689,10 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
         subTab === 'apps'
           ? `
         <div class="ops-toolbar">
-          <div class="q-subtle">已授权的业务应用会自动挂载至获权人员左侧主导航栏（支持含 service/ 后端容器及随包原生数字员工的全栈一体包）。</div>
+          <div style="display:flex;align-items:center;gap:4px;">
+            <span class="q-section-title">已上架业务应用 (${appItems.length})</span>
+            ${helpTip('已授权业务应用自动挂载至获权成员左侧导航栏；含托管后端容器的应用支持「运行参数」秒级热更新与实时日志查看。')}
+          </div>
           <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="btn-open-svc-drawer">后端服务路由配置</button>
         </div>
         ${renderCatalogTable(appItems, '暂未导入独立业务应用包（点击右上角「导入标准包 (.tgz)」即可一键自动识别部署并配置人员权限）')}
@@ -2621,28 +2700,40 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
           : subTab === 'presets'
             ? `
         <div class="ops-toolbar">
-          <div class="q-subtle">统一展示平台在线组装的数字员工与独立业务应用包随包自带的专属数字员工，支持在线编辑角色指令、关联技能或随包自动提取更新。</div>
+          <div style="display:flex;align-items:center;gap:4px;">
+            <span class="q-section-title">数字员工名录 (${presetItems.length})</span>
+            ${helpTip('统一管理「通用助手」及平台组装/应用随包自带的数字员工，支持在线编辑头像、典型开场、角色指令、技能与并行开关并实时同步工作台。')}
+          </div>
         </div>
         ${renderCatalogTable(presetItems, '暂无数字员工')}
       `
             : subTab === 'skills'
               ? `
         <div class="ops-toolbar">
-          <div class="q-subtle">注入对话上下文的方法论与领域知识技能，统一兼容「纯规范文档 · 制度参考与模板包 · 复合脚本包（.md / .zip）」形态。</div>
+          <div style="display:flex;align-items:center;gap:4px;">
+            <span class="q-section-title">办公技能库 (${skillItems.length})</span>
+            ${helpTip('兼容纯规范文档、参考资料模板包与复合脚本包（.md / .zip / .tgz）。')}
+          </div>
         </div>
         ${renderCatalogTable(skillItems, '暂无技能（点击右上角「+ 新建技能」可直接在线编写或导入 .md / .zip）')}
       `
               : subTab === 'mcps'
                 ? `
         <div class="ops-toolbar">
-          <div class="q-subtle">向智能体暴露结构化可调用工具的协议连接插件，支持远程 HTTP 在线接入测通、本地 stdio 及自托管容器一体包。</div>
+          <div style="display:flex;align-items:center;gap:4px;">
+            <span class="q-section-title">服务连接器 (${mcpItems.length})</span>
+            ${helpTip('包含标准工具连接器与「外部服务与密钥」一键开放投影生成的代理工具服务，可在工具箱与数字员工中直接挂载。')}
+          </div>
         </div>
-        ${renderCatalogTable(mcpItems, '暂无扩展工具连接器（点击右上角「+ 新建连接器」配置远程服务并一键测试连通）')}
+        ${renderCatalogTable(mcpItems, '暂无服务连接器（点击右上角「+ 新建连接器」或从「外部服务与密钥」一键开放）')}
       `
                 : subTab === 'plugins'
                   ? `
         <div class="ops-toolbar">
-          <div class="q-subtle">扩展工作台面板、文档预览与交互体验的界面增强插件（内置官方插件统一预置纳管，亦支持「导入标准包 (.tgz)」扩展）。</div>
+          <div style="display:flex;align-items:center;gap:4px;">
+            <span class="q-section-title">工作台插件 (${pluginItems.length})</span>
+            ${helpTip('控制工作台默认插件与按需插件的开关及授权范围。')}
+          </div>
         </div>
         ${renderCatalogTable(pluginItems, '暂无工作台插件')}
       `
@@ -2859,14 +2950,21 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
       void copyText(ev.currentTarget.getAttribute('data-setup-cmd') || '', '已复制本机源配置命令');
     });
 
-    view.querySelector('#ops-mirror-search')?.addEventListener('input', (ev) => {
-      mirrorKeyword = ev.target.value;
-      const hostEl = view.querySelector('#ops-mirror-table-host');
-      if (hostEl) {
-        hostEl.innerHTML = renderMirrorsTableHtml();
-        bindMirrorsTableActions(hostEl);
-      }
-    });
+    const mirrorSearchEl = view.querySelector('#ops-mirror-search');
+    if (mirrorSearchEl) {
+      bindLiveSearchInput(
+        mirrorSearchEl,
+        (val) => {
+          mirrorKeyword = val;
+          const hostEl = view.querySelector('#ops-mirror-table-host');
+          if (hostEl) {
+            hostEl.innerHTML = renderMirrorsTableHtml();
+            bindMirrorsTableActions(hostEl);
+          }
+        },
+        { debounceMs: 80 },
+      );
+    }
 
     view.querySelector('#ops-artifact-upload-btn')?.addEventListener('click', () => {
       openArtifactUploadDrawer();
@@ -2891,6 +2989,14 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
 
     view.querySelector('#btn-open-svc-drawer')?.addEventListener('click', () => {
       void openServicesDrawer();
+    });
+
+    view.querySelectorAll('[data-rtcfg-svc]').forEach((btn) => {
+      btn.onclick = () => {
+        const svc = btn.getAttribute('data-rtcfg-svc');
+        const title = btn.getAttribute('data-rtcfg-title') || svc;
+        if (svc) void openManagedAppRuntimeDrawer(svc, title);
+      };
     });
 
     view.querySelectorAll('[data-logs-svc]').forEach((btn) => {

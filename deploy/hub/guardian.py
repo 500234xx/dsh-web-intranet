@@ -565,6 +565,10 @@ class Handler(BaseHTTPRequestHandler):
             res_code, res_obj = self._deploy_app(body)
             self._json(res_code, res_obj)
             return
+        if parsed.path == "/apps/reconfigure":
+            res_code, res_obj = self._reconfigure_app(body)
+            self._json(res_code, res_obj)
+            return
         if parsed.path == "/apps/remove":
             res_code, res_obj = self._remove_app(body)
             self._json(res_code, res_obj)
@@ -1208,6 +1212,164 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             shutil.rmtree(tmpdir, ignore_errors=True)
 
+    def _reconfigure_app(self, body: dict) -> tuple[int, dict]:
+        """免重编镜像秒级热更新全栈托管业务应用（dsh-app-<svc>）运行环境变量、模型档位与 CPU/内存配额。"""
+        svc = str(body.get("service_name") or "").strip().lower()
+        if not _APP_NAME_RE.match(svc) or svc in _RESERVED_APPS:
+            return 400, {"error": "invalid service_name"}
+        cli = _core_docker_client()
+        cname = f"dsh-app-{svc}"
+        try:
+            old = cli.containers.get(cname)
+        except Exception:
+            return 404, {"error": f"未找到已部署的托管应用容器 {cname}，请先重新上架一体包"}
+
+        labels = old.labels or {}
+        if labels.get("dsh.managed_app") != svc:
+            return 403, {"error": f"目标容器 {cname} 非受管业务应用"}
+
+        attrs = old.attrs or {}
+        cfg = attrs.get("Config") or {}
+        host_cfg = attrs.get("HostConfig") or {}
+        img_ref = ""
+        try:
+            if getattr(old, "image", None) and getattr(old.image, "tags", None):
+                img_ref = str(old.image.tags[0] or "")
+            elif getattr(old, "image", None) and getattr(old.image, "id", None):
+                img_ref = str(old.image.id or "")
+        except Exception:
+            img_ref = ""
+        if not img_ref:
+            img_ref = str(cfg.get("Image") or "").strip()
+        if not img_ref:
+            return 500, {"error": f"无法解析容器 {cname} 的现有镜像引用"}
+
+        ver = str(labels.get("dsh.version") or body.get("version") or "latest").strip()[:64] or "latest"
+        app_port_range = parse_port_range(
+            os.environ.get("DSH_APP_PORT_RANGE", "32200-32299"),
+            default=(32200, 32299),
+        )
+        raw_hp = labels.get("dsh.host_port")
+        host_port = int(raw_hp) if str(raw_hp or "").isdigit() else allocate_app_host_port(cli, svc, app_port_range)
+
+        port = 0
+        if body.get("port") is not None:
+            try:
+                port = int(body.get("port") or 0)
+            except (TypeError, ValueError):
+                return 400, {"error": "invalid port"}
+        if port < 1 or port > 65535:
+            port = 8000
+            p_bindings = host_cfg.get("PortBindings") or {}
+            for k in p_bindings.keys():
+                m = re.match(r"^(\d+)/", str(k))
+                if m:
+                    cand_p = int(m.group(1))
+                    if 1 <= cand_p <= 65535:
+                        port = cand_p
+                        break
+
+        prev_env_map: dict[str, str] = {}
+        for item in cfg.get("Env") or []:
+            if isinstance(item, str) and "=" in item:
+                ek, ev = item.split("=", 1)
+                if ek:
+                    prev_env_map[ek] = ev
+
+        raw_env = body.get("env") if isinstance(body.get("env"), dict) else {}
+        replace_user_env = bool(body.get("replace_user_env", True))
+        _SYSTEM_MANAGED_KEYS = {
+            "PATH", "HOME", "HOSTNAME", "LANG", "LC_ALL", "PYTHONUNBUFFERED",
+            "PYTHONDONTWRITEBYTECODE", "TZ",
+            "DSH_APP_NAME", "DSH_APP_DATA_DIR", "DSH_APP_HOST_PORT",
+            "DSH_OPEN_API_URL", "DSH_PLATFORM_URL", "DSH_SERVICE_TOKEN",
+            "DSH_APP_DB_URL", "DSH_PUBLIC_ORIGIN", "DSH_LLM_BASE_URL", "DSH_LLM_API_KEY",
+        }
+        merged_env = (
+            {k: v for k, v in prev_env_map.items() if k in _SYSTEM_MANAGED_KEYS}
+            if replace_user_env
+            else dict(prev_env_map)
+        )
+        for k, v in raw_env.items():
+            sk = str(k).strip()
+            if re.match(r"^[A-Z_][A-Z0-9_]*$", sk) and sk not in _FORBIDDEN_ENV_KEYS:
+                merged_env[sk] = str(v)
+
+        mem_limit_val = str(body.get("mem_limit") or os.environ.get("DSH_APP_MEM_LIMIT") or "512m").strip().lower() or "512m"
+        if not re.fullmatch(r"\d+(?:\.\d+)?[bkmg]?", mem_limit_val):
+            return 400, {"error": f"非法的内存配额格式: {mem_limit_val}（示例：512m、1g、2g）"}
+        raw_cpu_lim = body.get("cpu_limit") if body.get("cpu_limit") is not None else os.environ.get("DSH_APP_CPU_LIMIT", "2")
+        try:
+            cpu_float = max(0.25, min(float(raw_cpu_lim), 32.0))
+        except (TypeError, ValueError):
+            return 400, {"error": f"非法的 CPU 核数配额: {raw_cpu_lim}"}
+        nano_cpus_val = int(cpu_float * 1_000_000_000)
+
+        vol_name = f"dsh-app-data-{svc}"
+        app_volumes = {vol_name: {"bind": "/data", "mode": "rw"}}
+        extra_fonts = os.environ.get("DSH_EXTRA_FONTS_DIR", "").strip().rstrip("/")
+        if extra_fonts and os.path.isdir(extra_fonts):
+            app_volumes[extra_fonts] = {"bind": "/opt/dsh-fonts", "mode": "ro"}
+        app_bind_ip = os.environ.get("DSH_APP_PORT_BIND", "127.0.0.1").strip() or "127.0.0.1"
+        default_open_api_url = (
+            os.environ.get("DSH_APP_OPEN_API_URL", "http://platform:8000/api/open/v1").strip()
+            or "http://platform:8000/api/open/v1"
+        )
+        merged_env.update(
+            {
+                "TZ": "Asia/Shanghai",
+                "DSH_APP_NAME": svc,
+                "DSH_APP_DATA_DIR": "/data",
+                "DSH_APP_HOST_PORT": str(host_port),
+                "DSH_OPEN_API_URL": merged_env.get("DSH_OPEN_API_URL") or default_open_api_url,
+            }
+        )
+
+        try:
+            old.remove(force=True)
+            cli.containers.run(
+                img_ref,
+                name=cname,
+                detach=True,
+                network=INTERNAL_NET,
+                ports={f"{port}/tcp": (app_bind_ip, host_port)},
+                volumes=app_volumes,
+                environment=merged_env,
+                privileged=False,
+                security_opt=["no-new-privileges:true"],
+                cap_drop=[
+                    "SYS_ADMIN", "SYS_MODULE", "SYS_RAWIO", "SYS_PTRACE",
+                    "SYS_BOOT", "MAC_ADMIN", "MAC_OVERRIDE", "MKNOD",
+                    "AUDIT_CONTROL", "NET_ADMIN",
+                ],
+                mem_limit=mem_limit_val,
+                nano_cpus=nano_cpus_val,
+                pids_limit=256,
+                labels={
+                    "dsh.managed_app": svc,
+                    "dsh.version": ver,
+                    "dsh.host_port": str(host_port),
+                    "com.docker.compose.project": "",
+                    "com.docker.compose.service": "",
+                },
+                restart_policy={"Name": "unless-stopped"},
+                log_config={
+                    "Type": "json-file",
+                    "Config": {"max-size": "50m", "max-file": "3"},
+                },
+            )
+            print(f"[guardian] 已热更新托管应用配置: {cname} (mem={mem_limit_val}, cpu={cpu_float})", flush=True)
+            return 200, {
+                "ok": True,
+                "container": cname,
+                "url": f"http://{cname}:{port}",
+                "host_port": host_port,
+                "mem_limit": mem_limit_val,
+                "cpu_limit": cpu_float,
+            }
+        except Exception as exc:
+            return 500, {"error": f"热更新托管应用容器失败: {exc}"}
+
     def _remove_app(self, body: dict) -> tuple[int, dict]:
         svc = str(body.get("service_name") or "").strip().lower()
         if not _APP_NAME_RE.match(svc) or svc in _RESERVED_APPS:
@@ -1234,6 +1396,9 @@ class Handler(BaseHTTPRequestHandler):
                 if not svc:
                     continue
                 st = (c.attrs or {}).get("State") or {}
+                hcfg = (c.attrs or {}).get("HostConfig") or {}
+                mem_bytes = int(hcfg.get("Memory") or 0)
+                nano_cpus = int(hcfg.get("NanoCpus") or 0)
                 apps[svc] = {
                     "container": c.name,
                     "status": str(st.get("Status") or "unknown"),
@@ -1241,6 +1406,8 @@ class Handler(BaseHTTPRequestHandler):
                     "started_at": _fmt_started_at(st.get("StartedAt")),
                     "version": str(labels.get("dsh.version") or ""),
                     "host_port": int(labels["dsh.host_port"]) if str(labels.get("dsh.host_port") or "").isdigit() else None,
+                    "mem_limit_mb": round(mem_bytes / (1024 * 1024)) if mem_bytes > 0 else 512,
+                    "cpu_limit": round(nano_cpus / 1_000_000_000, 2) if nano_cpus > 0 else 2.0,
                 }
         except Exception:
             pass

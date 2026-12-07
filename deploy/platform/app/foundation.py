@@ -138,6 +138,12 @@ ACTIONS = {
     "user_permissions_batch",
     "user_excel_import",
     "announcement_update",
+    "open_capability_bindings_update",
+    "admin_api_client_debug",
+    "model_tier_defs_save",
+    "model_tier_def_delete",
+    "model_router_update",
+    "app_runtime_config_update",
 }
 
 # 实例令牌只能记自己的动作。账号、权限、上下架由 hub 的服务令牌记。
@@ -691,6 +697,18 @@ CONFIG_KEYS = {
     "model_pool_routes": (
         "{}",
         "逻辑模型档位多节点加权路由映射 JSON：{逻辑档位ID: [节点id, ...]}",
+    ),
+    "model_tier_defs": (
+        "",
+        "动态逻辑模型档位定义 JSON 数组（含名称、短名、权重、思考开关、可见性与回退档位）",
+    ),
+    "system_one_router": (
+        "{}",
+        "前置意图路由（System-One）可编排配置 JSON（触发源档位、目标档位、阈值、判定规则）",
+    ),
+    "open_capability_bindings": (
+        "{}",
+        "平台标准能力槽动态重绑配置 JSON（支持外部服务池或直接绑定多模态模型档位）",
     ),
     "runtime_quotas": (
         "{}",

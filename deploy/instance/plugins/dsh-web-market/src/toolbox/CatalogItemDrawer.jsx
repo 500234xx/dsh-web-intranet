@@ -5,7 +5,7 @@ import { resolveCapabilityChar, resolveEmployeeChar, resolveProductName } from '
 function categoryLabel(cat) {
   if (cat === 'preset') return '数字员工';
   if (cat === 'skill') return '办公技能';
-  if (cat === 'mcp') return '扩展工具连接器';
+  if (cat === 'mcp') return '服务连接器';
   if (cat === 'plugin') return '工作台插件';
   return '能力';
 }
@@ -146,7 +146,7 @@ export function CatalogItemDrawer({
                 <span style={{ fontWeight: 600, fontSize: 15, color: 'var(--q-text-1)' }}>
                   {item.title}
                 </span>
-                {item.ptc_enabled || p.ptcEnabled ? <Tag>并发加速</Tag> : null}
+                {item.ptc_enabled || p.ptcEnabled ? <Tag>多工具并行加速</Tag> : null}
               </div>
               <div className="q-subtle">
                 {item.systemAgent
@@ -329,7 +329,7 @@ export function CatalogItemDrawer({
         {mcps.length > 0 ? (
           <div>
             <div className="q-section-title" style={{ marginBottom: 8 }}>
-              已配扩展工具连接器
+              已配服务连接器
             </div>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
               {mcps.map((m) => (

@@ -64,8 +64,24 @@ from app.library import (
     handle_library_mcp_call,
     register_library_routes,
 )
+from app.model_orchestrator import (
+    MODEL_TIER_DEFS_KEY,
+    ROUTING_STRATEGIES,
+    THINKING_DIALECTS,
+    THINKING_MODES,
+    build_public_chat_model_tiers,
+    build_thinking_dialect_params,
+    evaluate_system_one_route,
+    load_dynamic_tier_defs,
+    load_system_one_router_config,
+    normalize_model_api_base,
+    normalize_thinking_dialect,
+    save_system_one_router_config,
+    validate_and_prepare_tier_defs,
+)
 from app.open_gateway import (
     OpenCapabilityRegistry,
+    _evaluate_decision_pool,
     dispatch_mcp_jsonrpc,
     register_open_gateway_routes,
 )
@@ -2460,8 +2476,6 @@ _LITELLM = os.environ.get(
     "DSH_MODEL_GATEWAY_URL", "http://model-gateway:4000").rstrip("/")
 _LITELLM_KEY = os.environ.get("LITELLM_MASTER_KEY", "")
 
-THINKING_DIALECTS = ("none", "openai_reasoning", "qwen3_vllm", "deepseek_glm")
-
 _DEFAULT_MODEL_TIERS = [
     {
         "id": "dsh-fast",
@@ -2483,74 +2497,35 @@ _DEFAULT_MODEL_TIERS = [
     },
 ]
 
-
-def _normalize_thinking_dialect(raw_val) -> str:
-    clean = str(raw_val or "none").strip().lower()
-    return clean if clean in THINKING_DIALECTS else "none"
+_normalize_thinking_dialect = normalize_thinking_dialect
+_normalize_model_api_base = normalize_model_api_base
 
 
-def build_thinking_dialect_params(dialect: str, *, enable_thinking: bool) -> dict:
-    """按节点 thinking_dialect 生成极速档（关闭思考）或思考档（开启思考）的协议注入参数。"""
-    d = _normalize_thinking_dialect(dialect)
-    if d == "qwen3_vllm":
-        return {"chat_template_kwargs": {"enable_thinking": bool(enable_thinking)}}
-    if d == "deepseek_glm":
-        return {"thinking": {"type": "enabled" if enable_thinking else "disabled"}}
-    if d == "openai_reasoning":
-        return {"reasoning_effort": "high" if enable_thinking else "low"}
-    return {}
-
-
-def _tier_defs() -> list:
-    prod = get_product_name(engine)
-    builtin = [
-        {
-            **x,
-            "name": x["name"].replace("渝电小信", prod) if prod != "渝电小信" else x["name"],
-        }
-        for x in _DEFAULT_MODEL_TIERS
-    ]
-    try:
-        tiers = json.loads(os.environ.get("DSH_MODEL_TIERS") or "[]")
-    except ValueError:
-        tiers = []
-    valid = [dict(t) for t in tiers if isinstance(t, dict) and t.get("id")]
-    if not valid:
-        return builtin
-    seen_ids = {t["id"] for t in valid}
-    for bt in builtin:
-        if bt["id"] not in seen_ids:
-            valid.append(bt)
-            seen_ids.add(bt["id"])
-    return valid
+def _tier_defs() -> list[dict]:
+    return load_dynamic_tier_defs(
+        engine,
+        default_seed_tiers=_DEFAULT_MODEL_TIERS,
+        env_tiers_json=os.environ.get("DSH_MODEL_TIERS") or "[]",
+        default_env_model=(os.environ.get("DSH_DEFAULT_MODEL") or "dsh-fast").strip() or "dsh-fast",
+        pool_map=_pool(),
+    )
 
 
 def _primary_model_id() -> str:
     defs = _tier_defs()
-    for t in defs:
+    enabled = [t for t in defs if t.get("enabled", True)] or defs
+    for t in enabled:
         if t["id"] == "dsh-default":
             return "dsh-default"
-    return defs[0]["id"]
+    for t in enabled:
+        if t.get("is_default"):
+            return t["id"]
+    return enabled[0]["id"]
 
 
 def _default_chat_model_id() -> str:
-    want = (os.environ.get("DSH_DEFAULT_MODEL") or "dsh-fast").strip() or "dsh-fast"
-    defs = _tier_defs()
-    if any(t["id"] == want for t in defs):
-        return want
-    for t in defs:
-        if t["id"] == "dsh-fast":
-            return "dsh-fast"
-    return _primary_model_id()
-
-
-def _normalize_model_api_base(raw_url: str) -> str:
-    """将完整端点（如 .../chat/completions 或 .../models）或 OpenAI 根路径统一规整为 LiteLLM api_base，零厂商后缀强加。"""
-    clean = str(raw_url or "").strip().rstrip("/")
-    for suffix in ("/chat/completions", "/models"):
-        if clean.endswith(suffix):
-            clean = clean[: -len(suffix)].rstrip("/")
-    return clean
+    default_id, _, _ = build_public_chat_model_tiers(_tier_defs())
+    return default_id
 
 
 def _merge_model_headers(raw_headers, prev_headers: dict | None = None) -> dict[str, str]:
@@ -2599,34 +2574,16 @@ def _pool() -> dict:
 
 
 def _tier_routes() -> dict[str, list[str]]:
-    """读取各逻辑模型池显式绑定的 1~N 个上游节点列表（支持多节点加权负载均衡）。"""
-    from app.foundation import ConfigStore
-
-    all_cfg = ConfigStore(engine).get_all()
-    try:
-        saved_routes = json.loads(all_cfg.get("model_pool_routes") or "{}")
-    except ValueError:
-        saved_routes = {}
-    try:
-        saved_single = json.loads(all_cfg.get("model_tiers") or "{}")
-    except ValueError:
-        saved_single = {}
+    """读取各逻辑模型档位显式绑定的 1~N 个上游节点列表（支持多节点加权负载均衡）。"""
     pool_map = _pool()
-    first = next(iter(pool_map), "")
     routes: dict[str, list[str]] = {}
     for t in _tier_defs():
         tid = t["id"]
-        raw_r = saved_routes.get(tid)
-        nodes: list[str] = []
-        if isinstance(raw_r, list):
-            nodes = [str(x).strip() for x in raw_r if str(x).strip() in pool_map]
-        elif tid in saved_single and str(saved_single[tid]).strip() in pool_map:
-            nodes = [str(saved_single[tid]).strip()]
-        elif t.get("default") and str(t["default"]).strip() in pool_map:
-            nodes = [str(t["default"]).strip()]
-        elif not t.get("fallbackTier") and first:
-            nodes = [first]
-        # 去重保序
+        nodes = [
+            str(n.get("id") or "").strip()
+            for n in (t.get("nodes") or [])
+            if isinstance(n, dict) and str(n.get("id") or "").strip() in pool_map
+        ]
         dedup: list[str] = []
         for nid in nodes:
             if nid not in dedup:
@@ -2636,21 +2593,29 @@ def _tier_routes() -> dict[str, list[str]]:
 
 
 def _effective_tier_routes() -> tuple[dict[str, list[str]], dict[str, str]]:
-    """计算各逻辑模型池实际生效的节点列表（未单独配节点的 dsh-fast / dsh-vl 自动回退至 dsh-default 主力池）。"""
+    """计算各启用逻辑模型档位实际生效的节点列表（未单独配节点时按 fallbackTier 或主池回退）。"""
+    defs = _tier_defs()
+    by_id = {t["id"]: t for t in defs}
     explicit = _tier_routes()
     primary_id = _primary_model_id()
     first = next(iter(_pool()), "")
     primary_nodes = explicit.get(primary_id) or ([first] if first else [])
     effective: dict[str, list[str]] = {}
     inherited_from: dict[str, str] = {}
-    for t in _tier_defs():
+    for t in defs:
+        if not t.get("enabled", True):
+            continue
         tid = t["id"]
         own = explicit.get(tid) or []
         if own:
             effective[tid] = list(own)
         else:
             fb = str(t.get("fallbackTier") or primary_id).strip() or primary_id
-            effective[tid] = list(explicit.get(fb) or primary_nodes)
+            fb_nodes = explicit.get(fb) or ([] if fb in by_id and fb != primary_id else primary_nodes)
+            if not fb_nodes:
+                fb_nodes = list(primary_nodes)
+                fb = primary_id
+            effective[tid] = list(fb_nodes)
             if tid != fb and effective[tid]:
                 inherited_from[tid] = fb
     return effective, inherited_from
@@ -2675,7 +2640,13 @@ def _litellm(method: str, path: str, body=None) -> httpx.Response:
         json=body, timeout=15)
 
 
-def _litellm_params_for_node(m: dict, *, tier_id: str = "") -> dict:
+def _litellm_params_for_node(
+    m: dict,
+    *,
+    tier_id: str = "",
+    tier_def: dict | None = None,
+    weight_override: int | None = None,
+) -> dict:
     raw_url = str(m.get("endpoint_url") or m.get("base_url") or "").strip()
     api_base = _normalize_model_api_base(raw_url) if raw_url else "os.environ/LLM_UPSTREAM_BASE_URL"
     env_extra: dict[str, str] = {}
@@ -2709,30 +2680,44 @@ def _litellm_params_for_node(m: dict, *, tier_id: str = "") -> dict:
     elif raw_env_extra and not env_extra:
         params["extra_headers"] = "os.environ/LLM_UPSTREAM_EXTRA_HEADERS"
     try:
-        weight = int(m.get("weight") or 1)
+        weight = int(weight_override if weight_override is not None else (m.get("weight") or 1))
     except (TypeError, ValueError):
         weight = 1
     if weight > 1:
         params["weight"] = min(weight, 100)
 
     dialect = _normalize_thinking_dialect(m.get("thinking_dialect"))
-    if dialect != "none" and tier_id in ("dsh-fast", "dsh-default"):
+    t_mode = str((tier_def or {}).get("thinking_mode") or "").strip().lower()
+    if t_mode not in THINKING_MODES:
+        t_mode = "force_off" if tier_id == "dsh-fast" else ("force_on" if tier_id == "dsh-default" else "passthrough")
+    if dialect != "none" and t_mode in ("force_on", "force_off"):
         dialect_payload = build_thinking_dialect_params(
-            dialect, enable_thinking=(tier_id == "dsh-default")
+            dialect, enable_thinking=(t_mode == "force_on")
         )
         if "reasoning_effort" in dialect_payload:
             params["reasoning_effort"] = dialect_payload["reasoning_effort"]
         elif dialect_payload:
-            params["extra_body"] = dialect_payload
+            params["extra_body"] = dict(dialect_payload)
+
+    tier_extra_body = (tier_def or {}).get("extra_body")
+    if isinstance(tier_extra_body, dict) and tier_extra_body:
+        existing_eb = params.get("extra_body") if isinstance(params.get("extra_body"), dict) else {}
+        params["extra_body"] = {**existing_eb, **tier_extra_body}
     return params
 
 
-def _apply_tier_nodes(tier_id: str, pool_ids: list[str]) -> str | None:
+def _apply_tier_nodes(tier_id: str, pool_ids: list[str], *, tier_def: dict | None = None) -> str | None:
     """将逻辑模型池同步至 LiteLLM：先清该 model_name 旧部署，再逐节点注册以实现多节点加权负载均衡与故障转移。"""
     pool_map = _pool()
     valid_nodes = [pid for pid in pool_ids if pid in pool_map]
     if not valid_nodes:
         return f"模型池节点为空或不存在: {pool_ids}"
+    tdef = tier_def or next((t for t in _tier_defs() if t["id"] == tier_id), None)
+    node_weights = {
+        str(n.get("id") or "").strip(): int(n.get("weight") or 1)
+        for n in ((tdef or {}).get("nodes") or [])
+        if isinstance(n, dict) and str(n.get("id") or "").strip()
+    }
     try:
         info = _litellm("GET", "/model/info")
         if info.status_code == 200:
@@ -2741,7 +2726,12 @@ def _apply_tier_nodes(tier_id: str, pool_ids: list[str]) -> str | None:
                     _litellm("POST", "/model/delete",
                              {"id": (d.get("model_info") or {}).get("id")})
         for pid in valid_nodes:
-            params = _litellm_params_for_node(pool_map[pid], tier_id=tier_id)
+            params = _litellm_params_for_node(
+                pool_map[pid],
+                tier_id=tier_id,
+                tier_def=tdef,
+                weight_override=node_weights.get(pid),
+            )
             r = _litellm("POST", "/model/new",
                          {"model_name": tier_id, "litellm_params": params})
             if r.status_code != 200:
@@ -2757,18 +2747,33 @@ def _apply_tier(tier_id: str, pool_id: str | list[str]) -> str | None:
 
 
 def _apply_tiers() -> None:
+    defs = _tier_defs()
+    by_id = {t["id"]: t for t in defs}
     eff, _ = _effective_tier_routes()
+    pool_map = _pool()
     primary_id = _primary_model_id()
-    primary_nodes = eff.get(primary_id) or ([next(iter(_pool()), "")] if _pool() else [])
+    primary_nodes = eff.get(primary_id) or ([next(iter(pool_map), "")] if pool_map else [])
     for tier_id, node_ids in eff.items():
         if not node_ids:
             continue
-        err = _apply_tier_nodes(tier_id, node_ids)
+        err = _apply_tier_nodes(tier_id, node_ids, tier_def=by_id.get(tier_id))
         if err:
             print(f"[model-gateway] {tier_id}→{node_ids} 应用失败: {err}",
                   flush=True)
     if primary_nodes and "dsh-default" not in eff:
         _apply_tier_nodes("dsh-default", primary_nodes)
+    # 清理已删除或已停用的自定义逻辑档位残留部署
+    keep_names = set(eff.keys()) | set(pool_map.keys()) | {"dsh-default"}
+    try:
+        info = _litellm("GET", "/model/info")
+        if info.status_code == 200:
+            for d in info.json().get("data") or []:
+                mname = d.get("model_name")
+                mid = (d.get("model_info") or {}).get("id")
+                if mname and mid and mname not in keep_names:
+                    _litellm("POST", "/model/delete", {"id": mid})
+    except httpx.HTTPError:
+        pass
 
 
 def _apply_tiers_with_retry(attempts: int = 12) -> None:
@@ -2802,32 +2807,42 @@ def ops_model_tiers(request: Request):
             if isinstance(m, dict) and m.get("id")}
     except ValueError:
         env_ids = set()
+    tdefs = _tier_defs()
     explicit_routes = _tier_routes()
     eff_routes, inherited_from = _effective_tier_routes()
     tmap = {tid: (nodes[0] if nodes else "") for tid, nodes in eff_routes.items()}
     primary_id = _primary_model_id()
+    default_chat_id, chat_tiers, _ = build_public_chat_model_tiers(tdefs)
     conf_all = ConfigStore(engine).get_all()
-    fast_ptc_default = str(conf_all.get("fast_mode_ptc_default") or "1").strip().lower() not in ("0", "false", "no")
-    auto_upgrade = str(conf_all.get("auto_thinking_upgrade") or "0").strip().lower() in ("1", "true", "yes")
+    fast_tier = next((t for t in tdefs if t["id"] == "dsh-fast"), None)
+    if fast_tier is not None and "fast_mode_ptc_default" not in conf_all:
+        fast_ptc_default = bool(fast_tier.get("ptc_enabled", True))
+    else:
+        fast_ptc_default = str(conf_all.get("fast_mode_ptc_default") or "1").strip().lower() not in ("0", "false", "no")
+    s1_router = load_system_one_router_config(engine, tdefs)
+    auto_upgrade = bool(s1_router.get("enabled"))
     dec_defn = open_capability_registry.get_definition("decision") or {}
-    decision_configured = bool(dec_defn.get("urls"))
+    decision_configured = bool(dec_defn.get("urls")) or (
+        s1_router.get("provider_mode") == "pool_node" and bool(s1_router.get("bound_pool_node"))
+    )
     return {
         "primary_id": primary_id,
-        "default_model": _default_chat_model_id(),
+        "default_model": default_chat_id,
         "backup_pool": _backup_pool_id(),
         "fast_mode_ptc_default": fast_ptc_default,
         "auto_thinking_upgrade": auto_upgrade,
         "decision_configured": decision_configured,
+        "system_one_router": s1_router,
+        "routing_strategies": list(ROUTING_STRATEGIES),
+        "thinking_modes": list(THINKING_MODES),
         "thinking_dialects": list(THINKING_DIALECTS),
+        "chat_model_tiers": chat_tiers,
         "tiers": [
             {
-                "id": t["id"],
-                "name": t.get("name", t["id"]),
-                "contextWindow": t.get("contextWindow"),
-                "fallbackTier": t.get("fallbackTier") or "",
+                **t,
                 "inherited_from": inherited_from.get(t["id"], ""),
             }
-            for t in _tier_defs()
+            for t in tdefs
         ],
         # api_key 与自定义 headers 密文值永不出服务端
         "pool": [
@@ -3378,7 +3393,11 @@ async def ops_remove_pool_model(model_id: str, request: Request):
         return JSONResponse({"error": "没有这个台加模型（部署侧基底不可删）"},
                             404)
     referenced_in_routes = any(model_id in nids for nids in _tier_routes().values())
-    if referenced_in_routes or model_id in _tier_map().values() or model_id == _backup_pool_id():
+    referenced_in_defs = any(
+        any(isinstance(n, dict) and n.get("id") == model_id for n in (t.get("nodes") or []))
+        for t in _tier_defs()
+    )
+    if referenced_in_routes or referenced_in_defs or model_id in _tier_map().values() or model_id == _backup_pool_id():
         return JSONResponse(
             {"error": f"{model_id} 正被逻辑模型池或热备映射引用，请先调整路由池后再移除"}, 409)
     ConfigStore(engine).set(name, "model_pool", json.dumps(rest, ensure_ascii=False))
@@ -3619,6 +3638,44 @@ async def ops_probe_draft_pool_model(request: Request):
     return {"ok": True, "ms": elapsed_ms, "resolved_base_url": resolved_base, "upstream": upstream}
 
 
+def _sync_tier_routes_into_defs(
+    conf_store: ConfigStore,
+    actor: str,
+    explicit_routes: dict[str, list[str]],
+    *,
+    fast_ptc_default: bool | None = None,
+) -> list[dict]:
+    """保持 model_tier_defs 与兼容接口 model_pool_routes 严格同源，消除双写分叉。"""
+    pool_map = _pool()
+    cur_defs = _tier_defs()
+    updated_defs: list[dict] = []
+    for t in cur_defs:
+        tid = t["id"]
+        old_w = {
+            str(n.get("id") or "").strip(): int(n.get("weight") or 1)
+            for n in (t.get("nodes") or [])
+            if isinstance(n, dict) and str(n.get("id") or "").strip()
+        }
+        node_ids = explicit_routes.get(tid)
+        if isinstance(node_ids, list):
+            new_nodes = [
+                {
+                    "id": nid,
+                    "weight": old_w.get(nid, int((pool_map.get(nid) or {}).get("weight") or 1)),
+                }
+                for nid in node_ids
+                if nid in pool_map
+            ]
+        else:
+            new_nodes = list(t.get("nodes") or [])
+        nt = {**t, "nodes": new_nodes}
+        if tid == "dsh-fast" and fast_ptc_default is not None:
+            nt["ptc_enabled"] = bool(fast_ptc_default)
+        updated_defs.append(nt)
+    conf_store.set(actor, MODEL_TIER_DEFS_KEY, json.dumps(updated_defs, ensure_ascii=False))
+    return updated_defs
+
+
 async def ops_set_tier(request: Request):
     name, err = _require_admin(request)
     if err:
@@ -3631,11 +3688,18 @@ async def ops_set_tier(request: Request):
 
     conf_store = ConfigStore(engine)
     flags_updated = False
+    fast_ptc_val: bool | None = None
     if "fast_mode_ptc_default" in body:
-        conf_store.set(name, "fast_mode_ptc_default", "1" if bool(body.get("fast_mode_ptc_default")) else "0")
+        fast_ptc_val = bool(body.get("fast_mode_ptc_default"))
+        conf_store.set(name, "fast_mode_ptc_default", "1" if fast_ptc_val else "0")
         flags_updated = True
     if "auto_thinking_upgrade" in body:
-        conf_store.set(name, "auto_thinking_upgrade", "1" if bool(body.get("auto_thinking_upgrade")) else "0")
+        auto_up = bool(body.get("auto_thinking_upgrade"))
+        conf_store.set(name, "auto_thinking_upgrade", "1" if auto_up else "0")
+        tdefs_cur = _tier_defs()
+        s1_cur = load_system_one_router_config(engine, tdefs_cur)
+        s1_cur["enabled"] = auto_up
+        save_system_one_router_config(engine, name, s1_cur, tiers=tdefs_cur, pool_map=_pool())
         flags_updated = True
 
     raw_routes = body.get("pool_routes")
@@ -3661,6 +3725,9 @@ async def ops_set_tier(request: Request):
 
     if not wanted_routes:
         if flags_updated:
+            _sync_tier_routes_into_defs(
+                conf_store, name, _tier_routes(), fast_ptc_default=fast_ptc_val
+            )
             eff_routes, _ = _effective_tier_routes()
             all_cfg = conf_store.get_all()
             return {
@@ -3707,16 +3774,20 @@ async def ops_set_tier(request: Request):
             if x not in dedup:
                 dedup.append(x)
         explicit_routes[tid] = dedup
-    ConfigStore(engine).set(name, "model_pool_routes", json.dumps(explicit_routes, ensure_ascii=False))
+    conf_store.set(name, "model_pool_routes", json.dumps(explicit_routes, ensure_ascii=False))
+    _sync_tier_routes_into_defs(
+        conf_store, name, explicit_routes, fast_ptc_default=fast_ptc_val
+    )
     eff_routes, _ = _effective_tier_routes()
     single_map = {tid: (nids[0] if nids else "") for tid, nids in eff_routes.items()}
-    ConfigStore(engine).set(name, "model_tiers", json.dumps(single_map, ensure_ascii=False))
+    conf_store.set(name, "model_tiers", json.dumps(single_map, ensure_ascii=False))
 
     errors = {}
+    tdefs_by_id = {t["id"]: t for t in _tier_defs()}
     for tier, nids in eff_routes.items():
         if not nids:
             continue
-        err = _apply_tier_nodes(tier, nids)
+        err = _apply_tier_nodes(tier, nids, tier_def=tdefs_by_id.get(tier))
         if tier in wanted_routes:
             audit_store.record(
                 name, "model_tier", tier, {"pool": nids[0], "nodes": nids, "err": err or ""})
@@ -3734,6 +3805,210 @@ async def ops_set_tier(request: Request):
         "effective_routes": eff_routes,
         "backup_pool": _backup_pool_id(),
     }
+
+
+async def ops_save_model_tier_defs(request: Request):
+    """新增、编辑或重排序动态逻辑模型档位定义并即时生效至 LiteLLM 与前端工作台。"""
+    name, err = _require_admin(request)
+    if err:
+        return err
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "bad json"}, 400)
+    if not isinstance(body, dict):
+        return JSONResponse({"error": "请求体必须是 JSON 对象"}, 400)
+
+    pool_map = _pool()
+    prod_name = get_product_name(engine)
+    raw_tiers = body.get("tiers")
+    if isinstance(raw_tiers, list):
+        candidate_list = list(raw_tiers)
+    elif isinstance(body.get("tier"), dict):
+        single = dict(body["tier"])
+        tid = str(single.get("id") or "").strip().lower()
+        cur_list = _tier_defs()
+        if single.get("is_default"):
+            for item in cur_list:
+                item["is_default"] = False
+        idx = next((i for i, x in enumerate(cur_list) if x["id"] == tid), -1)
+        if idx >= 0:
+            cur_list[idx] = {**cur_list[idx], **single, "id": tid}
+        else:
+            cur_list.append({**single, "id": tid})
+        candidate_list = cur_list
+    else:
+        return JSONResponse({"error": "需要传入 tiers 数组或 tier 对象"}, 400)
+
+    try:
+        prepared = validate_and_prepare_tier_defs(
+            candidate_list, prod_name=prod_name, pool_map=pool_map
+        )
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, 400)
+
+    conf_store = ConfigStore(engine)
+    conf_store.set(name, MODEL_TIER_DEFS_KEY, json.dumps(prepared, ensure_ascii=False))
+    explicit_routes = {
+        t["id"]: [n["id"] for n in (t.get("nodes") or []) if isinstance(n, dict) and n.get("id")]
+        for t in prepared
+    }
+    conf_store.set(name, "model_pool_routes", json.dumps(explicit_routes, ensure_ascii=False))
+    fast_t = next((t for t in prepared if t["id"] == "dsh-fast"), None)
+    if fast_t is not None:
+        conf_store.set(name, "fast_mode_ptc_default", "1" if fast_t.get("ptc_enabled") else "0")
+
+    eff_routes, _ = _effective_tier_routes()
+    single_map = {tid: (nids[0] if nids else "") for tid, nids in eff_routes.items()}
+    conf_store.set(name, "model_tiers", json.dumps(single_map, ensure_ascii=False))
+    _apply_tiers()
+
+    default_id, chat_tiers, _ = build_public_chat_model_tiers(prepared)
+    audit_store.record(
+        name,
+        "model_tier_defs_save",
+        ",".join(t["id"] for t in prepared)[:120],
+        {"count": len(prepared), "default_model": default_id},
+    )
+    return {
+        "ok": True,
+        "tiers": prepared,
+        "default_model": default_id,
+        "chat_model_tiers": chat_tiers,
+        "pool_routes": explicit_routes,
+        "effective_routes": eff_routes,
+    }
+
+
+async def ops_delete_model_tier_def(tier_id: str, request: Request):
+    """删除一个逻辑模型档位（保护最后 1 个默认对话档位不被删空）。"""
+    name, err = _require_admin(request)
+    if err:
+        return err
+    clean_id = str(tier_id or "").strip().lower()
+    cur_list = _tier_defs()
+    rest = [dict(t) for t in cur_list if t["id"] != clean_id]
+    if len(rest) == len(cur_list):
+        return JSONResponse({"error": f"不存在逻辑模型档位 '{clean_id}'"}, 404)
+    try:
+        prepared = validate_and_prepare_tier_defs(
+            rest, prod_name=get_product_name(engine), pool_map=_pool()
+        )
+    except ValueError as exc:
+        return JSONResponse({"error": f"无法删除：{exc}"}, 400)
+
+    conf_store = ConfigStore(engine)
+    conf_store.set(name, MODEL_TIER_DEFS_KEY, json.dumps(prepared, ensure_ascii=False))
+    explicit_routes = {
+        t["id"]: [n["id"] for n in (t.get("nodes") or []) if isinstance(n, dict) and n.get("id")]
+        for t in prepared
+    }
+    conf_store.set(name, "model_pool_routes", json.dumps(explicit_routes, ensure_ascii=False))
+    eff_routes, _ = _effective_tier_routes()
+    single_map = {tid: (nids[0] if nids else "") for tid, nids in eff_routes.items()}
+    conf_store.set(name, "model_tiers", json.dumps(single_map, ensure_ascii=False))
+    _apply_tiers()
+
+    default_id, chat_tiers, _ = build_public_chat_model_tiers(prepared)
+    audit_store.record(name, "model_tier_def_delete", clean_id, {})
+    return {
+        "ok": True,
+        "tiers": prepared,
+        "default_model": default_id,
+        "chat_model_tiers": chat_tiers,
+    }
+
+
+async def ops_put_model_router(request: Request):
+    """更新前置意图路由（System-One）编排配置。"""
+    name, err = _require_admin(request)
+    if err:
+        return err
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "bad json"}, 400)
+    try:
+        saved = save_system_one_router_config(
+            engine, name, body, tiers=_tier_defs(), pool_map=_pool()
+        )
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, 400)
+    if saved.get("provider_mode") == "pool_node" and saved.get("bound_pool_node"):
+        try:
+            open_capability_registry.upsert_service(
+                name,
+                {"id": "decision", "bound_pool_node": saved["bound_pool_node"]},
+            )
+        except ValueError:
+            pass
+    audit_store.record(
+        name,
+        "model_router_update",
+        "system_one",
+        {
+            "enabled": saved["enabled"],
+            "provider_mode": saved["provider_mode"],
+            "bound_pool_node": saved["bound_pool_node"],
+            "target_tier": saved["target_tier"],
+            "threshold": saved["threshold"],
+        },
+    )
+    return {"ok": True, "system_one_router": saved}
+
+
+async def ops_test_model_router(request: Request):
+    """在运营管理台对任意测试句执行单次前置意图路由试跑打分（不改变落库配置）。"""
+    _name, err = _require_admin(request)
+    if err:
+        return err
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "bad json"}, 400)
+    if not isinstance(body, dict):
+        return JSONResponse({"error": "bad json"}, 400)
+
+    tdefs = _tier_defs()
+    cfg = load_system_one_router_config(engine, tdefs)
+    if isinstance(body.get("router"), dict):
+        draft = body["router"]
+        cfg = {
+            **cfg,
+            **{
+                k: draft[k]
+                for k in (
+                    "enabled",
+                    "provider_mode",
+                    "service_id",
+                    "bound_pool_node",
+                    "source_tiers",
+                    "target_tier",
+                    "timeout_ms",
+                    "threshold",
+                    "rule_prompt",
+                )
+                if k in draft
+            },
+        }
+    req_tier = str(
+        body.get("requested_tier")
+        or (cfg.get("source_tiers") or ["dsh-fast"])[0]
+        or "dsh-fast"
+    ).strip()
+    user_text = str(body.get("text") or "").strip()
+    return await evaluate_system_one_route(
+        router_cfg=cfg,
+        requested_tier=req_tier,
+        user_text=user_text,
+        registry=open_capability_registry,
+        evaluate_decision_pool_fn=_evaluate_decision_pool,
+        pool_map=_pool(),
+        normalize_api_base_fn=_normalize_model_api_base,
+        llm_gateway_url=f"{_LITELLM}/v1",
+        llm_gateway_key=_LITELLM_KEY,
+        force_evaluate=True,
+    )
 
 
 async def ops_swap_backup(request: Request):
@@ -3755,7 +4030,9 @@ async def ops_swap_backup(request: Request):
 
     new_nodes = [cur_backup] + [x for x in cur_nodes[1:] if x != cur_backup]
     explicit_routes[primary_id] = new_nodes
-    ConfigStore(engine).set(name, "model_pool_routes", json.dumps(explicit_routes, ensure_ascii=False))
+    conf_store = ConfigStore(engine)
+    conf_store.set(name, "model_pool_routes", json.dumps(explicit_routes, ensure_ascii=False))
+    _sync_tier_routes_into_defs(conf_store, name, explicit_routes)
     eff_routes, _ = _effective_tier_routes()
     single_map = {tid: (nids[0] if nids else "") for tid, nids in eff_routes.items()}
     ConfigStore(engine).set(name, "model_tiers", json.dumps(single_map, ensure_ascii=False))
@@ -5504,6 +5781,7 @@ for prefix in ("", SERVICE_PATH):
         automation_keys=automation_key_store,
         services=service_store,
         identify=_identify,
+        require_admin=_require_admin,
         service_token=SERVICE_TOKEN,
         public_origin=PUBLIC_ORIGIN,
         service_path=SERVICE_PATH,
@@ -5533,7 +5811,8 @@ for prefix in ("", SERVICE_PATH):
         model_tiers_snapshot_fn=lambda: {
             "default_model": _default_chat_model_id(),
             "fast_mode_ptc_default": str(ConfigStore(engine).get_all().get("fast_mode_ptc_default") or "1").strip().lower() not in ("0", "false", "no"),
-            "auto_thinking_upgrade": str(ConfigStore(engine).get_all().get("auto_thinking_upgrade") or "0").strip().lower() in ("1", "true", "yes"),
+            "auto_thinking_upgrade": bool(load_system_one_router_config(engine, _tier_defs()).get("enabled")),
+            "system_one_router": load_system_one_router_config(engine, _tier_defs()),
             "tiers": _tier_defs(),
             "mapping": _tier_map(),
             "pool_routes": _tier_routes(),
@@ -5687,6 +5966,22 @@ for prefix in ("", SERVICE_PATH):
     )
     app.add_api_route(
         prefix + "/api/admin/model-tiers", ops_set_tier,
+        methods=["POST"],
+    )
+    app.add_api_route(
+        prefix + "/api/admin/model-tiers/defs", ops_save_model_tier_defs,
+        methods=["POST"],
+    )
+    app.add_api_route(
+        prefix + "/api/admin/model-tiers/defs/{tier_id}", ops_delete_model_tier_def,
+        methods=["DELETE"],
+    )
+    app.add_api_route(
+        prefix + "/api/admin/model-router", ops_put_model_router,
+        methods=["PUT"],
+    )
+    app.add_api_route(
+        prefix + "/api/admin/model-router/test", ops_test_model_router,
         methods=["POST"],
     )
     app.add_api_route(

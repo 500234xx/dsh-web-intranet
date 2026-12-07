@@ -6,22 +6,11 @@ const die = (msg) => {
   process.exit(1);
 };
 
-const base = process.env.DSH_MODEL_BASE_URL;
+const base = (
+  process.env.DSH_MODEL_BASE_URL ||
+  "http://127.0.0.1:18935/api/open/v1/llm/v1"
+).trim();
 if (!base) die("DSH_MODEL_BASE_URL 未配置");
-
-// 产品名、欢迎抑制、默认模型随部署 .env 定死（配置中心机制已随 O1
-// 退役）：hub 经 DockerSpawner.environment 下发，这里直接读 env。
-// branding 等实例内插件按这个文件读产品名。
-const instanceConfig = {
-  product_name: process.env.DSH_PRODUCT_NAME || "渝电小信",
-  welcome_notice_version:
-    process.env.DSH_WELCOME_NOTICE_VERSION || "2026-09-28.1",
-  default_model: process.env.DSH_DEFAULT_MODEL || "",
-};
-fs.writeFileSync(
-  "/tmp/dsh-platform-config.json",
-  `${JSON.stringify(instanceConfig)}\n`,
-);
 
 let models;
 try {
@@ -42,6 +31,75 @@ for (const model of models) {
     die(`DSH_MODEL_LIST 条目缺 id/contextWindow: ${JSON.stringify(model)}`);
   }
 }
+
+// 实例启动时从平台公开配置同步动态逻辑模型档位、默认档位与品牌名（离线或单测未配 DSH_PLATFORM_URL 时静默回退环境变量）
+const instanceConfig = {
+  product_name: process.env.DSH_PRODUCT_NAME || "渝电小信",
+  welcome_notice_version:
+    process.env.DSH_WELCOME_NOTICE_VERSION || "2026-09-28.1",
+  default_model: process.env.DSH_DEFAULT_MODEL || "",
+};
+
+const rawPlatformUrl = (process.env.DSH_PLATFORM_URL || "").trim().replace(/\/+$/, "");
+if (rawPlatformUrl && typeof globalThis.fetch === "function") {
+  try {
+    const resp = await fetch(`${rawPlatformUrl}/api/public/config`, {
+      signal: AbortSignal.timeout(2500),
+    });
+    if (resp.ok) {
+      const payload = await resp.json();
+      const pubCfg =
+        payload && typeof payload.config === "object" && payload.config
+          ? { ...payload.config, ...payload }
+          : payload || {};
+      if (typeof pubCfg.product_name === "string" && pubCfg.product_name.trim()) {
+        instanceConfig.product_name = pubCfg.product_name.trim();
+      }
+      if (typeof pubCfg.default_model === "string" && pubCfg.default_model.trim()) {
+        instanceConfig.default_model = pubCfg.default_model.trim();
+      }
+      if (typeof pubCfg.fast_mode_ptc_default === "boolean") {
+        instanceConfig.fast_mode_ptc_default = pubCfg.fast_mode_ptc_default;
+      }
+      const knownIds = new Set(models.map((m) => m.id));
+      if (Array.isArray(pubCfg.chat_model_tiers)) {
+        instanceConfig.chat_model_tiers = pubCfg.chat_model_tiers;
+        for (const tier of pubCfg.chat_model_tiers) {
+          const tid = tier && typeof tier.id === "string" ? tier.id.trim() : "";
+          if (!tid || knownIds.has(tid)) continue;
+          models.push({
+            id: tid,
+            name: String(tier.full_name || tier.name || tid),
+            contextWindow: Number(tier.contextWindow || tier.context_window) || 128000,
+          });
+          knownIds.add(tid);
+        }
+      }
+      if (Array.isArray(pubCfg.all_enabled_model_tier_ids)) {
+        instanceConfig.all_enabled_model_tier_ids = pubCfg.all_enabled_model_tier_ids;
+        for (const rawTid of pubCfg.all_enabled_model_tier_ids) {
+          const tid = typeof rawTid === "string" ? rawTid.trim() : "";
+          if (!tid || knownIds.has(tid)) continue;
+          models.push({
+            id: tid,
+            name: tid,
+            contextWindow: 128000,
+          });
+          knownIds.add(tid);
+        }
+      }
+    }
+  } catch {
+    // 平台短暂未就绪时保持环境变量下发的基线档位与配置
+  }
+}
+
+const platformConfigPath =
+  process.env.PLATFORM_CONFIG_PATH || "/tmp/dsh-platform-config.json";
+fs.writeFileSync(
+  platformConfigPath,
+  `${JSON.stringify(instanceConfig)}\n`,
+);
 
 const internetOnly = [
   "deepseek-account",

@@ -43,7 +43,7 @@ const STARTER_KIT_HREF = `${PBASE}/api/public/extension-starter-kit.zip`;
 const WORKSHOP_CAT_LABELS = {
   preset: '数字员工',
   skill: '办公技能',
-  mcp: '扩展工具连接器',
+  mcp: '服务连接器',
 };
 
 const PREFLIGHT_CHECKS_SPEC = [
@@ -598,7 +598,7 @@ function ToolboxPageInner() {
                   data-testid="workshop-create-mcp-btn"
                   onClick={() => setEditorState({ category: 'mcp', item: null })}
                 >
-                  接入扩展工具连接器
+                  接入服务连接器
                 </Button>
               </div>
             ) : null}
@@ -650,13 +650,13 @@ function ToolboxPageInner() {
                   ? [
                       { value: 'preset', label: '数字员工', count: loading ? null : countsByCat.preset, testId: 'seg-preset' },
                       { value: 'skill', label: '办公技能', count: loading ? null : countsByCat.skill, testId: 'seg-skill' },
-                      { value: 'mcp', label: '扩展工具连接器', count: loading ? null : countsByCat.mcp, testId: 'seg-mcp' },
+                      { value: 'mcp', label: '服务连接器', count: loading ? null : countsByCat.mcp, testId: 'seg-mcp' },
                       { value: 'plugin', label: '工作台插件', count: loading ? null : countsByCat.plugin, testId: 'seg-plugin' },
                     ]
                   : [
                       { value: 'preset', label: '数字员工', count: loading ? null : countsByCat.preset, testId: 'seg-preset' },
                       { value: 'skill', label: '办公技能', count: loading ? null : countsByCat.skill, testId: 'seg-skill' },
-                      { value: 'mcp', label: '扩展工具连接器', count: loading ? null : countsByCat.mcp, testId: 'seg-mcp' },
+                      { value: 'mcp', label: '服务连接器', count: loading ? null : countsByCat.mcp, testId: 'seg-mcp' },
                     ]
               }
             />
@@ -936,8 +936,8 @@ function ToolboxPageInner() {
               {!loading && filteredWorkshop.length === 0 ? (
                 <EmptyState
                   icon="toolbox"
-                  title={`暂无自建${catFilter === 'preset' ? '数字员工' : catFilter === 'skill' ? '办公技能' : '扩展工具连接器'}`}
-                  desc="点击右上角按钮创建个人专属数字员工、技能或扩展工具连接器，保存后在本人对话中立即可用；试用成熟后可申请上架共享给平台同事。"
+                  title={`暂无自建${catFilter === 'preset' ? '数字员工' : catFilter === 'skill' ? '办公技能' : '服务连接器'}`}
+                  desc="点击右上角按钮创建个人专属数字员工、技能或服务连接器，保存后在本人对话中立即可用；试用成熟后可申请上架共享给平台同事。"
                   action={
                     !inspectActive ? (
                       <Button
@@ -949,7 +949,7 @@ function ToolboxPageInner() {
                           ? '新建数字员工'
                           : catFilter === 'skill'
                             ? '新建技能'
-                            : '接入扩展工具连接器'}
+                            : '接入服务连接器'}
                       </Button>
                     ) : null
                   }

@@ -1,4 +1,4 @@
-import { buildPanelSkeletonHtml, syncSubTabHash } from '../core.js';
+import { buildPanelSkeletonHtml, esc, helpTip, syncSubTabHash } from '../core.js';
 import { renderCatalog } from './catalog.js';
 import { renderExternal } from './external.js';
 import { renderModels } from './models.js';
@@ -11,25 +11,25 @@ export async function renderOperations(view, toolsEl, opts = {}) {
   }
 
   const opGuides = {
-    catalog: '统一上架业务应用、数字员工、技能与工作台插件，维护演示视频与操作手册，并审批员工个人工坊共享申请。',
-    services: '集中管理外部多模态/决策算力节点池与平台内置开放接口，并为第三方业务系统签发分权调用密钥。',
-    models: '按「算力节点库 → 三大对话池分流 → 并发加速与决策升档」三步可视化配置全站大模型路由。',
+    catalog: '管理业务应用、数字员工（含通用助手）、技能与工作台插件，维护展陈媒体并审批工坊上架申请。',
+    services: '统一接入外部接口与算力服务（支持导入 OpenAPI/cURL/Postman 与在线调试），绑定平台能力槽并签发接入密钥。',
+    models: '按「候选算力节点池 → 动态逻辑模型档位 → 前置意图路由」三层全动态编排大模型网关。',
   };
 
   view.innerHTML = `
-    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
       <div class="q-seg" role="group" aria-label="运营管控分栏" id="ops-operations-seg">
         <button type="button" class="q-seg__item" aria-pressed="${activeSection === 'catalog'}" data-op-sec="catalog">
-          能力目录与上架审批
+          能力目录
         </button>
         <button type="button" class="q-seg__item" aria-pressed="${activeSection === 'services'}" data-op-sec="services">
-          公共能力与接入密钥
+          外部服务与密钥
         </button>
         <button type="button" class="q-seg__item" aria-pressed="${activeSection === 'models'}" data-op-sec="models">
-          模型路由配置
+          模型与路由
         </button>
       </div>
-      <span class="q-subtle" id="ops-operations-guide">${opGuides[activeSection] || ''}</span>
+      <span id="ops-operations-guide">${helpTip(opGuides[activeSection] || '')}</span>
     </div>
     <div id="ops-operations-subview" style="display:flex;flex-direction:column;gap:20px;"></div>
   `;
@@ -41,7 +41,7 @@ export async function renderOperations(view, toolsEl, opts = {}) {
     view.querySelectorAll('[data-op-sec]').forEach((b) => {
       b.setAttribute('aria-pressed', b.getAttribute('data-op-sec') === activeSection ? 'true' : 'false');
     });
-    if (guideEl) guideEl.textContent = opGuides[activeSection] || '';
+    if (guideEl) guideEl.innerHTML = helpTip(opGuides[activeSection] || '');
     if (!subView) return;
     const subPanel = document.createElement('div');
     subPanel.style.display = 'contents';

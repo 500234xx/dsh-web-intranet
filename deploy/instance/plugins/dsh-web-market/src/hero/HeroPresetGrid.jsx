@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Avatar,
   Icon,
@@ -63,9 +64,11 @@ function resolveHeroSessionTarget(sessions, sessionId) {
     Object.values(sessionMap).find((s) => s && s.blank && ((s.retainedBy && s.retainedBy.mainView) || 0) > 0);
   const rawPreset =
     (curSession && curSession.projectionValues && curSession.projectionValues.agentPreset) || 'standard';
+  const isBlank = curSession ? Boolean(curSession.blank) : true;
   return {
     targetSessionId: (curSession && curSession.id) || sessionId || '',
     activePresetId: stripPtcSuffix(rawPreset),
+    isBlank,
   };
 }
 
@@ -75,6 +78,7 @@ export function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
   const showSkel = useDelayedLoading(loading, 300);
   const displayName = useDisplayName();
   const [heroTarget, setHeroTarget] = useState(() => resolveHeroSessionTarget(sessions, sessionId));
+  const [belowMount, setBelowMount] = useState(null);
 
   useEffect(() => {
     setHeroTarget(resolveHeroSessionTarget(sessions, sessionId));
@@ -82,12 +86,65 @@ export function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
     return sessions.list.subscribe(() => {
       const next = resolveHeroSessionTarget(sessions, sessionId);
       setHeroTarget((prev) =>
-        prev.targetSessionId === next.targetSessionId && prev.activePresetId === next.activePresetId
+        prev.targetSessionId === next.targetSessionId &&
+        prev.activePresetId === next.activePresetId &&
+        prev.isBlank === next.isBlank
           ? prev
           : next,
       );
     });
   }, [sessions, sessionId]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined' || !heroTarget.isBlank) {
+      setBelowMount(null);
+      return undefined;
+    }
+    let mountNode = null;
+    const ensureMount = () => {
+      const card = document.querySelector('[data-composer-card]');
+      const seat = document.querySelector('[data-composer-seat]');
+      const hostParent = (card && card.parentElement) || seat;
+      if (!hostParent) return false;
+      let existing = hostParent.querySelector(':scope > .q-hero-starters-mount');
+      if (!existing) {
+        existing = document.createElement('div');
+        existing.className = 'q-hero-starters-mount';
+        if (card && card.parentElement) {
+          const dock = card.parentElement.querySelector(':scope > [data-composer-dock]');
+          (dock || card).insertAdjacentElement('afterend', existing);
+        } else if (seat) {
+          seat.appendChild(existing);
+        }
+      }
+      mountNode = existing;
+      setBelowMount((prev) => (prev === existing ? prev : existing));
+      return true;
+    };
+    ensureMount();
+    let obs = null;
+    if (typeof MutationObserver !== 'undefined' && document.body) {
+      obs = new MutationObserver(() => {
+        if (!mountNode || !mountNode.isConnected) {
+          ensureMount();
+        }
+      });
+      obs.observe(document.body, { childList: true, subtree: true });
+    }
+    return () => {
+      if (obs) obs.disconnect();
+      if (mountNode && mountNode.parentNode) {
+        mountNode.parentNode.removeChild(mountNode);
+      }
+      setBelowMount(null);
+    };
+  }, [heroTarget.isBlank]);
+
+  useEffect(() => {
+    if (belowMount) {
+      belowMount.setAttribute('data-theme', hostTheme);
+    }
+  }, [belowMount, hostTheme]);
 
   const activePresetId = heroTarget.activePresetId;
   const matchedActiveMeta = presets.find((p) => p.presetId === activePresetId);
@@ -131,79 +188,72 @@ export function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
       ? baseSlice
       : [...baseSlice.slice(0, 8), matchedActiveMeta];
 
-  return (
-    <div className="q-hero-wrap" data-theme={hostTheme} data-testid="digital-employee-hero-cards">
-      <div className="q-hero-greeting" data-testid="hero-greeting">
-        {greetingText}
-      </div>
-
-      {showSkel && (!visiblePresets || visiblePresets.length === 0) ? (
-        <div className="q-hero-grid" data-count={visiblePresets.length}>
-          {Array.from({ length: 6 }).map((_, idx) => (
-            <div key={idx} style={{ padding: '12px 14px', display: 'grid', gap: 8 }}>
-              <Skeleton width="64%" height={15} />
-              <Skeleton width="88%" height={12} />
-            </div>
-          ))}
-        </div>
-      ) : (
-        <div className="q-hero-grid" data-count={visiblePresets.length}>
-          {visiblePresets.map((p) => {
-            const isSel = p.presetId === activePresetId;
-            const char = resolveEmployeeChar(p);
-            const desc = p.roleTitle || p.description || '';
-            const hoverTitle = [p.title, p.description || p.roleTitle].filter(Boolean).join(' — ');
-            return (
-              <button
-                key={p.presetId}
-                type="button"
-                aria-pressed={isSel ? 'true' : 'false'}
-                className="q-hero-card"
-                data-testid={`hero-preset-card-${p.presetId}`}
-                title={hoverTitle}
-                onClick={() => onPickPreset(p.presetId)}
-              >
-                <Avatar kind="employee" char={char} seed={p.presetId} />
-                <div className="q-hero-card__body">
-                  <div className="q-hero-card__title">{p.title}</div>
-                  <div className="q-hero-card__desc">{desc}</div>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-      {activeStarters.length > 0 ? (
-        <div className="q-hero-starters-section">
-          <div className="q-hero-starters-head">
-            <span className="q-hero-starters-title">
-              试试这样问{activeMeta && activeMeta.title ? ` · ${activeMeta.title}` : ''}
+  const startersList =
+    heroTarget.isBlank && activeStarters.length > 0 ? (
+      <div className="q-hero-starters-below" data-testid="hero-starter-prompts">
+        {activeStarters.slice(0, 4).map((sp, i) => (
+          <button
+            key={i}
+            type="button"
+            className="q-hero-starter"
+            data-testid={`hero-starter-chip-${i}`}
+            title={sp}
+            onClick={() => fillComposerStarter(sp)}
+          >
+            <span className="q-hero-starter__text">{sp}</span>
+            <span className="q-hero-starter__arrow" aria-hidden="true">
+              <Icon name="arrowUpRight" size={14} />
             </span>
-            <span className="q-hero-starters-hint">点击填入输入框</span>
-          </div>
-          <div className="q-hero-starters" data-testid="hero-starter-prompts">
-            {activeStarters.slice(0, 3).map((sp, i) => (
-              <button
-                key={i}
-                type="button"
-                className="q-hero-starter"
-                data-testid={`hero-starter-chip-${i}`}
-                title={sp}
-                onClick={() => fillComposerStarter(sp)}
-              >
-                <span className="q-hero-starter__text">{sp}</span>
-                <span className="q-hero-starter__foot" aria-hidden="true">
-                  <span className="q-hero-starter__idx">{`0${i + 1}`}</span>
-                  <span className="q-hero-starter__arrow">
-                    <Icon name="chevronRight" size={14} />
-                  </span>
-                </span>
-              </button>
+          </button>
+        ))}
+      </div>
+    ) : null;
+
+  return (
+    <>
+      <div className="q-hero-wrap" data-theme={hostTheme} data-testid="digital-employee-hero-cards">
+        <div className="q-hero-greeting" data-testid="hero-greeting">
+          {greetingText}
+        </div>
+
+        {showSkel && (!visiblePresets || visiblePresets.length === 0) ? (
+          <div className="q-hero-grid" data-count={visiblePresets.length}>
+            {Array.from({ length: 6 }).map((_, idx) => (
+              <div key={idx} style={{ padding: '12px 14px', display: 'grid', gap: 8 }}>
+                <Skeleton width="64%" height={15} />
+                <Skeleton width="88%" height={12} />
+              </div>
             ))}
           </div>
-        </div>
-      ) : null}
-    </div>
+        ) : (
+          <div className="q-hero-grid" data-count={visiblePresets.length}>
+            {visiblePresets.map((p) => {
+              const isSel = p.presetId === activePresetId;
+              const char = resolveEmployeeChar(p);
+              const desc = p.roleTitle || p.description || '';
+              const hoverTitle = [p.title, p.description || p.roleTitle].filter(Boolean).join(' — ');
+              return (
+                <button
+                  key={p.presetId}
+                  type="button"
+                  aria-pressed={isSel ? 'true' : 'false'}
+                  className="q-hero-card"
+                  data-testid={`hero-preset-card-${p.presetId}`}
+                  title={hoverTitle}
+                  onClick={() => onPickPreset(p.presetId)}
+                >
+                  <Avatar kind="employee" char={char} seed={p.presetId} />
+                  <div className="q-hero-card__body">
+                    <div className="q-hero-card__title">{p.title}</div>
+                    <div className="q-hero-card__desc">{desc}</div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+      {startersList ? (belowMount ? createPortal(startersList, belowMount) : startersList) : null}
+    </>
   );
 }

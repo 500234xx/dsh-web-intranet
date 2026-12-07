@@ -739,6 +739,39 @@ export function purgeExpiredTrash(wsRoot = WS_ROOT, nowMs = Date.now()) {
   return { purgedCount, remaining: kept }
 }
 
+function getDismissedFoldersFile(wsRoot = WS_ROOT) {
+  const { fullPath: realRoot } = resolveSafeWorkspacePath(wsRoot, '', { allowRoot: true })
+  return path.join(realRoot, '.univer-office-cache', 'dismissed-folders.json')
+}
+
+export function loadDismissedTopFolders(wsRoot = WS_ROOT) {
+  try {
+    const raw = loadJsonFile(getDismissedFoldersFile(wsRoot), [])
+    const list = Array.isArray(raw) ? raw : Array.isArray(raw?.dismissed) ? raw.dismissed : []
+    return new Set(
+      list.map((x) => sanitizeSegmentName(x, { allowDotExt: false })).filter(Boolean),
+    )
+  } catch {
+    return new Set()
+  }
+}
+
+function updateDismissedTopFolders(wsRoot = WS_ROOT, mutator) {
+  try {
+    const file = getDismissedFoldersFile(wsRoot)
+    const set = loadDismissedTopFolders(wsRoot)
+    const before = JSON.stringify([...set].sort())
+    mutator(set)
+    const sorted = [...set].sort()
+    if (JSON.stringify(sorted) !== before) {
+      saveJsonFileAtomic(file, sorted)
+    }
+    return set
+  } catch {
+    return new Set()
+  }
+}
+
 export function moveToTrash(wsRoot = WS_ROOT, rawTarget = '', nowMs = Date.now()) {
   const relCandidate = normalizeClientWorkspaceInput(wsRoot, rawTarget)
   const { fullPath, relPath } = resolveSafeWorkspacePath(wsRoot, relCandidate)
@@ -760,6 +793,9 @@ export function moveToTrash(wsRoot = WS_ROOT, rawTarget = '', nowMs = Date.now()
   const storedFull = path.join(trashDir, storedName)
 
   moveFileAcrossDevices(fullPath, storedFull)
+  if (isFolder && !relPath.includes('/')) {
+    updateDismissedTopFolders(wsRoot, (s) => s.add(origName))
+  }
 
   const entry = {
     id,
@@ -825,6 +861,10 @@ export function restoreTrashItem(wsRoot = WS_ROOT, trashId = '') {
   writeTrashIndex(indexFile, items)
 
   const restoredRel = parentRel ? `${parentRel}/${allocated.filename}` : allocated.filename
+  const topRestored = restoredRel.split('/')[0]
+  if (topRestored && (entry.is_folder || parentRel)) {
+    updateDismissedTopFolders(realRoot, (s) => s.delete(topRestored))
+  }
   return {
     id: cleanId,
     origPath: entry.origPath,
@@ -1237,10 +1277,11 @@ export function ensureWorkspaceEmployeeFolders({
   includeDefaults = true,
 } = {}) {
   const { fullPath: realRoot } = resolveSafeWorkspacePath(wsRoot, '', { allowRoot: true })
+  const dismissed = loadDismissedTopFolders(realRoot)
   const wanted = new Set()
   if (includeDefaults) {
-    wanted.add(PERSONAL_UPLOAD_FOLDER)
-    wanted.add(GENERAL_ASSISTANT_FOLDER)
+    if (!dismissed.has(PERSONAL_UPLOAD_FOLDER)) wanted.add(PERSONAL_UPLOAD_FOLDER)
+    if (!dismissed.has(GENERAL_ASSISTANT_FOLDER)) wanted.add(GENERAL_ASSISTANT_FOLDER)
   }
   const sourceList = Array.isArray(folderNames)
     ? folderNames
@@ -1250,7 +1291,7 @@ export function ensureWorkspaceEmployeeFolders({
   if (Array.isArray(sourceList)) {
     for (const raw of sourceList) {
       const clean = sanitizeSegmentName(raw, { allowDotExt: false })
-      if (clean) wanted.add(clean)
+      if (clean && !dismissed.has(clean)) wanted.add(clean)
     }
   }
   const created = []
@@ -1263,7 +1304,7 @@ export function ensureWorkspaceEmployeeFolders({
       }
     } catch {}
   }
-  return { ensured: [...wanted], created }
+  return { ensured: [...wanted], created, dismissed: [...dismissed] }
 }
 
 const FORMAL_OFFICE_EXTS = new Set([
@@ -2129,6 +2170,10 @@ export async function apply(ctx) {
         return jsonResp({ ok: false, error: '该位置已存在同名文件夹或文件' }, 409)
       }
       fs.mkdirSync(fullPath, { recursive: true })
+      const topCreated = relPath.split('/')[0]
+      if (topCreated) {
+        updateDismissedTopFolders(WS_ROOT, (s) => s.delete(topCreated))
+      }
       return jsonResp({ ok: true, relPath, name: path.basename(fullPath) })
     })
 
@@ -2157,6 +2202,10 @@ export async function apply(ctx) {
           effectiveParent,
         )
         fs.mkdirSync(parentFull, { recursive: true })
+        const topUploaded = parentRel.split('/')[0]
+        if (topUploaded) {
+          updateDismissedTopFolders(WS_ROOT, (s) => s.delete(topUploaded))
+        }
         const allocated = allocateNonConflictingPath(parentFull, safeName)
         moveFileAcrossDevices(tmpFilePath, allocated.fullPath)
 
@@ -2407,6 +2456,12 @@ export async function apply(ctx) {
 
       moveFileAcrossDevices(srcFull, destFull)
       const newRel = destDirRel ? `${destDirRel}/${desiredBase}` : desiredBase
+      if (isDir) {
+        updateDismissedTopFolders(WS_ROOT, (s) => {
+          if (!srcRel.includes('/')) s.add(origBase)
+          if (!newRel.includes('/')) s.delete(desiredBase)
+        })
+      }
       scheduleIndexSync(800)
       return jsonResp({ ok: true, relPath: newRel, name: desiredBase, is_folder: isDir })
     })
@@ -2419,7 +2474,12 @@ export async function apply(ctx) {
         if (!fs.existsSync(fullPath)) {
           return jsonResp({ ok: false, error: '目标文件或文件夹不存在' }, 404)
         }
+        const isTopDir = !relPath.includes('/') && fs.lstatSync(fullPath).isDirectory()
+        const origTopName = path.basename(fullPath)
         fs.rmSync(fullPath, { recursive: true, force: false })
+        if (isTopDir) {
+          updateDismissedTopFolders(WS_ROOT, (s) => s.add(origTopName))
+        }
         invalidateQuotaCache()
         scheduleIndexSync(600)
         return jsonResp({ ok: true, deleted: relPath, permanent: true })

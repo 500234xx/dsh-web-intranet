@@ -979,9 +979,32 @@ _inst_egress_proxy_url = (
     or os.environ.get("DSH_EGRESS_PROXY_URL", "http://egress-proxy:3128")
 )
 _inst_llm_gateway_url = (
-    os.environ.get("DSH_INSTANCE_LLM_GATEWAY_URL", "").strip().rstrip("/")
-    or LLM_GATEWAY_URL
+    os.environ.get("DSH_INSTANCE_LLM_BASE_URL", "").strip().rstrip("/")
+    or os.environ.get("DSH_INSTANCE_LLM_GATEWAY_URL", "").strip().rstrip("/")
+    or "http://127.0.0.1:18935/api/open/v1/llm/v1"
 )
+_inst_model_list = DSH_MODEL_LIST
+try:
+    with urllib.request.urlopen(f"{PLATFORM_INTERNAL_URL}/api/public/config", timeout=2) as _pub_resp:
+        _pub_cfg = json.loads(_pub_resp.read())
+    _merged_models = list(json.loads(DSH_MODEL_LIST))
+    _known_ids = {m["id"] for m in _merged_models if isinstance(m, dict) and m.get("id")}
+    for _ct in (_pub_cfg.get("chat_model_tiers") or []):
+        if isinstance(_ct, dict) and _ct.get("id") and _ct["id"] not in _known_ids:
+            _merged_models.append({
+                "id": str(_ct["id"]),
+                "name": str(_ct.get("full_name") or _ct.get("name") or _ct["id"]),
+                "contextWindow": int(_ct.get("contextWindow") or _ct.get("context_window") or 128000),
+            })
+            _known_ids.add(str(_ct["id"]))
+    for _tid in (_pub_cfg.get("all_enabled_model_tier_ids") or []):
+        _clean_tid = str(_tid or "").strip()
+        if _clean_tid and _clean_tid not in _known_ids:
+            _merged_models.append({"id": _clean_tid, "name": _clean_tid, "contextWindow": 128000})
+            _known_ids.add(_clean_tid)
+    _inst_model_list = json.dumps(_merged_models, ensure_ascii=False)
+except Exception:
+    _inst_model_list = DSH_MODEL_LIST
 _inst_npm_registry = (
     os.environ.get("DSH_INSTANCE_NPM_REGISTRY", "").strip().rstrip("/")
     or os.environ.get("DSH_NPM_REGISTRY", "http://verdaccio:4873").rstrip("/")
@@ -1004,7 +1027,7 @@ c.DockerSpawner.environment = {
     "DSH_PUBLIC_ORIGIN": PUBLIC_ORIGIN,
     "DSH_TRUSTED_HOSTS": os.environ.get("DSH_TRUSTED_HOSTS", ""),
     "DSH_MODEL_BASE_URL": _inst_llm_gateway_url,
-    "DSH_MODEL_LIST": DSH_MODEL_LIST,
+    "DSH_MODEL_LIST": _inst_model_list,
     # 平台后端内网地址（单机走容器网，跨机 Worker 可设 DSH_INSTANCE_PLATFORM_URL）
     "DSH_PLATFORM_URL": _inst_platform_url,
     # 受控双模出站代理网关地址（供容器与受控浏览器统一走代理出站）

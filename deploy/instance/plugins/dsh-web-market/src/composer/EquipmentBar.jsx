@@ -8,8 +8,11 @@ import {
 } from '@dsh-web/ui';
 import { useRuntimeRoster } from '../runtimeBus.js';
 import {
+  FALLBACK_CHAT_TIERS,
   getCurrentModelMode,
+  getCurrentModelTierState,
   setCurrentModelMode,
+  setCurrentModelTierState,
   syncBlankSessionPtcForMode,
 } from '../session/startPresetSession.js';
 import { MeetingMinutesDrawer } from './MeetingMinutesDrawer.jsx';
@@ -22,7 +25,13 @@ import {
   syncEquipmentToHost,
 } from './citationBus.js';
 
-const OFFICE_SCENES = [
+function isThinkingLikeTier(tier) {
+  if (!tier || typeof tier !== 'object') return false;
+  if (tier.id === 'dsh-default' || tier.thinking_mode === 'enable') return true;
+  return /思考|推理|深度/.test(`${tier.name || ''} ${tier.full_name || ''}`);
+}
+
+export const OFFICE_SCENES = [
   {
     id: 'writing',
     label: '帮我写作',
@@ -56,8 +65,8 @@ const OFFICE_SCENES = [
   },
 ];
 
-function cleanToolTitle(m) {
-  if (!m) return '扩展工具连接器';
+export function cleanToolTitle(m, fallback = '服务连接器') {
+  if (!m) return fallback;
   if (m.id === 'browser') return '网页操作';
   if (m.id === 'platform') return '个人资料库检索';
   return String(m.title || m.id).trim();
@@ -150,7 +159,7 @@ function computeUpwardPopoverPos(anchorEl, popWidth = 256) {
   };
 }
 
-function matchSceneFromSkills(skillIds = []) {
+export function matchSceneFromSkills(skillIds = []) {
   const list = Array.isArray(skillIds) ? skillIds : [];
   return (
     OFFICE_SCENES.find(
@@ -186,8 +195,15 @@ function EquipmentBarInner({
   const inputSnapshotRef = useRef({ draft: inputDraft, phase: inputPhase });
   inputSnapshotRef.current = { draft: inputDraft, phase: inputPhase };
 
-  // 左侧折叠式单胶囊「极速 / 思考」上拉菜单
+  // 左侧折叠式动态模型档位胶囊与上拉菜单（单档位时自动隐去多余下拉选择器）
   const [modelMode, setModelMode] = useState(() => getCurrentModelMode());
+  const [modelTiers, setModelTiers] = useState(() => {
+    const snap = getCurrentModelTierState();
+    return Array.isArray(snap.tiers) && snap.tiers.length > 0
+      ? snap.tiers
+      : FALLBACK_CHAT_TIERS; // 快速获取答案与日常办公 / 擅长复杂推理与深度分析
+  });
+  const [activeTierId, setActiveTierId] = useState(() => getCurrentModelTierState().tierId || 'dsh-fast');
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
   const [modeMenuPos, setModeMenuPos] = useState({
     left: 0,
@@ -295,16 +311,28 @@ function EquipmentBarInner({
     };
   }, []);
 
-  // 初始化同步宿主当前模型档位，并监听全局「记录会议」唤起事件
+  // 初始化同步宿主当前动态模型档位列表，并监听全局「记录会议」唤起事件
   useEffect(() => {
     let cancelled = false;
     fetch(instanceApiUrl('api/dsh-web-market/model-mode'), { credentials: 'same-origin' })
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        if (cancelled || !data || !data.mode) return;
-        const next = setCurrentModelMode(data.mode);
-        setModelMode(next);
-        void syncBlankSessionPtcForMode({ sessions, remote }, next);
+        if (cancelled || !data) return;
+        const incomingTiers =
+          Array.isArray(data.tiers) && data.tiers.length > 0 ? data.tiers : undefined;
+        if (incomingTiers) {
+          setModelTiers(incomingTiers);
+        }
+        const applied = setCurrentModelTierState({
+          tierId: data.tierId || data.model || data.mode,
+          mode: data.mode,
+          ptcEnabled:
+            typeof data.ptcEnabled === 'boolean' ? data.ptcEnabled : undefined,
+          tiers: incomingTiers,
+        });
+        setActiveTierId(applied.tierId);
+        setModelMode(applied.mode);
+        void syncBlankSessionPtcForMode({ sessions, remote }, applied);
       })
       .catch(() => {});
 
@@ -316,38 +344,78 @@ function EquipmentBarInner({
     };
   }, [sessions, remote]);
 
-  const handleSwitchModelMode = useCallback(
-    async (nextMode) => {
+  const handleSwitchModelTier = useCallback(
+    async (tierOrId) => {
       setModeMenuOpen(false);
-      if (nextMode !== 'fast' && nextMode !== 'thinking') return;
-      if (nextMode === modelMode) return;
+      const targetTier =
+        typeof tierOrId === 'object' && tierOrId !== null
+          ? tierOrId
+          : modelTiers.find(
+              (t) =>
+                t.id === tierOrId ||
+                (tierOrId === 'fast' && t.id === 'dsh-fast') ||
+                (tierOrId === 'thinking' && t.id === 'dsh-default'),
+            );
+      if (!targetTier || !targetTier.id) return;
+      if (targetTier.id === activeTierId) return;
+
+      const prevState = getCurrentModelTierState();
+      const prevTierId = activeTierId;
       const prevMode = modelMode;
-      setCurrentModelMode(nextMode);
-      setModelMode(nextMode);
-      const targetModelId = nextMode === 'thinking' ? 'dsh-default' : 'dsh-fast';
+
+      const optimistic = setCurrentModelTierState({
+        tierId: targetTier.id,
+        ptcEnabled: Boolean(targetTier.ptc_enabled),
+        tiers: modelTiers,
+      });
+      setActiveTierId(optimistic.tierId);
+      setModelMode(optimistic.mode);
 
       try {
         if (remote?.agentDefaultModel && typeof remote.agentDefaultModel.saveSelection === 'function') {
           await remote.agentDefaultModel.saveSelection({
             provider: 'intranet',
-            model: targetModelId,
+            model: targetTier.id,
           });
         }
         const resp = await fetch(instanceApiUrl('api/dsh-web-market/model-mode'), {
           method: 'POST',
           credentials: 'same-origin',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ mode: nextMode }),
+          body: JSON.stringify({
+            tierId: targetTier.id,
+            mode: optimistic.mode,
+          }),
         });
-        if (!resp.ok) throw new Error('切换推理模式失败');
-        await syncBlankSessionPtcForMode({ sessions, remote }, nextMode);
+        if (!resp.ok) throw new Error('切换模型档位失败');
+        const saved = await resp.json().catch(() => null);
+        const nextTiers =
+          saved && Array.isArray(saved.tiers) && saved.tiers.length > 0
+            ? saved.tiers
+            : modelTiers;
+        if (saved && Array.isArray(saved.tiers) && saved.tiers.length > 0) {
+          setModelTiers(saved.tiers);
+        }
+        const confirmed = setCurrentModelTierState({
+          tierId: (saved && (saved.tierId || saved.model)) || targetTier.id,
+          ptcEnabled:
+            saved && typeof saved.ptcEnabled === 'boolean'
+              ? saved.ptcEnabled
+              : Boolean(targetTier.ptc_enabled),
+          tiers: nextTiers,
+        });
+        setActiveTierId(confirmed.tierId);
+        setModelMode(confirmed.mode);
+        await syncBlankSessionPtcForMode({ sessions, remote }, confirmed);
       } catch {
+        setCurrentModelTierState(prevState);
         setCurrentModelMode(prevMode);
+        setActiveTierId(prevTierId);
         setModelMode(prevMode);
         if (toast) toast('切换模式失败，请稍后重试', 'danger');
       }
     },
-    [modelMode, remote, sessions, toast],
+    [activeTierId, modelMode, modelTiers, remote, sessions, toast],
   );
 
   useEffect(() => {
@@ -642,6 +710,16 @@ function EquipmentBarInner({
     (pdfToolkitArmed ? 1 : 0) +
     activeNonBrowserMcps.length;
 
+  const activeTier = useMemo(
+    () =>
+      modelTiers.find((t) => t && t.id === activeTierId) ||
+      modelTiers.find((t) => t && t.is_default) ||
+      modelTiers[0] ||
+      FALLBACK_CHAT_TIERS[0],
+    [modelTiers, activeTierId],
+  );
+  const activeTierThinking = isThinkingLikeTier(activeTier);
+  const showModelTierSwitcher = modelTiers.length >= 2;
   const portalHost = resolvePortalHost();
 
   return (
@@ -662,25 +740,27 @@ function EquipmentBarInner({
       >
         <span className="q-equip-divider" aria-hidden="true" />
 
-        {/* 1. 左侧折叠式「极速 / 思考」单胶囊上拉触发器 */}
-        <button
-          ref={modeBtnRef}
-          type="button"
-          className={`q-mode-trigger${modeMenuOpen ? ' is-open' : ''}${modelMode === 'thinking' ? ' is-thinking' : ''}`}
-          aria-haspopup="menu"
-          aria-expanded={modeMenuOpen ? 'true' : 'false'}
-          data-testid="composer-model-mode-pill"
-          title={
-            modelMode === 'thinking'
-              ? '当前：思考模式（擅长复杂推理与深度分析），点击切换'
-              : '当前：极速模式（快速获取答案与日常办公），点击切换'
-          }
-          onClick={openModeMenu}
-        >
-          <Icon name={modelMode === 'thinking' ? 'spark' : 'bolt'} size={13} />
-          <span>{modelMode === 'thinking' ? '思考' : '极速'}</span>
-          <Icon name="chevronRight" size={12} className="q-mode-trigger__chev" />
-        </button>
+        {/* 1. 左侧折叠式动态模型档位单胶囊上拉触发器（仅配置 2 个及以上可见档位时展示；单档位自动极简隐藏） */}
+        {showModelTierSwitcher ? (
+          <button
+            ref={modeBtnRef}
+            type="button"
+            className={`q-mode-trigger${modeMenuOpen ? ' is-open' : ''}${activeTierThinking ? ' is-thinking' : ''}`}
+            aria-haspopup="menu"
+            aria-expanded={modeMenuOpen ? 'true' : 'false'}
+            data-testid="composer-model-mode-pill"
+            title={
+              activeTier.description
+                ? `当前：${activeTier.name}（${activeTier.description}），点击切换`
+                : `当前：${activeTier.name}，点击切换`
+            }
+            onClick={openModeMenu}
+          >
+            <Icon name={activeTierThinking ? 'spark' : 'bolt'} size={13} />
+            <span>{activeTier.name}</span>
+            <Icon name="chevronRight" size={12} className="q-mode-trigger__chev" />
+          </button>
+        ) : null}
 
         {/* 2. 中部高频真实办公场景快捷胶囊 */}
         {visibleInlineScenes.map((scene) => {
@@ -729,8 +809,8 @@ function EquipmentBarInner({
         slots={slots}
       />
 
-      {/* 极速 / 思考 向上圆角选择卡片 */}
-      {modeMenuOpen && portalHost
+      {/* 动态逻辑模型档位向上圆角选择卡片 */}
+      {showModelTierSwitcher && modeMenuOpen && portalHost
         ? createPortal(
             <div
               ref={modeMenuRef}
@@ -748,45 +828,40 @@ function EquipmentBarInner({
                 zIndex: 960,
               }}
             >
-              <button
-                type="button"
-                role="menuitemradio"
-                aria-checked={modelMode === 'fast' ? 'true' : 'false'}
-                className={`q-mode-pop__opt${modelMode === 'fast' ? ' is-selected' : ''}`}
-                data-testid="model-mode-fast-btn"
-                onClick={() => void handleSwitchModelMode('fast')}
-              >
-                <span className="q-mode-pop__icon">
-                  <Icon name="bolt" size={15} />
-                </span>
-                <span className="q-mode-pop__body">
-                  <span className="q-mode-pop__title">极速</span>
-                  <span className="q-mode-pop__desc">快速获取答案与日常办公</span>
-                </span>
-                <span className="q-mode-pop__check">
-                  {modelMode === 'fast' ? <Icon name="check" size={15} /> : null}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                role="menuitemradio"
-                aria-checked={modelMode === 'thinking' ? 'true' : 'false'}
-                className={`q-mode-pop__opt${modelMode === 'thinking' ? ' is-selected' : ''}`}
-                data-testid="model-mode-thinking-btn"
-                onClick={() => void handleSwitchModelMode('thinking')}
-              >
-                <span className="q-mode-pop__icon">
-                  <Icon name="spark" size={15} />
-                </span>
-                <span className="q-mode-pop__body">
-                  <span className="q-mode-pop__title">思考</span>
-                  <span className="q-mode-pop__desc">擅长复杂推理与深度分析</span>
-                </span>
-                <span className="q-mode-pop__check">
-                  {modelMode === 'thinking' ? <Icon name="check" size={15} /> : null}
-                </span>
-              </button>
+              {modelTiers.map((tier) => {
+                const selected = tier.id === activeTier.id;
+                const thinkingIcon = isThinkingLikeTier(tier);
+                const optTestId =
+                  tier.id === 'dsh-fast'
+                    ? 'model-mode-fast-btn'
+                    : tier.id === 'dsh-default'
+                      ? 'model-mode-thinking-btn'
+                      : `model-mode-tier-${tier.id}-btn`;
+                return (
+                  <button
+                    key={tier.id}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={selected ? 'true' : 'false'}
+                    className={`q-mode-pop__opt${selected ? ' is-selected' : ''}`}
+                    data-testid={optTestId}
+                    onClick={() => void handleSwitchModelTier(tier)}
+                  >
+                    <span className="q-mode-pop__icon">
+                      <Icon name={thinkingIcon ? 'spark' : 'bolt'} size={15} />
+                    </span>
+                    <span className="q-mode-pop__body">
+                      <span className="q-mode-pop__title">{tier.name}</span>
+                      {tier.description ? (
+                        <span className="q-mode-pop__desc">{tier.description}</span>
+                      ) : null}
+                    </span>
+                    <span className="q-mode-pop__check">
+                      {selected ? <Icon name="check" size={15} /> : null}
+                    </span>
+                  </button>
+                );
+              })}
             </div>,
             portalHost,
           )
@@ -981,7 +1056,7 @@ function EquipmentBarInner({
 
                   {nonBrowserTools.length > 0 ? (
                     <div className="q-equip-menu__sec">
-                      <div className="q-equip-menu__hd">扩展工具连接器</div>
+                      <div className="q-equip-menu__hd">服务连接器</div>
                       {nonBrowserTools.map((m) => {
                         const checked = equip.mcps.includes(m.id);
                         return (

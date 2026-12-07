@@ -1,0 +1,827 @@
+"""三层全动态模型路由编排器（算力节点池 -> 动态逻辑模型档位 CRUD/排序 -> 可选可编排 System-One 前置路由）。
+
+消除前后端固定三档写死与二元极速/思考硬编码：
+1. 出厂提供 dsh-fast / dsh-default / dsh-vl 种子模板，管理员可在 /ops 自由新增、编辑、排序、启停与删除任意逻辑档位；
+2. 每档位支持独立多节点权重、负载均衡策略、跨档降级回退（fallbackTier）、思考开关（force_off / force_on / passthrough）、
+   自定义厂商扩展请求体（extra_body JSON）、并发工具加速开关（ptc_enabled）以及工作台对话框可见性（visible_in_chat）与默认档位（is_default）；
+3. System-One 前置路由支持独立启停、源档位多选、目标升档档位、超时无损放行阈值、可编辑判定规则及在线单句试路由测算。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+import time
+from typing import Any
+
+import httpx
+
+from app.foundation import ConfigStore, get_product_name, scrub_secrets
+
+MODEL_TIER_DEFS_KEY = "model_tier_defs"
+SYSTEM_ONE_ROUTER_KEY = "system_one_router"
+
+TIER_ID_RE = re.compile(r"^[a-z][a-z0-9_-]{1,47}$")
+ROUTING_STRATEGIES = ("simple-shuffle", "least-busy", "latency-based-routing", "priority-failover")
+THINKING_MODES = ("force_off", "force_on", "passthrough")
+THINKING_DIALECTS = ("none", "openai_reasoning", "qwen3_vllm", "deepseek_glm")
+
+
+def normalize_thinking_dialect(raw_val: Any) -> str:
+    clean = str(raw_val or "none").strip().lower()
+    return clean if clean in THINKING_DIALECTS else "none"
+
+
+def build_thinking_dialect_params(dialect: str, *, enable_thinking: bool) -> dict[str, Any]:
+    """按节点 thinking_dialect 生成关闭思考或开启思考的协议注入参数。"""
+    d = normalize_thinking_dialect(dialect)
+    if d == "qwen3_vllm":
+        return {"chat_template_kwargs": {"enable_thinking": bool(enable_thinking)}}
+    if d == "deepseek_glm":
+        return {"thinking": {"type": "enabled" if enable_thinking else "disabled"}}
+    if d == "openai_reasoning":
+        return {"reasoning_effort": "high" if enable_thinking else "low"}
+    return {}
+
+
+def normalize_model_api_base(raw_url: str) -> str:
+    """将完整端点（如 .../chat/completions 或 .../models）或 OpenAI 根路径统一规整为 api_base。"""
+    clean = str(raw_url or "").strip().rstrip("/")
+    for suffix in ("/chat/completions", "/models"):
+        if clean.endswith(suffix):
+            clean = clean[: -len(suffix)].rstrip("/")
+    return clean
+
+DEFAULT_SYSTEM_ONE_RULE_PROMPT = (
+    "该请求是否涉及复杂多步逻辑推理、数学财务核算、跨文档综合分析或深度架构方案设计，因而需要升档至深度思考模型处理？"
+)
+
+
+def _derive_short_name(tier_id: str, full_name: str, explicit_short: str = "") -> str:
+    s = str(explicit_short or "").strip()
+    if s:
+        return s[:24]
+    fn = str(full_name or "").strip()
+    if "·" in fn:
+        fn = fn.split("·")[-1].strip()
+    for suffix in ("模式", "对话池", "理解池", "模型池"):
+        if len(fn) > len(suffix) + 1 and fn.endswith(suffix):
+            fn = fn[: -len(suffix)].strip()
+            break
+    if fn:
+        return fn[:24]
+    if tier_id == "dsh-fast":
+        return "极速"
+    if tier_id == "dsh-default":
+        return "思考"
+    if tier_id == "dsh-vl":
+        return "视觉"
+    return tier_id[:24]
+
+
+def _seed_tier_metadata(tier_id: str, fast_ptc_default: bool, default_env_model: str, idx: int) -> dict[str, Any]:
+    if tier_id == "dsh-fast":
+        return {
+            "short_name": "极速",
+            "description": "快速获取答案与日常办公",
+            "sort_order": 10,
+            "enabled": True,
+            "visible_in_chat": True,
+            "is_default": default_env_model == "dsh-fast",
+            "thinking_mode": "force_off",
+            "ptc_enabled": bool(fast_ptc_default),
+            "routing_strategy": "simple-shuffle",
+        }
+    if tier_id == "dsh-default":
+        return {
+            "short_name": "思考",
+            "description": "擅长复杂推理与深度分析",
+            "sort_order": 20,
+            "enabled": True,
+            "visible_in_chat": True,
+            "is_default": default_env_model == "dsh-default",
+            "thinking_mode": "force_on",
+            "ptc_enabled": False,
+            "routing_strategy": "simple-shuffle",
+        }
+    if tier_id == "dsh-vl":
+        return {
+            "short_name": "视觉",
+            "description": "图片、票据扫描件与多模态视觉理解池",
+            "sort_order": 30,
+            "enabled": True,
+            "visible_in_chat": False,
+            "is_default": False,
+            "thinking_mode": "passthrough",
+            "ptc_enabled": False,
+            "routing_strategy": "simple-shuffle",
+        }
+    return {
+        "short_name": "",
+        "description": "自定义逻辑模型路由池",
+        "sort_order": 40 + idx * 10,
+        "enabled": True,
+        "visible_in_chat": True,
+        "is_default": default_env_model == tier_id,
+        "thinking_mode": "passthrough",
+        "ptc_enabled": False,
+        "routing_strategy": "simple-shuffle",
+    }
+
+
+def normalize_tier_def_entry(
+    raw: dict[str, Any],
+    *,
+    prod_name: str,
+    pool_map: dict[str, dict[str, Any]],
+    fallback_sort: int = 100,
+) -> dict[str, Any]:
+    tid = str(raw.get("id") or "").strip().lower()
+    if not TIER_ID_RE.match(tid):
+        raise ValueError(f"逻辑档位标识 '{tid}' 不合法（须以小写字母开头，仅含小写字母、数字、连字符或下划线，长度 2~48）")
+
+    raw_name = str(raw.get("name") or tid).strip()[:80]
+    if prod_name and prod_name != "渝电小信" and "渝电小信" in raw_name:
+        raw_name = raw_name.replace("渝电小信", prod_name)
+
+    short_name = _derive_short_name(tid, raw_name, str(raw.get("short_name") or ""))
+    desc = str(raw.get("description") or "").strip()[:200]
+    try:
+        sort_order = max(0, min(9999, int(raw.get("sort_order") if raw.get("sort_order") is not None else fallback_sort)))
+    except (TypeError, ValueError):
+        sort_order = fallback_sort
+
+    enabled = bool(raw.get("enabled", True))
+    visible_in_chat = bool(raw.get("visible_in_chat", tid != "dsh-vl"))
+    is_default = bool(raw.get("is_default", False))
+
+    r_strat = str(raw.get("routing_strategy") or "simple-shuffle").strip().lower()
+    if r_strat not in ROUTING_STRATEGIES:
+        r_strat = "simple-shuffle"
+
+    t_mode = str(raw.get("thinking_mode") or "").strip().lower()
+    if t_mode not in THINKING_MODES:
+        t_mode = "force_off" if tid == "dsh-fast" else ("force_on" if tid == "dsh-default" else "passthrough")
+
+    raw_extra = raw.get("extra_body")
+    if raw_extra in (None, ""):
+        extra_body: dict[str, Any] = {}
+    elif isinstance(raw_extra, str):
+        try:
+            parsed_eb = json.loads(raw_extra)
+        except ValueError as exc:
+            raise ValueError(f"档位 '{tid}' 的 extra_body 必须是合法 JSON 对象：{exc}") from exc
+        if not isinstance(parsed_eb, dict):
+            raise ValueError(f"档位 '{tid}' 的 extra_body 顶层必须是 JSON 对象")
+        extra_body = parsed_eb
+    elif isinstance(raw_extra, dict):
+        extra_body = dict(raw_extra)
+    else:
+        raise ValueError(f"档位 '{tid}' 的 extra_body 必须是 JSON 对象")
+
+    raw_nodes = raw.get("nodes")
+    norm_nodes: list[dict[str, Any]] = []
+    seen_nids: set[str] = set()
+    if isinstance(raw_nodes, list):
+        for n_entry in raw_nodes:
+            if isinstance(n_entry, str):
+                nid = n_entry.strip()
+                w = int((pool_map.get(nid) or {}).get("weight") or 1)
+            elif isinstance(n_entry, dict):
+                nid = str(n_entry.get("id") or n_entry.get("node_id") or "").strip()
+                try:
+                    w = int(n_entry.get("weight") or (pool_map.get(nid) or {}).get("weight") or 1)
+                except (TypeError, ValueError):
+                    w = 1
+            else:
+                continue
+            if not nid or nid in seen_nids:
+                continue
+            if pool_map and nid not in pool_map:
+                continue
+            seen_nids.add(nid)
+            norm_nodes.append({"id": nid, "weight": max(1, min(100, w))})
+
+    fb_tier = str(raw.get("fallbackTier") if "fallbackTier" in raw else (raw.get("fallback_tier") or "")).strip().lower()
+    if fb_tier == tid:
+        fb_tier = ""
+
+    try:
+        ctx_win = int(raw.get("contextWindow") or 128000)
+    except (TypeError, ValueError):
+        ctx_win = 128000
+
+    return {
+        "id": tid,
+        "name": raw_name,
+        "short_name": short_name,
+        "description": desc,
+        "sort_order": sort_order,
+        "enabled": enabled,
+        "visible_in_chat": visible_in_chat,
+        "is_default": is_default,
+        "nodes": norm_nodes,
+        "routing_strategy": r_strat,
+        "fallbackTier": fb_tier,
+        "thinking_mode": t_mode,
+        "extra_body": extra_body,
+        "ptc_enabled": bool(raw.get("ptc_enabled", tid == "dsh-fast")),
+        "contextWindow": ctx_win,
+        **({"default": raw["default"]} if raw.get("default") else {}),
+    }
+
+
+def load_dynamic_tier_defs(
+    engine,
+    *,
+    default_seed_tiers: list[dict[str, Any]],
+    env_tiers_json: str,
+    default_env_model: str,
+    pool_map: dict[str, dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """加载完整逻辑模型档位定义列表（若尚未保存自定义列表则从种子与存量路由平滑水合）。"""
+    prod = get_product_name(engine)
+    conf_all = ConfigStore(engine).get_all()
+    fast_ptc_default = str(conf_all.get("fast_mode_ptc_default") or "1").strip().lower() not in ("0", "false", "no")
+
+    raw_saved = conf_all.get(MODEL_TIER_DEFS_KEY)
+    if raw_saved:
+        try:
+            parsed_list = json.loads(raw_saved)
+            if isinstance(parsed_list, list) and parsed_list:
+                out: list[dict[str, Any]] = []
+                seen: set[str] = set()
+                for idx, item in enumerate(parsed_list):
+                    if not isinstance(item, dict) or not item.get("id"):
+                        continue
+                    norm = normalize_tier_def_entry(
+                        item, prod_name=prod, pool_map=pool_map, fallback_sort=(idx + 1) * 10
+                    )
+                    if norm["id"] not in seen:
+                        seen.add(norm["id"])
+                        out.append(norm)
+                if out:
+                    out.sort(key=lambda x: (x["sort_order"], x["id"]))
+                    _ensure_single_default_chat_tier(out, default_env_model)
+                    return out
+        except Exception:
+            pass
+
+    # 尚未显式写入 model_tier_defs 时，合并环境变量 DSH_MODEL_TIERS 与出厂三档种子，并挂载存量 model_pool_routes
+    try:
+        saved_routes = json.loads(conf_all.get("model_pool_routes") or "{}")
+    except ValueError:
+        saved_routes = {}
+    try:
+        saved_single = json.loads(conf_all.get("model_tiers") or "{}")
+    except ValueError:
+        saved_single = {}
+
+    seed_items: list[dict[str, Any]] = []
+    try:
+        env_list = json.loads(env_tiers_json or "[]")
+        if isinstance(env_list, list):
+            seed_items.extend(dict(x) for x in env_list if isinstance(x, dict) and x.get("id"))
+    except ValueError:
+        pass
+    seen_seed = {str(x["id"]).strip() for x in seed_items}
+    for bt in default_seed_tiers:
+        if bt["id"] not in seen_seed:
+            seed_items.append(dict(bt))
+            seen_seed.add(bt["id"])
+
+    first_pool = next(iter(pool_map), "")
+    hydrated: list[dict[str, Any]] = []
+    for idx, st in enumerate(seed_items):
+        tid = str(st["id"]).strip()
+        meta = _seed_tier_metadata(tid, fast_ptc_default, default_env_model, idx)
+        raw_r = saved_routes.get(tid) if isinstance(saved_routes, dict) else None
+        node_ids: list[str] = []
+        if isinstance(raw_r, list):
+            node_ids = [str(x).strip() for x in raw_r if str(x).strip() in pool_map]
+        elif isinstance(saved_single, dict) and tid in saved_single and str(saved_single[tid]).strip() in pool_map:
+            node_ids = [str(saved_single[tid]).strip()]
+        elif st.get("default") and str(st["default"]).strip() in pool_map:
+            node_ids = [str(st["default"]).strip()]
+        elif not st.get("fallbackTier") and first_pool:
+            node_ids = [first_pool]
+
+        merged_raw = {
+            **meta,
+            **st,
+            "short_name": st.get("short_name") or meta["short_name"],
+            "description": st.get("description") or meta["description"],
+            "nodes": [
+                {"id": nid, "weight": int((pool_map.get(nid) or {}).get("weight") or 1)}
+                for nid in dict.fromkeys(node_ids)
+            ],
+        }
+        hydrated.append(
+            normalize_tier_def_entry(merged_raw, prod_name=prod, pool_map=pool_map, fallback_sort=meta["sort_order"])
+        )
+
+    hydrated.sort(key=lambda x: (x["sort_order"], x["id"]))
+    _ensure_single_default_chat_tier(hydrated, default_env_model)
+    return hydrated
+
+
+def _ensure_single_default_chat_tier(tiers: list[dict[str, Any]], preferred_id: str = "") -> None:
+    chat_enabled = [t for t in tiers if t.get("enabled", True) and t.get("visible_in_chat", True)]
+    if not chat_enabled:
+        chat_enabled = [t for t in tiers if t.get("enabled", True)]
+    if not chat_enabled and tiers:
+        tiers[0]["enabled"] = True
+        tiers[0]["visible_in_chat"] = True
+        chat_enabled = [tiers[0]]
+
+    chosen_id = ""
+    for t in chat_enabled:
+        if t.get("is_default"):
+            chosen_id = t["id"]
+            break
+    if not chosen_id and preferred_id:
+        for t in chat_enabled:
+            if t["id"] == preferred_id:
+                chosen_id = t["id"]
+                break
+    if not chosen_id and chat_enabled:
+        chosen_id = chat_enabled[0]["id"]
+
+    for t in tiers:
+        t["is_default"] = t["id"] == chosen_id
+
+
+def validate_and_prepare_tier_defs(
+    raw_list: list[Any],
+    *,
+    prod_name: str,
+    pool_map: dict[str, dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """校验管理员提交的动态逻辑模型档位列表，强制保证至少 1 个启用且绑定有效节点的默认对话档位。"""
+    if not isinstance(raw_list, list) or not raw_list:
+        raise ValueError("至少需要保留 1 个逻辑模型档位")
+
+    normalized: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for idx, item in enumerate(raw_list):
+        if not isinstance(item, dict):
+            raise ValueError("逻辑档位条目必须是 JSON 对象")
+        # 严格校验节点是否存在于当前候选池
+        raw_nodes = item.get("nodes")
+        if isinstance(raw_nodes, list):
+            for ne in raw_nodes:
+                nid = ne.strip() if isinstance(ne, str) else str((ne or {}).get("id") or (ne or {}).get("node_id") or "").strip()
+                if nid and nid not in pool_map:
+                    raise ValueError(f"算力节点池中不存在节点 '{nid}'")
+        norm = normalize_tier_def_entry(item, prod_name=prod_name, pool_map=pool_map, fallback_sort=(idx + 1) * 10)
+        if norm["id"] in seen_ids:
+            raise ValueError(f"逻辑档位标识 '{norm['id']}' 重复")
+        if norm["id"] in pool_map:
+            raise ValueError(f"逻辑档位标识 '{norm['id']}' 不能与物理算力节点 ID 重名")
+        seen_ids.add(norm["id"])
+        normalized.append(norm)
+
+    normalized.sort(key=lambda x: (x["sort_order"], x["id"]))
+    enabled_chat = [t for t in normalized if t["enabled"] and t["visible_in_chat"]]
+    if not enabled_chat:
+        raise ValueError("至少需要保留 1 个「已启用」且「在工作台对话可见」的默认对话模型档位")
+
+    _ensure_single_default_chat_tier(normalized)
+    by_id = {t["id"]: t for t in normalized}
+    for t in normalized:
+        fb = t.get("fallbackTier") or ""
+        if fb and fb not in by_id:
+            t["fallbackTier"] = ""
+
+    if pool_map:
+        default_tier = next((t for t in normalized if t.get("is_default")), enabled_chat[0])
+        fb_tier = by_id.get(default_tier.get("fallbackTier") or "")
+        has_bound = bool(default_tier["nodes"]) or bool(fb_tier and fb_tier["nodes"])
+        if not has_bound:
+            raise ValueError(f"默认对话档位「{default_tier['name']}」（{default_tier['id']}）至少需要绑定 1 个算力节点")
+
+    return normalized
+
+
+def build_public_chat_model_tiers(tiers: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]], list[str]]:
+    """生成下发给 /api/public/config 与工作台前端的安全公开模型档位摘要（零物理节点地址或密钥泄漏）。"""
+    enabled_all = [t for t in tiers if t.get("enabled", True)]
+    chat_visible = [t for t in enabled_all if t.get("visible_in_chat", True)]
+    if not chat_visible and enabled_all:
+        chat_visible = [enabled_all[0]]
+    default_id = next(
+        (t["id"] for t in chat_visible if t.get("is_default")),
+        chat_visible[0]["id"] if chat_visible else "dsh-fast",
+    )
+    chat_payload = [
+        {
+            "id": t["id"],
+            "name": t.get("short_name") or _derive_short_name(t["id"], t.get("name") or t["id"]),
+            "full_name": t.get("name") or t["id"],
+            "short_name": t.get("short_name") or _derive_short_name(t["id"], t.get("name") or t["id"]),
+            "description": t.get("description") or "",
+            "ptc_enabled": bool(t.get("ptc_enabled", False)),
+            "is_default": t["id"] == default_id,
+            "thinking_mode": t.get("thinking_mode") or "passthrough",
+            "sort_order": int(t.get("sort_order") or 100),
+        }
+        for t in chat_visible
+    ]
+    all_enabled_ids = [t["id"] for t in enabled_all]
+    return default_id, chat_payload, all_enabled_ids
+
+
+def load_system_one_router_config(engine, tiers: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """读取可编排 System-One 前置路由配置（平滑兼容旧 auto_thinking_upgrade 开关）。"""
+    conf_all = ConfigStore(engine).get_all()
+    legacy_enabled = str(conf_all.get("auto_thinking_upgrade") or "0").strip().lower() in ("1", "true", "yes")
+    raw = conf_all.get(SYSTEM_ONE_ROUTER_KEY) or "{}"
+    try:
+        saved = json.loads(raw) if raw else {}
+    except ValueError:
+        saved = {}
+    if not isinstance(saved, dict):
+        saved = {}
+
+    tier_ids = [t["id"] for t in (tiers or []) if t.get("enabled", True)]
+    default_sources = ["dsh-fast"] if (not tier_ids or "dsh-fast" in tier_ids) else [tier_ids[0]]
+    raw_sources = saved.get("source_tiers")
+    if isinstance(raw_sources, list):
+        sources = [str(s).strip().lower() for s in raw_sources if str(s).strip()]
+    else:
+        sources = default_sources
+
+    default_target = (
+        "dsh-default"
+        if (not tier_ids or "dsh-default" in tier_ids)
+        else (tier_ids[-1] if tier_ids else "dsh-default")
+    )
+    target_tier = str(saved.get("target_tier") or default_target).strip().lower()
+
+    pmode = str(saved.get("provider_mode") or "open_service").strip().lower()
+    if pmode not in ("open_service", "pool_node"):
+        pmode = "open_service"
+
+    try:
+        timeout_ms = max(50, min(5000, int(saved.get("timeout_ms") or 250)))
+    except (TypeError, ValueError):
+        timeout_ms = 250
+
+    try:
+        threshold = max(0.05, min(0.99, float(saved.get("threshold") if saved.get("threshold") is not None else 0.80)))
+    except (TypeError, ValueError):
+        threshold = 0.80
+
+    return {
+        "enabled": bool(saved["enabled"]) if "enabled" in saved else legacy_enabled,
+        "provider_mode": pmode,
+        "service_id": str(saved.get("service_id") or "decision").strip().lower() or "decision",
+        "bound_pool_node": str(saved.get("bound_pool_node") or "").strip(),
+        "source_tiers": sources,
+        "target_tier": target_tier,
+        "timeout_ms": timeout_ms,
+        "threshold": round(threshold, 3),
+        "rule_prompt": str(saved.get("rule_prompt") or DEFAULT_SYSTEM_ONE_RULE_PROMPT).strip()[:1000]
+        or DEFAULT_SYSTEM_ONE_RULE_PROMPT,
+    }
+
+
+def save_system_one_router_config(
+    engine,
+    actor: str,
+    payload: dict[str, Any],
+    *,
+    tiers: list[dict[str, Any]],
+    pool_map: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
+    if not isinstance(payload, dict):
+        raise ValueError("前置路由配置必须是 JSON 对象")
+    cur = load_system_one_router_config(engine, tiers)
+    merged = {**cur, **payload}
+    pmode = str(merged.get("provider_mode") or "open_service").strip().lower()
+    if pmode not in ("open_service", "pool_node"):
+        raise ValueError("provider_mode 仅支持 open_service 或 pool_node")
+
+    bound_node = str(merged.get("bound_pool_node") or "").strip()
+    if pmode == "pool_node" and bound_node and bound_node not in pool_map:
+        raise ValueError(f"候选节点池中不存在前置决策节点 '{bound_node}'")
+
+    valid_tier_ids = {t["id"] for t in tiers}
+    raw_sources = merged.get("source_tiers")
+    sources = (
+        [str(x).strip().lower() for x in raw_sources if str(x).strip()]
+        if isinstance(raw_sources, list)
+        else list(cur["source_tiers"])
+    )
+    if valid_tier_ids:
+        bad_src = [s for s in sources if s not in valid_tier_ids]
+        if bad_src:
+            raise ValueError(f"前置路由源档位不存在: {', '.join(bad_src)}")
+
+    target_tier = str(merged.get("target_tier") or cur["target_tier"]).strip().lower()
+    if valid_tier_ids and target_tier and target_tier not in valid_tier_ids:
+        raise ValueError(f"前置路由目标档位不存在: {target_tier}")
+
+    try:
+        timeout_ms = max(50, min(5000, int(merged.get("timeout_ms") or 250)))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("timeout_ms 必须是 50~5000 之间的整数毫秒") from exc
+
+    try:
+        threshold = max(0.05, min(0.99, float(merged.get("threshold") if merged.get("threshold") is not None else 0.80)))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("threshold 必须是 0.05~0.99 之间的概率阈值") from exc
+
+    clean_cfg = {
+        "enabled": bool(merged.get("enabled", False)),
+        "provider_mode": pmode,
+        "service_id": str(merged.get("service_id") or "decision").strip().lower()[:32] or "decision",
+        "bound_pool_node": bound_node,
+        "source_tiers": list(dict.fromkeys(sources)),
+        "target_tier": target_tier,
+        "timeout_ms": timeout_ms,
+        "threshold": round(threshold, 3),
+        "rule_prompt": str(merged.get("rule_prompt") or DEFAULT_SYSTEM_ONE_RULE_PROMPT).strip()[:1000]
+        or DEFAULT_SYSTEM_ONE_RULE_PROMPT,
+    }
+    conf = ConfigStore(engine)
+    conf.set(str(actor or "admin")[:120], SYSTEM_ONE_ROUTER_KEY, json.dumps(clean_cfg, ensure_ascii=False))
+    conf.set(str(actor or "admin")[:120], "auto_thinking_upgrade", "1" if clean_cfg["enabled"] else "0")
+    return clean_cfg
+
+
+def apply_tier_request_overrides(
+    parsed_req: dict[str, Any],
+    tier_def: dict[str, Any] | None,
+    primary_node: dict[str, Any] | None,
+    *,
+    build_dialect_params_fn,
+) -> dict[str, Any]:
+    """按目标逻辑档位的 thinking_mode 与 extra_body 动态注入请求参数（不强行覆盖调用方已显式指定的同名字段）。"""
+    if not isinstance(tier_def, dict):
+        return parsed_req
+
+    t_mode = str(tier_def.get("thinking_mode") or "passthrough").strip().lower()
+    if t_mode in ("force_on", "force_off") and isinstance(primary_node, dict):
+        dialect = str(primary_node.get("thinking_dialect") or "none").strip().lower()
+        enable_th = t_mode == "force_on"
+        d_params = build_dialect_params_fn(dialect, enable_thinking=enable_th)
+        for dk, dv in d_params.items():
+            if dk not in parsed_req:
+                parsed_req[dk] = dv
+
+    extra_body = tier_def.get("extra_body")
+    if isinstance(extra_body, dict):
+        for ek, ev in extra_body.items():
+            if ek not in ("model", "messages", "stream") and ek not in parsed_req:
+                parsed_req[ek] = ev
+    return parsed_req
+
+
+async def evaluate_system_one_route(
+    *,
+    router_cfg: dict[str, Any],
+    requested_tier: str,
+    user_text: str,
+    registry,
+    evaluate_decision_pool_fn,
+    pool_map: dict[str, dict[str, Any]],
+    normalize_api_base_fn,
+    llm_gateway_url: str,
+    llm_gateway_key: str,
+    force_evaluate: bool = False,
+) -> dict[str, Any]:
+    """执行单次 System-One 前置路由判定（同时供在线实时对话无损分流与 /ops 单句试路由测算复用）。"""
+    req_t = str(requested_tier or "").strip()
+    target_t = str(router_cfg.get("target_tier") or "dsh-default").strip()
+    sources = [str(s).strip() for s in (router_cfg.get("source_tiers") or []) if str(s).strip()]
+    threshold = float(router_cfg.get("threshold") or 0.80)
+    timeout_sec = max(0.05, min(5.0, float(router_cfg.get("timeout_ms") or 250) / 1000.0))
+    rule_prompt = str(router_cfg.get("rule_prompt") or DEFAULT_SYSTEM_ONE_RULE_PROMPT).strip()
+    pmode = str(router_cfg.get("provider_mode") or "open_service").strip().lower()
+
+    if not force_evaluate:
+        if not router_cfg.get("enabled"):
+            return {
+                "ok": True,
+                "triggered": False,
+                "score": 0.0,
+                "threshold": threshold,
+                "ms": 0,
+                "source_tier": req_t,
+                "target_tier": target_t,
+                "resolved_tier": req_t,
+                "reason": "router_disabled",
+            }
+        if req_t not in sources or req_t == target_t:
+            return {
+                "ok": True,
+                "triggered": False,
+                "score": 0.0,
+                "threshold": threshold,
+                "ms": 0,
+                "source_tier": req_t,
+                "target_tier": target_t,
+                "resolved_tier": req_t,
+                "reason": "tier_not_in_sources",
+            }
+
+    clean_txt = str(user_text or "").strip()[:2000]
+    if not clean_txt:
+        return {
+            "ok": False,
+            "triggered": False,
+            "score": 0.0,
+            "threshold": threshold,
+            "ms": 0,
+            "source_tier": req_t,
+            "target_tier": target_t,
+            "resolved_tier": req_t,
+            "reason": "empty_input",
+        }
+
+    t0 = time.monotonic()
+    try:
+        if pmode == "pool_node" and router_cfg.get("bound_pool_node"):
+            node_id = str(router_cfg["bound_pool_node"]).strip()
+            node = pool_map.get(node_id)
+            if not node:
+                return {
+                    "ok": False,
+                    "triggered": False,
+                    "score": 0.0,
+                    "threshold": threshold,
+                    "ms": 0,
+                    "source_tier": req_t,
+                    "target_tier": target_t,
+                    "resolved_tier": req_t,
+                    "reason": f"未找到绑定的前置决策节点: {node_id}",
+                }
+            score = await asyncio.wait_for(
+                _eval_via_pool_node(
+                    node=node,
+                    user_text=clean_txt,
+                    rule_prompt=rule_prompt,
+                    normalize_api_base_fn=normalize_api_base_fn,
+                    llm_gateway_url=llm_gateway_url,
+                    llm_gateway_key=llm_gateway_key,
+                    timeout_sec=timeout_sec,
+                ),
+                timeout=timeout_sec + 0.05,
+            )
+        else:
+            svc_id = str(router_cfg.get("service_id") or "decision").strip().lower() or "decision"
+            dec_defn = registry.get_definition(svc_id) if registry else None
+            if not dec_defn or not dec_defn.get("urls"):
+                return {
+                    "ok": False,
+                    "triggered": False,
+                    "score": 0.0,
+                    "threshold": threshold,
+                    "ms": 0,
+                    "source_tier": req_t,
+                    "target_tier": target_t,
+                    "resolved_tier": req_t,
+                    "reason": f"前置决策服务 '{svc_id}' 尚未配置后端节点 URL",
+                }
+            d_code, d_res = await asyncio.wait_for(
+                evaluate_decision_pool_fn(
+                    registry,
+                    dec_defn,
+                    state=clean_txt,
+                    questions={"need_thinking": {"type": "noul", "instructions": rule_prompt}},
+                    timeout_sec=timeout_sec,
+                ),
+                timeout=timeout_sec + 0.05,
+            )
+            if d_code != 200 or not isinstance(d_res.get("answers"), dict):
+                ms = int((time.monotonic() - t0) * 1000)
+                return {
+                    "ok": False,
+                    "triggered": False,
+                    "score": 0.0,
+                    "threshold": threshold,
+                    "ms": ms,
+                    "source_tier": req_t,
+                    "target_tier": target_t,
+                    "resolved_tier": req_t,
+                    "reason": f"决策服务返回 HTTP {d_code}",
+                }
+            ans_dict = d_res["answers"]
+            raw_score = ans_dict.get("need_upgrade")
+            if raw_score is None:
+                raw_score = ans_dict.get("need_thinking")
+            score = float(raw_score or 0.0)
+    except asyncio.TimeoutError:
+        ms = int((time.monotonic() - t0) * 1000)
+        return {
+            "ok": False,
+            "triggered": False,
+            "score": 0.0,
+            "threshold": threshold,
+            "ms": ms,
+            "source_tier": req_t,
+            "target_tier": target_t,
+            "resolved_tier": req_t,
+            "reason": f"前置判定超时（>{router_cfg.get('timeout_ms', 250)}ms），已无阻塞回退原档位",
+        }
+    except Exception as exc:
+        ms = int((time.monotonic() - t0) * 1000)
+        return {
+            "ok": False,
+            "triggered": False,
+            "score": 0.0,
+            "threshold": threshold,
+            "ms": ms,
+            "source_tier": req_t,
+            "target_tier": target_t,
+            "resolved_tier": req_t,
+            "reason": f"前置判定异常（已无损放行）：{scrub_secrets(str(exc))[:160]}",
+        }
+
+    ms = int((time.monotonic() - t0) * 1000)
+    triggered = score >= threshold
+    resolved = target_t if triggered else req_t
+    return {
+        "ok": True,
+        "triggered": triggered,
+        "score": round(score, 4),
+        "threshold": threshold,
+        "ms": ms,
+        "source_tier": req_t,
+        "target_tier": target_t,
+        "resolved_tier": resolved,
+        "provider_mode": pmode,
+        "reason": (
+            f"得分 {score:.2f} >= 阈值 {threshold:.2f}，自动升档至 {target_t}"
+            if triggered
+            else f"得分 {score:.2f} < 阈值 {threshold:.2f}，保持原档位 {req_t}"
+        ),
+    }
+
+
+async def _eval_via_pool_node(
+    *,
+    node: dict[str, Any],
+    user_text: str,
+    rule_prompt: str,
+    normalize_api_base_fn,
+    llm_gateway_url: str,
+    llm_gateway_key: str,
+    timeout_sec: float,
+) -> float:
+    raw_ep = str(node.get("endpoint_url") or node.get("base_url") or "").strip()
+    if raw_ep:
+        api_base = normalize_api_base_fn(raw_ep)
+        model_name = str(node.get("upstream") or node.get("id") or "")
+        hdrs: dict[str, str] = {"Content-Type": "application/json"}
+        if isinstance(node.get("headers"), dict):
+            for hk, hv in node["headers"].items():
+                if str(hk).strip():
+                    hdrs[str(hk).strip()] = str(hv)
+        if node.get("api_key") and not any(k.lower() == "authorization" for k in hdrs):
+            hdrs["Authorization"] = f"Bearer {node['api_key']}"
+    else:
+        api_base = str(llm_gateway_url or "http://model-gateway:4000/v1").rstrip("/")
+        if not api_base.endswith("/v1"):
+            api_base = f"{api_base}/v1"
+        model_name = str(node.get("id") or node.get("upstream") or "")
+        hdrs = {"Content-Type": "application/json"}
+        if llm_gateway_key:
+            hdrs["Authorization"] = f"Bearer {llm_gateway_key}"
+
+    sys_msg = (
+        "你是毫秒级前置路由分类器。请根据规则对用户请求打分，严格只输出 JSON 对象 "
+        '{"score": 0.0~1.0}，不要输出任何其他文字。'
+    )
+    payload: dict[str, Any] = {
+        "model": model_name,
+        "temperature": 0.0,
+        "max_tokens": 32,
+        "messages": [
+            {"role": "system", "content": f"{sys_msg}\n判定规则：{rule_prompt}"},
+            {"role": "user", "content": user_text},
+        ],
+        "response_format": {"type": "json_object"},
+    }
+    dialect = str(node.get("thinking_dialect") or "none").strip().lower()
+    if dialect == "qwen3_vllm":
+        payload["chat_template_kwargs"] = {"enable_thinking": False}
+    elif dialect == "deepseek_glm":
+        payload["thinking"] = {"type": "disabled"}
+
+    async with httpx.AsyncClient(timeout=timeout_sec, trust_env=False, follow_redirects=False) as cli:
+        resp = await cli.post(f"{api_base}/chat/completions", json=payload, headers=hdrs)
+        if resp.status_code == 400 and "response_format" in payload:
+            payload.pop("response_format", None)
+            resp = await cli.post(f"{api_base}/chat/completions", json=payload, headers=hdrs)
+        resp.raise_for_status()
+        data = resp.json()
+        txt = str(((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+        m = re.search(r"\{[\s\S]*\}", txt)
+        if m:
+            obj = json.loads(m.group(0))
+            return max(0.0, min(1.0, float(obj.get("score") or 0.0)))
+        num_m = re.search(r"(0(?:\.\d+)?|1(?:\.0+)?)", txt)
+        return float(num_m.group(1)) if num_m else 0.0

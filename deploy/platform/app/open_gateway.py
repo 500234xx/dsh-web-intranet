@@ -31,7 +31,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 import httpx
 from sqlalchemy import text
 
-from app.catalog import record_usage_daily
+from app.catalog import CatalogStore, record_usage_daily
 from app.foundation import (
     AutomationKeyStore,
     ConfigStore,
@@ -41,6 +41,25 @@ from app.foundation import (
     get_platform_internal_url,
     now_iso,
     scrub_secrets,
+)
+from app.model_orchestrator import (
+    apply_tier_request_overrides,
+    build_thinking_dialect_params,
+    evaluate_system_one_route,
+    load_system_one_router_config,
+    normalize_model_api_base,
+)
+from app.open_api_bridge import (
+    CapabilityBindingStore,
+    build_endpoint_invocation_from_args,
+    compile_endpoints_to_mcp_tools,
+    execute_admin_api_client_proxy,
+    execute_vision_ocr_via_model_tier,
+    extract_json_path,
+    normalize_service_endpoints,
+    parse_api_import_spec,
+    sanitize_operation_id,
+    strip_internal_mcp_tool_fields,
 )
 from app.roster_import import VALID_USERNAME_RE, split_delimited_tokens
 
@@ -894,6 +913,19 @@ class OpenCapabilityRegistry:
                 str(ov.get("health_path") or ""),
                 str(spec.get("health_path") or "/healthz"),
             )
+            ov_eps = normalize_service_endpoints(ov.get("endpoints"))
+            ov_expose = bool(ov.get("expose_as_plugin", False))
+            ov_autobind = bool(ov.get("auto_bind_standard", True))
+            compiled_ov_tools = (
+                strip_internal_mcp_tool_fields(
+                    compile_endpoints_to_mcp_tools(sid, spec["title"], ov_eps, always_include_generic_if_empty=ov_expose and not spec.get("mcp_tools"))
+                )
+                if (ov_eps or ov_expose)
+                else []
+            )
+            base_tools = list(spec.get("mcp_tools") or [])
+            existing_tnames = {t["name"] for t in base_tools}
+            merged_mcp_tools = base_tools + [t for t in compiled_ov_tools if t["name"] not in existing_tnames]
             out.append(
                 {
                     **spec,
@@ -910,6 +942,10 @@ class OpenCapabilityRegistry:
                     "bound_pool_node": str(ov.get("bound_pool_node") or ""),
                     "auth_token": str(ov.get("auth_token") or ""),
                     "headers": dict(ov["headers"]) if isinstance(ov.get("headers"), dict) else {},
+                    "endpoints": ov_eps,
+                    "expose_as_plugin": ov_expose,
+                    "auto_bind_standard": ov_autobind,
+                    "mcp_tools": merged_mcp_tools,
                 }
             )
 
@@ -927,10 +963,23 @@ class OpenCapabilityRegistry:
                 else []
             )
             cust_adp = str(custom.get("adapter") or "")
+            cust_title = str(custom.get("title") or sid)
+            cust_eps = normalize_service_endpoints(custom.get("endpoints"))
+            cust_expose = bool(custom.get("expose_as_plugin", False))
+            cust_autobind = bool(custom.get("auto_bind_standard", True))
+            cust_mcp_tools = strip_internal_mcp_tool_fields(
+                compile_endpoints_to_mcp_tools(
+                    sid,
+                    cust_title,
+                    cust_eps,
+                    always_include_generic_if_empty=cust_expose and not custom.get("upstream_mcp_path"),
+                )
+            )
+            rest_ex = [f"/api/open/v1/{sid}{ep['path']}" for ep in cust_eps[:6]] or [f"/api/open/v1/{sid}/*"]
             out.append(
                 {
                     "id": sid,
-                    "title": str(custom.get("title") or sid),
+                    "title": cust_title,
                     "category_id": str(custom.get("category_id") or "custom"),
                     "category": str(custom.get("category") or "自定义扩展服务"),
                     "description": str(custom.get("description") or ""),
@@ -951,8 +1000,11 @@ class OpenCapabilityRegistry:
                     "upstream_mcp_path": str(custom.get("upstream_mcp_path") or ""),
                     "auth_token": str(custom.get("auth_token") or ""),
                     "headers": dict(custom["headers"]) if isinstance(custom.get("headers"), dict) else {},
-                    "rest_examples": [f"/api/open/v1/{sid}/*"],
-                    "mcp_tools": [],
+                    "endpoints": cust_eps,
+                    "expose_as_plugin": cust_expose,
+                    "auto_bind_standard": cust_autobind,
+                    "rest_examples": rest_ex,
+                    "mcp_tools": cust_mcp_tools,
                 }
             )
         return out
@@ -1093,6 +1145,12 @@ class OpenCapabilityRegistry:
                     raw_hp_in,
                     str(builtin_map[sid].get("health_path") or "/healthz"),
                 )
+            if "endpoints" in payload:
+                entry["endpoints"] = normalize_service_endpoints(payload.get("endpoints"))
+            if "expose_as_plugin" in payload:
+                entry["expose_as_plugin"] = bool(payload.get("expose_as_plugin"))
+            if "auto_bind_standard" in payload:
+                entry["auto_bind_standard"] = bool(payload.get("auto_bind_standard"))
             overrides[sid] = entry
         else:
             if not validated_urls:
@@ -1152,12 +1210,27 @@ class OpenCapabilityRegistry:
             bad_users = [u for u in clean_allowed_users if not VALID_USERNAME_RE.match(u)]
             if bad_users:
                 raise ValueError(f"存在非法的授权账号格式: {', '.join(bad_users[:10])}")
+            eps = (
+                normalize_service_endpoints(payload.get("endpoints"))
+                if "endpoints" in payload
+                else normalize_service_endpoints(prev.get("endpoints"))
+            )
+            expose_plugin = (
+                bool(payload.get("expose_as_plugin"))
+                if "expose_as_plugin" in payload
+                else bool(prev.get("expose_as_plugin", False))
+            )
+            auto_bind_std = (
+                bool(payload.get("auto_bind_standard"))
+                if "auto_bind_standard" in payload
+                else bool(prev.get("auto_bind_standard", True))
+            )
             overrides[sid] = {
                 "custom": True,
                 "title": title,
                 "category_id": cat_id,
                 "category": cat_title,
-                "description": str(payload.get("description") or "").strip()[:300],
+                "description": str(payload.get("description") or prev.get("description") or "").strip()[:300],
                 "visibility_mode": raw_vmode,
                 "allowed_users": clean_allowed_users,
                 "urls": validated_urls,
@@ -1165,11 +1238,57 @@ class OpenCapabilityRegistry:
                 "upstream_mcp_path": mcp_path,
                 "auth_token": tok,
                 "headers": merged_hdrs,
+                "endpoints": eps,
+                "expose_as_plugin": expose_plugin,
+                "auto_bind_standard": auto_bind_std,
             }
         self._save_overrides(actor, overrides)
         res = self.get_definition(sid)
         assert res is not None
+        self._sync_catalog_plugin_row(actor, res)
         return res
+
+    def _sync_catalog_plugin_row(self, actor: str, defn: dict) -> None:
+        """将勾选 expose_as_plugin 的开放服务自动投射为 CatalogStore 一等公民 MCP 连接器（open-svc-<id>）。"""
+        sid = str(defn.get("id") or "").strip().lower()
+        if not sid:
+            return
+        plugin_item = f"open-svc-{sid}"
+        try:
+            cat_store = CatalogStore(self.engine)
+            cat_store.ensure()
+            if defn.get("expose_as_plugin") and defn.get("urls"):
+                tool_names = [t["name"] for t in (defn.get("mcp_tools") or [])]
+                desc = str(defn.get("description") or "").strip()
+                if tool_names:
+                    desc = f"{desc}（含工具：{', '.join(tool_names[:6])}）".strip(" ")
+                cat_store.upsert_item(
+                    actor or "admin",
+                    item=plugin_item,
+                    category="mcp",
+                    kind="mcp",
+                    title=str(defn.get("title") or sid),
+                    description=desc[:800] or f"开放服务网关自动投射连接器（{sid}）",
+                    version="1.0.0",
+                    visibility_mode=str(defn.get("visibility_mode") or "public"),
+                    usernames=list(defn.get("allowed_users") or []),
+                    default_enabled=bool(defn.get("auto_bind_standard", True)),
+                    source="open-service",
+                    replace_spec=True,
+                    spec={
+                        "mcp": {
+                            "transport": "streamable-http",
+                            "url": f"http://127.0.0.1:18935/api/open/v1/{sid}/mcp",
+                        },
+                        "service_id": sid,
+                        "auto_bind_standard": bool(defn.get("auto_bind_standard", True)),
+                        "tool_names": tool_names,
+                    },
+                )
+            else:
+                cat_store.remove_item(plugin_item)
+        except Exception as exc:
+            logger.warning("同步开放服务 MCP 目录项失败 (%s): %s", plugin_item, exc)
 
     def delete_or_reset_service(self, actor: str, service_id: str) -> bool:
         sid = str(service_id or "").strip().lower()
@@ -1178,6 +1297,12 @@ class OpenCapabilityRegistry:
             return False
         overrides.pop(sid, None)
         self._save_overrides(actor, overrides)
+        try:
+            cat_store = CatalogStore(self.engine)
+            cat_store.ensure()
+            cat_store.remove_item(f"open-svc-{sid}")
+        except Exception:
+            pass
         return True
 
     async def refresh_health_snapshot_async(self, default_internal_token: str = "") -> dict[tuple[str, str], dict]:
@@ -1470,6 +1595,10 @@ def _assemble_catalog_snapshot(
             "mcp_url": mcp_url,
             "rest_examples": d.get("rest_examples") or [],
             "mcp_tool_names": [t["name"] for t in (d.get("mcp_tools") or [])],
+            "expose_as_plugin": bool(d.get("expose_as_plugin", False)),
+            "auto_bind_standard": bool(d.get("auto_bind_standard", True)),
+            "plugin_item_id": f"open-svc-{sid}" if (d.get("expose_as_plugin") and d.get("urls")) else "",
+            "endpoint_count": len(d.get("endpoints") or []),
         }
         if sid == "decision":
             entry["adapter"] = d.get("adapter") or "system_one"
@@ -1484,6 +1613,7 @@ def _assemble_catalog_snapshot(
             entry["headers"] = _mask_upstream_headers(d.get("headers"))
             entry["allowed_users"] = list(d.get("allowed_users") or [])
             entry["allowed_user_count"] = len(entry["allowed_users"])
+            entry["endpoints"] = list(d.get("endpoints") or [])
             entry["nodes"] = nodes_summary
         items.append(entry)
     return items
@@ -1505,10 +1635,12 @@ async def _forward_to_pool(
     *,
     caller: dict | None = None,
     default_internal_token: str = "",
-    override_json: dict | None = None,
+    override_json: dict | list | None = None,
     override_files: dict | None = None,
     override_data: dict | None = None,
     override_method: str | None = None,
+    override_query: dict[str, str] | None = None,
+    override_extra_headers: dict[str, str] | None = None,
     buffer_response: bool = False,
 ) -> Response:
     """使用共享连接池向后端节点发起双向流式转发（支持 SSE / TTS 音频流 / HTTP 206 Range）。"""
@@ -1559,6 +1691,10 @@ async def _forward_to_pool(
     for pk, pv in pool_headers.items():
         if str(pk).strip():
             fwd_headers[str(pk).strip()] = str(pv)
+    if isinstance(override_extra_headers, dict):
+        for ek, ev in override_extra_headers.items():
+            if str(ek).strip() and str(ek).strip().lower() not in {"authorization", "cookie", "host"}:
+                fwd_headers[str(ek).strip()] = str(ev)
 
     tok = defn.get("auth_token") or (default_internal_token if defn["id"] == "doc" else "")
     if tok and not any(k.lower() == "authorization" for k in fwd_headers):
@@ -1575,7 +1711,11 @@ async def _forward_to_pool(
     if not stream_req_body and raw_body is None and override_files is None:
         raw_body = await request.body() if request is not None else b""
 
-    query_str = request.url.query if request is not None else ""
+    query_str = (
+        urllib.parse.urlencode(override_query)
+        if override_query
+        else (request.url.query if request is not None else "")
+    )
     clean_sub = subpath.lstrip("/")
     cli = get_shared_async_client()
     should_buffer = buffer_response or (request is None)
@@ -1583,7 +1723,7 @@ async def _forward_to_pool(
 
     for node_url in candidates:
         target = f"{node_url}/{clean_sub}" if clean_sub else node_url
-        if query_str and override_json is None and override_files is None:
+        if query_str and (override_query or (override_json is None and override_files is None)):
             sep = "&" if "?" in target else "?"
             target = f"{target}{sep}{query_str}"
         registry.pool.acquire(node_url)
@@ -1914,6 +2054,17 @@ def register_open_gateway_routes(
     hub_api_url: str = "",
 ) -> None:
     """挂载 /api/open/v1/* 统一开放公共能力网关、分类管理与拨测路由。"""
+    cap_bindings = CapabilityBindingStore(engine)
+
+    def _resolve_bound_service_target(slot_id: str, default_sid: str, default_path: str) -> tuple[dict | None, dict, str]:
+        b = cap_bindings.get_binding(slot_id)
+        target_sid = str((b or {}).get("service_id") or default_sid).strip().lower() or default_sid
+        target_defn = registry.get_definition(target_sid) or registry.get_definition(default_sid)
+        assert target_defn is not None
+        target_path = str((b or {}).get("path") or default_path).strip() or default_path
+        if not target_path.startswith("/"):
+            target_path = "/" + target_path
+        return b, target_defn, target_path
 
     def _authenticate_caller(request: Request, required_scope: str | None) -> tuple[dict | None, JSONResponse | None]:
         x_key = (request.headers.get("x-api-key") or "").strip()
@@ -2252,55 +2403,85 @@ def register_open_gateway_routes(
             return {"content": [{"type": "text", "text": json.dumps(res, ensure_ascii=False)}], "isError": False}
 
         if tool_name == "vision_ocr":
-            defn = registry.get_definition("vision")
-            assert defn is not None
             fname = str(args.get("filename") or "image.png").strip() or "image.png"
             try:
                 file_bytes = base64.b64decode(str(args.get("content_base64") or ""), validate=False)
             except Exception as exc:
                 return {"content": [{"type": "text", "text": f"content_base64 解码失败: {exc}"}], "isError": True}
             mime = mimetypes.guess_type(fname)[0] or "application/octet-stream"
+            b, eff_defn, up_path = await asyncio.to_thread(
+                _resolve_bound_service_target, "vision_ocr", "vision", "/v1/ocr"
+            )
+            if b and b.get("target_type") == "model_tier":
+                code, res_payload = await execute_vision_ocr_via_model_tier(
+                    client=get_shared_async_client(),
+                    llm_gateway_url=llm_gateway_url_fn(),
+                    llm_gateway_key=llm_gateway_key_fn(),
+                    model_tier=str(b.get("model_tier") or "dsh-vl"),
+                    filename=fname,
+                    file_bytes=file_bytes,
+                    mime_type=mime,
+                    prompt=str(args.get("prompt") or b.get("prompt") or ""),
+                )
+                _record_open_audit(caller, "vision", "mcp:vision_ocr:model_tier", ok=code < 400)
+                return {
+                    "content": [{"type": "text", "text": json.dumps(res_payload, ensure_ascii=False)}],
+                    "isError": code >= 400,
+                }
             resp = await _forward_to_pool(
                 registry,
-                defn,
-                "/v1/ocr",
+                eff_defn,
+                up_path,
                 request=None,
                 caller=caller,
                 override_files={"file": (fname, file_bytes, mime)},
-                override_method="POST",
+                override_method=str((b or {}).get("method") or "POST"),
                 buffer_response=True,
             )
-            _record_open_audit(caller, "vision", "mcp:vision_ocr", ok=resp.status_code < 400)
-            return {"content": [{"type": "text", "text": resp.body.decode("utf-8", errors="replace")}], "isError": resp.status_code >= 400}
+            _record_open_audit(caller, eff_defn["id"], "mcp:vision_ocr", ok=resp.status_code < 400)
+            body_txt = resp.body.decode("utf-8", errors="replace")
+            if resp.status_code < 400 and b and b.get("response_text_field"):
+                try:
+                    parsed_obj = json.loads(body_txt)
+                    extracted = extract_json_path(parsed_obj, b["response_text_field"])
+                    if isinstance(parsed_obj, dict) and extracted != parsed_obj and "text" not in parsed_obj:
+                        parsed_obj["text"] = extracted
+                        body_txt = json.dumps(parsed_obj, ensure_ascii=False)
+                except Exception:
+                    pass
+            return {"content": [{"type": "text", "text": body_txt}], "isError": resp.status_code >= 400}
 
         if tool_name == "speech_asr":
-            defn = registry.get_definition("speech")
-            assert defn is not None
             fname = str(args.get("filename") or "audio.wav").strip() or "audio.wav"
             try:
                 audio_bytes = base64.b64decode(str(args.get("content_base64") or ""), validate=False)
             except Exception as exc:
                 return {"content": [{"type": "text", "text": f"content_base64 解码失败: {exc}"}], "isError": True}
             mime = mimetypes.guess_type(fname)[0] or "application/octet-stream"
+            want_diarize = bool(args.get("diarize")) if args.get("diarize") is not None else False
+            slot_key = "speech_diarize" if want_diarize else "speech_asr"
+            b, eff_defn, up_path = await asyncio.to_thread(
+                _resolve_bound_service_target, slot_key, "speech", "/v1/audio/transcriptions"
+            )
             form_data: dict[str, str] = {}
             if args.get("language"):
                 form_data["language"] = str(args["language"])
             if args.get("diarize") is not None:
-                form_data["diarize"] = "true" if bool(args["diarize"]) else "false"
+                form_data["diarize"] = "true" if want_diarize else "false"
             if args.get("response_format"):
                 form_data["response_format"] = str(args["response_format"])
             resp = await _forward_to_pool(
                 registry,
-                defn,
-                "/v1/audio/transcriptions",
+                eff_defn,
+                up_path,
                 request=None,
                 caller=caller,
                 override_files={"file": (fname, audio_bytes, mime)},
                 override_data=form_data,
-                override_method="POST",
+                override_method=str((b or {}).get("method") or "POST"),
                 buffer_response=True,
             )
-            _record_open_audit(caller, "speech", "mcp:speech_asr", ok=resp.status_code < 400)
+            _record_open_audit(caller, eff_defn["id"], "mcp:speech_asr", ok=resp.status_code < 400)
             return {"content": [{"type": "text", "text": resp.body.decode("utf-8", errors="replace")}], "isError": resp.status_code >= 400}
 
         if tool_name == "speech_tts":
@@ -2324,6 +2505,60 @@ def register_open_gateway_routes(
                     "isError": False,
                 }
             return {"content": [{"type": "text", "text": resp.body.decode("utf-8", errors="replace")}], "isError": resp.status_code >= 400}
+
+        if "__" in tool_name:
+            sid_prefix = tool_name.split("__", 1)[0].strip().lower()
+            all_defs = await asyncio.to_thread(registry.list_definitions)
+            matched_defn = next(
+                (d for d in all_defs if d["id"] == sid_prefix or sanitize_operation_id(d["id"]) == sid_prefix),
+                None,
+            )
+            if matched_defn is not None:
+                acl_err = _check_service_user_acl(matched_defn, caller)
+                if acl_err is not None:
+                    return {
+                        "content": [{"type": "text", "text": acl_err.body.decode("utf-8", errors="replace")}],
+                        "isError": True,
+                    }
+                eps = matched_defn.get("endpoints") or []
+                compiled_tools = compile_endpoints_to_mcp_tools(matched_defn["id"], matched_defn["title"], eps)
+                ep_meta = next((t.get("_endpoint") for t in compiled_tools if t["name"] == tool_name), None)
+                try:
+                    inv_method, inv_path, inv_query, inv_hdrs, inv_json = build_endpoint_invocation_from_args(
+                        matched_defn["id"],
+                        eps,
+                        tool_name,
+                        args if isinstance(args, dict) else {},
+                    )
+                except LookupError as exc:
+                    raise ValueError(str(exc)) from exc
+                resp = await _forward_to_pool(
+                    registry,
+                    matched_defn,
+                    inv_path,
+                    request=None,
+                    caller=caller,
+                    override_method=inv_method,
+                    override_query=inv_query,
+                    override_extra_headers=inv_hdrs,
+                    override_json=inv_json,
+                    default_internal_token=service_token if matched_defn["id"] == "doc" else "",
+                    buffer_response=True,
+                )
+                _record_open_audit(caller, matched_defn["id"], f"mcp:{tool_name}", ok=resp.status_code < 400)
+                resp_txt = resp.body.decode("utf-8", errors="replace")
+                if resp.status_code < 400 and isinstance(ep_meta, dict) and ep_meta.get("response_extract_path"):
+                    try:
+                        parsed_json = json.loads(resp_txt)
+                        extracted_val = extract_json_path(parsed_json, ep_meta["response_extract_path"])
+                        resp_txt = (
+                            extracted_val
+                            if isinstance(extracted_val, str)
+                            else json.dumps(extracted_val, ensure_ascii=False)
+                        )
+                    except Exception:
+                        pass
+                return {"content": [{"type": "text", "text": resp_txt}], "isError": resp.status_code >= 400}
 
         raise ValueError(f"unsupported tool: {tool_name}")
 
@@ -3126,61 +3361,90 @@ def register_open_gateway_routes(
                     return JSONResponse({"error": "请求体必须是 JSON 对象"}, status_code=400)
 
                 snap = await asyncio.to_thread(model_tiers_snapshot_fn)
+                tiers_list = snap.get("tiers") if isinstance(snap.get("tiers"), list) else []
+                pool_list = snap.get("pool") if isinstance(snap.get("pool"), list) else []
+                pool_map = {str(p["id"]): p for p in pool_list if isinstance(p, dict) and p.get("id")}
+                mapping = snap.get("mapping") if isinstance(snap.get("mapping"), dict) else {}
+
                 if not parsed_req.get("model"):
                     parsed_req["model"] = str(snap.get("default_model") or "dsh-fast")
 
-                upgraded_from_fast = False
-                # System-One 前置自动升档：当启用开关且 decision 池已配置时，200ms 内评估 need_thinking > 0.85 自动升 dsh-default
-                if parsed_req.get("model") == "dsh-fast" and bool(snap.get("auto_thinking_upgrade")):
-                    dec_defn = registry.get_definition("decision")
-                    if dec_defn and dec_defn.get("urls"):
-                        msgs = parsed_req.get("messages") if isinstance(parsed_req.get("messages"), list) else []
-                        last_user_txt = ""
-                        for m_item in reversed(msgs):
-                            if isinstance(m_item, dict) and m_item.get("role") == "user":
-                                c_val = m_item.get("content")
-                                last_user_txt = c_val if isinstance(c_val, str) else json.dumps(c_val, ensure_ascii=False)
-                                break
-                        if last_user_txt:
-                            try:
-                                d_code, d_res = await asyncio.wait_for(
-                                    _evaluate_decision_pool(
-                                        registry,
-                                        dec_defn,
-                                        state=last_user_txt[:2000],
-                                        questions={
-                                            "need_thinking": {
-                                                "type": "noul",
-                                                "instructions": "该请求是否涉及复杂多步推理、数学核算或深度方案设计而需要开启深度思考模式？",
-                                            }
-                                        },
-                                        timeout_sec=0.2,
-                                    ),
-                                    timeout=0.2,
+                router_cfg = (
+                    snap["system_one_router"]
+                    if isinstance(snap.get("system_one_router"), dict)
+                    else await asyncio.to_thread(load_system_one_router_config, engine, tiers_list)
+                )
+                upgraded_target = ""
+                if router_cfg.get("enabled"):
+                    msgs = parsed_req.get("messages") if isinstance(parsed_req.get("messages"), list) else []
+                    last_user_txt = ""
+                    for m_item in reversed(msgs):
+                        if isinstance(m_item, dict) and m_item.get("role") == "user":
+                            c_val = m_item.get("content")
+                            if isinstance(c_val, str):
+                                last_user_txt = c_val
+                            elif isinstance(c_val, list):
+                                last_user_txt = "\n".join(
+                                    str(blk.get("text") or "")
+                                    for blk in c_val
+                                    if isinstance(blk, dict) and blk.get("type") == "text"
                                 )
-                                if d_code == 200 and isinstance(d_res.get("answers"), dict):
-                                    noul_score = float(d_res["answers"].get("need_thinking") or 0.0)
-                                    if noul_score > 0.85:
-                                        parsed_req["model"] = "dsh-default"
-                                        upgraded_from_fast = True
-                            except Exception:
-                                pass
+                            else:
+                                last_user_txt = json.dumps(c_val, ensure_ascii=False)
+                            break
+                    if last_user_txt:
+                        # 获取含真实密钥的内部节点字典供 pool_node 前置快判调用
+                        full_pool_node = None
+                        if router_cfg.get("provider_mode") == "pool_node" and router_cfg.get("bound_pool_node"):
+                            full_pool_node = await asyncio.to_thread(
+                                registry._lookup_model_pool_node, str(router_cfg["bound_pool_node"])
+                            )
+                        eval_pool_map = dict(pool_map)
+                        if isinstance(full_pool_node, dict) and full_pool_node.get("id"):
+                            eval_pool_map[str(full_pool_node["id"])] = full_pool_node
+                        route_res = await evaluate_system_one_route(
+                            router_cfg=router_cfg,
+                            requested_tier=str(parsed_req.get("model") or ""),
+                            user_text=last_user_txt,
+                            registry=registry,
+                            evaluate_decision_pool_fn=_evaluate_decision_pool,
+                            pool_map=eval_pool_map,
+                            normalize_api_base_fn=normalize_model_api_base,
+                            llm_gateway_url=llm_gateway_url_fn(),
+                            llm_gateway_key=llm_gateway_key_fn(),
+                        )
+                        if route_res.get("triggered") and route_res.get("resolved_tier"):
+                            parsed_req["model"] = str(route_res["resolved_tier"])
+                            upgraded_target = str(route_res["resolved_tier"])
 
-                # 按目标档位对应节点的 thinking_dialect 注入极速关思考 / 思考开思考参数（调用方未显式传入时生效）
                 target_tier = str(parsed_req.get("model") or "")
-                if target_tier in ("dsh-fast", "dsh-default"):
-                    mapping = snap.get("mapping") if isinstance(snap.get("mapping"), dict) else {}
-                    pool_list = snap.get("pool") if isinstance(snap.get("pool"), list) else []
-                    primary_nid = mapping.get(target_tier) or ""
-                    node_info = next((p for p in pool_list if isinstance(p, dict) and p.get("id") == primary_nid), None)
-                    dialect = str((node_info or {}).get("thinking_dialect") or "none").strip().lower()
-                    enable_th = target_tier == "dsh-default"
-                    if dialect == "qwen3_vllm" and "chat_template_kwargs" not in parsed_req:
-                        parsed_req["chat_template_kwargs"] = {"enable_thinking": enable_th}
-                    elif dialect == "deepseek_glm" and "thinking" not in parsed_req:
-                        parsed_req["thinking"] = {"type": "enabled" if enable_th else "disabled"}
-                    elif dialect == "openai_reasoning" and "reasoning_effort" not in parsed_req:
-                        parsed_req["reasoning_effort"] = "high" if enable_th else "low"
+                tier_def = next((t for t in tiers_list if isinstance(t, dict) and t.get("id") == target_tier), None)
+                primary_nid = ""
+                if isinstance(tier_def, dict) and isinstance(tier_def.get("nodes"), list) and tier_def["nodes"]:
+                    n0 = tier_def["nodes"][0]
+                    primary_nid = str(n0["id"] if isinstance(n0, dict) else n0)
+                if not primary_nid:
+                    primary_nid = str(mapping.get(target_tier) or "")
+                node_info = pool_map.get(primary_nid)
+                if tier_def is not None:
+                    apply_tier_request_overrides(
+                        parsed_req,
+                        tier_def,
+                        node_info,
+                        build_dialect_params_fn=build_thinking_dialect_params,
+                    )
+                elif target_tier in ("dsh-fast", "dsh-default") and isinstance(node_info, dict):
+                    d_params = build_thinking_dialect_params(
+                        str(node_info.get("thinking_dialect") or "none"),
+                        enable_thinking=(target_tier == "dsh-default"),
+                    )
+                    for dk, dv in d_params.items():
+                        if dk not in parsed_req:
+                            parsed_req[dk] = dv
+
+                fallback_tier_id = str((tier_def or {}).get("fallbackTier") or "").strip()
+                if fallback_tier_id == target_tier:
+                    fallback_tier_id = ""
 
                 is_stream = bool(parsed_req.get("stream", False))
                 gw_base = str(llm_gateway_url_fn() or "http://model-gateway:4000/v1").rstrip("/")
@@ -3193,11 +3457,19 @@ def register_open_gateway_routes(
                     up_headers["Authorization"] = f"Bearer {gw_key}"
                 send_bytes = json.dumps(parsed_req, ensure_ascii=False).encode("utf-8")
                 cli = get_shared_async_client()
-                extra_resp_hdrs = {"X-DSH-Upgraded-Model": "dsh-default"} if upgraded_from_fast else {}
+                extra_resp_hdrs = {"X-DSH-Upgraded-Model": upgraded_target} if upgraded_target else {}
                 if is_stream:
                     async def _llm_sse_stream():
                         try:
                             async with cli.stream("POST", target_url, content=send_bytes, headers=up_headers) as sresp:
+                                if sresp.status_code in (502, 503, 504) and fallback_tier_id:
+                                    fb_bytes = json.dumps(
+                                        {**parsed_req, "model": fallback_tier_id}, ensure_ascii=False
+                                    ).encode("utf-8")
+                                    async with cli.stream("POST", target_url, content=fb_bytes, headers=up_headers) as fb_resp:
+                                        async for chunk in fb_resp.aiter_bytes():
+                                            yield chunk
+                                    return
                                 async for chunk in sresp.aiter_bytes():
                                     yield chunk
                         except httpx.HTTPError as exc:
@@ -3212,6 +3484,14 @@ def register_open_gateway_routes(
                     )
                 try:
                     resp = await cli.post(target_url, content=send_bytes, headers=up_headers)
+                    if resp.status_code in (502, 503, 504) and fallback_tier_id:
+                        fb_bytes = json.dumps({**parsed_req, "model": fallback_tier_id}, ensure_ascii=False).encode(
+                            "utf-8"
+                        )
+                        fb_resp = await cli.post(target_url, content=fb_bytes, headers=up_headers)
+                        if fb_resp.status_code < 500:
+                            resp = fb_resp
+                            extra_resp_hdrs["X-DSH-Fallback-Model"] = fallback_tier_id
                 except httpx.HTTPError as exc:
                     _record_open_audit(caller, "llm", "chat/completions", ok=False)
                     return JSONResponse({"error": f"连接逻辑模型网关失败：{exc}"}, status_code=502)
@@ -3255,14 +3535,68 @@ def register_open_gateway_routes(
             exp_method, up_path = doc_routes[sub]
             if request.method != exp_method:
                 return JSONResponse({"error": f"动作 {sub} 仅支持 {exp_method}"}, status_code=405)
-            resp = await _forward_to_pool(
-                registry, defn, up_path, request, caller=caller, default_internal_token=service_token
+            b_doc, eff_doc_defn, bound_doc_path = await asyncio.to_thread(
+                _resolve_bound_service_target, "doc_engine", "doc", up_path
             )
-            _record_open_audit(caller, "doc", sub, ok=resp.status_code < 400)
+            eff_path = bound_doc_path if (sub == "convert" and b_doc and b_doc.get("customized")) else up_path
+            resp = await _forward_to_pool(
+                registry,
+                eff_doc_defn,
+                eff_path,
+                request,
+                caller=caller,
+                default_internal_token=service_token if eff_doc_defn["id"] == "doc" else "",
+            )
+            _record_open_audit(caller, eff_doc_defn["id"], sub, ok=resp.status_code < 400)
             return resp
 
         if sid == "vision":
-            up_path = "/v1/ocr" if sub == "ocr" else f"/{sub}"
+            if sub in ("ocr", "v1/ocr"):
+                b_vis, eff_vis_defn, bound_vis_path = await asyncio.to_thread(
+                    _resolve_bound_service_target, "vision_ocr", "vision", "/v1/ocr"
+                )
+                if b_vis and b_vis.get("target_type") == "model_tier":
+                    if request.method != "POST":
+                        return JSONResponse({"error": "动作 ocr 仅支持 POST"}, status_code=405)
+                    ctype_v = (request.headers.get("content-type") or "").lower()
+                    req_prompt = ""
+                    if "multipart/form-data" in ctype_v:
+                        form = await request.form()
+                        up_img = form.get("file")
+                        if up_img is None or not hasattr(up_img, "read"):
+                            return JSONResponse({"error": "缺少图片文件字段 file"}, status_code=400)
+                        fname_v = str(getattr(up_img, "filename", "") or "image.png")
+                        raw_img = await up_img.read()
+                        mime_v = getattr(up_img, "content_type", None) or mimetypes.guess_type(fname_v)[0] or "image/png"
+                        req_prompt = str(form.get("prompt") or "")
+                    else:
+                        try:
+                            body_v = await request.json()
+                        except Exception:
+                            return JSONResponse({"error": "请上传 multipart/form-data 图片或提交 JSON Base64"}, status_code=400)
+                        fname_v = str((body_v or {}).get("filename") or "image.png")
+                        try:
+                            raw_img = base64.b64decode(str((body_v or {}).get("content_base64") or ""), validate=False)
+                        except Exception:
+                            return JSONResponse({"error": "content_base64 解码失败"}, status_code=400)
+                        mime_v = mimetypes.guess_type(fname_v)[0] or "image/png"
+                        req_prompt = str((body_v or {}).get("prompt") or "")
+                    code_v, payload_v = await execute_vision_ocr_via_model_tier(
+                        client=get_shared_async_client(),
+                        llm_gateway_url=llm_gateway_url_fn(),
+                        llm_gateway_key=llm_gateway_key_fn(),
+                        model_tier=str(b_vis.get("model_tier") or "dsh-vl"),
+                        filename=fname_v,
+                        file_bytes=raw_img,
+                        mime_type=mime_v,
+                        prompt=req_prompt or str(b_vis.get("prompt") or ""),
+                    )
+                    _record_open_audit(caller, "vision", "ocr:model_tier", ok=code_v < 400)
+                    return JSONResponse(payload_v, status_code=code_v)
+                resp = await _forward_to_pool(registry, eff_vis_defn, bound_vis_path, request, caller=caller)
+                _record_open_audit(caller, eff_vis_defn["id"], sub or "ocr", ok=resp.status_code < 400)
+                return resp
+            up_path = f"/{sub}"
             resp = await _forward_to_pool(registry, defn, up_path, request, caller=caller)
             _record_open_audit(caller, "vision", sub or "root", ok=resp.status_code < 400)
             return resp
@@ -3271,6 +3605,9 @@ def register_open_gateway_routes(
             if sub == "diarize":
                 if request.method != "POST":
                     return JSONResponse({"error": "动作 diarize 仅支持 POST"}, status_code=405)
+                _, eff_diar_defn, eff_diar_path = await asyncio.to_thread(
+                    _resolve_bound_service_target, "speech_diarize", "speech", "/v1/audio/transcriptions"
+                )
                 ctype = (request.headers.get("content-type") or "").lower()
                 if "multipart/form-data" in ctype:
                     form = await request.form()
@@ -3289,8 +3626,8 @@ def register_open_gateway_routes(
                     fdata.setdefault("response_format", "diarized_json")
                     resp = await _forward_to_pool(
                         registry,
-                        defn,
-                        "/v1/audio/transcriptions",
+                        eff_diar_defn,
+                        eff_diar_path,
                         request=request,
                         caller=caller,
                         override_files={"file": (fname, raw_audio, mime)},
@@ -3313,20 +3650,26 @@ def register_open_gateway_routes(
                         fdata["language"] = str(body["language"])
                     resp = await _forward_to_pool(
                         registry,
-                        defn,
-                        "/v1/audio/transcriptions",
+                        eff_diar_defn,
+                        eff_diar_path,
                         request=request,
                         caller=caller,
                         override_files={"file": (fname, raw_audio, mime)},
                         override_data=fdata,
                         override_method="POST",
                     )
-                _record_open_audit(caller, "speech", "diarize", ok=resp.status_code < 400)
+                _record_open_audit(caller, eff_diar_defn["id"], "diarize", ok=resp.status_code < 400)
+                return resp
+
+            if sub in ("asr", "v1/audio/transcriptions"):
+                _, eff_asr_defn, eff_asr_path = await asyncio.to_thread(
+                    _resolve_bound_service_target, "speech_asr", "speech", "/v1/audio/transcriptions"
+                )
+                resp = await _forward_to_pool(registry, eff_asr_defn, eff_asr_path, request, caller=caller)
+                _record_open_audit(caller, eff_asr_defn["id"], sub, ok=resp.status_code < 400)
                 return resp
 
             speech_map = {
-                "asr": "/v1/audio/transcriptions",
-                "v1/audio/transcriptions": "/v1/audio/transcriptions",
                 "tts": "/v1/audio/speech",
                 "v1/audio/speech": "/v1/audio/speech",
             }
@@ -3335,7 +3678,23 @@ def register_open_gateway_routes(
             _record_open_audit(caller, "speech", sub or "root", ok=resp.status_code < 400)
             return resp
 
-        # 动态自定义注册服务及 image / embedding 等标准透传服务池
+        if sid in ("image", "embedding"):
+            slot_key = "image_gen" if sid == "image" else "embedding"
+            default_p = "/v1/images/generations" if sid == "image" else "/v1/embeddings"
+            b_ie, eff_ie_defn, bound_ie_path = await asyncio.to_thread(
+                _resolve_bound_service_target, slot_key, sid, default_p
+            )
+            eff_p = (
+                bound_ie_path
+                if sub in ("", "generations", "v1/images/generations", "embeddings", "v1/embeddings")
+                and (sub == "" or (b_ie and b_ie.get("customized")))
+                else f"/{sub}"
+            )
+            resp = await _forward_to_pool(registry, eff_ie_defn, eff_p, request, caller=caller)
+            _record_open_audit(caller, eff_ie_defn["id"], sub or "root", ok=resp.status_code < 400)
+            return resp
+
+        # 动态自定义注册服务透传池
         resp = await _forward_to_pool(registry, defn, f"/{sub}", request, caller=caller)
         _record_open_audit(caller, sid, sub or "root", ok=resp.status_code < 400)
         return resp
@@ -3352,15 +3711,193 @@ def register_open_gateway_routes(
             default_internal_token=service_token,
             force_refresh=force_ref,
         )
-        cats = await asyncio.to_thread(registry.list_categories)
+        cats, bindings = await asyncio.gather(
+            asyncio.to_thread(registry.list_categories),
+            asyncio.to_thread(cap_bindings.list_bindings),
+        )
         return {
             "ok": True,
             "public_origin": public_origin,
             "catalog_url": f"{public_origin.rstrip('/')}/services/platform/api/open/v1/catalog",
             "combo_mcp_url": f"{public_origin.rstrip('/')}/services/platform/api/open/v1/mcp?services=doc,idp,decision",
             "categories": cats,
+            "capability_bindings": bindings,
             "services": snap,
         }
+
+    async def ops_parse_open_service_spec(request: Request):
+        _, err = require_admin(request)
+        if err is not None:
+            return err
+        try:
+            body = await request.json()
+        except Exception:
+            return JSONResponse({"error": "请求体必须是合法 JSON"}, status_code=400)
+        if not isinstance(body, dict):
+            return JSONResponse({"error": "请求体必须是 JSON 对象"}, status_code=400)
+        try:
+            draft = parse_api_import_spec(
+                str(body.get("raw") if "raw" in body else (body.get("spec") or "")),
+                str(body.get("format_hint") or ""),
+            )
+        except ValueError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+        return {"ok": True, "draft": draft}
+
+    async def ops_get_capability_bindings(request: Request):
+        _, err = require_admin(request)
+        if err is not None:
+            return err
+        bindings = await asyncio.to_thread(cap_bindings.list_bindings)
+        return {"ok": True, "bindings": bindings}
+
+    async def ops_put_capability_bindings(request: Request):
+        actor, err = require_admin(request)
+        if err is not None:
+            return err
+        assert actor is not None
+        try:
+            body = await request.json()
+        except Exception:
+            return JSONResponse({"error": "请求体必须是合法 JSON"}, status_code=400)
+        if not isinstance(body, dict):
+            return JSONResponse({"error": "请求体必须是 JSON 对象"}, status_code=400)
+        updates = body.get("bindings") if isinstance(body.get("bindings"), dict) else body
+        try:
+            saved = await asyncio.to_thread(cap_bindings.save_bindings, actor, updates)
+        except ValueError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+        audit.record(actor, "open_capability_bindings_update", "slots", {"count": len(saved)})
+        return {"ok": True, "bindings": saved}
+
+    async def ops_api_client_proxy(request: Request):
+        """管理员专属 Scalar API Client 在线调试 SSRF 安全代理（兼容 ?scalar_url= 直通协议与 JSON 封装协议）。"""
+        actor, err = require_admin(request)
+        if err is not None:
+            return err
+        assert actor is not None
+
+        def _resolve_stored_credentials(debug_sid: str, debug_nid: str) -> tuple[str, dict[str, str]]:
+            s_tok = ""
+            s_hdrs: dict[str, str] = {}
+            if debug_sid:
+                d = registry.get_definition(debug_sid)
+                if d:
+                    s_tok = str(d.get("auth_token") or (service_token if debug_sid == "doc" else "")).strip()
+                    if isinstance(d.get("headers"), dict):
+                        s_hdrs = {str(k): str(v) for k, v in d["headers"].items() if str(k).strip()}
+            elif debug_nid:
+                n = registry._lookup_model_pool_node(debug_nid)
+                if n:
+                    s_tok = str(n.get("api_key") or "").strip()
+                    if isinstance(n.get("headers"), dict):
+                        s_hdrs = {str(k): str(v) for k, v in n["headers"].items() if str(k).strip()}
+            return s_tok, s_hdrs
+
+        scalar_url = str(request.query_params.get("scalar_url") or "").strip()
+        if scalar_url:
+            debug_sid = str(
+                request.headers.get("x-dsh-debug-service-id") or request.query_params.get("_dsh_service_id") or ""
+            ).strip().lower()
+            debug_nid = str(
+                request.headers.get("x-dsh-debug-model-node-id") or request.query_params.get("_dsh_model_node_id") or ""
+            ).strip()
+            s_tok, s_hdrs = await asyncio.to_thread(_resolve_stored_credentials, debug_sid, debug_nid)
+            skip_hdrs = {
+                "host",
+                "cookie",
+                "origin",
+                "referer",
+                "content-length",
+                "connection",
+                "x-dsh-debug-service-id",
+                "x-dsh-debug-model-node-id",
+            }
+            fwd_headers = {
+                k: v
+                for k, v in request.headers.items()
+                if k.lower() not in skip_hdrs and not k.lower().startswith("sec-")
+            }
+            req_bytes = await request.body()
+            try:
+                res = await execute_admin_api_client_proxy(
+                    client=get_shared_async_client(),
+                    method=request.method,
+                    target_url=scalar_url,
+                    headers=fwd_headers,
+                    query=None,
+                    body_bytes=req_bytes,
+                    validate_url_fn=validate_upstream_service_url,
+                    stored_auth_token=s_tok,
+                    stored_headers=s_hdrs,
+                )
+            except ValueError as exc:
+                return JSONResponse({"error": str(exc)}, status_code=400)
+            audit.record(
+                actor,
+                "admin_api_client_debug",
+                debug_sid or debug_nid or scalar_url[:120],
+                {"method": request.method, "status_code": res["status_code"], "ms": res["ms"]},
+            )
+            return Response(
+                content=res["body_bytes"],
+                status_code=res["status_code"],
+                media_type=res["content_type"],
+                headers={**res["headers"], "X-DSH-Proxy-Duration-Ms": str(res["ms"])},
+            )
+
+        if request.method != "POST":
+            return JSONResponse({"error": "请提供 ?scalar_url= 参数或通过 POST 提交 JSON 调试请求"}, status_code=400)
+        try:
+            body = await request.json()
+        except Exception:
+            return JSONResponse({"error": "请求体必须是合法 JSON"}, status_code=400)
+        if not isinstance(body, dict):
+            return JSONResponse({"error": "请求体必须是 JSON 对象"}, status_code=400)
+
+        debug_sid = str(body.get("service_id") or "").strip().lower()
+        debug_nid = str(body.get("model_node_id") or "").strip()
+        s_tok, s_hdrs = await asyncio.to_thread(_resolve_stored_credentials, debug_sid, debug_nid)
+
+        raw_b = body.get("body")
+        body_bytes: bytes | None = None
+        req_hdrs = dict(body.get("headers") or {}) if isinstance(body.get("headers"), dict) else {}
+        if body.get("body_base64"):
+            try:
+                body_bytes = base64.b64decode(str(body["body_base64"]), validate=False)
+            except Exception:
+                return JSONResponse({"error": "body_base64 解码失败"}, status_code=400)
+        elif isinstance(raw_b, (dict, list)):
+            body_bytes = json.dumps(raw_b, ensure_ascii=False).encode("utf-8")
+            if not any(k.lower() == "content-type" for k in req_hdrs):
+                req_hdrs["Content-Type"] = "application/json"
+        elif isinstance(raw_b, str) and raw_b != "":
+            body_bytes = raw_b.encode("utf-8")
+
+        try:
+            res = await execute_admin_api_client_proxy(
+                client=get_shared_async_client(),
+                method=str(body.get("method") or "GET"),
+                target_url=str(body.get("url") or ""),
+                headers=req_hdrs,
+                query=body.get("query") if isinstance(body.get("query"), dict) else None,
+                body_bytes=body_bytes,
+                validate_url_fn=validate_upstream_service_url,
+                stored_auth_token=s_tok,
+                stored_headers=s_hdrs,
+                timeout_sec=float(body.get("timeout_sec") or 30.0),
+            )
+        except ValueError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+        audit.record(
+            actor,
+            "admin_api_client_debug",
+            debug_sid or debug_nid or str(res.get("url") or "")[:120],
+            {"method": res["method"], "status_code": res["status_code"], "ms": res["ms"]},
+        )
+        out_view = {k: v for k, v in res.items() if k != "body_bytes"}
+        return out_view
 
     async def ops_probe_open_service(request: Request):
         """保存前草稿 URL 一键拨测（强制经 validate_upstream_service_url 防 SSRF，返回状态码、耗时与中文诊断）。"""
@@ -3535,11 +4072,19 @@ def register_open_gateway_routes(
     )
     app.add_api_route(prefix + "/api/admin/open-services", ops_list_open_services, methods=["GET"])
     app.add_api_route(prefix + "/api/admin/open-services/probe", ops_probe_open_service, methods=["POST"])
+    app.add_api_route(prefix + "/api/admin/open-services/parse-spec", ops_parse_open_service_spec, methods=["POST"])
     app.add_api_route(prefix + "/api/admin/open-services", ops_upsert_open_service, methods=["POST"])
     app.add_api_route(
         prefix + "/api/admin/open-services/{service_id}",
         ops_delete_open_service,
         methods=["DELETE"],
+    )
+    app.add_api_route(prefix + "/api/admin/open-capability-bindings", ops_get_capability_bindings, methods=["GET"])
+    app.add_api_route(prefix + "/api/admin/open-capability-bindings", ops_put_capability_bindings, methods=["PUT"])
+    app.add_api_route(
+        prefix + "/api/admin/api-client/proxy",
+        ops_api_client_proxy,
+        methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"],
     )
     app.add_api_route(prefix + "/api/admin/open-categories", ops_list_open_categories, methods=["GET"])
     app.add_api_route(prefix + "/api/admin/open-categories", ops_create_open_category, methods=["POST"])

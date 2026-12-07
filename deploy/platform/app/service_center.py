@@ -17,6 +17,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 from typing import Annotated, Any, Literal
 import zipfile
 
@@ -27,6 +28,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from scalar_fastapi import AgentScalarConfig, Layout, get_scalar_api_reference
 
 from app.foundation import AutomationKeyStore, ServiceStore, get_product_name
+from app.model_orchestrator import normalize_model_api_base
+from app.open_api_bridge import build_single_service_openapi_spec, normalize_service_endpoints
 from app.open_gateway import OpenCapabilityRegistry
 
 _VENDOR_SCALAR_GZ = Path(__file__).resolve().parent / "vendor" / "scalar-api-reference.standalone.js.gz"
@@ -565,7 +568,7 @@ def build_open_gateway_openapi_spec(
 
     paths = spec.setdefault("paths", {})
     for defn in registry.list_definitions():
-        if defn.get("mode") != "upstream_pool" or defn["id"] in ("doc", "decision"):
+        if defn.get("mode") != "upstream_pool":
             continue
         sid = defn["id"]
         title = defn.get("title") or sid
@@ -577,6 +580,64 @@ def build_open_gateway_openapi_spec(
             if urls
             else "当前尚未配置后端节点 URL（未配置时调用返回 HTTP 503 `service_unconfigured`）。"
         )
+
+        norm_eps = normalize_service_endpoints(defn.get("endpoints") or [])
+        for ep in norm_eps:
+            ep_path = re.sub(r"\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}", r"{\1}", ep["path"])
+            full_route = f"/api/open/v1/{sid}{ep_path}"
+            m_low = ep["method"].lower()
+            op_entry: dict[str, Any] = {
+                "operationId": f"{sid}_{ep['operation_id']}",
+                "tags": [tag_name],
+                "summary": f"[{title}] {ep.get('summary') or ep_path}",
+                "description": "\n\n".join(p for p in (ep.get("description") or desc, status_line) if p),
+                "responses": {
+                    "200": {"description": "上游服务响应"},
+                    "503": {"description": "尚未配置后端算力节点 URL（`service_unconfigured`）"},
+                },
+            }
+            if ep.get("parameters"):
+                op_entry["parameters"] = [
+                    {
+                        "name": prm["name"],
+                        "in": prm.get("in", "query"),
+                        "required": bool(prm.get("required") or prm.get("in") == "path"),
+                        "description": prm.get("description") or "",
+                        "schema": {
+                            "type": prm.get("type") or "string",
+                            **({"default": prm["default"]} if prm.get("default") is not None else {}),
+                        },
+                    }
+                    for prm in ep["parameters"]
+                ]
+            if ep["method"] in {"POST", "PUT", "PATCH"}:
+                ctype = ep.get("content_type") or "application/json"
+                media_obj: dict[str, Any] = {"schema": ep.get("request_body_schema") or {"type": "object"}}
+                if ep.get("sample_body") is not None:
+                    media_obj["example"] = ep["sample_body"]
+                op_entry["requestBody"] = {"required": False, "content": {ctype: media_obj}}
+            paths.setdefault(full_route, {})[m_low] = op_entry
+
+        if not defn.get("builtin") and (defn.get("expose_as_plugin") or defn.get("mcp_tools")):
+            mcp_route = f"/api/open/v1/{sid}/mcp"
+            paths.setdefault(mcp_route, {})["post"] = {
+                "operationId": f"{sid}_mcp_jsonrpc",
+                "tags": [tag_name],
+                "summary": f"[{title}] 标准 Streamable-HTTP MCP 工具端点",
+                "description": f"{desc}\n\n已编译 MCP 工具数：{len(defn.get('mcp_tools') or [])}。",
+                "requestBody": {
+                    "required": True,
+                    "content": {
+                        "application/json": {
+                            "schema": {"$ref": "#/components/schemas/McpJsonRpcRequest"},
+                        }
+                    },
+                },
+                "responses": {"200": {"description": "标准 MCP JSON-RPC 2.0 响应"}},
+            }
+
+        if sid in ("doc", "decision") or norm_eps:
+            continue
         route_key = f"/api/open/v1/{sid}/{{subpath}}"
         paths[route_key] = {
             "post": {
@@ -652,6 +713,7 @@ def register_service_center_routes(
     automation_keys: AutomationKeyStore,
     services: ServiceStore,
     identify: Callable[[Request], tuple[str | None, str | None]],
+    require_admin: Callable[[Request], tuple[str | None, Any]] | None = None,
     service_token: str,
     public_origin: str,
     service_path: str = "/services/platform",
@@ -808,6 +870,197 @@ def register_service_center_routes(
         payload = build_extension_starter_kit_zip_bytes(product_name=prod_name)
         return Response(content=payload, media_type="application/zip", headers=headers)
 
+    async def get_admin_api_client_frame(request: Request):
+        if require_admin is not None:
+            _, adm_err = require_admin(request)
+            if adm_err is not None:
+                return adm_err
+        elif not _is_authorized_reader(request):
+            return JSONResponse({"error": "需要平台管理员会话"}, status_code=401)
+
+        req_path = request.url.path.rstrip("/")
+        base_root = service_path if req_path.startswith(service_path) else ""
+        scalar_js_url = f"{base_root}/api-docs/assets/scalar.js"
+        proxy_url = f"{base_root}/api/admin/api-client/proxy"
+
+        q_sid = str(request.query_params.get("service_id") or "").strip().lower()
+        q_nid = str(request.query_params.get("model_node_id") or "").strip()
+        auto_open = str(request.query_params.get("auto_open") or "1").strip().lower() not in ("0", "false", "no")
+
+        initial_spec: dict[str, Any]
+        if q_sid:
+            d = registry.get_definition(q_sid)
+            if d:
+                initial_spec = build_single_service_openapi_spec(d)
+            else:
+                initial_spec = build_single_service_openapi_spec({"id": q_sid, "title": q_sid, "urls": []})
+        elif q_nid:
+            node = registry._lookup_model_pool_node(q_nid) or {}
+            raw_ep = str(node.get("endpoint_url") or node.get("base_url") or "").strip()
+            srv_u = normalize_model_api_base(raw_ep) if raw_ep else "http://model-gateway:4000/v1"
+            up_model = str(node.get("upstream") or q_nid or "model")
+            initial_spec = build_single_service_openapi_spec(
+                {
+                    "id": q_nid,
+                    "title": str(node.get("name") or q_nid),
+                    "description": "在线发包调试模型节点（服务端自动注入已保存的密钥与自定义请求头）",
+                    "urls": [srv_u],
+                    "endpoints": [
+                        {
+                            "operation_id": "chat_completions",
+                            "method": "POST",
+                            "path": "/chat/completions",
+                            "summary": "发送对话请求 (/chat/completions)",
+                            "sample_body": {
+                                "model": up_model,
+                                "messages": [{"role": "user", "content": "你好，请用一句话做连通性自检。"}],
+                                "temperature": 0.2,
+                                "max_tokens": 128,
+                                "stream": False,
+                            },
+                        },
+                        {
+                            "operation_id": "list_models",
+                            "method": "GET",
+                            "path": "/models",
+                            "summary": "读取上游可用模型列表 (/models)",
+                        },
+                    ],
+                }
+            )
+        else:
+            initial_spec = build_single_service_openapi_spec(
+                {
+                    "id": "http-debug",
+                    "title": "在线接口调试台",
+                    "urls": ["http://doc-service:8090"],
+                    "health_path": "/healthz",
+                }
+            )
+
+        boot_payload = json.dumps(
+            {
+                "scalarJsUrl": scalar_js_url,
+                "proxyUrl": proxy_url,
+                "serviceId": q_sid,
+                "modelNodeId": q_nid,
+                "autoOpenClient": auto_open,
+                "initialSpec": initial_spec,
+            },
+            ensure_ascii=False,
+        )
+        html_doc = f"""<!DOCTYPE html>
+<html lang="zh-CN" translate="no" class="notranslate">
+<head>
+<meta charset="utf-8" />
+<meta name="google" content="notranslate" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>在线接口调试台</title>
+{_CHROME88_COMPAT_SHIM}
+<style>
+  html, body {{ margin: 0; padding: 0; height: 100%; font-family: 'HarmonyOS Sans SC', 'PingFang SC', 'Microsoft YaHei UI', system-ui, sans-serif; }}
+  :root {{ --scalar-color-accent: #006B5B; }}
+  .references-header, .t-doc__header {{ display: none !important; }}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script src="{scalar_js_url}"></script>
+<script>
+(function() {{
+  var BOOT = {boot_payload};
+  var activeServiceId = BOOT.serviceId || "";
+  var activeModelNodeId = BOOT.modelNodeId || "";
+  var scalarApp = null;
+
+  function resolveDark() {{
+    try {{
+      var qp = new URLSearchParams(window.location.search || "").get("theme");
+      var st = qp || localStorage.getItem("dsh.ops.theme") || localStorage.getItem("dsh-theme") || "";
+      return (st === "dark") || (st !== "light" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+    }} catch (e) {{
+      return false;
+    }}
+  }}
+
+  function proxyFetch(input, init) {{
+    var rawUrl = typeof input === "string" ? input : (input && input.url ? input.url : String(input));
+    var opts = Object.assign({{}}, init || {{}});
+    var hdrs = new Headers(opts.headers || (typeof input === "object" && input && input.headers ? input.headers : undefined) || {{}});
+    if (activeServiceId) hdrs.set("X-DSH-Debug-Service-Id", activeServiceId);
+    if (activeModelNodeId) hdrs.set("X-DSH-Debug-Model-Node-Id", activeModelNodeId);
+    opts.headers = hdrs;
+    opts.credentials = "same-origin";
+
+    var finalUrl = rawUrl;
+    var origin = window.location.origin;
+    if (rawUrl.indexOf("scalar_url=") === -1 && rawUrl.indexOf(BOOT.proxyUrl) !== 0) {{
+      if (/^https?:\\/\\//i.test(rawUrl) && rawUrl.indexOf(origin + "/") !== 0) {{
+        finalUrl = BOOT.proxyUrl + "?scalar_url=" + encodeURIComponent(rawUrl);
+      }}
+    }}
+    return window.fetch(finalUrl, opts);
+  }}
+
+  function mountSpec(specObj, autoOpen) {{
+    var dark = resolveDark();
+    try {{
+      localStorage.setItem("isDark", dark ? "true" : "false");
+    }} catch (e) {{}}
+    document.body.classList.toggle("dark-mode", dark);
+    document.body.classList.toggle("light-mode", !dark);
+    var host = document.getElementById("app");
+    host.innerHTML = "";
+    if (typeof Scalar !== "undefined" && Scalar.createApiReference) {{
+      scalarApp = Scalar.createApiReference("#app", {{
+        content: specObj,
+        darkMode: dark,
+        layout: "modern",
+        withDefaultFonts: false,
+        telemetry: false,
+        showDeveloperTools: "never",
+        hideDownloadButton: true,
+        defaultOpenAllTags: true,
+        agent: {{ disabled: true }},
+        customFetch: proxyFetch
+      }});
+      if (autoOpen) {{
+        setTimeout(function() {{
+          var btn = document.querySelector(".show-api-client-button");
+          if (btn && typeof btn.click === "function") btn.click();
+        }}, 260);
+      }}
+    }}
+  }}
+
+  window.addEventListener("message", function(ev) {{
+    if (ev.origin !== window.location.origin) return;
+    var msg = ev.data || {{}};
+    if (msg.type === "dsh:scalar-debug-spec" && msg.spec) {{
+      if (typeof msg.serviceId === "string") activeServiceId = msg.serviceId;
+      if (typeof msg.modelNodeId === "string") activeModelNodeId = msg.modelNodeId;
+      mountSpec(msg.spec, msg.autoOpenClient !== false);
+    }}
+  }});
+
+  mountSpec(BOOT.initialSpec, BOOT.autoOpenClient);
+  if (window.parent && window.parent !== window) {{
+    window.parent.postMessage({{ type: "dsh:scalar-frame-ready" }}, window.location.origin);
+  }}
+}})();
+</script>
+</body>
+</html>"""
+        return Response(
+            content=html_doc.encode("utf-8"),
+            status_code=200,
+            media_type="text/html; charset=utf-8",
+            headers={
+                "Cache-Control": "no-store",
+                "Content-Security-Policy": "frame-ancestors 'self'",
+            },
+        )
+
     app.add_api_route(
         prefix + "/api/open/v1/openapi.json",
         get_open_gateway_openapi,
@@ -823,6 +1076,12 @@ def register_service_center_routes(
     app.add_api_route(
         prefix + "/api-docs",
         get_service_center_portal,
+        methods=["GET"],
+        include_in_schema=False,
+    )
+    app.add_api_route(
+        prefix + "/api/admin/api-client/frame",
+        get_admin_api_client_frame,
         methods=["GET"],
         include_in_schema=False,
     )

@@ -1086,31 +1086,48 @@
 }
 
 .q-helptip {
-  position: relative;
+  appearance: none;
+  padding: 0;
+  margin: 0;
+  width: 16px;
+  height: 16px;
+  border: 0;
+  border-radius: var(--q-r-pill);
+  background: transparent;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   color: var(--q-text-3);
-  cursor: help;
+  cursor: pointer;
+  vertical-align: middle;
+  flex-shrink: 0;
+  transition: color var(--q-dur-1) var(--q-ease), background var(--q-dur-1) var(--q-ease);
+}
+.q-helptip:hover,
+.q-helptip:focus-visible,
+.q-helptip[aria-expanded="true"] {
+  color: var(--q-brand-text);
+  background: var(--q-surface-2);
+  outline: none;
+}
+.q-helptip:focus-visible {
+  box-shadow: var(--q-focus);
 }
 .q-helptip__pop {
-  position: absolute;
-  left: 50%;
-  bottom: calc(100% + 8px);
-  transform: translateX(-50%);
+  position: fixed;
+  z-index: 1400;
   width: max-content;
-  max-width: 280px;
-  padding: 8px 12px;
+  max-width: 300px;
+  padding: 10px 12px;
   border-radius: var(--q-radius-md);
-  background: var(--q-glass-bg);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  border: 1px solid var(--q-border-luminous);
-  color: var(--q-text-2);
+  background: var(--q-surface-1);
+  border: 1px solid var(--q-line-strong);
+  color: var(--q-text-1);
   font: 400 var(--q-fs-caption)/18px var(--q-font);
-  box-shadow: var(--q-shadow-elevated);
-  z-index: 1250;
-  pointer-events: none;
+  box-shadow: var(--q-shadow-md);
   white-space: normal;
+  word-break: break-word;
+  text-align: left;
 }
 
 /* 智能润色 / 智能汇编 前后对比面板 */

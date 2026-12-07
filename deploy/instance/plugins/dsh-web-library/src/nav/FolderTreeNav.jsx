@@ -1,6 +1,19 @@
 import React from 'react';
-import { Icon, IconButton, formatBytes } from '@dsh-web/ui';
-import { trashFootNote, trashNavLabel } from '../libraryCopy.js';
+import { DropdownMenu, Icon, IconButton, formatBytes } from '@dsh-web/ui';
+import { trashFootNote, trashMoveLabel, trashNavLabel } from '../libraryCopy.js';
+
+function toFolderActionItem(node) {
+  const rel = String(node?.relPath || '');
+  const slashIdx = rel.lastIndexOf('/');
+  return {
+    ...node,
+    relPath: rel,
+    name: node?.name || node?.title || rel.slice(slashIdx + 1),
+    title: node?.title || node?.name || rel.slice(slashIdx + 1),
+    parentPath: node?.parentPath ?? (slashIdx >= 0 ? rel.slice(0, slashIdx) : ''),
+    is_folder: true,
+  };
+}
 
 function FolderTreeBranch({
   nodes = [],
@@ -11,6 +24,9 @@ function FolderTreeBranch({
   onToggleExpand,
   onSelectFolder,
   onNewSubfolder,
+  onRenameFolder,
+  onMoveFolder,
+  onDeleteFolder,
 }) {
   if (!nodes.length) return null;
 
@@ -20,6 +36,7 @@ function FolderTreeBranch({
     const hasSubFolders = subFolders.length > 0;
     const isExpanded = expandedSet.has(node.relPath);
     const isActive = !trashActive && selectedPath === node.relPath;
+    const folderItem = toFolderActionItem(node);
 
     return (
       <React.Fragment key={node.relPath}>
@@ -61,18 +78,58 @@ function FolderTreeBranch({
 
           <CountOrPending value={node.fileCount || 0} pending={false} />
 
-          <button
-            type="button"
-            className="q-lib-tree-add"
-            title={`在「${node.name}」下新建子文件夹`}
-            aria-label={`在 ${node.name} 下新建子文件夹`}
-            onClick={(e) => {
-              e.stopPropagation();
-              onNewSubfolder(node.relPath);
-            }}
-          >
-            <Icon name="plus" size={13} />
-          </button>
+          <span className="q-lib-tree-actions" onClick={(e) => e.stopPropagation()}>
+            <DropdownMenu
+              label={`目录操作 ${node.name}`}
+              testId={`tree-folder-more-${node.relPath}`}
+              trigger={
+                <button
+                  type="button"
+                  className="q-lib-tree-more"
+                  title={`操作「${node.name}」`}
+                  aria-label={`操作 ${node.name}`}
+                >
+                  ⋯
+                </button>
+              }
+              items={[
+                onNewSubfolder
+                  ? {
+                      key: 'mkdir',
+                      icon: 'plus',
+                      label: '新建子文件夹',
+                      onClick: () => onNewSubfolder(node.relPath),
+                    }
+                  : null,
+                onRenameFolder
+                  ? {
+                      key: 'rename',
+                      icon: 'pencil',
+                      label: '重命名',
+                      onClick: () => onRenameFolder(folderItem),
+                    }
+                  : null,
+                onMoveFolder
+                  ? {
+                      key: 'move',
+                      icon: 'folder',
+                      label: '移动位置',
+                      onClick: () => onMoveFolder(folderItem),
+                    }
+                  : null,
+                onDeleteFolder ? { divider: true } : null,
+                onDeleteFolder
+                  ? {
+                      key: 'delete',
+                      icon: 'trash',
+                      label: trashMoveLabel,
+                      tone: 'danger',
+                      onClick: () => onDeleteFolder(folderItem),
+                    }
+                  : null,
+              ]}
+            />
+          </span>
         </div>
 
         {hasSubFolders && isExpanded ? (
@@ -85,6 +142,9 @@ function FolderTreeBranch({
             onToggleExpand={onToggleExpand}
             onSelectFolder={onSelectFolder}
             onNewSubfolder={onNewSubfolder}
+            onRenameFolder={onRenameFolder}
+            onMoveFolder={onMoveFolder}
+            onDeleteFolder={onDeleteFolder}
           />
         ) : null}
       </React.Fragment>
@@ -111,6 +171,9 @@ export function FolderTreeNav({
   onSelectFolder,
   onSelectTrash,
   onNewSubfolder,
+  onRenameFolder,
+  onMoveFolder,
+  onDeleteFolder,
 }) {
   const topFolders = ((rootNode && rootNode.children) || []).filter((c) => c.is_folder);
   const pending = Boolean(loading && !rootNode);
@@ -165,6 +228,9 @@ export function FolderTreeNav({
           onToggleExpand={onToggleExpand}
           onSelectFolder={onSelectFolder}
           onNewSubfolder={onNewSubfolder}
+          onRenameFolder={onRenameFolder}
+          onMoveFolder={onMoveFolder}
+          onDeleteFolder={onDeleteFolder}
         />
       </div>
 

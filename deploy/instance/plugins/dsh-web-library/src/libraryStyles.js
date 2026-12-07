@@ -184,8 +184,20 @@ const LIBRARY_CSS = `
   font-family: var(--q-font-mono);
   flex-shrink: 0;
 }
-.q-lib-tree-add {
-  display: none;
+.q-lib-tree-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.q-lib-tree-row:hover .q-lib-tree-actions,
+.q-lib-tree-row.is-active .q-lib-tree-actions,
+.q-lib-tree-row:focus-within .q-lib-tree-actions {
+  opacity: 1;
+}
+.q-lib-tree-more {
+  display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 22px;
@@ -195,14 +207,14 @@ const LIBRARY_CSS = `
   border-radius: var(--q-r-sm);
   background: transparent;
   color: var(--q-text-3);
+  font-family: var(--q-font-sans);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1;
   cursor: pointer;
   flex-shrink: 0;
 }
-.q-lib-tree-row:hover .q-lib-tree-add,
-.q-lib-tree-row.is-active .q-lib-tree-add {
-  display: inline-flex;
-}
-.q-lib-tree-add:hover {
+.q-lib-tree-more:hover {
   background: var(--q-surface-3);
   color: var(--q-brand);
 }

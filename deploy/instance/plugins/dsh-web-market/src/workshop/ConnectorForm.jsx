@@ -1,5 +1,5 @@
 import React from 'react';
-import { Button, Field, IconButton, InlineNotice, Input } from '@dsh-web/ui';
+import { Button, Field, HelpTip, IconButton, InlineNotice, Input } from '@dsh-web/ui';
 
 export function ConnectorForm({
   url,
@@ -37,7 +37,7 @@ export function ConnectorForm({
       <Field
         label="服务接口地址"
         required
-        hint="请填写符合平台联网访问策略的业务服务 HTTP/HTTPS 地址"
+        helpTip="请填写符合平台联网访问策略的内部业务服务 HTTP/HTTPS 接口地址。"
       >
         <Input
           value={url}
@@ -49,7 +49,10 @@ export function ConnectorForm({
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-          <span className="q-field__label">认证请求头（可选）</span>
+          <span className="q-field__label">
+            <span>认证请求头</span>
+            <HelpTip text="无需额外鉴权头时可留空；密钥保存后仅在服务端单向加密存储，浏览器端不会回显明文。" />
+          </span>
           <div style={{ display: 'flex', gap: 6 }}>
             {!hasAuthHeader ? (
               <Button size="sm" variant="ghost" onClick={() => addRow('Authorization')}>
@@ -63,7 +66,7 @@ export function ConnectorForm({
         </div>
 
         {headers.length === 0 ? (
-          <div className="q-subtle">无需额外鉴权头时可留空；密钥保存后仅单向写入，不会在页面回显。</div>
+          <div className="q-subtle">暂未配置认证请求头</div>
         ) : (
           headers.map((hdr) => (
             <div

@@ -5,29 +5,137 @@ import {
 } from '../composer/citationBus.js';
 import { runtimeBus } from '../runtimeBus.js';
 
-export function getCurrentModelMode() {
-  if (typeof globalThis !== 'undefined' && globalThis.__dshModelMode === 'thinking') {
-    return 'thinking';
-  }
-  return 'fast';
+export const FALLBACK_CHAT_TIERS = [
+  {
+    id: 'dsh-fast',
+    name: '极速',
+    description: '快速获取答案与日常办公',
+    ptc_enabled: true,
+    is_default: true,
+  },
+  {
+    id: 'dsh-default',
+    name: '思考',
+    description: '擅长复杂推理与深度分析',
+    ptc_enabled: false,
+    is_default: false,
+  },
+];
+
+function tierIdToMode(tierId) {
+  if (tierId === 'dsh-default') return 'thinking';
+  if (tierId === 'dsh-fast') return 'fast';
+  return tierId || 'fast';
 }
 
-export function setCurrentModelMode(mode) {
-  const norm = mode === 'thinking' ? 'thinking' : 'fast';
+function resolveKnownTiers(explicitTiers) {
+  if (Array.isArray(explicitTiers) && explicitTiers.length > 0) return explicitTiers;
   if (typeof globalThis !== 'undefined') {
-    globalThis.__dshModelMode = norm;
+    if (Array.isArray(globalThis.__dshModelTiers) && globalThis.__dshModelTiers.length > 0) {
+      return globalThis.__dshModelTiers;
+    }
+    const pubTiers = globalThis.__dshPublicConfig?.chat_model_tiers;
+    if (Array.isArray(pubTiers) && pubTiers.length > 0) return pubTiers;
   }
-  return norm;
+  return FALLBACK_CHAT_TIERS;
 }
 
-function shouldEnablePtcForPreset(baseId, mode = getCurrentModelMode()) {
+export function getCurrentModelTierState() {
+  const tiers = resolveKnownTiers();
+  const savedTierId =
+    (typeof globalThis !== 'undefined' && globalThis.__dshModelTierId) || '';
+  const savedMode =
+    (typeof globalThis !== 'undefined' && globalThis.__dshModelMode) || '';
+  let active =
+    (savedTierId && tiers.find((t) => t && t.id === savedTierId)) ||
+    (savedMode === 'thinking' && tiers.find((t) => t && t.id === 'dsh-default')) ||
+    (savedMode === 'fast' && tiers.find((t) => t && t.id === 'dsh-fast')) ||
+    (savedMode && tiers.find((t) => t && t.id === savedMode)) ||
+    tiers.find((t) => t && t.is_default) ||
+    tiers[0] ||
+    FALLBACK_CHAT_TIERS[0];
+
+  const ptcEnabled =
+    typeof globalThis !== 'undefined' && typeof globalThis.__dshModelTierPtc === 'boolean' && savedTierId === active.id
+      ? globalThis.__dshModelTierPtc
+      : Boolean(active.ptc_enabled);
+
+  return {
+    tierId: active.id,
+    mode: tierIdToMode(active.id),
+    ptcEnabled,
+    tiers,
+  };
+}
+
+export function setCurrentModelTierState(input) {
+  const explicitTiers =
+    input && typeof input === 'object' && Array.isArray(input.tiers) && input.tiers.length > 0
+      ? input.tiers
+      : undefined;
+  const tiers = resolveKnownTiers(explicitTiers);
+  if (typeof globalThis !== 'undefined' && explicitTiers) {
+    globalThis.__dshModelTiers = explicitTiers;
+  }
+
+  let rawTarget = '';
+  let explicitPtc;
+  if (typeof input === 'string') {
+    rawTarget = input.trim();
+  } else if (input && typeof input === 'object') {
+    rawTarget = String(input.tierId || input.model || input.mode || '').trim();
+    if (typeof input.ptcEnabled === 'boolean') explicitPtc = input.ptcEnabled;
+    else if (typeof input.ptc_enabled === 'boolean') explicitPtc = input.ptc_enabled;
+  }
+
+  const targetTier =
+    (rawTarget === 'thinking' && tiers.find((t) => t && t.id === 'dsh-default')) ||
+    (rawTarget === 'fast' && tiers.find((t) => t && t.id === 'dsh-fast')) ||
+    (rawTarget && tiers.find((t) => t && t.id === rawTarget)) ||
+    tiers.find((t) => t && t.is_default) ||
+    tiers[0] ||
+    FALLBACK_CHAT_TIERS[0];
+
+  const tierId = rawTarget && !tiers.some((t) => t && t.id === targetTier?.id) ? rawTarget : targetTier.id;
+  const mode = tierIdToMode(tierId);
+  const pubCfg = typeof globalThis !== 'undefined' ? globalThis.__dshPublicConfig : null;
+  const fallbackPtc =
+    tierId === 'dsh-default'
+      ? false
+      : tierId === 'dsh-fast'
+        ? pubCfg?.fast_mode_ptc_default !== false && targetTier.ptc_enabled !== false
+        : Boolean(targetTier?.ptc_enabled);
+  const ptcEnabled = explicitPtc !== undefined ? explicitPtc : fallbackPtc;
+
+  if (typeof globalThis !== 'undefined') {
+    globalThis.__dshModelTierId = tierId;
+    globalThis.__dshModelMode = mode;
+    globalThis.__dshModelTierPtc = Boolean(ptcEnabled);
+  }
+  return { tierId, mode, ptcEnabled: Boolean(ptcEnabled), tiers };
+}
+
+export function getCurrentModelMode() {
+  const { mode } = getCurrentModelTierState();
+  return mode || 'fast';
+}
+
+export function setCurrentModelMode(modeOrTier) {
+  return setCurrentModelTierState(modeOrTier).mode;
+}
+
+function shouldEnablePtcForPreset(baseId, modeOrState = undefined) {
   const cleanId = stripPtcSuffix(baseId);
   const meta = (runtimeBus.presets || []).find((p) => stripPtcSuffix(p.presetId) === cleanId);
   if (meta && meta.nativePreset) return false;
   if (meta && meta.ptcEnabled) return true;
-  if (mode !== 'fast') return false;
-  const pubCfg = typeof globalThis !== 'undefined' ? globalThis.__dshPublicConfig : null;
-  return pubCfg?.fast_mode_ptc_default !== false;
+  if (modeOrState && typeof modeOrState === 'object' && typeof modeOrState.ptcEnabled === 'boolean') {
+    return modeOrState.ptcEnabled;
+  }
+  if (typeof modeOrState === 'string' && modeOrState) {
+    return setCurrentModelTierState(modeOrState).ptcEnabled;
+  }
+  return getCurrentModelTierState().ptcEnabled;
 }
 
 function recordSessionPresetBinding(sessionId, basePresetId) {
@@ -87,14 +195,17 @@ async function selectPresetWithPtcFallback(agentPresets, sessionId, baseId, want
   return false;
 }
 
-export async function syncBlankSessionPtcForMode({ sessions, remote }, nextMode) {
-  const mode = setCurrentModelMode(nextMode);
+export async function syncBlankSessionPtcForMode({ sessions, remote }, nextModeOrState) {
+  const tierState =
+    nextModeOrState !== undefined
+      ? setCurrentModelTierState(nextModeOrState)
+      : getCurrentModelTierState();
   const blank = findMainViewBlankSession(sessions);
   const agentPresets = getAgentPresetsRemote(remote);
   if (!blank || !blank.id || !agentPresets) return false;
   const curRaw = (blank.projectionValues && blank.projectionValues.agentPreset) || 'standard';
   const baseId = stripPtcSuffix(curRaw);
-  const wantPtc = shouldEnablePtcForPreset(baseId, mode);
+  const wantPtc = shouldEnablePtcForPreset(baseId, tierState);
   const desiredId = wantPtc ? `${baseId}--ptc` : baseId;
   if (curRaw === desiredId) return true;
   return selectPresetWithPtcFallback(agentPresets, blank.id, baseId, wantPtc);

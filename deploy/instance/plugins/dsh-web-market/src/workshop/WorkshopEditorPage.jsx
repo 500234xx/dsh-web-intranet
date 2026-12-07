@@ -5,6 +5,8 @@ import {
   Combobox,
   Field,
   FileDropzone,
+  HelpTip,
+  IconButton,
   InlineNotice,
   Input,
   Modal,
@@ -39,7 +41,7 @@ function nowHHmm() {
 function categoryTitle(cat) {
   if (cat === 'preset') return '数字员工';
   if (cat === 'skill') return '办公技能';
-  return '扩展工具连接器';
+  return '服务连接器';
 }
 
 function textToB64(str) {
@@ -623,7 +625,7 @@ export function WorkshopEditorPage({
       return null;
     }
     if (category === 'mcp' && !mcpUrl.trim()) {
-      setErrText('请填写扩展工具连接器的服务接口地址');
+      setErrText('请填写服务连接器的接口地址');
       return null;
     }
     setSaving(true);
@@ -631,6 +633,9 @@ export function WorkshopEditorPage({
       let path = '';
       let payload = {};
       if (category === 'preset') {
+        const cleanedStarters = (starterPrompts || [])
+          .map((s) => String(s || '').trim())
+          .filter(Boolean);
         path = '/api/workshop/presets';
         payload = {
           ...(savedItem && savedItem.id ? { id: savedItem.id, slug: savedItem.slug } : {}),
@@ -639,7 +644,7 @@ export function WorkshopEditorPage({
           avatarChar: (avatarChar || title.trim().slice(0, 1) || '专').slice(0, 1),
           roleTitle: roleTitle.trim(),
           systemPrompt: jobPrompt,
-          starterPrompts,
+          starterPrompts: cleanedStarters,
           skills: selectedSkills,
           mcps: selectedMcps,
           playwright,
@@ -822,7 +827,7 @@ export function WorkshopEditorPage({
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
               <Avatar kind="employee" char={avatarChar || '专'} seed={title || 'preset'} />
               <div style={{ flex: 1 }}>
-                <Field label="单字头像标识">
+                <Field label="单字头像" helpTip="用于数字员工卡片与会话发言人头像显示，默认取名称首字。">
                   <Input
                     size="sm"
                     maxLength={1}
@@ -851,7 +856,7 @@ export function WorkshopEditorPage({
           </Field>
 
           {category === 'preset' ? (
-            <Field label="职责头衔">
+            <Field label="职责头衔" helpTip="显示在数字员工卡片副标题处，简要概括专业方向。">
               <Input
                 value={roleTitle}
                 onChange={(e) => setRoleTitle(e.target.value)}
@@ -860,19 +865,19 @@ export function WorkshopEditorPage({
             </Field>
           ) : null}
 
-          <Field label="一句话职责简介">
+          <Field label="职责简介" helpTip="用日常话语简要说明能帮大家处理什么工作，展示在能力目录卡片摘要处。">
             <Textarea
               rows={2}
               value={desc}
               onChange={(e) => setDesc(e.target.value)}
               data-testid="ws-desc-input"
-              placeholder="用日常话语简要说明能帮大家处理什么工作，显示在卡片摘要处"
+              placeholder="简要说明主要用途与适用场景"
             />
           </Field>
 
           {category === 'preset' ? (
             <>
-              <Field label="配备办公技能">
+              <Field label="办公技能" helpTip="按需勾选该数字员工默认挂载的办公技能。">
                 <Combobox
                   multiple
                   searchable
@@ -883,14 +888,14 @@ export function WorkshopEditorPage({
                 />
               </Field>
 
-              <Field label="配备扩展工具连接器">
+              <Field label="服务连接器" helpTip="按需勾选该数字员工可调用的资料库或内部业务服务连接器。">
                 <Combobox
                   multiple
                   searchable
                   value={selectedMcps}
                   onChange={setSelectedMcps}
                   options={connectorOptions}
-                  placeholder="按需勾选配套扩展工具连接器"
+                  placeholder="按需勾选配套服务连接器"
                 />
               </Field>
 
@@ -900,17 +905,17 @@ export function WorkshopEditorPage({
                   alignItems: 'center',
                   justifyContent: 'space-between',
                   gap: 12,
-                  paddingTop: 6,
+                  paddingTop: 10,
                   borderTop: '1px solid var(--q-line)',
                 }}
               >
-                <div>
-                  <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--q-text-1)' }}>网页操作能力</div>
-                  <div className="q-subtle">开启后可打开网页查资料或巡检门户并留存画面</div>
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <span style={{ fontSize: 13, fontWeight: 500, color: 'var(--q-text-1)' }}>网页操作</span>
+                  <HelpTip text="开启后可打开受控浏览器查资料或巡检门户并留存关键画面；遇到业务登录页时自动暂停由本人接管。" />
                 </div>
                 <Switch
                   checked={playwright}
-                  label="启用网页操作能力"
+                  label="启用网页操作"
                   testId="ws-playwright-switch"
                   onChange={setPlaywright}
                 />
@@ -922,21 +927,19 @@ export function WorkshopEditorPage({
                   alignItems: 'center',
                   justifyContent: 'space-between',
                   gap: 12,
-                  paddingTop: 12,
+                  paddingTop: 10,
                   borderTop: '1px solid var(--q-line)',
                 }}
               >
-                <div>
-                  <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--q-text-1)' }}>
-                    启用编程式并发工具加速
-                  </div>
-                  <div className="q-subtle">
-                    开启后可在单轮内并发编排多步文档核对与数据计算，显著提速批量办公任务
-                  </div>
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <span style={{ fontSize: 13, fontWeight: 500, color: 'var(--q-text-1)' }}>
+                    多工具并行加速
+                  </span>
+                  <HelpTip text="开启后可在单轮对话内并行调度多步文档核对与数据计算，显著提速批量办公任务。" />
                 </div>
                 <Switch
                   checked={ptcEnabled}
-                  label="启用编程式并发工具加速"
+                  label="启用多工具并行加速"
                   testId="ws-ptc-switch"
                   onChange={setPtcEnabled}
                 />
@@ -946,8 +949,8 @@ export function WorkshopEditorPage({
 
           {category === 'skill' ? (
             <Field
-              label="导入技能包（可选）"
-              hint="兼容纯规范 .md、模板资料包（含 references/templates/assets）或复合脚本包（含 scripts）的 .zip / .tgz 文件"
+              label="导入技能包"
+              helpTip="兼容纯规范 .md、模板资料包（含 references/templates/assets）或复合脚本包（含 scripts）的 .zip / .tgz 文件。"
             >
               <FileDropzone
                 label={archiveName ? `已选择：${archiveName}` : '拖拽或选择技能文件（.md / .zip / .tgz）'}
@@ -985,7 +988,7 @@ export function WorkshopEditorPage({
                 <Field
                   label="岗位职责说明"
                   required
-                  hint="用清晰自然的日常语言写明工作目标、参考依据、输出格式要求与数据核对要求"
+                  helpTip="用清晰自然的日常语言写明工作目标、参考依据、输出格式与数据核对要求。"
                 >
                   <Textarea
                     mode="doc"
@@ -998,28 +1001,108 @@ export function WorkshopEditorPage({
                   />
                 </Field>
 
-                <Field
-                  label="开场示例提问（可选）"
-                  hint="每行填写一条典型任务引导语（最多保留前 3 条），方便使用时在新建对话页一键带入"
-                >
-                  <Textarea
-                    rows={3}
-                    value={starterPrompts.join('\n')}
-                    onChange={(e) =>
-                      setStarterPrompts(
-                        e.target.value
-                          .split('\n')
-                          .map((s) => s.trim())
-                          .filter(Boolean)
-                          .slice(0, 3),
-                      )
-                    }
-                    data-testid="ws-starter-prompts"
-                    placeholder={
-                      '帮我汇总本周各班组巡检缺陷台账并生成通报初稿\n核对上传表格中的逾期未闭环隐患清单'
-                    }
-                  />
-                </Field>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }} data-testid="ws-starter-prompts">
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                    <span className="q-field__label">
+                      <span>典型开场</span>
+                      <HelpTip text="配置典型任务开场提问（新建空白会话时在输入框下方最多展示前 4 条），点击即可一键填入输入框。" />
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      data-testid="ws-add-starter-btn"
+                      onClick={() => setStarterPrompts((prev) => [...prev, ''])}
+                    >
+                      + 添加开场提问
+                    </Button>
+                  </div>
+
+                  <div className="q-ws-starter-table-wrap">
+                    <table className="q-table" aria-label="典型开场提问列表">
+                      <thead>
+                        <tr>
+                          <th style={{ width: 56 }}>序号</th>
+                          <th>开场提问内容</th>
+                          <th style={{ width: 116, textAlign: 'right' }}>操作</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {starterPrompts.length === 0 ? (
+                          <tr>
+                            <td colSpan={3} className="q-subtle" style={{ textAlign: 'center', padding: '14px 12px' }}>
+                              暂未配置典型开场提问，点击右上角「+ 添加开场提问」新增
+                            </td>
+                          </tr>
+                        ) : (
+                          starterPrompts.map((sp, idx) => (
+                            <tr key={idx} className="q-row">
+                              <td className="q-subtle" style={{ fontFamily: 'var(--q-font-mono)' }}>
+                                {String(idx + 1).padStart(2, '0')}
+                              </td>
+                              <td>
+                                <Input
+                                  size="sm"
+                                  value={sp}
+                                  data-testid={`ws-starter-input-${idx}`}
+                                  placeholder="例如：帮我整理一份结构清晰的项目会议纪要"
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setStarterPrompts((prev) =>
+                                      prev.map((row, rIdx) => (rIdx === idx ? val : row)),
+                                    );
+                                  }}
+                                />
+                              </td>
+                              <td style={{ textAlign: 'right' }}>
+                                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                                  <IconButton
+                                    size="sm"
+                                    icon="chevronUp"
+                                    label={`上移第 ${idx + 1} 条`}
+                                    disabled={idx === 0}
+                                    data-testid={`ws-starter-up-${idx}`}
+                                    onClick={() =>
+                                      setStarterPrompts((prev) => {
+                                        if (idx <= 0) return prev;
+                                        const next = [...prev];
+                                        [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
+                                        return next;
+                                      })
+                                    }
+                                  />
+                                  <IconButton
+                                    size="sm"
+                                    icon="chevronDown"
+                                    label={`下移第 ${idx + 1} 条`}
+                                    disabled={idx === starterPrompts.length - 1}
+                                    data-testid={`ws-starter-down-${idx}`}
+                                    onClick={() =>
+                                      setStarterPrompts((prev) => {
+                                        if (idx >= prev.length - 1) return prev;
+                                        const next = [...prev];
+                                        [next[idx + 1], next[idx]] = [next[idx], next[idx + 1]];
+                                        return next;
+                                      })
+                                    }
+                                  />
+                                  <IconButton
+                                    size="sm"
+                                    icon="trash"
+                                    label={`删除第 ${idx + 1} 条`}
+                                    data-testid={`ws-starter-del-${idx}`}
+                                    onClick={() =>
+                                      setStarterPrompts((prev) => prev.filter((_, rIdx) => rIdx !== idx))
+                                    }
+                                  />
+                                </div>
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
               </>
             ) : category === 'skill' ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }} data-testid="ws-skill-workbench">
@@ -1100,9 +1183,9 @@ export function WorkshopEditorPage({
 
                 {activeFileTab === 'SKILL.md' ? (
                   <Field
-                    label="技能说明文档（SKILL.md）"
+                    label="技能说明（SKILL.md）"
                     required={!archiveB64}
-                    hint="编写标准作业步骤、何时调用 scripts/ 目录下的脚本以及输出规范"
+                    helpTip="编写标准作业步骤、何时调用 scripts/ 目录下的脚本以及输出格式规范。"
                   >
                     <Textarea
                       mode="doc"
@@ -1274,9 +1357,9 @@ export function WorkshopEditorPage({
               </div>
             ) : (
               <div className="q-prose">
-                <h3 style={{ margin: '0 0 8px', fontSize: 16, fontWeight: 600 }}>扩展工具连接器接入说明</h3>
+                <h3 style={{ margin: '0 0 8px', fontSize: 16, fontWeight: 600 }}>服务连接器接入说明</h3>
                 <p className="q-muted">
-                  扩展工具连接器用于让数字员工按需查询您所在部门已开通的内部业务服务接口（填好服务接口地址与认证请求头后，可点击「测试连接」验证连通性与可用工具列表）。为保障网络安全，请确认以下事项：
+                  服务连接器用于让数字员工按需查询您所在部门已开通的内部业务服务接口（填好服务接口地址与认证请求头后，可点击「测试连接」验证连通性与可用工具列表）。为保障网络安全，请确认以下事项：
                 </p>
                 <ul className="q-muted" style={{ paddingLeft: 20 }}>
                   <li>目标服务地址须符合平台管理员配置的联网访问策略；</li>
@@ -1312,7 +1395,7 @@ export function WorkshopEditorPage({
         }
       >
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <Field label="拟发布可见范围" required hint="管理员审批通过后，将按所选可见范围发布至能力目录">
+          <Field label="拟发布可见范围" required helpTip="管理员审批通过后，将按所选可见范围发布至能力目录。">
             <Combobox
               value={publishScope}
               onChange={(v) => setPublishScope(v || 'public')}

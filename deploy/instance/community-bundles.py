@@ -74,7 +74,7 @@ _SANITIZE_REV_RULE_KEYS = (
     "mask_intranet_defaults",
     "neutralize_public_net",
 )
-_INTRANET_SANITIZE_REV = 15
+_INTRANET_SANITIZE_REV = 16
 
 # Univer Viewer（同源 iframe）按需复用实例宿主 /dsh-compat/polyfill.js 离线兼容包（纯 ES5，现代浏览器零开销直通）
 _UNIVER_VIEWER_COMPAT_TAG = (
@@ -456,6 +456,9 @@ def _patch_text_file(file_path: Path, transform) -> bool:
     updated = transform(orig)
     if updated != orig:
         file_path.write_text(updated, encoding="utf-8")
+        gz_sibling = file_path.with_name(f"{file_path.name}.gz")
+        if gz_sibling.is_file():
+            gz_sibling.unlink()
         return True
     return False
 
@@ -809,6 +812,7 @@ function __obReadRawBody(request, maxBytes = __OB_BUFFER_MAX_BYTES) {
 }
 const __OB_PAGE_EXTS = new Set([".pdf", ".ofd", ".pptx", ".doc", ".xls", ".ppt"]);
 const __OB_PAGE_ROOT = __obPath.join(__OB_BUFFER_ROOT, "pages");
+const __OB_IMPORT_CACHE_ROOT = __obPath.join(__obOs.tmpdir(), "dsh-univer-import-cache");
 async function __obPruneBuffers() {
   const now = Date.now();
   for (const [id, entry] of __obBuffers.entries()) {
@@ -845,6 +849,38 @@ async function __obPruneBuffers() {
       }
     }
   }
+  if (__obFs.existsSync(__OB_IMPORT_CACHE_ROOT)) {
+    const cacheFiles = await __obFsp.readdir(__OB_IMPORT_CACHE_ROOT).catch(() => []);
+    const liveTemplates = [];
+    for (const name of cacheFiles) {
+      const fullPath = __obPath.join(__OB_IMPORT_CACHE_ROOT, name);
+      if (name.includes(".tmp.")) {
+        const stTmp = await __obFsp.stat(fullPath).catch(() => null);
+        if (stTmp && now - stTmp.mtimeMs > 60000) {
+          await __obFsp.rm(fullPath, { force: true }).catch(() => {});
+        }
+        continue;
+      }
+      if (!name.endsWith(".univer")) continue;
+      const st = await __obFsp.stat(fullPath).catch(() => null);
+      const stemHash = name.slice(0, -".univer".length);
+      const jsonSidecar = __obPath.join(__OB_IMPORT_CACHE_ROOT, `${stemHash}.json`);
+      if (!st || !st.isFile() || now - st.mtimeMs > __OB_BUFFER_TTL_MS) {
+        await __obFsp.rm(fullPath, { force: true }).catch(() => {});
+        await __obFsp.rm(jsonSidecar, { force: true }).catch(() => {});
+      } else {
+        liveTemplates.push({ fullPath, jsonSidecar, mtimeMs: st.mtimeMs });
+      }
+    }
+    if (liveTemplates.length > __OB_BUFFER_MAX) {
+      liveTemplates.sort((a, b) => a.mtimeMs - b.mtimeMs);
+      const excess = liveTemplates.length - __OB_BUFFER_MAX;
+      for (let i = 0; i < excess; i += 1) {
+        await __obFsp.rm(liveTemplates[i].fullPath, { force: true }).catch(() => {});
+        await __obFsp.rm(liveTemplates[i].jsonSidecar, { force: true }).catch(() => {});
+      }
+    }
+  }
 }
 async function __obBufferOpen(service, rawBuf, rawName, editable, sheetHint, rangeHint) {
   const safeName = (__obPath.basename(String(rawName || "文稿.docx")).replace(/[\r\n\0/\\]+/g, "_").trim()) || "文稿.docx";
@@ -857,6 +893,9 @@ async function __obBufferOpen(service, rawBuf, rawName, editable, sheetHint, ran
     throw new UniverError("Office 文稿字节头校验未通过（非有效 OOXML 包）", "INVALID_REQUEST");
   }
   await __obPruneBuffers();
+  const contentHash = __obCrypto.createHash("sha256").update(ext + "\0").update(rawBuf).digest("hex").slice(0, 32);
+  const cachedUniverPath = __obPath.join(__OB_IMPORT_CACHE_ROOT, `${contentHash}.univer`);
+  const cachedMetaPath = __obPath.join(__OB_IMPORT_CACHE_ROOT, `${contentHash}.json`);
   const bufferId = __obCrypto.randomBytes(12).toString("hex");
   const dir = __obPath.join(__OB_BUFFER_ROOT, bufferId);
   await __obFsp.mkdir(dir, { recursive: true, mode: 0o700 });
@@ -865,28 +904,60 @@ async function __obBufferOpen(service, rawBuf, rawName, editable, sheetHint, ran
   const stem = __obPath.basename(safeName, __obPath.extname(safeName)) || "文稿";
   try {
     await __obFsp.writeFile(sourcePath, rawBuf, { mode: 0o600 });
-    await service.newFile({ workspace: dir, file: shadowPath });
-    const wtCreated = await service.worktree({
-      workspace: dir,
-      file: shadowPath,
-      action: "create",
-      name: "buffer-open",
-    });
-    const wtId = wtCreated.result.worktreeId;
-    await service.importUnitContent({
-      workspace: dir,
-      file: shadowPath,
-      source: sourcePath,
-      worktreeId: wtId,
-      name: stem,
-      ...(ext === ".docx" ? { docType: "traditional" } : {}),
-    });
-    await service.worktree({ workspace: dir, file: shadowPath, action: "ready", worktreeId: wtId });
-    await service.worktree({ workspace: dir, file: shadowPath, action: "merge", worktreeId: wtId });
-    const units = await __obQueryTrunkUnits(service, shadowPath);
-    const unit = units[0];
+    let unit = null;
+    let cacheHit = false;
+    if (__obFs.existsSync(cachedUniverPath)) {
+      const copied = await __obFsp.copyFile(cachedUniverPath, shadowPath).then(() => true, () => false);
+      if (copied) {
+        const cachedUnits = await __obQueryTrunkUnits(service, shadowPath).catch(() => []);
+        unit = cachedUnits[0] || null;
+        if (unit) {
+          cacheHit = true;
+          const nowSec = Date.now() / 1000;
+          await __obFsp.utimes(cachedUniverPath, nowSec, nowSec).catch(() => {});
+          await __obFsp.utimes(cachedMetaPath, nowSec, nowSec).catch(() => {});
+        } else {
+          await __obFsp.rm(shadowPath, { force: true }).catch(() => {});
+        }
+      }
+    }
     if (!unit) {
-      throw new UniverError("导入缓冲文稿后未生成可用单元", "INVALID_REQUEST");
+      await service.newFile({ workspace: dir, file: shadowPath });
+      const wtCreated = await service.worktree({
+        workspace: dir,
+        file: shadowPath,
+        action: "create",
+        name: "buffer-open",
+      });
+      const wtId = wtCreated.result.worktreeId;
+      await service.importUnitContent({
+        workspace: dir,
+        file: shadowPath,
+        source: sourcePath,
+        worktreeId: wtId,
+        name: stem,
+        ...(ext === ".docx" ? { docType: "traditional" } : {}),
+      });
+      await service.worktree({ workspace: dir, file: shadowPath, action: "ready", worktreeId: wtId });
+      await service.worktree({ workspace: dir, file: shadowPath, action: "merge", worktreeId: wtId });
+      const units = await __obQueryTrunkUnits(service, shadowPath);
+      unit = units[0] || null;
+      if (!unit) {
+        throw new UniverError("导入缓冲文稿后未生成可用单元", "INVALID_REQUEST");
+      }
+      try {
+        await __obFsp.mkdir(__OB_IMPORT_CACHE_ROOT, { recursive: true, mode: 0o700 });
+        const tmpUniver = `${cachedUniverPath}.tmp.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 7)}`;
+        await __obFsp.copyFile(shadowPath, tmpUniver);
+        await __obFsp.rename(tmpUniver, cachedUniverPath);
+        await __obWriteJsonAtomic(cachedMetaPath, {
+          contentHash,
+          ext,
+          unitId: unit.unitId,
+          headRev: unit.headRev,
+          cachedAt: Date.now(),
+        });
+      } catch {}
     }
     const allowEdit = Boolean(editable);
     const entry = {
@@ -916,6 +987,7 @@ async function __obBufferOpen(service, rawBuf, rawName, editable, sheetHint, ran
       editable: allowEdit,
       fileName: safeName,
       viewerUrl,
+      cached: cacheHit,
     };
   } catch (err) {
     __obBufferShadowIndex.delete(shadowPath);
@@ -1434,6 +1506,191 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
                 '        sendJson(response, 200, await __obBufferClose(url.searchParams.get("id")));\n'
                 "        return;\n"
                 "      }",
+                1,
+            )
+        if "UNIT_CONTENT_DAEMON_ENTRY" not in out:
+            out = out.replace(
+                'var UNIT_CONTENT_WORKER_ENTRY = fileURLToPath(\n'
+                '  new URL("../artifacts/unit-content-worker.mjs", import.meta.url)\n'
+                ");",
+                'var UNIT_CONTENT_WORKER_ENTRY = fileURLToPath(\n'
+                '  new URL("../artifacts/unit-content-worker.mjs", import.meta.url)\n'
+                ");\n"
+                'var UNIT_CONTENT_DAEMON_ENTRY = fileURLToPath(\n'
+                '  new URL("../artifacts/unit-content-daemon.mjs", import.meta.url)\n'
+                ");",
+                1,
+            )
+            out = out.replace(
+                "var UnitContentWorker = class {\n"
+                "  constructor(timeoutMs) {\n"
+                "    this.timeoutMs = timeoutMs;\n"
+                "  }\n"
+                "  timeoutMs;\n"
+                "  /** Run one request and return its JSON result. */\n"
+                "  async run(request, signal) {",
+                'const __ucwFs = require("node:fs");\n'
+                'const __DSH_UCW_RES_PREFIX = "__DSH_UCW_RES__:";\n'
+                "const __UCW_IDLE_TTL_MS = Number(process.env.DSH_UNIVER_DAEMON_IDLE_MS || 15 * 60 * 1000);\n"
+                "let __ucwDaemon = null;\n"
+                "let __ucwNextReqId = 1;\n"
+                "function __syncUcwDaemonRef(d) {\n"
+                "  if (!d || d.closed) return;\n"
+                "  let activeRefs = 0;\n"
+                "  for (const item of d.pending.values()) {\n"
+                "    if (!item.unrefWhilePending) activeRefs += 1;\n"
+                "  }\n"
+                "  if (activeRefs > 0) {\n"
+                "    if (d.idleTimer) { clearTimeout(d.idleTimer); d.idleTimer = null; }\n"
+                "    d.child.ref?.(); d.child.stdin?.ref?.(); d.child.stdout?.ref?.(); d.child.stderr?.ref?.();\n"
+                "  } else {\n"
+                "    d.child.unref?.(); d.child.stdin?.unref?.(); d.child.stdout?.unref?.(); d.child.stderr?.unref?.();\n"
+                "    if (!d.idleTimer && __UCW_IDLE_TTL_MS > 0 && d.pending.size === 0) {\n"
+                '      d.idleTimer = setTimeout(() => __resetUcwDaemon(d, new Error("ucw daemon idle recycle")), __UCW_IDLE_TTL_MS);\n'
+                "      d.idleTimer.unref?.();\n"
+                "    }\n"
+                "  }\n"
+                "}\n"
+                "function __resetUcwDaemon(d, cause) {\n"
+                "  if (!d || d.closed) return;\n"
+                "  d.closed = true;\n"
+                "  if (__ucwDaemon === d) __ucwDaemon = null;\n"
+                "  if (d.idleTimer) { clearTimeout(d.idleTimer); d.idleTimer = null; }\n"
+                "  try { d.child.stdin?.end?.(); } catch {}\n"
+                "  try { d.child.kill(); } catch {}\n"
+                "  const pendingItems = [...d.pending.values()];\n"
+                "  d.pending.clear();\n"
+                "  for (const item of pendingItems) {\n"
+                "    clearTimeout(item.timer);\n"
+                '    item.signal?.removeEventListener("abort", item.onAbort);\n'
+                "    item.reject(cause);\n"
+                "  }\n"
+                "}\n"
+                "function __ensureUcwDaemon() {\n"
+                "  if (__ucwDaemon && !__ucwDaemon.closed && __ucwDaemon.child.exitCode === null) return __ucwDaemon;\n"
+                "  const child = spawn2(process.execPath, [UNIT_CONTENT_DAEMON_ENTRY], {\n"
+                "    env: unitContentWorkerEnvironment(),\n"
+                '    stdio: ["pipe", "pipe", "pipe"],\n'
+                "    windowsHide: true\n"
+                "  });\n"
+                "  const d = {\n"
+                "    child,\n"
+                "    pending: new Map(),\n"
+                '    stdoutBuf: "",\n'
+                "    idleTimer: null,\n"
+                "    closed: false\n"
+                "  };\n"
+                '  child.stdout.on("data", (chunk) => {\n'
+                '    d.stdoutBuf += Buffer.isBuffer(chunk) ? chunk.toString("utf8") : String(chunk);\n'
+                "    let nl;\n"
+                '    while ((nl = d.stdoutBuf.indexOf("\\n")) >= 0) {\n'
+                "      const line = d.stdoutBuf.slice(0, nl).trim();\n"
+                "      d.stdoutBuf = d.stdoutBuf.slice(nl + 1);\n"
+                "      if (!line.startsWith(__DSH_UCW_RES_PREFIX)) continue;\n"
+                "      let msg;\n"
+                "      try { msg = JSON.parse(line.slice(__DSH_UCW_RES_PREFIX.length)); } catch { continue; }\n"
+                "      const entry = msg && d.pending.get(msg.id);\n"
+                "      if (!entry) continue;\n"
+                "      d.pending.delete(msg.id);\n"
+                "      clearTimeout(entry.timer);\n"
+                '      entry.signal?.removeEventListener("abort", entry.onAbort);\n'
+                "      __syncUcwDaemonRef(d);\n"
+                "      entry.resolve(msg.envelope);\n"
+                "    }\n"
+                "  });\n"
+                '  child.stderr.on("data", () => {});\n'
+                '  child.stdin.on("error", () => {});\n'
+                '  child.once("error", (err) => __resetUcwDaemon(d, err));\n'
+                '  child.once("close", (code) => __resetUcwDaemon(d, new Error(`ucw daemon exited (${String(code)})`)));\n'
+                "  __ucwDaemon = d;\n"
+                "  __syncUcwDaemonRef(d);\n"
+                "  return d;\n"
+                "}\n"
+                "function __runOnUcwDaemon(request, timeoutMs, signal, unrefWhilePending = false) {\n"
+                "  return new Promise((resolveReq, rejectReq) => {\n"
+                '    if (signal?.aborted) { rejectReq(signal.reason ?? new Error("Aborted")); return; }\n'
+                "    const d = __ensureUcwDaemon();\n"
+                "    const id = __ucwNextReqId++;\n"
+                "    const onAbort = () => {\n"
+                "      if (!d.pending.has(id)) return;\n"
+                "      d.pending.delete(id);\n"
+                "      clearTimeout(timer);\n"
+                '      __resetUcwDaemon(d, new Error("ucw request aborted"));\n'
+                '      rejectReq(signal?.reason ?? new Error("Aborted"));\n'
+                "    };\n"
+                "    const timer = setTimeout(() => {\n"
+                "      if (!d.pending.has(id)) return;\n"
+                "      d.pending.delete(id);\n"
+                '      signal?.removeEventListener("abort", onAbort);\n'
+                '      __resetUcwDaemon(d, new Error("ucw request timeout"));\n'
+                '      rejectReq(new UniverError(`Unit content operation timed out after ${String(timeoutMs)}ms.`, "UNIT_CONTENT_WORKER_TIMEOUT"));\n'
+                "    }, timeoutMs);\n"
+                "    if (unrefWhilePending) timer.unref?.();\n"
+                '    signal?.addEventListener("abort", onAbort, { once: true });\n'
+                "    d.pending.set(id, { resolve: resolveReq, reject: rejectReq, timer, onAbort, signal, unrefWhilePending });\n"
+                "    __syncUcwDaemonRef(d);\n"
+                "    try {\n"
+                "      d.child.stdin.write(`${JSON.stringify({ id, request })}\\n`);\n"
+                "    } catch (writeErr) {\n"
+                "      d.pending.delete(id);\n"
+                "      clearTimeout(timer);\n"
+                '      signal?.removeEventListener("abort", onAbort);\n'
+                "      __resetUcwDaemon(d, writeErr);\n"
+                "      rejectReq(writeErr);\n"
+                "    }\n"
+                "  });\n"
+                "}\n"
+                "function __prewarmUnitContentDaemon() {\n"
+                '  if (process.env.DSH_UNIVER_DISABLE_DAEMON === "1" || !__ucwFs.existsSync(UNIT_CONTENT_DAEMON_ENTRY)) return;\n'
+                '  __runOnUcwDaemon({ operation: "__ping__" }, 25000, void 0, true).catch(() => {});\n'
+                "}\n"
+                "var UnitContentWorker = class {\n"
+                "  constructor(timeoutMs) {\n"
+                "    this.timeoutMs = timeoutMs;\n"
+                "  }\n"
+                "  timeoutMs;\n"
+                "  async run(request, signal) {\n"
+                "    signal?.throwIfAborted();\n"
+                '    if (process.env.DSH_UNIVER_DISABLE_DAEMON === "1" || !__ucwFs.existsSync(UNIT_CONTENT_DAEMON_ENTRY)) {\n'
+                "      return this.runOneShot(request, signal);\n"
+                "    }\n"
+                "    try {\n"
+                "      const rawEnv = await __runOnUcwDaemon(request, this.timeoutMs, signal, false);\n"
+                "      signal?.throwIfAborted();\n"
+                "      const envelope = parseUnitContentWorkerEnvelope(rawEnv);\n"
+                '      if (envelope === null) throw new Error("invalid ucw daemon envelope");\n'
+                "      if (!envelope.ok) throw new UniverError(envelope.error.message, envelope.error.code);\n"
+                "      return envelope.result;\n"
+                "    } catch (err) {\n"
+                "      if (signal?.aborted || err instanceof UniverError) throw err;\n"
+                "      return this.runOneShot(request, signal);\n"
+                "    }\n"
+                "  }\n"
+                "  /** Fallback one-shot worker process. */\n"
+                "  async runOneShot(request, signal) {",
+                1,
+            )
+        if "__prewarmTimer" not in out:
+            out = out.replace(
+                "function apply4(ctx) {\n"
+                '  const connection = Reflect.get(ctx, "connection");\n'
+                '  const sandbox = () => ctx.get("sandboxPolicy");',
+                "function apply4(ctx) {\n"
+                '  const connection = Reflect.get(ctx, "connection");\n'
+                '  const sandbox = () => ctx.get("sandboxPolicy");\n'
+                "  ctx.effect(() => {\n"
+                "    let __disposed = false;\n"
+                "    const __prewarmTimer = setTimeout(() => {\n"
+                "      if (__disposed) return;\n"
+                "      Promise.resolve().then(() => ctx.univer.ensureGateway()).catch(() => {});\n"
+                '      if (typeof __prewarmUnitContentDaemon === "function") __prewarmUnitContentDaemon();\n'
+                "    }, 1200);\n"
+                "    __prewarmTimer.unref?.();\n"
+                "    return () => {\n"
+                "      __disposed = true;\n"
+                "      clearTimeout(__prewarmTimer);\n"
+                "    };\n"
+                '  }, "univer: background gateway and worker prewarm");',
                 1,
             )
         return out
@@ -1971,6 +2228,55 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
                 ".uvf_fileView .uvf_note{color:var(--dsw-alias-label-tertiary,#7d8798)}" + _UNIVER_OFFICE_BAR_CSS,
                 1,
             )
+        if "__dshUniverAssetsPrefetched" not in out:
+            out = out.replace(
+                "    function apply(ctx) {\n"
+                "      const getViewerLocale = () => viewerLocaleOf(ctx.locale.getSnapshot().active);",
+                "    function apply(ctx) {\n"
+                "      ctx.effect(() => {\n"
+                '        if (typeof window === "undefined" || typeof fetch !== "function" || window.__dshUniverAssetsPrefetched) {\n'
+                "          return () => void 0;\n"
+                "        }\n"
+                "        let cancelled = false;\n"
+                "        const runPrefetch = () => {\n"
+                "          if (cancelled || window.__dshUniverAssetsPrefetched) return;\n"
+                "          window.__dshUniverAssetsPrefetched = true;\n"
+                f"          const jhp = {_JHUB_SUBPATH_EXPR};\n"
+                "          const viewerRoot = `${window.location.origin}${jhp}/univer-viewer/`;\n"
+                '          fetch(viewerRoot, { credentials: "same-origin", priority: "low" })\n'
+                '            .then((r) => (r && r.ok ? r.text() : ""))\n'
+                "            .then(async (html) => {\n"
+                "              if (cancelled || !html) return;\n"
+                "              const assets = [];\n"
+                "              const re = /(?:src|href)=[\"']\\.\\/assets\\/([^\"'?#]+\\.(?:js|css))[\"']/g;\n"
+                "              let m;\n"
+                "              while ((m = re.exec(html)) !== null) {\n"
+                "                if (m[1] && !assets.includes(m[1])) assets.push(m[1]);\n"
+                "              }\n"
+                "              for (const name of assets) {\n"
+                "                if (cancelled) break;\n"
+                '                await fetch(`${viewerRoot}assets/${name}`, { credentials: "same-origin", priority: "low" })\n'
+                "                  .then((ar) => (ar && ar.ok ? ar.arrayBuffer() : null))\n"
+                "                  .catch(() => null);\n"
+                "              }\n"
+                "            })\n"
+                "            .catch(() => {});\n"
+                "        };\n"
+                "        const timer = window.setTimeout(() => {\n"
+                '          if (typeof window.requestIdleCallback === "function") {\n'
+                "            window.requestIdleCallback(runPrefetch, { timeout: 4000 });\n"
+                "          } else {\n"
+                "            runPrefetch();\n"
+                "          }\n"
+                "        }, 2500);\n"
+                "        return () => {\n"
+                "          cancelled = true;\n"
+                "          window.clearTimeout(timer);\n"
+                "        };\n"
+                '      }, "univer: idle viewer asset prefetch");\n'
+                "      const getViewerLocale = () => viewerLocaleOf(ctx.locale.getSnapshot().active);",
+                1,
+            )
         return out
 
     _patch_text_file(pkg_dir / "lib" / "client.js", _patch_univer_client)
@@ -2114,6 +2420,165 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
 
     # 7. 修复 OOXML w:docGrid/@w:charSpace (1/4096 pt) 被原生导入器误按 twips (1/20 pt) 放大 204.8 倍及网格步长乘法缺陷
     _patch_univer_doc_grid_charspace(pkg_dir)
+
+    # 8. 生成常驻保活 unit-content-daemon.mjs（避免每次导入/导出重复冷解析 35.9MB worker-chunks）
+    _build_univer_unit_content_daemon(pkg_dir)
+
+    # 9. 开启 gateway.cjs sirv 预压缩静态文件直出（gzip: true）并在构建期预生成 viewer/assets/*.gz
+    _enable_univer_gateway_precompressed_assets(pkg_dir)
+
+
+_UNIVER_WORKER_ONESHOT_ENTRY_BLOCK = (
+    "var envelope = await main().then(\n"
+    "  (result) => ({ ok: true, result }),\n"
+    "  (error) => ({\n"
+    "    ok: false,\n"
+    "    error: {\n"
+    "      code: errorCode(error),\n"
+    "      message: error instanceof Error ? error.message : String(error)\n"
+    "    }\n"
+    "  })\n"
+    ");\n"
+    "process.stdout.write(`${JSON.stringify(envelope)}\n"
+    "`);\n"
+    "if (!envelope.ok) process.exitCode = 1;\n"
+    "async function main() {\n"
+    "  const request = parseRequest(JSON.parse(await readStdin()));\n"
+    "  await (0, import_exchange_node2.configureExchange)(univerServerCredentials(process.env));"
+)
+
+_UNIVER_WORKER_DAEMON_ENTRY_BLOCK = (
+    'const __dshCreateRl = require("node:readline").createInterface;\n'
+    'const __DSH_UCW_RES_PREFIX = "__DSH_UCW_RES__:";\n'
+    "const __dshRawStdoutWrite = process.stdout.write.bind(process.stdout);\n"
+    "console.log = console.info = console.debug = (...args) => console.error(...args);\n"
+    "let __dshExchangeInitPromise = null;\n"
+    "function __dshEnsureExchangeConfigured() {\n"
+    "  if (!__dshExchangeInitPromise) {\n"
+    "    __dshExchangeInitPromise = Promise.resolve()\n"
+    "      .then(() => (0, import_exchange_node2.configureExchange)(univerServerCredentials(process.env)))\n"
+    "      .catch((err) => {\n"
+    "        __dshExchangeInitPromise = null;\n"
+    "        throw err;\n"
+    "      });\n"
+    "  }\n"
+    "  return __dshExchangeInitPromise;\n"
+    "}\n"
+    "const __dshRl = __dshCreateRl({ input: process.stdin, crlfDelay: Infinity });\n"
+    "let __dshQueue = Promise.resolve();\n"
+    '__dshRl.on("line", (rawLine) => {\n'
+    '  const trimmed = String(rawLine || "").trim();\n'
+    "  if (!trimmed) return;\n"
+    "  __dshQueue = __dshQueue.then(async () => {\n"
+    "    let msgId = 0;\n"
+    "    let payload = null;\n"
+    "    try {\n"
+    "      const parsed = JSON.parse(trimmed);\n"
+    "      msgId = parsed && parsed.id !== void 0 ? parsed.id : 0;\n"
+    "      payload = parsed && parsed.request !== void 0 ? parsed.request : parsed;\n"
+    "    } catch (parseErr) {\n"
+    "      const badEnv = {\n"
+    "        ok: false,\n"
+    "        error: {\n"
+    '          code: "UNIT_CONTENT_WORKER_REQUEST_INVALID",\n'
+    "          message: parseErr instanceof Error ? parseErr.message : String(parseErr)\n"
+    "        }\n"
+    "      };\n"
+    "      __dshRawStdoutWrite(`${__DSH_UCW_RES_PREFIX}${JSON.stringify({ id: msgId, envelope: badEnv })}\\n`);\n"
+    "      return;\n"
+    "    }\n"
+    "    const envelope = await handleDaemonRequest(payload).then(\n"
+    "      (result) => ({ ok: true, result }),\n"
+    "      (error) => ({\n"
+    "        ok: false,\n"
+    "        error: {\n"
+    "          code: errorCode(error),\n"
+    "          message: error instanceof Error ? error.message : String(error)\n"
+    "        }\n"
+    "      })\n"
+    "    );\n"
+    "    __dshRawStdoutWrite(`${__DSH_UCW_RES_PREFIX}${JSON.stringify({ id: msgId, envelope })}\\n`);\n"
+    "  });\n"
+    "});\n"
+    '__dshRl.on("close", () => {\n'
+    "  __dshQueue.finally(() => process.exit(0));\n"
+    "});\n"
+    "async function handleDaemonRequest(rawRequest) {\n"
+    '  if (rawRequest && typeof rawRequest === "object" && rawRequest.operation === "__ping__") {\n'
+    "    await __dshEnsureExchangeConfigured();\n"
+    "    return { pong: true, pid: process.pid };\n"
+    "  }\n"
+    "  const request = parseRequest(rawRequest);\n"
+    "  await __dshEnsureExchangeConfigured();"
+)
+
+
+def _build_univer_unit_content_daemon(pkg_dir: Path) -> None:
+    worker_path = pkg_dir / "artifacts" / "unit-content-worker.mjs"
+    if not worker_path.is_file():
+        return
+    worker_src = worker_path.read_text("utf-8")
+    if _UNIVER_WORKER_ONESHOT_ENTRY_BLOCK not in worker_src:
+        raise RuntimeError(
+            "dsh-univer-office unit-content-worker.mjs 入口签名不匹配，无法生成常驻保活守护脚本"
+        )
+    daemon_src = worker_src.replace(
+        _UNIVER_WORKER_ONESHOT_ENTRY_BLOCK,
+        _UNIVER_WORKER_DAEMON_ENTRY_BLOCK,
+        1,
+    )
+    daemon_path = pkg_dir / "artifacts" / "unit-content-daemon.mjs"
+    if not daemon_path.is_file() or daemon_path.read_text("utf-8") != daemon_src:
+        daemon_path.write_text(daemon_src, encoding="utf-8")
+
+
+_UNIVER_PRECOMPRESS_EXTS = frozenset({".js", ".mjs", ".css", ".wasm", ".json", ".svg"})
+
+
+def _enable_univer_gateway_precompressed_assets(pkg_dir: Path) -> None:
+    gateway_path = pkg_dir / "artifacts" / "gateway.cjs"
+
+    def _patch_gateway_sirv_gzip(src: str) -> str:
+        already = (
+            "function createViewAssetHandler(viewAssetsRoot) {\n"
+            "  return build_default(viewAssetsRoot, {\n"
+            "    gzip: true,"
+        )
+        if already in src:
+            return src
+        target = (
+            "function createViewAssetHandler(viewAssetsRoot) {\n"
+            "  return build_default(viewAssetsRoot, {\n"
+            "    etag: true,"
+        )
+        return src.replace(
+            target,
+            "function createViewAssetHandler(viewAssetsRoot) {\n"
+            "  return build_default(viewAssetsRoot, {\n"
+            "    gzip: true,\n"
+            "    etag: true,",
+            1,
+        )
+
+    _patch_text_file(gateway_path, _patch_gateway_sirv_gzip)
+
+    viewer_assets = pkg_dir / "artifacts" / "viewer" / "assets"
+    if not viewer_assets.is_dir():
+        return
+    for asset_path in sorted(viewer_assets.rglob("*")):
+        if not asset_path.is_file():
+            continue
+        if asset_path.suffix.lower() not in _UNIVER_PRECOMPRESS_EXTS:
+            continue
+        gz_path = asset_path.with_name(f"{asset_path.name}.gz")
+        if gz_path.is_file():
+            continue
+        raw_bytes = asset_path.read_bytes()
+        if len(raw_bytes) <= 1024:
+            continue
+        compressed = gzip.compress(raw_bytes, compresslevel=6, mtime=0)
+        if len(compressed) < len(raw_bytes):
+            gz_path.write_bytes(compressed)
 
 
 _UNIVER_NATIVE_CHARSPACE_HELPER_TPL = """    const __DOCX_CHARSPACE_TWIPS_PER_4096PT = 4096 / 20;

@@ -120,29 +120,6 @@ export function bindChineseFilePicker(container, inputId) {
   return inp;
 }
 
-export function parseCustomHeadersText(rawText) {
-  const out = {};
-  const lines = String(rawText || '').split(/\r?\n/);
-  for (const rawLine of lines) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith('#')) continue;
-    const idx = line.indexOf(':');
-    if (idx <= 0) continue;
-    const key = line.slice(0, idx).trim();
-    const val = line.slice(idx + 1).trim();
-    if (key) out[key] = val;
-  }
-  return out;
-}
-
-export function formatCustomHeadersText(headersObj) {
-  if (!headersObj || typeof headersObj !== 'object') return '';
-  return Object.entries(headersObj)
-    .filter(([k]) => String(k || '').trim())
-    .map(([k, v]) => `${String(k).trim()}: ${String(v ?? '').trim()}`)
-    .join('\n');
-}
-
 export function esc(val) {
   return String(val ?? '')
     .replace(/&/g, '&amp;')
@@ -324,6 +301,13 @@ const ACTION_MAP = {
   library_read: '读取个人资料库文档',
   workspace_sync: '自动归集对话成果',
   model_tier: '切换主用推理模型',
+  model_tier_defs_save: '更新模型档位编排',
+  model_tier_def_delete: '删除模型档位',
+  model_router_update: '更新前置意图路由',
+  open_capability_bindings_update: '更新平台标准能力槽',
+  app_runtime_config_update: '热更新应用运行参数',
+  admin_api_client_debug: '在线接口调试发包',
+  api_client_proxy: '在线接口调试发包',
   model_backup: '配置或热切热备模型',
   model_pool_add: '新增候选推理模型',
   model_pool_update: '更新候选模型配置',
@@ -866,6 +850,557 @@ export function closeDrawer() {
   if (root) root.replaceChildren();
 }
 
+export function helpTip(text) {
+  const clean = String(text || '').trim();
+  if (!clean) return '';
+  return `<button type="button" class="ops-help-tip" data-ops-tip="${esc(clean)}" aria-label="查看说明" aria-expanded="false">?</button>`;
+}
+
+let _helpPopoverEl = null;
+let _helpAnchorEl = null;
+let _helpPinned = false;
+let _helpHoverHideTimer = null;
+
+function _hideHelpPopover() {
+  if (_helpHoverHideTimer) {
+    clearTimeout(_helpHoverHideTimer);
+    _helpHoverHideTimer = null;
+  }
+  if (_helpAnchorEl) {
+    _helpAnchorEl.setAttribute('aria-expanded', 'false');
+    _helpAnchorEl = null;
+  }
+  _helpPinned = false;
+  if (_helpPopoverEl) {
+    _helpPopoverEl.remove();
+    _helpPopoverEl = null;
+  }
+}
+
+function _showHelpPopover(anchorEl, { pin = false } = {}) {
+  const msg = anchorEl && anchorEl.getAttribute('data-ops-tip');
+  if (!msg) return;
+  if (_helpHoverHideTimer) {
+    clearTimeout(_helpHoverHideTimer);
+    _helpHoverHideTimer = null;
+  }
+  if (_helpAnchorEl && _helpAnchorEl !== anchorEl) {
+    _helpAnchorEl.setAttribute('aria-expanded', 'false');
+  }
+  _helpAnchorEl = anchorEl;
+  _helpPinned = Boolean(pin);
+  anchorEl.setAttribute('aria-expanded', 'true');
+
+  const portal = document.getElementById('ops-portal') || document.body;
+  if (!_helpPopoverEl) {
+    _helpPopoverEl = document.createElement('div');
+    _helpPopoverEl.className = 'ops-help-popover';
+    _helpPopoverEl.setAttribute('role', 'tooltip');
+    _helpPopoverEl.addEventListener('mouseenter', () => {
+      if (_helpHoverHideTimer) {
+        clearTimeout(_helpHoverHideTimer);
+        _helpHoverHideTimer = null;
+      }
+    });
+    _helpPopoverEl.addEventListener('mouseleave', () => {
+      if (!_helpPinned) {
+        _helpHoverHideTimer = setTimeout(_hideHelpPopover, 120);
+      }
+    });
+    portal.appendChild(_helpPopoverEl);
+  }
+  _helpPopoverEl.textContent = msg;
+
+  const rect = anchorEl.getBoundingClientRect();
+  const popRect = _helpPopoverEl.getBoundingClientRect();
+  const vw = window.innerWidth || 1280;
+  const vh = window.innerHeight || 800;
+  let left = rect.left + rect.width / 2 - popRect.width / 2;
+  left = Math.max(12, Math.min(vw - popRect.width - 12, left));
+  let top = rect.bottom + 8;
+  if (top + popRect.height > vh - 12 && rect.top - popRect.height - 8 > 12) {
+    top = rect.top - popRect.height - 8;
+  }
+  _helpPopoverEl.style.left = `${Math.round(left)}px`;
+  _helpPopoverEl.style.top = `${Math.round(top)}px`;
+}
+
+function installGlobalHelpTipController() {
+  if (typeof document === 'undefined' || window.__dshOpsHelpTipInstalled) return;
+  window.__dshOpsHelpTipInstalled = true;
+
+  document.addEventListener('mouseover', (ev) => {
+    const tipBtn = ev.target && ev.target.closest ? ev.target.closest('.ops-help-tip') : null;
+    if (!tipBtn) return;
+    if (!_helpPinned || _helpAnchorEl === tipBtn) {
+      _showHelpPopover(tipBtn, { pin: _helpPinned && _helpAnchorEl === tipBtn });
+    }
+  });
+  document.addEventListener('mouseout', (ev) => {
+    const tipBtn = ev.target && ev.target.closest ? ev.target.closest('.ops-help-tip') : null;
+    if (!tipBtn || _helpPinned) return;
+    const rel = ev.relatedTarget;
+    if (rel && ((_helpPopoverEl && _helpPopoverEl.contains(rel)) || tipBtn.contains(rel))) return;
+    _helpHoverHideTimer = setTimeout(_hideHelpPopover, 120);
+  });
+  document.addEventListener('focusin', (ev) => {
+    const tipBtn = ev.target && ev.target.closest ? ev.target.closest('.ops-help-tip') : null;
+    if (tipBtn) _showHelpPopover(tipBtn, { pin: _helpPinned });
+  });
+  document.addEventListener('click', (ev) => {
+    const tipBtn = ev.target && ev.target.closest ? ev.target.closest('.ops-help-tip') : null;
+    if (tipBtn) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (_helpPinned && _helpAnchorEl === tipBtn) {
+        _hideHelpPopover();
+      } else {
+        _showHelpPopover(tipBtn, { pin: true });
+      }
+      return;
+    }
+    if (_helpPopoverEl && !_helpPopoverEl.contains(ev.target)) {
+      _hideHelpPopover();
+    }
+  });
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape' && _helpPopoverEl) {
+      _hideHelpPopover();
+    }
+  });
+  window.addEventListener('scroll', _hideHelpPopover, true);
+}
+
+/**
+ * 为搜索框绑定中文输入法（IME）安全的实时检索回调：
+ * compositionstart/compositionend 期间绝不触发上层列表刷新，避免吞字与光标丢失。
+ */
+export function bindLiveSearchInput(inputEl, onCommit, { debounceMs = 100 } = {}) {
+  if (!inputEl || typeof onCommit !== 'function') return () => {};
+  let composing = false;
+  let timer = null;
+  let lastVal = String(inputEl.value ?? '');
+
+  const flush = (val, immediate = false) => {
+    const next = String(val ?? '');
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    if (immediate || debounceMs <= 0) {
+      if (next !== lastVal || immediate) {
+        lastVal = next;
+        onCommit(next);
+      }
+      return;
+    }
+    timer = setTimeout(() => {
+      timer = null;
+      const cur = String(inputEl.value ?? '');
+      if (cur !== lastVal) {
+        lastVal = cur;
+        onCommit(cur);
+      }
+    }, debounceMs);
+  };
+
+  const onCompStart = () => {
+    composing = true;
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  };
+  const onCompEnd = () => {
+    composing = false;
+    flush(inputEl.value, true);
+  };
+  const onInput = (ev) => {
+    if (composing || (ev && ev.isComposing)) return;
+    flush(inputEl.value, false);
+  };
+  const onKeyDown = (ev) => {
+    if (ev.key === 'Enter' && !composing && !ev.isComposing) {
+      ev.preventDefault();
+      flush(inputEl.value, true);
+    }
+  };
+
+  inputEl.addEventListener('compositionstart', onCompStart);
+  inputEl.addEventListener('compositionend', onCompEnd);
+  inputEl.addEventListener('input', onInput);
+  inputEl.addEventListener('keydown', onKeyDown);
+
+  return () => {
+    if (timer) clearTimeout(timer);
+    inputEl.removeEventListener('compositionstart', onCompStart);
+    inputEl.removeEventListener('compositionend', onCompEnd);
+    inputEl.removeEventListener('input', onInput);
+    inputEl.removeEventListener('keydown', onKeyDown);
+  };
+}
+
+/**
+ * 挂载结构化单列顺序表格编辑器（替代所有“每行一条”裸文本框）。
+ */
+export function mountListEditor(
+  hostEl,
+  initialItems = [],
+  {
+    colLabel = '条目内容',
+    addLabel = '添加一行',
+    placeholder = '请输入内容',
+    emptyText = '暂无条目，点击下方按钮新增',
+    maxRows = 50,
+    onChange = null,
+  } = {}
+) {
+  if (!hostEl) {
+    return { getValues: () => [], setValues: () => {} };
+  }
+  let items = (Array.isArray(initialItems) ? initialItems : [])
+    .map((x) => String(x ?? '').trim())
+    .filter(Boolean)
+    .slice(0, maxRows);
+
+  const notify = () => {
+    if (typeof onChange === 'function') onChange(getValues());
+  };
+
+  const getValues = () =>
+    Array.from(hostEl.querySelectorAll('input[data-list-row-inp]'))
+      .map((inp) => String(inp.value || '').trim())
+      .filter(Boolean)
+      .slice(0, maxRows);
+
+  const syncDomToItems = () => {
+    items = Array.from(hostEl.querySelectorAll('input[data-list-row-inp]'))
+      .map((inp) => String(inp.value ?? ''))
+      .slice(0, maxRows);
+  };
+
+  const paint = () => {
+    const rowsHtml = items.length
+      ? items
+          .map(
+            (val, idx) => `
+              <tr class="q-row" data-list-row="${idx}">
+                <td class="q-col-num q-subtle" style="width:48px;">${idx + 1}</td>
+                <td>
+                  <input class="q-input" data-list-row-inp="${idx}" value="${esc(val)}" placeholder="${esc(placeholder)}" />
+                </td>
+                <td class="q-col-actions q-nowrap" style="width:128px;">
+                  <div class="q-table-actions">
+                    <button type="button" class="q-btn q-btn--ghost q-btn--xs" data-list-up="${idx}" ${idx === 0 ? 'disabled' : ''} title="上移">↑</button>
+                    <button type="button" class="q-btn q-btn--ghost q-btn--xs" data-list-dn="${idx}" ${idx === items.length - 1 ? 'disabled' : ''} title="下移">↓</button>
+                    <button type="button" class="q-btn q-btn--danger q-btn--xs" data-list-del="${idx}">移除</button>
+                  </div>
+                </td>
+              </tr>
+            `
+          )
+          .join('')
+      : `<tr><td colspan="3" class="q-subtle" style="padding:12px;text-align:center;">${esc(emptyText)}</td></tr>`;
+
+    hostEl.innerHTML = `
+      <div class="ops-struct-editor">
+        <div class="ops-struct-table-wrap">
+          <table class="q-table q-table--compact ops-struct-table">
+            <thead>
+              <tr>
+                <th class="q-col-num" style="width:48px;">序号</th>
+                <th>${esc(colLabel)}</th>
+                <th class="q-col-actions" style="width:128px;">操作</th>
+              </tr>
+            </thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="q-btn q-btn--secondary q-btn--xs" data-list-add ${items.length >= maxRows ? 'disabled' : ''}>+ ${esc(addLabel)}</button>
+          <span class="q-subtle" style="font-size:12px;">共 ${items.length} 条${maxRows ? `（上限 ${maxRows} 条）` : ''}</span>
+        </div>
+      </div>
+    `;
+
+    hostEl.querySelectorAll('input[data-list-row-inp]').forEach((inp) => {
+      inp.addEventListener('input', notify);
+      inp.addEventListener('paste', (ev) => {
+        const clip = ev.clipboardData && ev.clipboardData.getData('text/plain');
+        if (!clip || !clip.includes('\n')) return;
+        const lines = clip
+          .split(/\r?\n/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        if (lines.length <= 1) return;
+        ev.preventDefault();
+        syncDomToItems();
+        const idx = Number(inp.getAttribute('data-list-row-inp') || 0);
+        items.splice(idx, 1, ...lines);
+        items = items.slice(0, maxRows);
+        paint();
+        notify();
+      });
+    });
+
+    const addBtn = hostEl.querySelector('[data-list-add]');
+    if (addBtn) {
+      addBtn.onclick = () => {
+        syncDomToItems();
+        if (items.length >= maxRows) return;
+        items.push('');
+        paint();
+        const lastInp = hostEl.querySelector(`input[data-list-row-inp="${items.length - 1}"]`);
+        if (lastInp) lastInp.focus();
+        notify();
+      };
+    }
+    hostEl.querySelectorAll('[data-list-up]').forEach((b) => {
+      b.onclick = () => {
+        syncDomToItems();
+        const idx = Number(b.dataset.listUp);
+        if (idx > 0) {
+          [items[idx - 1], items[idx]] = [items[idx], items[idx - 1]];
+          paint();
+          notify();
+        }
+      };
+    });
+    hostEl.querySelectorAll('[data-list-dn]').forEach((b) => {
+      b.onclick = () => {
+        syncDomToItems();
+        const idx = Number(b.dataset.listDn);
+        if (idx >= 0 && idx < items.length - 1) {
+          [items[idx], items[idx + 1]] = [items[idx + 1], items[idx]];
+          paint();
+          notify();
+        }
+      };
+    });
+    hostEl.querySelectorAll('[data-list-del]').forEach((b) => {
+      b.onclick = () => {
+        syncDomToItems();
+        const idx = Number(b.dataset.listDel);
+        items.splice(idx, 1);
+        paint();
+        notify();
+      };
+    });
+  };
+
+  paint();
+  return {
+    getValues,
+    setValues(nextItems) {
+      items = (Array.isArray(nextItems) ? nextItems : [])
+        .map((x) => String(x ?? '').trim())
+        .filter(Boolean)
+        .slice(0, maxRows);
+      paint();
+      notify();
+    },
+  };
+}
+
+/**
+ * 挂载结构化 Key/Value 参数表格编辑器（支持已存 ****** 掩码密钥无损保留）。
+ */
+export function mountKvEditor(
+  hostEl,
+  initialObj = {},
+  {
+    keyLabel = '参数名 (Key)',
+    valLabel = '参数值 (Value)',
+    addLabel = '添加参数行',
+    keyPlaceholder = '例如：Authorization',
+    valPlaceholder = '参数值',
+    emptyText = '暂无配置项',
+    preserveMasked = true,
+    onChange = null,
+  } = {}
+) {
+  if (!hostEl) {
+    return { getObject: () => ({}), setObject: () => {} };
+  }
+
+  const normalizeEntries = (obj) => {
+    if (!obj || typeof obj !== 'object') return [];
+    return Object.entries(obj)
+      .filter(([k]) => String(k || '').trim())
+      .map(([k, v]) => {
+        const isStr = typeof v === 'string';
+        const strVal = isStr ? v : JSON.stringify(v);
+        const masked = preserveMasked && strVal === '******';
+        return {
+          key: String(k).trim(),
+          val: masked ? '' : strVal,
+          masked,
+        };
+      });
+  };
+
+  let rows = normalizeEntries(initialObj);
+
+  const syncDom = () => {
+    rows = Array.from(hostEl.querySelectorAll('tr[data-kv-row]')).map((tr) => {
+      const kInp = tr.querySelector('input[data-kv-key]');
+      const vInp = tr.querySelector('input[data-kv-val]');
+      return {
+        key: String((kInp && kInp.value) || '').trim(),
+        val: String((vInp && vInp.value) ?? ''),
+        masked: Boolean(vInp && vInp.dataset.masked === '1' && !String(vInp.value || '').trim()),
+      };
+    });
+  };
+
+  const getObject = () => {
+    syncDom();
+    const out = {};
+    for (const r of rows) {
+      if (!r.key) continue;
+      if (r.masked && !r.val.trim()) {
+        out[r.key] = '******';
+      } else {
+        out[r.key] = r.val;
+      }
+    }
+    return out;
+  };
+
+  const notify = () => {
+    if (typeof onChange === 'function') onChange(getObject());
+  };
+
+  const paint = () => {
+    const bodyHtml = rows.length
+      ? rows
+          .map(
+            (r, idx) => `
+              <tr class="q-row" data-kv-row="${idx}">
+                <td style="width:38%;">
+                  <input class="q-input" data-kv-key="${idx}" value="${esc(r.key)}" placeholder="${esc(keyPlaceholder)}" />
+                </td>
+                <td>
+                  <input
+                    class="q-input"
+                    data-kv-val="${idx}"
+                    data-masked="${r.masked ? '1' : '0'}"
+                    value="${esc(r.val)}"
+                    placeholder="${esc(r.masked ? '已存密钥（留空保持不变）' : valPlaceholder)}"
+                  />
+                </td>
+                <td class="q-col-actions q-nowrap" style="width:74px;">
+                  <button type="button" class="q-btn q-btn--danger q-btn--xs" data-kv-del="${idx}">移除</button>
+                </td>
+              </tr>
+            `
+          )
+          .join('')
+      : `<tr><td colspan="3" class="q-subtle" style="padding:12px;text-align:center;">${esc(emptyText)}</td></tr>`;
+
+    hostEl.innerHTML = `
+      <div class="ops-struct-editor">
+        <div class="ops-struct-table-wrap">
+          <table class="q-table q-table--compact ops-struct-table">
+            <thead>
+              <tr>
+                <th style="width:38%;">${esc(keyLabel)}</th>
+                <th>${esc(valLabel)}</th>
+                <th class="q-col-actions" style="width:74px;">操作</th>
+              </tr>
+            </thead>
+            <tbody>${bodyHtml}</tbody>
+          </table>
+        </div>
+        <div>
+          <button type="button" class="q-btn q-btn--secondary q-btn--xs" data-kv-add>+ ${esc(addLabel)}</button>
+        </div>
+      </div>
+    `;
+
+    hostEl.querySelectorAll('input[data-kv-key], input[data-kv-val]').forEach((inp) => {
+      inp.addEventListener('input', () => {
+        if (inp.hasAttribute('data-kv-val') && inp.value.trim()) {
+          inp.dataset.masked = '0';
+        }
+        notify();
+      });
+    });
+    const addBtn = hostEl.querySelector('[data-kv-add]');
+    if (addBtn) {
+      addBtn.onclick = () => {
+        syncDom();
+        rows.push({ key: '', val: '', masked: false });
+        paint();
+        const kInp = hostEl.querySelector(`input[data-kv-key="${rows.length - 1}"]`);
+        if (kInp) kInp.focus();
+        notify();
+      };
+    }
+    hostEl.querySelectorAll('[data-kv-del]').forEach((b) => {
+      b.onclick = () => {
+        syncDom();
+        rows.splice(Number(b.dataset.kvDel), 1);
+        paint();
+        notify();
+      };
+    });
+  };
+
+  paint();
+  return {
+    getObject,
+    setObject(nextObj) {
+      rows = normalizeEntries(nextObj);
+      paint();
+      notify();
+    },
+  };
+}
+
+/**
+ * 打开嵌入离线 @scalar/api-client 的在线发包调试抽屉（所有鉴权密钥由服务端代理注入，零泄露）。
+ */
+export function openApiDebuggerDrawer({ title = '在线接口调试工作台', serviceId = '', modelNodeId = '', draftSpec = null } = {}) {
+  const qs = new URLSearchParams();
+  if (serviceId) qs.set('service_id', serviceId);
+  if (modelNodeId) qs.set('model_node_id', modelNodeId);
+  qs.set('theme', readOpsTheme());
+  const frameSrc = `${BASE}/api/admin/api-client/frame?${qs.toString()}`;
+
+  openDrawer({
+    eyebrow: '离线接口调试台',
+    title,
+    size: 'xl',
+    html: `
+      <div style="display:flex;flex-direction:column;gap:10px;height:100%;">
+        <div class="q-subtle" style="font-size:12.5px;">
+          所有请求经平台受控代理发往目标节点；已保存的密钥与鉴权请求头自动在服务端注入，支持实时查看状态码、耗时与响应体。
+        </div>
+        <iframe id="ops-api-client-iframe" class="ops-api-frame" src="${esc(frameSrc)}" title="${esc(title)}"></iframe>
+      </div>
+    `,
+    footerHtml: `<button type="button" class="q-btn q-btn--primary q-btn--md" id="api-debug-close">关闭调试台</button>`,
+    onMount: (root) => {
+      const closeBtn = root.querySelector('#api-debug-close');
+      if (closeBtn) closeBtn.onclick = closeDrawer;
+      const iframe = root.querySelector('#ops-api-client-iframe');
+      if (iframe && draftSpec) {
+        iframe.addEventListener('load', () => {
+          try {
+            iframe.contentWindow?.postMessage(
+              { type: 'dsh:scalar-debug-spec', spec: draftSpec, title },
+              location.origin
+            );
+          } catch {
+            // ignore cross-frame race
+          }
+        });
+      }
+    },
+  });
+}
+
 export function openDrawer({ eyebrow = '', title, size = 'm', html = '', footerHtml = '', onMount }) {
   const root = document.getElementById('ops-drawer-root');
   if (!root) return;
@@ -1330,6 +1865,7 @@ export async function openSystemSettingsModal() {
 
 async function boot() {
   applyOpsTheme(readOpsTheme());
+  installGlobalHelpTipController();
 
   document.getElementById('ops-btn-theme-toggle')?.addEventListener('click', () => {
     const next = readOpsTheme() === 'dark' ? 'light' : 'dark';

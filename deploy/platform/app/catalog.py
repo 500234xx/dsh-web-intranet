@@ -464,9 +464,11 @@ class CatalogStore:
                         " VALUES (:item, 'preset', 'preset', :title, :desc, :ver,"
                         "  'public', '[]', '[]', :def_en, :spec, 'builtin', 'system', :at, :at)"
                         " ON CONFLICT (item) DO UPDATE SET"
-                        " title = EXCLUDED.title, description = EXCLUDED.description,"
-                        " default_enabled = EXCLUDED.default_enabled,"
-                        " spec = EXCLUDED.spec, version = EXCLUDED.version"
+                        " title = CASE WHEN catalog_items.created_by = 'system' THEN EXCLUDED.title ELSE catalog_items.title END,"
+                        " description = CASE WHEN catalog_items.created_by = 'system' THEN EXCLUDED.description ELSE catalog_items.description END,"
+                        " default_enabled = CASE WHEN catalog_items.created_by = 'system' THEN EXCLUDED.default_enabled ELSE catalog_items.default_enabled END,"
+                        " spec = CASE WHEN catalog_items.created_by = 'system' THEN EXCLUDED.spec ELSE catalog_items.spec END,"
+                        " version = CASE WHEN catalog_items.created_by = 'system' THEN EXCLUDED.version ELSE catalog_items.version END"
                     ),
                     {
                         "item": b["item"],
@@ -493,9 +495,11 @@ class CatalogStore:
                         " VALUES (:item, 'skill', 'skill', :title, :desc, :ver,"
                         "  'public', '[]', '[]', :def_en, :spec, 'builtin', 'system', :at, :at)"
                         " ON CONFLICT (item) DO UPDATE SET"
-                        " title = EXCLUDED.title, description = EXCLUDED.description,"
-                        " default_enabled = CASE WHEN catalog_items.source = 'builtin' THEN EXCLUDED.default_enabled ELSE catalog_items.default_enabled END,"
-                        " spec = EXCLUDED.spec, version = EXCLUDED.version"
+                        " title = CASE WHEN catalog_items.created_by = 'system' THEN EXCLUDED.title ELSE catalog_items.title END,"
+                        " description = CASE WHEN catalog_items.created_by = 'system' THEN EXCLUDED.description ELSE catalog_items.description END,"
+                        " default_enabled = CASE WHEN catalog_items.source = 'builtin' AND catalog_items.created_by = 'system' THEN EXCLUDED.default_enabled ELSE catalog_items.default_enabled END,"
+                        " spec = CASE WHEN catalog_items.created_by = 'system' THEN EXCLUDED.spec ELSE catalog_items.spec END,"
+                        " version = CASE WHEN catalog_items.created_by = 'system' THEN EXCLUDED.version ELSE catalog_items.version END"
                     ),
                     {
                         "item": sk["item"],
@@ -518,9 +522,11 @@ class CatalogStore:
                         " VALUES (:item, 'mcp', 'mcp', :title, :desc, :ver,"
                         "  'public', '[]', '[]', :def_en, :spec, 'builtin', 'system', :at, :at)"
                         " ON CONFLICT (item) DO UPDATE SET"
-                        " title = EXCLUDED.title, description = EXCLUDED.description,"
-                        " default_enabled = CASE WHEN catalog_items.source = 'builtin' THEN EXCLUDED.default_enabled ELSE catalog_items.default_enabled END,"
-                        " spec = EXCLUDED.spec, version = EXCLUDED.version"
+                        " title = CASE WHEN catalog_items.created_by = 'system' THEN EXCLUDED.title ELSE catalog_items.title END,"
+                        " description = CASE WHEN catalog_items.created_by = 'system' THEN EXCLUDED.description ELSE catalog_items.description END,"
+                        " default_enabled = CASE WHEN catalog_items.source = 'builtin' AND catalog_items.created_by = 'system' THEN EXCLUDED.default_enabled ELSE catalog_items.default_enabled END,"
+                        " spec = CASE WHEN catalog_items.created_by = 'system' THEN EXCLUDED.spec ELSE catalog_items.spec END,"
+                        " version = CASE WHEN catalog_items.created_by = 'system' THEN EXCLUDED.version ELSE catalog_items.version END"
                     ),
                     {
                         "item": mc["item"],
@@ -549,9 +555,11 @@ class CatalogStore:
                         "  'public', '[]', '[]', :def_en, :spec, 'builtin', 'system', :at, :at)"
                         " ON CONFLICT (item) DO UPDATE SET"
                         " category = 'plugin', kind = 'plugin',"
-                        " title = EXCLUDED.title, description = EXCLUDED.description,"
-                        " default_enabled = CASE WHEN catalog_items.source = 'builtin' THEN EXCLUDED.default_enabled ELSE catalog_items.default_enabled END,"
-                        " spec = EXCLUDED.spec, version = EXCLUDED.version"
+                        " title = CASE WHEN catalog_items.created_by = 'system' THEN EXCLUDED.title ELSE catalog_items.title END,"
+                        " description = CASE WHEN catalog_items.created_by = 'system' THEN EXCLUDED.description ELSE catalog_items.description END,"
+                        " default_enabled = CASE WHEN catalog_items.source = 'builtin' AND catalog_items.created_by = 'system' THEN EXCLUDED.default_enabled ELSE catalog_items.default_enabled END,"
+                        " spec = CASE WHEN catalog_items.created_by = 'system' THEN EXCLUDED.spec ELSE catalog_items.spec END,"
+                        " version = CASE WHEN catalog_items.created_by = 'system' THEN EXCLUDED.version ELSE catalog_items.version END"
                     ),
                     {
                         "item": pl["item"],
@@ -925,6 +933,7 @@ class CatalogStore:
                     " owner_contact = EXCLUDED.owner_contact,"
                     " featured = EXCLUDED.featured,"
                     " ptc_enabled = EXCLUDED.ptc_enabled,"
+                    " created_by = CASE WHEN EXCLUDED.created_by <> 'system' THEN EXCLUDED.created_by ELSE catalog_items.created_by END,"
                     " updated_at = EXCLUDED.updated_at"
                 ),
                 {
@@ -1010,7 +1019,9 @@ class CatalogStore:
                     " title = :title, description = :desc,"
                     " demo_video_url = :vurl, manual_url = :murl, screenshots_json = :shots,"
                     " owner_dept = :odept, owner_contact = :ocontact,"
-                    " featured = :feat, ptc_enabled = :ptc, spec = :spec, updated_at = :at"
+                    " featured = :feat, ptc_enabled = :ptc, spec = :spec,"
+                    " created_by = CASE WHEN :by <> 'system' THEN :by ELSE created_by END,"
+                    " updated_at = :at"
                     " WHERE item = :item"
                 ),
                 {
@@ -1027,6 +1038,7 @@ class CatalogStore:
                     "feat": bool(next_feat),
                     "ptc": bool(next_ptc),
                     "spec": json.dumps(next_spec, ensure_ascii=False),
+                    "by": str(actor or "admin").strip()[:120] or "admin",
                     "at": now_iso(),
                     "item": item,
                 },
@@ -1683,18 +1695,118 @@ def _mask_catalog_mcp_headers(headers_obj) -> dict:
     return out
 
 
+_SECRET_ENV_KEY_RE = re.compile(r"(KEY|TOKEN|SECRET|PASSWORD|PASS|PWD|AUTH|COOKIE|CREDENTIAL)", re.IGNORECASE)
+_RESERVED_RUNTIME_ENV_KEYS = {
+    "PATH", "HOME", "HOSTNAME", "LD_PRELOAD", "LD_LIBRARY_PATH", "PYTHONPATH", "NODE_OPTIONS",
+    "DSH_PLATFORM_URL", "DSH_SERVICE_TOKEN", "DSH_APP_DB_URL", "DSH_APP_DATA_DIR",
+    "DSH_APP_NAME", "DSH_APP_HOST_PORT", "DSH_OPEN_API_URL", "DSH_LLM_BASE_URL", "DSH_LLM_API_KEY",
+}
+
+
+def _is_secret_env_key(key_name: str) -> bool:
+    return bool(_SECRET_ENV_KEY_RE.search(str(key_name or "")))
+
+
+def _mask_runtime_config_for_browser(rt_cfg: dict | None) -> dict:
+    if not isinstance(rt_cfg, dict):
+        return {}
+    out = dict(rt_cfg)
+    raw_env = out.get("env_overrides")
+    if isinstance(raw_env, dict):
+        masked_env: dict[str, str] = {}
+        for k, v in raw_env.items():
+            sk = str(k).strip()
+            sv = str(v or "")
+            if not sk:
+                continue
+            masked_env[sk] = ("******" if (sv and _is_secret_env_key(sk)) else sv)
+        out["env_overrides"] = masked_env
+    return out
+
+
+def _normalize_app_runtime_config(raw_cfg: dict | None, prev_cfg: dict | None = None) -> dict:
+    src = raw_cfg if isinstance(raw_cfg, dict) else {}
+    prev = prev_cfg if isinstance(prev_cfg, dict) else {}
+    prev_env = prev.get("env_overrides") if isinstance(prev.get("env_overrides"), dict) else {}
+
+    model_tier = str(
+        src.get("default_model_tier")
+        if "default_model_tier" in src
+        else (prev.get("default_model_tier") or "")
+    ).strip()[:80]
+    if model_tier and not re.fullmatch(r"[A-Za-z0-9._:/-]{1,80}", model_tier):
+        raise ValueError("默认模型档位标识包含非法字符")
+
+    mem_limit = str(
+        src.get("mem_limit") if "mem_limit" in src else (prev.get("mem_limit") or "512m")
+    ).strip().lower() or "512m"
+    if not re.fullmatch(r"\d+(?:\.\d+)?[mg]", mem_limit):
+        raise ValueError(f"内存配额格式非法（{mem_limit}），请填写如 512m、1g、2g")
+
+    raw_cpu = src.get("cpu_limit") if "cpu_limit" in src else prev.get("cpu_limit", 2.0)
+    try:
+        cpu_limit = round(max(0.25, min(float(raw_cpu if raw_cpu not in ("", None) else 2.0), 16.0)), 2)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("CPU 配额必须为 0.25 ~ 16 之间的数字") from exc
+
+    env_overrides: dict[str, str] = {}
+    if "env_overrides" in src:
+        raw_env = src.get("env_overrides")
+        if isinstance(raw_env, list):
+            pairs = [
+                (row.get("key") or row.get("name"), row.get("value"))
+                for row in raw_env
+                if isinstance(row, dict)
+            ]
+        elif isinstance(raw_env, dict):
+            pairs = list(raw_env.items())
+        else:
+            pairs = []
+        for k, v in pairs[:80]:
+            sk = str(k or "").strip().upper()
+            if not sk:
+                continue
+            if not re.fullmatch(r"[A-Z_][A-Z0-9_]{1,63}", sk):
+                raise ValueError(f"环境变量名 {sk} 格式非法（仅允许大写字母、数字与下划线）")
+            if sk in _RESERVED_RUNTIME_ENV_KEYS:
+                raise ValueError(f"环境变量 {sk} 为平台受管系统注入项，禁止手动覆盖")
+            sv = str(v if v is not None else "")[:2000]
+            if any(ch in sv for ch in ("\r", "\n", "\x00")):
+                raise ValueError(f"环境变量 {sk} 值不得包含换行符或空字符")
+            if sv == "******" and sk in prev_env:
+                env_overrides[sk] = str(prev_env[sk])
+            elif sv != "******":
+                env_overrides[sk] = sv
+    else:
+        env_overrides = {str(k): str(v) for k, v in prev_env.items()}
+
+    return {
+        "default_model_tier": model_tier,
+        "mem_limit": mem_limit,
+        "cpu_limit": cpu_limit,
+        "env_overrides": env_overrides,
+    }
+
+
 def _mask_catalog_item_for_browser(row: dict) -> dict:
     if not isinstance(row, dict):
         return row
     out = dict(row)
     sp = out.get("spec")
-    if isinstance(sp, dict) and isinstance(sp.get("mcp"), dict):
+    if isinstance(sp, dict):
         sp_copy = dict(sp)
-        mcp_copy = dict(sp_copy["mcp"])
-        if isinstance(mcp_copy.get("headers"), dict):
-            mcp_copy["headers"] = _mask_catalog_mcp_headers(mcp_copy["headers"])
-        sp_copy["mcp"] = mcp_copy
-        out["spec"] = sp_copy
+        changed = False
+        if isinstance(sp_copy.get("mcp"), dict):
+            mcp_copy = dict(sp_copy["mcp"])
+            if isinstance(mcp_copy.get("headers"), dict):
+                mcp_copy["headers"] = _mask_catalog_mcp_headers(mcp_copy["headers"])
+            sp_copy["mcp"] = mcp_copy
+            changed = True
+        if isinstance(sp_copy.get("runtime_config"), dict):
+            sp_copy["runtime_config"] = _mask_runtime_config_for_browser(sp_copy["runtime_config"])
+            changed = True
+        if changed:
+            out["spec"] = sp_copy
     return out
 
 
@@ -2590,6 +2702,8 @@ def register_catalog_routes(
         if not catalog.is_user_authorized(row, name):
             return _err(403, "当前账号无权启用该能力，请联系管理员授权")
         enable_val = bool(body.get("enabled", True)) if forced_enable is None else forced_enable
+        if not enable_val and (item_name == "preset-standard" or bool((row.get("spec") or {}).get("systemAgent"))):
+            return _err(400, "默认主助手常驻开启，不可关闭")
         catalog.set_user_enable(name, item_name, enable_val)
         audit.record(
             name,
@@ -3059,25 +3173,31 @@ def register_catalog_routes(
         replace_spec = False
 
         if cat == "preset":
+            is_system_agent = bool(item_id == "preset-standard" or prev_spec.get("systemAgent"))
+            is_native_preset = bool(prev_spec.get("nativePreset"))
             sys_prompt = str(body.get("systemPrompt") or body.get("prompt") or "").strip()
-            if not sys_prompt:
+            if not sys_prompt and not is_system_agent and not is_native_preset:
                 return _err(400, "请填写数字员工的岗位职责说明")
+            if is_system_agent:
+                resolved_vis = "public"
+                def_enabled = True
             avatar_char = str(body.get("avatarChar") or body.get("avatar") or title[:1] or "专").strip()[:1] or "专"
             role_title = str(body.get("roleTitle") or prev_spec.get("roleTitle") or "官方数字员工").strip()[:60]
             raw_sp = body.get("starterPrompts")
             if isinstance(raw_sp, str):
-                starters = [ln.strip()[:160] for ln in raw_sp.splitlines() if ln.strip()][:4]
+                starters = [ln.strip()[:160] for ln in raw_sp.splitlines() if ln.strip()][:8]
             elif isinstance(raw_sp, list):
-                starters = [str(x).strip()[:160] for x in raw_sp if str(x or "").strip()][:4]
+                starters = [str(x).strip()[:160] for x in raw_sp if str(x or "").strip()][:8]
             else:
                 starters = list(prev_spec.get("starterPrompts") or [])
-            preset_id = str(prev_spec.get("presetId") or item_id.removeprefix("preset-") or item_id)
+            preset_id = "standard" if is_system_agent else str(prev_spec.get("presetId") or item_id.removeprefix("preset-") or item_id)
             mcps_list = _parse_json_list(body.get("mcps")) if "mcps" in body else list(prev_spec.get("mcps") or ["platform"])
             if "platform" not in mcps_list:
                 mcps_list = ["platform", *mcps_list]
             spec_payload = {
                 **prev_spec,
                 "presetId": preset_id,
+                **({"systemAgent": True} if is_system_agent else {}),
                 "title": title,
                 "avatar": avatar_char,
                 "avatarChar": avatar_char,
@@ -3459,6 +3579,17 @@ def register_catalog_routes(
         if cur_svc and is_managed_app_url(cur_svc.get("url")):
             services.revoke(svc_name)
         await _remove_managed_container_only(svc_name)
+        gw_base = (gateway_url_fn() if callable(gateway_url_fn) else os.environ.get("DSH_MODEL_GATEWAY_URL", "")).rstrip("/")
+        if gw_base and master_key:
+            try:
+                async with httpx.AsyncClient(timeout=6.0) as kcli:
+                    await kcli.post(
+                        f"{gw_base.removesuffix('/v1')}/key/delete",
+                        headers={"Authorization": f"Bearer {master_key}"},
+                        json={"key_aliases": [f"dsh-app-{svc_name}"]},
+                    )
+            except Exception:
+                pass
 
     async def admin_publish_tgz(request: Request):
         """上传 .tgz 上架至能力目录（跨仓标准接线 POST /api/admin/catalog，兼容裸字节流与 multipart/form-data file 字段）：
@@ -3619,13 +3750,37 @@ def register_catalog_routes(
                 llm_vkey = ""
                 gw_base = (gateway_url_fn() if callable(gateway_url_fn) else os.environ.get("DSH_MODEL_GATEWAY_URL", "")).rstrip("/")
                 if gw_base and master_key:
+                    gw_admin = gw_base.removesuffix("/v1")
+                    key_alias = f"dsh-app-{managed_svc_name}"
+                    key_hdrs = {"Authorization": f"Bearer {master_key}"}
                     try:
                         async with httpx.AsyncClient(timeout=8.0) as kcli:
                             kr = await kcli.post(
-                                f"{gw_base.removesuffix('/v1')}/key/generate",
-                                headers={"Authorization": f"Bearer {master_key}"},
-                                json={"key_alias": f"dsh-app-{managed_svc_name}", "metadata": {"app": managed_svc_name}},
+                                f"{gw_admin}/key/generate",
+                                headers=key_hdrs,
+                                json={"key_alias": key_alias, "metadata": {"app": managed_svc_name}},
                             )
+                            if kr.status_code != 200:
+                                # 二次上传/平滑升级时 LiteLLM 要求 key_alias 唯一，先回收同名旧虚拟密钥再重签
+                                await kcli.post(
+                                    f"{gw_admin}/key/delete",
+                                    headers=key_hdrs,
+                                    json={"key_aliases": [key_alias]},
+                                )
+                                kr = await kcli.post(
+                                    f"{gw_admin}/key/generate",
+                                    headers=key_hdrs,
+                                    json={"key_alias": key_alias, "metadata": {"app": managed_svc_name}},
+                                )
+                            if kr.status_code != 200:
+                                kr = await kcli.post(
+                                    f"{gw_admin}/key/generate",
+                                    headers=key_hdrs,
+                                    json={
+                                        "key_alias": f"{key_alias}-{secrets.token_hex(4)}",
+                                        "metadata": {"app": managed_svc_name},
+                                    },
+                                )
                             if kr.status_code == 200:
                                 llm_vkey = str(kr.json().get("key") or "")
                     except Exception:
@@ -3635,12 +3790,20 @@ def register_catalog_routes(
                 app_db_url = await asyncio.to_thread(ensure_managed_app_database, catalog.engine, managed_svc_name)
                 pub_orig = (os.environ.get("DSH_PUBLIC_ORIGIN") or "").strip().rstrip("/")
                 pf_internal = get_platform_internal_url()
+                saved_rt_cfg = _normalize_app_runtime_config(
+                    ((existing_cat or {}).get("spec") or {}).get("runtime_config")
+                )
+                eff_default_model = (
+                    saved_rt_cfg.get("default_model_tier")
+                    or (default_model_fn() if callable(default_model_fn) else "dsh-default")
+                )
                 dep_env = {
+                    **(saved_rt_cfg.get("env_overrides") or {}),
                     "DSH_PLATFORM_URL": pf_internal,
                     "DSH_SERVICE_TOKEN": svc_tok,
                     "DSH_APP_DB_URL": app_db_url,
                     "DSH_OPEN_API_URL": f"{pf_internal}/api/open/v1",
-                    "DSH_DEFAULT_MODEL": (default_model_fn() if callable(default_model_fn) else "dsh-default"),
+                    "DSH_DEFAULT_MODEL": eff_default_model,
                     **({"DSH_PUBLIC_ORIGIN": pub_orig} if pub_orig else {}),
                     **({"DSH_LLM_BASE_URL": f"{gw_base.removesuffix('/v1')}/v1"} if gw_base else {}),
                     **({"DSH_LLM_API_KEY": llm_vkey} if llm_vkey else {}),
@@ -3656,6 +3819,8 @@ def register_catalog_routes(
                                 "port": be_port,
                                 "service_tar_b64": base64.b64encode(service_tar).decode("ascii"),
                                 "env": dep_env,
+                                "mem_limit": saved_rt_cfg.get("mem_limit") or "512m",
+                                "cpu_limit": saved_rt_cfg.get("cpu_limit") or 2.0,
                             },
                         )
                     if gr.status_code != 200:
@@ -4103,6 +4268,160 @@ def register_catalog_routes(
             headers={**base_headers, "Content-Length": str(file_size)},
         )
 
+    def _find_managed_app_catalog_row(clean_svc: str) -> dict | None:
+        for row in catalog.list_all(category="app"):
+            sp = row.get("spec") or {}
+            be_meta = sp.get("backend") if isinstance(sp.get("backend"), dict) else {}
+            if (
+                sp.get("managedService") == clean_svc
+                or sp.get("serviceName") == clean_svc
+                or be_meta.get("serviceName") == clean_svc
+                or row["item"] in (clean_svc, f"dsh-web-{clean_svc}")
+            ):
+                return row
+        return None
+
+    def admin_get_app_runtime_config(service_name: str, request: Request):
+        """读取全栈托管业务应用（Mode A dsh-app-<svc>）在线运行参数配置（单向掩码敏感环境变量）。"""
+        _, err = _admin(request)
+        if err:
+            return err
+        svc = str(service_name or "").strip().lower()
+        if not _MANAGED_SVC_RE.match(svc) or svc in _RESERVED_MANAGED_SVCS:
+            return _err(400, f"非法或受保护的托管服务标识: {svc}")
+        app_row = _find_managed_app_catalog_row(svc)
+        if not app_row:
+            return _err(404, f"未在能力目录找到托管业务应用: {svc}")
+        raw_rt = ((app_row.get("spec") or {}).get("runtime_config"))
+        norm_rt = _normalize_app_runtime_config(raw_rt)
+        masked_rt = _mask_runtime_config_for_browser(norm_rt)
+        rt_status = _fetch_managed_apps_status().get(svc) or {}
+        return {
+            "ok": True,
+            "service_name": svc,
+            "item": app_row["item"],
+            "title": app_row["title"],
+            "runtime_config": masked_rt,
+            "managed_runtime": rt_status,
+            "platform_default_model": (default_model_fn() if callable(default_model_fn) else "dsh-default"),
+        }
+
+    async def admin_put_app_runtime_config(service_name: str, request: Request):
+        """在线保存并 <1s 秒级热重载全栈托管业务应用（Mode A dsh-app-<svc>）运行环境变量、默认模型档位与 CPU/内存配额。"""
+        actor, err = _admin(request)
+        if err:
+            return err
+        svc = str(service_name or "").strip().lower()
+        if not _MANAGED_SVC_RE.match(svc) or svc in _RESERVED_MANAGED_SVCS:
+            return _err(400, f"非法或受保护的托管服务标识: {svc}")
+        app_row = _find_managed_app_catalog_row(svc)
+        if not app_row:
+            return _err(404, f"未在能力目录找到托管业务应用: {svc}")
+        try:
+            body = await request.json()
+        except Exception:
+            return _err(400, "bad json")
+        if not isinstance(body, dict):
+            return _err(400, "bad json")
+
+        prev_spec = dict(app_row.get("spec") or {})
+        prev_rt = prev_spec.get("runtime_config") if isinstance(prev_spec.get("runtime_config"), dict) else {}
+        try:
+            next_rt = _normalize_app_runtime_config(body, prev_rt)
+        except ValueError as exc:
+            return _err(400, str(exc))
+
+        eff_model = next_rt.get("default_model_tier") or (
+            default_model_fn() if callable(default_model_fn) else "dsh-default"
+        )
+        dep_env = {
+            **(next_rt.get("env_overrides") or {}),
+            "DSH_DEFAULT_MODEL": eff_model,
+        }
+        svc_row = services.get(svc)
+        is_managed_active = bool(svc_row and is_managed_app_url(svc_row.get("url")))
+        reconfigured_container = False
+        health_ok = None
+        if is_managed_active:
+            g_url, pf_tok = _guardian_ctx()
+            parsed_svc_url = urllib.parse.urlparse(svc_row.get("url") or "")
+            be_port = parsed_svc_url.port or 8000
+            try:
+                async with httpx.AsyncClient(timeout=20.0) as gcli:
+                    gr = await gcli.post(
+                        f"{g_url}/apps/reconfigure",
+                        headers={"Authorization": f"Bearer {pf_tok}"},
+                        json={
+                            "service_name": svc,
+                            "version": app_row.get("version") or "latest",
+                            "port": be_port,
+                            "env": dep_env,
+                            "mem_limit": next_rt["mem_limit"],
+                            "cpu_limit": next_rt["cpu_limit"],
+                            "replace_user_env": True,
+                        },
+                    )
+            except httpx.HTTPError as exc:
+                return _err(502, f"连接容器守护服务热重载失败: {exc}")
+            if gr.status_code != 200:
+                detail = (
+                    gr.json().get("error")
+                    if gr.headers.get("content-type", "").startswith("application/json")
+                    else gr.text[:240]
+                )
+                return _err(gr.status_code if gr.status_code in (400, 404) else 502, f"热重载托管应用失败: {detail}")
+            reconfigured_container = True
+            probe_url = svc_row["url"].rstrip("/") + (svc_row.get("healthz") or "/healthz")
+            health_ok = False
+            async with httpx.AsyncClient(timeout=2.5) as hcli:
+                for _ in range(16):
+                    try:
+                        hr = await hcli.get(probe_url)
+                        if hr.status_code < 500:
+                            health_ok = True
+                            break
+                    except httpx.HTTPError:
+                        pass
+                    await asyncio.sleep(0.25)
+
+        prev_spec["runtime_config"] = next_rt
+        saved_row = catalog.upsert_item(
+            actor,
+            item=app_row["item"],
+            category=app_row["category"],
+            kind=app_row["kind"],
+            title=app_row["title"],
+            description=app_row["description"],
+            version=app_row["version"],
+            visibility_mode=app_row["visibility_mode"],
+            usernames=app_row["usernames"],
+            default_enabled=app_row["default_enabled"],
+            spec=prev_spec,
+            source=app_row.get("source") or "admin",
+            replace_spec=True,
+        )
+        audit.record(
+            actor,
+            "app_runtime_config_update",
+            svc,
+            {
+                "item": app_row["item"],
+                "default_model_tier": next_rt["default_model_tier"] or "(follow_default)",
+                "mem_limit": next_rt["mem_limit"],
+                "cpu_limit": next_rt["cpu_limit"],
+                "env_keys": sorted((next_rt.get("env_overrides") or {}).keys()),
+                "reconfigured_container": reconfigured_container,
+            },
+        )
+        return {
+            "ok": True,
+            "service_name": svc,
+            "reconfigured_container": reconfigured_container,
+            "health_ok": health_ok,
+            "runtime_config": _mask_runtime_config_for_browser(next_rt),
+            "item": _mask_catalog_item_for_browser(saved_row),
+        }
+
     async def admin_patch_catalog(item: str, request: Request):
         actor, err = _admin(request)
         if err:
@@ -4114,6 +4433,11 @@ def register_catalog_routes(
             return _err(400, "bad json")
         if not isinstance(body, dict):
             return _err(400, "bad json")
+        if item == "preset-standard":
+            if "default_enabled" in body and not bool(body.get("default_enabled")):
+                return _err(400, "默认主助手常驻开启，不可取消默认启用")
+            if "visibility_mode" in body and str(body.get("visibility_mode")).strip().lower() not in ("public", "all"):
+                return _err(400, "默认主助手须保持全员公开可见")
         try:
             updated = catalog.update_acl(
                 item,
@@ -4734,6 +5058,8 @@ def register_catalog_routes(
     app.add_api_route(prefix + "/api/admin/catalog/visual", admin_visual_save_catalog, methods=["POST"])
     app.add_api_route(prefix + "/api/admin/catalog/test-mcp", admin_test_mcp_connector, methods=["POST"])
     app.add_api_route(prefix + "/api/admin/apps/{service_name}/logs", admin_managed_app_logs, methods=["GET"])
+    app.add_api_route(prefix + "/api/admin/apps/{service_name}/runtime-config", admin_get_app_runtime_config, methods=["GET"])
+    app.add_api_route(prefix + "/api/admin/apps/{service_name}/runtime-config", admin_put_app_runtime_config, methods=["PUT"])
     app.add_api_route(prefix + "/api/admin/catalog/{item:path}/media", admin_upload_catalog_media, methods=["POST"])
     app.add_api_route(prefix + "/api/admin/catalog/{item:path}", admin_patch_catalog, methods=["PATCH"])
     app.add_api_route(prefix + "/api/admin/catalog/{name_arg:path}", admin_unpublish_catalog, methods=["DELETE"])

@@ -43,6 +43,11 @@ from app.foundation import (
     parse_raw_json_col,
 )
 from app.isc_soap import MAX_SOAP_BODY_BYTES, build_soap_response, parse_soap_request
+from app.model_orchestrator import (
+    build_public_chat_model_tiers,
+    load_dynamic_tier_defs,
+    load_system_one_router_config,
+)
 
 logger = logging.getLogger("dsh.platform.foundation_http")
 
@@ -215,6 +220,29 @@ def _find_tls_ca_file() -> Path | None:
     return None
 
 
+_DEFAULT_PUBLIC_SEED_TIERS = [
+    {"id": "dsh-fast", "name": "渝电小信 · 极速模式", "fallbackTier": "dsh-default", "contextWindow": 128000},
+    {"id": "dsh-default", "name": "渝电小信 · 思考模式", "default": "intranet-chat", "contextWindow": 200000},
+    {"id": "dsh-vl", "name": "渝电小信 · 多模态视觉池", "fallbackTier": "dsh-default", "contextWindow": 128000},
+]
+
+
+def _load_public_pool_map(conf: dict) -> dict[str, dict]:
+    pool: dict[str, dict] = {}
+    try:
+        env_models = json.loads(os.environ.get("LLM_MODELS") or "[]")
+    except ValueError:
+        env_models = []
+    try:
+        extra_models = json.loads(conf.get("model_pool") or "[]")
+    except ValueError:
+        extra_models = []
+    for item in list(env_models) + (extra_models if isinstance(extra_models, list) else []):
+        if isinstance(item, dict) and item.get("id"):
+            pool[str(item["id"]).strip()] = item
+    return pool
+
+
 def build_public_config_payload(engine) -> dict:
     conf = ConfigStore(engine).get_all()
     prod_name = get_product_name(engine)
@@ -224,8 +252,22 @@ def build_public_config_payload(engine) -> dict:
         quota_mb = max(64, int(conf.get("library_quota_mb") or DEFAULT_LIBRARY_QUOTA_MB))
     except (TypeError, ValueError):
         quota_mb = DEFAULT_LIBRARY_QUOTA_MB
-    ptc_default = str(conf.get("fast_mode_ptc_default") or "1").strip().lower() not in ("0", "false", "no")
-    auto_upgrade = str(conf.get("auto_thinking_upgrade") or "0").strip().lower() in ("1", "true", "yes")
+    pool_map = _load_public_pool_map(conf)
+    dyn_tiers = load_dynamic_tier_defs(
+        engine,
+        default_seed_tiers=_DEFAULT_PUBLIC_SEED_TIERS,
+        env_tiers_json=os.environ.get("DSH_MODEL_TIERS") or "[]",
+        default_env_model=(os.environ.get("DSH_DEFAULT_MODEL") or "dsh-fast").strip() or "dsh-fast",
+        pool_map=pool_map,
+    )
+    default_model_id, chat_model_tiers, all_enabled_tier_ids = build_public_chat_model_tiers(dyn_tiers)
+    s1_router = load_system_one_router_config(engine, dyn_tiers)
+    fast_tier = next((t for t in dyn_tiers if t.get("id") == "dsh-fast"), None)
+    if fast_tier is not None and "fast_mode_ptc_default" not in conf:
+        ptc_default = bool(fast_tier.get("ptc_enabled", True))
+    else:
+        ptc_default = str(conf.get("fast_mode_ptc_default") or "1").strip().lower() not in ("0", "false", "no")
+    auto_upgrade = bool(s1_router.get("enabled"))
     tls_ca_available = _find_tls_ca_file() is not None
     data = {
         "product_name": prod_name,
@@ -234,6 +276,10 @@ def build_public_config_payload(engine) -> dict:
         "library_quota_mb": quota_mb,
         "fast_mode_ptc_default": ptc_default,
         "auto_thinking_upgrade": auto_upgrade,
+        "system_one_enabled": auto_upgrade,
+        "default_model": default_model_id,
+        "chat_model_tiers": chat_model_tiers,
+        "all_enabled_model_tier_ids": all_enabled_tier_ids,
         "tls_ca_available": tls_ca_available,
         "root_ca_url": "/services/platform/api/public/root-ca.crt" if tls_ca_available else "",
     }

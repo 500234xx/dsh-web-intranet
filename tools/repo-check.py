@@ -647,9 +647,9 @@ def check_r5_plugins_manifest_sync(root: Path) -> list[str]:
             else:
                 seen_commands[cmd_name] = pid
 
-    if len(enabled_ids) != 10 or len(disabled_ids) != 4:
+    if len(enabled_ids) != 8 or len(disabled_ids) != 6:
         errors.append(
-            "deploy/plugins-manifest.json: default_enabled 分布应为 10 true / 4 false，"
+            "deploy/plugins-manifest.json: default_enabled 分布应为 8 true / 6 false，"
             f"当前 {len(enabled_ids)} true / {len(disabled_ids)} false"
         )
 

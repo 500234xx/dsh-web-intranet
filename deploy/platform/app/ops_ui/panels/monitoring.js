@@ -6,6 +6,7 @@ import {
   confirmModal,
   esc,
   fmtDateTime,
+  helpTip,
   openModal,
   syncSubTabHash,
   toast,
@@ -126,9 +127,9 @@ async function renderFeedbackTickets(view, toolsEl) {
   view.innerHTML = `
     <section class="ops-card" style="display:flex;flex-direction:column;gap:14px;">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
-        <div>
-          <span class="q-section-title">用户问题反馈工单${fbRes.ok ? ` (${tickets.length})` : ''}</span>
-          <span class="q-subtle" style="margin-left:8px;">员工一键附带会话编号提单后，可在此直接跳转原生只读轨迹巡检并回复处理结果</span>
+        <div style="display:flex;align-items:center;gap:4px;">
+          <span class="q-section-title">问题反馈工单${fbRes.ok ? ` (${tickets.length})` : ''}</span>
+          ${helpTip('员工一键附带会话编号提单后，可在此直接打开对应会话的只读原生轨迹排查原因并回复处理结果。')}
         </div>
         <div class="q-seg" role="group">
           <button type="button" class="q-seg__item" aria-pressed="${feedbackStatusFilter === ''}" data-fb-st="">全部</button>
@@ -554,29 +555,29 @@ export async function renderMonitoring(view, toolsEl, opts = {}) {
   }
 
   const monGuides = {
-    feedback: '集中受理员工提交的问题反馈，支持直接回复处理进展，并可一键新标签页打开对应会话的只读原生轨迹定位原因。',
-    logs: '免登录服务器 SSH，在线查看平台核心服务、外部托管应用与个人工作台容器的实时运行日志及健康诊断。',
+    feedback: '集中受理员工提交的问题反馈，支持回复处理进展并一键新标签页查看只读原生轨迹。',
+    logs: '免登录服务器终端，在线查看平台核心服务、托管应用与个人工作台容器的实时日志及健康诊断。',
     security: '统一管理个人容器出站网络围栏策略（默认放行配黑名单 / 严格白名单零秒热切）并支持实时拨测域名连通性。',
-    audit: '全量记录管理员操作、模型变更与智能体关键行为审计流水，支持 CSV 导出与受控浏览器红框关键帧只读巡检。',
+    audit: '全量记录管理员操作、模型变更与智能体行为审计流水，支持导出 CSV 与红框关键帧只读巡检。',
   };
 
   view.innerHTML = `
-    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
       <div class="q-seg" role="group" aria-label="运维监控分栏" id="ops-monitoring-seg">
         <button type="button" class="q-seg__item" aria-pressed="${activeSection === 'feedback'}" data-mon-sec="feedback">
-          用户反馈工单
+          问题反馈
         </button>
         <button type="button" class="q-seg__item" aria-pressed="${activeSection === 'logs'}" data-mon-sec="logs">
-          容器运行日志与诊断
+          诊断与日志
         </button>
         <button type="button" class="q-seg__item" aria-pressed="${activeSection === 'security'}" data-mon-sec="security">
-          安全围栏策略
+          联网控制
         </button>
         <button type="button" class="q-seg__item" aria-pressed="${activeSection === 'audit'}" data-mon-sec="audit">
-          统一运行与审计日志
+          操作审计
         </button>
       </div>
-      <span class="q-subtle" id="ops-monitoring-guide">${esc(monGuides[activeSection] || '')}</span>
+      <span id="ops-monitoring-guide">${helpTip(monGuides[activeSection] || '')}</span>
     </div>
     <div id="ops-monitoring-subview" style="display:flex;flex-direction:column;gap:20px;"></div>
   `;
@@ -588,7 +589,7 @@ export async function renderMonitoring(view, toolsEl, opts = {}) {
     view.querySelectorAll('[data-mon-sec]').forEach((b) => {
       b.setAttribute('aria-pressed', b.getAttribute('data-mon-sec') === activeSection ? 'true' : 'false');
     });
-    if (guideEl) guideEl.textContent = monGuides[activeSection] || '';
+    if (guideEl) guideEl.innerHTML = helpTip(monGuides[activeSection] || '');
     if (!subView) return;
     const subPanel = document.createElement('div');
     subPanel.style.display = 'contents';

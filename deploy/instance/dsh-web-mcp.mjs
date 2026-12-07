@@ -9,9 +9,15 @@ export const name = 'dsh-web-mcp'
 export const inject = ['mcpManager']
 
 const OPEN_GATEWAY_PORT = Number(process.env.DSH_OPEN_LOOPBACK_PORT || 18935)
+const OPEN_GATEWAY_TIMEOUT_MS = Number(process.env.DSH_OPEN_LOOPBACK_TIMEOUT_MS || 300_000)
 
 function startOpenGatewayLoopback(baseUrl, token, logger) {
-    if (globalThis.__dshOpenGatewayLoopbackServer) return
+    if (globalThis.__dshOpenGatewayLoopbackServer) {
+        return Promise.resolve(globalThis.__dshOpenGatewayLoopbackServer)
+    }
+    if (globalThis.__dshOpenGatewayLoopbackPromise) {
+        return globalThis.__dshOpenGatewayLoopbackPromise
+    }
     const targetOrigin = new URL(baseUrl)
     const client = targetOrigin.protocol === 'https:' ? https : http
 
@@ -22,9 +28,13 @@ function startOpenGatewayLoopback(baseUrl, token, logger) {
             res.end(JSON.stringify({ error: 'loopback proxy only permits /api/open/v1/*' }))
             return
         }
+        req.socket?.setNoDelay?.(true)
+        res.socket?.setNoDelay?.(true)
+
         const fwdHeaders = { ...req.headers }
         delete fwdHeaders.cookie
         delete fwdHeaders['x-api-key']
+        delete fwdHeaders.connection
         fwdHeaders.host = targetOrigin.host
         fwdHeaders.authorization = `token ${token}`
 
@@ -36,13 +46,45 @@ function startOpenGatewayLoopback(baseUrl, token, logger) {
                 method: req.method,
                 path: rawUrl,
                 headers: fwdHeaders,
-                timeout: 120_000,
+                timeout: OPEN_GATEWAY_TIMEOUT_MS,
             },
             (upstreamRes) => {
-                res.writeHead(upstreamRes.statusCode || 502, upstreamRes.headers)
-                upstreamRes.pipe(res)
+                upstreamRes.socket?.setNoDelay?.(true)
+                const outHeaders = {}
+                for (const [k, v] of Object.entries(upstreamRes.headers || {})) {
+                    if (v === undefined) continue
+                    const lk = k.toLowerCase()
+                    if (lk === 'connection' || lk === 'transfer-encoding' || lk === 'keep-alive') {
+                        continue
+                    }
+                    outHeaders[k] = v
+                }
+                const ct = String(outHeaders['content-type'] || '').toLowerCase()
+                if (ct.includes('text/event-stream')) {
+                    outHeaders['cache-control'] = outHeaders['cache-control'] || 'no-cache, no-transform'
+                    outHeaders['x-accel-buffering'] = 'no'
+                    delete outHeaders['content-length']
+                }
+                res.writeHead(upstreamRes.statusCode || 502, outHeaders)
+                res.flushHeaders?.()
+                upstreamRes.on('data', (chunk) => {
+                    if (!res.writableEnded && !res.destroyed) {
+                        res.write(chunk)
+                    }
+                })
+                upstreamRes.on('end', () => {
+                    if (!res.writableEnded && !res.destroyed) {
+                        res.end()
+                    }
+                })
+                upstreamRes.on('error', () => {
+                    if (!res.destroyed) res.destroy()
+                })
             },
         )
+        upstreamReq.on('socket', (sock) => {
+            sock.setNoDelay?.(true)
+        })
         upstreamReq.on('timeout', () => {
             upstreamReq.destroy(new Error('upstream open gateway timeout'))
         })
@@ -50,26 +92,54 @@ function startOpenGatewayLoopback(baseUrl, token, logger) {
             if (!res.headersSent) {
                 res.writeHead(502, { 'content-type': 'application/json; charset=utf-8' })
                 res.end(JSON.stringify({ error: `open gateway unreachable: ${err.message}` }))
-            } else {
+            } else if (!res.destroyed) {
                 res.destroy()
             }
+        })
+        res.on('close', () => {
+            if (!res.writableEnded && !upstreamReq.destroyed) {
+                upstreamReq.destroy()
+            }
+        })
+        req.on('error', () => {
+            if (!upstreamReq.destroyed) upstreamReq.destroy()
         })
         req.pipe(upstreamReq)
     })
 
-    server.on('error', (err) => {
-        logger?.warn?.(`dsh-web-mcp: open gateway loopback port ${OPEN_GATEWAY_PORT} skipped: ${err.message}`)
+    server.requestTimeout = 0
+    server.headersTimeout = Math.max(OPEN_GATEWAY_TIMEOUT_MS + 5_000, 305_000)
+    server.keepAliveTimeout = 65_000
+
+    const ready = new Promise((resolveReady) => {
+        const onListenError = (err) => {
+            globalThis.__dshOpenGatewayLoopbackPromise = null
+            if (err && err.code === 'EADDRINUSE') {
+                logger?.info?.(`dsh-web-mcp: open gateway loopback port ${OPEN_GATEWAY_PORT} already bound`)
+            } else {
+                logger?.warn?.(`dsh-web-mcp: open gateway loopback port ${OPEN_GATEWAY_PORT} skipped: ${err?.message || err}`)
+            }
+            resolveReady(null)
+        }
+        server.once('error', onListenError)
+        server.listen(OPEN_GATEWAY_PORT, '127.0.0.1', () => {
+            server.off('error', onListenError)
+            server.on('error', (runtimeErr) => {
+                logger?.warn?.(`dsh-web-mcp: open gateway loopback error: ${runtimeErr?.message || runtimeErr}`)
+            })
+            globalThis.__dshOpenGatewayLoopbackServer = server
+            resolveReady(server)
+        })
+        server.unref()
     })
-    server.listen(OPEN_GATEWAY_PORT, '127.0.0.1', () => {
-        globalThis.__dshOpenGatewayLoopbackServer = server
-    })
-    server.unref()
+    globalThis.__dshOpenGatewayLoopbackPromise = ready
+    return ready
 }
 
 export async function apply(ctx) {
     const base = (process.env.DSH_PLATFORM_URL || 'http://platform:8000').replace(/\/+$/, '')
     const token = readHostHubToken()
-    startOpenGatewayLoopback(base, token, ctx.logger)
+    await startOpenGatewayLoopback(base, token, ctx.logger)
     const manager = ctx.mcpManager
     manager.register('platform', {
         transport: 'streamable-http',

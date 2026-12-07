@@ -829,3 +829,80 @@ html, body {
     grid-template-columns: minmax(0, 1fr) !important;
   }
 }
+
+/* 渐进式披露 ? 说明气泡（悬停/点击显示，替代页内长句摊开） */
+.ops-help-tip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  margin-left: 5px;
+  border-radius: var(--q-r-pill);
+  border: 1px solid var(--q-line-strong);
+  background: var(--q-surface-1);
+  color: var(--q-text-3);
+  font-family: var(--q-font-sans);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  vertical-align: middle;
+  transition: color 120ms ease, border-color 120ms ease, background-color 120ms ease;
+}
+.ops-help-tip:hover,
+.ops-help-tip:focus-visible,
+.ops-help-tip[aria-expanded="true"] {
+  color: var(--q-brand);
+  border-color: var(--q-brand);
+  background: var(--q-brand-subtle);
+  outline: none;
+}
+.ops-help-popover {
+  position: fixed;
+  z-index: 1500;
+  max-width: 340px;
+  padding: 10px 12px;
+  border-radius: var(--q-r-md);
+  border: 1px solid var(--q-line-strong);
+  background: var(--q-surface-0);
+  box-shadow: var(--q-shadow-elevated);
+  color: var(--q-text-2);
+  font-size: 12.5px;
+  line-height: 1.55;
+  word-break: break-word;
+}
+
+/* 结构化可编辑表格与离线 API 调试台 iframe */
+.ops-struct-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.ops-struct-table-wrap {
+  border: 1px solid var(--q-line);
+  border-radius: var(--q-r-md);
+  background: var(--q-surface-0);
+  overflow-x: auto;
+}
+.ops-struct-table th,
+.ops-struct-table td {
+  padding: 6px 8px;
+  vertical-align: middle;
+}
+.ops-struct-table .q-input {
+  height: 30px;
+  font-size: 12.5px;
+  padding: 0 9px;
+}
+.ops-api-frame {
+  display: block;
+  width: 100%;
+  height: calc(100vh - 156px);
+  min-height: 520px;
+  border: 1px solid var(--q-line);
+  border-radius: var(--q-r-md);
+  background: var(--q-canvas);
+}

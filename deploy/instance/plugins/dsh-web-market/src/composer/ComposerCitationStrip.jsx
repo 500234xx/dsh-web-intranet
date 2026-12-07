@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Icon, Tag } from '@dsh-web/ui';
+import { Icon } from '@dsh-web/ui';
 import { useRuntimeRoster } from '../runtimeBus.js';
 import {
   getSessionEquipment,
@@ -8,19 +8,44 @@ import {
   subscribeSessionEquipment,
   syncEquipmentToHost,
 } from './citationBus.js';
+import { cleanToolTitle, matchSceneFromSkills } from './EquipmentBar.jsx';
 
-function cleanConnectorTitle(m) {
-  if (!m) return '扩展工具';
-  if (m.id === 'browser') return '网页操作';
-  if (m.id === 'platform') return '个人资料库检索';
-  return String(m.title || m.id).trim();
-}
+const HIDDEN_CORE_SKILLS = new Set([
+  'office',
+  'office-docx',
+  'office-xlsx',
+  'office-pptx',
+  'office-pdf',
+  'skill-platform-help',
+]);
 
 function resolveCitationIcon(c) {
   if (!c) return 'book';
   if (c.scope === 'all' || c.id === '__library_all__') return 'layers';
   if (c.scope === 'folder' || String(c.id || '').startsWith('__folder__:')) return 'folder';
   return 'book';
+}
+
+function CitePill({ icon, kind, onRemove, children }) {
+  return (
+    <span className="q-cite-chip" data-kind={kind}>
+      {icon ? <Icon name={icon} size={13} /> : null}
+      <span className="q-cite-chip__text">{children}</span>
+      {onRemove ? (
+        <button
+          type="button"
+          className="q-cite-chip__rm"
+          aria-label="移除"
+          onClick={(e) => {
+            e.stopPropagation();
+            onRemove();
+          }}
+        >
+          <Icon name="x" size={11} />
+        </button>
+      ) : null}
+    </span>
+  );
 }
 
 export function ComposerCitationStrip({ sessionId }) {
@@ -53,13 +78,29 @@ export function ComposerCitationStrip({ sessionId }) {
 
   const toolTitleMap = useMemo(() => {
     const map = new Map();
-    for (const m of nonBrowserTools) map.set(m.id, cleanConnectorTitle(m));
+    for (const m of nonBrowserTools) map.set(m.id, cleanToolTitle(m, '扩展工具'));
     return map;
   }, [nonBrowserTools]);
 
-  const activeNonBrowserMcps = equip.mcps.filter((id) => id !== 'browser');
+  const activeScene = useMemo(() => matchSceneFromSkills(equip.skills), [equip.skills]);
+
+  const hiddenSkillIds = useMemo(
+    () => new Set([...HIDDEN_CORE_SKILLS, ...((activeScene && activeScene.skills) || [])]),
+    [activeScene],
+  );
+
+  const visibleSkills = useMemo(
+    () => equip.skills.filter((sid) => sid && !hiddenSkillIds.has(sid)),
+    [equip.skills, hiddenSkillIds],
+  );
+
+  const activeNonBrowserMcps = useMemo(
+    () => equip.mcps.filter((id) => id && id !== 'browser' && id !== 'platform'),
+    [equip.mcps],
+  );
+
   const totalCount =
-    equip.citations.length + equip.skills.length + activeNonBrowserMcps.length;
+    equip.citations.length + visibleSkills.length + activeNonBrowserMcps.length;
 
   if (totalCount === 0) return null;
 
@@ -89,10 +130,14 @@ export function ComposerCitationStrip({ sessionId }) {
 
   const clearAll = () => {
     const cur = getSessionEquipment(sessionKey);
+    const preservedSceneSkills =
+      activeScene && Array.isArray(activeScene.skills)
+        ? cur.skills.filter((sid) => activeScene.skills.includes(sid))
+        : [];
     syncEquipmentToHost(sessionKey, {
       ...cur,
       citations: [],
-      skills: [],
+      skills: preservedSceneSkills,
       mcps: cur.mcps.filter((x) => x === 'browser'),
     });
   };
@@ -103,9 +148,9 @@ export function ComposerCitationStrip({ sessionId }) {
   const labelText =
     equip.citations.length > 0
       ? hasScopeCitation
-        ? '问答范围：'
-        : '当前引用：'
-      : '当前已启用：';
+        ? '问答范围'
+        : '引用'
+      : '已启用';
 
   return (
     <div
@@ -115,42 +160,42 @@ export function ComposerCitationStrip({ sessionId }) {
       aria-label="当前会话问答范围与能力"
     >
       <span className="q-cite-strip__label">
-        <Icon name={equip.citations.length > 0 ? 'book' : 'layers'} size={14} />
+        <Icon name={equip.citations.length > 0 ? 'book' : 'layers'} size={13} />
         <span>{labelText}</span>
       </span>
 
       <div className="q-cite-strip__items">
         {equip.citations.map((c) => (
-          <Tag
+          <CitePill
             key={`cite-${c.id}`}
             icon={resolveCitationIcon(c)}
-            className="q-cite-chip"
+            kind="citation"
             onRemove={() => removeCitation(c.id)}
           >
             {c.title}
-          </Tag>
+          </CitePill>
         ))}
 
-        {equip.skills.map((sid) => (
-          <Tag
+        {visibleSkills.map((sid) => (
+          <CitePill
             key={`skill-${sid}`}
             icon="layers"
-            className="q-cite-chip"
+            kind="skill"
             onRemove={() => removeSkill(sid)}
           >
             {skillTitleMap.get(sid) || sid}
-          </Tag>
+          </CitePill>
         ))}
 
         {activeNonBrowserMcps.map((mid) => (
-          <Tag
+          <CitePill
             key={`tool-${mid}`}
             icon="plug"
-            className="q-cite-chip"
+            kind="tool"
             onRemove={() => removeConnector(mid)}
           >
             {toolTitleMap.get(mid) || mid}
-          </Tag>
+          </CitePill>
         ))}
       </div>
 

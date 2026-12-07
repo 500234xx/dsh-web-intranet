@@ -5,6 +5,7 @@ import {
   api,
   auditActorLabel,
   auditTargetLabel,
+  bindLiveSearchInput,
   buildCatalogTitleMap,
   closeModal,
   confirmModal,
@@ -272,8 +273,8 @@ export async function renderAudit(view, toolsEl) {
         <select class="q-input" name="action" id="aud-action-select" style="width:186px;${subTab === 'sessions' ? 'display:none;' : ''}">
           ${ACTION_FILTER_OPTIONS.map((opt) => `<option value="${esc(opt.value)}">${esc(opt.label)}</option>`).join('')}
         </select>
-        <input class="q-input" name="actor" placeholder="按成员账号筛选…" style="width:156px;" />
-        <input class="q-input" name="q" placeholder="搜索姓名、单位、部门、提问摘要、网址或会话标识（支持空格多词）…" style="flex:1 1 280px;max-width:440px;" />
+        <input class="q-input" name="actor" id="aud-actor-inp" placeholder="按成员账号筛选…" style="width:156px;" />
+        <input class="q-input" name="q" id="aud-q-inp" placeholder="搜索姓名、单位、部门、提问摘要、网址或会话标识…" style="flex:1 1 280px;max-width:440px;" />
         <button type="submit" class="q-btn q-btn--primary q-btn--md">查询</button>
         <button type="reset" class="q-btn q-btn--ghost q-btn--md" id="aud-reset-btn">重置</button>
       </div>
@@ -441,6 +442,8 @@ export async function renderAudit(view, toolsEl) {
     e.preventDefault();
     void runQuery();
   };
+  bindLiveSearchInput(view.querySelector('#aud-actor-inp'), () => void runQuery(), { debounceMs: 220 });
+  bindLiveSearchInput(view.querySelector('#aud-q-inp'), () => void runQuery(), { debounceMs: 220 });
   view.querySelector('#aud-reset-btn').onclick = () => setTimeout(runQuery, 0);
   view.querySelector('#aud-export-csv').onclick = () => {
     const p = buildParams();

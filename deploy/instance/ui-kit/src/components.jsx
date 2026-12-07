@@ -185,22 +185,115 @@ export function Field({ label, helpTip, hint, error, required = false, className
   );
 }
 
-function HelpTip({ text }) {
-  const [open, setOpen] = useState(false);
-  if (!text) return null;
+export function HelpTip({ text, children, label = '查看说明', className = '', testId }) {
+  const content = children ?? text;
+  const [hoverOpen, setHoverOpen] = useState(false);
+  const [pinned, setPinned] = useState(false);
+  const [posStyle, setPosStyle] = useState(null);
+  const btnRef = useRef(null);
+  const popRef = useRef(null);
+  const open = Boolean(hoverOpen || pinned);
+
+  useEffect(() => {
+    if (!open || typeof window === 'undefined') return undefined;
+    const syncPos = () => {
+      const el = btnRef.current;
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      const vw = window.innerWidth || 1280;
+      const vh = window.innerHeight || 800;
+      const openUp = r.top > 140 && (vh - r.bottom < 160 || r.top >= vh - r.bottom);
+      const centerX = r.left + r.width / 2;
+      const next = {};
+      if (openUp) {
+        next.bottom = `${Math.max(8, vh - r.top + 8)}px`;
+      } else {
+        next.top = `${Math.min(vh - 36, r.bottom + 8)}px`;
+      }
+      if (centerX < 164) {
+        next.left = `${Math.max(12, r.left)}px`;
+      } else if (vw - centerX < 164) {
+        next.right = `${Math.max(12, vw - r.right)}px`;
+      } else {
+        next.left = `${centerX}px`;
+        next.transform = 'translateX(-50%)';
+      }
+      setPosStyle(next);
+    };
+    syncPos();
+    window.addEventListener('scroll', syncPos, true);
+    window.addEventListener('resize', syncPos);
+    const onDocDown = (ev) => {
+      const t = ev.target;
+      if (btnRef.current && btnRef.current.contains(t)) return;
+      if (popRef.current && popRef.current.contains(t)) return;
+      setPinned(false);
+      setHoverOpen(false);
+    };
+    const onKey = (ev) => {
+      if (ev.key === 'Escape') {
+        setPinned(false);
+        setHoverOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('scroll', syncPos, true);
+      window.removeEventListener('resize', syncPos);
+      document.removeEventListener('mousedown', onDocDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  if (!content) return null;
+  const ariaText = typeof text === 'string' && text.trim() ? text.trim() : label;
   return (
-    <span
-      className="q-helptip"
-      tabIndex={0}
-      onMouseEnter={() => setOpen(true)}
-      onMouseLeave={() => setOpen(false)}
-      onFocus={() => setOpen(true)}
-      onBlur={() => setOpen(false)}
-      aria-label={text}
-    >
-      <Icon name="help" size={15} />
-      {open ? <span className="q-helptip__pop" role="tooltip">{text}</span> : null}
-    </span>
+    <>
+      <button
+        ref={btnRef}
+        type="button"
+        className={`q-helptip ${className}`.trim()}
+        aria-label={ariaText}
+        aria-expanded={open ? 'true' : 'false'}
+        data-testid={testId}
+        onMouseEnter={() => setHoverOpen(true)}
+        onMouseLeave={() => {
+          if (!pinned) setHoverOpen(false);
+        }}
+        onFocus={() => setHoverOpen(true)}
+        onBlur={() => {
+          if (!pinned) setHoverOpen(false);
+        }}
+        onClick={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setPinned((prev) => {
+            const next = !prev;
+            if (!next) setHoverOpen(false);
+            return next;
+          });
+        }}
+      >
+        <Icon name="helpCircle" size={14} />
+      </button>
+      {open && posStyle ? (
+        <Portal>
+          <div
+            ref={popRef}
+            className="q-helptip__pop"
+            role="tooltip"
+            style={posStyle}
+            onMouseEnter={() => setHoverOpen(true)}
+            onMouseLeave={() => {
+              if (!pinned) setHoverOpen(false);
+            }}
+          >
+            {content}
+          </div>
+        </Portal>
+      ) : null}
+    </>
   );
 }
 

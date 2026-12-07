@@ -61,41 +61,109 @@ export function sanitizeEmployeeFolderName(rawName) {
   return cleaned || '通用助手'
 }
 
-function buildStandardMeta() {
+export const DEFAULT_STANDARD_SKILLS = [
+  'skill-platform-help',
+  'skill-sgcc-writing',
+  'skill-sgcc-word',
+  'skill-sgcc-pptx',
+  'skill-excel-reconcile',
+  'skill-pdf-toolkit',
+  'sgcc-intranet-mail',
+  'skill-sgcc-isc-jump',
+  'skill-audio-minutes',
+  'skill-chart-report',
+  'skill-multimodal-studio',
+]
+
+export const DEFAULT_STANDARD_MCPS = [
+  'platform',
+  'mcp-pdf',
+  'mcp-sqlite',
+  'mcp-fetch',
+  'mcp-time',
+]
+
+export const DEFAULT_STANDARD_STARTERS = [
+  '写一封催进度也不显生硬的工作邮件',
+  '帮我写一份不记流水账的周报范例',
+  '帮我整理一份结构清晰的项目会议纪要',
+  '把零散资料提炼成一看就懂的要点汇报',
+]
+
+function normalizeCapabilityIdList(list, fallbackList, mandatoryFirst = '') {
+  const src = Array.isArray(list) ? list : fallbackList
+  const seen = new Set()
+  const out = []
+  if (mandatoryFirst) {
+    seen.add(mandatoryFirst)
+    out.push(mandatoryFirst)
+  }
+  for (const raw of src || []) {
+    const id = String(raw || '').trim()
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    out.push(id)
+  }
+  return out
+}
+
+function buildStandardMeta(overrides = {}) {
+  const skills = normalizeCapabilityIdList(
+    overrides?.skills,
+    DEFAULT_STANDARD_SKILLS,
+    'skill-platform-help',
+  )
+  const mcps = normalizeCapabilityIdList(
+    overrides?.mcps,
+    DEFAULT_STANDARD_MCPS,
+    'platform',
+  )
+  const title = String(overrides?.title || '').trim() || '通用助手'
+  const glyph =
+    String(overrides?.avatarChar || overrides?.avatar || '')
+      .trim()
+      .slice(0, 1) || '通'
+  const roleTitle =
+    String(overrides?.roleTitle || '').trim() || '日常办公问答、材料成稿、表格核验与综合协作'
+  const description =
+    String(overrides?.description || '').trim() ||
+    '平台默认全能底座助手：内置材料写作与 Word/PPT/图表确定性生成、Excel 双表对账、PDF 抽表精读、语音纪要整理、内网邮件处理与受控网页查询。'
+  const welcomePrompt =
+    String(overrides?.welcomePrompt || overrides?.description || '').trim() ||
+    '您好，我是通用助手，可直接协助您起草通知与汇报（.docx / .pptx）、对比核验表格数据（.xlsx）、提取 PDF 表格、整理语音会议纪要、收发内网邮件、检索个人资料库或打开网页查询资料。'
+  const customPrompt =
+    typeof overrides?.systemPrompt === 'string' && overrides.systemPrompt.trim()
+      ? overrides.systemPrompt.trim()
+      : typeof overrides?.prompt === 'string' && overrides.prompt.trim()
+        ? overrides.prompt.trim()
+        : ''
+  const systemPrompt =
+    customPrompt ||
+    '负责协助员工处理日常办公问答、材料与通知汇报起草（遵循 skill-sgcc-writing 反套话规范并按需联动 skill-sgcc-word / skill-sgcc-pptx / skill-chart-report 输出标准成稿）、Excel 双表对账（skill-excel-reconcile）、PDF 抽表与分页精读（skill-pdf-toolkit / mcp-pdf）、语音对话与会议纪要整理（skill-audio-minutes）、内网邮箱处理（sgcc-intranet-mail）、个人资料库知识检索、平台功能使用答疑及受控网页信息查询；回答准确务实、条理清晰，默认使用规范简体中文。'
+  const customStarters = Array.isArray(overrides?.starterPrompts)
+    ? overrides.starterPrompts.map((s) => String(s || '').trim()).filter(Boolean)
+    : []
   return {
     presetId: 'standard',
-    title: '通用助手',
-    avatar: '通',
-    avatarChar: '通',
-    roleTitle: '日常办公问答、材料成稿、表格核验与综合协作',
-    description:
-      '平台默认全能底座助手：内置材料写作与 Word/PPT/图表确定性生成、Excel 双表对账、PDF 抽表精读、语音纪要整理、内网邮件处理与受控网页查询。',
-    welcomePrompt:
-      '您好，我是通用助手，可直接协助您起草通知与汇报（.docx / .pptx）、对比核验表格数据（.xlsx）、提取 PDF 表格、整理语音会议纪要、收发内网邮件、检索个人资料库或打开网页查询资料。',
-    systemPrompt:
-      '负责协助员工处理日常办公问答、材料与通知汇报起草（遵循 skill-sgcc-writing 反套话规范并按需联动 skill-sgcc-word / skill-sgcc-pptx / skill-chart-report 输出标准成稿）、Excel 双表对账（skill-excel-reconcile）、PDF 抽表与分页精读（skill-pdf-toolkit / mcp-pdf）、语音对话与会议纪要整理（skill-audio-minutes）、内网邮箱处理（sgcc-intranet-mail）、个人资料库知识检索、平台功能使用答疑及受控网页信息查询；回答准确务实、条理清晰，默认使用规范简体中文。',
-    starterPrompts: [
-      '起草一份关于做好迎峰度冬办公与机房用电安全检查的通知，按标准主体版式直接生成 .docx 文档',
-      '对比我上传的新旧两份预算执行表，导出高亮标注差异的 .xlsx 对账结果并生成统计图',
-      '查看我内网邮箱最新未读通知，或把专题工作进展整理成 8 页 16:9 汇报 PPT',
-    ],
-    skills: [
-      'skill-platform-help',
-      'skill-sgcc-writing',
-      'skill-sgcc-word',
-      'skill-sgcc-pptx',
-      'skill-excel-reconcile',
-      'skill-pdf-toolkit',
-      'sgcc-intranet-mail',
-      'skill-sgcc-isc-jump',
-      'skill-audio-minutes',
-      'skill-chart-report',
-      'skill-multimodal-studio',
-    ],
-    mcps: ['platform', 'mcp-pdf', 'mcp-sqlite', 'mcp-fetch', 'mcp-time'],
-    playwright: false,
+    item: String(overrides?.item || 'preset-standard').trim() || 'preset-standard',
+    title,
+    avatar: glyph,
+    avatarChar: glyph,
+    roleTitle,
+    description,
+    welcomePrompt,
+    systemPrompt,
+    starterPrompts: customStarters.length > 0 ? customStarters : [...DEFAULT_STANDARD_STARTERS],
+    skills,
+    mcps,
+    playwright: typeof overrides?.playwright === 'boolean' ? overrides.playwright : false,
+    ptcEnabled: Boolean(overrides?.ptcEnabled ?? overrides?.ptc_enabled),
+    systemAgent: true,
     source: 'system',
-    order: 1,
+    order:
+      typeof overrides?.order === 'number' && Number.isFinite(overrides.order)
+        ? overrides.order
+        : 1,
   }
 }
 
@@ -131,7 +199,7 @@ function buildEmployeePromptPrefix(meta) {
   }
   if (Array.isArray(meta.mcps) && meta.mcps.length > 0) {
     lines.push(
-      `【已绑定扩展工具连接器】：${meta.mcps.join('、')}。当用户要求在本人资料库检索历史文档或制度依据时，直接调用个人资料库检索与读取工具（library_search_chunks / library_read_document）。`,
+      `【已绑定服务连接器】：${meta.mcps.join('、')}。当用户要求在本人资料库检索历史文档或制度依据时，直接调用个人资料库检索与读取工具（library_search_chunks / library_read_document）。`,
     )
   }
   if (meta.playwright) {
@@ -290,12 +358,26 @@ export class PresetHotManager {
     this._standardUnreg = null
     this._standardPtcUnreg = null
     this._standardSyncedKey = ''
+    this._standardCapabilities = null
     this._cordisSanitized = false
     this._syncChain = Promise.resolve()
   }
 
+  setStandardCapabilities(caps) {
+    if (!caps || typeof caps !== 'object') {
+      this._standardCapabilities = null
+      return
+    }
+    this._standardCapabilities = {
+      ...caps,
+      skills: Array.isArray(caps.skills) ? [...caps.skills] : undefined,
+      mcps: Array.isArray(caps.mcps) ? [...caps.mcps] : undefined,
+      starterPrompts: Array.isArray(caps.starterPrompts) ? [...caps.starterPrompts] : undefined,
+    }
+  }
+
   getRoster() {
-    const stdMeta = buildStandardMeta()
+    const stdMeta = buildStandardMeta(this._standardCapabilities || {})
     const items = [stdMeta]
     for (const m of this.rosterMeta.values()) {
       if (m.presetId !== 'standard') items.push(m)
@@ -303,7 +385,10 @@ export class PresetHotManager {
     return items.sort((a, b) => (a.order ?? 100) - (b.order ?? 100) || a.title.localeCompare(b.title, 'zh-CN'))
   }
 
-  sync(desiredMetas) {
+  sync(desiredMetas, standardCapabilities = undefined) {
+    if (standardCapabilities && typeof standardCapabilities === 'object') {
+      this.setStandardCapabilities(standardCapabilities)
+    }
     this._syncChain = this._syncChain
       .then(() => this._doSync(desiredMetas))
       .catch((err) => {
@@ -380,17 +465,31 @@ export class PresetHotManager {
       : this.ctx
     const targetRegistry = regCtx.agentPresets || registry
 
-    // 2. 将默认「通用助手（standard）」同步覆写为中文办公提示词，剥离未配置 web_search 与开发者 dsh-doc 技能
-    const stdSyncKey = this._rawStandardPlugins ? 'upstream' : 'fallback'
+    // 2. 将默认「通用助手（standard）」同步覆写为中文办公提示词，剥离未配置 web_search 与开发者 dsh-doc 技能，并在管理台配置或已启用技能/连接器集合变化时即时热重注册
+    const stdMeta = buildStandardMeta(this._standardCapabilities || {})
+    const stdSyncKey = JSON.stringify({
+      src: this._rawStandardPlugins ? 'upstream' : 'fallback',
+      prod: resolveRuntimeProductName(),
+      title: stdMeta.title,
+      roleTitle: stdMeta.roleTitle,
+      description: stdMeta.description,
+      systemPrompt: stdMeta.systemPrompt,
+      starterPrompts: stdMeta.starterPrompts,
+      playwright: stdMeta.playwright,
+      ptcEnabled: Boolean(stdMeta.ptcEnabled),
+      skills: stdMeta.skills,
+      mcps: stdMeta.mcps,
+    })
     if (this._standardSyncedKey !== stdSyncKey) {
-      const stdMeta = buildStandardMeta()
       const stdPrompt = buildEmployeePromptPrefix(stdMeta)
       const stdDef = {
         id: 'standard',
         name: stdMeta.title,
         description: stdMeta.description,
-        order: 1,
-        plugins: clonePluginsWithPersona(basePlugins, stdPrompt, { ptcEnabled: false }),
+        order: stdMeta.order ?? 1,
+        plugins: clonePluginsWithPersona(basePlugins, stdPrompt, {
+          ptcEnabled: Boolean(stdMeta.ptcEnabled),
+        }),
       }
       const stdPtcDef = {
         id: 'standard--ptc',

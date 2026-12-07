@@ -4,6 +4,7 @@ import {
   DataTable,
   DocumentSurface,
   Drawer,
+  DropdownMenu,
   Field,
   Icon,
   InlineNotice,
@@ -27,7 +28,7 @@ import {
   libraryFetch,
   normalizeRenamedTitle,
 } from './libraryStyles.js';
-import { trashNavLabel } from './libraryCopy.js';
+import { trashMoveLabel, trashNavLabel } from './libraryCopy.js';
 import { DocTable } from './list/DocTable.jsx';
 import { FolderTreeNav } from './nav/FolderTreeNav.jsx';
 import { SearchResults } from './search/SearchResults.jsx';
@@ -703,9 +704,18 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
       });
       setRenameTarget(null);
       await loadTree(true);
-      if (selectedFolder === renameTarget.relPath && res.relPath) {
-        setSelectedFolder(res.relPath);
-        ensureExpandedTo(res.relPath);
+      if (res && res.relPath) {
+        if (selectedFolder === renameTarget.relPath) {
+          setSelectedFolder(res.relPath);
+          ensureExpandedTo(res.relPath);
+        } else if (
+          renameTarget.is_folder &&
+          selectedFolder.startsWith(`${renameTarget.relPath}/`)
+        ) {
+          const nextSel = `${res.relPath}${selectedFolder.slice(renameTarget.relPath.length)}`;
+          setSelectedFolder(nextSel);
+          ensureExpandedTo(nextSel);
+        }
       }
       if (toast) toast(`已重命名为「${res.name || nextName}」`);
     } catch (err) {
@@ -743,13 +753,24 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
     if (!moveTarget) return;
     setMoveBusy(true);
     try {
-      await libraryFetch('move', {
+      const res = await libraryFetch('move', {
         method: 'POST',
         body: { fromPath: moveTarget.relPath, toDir: moveDestDir },
       });
       setMoveTarget(null);
       await loadTree(true);
-      if (moveDestDir) ensureExpandedTo(moveDestDir);
+      if (moveTarget.is_folder && res && res.relPath) {
+        if (selectedFolder === moveTarget.relPath) {
+          setSelectedFolder(res.relPath);
+          ensureExpandedTo(res.relPath);
+        } else if (selectedFolder.startsWith(`${moveTarget.relPath}/`)) {
+          const nextSel = `${res.relPath}${selectedFolder.slice(moveTarget.relPath.length)}`;
+          setSelectedFolder(nextSel);
+          ensureExpandedTo(nextSel);
+        }
+      } else if (moveDestDir) {
+        ensureExpandedTo(moveDestDir);
+      }
       if (toast) {
         toast(`已移动至「${moveDestDir || '根目录'}」`);
       }
@@ -762,9 +783,10 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
 
   const handleDeleteItem = async (item) => {
     if (!item) return;
+    const displayTitle = item.title || item.name || item.relPath;
     const ok = confirm
       ? await confirm({
-          title: `将「${item.title}」移入回收站？`,
+          title: `将「${displayTitle}」移入回收站？`,
           body: item.is_folder
             ? '移入回收站后，该文件夹及内部全部文件将保留 7 天，期间可随时一键原位恢复。'
             : '移入回收站后将保留 7 天，期间可随时一键原位恢复，到期自动清理。',
@@ -772,7 +794,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
           cancelText: '取消',
           tone: 'danger',
         })
-      : window.confirm(`确认将「${item.title}」移入回收站？`);
+      : window.confirm(`确认将「${displayTitle}」移入回收站？`);
     if (!ok) return;
 
     try {
@@ -780,8 +802,15 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
         method: 'POST',
         body: { path: item.relPath },
       });
+      if (
+        item.is_folder &&
+        selectedFolder &&
+        (selectedFolder === item.relPath || selectedFolder.startsWith(`${item.relPath}/`))
+      ) {
+        setSelectedFolder('');
+      }
       await Promise.all([loadTree(true, true), loadQuotaAndTrashSummary(true)]);
-      if (toast) toast(`已移入回收站：「${item.title}」（保留 7 天）`);
+      if (toast) toast(`已移入回收站：「${displayTitle}」（保留 7 天）`);
     } catch (err) {
       if (toast) toast(err.message || '移入回收站失败', 'danger');
     }
@@ -887,6 +916,20 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
   };
 
   const effectiveUploadFolderLabel = selectedFolder || '个人上传与笔记';
+  const currentFolderItem = useMemo(() => {
+    if (!selectedFolder) return null;
+    const found = findFolderNode(treeRoot, selectedFolder);
+    const slashIdx = selectedFolder.lastIndexOf('/');
+    const leaf = selectedFolder.slice(slashIdx + 1);
+    return {
+      ...(found || {}),
+      relPath: selectedFolder,
+      name: (found && (found.name || found.title)) || leaf,
+      title: (found && (found.title || found.name)) || leaf,
+      parentPath: slashIdx >= 0 ? selectedFolder.slice(0, slashIdx) : '',
+      is_folder: true,
+    };
+  }, [treeRoot, selectedFolder]);
 
   return (
     <div className="q-lib-shell" data-testid="dsh-library-page">
@@ -902,6 +945,9 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
         onSelectFolder={handleSelectFolder}
         onSelectTrash={handleSelectTrashView}
         onNewSubfolder={(parentRel) => openMkdirModal(parentRel)}
+        onRenameFolder={openRenameModal}
+        onMoveFolder={openMoveModal}
+        onDeleteFolder={handleDeleteItem}
       />
 
       <input
@@ -932,30 +978,65 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
               <span className="q-lib-crumb-btn is-current">{trashNavLabel}</span>
             </nav>
           ) : (
-            <nav className="q-lib-crumbs" aria-label="当前目录路径" data-testid="library-breadcrumbs">
-              <button
-                type="button"
-                className={`q-lib-crumb-btn${selectedFolder === '' ? ' is-current' : ''}`}
-                onClick={() => handleSelectFolder('')}
-              >
-                全部资料
-              </button>
-              {breadcrumbs.map((crumb, idx) => {
-                const isLast = idx === breadcrumbs.length - 1;
-                return (
-                  <React.Fragment key={crumb.relPath}>
-                    <span className="q-sep">/</span>
-                    <button
-                      type="button"
-                      className={`q-lib-crumb-btn${isLast ? ' is-current' : ''}`}
-                      onClick={() => handleSelectFolder(crumb.relPath)}
-                    >
-                      {crumb.name}
-                    </button>
-                  </React.Fragment>
-                );
-              })}
-            </nav>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', minWidth: 0 }}>
+              <nav className="q-lib-crumbs" aria-label="当前目录路径" data-testid="library-breadcrumbs">
+                <button
+                  type="button"
+                  className={`q-lib-crumb-btn${selectedFolder === '' ? ' is-current' : ''}`}
+                  onClick={() => handleSelectFolder('')}
+                >
+                  全部资料
+                </button>
+                {breadcrumbs.map((crumb, idx) => {
+                  const isLast = idx === breadcrumbs.length - 1;
+                  return (
+                    <React.Fragment key={crumb.relPath}>
+                      <span className="q-sep">/</span>
+                      <button
+                        type="button"
+                        className={`q-lib-crumb-btn${isLast ? ' is-current' : ''}`}
+                        onClick={() => handleSelectFolder(crumb.relPath)}
+                      >
+                        {crumb.name}
+                      </button>
+                    </React.Fragment>
+                  );
+                })}
+              </nav>
+              {currentFolderItem ? (
+                <DropdownMenu
+                  label={`当前目录操作 ${currentFolderItem.title}`}
+                  testId="library-current-folder-more"
+                  trigger={
+                    <Button size="sm" variant="ghost">
+                      当前目录 ⋯
+                    </Button>
+                  }
+                  items={[
+                    {
+                      key: 'rename',
+                      icon: 'pencil',
+                      label: '重命名目录',
+                      onClick: () => openRenameModal(currentFolderItem),
+                    },
+                    {
+                      key: 'move',
+                      icon: 'folder',
+                      label: '移动目录',
+                      onClick: () => openMoveModal(currentFolderItem),
+                    },
+                    { divider: true },
+                    {
+                      key: 'delete',
+                      icon: 'trash',
+                      label: trashMoveLabel,
+                      tone: 'danger',
+                      onClick: () => handleDeleteItem(currentFolderItem),
+                    },
+                  ]}
+                />
+              ) : null}
+            </div>
           )}
 
           {viewMode === 'trash' ? (

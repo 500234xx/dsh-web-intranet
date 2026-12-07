@@ -678,30 +678,61 @@ BUILTIN_GENERAL_MCPS = [
 
 
 # ---------------------------------------------------------------------------
-# 4. 底座内置扩展数字员工（通用助手由系统常驻提供，此处仅保留按需开启的扩展开发助手）
+# 4. 底座内置数字员工（「通用助手」与「扩展开发助手」均全量落库、支持 /ops 在线编辑且免重启热生效）
 # ---------------------------------------------------------------------------
+
+_DEFAULT_STANDARD_SKILLS = [row["item"] for row in BUILTIN_GENERAL_SKILLS if row.get("default_enabled", True)]
+_DEFAULT_STANDARD_MCPS = ["platform", *[row["item"] for row in BUILTIN_GENERAL_MCPS if row.get("default_enabled", True)]]
 
 BUILTIN_DIGITAL_EMPLOYEES = [
     {
+        "item": "preset-standard",
+        "preset_id": "standard",
+        "title": "通用助手",
+        "description": "面向日常综合办公的全能主助手：支持材料起草审校、Word/Excel/PPT 生成、PDF 与扫描件识别、数据分析制图、会议录音转纪要、个人资料库检索及网页受控操作。",
+        "version": "3.2.0",
+        "default_enabled": True,
+        "spec": {
+            "presetId": "standard",
+            "systemAgent": True,
+            "title": "通用助手",
+            "avatar": "通",
+            "avatarChar": "通",
+            "preset": {"avatarChar": "通"},
+            "roleTitle": "日常办公问答、材料成稿、表格核验与综合协作",
+            "systemPrompt": "",
+            "starterPrompts": [
+                "写一封催进度也不显生硬的工作邮件",
+                "帮我写一份不记流水账的周报范例",
+                "帮我整理一份结构清晰的项目会议纪要",
+                "把零散资料提炼成一看就懂的要点汇报",
+            ],
+            "skills": _DEFAULT_STANDARD_SKILLS,
+            "mcps": _DEFAULT_STANDARD_MCPS,
+            "playwright": False,
+            "order": 0,
+        },
+    },
+    {
         "item": "preset-cordis",
         "preset_id": "cordis",
-        "title": "DSH 扩展开发助手",
-        "description": "按需开启的去联网版原生扩展研发助手：内置官方 DSH 工作台插件/槽位研发文档库与渝电小信内网定制规范双知识库，辅助编写技能、工作台插件与业务应用并通过 7 项离线兼容性测试后上架至「运营管理台 → 运营管控 → 能力目录与上架审批」。",
-        "version": "3.1.0",
+        "title": "扩展开发助手",
+        "description": "按需开启的离线扩展研发助手：内置官方 DSH 工作台插件研发文档库与渝电小信内网定制规范双知识库，辅助编写技能、工作台插件与业务应用并通过 7 项离线兼容性自测。",
+        "version": "3.2.0",
         "default_enabled": False,
         "spec": {
             "presetId": "cordis",
             "nativePreset": True,
-            "title": "DSH 扩展开发助手",
+            "title": "扩展开发助手",
             "avatar": "研",
             "avatarChar": "研",
             "preset": {"avatarChar": "研"},
             "roleTitle": "扩展研发 · 原生插件、技能与场景脚手架辅助",
-            "welcomePrompt": "您好，我是 DSH 扩展开发助手（已就绪原生 DSH 插件研发文档库与渝电小信内网规范知识库，已剥离公网搜索）。可协助您设计编写技能包、功能插件或全栈业务应用，并指导通过 7 项离线兼容性检测。",
+            "welcomePrompt": "您好，我是扩展开发助手（已就绪原生 DSH 插件研发文档库与渝电小信内网规范知识库）。可协助您设计编写技能包、功能插件或全栈业务应用，并指导通过 7 项离线兼容性检测。",
             "starterPrompts": [
-                "帮我按渝电小信青衡设计规范和原生 DSH Bundle 标准生成一个左侧栏业务应用脚手架",
-                "如何在业务应用 cordis.patch.yml 中声明随包原生数字员工并调用 /api/open/v1/doc/convert 接口？",
-                "检查我工作空间里的插件工程是否符合 JupyterHub 子路径、零外网与 P-CHECK 防撞车规范",
+                "帮我按青衡设计规范和原生 DSH Bundle 标准生成一个左侧栏业务应用脚手架",
+                "如何在业务应用 cordis.patch.yml 中声明随包原生数字员工并调用开放文档转换接口？",
+                "检查我工作空间里的插件工程是否符合子路径、零外网与防撞车规范",
             ],
             "skills": ["skill-dsh-intranet-spec"],
             "mcps": ["platform"],

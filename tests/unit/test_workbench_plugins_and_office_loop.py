@@ -850,9 +850,11 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
     bob_brw = {"x-test-user": "bob", "x-test-source": "browser"}
     adm_brw = {"x-test-user": "admin", "x-test-source": "browser"}
 
-    # 1. 验证内置数字员工（仅 1 名按需开启扩展研发助手）、4 款官方开源本地 MCP、12 项内置通用技能
-    assert len(BUILTIN_DIGITAL_EMPLOYEES) == 1
-    assert sum(1 for b in BUILTIN_DIGITAL_EMPLOYEES if b.get("default_enabled", True)) == 0
+    # 1. 验证内置数字员工（「通用助手」默认开启 + 「扩展开发助手」按需开启）、4 款官方开源本地 MCP、12 项内置通用技能
+    assert len(BUILTIN_DIGITAL_EMPLOYEES) == 2
+    assert sum(1 for b in BUILTIN_DIGITAL_EMPLOYEES if b.get("default_enabled", True)) == 1
+    assert any(b["item"] == "preset-standard" and b.get("default_enabled") is True for b in BUILTIN_DIGITAL_EMPLOYEES)
+    assert any(b["item"] == "preset-cordis" and b.get("default_enabled") is False for b in BUILTIN_DIGITAL_EMPLOYEES)
     assert all(b["item"] != "preset-platform-guide" for b in BUILTIN_DIGITAL_EMPLOYEES)
     assert [m["item"] for m in BUILTIN_GENERAL_MCPS] == ["mcp-pdf", "mcp-sqlite", "mcp-fetch", "mcp-time"]
     assert [s["item"] for s in BUILTIN_GENERAL_SKILLS] == [
@@ -931,11 +933,11 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
         "dsh-genui",
         "dsh-message-rewind",
         "@showin2333/dsh-plugin-share-image",
-        "meow-memory",
-        "dsh-sgcc-sso-auth",
         "dsh-ask-selection",
     }
     assert optional_off == {
+        "meow-memory",
+        "dsh-sgcc-sso-auth",
         "gongwen-skill",
         "dsh-mask",
         "@deepwhale-cn/dsh-doc-merge",

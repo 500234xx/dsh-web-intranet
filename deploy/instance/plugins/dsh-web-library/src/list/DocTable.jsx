@@ -123,6 +123,14 @@ export function DocTable({
               >
                 新建子夹
               </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                data-testid={`folder-del-btn-${row.relPath}`}
+                onClick={() => onDeleteItem(row)}
+              >
+                删除
+              </Button>
               <DropdownMenu
                 label={`文件夹操作 ${row.title}`}
                 testId={`doc-more-${row.relPath}`}

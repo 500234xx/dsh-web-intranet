@@ -22,6 +22,8 @@ import { tmpdir } from 'node:os'
 import { dirname, extname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
+  DEFAULT_STANDARD_MCPS,
+  DEFAULT_STANDARD_SKILLS,
   PresetHotManager,
   buildActiveEmployeeFolders,
   loadCustomPresetFiles,
@@ -1535,7 +1537,21 @@ export async function apply(ctx) {
       if (shouldEnsureDiskDirs) {
         mkdirSync(WS_ROOT, { recursive: true })
         const realWs = realpathSync(WS_ROOT)
+        let dismissedSet = new Set()
+        try {
+          const disFile = join(realWs, '.univer-office-cache', 'dismissed-folders.json')
+          if (existsSync(disFile)) {
+            const parsed = JSON.parse(readFileSync(disFile, 'utf8') || '[]')
+            const list = Array.isArray(parsed)
+              ? parsed
+              : Array.isArray(parsed?.dismissed)
+                ? parsed.dismissed
+                : []
+            dismissedSet = new Set(list.map((x) => String(x || '').trim()).filter(Boolean))
+          }
+        } catch {}
         for (const folderName of activeEmployeeFolders) {
+          if (dismissedSet.has(folderName)) continue
           const targetDir = resolve(realWs, folderName)
           if (targetDir.startsWith(`${realWs}${sep}`) && !existsSync(targetDir)) {
             mkdirSync(targetDir, { recursive: true })
@@ -1690,6 +1706,7 @@ export async function apply(ctx) {
 
     const regDefs = (ctx.agentPresets || ctx.get?.('agentPresets'))?.definitions
     const desiredPresets = []
+    let standardCatalogOverride = null
     let orderIdx = 10
     for (const row of marketItems) {
       if (row.kind !== 'preset') continue
@@ -1697,6 +1714,34 @@ export async function apply(ctx) {
       const p = spec && spec.preset && typeof spec.preset === 'object' ? { ...spec, ...spec.preset } : spec
       const pid = p.presetId || row.item
       if (pid === 'platform-guide' || RETIRED_BUILTIN_IDS.has(pid)) continue
+      if (row.item === 'preset-standard' || pid === 'standard') {
+        const rawPrompt =
+          typeof p.systemPrompt === 'string' && p.systemPrompt.trim()
+            ? p.systemPrompt.trim()
+            : typeof p.prompt === 'string' && p.prompt.trim()
+              ? p.prompt.trim()
+              : undefined
+        standardCatalogOverride = {
+          item: row.item || 'preset-standard',
+          title: String(row.title || p.title || '').trim() || undefined,
+          description: String(row.description || p.description || '').trim() || undefined,
+          welcomePrompt: String(p.welcomePrompt || row.description || '').trim() || undefined,
+          roleTitle: String(p.roleTitle || '').trim() || undefined,
+          avatarChar: String(p.avatarChar || p.avatar || '').trim().slice(0, 1) || undefined,
+          avatar: String(p.avatar || p.avatarChar || '').trim().slice(0, 1) || undefined,
+          starterPrompts: Array.isArray(p.starterPrompts)
+            ? p.starterPrompts.map((s) => String(s || '').trim()).filter(Boolean)
+            : undefined,
+          systemPrompt: rawPrompt,
+          skills: Array.isArray(p.skills) ? filterActiveCapIds(p.skills) : undefined,
+          mcps: Array.isArray(p.mcps) ? filterActiveCapIds(p.mcps) : undefined,
+          playwright: typeof p.playwright === 'boolean' ? p.playwright : undefined,
+          ptcEnabled: Boolean(p.ptcEnabled ?? p.ptc_enabled ?? row.ptc_enabled),
+          order: typeof p.order === 'number' && Number.isFinite(p.order) ? p.order : 1,
+        }
+        booted.add(row.item)
+        continue
+      }
       const isNative = Boolean(p.nativePreset)
       if (isNative && regDefs && typeof regDefs.has === 'function' && !regDefs.has(pid)) {
         continue
@@ -1787,6 +1832,72 @@ export async function apply(ctx) {
     availablePlugins = marketItems
       .filter((r) => r && r.category === 'plugin' && r.item)
       .map((r) => r.item)
+
+    const workshopSkillIds = activeWorkshop
+      .filter((w) => w && w.category === 'skill' && w.slug)
+      .map((w) => `custom-${w.slug}`)
+    const workshopMcpIds = activeWorkshop
+      .filter((w) => w && w.category === 'mcp' && w.slug && w.spec && w.spec.url)
+      .map((w) => `custom-${w.slug}`)
+
+    let effectiveStandardSkills
+    let effectiveStandardMcps
+    const stdOverrideSkills =
+      standardCatalogOverride &&
+      Array.isArray(standardCatalogOverride.skills) &&
+      standardCatalogOverride.skills.length > 0
+        ? standardCatalogOverride.skills
+        : null
+    const stdOverrideMcps =
+      standardCatalogOverride &&
+      Array.isArray(standardCatalogOverride.mcps) &&
+      standardCatalogOverride.mcps.length > 0
+        ? standardCatalogOverride.mcps
+        : null
+    if (marketItems.length > 0) {
+      const enabledCatalogSkills = marketItems
+        .filter((r) => r && r.kind === 'skill' && r.enabled !== false && r.item)
+        .map((r) => String(r.item).trim())
+      const enabledCatalogSkillSet = new Set(enabledCatalogSkills)
+      const baseSkills = stdOverrideSkills || [...DEFAULT_STANDARD_SKILLS, ...enabledCatalogSkills]
+      effectiveStandardSkills = Array.from(
+        new Set([
+          'skill-platform-help',
+          ...baseSkills.filter(
+            (sid) => sid === 'skill-platform-help' || enabledCatalogSkillSet.has(sid),
+          ),
+          ...workshopSkillIds,
+        ]),
+      )
+      const enabledCatalogMcps = marketItems
+        .filter((r) => r && r.kind === 'mcp' && r.enabled !== false && r.item)
+        .map((r) => String(r.item).trim())
+      const enabledCatalogMcpSet = new Set(enabledCatalogMcps)
+      const openSvcMcps = enabledCatalogMcps.filter((mid) => mid.startsWith('open-svc-'))
+      const baseMcps = stdOverrideMcps || [...DEFAULT_STANDARD_MCPS, ...enabledCatalogMcps]
+      effectiveStandardMcps = Array.from(
+        new Set([
+          'platform',
+          ...baseMcps.filter((mid) => mid === 'platform' || enabledCatalogMcpSet.has(mid)),
+          ...openSvcMcps,
+          ...workshopMcpIds,
+        ]),
+      )
+    } else {
+      effectiveStandardSkills = Array.from(
+        new Set([...(stdOverrideSkills || DEFAULT_STANDARD_SKILLS), ...workshopSkillIds]),
+      )
+      effectiveStandardMcps = Array.from(
+        new Set([...(stdOverrideMcps || DEFAULT_STANDARD_MCPS), ...workshopMcpIds]),
+      )
+    }
+    presetManager.setStandardCapabilities({
+      ...(standardCatalogOverride || {}),
+      skills: effectiveStandardSkills,
+      mcps: effectiveStandardMcps,
+    })
+
+    await resolveLiveModelTiers(true).catch(() => {})
 
     lastBaseDesiredPresets = desiredPresets
     await reconcilePresetsAndEmployeeFolders(
@@ -2012,6 +2123,295 @@ export async function apply(ctx) {
 
   // 注册宿主 HTTP 接口供前端工具箱、动态全栈应用挂载与对话三幕式组件调用
   let fallbackModelId = 'dsh-fast'
+  let cachedModelTiersSnap = null
+  let cachedModelTiersAt = 0
+  let syncedLlmPiAiSig = ''
+
+  function getPlatformConfigFilePath() {
+    return process.env.PLATFORM_CONFIG_PATH || '/tmp/dsh-platform-config.json'
+  }
+
+  function readDiskPlatformConfig() {
+    try {
+      const p = getPlatformConfigFilePath()
+      if (existsSync(p)) {
+        return JSON.parse(readFileSync(p, 'utf8')) || {}
+      }
+    } catch {}
+    return {}
+  }
+
+  function writeDiskPlatformConfig(patchObj) {
+    try {
+      const p = getPlatformConfigFilePath()
+      const prev = readDiskPlatformConfig()
+      const merged = { ...prev, ...patchObj }
+      mkdirSync(dirname(p), { recursive: true })
+      writeFileSync(p, JSON.stringify(merged) + '\n', 'utf8')
+    } catch {}
+  }
+
+  function buildDefaultChatTiers(ptcDefault = true) {
+    return [
+      {
+        id: 'dsh-fast',
+        name: '极速',
+        short_name: '极速',
+        description: '快速获取答案与日常办公',
+        ptc_enabled: ptcDefault !== false,
+        is_default: true,
+        thinking_mode: 'passthrough',
+      },
+      {
+        id: 'dsh-default',
+        name: '思考',
+        short_name: '思考',
+        description: '擅长复杂推理与深度分析',
+        ptc_enabled: false,
+        is_default: false,
+        thinking_mode: 'passthrough',
+      },
+    ]
+  }
+
+  function normalizeChatTierList(rawTiers, rawDefaultId = '', ptcDefault = true) {
+    const cleaned = []
+    const seen = new Set()
+    if (Array.isArray(rawTiers)) {
+      for (const item of rawTiers) {
+        if (!item || typeof item !== 'object') continue
+        const id = String(item.id || '').trim()
+        if (!id || seen.has(id)) continue
+        seen.add(id)
+        cleaned.push({
+          id,
+          name: String(item.short_name || item.name || id).trim() || id,
+          full_name: String(item.full_name || item.name || id).trim() || id,
+          description: String(item.description || '').trim(),
+          ptc_enabled: Boolean(item.ptc_enabled),
+          is_default: Boolean(item.is_default),
+          thinking_mode: String(item.thinking_mode || 'passthrough'),
+        })
+      }
+    }
+    const tiers = cleaned.length > 0 ? cleaned : buildDefaultChatTiers(ptcDefault)
+    const cleanDef = String(rawDefaultId || '').trim()
+    const defaultTierId =
+      (cleanDef && tiers.find((t) => t.id === cleanDef)?.id) ||
+      tiers.find((t) => t.is_default)?.id ||
+      tiers.find((t) => t.id === 'dsh-fast')?.id ||
+      tiers[0].id
+    const normalizedTiers = tiers.map((t) => ({
+      ...t,
+      is_default: t.id === defaultTierId,
+    }))
+    return { chatTiers: normalizedTiers, defaultTierId }
+  }
+
+  async function ensureDynamicTiersRegisteredInLlmAdapter(chatTiers, allEnabledTierIds = []) {
+    const wantMap = new Map()
+    try {
+      for (const m of JSON.parse(process.env.DSH_MODEL_LIST || '[]')) {
+        if (m && typeof m.id === 'string' && m.id.trim()) {
+          wantMap.set(m.id.trim(), {
+            id: m.id.trim(),
+            name: String(m.name || m.id).trim(),
+            contextWindow: Number(m.contextWindow) || 128000,
+          })
+        }
+      }
+    } catch {}
+    for (const t of chatTiers || []) {
+      if (t && t.id && !wantMap.has(t.id)) {
+        wantMap.set(t.id, {
+          id: t.id,
+          name: String(t.full_name || t.name || t.id),
+          contextWindow: 128000,
+        })
+      }
+    }
+    for (const rawId of allEnabledTierIds || []) {
+      const tid = String(rawId || '').trim()
+      if (tid && !wantMap.has(tid)) {
+        wantMap.set(tid, { id: tid, name: tid, contextWindow: 128000 })
+      }
+    }
+    const desiredModels = [...wantMap.values()]
+    if (desiredModels.length === 0) return
+    const nextSig = JSON.stringify(desiredModels.map((m) => m.id))
+    if (nextSig === syncedLlmPiAiSig) return
+
+    const baseLlmUrl =
+      (process.env.DSH_MODEL_BASE_URL || 'http://127.0.0.1:18935/api/open/v1/llm/v1').trim()
+
+    // 1. 优先通过 DSH 原生 ctx.settings ('llm-pi-ai' 命名空间) 热更新模型表（每轮请求即时生效，零容器重启）
+    try {
+      const settingsSvc = ctx.settings || (ctx.get && ctx.get('settings')) || null
+      if (settingsSvc && typeof settingsSvc.update === 'function') {
+        let baseIntranet = {
+          displayName: '内网模型',
+          apiKeyEnv: 'DSH_MODEL_API_KEY',
+          api: 'openai-completions',
+          baseURL: baseLlmUrl,
+        }
+        let existingProviders = {}
+        if (typeof settingsSvc.describe === 'function') {
+          const descriptors = settingsSvc.describe({ redactSecrets: false }) || []
+          const hit = descriptors.find((d) => d && String(d.ns) === 'llm-pi-ai')
+          const curProviders = hit?.value?.providers || hit?.base?.providers
+          if (curProviders && typeof curProviders === 'object') {
+            existingProviders = { ...curProviders }
+            if (curProviders.intranet && typeof curProviders.intranet === 'object') {
+              baseIntranet = { ...baseIntranet, ...curProviders.intranet }
+            }
+          }
+        }
+        const prevIds = new Set(
+          Array.isArray(baseIntranet.models)
+            ? baseIntranet.models.map((m) => m && m.id).filter(Boolean)
+            : [],
+        )
+        const mergedList = Array.isArray(baseIntranet.models) ? [...baseIntranet.models] : []
+        let added = false
+        for (const dm of desiredModels) {
+          if (!prevIds.has(dm.id)) {
+            mergedList.push(dm)
+            prevIds.add(dm.id)
+            added = true
+          }
+        }
+        if (added || mergedList.length === 0) {
+          await settingsSvc.update(
+            'llm-pi-ai',
+            {
+              providers: {
+                ...existingProviders,
+                intranet: {
+                  ...baseIntranet,
+                  models: mergedList.length > 0 ? mergedList : desiredModels,
+                },
+              },
+            },
+            undefined,
+          )
+        }
+        syncedLlmPiAiSig = nextSig
+        return
+      }
+    } catch {}
+
+    // 2. 兜底：若处于无 settings 服务的上下文，尝试通过 configEditor 热编辑 llm-pi-ai 条目（忽略只读补丁异常）
+    try {
+      const editor = ctx.configEditor || (ctx.get && ctx.get('configEditor')) || null
+      const rootChildren = ctx.root?.fiber?.children || ctx.fiber?.parent?.children || []
+      const llmFiber = Array.isArray(rootChildren)
+        ? rootChildren.find((f) => f?.entry?.options?.id === 'llm-pi-ai' || f?.plugin?.name === 'llm-pi-ai')
+        : null
+      if (editor && typeof editor.edit === 'function' && llmFiber?.entry) {
+        await editor.edit(llmFiber.entry, (prev) => {
+          const prevObj = prev && typeof prev === 'object' ? prev : {}
+          const prevProviders = prevObj.providers && typeof prevObj.providers === 'object' ? prevObj.providers : {}
+          const prevIntra = prevProviders.intranet && typeof prevProviders.intranet === 'object' ? prevProviders.intranet : {}
+          return {
+            ...prevObj,
+            providers: {
+              ...prevProviders,
+              intranet: {
+                displayName: '内网模型',
+                apiKeyEnv: 'DSH_MODEL_API_KEY',
+                api: 'openai-completions',
+                baseURL: baseLlmUrl,
+                ...prevIntra,
+                models: desiredModels,
+              },
+            },
+          }
+        })
+        syncedLlmPiAiSig = nextSig
+      }
+    } catch {}
+  }
+
+  async function resolveLiveModelTiers(forceRefresh = false) {
+    const now = Date.now()
+    if (!forceRefresh && cachedModelTiersSnap && now - cachedModelTiersAt < 5_000) {
+      return cachedModelTiersSnap
+    }
+    let pubCfg = null
+    if ((TOKEN || process.env.DSH_PLATFORM_URL) && typeof globalThis.fetch === 'function') {
+      try {
+        const resp = await fetch(`${PLATFORM}/api/public/config`, {
+          signal: AbortSignal.timeout(2_500),
+        })
+        if (resp.ok) {
+          const raw = await resp.json()
+          pubCfg =
+            raw && typeof raw.config === 'object' && raw.config
+              ? { ...raw.config, ...raw }
+              : raw || null
+        }
+      } catch {}
+    }
+
+    if (pubCfg && typeof pubCfg === 'object') {
+      const diskPatch = {}
+      if (typeof pubCfg.product_name === 'string' && pubCfg.product_name.trim()) {
+        diskPatch.product_name = pubCfg.product_name.trim()
+      }
+      if (typeof pubCfg.default_model === 'string' && pubCfg.default_model.trim()) {
+        diskPatch.default_model = pubCfg.default_model.trim()
+      }
+      if (typeof pubCfg.fast_mode_ptc_default === 'boolean') {
+        diskPatch.fast_mode_ptc_default = pubCfg.fast_mode_ptc_default
+      }
+      if (Array.isArray(pubCfg.chat_model_tiers)) {
+        diskPatch.chat_model_tiers = pubCfg.chat_model_tiers
+      }
+      if (Array.isArray(pubCfg.all_enabled_model_tier_ids)) {
+        diskPatch.all_enabled_model_tier_ids = pubCfg.all_enabled_model_tier_ids
+      }
+      if (Object.keys(diskPatch).length > 0) {
+        writeDiskPlatformConfig(diskPatch)
+      }
+    }
+
+    const effectiveCfg = pubCfg || readDiskPlatformConfig()
+    const ptcDefault = effectiveCfg?.fast_mode_ptc_default !== false
+    const { chatTiers, defaultTierId } = normalizeChatTierList(
+      effectiveCfg?.chat_model_tiers,
+      effectiveCfg?.default_model || process.env.DSH_DEFAULT_MODEL || '',
+      ptcDefault,
+    )
+    const allEnabledIds = Array.isArray(effectiveCfg?.all_enabled_model_tier_ids)
+      ? effectiveCfg.all_enabled_model_tier_ids
+      : chatTiers.map((t) => t.id)
+
+    await ensureDynamicTiersRegisteredInLlmAdapter(chatTiers, allEnabledIds)
+
+    const snap = { chatTiers, defaultTierId, allEnabledIds }
+    cachedModelTiersSnap = snap
+    cachedModelTiersAt = Date.now()
+    return snap
+  }
+
+  function tierIdToLegacyMode(tierId) {
+    if (tierId === 'dsh-default') return 'thinking'
+    if (tierId === 'dsh-fast') return 'fast'
+    return tierId
+  }
+
+  function buildModelModeResponse(activeTier, chatTiers, defaultTierId) {
+    return {
+      ok: true,
+      tierId: activeTier.id,
+      mode: tierIdToLegacyMode(activeTier.id),
+      model: activeTier.id,
+      ptcEnabled: Boolean(activeTier.ptc_enabled),
+      tiers: chatTiers,
+      defaultTierId,
+    }
+  }
+
   ctx.effect(
     () =>
       ctx.connection.fetch.register({
@@ -2020,28 +2420,84 @@ export async function apply(ctx) {
         requestBody: 'buffered',
         fetch: async (req) => {
           const modelSvc = ctx.agentDefaultModel || (ctx.get && ctx.get('agentDefaultModel')) || null
-          if (String(req?.method || 'GET').toUpperCase() === 'GET') {
-            const cur = (modelSvc && typeof modelSvc.currentSelection === 'function' && modelSvc.currentSelection()) || {}
-            const modelId = String(cur.model || fallbackModelId || 'dsh-fast')
-            const mode = modelId === 'dsh-default' ? 'thinking' : 'fast'
-            return jsonResp({ ok: true, mode, model: modelId })
+          const { chatTiers, defaultTierId } = await resolveLiveModelTiers(false)
+          const findTier = (candidateId) => {
+            const clean = String(candidateId || '').trim()
+            if (!clean) return null
+            if (clean === 'thinking') {
+              return (
+                chatTiers.find((t) => t.id === 'dsh-default') ||
+                chatTiers.find((t) => t.thinking_mode === 'enable') ||
+                null
+              )
+            }
+            if (clean === 'fast') {
+              return chatTiers.find((t) => t.id === 'dsh-fast') || null
+            }
+            return chatTiers.find((t) => t.id === clean) || null
           }
+
+          if (String(req?.method || 'GET').toUpperCase() === 'GET') {
+            const cur =
+              (modelSvc &&
+                typeof modelSvc.currentSelection === 'function' &&
+                modelSvc.currentSelection()) ||
+              {}
+            const curId = String(cur.model || fallbackModelId || defaultTierId || 'dsh-fast').trim()
+            const activeTier =
+              findTier(curId) ||
+              findTier(defaultTierId) ||
+              chatTiers[0]
+            if (activeTier && cur.model && cur.model !== activeTier.id && modelSvc?.saveSelection) {
+              try {
+                await modelSvc.saveSelection({ provider: 'intranet', model: activeTier.id })
+              } catch {}
+            }
+            return jsonResp(buildModelModeResponse(activeTier, chatTiers, defaultTierId))
+          }
+
           const body = await req.json().catch(() => ({}))
-          const wantMode =
-            body.mode === 'thinking' || body.model === 'dsh-default' ? 'thinking' : 'fast'
-          const targetModel = wantMode === 'thinking' ? 'dsh-default' : 'dsh-fast'
-          fallbackModelId = targetModel
+          const requested = String(body?.tierId || body?.model || body?.mode || '').trim()
+          let targetTier = findTier(requested)
+          if (!targetTier && requested) {
+            const refreshed = await resolveLiveModelTiers(true)
+            targetTier =
+              refreshed.chatTiers.find((t) => t.id === requested) ||
+              (requested === 'thinking'
+                ? refreshed.chatTiers.find((t) => t.id === 'dsh-default')
+                : requested === 'fast'
+                  ? refreshed.chatTiers.find((t) => t.id === 'dsh-fast')
+                  : null)
+            if (targetTier) {
+              fallbackModelId = targetTier.id
+              if (modelSvc && typeof modelSvc.saveSelection === 'function') {
+                try {
+                  await modelSvc.saveSelection({
+                    provider: 'intranet',
+                    model: targetTier.id,
+                  })
+                } catch {}
+              }
+              return jsonResp(
+                buildModelModeResponse(targetTier, refreshed.chatTiers, refreshed.defaultTierId),
+              )
+            }
+          }
+          if (!targetTier) {
+            targetTier = findTier(defaultTierId) || chatTiers[0]
+          }
+          fallbackModelId = targetTier.id
           if (modelSvc && typeof modelSvc.saveSelection === 'function') {
             try {
               await modelSvc.saveSelection({
                 provider: 'intranet',
-                model: targetModel,
+                model: targetTier.id,
               })
             } catch {
               // admin-patch injected entry may reject configEditor.edit; in-memory & file state already updated
             }
           }
-          return jsonResp({ ok: true, mode: wantMode, model: targetModel })
+          return jsonResp(buildModelModeResponse(targetTier, chatTiers, defaultTierId))
         },
       }),
     'dsh-web-market: GET/POST /api/dsh-web-market/model-mode',

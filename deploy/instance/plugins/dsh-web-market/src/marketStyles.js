@@ -110,109 +110,61 @@ const MARKET_CSS = `
   white-space: normal;
   word-break: break-word;
 }
-.q-hero-starters-section {
+.q-hero-starters-mount {
+  width: 100%;
+}
+.q-hero-starters-below {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding-top: 12px;
-  border-top: 1px solid var(--q-line);
-}
-.q-hero-starters-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-.q-hero-starters-title {
-  font-size: 12px;
-  line-height: 18px;
-  font-weight: 500;
-  color: var(--q-text-3);
-}
-.q-hero-starters-hint {
-  font-size: 11.5px;
-  line-height: 18px;
-  color: var(--q-text-disabled);
-}
-.q-hero-starters {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: flex-start;
   gap: 10px;
-}
-@media (max-width: 680px) {
-  .q-hero-starters {
-    grid-template-columns: minmax(0, 1fr);
-  }
+  width: 100%;
+  max-width: var(--dsh-composer-card-max-width, 768px);
+  margin: 14px auto 0;
+  box-sizing: border-box;
 }
 .q-hero-starter {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  align-items: flex-start;
+  display: inline-flex;
+  align-items: center;
   gap: 8px;
-  width: 100%;
-  min-width: 0;
-  min-height: 76px;
-  padding: 11px 13px 9px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 8px 16px;
   border: 1px solid var(--q-line);
-  border-radius: var(--q-r-md);
+  border-radius: 999px;
   background: var(--q-surface-1);
-  color: var(--q-text-2);
+  color: var(--q-text-1);
   font-family: var(--q-font-sans);
+  font-size: 13.5px;
+  line-height: 20px;
   text-align: left;
-  white-space: normal !important;
-  overflow: hidden;
   cursor: pointer;
+  box-sizing: border-box;
   transition: background-color var(--q-dur-1) var(--q-ease),
               border-color var(--q-dur-1) var(--q-ease),
               color var(--q-dur-1) var(--q-ease);
 }
 .q-hero-starter:hover {
-  background: var(--q-brand-subtle);
-  border-color: var(--q-teal-300);
-  color: var(--q-text-1);
+  background: var(--q-surface-2);
+  border-color: var(--q-line-strong);
 }
 .q-hero-starter__text {
-  width: 100%;
   min-width: 0;
-  font-size: 12.5px;
-  line-height: 19px;
-  color: inherit;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
   overflow: hidden;
-  white-space: normal !important;
-  overflow-wrap: anywhere;
-  word-break: break-word;
-}
-.q-hero-starter__foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  color: var(--q-text-3);
-}
-.q-hero-starter__idx {
-  font-size: 11px;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
-  color: var(--q-text-disabled);
-  transition: color var(--q-dur-1) var(--q-ease);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .q-hero-starter__arrow {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
   color: var(--q-text-3);
   transition: transform var(--q-dur-1) var(--q-ease), color var(--q-dur-1) var(--q-ease);
 }
-.q-hero-starter:hover .q-hero-starter__idx,
 .q-hero-starter:hover .q-hero-starter__arrow {
   color: var(--q-brand);
-}
-.q-hero-starter:hover .q-hero-starter__arrow {
-  transform: translateX(2px);
+  transform: translate(1px, -1px);
 }
 
 /* 会话顶栏 22px 极轻量只读专员小签（对齐上游 AgentPresetLabel，窄屏自动让位） */
@@ -441,29 +393,29 @@ const MARKET_CSS = `
   white-space: nowrap;
 }
 
-/* 输入框正上方显著引用与能力条带 */
+/* 输入框正上方居中对齐胶囊条带（无底框轻胶囊） */
 .q-cite-strip {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex-wrap: wrap;
   width: 100%;
+  max-width: 768px;
   box-sizing: border-box;
-  margin-bottom: 8px;
-  padding: 7px 12px;
-  border-radius: var(--q-r-md);
-  border: 1px solid var(--q-line-strong);
-  background: var(--q-brand-subtle);
+  margin: 0 auto 6px;
+  padding: 2px 4px;
+  border: 0;
+  background: transparent;
   font-family: var(--q-font-sans);
 }
 .q-cite-strip__label {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  font-size: 12.5px;
+  gap: 4px;
+  font-size: var(--q-fs-caption);
   line-height: 20px;
-  font-weight: 600;
-  color: var(--q-brand-text);
+  font-weight: 500;
+  color: var(--q-text-3);
   white-space: nowrap;
   user-select: none;
 }
@@ -472,28 +424,79 @@ const MARKET_CSS = `
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
 }
 .q-cite-chip {
-  background: var(--q-surface-0);
-  border-color: var(--q-line-strong);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  max-width: 240px;
+  padding: 0 7px 0 9px;
+  box-sizing: border-box;
+  border-radius: var(--q-r-pill);
+  background: var(--q-surface-1);
+  border: 1px solid var(--q-line);
   color: var(--q-text-1);
-  font-weight: 500;
-}
-.q-cite-strip__clear {
-  border: 0;
-  background: transparent;
-  padding: 2px 6px;
-  border-radius: var(--q-r-sm);
   font-family: var(--q-font-sans);
-  font-size: 12px;
-  color: var(--q-text-2);
-  cursor: pointer;
+  font-size: var(--q-fs-caption);
+  line-height: 1;
+  font-weight: 500;
+  transition: background-color var(--q-dur-1) var(--q-ease), border-color var(--q-dur-1) var(--q-ease);
+}
+.q-cite-chip[data-kind="citation"] {
+  background: var(--q-brand-subtle);
+  color: var(--q-brand-text);
+  border-color: var(--q-line-strong);
+}
+.q-cite-chip__text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
+.q-cite-chip__rm {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin-left: 1px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--q-r-pill);
+  background: transparent;
+  color: var(--q-text-3);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color var(--q-dur-1) var(--q-ease), color var(--q-dur-1) var(--q-ease);
+}
+.q-cite-chip[data-kind="citation"] .q-cite-chip__rm {
+  color: var(--q-brand-text);
+}
+.q-cite-chip__rm:hover {
+  background: var(--q-surface-3);
+  color: var(--q-text-1);
+}
+.q-cite-strip__clear {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  border: 0;
+  background: transparent;
+  padding: 0 8px;
+  border-radius: var(--q-r-pill);
+  font-family: var(--q-font-sans);
+  font-size: var(--q-fs-caption);
+  font-weight: 500;
+  color: var(--q-text-3);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color var(--q-dur-1) var(--q-ease), color var(--q-dur-1) var(--q-ease);
+}
 .q-cite-strip__clear:hover {
-  background: var(--q-surface-0);
+  background: var(--q-danger-subtle);
   color: var(--q-danger);
 }
 
@@ -1465,9 +1468,18 @@ const MARKET_CSS = `
 .q-preflight-check-pill .q-icon {
   color: var(--q-brand-text);
 }
+.q-ws-starter-table-wrap {
+  border: 1px solid var(--q-line);
+  border-radius: var(--q-r-md);
+  background: var(--q-surface-0);
+  overflow: hidden;
+}
+.q-ws-starter-table-wrap .q-table th {
+  background: var(--q-surface-1);
+}
 `;
 
-const MARKET_CSS_VER = '4';
+const MARKET_CSS_VER = '6';
 
 export function ensureMarketStyles() {
   if (typeof document === 'undefined') return;
