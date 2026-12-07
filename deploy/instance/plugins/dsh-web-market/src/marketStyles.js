@@ -308,8 +308,12 @@ const MARKET_CSS = `
   }
 }
 
-/* 输入框底部单行紧凑装备栏（1280x800 / 1440x900 严格单行不折行） */
-[data-dsh-composer-toolbar="true"] {
+/* 输入框底部单行紧凑装备栏（1280x800 / 1440x900 严格单行不折行，且严格保留原生 VoiceInput 展开时的 [hidden] 隐藏语义） */
+[data-dsh-composer-toolbar="true"][hidden],
+[data-dsh-composer-left="true"][hidden] {
+  display: none !important;
+}
+[data-dsh-composer-toolbar="true"]:not([hidden]) {
   display: flex !important;
   flex-wrap: nowrap !important;
   align-items: center !important;
@@ -317,10 +321,10 @@ const MARKET_CSS = `
   overflow-x: auto;
   scrollbar-width: none;
 }
-[data-dsh-composer-toolbar="true"]::-webkit-scrollbar {
+[data-dsh-composer-toolbar="true"]:not([hidden])::-webkit-scrollbar {
   display: none;
 }
-[data-dsh-composer-left="true"] {
+[data-dsh-composer-left="true"]:not([hidden]) {
   display: flex !important;
   flex-wrap: nowrap !important;
   align-items: center !important;
@@ -329,19 +333,11 @@ const MARKET_CSS = `
   overflow-x: auto;
   scrollbar-width: none;
 }
-[data-dsh-composer-left="true"]::-webkit-scrollbar {
+[data-dsh-composer-left="true"]:not([hidden])::-webkit-scrollbar {
   display: none;
 }
-[data-dsh-composer-right="true"]:not(input) {
-  display: inline-flex !important;
-  flex-wrap: nowrap !important;
-  align-items: center !important;
-  flex-shrink: 0 !important;
-  white-space: nowrap !important;
-}
 .q-equip-bar input[type="file"],
-[data-dsh-composer-left="true"] input[type="file"],
-[data-dsh-composer-right="true"] input[type="file"] {
+[data-dsh-composer-left="true"] input[type="file"] {
   display: none !important;
 }
 .q-equip-root {
@@ -569,6 +565,7 @@ const MARKET_CSS = `
 .q-tb-page {
   height: 100%;
   overflow-y: auto;
+  overscroll-behavior: contain;
   background: var(--q-canvas);
   color: var(--q-text-1);
 }
@@ -579,6 +576,11 @@ const MARKET_CSS = `
   display: flex;
   flex-direction: column;
   gap: 20px;
+}
+@media (max-width: 680px) {
+  .q-tb-inner {
+    padding: 16px 16px 36px;
+  }
 }
 .q-tb-toolbar {
   display: flex;
@@ -656,7 +658,7 @@ const MARKET_CSS = `
   background: var(--q-surface-1);
 }
 
-/* 能力广场 → 内网软件源只读视图 */
+/* 工具箱 → 内网离线软件源只读视图 */
 .q-mirror-panel {
   display: flex;
   flex-direction: column;
@@ -838,12 +840,13 @@ const MARKET_CSS = `
   position: sticky;
   top: 0;
   z-index: 20;
-  height: 52px;
-  padding: 0 24px;
+  min-height: 52px;
+  padding: 8px 24px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 12px 16px;
+  flex-wrap: wrap;
   background: var(--q-surface-0);
   border-bottom: 1px solid var(--q-line);
 }
@@ -1086,6 +1089,7 @@ const MARKET_CSS = `
   width: 256px;
   max-height: 368px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 6px;
 }
 .q-more-pop__sec + .q-more-pop__sec {
@@ -1174,105 +1178,21 @@ const MARKET_CSS = `
   color: var(--q-text-3);
 }
 
-/* 右下角独立圆形麦克风（纯对话语音转文字） */
-.q-dictation-host,
-.q-dictation-wrap {
-  display: inline-flex;
-  align-items: center;
-  flex-shrink: 0;
+/* 场景胶囊切换后的非侵入式占位提示（不篡改 React 持有的 [data-composer-placeholder] 文本节点） */
+[data-composer-placeholder][data-scene-placeholder] {
+  color: transparent !important;
 }
-.q-dictation-btn {
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border-radius: var(--q-r-pill);
-  border: 1px solid var(--q-line-strong);
-  background: var(--q-surface-0);
-  color: var(--q-text-2);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  flex-shrink: 0;
-  transition: background-color var(--q-dur-1) var(--q-ease), border-color var(--q-dur-1) var(--q-ease), color var(--q-dur-1) var(--q-ease);
-}
-.q-dictation-btn:hover {
-  background: var(--q-brand-subtle);
-  border-color: var(--q-brand);
-  color: var(--q-brand-text);
-}
-.q-dictation-live {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 32px;
-  padding: 0 6px 0 10px;
-  border-radius: var(--q-r-pill);
-  border: 1px solid var(--q-border-luminous);
-  background: var(--q-brand-subtle);
-  color: var(--q-brand-text);
-  font: 500 12px/1 var(--q-font);
+[data-composer-placeholder][data-scene-placeholder]::before {
+  content: attr(data-scene-placeholder);
+  position: absolute;
+  inset: 0;
+  color: var(--q-text-3);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
 }
-.q-dictation-live--busy {
-  padding: 0 10px;
-}
-.q-dictation-pulse {
-  width: 8px;
-  height: 8px;
-  border-radius: var(--q-r-pill);
-  background: var(--q-danger);
-  animation: q-dict-pulse 1.1s ease-in-out infinite;
-}
-@keyframes q-dict-pulse {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.4; transform: scale(0.82); }
-}
-.q-dictation-timer {
-  font-family: var(--q-font-mono);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  color: var(--q-text-1);
-}
-.q-dictation-act {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  height: 22px;
-  padding: 0 7px;
-  border: 0;
-  border-radius: var(--q-r-pill);
-  font: 600 11.5px/1 var(--q-font);
-  cursor: pointer;
-}
-.q-dictation-act--done {
-  background: var(--q-brand);
-  color: var(--q-text-on-brand);
-}
-.q-dictation-act--done:hover {
-  background: var(--q-brand-hover);
-}
-.q-dictation-act--cancel {
-  padding: 0 5px;
-  background: transparent;
-  color: var(--q-text-2);
-}
-.q-dictation-act--cancel:hover {
-  background: var(--q-surface-0);
-  color: var(--q-danger);
-}
-.q-dict-pop {
-  width: 272px;
-  padding: 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.q-dict-pop__msg {
-  font: 400 12px/18px var(--q-font);
-  color: var(--q-text-2);
-  padding: 0 2px;
-}
+
 .q-tb-guide-banner {
   display: flex;
   align-items: center;
@@ -1361,6 +1281,7 @@ const MARKET_CSS = `
   gap: 8px;
   max-height: 360px;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .q-minutes-seg {
   padding: 10px 12px;
@@ -1546,7 +1467,7 @@ const MARKET_CSS = `
 }
 `;
 
-const MARKET_CSS_VER = '3';
+const MARKET_CSS_VER = '4';
 
 export function ensureMarketStyles() {
   if (typeof document === 'undefined') return;

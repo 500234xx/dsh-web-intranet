@@ -1,22 +1,61 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { Avatar, Button, Drawer, Icon, Switch, Tag } from '@dsh-web/ui';
-import { resolveCapabilityChar, resolveEmployeeChar } from '../defaults.js';
+import { resolveCapabilityChar, resolveEmployeeChar, resolveProductName } from '../defaults.js';
 
 function categoryLabel(cat) {
   if (cat === 'preset') return '数字员工';
-  if (cat === 'skill') return '技能';
+  if (cat === 'skill') return '办公技能';
   if (cat === 'mcp') return '扩展工具连接器';
   if (cat === 'plugin') return '工作台插件';
   return '能力';
 }
 
-function friendlyToolName(id) {
-  if (id === 'platform') return '个人资料库检索';
-  return String(id || '');
+const BUILTIN_CAPABILITY_TITLES = Object.freeze({
+  'skill-platform-help': '平台使用帮助与常见问答',
+  'skill-sgcc-writing': '国网材料写作与审读规范',
+  'skill-sgcc-word': '国网 Word 标准版式生成器',
+  'skill-sgcc-pptx': '国网青衡 16:9 汇报 PPT 生成器',
+  'skill-excel-reconcile': 'Excel 双表对账与异常稽核',
+  'skill-excel-diff': 'Excel 双表对账与异常稽核',
+  'skill-pdf-toolkit': 'PDF 表格提取与拆并工具箱',
+  'sgcc-intranet-mail': '国网内网邮箱纯 API 技能',
+  'skill-sgcc-isc-jump': '国网统一认证跨系统跳转技能',
+  'sgcc-isc-sso-jump': '国网统一认证跨系统跳转技能',
+  'skill-audio-minutes': '语音对话清洗与国标会议纪要技能',
+  'skill-chart-report': '高清中文统计图 PNG 生成技能',
+  'skill-multimodal-studio': '多模态与快速决策协同编排指南',
+  'office-docx': 'Word 公文排版',
+  'office-pptx': 'PPT 汇报课件排版',
+  'office-xlsx': 'Excel 表格建模',
+  univer: 'Univer 在线办公套件',
+  'gongwen-skill': '国标公文格式修复与修订留痕',
+  'docx-merge': '多部门材料一键合稿成册',
+  platform: '个人资料库检索',
+  browser: '网页操作',
+  'mcp-pdf': 'PDF 分页精读连接器',
+  'mcp-sqlite': 'SQLite 数据分析连接器',
+  'mcp-fetch': '网页正文速抓连接器',
+  'mcp-time': '精准时间与工期连接器',
+});
+
+function resolveCapabilityDisplayTitle(rawId, catalogTitleMap, productName) {
+  const key = String(rawId || '').trim();
+  if (!key) return '';
+  if (catalogTitleMap && catalogTitleMap.has(key)) {
+    return catalogTitleMap.get(key);
+  }
+  if (key === 'skill-dsh-intranet-spec') {
+    return `${productName}内网扩展与场景研发规范`;
+  }
+  if (Object.prototype.hasOwnProperty.call(BUILTIN_CAPABILITY_TITLES, key)) {
+    return BUILTIN_CAPABILITY_TITLES[key];
+  }
+  return key;
 }
 
 export function CatalogItemDrawer({
   item,
+  catalogItems = [],
   toggling = false,
   pluginPendingRestart = false,
   restartingInstance = false,
@@ -24,6 +63,19 @@ export function CatalogItemDrawer({
   onClose,
   onToggle,
 }) {
+  const productName = resolveProductName();
+  const catalogTitleMap = useMemo(() => {
+    const map = new Map();
+    for (const c of catalogItems || []) {
+      const cid = String((c && (c.item || c.id || c.slug)) || '').trim();
+      const ctitle = String((c && c.title) || '').trim();
+      if (cid && ctitle) {
+        map.set(cid, ctitle);
+      }
+    }
+    return map;
+  }, [catalogItems]);
+
   if (!item) return null;
   const spec = item.spec || {};
   const p = spec.preset && typeof spec.preset === 'object' ? { ...spec, ...spec.preset } : spec;
@@ -267,7 +319,7 @@ export function CatalogItemDrawer({
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
               {skills.map((s) => (
                 <Tag key={s} icon="layers">
-                  {s}
+                  {resolveCapabilityDisplayTitle(s, catalogTitleMap, productName)}
                 </Tag>
               ))}
             </div>
@@ -282,7 +334,7 @@ export function CatalogItemDrawer({
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
               {mcps.map((m) => (
                 <Tag key={m} icon="plug">
-                  {friendlyToolName(m)}
+                  {resolveCapabilityDisplayTitle(m, catalogTitleMap, productName)}
                 </Tag>
               ))}
             </div>

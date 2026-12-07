@@ -55,7 +55,7 @@
       "capability_domain": "office-preview-edit-suite",
       "local_tarball": "vendor-plugins/dsh-univer-office-0.6.2.tgz",
       "title": "Univer 全功能办公文档在线编辑套件",
-      "description": "内网去水印同源定制版，覆盖新版 Word/Excel/PPT 实时可视化预览即编辑与自动回存，以及旧版 .doc/.xls/.ppt 与 .ofd 零篡改高保真逐页预览与一键转新版。",
+      "description": "内网去水印同源定制版，覆盖 Word/Excel 实时可视化预览即编辑与自动回存，以及 PPT、PDF、OFD 与旧版 .doc/.xls/.ppt 高保真逐页版式预览与一键转新版。",
       "surfaces": {
         "ui_slots": [
           "sidebar.right.pane.tab#univer-exts:univer,xlsx,csv,tsv,docx,pptx,doc,xls,ppt,ofd"

@@ -270,7 +270,7 @@ export function WorkbenchTopBanners({ layout, uiWorkspace, uiSession, sessions }
   const noticeTone = String(announcement?.level || 'info').toLowerCase();
 
   return (
-    <QinghengRoot>
+    <QinghengRoot overlay>
       <div ref={wrapRef} className="q-wb-top-banners" data-testid="workbench-top-banners">
         {inspectActive ? (
           <div

@@ -2,6 +2,7 @@ export { Icon } from './icons.js';
 export { DEFAULT_PRODUCT_NAME, BRAND_LOGO_DATA_URI } from './brand.js';
 export {
   ensureQinghengStyles,
+  resolveProductName,
   detectHostTheme,
   useHostTheme,
   getChartTokens,
@@ -26,6 +27,7 @@ export {
   useDirtyGuard,
   useDelayedLoading,
   useResizeObserver,
+  activatePanelById,
   fillComposerInput,
   appendComposerInput,
   submitComposerInput,

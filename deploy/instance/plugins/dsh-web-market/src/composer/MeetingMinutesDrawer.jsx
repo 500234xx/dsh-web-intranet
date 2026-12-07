@@ -8,6 +8,7 @@ import {
   Input,
   QinghengRoot,
   Tag,
+  activatePanelById,
   copyToClipboard,
   fillComposerInput,
   formatBytes,
@@ -314,7 +315,7 @@ function MeetingMinutesDrawerInner({
       if (resp.status === 503) {
         throw new Error(
           (data && (data.detail || data.error)) ||
-            '平台尚未在管理后台配置语音转写与多人声纹分离服务池，请联系管理员在「运营管理台 → 运营管控 → 公共能力与密钥」配置语音服务地址。',
+            '平台尚未在运营管理台配置语音转写与多人声纹分离服务池，请联系管理员在「运营管理台 → 运营管控 → 公共能力与接入密钥」配置语音服务地址。',
         );
       }
       if (!resp.ok) {
@@ -348,10 +349,23 @@ function MeetingMinutesDrawerInner({
     if (toast) toast(ok ? '已复制会议转写全文至剪贴板' : '复制失败，请手动选中文本复制');
   };
 
-  const handleInsertTranscriptToChat = () => {
+  const handleInsertTranscriptToChat = async () => {
     const transcript = formattedDialogueText.trim();
     if (!transcript) return;
-    fillComposerInput(transcript, { onlyIfEmpty: false });
+    activatePanelById(layout, null);
+    let inserted = fillComposerInput(transcript, { onlyIfEmpty: false });
+    for (let frame = 0; !inserted && frame < 15; frame += 1) {
+      await new Promise((resolve) =>
+        typeof requestAnimationFrame === 'function'
+          ? requestAnimationFrame(() => resolve())
+          : setTimeout(resolve, 16),
+      );
+      inserted = fillComposerInput(transcript, { onlyIfEmpty: false });
+    }
+    if (!inserted) {
+      if (toast) toast('未定位到对话输入框，请先返回对话页后再试', 'danger');
+      return;
+    }
     onClose();
     if (toast) toast('已将会议转写实录填入当前对话输入框');
   };
@@ -482,7 +496,7 @@ function MeetingMinutesDrawerInner({
             icon="message"
             disabled={!hasTranscript}
             data-testid="minutes-insert-chat-btn"
-            onClick={handleInsertTranscriptToChat}
+            onClick={() => void handleInsertTranscriptToChat()}
           >
             填入当前对话
           </Button>
@@ -682,7 +696,7 @@ export function MeetingMinutesDrawer(props) {
   }, [props.open]);
   if (!everOpened && !props.open) return null;
   return (
-    <QinghengRoot>
+    <QinghengRoot overlay>
       <MeetingMinutesDrawerInner {...props} open={Boolean(props.open)} />
     </QinghengRoot>
   );

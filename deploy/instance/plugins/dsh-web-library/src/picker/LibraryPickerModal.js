@@ -12,10 +12,27 @@ export function installGlobalPickerModal() {
     const root = document.createElement('div');
     root.id = 'q-lib-global-picker';
     root.className = 'q-portal-root';
-    root.setAttribute('data-theme', detectHostTheme());
+    const syncRootTheme = () => {
+      const nextTheme = detectHostTheme();
+      if (root.getAttribute('data-theme') !== nextTheme) {
+        root.setAttribute('data-theme', nextTheme);
+      }
+    };
+    syncRootTheme();
+    let themeObs = null;
+    if (typeof MutationObserver !== 'undefined') {
+      themeObs = new MutationObserver(syncRootTheme);
+      themeObs.observe(document.documentElement, { attributes: true });
+      if (document.body) themeObs.observe(document.body, { attributes: true });
+    }
+    const mq =
+      typeof window !== 'undefined' && window.matchMedia
+        ? window.matchMedia('(prefers-color-scheme: dark)')
+        : null;
+    if (mq?.addEventListener) mq.addEventListener('change', syncRootTheme);
 
     const scrim = document.createElement('div');
-    scrim.className = 'q-scrim';
+    scrim.className = 'q-scrim q-scrim--modal';
 
     const wrap = document.createElement('div');
     wrap.className = 'q-modal-wrap';
@@ -27,13 +44,19 @@ export function installGlobalPickerModal() {
     modal.setAttribute('data-testid', 'library-picker-modal');
 
     const close = () => {
-      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('keydown', onKey, true);
+      if (themeObs) themeObs.disconnect();
+      if (mq?.removeEventListener) mq.removeEventListener('change', syncRootTheme);
       root.remove();
     };
     const onKey = (ev) => {
-      if (ev.key === 'Escape') close();
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        ev.stopPropagation();
+        close();
+      }
     };
-    document.addEventListener('keydown', onKey);
+    document.addEventListener('keydown', onKey, true);
     scrim.onclick = close;
     wrap.onclick = (e) => {
       if (e.target === wrap) close();

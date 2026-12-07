@@ -25,6 +25,16 @@
   background: var(--q-bg);
 }
 
+body:not(.q-root) > .q-root,
+.q-root--overlay,
+#q-portal-host {
+  width: 0;
+  height: 0;
+  min-height: 0;
+  overflow: visible;
+  background: transparent;
+}
+
 .q-page {
   width: 100%;
   max-width: 1440px;

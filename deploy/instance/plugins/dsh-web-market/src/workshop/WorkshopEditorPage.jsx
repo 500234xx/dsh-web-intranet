@@ -256,6 +256,14 @@ export function WorkshopEditorPage({
     () => (savedDraft && savedDraft.mcpUrl) ?? (editSpec.url || ''),
   );
   const [mcpHeaders, setMcpHeaders] = useState(() => {
+    if (Array.isArray(savedDraft && savedDraft.mcpHeaders) && savedDraft.mcpHeaders.length > 0) {
+      return savedDraft.mcpHeaders.map((h, idx) => ({
+        id: (h && h.id) || `hdr-${idx}-${(h && h.key) || ''}`,
+        key: String((h && h.key) || ''),
+        value: String((h && h.value) || ''),
+        hasStoredSecret: Boolean(h && h.hasStoredSecret),
+      }));
+    }
     const raw = editSpec && editSpec.headers && typeof editSpec.headers === 'object' ? editSpec.headers : {};
     return Object.entries(raw).map(([k, v], idx) => ({
       id: `hdr-${idx}-${k}`,
@@ -286,6 +294,21 @@ export function WorkshopEditorPage({
   const persistDraftSnapshot = useCallback(() => {
     if (getInspectContext().active || typeof localStorage === 'undefined') return;
     try {
+      const draftHeaders = Array.isArray(mcpHeaders)
+        ? mcpHeaders.map((h, idx) => {
+            const k = String((h && h.key) || '');
+            const isSecretHeader =
+              /^(authorization|proxy-authorization|cookie|x-api-key|api-key|x-auth-token)$/i.test(
+                k.trim(),
+              );
+            return {
+              id: (h && h.id) || `hdr-${idx}-${k}`,
+              key: k,
+              value: isSecretHeader ? '' : String((h && h.value) || ''),
+              hasStoredSecret: Boolean(h && h.hasStoredSecret),
+            };
+          })
+        : [];
       localStorage.setItem(
         draftKey,
         JSON.stringify({
@@ -302,6 +325,7 @@ export function WorkshopEditorPage({
           skillMd,
           skillFiles,
           mcpUrl,
+          mcpHeaders: draftHeaders,
           updatedAt: new Date().toISOString(),
         }),
       );
@@ -324,6 +348,7 @@ export function WorkshopEditorPage({
     skillMd,
     skillFiles,
     mcpUrl,
+    mcpHeaders,
   ]);
 
   const mountedRef = useRef(false);
@@ -1267,7 +1292,7 @@ export function WorkshopEditorPage({
       <Modal
         open={publishOpen}
         size="s"
-        title="申请上架至能力广场"
+        title="申请上架至能力目录"
         onClose={() => setPublishOpen(false)}
         testId="ws-publish-modal"
         footer={
@@ -1287,7 +1312,7 @@ export function WorkshopEditorPage({
         }
       >
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <Field label="拟发布可见范围" required hint="管理员审批通过后，将按所选可见范围发布至能力广场">
+          <Field label="拟发布可见范围" required hint="管理员审批通过后，将按所选可见范围发布至能力目录">
             <Combobox
               value={publishScope}
               onChange={(v) => setPublishScope(v || 'public')}

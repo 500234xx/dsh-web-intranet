@@ -82,7 +82,10 @@ const LIBRARY_CSS = `
 .q-lib-shell {
   display: grid;
   grid-template-columns: 264px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   height: 100%;
+  min-height: 0;
+  overflow: hidden;
   background: var(--q-canvas);
   color: var(--q-text-1);
 }
@@ -93,7 +96,9 @@ const LIBRARY_CSS = `
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .q-lib-nav-head {
   display: flex;
@@ -112,6 +117,7 @@ const LIBRARY_CSS = `
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .q-lib-tree-row {
   display: flex;
@@ -286,9 +292,20 @@ const LIBRARY_CSS = `
   display: flex;
   flex-direction: column;
   min-width: 0;
+  min-height: 0;
   height: 100%;
   overflow-y: auto;
+  overscroll-behavior: contain;
   background: var(--q-surface-0);
+}
+.q-lib-main .q-table th,
+.q-lib-main .q-table th.q-col-actions,
+.q-lib-main .q-table td.q-col-actions {
+  background: var(--q-surface-0);
+}
+.q-lib-main .q-row:hover td,
+.q-lib-main .q-row:hover td.q-col-actions {
+  background: var(--q-surface-1);
 }
 .q-lib-drop-overlay {
   position: sticky;
@@ -417,6 +434,7 @@ const LIBRARY_CSS = `
 @media (max-width: 820px) {
   .q-lib-shell {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
   }
   .q-lib-nav {
     border-right: 0;

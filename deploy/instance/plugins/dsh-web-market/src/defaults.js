@@ -1,4 +1,6 @@
-import { stripPtcSuffix } from '@dsh-web/ui';
+import { resolveProductName, stripPtcSuffix } from '@dsh-web/ui';
+
+export { resolveProductName };
 
 export const PBASE = '/services/platform';
 export const PANEL_ID = 'dsh-web-market';

@@ -20,10 +20,17 @@ import {
   platformFetch,
   swrFetch,
   useConfirm,
+  useHostTheme,
   useToast,
   warmSession,
 } from '@dsh-web/ui';
-import { PBASE, resolveCapabilityChar, resolveEmployeeChar, withSystemAssistant } from '../defaults.js';
+import {
+  PBASE,
+  resolveCapabilityChar,
+  resolveEmployeeChar,
+  resolveProductName,
+  withSystemAssistant,
+} from '../defaults.js';
 import { runtimeBus } from '../runtimeBus.js';
 import { WorkshopEditorPage } from '../workshop/WorkshopEditorPage.jsx';
 import { CatalogGrid } from './CatalogGrid.jsx';
@@ -93,6 +100,8 @@ function scanWorkshopLocalDrafts() {
 function ToolboxPageInner() {
   const confirm = useConfirm();
   const toast = useToast();
+  const hostTheme = useHostTheme();
+  const productName = resolveProductName();
 
   const [tab, setTab] = useState('catalog'); // 'catalog' | 'workshop' | 'service-center' (开发者中心)
   const [catFilter, setCatFilter] = useState('preset'); // 'preset' | 'skill' | 'mcp' | 'plugin'
@@ -514,7 +523,7 @@ function ToolboxPageInner() {
 
   if (editorState) {
     return (
-      <div style={{ height: '100%', overflowY: 'auto' }}>
+      <div style={{ height: '100%', overflowY: 'auto', overscrollBehavior: 'contain' }}>
         <WorkshopEditorPage
           category={editorState.category}
           initialItem={editorState.item}
@@ -640,13 +649,13 @@ function ToolboxPageInner() {
                 tab === 'catalog'
                   ? [
                       { value: 'preset', label: '数字员工', count: loading ? null : countsByCat.preset, testId: 'seg-preset' },
-                      { value: 'skill', label: '技能', count: loading ? null : countsByCat.skill, testId: 'seg-skill' },
+                      { value: 'skill', label: '办公技能', count: loading ? null : countsByCat.skill, testId: 'seg-skill' },
                       { value: 'mcp', label: '扩展工具连接器', count: loading ? null : countsByCat.mcp, testId: 'seg-mcp' },
                       { value: 'plugin', label: '工作台插件', count: loading ? null : countsByCat.plugin, testId: 'seg-plugin' },
                     ]
                   : [
                       { value: 'preset', label: '数字员工', count: loading ? null : countsByCat.preset, testId: 'seg-preset' },
-                      { value: 'skill', label: '技能', count: loading ? null : countsByCat.skill, testId: 'seg-skill' },
+                      { value: 'skill', label: '办公技能', count: loading ? null : countsByCat.skill, testId: 'seg-skill' },
                       { value: 'mcp', label: '扩展工具连接器', count: loading ? null : countsByCat.mcp, testId: 'seg-mcp' },
                     ]
               }
@@ -696,7 +705,7 @@ function ToolboxPageInner() {
                       扩展脚手架下载与离线兼容性自测（零副作用内存沙箱）
                     </div>
                     <div className="q-muted" style={{ fontSize: 13, marginTop: 4, lineHeight: 1.6 }}>
-                      支持下载渝电小信标准扩展样板包，或上传原生 DSH 插件/业务应用包（.tgz）与技能包（.zip / .md），在内存沙箱一次性执行全部 7 项离线准入核验（不写入平台数据库或内网软件源）。
+                      {`支持下载${productName}标准扩展样板包，或上传原生 DSH 插件/业务应用包（.tgz）与技能包（.zip / .md），在内存沙箱一次性执行全部 7 项离线准入核验（不写入平台数据库或内网软件源）。`}
                     </div>
                   </div>
                   <a
@@ -791,12 +800,12 @@ function ToolboxPageInner() {
               <div data-testid="toolbox-service-center-panel" style={{ marginTop: 8 }}>
                 {docsReady ? (
                   <iframe
-                    src={`${PBASE}/api-docs`}
-                    title="渝电小信服务中心接口手册"
+                    src={`${PBASE}/api-docs?theme=${encodeURIComponent(hostTheme)}`}
+                    title={`${productName}服务中心接口手册`}
                     data-testid="service-center-iframe"
                     style={{
                       width: '100%',
-                      height: 'calc(100vh - 230px)',
+                      height: 'calc(100vh - var(--q-top-banner-h, 0px) - 230px)',
                       minHeight: 560,
                       border: '1px solid var(--q-line)',
                       borderRadius: 'var(--q-r-md)',
@@ -1098,6 +1107,7 @@ function ToolboxPageInner() {
 
         <CatalogItemDrawer
           item={drawerItem}
+          catalogItems={visibleCatalog}
           toggling={Boolean(drawerItem && togglingSet.has(drawerItem.item))}
           pluginPendingRestart={pluginPendingRestart}
           restartingInstance={restartingInstance}

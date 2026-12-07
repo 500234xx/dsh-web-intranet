@@ -8,7 +8,7 @@ const ThemeRootContext = createContext({ theme: 'light', portalNode: null });
 const ConfirmContext = createContext(null);
 const ToastContext = createContext(null);
 
-export function QinghengRoot({ children, className = '', style, themeOverride }) {
+export function QinghengRoot({ children, className = '', style, themeOverride, overlay = false }) {
   ensureQinghengStyles();
   const hostTheme = useHostTheme();
   const activeTheme = themeOverride || hostTheme;
@@ -28,13 +28,14 @@ export function QinghengRoot({ children, className = '', style, themeOverride })
     return undefined;
   }, [hostTheme]);
 
-  const ctxVal = useMemo(() => ({ theme: hostTheme, portalNode }), [hostTheme, portalNode]);
+  const ctxVal = useMemo(() => ({ theme: activeTheme, portalNode }), [activeTheme, portalNode]);
+  const rootCls = `q-root${overlay ? ' q-root--overlay' : ''} ${className}`.trim();
 
   return (
     <ThemeRootContext.Provider value={ctxVal}>
       <ToastProvider portalNode={portalNode}>
         <ConfirmProvider>
-          <div className={`q-root ${className}`.trim()} data-theme={activeTheme} style={style}>
+          <div className={rootCls} data-theme={activeTheme} style={style}>
             {children}
           </div>
         </ConfirmProvider>
@@ -213,7 +214,7 @@ function useFloatingAnchor(open, wrapRef) {
       const r = el.getBoundingClientRect();
       const vh = window.innerHeight || 800;
       const spaceBelow = vh - r.bottom;
-      const openUp = spaceBelow < 240 && r.top > spaceBelow;
+      const openUp = spaceBelow < 328 && r.top > spaceBelow;
       setRect({
         top: r.top,
         bottom: r.bottom,
@@ -802,6 +803,7 @@ export function Drawer({
   testId,
 }) {
   const confirm = useConfirm();
+  const drawerRef = useRef(null);
 
   const requestClose = useCallback(
     async (fromScrim = false) => {
@@ -828,7 +830,22 @@ export function Drawer({
     if (!open || typeof document === 'undefined') return undefined;
     const onKey = (e) => {
       if (e.key !== 'Escape') return;
-      if (e.defaultPrevented || document.querySelector('.q-pop, .q-modal-wrap')) return;
+      if (
+        e.defaultPrevented ||
+        document.querySelector('.q-pop, .q-modal-wrap, .q-cmdk-scrim')
+      ) {
+        return;
+      }
+      const allDrawers = document.querySelectorAll('.q-drawer');
+      if (
+        allDrawers.length > 1 &&
+        drawerRef.current &&
+        allDrawers[allDrawers.length - 1] !== drawerRef.current
+      ) {
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
       requestClose(false);
     };
     document.addEventListener('keydown', onKey);
@@ -841,6 +858,7 @@ export function Drawer({
     <Portal>
       <div className="q-scrim" onClick={() => requestClose(true)} />
       <aside
+        ref={drawerRef}
         className={`q-drawer q-drawer--${size}`}
         role="dialog"
         aria-modal="true"
@@ -964,7 +982,7 @@ function ConfirmProvider({ children }) {
             </>
           }
         >
-          {state.body}
+          <div className="q-confirm-body">{state.body}</div>
         </Modal>
       ) : null}
     </ConfirmContext.Provider>

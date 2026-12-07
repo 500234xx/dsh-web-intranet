@@ -42,7 +42,7 @@ export function SettingsPanel({ rows, renderSlot, activeId, onSelect, onClose, t
   }
 
   return createPortal(
-    <QinghengRoot>
+    <QinghengRoot overlay>
       <div className="dsh-st-overlay" role="presentation">
         <div className="dsh-st-mask" aria-hidden="true" onClick={onClose} />
         <div

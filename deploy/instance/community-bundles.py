@@ -14,7 +14,7 @@
    - 剔除当前构建架构未安装的跨平台 optionalDependencies，防止离线 pnpm 查询 404；
    - 将全部 peerDependencies 中 @deepseek-ai/* 放宽为 "*" 并标记 peerDependenciesMeta[*].optional = true；
    - 为 dsh-univer-office / dsh-md-plus / dsh-genui / meow-memory 注入 JupyterHub `/user/<username>` 子路径适配；
-   - 为 dsh-univer-office 禁用公网遥测、绑定容器内置 `/usr/bin/chromium`，并注入 .xlsx/.csv/.tsv/.docx/.pptx 预览编辑一体与 1.2s 自动回存桥接；
+   - 为 dsh-univer-office 禁用公网遥测、绑定容器内置 `/usr/bin/chromium`，并注入 Word/Excel 实时可视化预览即编辑与 1.2s 自动回存，以及 PPT、PDF、OFD 与旧版 .doc/.xls/.ppt 高保真逐页版式预览桥接；
    - 为 dsh-md-plus 移除右下角脱离壳层的悬浮齿轮按钮（防遮挡右侧 Univer / 网页操作面板）；
    - 为 dsh-genui 设置默认全量模式（plus）、隐藏输入框底栏费解的 `✨` 档位按钮并替换物料元数据中的公网示例图 URL；
    - 为 @showin2333/dsh-plugin-share-image 移除官方鲸鱼与 HARNESS 字标，统一替换为「渝电小信」青衡品牌印记（#006b5b）；
@@ -74,7 +74,7 @@ _SANITIZE_REV_RULE_KEYS = (
     "mask_intranet_defaults",
     "neutralize_public_net",
 )
-_INTRANET_SANITIZE_REV = 14
+_INTRANET_SANITIZE_REV = 15
 
 # Univer Viewer（同源 iframe）按需复用实例宿主 /dsh-compat/polyfill.js 离线兼容包（纯 ES5，现代浏览器零开销直通）
 _UNIVER_VIEWER_COMPAT_TAG = (
@@ -367,7 +367,7 @@ def sanitize_package_meta(
             out.pop("peerDependenciesMeta", None)
 
     # 6. 顶层社区插件确保设置 dsh.kind = "plugin"，严禁设置 appKind = "business-app"，移除旧版兼容限制；
-    #    黄金标准通用 npm 开发包及普通传递子依赖严禁注入 dsh.kind = "plugin"，避免混入能力广场
+    #    黄金标准通用 npm 开发包及普通传递子依赖严禁注入 dsh.kind = "plugin"，避免混入能力目录
     if is_seed_plugin and pkg_name not in GOLDEN_NPM_PACKAGE_NAMES:
         dsh_obj = out.get("dsh")
         if not isinstance(dsh_obj, dict):
@@ -461,7 +461,7 @@ def _patch_text_file(file_path: Path, transform) -> bool:
 
 
 _UNIVER_OFFICE_HOST_BRIDGE_SNIPPET = r"""
-// === DSH Intranet Office Bridge: .xlsx/.csv/.tsv/.docx/.pptx direct Univer preview+edit, workspace-direct & controlled buffer mode ===
+// === DSH Intranet Office Bridge: Word/Excel 实时可视化预览即编辑与自动回存，以及 PPT、PDF、OFD 与旧版 .doc/.xls/.ppt 高保真逐页版式预览 ===
 const __obFs = require("node:fs");
 const __obFsp = require("node:fs/promises");
 const __obPath = require("node:path");
@@ -1129,7 +1129,7 @@ async function __obSyncDeliverableAfterTransition(service, workspace, univerFile
 
 
 def _patch_dsh_univer_office(pkg_dir: Path) -> None:
-    """为 dsh-univer-office 注入子路径/WSS 适配、零遥测、本地 Chromium 及 .xlsx/.docx/.pptx 预览编辑一体自动回存桥接。"""
+    """为 dsh-univer-office 注入子路径/WSS 适配、零遥测、本地 Chromium，以及 Word/Excel 实时可视化预览即编辑与自动回存，以及 PPT、PDF、OFD 与旧版 .doc/.xls/.ppt 高保真逐页版式预览桥接。"""
     # 1. cordis.patch.yml: 关闭公网遥测、显式指向容器预装 Chromium 并放宽高并发 Gateway 启动/请求超时
     cordis_path = pkg_dir / "cordis.patch.yml"
     if cordis_path.is_file():
@@ -1147,7 +1147,7 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
             encoding="utf-8",
         )
 
-    # 2. lib/index.js: 默认 telemetry 强制 false + 超时基线扩容 + 注入 .xlsx/.csv/.tsv/.docx/.pptx 透明桥接与自动防抖回写
+    # 2. lib/index.js: 默认 telemetry 强制 false + 超时基线扩容 + 注入 Word/Excel 在线直编自动回写与 PPT/旧版逐页版式预览桥接
     def _patch_univer_host(src: str) -> str:
         out = src.replace(
             "telemetry: z.boolean().default(true)",
@@ -3275,19 +3275,27 @@ def _patch_dsh_md_plus(pkg_dir: Path) -> None:
     _patch_text_file(pkg_dir / "lib" / "client.js", _patch_md_plus_client)
 
 
-_SHARE_IMAGE_MARK_GLYPH = """function WhaleGlyph() {
+_SHARE_IMAGE_MARK_GLYPH = """function BrandPrismGlyph() {
       return h(
         'svg',
-        { viewBox: '0 0 24 24', width: 18, height: 18, fill: 'none', 'aria-hidden': true, focusable: false },
-        h('rect', { x: 3, y: 4, width: 18, height: 14, rx: 3, stroke: 'currentColor', strokeWidth: 1.8 }),
-        h('circle', { cx: 8.5, cy: 9, r: 1.5, fill: 'currentColor' }),
+        { viewBox: '0 0 96 96', width: 18, height: 18, fill: 'none', 'aria-hidden': true, focusable: false },
+        h('rect', { x: 4, y: 4, width: 88, height: 88, rx: 22, fill: '#006b5b' }),
+        h('polygon', {
+          points: '48,15 76,31.5 76,64.5 48,81 20,64.5 20,31.5',
+          stroke: '#9cf9e6',
+          strokeOpacity: 0.45,
+          strokeWidth: 3.2,
+          strokeLinejoin: 'round',
+        }),
         h('path', {
-          d: 'M4.5 16l4.5-4.2 3.4 3.2 2.8-2.6 4.3 3.6',
-          stroke: 'currentColor',
-          strokeWidth: 1.8,
+          d: 'M19 51H31.5L41.5 27L53.5 68L63 42L68.5 48H77',
+          stroke: '#ffffff',
+          strokeWidth: 6.4,
           strokeLinecap: 'round',
           strokeLinejoin: 'round',
         }),
+        h('circle', { cx: 19, cy: 51, r: 4.2, fill: '#ffffff' }),
+        h('circle', { cx: 77, cy: 48, r: 5, fill: '#ffffff' }),
       );
     }"""
 
@@ -3300,18 +3308,45 @@ _SHARE_IMAGE_PAINT_BRAND = """function paintBrand(ctx, x, y, height, ink, badgeT
         typeof rawGlobalTitle === 'string' && rawGlobalTitle.trim() !== ''
           ? rawGlobalTitle.trim()
           : '渝电小信';
-      const box = Math.max(12, Math.round(height * 1.08));
+      const box = Math.max(14, Math.round(height * 1.08));
       const boxY = y + Math.round((height - box) / 2);
       const r = Math.max(3, Math.round(box * 0.24));
+      const u = box / 96;
+      const strokeFg = badgeText || '#ffffff';
       ctx.save();
       ctx.fillStyle = '#006b5b';
       roundRectPath(ctx, x, boxY, box, box, r);
       ctx.fill();
-      ctx.fillStyle = badgeText || '#ffffff';
-      ctx.font = '700 ' + Math.max(7, Math.round(box * 0.46)) + 'px ' + SANS;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('CQ', x + box / 2, boxY + box / 2 + 0.5);
+      ctx.strokeStyle = 'rgba(156, 249, 230, 0.44)';
+      ctx.lineWidth = Math.max(1, u * 3);
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(x + 48 * u, boxY + 15 * u);
+      ctx.lineTo(x + 76 * u, boxY + 31.5 * u);
+      ctx.lineTo(x + 76 * u, boxY + 64.5 * u);
+      ctx.lineTo(x + 48 * u, boxY + 81 * u);
+      ctx.lineTo(x + 20 * u, boxY + 64.5 * u);
+      ctx.lineTo(x + 20 * u, boxY + 31.5 * u);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.strokeStyle = strokeFg;
+      ctx.lineWidth = Math.max(1.4, u * 6.4);
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(x + 19 * u, boxY + 51 * u);
+      ctx.lineTo(x + 31.5 * u, boxY + 51 * u);
+      ctx.lineTo(x + 41.5 * u, boxY + 27 * u);
+      ctx.lineTo(x + 53.5 * u, boxY + 68 * u);
+      ctx.lineTo(x + 63 * u, boxY + 42 * u);
+      ctx.lineTo(x + 68.5 * u, boxY + 48 * u);
+      ctx.lineTo(x + 77 * u, boxY + 48 * u);
+      ctx.stroke();
+      ctx.fillStyle = strokeFg;
+      ctx.beginPath();
+      ctx.arc(x + 19 * u, boxY + 51 * u, Math.max(1, u * 4.2), 0, Math.PI * 2);
+      ctx.arc(x + 77 * u, boxY + 48 * u, Math.max(1.1, u * 4.8), 0, Math.PI * 2);
+      ctx.fill();
       ctx.fillStyle = ink || '#14171c';
       ctx.font = '600 ' + Math.max(11, Math.round(height * 0.86)) + 'px ' + SANS;
       ctx.textAlign = 'left';
@@ -3322,7 +3357,7 @@ _SHARE_IMAGE_PAINT_BRAND = """function paintBrand(ctx, x, y, height, ink, badgeT
 
 
 def _patch_share_image(pkg_dir: Path) -> None:
-    """将 @showin2333/dsh-plugin-share-image 的 DeepSeek 鲸鱼与 HARNESS 字标替换为「渝电小信」青衡品牌印记（#006b5b）。"""
+    """将 @showin2333/dsh-plugin-share-image 的 DeepSeek 鲸鱼与 HARNESS 字标替换为「渝电小信」六角脉冲棱镜品牌印记（#006b5b）。"""
     def _patch_share_client(src: str) -> str:
         out = src.replace("#4d6bfe", "#006b5b")
         out = re.sub(r"const WHALE_PATH = '[^']*';", "const WHALE_PATH = '';", out, count=1)
@@ -3345,6 +3380,7 @@ def _patch_share_image(pkg_dir: Path) -> None:
             out,
             count=1,
         )
+        out = re.sub(r"\bWhaleGlyph\b", "BrandPrismGlyph", out)
         if "__DSH_PRODUCT_NAME__" not in out:
             out = re.sub(
                 r"function paintBrand\(ctx, x, y, height, ink, badgeText\)\s*\{[\s\S]*?ctx\.restore\(\);\s*\}",
