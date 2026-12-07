@@ -75,7 +75,7 @@ PORT=31081 PUBLIC_ORIGIN=http://<ELB_VIP>:31081 bash install.sh
    - 通过内核 NFSv4 向内网节点 `2~5` 导出 `/data/apps`、`/data/fonts`（只读，存放企业授权正版公文字体 `.ttf/.ttc`）与 `/data/users`。
 2. **节点 2（公共文档引擎与托管组件服务池，`16C / 32G`）**：
    - 运行无状态 `doc-service` **双副本**（监听 `:32110, :32111`，每副本限额 `4C / 5G`），由 `DSH_DOC_SERVICE_URLS` 自动 `least-inflight` 负载均衡；
-   - 承载 `guardian` 托管的业务应用后端容器池（如督办服务与审计服务等，`32200~32299` 固定段端口），剩余 `~17 GB` 内存可稳定运行 `12~18` 个微服务；可同步部署 `platform` 备节点。
+   - 承载 `guardian` 托管的业务应用后端容器池（随标准 `.tgz` 一体包自动部署的业务后端微服务，`32200~32299` 固定段端口），剩余 `~17 GB` 内存可稳定运行 `12~18` 个微服务；可同步部署 `platform` 备节点。
 3. **节点 3 ~ 节点 5（专职员工隔离容器池 `DSH_DOCKER_HOSTS`，`3 × 16C / 32G`）**：
    - 每台配置 Docker 日志轮转（`max-size: 50m, max-file: 3`），通过 NFSv4 挂载 `/data/users` 与 `/data/fonts`；
    - **秒级启动与热实例预热池**：容器内 `/opt/dsh-web/golden-profile`（预烘焙全部 6 个系统必须件与 10 个默认开启插件）及 Chromium 本地运行锁使用节点本地高速盘 OverlayFS；仅将 `/home/dsh/工作空间` 绑定至 `/data/users/<user>/workspace`、将轻量会话与设置状态绑定至 `/data/users/<user>/state`；后台自动按宿主机剩余内存维护获准入用户热实例预热池；
