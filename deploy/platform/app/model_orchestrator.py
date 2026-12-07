@@ -637,13 +637,21 @@ def compute_resource_references(
     elif isinstance(slot_bindings, dict):
         binding_items = [{"slot_id": k, **v} for k, v in slot_bindings.items() if isinstance(v, dict)]
 
+    default_slot_services = {
+        "speech_asr": "speech",
+        "speech_diarize": "speech",
+        "vision_ocr": "vision",
+        "doc_engine": "doc",
+        "image_gen": "image",
+        "embedding": "embedding",
+    }
     for sb in binding_items:
         slot_id = str(sb.get("slot_id") or "").strip().lower()
         target_svc = str(sb.get("service_id") or "").strip().lower()
         ttype = str(sb.get("target_type") or sb.get("mode") or "service").strip().lower()
         label_s = str(sb.get("title") or sb.get("label") or slot_id)
-        if ttype != "model_tier" and target_svc and target_svc in svc_refs:
-            svc_refs[target_svc].append({"kind": "capability_slot", "id": slot_id, "label": f"能力槽「{label_s}」"})
+        if ttype != "model_tier" and target_svc and target_svc in svc_refs and target_svc != default_slot_services.get(slot_id):
+            svc_refs[target_svc].append({"kind": "capability_slot", "id": slot_id, "label": f"引擎映射 ({label_s})"})
 
     return llm_refs, svc_refs
 

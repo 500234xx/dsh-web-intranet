@@ -101,19 +101,12 @@ function renderImpactBadges(refs) {
     return '<span class="q-subtle" style="font-size:12px;">未被编排引用</span>';
   }
   return `<div class="ops-impact-pills">${arr
-    .map((r) => {
-      const label = esc(r.label || r.name || r.id || '');
-      if (r && r.type === 'capability_slot') {
-        return `<span role="button" tabindex="0" class="q-tag" data-tone="brand" data-open-slot="${esc(r.id || '')}" style="cursor:pointer;" title="点击查看或切换该平台标准能力槽映射">${label}</span>`;
-      }
-      return `<span class="q-tag" data-tone="brand">${label}</span>`;
-    })
+    .map((r) => `<span class="q-tag" data-tone="brand">${esc(r.label || r.name || r.id || '')}</span>`)
     .join('')}</div>`;
 }
 
-function openDependencyBlockedModal(resourceLabel, refs, message = '', { onJump = null } = {}) {
+function openDependencyBlockedModal(resourceLabel, refs, message = '') {
   const list = Array.isArray(refs) ? refs : [];
-  const jumpLabel = typeof onJump === 'function' ? '前往调整能力槽映射' : '前往路由与能力编排解绑';
   openModal({
     title: `无法删除「${resourceLabel}」`,
     size: 'm',
@@ -128,7 +121,7 @@ function openDependencyBlockedModal(resourceLabel, refs, message = '', { onJump 
         </div>
         <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:4px;">
           <button type="button" class="q-btn q-btn--secondary q-btn--md" id="dep-block-close">我知道了</button>
-          <button type="button" class="q-btn q-btn--primary q-btn--md" id="dep-block-jump">${esc(jumpLabel)}</button>
+          <button type="button" class="q-btn q-btn--primary q-btn--md" id="dep-block-jump">前往路由与能力编排解绑</button>
         </div>
       </div>
     `,
@@ -136,8 +129,7 @@ function openDependencyBlockedModal(resourceLabel, refs, message = '', { onJump 
       el.querySelector('#dep-block-close').onclick = closeModal;
       el.querySelector('#dep-block-jump').onclick = () => {
         closeModal();
-        if (typeof onJump === 'function') onJump();
-        else void switchPanel('orchestration', { pushHistory: true });
+        void switchPanel('orchestration', { pushHistory: true });
       };
     },
   });
@@ -296,7 +288,7 @@ export async function renderExternal(view, toolsEl, opts = {}) {
     if (!toolsEl) return;
     toolsEl.innerHTML = `
       <a class="q-btn q-btn--ghost q-btn--sm" href="api-docs" target="_blank" rel="noopener">OpenAPI 手册</a>
-      ${activeTypeFilter === 'api' ? '<button type="button" class="q-btn q-btn--secondary q-btn--sm" id="ext-slots-btn">能力槽映射</button><button type="button" class="q-btn q-btn--secondary q-btn--sm" id="ext-cats-btn">服务分类管理</button>' : ''}
+      ${activeTypeFilter === 'api' ? '<button type="button" class="q-btn q-btn--secondary q-btn--sm" id="ext-cats-btn">服务分类管理</button>' : ''}
       <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="ext-refresh-btn">刷新拨测</button>
       ${
         activeTypeFilter === 'llm'
@@ -304,7 +296,6 @@ export async function renderExternal(view, toolsEl, opts = {}) {
           : '<button type="button" class="q-btn q-btn--primary q-btn--sm" id="ext-add-svc-btn">+ 接入 HTTP 服务</button>'
       }
     `;
-    toolsEl.querySelector('#ext-slots-btn')?.addEventListener('click', () => openCapabilityBindingsModal());
     toolsEl.querySelector('#ext-cats-btn')?.addEventListener('click', openCategoriesModal);
     toolsEl.querySelector('#ext-refresh-btn')?.addEventListener('click', () => void loadAll(true));
     toolsEl.querySelector('#ext-add-pool-btn')?.addEventListener('click', () => openPoolNodeModal(null, null));
@@ -458,151 +449,6 @@ export async function renderExternal(view, toolsEl, opts = {}) {
         if (slot) renderCatList(slot);
       },
     });
-  };
-
-  const openCapabilityBindingsModal = (focusSlotId = '') => {
-    const poolSvcs = cachedServices.filter((s) => s && s.mode === 'upstream_pool');
-    const tiers = cachedTiers.length ? cachedTiers : [{ id: 'dsh-fast', label: '极速模型' }];
-
-    const renderTargetOptions = (binding) => {
-      const curTarget =
-        binding.target_type === 'model_tier' && binding.supports_model_tier
-          ? `tier:${binding.model_tier || 'dsh-fast'}`
-          : `svc:${binding.service_id || ''}`;
-      const svcMap = new Map(poolSvcs.map((s) => [s.id, s]));
-      if (binding.service_id && !svcMap.has(binding.service_id)) {
-        svcMap.set(binding.service_id, { id: binding.service_id, title: binding.service_id });
-      }
-      const svcOpts = Array.from(svcMap.values())
-        .map((s) => {
-          const val = `svc:${s.id}`;
-          return `<option value="${esc(val)}" ${curTarget === val ? 'selected' : ''}>${esc(s.title)} (${esc(s.id)})</option>`;
-        })
-        .join('');
-      const tierOpts = binding.supports_model_tier
-        ? `<optgroup label="复用对话大模型档位">${tiers
-            .map((t) => {
-              const val = `tier:${t.id}`;
-              return `<option value="${esc(val)}" ${curTarget === val ? 'selected' : ''}>对话模型档位 · ${esc(t.label || t.id)} (${esc(t.id)})</option>`;
-            })
-            .join('')}</optgroup>`
-        : '';
-      return `<optgroup label="HTTP 服务节点池">${svcOpts}</optgroup>${tierOpts}`;
-    };
-
-    openModal({
-      title: '平台标准能力槽映射',
-      size: 'l',
-      html: `
-        <div style="display:flex;flex-direction:column;gap:14px;">
-          <div class="ops-card ops-card--subtle" style="padding:10px 12px;font-size:12.5px;color:var(--q-text-2);display:flex;align-items:center;gap:6px;">
-            <span>工作台语音输入、会议纪要、文档转换与通用 OCR 通过以下 6 个标准能力槽定位后端服务；默认已绑定内置引擎。</span>
-            ${helpTip('如接入了第三方 OCR/ASR/文生图 HTTP 服务并希望替换内置引擎，在此将对应能力槽切换至新服务并填好转发路径即可即时生效。')}
-          </div>
-          <div class="q-table-wrap">
-            <table class="q-table q-table--compact" data-testid="ops-cap-bindings-table">
-              <thead>
-                <tr>
-                  <th style="width:240px;">标准能力槽</th>
-                  <th style="width:260px;">供给目标（服务或模型档位）</th>
-                  <th>上游转发路径 ${helpTip('当供给目标为 HTTP 服务时，网关向该服务拼接的请求路径（如 /v1/ocr）。复用大模型档位时无需填写路径。')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${cachedBindings
-                  .map((b) => {
-                    const isFocus = focusSlotId && b.slot_id === focusSlotId;
-                    const isTier = b.target_type === 'model_tier' && b.supports_model_tier;
-                    return `
-                      <tr class="q-row" data-slot-row="${esc(b.slot_id)}" ${isFocus ? 'style="background:var(--q-brand-subtle);"' : ''}>
-                        <td>
-                          <div style="display:flex;align-items:center;gap:4px;font-weight:600;color:var(--q-text-1);">
-                            <span>${esc(b.title)}</span>
-                            ${helpTip(b.description || b.slot_id)}
-                          </div>
-                          <div class="q-subtle" style="font-family:var(--q-font-mono);font-size:12px;">${esc(b.slot_id)}</div>
-                        </td>
-                        <td>
-                          <select class="q-input q-input--sm" data-slot-target="${esc(b.slot_id)}">
-                            ${renderTargetOptions(b)}
-                          </select>
-                        </td>
-                        <td>
-                          <input class="q-input q-input--sm" data-slot-path="${esc(b.slot_id)}" value="${esc(b.path || '')}" placeholder="/v1/..." style="font-family:var(--q-font-mono);" ${isTier ? 'disabled' : ''} />
-                        </td>
-                      </tr>
-                    `;
-                  })
-                  .join('')}
-              </tbody>
-            </table>
-          </div>
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-            <button type="button" class="q-btn q-btn--ghost q-btn--md" id="slots-reset-btn">恢复默认映射</button>
-            <div style="display:flex;gap:8px;">
-              <button type="button" class="q-btn q-btn--secondary q-btn--md" id="slots-cancel-btn">取消</button>
-              <button type="button" class="q-btn q-btn--primary q-btn--md" id="slots-save-btn">保存映射</button>
-            </div>
-          </div>
-        </div>
-      `,
-      onMount: (el) => {
-        el.querySelector('#slots-cancel-btn').onclick = closeModal;
-        el.querySelectorAll('[data-slot-target]').forEach((sel) => {
-          sel.onchange = () => {
-            const sid = sel.getAttribute('data-slot-target') || '';
-            const pathInp = el.querySelector(`[data-slot-path="${sid}"]`);
-            if (pathInp) pathInp.disabled = String(sel.value || '').startsWith('tier:');
-          };
-        });
-        el.querySelector('#slots-reset-btn').onclick = async () => {
-          const resetBody = Object.fromEntries(cachedBindings.map((b) => [b.slot_id, {}]));
-          const r = await api('/admin/open-capability-bindings', { method: 'PUT', body: { bindings: resetBody } });
-          if (!r.ok) {
-            toast(r.error || '恢复默认映射失败', 'danger');
-            return;
-          }
-          closeModal();
-          toast('已恢复标准能力槽默认映射');
-          await loadAll(false);
-        };
-        el.querySelector('#slots-save-btn').onclick = async () => {
-          const bindings = {};
-          for (const b of cachedBindings) {
-            const selVal = String(el.querySelector(`[data-slot-target="${b.slot_id}"]`)?.value || '');
-            const pathVal = String(el.querySelector(`[data-slot-path="${b.slot_id}"]`)?.value || '').trim();
-            if (selVal.startsWith('tier:')) {
-              bindings[b.slot_id] = {
-                target_type: 'model_tier',
-                model_tier: selVal.slice(5) || 'dsh-fast',
-              };
-            } else {
-              bindings[b.slot_id] = {
-                target_type: 'service',
-                service_id: selVal.startsWith('svc:') ? selVal.slice(4) : b.service_id,
-                path: pathVal || b.path || '/',
-              };
-            }
-          }
-          const r = await api('/admin/open-capability-bindings', { method: 'PUT', body: { bindings } });
-          if (!r.ok) {
-            toast(r.error || '保存能力槽映射失败', 'danger');
-            return;
-          }
-          closeModal();
-          toast('标准能力槽映射已生效');
-          await loadAll(false);
-        };
-      },
-    });
-  };
-
-  const buildBlockedJumpHandler = (refs) => {
-    const arr = Array.isArray(refs) ? refs : [];
-    if (arr.length && arr.every((r) => r && r.type === 'capability_slot')) {
-      return () => openCapabilityBindingsModal(arr[0]?.id || '');
-    }
-    return null;
   };
 
   const openPoolNodeModal = (existingNode = null, cloneFromNode = null) => {
@@ -1084,9 +930,7 @@ export async function renderExternal(view, toolsEl, opts = {}) {
           const r = await api(`/admin/open-services/${encodeURIComponent(svc.id)}`, { method: 'DELETE' });
           if (r.status === 409) {
             closeModal();
-            openDependencyBlockedModal(svc.title, r.data?.referenced_by || [], r.error, {
-              onJump: buildBlockedJumpHandler(r.data?.referenced_by),
-            });
+            openDependencyBlockedModal(svc.title, r.data?.referenced_by || [], r.error);
             return;
           }
           if (!r.ok) {
@@ -1398,6 +1242,10 @@ export async function renderExternal(view, toolsEl, opts = {}) {
                     .join('')}</div>`
                 : '';
             const epCount = Array.isArray(s.endpoints) ? s.endpoints.length : 0;
+            const activeRefs = Array.isArray(s.referenced_by)
+              ? s.referenced_by.filter((r) => r && r.kind !== 'capability_slot' && r.type !== 'capability_slot')
+              : [];
+            const refHtml = activeRefs.length ? `<div style="margin-top:6px;">${renderImpactBadges(activeRefs)}</div>` : '';
             return `
               <tr class="q-row">
                 <td style="width:264px;min-width:252px;">
@@ -1416,7 +1264,7 @@ export async function renderExternal(view, toolsEl, opts = {}) {
                 <td>
                   <div class="q-subtle" style="line-height:1.5;">${esc(s.description || '')}</div>
                   ${nodeBadges}
-                  <div style="margin-top:6px;">${renderImpactBadges(s.referenced_by)}</div>
+                  ${refHtml}
                 </td>
                 <td class="q-nowrap">
                   <div style="display:inline-flex;gap:6px;align-items:center;flex-wrap:nowrap;">
@@ -1459,7 +1307,7 @@ export async function renderExternal(view, toolsEl, opts = {}) {
             <div class="q-section-head">
               <div style="display:flex;align-items:center;gap:6px;">
                 <span class="q-section-title">专用算力与业务 API (${mountableServices.length})</span>
-                ${helpTip('语音转写、图文 OCR、文生图、快速决策及外部业务 API；内置引擎已默认关联平台标准能力槽，如需替换至自定义 HTTP 服务，可点击右上角「能力槽映射」或行内能力槽标签。')}
+                ${helpTip('配置语音、视觉 OCR、文档转换、文生图、Embedding、System-One (Jev) 等基础引擎及自定义业务 HTTP 服务；支持多实例负载均衡、在线调试与一键转 MCP 工具连接器。')}
               </div>
             </div>
             <div class="q-table-wrap">
@@ -1468,7 +1316,7 @@ export async function renderExternal(view, toolsEl, opts = {}) {
                   <tr>
                     <th style="width:264px;min-width:252px;">公共能力服务</th>
                     <th style="width:136px;">运行状态</th>
-                    <th style="min-width:220px;">说明、节点与引用影响</th>
+                    <th style="min-width:220px;">服务说明与实例节点</th>
                     <th style="width:270px;">统一调用入口</th>
                     <th class="q-col-actions">节点治理</th>
                   </tr>
@@ -1491,7 +1339,7 @@ export async function renderExternal(view, toolsEl, opts = {}) {
                   <tr>
                     <th style="width:264px;min-width:252px;">公共能力服务</th>
                     <th style="width:136px;">运行状态</th>
-                    <th style="min-width:220px;">能力说明与引用影响</th>
+                    <th style="min-width:220px;">能力说明</th>
                     <th style="width:270px;">统一调用入口</th>
                     <th class="q-col-actions">节点治理</th>
                   </tr>
@@ -1537,9 +1385,7 @@ export async function renderExternal(view, toolsEl, opts = {}) {
           const stitle = btn.getAttribute('data-del-title') || sid;
           const found = cachedServices.find((x) => x.id === sid);
           if (found && Array.isArray(found.referenced_by) && found.referenced_by.length) {
-            openDependencyBlockedModal(stitle, found.referenced_by, '', {
-              onJump: buildBlockedJumpHandler(found.referenced_by),
-            });
+            openDependencyBlockedModal(stitle, found.referenced_by);
             return;
           }
           const ok = await confirmModal({
@@ -1551,9 +1397,7 @@ export async function renderExternal(view, toolsEl, opts = {}) {
           if (!ok) return;
           const r = await api(`/admin/open-services/${encodeURIComponent(sid)}`, { method: 'DELETE' });
           if (r.status === 409) {
-            openDependencyBlockedModal(stitle, r.data?.referenced_by || [], r.error, {
-              onJump: buildBlockedJumpHandler(r.data?.referenced_by),
-            });
+            openDependencyBlockedModal(stitle, r.data?.referenced_by || [], r.error);
             return;
           }
           if (!r.ok) {
@@ -1565,17 +1409,6 @@ export async function renderExternal(view, toolsEl, opts = {}) {
         };
       });
     }
-
-    view.querySelectorAll('[data-open-slot]').forEach((tag) => {
-      const trigger = () => openCapabilityBindingsModal(tag.getAttribute('data-open-slot') || '');
-      tag.onclick = trigger;
-      tag.onkeydown = (ev) => {
-        if (ev.key === 'Enter' || ev.key === ' ') {
-          ev.preventDefault();
-          trigger();
-        }
-      };
-    });
   };
 
   const loadAll = async (refreshHealth = false) => {

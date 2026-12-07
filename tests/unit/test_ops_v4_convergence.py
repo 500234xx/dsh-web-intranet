@@ -306,6 +306,13 @@ def test_resource_409_deletion_protection_and_ak_quotas(v4_platform):
     )
     assert client.delete("/services/platform/api/admin/model-pool/bound-node", headers=adm).status_code == 200
 
+    # Built-in foundation services have no self-referential capability_slot refs by default
+    r_svcs = client.get("/services/platform/api/admin/open-services", headers=adm)
+    assert r_svcs.status_code == 200
+    svc_by_id = {s["id"]: s for s in r_svcs.json()["services"]}
+    for builtin_id in ("doc", "vision", "speech", "image", "embedding"):
+        assert svc_by_id[builtin_id]["referenced_by"] == []
+
     # Custom OpenService referenced by vision_ocr -> 409 until unbound
     r_svc = client.post(
         "/services/platform/api/admin/open-services",
@@ -878,7 +885,7 @@ def test_v44_ops_ui_convergence_and_audit_invariant():
 
     arch_md = (REPO_ROOT / "docs" / "architecture.md").read_text(encoding="utf-8")
 
-    assert "20261208d" in index_html
+    assert "20261208e" in index_html
     assert "ops-api-client-iframe" not in core_js and "/api/admin/api-client/frame" not in core_js
     assert "openModelDebugDrawer" in core_js and "openJevDebugDrawer" in core_js and "openHttpDebugDrawer" in core_js
 
@@ -887,7 +894,7 @@ def test_v44_ops_ui_convergence_and_audit_invariant():
     assert "model-instances-editor" in ext_js and "svc-instances-editor" in ext_js
     assert "vision-mode-box" in ext_js and "data-to-mcp-svc=" in ext_js
     assert "'open_service'" not in ext_js and '"open_service"' not in ext_js
-    assert "ext-slots-btn" in ext_js and "openCapabilityBindingsModal" in ext_js
+    assert "能力槽" not in ext_js and "ext-slots-btn" not in ext_js and "openCapabilityBindingsModal" not in ext_js
     assert "标准能力槽绑定" not in arch_md
 
     assert 'data-orch-tab="slots"' not in models_js and "orch-cap-bindings-wrap" not in models_js

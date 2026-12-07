@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-12-01T05:28:45Z",
-  "updated_at": "2026-12-07T20:40:46Z",
+  "updated_at": "2026-12-07T20:59:11Z",
   "files": {
     ".agents/skills/dsh-chain-governance/SKILL.md": {
       "role": "index",
@@ -71,9 +71,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "fb21d85f05d7909c6647b0c363094fb1c04ddbb809897b9825d0a737a22d81ae",
-      "size": 158032,
-      "normalized_sha256": "fb21d85f05d7909c6647b0c363094fb1c04ddbb809897b9825d0a737a22d81ae"
+      "sha256": "0ad81ff41e5cee88cb4dca0a7afb3e006bb252829d86251016b5d0f9bddf762a",
+      "size": 158131,
+      "normalized_sha256": "0ad81ff41e5cee88cb4dca0a7afb3e006bb252829d86251016b5d0f9bddf762a"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -1767,9 +1767,9 @@
     },
     "deploy/platform/app/model_orchestrator.py": {
       "role": "index",
-      "sha256": "ce73ceb7ee5172584eb60be6b407d42f6367e914b4e2affc20f198f309d3f261",
-      "size": 44215,
-      "normalized_sha256": "ce73ceb7ee5172584eb60be6b407d42f6367e914b4e2affc20f198f309d3f261"
+      "sha256": "59daa9d4d0ce352da220a762ffd53ca24d12fdd7b76816c758fb89755ae2f0b8",
+      "size": 44497,
+      "normalized_sha256": "59daa9d4d0ce352da220a762ffd53ca24d12fdd7b76816c758fb89755ae2f0b8"
     },
     "deploy/platform/app/open_api_bridge.py": {
       "role": "index",
@@ -1790,15 +1790,15 @@
     },
     "deploy/platform/app/ops_ui/core.js": {
       "role": "index",
-      "sha256": "07363fc5ebb0baf839e065f0e9c157141f72e9b9a716130f47930b43ac673e5f",
-      "size": 96061,
-      "normalized_sha256": "07363fc5ebb0baf839e065f0e9c157141f72e9b9a716130f47930b43ac673e5f"
+      "sha256": "9f1bf62710951ee944d999dec2de335ff16292e66716f055bc5acb0b6f350489",
+      "size": 96064,
+      "normalized_sha256": "9f1bf62710951ee944d999dec2de335ff16292e66716f055bc5acb0b6f350489"
     },
     "deploy/platform/app/ops_ui/index.html": {
       "role": "index",
-      "sha256": "d85318322f5c1a59125d99c35e1b42a5d5b74386e371468fe7d580d107b21610",
+      "sha256": "8730166c7b07fb3b744f393443416a91acf83c4757e984c61bb8739d04c972dd",
       "size": 6938,
-      "normalized_sha256": "d85318322f5c1a59125d99c35e1b42a5d5b74386e371468fe7d580d107b21610"
+      "normalized_sha256": "8730166c7b07fb3b744f393443416a91acf83c4757e984c61bb8739d04c972dd"
     },
     "deploy/platform/app/ops_ui/ops.css": {
       "role": "index",
@@ -1820,9 +1820,9 @@
     },
     "deploy/platform/app/ops_ui/panels/external.js": {
       "role": "index",
-      "sha256": "1be6f66b4d3feeed4551741571285c048d9330e0b475518537e54b98016e3b0b",
-      "size": 79384,
-      "normalized_sha256": "1be6f66b4d3feeed4551741571285c048d9330e0b475518537e54b98016e3b0b"
+      "sha256": "0b2e43b9a803ee20a4ef374da1bec41331e2a2a5f80f09a5e4aefe3cd72e0c60",
+      "size": 70902,
+      "normalized_sha256": "0b2e43b9a803ee20a4ef374da1bec41331e2a2a5f80f09a5e4aefe3cd72e0c60"
     },
     "deploy/platform/app/ops_ui/panels/foundation.js": {
       "role": "index",
@@ -2341,9 +2341,9 @@
     },
     "docs/specs/platform.md": {
       "role": "index",
-      "sha256": "3f404554382ecfb15015458d6f1fce820be220a09ed4b8b1947078a2a14c8723",
-      "size": 34863,
-      "normalized_sha256": "3f404554382ecfb15015458d6f1fce820be220a09ed4b8b1947078a2a14c8723"
+      "sha256": "fcdee3b51fe7d61e0434aa1a0b6a90be0ff4bfe487e4a8d073f87bc3add9c7cc",
+      "size": 34628,
+      "normalized_sha256": "fcdee3b51fe7d61e0434aa1a0b6a90be0ff4bfe487e4a8d073f87bc3add9c7cc"
     },
     "docs/tickets/a7-removal-manifest.md": {
       "role": "index",
@@ -2617,9 +2617,9 @@
     },
     "tests/unit/test_ops_v4_convergence.py": {
       "role": "observe",
-      "sha256": "d7bb0b4cf5fa8fbd84cff081771cce8505333435922be3f8f69f00d1b7dc9dc5",
-      "size": 40001,
-      "normalized_sha256": "d7bb0b4cf5fa8fbd84cff081771cce8505333435922be3f8f69f00d1b7dc9dc5"
+      "sha256": "222fa3c9dedbec519877ae7f65a6ca44bad53d789df248258296c1dd50b81eae",
+      "size": 40449,
+      "normalized_sha256": "222fa3c9dedbec519877ae7f65a6ca44bad53d789df248258296c1dd50b81eae"
     },
     "tests/unit/test_platform_help_kb.py": {
       "role": "observe",

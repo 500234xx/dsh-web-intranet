@@ -307,7 +307,7 @@ const ACTION_MAP = {
   model_tier_defs_save: '更新模型档位编排',
   model_tier_def_delete: '删除模型档位',
   model_router_update: '更新前置意图路由',
-  open_capability_bindings_update: '更新平台标准能力槽',
+  open_capability_bindings_update: '更新基础引擎供给配置',
   app_runtime_config_update: '热更新应用运行参数',
   admin_api_client_debug: '在线接口调试发包',
   api_client_proxy: '在线接口调试发包',
