@@ -1383,4 +1383,7 @@ async function boot() {
   await switchPanel(initialHash || currentPanel, { fromHistory: true });
 }
 
-void boot();
+if (typeof window !== 'undefined' && !window.__dshOpsBooted) {
+  window.__dshOpsBooted = true;
+  void boot();
+}

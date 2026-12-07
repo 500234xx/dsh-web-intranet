@@ -3866,9 +3866,11 @@ console.log(JSON.stringify({{
     doc_spec_md = (REPO_ROOT / "deploy/instance/templates/official-document-spec.md").read_text("utf-8")
     assert "「通用助手」" in doc_spec_md and "公文拟稿专员" not in doc_spec_md
 
-    # 8. Portal .q-root 幽灵撑高修复（overlay / body:not(.q-root) > .q-root）与工作台滚动隔离护栏
+    # 8. Portal .q-root 幽灵撑高修复（overlay / body:not(.q-root) > .q-root，position: static 不产生层叠上下文陷阱）与工作台滚动隔离护栏
     base_css = (REPO_ROOT / "deploy/instance/ui-kit/src/base.css").read_text("utf-8")
     assert "body:not(.q-root) > .q-root" in base_css and ".q-root--overlay" in base_css
+    overlay_rule = base_css.split("body:not(.q-root) > .q-root", 1)[1].split("}", 1)[0]
+    assert "position: static;" in overlay_rule and "position: fixed" not in overlay_rule
     assert "q-root--overlay" in comp_jsx and "overlay = false" in comp_jsx
     for overlay_rel in (
         "deploy/instance/plugins/dsh-web-nav/src/WorkbenchTopBanners.jsx",
@@ -3882,6 +3884,50 @@ console.log(JSON.stringify({{
     assert "overflow: hidden !important;" in host_cleanup and "installViewportScrollClamp" in host_cleanup
     assert "overscroll-behavior: contain;" in host_cleanup and "scroll-padding-top: 32px;" in host_cleanup
     assert "container.scrollTop = 0" in cmdk_jsx or "listRef.current.scrollTop = 0" in cmdk_jsx
+
+    # 9. /ops ES 模块单实例 importmap 与防双重 boot 护栏 + admin-patch 原生语音包绝对路径解析
+    ops_index_html = (REPO_ROOT / "deploy/platform/app/ops_ui/index.html").read_text("utf-8")
+    ops_core_js = (REPO_ROOT / "deploy/platform/app/ops_ui/core.js").read_text("utf-8")
+    assert '<script type="importmap">' in ops_index_html and '"./ops-assets/core.js"' in ops_index_html
+    assert "window.__dshOpsBooted" in ops_core_js
+
+    fake_nm = tmp_path / "dsh-shipped-nm"
+    for vp in (
+        "@deepseek-ai/dsh-experimental-speech-to-text",
+        "@deepseek-ai/dsh-experimental-api-speech-to-text",
+        "@deepseek-ai/dsh-experimental-client-ui-voice-input",
+    ):
+        entry_f = fake_nm / vp / "lib" / "index.js"
+        entry_f.parent.mkdir(parents=True, exist_ok=True)
+        entry_f.write_text("export function apply() {}\n", encoding="utf-8")
+    subprocess.run(
+        ["node", str(REPO_ROOT / "deploy/instance/admin-patch.mjs")],
+        env={
+            **os.environ,
+            "DSH_SHIPPED_NODE_MODULES": str(fake_nm),
+            "DSH_MODEL_BASE_URL": "http://model-gateway:4000/v1",
+            "DSH_MODEL_LIST": json.dumps(
+                [{"id": "dsh-fast", "name": "极速", "contextWindow": 128000}]
+            ),
+        },
+        check=True,
+    )
+    shipped_patch = json.loads(Path("/tmp/dsh-admin.patch.yml").read_text("utf-8"))
+    shipped_inserts = {
+        row["id"]: row["name"]
+        for item in shipped_patch
+        if isinstance(item, dict) and "insert" in item
+        for row in item["insert"]
+    }
+    assert shipped_inserts["speech-to-text"] == str(
+        fake_nm / "@deepseek-ai/dsh-experimental-speech-to-text/lib/index.js"
+    )
+    assert shipped_inserts["api-speech-to-text"] == str(
+        fake_nm / "@deepseek-ai/dsh-experimental-api-speech-to-text/lib/index.js"
+    )
+    assert shipped_inserts["ui-voice-input"] == str(
+        fake_nm / "@deepseek-ai/dsh-experimental-client-ui-voice-input/lib/index.js"
+    )
 
 
 

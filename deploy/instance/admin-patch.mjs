@@ -130,6 +130,15 @@ const commonInserts = [
   { id: "plugin-market", name: "@deepseek-ai/dsh-plugin-market" },
 ];
 
+const DSH_SHIPPED_NODE_MODULES =
+  process.env.DSH_SHIPPED_NODE_MODULES ||
+  "/usr/local/lib/node_modules/@deepseek-ai/dsh/node_modules";
+
+function resolveDshShippedEntry(pkgName) {
+  const entry = `${DSH_SHIPPED_NODE_MODULES}/${pkgName}/lib/index.js`;
+  return fs.existsSync(entry) ? entry : pkgName;
+}
+
 const webOnlyInserts = [
   { id: "dsh-web-compat", name: "/opt/dsh-web/dsh-web-compat.mjs" },
   { id: "dsh-web-recover", name: "/opt/dsh-web/dsh-web-recover.mjs" },
@@ -137,18 +146,18 @@ const webOnlyInserts = [
   { id: "dsh-web-workspace", name: "/opt/dsh-web/dsh-web-workspace.mjs" },
   {
     id: "speech-to-text",
-    name: "@deepseek-ai/dsh-experimental-speech-to-text",
+    name: resolveDshShippedEntry("@deepseek-ai/dsh-experimental-speech-to-text"),
     config: { defaultProvider: "intranet-speech", language: "auto" },
   },
   { id: "dsh-web-speech", name: "/opt/dsh-web/dsh-web-speech.mjs" },
   {
     id: "api-speech-to-text",
-    name: "@deepseek-ai/dsh-experimental-api-speech-to-text",
+    name: resolveDshShippedEntry("@deepseek-ai/dsh-experimental-api-speech-to-text"),
     config: { maxAudioBytes: 16 * 1024 * 1024, maxDurationSeconds: 180 },
   },
   {
     id: "ui-voice-input",
-    name: "@deepseek-ai/dsh-experimental-client-ui-voice-input",
+    name: resolveDshShippedEntry("@deepseek-ai/dsh-experimental-client-ui-voice-input"),
   },
 ];
 

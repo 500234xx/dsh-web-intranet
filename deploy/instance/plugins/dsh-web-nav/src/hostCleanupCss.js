@@ -211,7 +211,7 @@ span[class*="_hostStatus"]:has(+ [data-presented-files-row]) {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   width: 100%;
   margin: 4px 0;
 }
@@ -223,12 +223,12 @@ span[class*="_hostStatus"]:has(+ [data-presented-files-row]) {
 .dsh-nav-launcher {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   border: 0;
   border-radius: var(--q-r-md);
   background: transparent;
   cursor: pointer;
-  padding: 0 10px;
+  padding: 0 6px;
   height: 40px;
   flex: 1;
   min-width: 0;
@@ -251,9 +251,9 @@ span[class*="_hostStatus"]:has(+ [data-presented-files-row]) {
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   height: 28px;
-  padding: 0 9px;
+  padding: 0 7px;
   border-radius: var(--q-r-sm);
   border: 1px solid var(--q-line-strong);
   background: var(--q-surface-1);
@@ -1077,7 +1077,7 @@ function installViewportScrollClamp() {
   window.addEventListener('scroll', clamp, { passive: true, capture: true });
 }
 
-const HOST_CLEANUP_VER = '5';
+const HOST_CLEANUP_VER = '6';
 
 export function ensureHostCleanupStyles() {
   if (typeof document === 'undefined') return;
