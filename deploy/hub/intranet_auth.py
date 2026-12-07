@@ -233,15 +233,20 @@ class AdminToggleAuthorizationHandler(LocalBase):
 
 
 class UsersInfoApiHandler(LocalBase):
-    """GET /hub/api-ext/users：全部账号的授权状态（含未登录过的）。
+    """GET/POST /hub/api-ext/users：本地认证账号的授权状态查询与服务令牌口令同步。
 
     JupyterHub 自带的 /api/users 只含建过 orm.User 的人，也没有
-    is_authorized；平台后端判断"停用用户不能再选角色"需要这份名单。
+    is_authorized；平台后端判断"停用用户不能再选角色"及 /ops 一步建号设密走此接口。
     调用方是平台 service 的 api_token——页面级 handler 默认只认
-    cookie，这里显式开 token 认证。
+    cookie，这里显式开 token 认证并在 token 鉴权时豁免浏览器 _xsrf 校验。
     """
 
     _accept_token_auth = True
+
+    def check_xsrf_cookie(self):
+        if self.get_auth_token():
+            return
+        super().check_xsrf_cookie()
 
     @needs_scope("read:users")
     def get(self):
@@ -257,3 +262,75 @@ class UsersInfoApiHandler(LocalBase):
                 ]
             }
         )
+
+    @needs_scope("admin:users")
+    def post(self):
+        import json as _json
+
+        try:
+            body = _json.loads(self.request.body.decode("utf-8") or "{}")
+        except Exception:
+            self.set_status(400)
+            self.finish({"error": "invalid json"})
+            return
+        if not isinstance(body, dict):
+            self.set_status(400)
+            self.finish({"error": "invalid json"})
+            return
+        username = str(body.get("username") or "").strip()
+        raw_pwd = str(body.get("password") or "")
+        body.pop("password", None)
+        try:
+            if not username:
+                self.set_status(400)
+                self.finish({"error": "username required"})
+                return
+            min_len = getattr(self.authenticator, "minimum_password_length", 8) or 8
+            if raw_pwd and len(raw_pwd) < min_len:
+                self.set_status(400)
+                self.finish({"error": f"口令长度至少需要 {min_len} 位"})
+                return
+            existing = self.authenticator.get_user(username)
+            want_auth = body.get("authorized")
+            if existing is not None:
+                if raw_pwd:
+                    existing.password = bcrypt.hashpw(raw_pwd.encode("utf-8"), bcrypt.gensalt())
+                if want_auth is not None:
+                    orm_user = self.db.query(orm.User).filter_by(name=existing.username).first()
+                    is_adm = orm_user is not None and any(
+                        r.name == "platform-admin" for r in orm_user.roles
+                    )
+                    if not (is_adm and not bool(want_auth)):
+                        existing.is_authorized = bool(want_auth)
+                self.db.commit()
+                self.finish(
+                    {
+                        "ok": True,
+                        "username": existing.username,
+                        "created": False,
+                        "authorized": bool(existing.is_authorized),
+                    }
+                )
+                return
+            if not raw_pwd:
+                self.set_status(400)
+                self.finish({"error": "新建本地账号需提供初始登录口令"})
+                return
+            created_info = self.authenticator._create_authorized(username, raw_pwd)
+            if created_info is None:
+                self.set_status(400)
+                self.finish({"error": f"建号失败：用户名包含非法字符或口令不足 {min_len} 位"})
+                return
+            if want_auth is False:
+                created_info.is_authorized = False
+                self.db.commit()
+            self.finish(
+                {
+                    "ok": True,
+                    "username": created_info.username,
+                    "created": True,
+                    "authorized": bool(created_info.is_authorized),
+                }
+            )
+        finally:
+            raw_pwd = ""

@@ -1554,6 +1554,20 @@ class UserStatusStore:
                     pass
 
 
+def parse_raw_json_col(val) -> dict:
+    """统一解析 SQLite TEXT 或 PostgreSQL 16 JSON/JSONB 返回的 raw 列，防止 json.loads(dict) TypeError 被吞为空字典。"""
+    if isinstance(val, dict):
+        return dict(val)
+    if isinstance(val, (str, bytes, bytearray)) and val:
+        try:
+            parsed = json.loads(val)
+            if isinstance(parsed, dict):
+                return parsed
+        except Exception:
+            return {}
+    return {}
+
+
 def directory_snapshot(engine) -> dict:
     """从 isc_bizorgs / isc_users / isc_user_orgs 构建标准多公司组织与人员名录投影。
 
@@ -1610,14 +1624,7 @@ def directory_snapshot(engine) -> dict:
                 oids = user_orgs_map.get(r.user_id) or (
                     [r.bizorg_id] if r.bizorg_id else []
                 )
-                raw_obj: dict = {}
-                if r.raw:
-                    try:
-                        parsed_raw = json.loads(r.raw)
-                        if isinstance(parsed_raw, dict):
-                            raw_obj = parsed_raw
-                    except Exception:
-                        raw_obj = {}
+                raw_obj = parse_raw_json_col(r.raw)
                 txt_company = str(
                     raw_obj.get("COMPANY_NAME")
                     or raw_obj.get("company_name")
@@ -1743,16 +1750,16 @@ def directory_snapshot(engine) -> dict:
             continue
         cid, cname, cshort = _company_of(u["bizorg_id"])
         paths = [_org_path(x) for x in u["bizorg_ids"] if _org_path(x)]
-        resolved_cname = cname or txt_company
-        resolved_cshort = (cshort or cname) or txt_company
-        if paths:
+        resolved_cname = txt_company or cname
+        resolved_cshort = txt_company or cshort or cname
+        if txt_dept:
+            resolved_dept_path = f"{resolved_cname}/{txt_dept}" if resolved_cname else txt_dept
+            paths = [resolved_dept_path] + [p for p in paths if p != resolved_dept_path]
+        elif txt_company and not paths:
+            resolved_dept_path = txt_company
+            paths = [resolved_dept_path]
+        elif paths:
             resolved_dept_path = paths[0]
-        elif txt_company and txt_dept:
-            resolved_dept_path = f"{txt_company}/{txt_dept}"
-            paths = [resolved_dept_path]
-        elif txt_dept or txt_company:
-            resolved_dept_path = txt_dept or txt_company
-            paths = [resolved_dept_path]
         else:
             resolved_dept_path = ""
         users_out.append({
@@ -1840,14 +1847,7 @@ def get_user_brief(engine, username: str) -> dict | None:
             if u_row.bizorg_id and str(u_row.bizorg_id) not in oids:
                 oids.insert(0, str(u_row.bizorg_id))
 
-            raw_obj: dict = {}
-            if u_row.raw:
-                try:
-                    parsed_raw = json.loads(u_row.raw)
-                    if isinstance(parsed_raw, dict):
-                        raw_obj = parsed_raw
-                except Exception:
-                    raw_obj = {}
+            raw_obj = parse_raw_json_col(u_row.raw)
 
             txt_company = str(
                 raw_obj.get("COMPANY_NAME")
@@ -1899,16 +1899,16 @@ def get_user_brief(engine, username: str) -> dict | None:
                 if w_path and w_path not in paths:
                     paths.append(w_path)
 
-            resolved_cname = cname or txt_company
-            resolved_cshort = (cshort or cname) or txt_company
-            if paths:
+            resolved_cname = txt_company or cname
+            resolved_cshort = txt_company or cshort or cname
+            if txt_dept:
+                resolved_dept_path = f"{resolved_cname}/{txt_dept}" if resolved_cname else txt_dept
+                paths = [resolved_dept_path] + [p for p in paths if p != resolved_dept_path]
+            elif txt_company and not paths:
+                resolved_dept_path = txt_company
+                paths = [resolved_dept_path]
+            elif paths:
                 resolved_dept_path = paths[0]
-            elif txt_company and txt_dept:
-                resolved_dept_path = f"{txt_company}/{txt_dept}"
-                paths = [resolved_dept_path]
-            elif txt_dept or txt_company:
-                resolved_dept_path = txt_dept or txt_company
-                paths = [resolved_dept_path]
             else:
                 resolved_dept_path = ""
 

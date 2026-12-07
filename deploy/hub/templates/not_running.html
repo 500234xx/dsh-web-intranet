@@ -5,8 +5,8 @@
 <meta name="google" content="notranslate">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>渝电小信 · 工作台已休眠</title>
-<link rel="icon" type="image/png" href="/services/platform/ops-assets/brand-logo.png">
-<link rel="stylesheet" href="/services/platform/ops-assets/qingheng.css">
+<link rel="icon" type="image/png" href="/services/platform/ops-assets/brand-logo.png?v=20261207e">
+<link rel="stylesheet" href="/services/platform/ops-assets/qingheng.css?v=20261207e">
 <style>
   * { box-sizing: border-box; }
   body {
@@ -33,13 +33,6 @@
     color: var(--q-danger); background: var(--q-danger-bg); border: 1px solid var(--q-line);
     border-radius: var(--q-r-md); padding: 8px 12px; font-size: 12.5px; margin: 0 0 18px;
   }
-  .btn {
-    display: inline-flex; align-items: center; justify-content: center;
-    height: 36px; padding: 0 22px; font-size: 13px; font-weight: 500;
-    color: var(--q-brand-ink); background: var(--q-brand); border-radius: var(--q-r-md);
-    text-decoration: none;
-  }
-  .btn:hover { background: var(--q-brand-hover); }
   .auto { color: var(--q-text-2); font-size: 12.5px; margin-top: 14px; }
   .pf-notice {
     color: var(--q-warn); background: var(--q-warn-bg); border: 1px solid var(--q-line);
@@ -48,8 +41,20 @@
 </style>
 </head>
 <body class="q-root" data-theme="light">
+<script>
+  (function () {
+    try {
+      var saved = localStorage.getItem('dsh.ops.theme') || localStorage.getItem('dsh-theme') || '';
+      var t = (saved === 'dark' || saved === 'light')
+        ? saved
+        : (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+      document.documentElement.setAttribute('data-theme', t);
+      document.body.setAttribute('data-theme', t);
+    } catch (e) {}
+  })();
+</script>
 <div class="card">
-  <div class="brand"><img src="/services/platform/ops-assets/brand-logo.png" width="28" height="28" alt=""><span id="pf-name">渝电小信</span></div>
+  <div class="brand"><img id="pf-logo" src="/services/platform/ops-assets/brand-logo.png?v=20261207e" width="28" height="28" alt="渝电小信"><span id="pf-name">渝电小信</span></div>
   <p class="pf-notice" id="pf-notice" hidden></p>
   {% if failed %}
     <h1>个人工作台启动未完成</h1>
@@ -62,7 +67,7 @@
     <h1>个人工作台当前处于休眠状态</h1>
     <p class="hint">空闲超时自动回收后，工作空间文件与会话记录均完整保留。</p>
   {% endif %}
-  <a class="btn" href="{{ spawn_url }}">
+  <a class="q-btn q-btn--primary q-btn--md" href="{{ spawn_url }}">
     {% if failed %}重新启动工作台{% else %}唤醒工作台{% endif %}
   </a>
   {% if implicit_spawn_seconds %}
@@ -75,18 +80,26 @@
   {% endif %}
 </div>
 <script>
-  fetch('/services/platform/api/public/config').then(function(r) {
-    return r.ok ? r.json() : null;
-  }).then(function(d) {
-    if (!d || !d.config) return;
-    if (d.config.product_name)
-      document.getElementById('pf-name').textContent = d.config.product_name;
-    if (d.config.login_notice) {
-      var n = document.getElementById('pf-notice');
-      n.textContent = d.config.login_notice;
-      n.hidden = false;
-    }
-  }).catch(function() {});
+  if (window.fetch) {
+    fetch('/services/platform/api/public/config', { cache: 'no-store' }).then(function(r) {
+      return r.ok ? r.json() : null;
+    }).then(function(d) {
+      if (!d || !d.config) return;
+      if (d.config.product_name) {
+        var nm = d.config.product_name;
+        var pf = document.getElementById('pf-name');
+        if (pf) pf.textContent = nm;
+        var lg = document.getElementById('pf-logo');
+        if (lg) lg.alt = nm;
+        document.title = nm + ' · 工作台已休眠';
+      }
+      if (d.config.login_notice) {
+        var n = document.getElementById('pf-notice');
+        n.textContent = d.config.login_notice;
+        n.hidden = false;
+      }
+    }).catch(function() {});
+  }
 </script>
 </body>
 </html>

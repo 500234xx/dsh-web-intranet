@@ -6,6 +6,120 @@ import { renderFoundation } from './panels/foundation.js';
 export const BASE = location.pathname.startsWith('/services/platform') ? '/services/platform' : '';
 export const currentUser = { username: '', display_name: '' };
 
+let currentProductName = '渝电小信';
+const OPS_THEME_KEY = 'dsh.ops.theme';
+const SHARED_THEME_KEY = 'dsh-theme';
+
+const MOON_ICON_SVG =
+  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg>';
+const SUN_ICON_SVG =
+  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>';
+
+function syncOpsProductBrand(rawName) {
+  const clean = String(rawName || '').trim() || '渝电小信';
+  currentProductName = clean;
+  const brandEl = document.getElementById('ops-brand-name');
+  if (brandEl) brandEl.textContent = clean;
+  const logoEl = document.querySelector('img.ops-brand__logo');
+  if (logoEl) logoEl.alt = clean;
+  document.title = `${clean} · 运营管理台`;
+}
+
+function readOpsTheme() {
+  try {
+    const saved = localStorage.getItem(OPS_THEME_KEY) || localStorage.getItem(SHARED_THEME_KEY) || '';
+    if (saved === 'dark' || saved === 'light') return saved;
+  } catch {
+    // ignore storage errors
+  }
+  if (typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+    return 'dark';
+  }
+  return 'light';
+}
+
+function applyOpsTheme(nextTheme, { persist = false } = {}) {
+  const theme = nextTheme === 'dark' ? 'dark' : 'light';
+  if (persist) {
+    try {
+      localStorage.setItem(OPS_THEME_KEY, theme);
+      localStorage.setItem(SHARED_THEME_KEY, theme);
+    } catch {
+      // ignore storage errors
+    }
+  }
+  document.documentElement.setAttribute('data-theme', theme);
+  document.documentElement.setAttribute('data-q-theme', theme);
+  if (document.body) {
+    document.body.setAttribute('data-theme', theme);
+    document.body.setAttribute('data-q-theme', theme);
+  }
+  const portal = document.getElementById('ops-portal');
+  if (portal) portal.setAttribute('data-theme', theme);
+
+  const btn = document.getElementById('ops-btn-theme-toggle');
+  if (btn) {
+    const toDark = theme !== 'dark';
+    btn.innerHTML = `${toDark ? MOON_ICON_SVG : SUN_ICON_SVG}<span>${toDark ? '深色' : '浅色'}</span>`;
+    btn.title = toDark ? '切换至深色外观' : '切换至浅色外观';
+    btn.setAttribute('aria-label', btn.title);
+  }
+  const scLink = document.getElementById('ops-open-service-center');
+  if (scLink) {
+    scLink.href = `api-docs?theme=${theme}`;
+  }
+  return theme;
+}
+
+export function renderChineseFilePickerHtml({
+  id,
+  name = 'file',
+  accept = '',
+  multiple = false,
+  required = false,
+  buttonLabel = '选择文件…',
+  emptyText = '未选择任何文件',
+}) {
+  return `
+    <div class="ops-file-picker" data-file-picker-wrap="${esc(id)}">
+      <input
+        class="ops-file-picker__input"
+        type="file"
+        id="${esc(id)}"
+        name="${esc(name)}"
+        ${accept ? `accept="${esc(accept)}"` : ''}
+        ${multiple ? 'multiple' : ''}
+        ${required ? 'required' : ''}
+      />
+      <label class="q-btn q-btn--secondary q-btn--sm" for="${esc(id)}" style="cursor:pointer;">${esc(buttonLabel)}</label>
+      <span class="ops-file-picker__name" data-file-picker-name="${esc(id)}" data-empty-text="${esc(emptyText)}" data-has-file="0">${esc(emptyText)}</span>
+    </div>
+  `;
+}
+
+export function bindChineseFilePicker(container, inputId) {
+  if (!container) return null;
+  const inp = container.querySelector(`#${inputId}`);
+  const nameEl = container.querySelector(`[data-file-picker-name="${inputId}"]`);
+  if (!inp || !nameEl) return inp;
+  const syncLabel = () => {
+    const files = inp.files ? Array.from(inp.files) : [];
+    const emptyText = nameEl.getAttribute('data-empty-text') || '未选择任何文件';
+    if (!files.length) {
+      nameEl.textContent = emptyText;
+      nameEl.setAttribute('data-has-file', '0');
+    } else if (files.length === 1) {
+      nameEl.textContent = files[0].name;
+      nameEl.setAttribute('data-has-file', '1');
+    } else {
+      nameEl.textContent = `已选择 ${files.length} 个文件（${files.map((f) => f.name).join('、')}）`;
+      nameEl.setAttribute('data-has-file', '1');
+    }
+  };
+  inp.addEventListener('change', syncLabel);
+  return inp;
+}
+
 export function parseCustomHeadersText(rawText) {
   const out = {};
   const lines = String(rawText || '').split(/\r?\n/);
@@ -256,9 +370,6 @@ export function actionLabel(code) {
 }
 
 const TOOL_NAME_MAP = {
-  'dsh-default': '渝电小信思考模型',
-  'dsh-fast': '渝电小信极速模型',
-  'dsh-vl': '渝电小信视觉模型',
   decision_evaluate: '快速分类决策',
   controlled_playwright: '网页操作',
   browser_navigate: '网页访问',
@@ -320,6 +431,9 @@ const TOOL_NAME_MAP = {
 export function toolNameLabel(rawTool) {
   const raw = String(rawTool || '').trim();
   if (!raw) return '';
+  if (raw === 'dsh-default') return `${currentProductName}思考模型`;
+  if (raw === 'dsh-fast') return `${currentProductName}极速模型`;
+  if (raw === 'dsh-vl') return `${currentProductName}视觉模型`;
   if (TOOL_NAME_MAP[raw]) return TOOL_NAME_MAP[raw];
   const stripped = raw.replace(/^mcp__[^_]+__/, '');
   if (TOOL_NAME_MAP[stripped]) return TOOL_NAME_MAP[stripped];
@@ -574,17 +688,29 @@ export function toast(message, tone = 'default') {
 }
 
 let activeModalDismissible = true;
+let activeModalOnClose = null;
 
 export function closeModal() {
   const root = document.getElementById('ops-modal-root');
   if (root) root.replaceChildren();
   activeModalDismissible = true;
+  const onClose = activeModalOnClose;
+  activeModalOnClose = null;
+  if (typeof onClose === 'function') {
+    onClose();
+  }
 }
 
-export function openModal({ title, size = 's', dismissible = true, html = '', onMount }) {
+export function openModal({ title, size = 's', dismissible = true, html = '', onMount, onClose }) {
   const root = document.getElementById('ops-modal-root');
   if (!root) return;
+  if (typeof activeModalOnClose === 'function') {
+    const prevClose = activeModalOnClose;
+    activeModalOnClose = null;
+    prevClose();
+  }
   activeModalDismissible = dismissible !== false;
+  activeModalOnClose = typeof onClose === 'function' ? onClose : null;
   const sizeCls = size === 'm' ? 'q-modal--m' : size === 'l' ? 'q-modal--l' : '';
   root.innerHTML = `
     <div class="q-scrim q-scrim--modal" id="ops-modal-scrim"></div>
@@ -623,11 +749,18 @@ export function confirmModal({
   inputPlaceholder = '',
 }) {
   return new Promise((resolve) => {
+    let settled = false;
+    const settleOnce = (val) => {
+      if (settled) return;
+      settled = true;
+      resolve(val);
+    };
     const btnCls = tone === 'danger' ? 'q-btn--danger-solid' : 'q-btn--primary';
     openModal({
       title,
       size: 's',
       dismissible: true,
+      onClose: () => settleOnce(null),
       html: `
         <form id="ops-confirm-form" style="display:flex;flex-direction:column;gap:14px;">
           ${body ? `<div style="line-height:1.6;">${esc(body)}</div>` : ''}
@@ -647,14 +780,14 @@ export function confirmModal({
       `,
       onMount: (el) => {
         el.querySelector('#ops-confirm-cancel').onclick = () => {
+          settleOnce(null);
           closeModal();
-          resolve(null);
         };
         el.querySelector('#ops-confirm-form').onsubmit = (e) => {
           e.preventDefault();
           const val = inputLabel ? String(new FormData(e.target).get('val') || '').trim() : true;
+          settleOnce(val);
           closeModal();
-          resolve(val);
         };
       },
     });
@@ -793,7 +926,7 @@ export function updateOpsAlerts(alerts) {
     .map((a) => {
       const tone = a.level === 'danger' ? 'danger' : 'warn';
       const prefix = a.level === 'danger' ? '紧急运维告警' : '容量与证书预警';
-      return `<div class="q-notice" data-tone="${tone}" data-alert-code="${esc(a.code || '')}"><b>${prefix}：</b>${esc(a.message || '')}</div>`;
+      return `<div class="q-notice" data-tone="${tone}" data-alert-code="${esc(a.code || '')}"><div><b>${prefix}：</b>${esc(a.message || '')}</div></div>`;
     })
     .join('');
 }
@@ -914,18 +1047,64 @@ const PANELS = {
 };
 
 const LEGACY_PANEL_MAP = {
-  users: { panel: 'foundation', opts: { section: 'users' } },
+  users: { panel: 'foundation', opts: { section: 'users', tab: 'list' } },
+  quotas: { panel: 'foundation', opts: { section: 'users', tab: 'quotas' } },
   mirrors: { panel: 'foundation', opts: { section: 'mirrors' } },
   catalog: { panel: 'operations', opts: { section: 'catalog' } },
   models: { panel: 'operations', opts: { section: 'models' } },
   external: { panel: 'operations', opts: { section: 'services' } },
+  services: { panel: 'operations', opts: { section: 'services' } },
+  feedback: { panel: 'monitoring', opts: { section: 'feedback' } },
+  logs: { panel: 'monitoring', opts: { section: 'logs' } },
   governance: { panel: 'monitoring', opts: { section: 'logs' } },
   security: { panel: 'monitoring', opts: { section: 'security' } },
   audit: { panel: 'monitoring', opts: { section: 'audit' } },
 };
 
+const SUB_ROUTE_MAP = {
+  'operations/catalog': { panel: 'operations', opts: { section: 'catalog' } },
+  'operations/external': { panel: 'operations', opts: { section: 'services' } },
+  'operations/services': { panel: 'operations', opts: { section: 'services' } },
+  'operations/models': { panel: 'operations', opts: { section: 'models' } },
+  'monitoring/feedback': { panel: 'monitoring', opts: { section: 'feedback' } },
+  'monitoring/logs': { panel: 'monitoring', opts: { section: 'logs' } },
+  'monitoring/security': { panel: 'monitoring', opts: { section: 'security' } },
+  'monitoring/audit': { panel: 'monitoring', opts: { section: 'audit' } },
+  'foundation/users': { panel: 'foundation', opts: { section: 'users', tab: 'list' } },
+  'foundation/quotas': { panel: 'foundation', opts: { section: 'users', tab: 'quotas' } },
+  'foundation/mirrors': { panel: 'foundation', opts: { section: 'mirrors' } },
+};
+
+function buildCanonicalHashPath(key, opts = {}) {
+  if (key === 'operations') {
+    const sec = opts.section || 'catalog';
+    if (sec === 'models') return 'operations/models';
+    if (sec === 'services' || sec === 'external') return 'operations/external';
+    return 'operations/catalog';
+  }
+  if (key === 'monitoring') {
+    const sec = opts.section || opts.tab || 'feedback';
+    if (sec === 'audit' || sec === 'security' || sec === 'logs' || sec === 'feedback') {
+      return `monitoring/${sec}`;
+    }
+    return 'monitoring/feedback';
+  }
+  if (key === 'foundation') {
+    if (opts.section === 'mirrors') return 'foundation/mirrors';
+    if (opts.tab === 'quotas' || opts.section === 'quotas') return 'foundation/quotas';
+    return 'foundation/users';
+  }
+  return 'overview';
+}
+
 function resolvePanelTarget(panelKey, opts = {}) {
-  const cleanKey = String(panelKey || '').trim().replace(/^[^a-zA-Z]+/, '');
+  const cleanKey = String(panelKey || '').trim().replace(/^#+/, '').replace(/^\/+|\/+$/g, '');
+  if (SUB_ROUTE_MAP[cleanKey]) {
+    return {
+      key: SUB_ROUTE_MAP[cleanKey].panel,
+      mergedOpts: { ...SUB_ROUTE_MAP[cleanKey].opts, ...opts },
+    };
+  }
   if (LEGACY_PANEL_MAP[cleanKey]) {
     return {
       key: LEGACY_PANEL_MAP[cleanKey].panel,
@@ -939,8 +1118,19 @@ function resolvePanelTarget(panelKey, opts = {}) {
 }
 
 let currentPanel = 'overview';
-let renderedPanel = '';
+let currentRouteHash = '';
 let switchSeq = 0;
+
+export function syncSubTabHash(hashPath, { push = true } = {}) {
+  const clean = String(hashPath || '').replace(/^#+/, '');
+  if (!clean) return;
+  const nextHash = `#${clean}`;
+  currentRouteHash = nextHash;
+  if (location.hash !== nextHash) {
+    if (push) history.pushState(null, '', nextHash);
+    else history.replaceState(null, '', nextHash);
+  }
+}
 
 export function buildPanelSkeletonHtml() {
   return `
@@ -978,14 +1168,23 @@ export function buildPanelSkeletonHtml() {
 }
 
 export async function switchPanel(panelKey, opts = {}) {
-  const { key, mergedOpts } = resolvePanelTarget(panelKey, opts);
-  const isDifferentPanel = key !== renderedPanel;
+  const { fromHistory = false, pushHistory = false, ...restOpts } = opts || {};
+  const { key, mergedOpts } = resolvePanelTarget(panelKey, restOpts);
   currentPanel = key;
   const mySeq = ++switchSeq;
 
-  if (location.hash !== `#${key}`) {
-    history.replaceState(null, '', `#${key}`);
-  }
+  const hasSubHint =
+    Boolean(mergedOpts.section) ||
+    Boolean(mergedOpts.tab) ||
+    String(panelKey || '').includes('/') ||
+    Boolean(LEGACY_PANEL_MAP[String(panelKey || '').replace(/^#+/, '')]);
+  const targetHashPath =
+    key === 'overview'
+      ? 'overview'
+      : hasSubHint
+        ? buildCanonicalHashPath(key, mergedOpts)
+        : key;
+  syncSubTabHash(targetHashPath, { push: Boolean(pushHistory && !fromHistory && currentRouteHash) });
 
   document.querySelectorAll('.ops-nav__item').forEach((btn) => {
     if (btn.dataset.panel === key) btn.setAttribute('aria-current', 'page');
@@ -1000,19 +1199,14 @@ export async function switchPanel(panelKey, opts = {}) {
 
   const panelView = document.createElement('div');
   panelView.style.display = 'contents';
-  if (isDifferentPanel || view.children.length === 0) {
-    panelView.innerHTML = buildPanelSkeletonHtml();
-  }
+  panelView.innerHTML = buildPanelSkeletonHtml();
   const panelTools = document.createElement('div');
   panelTools.style.display = 'contents';
   view.replaceChildren(panelView);
   if (toolsEl) toolsEl.replaceChildren(panelTools);
-  panelView.innerHTML = '<div class="q-subtle" data-testid="ops-panel-loading" style="padding:28px 4px;">正在读取，请稍候…</div>';
 
   await PANELS[key].render(panelView, panelTools, mergedOpts);
-  if (mySeq === switchSeq) {
-    renderedPanel = key;
-  }
+  if (mySeq !== switchSeq) return;
 }
 
 document.addEventListener('keydown', (e) => {
@@ -1126,9 +1320,7 @@ export async function openSystemSettingsModal() {
           toast(resp.error || '保存系统设置失败', 'danger');
           return;
         }
-        const brandEl = document.getElementById('ops-brand-name');
-        if (brandEl) brandEl.textContent = pName;
-        document.title = `${pName} · 运营管理台`;
+        syncOpsProductBrand(pName);
         closeModal();
         toast('全局品牌与公告设置已即时生效');
       };
@@ -1137,6 +1329,18 @@ export async function openSystemSettingsModal() {
 }
 
 async function boot() {
+  applyOpsTheme(readOpsTheme());
+
+  document.getElementById('ops-btn-theme-toggle')?.addEventListener('click', () => {
+    const next = readOpsTheme() === 'dark' ? 'light' : 'dark';
+    applyOpsTheme(next, { persist: true });
+  });
+  window.addEventListener('storage', (ev) => {
+    if (ev.key === OPS_THEME_KEY || ev.key === SHARED_THEME_KEY) {
+      applyOpsTheme(readOpsTheme());
+    }
+  });
+
   document.getElementById('ops-global-health-pill')?.addEventListener('click', () => {
     openGlobalHealthDrawer();
   });
@@ -1149,17 +1353,14 @@ async function boot() {
     if (!btn) return;
     const panel = btn.dataset.panel;
     if (panel) {
-      void switchPanel(panel);
+      void switchPanel(panel, { pushHistory: true });
     }
   });
 
   window.addEventListener('hashchange', () => {
-    const raw = (location.hash || '').slice(1);
-    if (!raw) return;
-    const { key, mergedOpts } = resolvePanelTarget(raw);
-    if (key !== currentPanel || Object.keys(mergedOpts).length > 0) {
-      void switchPanel(raw);
-    }
+    const curHash = location.hash || '';
+    if (!curHash || curHash === currentRouteHash) return;
+    void switchPanel(curHash.slice(1), { fromHistory: true });
   });
 
   const whoRes = await api('/whoami');
@@ -1172,16 +1373,14 @@ async function boot() {
     const backEl = document.getElementById('ops-back-workbench');
     if (backEl && u.username) backEl.href = `/user/${encodeURIComponent(u.username)}/`;
     if (u.product_name) {
-      const brandEl = document.getElementById('ops-brand-name');
-      if (brandEl) brandEl.textContent = u.product_name;
-      document.title = `${u.product_name} · 运营管理台`;
+      syncOpsProductBrand(u.product_name);
     }
   }
 
   void refreshGlobalHealth();
   void refreshOpsAlerts();
   const initialHash = (location.hash || '').slice(1);
-  await switchPanel(initialHash || currentPanel);
+  await switchPanel(initialHash || currentPanel, { fromHistory: true });
 }
 
 void boot();

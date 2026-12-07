@@ -7,6 +7,7 @@ import {
   esc,
   fmtDateTime,
   openModal,
+  syncSubTabHash,
   toast,
 } from '../core.js';
 import { openNativeTrajectoryInspector, renderAudit } from './audit.js';
@@ -144,9 +145,11 @@ async function renderFeedbackTickets(view, toolsEl) {
       ${
         !fbRes.ok
           ? `
-        <div class="q-notice" data-tone="danger" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;" data-testid="ops-feedback-error">
-          <span>加载用户反馈工单失败：${esc(fbRes.error || '服务端暂未响应，请稍后重试')}</span>
-          <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="btn-fb-retry">重试</button>
+        <div class="q-notice" data-tone="danger" data-testid="ops-feedback-error">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;width:100%;">
+            <span>加载用户反馈工单失败：${esc(fbRes.error || '服务端暂未响应，请稍后重试')}</span>
+            <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="btn-fb-retry">重试</button>
+          </div>
         </div>
       `
           : `
@@ -606,9 +609,12 @@ export async function renderMonitoring(view, toolsEl, opts = {}) {
     }
   };
 
+  syncSubTabHash(`monitoring/${activeSection}`, { push: false });
+
   view.querySelectorAll('[data-mon-sec]').forEach((b) => {
     b.onclick = () => {
       activeSection = b.getAttribute('data-mon-sec') || 'logs';
+      syncSubTabHash(`monitoring/${activeSection}`, { push: true });
       void mountActive();
     };
   });

@@ -5,8 +5,8 @@
 <meta name="google" content="notranslate">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{ product_name or '渝电小信' }} · 统一身份登录</title>
-<link rel="icon" type="image/png" href="/services/platform/ops-assets/brand-logo.png">
-<link rel="stylesheet" href="/services/platform/ops-assets/qingheng.css">
+<link rel="icon" type="image/png" href="/services/platform/ops-assets/brand-logo.png?v=20261207e">
+<link rel="stylesheet" href="/services/platform/ops-assets/qingheng.css?v=20261207e">
 <style>
   * { box-sizing: border-box; }
   body {
@@ -52,7 +52,7 @@
     margin: 0 0 16px; padding: 10px 12px; border-radius: var(--q-r-md);
     font-size: 13px; line-height: 1.55;
     background: var(--q-danger-bg); color: var(--q-danger);
-    border: 1px solid var(--q-danger-line, rgba(220, 38, 38, 0.2));
+    border: 1px solid var(--q-danger);
   }
   .notice {
     margin: 0 0 16px; padding: 9px 12px; border-radius: var(--q-r-md);
@@ -60,13 +60,9 @@
     background: var(--q-surface-1); color: var(--q-text-2);
     border: 1px solid var(--q-line);
   }
-  .submit-btn {
-    width: 100%; height: 40px; border: 0; border-radius: var(--q-r-md);
-    background: var(--q-brand); color: var(--q-brand-ink);
-    font: 500 14px/1 var(--q-font-sans); cursor: pointer;
-    transition: background .15s;
+  .login-submit {
+    width: 100%; height: 38px; justify-content: center; font-size: 14px;
   }
-  .submit-btn:hover { background: var(--q-brand-hover); }
   .foot {
     margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--q-line);
     font-size: 12px; color: var(--q-text-3); line-height: 1.6;
@@ -74,15 +70,29 @@
 </style>
 </head>
 <body class="q-root" data-theme="light">
+<script>
+  (function () {
+    try {
+      var saved = localStorage.getItem('dsh.ops.theme') || localStorage.getItem('dsh-theme') || '';
+      var t = (saved === 'dark' || saved === 'light')
+        ? saved
+        : (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+      document.documentElement.setAttribute('data-theme', t);
+      document.body.setAttribute('data-theme', t);
+    } catch (e) {}
+  })();
+</script>
 <div class="card">
   <div class="brand">
-    <img src="/services/platform/ops-assets/brand-logo.png" width="28" height="28" alt="">
-    <span>{{ product_name or '渝电小信' }}</span>
+    <img id="pf-logo" src="/services/platform/ops-assets/brand-logo.png?v=20261207e" width="28" height="28" alt="{{ product_name or '渝电小信' }}">
+    <span id="pf-name">{{ product_name or '渝电小信' }}</span>
   </div>
   <p class="subtitle">请使用国网统一身份（ISC）域账号登录</p>
 
   {% if login_notice %}
-  <div class="notice">{{ login_notice }}</div>
+  <div class="notice" id="pf-notice">{{ login_notice }}</div>
+  {% else %}
+  <div class="notice" id="pf-notice" hidden></div>
   {% endif %}
 
   {% if login_error %}
@@ -102,12 +112,36 @@
       <label for="isc-password">登录口令</label>
       <input id="isc-password" name="password" type="password" placeholder="请输入 ISC 登录口令" required autocomplete="current-password">
     </div>
-    <button type="submit" class="submit-btn">登 录</button>
+    <button type="submit" class="q-btn q-btn--primary q-btn--md login-submit">登 录</button>
   </form>
 
   <div class="foot">
     口令仅在本次认证瞬间经国密 SM2 加密提交至统一身份认证中心验票，平台严禁留存任何口令凭据。
   </div>
 </div>
+<script>
+  if (window.fetch) {
+    fetch('/services/platform/api/public/config', { cache: 'no-store' }).then(function (r) {
+      return r.ok ? r.json() : null;
+    }).then(function (d) {
+      if (!d || !d.config) return;
+      if (d.config.product_name) {
+        var nm = d.config.product_name;
+        var el = document.getElementById('pf-name');
+        if (el) el.textContent = nm;
+        var lg = document.getElementById('pf-logo');
+        if (lg) lg.alt = nm;
+        document.title = nm + ' · 统一身份登录';
+      }
+      if (d.config.login_notice) {
+        var n = document.getElementById('pf-notice');
+        if (n && !n.textContent) {
+          n.textContent = d.config.login_notice;
+          n.hidden = false;
+        }
+      }
+    }).catch(function () {});
+  }
+</script>
 </body>
 </html>

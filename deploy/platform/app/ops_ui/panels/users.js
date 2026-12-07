@@ -1,6 +1,7 @@
 import {
   BASE,
   api,
+  bindChineseFilePicker,
   closeDrawer,
   closeModal,
   confirmModal,
@@ -11,14 +12,13 @@ import {
   formatUserPost,
   openDrawer,
   openModal,
+  renderChineseFilePickerHtml,
+  syncSubTabHash,
   toast,
 } from '../core.js';
 
 let subTab = 'list'; // 'list' | 'quotas'
 let searchKw = '';
-let unitFilter = '';
-let deptFilter = '';
-let capFilter = '';
 let statusFilter = 'all'; // 'all' | 'authorized' | 'unauthorized' | 'running' | 'admin' | 'granted'
 let pageSize = 50;
 let currentPage = 1;
@@ -43,7 +43,7 @@ export async function renderUsers(view, toolsEl, opts = {}) {
       html: `
         <form id="excel-perm-import-form" style="display:flex;flex-direction:column;gap:14px;">
           <div class="q-notice">
-            标准三步安全导入：<b>1. 下载双表模板</b>（Sheet 2 自动附带实时已上架能力字典） → <b>2. 点击「预检校验（不落库）」</b>预览新增/更新行数与错行明细 → <b>3. 确认无误后点击「确认正式导入」</b>（授权列留空保留原权限，填写「清空」才清除）。
+            <div>标准三步安全导入：<b>1. 下载双表模板</b>（Sheet 2 自动附带实时已上架能力字典） → <b>2. 点击「预检校验（不落库）」</b>预览新增/更新行数与错行明细 → <b>3. 确认无误后点击「确认正式导入」</b>（授权列留空保留原权限，填写「清空」才清除）。</div>
           </div>
           <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 12px;border-radius:var(--q-r-md);background:var(--q-surface-1);border:1px solid var(--q-line);">
             <span class="q-subtle">第一步：下载含实时能力字典的标准双表 Excel 模板</span>
@@ -51,7 +51,14 @@ export async function renderUsers(view, toolsEl, opts = {}) {
           </div>
           <div class="q-field">
             <label class="q-field__label">第二步：选择填写完成的 .xlsx 文件（自动按账号新建或更新属性、准入开关与能力赋权）</label>
-            <input class="q-input" type="file" id="excel-perm-file" accept=".xlsx" required style="padding-top:6px;" />
+            ${renderChineseFilePickerHtml({
+              id: 'excel-perm-file',
+              name: 'file',
+              accept: '.xlsx',
+              required: true,
+              buttonLabel: '选择 Excel 文件…',
+              emptyText: '尚未选择 .xlsx 文件',
+            })}
           </div>
           <div id="excel-perm-result"></div>
           <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;">
@@ -63,7 +70,7 @@ export async function renderUsers(view, toolsEl, opts = {}) {
       `,
       onMount: (el) => {
         el.querySelector('#excel-perm-cancel').onclick = closeModal;
-        const fileInp = el.querySelector('#excel-perm-file');
+        const fileInp = bindChineseFilePicker(el, 'excel-perm-file');
         const resSlot = el.querySelector('#excel-perm-result');
         const dryBtn = el.querySelector('#excel-perm-dryrun');
         const subBtn = el.querySelector('#excel-perm-submit');
@@ -156,11 +163,11 @@ export async function renderUsers(view, toolsEl, opts = {}) {
             resSlot.innerHTML = `
               <div style="display:flex;flex-direction:column;gap:8px;" data-testid="excel-dryrun-summary">
                 <div class="q-notice" data-tone="${errs.length ? 'warn' : 'brand'}">
-                  预检完成（未落库）：共解析 <b>${importedCnt}</b> 行有效记录（预计新增 <b>${createdCnt}</b> 人、更新 <b>${updatedCnt}</b> 人）${
+                  <div>预检完成（未落库）：共解析 <b>${importedCnt}</b> 行有效记录（预计新增 <b>${createdCnt}</b> 人、更新 <b>${updatedCnt}</b> 人）${
                     errs.length
                       ? `；发现 <b>${errs.length}</b> 行格式或能力 ID 问题待修正：`
-                      : '，格式与能力 ID 全部通过校验，可点击「开始导入赋权」正式生效。'
-                  }
+                      : '，格式与能力 ID 全部通过校验，可点击「确认正式导入」正式生效。'
+                  }</div>
                 </div>
                 ${errs.length ? renderErrorTableHtml(errs) : ''}
                 ${previewTableHtml}
@@ -172,7 +179,7 @@ export async function renderUsers(view, toolsEl, opts = {}) {
             resSlot.innerHTML = `
               <div style="display:flex;flex-direction:column;gap:8px;">
                 <div class="q-notice" data-tone="warn">
-                  已成功导入 <b>${importedCnt}</b> 行；发现 <b>${errs.length}</b> 行格式或能力 ID 问题待修正：
+                  <div>已成功导入 <b>${importedCnt}</b> 行；发现 <b>${errs.length}</b> 行格式或能力 ID 问题待修正：</div>
                 </div>
                 ${renderErrorTableHtml(errs)}
               </div>
@@ -197,12 +204,37 @@ export async function renderUsers(view, toolsEl, opts = {}) {
     });
   };
 
+  let idpInfo = { mode: 'isc', label: '国网 ISC 统一权限平台' };
+  let unitsList = [];
+  let deptsList = [];
+  let assignableList = [];
+
   const openManualUserModal = (existing = null) => {
+    const mode = String(idpInfo?.mode || 'isc');
+    const canSetPassword = mode === 'mock_isc' || mode === 'local';
+    const isExistingAdmin = Array.isArray(existing?.roles) && existing.roles.includes('platform-admin');
+    const defaultAllowed = existing ? Boolean(existing.allowed || isExistingAdmin) : true;
+    const restrictedItems = assignableList.filter((it) => it.visibility_mode !== 'public');
+    const preGrantedSet = new Set(
+      Array.isArray(existing?.granted_items)
+        ? existing.granted_items
+        : Array.isArray(existing?.granted_item_ids)
+          ? existing.granted_item_ids
+          : [],
+    );
+    const noticeHtml =
+      mode === 'isc'
+        ? `<div class="q-notice q-notice--info"><div>当前认证源为 <b>国网 ISC 统一权限平台</b>（平台不存储任何口令），成员直接凭本人既有 ISC 域账号与口令单点登录；此处仅登记账号并开通平台准入与受限应用授权。</div></div>`
+        : mode === 'mock_isc'
+          ? `<div class="q-notice q-notice--info"><div>当前认证源为 <b>模拟 ISC 认证源（联调环境）</b>（平台数据库不留存任何口令），下方设置的登录口令将直通同步至模拟 ISC，一步完成建号、准入与能力赋权。</div></div>`
+          : `<div class="q-notice q-notice--info"><div>当前认证源为 <b>平台本地账号认证</b>（平台业务库不留存明文口令），下方设置的登录口令将由认证网关加盐哈希保存。</div></div>`;
+
     openModal({
-      title: existing ? `编辑用户基本属性 · ${existing.username}` : '手动新增或更新用户',
+      title: existing ? `编辑成员资料与权限 · ${existing.username}` : '新增或更新成员',
       size: 'm',
       html: `
         <form id="manual-user-form" style="display:flex;flex-direction:column;gap:12px;">
+          ${noticeHtml}
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
             <div class="q-field">
               <label class="q-field__label">登录账号（与统一身份 iscAdCode 一致）</label>
@@ -213,23 +245,66 @@ export async function renderUsers(view, toolsEl, opts = {}) {
               <input class="q-input" name="real_name" value="${esc(existing?.real_name || '')}" required placeholder="例如 张三" />
             </div>
           </div>
+          ${
+            canSetPassword
+              ? `
+            <div class="q-field">
+              <label class="q-field__label">登录口令</label>
+              <input class="q-input" type="password" name="password" autocomplete="new-password" placeholder="${existing ? '留空保持原口令不变' : '留空默认设为统一测试口令'}" />
+            </div>
+          `
+              : ''
+          }
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
             <div class="q-field">
-              <label class="q-field__label">所属单位（可选文本）</label>
-              <input class="q-input" name="company_name" value="${esc(existing?.unit_name || existing?.company_name || '')}" placeholder="例如 国网重庆信通公司" />
+              <label class="q-field__label">所属单位（可选或直输文本）</label>
+              <input class="q-input" name="company_name" list="ops-manual-units-list" value="${esc(existing?.unit_name || existing?.company_name || '')}" placeholder="例如 重庆公司" />
+              <datalist id="ops-manual-units-list">
+                ${unitsList.map((un) => `<option value="${esc(un)}"></option>`).join('')}
+              </datalist>
             </div>
             <div class="q-field">
-              <label class="q-field__label">所属部门（可选文本）</label>
-              <input class="q-input" name="dept_name" value="${esc(existing?.dept_name || existing?.dept || '')}" placeholder="例如 人工智能处" />
+              <label class="q-field__label">所属部门（可选或直输文本）</label>
+              <input class="q-input" name="dept_name" list="ops-manual-depts-list" value="${esc(existing?.dept_name || existing?.dept || '')}" placeholder="例如 数字化部" />
+              <datalist id="ops-manual-depts-list">
+                ${deptsList.map((dp) => `<option value="${esc(dp)}"></option>`).join('')}
+              </datalist>
             </div>
           </div>
           <div class="q-field">
             <label class="q-field__label">岗位名称（可选文本）</label>
-            <input class="q-input" name="position_name" value="${esc(existing?.position || '')}" placeholder="例如 专责" />
+            <input class="q-input" name="position_name" value="${esc(existing?.position || '')}" placeholder="例如 主任 / 专责" />
+          </div>
+          <label style="display:flex;align-items:center;gap:8px;cursor:${isExistingAdmin ? 'default' : 'pointer'};font-size:13px;padding:4px 0;">
+            <input type="checkbox" name="allowed" ${defaultAllowed ? 'checked' : ''} ${isExistingAdmin ? 'disabled' : ''} />
+            <span style="font-weight:500;color:var(--q-text-1);">同时开通平台登录准入</span>
+            <span class="q-subtle">（勾选后保存即可直接登录工作台）</span>
+          </label>
+          <div class="q-field">
+            <label class="q-field__label">直接勾选受限业务应用与能力（可选）</label>
+            <div class="ops-org-list" style="max-height:168px;padding:6px 10px;">
+              ${
+                restrictedItems.length
+                  ? restrictedItems
+                      .map(
+                        (it) => `
+                    <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 2px;cursor:pointer;font-size:12.5px;">
+                      <span style="display:flex;align-items:center;gap:8px;min-width:0;">
+                        <input type="checkbox" data-manual-grant="${esc(it.item)}" ${preGrantedSet.has(it.item) ? 'checked' : ''} />
+                        <span style="font-weight:500;">${esc(it.title)}</span>
+                      </span>
+                      <span class="q-tag">${esc(CAT_LABELS[it.category] || it.category)}</span>
+                    </label>
+                  `,
+                      )
+                      .join('')
+                  : `<div class="q-subtle" style="padding:10px;text-align:center;">当前全部上架能力均为「全员公开」，准入后默认可用</div>`
+              }
+            </div>
           </div>
           <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:4px;">
             <button type="button" class="q-btn q-btn--ghost q-btn--md" id="manual-u-cancel">取消</button>
-            <button type="submit" class="q-btn q-btn--primary q-btn--md">保存用户</button>
+            <button type="submit" class="q-btn q-btn--primary q-btn--md" id="manual-u-submit">保存成员</button>
           </div>
         </form>
       `,
@@ -238,22 +313,36 @@ export async function renderUsers(view, toolsEl, opts = {}) {
         el.querySelector('#manual-user-form').onsubmit = async (ev) => {
           ev.preventDefault();
           const fd = new FormData(ev.target);
+          const submitBtn = el.querySelector('#manual-u-submit');
+          const allowedInput = el.querySelector('input[name="allowed"]');
+          const allowedVal = isExistingAdmin ? true : Boolean(allowedInput ? allowedInput.checked : true);
+          const pwd = canSetPassword ? String(fd.get('password') || '') : '';
+          const pickedGrants = Array.from(el.querySelectorAll('[data-manual-grant]:checked'))
+            .map((cb) => cb.getAttribute('data-manual-grant'))
+            .filter(Boolean);
+          const payload = {
+            login_name: String(fd.get('login_name') || '').trim(),
+            real_name: String(fd.get('real_name') || '').trim(),
+            company_name: String(fd.get('company_name') || '').trim(),
+            dept_name: String(fd.get('dept_name') || '').trim(),
+            position_name: String(fd.get('position_name') || '').trim(),
+            allowed: allowedVal,
+            ...(restrictedItems.length > 0 ? { granted_items: pickedGrants } : {}),
+            ...(pwd ? { password: pwd } : {}),
+          };
+          if (submitBtn) submitBtn.disabled = true;
           const r = await api('/admin/idp/manual-user', {
             method: 'POST',
-            body: {
-              login_name: String(fd.get('login_name') || '').trim(),
-              real_name: String(fd.get('real_name') || '').trim(),
-              company_name: String(fd.get('company_name') || '').trim(),
-              dept_name: String(fd.get('dept_name') || '').trim(),
-              position_name: String(fd.get('position_name') || '').trim(),
-            },
+            body: payload,
           });
+          if (submitBtn) submitBtn.disabled = false;
           if (!r.ok) {
             toast(r.error || '保存用户失败', 'danger');
             return;
           }
           closeModal();
-          toast(`已保存用户 ${r.data.username}`);
+          const syncHint = r.data && r.data.password_synced ? '（登录口令已同步生效）' : '';
+          toast(`已保存成员 ${r.data.username}${syncHint}`);
           void renderUsers(view, toolsEl, opts);
         };
       },
@@ -278,6 +367,9 @@ export async function renderUsers(view, toolsEl, opts = {}) {
     api('/admin/instances'),
   ]);
   const users = (permRes.data && permRes.data.users) || [];
+  if (permRes.data && permRes.data.idp_info && permRes.data.idp_info.mode) {
+    idpInfo = permRes.data.idp_info;
+  }
   const units = (permRes.data && permRes.data.units) || [];
   const depts = (permRes.data && permRes.data.depts) || [];
   const policy = (permRes.data && permRes.data.access_policy) || {
@@ -285,6 +377,9 @@ export async function renderUsers(view, toolsEl, opts = {}) {
     default_new_user_policy: 'allow_public',
   };
   const assignableItems = (permRes.data && permRes.data.assignable_items) || [];
+  unitsList = units;
+  deptsList = depts;
+  assignableList = assignableItems;
   const quotas = (qRes.data && qRes.data.quotas) || {};
   const quotaDefaults = (qRes.data && qRes.data.defaults) || {};
   const memDefault = String(quotaDefaults.instance_mem_limit || '4g');
@@ -312,24 +407,26 @@ export async function renderUsers(view, toolsEl, opts = {}) {
   };
   const hasGrantedCap = (u) => getUserAssignedGrants(u).length > 0;
 
+  const publicCapTokensText = assignableItems
+    .filter((it) => it.visibility_mode === 'public')
+    .map((it) => `${it.title || ''} ${it.item}`)
+    .join(' ')
+    .toLowerCase();
+
   const getBaseFilteredUsers = () => {
-    const kw = searchKw.trim().toLowerCase();
-    const selCapMeta = capFilter ? assignedCapMeta.get(capFilter) : null;
+    const terms = searchKw.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if (!terms.length) return users;
     return users.filter((u) => {
-      if (unitFilter && (u.unit_name || u.company_name || '') !== unitFilter) return false;
-      if (deptFilter && (u.dept_name || u.dept || '') !== deptFilter) return false;
-      if (capFilter) {
-        const gList = Array.isArray(u.granted_items) ? u.granted_items : [];
-        if (selCapMeta && selCapMeta.visibility_mode === 'public') {
-          if (!isUserAuthorized(u) && !gList.includes(capFilter)) return false;
-        } else if (!gList.includes(capFilter)) {
-          return false;
-        }
-      }
-      if (!kw) return true;
-      return `${u.real_name || ''} ${u.username || ''} ${u.unit_name || ''} ${u.dept_name || ''} ${u.position || ''}`
-        .toLowerCase()
-        .includes(kw);
+      const gList = Array.isArray(u.granted_items) ? u.granted_items : [];
+      const capText = gList
+        .map((id) => {
+          const meta = assignedCapMeta.get(id);
+          return meta ? `${meta.title || ''} ${id}` : id;
+        })
+        .join(' ');
+      const pubText = isUserAuthorized(u) ? publicCapTokensText : '';
+      const haystack = `${u.real_name || ''} ${u.username || ''} ${u.employ_no || ''} ${u.unit_name || u.company_name || ''} ${u.dept_name || u.dept || ''} ${u.position || ''} ${capText} ${pubText}`.toLowerCase();
+      return terms.every((t) => haystack.includes(t));
     });
   };
 
@@ -450,7 +547,7 @@ export async function renderUsers(view, toolsEl, opts = {}) {
               <input type="checkbox" id="udw-enabled" ${draftEnabled ? 'checked' : ''} ${isAdm ? 'disabled' : ''} />
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;padding-top:6px;">
-              <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="udw-edit-profile">修改单位/部门/姓名文本</button>
+              <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="udw-edit-profile">${idpInfo.mode === 'isc' ? '修改单位/部门/姓名文本' : '修改资料与登录口令'}</button>
               ${
                 isSelfAdm
                   ? `<button type="button" class="q-btn q-btn--secondary q-btn--sm" disabled>当前登录管理员</button>`
@@ -655,25 +752,8 @@ export async function renderUsers(view, toolsEl, opts = {}) {
         </div>
 
         <div class="ops-toolbar">
-          <div class="ops-filters">
-            <select class="q-input q-input--sm" id="users-unit-sel" style="width:170px;">
-              <option value="">全部所属单位 (${units.length})</option>
-              ${units.map((un) => `<option value="${esc(un)}" ${un === unitFilter ? 'selected' : ''}>${esc(un)}</option>`).join('')}
-            </select>
-            <select class="q-input q-input--sm" id="users-dept-sel" style="width:170px;">
-              <option value="">全部所属部门 (${depts.length})</option>
-              ${depts.map((dp) => `<option value="${esc(dp)}" ${dp === deptFilter ? 'selected' : ''}>${esc(dp)}</option>`).join('')}
-            </select>
-            <select class="q-input q-input--sm" id="users-cap-sel" style="width:200px;">
-              <option value="">全部已授能力筛选 (${assignableItems.length})</option>
-              ${assignableItems
-                .map(
-                  (it) =>
-                    `<option value="${esc(it.item)}" ${it.item === capFilter ? 'selected' : ''}>${esc(it.title)} (${it.visibility_mode === 'public' ? '公开' : '指定'})</option>`,
-                )
-                .join('')}
-            </select>
-            <input type="search" class="q-input q-input--sm" id="users-search-inp" value="${esc(searchKw)}" placeholder="搜索姓名、账号、单位、部门或岗位…" style="width:240px;" />
+          <div class="ops-filters" style="flex:1 1 auto;">
+            <input type="search" class="q-input q-input--sm" id="users-search-inp" value="${esc(searchKw)}" placeholder="搜索姓名、账号、工号、单位、部门、岗位或已授能力（支持空格多词组合，如：重庆 督办）…" style="flex:1 1 320px;max-width:520px;" />
           </div>
           <span class="q-subtle" data-testid="ops-users-range-indicator">第 ${totalFiltered > 0 ? startIdx + 1 : 0}–${endIdx} 条 / 共 ${totalFiltered} 人</span>
         </div>
@@ -839,7 +919,7 @@ export async function renderUsers(view, toolsEl, opts = {}) {
             </div>
             <div class="q-field">
               <label class="q-field__label">工作台闲置自动回收（分钟，不少于 1 分钟）</label>
-              <input class="q-input" type="number" min="1" max="1440" name="idle_timeout_minutes" value="${esc(quotas.idle_timeout_minutes ?? 120)}" required />
+              <input class="q-input" type="number" min="1" max="10080" name="idle_timeout_minutes" value="${esc(quotas.idle_timeout_minutes ?? 1440)}" required />
             </div>
             <div class="q-field">
               <label class="q-field__label">网页操作闲置释放（分钟）</label>
@@ -861,6 +941,7 @@ export async function renderUsers(view, toolsEl, opts = {}) {
     view.querySelectorAll('[data-utab]').forEach((b) => {
       b.onclick = () => {
         subTab = b.dataset.utab;
+        syncSubTabHash(subTab === 'quotas' ? 'foundation/quotas' : 'foundation/users', { push: true });
         paint();
       };
     });
@@ -888,21 +969,6 @@ export async function renderUsers(view, toolsEl, opts = {}) {
       void renderUsers(view, toolsEl, opts);
     });
 
-    view.querySelector('#users-unit-sel')?.addEventListener('change', (e) => {
-      unitFilter = e.target.value;
-      currentPage = 1;
-      paint();
-    });
-    view.querySelector('#users-dept-sel')?.addEventListener('change', (e) => {
-      deptFilter = e.target.value;
-      currentPage = 1;
-      paint();
-    });
-    view.querySelector('#users-cap-sel')?.addEventListener('change', (e) => {
-      capFilter = e.target.value;
-      currentPage = 1;
-      paint();
-    });
     view.querySelectorAll('[data-ufilter]').forEach((b) => {
       b.onclick = () => {
         statusFilter = b.dataset.ufilter;

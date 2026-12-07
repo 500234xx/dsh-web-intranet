@@ -192,7 +192,7 @@ def build_market_index(documents: list, registry: str) -> dict:
     return {
         "format": 1,
         "title": "内网工具箱",
-        "description": "内网能力广场可选启用的数字员工、技能与 MCP 服务",
+        "description": "内网能力目录可选启用的数字员工、技能与 MCP 服务",
         "kinds": ["preset", "skill", "mcp", "plugin"],
         "plugins": plugins,
     }

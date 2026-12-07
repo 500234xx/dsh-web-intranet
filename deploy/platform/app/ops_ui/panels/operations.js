@@ -1,4 +1,4 @@
-import { buildPanelSkeletonHtml } from '../core.js';
+import { buildPanelSkeletonHtml, syncSubTabHash } from '../core.js';
 import { renderCatalog } from './catalog.js';
 import { renderExternal } from './external.js';
 import { renderModels } from './models.js';
@@ -60,9 +60,16 @@ export async function renderOperations(view, toolsEl, opts = {}) {
     }
   };
 
+  const syncOpHash = (push = false) => {
+    const slug = activeSection === 'services' ? 'external' : activeSection;
+    syncSubTabHash(`operations/${slug}`, { push });
+  };
+  syncOpHash(false);
+
   view.querySelectorAll('[data-op-sec]').forEach((b) => {
     b.onclick = () => {
       activeSection = b.getAttribute('data-op-sec') || 'catalog';
+      syncOpHash(true);
       void mountActive({});
     };
   });

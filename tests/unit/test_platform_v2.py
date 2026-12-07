@@ -615,7 +615,7 @@ def test_main_mcp_jsonrpc_and_ops_model_endpoints(tmp_path, monkeypatch):
     )
     monkeypatch.setenv(
         "DSH_MODEL_TIERS",
-        json.dumps([{"id": "dsh-default", "name": "渝电光明", "default": "doubao-seed-2-0-lite", "contextWindow": 128000}]),
+        json.dumps([{"id": "dsh-default", "name": "深度思考", "default": "doubao-seed-2-0-lite", "contextWindow": 128000}]),
     )
 
     import app.main as main_mod
@@ -1978,6 +1978,326 @@ def test_builtin_presets_hygiene_and_tgz_ops_hardening(v2_env, monkeypatch):
     r_draft_to = client.post("/api/workshop/ai-draft", headers=alice_brw, json={"idea": "测试空异常消息超时"})
     assert r_draft_to.status_code == 502
     assert "ReadTimeout" in r_draft_to.json()["error"]
+
+
+def test_ops_model_pool_clone_probe_and_three_tiers(tmp_path, monkeypatch):
+    """验证模型路由池 3 档内置补齐、clone_from_id 密钥/自定义头继承、/models 剥离及 probe /v1 自愈回写。"""
+    import importlib
+    import httpx
+
+    db_file = tmp_path / "model_pool_clone_probe.db"
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db_file}")
+    monkeypatch.setenv("JUPYTERHUB_API_URL", "http://hub:8081/hub/api")
+    monkeypatch.setenv("DSH_PUBLIC_ORIGIN", "http://127.0.0.1:8000")
+    monkeypatch.setenv("DSH_PLATFORM_API_TOKEN", "svc-tok-mp")
+    monkeypatch.setenv("DSH_PLATFORM_SECRET", "mp-secret-key-for-unit-tests-32b!")
+    monkeypatch.setenv("LITELLM_MASTER_KEY", "sk-litellm-master")
+    # 仅配置 2 个档位时，_tier_defs() 必须自动补齐缺失的 dsh-vl 视觉理解池
+    monkeypatch.setenv(
+        "DSH_MODEL_TIERS",
+        json.dumps(
+            [
+                {"id": "dsh-fast", "name": "极速对话", "contextWindow": 65536},
+                {"id": "dsh-default", "name": "深度思考", "contextWindow": 131072},
+            ]
+        ),
+    )
+
+    import app.main as main_mod
+
+    importlib.reload(main_mod)
+    assert [t["id"] for t in main_mod._tier_defs()] == ["dsh-fast", "dsh-default", "dsh-vl"]
+    assert main_mod._normalize_model_api_base("http://10.0.0.18:8000/v1/models") == "http://10.0.0.18:8000/v1"
+    assert main_mod._normalize_model_api_base("http://10.0.0.18:8000/v1/chat/completions") == "http://10.0.0.18:8000/v1"
+
+    main_mod._seed_internal_roles()
+    rs = RoleStore(main_mod.engine)
+    rs.ensure()
+    rs.seed(["admin_mp"])
+    monkeypatch.setattr(main_mod, "_is_admin", lambda u: u == "admin_mp")
+    monkeypatch.setattr(main_mod, "_check_enabled", lambda u: None)
+
+    def fake_litellm_req(method, url, headers=None, json=None, timeout=15):
+        body = {"data": []} if url.endswith("/model/info") else {"status": "ok"}
+        return type("R", (), {"status_code": 200, "text": "{}", "json": lambda self, b=body: b})()
+
+    probe_hits: list[tuple[str, dict]] = []
+
+    class FakeProbeAsyncClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def post(self, url, headers=None, json=None, **kw):
+            probe_hits.append((url, dict(headers or {})))
+            if url == "http://10.0.0.18:8000/chat/completions":
+                return type("R", (), {"status_code": 404, "text": "not found", "json": lambda self: {"error": "404"}})()
+            if url == "http://10.0.0.18:8000/v1/chat/completions":
+                payload = {"choices": [{"message": {"content": "ok"}}]}
+                return type("R", (), {"status_code": 200, "text": "{}", "json": lambda self, p=payload: p})()
+            return type("R", (), {"status_code": 500, "text": "err", "json": lambda self: {"error": "err"}})()
+
+    monkeypatch.setattr(httpx, "request", fake_litellm_req)
+    monkeypatch.setattr(httpx, "AsyncClient", FakeProbeAsyncClient)
+
+    admin_cookie = main_mod.signer.dumps({"u": "admin_mp"})
+    tc = TestClient(main_mod.app, cookies={"dsh-platform-session": admin_cookie})
+
+    # 1. 新建父节点（无 /v1 后缀，带 API Key 与自定义鉴权头）
+    r_add_parent = tc.post(
+        "/services/platform/api/admin/model-pool",
+        json={
+            "name": "主算力节点-A",
+            "upstream": "qwen3-32b",
+            "base_url": "http://10.0.0.18:8000",
+            "api_key": "sk-parent-secret-9988",
+            "headers": {"X-Gateway-Auth": "gw-secret-token-123"},
+            "tiers": ["dsh-default"],
+        },
+    )
+    assert r_add_parent.status_code == 200, r_add_parent.text
+    parent_node = r_add_parent.json()["model"]
+
+    # 2. 同地址加模型（clone_from_id + 空 api_key + 掩码 ****** 自定义头）：必须继承父节点真实凭据
+    r_add_clone = tc.post(
+        "/services/platform/api/admin/model-pool",
+        json={
+            "clone_from_id": parent_node["id"],
+            "name": "同地址模型-VL",
+            "upstream": "qwen2.5-vl-72b",
+            "base_url": "http://10.0.0.18:8000",
+            "api_key": "",
+            "headers": {"X-Gateway-Auth": "******"},
+            "tiers": ["dsh-vl"],
+        },
+    )
+    assert r_add_clone.status_code == 200, r_add_clone.text
+    cloned_id = r_add_clone.json()["model"]["id"]
+    raw_pool = main_mod._pool()
+    cloned_raw = raw_pool[cloned_id]
+    assert cloned_raw["api_key"] == "sk-parent-secret-9988"
+    assert cloned_raw["headers"]["X-Gateway-Auth"] == "gw-secret-token-123"
+
+    # 3. 对无 /v1 后缀的保存节点执行 [测速]：404 自动回退 /v1/chat/completions 成功后回写持久化 base_url
+    r_probe = tc.post(f"/services/platform/api/admin/model-pool/{cloned_id}/probe", json={})
+    assert r_probe.status_code == 200, r_probe.text
+    pdata = r_probe.json()
+    assert pdata["ok"] is True
+    assert pdata["resolved_base_url"] == "http://10.0.0.18:8000/v1"
+    assert probe_hits[-1][1].get("Authorization") == "Bearer sk-parent-secret-9988"
+    assert probe_hits[-1][1].get("X-Gateway-Auth") == "gw-secret-token-123"
+
+    refreshed_pool = main_mod._pool()
+    cloned_after = refreshed_pool[cloned_id]
+    assert cloned_after["endpoint_url"] == "http://10.0.0.18:8000/v1"
+
+
+def test_ops_manual_user_idp_modes_and_zero_password_retention(tmp_path, monkeypatch):
+    """验证 mock-isc 预置 zhengyuanbing 与 EXTENDS 单位部门透传、idp_info 三态识别及一步建号设密零口令落库。"""
+    import importlib
+    import importlib.util
+    from pathlib import Path
+    import httpx
+    from app.foundation import parse_raw_json_col
+    from app.isc_soap import parse_soap_request
+
+    assert parse_raw_json_col({"COMPANY_NAME": "重庆公司", "DEPT_NAME": "数字化部"}) == {
+        "COMPANY_NAME": "重庆公司",
+        "DEPT_NAME": "数字化部",
+    }
+    assert parse_raw_json_col('{"COMPANY_NAME":"重庆公司"}') == {"COMPANY_NAME": "重庆公司"}
+    assert parse_raw_json_col(None) == {}
+
+    repo_root = Path(__file__).resolve().parents[2]
+    spec = importlib.util.spec_from_file_location("mock_isc_zheng_unit", repo_root / "deploy/mock-isc/app.py")
+    assert spec and spec.loader
+    mock_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mock_mod)
+    zyb = next((u for u in mock_mod.SEED["users"] if u["LOGIN_NAME"] == "zhengyuanbing"), None)
+    assert zyb is not None
+    assert zyb["REAL_NAME"] == "郑元兵"
+    assert zyb["COMPANY_NAME"] == "重庆公司"
+    assert zyb["DEPT_NAME"] == "数字化部"
+    soap_xml = mock_mod._build_soap_envelope(
+        "syncUser",
+        [{k: v for k, v in zyb.items() if k != "password"} | {"UPDATE_DATE": "2026-12-07 10:00:00", "IS_DELETED": "0"}],
+    )
+    op_name, parsed_recs = parse_soap_request(soap_xml)
+    assert op_name == "syncUser"
+    assert parsed_recs[0]["COMPANY_NAME"] == "重庆公司"
+    assert parsed_recs[0]["DEPT_NAME"] == "数字化部"
+
+    db_file = tmp_path / "manual_user_idp_modes.db"
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db_file}")
+    monkeypatch.setenv("JUPYTERHUB_API_URL", "http://hub:8081/hub/api")
+    monkeypatch.setenv("DSH_PUBLIC_ORIGIN", "http://127.0.0.1:8000")
+    monkeypatch.setenv("DSH_PLATFORM_API_TOKEN", "svc-tok-idp")
+    monkeypatch.setenv("DSH_PLATFORM_SECRET", "idp-secret-key-for-unit-tests-32b!")
+    monkeypatch.setenv("DSH_IDP", "isc")
+    monkeypatch.setenv("DSH_ISC_BASE", "https://isc.cq.sgcc.com.cn/isc_sso")
+    monkeypatch.delenv("DSH_MOCK_ISC_ADMIN_KEY", raising=False)
+    monkeypatch.delenv("DSH_MOCK_ISC_URL", raising=False)
+
+    import app.main as main_mod
+
+    importlib.reload(main_mod)
+    with main_mod.engine.begin() as conn:
+        conn.execute(
+            text(
+                "CREATE TABLE IF NOT EXISTS isc_users (user_id TEXT PRIMARY KEY,"
+                " login_name TEXT, real_name TEXT, user_status TEXT,"
+                " bizorg_id TEXT, position_name TEXT,"
+                " position_code TEXT DEFAULT '', duty TEXT DEFAULT '',"
+                " employ_no TEXT DEFAULT '', base_org_id TEXT DEFAULT '',"
+                " email TEXT DEFAULT '', mobile TEXT DEFAULT '', job TEXT DEFAULT '',"
+                " is_deleted INTEGER DEFAULT 0, update_date TEXT DEFAULT '', raw TEXT)"
+            )
+        )
+        conn.execute(
+            text(
+                "CREATE TABLE IF NOT EXISTS isc_bizorgs (bizorg_id TEXT PRIMARY KEY,"
+                " bizorg_name TEXT, parent_bizorg_id TEXT, bizorg_type TEXT,"
+                " bizorg_code TEXT DEFAULT '', short_name TEXT DEFAULT '',"
+                " bizorg_catlog TEXT DEFAULT '', sort_no TEXT DEFAULT '',"
+                " base_org_code TEXT DEFAULT '', bizorg_desc TEXT DEFAULT '',"
+                " is_deleted INTEGER DEFAULT 0, update_date TEXT DEFAULT '', raw TEXT)"
+            )
+        )
+        conn.execute(
+            text(
+                "CREATE TABLE IF NOT EXISTS isc_user_orgs (user_id TEXT, bizorg_id TEXT,"
+                " is_primary INTEGER DEFAULT 0, update_date TEXT DEFAULT '',"
+                " PRIMARY KEY (user_id, bizorg_id))"
+            )
+        )
+        conn.execute(
+            text(
+                "CREATE TABLE IF NOT EXISTS seen_users (username TEXT PRIMARY KEY,"
+                " source TEXT, last_seen TEXT)"
+            )
+        )
+    main_mod._seed_internal_roles()
+    rs = RoleStore(main_mod.engine)
+    rs.ensure()
+    rs.seed(["admin_idp"])
+    monkeypatch.setattr(main_mod, "_is_admin", lambda u: u == "admin_idp")
+    monkeypatch.setattr(main_mod, "_check_enabled", lambda u: None)
+
+    forwarded_posts: list[tuple[str, dict, dict]] = []
+
+    def fake_sync_post(url, headers=None, data=None, json=None, timeout=6.0):
+        forwarded_posts.append((url, dict(headers or {}), dict(data or json or {})))
+        return type("R", (), {"status_code": 200, "text": '{"ok":true}', "json": lambda self: {"ok": True}})()
+
+    def fake_sync_get(url, headers=None, timeout=6.0):
+        return type("R", (), {"status_code": 200, "text": "[]", "json": lambda self: []})()
+
+    monkeypatch.setattr(httpx, "post", fake_sync_post)
+    monkeypatch.setattr(httpx, "get", fake_sync_get)
+
+    admin_cookie = main_mod.signer.dumps({"u": "admin_idp"})
+    tc = TestClient(main_mod.app, cookies={"dsh-platform-session": admin_cookie})
+
+    # 1. 真实国网 ISC 模式识别
+    r_perm_isc = tc.get("/services/platform/api/admin/users/permissions")
+    assert r_perm_isc.status_code == 200
+    assert r_perm_isc.json()["idp_info"]["mode"] == "isc"
+
+    # 2. 切换为模拟 ISC 模式：验证一步建号设密 + 开通准入 + 单位/部门保留 + 平台数据库零口令落盘
+    monkeypatch.setenv("DSH_MOCK_ISC_URL", "http://mock-isc.internal:9100")
+    monkeypatch.setenv("DSH_MOCK_ISC_ADMIN_KEY", "mock-adm-key-77")
+    r_perm_mock = tc.get("/services/platform/api/admin/users/permissions")
+    assert r_perm_mock.status_code == 200
+    assert r_perm_mock.json()["idp_info"]["mode"] == "mock_isc"
+
+    # 预置 o1 = 信息通信分公司，验证手动/Excel 的 COMPANY_NAME + DEPT_NAME 优先覆盖 BIZORG_ID='o1'
+    IscSyncStore(main_mod.engine).apply(
+        "syncBizOrganization",
+        [
+            {
+                "BIZORG_ID": "o1",
+                "BIZORG_NAME": "信息通信分公司",
+                "SHORT_NAME": "信通公司",
+                "BIZORG_CATLOG": "1",
+                "UPDATE_DATE": "2026-12-07 09:00:00",
+                "IS_DELETED": "0",
+            }
+        ],
+    )
+    main_mod.catalog_store.upsert_item(
+        "admin_idp",
+        item="dsh-test-restricted-app",
+        category="app",
+        kind="plugin",
+        title="受限测试应用",
+        visibility_mode="assigned",
+    )
+
+    secret_pwd = "MyTestPwd#2026!"
+    r_manual = tc.post(
+        "/services/platform/api/admin/idp/manual-user",
+        json={
+            "login_name": "zhengyuanbing",
+            "real_name": "郑元兵",
+            "bizorg_id": "o1",
+            "company_name": "重庆公司",
+            "dept_name": "数字化部",
+            "position_name": "主任",
+            "password": secret_pwd,
+            "allowed": True,
+            "granted_items": ["dsh-test-restricted-app"],
+        },
+    )
+    assert r_manual.status_code == 200, r_manual.text
+    assert r_manual.json()["idp_mode"] == "mock_isc"
+    assert r_manual.json()["password_synced"] is True
+
+    mock_hit = next((x for x in forwarded_posts if x[0] == "http://mock-isc.internal:9100/admin/user/save"), None)
+    assert mock_hit is not None
+    assert mock_hit[1]["Authorization"] == "Bearer mock-adm-key-77"
+    assert mock_hit[2]["login_name"] == "zhengyuanbing"
+    assert mock_hit[2]["password"] == secret_pwd
+    assert mock_hit[2]["company_name"] == "重庆公司"
+    assert mock_hit[2]["dept_name"] == "数字化部"
+
+    # 核验平台用户列表中单位、部门、一步受限授权与准入状态完整生效，且不被 o1 覆盖
+    r_after = tc.get("/services/platform/api/admin/users/permissions")
+    u_row = next(u for u in r_after.json()["users"] if u["username"] == "zhengyuanbing")
+    assert u_row["real_name"] == "郑元兵"
+    assert u_row["unit_name"] == "重庆公司"
+    assert u_row["dept_name"] == "数字化部"
+    assert u_row["dept"] == "重庆公司/数字化部"
+    assert u_row["position"] == "主任"
+    assert u_row["allowed"] is True
+    assert "dsh-test-restricted-app" in u_row["granted_items"]
+
+    # 验证审计多词全维搜索（q 同时匹配成员单位/部门与事件内容）
+    main_mod.audit_store.record("zhengyuanbing", "login", "hub", {"ip": "10.0.0.1"})
+    r_aud_q = tc.get("/services/platform/api/admin/audit?q=重庆 数字化部 login")
+    assert r_aud_q.status_code == 200
+    assert any(ev["actor"] == "zhengyuanbing" and ev["action"] == "login" for ev in r_aud_q.json()["events"])
+
+    # 红线断言：platform-db 的 isc_users 与 action_log 绝不出现任何明文或密文口令
+    with main_mod.engine.connect() as conn:
+        db_dump = "\n".join(
+            str(dict(r._mapping))
+            for tbl in ("isc_users", "action_log")
+            for r in conn.execute(text(f"SELECT * FROM {tbl}"))
+        )
+    assert secret_pwd not in db_dump
+    assert '"password":' not in db_dump.lower()
+
+    # 3. 本地认证模式识别
+    monkeypatch.setenv("DSH_IDP", "local")
+    r_perm_local = tc.get("/services/platform/api/admin/users/permissions")
+    assert r_perm_local.status_code == 200
+    assert r_perm_local.json()["idp_info"]["mode"] == "local"
+
 
 
 

@@ -8,6 +8,7 @@
   R4  docs/adr/00*.md 具备合法 YAML frontmatter（含 status、date），且 0005 标记 Superseded
   R5  deploy/plugins-manifest.json 六维防撞车规约（P-CHECK-1 ~ P-CHECK-6）及与 customization.md 第五/六节同步
   R6  手册 .md 与配套 .docx 的 git 提交时间比对（默认 Warning，--strict 升级为 Error）
+  R7  跨模块七大链路不变量巡检（品牌徽标同源、退役词清零、文档能力边界、配额/三池常数与纯底座边界）
 """
 
 from __future__ import annotations
@@ -115,6 +116,9 @@ def iter_markdown_files(root: Path) -> list[Path]:
     docs_dir = root / "docs"
     if docs_dir.is_dir():
         files.extend(sorted(p for p in docs_dir.rglob("*.md") if p.is_file()))
+    skills_dir = root / ".agents" / "skills"
+    if skills_dir.is_dir():
+        files.extend(sorted(p for p in skills_dir.rglob("*.md") if p.is_file()))
     return files
 
 
@@ -780,6 +784,20 @@ def check_r6_docx_freshness(root: Path) -> list[str]:
     return warnings
 
 
+def check_r7_chain_governance(root: Path) -> list[str]:
+    import importlib.util
+
+    script_path = root / ".agents" / "skills" / "dsh-chain-governance" / "scripts" / "audit_chains.py"
+    if not script_path.is_file():
+        return [".agents/skills/dsh-chain-governance/scripts/audit_chains.py: R7 链路治理巡检脚本缺失"]
+    spec = importlib.util.spec_from_file_location("dsh_chain_governance_audit", script_path)
+    if spec is None or spec.loader is None:
+        return [".agents/skills/dsh-chain-governance/scripts/audit_chains.py: 无法加载 R7 巡检模块"]
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return list(mod.audit_chains(root))
+
+
 def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -807,6 +825,7 @@ def main(argv: list[str] | None = None) -> int:
         ("R3", "活文档零退役/漂移旧口径", check_r3_retired_tokens),
         ("R4", "ADR Frontmatter 完备", check_r4_adr_frontmatter),
         ("R5", "plugins-manifest.json 跨文件同步", check_r5_plugins_manifest_sync),
+        ("R7", "跨模块七大链路不变量巡检", check_r7_chain_governance),
     )
 
     total_errors = 0

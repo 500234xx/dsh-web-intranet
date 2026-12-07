@@ -187,7 +187,7 @@ export async function renderOverview(view, toolsEl, opts = {}) {
   view.innerHTML = `
     ${
       !ovRes.ok
-        ? `<div class="q-notice" data-tone="danger">加载运营概览数据失败：${esc(ovRes.error || '请点击右上角「刷新」重试')}</div>`
+        ? `<div class="q-notice" data-tone="danger"><div>加载数据看板失败：${esc(ovRes.error || '请点击右上角「刷新」重试')}</div></div>`
         : ''
     }
     ${
@@ -244,22 +244,22 @@ export async function renderOverview(view, toolsEl, opts = {}) {
         </div>
       </div>
       <div class="q-metrics">
-        <div class="q-metric">
+        <div class="q-metric q-metric--static">
           <span class="q-metric__label">总调用次数</span>
           <span class="q-metric__value">${Number(gwMetrics.total_calls || 0).toLocaleString()}</span>
           <span class="q-metric__sub">开放接口、模型与工具执行总计</span>
         </div>
-        <div class="q-metric">
+        <div class="q-metric q-metric--static">
           <span class="q-metric__label">平均响应耗时</span>
           <span class="q-metric__value">${Number(gwMetrics.avg_duration_ms || 0)} ms</span>
           <span class="q-metric__sub">具备耗时采样的真实调用均值</span>
         </div>
-        <div class="q-metric" data-tone="${Number(gwMetrics.error_rate_pct || 0) >= 5 ? 'danger' : Number(gwMetrics.error_rate_pct || 0) >= 1 ? 'warn' : ''}">
+        <div class="q-metric q-metric--static" data-tone="${Number(gwMetrics.error_rate_pct || 0) >= 5 ? 'danger' : Number(gwMetrics.error_rate_pct || 0) >= 1 ? 'warn' : ''}">
           <span class="q-metric__label">异常报错率</span>
           <span class="q-metric__value">${Number(gwMetrics.error_rate_pct || 0).toFixed(2)}%</span>
           <span class="q-metric__sub">异常次数 ${Number(gwMetrics.error_calls || 0)} 次</span>
         </div>
-        <div class="q-metric" data-tone="${zeroCaps.length > 0 ? 'warn' : ''}">
+        <div class="q-metric q-metric--static" data-tone="${zeroCaps.length > 0 ? 'warn' : ''}">
           <span class="q-metric__label">零调用闲置能力数</span>
           <span class="q-metric__value">${zeroCaps.length}</span>
           <span class="q-metric__sub">近 ${selectedDays} 日无任何调用记录</span>

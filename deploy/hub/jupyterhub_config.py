@@ -42,6 +42,12 @@ try:
         and t.get("id")]
 except ValueError:
     _tiers = []
+if _tiers:
+    _seen_tier_ids = {t["id"] for t in _tiers}
+    for _bt in _DEFAULT_LOGIC_TIERS:
+        if _bt["id"] not in _seen_tier_ids:
+            _tiers.append(_bt)
+            _seen_tier_ids.add(_bt["id"])
 DSH_MODEL_LIST = json.dumps(_tiers if _tiers else _DEFAULT_LOGIC_TIERS, ensure_ascii=False)
 # 平台后端（P1）：注册为 service 经 /services/platform 代理；
 # 实例在内网直连 http://platform:8000 并用 JUPYTERHUB_API_TOKEN 自证

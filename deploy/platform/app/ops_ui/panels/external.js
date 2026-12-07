@@ -442,9 +442,9 @@ export async function renderExternal(view, toolsEl, opts = {}) {
           btn.textContent = '保存前一键拨测';
           const d = r.data || {};
           if (r.ok && d.ok) {
-            probeSlot.innerHTML = `<div class="q-notice">拨测通过：HTTP ${esc(d.status_code)} · 耗时 ${esc(d.ms)} ms · ${esc(d.diagnosis_zh || '节点健康')}</div>`;
+            probeSlot.innerHTML = `<div class="q-notice"><div>拨测通过：HTTP ${esc(d.status_code)} · 耗时 ${esc(d.ms)} ms · ${esc(d.diagnosis_zh || '节点健康')}</div></div>`;
           } else {
-            probeSlot.innerHTML = `<div class="q-notice" data-tone="danger">拨测未通过：${esc(d.diagnosis_zh || r.error || '节点不可达')}</div>`;
+            probeSlot.innerHTML = `<div class="q-notice" data-tone="danger"><div>拨测未通过：${esc(d.diagnosis_zh || r.error || '节点不可达')}</div></div>`;
           }
         };
 

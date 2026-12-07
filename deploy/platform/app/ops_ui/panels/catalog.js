@@ -1,5 +1,6 @@
 import {
   api,
+  bindChineseFilePicker,
   closeDrawer,
   closeModal,
   confirmModal,
@@ -11,6 +12,7 @@ import {
   openDrawer,
   openModal,
   openOneTimeTokenModal,
+  renderChineseFilePickerHtml,
   toast,
   updatePendingBadge,
 } from '../core.js';
@@ -193,7 +195,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
     const services = (svcRes.data && svcRes.data.services) || [];
 
     openDrawer({
-      eyebrow: '应用与能力中心',
+      eyebrow: '运营管控',
       title: '业务应用后端服务路由配置',
       size: 'm',
       html: `
@@ -977,14 +979,14 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
           if (!f) return;
           inp.disabled = true;
           txt.textContent = '正在执行 7 项体检…';
-          slot.innerHTML = `<div class="q-notice">正在内存沙箱中检验 <b>${esc(f.name)}</b>…</div>`;
+          slot.innerHTML = `<div class="q-notice"><div>正在内存沙箱中检验 <b>${esc(f.name)}</b>…</div></div>`;
           const fd = new FormData();
           fd.append('file', f);
           const r = await api('/admin/catalog/preflight', { method: 'POST', body: fd });
           inp.disabled = false;
           txt.textContent = '重新选择文件体检';
           if (!r.ok) {
-            slot.innerHTML = `<div class="q-notice" data-tone="danger">${esc(r.error || '预检请求失败')}</div>`;
+            slot.innerHTML = `<div class="q-notice" data-tone="danger"><div>${esc(r.error || '预检请求失败')}</div></div>`;
             return;
           }
           const d = r.data || {};
@@ -993,9 +995,11 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
           slot.innerHTML = `
             <div style="display:flex;flex-direction:column;gap:10px;">
               <div class="q-notice" data-tone="${d.passed ? '' : 'danger'}">
-                <b>${d.passed ? '兼容性体检通过，可直接导入上架' : '检测到阻断项，请按下方详情修复后再上架'}</b>
-                · 识别制品：<code>${esc(d.artifact_name || f.name)}</code>（类型：<code>${esc(d.detected_kind || 'unknown')}</code>）
-                ${presets.length ? ` · 随包原生数字员工：${esc(presets.map((p) => p.title || p.id).join('、'))}` : ''}
+                <div>
+                  <b>${d.passed ? '兼容性体检通过，可直接导入上架' : '检测到阻断项，请按下方详情修复后再上架'}</b>
+                  · 识别制品：<code>${esc(d.artifact_name || f.name)}</code>（类型：<code>${esc(d.detected_kind || 'unknown')}</code>）
+                  ${presets.length ? ` · 随包原生数字员工：${esc(presets.map((p) => p.title || p.id).join('、'))}` : ''}
+                </div>
               </div>
               <div class="q-table-wrap">
                 <table class="q-table q-table--compact">
@@ -1715,7 +1719,14 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
           </div>
           <div class="q-field">
             <label class="q-field__label">选择文件（支持多选，单文件上限 300 MB）</label>
-            <input class="q-input" type="file" name="files" id="ops-art-drawer-files" multiple required style="padding-top:6px;" />
+            ${renderChineseFilePickerHtml({
+              id: 'ops-art-drawer-files',
+              name: 'files',
+              multiple: true,
+              required: true,
+              buttonLabel: '选择上传文件…',
+              emptyText: '尚未选择文件（支持多选）',
+            })}
           </div>
         </form>
       `,
@@ -1724,6 +1735,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
         <button type="button" class="q-btn q-btn--primary q-btn--md" id="ops-art-up-submit">开始上传</button>
       `,
       onMount: (root) => {
+        bindChineseFilePicker(root, 'ops-art-drawer-files');
         root.querySelector('#ops-art-up-cancel').onclick = closeDrawer;
         root.querySelector('#ops-art-up-submit').onclick = async (ev) => {
           const form = root.querySelector('#ops-artifact-upload-form');
@@ -1790,16 +1802,15 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
           </label>
           <div class="q-field">
             <label class="q-field__label">选择包文件（支持多选）</label>
-            <input
-              class="q-input"
-              type="file"
-              name="files"
-              id="ops-pkg-up-files"
-              accept="${isPypi ? '.whl,.tar.gz' : '.tgz,.tar.gz'}"
-              multiple
-              required
-              style="padding-top:6px;"
-            />
+            ${renderChineseFilePickerHtml({
+              id: 'ops-pkg-up-files',
+              name: 'files',
+              accept: isPypi ? '.whl,.tar.gz' : '.tgz,.tar.gz',
+              multiple: true,
+              required: true,
+              buttonLabel: '选择离线包…',
+              emptyText: isPypi ? '尚未选择 .whl / .tar.gz 包文件' : '尚未选择 .tgz 包文件',
+            })}
           </div>
         </form>
       `,
@@ -1808,6 +1819,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
         <button type="button" class="q-btn q-btn--primary q-btn--md" id="ops-pkg-up-submit">开始导入</button>
       `,
       onMount: (root) => {
+        bindChineseFilePicker(root, 'ops-pkg-up-files');
         const catSel = root.querySelector('#ops-pkg-up-cat');
         const featChk = root.querySelector('#ops-pkg-up-featured');
         if (catSel && featChk) {
@@ -2630,7 +2642,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                 : subTab === 'plugins'
                   ? `
         <div class="ops-toolbar">
-          <div class="q-subtle">扩展工作台面板、文档预览与交互体验的界面增强插件（内置清单由 plugins-manifest.json 统一纳管，亦支持「导入标准包 (.tgz)」扩展）。</div>
+          <div class="q-subtle">扩展工作台面板、文档预览与交互体验的界面增强插件（内置官方插件统一预置纳管，亦支持「导入标准包 (.tgz)」扩展）。</div>
         </div>
         ${renderCatalogTable(pluginItems, '暂无工作台插件')}
       `
@@ -2977,7 +2989,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
         const id = btn.getAttribute('data-approve-req');
         const ok = await confirmModal({
           title: '批准上架该能力？',
-          body: '批准后将按所选可见与授权范围发布至能力广场，后续可随时在「授权与展陈」中调整。',
+          body: '批准后将按所选可见与授权范围发布至能力目录，后续可随时在「授权与展陈」中调整。',
           confirmText: '批准上架',
         });
         if (!ok) return;
