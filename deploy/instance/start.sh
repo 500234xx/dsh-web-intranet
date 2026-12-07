@@ -43,7 +43,8 @@ if [ "$(id -u)" = "0" ] && [ "${1:-}" != "--as-user" ]; then
     fi
 
     # 单次 Python 调用完成：Landlock 内核检查 + /etc/pip.conf 写入 + 核心目标与待解析主机提取
-    _ROOT_INIT="$(python3 - <<'PY' 3>&1
+    exec 3>&1
+    _ROOT_INIT="$(python3 - <<'PY'
 import ctypes, json, os, pathlib, sys, urllib.parse
 
 try:
@@ -127,6 +128,7 @@ for h, p in pairs:
 print("\n".join(lines))
 PY
 )"
+    exec 3>&-
     _WAIT_HOSTS="${_ROOT_INIT%%$'\n'*}"
     _CORE_TARGETS="${_ROOT_INIT#*$'\n'}"
     unset _ROOT_INIT

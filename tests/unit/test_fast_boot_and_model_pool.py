@@ -410,6 +410,35 @@ def test_start_sh_single_pass_sidecar_deferral_and_plugin_fast_scripts(tmp_path)
     assert 'rm -f "$_HOST_HUB_TOK_FILE"\n' in start_sh
     assert 'rm -f "$_HOST_HUB_TOK_FILE" "$_AUDIT_HUB_TOK_FILE" "$_BROWSER_HUB_TOK_FILE"\nif [ -z "${TOKEN_URL}" ]' not in start_sh
 
+    # 1b. 实跑 start.sh root 单趟初始化片段（模拟 Landlock ABI v5）：验证外层 exec 3>&1 不污染 _WAIT_HOSTS / _CORE_TARGETS
+    root_blk_start = start_sh.index("exec 3>&1\n    _ROOT_INIT=")
+    root_blk_end = start_sh.index("unset _ROOT_INIT", root_blk_start) + len("unset _ROOT_INIT")
+    fake_pip_conf = tmp_path / "etc_pip.conf"
+    root_snippet = (
+        start_sh[root_blk_start:root_blk_end]
+        .replace(
+            "abi = ctypes.CDLL(None, use_errno=True).syscall(\n        444, None, 0, 1)  # landlock_create_ruleset(NULL,0,VERSION)",
+            "abi = 5",
+        )
+        .replace('"/etc/pip.conf"', json.dumps(str(fake_pip_conf)))
+    )
+    root_probe = subprocess.run(
+        [
+            "bash",
+            "-c",
+            f"set -euo pipefail\n{root_snippet}\nprintf 'WAIT=%s\\n' \"$_WAIT_HOSTS\"\nprintf 'FIRST_TARGET=%s\\n' \"${{_CORE_TARGETS%%$'\\n'*}}\"\n",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert root_probe.stdout.splitlines() == [
+        "[dsh-web] Landlock ABI v5",
+        "WAIT=platform model-gateway",
+        "FIRST_TARGET=platform\t8000",
+    ]
+    assert "index-url = http://pypi:8080/simple/" in fake_pip_conf.read_text("utf-8")
+
     # 2. 实跑 preinstall-plugins.sh 验证写入 .deploy-plugins-stamp
     dsh_home = tmp_path / "dsh_home"
     web_prof = dsh_home / "profiles" / "web"
