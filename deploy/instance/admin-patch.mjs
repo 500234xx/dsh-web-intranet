@@ -81,7 +81,7 @@ const platformManaged = [
   // 固定保留的核心与原生文档预览文件树能力（严禁加入下方禁用列表）：
   //   - api-remotes / remote-access：web 客户端 remote.* 服务桥提供者，禁了整个 UI 起不来；
   //   - ui-sidebar-documentpreview + ui-sidebar-files：官方内置轻量预览（.pdf/.md/.txt/图片/代码）与右侧文件树，
-  //     办公文档（.xlsx/.csv/.tsv/.docx/.pptx/.univer）由 dsh-univer-office 扩展标签页独家接管。
+  //     办公文档实时在线编辑（.xlsx/.csv/.tsv/.docx/.univer）及高保真逐页预览（.pptx/.doc/.xls/.ppt/.ofd）由 dsh-univer-office 接管。
   // 以下条目只存在于桌面 profile，web 树里没有，禁用是空操作，
   // 留在清单防上游以后把它们加进 web bundle：
   "experimental-liveshare",      // 会话共享链接 → 内网不该有
@@ -135,6 +135,21 @@ const webOnlyInserts = [
   { id: "dsh-web-recover", name: "/opt/dsh-web/dsh-web-recover.mjs" },
   { id: "dsh-web-branding", name: "/opt/dsh-web/dsh-web-branding.mjs" },
   { id: "dsh-web-workspace", name: "/opt/dsh-web/dsh-web-workspace.mjs" },
+  {
+    id: "speech-to-text",
+    name: "@deepseek-ai/dsh-experimental-speech-to-text",
+    config: { defaultProvider: "intranet-speech", language: "auto" },
+  },
+  { id: "dsh-web-speech", name: "/opt/dsh-web/dsh-web-speech.mjs" },
+  {
+    id: "api-speech-to-text",
+    name: "@deepseek-ai/dsh-experimental-api-speech-to-text",
+    config: { maxAudioBytes: 16 * 1024 * 1024, maxDurationSeconds: 180 },
+  },
+  {
+    id: "ui-voice-input",
+    name: "@deepseek-ai/dsh-experimental-client-ui-voice-input",
+  },
 ];
 
 function buildBasePatch(inserts) {

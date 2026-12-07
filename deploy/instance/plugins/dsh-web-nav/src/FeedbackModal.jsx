@@ -354,7 +354,7 @@ export function FeedbackModalHost({ sessions }) {
   if (!open) return null;
 
   return (
-    <QinghengRoot>
+    <QinghengRoot overlay>
       <FeedbackModalInner open={open} onClose={() => setOpen(false)} sessions={sessions} />
     </QinghengRoot>
   );

@@ -3,6 +3,7 @@ import * as Slots from '@deepseek-ai/dsh-client-ui-slots';
 import {
   Icon,
   QinghengRoot,
+  activatePanelById,
   instanceApiUrl,
   peekSwrCache,
   platformFetch,
@@ -60,29 +61,31 @@ export function deriveShortSlotKeys(pkgKey) {
   return [...out];
 }
 
-function activatePanelById(layout, panelId) {
-  if (!layout) return;
-  try {
-    if (panelId === null) {
-      if (typeof layout.closePanel === 'function') layout.closePanel();
-      else if (typeof layout.selectPanel === 'function') layout.selectPanel(null);
-      return;
-    }
-    if (typeof layout.selectPanel === 'function') layout.selectPanel(panelId);
-    else if (typeof layout.openPanel === 'function') layout.openPanel(panelId);
-  } catch {
-    // ignore panel switch error
+function findNextEnabledIndex(items, fromIdx, step) {
+  const n = items.length;
+  if (!n) return 0;
+  for (let k = 1; k <= n; k += 1) {
+    const idx = (fromIdx + step * k + n * 2) % n;
+    if (!items[idx]?.disabled) return idx;
   }
+  return 0;
 }
 
 export function CommandPalette({ slots, layout, shortcuts }) {
-  const { inspectCtx } = useIdentity();
+  const { me, publicConfig, inspectCtx } = useIdentity();
   const inspectActive = Boolean(inspectCtx?.active);
+  const isAdmin = Boolean(
+    (me && (me.is_admin || (Array.isArray(me.roles) && me.roles.includes('platform-admin')))) ||
+      (publicConfig && publicConfig.is_admin),
+  );
 
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef(null);
+  const listRef = useRef(null);
+  const openRef = useRef(false);
+  openRef.current = open;
 
   const [runtimeData, setRuntimeData] = useState(() => peekSwrCache(SWR_RUNTIME_KEY) || null);
   const [runtimeLoading, setRuntimeLoading] = useState(() => !peekSwrCache(SWR_RUNTIME_KEY));
@@ -181,14 +184,10 @@ export function CommandPalette({ slots, layout, shortcuts }) {
         e.preventDefault();
         e.stopPropagation();
         setOpen((prev) => !prev);
-      } else if (e.key === 'Escape') {
-        setOpen((prev) => {
-          if (prev) {
-            e.preventDefault();
-            return false;
-          }
-          return prev;
-        });
+      } else if (e.key === 'Escape' && openRef.current) {
+        e.preventDefault();
+        e.stopPropagation();
+        setOpen(false);
       }
     };
 
@@ -255,10 +254,25 @@ export function CommandPalette({ slots, layout, shortcuts }) {
         group: '工作台导航',
         icon: 'book',
         title: '打开个人资料库',
-        subtitle: '多级文件夹、在线编辑 Word/Excel/PPT、OFD 电子公文预览与 7 天回收站',
+        subtitle: '多级文件夹、Word/Excel 实时在线编辑、PPT/PDF/OFD 高保真逐页版式预览与 7 天回收站',
         keywords: '资料库 文件 文档 回收站 ofd word excel ppt library',
         run: () => activatePanelById(layout, 'dsh-web-library'),
       },
+      ...(isAdmin
+        ? [
+            {
+              id: 'nav:ops-admin',
+              group: '工作台导航',
+              icon: 'sliders',
+              title: '打开运营管理台',
+              subtitle: '进入平台运营管理台：模型路由配置、能力目录与上架审批、用户与权限及会话巡检审计',
+              keywords: '运营管理台 管理后台 运维 模型路由 审计 用户权限 ops admin',
+              run: () => {
+                window.open('/services/platform/ops', '_blank', 'noopener,noreferrer');
+              },
+            },
+          ]
+        : []),
       {
         id: 'nav:toolbox-catalog',
         group: '工具箱',
@@ -507,7 +521,7 @@ export function CommandPalette({ slots, layout, shortcuts }) {
     }
 
     return entries;
-  }, [runtimeData, runtimeLoading, catalogData, recentFiles, slots, layout, inspectActive]);
+  }, [runtimeData, runtimeLoading, catalogData, recentFiles, slots, layout, inspectActive, isAdmin]);
 
   const filtered = useMemo(() => {
     const q = String(query || '').trim().toLowerCase();
@@ -522,8 +536,28 @@ export function CommandPalette({ slots, layout, shortcuts }) {
   }, [allItems, query]);
 
   useEffect(() => {
-    setActiveIndex(0);
-  }, [query]);
+    const firstEnabled = filtered.findIndex((item) => !item?.disabled);
+    setActiveIndex(firstEnabled >= 0 ? firstEnabled : 0);
+  }, [query, filtered]);
+
+  useEffect(() => {
+    if (open && listRef.current) {
+      listRef.current.scrollTop = 0;
+    }
+  }, [open, query]);
+
+  useEffect(() => {
+    if (!open || !listRef.current) return;
+    const firstEnabled = filtered.findIndex((item) => !item?.disabled);
+    if (activeIndex <= 0 || activeIndex === firstEnabled) {
+      listRef.current.scrollTop = 0;
+      return;
+    }
+    const activeEl = listRef.current.querySelector(`[data-cmdk-idx="${activeIndex}"]`);
+    if (activeEl && typeof activeEl.scrollIntoView === 'function') {
+      activeEl.scrollIntoView({ block: 'nearest' });
+    }
+  }, [open, activeIndex, filtered]);
 
   const executeItem = useCallback((item) => {
     if (!item || item.disabled) return;
@@ -535,16 +569,17 @@ export function CommandPalette({ slots, layout, shortcuts }) {
     if (e.isComposing || e.keyCode === 229) return;
     if (e.key === 'ArrowDown') {
       e.preventDefault();
-      setActiveIndex((i) => (filtered.length ? (i + 1) % filtered.length : 0));
+      setActiveIndex((i) => findNextEnabledIndex(filtered, i, 1));
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
-      setActiveIndex((i) => (filtered.length ? (i - 1 + filtered.length) % filtered.length : 0));
+      setActiveIndex((i) => findNextEnabledIndex(filtered, i, -1));
     } else if (e.key === 'Enter') {
       e.preventDefault();
       const target = filtered[activeIndex];
       if (target) executeItem(target);
     } else if (e.key === 'Escape') {
       e.preventDefault();
+      e.stopPropagation();
       setOpen(false);
     }
   };
@@ -565,7 +600,7 @@ export function CommandPalette({ slots, layout, shortcuts }) {
   });
 
   return (
-    <QinghengRoot>
+    <QinghengRoot overlay>
       <div
         className="q-cmdk-scrim"
         data-testid="command-palette-overlay"
@@ -589,7 +624,7 @@ export function CommandPalette({ slots, layout, shortcuts }) {
             <span className="q-cmdk-kbd">ESC</span>
           </div>
 
-          <div className="q-cmdk-list" role="listbox">
+          <div ref={listRef} className="q-cmdk-list" role="listbox">
             {grouped.length === 0 ? (
               <div className="q-cmdk-empty">未找到匹配的员工、应用、能力或资料库文件</div>
             ) : (
@@ -606,8 +641,11 @@ export function CommandPalette({ slots, layout, shortcuts }) {
                         aria-selected={active}
                         disabled={item.disabled}
                         className={`q-cmdk-item${active ? ' active' : ''}`}
+                        data-cmdk-idx={flatIdx}
                         data-testid={`cmdk-item-${item.id}`}
-                        onMouseEnter={() => setActiveIndex(flatIdx)}
+                        onMouseEnter={() => {
+                          if (!item.disabled) setActiveIndex(flatIdx);
+                        }}
                         onClick={() => executeItem(item)}
                       >
                         <span className="q-cmdk-item__icon">

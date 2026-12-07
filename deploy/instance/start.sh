@@ -903,9 +903,11 @@ chmod 0600 "$_HOST_HUB_TOK_FILE"
 chmod 0600 "$_AUDIT_HUB_TOK_FILE" "$_BROWSER_HUB_TOK_FILE" "$_PROXY_HUB_TOK_FILE"
 umask "$_old_umask"
 
-# 1. 起 DSH：只监听容器内 127.0.0.1，默认工作目录固定为单一工作空间（独占 CPU 完成冷 V8 启动，非关键旁路延迟拉起）
+# 1. 起 DSH：只监听容器内 127.0.0.1，默认工作目录固定为单一工作空间（非关键旁路延迟拉起）
 # --patch 是 dsh 启动器参数，必须放在 web 之后、app 参数之前才会被解析
 cd "$_WS_DIR"
+_UPSTREAM_COOKIE_FILE="/tmp/.dsh-upstream-cookie"
+rm -f "$_UPSTREAM_COOKIE_FILE" "${_UPSTREAM_COOKIE_FILE}".tmp.* 2>/dev/null || true
 _DSH_BOOT_PID_FILE="/tmp/.dsh-web-boot.pid"
 rm -f "$_DSH_BOOT_PID_FILE"
 : > /tmp/dsh.log
@@ -920,6 +922,29 @@ DSH_PID="$(< "$_DSH_BOOT_PID_FILE")"
 DSH_PID="${DSH_PID//[[:space:]]/}"
 rm -f "$_DSH_BOOT_PID_FILE"
 
+# 1b. 并行预启动 standaloneproxy（:8889）：将 Python/Tornado 冷导入耗时（~2.2s）100% 隐藏在 dsh web V8 启动窗口内；
+#     在拿到登录 cookie 并原子写入 /tmp/.dsh-upstream-cookie 之前，对外 :8888 (front-proxy.cjs) 绝不监听放流。
+mkdir -p "${HOME}/.jupyter"
+cat > "${HOME}/.jupyter/jupyter_standalone_proxy_config.py" <<EOF
+c.StandaloneProxyServer.request_headers_override = {
+    "Host": "${AUTHORITY}",
+    "Origin": "${DSH_PUBLIC_ORIGIN%/}",
+}
+EOF
+
+_SP_BOOT_PID_FILE="/tmp/.dsh-sp-boot.pid"
+rm -f "$_SP_BOOT_PID_FILE"
+(
+    python3 /opt/dsh-web/run-standaloneproxy.py \
+        --address=127.0.0.1 --port=8889 --server-port=3080 \
+        --activity-interval=0 \
+        -- sleep infinity &
+    printf '%s\n' "$!" > "$_SP_BOOT_PID_FILE"
+)
+SP_PID="$(< "$_SP_BOOT_PID_FILE")"
+SP_PID="${SP_PID//[[:space:]]/}"
+rm -f "$_SP_BOOT_PID_FILE"
+
 # 2. 等启动令牌行 "dsh web: http://...?token=..."（纯 Bash 内建正则 30ms 轮询，0 子进程开销）
 TOKEN_URL=""
 _dsh_tok_re='dsh web: (https?://[^[:space:]]+)'
@@ -932,7 +957,8 @@ for _ in $(seq 1 20000); do
         fi
     fi
     if ! kill -0 "${DSH_PID}" 2>/dev/null; then
-        rm -f "$_HOST_HUB_TOK_FILE" "$_AUDIT_HUB_TOK_FILE" "$_BROWSER_HUB_TOK_FILE" "$_PROXY_HUB_TOK_FILE"
+        kill "${SP_PID}" 2>/dev/null || true
+        rm -f "$_HOST_HUB_TOK_FILE" "$_AUDIT_HUB_TOK_FILE" "$_BROWSER_HUB_TOK_FILE" "$_PROXY_HUB_TOK_FILE" "$_UPSTREAM_COOKIE_FILE"
         echo "[dsh-web] dsh 启动失败：" >&2
         cat /tmp/dsh.log >&2
         exit 1
@@ -943,7 +969,8 @@ unset _dsh_log_txt _dsh_tok_re
 # 仅立即销毁宿主插件已消费的 _HOST_HUB_TOK_FILE；_AUDIT_HUB_TOK_FILE 与 _BROWSER_HUB_TOK_FILE 保留给延迟启动的旁路守护消费自毁
 rm -f "$_HOST_HUB_TOK_FILE"
 if [ -z "${TOKEN_URL}" ]; then
-    rm -f "$_AUDIT_HUB_TOK_FILE" "$_BROWSER_HUB_TOK_FILE" "$_PROXY_HUB_TOK_FILE"
+    kill "${SP_PID}" 2>/dev/null || true
+    rm -f "$_AUDIT_HUB_TOK_FILE" "$_BROWSER_HUB_TOK_FILE" "$_PROXY_HUB_TOK_FILE" "$_UPSTREAM_COOKIE_FILE"
     echo "[dsh-web] 10 分钟内没有等到 dsh 启动令牌" >&2
     cat /tmp/dsh.log >&2
     exit 1
@@ -964,36 +991,31 @@ for _ in $(seq 1 150); do
     sleep 0.03
 done
 if [ -z "${SET_COOKIE}" ]; then
-    rm -f "$_AUDIT_HUB_TOK_FILE" "$_BROWSER_HUB_TOK_FILE" "$_PROXY_HUB_TOK_FILE"
+    kill "${SP_PID}" 2>/dev/null || true
+    rm -f "$_AUDIT_HUB_TOK_FILE" "$_BROWSER_HUB_TOK_FILE" "$_PROXY_HUB_TOK_FILE" "$_UPSTREAM_COOKIE_FILE"
     echo "[dsh-web] 令牌换 cookie 失败" >&2
     exit 1
 fi
+
+# 4. 在等待 :8889 与拉起对外 :8888 入口前，以 0600 原子落盘上游会话 Cookie 供已并行启动的 standaloneproxy 注入 HTTP/WS 请求
+_old_ck_umask="$(umask)"
+umask 077
+printf '%s' "${SET_COOKIE}" > "${_UPSTREAM_COOKIE_FILE}.tmp.$$"
+chmod 0600 "${_UPSTREAM_COOKIE_FILE}.tmp.$$"
+mv -f "${_UPSTREAM_COOKIE_FILE}.tmp.$$" "${_UPSTREAM_COOKIE_FILE}"
+umask "$_old_ck_umask"
 echo "[dsh-web] dsh 就绪，登录 cookie 已取得"
 _T_CK_MS="$(_now_ms)"
 
-# 4. standaloneproxy：校验 hub 会话、只允许本用户，把 cookie 与对齐后的 Host/Origin 注入每个转发请求
-#    （含 WebSocket，消除负载均衡 VIP/域名切换触发的重新连接中 403 循环）。
-mkdir -p "${HOME}/.jupyter"
-cat > "${HOME}/.jupyter/jupyter_standalone_proxy_config.py" <<EOF
-c.StandaloneProxyServer.request_headers_override = {
-    "Cookie": "${SET_COOKIE}",
-    "Host": "${AUTHORITY}",
-    "Origin": "${DSH_PUBLIC_ORIGIN%/}",
-}
-EOF
-
-(
-    python3 /opt/dsh-web/run-standaloneproxy.py \
-        --address=127.0.0.1 --port=8889 --server-port=3080 \
-        --activity-interval=0 \
-        -- sleep infinity &
-)
-
-# 等待 127.0.0.1:8889 完成监听后再打开 8888 对外入口（纯 Bash /dev/tcp 20ms 高频探活，0 额外进程开销）
+# 等待 127.0.0.1:8889 完成监听后再打开 8888 对外入口（并行预启动下通常 0ms 直过；纯 Bash /dev/tcp 20ms 探活，0 额外进程开销）
 for _ in $(seq 1 400); do
     if (exec 3<>/dev/tcp/127.0.0.1/8889) 2>/dev/null; then
         exec 3<&- 3>&- 2>/dev/null || true
         break
+    fi
+    if [ -n "${SP_PID}" ] && ! kill -0 "${SP_PID}" 2>/dev/null; then
+        echo "[dsh-web] standaloneproxy 异常退出" >&2
+        exit 1
     fi
     sleep 0.02
 done

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Button, Icon, QinghengRoot } from '@dsh-web/ui';
+import { Button, Icon, QinghengRoot, activatePanelById } from '@dsh-web/ui';
 import { useIdentity } from './identity.js';
 
 const TOUR_STORAGE_KEY = 'dsh.onboarding.v2.done';
@@ -8,8 +8,8 @@ const TOUR_STEPS = [
   {
     key: 'employee-and-mode',
     stepLabel: '第 1 / 3 步',
-    title: '选择专属数字员工与「极速 / 思考」模式',
-    desc: '在对话首页点选公文成稿、表格对账、合同审校等专属数字员工；输入框左下方提供「极速 | 思考」胶囊，默认开启极速并发处理，复杂推演可一键切至思考模式。',
+    title: '「通用助手」、推理档位与办公场景胶囊',
+    desc: '对话首页默认接入全能「通用助手」及已授权业务数字员工；输入框左下角点击「极速 › / 思考 ›」切换推理档位，中部点选「帮我写作 / PPT 生成 / 数据分析 / 记录会议」快捷胶囊，右下角支持原生语音转文字直接口述填入草稿。',
     icon: 'bolt',
     actionLabel: '回到对话首页',
     actionKind: 'home',
@@ -17,8 +17,8 @@ const TOUR_STEPS = [
   {
     key: 'library-and-trash',
     stepLabel: '第 2 / 3 步',
-    title: '个人资料库在线编辑公文与 7 天回收站',
-    desc: '点击左侧「资料库」即可在线预览与编辑 Word、Excel、PPT，支持 OFD 电子公文保真预览；删除文件自动进入 7 天防误删回收站，随时可一键原位恢复。',
+    title: '个人资料库在线编辑与 7 天回收站',
+    desc: '点击左侧「资料库」可对 Word (.docx)、Excel (.xlsx) 执行 Univer 实时可视化编辑与自动回存，并支持 PPT (.pptx)、PDF、OFD 高清逐页版式预览；删除文件自动进入 7 天防误删回收站，随时一键原位恢复。',
     icon: 'book',
     actionLabel: '查看个人资料库',
     actionKind: 'library',
@@ -27,7 +27,7 @@ const TOUR_STEPS = [
     key: 'toolbox-and-cmdk',
     stepLabel: '第 3 / 3 步',
     title: '工具箱启用办公能力与 Ctrl+K 全局直达',
-    desc: '在左侧「工具箱」按需启用办公技能、插件与业务应用，也可在「我的工坊」组装个人数字员工；随时按下 Ctrl + K（或 Cmd + K）即可毫秒级搜索直达任意功能。',
+    desc: '在左侧「工具箱」按需启用办公技能、工作台插件与业务应用，也可在「我的工坊」组装个人数字员工；随时按下 Ctrl + K（或 Cmd + K）即可毫秒级搜索直达任意功能。',
     icon: 'toolbox',
     actionLabel: '查看工具箱',
     actionKind: 'toolbox',
@@ -87,20 +87,9 @@ export function OnboardingTour({ layout }) {
 
   const handleStepAction = useCallback(
     (kind) => {
-      try {
-        if (kind === 'home') {
-          if (layout?.closePanel) layout.closePanel();
-          else if (layout?.selectPanel) layout.selectPanel(null);
-        } else if (kind === 'library') {
-          if (layout?.selectPanel) layout.selectPanel('dsh-web-library');
-          else if (layout?.openPanel) layout.openPanel('dsh-web-library');
-        } else if (kind === 'toolbox') {
-          if (layout?.selectPanel) layout.selectPanel('dsh-web-market');
-          else if (layout?.openPanel) layout.openPanel('dsh-web-market');
-        }
-      } catch {
-        // ignore navigation errors
-      }
+      if (kind === 'home') activatePanelById(layout, null);
+      else if (kind === 'library') activatePanelById(layout, 'dsh-web-library');
+      else if (kind === 'toolbox') activatePanelById(layout, 'dsh-web-market');
     },
     [layout],
   );
@@ -110,7 +99,7 @@ export function OnboardingTour({ layout }) {
   const isLast = stepIdx >= TOUR_STEPS.length - 1;
 
   return (
-    <QinghengRoot>
+    <QinghengRoot overlay>
       <div className="q-tour-float-wrap" data-testid="onboarding-tour-card">
         <div className="q-tour-card" role="dialog" aria-label="新手快速引导">
           <div className="q-tour-card__head">

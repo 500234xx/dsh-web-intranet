@@ -3,12 +3,9 @@ import { createPortal } from 'react-dom';
 import {
   Icon,
   QinghengRoot,
-  appendComposerInput,
   instanceApiUrl,
   useToast,
-  warmSession,
 } from '@dsh-web/ui';
-import { PBASE } from '../defaults.js';
 import { useRuntimeRoster } from '../runtimeBus.js';
 import {
   getCurrentModelMode,
@@ -16,7 +13,6 @@ import {
   syncBlankSessionPtcForMode,
 } from '../session/startPresetSession.js';
 import { MeetingMinutesDrawer } from './MeetingMinutesDrawer.jsx';
-import { canUseLiveMic, fmtSec, pickSupportedAudioMime } from './audioUtils.js';
 import {
   attachCitationToSession,
   getSessionEquipment,
@@ -74,6 +70,15 @@ function applyComposerPlaceholder(nextPlaceholder) {
     document.querySelector('[data-composer-seat]');
   if (!card) return;
 
+  const phNodes = card.querySelectorAll('[data-composer-placeholder]');
+  phNodes.forEach((node) => {
+    if (nextPlaceholder) {
+      node.setAttribute('data-scene-placeholder', nextPlaceholder);
+    } else {
+      node.removeAttribute('data-scene-placeholder');
+    }
+  });
+
   const ta = card.querySelector('textarea');
   if (ta) {
     if (ta.dataset.dshOrigPh === undefined) {
@@ -94,16 +99,6 @@ function applyComposerPlaceholder(nextPlaceholder) {
     } else {
       ce.removeAttribute('aria-placeholder');
     }
-    const phCandidates = Array.from(
-      card.querySelectorAll('[data-placeholder], [class*="placeholder" i]'),
-    );
-    phCandidates.forEach((node) => {
-      if (node === ce || node.contains(ce) || node.children.length > 0) return;
-      if (node.dataset.dshOrigText === undefined) {
-        node.dataset.dshOrigText = node.textContent || '';
-      }
-      node.textContent = nextPlaceholder || node.dataset.dshOrigText || '';
-    });
   }
 }
 
@@ -121,23 +116,58 @@ function readSgccSsoStatus() {
   return { mounted: true, loggedIn, label: txt };
 }
 
+function getTopBannerHeight() {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return 0;
+  try {
+    const raw = getComputedStyle(document.documentElement).getPropertyValue('--q-top-banner-h');
+    return Math.max(0, parseFloat(raw) || 0);
+  } catch {
+    return 0;
+  }
+}
+
 function computeUpwardPopoverPos(anchorEl, popWidth = 256) {
   if (!anchorEl || typeof window === 'undefined') {
-    return { left: 16, top: undefined, bottom: 80, openUp: true };
+    return { left: 16, top: undefined, bottom: 80, maxHeight: 368, openUp: true };
   }
   const rect = anchorEl.getBoundingClientRect();
-  const openUp = rect.top > 210 || window.innerHeight - rect.bottom < 260;
-  const left = Math.max(8, Math.min(rect.left, window.innerWidth - popWidth - 12));
+  const vh = window.innerHeight || 800;
+  const vw = window.innerWidth || 1280;
+  const topBannerH = getTopBannerHeight();
+  const spaceBelow = vh - rect.bottom;
+  const flipDown = rect.top < 360 && spaceBelow > rect.top;
+  const openUp = !flipDown;
+  const left = Math.max(8, Math.min(rect.left, vw - popWidth - 12));
+  const maxHeight = openUp
+    ? Math.min(368, Math.max(180, Math.floor(rect.top - topBannerH - 16)))
+    : Math.min(368, Math.max(180, Math.floor(spaceBelow - 16)));
   return {
     left,
     top: openUp ? undefined : rect.bottom + 8,
-    bottom: openUp ? window.innerHeight - rect.top + 8 : undefined,
+    bottom: openUp ? vh - rect.top + 8 : undefined,
+    maxHeight,
     openUp,
   };
 }
 
+function matchSceneFromSkills(skillIds = []) {
+  const list = Array.isArray(skillIds) ? skillIds : [];
+  return (
+    OFFICE_SCENES.find(
+      (sc) => Array.isArray(sc.skills) && sc.skills.length > 0 && sc.skills.every((id) => list.includes(id)),
+    ) || null
+  );
+}
+
+function resolvePortalHost() {
+  if (typeof document === 'undefined') return null;
+  return document.getElementById('q-portal-host') || document.body;
+}
+
 function EquipmentBarInner({
   sessionId,
+  inputActions,
+  useInput,
   sessions,
   uiWorkspace,
   remote,
@@ -149,17 +179,36 @@ function EquipmentBarInner({
   const sessionKey = sessionId || 'draft';
   const [equip, setEquip] = useState(() => getSessionEquipment(sessionKey));
 
+  const inputDraft =
+    typeof useInput === 'function' ? useInput((s) => (s && typeof s.draft === 'string' ? s.draft : '')) : '';
+  const inputPhase =
+    typeof useInput === 'function' ? useInput((s) => (s && s.phase ? s.phase : 'plain')) : 'plain';
+  const inputSnapshotRef = useRef({ draft: inputDraft, phase: inputPhase });
+  inputSnapshotRef.current = { draft: inputDraft, phase: inputPhase };
+
   // 左侧折叠式单胶囊「极速 / 思考」上拉菜单
   const [modelMode, setModelMode] = useState(() => getCurrentModelMode());
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
-  const [modeMenuPos, setModeMenuPos] = useState({ left: 0, top: undefined, bottom: 80, openUp: true });
+  const [modeMenuPos, setModeMenuPos] = useState({
+    left: 0,
+    top: undefined,
+    bottom: 80,
+    maxHeight: 368,
+    openUp: true,
+  });
 
   // 中部高频办公场景胶囊与「更多」上拉菜单
   const [activeScene, setActiveScene] = useState('');
   const sceneOwnedSkillsRef = useRef([]);
   const [moreOpen, setMoreOpen] = useState(false);
   const [moreView, setMoreView] = useState('main'); // 'main' | 'tools'
-  const [morePos, setMorePos] = useState({ left: 0, top: undefined, bottom: 80, openUp: true });
+  const [morePos, setMorePos] = useState({
+    left: 0,
+    top: undefined,
+    bottom: 80,
+    maxHeight: 368,
+    openUp: true,
+  });
   const [ssoStatus, setSsoStatus] = useState(() => readSgccSsoStatus());
 
   // 独立「记录会议」工作台抽屉与大文件上传状态
@@ -167,51 +216,36 @@ function EquipmentBarInner({
   const [uploading, setUploading] = useState(false);
   const [density, setDensity] = useState('normal'); // 'normal' | 'compact' | 'tight'
 
-  // 右下角独立圆形麦克风：纯对话语音转文字（Dictation）
-  const [dictationHost, setDictationHost] = useState(null);
-  const [dictState, setDictState] = useState('idle'); // 'idle' | 'recording' | 'transcribing'
-  const [dictSec, setDictSec] = useState(0);
-  const [dictFallbackOpen, setDictFallbackOpen] = useState(false);
-  const [dictFallbackMsg, setDictFallbackMsg] = useState('');
-  const [dictFallbackPos, setDictFallbackPos] = useState({ left: 0, top: undefined, bottom: 80, openUp: true });
-
   const prevKeyRef = useRef(sessionKey);
   const barRef = useRef(null);
   const uploadInputRef = useRef(null);
-  const dictFileInputRef = useRef(null);
   const modeBtnRef = useRef(null);
   const modeMenuRef = useRef(null);
   const moreBtnRef = useRef(null);
   const moreMenuRef = useRef(null);
-  const voiceBtnRef = useRef(null);
-  const dictFallbackRef = useRef(null);
-  const dictRecRef = useRef(null);
-  const dictStreamRef = useRef(null);
-  const dictChunksRef = useRef([]);
-  const dictCancelRef = useRef(false);
-  const dictTimerRef = useRef(null);
 
-  const stopDictationResources = useCallback(() => {
-    if (dictTimerRef.current) {
-      clearInterval(dictTimerRef.current);
-      dictTimerRef.current = null;
-    }
-    if (dictStreamRef.current) {
-      try {
-        dictStreamRef.current.getTracks().forEach((t) => t.stop());
-      } catch {
-        // ignore
+  // 将当前挂载会话的原生 Lexical inputActions 暴露至全局桥接对象，供会议实录插入与一键发起会话优先复用
+  useEffect(() => {
+    if (typeof window === 'undefined' || !inputActions) return undefined;
+    const bridge = {
+      sessionId: sessionId || '',
+      inputActions,
+      getDraft: () => inputSnapshotRef.current.draft,
+      getPhase: () => inputSnapshotRef.current.phase,
+    };
+    window.__dshComposerInputBridge = bridge;
+    return () => {
+      if (window.__dshComposerInputBridge === bridge) {
+        delete window.__dshComposerInputBridge;
       }
-      dictStreamRef.current = null;
-    }
-  }, []);
+    };
+  }, [sessionId, inputActions]);
 
   useEffect(() => () => {
-    stopDictationResources();
     applyComposerPlaceholder('');
-  }, [stopDictationResources]);
+  }, []);
 
-  // 标记宿主输入框底栏左右槽位、挂载右下角独立麦克风宿主，并监听可用宽度以在分屏/窄屏下自动收纳场景胶囊
+  // 标记宿主输入框底栏左侧槽位并监听可用宽度（676px 标准桌面卡片完整展示全部 4 个场景胶囊，仅右侧分屏窄栏时自动收纳）
   useEffect(() => {
     const barEl = barRef.current;
     if (!barEl || typeof window === 'undefined') return undefined;
@@ -221,7 +255,6 @@ function EquipmentBarInner({
       barEl.closest('[data-composer-seat]') ||
       barEl.parentElement;
 
-    let mountedHost = null;
     if (cardEl) {
       let cur = barEl.parentElement;
       let toolbarEl = null;
@@ -240,35 +273,12 @@ function EquipmentBarInner({
         if (leftSlotEl && leftSlotEl !== toolbarEl) {
           leftSlotEl.setAttribute('data-dsh-composer-left', 'true');
         }
-        let rightSlotEl = null;
-        Array.from(toolbarEl.children).forEach((child) => {
-          if (
-            !child.contains(barEl) &&
-            child.tagName !== 'INPUT' &&
-            !child.hidden &&
-            child.getAttribute('type') !== 'file'
-          ) {
-            child.setAttribute('data-dsh-composer-right', 'true');
-            rightSlotEl = child;
-          }
-        });
-        if (rightSlotEl) {
-          let hostSpan = rightSlotEl.querySelector('[data-dsh-dictation-host="true"]');
-          if (!hostSpan) {
-            hostSpan = document.createElement('span');
-            hostSpan.setAttribute('data-dsh-dictation-host', 'true');
-            hostSpan.className = 'q-dictation-host';
-            rightSlotEl.insertBefore(hostSpan, rightSlotEl.firstChild);
-          }
-          mountedHost = hostSpan;
-          setDictationHost(hostSpan);
-        }
       }
     }
 
     const updateDensity = () => {
       const w = (cardEl && cardEl.clientWidth) || window.innerWidth || 1440;
-      const next = w < 460 ? 'tight' : w < 760 ? 'compact' : 'normal';
+      const next = w < 420 ? 'tight' : w < 560 ? 'compact' : 'normal';
       setDensity((prev) => (prev === next ? prev : next));
     };
 
@@ -282,9 +292,6 @@ function EquipmentBarInner({
     return () => {
       if (ro) ro.disconnect();
       window.removeEventListener('resize', updateDensity);
-      if (mountedHost && mountedHost.parentElement) {
-        mountedHost.parentElement.removeChild(mountedHost);
-      }
     };
   }, []);
 
@@ -350,11 +357,10 @@ function EquipmentBarInner({
     prevKeyRef.current = sessionKey;
     const nextEquip = migrated || getSessionEquipment(sessionKey);
     setEquip(nextEquip);
-    if (changedSession && sessionKey !== 'draft') {
-      // 保留草稿态迁入新会话的场景提示，切换到已有历史会话时自动按实际技能匹配或恢复默认提示
-      const matched = OFFICE_SCENES.find(
-        (sc) => Array.isArray(sc.skills) && sc.skills.every((id) => nextEquip.skills.includes(id)),
-      );
+    if (changedSession) {
+      // 切换会话（含切回空白 draft 新会话或历史会话）时自动按实际已配技能同步场景胶囊与占位提示
+      const matched = matchSceneFromSkills(nextEquip.skills);
+      sceneOwnedSkillsRef.current = matched ? [...(matched.skills || [])] : [];
       setActiveScene(matched ? matched.id : '');
       applyComposerPlaceholder(matched ? matched.placeholder || '' : '');
     }
@@ -379,9 +385,42 @@ function EquipmentBarInner({
     });
   }, [sessionKey, sessionId]);
 
-  // 统一处理浮层外部点击与 Esc 关闭
+  // 当用户在引用条（ComposerCitationStrip）或技能菜单中移除/清空技能时，实时对账并复位失效的活跃场景胶囊与占位提示
   useEffect(() => {
-    if (!modeMenuOpen && !moreOpen && !dictFallbackOpen) return undefined;
+    sceneOwnedSkillsRef.current = (sceneOwnedSkillsRef.current || []).filter((id) =>
+      equip.skills.includes(id),
+    );
+    if (!activeScene) return;
+    const curScene = OFFICE_SCENES.find((sc) => sc.id === activeScene);
+    if (!curScene || !Array.isArray(curScene.skills) || !curScene.skills.length) return;
+    const stillActive = curScene.skills.every((id) => equip.skills.includes(id));
+    if (!stillActive) {
+      const fallbackScene = matchSceneFromSkills(equip.skills);
+      sceneOwnedSkillsRef.current = fallbackScene ? [...(fallbackScene.skills || [])] : [];
+      setActiveScene(fallbackScene ? fallbackScene.id : '');
+      applyComposerPlaceholder(fallbackScene ? fallbackScene.placeholder || '' : '');
+    }
+  }, [activeScene, equip.skills]);
+
+  // 当输入框内容清空重挂载原生 [data-composer-placeholder] 节点时，保持当前活跃场景占位文案同步
+  useEffect(() => {
+    const curScene = activeScene ? OFFICE_SCENES.find((sc) => sc.id === activeScene) : null;
+    applyComposerPlaceholder(curScene ? curScene.placeholder || '' : '');
+  }, [activeScene, inputDraft]);
+
+  // 统一处理浮层外部点击、Esc 拦截关闭，以及视口缩放/滚动时的实时锚点重算
+  useEffect(() => {
+    if (!modeMenuOpen && !moreOpen) return undefined;
+    const syncFloatingPos = () => {
+      if (modeMenuOpen && modeBtnRef.current) {
+        setModeMenuPos(computeUpwardPopoverPos(modeBtnRef.current, 264));
+      }
+      if (moreOpen && moreBtnRef.current) {
+        setMorePos(computeUpwardPopoverPos(moreBtnRef.current, 264));
+      }
+    };
+    syncFloatingPos();
+
     const onDocDown = (e) => {
       if (
         modeMenuOpen &&
@@ -401,30 +440,26 @@ function EquipmentBarInner({
       ) {
         setMoreOpen(false);
       }
-      if (
-        dictFallbackOpen &&
-        dictFallbackRef.current &&
-        !dictFallbackRef.current.contains(e.target) &&
-        voiceBtnRef.current &&
-        !voiceBtnRef.current.contains(e.target)
-      ) {
-        setDictFallbackOpen(false);
-      }
     };
     const onKey = (e) => {
       if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
         setModeMenuOpen(false);
         setMoreOpen(false);
-        setDictFallbackOpen(false);
       }
     };
     document.addEventListener('mousedown', onDocDown);
-    document.addEventListener('keydown', onKey);
+    document.addEventListener('keydown', onKey, true);
+    window.addEventListener('resize', syncFloatingPos);
+    window.addEventListener('scroll', syncFloatingPos, true);
     return () => {
       document.removeEventListener('mousedown', onDocDown);
-      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('resize', syncFloatingPos);
+      window.removeEventListener('scroll', syncFloatingPos, true);
     };
-  }, [modeMenuOpen, moreOpen, dictFallbackOpen]);
+  }, [modeMenuOpen, moreOpen]);
 
   const toggleSkill = (id) => {
     const cur = getSessionEquipment(sessionKey);
@@ -468,7 +503,7 @@ function EquipmentBarInner({
     setMoreOpen(false);
     const ce =
       document.querySelector('[data-composer-seat] [contenteditable="true"]') ||
-      document.querySelector('[contenteditable="true"][role="textbox"]');
+      document.querySelector('[data-composer-card] [contenteditable="true"]');
     if (ce) ce.focus();
   };
 
@@ -533,7 +568,6 @@ function EquipmentBarInner({
       return;
     }
     setMoreOpen(false);
-    setDictFallbackOpen(false);
     setModeMenuPos(computeUpwardPopoverPos(modeBtnRef.current, 264));
     setModeMenuOpen(true);
   };
@@ -544,7 +578,6 @@ function EquipmentBarInner({
       return;
     }
     setModeMenuOpen(false);
-    setDictFallbackOpen(false);
     setMoreView('main');
     setSsoStatus(readSgccSsoStatus());
     setMorePos(computeUpwardPopoverPos(moreBtnRef.current, 264));
@@ -562,132 +595,6 @@ function EquipmentBarInner({
     } else if (toast) {
       toast('当前账号未启用内网统一认证扩展，可在工具箱开启后使用');
     }
-  };
-
-  // 纯对话语音转文字（Dictation）识别与直填输入框
-  const transcribeDictationBlob = useCallback(
-    async (blob, filename = 'dictation.webm') => {
-      if (!blob || blob.size === 0) {
-        setDictState('idle');
-        return;
-      }
-      setDictState('transcribing');
-      try {
-        await warmSession(PBASE);
-        const fd = new FormData();
-        fd.append('file', blob, filename);
-        fd.append('model', 'whisper-1');
-        const r = await fetch(`${PBASE}/api/open/v1/speech/v1/audio/transcriptions`, {
-          method: 'POST',
-          credentials: 'include',
-          body: fd,
-        });
-        const data = await r.json().catch(() => ({}));
-        if (r.status === 503) {
-          throw new Error(
-            (data && (data.detail || data.error)) ||
-              '平台尚未配置语音转写服务池，请联系管理员在运营管理台挂载语音服务地址。',
-          );
-        }
-        if (!r.ok) {
-          throw new Error((data && (data.detail || data.error)) || `语音转文字失败（HTTP ${r.status}）`);
-        }
-        const recognized = String(data?.text || '').trim();
-        if (!recognized) {
-          if (toast) toast('未识别到清晰语音，请靠近麦克风重试');
-          return;
-        }
-        appendComposerInput(recognized);
-      } catch (err) {
-        if (toast) toast(err.message || '语音转文字失败，请稍后重试', 'danger');
-      } finally {
-        setDictState('idle');
-        setDictSec(0);
-      }
-    },
-    [toast],
-  );
-
-  const handleStartDictation = async () => {
-    if (dictState !== 'idle') return;
-    setModeMenuOpen(false);
-    setMoreOpen(false);
-    if (!canUseLiveMic()) {
-      setDictFallbackMsg(
-        '当前连接未开启 HTTPS 或浏览器限制直接调用麦克风，可选择本地短语音自动转文字填入输入框。',
-      );
-      setDictFallbackPos(computeUpwardPopoverPos(voiceBtnRef.current, 272));
-      setDictFallbackOpen(true);
-      return;
-    }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      dictStreamRef.current = stream;
-      dictChunksRef.current = [];
-      dictCancelRef.current = false;
-      setDictSec(0);
-      const { mime, ext } = pickSupportedAudioMime();
-      const rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
-      dictRecRef.current = rec;
-      rec.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) dictChunksRef.current.push(ev.data);
-      };
-      rec.onstop = () => {
-        stopDictationResources();
-        if (dictCancelRef.current) {
-          dictChunksRef.current = [];
-          setDictState('idle');
-          setDictSec(0);
-          return;
-        }
-        const blob = new Blob(dictChunksRef.current, { type: rec.mimeType || mime || 'audio/webm' });
-        void transcribeDictationBlob(blob, `dictation${ext}`);
-      };
-      rec.start();
-      setDictState('recording');
-      dictTimerRef.current = setInterval(() => {
-        setDictSec((s) => s + 1);
-      }, 1000);
-    } catch (err) {
-      stopDictationResources();
-      setDictState('idle');
-      setDictFallbackMsg(
-        `无法开启麦克风（${err?.message || '权限未授予'}），也可选择本地短语音转文字填入输入框。`,
-      );
-      setDictFallbackPos(computeUpwardPopoverPos(voiceBtnRef.current, 272));
-      setDictFallbackOpen(true);
-    }
-  };
-
-  const handleFinishDictation = () => {
-    dictCancelRef.current = false;
-    const rec = dictRecRef.current;
-    if (rec && rec.state !== 'inactive') {
-      rec.stop();
-    } else {
-      stopDictationResources();
-      setDictState('idle');
-    }
-  };
-
-  const handleCancelDictation = () => {
-    dictCancelRef.current = true;
-    const rec = dictRecRef.current;
-    if (rec && rec.state !== 'inactive') {
-      rec.stop();
-    } else {
-      stopDictationResources();
-      setDictState('idle');
-      setDictSec(0);
-    }
-  };
-
-  const handleDictFallbackFile = (e) => {
-    const file = e.target && e.target.files && e.target.files[0];
-    if (e.target) e.target.value = '';
-    setDictFallbackOpen(false);
-    if (!file) return;
-    void transcribeDictationBlob(file, file.name);
   };
 
   const selectableSkills = useMemo(
@@ -735,53 +642,7 @@ function EquipmentBarInner({
     (pdfToolkitArmed ? 1 : 0) +
     activeNonBrowserMcps.length;
 
-  const dictationWidget = (
-    <div className="q-dictation-wrap">
-      {dictState === 'recording' ? (
-        <div className="q-dictation-live" data-testid="composer-dictation-live">
-          <span className="q-dictation-pulse" aria-hidden="true" />
-          <span className="q-dictation-timer">{fmtSec(dictSec)}</span>
-          <button
-            type="button"
-            className="q-dictation-act q-dictation-act--done"
-            data-testid="dictation-finish-btn"
-            title="完成口述并转文字填入输入框"
-            onClick={handleFinishDictation}
-          >
-            <Icon name="check" size={13} />
-            <span>完成</span>
-          </button>
-          <button
-            type="button"
-            className="q-dictation-act q-dictation-act--cancel"
-            data-testid="dictation-cancel-btn"
-            aria-label="取消语音输入"
-            title="取消本次语音口述"
-            onClick={handleCancelDictation}
-          >
-            <Icon name="x" size={13} />
-          </button>
-        </div>
-      ) : dictState === 'transcribing' ? (
-        <div className="q-dictation-live q-dictation-live--busy" data-testid="composer-dictation-busy">
-          <Icon name="waveform" size={14} />
-          <span>转文字中…</span>
-        </div>
-      ) : (
-        <button
-          ref={voiceBtnRef}
-          type="button"
-          className="q-dictation-btn"
-          data-testid="composer-voice-btn"
-          aria-label="语音转文字"
-          title="语音转文字：口述内容直接插入当前对话输入框"
-          onClick={() => void handleStartDictation()}
-        >
-          <Icon name="mic" size={15} />
-        </button>
-      )}
-    </div>
-  );
+  const portalHost = resolvePortalHost();
 
   return (
     <>
@@ -791,13 +652,6 @@ function EquipmentBarInner({
         multiple
         style={{ display: 'none' }}
         onChange={handleUploadFiles}
-      />
-      <input
-        ref={dictFileInputRef}
-        type="file"
-        accept=".mp3,.m4a,.wav,.webm,.ogg,audio/*"
-        style={{ display: 'none' }}
-        onChange={handleDictFallbackFile}
       />
 
       <div
@@ -862,13 +716,7 @@ function EquipmentBarInner({
           <span>{uploading ? '上传中…' : '更多'}</span>
           {extraActiveCount > 0 ? <span className="q-equip-count">{extraActiveCount}</span> : null}
         </button>
-
-        {/* 若宿主右侧发送槽尚未挂载，兜底在工具条末端渲染语音转文字按钮 */}
-        {!dictationHost ? dictationWidget : null}
       </div>
-
-      {/* 4. 右下角紧贴发送箭头左侧的独立圆形麦克风（纯对话语音转文字） */}
-      {dictationHost ? createPortal(dictationWidget, dictationHost) : null}
 
       {/* 纯粹版「记录会议」独立场景工作台抽屉 */}
       <MeetingMinutesDrawer
@@ -882,7 +730,7 @@ function EquipmentBarInner({
       />
 
       {/* 极速 / 思考 向上圆角选择卡片 */}
-      {modeMenuOpen && typeof document !== 'undefined'
+      {modeMenuOpen && portalHost
         ? createPortal(
             <div
               ref={modeMenuRef}
@@ -894,7 +742,10 @@ function EquipmentBarInner({
                 left: modeMenuPos.left,
                 top: modeMenuPos.top,
                 bottom: modeMenuPos.bottom,
-                zIndex: 1220,
+                maxHeight: modeMenuPos.maxHeight,
+                overflowY: 'auto',
+                overscrollBehavior: 'contain',
+                zIndex: 960,
               }}
             >
               <button
@@ -937,12 +788,12 @@ function EquipmentBarInner({
                 </span>
               </button>
             </div>,
-            document.body,
+            portalHost,
           )
         : null}
 
       {/* 「更多」向上弹出菜单（支持主菜单与技能连接器细粒度勾选二级视图） */}
-      {moreOpen && typeof document !== 'undefined'
+      {moreOpen && portalHost
         ? createPortal(
             <div
               ref={moreMenuRef}
@@ -953,7 +804,8 @@ function EquipmentBarInner({
                 left: morePos.left,
                 top: morePos.top,
                 bottom: morePos.bottom,
-                zIndex: 1220,
+                maxHeight: morePos.maxHeight,
+                zIndex: 960,
               }}
             >
               {moreView === 'main' ? (
@@ -1151,37 +1003,7 @@ function EquipmentBarInner({
                 </div>
               )}
             </div>,
-            document.body,
-          )
-        : null}
-
-      {/* 非 HTTPS 或麦克风受限时的轻量非阻塞短语音转文字提示 */}
-      {dictFallbackOpen && typeof document !== 'undefined'
-        ? createPortal(
-            <div
-              ref={dictFallbackRef}
-              className="q-composer-pop q-dict-pop"
-              data-testid="dictation-fallback-popover"
-              style={{
-                position: 'fixed',
-                left: dictFallbackPos.left,
-                top: dictFallbackPos.top,
-                bottom: dictFallbackPos.bottom,
-                zIndex: 1220,
-              }}
-            >
-              <div className="q-dict-pop__msg">{dictFallbackMsg}</div>
-              <button
-                type="button"
-                className="q-more-pop__item is-active"
-                data-testid="dictation-upload-audio-btn"
-                onClick={() => dictFileInputRef.current && dictFileInputRef.current.click()}
-              >
-                <Icon name="upload" size={14} />
-                <span className="q-more-pop__label">选择本地短语音转文字</span>
-              </button>
-            </div>,
-            document.body,
+            portalHost,
           )
         : null}
     </>

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Avatar, BRAND_LOGO_DATA_URI, DEFAULT_PRODUCT_NAME, Icon } from '@dsh-web/ui';
+import { Avatar, BRAND_LOGO_DATA_URI, Icon, resolveProductName } from '@dsh-web/ui';
 import * as P from '@deepseek-ai/dsh-client-ui-primitives';
 import { expectedUrlUser, useIdentity } from './identity.js';
 
@@ -30,11 +30,9 @@ export function BrandMark({ size = 24, className = '' }) {
 
 export function BrandName() {
   const { me, publicConfig } = useIdentity();
-  const title =
-    (me && me.product_name) ||
-    (publicConfig && publicConfig.product_name) ||
-    (typeof window !== 'undefined' && window.__DSH_PRODUCT_NAME__) ||
-    DEFAULT_PRODUCT_NAME;
+  const title = resolveProductName(
+    (me && me.product_name) || (publicConfig && publicConfig.product_name),
+  );
   return (
     <span
       className="q-nav-brand"
@@ -125,7 +123,7 @@ export function AccountLauncher({ wide, settingsOpen, openSettings, t }) {
             title="打开平台运营管理台"
           >
             <Icon name="sliders" size={13} />
-            <span>管理后台</span>
+            <span>运营管理台</span>
           </a>
         ) : null}
       </>

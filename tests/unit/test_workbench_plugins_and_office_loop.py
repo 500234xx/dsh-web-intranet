@@ -584,7 +584,7 @@ assert.equal(shOut.columnData[4].w, 150);
     assert "res.hc-cdn.com" not in gen_host and "registry.npmmirror.com" not in gen_host
     assert "myhuaweicloud.com" not in gen_runtime and "data:image/svg+xml" in gen_runtime
 
-    # 3b. @showin2333/dsh-plugin-share-image: 替换鲸鱼与 HARNESS 字标为「渝电光明」青衡品牌 (#006b5b)
+    # 3b. @showin2333/dsh-plugin-share-image: 替换鲸鱼与 HARNESS 字标为「渝电小信」六角脉冲棱镜品牌 (#006b5b)
     sh_dir = tmp_path / "share-image"
     sh_dir.mkdir(parents=True)
     (sh_dir / "client.js").write_text(
@@ -594,6 +594,7 @@ assert.equal(shOut.columnData[4].w, 150);
         "const BRAND_WORDMARK = [\n  'M213 26',\n];\n"
         "const BRAND_BADGE_TEXT = [\n  'M278 16',\n];\n"
         "function WhaleGlyph() {\n  return h('svg', {}, h('path', { d: WHALE_PATH }));\n}\n"
+        "const iconEl = h(WhaleGlyph, null);\n"
         "function paintBrand(ctx, x, y, height, ink, badgeText) {\n  ctx.save();\n  ctx.restore();\n}\n",
         encoding="utf-8",
     )
@@ -602,6 +603,8 @@ assert.equal(shOut.columnData[4].w, 150);
     assert "#4d6bfe" not in sh_client and "#006b5b" in sh_client
     assert "M48.8354" not in sh_client and "M168.384" not in sh_client
     assert "渝电小信" in sh_client and "__DSH_PRODUCT_NAME" in sh_client
+    assert "BrandPrismGlyph" in sh_client and "WhaleGlyph" not in sh_client
+    assert "fillText('CQ'" not in sh_client and 'fillText("CQ"' not in sh_client
 
     # 3c. meow-memory: 预置 promptLang=zh + privacy.enabled=true，屏蔽容器路径/手改配置首次通知，关闭停用设置轮询
     mm_dir = tmp_path / "meow-memory"
@@ -1346,9 +1349,9 @@ console.log(JSON.stringify({{ equipJson, promptText }}));
     assert "我的空间" not in prompt_text
     assert "outside_secret.docx` 备好原文件工作副本" not in prompt_text
 
-    # 2. 模拟专员在 公文拟稿专员/ 下产出新 .drawio 与 .mm 导图，验证 dsh-web-library/host.js 严格跳过 资料库引用/ 并同步至平台个人检索库
-    out_dir = ws_root / "公文拟稿专员"
-    out_dir.mkdir(parents=True)
+    # 2. 模拟在 通用助手/ 下产出新 .drawio 与 .mm 导图，验证 dsh-web-library/host.js 严格跳过 资料库引用/ 并同步至平台个人检索库
+    out_dir = ws_root / "通用助手"
+    out_dir.mkdir(parents=True, exist_ok=True)
     new_drawio_bytes = drawio_bytes.replace(
         "跨部门工单流转节点".encode("utf-8"),
         "二期优化会签流转节点".encode("utf-8"),
@@ -1389,8 +1392,8 @@ console.log(JSON.stringify(capturedBody));
     assert {
         "个人上传与笔记/项目进度与预算跟踪表.xlsx",
         "技术方案与架构专员/工单审批流程图.drawio",
-        "公文拟稿专员/工单审批流程图_优化版.drawio",
-        "公文拟稿专员/制度核心要点导图.mm",
+        "通用助手/工单审批流程图_优化版.drawio",
+        "通用助手/制度核心要点导图.mm",
     } == synced_paths
     assert not any("资料库引用" in p for p in synced_paths)
 
@@ -1400,8 +1403,8 @@ console.log(JSON.stringify(capturedBody));
     assert r_sync.json()["synced"] == 4
 
     for q_kw, exp_path in [
-        ("二期优化会签流转节点", "公文拟稿专员/工单审批流程图_优化版.drawio"),
-        ("分级授权职责边界", "公文拟稿专员/制度核心要点导图.mm"),
+        ("二期优化会签流转节点", "通用助手/工单审批流程图_优化版.drawio"),
+        ("分级授权职责边界", "通用助手/制度核心要点导图.mm"),
         ("二期验收", "个人上传与笔记/项目进度与预算跟踪表.xlsx"),
     ]:
         hits = client.get(f"/api/library/personal/search?q={q_kw}", headers=alice_brw).json()["items"]
@@ -1881,7 +1884,7 @@ def test_univer_single_office_engine_disables_legacy_office_and_hides_shadow_uni
     env = {
         **os.environ,
         "DSH_MODEL_BASE_URL": "http://model-gateway:4000/v1",
-        "DSH_MODEL_LIST": json.dumps([{"id": "dsh-default", "name": "渝电光明", "contextWindow": 131072}]),
+        "DSH_MODEL_LIST": json.dumps([{"id": "dsh-default", "name": "渝电小信", "contextWindow": 131072}]),
         "ADMIN_PATCH_PATH": str(admin_out),
         "HEADLESS_PATCH_PATH": str(headless_out),
     }
@@ -1919,15 +1922,15 @@ const fakeRegistry = {{
   }},
 }};
 const mgr = new PresetHotManager({{ agentPresets: fakeRegistry }}, {json.dumps(str(tmp_path))});
-await mgr.sync([{{ presetId: "emp-table", title: "表格对账与数据专员", roleTitle: "数据稽核" }}]);
+await mgr.sync([{{ presetId: "emp-table", title: "运检台账核对专员", roleTitle: "数据稽核" }}]);
 const ws = {json.dumps(str(tmp_path / "ws"))};
 import fs from "node:fs";
-fs.mkdirSync(ws + "/表格对账与数据专员", {{ recursive: true }});
+fs.mkdirSync(ws + "/运检台账核对专员", {{ recursive: true }});
 fs.mkdirSync(ws + "/.univer-office-cache", {{ recursive: true }});
 fs.writeFileSync(ws + "/.univer-office-cache/shadow.univer", "u");
-fs.writeFileSync(ws + "/表格对账与数据专员/负荷台账.xlsx", "x");
-fs.writeFileSync(ws + "/表格对账与数据专员/负荷台账.univer", "u");
-fs.writeFileSync(ws + "/表格对账与数据专员/独立多维画板.univer", "u");
+fs.writeFileSync(ws + "/运检台账核对专员/负荷台账.xlsx", "x");
+fs.writeFileSync(ws + "/运检台账核对专员/负荷台账.univer", "u");
+fs.writeFileSync(ws + "/运检台账核对专员/独立多维画板.univer", "u");
 const tree = buildWorkspaceTree(ws);
 console.log(JSON.stringify({{ captured, flatNames: tree.flatFiles.map(f => f.relPath) }}));
 """
@@ -1948,9 +1951,9 @@ console.log(JSON.stringify({{ captured, flatNames: tree.flatFiles.map(f => f.rel
         assert "skill-excel-reconcile" in persona["config"]["prefix"]
 
     # 同名 负荷台账.univer 与 .univer-office-cache 均自动隐藏，独立多维画板.univer 与 负荷台账.xlsx 正常可见
-    assert "表格对账与数据专员/负荷台账.xlsx" in out["flatNames"]
-    assert "表格对账与数据专员/独立多维画板.univer" in out["flatNames"]
-    assert "表格对账与数据专员/负荷台账.univer" not in out["flatNames"]
+    assert "运检台账核对专员/负荷台账.xlsx" in out["flatNames"]
+    assert "运检台账核对专员/独立多维画板.univer" in out["flatNames"]
+    assert "运检台账核对专员/负荷台账.univer" not in out["flatNames"]
     assert not any(".univer-office-cache" in p for p in out["flatNames"])
 
 
@@ -2816,9 +2819,9 @@ def test_fulfill_plugins_sh_posix_tab_parsing_preserves_t_in_package_names(tmp_p
     market_payload = {
         "profile_reset_nonce": "nonce-heal-1",
         "items": [
-            {"kind": "plugin", "item": "dsh-web-audit", "title": "数字化审计", "spec": {"version": "0.7.0"}},
+            {"kind": "plugin", "item": "dsh-web-audit", "title": "项目全过程智能审计", "spec": {"version": "0.7.0"}},
             {"kind": "plugin", "item": "dsh-sgcc-sso-auth", "title": "内网认证", "spec": {"version": "1.0.0"}},
-            {"kind": "plugin", "item": "dsh-web-supervision", "title": "督办", "spec": {"version": "2.2.0"}},
+            {"kind": "plugin", "item": "dsh-web-supervision", "title": "重点工作督办", "spec": {"version": "2.2.0"}},
         ],
     }
 
@@ -2939,6 +2942,7 @@ def test_univer_unhydrated_session_resolution_4xx_cooldown_and_retired_presets(t
             "import { useEffect, useRef, useState } from 'react';",
             "const useEffect = () => {}, useRef = () => ({}), useState = () => [];",
         )
+        .replace("'./brand.js'", json.dumps((uikit_src_dir / "brand.js").as_uri()))
         .replace("'./generatedStyles.js'", json.dumps((uikit_src_dir / "generatedStyles.js").as_uri()))
         .replace("'./officeBuffer.js'", json.dumps((uikit_src_dir / "officeBuffer.js").as_uri())),
         encoding="utf-8",
@@ -3375,7 +3379,7 @@ def test_frontend_table_cell_alignment_and_zero_flex_on_table_cells():
     equip_jsx = (
         REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/composer/EquipmentBar.jsx"
     ).read_text("utf-8")
-    assert "w < 460 ? 'tight'" in equip_jsx
+    assert "w < 420 ? 'tight' : w < 560 ? 'compact'" in equip_jsx
     assert 'data-testid="composer-model-mode-pill"' in equip_jsx
     assert 'data-testid="composer-model-mode-menu"' in equip_jsx
     assert "快速获取答案与日常办公" in equip_jsx and "擅长复杂推理与深度分析" in equip_jsx
@@ -3387,8 +3391,9 @@ def test_frontend_table_cell_alignment_and_zero_flex_on_table_cells():
     ):
         assert scene_tid in equip_jsx
     assert 'data-testid="composer-more-btn"' in equip_jsx
-    assert 'data-testid="composer-voice-btn"' in equip_jsx
-    assert 'data-testid="dictation-finish-btn"' in equip_jsx
+    assert "composer-voice-btn" not in equip_jsx
+    assert "dictation-finish-btn" not in equip_jsx
+    assert "window.__dshComposerInputBridge" in equip_jsx
     assert "dsh-sgcc-sso-auth-btn" in equip_jsx
     host_cleanup = (
         REPO_ROOT / "deploy/instance/plugins/dsh-web-nav/src/hostCleanupCss.js"
@@ -3434,9 +3439,9 @@ def test_frontend_table_cell_alignment_and_zero_flex_on_table_cells():
 
     # 3. /ops 管理台缓存指纹、暗色粘性列背景同步、Excel 预检、Cherry/Dify 模型接入与关键列对齐门禁
     ops_html = (REPO_ROOT / "deploy/platform/app/ops_ui/index.html").read_text("utf-8")
-    assert "ops-assets/qingheng.css?v=20261207d" in ops_html
-    assert "ops-assets/ops.css?v=20261207d" in ops_html
-    assert "ops-assets/core.js?v=20261207d" in ops_html
+    assert re.search(r"ops-assets/qingheng\.css\?v=20261207[d-z]", ops_html)
+    assert re.search(r"ops-assets/ops\.css\?v=20261207[d-z]", ops_html)
+    assert re.search(r"ops-assets/core\.js\?v=20261207[d-z]", ops_html)
 
     ops_css = (REPO_ROOT / "deploy/platform/app/ops_ui/ops.css").read_text("utf-8")
     assert (
@@ -3566,6 +3571,316 @@ def test_open_gateway_decision_bind_pool_node_env_and_secret_credentials(monkeyp
     )
     assert saved_ext["bound_pool_node"] == ""
     assert saved_ext["adapter"] == "system_one"
+
+
+def test_native_dsh_speech_parallel_proxy_and_wave3_workbench_convergence(tmp_path, monkeypatch):
+    """验证原生 DSH 语音组件复用（dsh-web-speech.mjs + admin-patch.mjs）、inputActions 桥接、
+    run-standaloneproxy.py 并行预启动动态 Cookie 注入与动态产品名/UI 收敛契约。"""
+    # 1. admin-patch.mjs: 仅在 web 模式插入官方 speech-to-text / api-speech-to-text / ui-voice-input 与 dsh-web-speech
+    admin_out = tmp_path / "admin.patch.json"
+    headless_out = tmp_path / "headless.patch.json"
+    env = {
+        **os.environ,
+        "DSH_MODEL_BASE_URL": "http://model-gateway:4000/v1",
+        "DSH_MODEL_LIST": json.dumps([{"id": "dsh-fast", "name": "极速模型", "contextWindow": 131072}]),
+        "ADMIN_PATCH_PATH": str(admin_out),
+        "HEADLESS_PATCH_PATH": str(headless_out),
+    }
+    subprocess.run(["node", str(REPO_ROOT / "deploy/instance/admin-patch.mjs")], env=env, check=True)
+    web_patch = json.loads(admin_out.read_text("utf-8"))
+    headless_patch = json.loads(headless_out.read_text("utf-8"))
+    web_inserts = {
+        row["id"]: row
+        for item in web_patch
+        if isinstance(item, dict) and "insert" in item
+        for row in item["insert"]
+    }
+    headless_insert_ids = {
+        row["id"]
+        for item in headless_patch
+        if isinstance(item, dict) and "insert" in item
+        for row in item["insert"]
+    }
+    assert web_inserts["speech-to-text"] == {
+        "id": "speech-to-text",
+        "name": "@deepseek-ai/dsh-experimental-speech-to-text",
+        "config": {"defaultProvider": "intranet-speech", "language": "auto"},
+    }
+    assert web_inserts["dsh-web-speech"] == {
+        "id": "dsh-web-speech",
+        "name": "/opt/dsh-web/dsh-web-speech.mjs",
+    }
+    assert web_inserts["api-speech-to-text"] == {
+        "id": "api-speech-to-text",
+        "name": "@deepseek-ai/dsh-experimental-api-speech-to-text",
+        "config": {"maxAudioBytes": 16 * 1024 * 1024, "maxDurationSeconds": 180},
+    }
+    assert web_inserts["ui-voice-input"] == {
+        "id": "ui-voice-input",
+        "name": "@deepseek-ai/dsh-experimental-client-ui-voice-input",
+    }
+    assert {"speech-to-text", "dsh-web-speech", "api-speech-to-text", "ui-voice-input"}.isdisjoint(
+        headless_insert_ids
+    )
+
+    # 2. 真实在 Node 22 执行 dsh-web-speech.mjs：动态产品名、零 preparation、WAV 时长测算与 Fail-Loud 503 提示
+    cfg_file = tmp_path / "dsh-platform-config.json"
+    cfg_file.write_text(json.dumps({"product_name": "渝电智联"}, ensure_ascii=False), encoding="utf-8")
+    speech_mod_url = (REPO_ROOT / "deploy/instance/dsh-web-speech.mjs").as_uri()
+    speech_probe = f"""
+import * as speechMod from {json.dumps(speech_mod_url)};
+
+const calls = [];
+const provider = speechMod.createIntranetSpeechProvider({{
+  configPath: {json.dumps(str(cfg_file))},
+  fetchImpl: async (url, init) => {{
+    const fd = init.body;
+    const file = fd.get('file');
+    calls.push({{
+      url,
+      method: init.method,
+      hasSignal: Boolean(init.signal),
+      fileName: file && file.name,
+      fileType: file && file.type,
+      fileBytes: file ? (await file.arrayBuffer()).byteLength : 0,
+      model: fd.get('model'),
+      language: fd.get('language'),
+    }});
+    if (calls.length === 1) {{
+      return new Response(JSON.stringify({{ text: '  迎峰度冬保电方案已定稿  ' }}), {{ status: 200 }});
+    }}
+    if (calls.length === 2) {{
+      return new Response(JSON.stringify({{ code: 'service_unconfigured' }}), {{ status: 503 }});
+    }}
+    return new Response(JSON.stringify({{ detail: '音频采样率不受支持' }}), {{ status: 400 }});
+  }},
+}});
+
+const pcmSampleBytes = 32000 * 2 + 44; // 2.0s 16kHz mono PCM16 WAV
+const wav = new Uint8Array(pcmSampleBytes);
+const ac = new AbortController();
+const okRes = await provider.transcribe({{ audio: wav, language: 'auto' }}, ac.signal);
+
+let err503 = '';
+try {{
+  await provider.transcribe({{ audio: wav, language: 'zh' }}, ac.signal);
+}} catch (e) {{
+  err503 = e.message;
+}}
+
+let err400 = '';
+try {{
+  await provider.transcribe({{ audio: wav, language: 'en' }}, ac.signal);
+}} catch (e) {{
+  err400 = e.message;
+}}
+
+let registeredInfo = null;
+speechMod.apply({{
+  effect(fn) {{ return fn(); }},
+  speechToText: {{
+    register(p) {{
+      registeredInfo = {{ id: p.info.id, hasPrep: 'preparation' in p }};
+      return async () => {{}};
+    }},
+  }},
+}});
+
+console.log(JSON.stringify({{
+  exportName: speechMod.name,
+  inject: speechMod.inject,
+  info: provider.info,
+  hasPreparation: 'preparation' in provider,
+  calls,
+  okRes,
+  err503,
+  err400,
+  registeredInfo,
+}}));
+"""
+    proc_speech = subprocess.run(
+        ["node", "--input-type=module", "-e", speech_probe],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    sp_out = json.loads(proc_speech.stdout.strip().splitlines()[-1])
+    assert sp_out["exportName"] == "dsh-web-speech"
+    assert sp_out["inject"] == ["speechToText"]
+    assert sp_out["info"] == {
+        "id": "intranet-speech",
+        "name": "渝电智联语音识别",
+        "location": "cloud",
+        "languages": ["auto", "zh", "en"],
+    }
+    assert sp_out["hasPreparation"] is False
+    assert sp_out["registeredInfo"] == {"id": "intranet-speech", "hasPrep": False}
+    assert sp_out["calls"][0] == {
+        "url": "http://127.0.0.1:18935/api/open/v1/speech/v1/audio/transcriptions",
+        "method": "POST",
+        "hasSignal": True,
+        "fileName": "speech.wav",
+        "fileType": "audio/wav",
+        "fileBytes": 64044,
+        "model": "whisper-1",
+        "language": None,
+    }
+    assert sp_out["calls"][1]["language"] == "zh"
+    assert sp_out["calls"][2]["language"] == "en"
+    assert sp_out["okRes"]["text"] == "迎峰度冬保电方案已定稿"
+    assert abs(sp_out["okRes"]["audioSeconds"] - 2.0) < 1e-6
+    assert sp_out["okRes"]["inferenceSeconds"] >= 0
+    assert (
+        sp_out["err503"]
+        == "语音识别服务尚未接入，请联系管理员在「运营管理台 → 运营管控 → 公共能力与接入密钥」中配置语音识别算力节点"
+    )
+    assert sp_out["err400"] == "音频采样率不受支持"
+
+    # 3. 验证 start.sh 并行预启动 standaloneproxy 与 run-standaloneproxy.py 动态 Cookie 缓存 + 210MB WS + 动态 Manifest
+    start_sh = (REPO_ROOT / "deploy/instance/start.sh").read_text("utf-8")
+    dsh_pos = start_sh.index("env -u JUPYTERHUB_API_TOKEN dsh web")
+    sp_pos = start_sh.index("python3 /opt/dsh-web/run-standaloneproxy.py")
+    tok_wait_pos = start_sh.index('TOKEN_URL=""')
+    cookie_write_pos = start_sh.index('mv -f "${_UPSTREAM_COOKIE_FILE}.tmp.$$" "${_UPSTREAM_COOKIE_FILE}"')
+    port_wait_pos = start_sh.index("/dev/tcp/127.0.0.1/8889")
+    front_exec_pos = start_sh.index("exec env -u JUPYTERHUB_API_TOKEN")
+    assert dsh_pos < sp_pos < tok_wait_pos < cookie_write_pos < port_wait_pos < front_exec_pos
+
+    proxy_mod = _load_script_module("run_standaloneproxy_wave3_test", "deploy/instance/run-standaloneproxy.py")
+    assert proxy_mod.DEFAULT_WS_MAX_MESSAGE_SIZE == 210 * 1024 * 1024
+    cookie_file = tmp_path / ".dsh-upstream-cookie"
+    dyn_headers = proxy_mod.DynamicUpstreamHeaders(
+        {"Host": "dsh.example", "Origin": "https://dsh.example"},
+        cookie_file=cookie_file,
+    )
+    assert dict(dyn_headers.items()) == {"Host": "dsh.example", "Origin": "https://dsh.example"}
+    cookie_file.write_text("dsh_session=tok-abc-123\n", encoding="utf-8")
+    assert dyn_headers["Cookie"] == "dsh_session=tok-abc-123"
+    assert dict(dyn_headers.items()) == {
+        "Host": "dsh.example",
+        "Origin": "https://dsh.example",
+        "Cookie": "dsh_session=tok-abc-123",
+    }
+    # 验证首次读到非空 Cookie 后即常驻内存缓存，后续不再重复读盘
+    cookie_file.unlink()
+    assert dyn_headers.get("Cookie") == "dsh_session=tok-abc-123"
+
+    manifest_obj = proxy_mod._build_manifest_payload(cfg_file)
+    assert manifest_obj["name"] == "渝电智联"
+    assert manifest_obj["short_name"] == "渝电智联"
+    assert manifest_obj["icons"] == [
+        {"src": proxy_mod.BRAND_LOGO_DATA_URI, "sizes": "any", "type": "image/svg+xml"}
+    ]
+
+    # 4. 验证 Dockerfile、@dsh-web/ui、动态产品名链路与工作台术语收敛
+    dockerfile_txt = (REPO_ROOT / "deploy/instance/Dockerfile").read_text("utf-8")
+    assert "dsh-web-speech.mjs" in dockerfile_txt
+    assert "/opt/dsh-web/brand-logo.png" not in dockerfile_txt
+    assert "UmFyIRoHAQAzkrXlCgEFBgAFAQGAgACHVkikNgIDC6cABKcApIMCsHlRoYAAARjn" in dockerfile_txt
+
+    ui_utils = (REPO_ROOT / "deploy/instance/ui-kit/src/utils.js").read_text("utf-8")
+    assert "QINGHENG_STYLE_VERSION = '11'" in ui_utils
+    assert "window.__dshComposerInputBridge" in ui_utils
+    assert "inputActions.setDraft" in ui_utils
+    assert "inputActions.insertText" in ui_utils and "inputActions.captureInsertion" in ui_utils
+    assert "inputActions.submit" in ui_utils
+    assert "document.querySelector('[contenteditable=\"true\"]')" not in ui_utils
+    assert "document.querySelector('textarea')" not in ui_utils
+
+    comp_css = (REPO_ROOT / "deploy/instance/ui-kit/src/components.css").read_text("utf-8")
+    assert ".q-modal__body {" in comp_css and "white-space: normal;" in comp_css
+    assert ".q-confirm-body { white-space: pre-wrap; }" in comp_css
+    assert ".q-notice:not(:has(> .q-notice__icon))" in comp_css
+
+    comp_jsx = (REPO_ROOT / "deploy/instance/ui-kit/src/components.jsx").read_text("utf-8")
+    assert "spaceBelow < 328" in comp_jsx
+    assert ".q-pop, .q-modal-wrap, .q-cmdk-scrim" in comp_jsx
+    assert "document.querySelectorAll('.q-drawer')" in comp_jsx
+
+    branding_mjs = (REPO_ROOT / "deploy/instance/dsh-web-branding.mjs").read_text("utf-8")
+    assert "window.__DSH_PRODUCT_NAME__||t" in branding_mjs
+
+    identity_js = (REPO_ROOT / "deploy/instance/plugins/dsh-web-nav/src/identity.js").read_text("utf-8")
+    assert "'--dsh-product-text'" in identity_js and "document.title = merged.product_name" in identity_js
+
+    brand_name_jsx = (REPO_ROOT / "deploy/instance/plugins/dsh-web-nav/src/BrandName.jsx").read_text("utf-8")
+    assert "<span>运营管理台</span>" in brand_name_jsx and "管理后台" not in brand_name_jsx
+
+    cmdk_jsx = (REPO_ROOT / "deploy/instance/plugins/dsh-web-nav/src/CommandPalette.jsx").read_text("utf-8")
+    assert "打开运营管理台" in cmdk_jsx
+    assert "在线编辑 Word/Excel/PPT" not in cmdk_jsx
+    assert "scrollIntoView({ block: 'nearest' })" in cmdk_jsx
+    assert "findNextEnabledIndex" in cmdk_jsx
+
+    tour_jsx = (REPO_ROOT / "deploy/instance/plugins/dsh-web-nav/src/OnboardingTour.jsx").read_text("utf-8")
+    for retired_phrase in ("公文成稿", "表格对账", "合同审校", "在线预览与编辑 Word、Excel、PPT"):
+        assert retired_phrase not in tour_jsx
+    assert "通用助手" in tour_jsx and "极速 › / 思考 ›" in tour_jsx and "记录会议" in tour_jsx
+
+    host_cleanup = (REPO_ROOT / "deploy/instance/plugins/dsh-web-nav/src/hostCleanupCss.js").read_text("utf-8")
+    assert "[data-composer-card] [hidden]" in host_cleanup
+    assert "z-index: 1100;" in host_cleanup
+
+    lib_picker = (
+        REPO_ROOT / "deploy/instance/plugins/dsh-web-library/src/picker/LibraryPickerModal.js"
+    ).read_text("utf-8")
+    assert "q-scrim q-scrim--modal" in lib_picker
+    assert "ev.preventDefault();" in lib_picker and "ev.stopPropagation();" in lib_picker
+
+    cat_drawer = (
+        REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/toolbox/CatalogItemDrawer.jsx"
+    ).read_text("utf-8")
+    for builtin_slug in (
+        "skill-platform-help",
+        "skill-sgcc-writing",
+        "sgcc-intranet-mail",
+        "mcp-pdf",
+        "mcp-sqlite",
+        "mcp-fetch",
+        "mcp-time",
+    ):
+        assert builtin_slug in cat_drawer
+
+    ws_editor = (
+        REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/workshop/WorkshopEditorPage.jsx"
+    ).read_text("utf-8")
+    assert "能力广场" not in ws_editor and "申请上架至能力目录" in ws_editor
+    assert "mcpHeaders: draftHeaders" in ws_editor
+
+    mirrors_jsx = (
+        REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/toolbox/IntranetMirrorsPanel.jsx"
+    ).read_text("utf-8")
+    assert "应用与能力中心" not in mirrors_jsx
+    assert "运营管理台 → 基础管控 → 离线软件源与数据备份" in mirrors_jsx
+
+    toolbox_jsx = (
+        REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/toolbox/ToolboxPage.jsx"
+    ).read_text("utf-8")
+    assert "height: 'calc(100vh - var(--q-top-banner-h, 0px) - 230px)'" in toolbox_jsx
+    assert "/api-docs?theme=" in toolbox_jsx
+
+    presets_mjs = (REPO_ROOT / "deploy/instance/plugins/dsh-web-market/presets.mjs").read_text("utf-8")
+    assert "resolveRuntimeProductName" in presets_mjs
+    doc_spec_md = (REPO_ROOT / "deploy/instance/templates/official-document-spec.md").read_text("utf-8")
+    assert "「通用助手」" in doc_spec_md and "公文拟稿专员" not in doc_spec_md
+
+    # 8. Portal .q-root 幽灵撑高修复（overlay / body:not(.q-root) > .q-root）与工作台滚动隔离护栏
+    base_css = (REPO_ROOT / "deploy/instance/ui-kit/src/base.css").read_text("utf-8")
+    assert "body:not(.q-root) > .q-root" in base_css and ".q-root--overlay" in base_css
+    assert "q-root--overlay" in comp_jsx and "overlay = false" in comp_jsx
+    for overlay_rel in (
+        "deploy/instance/plugins/dsh-web-nav/src/WorkbenchTopBanners.jsx",
+        "deploy/instance/plugins/dsh-web-nav/src/OnboardingTour.jsx",
+        "deploy/instance/plugins/dsh-web-nav/src/CommandPalette.jsx",
+        "deploy/instance/plugins/dsh-web-nav/src/FeedbackModal.jsx",
+        "deploy/instance/plugins/dsh-web-nav/src/SettingsPanel.jsx",
+        "deploy/instance/plugins/dsh-web-market/src/composer/MeetingMinutesDrawer.jsx",
+    ):
+        assert "<QinghengRoot overlay>" in (REPO_ROOT / overlay_rel).read_text("utf-8"), overlay_rel
+    assert "overflow: hidden;" in host_cleanup
+    assert "overscroll-behavior: contain;" in host_cleanup and "scroll-padding-top: 32px;" in host_cleanup
+    assert "listRef.current.scrollTop = 0" in cmdk_jsx
+
 
 
 

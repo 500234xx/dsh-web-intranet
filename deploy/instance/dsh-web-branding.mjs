@@ -684,7 +684,7 @@ export function apply(ctx) {
           fl.href=jhp+'/api/dsh-web-fonts/fonts.css';
           document.head.appendChild(fl);
         }
-        function syncTitle(){ if(document.title!==t) document.title=t; }
+        function syncTitle(){ var cur=(window.__DSH_PRODUCT_NAME__||t); if(document.title!==cur) document.title=cur; }
         function syncIcon(){
           var links=document.querySelectorAll('link[rel*="icon"]');
           if(!links.length){

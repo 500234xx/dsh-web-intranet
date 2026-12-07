@@ -1,22 +1,159 @@
 #!/usr/bin/env python3
 """实例单用户安全反代启动器（基于 jupyter-server-proxy StandaloneProxyServer）。
 
-解决两类生产断流隐患且不削弱任何 CSRF / 会话隔离边界：
+解决三类生产断流与冷启动耗时问题且不削弱任何 CSRF / 会话隔离边界：
 1. 持久化个人容器签名密钥（/home/dsh/.dsh/.proxy-cookie-secret，0600），
    避免容器重启后浏览器存量标签页全部签名失效触发并发 OAuth 风暴；
 2. 将 HubOAuth.cache_max_age 提升至 600s，并在 /oauth_callback 严格校验当前请求对应
    state Cookie 后仅清理已消费的单个 state Cookie（不调用 clear_oauth_state_cookies 全清），
-   彻底消除页面首屏多请求并发续期引发的 `403 oauth state does not match`。
+   彻底消除页面首屏多请求并发续期引发的 `403 oauth state does not match`；
+3. 支持与 `dsh web` 并行预启动：从 0600 `/tmp/.dsh-upstream-cookie` 动态读取并缓存上游登录 Cookie
+   注入 HTTP 与 WebSocket 转发请求头（210MB WebSocket 帧上限），并提供含高清矢量图标的动态 Web Manifest。
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import re
 import secrets
 from pathlib import Path
+
+UPSTREAM_COOKIE_FILE = Path("/tmp/.dsh-upstream-cookie")
+PLATFORM_CONFIG_FILE = Path("/tmp/dsh-platform-config.json")
+DEFAULT_WS_MAX_MESSAGE_SIZE = 210 * 1024 * 1024
+
+# 「灵犀电波 × 信通能量棱镜」高清几何矢量徽标（与 @dsh-web/ui BRAND_LOGO_DATA_URI 同源）
+BRAND_LOGO_DATA_URI = (
+    "data:image/svg+xml;base64,"
+    "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA5NiA5NiIgZmlsbD0ibm9uZSI+"
+    "CiAgPGRlZnM+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9Inl4LWJnIiB4MT0iOCIgeTE9IjYiIHgyPSI4OCIgeTI9IjkwIiBn"
+    "cmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29sb3I9IiMwRUE4"
+    "OEQiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSI1MCUiIHN0b3AtY29sb3I9IiMwMDZCNUIiLz4KICAgICAgPHN0b3Agb2Zmc2V0"
+    "PSIxMDAlIiBzdG9wLWNvbG9yPSIjMDAzRDMzIi8+CiAgICA8L2xpbmVhckdyYWRpZW50PgogICAgPGxpbmVhckdyYWRpZW50"
+    "IGlkPSJ5eC1yaW0iIHgxPSIxMiIgeTE9IjYiIHgyPSI4NCIgeTI9IjkwIiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVz"
+    "ZSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29sb3I9IiNCMEZGRjAiIHN0b3Atb3BhY2l0eT0iMC40OCIvPgog"
+    "ICAgICA8c3RvcCBvZmZzZXQ9IjUyJSIgc3RvcC1jb2xvcj0iI0ZGRkZGRiIgc3RvcC1vcGFjaXR5PSIwLjEwIi8+CiAgICAg"
+    "IDxzdG9wIG9mZnNldD0iMTAwJSIgc3RvcC1jb2xvcj0iIzAwMjgyMSIgc3RvcC1vcGFjaXR5PSIwLjM1Ii8+CiAgICA8L2xp"
+    "bmVhckdyYWRpZW50PgogICAgPGxpbmVhckdyYWRpZW50IGlkPSJ5eC1wcmlzbSIgeDE9IjI2IiB5MT0iMTgiIHgyPSI3MCIg"
+    "eTI9Ijc4IiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29s"
+    "b3I9IiM4REZDRTYiIHN0b3Atb3BhY2l0eT0iMC4yNiIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjEwMCUiIHN0b3AtY29sb3I9"
+    "IiMwMEI4OUMiIHN0b3Atb3BhY2l0eT0iMC4wNiIvPgogICAgPC9saW5lYXJHcmFkaWVudD4KICAgIDxsaW5lYXJHcmFkaWVu"
+    "dCBpZD0ieXgtd2F2ZSIgeDE9IjE4IiB5MT0iNDgiIHgyPSI3OCIgeTI9IjQ4IiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VP"
+    "blVzZSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29sb3I9IiNEN0ZGRjYiLz4KICAgICAgPHN0b3Agb2Zmc2V0"
+    "PSI0OCUiIHN0b3AtY29sb3I9IiNGRkZGRkYiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjOUJG"
+    "OEU0Ii8+CiAgICA8L2xpbmVhckdyYWRpZW50PgogIDwvZGVmcz4KICA8cmVjdCB4PSI0IiB5PSI0IiB3aWR0aD0iODgiIGhl"
+    "aWdodD0iODgiIHJ4PSIyMiIgZmlsbD0idXJsKCN5eC1iZykiLz4KICA8cmVjdCB4PSI0Ljc1IiB5PSI0Ljc1IiB3aWR0aD0i"
+    "ODYuNSIgaGVpZ2h0PSI4Ni41IiByeD0iMjEuMjUiIHN0cm9rZT0idXJsKCN5eC1yaW0pIiBzdHJva2Utd2lkdGg9IjEuNSIv"
+    "PgogIDxwb2x5Z29uIHBvaW50cz0iNDgsMTUgNzYsMzEuNSA3Niw2NC41IDQ4LDgxIDIwLDY0LjUgMjAsMzEuNSIgZmlsbD0i"
+    "dXJsKCN5eC1wcmlzbSkiIHN0cm9rZT0iIzlDRjlFNiIgc3Ryb2tlLW9wYWNpdHk9IjAuMzQiIHN0cm9rZS13aWR0aD0iMS42"
+    "IiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+CiAgPGNpcmNsZSBjeD0iNDgiIGN5PSI0OCIgcj0iMjIiIHN0cm9rZT0iIzhF"
+    "RjdFMiIgc3Ryb2tlLW9wYWNpdHk9IjAuMjIiIHN0cm9rZS13aWR0aD0iMS41Ii8+CiAgPHBhdGggZD0iTTE5IDUxSDMxLjVM"
+    "NDEuNSAyN0w1My41IDY4TDYzIDQyTDY4LjUgNDhINzciIHN0cm9rZT0idXJsKCN5eC13YXZlKSIgc3Ryb2tlLXdpZHRoPSI2"
+    "LjIiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPgogIDxjaXJjbGUgY3g9IjE5IiBj"
+    "eT0iNTEiIHI9IjQuMiIgZmlsbD0iI0ZGRkZGRiIvPgogIDxjaXJjbGUgY3g9IjQxLjUiIGN5PSIyNyIgcj0iMy42IiBmaWxs"
+    "PSIjQjhGRkYwIi8+CiAgPGNpcmNsZSBjeD0iNzciIGN5PSI0OCIgcj0iNSIgZmlsbD0iI0ZGRkZGRiIvPgogIDxjaXJjbGUg"
+    "Y3g9Ijc3IiBjeT0iNDgiIHI9IjguNSIgc3Ryb2tlPSIjOUVGQkU3IiBzdHJva2Utb3BhY2l0eT0iMC40NiIgc3Ryb2tlLXdp"
+    "ZHRoPSIxLjgiLz4KPC9zdmc+"
+)
+
+_UPSTREAM_COOKIE_CACHE: dict[str, str] = {}
+
+
+def _read_upstream_cookie(cookie_file: Path | None = None) -> str:
+    """从 0600 瞬态文件读取上游 DSH 登录 Cookie；一旦读到非空值即常驻内存缓存，稳态转发零磁盘开销。"""
+    target = cookie_file or Path(os.environ.get("DSH_UPSTREAM_COOKIE_FILE") or str(UPSTREAM_COOKIE_FILE))
+    cache_key = str(target)
+    cached = _UPSTREAM_COOKIE_CACHE.get(cache_key)
+    if cached:
+        return cached
+    try:
+        if target.is_file():
+            val = target.read_text("utf-8").strip()
+            if val:
+                _UPSTREAM_COOKIE_CACHE[cache_key] = val
+                return val
+    except OSError:
+        pass
+    return ""
+
+
+class DynamicUpstreamHeaders(dict):
+    """兼容 traitlets Dict 与模板渲染的动态请求头字典：按需注入 `/tmp/.dsh-upstream-cookie` 中的上游 Cookie。"""
+
+    def __init__(self, base: dict | None = None, *, cookie_file: Path | None = None) -> None:
+        super().__init__(base or {})
+        self._cookie_file = cookie_file
+
+    def _effective_dict(self) -> dict[str, str]:
+        merged = dict(super().items())
+        if not merged.get("Cookie"):
+            ck = _read_upstream_cookie(self._cookie_file)
+            if ck:
+                merged["Cookie"] = ck
+        return merged
+
+    def __getitem__(self, key: str) -> str:
+        eff = self._effective_dict()
+        return eff[key]
+
+    def get(self, key: str, default=None):
+        return self._effective_dict().get(key, default)
+
+    def __contains__(self, key: object) -> bool:
+        return key in self._effective_dict()
+
+    def __iter__(self):
+        return iter(self._effective_dict())
+
+    def __len__(self) -> int:
+        return len(self._effective_dict())
+
+    def keys(self):  # type: ignore[override]
+        return self._effective_dict().keys()
+
+    def values(self):  # type: ignore[override]
+        return self._effective_dict().values()
+
+    def items(self):  # type: ignore[override]
+        return self._effective_dict().items()
+
+    def copy(self) -> dict[str, str]:
+        return self._effective_dict()
+
+
+def _resolve_product_name(config_file: Path | None = None) -> str:
+    cfg_path = config_file or Path(os.environ.get("DSH_PLATFORM_CONFIG_FILE") or str(PLATFORM_CONFIG_FILE))
+    try:
+        if cfg_path.is_file():
+            data = json.loads(cfg_path.read_text("utf-8"))
+            if isinstance(data, dict):
+                from_cfg = str(data.get("product_name") or "").strip()
+                if from_cfg:
+                    return from_cfg
+    except (OSError, ValueError):
+        pass
+    return (os.environ.get("DSH_PRODUCT_NAME") or "渝电小信").strip() or "渝电小信"
+
+
+def _build_manifest_payload(config_file: Path | None = None) -> dict[str, object]:
+    prod = _resolve_product_name(config_file)
+    return {
+        "name": prod,
+        "short_name": prod,
+        "display": "standalone",
+        "background_color": "#ffffff",
+        "theme_color": "#006B5B",
+        "icons": [
+            {
+                "src": BRAND_LOGO_DATA_URI,
+                "sizes": "any",
+                "type": "image/svg+xml",
+            }
+        ],
+    }
 
 
 def _load_or_create_cookie_secret() -> bytes:
@@ -202,34 +339,20 @@ def _build_server_class():
                 _inflight_auth_futures.discard(done_fut)
 
     class StaticManifestHandler(web.RequestHandler):
-        """静态直出无敏感信息的 Web Manifest，避免浏览器匿名拉取触发 OAuth/CORS 报错。"""
+        """直出无敏感信息的动态产品名与矢量徽标 Web Manifest，避免浏览器匿名拉取触发 OAuth/CORS 报错。"""
 
         @classmethod
         def _body(cls) -> str:
-            import json as _json
-            prod = (os.environ.get("DSH_PRODUCT_NAME") or "渝电小信").strip() or "渝电小信"
-            return (
-                _json.dumps(
-                    {
-                        "name": prod,
-                        "short_name": prod,
-                        "display": "standalone",
-                        "background_color": "#ffffff",
-                        "theme_color": "#006B5B",
-                    },
-                    ensure_ascii=False,
-                )
-                + "\n"
-            )
+            return json.dumps(_build_manifest_payload(), ensure_ascii=False) + "\n"
 
         def get(self):
             self.set_header("Content-Type", "application/manifest+json; charset=utf-8")
-            self.set_header("Cache-Control", "public, max-age=86400")
+            self.set_header("Cache-Control", "public, max-age=300")
             self.write(self._body())
 
         def head(self):
             self.set_header("Content-Type", "application/manifest+json; charset=utf-8")
-            self.set_header("Cache-Control", "public, max-age=86400")
+            self.set_header("Cache-Control", "public, max-age=300")
 
     class HubVisitorProbeHandler(HubOAuthenticated, web.RequestHandler):
         """仅向容器内本机 front-proxy 提供当前 Hub OAuth 访客真实身份，辅助跨实例只读巡检核验。"""
@@ -267,13 +390,28 @@ def _build_server_class():
                 hub_group=os.environ.get("JUPYTERHUB_GROUP", ""),
                 cookie_secret=_load_or_create_cookie_secret(),
                 cookie_max_age_days=7,
-                websocket_max_message_size=self.websocket_max_message_size or (100 * 1024 * 1024),
+                websocket_max_message_size=self.websocket_max_message_size or DEFAULT_WS_MAX_MESSAGE_SIZE,
                 websocket_ping_interval=30,
                 websocket_ping_timeout=25,
             )
 
-            proxy_handler, proxy_kwargs = self.make_proxy_handler()
-            hub_auth_cls = getattr(proxy_handler, "hub_auth_class", None) or getattr(
+            self.request_headers_override = DynamicUpstreamHeaders(
+                dict(self.request_headers_override or {})
+            )
+            base_proxy_handler, proxy_kwargs = self.make_proxy_handler()
+
+            class DynamicCookieProxyHandler(base_proxy_handler):
+                def get_request_headers_override(self):
+                    sup = getattr(super(), "get_request_headers_override", None)
+                    raw = sup() if callable(sup) else getattr(self, "request_headers_override", None)
+                    headers = dict(raw or {})
+                    if not headers.get("Cookie"):
+                        ck = _read_upstream_cookie()
+                        if ck:
+                            headers["Cookie"] = ck
+                    return headers
+
+            hub_auth_cls = getattr(DynamicCookieProxyHandler, "hub_auth_class", None) or getattr(
                 HubOAuthenticated, "hub_auth_class", None
             )
             if hub_auth_cls is not None and hasattr(hub_auth_cls, "instance"):
@@ -288,7 +426,7 @@ def _build_server_class():
                     (f"^{base_url}/manifest\\.webmanifest$", StaticManifestHandler),
                     (f"^{base_url}/__dsh_hub_visitor__$", HubVisitorProbeHandler),
                     (f"^{base_url}/oauth_callback", ResilientHubOAuthCallbackHandler),
-                    (f"^{base_url}/(.*)", proxy_handler, proxy_kwargs),
+                    (f"^{base_url}/(.*)", DynamicCookieProxyHandler, proxy_kwargs),
                 ],
                 **settings,
             )

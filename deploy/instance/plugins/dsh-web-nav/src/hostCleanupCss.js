@@ -1,5 +1,12 @@
 // 宿主界面统一修饰与设置弹窗布局样式（全量复用青衡设计系统 var(--q-*) 语义令牌）
 const HOST_CLEANUP_CSS = `
+/* 锁定工作台主视口（杜绝 body 被 Portal 节点撑高导致滚动穿透将 #root 推离视口顶部） */
+html,
+body {
+  height: 100%;
+  overflow: hidden;
+}
+
 /* 统一宿主主操作按钮（对话发送 ↑ 按钮）、链接与交互高亮至青衡品牌色体系（浅色/深色双主题） */
 html body,
 html body[data-ds-dark-theme] {
@@ -43,10 +50,12 @@ html body[data-ds-dark-theme] {
   pointer-events: none !important;
   clip: rect(0 0 0 0) !important;
 }
-[data-dsh-composer-right="true"] {
-  gap: 8px !important;
+/* 严格保留宿主原生 [hidden] 语义（例如原生 VoiceInput 展开实时声波条 [data-voice-activity] 时自动隐藏 .tools 与 .standardControls） */
+[data-composer-card] [hidden],
+[data-composer-seat] [hidden] {
+  display: none !important;
 }
-[data-composer-card] :is(div, footer, section):has([data-testid="composer-equipment-bar"]):not(:has([contenteditable="true"])):not(:has([role="textbox"])):not(:has(textarea)) {
+[data-composer-card] :is(div, footer, section):not([hidden]):has([data-testid="composer-equipment-bar"]):not(:has([contenteditable="true"])):not(:has([role="textbox"])):not(:has(textarea)) {
   display: flex !important;
   flex-wrap: nowrap !important;
   align-items: center !important;
@@ -54,19 +63,19 @@ html body[data-ds-dark-theme] {
   overflow-x: auto;
   scrollbar-width: none;
 }
-[data-composer-card] :is(div, footer, section):has([data-testid="composer-equipment-bar"]):not(:has([contenteditable="true"])):not(:has([role="textbox"])):not(:has(textarea))::-webkit-scrollbar {
+[data-composer-card] :is(div, footer, section):not([hidden]):has([data-testid="composer-equipment-bar"]):not(:has([contenteditable="true"])):not(:has([role="textbox"])):not(:has(textarea))::-webkit-scrollbar {
   display: none;
 }
-[data-composer-card] :is(div, footer, section):has([data-testid="composer-equipment-bar"]):not(:has([contenteditable="true"])):not(:has([role="textbox"])):not(:has(textarea)) > :not(input):not([hidden]):not([style*="display: none"]):not([style*="display:none"]):not(:has([data-testid="composer-equipment-bar"])) {
+[data-composer-card] :is(div, footer, section):not([hidden]):not(:has([data-voice-activity])):has([data-testid="composer-equipment-bar"]):not(:has([contenteditable="true"])):not(:has([role="textbox"])):not(:has(textarea)) > :not(input):not([hidden]):not([style*="display: none"]):not([style*="display:none"]):not(:has([data-testid="composer-equipment-bar"])) {
   display: inline-flex !important;
   flex-wrap: nowrap !important;
   align-items: center !important;
   flex-shrink: 0 !important;
   white-space: nowrap !important;
 }
-[data-dsh-composer-toolbar="true"] button,
-[data-dsh-composer-toolbar="true"] [role="button"],
-[data-composer-card] :is(div, footer, section):has([data-testid="composer-equipment-bar"]):not(:has([contenteditable="true"])):not(:has([role="textbox"])):not(:has(textarea)) button {
+[data-dsh-composer-toolbar="true"]:not([hidden]) button,
+[data-dsh-composer-toolbar="true"]:not([hidden]) [role="button"],
+[data-composer-card] :is(div, footer, section):not([hidden]):has([data-testid="composer-equipment-bar"]):not(:has([contenteditable="true"])):not(:has([role="textbox"])):not(:has(textarea)) button {
   white-space: nowrap !important;
   word-break: keep-all !important;
   flex-shrink: 0 !important;
@@ -292,7 +301,7 @@ span[class*="_hostStatus"]:has(+ [data-presented-files-row]) {
   right: 0;
   bottom: 0;
   left: 0;
-  z-index: 1000;
+  z-index: 1100;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -340,6 +349,7 @@ span[class*="_hostStatus"]:has(+ [data-presented-files-row]) {
   grid-area: nav;
   padding: 8px 10px 16px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   background: var(--q-surface-1);
   border-right: 1px solid var(--q-line);
 }
@@ -391,6 +401,7 @@ span[class*="_hostStatus"]:has(+ [data-presented-files-row]) {
 .dsh-st-options {
   grid-area: options;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 20px 28px 28px;
   min-width: 0;
 }
@@ -473,7 +484,7 @@ span[class*="_hostStatus"]:has(+ [data-presented-files-row]) {
     grid-template-rows: auto auto minmax(0, 1fr);
     grid-template-areas: 'header' 'nav' 'options';
     width: calc(100vw - 24px);
-    height: calc(100vh - 32px);
+    height: calc(100vh - var(--q-top-banner-h, 0px) - 32px);
   }
   .dsh-st-nav-title {
     display: none;
@@ -641,6 +652,8 @@ html[data-dsh-inspect-mode="true"] [data-testid="composer-equipment-bar"] button
   user-select: none !important;
 }
 html[data-dsh-inspect-mode="true"] [data-testid="session-delete-btn"],
+html[data-dsh-inspect-mode="true"] [data-testid="session-row-delete-btn"],
+html[data-dsh-inspect-mode="true"] [data-testid="session-menu-delete-btn"],
 html[data-dsh-inspect-mode="true"] button[aria-label*="删除会话"],
 html[data-dsh-inspect-mode="true"] button[aria-label*="Delete session" i],
 html[data-dsh-inspect-mode="true"] button[aria-label*="终端"],
@@ -796,7 +809,11 @@ html[data-dsh-inspect-mode="true"] button[aria-label*="Terminal" i] {
 }
 .q-cmdk-list {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-top: 32px;
+  scroll-padding-bottom: 12px;
   padding: 8px 10px;
 }
 .q-cmdk-empty {
@@ -898,6 +915,7 @@ html[data-dsh-inspect-mode="true"] button[aria-label*="Terminal" i] {
   gap: 10px;
   max-height: 360px;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .q-fb-item {
   padding: 12px 14px;
@@ -1029,7 +1047,7 @@ function installWorkspaceSubtitleScrubber() {
   else document.addEventListener('DOMContentLoaded', attach, { once: true });
 }
 
-const HOST_CLEANUP_VER = '3';
+const HOST_CLEANUP_VER = '4';
 
 export function ensureHostCleanupStyles() {
   if (typeof document === 'undefined') return;

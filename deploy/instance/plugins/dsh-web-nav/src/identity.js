@@ -53,6 +53,17 @@ function mergePublicConfig(me, pubCfg) {
   globalThis.__dshPublicConfig = merged;
   if (typeof window !== 'undefined' && merged.product_name) {
     window.__DSH_PRODUCT_NAME__ = merged.product_name;
+    if (typeof document !== 'undefined') {
+      if (document.documentElement) {
+        document.documentElement.style.setProperty(
+          '--dsh-product-text',
+          JSON.stringify(merged.product_name),
+        );
+      }
+      if (document.title !== merged.product_name) {
+        document.title = merged.product_name;
+      }
+    }
   }
   return merged;
 }

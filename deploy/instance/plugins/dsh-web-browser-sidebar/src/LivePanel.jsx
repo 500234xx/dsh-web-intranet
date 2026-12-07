@@ -462,7 +462,9 @@ function InteractiveLoginView({ loginPause, onResumed }) {
       <div
         style={{
           flex: 1,
+          minHeight: 0,
           overflowY: 'auto',
+          overscrollBehavior: 'contain',
           padding: 12,
           background: 'var(--q-surface-2)',
           display: 'flex',
@@ -707,6 +709,8 @@ export function LivePanel({ sessionId, useStore, actions }) {
           display: 'flex',
           flexDirection: 'column',
           height: '100%',
+          minHeight: 0,
+          overflow: 'hidden',
           background: 'var(--q-surface-0)',
           color: 'var(--q-text-1)',
           fontSize: 13,
@@ -813,7 +817,7 @@ export function LivePanel({ sessionId, useStore, actions }) {
               )}
             </div>
 
-            <div style={{ flex: 1, overflowY: 'auto', padding: '10px 12px 16px' }}>
+            <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', padding: '10px 12px 16px' }}>
               <div className="q-subtle" style={{ fontWeight: 500, padding: '2px 4px 8px' }}>
                 {`操作时间线 · 共 ${steps.length} 步`}
               </div>

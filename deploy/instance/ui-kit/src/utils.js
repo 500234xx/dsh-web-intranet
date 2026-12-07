@@ -1,9 +1,24 @@
 // 青衡设计系统运行时工具：样式幂等注入、宿主主题监听、会话预热、错误映射、北京时间、剪贴板与预设标识规范化
 import { useEffect, useRef, useState } from 'react';
+import { DEFAULT_PRODUCT_NAME } from './brand.js';
 import { QINGHENG_CSS } from './generatedStyles.js';
 
+export { DEFAULT_PRODUCT_NAME };
+
+export function resolveProductName(preferred = '') {
+  const direct = String(preferred || '').trim();
+  if (direct) return direct;
+  if (typeof globalThis !== 'undefined') {
+    const fromPub = String(globalThis.__dshPublicConfig?.product_name || '').trim();
+    if (fromPub) return fromPub;
+    const fromWin = String(globalThis.__DSH_PRODUCT_NAME__ || '').trim();
+    if (fromWin) return fromWin;
+  }
+  return DEFAULT_PRODUCT_NAME;
+}
+
 const STYLE_EL_ID = 'qingheng-ds-styles';
-const QINGHENG_STYLE_VERSION = '9';
+const QINGHENG_STYLE_VERSION = '11';
 let hostThemeObserverInstalled = false;
 
 function parseBgLuminance(rawBg) {
@@ -743,13 +758,78 @@ export function instanceApiUrl(apiPath) {
   return `${prefix}/${clean}`;
 }
 
+export function activatePanelById(layout, panelId) {
+  if (!layout) return;
+  try {
+    if (panelId === null) {
+      if (typeof layout.closePanel === 'function') layout.closePanel();
+      else if (typeof layout.selectPanel === 'function') layout.selectPanel(null);
+      return;
+    }
+    if (typeof layout.selectPanel === 'function') layout.selectPanel(panelId);
+    else if (typeof layout.openPanel === 'function') layout.openPanel(panelId);
+  } catch {
+    // ignore panel switch error
+  }
+}
+
+function findScopedComposerRoot() {
+  if (typeof document === 'undefined') return null;
+  const direct = document.querySelector('[data-composer-seat], [data-composer-card]');
+  if (direct) return direct;
+  const equipBar = document.querySelector('[data-testid="composer-equipment-bar"]');
+  if (equipBar) {
+    let p = equipBar.parentElement;
+    for (let i = 0; i < 4 && p; i += 1) {
+      if (p.querySelector('[contenteditable="true"], textarea')) return p;
+      p = p.parentElement;
+    }
+  }
+  return null;
+}
+
+function getActiveComposerBridge() {
+  if (typeof window === 'undefined') return null;
+  const bridge = window.__dshComposerInputBridge;
+  if (!bridge || !bridge.inputActions || typeof bridge.inputActions !== 'object') return null;
+  return bridge;
+}
+
+function readCurrentComposerDraft(bridge, root) {
+  if (bridge && typeof bridge.getDraft === 'function') {
+    const d = bridge.getDraft();
+    if (typeof d === 'string') return d;
+  }
+  if (!root) return '';
+  const ce = root.querySelector(
+    '[contenteditable="true"][role="textbox"], [data-composer-input="true"], [contenteditable="true"]',
+  );
+  if (ce) return String(ce.textContent || '');
+  const ta = root.querySelector('textarea');
+  if (ta) return String(ta.value || '');
+  return '';
+}
+
 export function fillComposerInput(promptText, { onlyIfEmpty = false } = {}) {
-  if (typeof document === 'undefined' || !promptText) return false;
-  const ce =
-    document.querySelector('[data-composer-seat] [contenteditable="true"]') ||
-    document.querySelector('[data-composer-input="true"]') ||
-    document.querySelector('[contenteditable="true"][role="textbox"]') ||
-    document.querySelector('[contenteditable="true"]');
+  const text = String(promptText ?? '');
+  if (!text) return false;
+
+  const bridge = getActiveComposerBridge();
+  const root = findScopedComposerRoot();
+  if (bridge?.inputActions && typeof bridge.inputActions.setDraft === 'function') {
+    if (onlyIfEmpty && readCurrentComposerDraft(bridge, root).trim().length > 0) {
+      return false;
+    }
+    bridge.inputActions.setDraft(text);
+    const ce = root?.querySelector('[contenteditable="true"]');
+    if (ce && typeof ce.focus === 'function') ce.focus();
+    return true;
+  }
+
+  if (!root) return false;
+  const ce = root.querySelector(
+    '[contenteditable="true"][role="textbox"], [data-composer-input="true"], [contenteditable="true"]',
+  );
   if (ce) {
     if (onlyIfEmpty && String(ce.textContent || '').trim().length > 0) return false;
     ce.focus();
@@ -763,27 +843,27 @@ export function fillComposerInput(promptText, { onlyIfEmpty = false } = {}) {
       }
       const ok =
         typeof document.execCommand === 'function' &&
-        document.execCommand('insertText', false, promptText);
+        document.execCommand('insertText', false, text);
       if (!ok) {
-        ce.textContent = promptText;
+        ce.textContent = text;
         ce.dispatchEvent(
           typeof InputEvent === 'function'
-            ? new InputEvent('input', { bubbles: true, inputType: 'insertText', data: promptText })
+            ? new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text })
             : new Event('input', { bubbles: true }),
         );
       }
     } catch {
-      ce.textContent = promptText;
+      ce.textContent = text;
       ce.dispatchEvent(new Event('input', { bubbles: true }));
     }
     return true;
   }
-  const ta = document.querySelector('textarea');
+  const ta = root.querySelector('textarea');
   if (!ta) return false;
   if (onlyIfEmpty && String(ta.value || '').trim().length > 0) return false;
   const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
-  if (setter) setter.call(ta, promptText);
-  else ta.value = promptText;
+  if (setter) setter.call(ta, text);
+  else ta.value = text;
   ta.dispatchEvent(new Event('input', { bubbles: true }));
   ta.focus();
   return true;
@@ -791,12 +871,36 @@ export function fillComposerInput(promptText, { onlyIfEmpty = false } = {}) {
 
 export function appendComposerInput(snippetText) {
   const clean = String(snippetText || '').trim();
-  if (typeof document === 'undefined' || !clean) return false;
-  const ce =
-    document.querySelector('[data-composer-seat] [contenteditable="true"]') ||
-    document.querySelector('[data-composer-input="true"]') ||
-    document.querySelector('[contenteditable="true"][role="textbox"]') ||
-    document.querySelector('[contenteditable="true"]');
+  if (!clean) return false;
+
+  const bridge = getActiveComposerBridge();
+  const root = findScopedComposerRoot();
+  if (bridge?.inputActions) {
+    const existing = readCurrentComposerDraft(bridge, root);
+    if (
+      typeof bridge.inputActions.insertText === 'function' &&
+      typeof bridge.inputActions.captureInsertion === 'function'
+    ) {
+      const sep = existing.trim() && !/[\s\n]$/.test(existing) ? ' ' : '';
+      if (bridge.inputActions.insertText(`${sep}${clean}`, bridge.inputActions.captureInsertion())) {
+        const ce = root?.querySelector('[contenteditable="true"]');
+        if (ce && typeof ce.focus === 'function') ce.focus();
+        return true;
+      }
+    }
+    if (typeof bridge.inputActions.setDraft === 'function') {
+      const nextVal = existing.trim() ? `${existing.replace(/\s+$/, '')} ${clean}` : clean;
+      bridge.inputActions.setDraft(nextVal);
+      const ce = root?.querySelector('[contenteditable="true"]');
+      if (ce && typeof ce.focus === 'function') ce.focus();
+      return true;
+    }
+  }
+
+  if (!root) return false;
+  const ce = root.querySelector(
+    '[contenteditable="true"][role="textbox"], [data-composer-input="true"], [contenteditable="true"]',
+  );
   if (ce) {
     const existing = String(ce.textContent || '');
     if (!existing.trim()) {
@@ -823,7 +927,7 @@ export function appendComposerInput(snippetText) {
     }
     return fillComposerInput(`${existing.replace(/\s+$/, '')} ${clean}`, { onlyIfEmpty: false });
   }
-  const ta = document.querySelector('textarea');
+  const ta = root.querySelector('textarea');
   if (!ta) return false;
   const existing = String(ta.value || '');
   const nextVal = existing.trim() ? `${existing.replace(/\s+$/, '')} ${clean}` : clean;
@@ -831,8 +935,8 @@ export function appendComposerInput(snippetText) {
 }
 
 export function submitComposerInput(promptText, { onlyIfEmpty = true } = {}) {
-  const filled = fillComposerInput(promptText, { onlyIfEmpty });
-  if (!filled || typeof document === 'undefined') return false;
+  const text = String(promptText ?? '');
+  if (!text || (typeof document === 'undefined' && typeof window === 'undefined')) return false;
 
   const isStopOrCancelBtn = (btn) => {
     const lbl = String(
@@ -842,51 +946,77 @@ export function submitComposerInput(promptText, { onlyIfEmpty = true } = {}) {
   };
 
   let attempts = 0;
-  const maxAttempts = 60; // up to 15s (60 * 250ms) if an agent turn is finishing streaming
+  const maxAttempts = 60; // up to ~12s (60 frames/ticks) for newly created session mount or turn completion
+  let filledOnce = false;
   const tryClickSend = () => {
     attempts += 1;
     try {
-      const anyStop = Array.from(document.querySelectorAll('button')).some(
-        (b) => !b.disabled && isStopOrCancelBtn(b),
-      );
-      if (anyStop && attempts < maxAttempts) {
-        setTimeout(tryClickSend, 250);
-        return;
-      }
-
-      // Re-ensure text is still present in case turn completion re-rendered composer
-      fillComposerInput(promptText, { onlyIfEmpty: true });
-
-      const explicitSend = document.querySelector(
-        'button[aria-label="Send message"]:not([disabled]), button[aria-label*="发送"]:not([disabled])',
-      );
-      if (explicitSend) {
-        explicitSend.click();
-        return;
-      }
-
-      const equipBar = document.querySelector('[data-testid="composer-equipment-bar"]');
-      let card =
-        document.querySelector('[data-composer-card]') ||
-        document.querySelector('[data-composer-seat]');
-      if (!card && equipBar) {
-        let p = equipBar.parentElement;
-        for (let i = 0; i < 4 && p; i += 1) {
-          if (p.querySelector('[contenteditable="true"][role="textbox"]')) {
-            card = p;
-            break;
-          }
-          p = p.parentElement;
+      const bridge = getActiveComposerBridge();
+      const root = findScopedComposerRoot();
+      if (!bridge && !root) {
+        if (attempts < maxAttempts) {
+          setTimeout(tryClickSend, 120);
         }
+        return;
       }
+
+      const phase = typeof bridge?.getPhase === 'function' ? bridge.getPhase() : 'plain';
+      const anyStop =
+        phase === 'sending' ||
+        phase === 'submitting' ||
+        phase === 'adjudicating' ||
+        (root
+          ? Array.from(root.querySelectorAll('button')).some(
+              (b) => !b.disabled && isStopOrCancelBtn(b),
+            )
+          : false);
+      if (anyStop && attempts < maxAttempts) {
+        setTimeout(tryClickSend, 200);
+        return;
+      }
+
+      if (!filledOnce) {
+        const curDraft = readCurrentComposerDraft(bridge, root);
+        if (onlyIfEmpty && curDraft.trim().length > 0) {
+          return;
+        }
+        const filled = fillComposerInput(text, { onlyIfEmpty });
+        if (!filled) {
+          if (attempts < maxAttempts) {
+            setTimeout(tryClickSend, 120);
+          }
+          return;
+        }
+        filledOnce = true;
+      } else {
+        // Re-ensure text is still present in case turn completion re-rendered composer
+        fillComposerInput(text, { onlyIfEmpty: true });
+      }
+
+      const activeBridge = getActiveComposerBridge();
+      if (activeBridge?.inputActions && typeof activeBridge.inputActions.submit === 'function') {
+        activeBridge.inputActions.submit();
+        return;
+      }
+
+      const card = root || findScopedComposerRoot();
       if (card) {
+        const explicitSend = card.querySelector(
+          'button[aria-label="Send message"]:not([disabled]), button[aria-label*="发送"]:not([disabled])',
+        );
+        if (explicitSend) {
+          explicitSend.click();
+          return;
+        }
         const buttons = Array.from(card.querySelectorAll('button:not([disabled])')).filter(
           (btn) =>
             !btn.closest('[data-testid="composer-equipment-bar"]') &&
             !btn.closest('[data-testid="composer-citation-strip"]') &&
-            !btn.closest('[data-dsh-dictation-host]') &&
-            btn.getAttribute('data-testid') !== 'composer-voice-btn' &&
+            !btn.closest('[class*="_activity"]') &&
             btn.getAttribute('aria-label') !== 'Add files or run commands' &&
+            !String(btn.getAttribute('aria-label') || '').includes('语音') &&
+            !String(btn.getAttribute('aria-label') || '').toLowerCase().includes('voice') &&
+            !String(btn.getAttribute('aria-label') || '').toLowerCase().includes('dictate') &&
             !isStopOrCancelBtn(btn) &&
             !btn.hasAttribute('aria-haspopup') &&
             btn.getAttribute('aria-expanded') === null,
@@ -899,14 +1029,13 @@ export function submitComposerInput(promptText, { onlyIfEmpty = true } = {}) {
       }
 
       if (attempts < maxAttempts) {
-        setTimeout(tryClickSend, 250);
+        setTimeout(tryClickSend, 180);
         return;
       }
 
-      const ce =
-        document.querySelector('[contenteditable="true"][role="textbox"]') ||
-        document.querySelector('[data-composer-input="true"]') ||
-        document.querySelector('[contenteditable="true"]');
+      const ce = card?.querySelector(
+        '[contenteditable="true"][role="textbox"], [data-composer-input="true"], [contenteditable="true"]',
+      );
       if (ce) {
         ce.focus();
         ce.dispatchEvent(
@@ -925,6 +1054,6 @@ export function submitComposerInput(promptText, { onlyIfEmpty = true } = {}) {
     }
   };
 
-  setTimeout(tryClickSend, 120);
+  setTimeout(tryClickSend, 40);
   return true;
 }
