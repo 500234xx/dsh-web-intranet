@@ -907,6 +907,7 @@ class OpenCapabilityRegistry:
                     "adapter": adapter_val,
                     "health_path": eff_hp,
                     "upstream_model": str(ov.get("upstream_model") or ""),
+                    "bound_pool_node": str(ov.get("bound_pool_node") or ""),
                     "auth_token": str(ov.get("auth_token") or ""),
                     "headers": dict(ov["headers"]) if isinstance(ov.get("headers"), dict) else {},
                 }
@@ -985,6 +986,30 @@ class OpenCapabilityRegistry:
                 return item
         return None
 
+    def _lookup_model_pool_node(self, node_id: str) -> dict | None:
+        target = str(node_id or "").strip()
+        if not target:
+            return None
+        merged: dict[str, dict] = {}
+        try:
+            env_models = json.loads(os.environ.get("LLM_MODELS") or "[]")
+            if isinstance(env_models, list):
+                for m in env_models:
+                    if isinstance(m, dict) and m.get("id"):
+                        merged[str(m["id"]).strip()] = dict(m)
+        except ValueError:
+            pass
+        try:
+            raw_pool = ConfigStore(self.engine).get_all().get("model_pool") or "[]"
+            stored_models = json.loads(raw_pool)
+            if isinstance(stored_models, list):
+                for m in stored_models:
+                    if isinstance(m, dict) and m.get("id"):
+                        merged[str(m["id"]).strip()] = dict(m)
+        except Exception:
+            pass
+        return merged.get(target)
+
     def upsert_service(self, actor: str, payload: dict) -> dict:
         sid = str(payload.get("id") or "").strip().lower()
         builtin_map = {s["id"]: s for s in self.BUILTIN_SPECS}
@@ -1007,34 +1032,67 @@ class OpenCapabilityRegistry:
             if builtin_map[sid]["mode"] != "upstream_pool":
                 raise ValueError(f"内置原生服务 '{sid}' 无需配置外部节点池")
             entry = dict(overrides.get(sid) or {})
-            entry["urls"] = validated_urls
-            if "auth_token" in payload and payload["auth_token"] != "******":
-                entry["auth_token"] = str(payload.get("auth_token") or "").strip()
-            if "headers" in payload:
-                entry["headers"] = _merge_upstream_headers(payload.get("headers"), entry.get("headers"))
-            if "category_id" in payload and str(payload.get("category_id") or "").strip():
-                entry["category_id"] = str(payload["category_id"]).strip().lower()[:64]
-            if "category" in payload and str(payload.get("category") or "").strip():
-                entry["category"] = str(payload["category"]).strip()[:64]
-            if sid == "decision" and "adapter" in payload:
-                adp = str(payload.get("adapter") or "system_one").strip().lower()
-                if adp not in DECISION_ADAPTERS:
-                    raise ValueError(f"decision 适配器仅支持 {', '.join(DECISION_ADAPTERS)}")
-                entry["adapter"] = adp
-            if "upstream_model" in payload:
-                entry["upstream_model"] = str(payload.get("upstream_model") or "").strip()[:120]
-            eff_adp = str(entry.get("adapter") or builtin_map[sid].get("default_adapter") or "").strip().lower()
-            raw_hp_in = (
-                str(payload.get("health_path") or "").strip()
-                if "health_path" in payload
-                else str(entry.get("health_path") or "").strip()
-            )
-            entry["health_path"] = _effective_health_path(
-                eff_adp,
-                validated_urls,
-                raw_hp_in,
-                str(builtin_map[sid].get("health_path") or "/healthz"),
-            )
+            bind_node_id = str(payload.get("bind_pool_node") or "").strip() if sid == "decision" else ""
+            if sid == "decision" and bind_node_id:
+                pool_node = self._lookup_model_pool_node(bind_node_id)
+                if pool_node is None:
+                    raise ValueError(f"已接入模型列表中不存在节点 '{bind_node_id}'")
+                raw_ep = str(pool_node.get("endpoint_url") or pool_node.get("base_url") or "").strip().rstrip("/")
+                if raw_ep:
+                    resolved_urls = [validate_upstream_service_url(raw_ep)]
+                    entry["urls"] = resolved_urls
+                    entry["upstream_model"] = str(pool_node.get("upstream") or bind_node_id).strip()[:120]
+                    entry["auth_token"] = str(pool_node.get("api_key") or "").strip()
+                    raw_node_hdrs = pool_node.get("headers")
+                    entry["headers"] = (
+                        {str(k).strip(): str(v) for k, v in raw_node_hdrs.items() if str(k).strip()}
+                        if isinstance(raw_node_hdrs, dict)
+                        else {}
+                    )
+                else:
+                    gw_base = (
+                        os.environ.get("DSH_LLM_GATEWAY_URL")
+                        or f"{(os.environ.get('DSH_MODEL_GATEWAY_URL') or 'http://model-gateway:4000').strip().rstrip('/')}/v1"
+                    ).strip().rstrip("/")
+                    resolved_urls = [validate_upstream_service_url(gw_base)]
+                    entry["urls"] = resolved_urls
+                    entry["upstream_model"] = str(pool_node.get("id") or bind_node_id).strip()[:120]
+                    entry["auth_token"] = ""
+                    entry["headers"] = {}
+                entry["adapter"] = "openai_structured"
+                entry["bound_pool_node"] = bind_node_id
+                entry["health_path"] = _effective_health_path("openai_structured", resolved_urls, "/models", "/models")
+            else:
+                entry["urls"] = validated_urls
+                if sid == "decision":
+                    entry["bound_pool_node"] = ""
+                if "auth_token" in payload and payload["auth_token"] != "******":
+                    entry["auth_token"] = str(payload.get("auth_token") or "").strip()
+                if "headers" in payload:
+                    entry["headers"] = _merge_upstream_headers(payload.get("headers"), entry.get("headers"))
+                if "category_id" in payload and str(payload.get("category_id") or "").strip():
+                    entry["category_id"] = str(payload["category_id"]).strip().lower()[:64]
+                if "category" in payload and str(payload.get("category") or "").strip():
+                    entry["category"] = str(payload["category"]).strip()[:64]
+                if sid == "decision" and "adapter" in payload:
+                    adp = str(payload.get("adapter") or "system_one").strip().lower()
+                    if adp not in DECISION_ADAPTERS:
+                        raise ValueError(f"decision 适配器仅支持 {', '.join(DECISION_ADAPTERS)}")
+                    entry["adapter"] = adp
+                if "upstream_model" in payload:
+                    entry["upstream_model"] = str(payload.get("upstream_model") or "").strip()[:120]
+                eff_adp = str(entry.get("adapter") or builtin_map[sid].get("default_adapter") or "").strip().lower()
+                raw_hp_in = (
+                    str(payload.get("health_path") or "").strip()
+                    if "health_path" in payload
+                    else str(entry.get("health_path") or "").strip()
+                )
+                entry["health_path"] = _effective_health_path(
+                    eff_adp,
+                    validated_urls,
+                    raw_hp_in,
+                    str(builtin_map[sid].get("health_path") or "/healthz"),
+                )
             overrides[sid] = entry
         else:
             if not validated_urls:
@@ -1416,6 +1474,7 @@ def _assemble_catalog_snapshot(
         if sid == "decision":
             entry["adapter"] = d.get("adapter") or "system_one"
             entry["upstream_model"] = d.get("upstream_model") or ""
+            entry["bound_pool_node"] = d.get("bound_pool_node") or ""
         if include_node_details:
             entry["urls"] = d.get("urls") or []
             entry["url_source"] = d.get("url_source") or "env"

@@ -611,7 +611,8 @@ export async function renderModels(view, toolsEl) {
 
   // 自动反推当前已绑定的池内决策模型节点
   const matchedDecisionPoolNode = (() => {
-    if (md.decision_pool_node) return String(md.decision_pool_node);
+    const boundNode = String(decisionSvc?.bound_pool_node || md.decision_pool_node || '').trim();
+    if (boundNode && existingPoolIds.has(boundNode)) return boundNode;
     if (!decUrls.length) return '';
     const firstUrl = String(decUrls[0] || '').replace(/\/+$/, '');
     const byUrlAndModel = pool.find(
@@ -935,40 +936,45 @@ export async function renderModels(view, toolsEl) {
 
     if (subBtn) subBtn.disabled = true;
 
-    // 同步绑定或清空开放网关 decision 快速决策服务节点
+    // 同步绑定或清空开放网关 decision 快速决策服务节点（由服务端直接复制节点鉴权凭据或网关路由）
     if (selectedDecisionNode && selectedDecisionNode !== '__keep_external__') {
       const picked = poolMap.get(selectedDecisionNode);
       if (picked) {
         const nodeEp = String(picked.endpoint_url || picked.base_url || '').trim();
-        const targetUrls = nodeEp ? [nodeEp] : decUrls;
-        if (targetUrls.length > 0) {
-          await api('/admin/open-services', {
-            method: 'POST',
-            body: {
-              id: 'decision',
-              urls: targetUrls,
-              adapter: 'openai_structured',
-              upstream_model: nodeEp ? picked.upstream : 'dsh-fast',
-              health_path: '/models',
-            },
-          });
-        } else {
+        const decRes = await api('/admin/open-services', {
+          method: 'POST',
+          body: {
+            id: 'decision',
+            bind_pool_node: picked.id,
+            ...(nodeEp ? { urls: [nodeEp] } : {}),
+            adapter: 'openai_structured',
+            upstream_model: nodeEp ? picked.upstream : picked.id,
+            health_path: '/models',
+          },
+        });
+        if (!decRes.ok) {
           if (subBtn) subBtn.disabled = false;
-          toast('所选预置模型未携带接口地址，请接入带接口地址的轻量模型节点后再绑定', 'warn');
+          toast(decRes.error || '绑定智能升档决策小模型失败', 'danger');
           return;
         }
       }
     } else if (!selectedDecisionNode && matchedDecisionPoolNode) {
-      await api('/admin/open-services', {
+      const decClear = await api('/admin/open-services', {
         method: 'POST',
         body: {
           id: 'decision',
+          bind_pool_node: '',
           urls: [],
           adapter: 'system_one',
           upstream_model: '',
           health_path: '/healthz',
         },
       });
+      if (!decClear.ok) {
+        if (subBtn) subBtn.disabled = false;
+        toast(decClear.error || '解绑智能升档决策小模型失败', 'danger');
+        return;
+      }
     }
 
     const r = await api('/admin/model-tiers', {

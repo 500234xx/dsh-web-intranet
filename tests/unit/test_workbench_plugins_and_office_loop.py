@@ -3434,15 +3434,26 @@ def test_frontend_table_cell_alignment_and_zero_flex_on_table_cells():
 
     # 3. /ops 管理台缓存指纹、暗色粘性列背景同步、Excel 预检、Cherry/Dify 模型接入与关键列对齐门禁
     ops_html = (REPO_ROOT / "deploy/platform/app/ops_ui/index.html").read_text("utf-8")
-    assert "ops-assets/qingheng.css?v=20261207c" in ops_html
-    assert "ops-assets/ops.css?v=20261207c" in ops_html
-    assert "ops-assets/core.js?v=20261207c" in ops_html
+    assert "ops-assets/qingheng.css?v=20261207d" in ops_html
+    assert "ops-assets/ops.css?v=20261207d" in ops_html
+    assert "ops-assets/core.js?v=20261207d" in ops_html
 
     ops_css = (REPO_ROOT / "deploy/platform/app/ops_ui/ops.css").read_text("utf-8")
     assert (
         ".ops-main .q-table td.q-col-actions" in ops_css
         and ".ops-card--subtle .q-table td.q-col-actions" in ops_css
     )
+    for retired_sel in (
+        "ops-card-pair",
+        "ops-split-layout",
+        "ops-tree-panel",
+        "ops-tree-head",
+        "ops-tree-row",
+        "ops-tree-toggle",
+        "ops-tree-label",
+        "ops-tree-count",
+    ):
+        assert retired_sel not in ops_css, f"ops.css 残留已退役组织树孤立选择器: {retired_sel}"
 
     ext_js = (REPO_ROOT / "deploy/platform/app/ops_ui/panels/external.js").read_text("utf-8")
     assert "width:264px;min-width:252px;" in ext_js
@@ -3455,6 +3466,7 @@ def test_frontend_table_cell_alignment_and_zero_flex_on_table_cells():
     assert 'data-testid="provider-preset-bar"' in models_js
     assert 'data-testid="discovered-models-checklist"' in models_js
     assert 'data-testid="decision-pool-node-select"' in models_js
+    assert "bind_pool_node" in models_js
     assert "data-probe-node=" in models_js and "data-clone-endpoint=" in models_js
     assert "inferThinkingDialect" in models_js
     assert "btn-swap-backup" not in models_js and 'name="backup_pool"' not in models_js
@@ -3469,6 +3481,91 @@ def test_frontend_table_cell_alignment_and_zero_flex_on_table_cells():
     users_js = (REPO_ROOT / "deploy/platform/app/ops_ui/panels/users.js").read_text("utf-8")
     assert '<th class="q-col-check">' in users_js and '<td class="q-col-check">' in users_js
     assert 'data-testid="excel-perm-dryrun"' in users_js and "fd.append('dry_run', '1')" in users_js
+
+
+def test_open_gateway_decision_bind_pool_node_env_and_secret_credentials(monkeypatch):
+    """回归门禁：decision 绑定池内轻量模型同时兼容 env 预置模型（走 model-gateway/v1）与控制台带密钥/自定义头模型（服务端无损复制鉴权）。"""
+    from sqlalchemy import create_engine
+    from sqlalchemy.pool import StaticPool
+
+    from app.foundation import ConfigStore
+    from app.open_gateway import OpenCapabilityRegistry, _assemble_catalog_snapshot
+
+    monkeypatch.setenv(
+        "LLM_MODELS",
+        json.dumps([{"id": "doubao-seed-2-0-mini", "name": "豆包极速小模型", "upstream": "ep-mini-001"}]),
+    )
+    monkeypatch.setenv("DSH_MODEL_GATEWAY_URL", "http://model-gateway:4000")
+    monkeypatch.delenv("DSH_LLM_GATEWAY_URL", raising=False)
+
+    eng = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    cfg = ConfigStore(eng)
+    cfg.ensure()
+    cfg.set(
+        "admin",
+        "model_pool",
+        json.dumps(
+            [
+                {
+                    "id": "qwen3-mini-ark",
+                    "name": "千问3轻量节点",
+                    "upstream": "Qwen3-4B-Instruct",
+                    "endpoint_url": "http://10.88.12.9:8000/v1",
+                    "api_key": "sk-secret-pool-key",
+                    "headers": {"X-App-Key": "intranet-secret-hdr"},
+                }
+            ]
+        ),
+    )
+
+    reg = OpenCapabilityRegistry(eng)
+    reg.ensure()
+
+    # 1. 绑定 env 预置模型（无 endpoint_url -> 自动指向 model-gateway/v1 且 upstream_model = node.id）
+    saved_env = reg.upsert_service(
+        "admin",
+        {"id": "decision", "bind_pool_node": "doubao-seed-2-0-mini", "adapter": "openai_structured"},
+    )
+    assert saved_env["urls"] == ["http://model-gateway:4000/v1"]
+    assert saved_env["upstream_model"] == "doubao-seed-2-0-mini"
+    assert saved_env["adapter"] == "openai_structured"
+    assert saved_env["health_path"] == "/models"
+    assert saved_env["bound_pool_node"] == "doubao-seed-2-0-mini"
+    assert saved_env["auth_token"] == ""
+
+    snap = _assemble_catalog_snapshot(
+        reg,
+        reg.list_definitions(),
+        {},
+        public_origin="https://dsh.example",
+        include_node_details=True,
+    )
+    dec_snap = next(s for s in snap if s["id"] == "decision")
+    assert dec_snap["bound_pool_node"] == "doubao-seed-2-0-mini"
+
+    # 2. 绑定管理台添加的带密钥与自定义 Header 节点 -> 服务端无损复制真实凭据，不丢失密钥
+    saved_console = reg.upsert_service(
+        "admin",
+        {"id": "decision", "bind_pool_node": "qwen3-mini-ark", "adapter": "openai_structured"},
+    )
+    assert saved_console["urls"] == ["http://10.88.12.9:8000/v1"]
+    assert saved_console["upstream_model"] == "Qwen3-4B-Instruct"
+    assert saved_console["auth_token"] == "sk-secret-pool-key"
+    assert saved_console["headers"] == {"X-App-Key": "intranet-secret-hdr"}
+    assert saved_console["bound_pool_node"] == "qwen3-mini-ark"
+    assert saved_console["health_path"] == "/models"
+
+    # 3. 切换为外部独立 System-One 服务或清空时自动清除 bound_pool_node
+    saved_ext = reg.upsert_service(
+        "admin",
+        {"id": "decision", "urls": ["http://10.88.99.2:8090"], "adapter": "system_one"},
+    )
+    assert saved_ext["bound_pool_node"] == ""
+    assert saved_ext["adapter"] == "system_one"
 
 
 

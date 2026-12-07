@@ -229,12 +229,6 @@ html, body {
   max-width: 100%;
 }
 
-.ops-card-pair {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
-  min-width: 0;
-}
 .ops-card {
   padding: 20px;
   border: 1px solid var(--q-line);
@@ -345,83 +339,6 @@ html, body {
   height: 100%;
   border-radius: var(--q-r-pill);
   background: var(--q-brand);
-}
-
-/* 组织与成员：飞书风格左树右表分栏 */
-.ops-split-layout {
-  display: grid;
-  grid-template-columns: 248px minmax(0, 1fr);
-  gap: 20px;
-  align-items: start;
-}
-.ops-tree-panel {
-  border: 1px solid var(--q-line);
-  border-radius: var(--q-r-lg);
-  background: var(--q-surface-1);
-  padding: 12px 8px;
-  max-height: calc(100vh - 180px);
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.ops-tree-head {
-  padding: 2px 8px 8px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--q-text-3);
-  border-bottom: 1px solid var(--q-line);
-  margin-bottom: 6px;
-}
-.ops-tree-row {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-height: 32px;
-  padding-right: 8px;
-  border-radius: var(--q-r-sm);
-  cursor: pointer;
-  color: var(--q-text-2);
-  font-size: 13px;
-  transition: background-color 120ms ease, color 120ms ease;
-}
-.ops-tree-row:hover {
-  background: var(--q-surface-2);
-  color: var(--q-text-1);
-}
-.ops-tree-row[data-selected="true"] {
-  background: var(--q-brand-subtle);
-  color: var(--q-brand);
-  font-weight: 600;
-}
-.ops-tree-toggle {
-  width: 20px;
-  height: 20px;
-  border: 0;
-  background: transparent;
-  color: var(--q-text-3);
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 11px;
-  padding: 0;
-  flex-shrink: 0;
-}
-.ops-tree-label {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ops-tree-count {
-  font-size: 11.5px;
-  color: var(--q-text-3);
-  font-variant-numeric: tabular-nums;
-  min-width: 24px;
-  text-align: right;
-  flex-shrink: 0;
 }
 
 /* 联网双模切换卡片 */
@@ -822,10 +739,6 @@ html, body {
   .ops-overview-grid {
     grid-template-columns: minmax(0, 1fr);
   }
-  .ops-split-layout {
-    grid-template-columns: 204px minmax(0, 1fr);
-    gap: 12px;
-  }
   .q-metrics {
     grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   }
@@ -857,9 +770,7 @@ html, body {
     width: auto;
     white-space: nowrap;
   }
-  .ops-card-pair,
   .ops-overview-grid,
-  .ops-split-layout,
   .ops-mode-grid,
   .ops-guide-grid,
   .ops-replay-grid,
