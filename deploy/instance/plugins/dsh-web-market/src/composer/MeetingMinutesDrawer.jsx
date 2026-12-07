@@ -600,18 +600,62 @@ function MeetingMinutesDrawerInner({
   };
 
   const hasTranscript = renamedSegments.length > 0 || Boolean(rawFullText.trim());
+  const hasDraftState = Boolean(audioBlob || hasTranscript || savedRelPath || meetingTitle.trim());
+
+  const handleResetSession = useCallback(() => {
+    stopTracksAndTimer();
+    recorderRef.current = null;
+    quickRecRef.current = null;
+    chunksMemRef.current = [];
+    recordingIdRef.current = '';
+    setRecState('idle');
+    setQuickVoiceState('idle');
+    setElapsedSec(0);
+    setSavedChunks(0);
+    setSavedBytes(0);
+    setSavedRelPath('');
+    setAudioBlob(null);
+    setAudioFilename('');
+    setDiarizeError('');
+    setRawSegments([]);
+    setRawFullText('');
+    setSpeakerMap({});
+    setMeetingTitle('');
+    if (toast) toast('已清空当前会议音频与转写内容');
+  }, [stopTracksAndTimer, toast]);
+
+  const handleDrawerClose = useCallback(() => {
+    if (recState !== 'idle' || quickVoiceState !== 'idle') {
+      stopTracksAndTimer();
+      recorderRef.current = null;
+      quickRecRef.current = null;
+      setRecState('idle');
+      setQuickVoiceState('idle');
+    }
+    if (onClose) onClose();
+  }, [recState, quickVoiceState, stopTracksAndTimer, onClose]);
 
   return (
     <Drawer
-      open={open}
+      open={Boolean(open)}
       size="l"
       eyebrow="智能语音与会议协同"
       title="语音输入与会议纪要"
-      onClose={onClose}
+      onClose={handleDrawerClose}
       testId="meeting-minutes-drawer"
       footer={
         <>
-          <Button variant="ghost" onClick={onClose}>
+          {hasDraftState ? (
+            <Button
+              variant="ghost"
+              disabled={recState !== 'idle' || diarizing || generatingDocx}
+              data-testid="minutes-reset-btn"
+              onClick={handleResetSession}
+            >
+              清空重置
+            </Button>
+          ) : null}
+          <Button variant="ghost" onClick={handleDrawerClose}>
             关闭
           </Button>
           <Button
@@ -786,7 +830,11 @@ function MeetingMinutesDrawerInner({
 
           {savedChunks > 0 || savedRelPath ? (
             <div className="q-minutes-status-line" data-testid="minutes-autosave-status">
-              <span>{`已自动落盘防丢保存 ${savedChunks} 个分片（${formatBytes(savedBytes)}）`}</span>
+              <span>
+                {savedChunks > 0
+                  ? `已自动落盘防丢保存 ${savedChunks} 个分片（${formatBytes(savedBytes)}）`
+                  : `已归档音频原件（${formatBytes(savedBytes)}）`}
+              </span>
               {savedRelPath ? <span>{`保存位置：${savedRelPath}`}</span> : null}
             </div>
           ) : null}
@@ -861,10 +909,14 @@ function MeetingMinutesDrawerInner({
 }
 
 export function MeetingMinutesDrawer(props) {
-  if (!props.open) return null;
+  const [everOpened, setEverOpened] = useState(Boolean(props.open));
+  useEffect(() => {
+    if (props.open) setEverOpened(true);
+  }, [props.open]);
+  if (!everOpened && !props.open) return null;
   return (
     <QinghengRoot>
-      <MeetingMinutesDrawerInner {...props} />
+      <MeetingMinutesDrawerInner {...props} open={Boolean(props.open)} />
     </QinghengRoot>
   );
 }

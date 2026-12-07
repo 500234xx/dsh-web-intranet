@@ -224,7 +224,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                 <tr>
                   <th>服务名称</th>
                   <th>后端地址</th>
-                  <th class="q-col-actions" style="width:90px;">操作</th>
+                  <th class="q-col-actions">操作</th>
                 </tr>
               </thead>
               <tbody>
@@ -240,7 +240,9 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                         </td>
                         <td><code>${esc(s.url)}</code></td>
                         <td class="q-col-actions">
-                          <button type="button" class="q-btn q-btn--danger q-btn--sm" data-revoke-svc="${esc(s.name)}">吊销</button>
+                          <div class="q-actions">
+                            <button type="button" class="q-btn q-btn--danger q-btn--sm" data-revoke-svc="${esc(s.name)}">吊销</button>
+                          </div>
                         </td>
                       </tr>
                     `,
@@ -1008,7 +1010,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                         return `
                           <tr class="q-row">
                             <td style="font-weight:500;">${esc(c.title)}</td>
-                            <td><span class="q-status" data-tone="${tone}"><i class="q-status__dot"></i><span>${label}</span></span></td>
+                            <td class="q-nowrap"><span class="q-status" data-tone="${tone}"><i class="q-status__dot"></i><span>${label}</span></span></td>
                             <td class="q-muted">${esc(c.detail || '')}</td>
                           </tr>
                         `;
@@ -1943,13 +1945,13 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
           <table class="q-table">
             <thead>
               <tr>
-                <th>申请包名与版本</th>
-                <th style="width:128px;">所属生态</th>
-                <th>申请人 / 部门</th>
-                <th>业务用途与处理备注</th>
-                <th style="width:110px;">状态</th>
+                <th style="min-width:168px;">申请包名与版本</th>
+                <th style="width:120px;">所属生态</th>
+                <th style="width:168px;max-width:196px;">申请人 / 部门</th>
+                <th style="min-width:180px;">业务用途与处理备注</th>
+                <th style="width:104px;">状态</th>
                 <th style="width:128px;">提交时间</th>
-                <th class="q-col-actions" style="width:196px;">操作</th>
+                <th class="q-col-actions">操作</th>
               </tr>
             </thead>
             <tbody>
@@ -1960,20 +1962,20 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                   const ecoText = MIRROR_ECO_LABELS[r.ecosystem] || r.ecosystem;
                   return `
                 <tr class="q-row">
-                  <td>
+                  <td style="min-width:168px;">
                     <div style="font-weight:600;color:var(--q-text-1);"><code>${esc(r.pkg_name)}</code></div>
                     ${r.version_hint ? `<div class="q-subtle">期望版本：${esc(r.version_hint)}</div>` : ''}
                   </td>
-                  <td><span class="q-tag">${esc(ecoText)}</span></td>
-                  <td class="q-nowrap">
-                    <span>${esc(r.requester_name || r.requester)}</span>
-                    ${r.dept_path ? `<div class="q-subtle">${esc(r.dept_path)}</div>` : ''}
+                  <td class="q-nowrap"><span class="q-tag">${esc(ecoText)}</span></td>
+                  <td class="q-nowrap" style="max-width:196px;">
+                    <div style="overflow:hidden;text-overflow:ellipsis;">${esc(r.requester_name || r.requester)}</div>
+                    ${r.dept_path ? `<div class="q-subtle" style="max-width:172px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(r.dept_path)}">${esc(r.dept_path)}</div>` : ''}
                   </td>
-                  <td>
+                  <td style="min-width:180px;">
                     <div class="q-muted">${esc(r.reason || '—')}</div>
                     ${r.admin_note ? `<div class="q-subtle">处理备注：${esc(r.admin_note)}</div>` : ''}
                   </td>
-                  <td>
+                  <td class="q-nowrap">
                     <span class="q-status" data-tone="${stTone}">
                       <i class="q-status__dot"></i>
                       <span>${stText}</span>
@@ -2036,13 +2038,13 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
           <table class="q-table">
             <thead>
               <tr>
-                <th>包名与制品文件</th>
-                <th style="width:136px;">分类与层级</th>
-                <th style="width:120px;">版本</th>
-                <th>中文用途说明</th>
-                <th style="width:88px;">体积</th>
+                <th style="width:248px;max-width:264px;">包名与制品文件</th>
+                <th style="width:132px;">分类与层级</th>
+                <th style="width:116px;">版本</th>
+                <th style="min-width:180px;">中文用途说明</th>
+                <th class="q-col-num" style="width:88px;">体积</th>
                 <th style="width:116px;">SHA256 前缀</th>
-                <th class="q-col-actions" style="width:296px;">操作</th>
+                <th class="q-col-actions">操作</th>
               </tr>
             </thead>
             <tbody>
@@ -2054,23 +2056,23 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                   const pKey = proj.normalized_name || proj.name;
                   return `
                 <tr class="q-row">
-                  <td>
-                    <div style="font-weight:600;color:var(--q-text-1);">${esc(proj.name)}</div>
-                    <div class="q-subtle"><code>${esc(file.filename)}</code></div>
+                  <td style="max-width:264px;">
+                    <div style="font-weight:600;color:var(--q-text-1);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(proj.name)}">${esc(proj.name)}</div>
+                    <div class="q-subtle" style="max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(file.filename)}"><code>${esc(file.filename)}</code></div>
                   </td>
-                  <td>
+                  <td class="q-nowrap">
                     <div style="display:flex;flex-direction:column;gap:4px;align-items:flex-start;">
                       <span class="q-tag">${esc(proj.category_label || '基础依赖库')}</span>
                       <span class="q-subtle">${proj.featured !== false ? '推荐主包' : '底层依赖'}</span>
                     </div>
                   </td>
-                  <td>
+                  <td class="q-nowrap">
                     <code>${esc(file.version || proj.latest_version || '—')}</code>
                     ${file.requires_python ? `<div class="q-subtle">Python ${esc(file.requires_python)}</div>` : ''}
                   </td>
-                  <td class="q-muted">${esc(proj.summary_zh || proj.summary || file.summary || 'Python 标准离线依赖包')}</td>
-                  <td class="q-subtle q-nowrap">${esc(fmtBytes(file.size))}</td>
-                  <td><code>${esc(shaShort)}</code></td>
+                  <td class="q-muted" style="min-width:180px;">${esc(proj.summary_zh || proj.summary || file.summary || 'Python 标准离线依赖包')}</td>
+                  <td class="q-col-num q-subtle">${esc(fmtBytes(file.size))}</td>
+                  <td class="q-nowrap"><code>${esc(shaShort)}</code></td>
                   <td class="q-col-actions">
                     <div class="q-actions">
                       <button type="button" class="q-btn q-btn--secondary q-btn--sm" data-edit-meta-eco="pypi" data-edit-meta-key="${esc(pKey)}">编辑归类</button>
@@ -2109,12 +2111,12 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
           <table class="q-table">
             <thead>
               <tr>
-                <th>包名</th>
+                <th style="max-width:248px;">包名</th>
                 <th style="width:140px;">分类与层级</th>
                 <th style="width:124px;">最新版本</th>
-                <th>中文用途说明</th>
+                <th style="min-width:180px;">中文用途说明</th>
                 <th style="width:124px;">更新时间</th>
-                <th class="q-col-actions" style="width:264px;">操作</th>
+                <th class="q-col-actions">操作</th>
               </tr>
             </thead>
             <tbody>
@@ -2124,23 +2126,23 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                   const verCount = Array.isArray(pkg.versions) ? pkg.versions.length : 1;
                   return `
                 <tr class="q-row">
-                  <td>
+                  <td style="max-width:248px;">
                     <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                      <span style="font-weight:600;color:var(--q-text-1);"><code>${esc(pkg.name)}</code></span>
+                      <span style="font-weight:600;color:var(--q-text-1);max-width:224px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(pkg.name)}"><code>${esc(pkg.name)}</code></span>
                       ${pkg.is_dsh_exclusive ? '<span class="q-tag">DSH 专属底层包</span>' : pkg.is_system ? '<span class="q-tag">系统核心件</span>' : ''}
                     </div>
                   </td>
-                  <td>
+                  <td class="q-nowrap">
                     <div style="display:flex;flex-direction:column;gap:4px;align-items:flex-start;">
                       <span class="q-tag">${esc(pkg.category_label || '底层依赖库')}</span>
                       <span class="q-subtle">${pkg.is_dsh_exclusive ? '仅管理员巡检可见' : pkg.featured !== false ? '推荐主包' : '底层依赖'}</span>
                     </div>
                   </td>
-                  <td>
+                  <td class="q-nowrap">
                     <code>${esc(pkg.latest_version || '—')}</code>
                     ${verCount > 1 ? `<div class="q-subtle">共 ${verCount} 个版本</div>` : ''}
                   </td>
-                  <td class="q-muted">${esc(pkg.summary_zh || pkg.description || 'Node / 前端离线依赖组件')}</td>
+                  <td class="q-muted" style="min-width:180px;">${esc(pkg.summary_zh || pkg.description || 'Node / 前端离线依赖组件')}</td>
                   <td class="q-subtle q-nowrap">${esc(pkg.updated_at ? fmtTime(pkg.updated_at) : '内置同步')}</td>
                   <td class="q-col-actions">
                     <div class="q-actions">
@@ -2184,12 +2186,12 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
         <table class="q-table">
           <thead>
             <tr>
-              <th>文件名与分类</th>
+              <th style="max-width:264px;">文件名与分类</th>
               <th style="width:110px;">版本</th>
-              <th>说明</th>
-              <th style="width:96px;">体积</th>
+              <th style="min-width:180px;">说明</th>
+              <th class="q-col-num" style="width:96px;">体积</th>
               <th style="width:128px;">SHA256 前缀</th>
-              <th class="q-col-actions" style="width:248px;">操作</th>
+              <th class="q-col-actions">操作</th>
             </tr>
           </thead>
           <tbody>
@@ -2200,14 +2202,14 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                 const shaShort = it.sha256 ? String(it.sha256).slice(0, 12) : '—';
                 return `
               <tr class="q-row">
-                <td>
-                  <div style="font-weight:600;color:var(--q-text-1);"><code>${esc(it.filename)}</code></div>
+                <td style="max-width:264px;">
+                  <div style="font-weight:600;color:var(--q-text-1);max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(it.filename)}"><code>${esc(it.filename)}</code></div>
                   <div style="margin-top:4px;"><span class="q-tag">${esc(it.category_label || it.category)}</span></div>
                 </td>
-                <td><code>${esc(it.version || '—')}</code></td>
-                <td class="q-muted">${esc(it.description || '离线驱动与辅助工具包')}</td>
-                <td class="q-subtle q-nowrap">${esc(fmtBytes(it.size))}</td>
-                <td><code>${esc(shaShort)}</code></td>
+                <td class="q-nowrap"><code>${esc(it.version || '—')}</code></td>
+                <td class="q-muted" style="min-width:180px;">${esc(it.description || '离线驱动与辅助工具包')}</td>
+                <td class="q-col-num q-subtle">${esc(fmtBytes(it.size))}</td>
+                <td class="q-nowrap"><code>${esc(shaShort)}</code></td>
                 <td class="q-col-actions">
                   <div class="q-actions">
                     <button type="button" class="q-btn q-btn--secondary q-btn--sm" data-copy-cmd="${esc(curlCmd)}">复制命令</button>
@@ -2650,13 +2652,13 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
               <table class="q-table">
                 <thead>
                   <tr>
-                    <th>能力名称与说明</th>
+                    <th style="min-width:180px;">能力名称与说明</th>
                     <th style="width:96px;">分类</th>
-                    <th>申请人 / 部门</th>
-                    <th>拟发布可见范围</th>
-                    <th style="width:110px;">状态</th>
+                    <th style="width:168px;max-width:196px;">申请人 / 部门</th>
+                    <th style="width:136px;">拟发布可见范围</th>
+                    <th style="width:104px;">状态</th>
                     <th style="width:128px;">提交时间</th>
-                    <th class="q-col-actions" style="width:208px;">操作</th>
+                    <th class="q-col-actions">操作</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -2670,17 +2672,17 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                                 : '指定人员可用';
                             return `
                         <tr class="q-row">
-                          <td>
+                          <td style="min-width:180px;">
                             <div style="font-weight:500;">${esc(r.title)}</div>
                             <div class="q-subtle">${esc(r.note || r.description || '—')}</div>
                           </td>
-                          <td><span class="q-tag">${esc(catLabel(r.category))}</span></td>
-                          <td class="q-nowrap">
-                            <span>${esc(r.real_name || r.username)}</span>
-                            ${r.dept_path ? `<div class="q-subtle">${esc(r.dept_path)}</div>` : ''}
+                          <td class="q-nowrap"><span class="q-tag">${esc(catLabel(r.category))}</span></td>
+                          <td class="q-nowrap" style="max-width:196px;">
+                            <div style="overflow:hidden;text-overflow:ellipsis;">${esc(r.real_name || r.username)}</div>
+                            ${r.dept_path ? `<div class="q-subtle" style="max-width:172px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(r.dept_path)}">${esc(r.dept_path)}</div>` : ''}
                           </td>
-                          <td class="q-muted">${esc(scopeText)}</td>
-                          <td>
+                          <td class="q-muted q-nowrap">${esc(scopeText)}</td>
+                          <td class="q-nowrap">
                             <span class="q-status" data-tone="${r.status === 'approved' ? 'ok' : r.status === 'rejected' ? 'danger' : 'warn'}">
                               <i class="q-status__dot"></i>
                               <span>${r.status === 'approved' ? '已批准' : r.status === 'rejected' ? '已退回' : '待审核'}</span>
@@ -2688,7 +2690,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                           </td>
                           <td class="q-subtle q-nowrap">${esc(fmtTime(r.created_at))}</td>
                           <td class="q-col-actions">
-                            <div style="display:inline-flex;gap:6px;align-items:center;">
+                            <div class="q-actions">
                               <button type="button" class="q-btn q-btn--secondary q-btn--sm" data-view-req="${r.id}">详情</button>
                               ${
                                 r.status === 'pending'
@@ -2723,13 +2725,13 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
               <table class="q-table">
                 <thead>
                   <tr>
-                    <th>自建能力名称</th>
+                    <th style="min-width:160px;">自建能力名称</th>
                     <th style="width:96px;">分类</th>
-                    <th>创建人 / 部门</th>
-                    <th>职责或接口摘要</th>
-                    <th style="width:110px;">合规状态</th>
+                    <th style="width:168px;max-width:196px;">创建人 / 部门</th>
+                    <th style="min-width:180px;">职责或接口摘要</th>
+                    <th style="width:104px;">合规状态</th>
                     <th style="width:128px;">更新时间</th>
-                    <th class="q-col-actions" style="width:156px;">操作</th>
+                    <th class="q-col-actions">操作</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -2744,14 +2746,14 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                                 : w.description || '个人工作空间自用';
                             return `
                         <tr class="q-row">
-                          <td style="font-weight:500;">${esc(w.title)}</td>
-                          <td><span class="q-tag">${esc(catLabel(w.category))}</span></td>
-                          <td class="q-nowrap">
-                            <span>${esc(w.real_name || w.username)}</span>
-                            ${w.dept_path ? `<div class="q-subtle">${esc(w.dept_path)}</div>` : ''}
+                          <td style="font-weight:500;min-width:160px;">${esc(w.title)}</td>
+                          <td class="q-nowrap"><span class="q-tag">${esc(catLabel(w.category))}</span></td>
+                          <td class="q-nowrap" style="max-width:196px;">
+                            <div style="overflow:hidden;text-overflow:ellipsis;">${esc(w.real_name || w.username)}</div>
+                            ${w.dept_path ? `<div class="q-subtle" style="max-width:172px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(w.dept_path)}">${esc(w.dept_path)}</div>` : ''}
                           </td>
-                          <td class="q-muted">${esc(summary)}</td>
-                          <td>
+                          <td class="q-muted" style="min-width:180px;">${esc(summary)}</td>
+                          <td class="q-nowrap">
                             <span class="q-status" data-tone="${banned ? 'danger' : 'ok'}">
                               <i class="q-status__dot"></i>
                               <span>${banned ? '已封禁' : '正常'}</span>
@@ -2759,7 +2761,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                           </td>
                           <td class="q-subtle q-nowrap">${esc(fmtTime(w.updated_at))}</td>
                           <td class="q-col-actions">
-                            <div style="display:inline-flex;gap:6px;">
+                            <div class="q-actions">
                               <button type="button" class="q-btn q-btn--secondary q-btn--sm" data-view-ws="${w.id}">详情</button>
                               ${
                                 banned

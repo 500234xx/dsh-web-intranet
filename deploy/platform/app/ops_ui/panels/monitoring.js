@@ -154,12 +154,12 @@ async function renderFeedbackTickets(view, toolsEl) {
         <table class="q-table" data-testid="ops-feedback-table">
           <thead>
             <tr>
-              <th style="width:148px;">提交时间</th>
-              <th style="width:148px;">提单员工</th>
-              <th style="width:124px;">分类与状态</th>
-              <th>问题描述与错误摘要</th>
-              <th style="width:220px;">管理员回复</th>
-              <th class="q-col-actions" style="width:230px;">操作</th>
+              <th style="width:132px;">提交时间</th>
+              <th style="width:136px;">提单员工</th>
+              <th style="width:116px;">分类与状态</th>
+              <th style="min-width:220px;">问题描述与错误摘要</th>
+              <th style="width:180px;">管理员回复</th>
+              <th class="q-col-actions">操作</th>
             </tr>
           </thead>
           <tbody>
@@ -189,7 +189,7 @@ async function renderFeedbackTickets(view, toolsEl) {
                         </span>
                         <div class="q-subtle" style="font-size:12px;margin-top:2px;">${esc(t.category_label || labelFrom(categoryItems, t.category, t.category || ''))}</div>
                       </td>
-                      <td>
+                      <td style="min-width:220px;">
                         <div style="white-space:pre-wrap;word-break:break-word;">${esc(t.content)}</div>
                         ${t.error_summary ? `<div class="q-subtle" style="font-family:var(--q-font-mono);font-size:12px;margin-top:4px;">摘要：${esc(t.error_summary)}</div>` : ''}
                       </td>

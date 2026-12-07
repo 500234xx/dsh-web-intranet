@@ -296,7 +296,7 @@ function FeedbackModalInner({ open, onClose, sessions }) {
         ) : historyList.length === 0 ? (
           <EmptyState
             title="暂无历史反馈记录"
-            description="您提交的问题反馈与管理员处理回复将在此处集中展示。"
+            desc="您提交的问题反馈与管理员处理回复将在此处集中展示。"
           />
         ) : (
           <div className="q-fb-history-list" data-testid="feedback-history-list">

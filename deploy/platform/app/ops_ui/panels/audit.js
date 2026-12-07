@@ -332,9 +332,9 @@ export async function renderAudit(view, toolsEl) {
                 <th style="width:132px;">最近活跃</th>
                 <th style="width:168px;">成员</th>
                 <th style="width:148px;">选用数字员工</th>
-                <th>会话摘要</th>
+                <th style="min-width:168px;">会话摘要</th>
                 <th style="width:200px;">交互规模</th>
-                <th class="q-col-actions" style="width:268px;">巡检与关键帧</th>
+                <th class="q-col-actions">巡检与关键帧</th>
               </tr>
             </thead>
             <tbody>
@@ -351,8 +351,8 @@ export async function renderAudit(view, toolsEl) {
                     <tr class="q-row">
                       <td class="q-subtle q-nowrap">${esc(fmtTime(s.last_at))}</td>
                       <td class="q-nowrap" style="font-weight:500;">${esc(actorDisp)}</td>
-                      <td><span class="q-tag">${esc(pLabel)}</span></td>
-                      <td>${esc(s.title || '日常对话会话')}</td>
+                      <td class="q-nowrap"><span class="q-tag">${esc(pLabel)}</span></td>
+                      <td style="min-width:168px;">${esc(s.title || '日常对话会话')}</td>
                       <td class="q-muted q-nowrap">${Number(s.max_turn || 0)} 轮 · ${Number(s.tool_count || 0)} 次工具 · ${fCnt} 帧画面</td>
                       <td class="q-col-actions">
                         <div class="q-actions">
@@ -413,7 +413,7 @@ export async function renderAudit(view, toolsEl) {
                 <th style="width:160px;">操作成员</th>
                 <th style="width:176px;">事件类型</th>
                 <th>关联目标或说明</th>
-                <th style="width:96px;">耗时</th>
+                <th class="q-col-num" style="width:96px;">耗时</th>
               </tr>
             </thead>
             <tbody>
@@ -426,9 +426,9 @@ export async function renderAudit(view, toolsEl) {
                   <tr class="q-row">
                     <td class="q-subtle q-nowrap">${esc(fmtTime(e.at))}</td>
                     <td class="q-nowrap" style="font-weight:500;">${esc(actorDisp)}</td>
-                    <td><span class="q-tag">${esc(actionLabel(e.action))}</span></td>
+                    <td class="q-nowrap"><span class="q-tag">${esc(actionLabel(e.action))}</span></td>
                     <td class="q-muted">${esc(String(auditTargetLabel(e, catalogTitleMap) || '—').slice(0, 140))}</td>
-                    <td class="q-subtle">${e.duration_ms != null ? `${e.duration_ms} ms` : '—'}</td>
+                    <td class="q-col-num q-subtle">${e.duration_ms != null ? `${e.duration_ms} ms` : '—'}</td>
                   </tr>
                 `;
                       })

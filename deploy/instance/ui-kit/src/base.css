@@ -69,6 +69,48 @@
   margin-top: var(--q-space-3);
 }
 
+.q-prose table:not(.q-table),
+.q-modal__body table:not(.q-table),
+.q-drawer__body table:not(.q-table) {
+  width: 100%;
+  margin: var(--q-space-3) 0;
+  border-collapse: collapse;
+  border-spacing: 0;
+  font: 400 var(--q-fs-body-sm)/20px var(--q-font);
+  font-variant-numeric: tabular-nums;
+  white-space: normal;
+}
+
+.q-prose table:not(.q-table) th,
+.q-prose table:not(.q-table) td,
+.q-modal__body table:not(.q-table) th,
+.q-modal__body table:not(.q-table) td,
+.q-drawer__body table:not(.q-table) th,
+.q-drawer__body table:not(.q-table) td {
+  padding: 8px 12px;
+  border: 1px solid var(--q-line);
+  vertical-align: middle;
+  box-sizing: border-box;
+}
+
+.q-prose table:not(.q-table) th:not([align]):not([style*="text-align"]),
+.q-prose table:not(.q-table) td:not([align]):not([style*="text-align"]),
+.q-modal__body table:not(.q-table) th:not([align]):not([style*="text-align"]),
+.q-modal__body table:not(.q-table) td:not([align]):not([style*="text-align"]),
+.q-drawer__body table:not(.q-table) th:not([align]):not([style*="text-align"]),
+.q-drawer__body table:not(.q-table) td:not([align]):not([style*="text-align"]) {
+  text-align: left;
+}
+
+.q-prose table:not(.q-table) th,
+.q-modal__body table:not(.q-table) th,
+.q-drawer__body table:not(.q-table) th {
+  background: var(--q-surface-1);
+  font: 600 var(--q-fs-caption)/18px var(--q-font);
+  color: var(--q-text-2);
+  white-space: nowrap;
+}
+
 .q-page-head {
   display: flex;
   align-items: center;

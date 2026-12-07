@@ -172,8 +172,8 @@ export async function renderExternal(view, toolsEl, opts = {}) {
                 <tr>
                   <th style="width:128px;">分类标识</th>
                   <th>分类显示名称</th>
-                  <th style="width:92px;">排序权重</th>
-                  <th style="width:128px;text-align:right;">操作</th>
+                  <th class="q-col-num" style="width:96px;">排序权重</th>
+                  <th class="q-col-actions">操作</th>
                 </tr>
               </thead>
               <tbody>
@@ -181,12 +181,14 @@ export async function renderExternal(view, toolsEl, opts = {}) {
                   .map(
                     (c) => `
                   <tr class="q-row">
-                    <td><code>${esc(c.category_id)}</code></td>
+                    <td class="q-nowrap"><code>${esc(c.category_id)}</code></td>
                     <td><input class="q-input q-input--sm" data-cat-title="${esc(c.category_id)}" value="${esc(c.title)}" /></td>
-                    <td><input class="q-input q-input--sm" type="number" data-cat-sort="${esc(c.category_id)}" value="${esc(c.sort_order ?? 100)}" /></td>
-                    <td style="text-align:right;">
-                      <button type="button" class="q-btn q-btn--ghost q-btn--sm" data-save-cat="${esc(c.category_id)}">保存</button>
-                      <button type="button" class="q-btn q-btn--ghost q-btn--sm" style="color:var(--q-danger);" data-del-cat="${esc(c.category_id)}">删除</button>
+                    <td class="q-col-num"><input class="q-input q-input--sm" style="text-align:right;" type="number" data-cat-sort="${esc(c.category_id)}" value="${esc(c.sort_order ?? 100)}" /></td>
+                    <td class="q-col-actions">
+                      <div class="q-actions">
+                        <button type="button" class="q-btn q-btn--secondary q-btn--sm" data-save-cat="${esc(c.category_id)}">保存</button>
+                        <button type="button" class="q-btn q-btn--danger q-btn--sm" data-del-cat="${esc(c.category_id)}">删除</button>
+                      </div>
                     </td>
                   </tr>
                 `,
@@ -529,11 +531,11 @@ export async function renderExternal(view, toolsEl, opts = {}) {
         <table class="q-table q-table--compact" data-testid="ops-open-services-table">
           <thead>
             <tr>
-              <th style="width:220px;">公共能力服务</th>
-              <th style="width:132px;">运行状态</th>
-              <th>能力说明与后端节点</th>
-              <th style="width:290px;">统一调用入口（点击一键复制）</th>
-              <th style="width:124px;text-align:right;">节点治理</th>
+              <th style="width:264px;min-width:252px;">公共能力服务</th>
+              <th style="width:136px;">运行状态</th>
+              <th style="min-width:200px;">能力说明与后端节点</th>
+              <th style="width:284px;">统一调用入口（点击一键复制）</th>
+              <th class="q-col-actions">节点治理</th>
             </tr>
           </thead>
           <tbody>
@@ -559,11 +561,11 @@ export async function renderExternal(view, toolsEl, opts = {}) {
                   : '';
                 return `
                   <tr class="q-row">
-                    <td>
+                    <td style="min-width:252px;">
                       <div style="font-weight:600;color:var(--q-text-1);">${esc(s.title)}</div>
                       <div class="q-subtle" style="font-family:var(--q-font-mono);font-size:12px;">${esc(s.id)} · ${esc(s.category || '')}${s.adapter ? ` · ${esc(s.adapter)}` : ''}${!s.builtin && s.visibility_mode === 'assigned' ? ` · 指定人员 (${Number(s.allowed_user_count || 0)}人)` : ''}</div>
                     </td>
-                    <td>
+                    <td class="q-nowrap">
                       <span class="q-status" data-tone="${tone}">
                         <i class="q-status__dot"></i>
                         <span>${esc(stLabel)}</span>
@@ -573,8 +575,8 @@ export async function renderExternal(view, toolsEl, opts = {}) {
                       <div class="q-subtle" style="line-height:1.5;">${esc(s.description || '')}</div>
                       ${nodeBadges}
                     </td>
-                    <td>
-                      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                    <td class="q-nowrap">
+                      <div style="display:inline-flex;gap:6px;align-items:center;flex-wrap:nowrap;">
                         <button type="button" class="q-btn q-btn--secondary q-btn--sm" data-copy-url="${esc(s.rest_base_url)}" data-copy-label="${esc(s.title)} HTTP 接口前缀">复制 HTTP 地址</button>
                         ${
                           s.mcp_url
@@ -583,17 +585,19 @@ export async function renderExternal(view, toolsEl, opts = {}) {
                         }
                       </div>
                     </td>
-                    <td style="text-align:right;">
-                      ${
-                        s.mode === 'upstream_pool'
-                          ? `<button type="button" class="q-btn q-btn--ghost q-btn--sm" data-cfg-svc="${esc(s.id)}">配置节点池</button>`
-                          : `<span class="q-subtle" style="font-size:12px;">内置托管</span>`
-                      }
-                      ${
-                        !s.builtin
-                          ? `<button type="button" class="q-btn q-btn--ghost q-btn--sm" style="color:var(--q-danger);" data-del-svc="${esc(s.id)}" data-del-title="${esc(s.title)}">移除</button>`
-                          : ''
-                      }
+                    <td class="q-col-actions">
+                      <div class="q-actions">
+                        ${
+                          s.mode === 'upstream_pool'
+                            ? `<button type="button" class="q-btn q-btn--secondary q-btn--sm" data-cfg-svc="${esc(s.id)}">配置节点池</button>`
+                            : `<span class="q-subtle" style="font-size:12px;">内置托管</span>`
+                        }
+                        ${
+                          !s.builtin
+                            ? `<button type="button" class="q-btn q-btn--danger q-btn--sm" data-del-svc="${esc(s.id)}" data-del-title="${esc(s.title)}">移除</button>`
+                            : ''
+                        }
+                      </div>
                     </td>
                   </tr>
                 `;
@@ -770,7 +774,7 @@ export async function renderExternal(view, toolsEl, opts = {}) {
                 <th>已授权服务范围</th>
                 <th style="width:110px;">累计调用</th>
                 <th style="width:154px;">最近使用</th>
-                <th style="width:138px;text-align:right;">操作</th>
+                <th class="q-col-actions">操作</th>
               </tr>
             </thead>
             <tbody>
@@ -790,14 +794,16 @@ export async function renderExternal(view, toolsEl, opts = {}) {
                   return `
                     <tr class="q-row">
                       <td style="font-weight:600;color:var(--q-text-1);">${esc(k.name)}</td>
-                      <td><code style="font-family:var(--q-font-mono);font-size:12.5px;">${esc(k.prefix)}</code></td>
+                      <td class="q-nowrap"><code style="font-family:var(--q-font-mono);font-size:12.5px;">${esc(k.prefix)}</code></td>
                       <td><code style="font-size:12px;">${esc(subjLabel)}</code></td>
                       <td><div style="display:flex;gap:4px;flex-wrap:wrap;">${scBadges}</div></td>
-                      <td class="q-subtle">${esc(callStat)}</td>
-                      <td class="q-subtle">${k.last_used_at ? esc(fmtDateTime(k.last_used_at)) : '尚未使用'}</td>
-                      <td style="text-align:right;">
-                        <button type="button" class="q-btn q-btn--ghost q-btn--sm" data-edit-key="${esc(k.id)}">权限</button>
-                        <button type="button" class="q-btn q-btn--ghost q-btn--sm" style="color:var(--q-danger);" data-revoke-key="${esc(k.id)}" data-revoke-name="${esc(k.name)}">吊销</button>
+                      <td class="q-subtle q-nowrap">${esc(callStat)}</td>
+                      <td class="q-subtle q-nowrap">${k.last_used_at ? esc(fmtDateTime(k.last_used_at)) : '尚未使用'}</td>
+                      <td class="q-col-actions">
+                        <div class="q-actions">
+                          <button type="button" class="q-btn q-btn--secondary q-btn--sm" data-edit-key="${esc(k.id)}">权限</button>
+                          <button type="button" class="q-btn q-btn--danger q-btn--sm" data-revoke-key="${esc(k.id)}" data-revoke-name="${esc(k.name)}">吊销</button>
+                        </div>
                       </td>
                     </tr>
                   `;

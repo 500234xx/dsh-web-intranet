@@ -391,10 +391,10 @@ export async function renderModels(view, toolsEl) {
               <th>池内标识</th>
               <th>真实上游模型名</th>
               <th>思考开关方言</th>
-              <th>接口地址与鉴权头</th>
-              <th style="width:76px;">权重</th>
+              <th style="min-width:180px;">接口地址与鉴权头</th>
+              <th class="q-col-center" style="width:72px;">权重</th>
               <th style="width:104px;">来源</th>
-              <th class="q-col-actions" style="width:152px;">操作</th>
+              <th class="q-col-actions">操作</th>
             </tr>
           </thead>
           <tbody>
@@ -408,25 +408,25 @@ export async function renderModels(view, toolsEl) {
                 const dialectKey = String(p.thinking_dialect || 'none');
                 return `
               <tr class="q-row">
-                <td style="font-weight:500;">${esc(p.name)}</td>
-                <td><code>${esc(p.id)}</code></td>
-                <td><code>${esc(p.upstream)}</code></td>
-                <td><span class="q-tag">${esc(DIALECT_LABELS[dialectKey] || dialectKey)}</span></td>
-                <td>
+                <td class="q-nowrap" style="font-weight:500;">${esc(p.name)}</td>
+                <td class="q-nowrap"><code>${esc(p.id)}</code></td>
+                <td style="max-width:220px;word-break:break-all;"><code>${esc(p.upstream)}</code></td>
+                <td class="q-nowrap"><span class="q-tag">${esc(DIALECT_LABELS[dialectKey] || dialectKey)}</span></td>
+                <td style="min-width:180px;">
                   <div class="q-subtle">${esc(p.endpoint_url || p.base_url || '默认网关上游')}</div>
                   ${authBadges.length ? `<div class="q-subtle" style="font-size:11.5px;">鉴权：${esc(authBadges.join(' · '))}</div>` : ''}
                 </td>
-                <td><span class="q-tag">${esc(p.weight ?? 1)}</span></td>
-                <td><span class="q-tag">${p.source === 'env' ? '系统预置' : '管理台添加'}</span></td>
+                <td class="q-col-center"><span class="q-tag">${esc(p.weight ?? 1)}</span></td>
+                <td class="q-nowrap"><span class="q-tag">${p.source === 'env' ? '系统预置' : '管理台添加'}</span></td>
                 <td class="q-col-actions">
-                  ${
-                    p.source !== 'env'
-                      ? `<div class="q-actions">
-                          <button type="button" class="q-btn q-btn--secondary q-btn--sm" data-edit-pool="${esc(p.id)}">编辑</button>
-                          <button type="button" class="q-btn q-btn--danger q-btn--sm" data-del-pool="${esc(p.id)}">移除</button>
-                        </div>`
-                      : ''
-                  }
+                  <div class="q-actions">
+                    ${
+                      p.source !== 'env'
+                        ? `<button type="button" class="q-btn q-btn--secondary q-btn--sm" data-edit-pool="${esc(p.id)}">编辑</button>
+                           <button type="button" class="q-btn q-btn--danger q-btn--sm" data-del-pool="${esc(p.id)}">移除</button>`
+                        : `<span class="q-subtle">系统托管</span>`
+                    }
+                  </div>
                 </td>
               </tr>
             `;

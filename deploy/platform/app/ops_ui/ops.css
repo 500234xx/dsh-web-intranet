@@ -780,6 +780,29 @@ html, body {
   max-width: 100%;
   overflow-x: auto;
 }
+.ops-main .q-table th,
+.ops-main .q-table th.q-col-actions,
+.ops-main .q-table td.q-col-actions,
+.ops-card .q-table th,
+.ops-card .q-table th.q-col-actions,
+.ops-card .q-table td.q-col-actions {
+  background: var(--q-surface-0);
+}
+.ops-main .q-row:hover td,
+.ops-main .q-row:hover td.q-col-actions,
+.ops-card .q-row:hover td,
+.ops-card .q-row:hover td.q-col-actions {
+  background: var(--q-surface-1);
+}
+.ops-card--subtle .q-table th,
+.ops-card--subtle .q-table th.q-col-actions,
+.ops-card--subtle .q-table td.q-col-actions {
+  background: var(--q-surface-1);
+}
+.ops-card--subtle .q-row:hover td,
+.ops-card--subtle .q-row:hover td.q-col-actions {
+  background: var(--q-surface-2);
+}
 
 @media (max-width: 1366px) {
   .ops-shell {

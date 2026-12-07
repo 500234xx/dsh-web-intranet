@@ -307,7 +307,10 @@ def test_unified_flows_voice_toolbox_palette_and_prewarm(monkeypatch, tmp_path):
     assert "top: calc(var(--q-top-banner-h, 0px) + 8px);" in components_css
     assert "top: calc(var(--q-top-banner-h, 0px) + 8px);" in dist_css
     assert "max-height: calc(100vh - var(--q-top-banner-h, 0px) - 48px);" in components_css
-    assert "QINGHENG_STYLE_VERSION = '6'" in ui_utils_src
+    import re as _re
+
+    _ver_m = _re.search(r"QINGHENG_STYLE_VERSION\s*=\s*'(\d+)'", ui_utils_src)
+    assert _ver_m and int(_ver_m.group(1)) >= 7
 
     slot_dedup_js = r"""
 const fs = require("node:fs");

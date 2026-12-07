@@ -846,13 +846,13 @@ export function openGlobalHealthDrawer() {
         return `
           <tr class="q-row">
             <td style="font-weight:500;">${esc(label)}</td>
-            <td>
+            <td class="q-nowrap">
               <span class="q-status" data-tone="${tone}">
                 <i class="q-status__dot"></i>
                 <span>${stText}</span>
               </span>
             </td>
-            <td class="q-subtle">${esc(msText)}</td>
+            <td class="q-col-num q-subtle">${esc(msText)}</td>
           </tr>
         `;
       })
@@ -872,7 +872,7 @@ export function openGlobalHealthDrawer() {
               <tr>
                 <th>服务名称</th>
                 <th style="width:132px;">状态</th>
-                <th style="width:110px;">响应延迟</th>
+                <th class="q-col-num" style="width:110px;">响应延迟</th>
               </tr>
             </thead>
             <tbody id="global-health-tbody">

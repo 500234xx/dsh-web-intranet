@@ -630,9 +630,9 @@ export function StatusDot({ tone = 'idle', label, children, className = '' }) {
   );
 }
 
-export function Tag({ icon, onRemove, children, className = '' }) {
+export function Tag({ icon, tone, onRemove, children, className = '' }) {
   return (
-    <span className={`q-tag ${className}`.trim()}>
+    <span className={`q-tag ${className}`.trim()} data-tone={tone || undefined}>
       {icon ? <Icon name={icon} size={13} /> : null}
       <span>{children}</span>
       {onRemove ? (
@@ -694,16 +694,31 @@ export function DataTable({
       <table className={`q-table ${compact ? 'q-table--compact' : ''}`.trim()}>
         <thead>
           <tr>
-            {columns.map((col) => (
-              <th
-                key={col.key}
-                data-pri={col.priority || undefined}
-                className={col.isActions ? 'q-col-actions' : col.className || ''}
-                style={col.width ? { width: col.width } : undefined}
-              >
-                {col.title || ''}
-              </th>
-            ))}
+            {columns.map((col) => {
+              const alignCls =
+                col.align === 'right' ? 'q-col-num' : col.align === 'center' ? 'q-col-center' : '';
+              const thCls = col.isActions
+                ? ['q-col-actions', col.className].filter(Boolean).join(' ')
+                : [alignCls, col.className].filter(Boolean).join(' ');
+              const colStyle =
+                col.width || col.minWidth || col.maxWidth
+                  ? {
+                      ...(col.width ? { width: col.width } : null),
+                      ...(col.minWidth ? { minWidth: col.minWidth } : null),
+                      ...(col.maxWidth ? { maxWidth: col.maxWidth } : null),
+                    }
+                  : undefined;
+              return (
+                <th
+                  key={col.key}
+                  data-pri={col.priority || undefined}
+                  className={thCls || undefined}
+                  style={colStyle}
+                >
+                  {col.title || ''}
+                </th>
+              );
+            })}
           </tr>
         </thead>
         <tbody>
@@ -727,19 +742,39 @@ export function DataTable({
               >
                 {columns.map((col) => {
                   const always = typeof col.alwaysShowActions === 'function' ? col.alwaysShowActions(row) : Boolean(col.alwaysShowActions);
+                  const alignCls =
+                    col.align === 'right' ? 'q-col-num' : col.align === 'center' ? 'q-col-center' : '';
+                  const tdCls = col.isActions
+                    ? ['q-col-actions', always ? '' : 'q-col-actions--hover', col.className]
+                        .filter(Boolean)
+                        .join(' ')
+                    : [alignCls, col.className].filter(Boolean).join(' ');
+                  const tdStyle =
+                    col.minWidth || col.maxWidth
+                      ? {
+                          ...(col.minWidth ? { minWidth: col.minWidth } : null),
+                          ...(col.maxWidth ? { maxWidth: col.maxWidth } : null),
+                        }
+                      : undefined;
+                  const cellContent = col.render ? col.render(row, idx) : row[col.key];
+                  const isWrappedActions =
+                    React.isValidElement(cellContent) &&
+                    typeof cellContent.type === 'string' &&
+                    String(cellContent.props?.className || '').includes('q-actions');
                   return (
                     <td
                       key={col.key}
                       data-pri={col.priority || undefined}
                       data-always={col.isActions && always ? 'true' : undefined}
-                      className={
-                        col.isActions
-                          ? `q-col-actions ${always ? '' : 'q-col-actions--hover'}`.trim()
-                          : col.className || ''
-                      }
+                      className={tdCls || undefined}
+                      style={tdStyle}
                       onClick={col.isActions ? (e) => e.stopPropagation() : undefined}
                     >
-                      {col.render ? col.render(row, idx) : row[col.key]}
+                      {col.isActions && cellContent != null && !isWrappedActions ? (
+                        <div className="q-actions">{cellContent}</div>
+                      ) : (
+                        cellContent
+                      )}
                     </td>
                   );
                 })}

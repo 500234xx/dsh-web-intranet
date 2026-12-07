@@ -919,6 +919,37 @@ html[data-dsh-inspect-mode="true"] button[aria-label*="Terminal" i] {
   color: var(--q-brand-text);
 }
 
+/* 对话回答与宿主 Markdown 表格统一对齐基线（消除浏览器默认 th 居中偏斜、表头竖排折行与数字错位，保留显式 align） */
+[data-chat-group-part="response"] table:not(.q-table),
+[class*="_markdown"] table:not(.q-table),
+[class*="_prose"] table:not(.q-table) {
+  border-collapse: collapse;
+  border-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
+[data-chat-group-part="response"] table:not(.q-table) th,
+[data-chat-group-part="response"] table:not(.q-table) td,
+[class*="_markdown"] table:not(.q-table) th,
+[class*="_markdown"] table:not(.q-table) td,
+[class*="_prose"] table:not(.q-table) th,
+[class*="_prose"] table:not(.q-table) td {
+  vertical-align: middle;
+  box-sizing: border-box;
+}
+[data-chat-group-part="response"] table:not(.q-table) th:not([align]):not([style*="text-align"]),
+[data-chat-group-part="response"] table:not(.q-table) td:not([align]):not([style*="text-align"]),
+[class*="_markdown"] table:not(.q-table) th:not([align]):not([style*="text-align"]),
+[class*="_markdown"] table:not(.q-table) td:not([align]):not([style*="text-align"]),
+[class*="_prose"] table:not(.q-table) th:not([align]):not([style*="text-align"]),
+[class*="_prose"] table:not(.q-table) td:not([align]):not([style*="text-align"]) {
+  text-align: left;
+}
+[data-chat-group-part="response"] table:not(.q-table) th,
+[class*="_markdown"] table:not(.q-table) th,
+[class*="_prose"] table:not(.q-table) th {
+  white-space: nowrap;
+}
+
 button:disabled,
 button[aria-disabled="true"],
 [role="button"][aria-disabled="true"] {
@@ -981,12 +1012,20 @@ function installWorkspaceSubtitleScrubber() {
   else document.addEventListener('DOMContentLoaded', attach, { once: true });
 }
 
+const HOST_CLEANUP_VER = '2';
+
 export function ensureHostCleanupStyles() {
   if (typeof document === 'undefined') return;
   installWorkspaceSubtitleScrubber();
-  if (document.getElementById('dsh-web-nav-cleanup-css')) return;
-  const style = document.createElement('style');
-  style.id = 'dsh-web-nav-cleanup-css';
-  style.textContent = HOST_CLEANUP_CSS;
-  document.head.appendChild(style);
+  let style = document.getElementById('dsh-web-nav-cleanup-css');
+  if (!style) {
+    style = document.createElement('style');
+    style.id = 'dsh-web-nav-cleanup-css';
+    style.dataset.ver = HOST_CLEANUP_VER;
+    style.textContent = HOST_CLEANUP_CSS;
+    document.head.appendChild(style);
+  } else if (style.dataset.ver !== HOST_CLEANUP_VER) {
+    style.dataset.ver = HOST_CLEANUP_VER;
+    style.textContent = HOST_CLEANUP_CSS;
+  }
 }
