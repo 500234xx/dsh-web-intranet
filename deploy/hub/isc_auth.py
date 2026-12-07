@@ -482,6 +482,71 @@ def _emit_login_audit(actor: str, logger=None) -> None:
                 logger.warning("登录审计失败", exc_info=True)
 
 
+def is_spawner_idle_for_eager_spawn(spawner) -> bool:
+    """判断 JupyterHub 5 用户 Spawner 是否处于完全空闲态（严防与进行中的 spawn/stop 并发冲突）。"""
+    if spawner is None:
+        return False
+    if (
+        getattr(spawner, "ready", False)
+        or getattr(spawner, "active", False)
+        or getattr(spawner, "pending", None)
+        or getattr(spawner, "_spawn_pending", False)
+        or getattr(spawner, "_start_pending", False)
+        or getattr(spawner, "_stop_pending", False)
+    ):
+        return False
+    return True
+
+
+def schedule_eager_login_spawn(handler, user_or_name, *, delay_sec: float = 0.0) -> bool:
+    """已获准入用户登录成功后非阻塞预触发实例拉起，与浏览器 OAuth 重定向 RTT 并行，任何异常绝不阻断登录。"""
+    if os.environ.get("DSH_EAGER_LOGIN_SPAWN", "1").strip().lower() in ("0", "false", "no", "off"):
+        return False
+    if handler is None or not user_or_name:
+        return False
+    spawn_fn = getattr(handler, "spawn_single_user", None)
+    if not callable(spawn_fn):
+        return False
+
+    async def _kickoff() -> None:
+        try:
+            if delay_sec > 0:
+                await asyncio.sleep(delay_sec)
+            target_user = user_or_name
+            if isinstance(target_user, str):
+                users_map = getattr(handler, "users", None)
+                resolved = users_map.get(target_user) if hasattr(users_map, "get") else None
+                if resolved is None and callable(getattr(handler, "find_user", None)):
+                    resolved = handler.find_user(target_user)
+                    if inspect.isawaitable(resolved):
+                        resolved = await resolved
+                target_user = resolved
+            if target_user is None:
+                return
+            spawner = getattr(target_user, "spawner", None)
+            if not is_spawner_idle_for_eager_spawn(spawner):
+                return
+            res = spawn_fn(target_user)
+            if inspect.isawaitable(res):
+                await res
+        except Exception:
+            pass
+
+    try:
+        from tornado.ioloop import IOLoop
+
+        IOLoop.current().spawn_callback(_kickoff)
+        return True
+    except Exception:
+        pass
+    try:
+        loop = asyncio.get_running_loop()
+        loop.create_task(_kickoff())
+        return True
+    except Exception:
+        return False
+
+
 async def _platform_user_auth_request(username: str) -> tuple[list, bool, bool, str]:
     """Fail-Closed 查询平台实时角色组、启停熔断与平台准入状态。"""
     from tornado.httpclient import AsyncHTTPClient, HTTPRequest
@@ -693,6 +758,7 @@ class IscCallbackHandler(OAuthCallbackHandler):
                 self, getattr(self.authenticator, "custom_403_message", "")
             )
             return
+        schedule_eager_login_spawn(self, user)
         self.redirect(platform_session_bootstrap_url(self.get_next_url(user)))
 
     async def get(self):
@@ -1080,6 +1146,7 @@ class CasCallbackHandler(_JHubBaseHandler):
             saved_next = ""
 
         next_url = _normalize_next_url_for_user(saved_next, user.name) or f"/user/{user.name}/"
+        schedule_eager_login_spawn(self, user)
         self.redirect(platform_session_bootstrap_url(next_url))
 
 
@@ -1360,6 +1427,7 @@ class CasDirectLoginHandler(_JHubBaseHandler):
             return
 
         next_url = _normalize_next_url_for_user(raw_next, user.name) or f"/user/{user.name}/"
+        schedule_eager_login_spawn(self, user)
         self.redirect(platform_session_bootstrap_url(next_url))
 
 

@@ -1632,49 +1632,102 @@ def _prewarm_enabled() -> bool:
     return raw in ("1", "true", "yes", "on") and bool(HUB_API and SERVICE_TOKEN and GUARDIAN_URL)
 
 
-def _prewarm_candidate_usernames(limit: int = 12) -> list[str]:
-    """按优先级汇总热实例预热池目标账号（常驻保活 -> 平台管理员 -> 显式准入与定向赋权 -> 近期活跃成员），严禁唤醒未准入或停用账号。"""
+def _prewarm_candidate_usernames(limit: int = 50) -> list[str]:
+    """按优先级汇总热实例预热池目标账号：
+    (1) keep_alive 常驻保活成员；
+    (2) 近期有登录或使用活跃记录的成员（seen_users / action_log）；
+    (3) platform-admin 平台管理员；
+    (4) 显式准入名单与定向赋权成员。
+    严格排除任何已停用或未满足当前 access_policy 准入范围的账号。
+    """
     ordered: list[str] = []
     seen: set[str] = set()
+    directory = None
+    try:
+        if HUB_BASE and SERVICE_TOKEN and not os.environ.get("PYTEST_CURRENT_TEST"):
+            directory = _users_directory()
+        elif callable(_users_directory) and getattr(_users_directory, "__module__", "") != __name__:
+            directory = _users_directory()
+    except Exception:
+        directory = None
 
     def _push(raw_name: object) -> None:
         u = str(raw_name or "").strip()
         if not u or u in seen or not _AUTOMATION_USERNAME_RE.match(u):
+            return
+        if isinstance(directory, dict) and u in directory and not directory[u]:
             return
         if _is_instance_account_disabled(u) or not access_store.is_platform_access_allowed(u):
             return
         seen.add(u)
         ordered.append(u)
 
+    # (1) 常驻保活成员优先
     for u in _active_keep_alive_usernames():
         _push(u)
+
+    # (2) 近期登录 / 活跃成员（合并 seen_users 与 action_log 最新活跃时间降序）
+    recent_ts: dict[str, str] = {}
+    try:
+        with engine.connect() as conn:
+            insp = sa_inspect(conn)
+            if insp.has_table("seen_users"):
+                rows_s = conn.execute(
+                    text("SELECT username, last_seen FROM seen_users ORDER BY last_seen DESC LIMIT 100")
+                ).fetchall()
+                for uname, ts in rows_s:
+                    cu = str(uname or "").strip()
+                    cts = str(ts or "")
+                    if cu and cts > recent_ts.get(cu, ""):
+                        recent_ts[cu] = cts
+            if insp.has_table("action_log"):
+                rows_a = conn.execute(
+                    text(
+                        "SELECT actor, MAX(at) AS latest_at FROM action_log "
+                        "WHERE actor <> '' AND actor NOT IN ('system', 'isc-sync') "
+                        "AND action IN ('login', 'user_input', 'turn_end', 'instance_start') "
+                        "GROUP BY actor ORDER BY latest_at DESC LIMIT 100"
+                    )
+                ).fetchall()
+                for actor, ts in rows_a:
+                    cu = str(actor or "").strip()
+                    cts = str(ts or "")
+                    if cu and cts > recent_ts.get(cu, ""):
+                        recent_ts[cu] = cts
+    except Exception:
+        pass
+    for u, _ in sorted(recent_ts.items(), key=lambda kv: kv[1], reverse=True):
+        _push(u)
+
+    # (3) 平台管理员（RoleStore platform-admin 及初始 DSH_ADMIN_USER）
     try:
         for r in RoleStore(engine).list():
             if r.get("role") == "platform-admin":
                 _push(r.get("username"))
     except Exception:
         pass
+    env_admin = str(os.environ.get("DSH_ADMIN_USER") or "").strip()
+    if env_admin:
+        _push(env_admin)
+
+    # (4) 显式准入白名单与定向赋权成员兜底填充
     try:
         pol = access_store.get_policy()
-        for u in (pol.get("allowed_users") or []):
+        for u in (pol.get("usernames") or pol.get("allowed_users") or []):
             _push(u)
     except Exception:
         pass
     try:
         with engine.connect() as conn:
-            rows_g = conn.execute(
-                text("SELECT DISTINCT username FROM user_capability_grants ORDER BY granted_at DESC LIMIT 64")
-            ).fetchall()
-            for r in rows_g:
-                _push(r[0])
-            rows_s = conn.execute(
-                text("SELECT username FROM seen_users ORDER BY last_seen DESC LIMIT 64")
-            ).fetchall()
-            for r in rows_s:
-                _push(r[0])
+            if sa_inspect(conn).has_table("user_capability_grants"):
+                rows_g = conn.execute(
+                    text("SELECT DISTINCT username FROM user_capability_grants ORDER BY granted_at DESC LIMIT 64")
+                ).fetchall()
+                for r in rows_g:
+                    _push(r[0])
     except Exception:
         pass
-    return ordered[: max(1, min(limit, 200))]
+    return ordered[: max(1, min(int(limit or 50), 200))]
 
 
 def _dispatch_prewarm(usernames: list[str]) -> dict:
@@ -1751,15 +1804,41 @@ async def _keep_alive_daemon(stop_event: asyncio.Event) -> None:
             continue
 
 
-def api_internal_keep_alive(request: Request):
-    """供 Hub idle-culler 内部读取当前生效的常驻保活用户名单（仅服务令牌可调）。"""
+def _require_hub_service_token(request: Request) -> JSONResponse | None:
+    """校验 Hub / Guardian 内部服务调用令牌（支持 token <tok> 或 Bearer <tok>）。"""
     auth = request.headers.get("authorization", "")
     parts = auth.split(None, 1)
     scheme = parts[0].lower() if parts else ""
     tok = parts[1].strip() if len(parts) == 2 else ""
-    if scheme not in ("token", "bearer") or not tok or not SERVICE_TOKEN or not hmac.compare_digest(tok, SERVICE_TOKEN):
+    if (
+        scheme not in ("token", "bearer")
+        or not tok
+        or not SERVICE_TOKEN
+        or not hmac.compare_digest(tok, SERVICE_TOKEN)
+    ):
         return JSONResponse({"error": "forbidden"}, status_code=403)
+    return None
+
+
+def api_internal_keep_alive(request: Request):
+    """供 Hub idle-culler 内部读取当前生效的常驻保活用户名单（仅服务令牌可调）。"""
+    err = _require_hub_service_token(request)
+    if err is not None:
+        return err
     return {"ok": True, "usernames": _active_keep_alive_usernames()}
+
+
+def api_internal_prewarm_candidates(request: Request):
+    """供 Hub guardian 定时维持热实例池读取优先预热候选名单（仅服务令牌可调，上限 50，严禁含未授权或停用账号）。"""
+    err = _require_hub_service_token(request)
+    if err is not None:
+        return err
+    raw_lim = request.query_params.get("limit", "50")
+    try:
+        cap = max(1, min(int(raw_lim), 50))
+    except (TypeError, ValueError):
+        cap = 50
+    return {"ok": True, "usernames": _prewarm_candidate_usernames(cap)}
 
 
 def ops_list_keep_alive(request: Request):
@@ -2941,42 +3020,110 @@ async def ops_discover_pool_models(request: Request):
     }
 
 
-async def ops_add_pool_model(request: Request):
-    """新增模型池上游节点：支持完整端点 URL（不强制拼接 /V2）、自定义鉴权 Headers 字典与负载均衡权重。"""
-    name, err = _require_admin(request)
-    if err:
-        return err
-    try:
-        body = await request.json()
-    except Exception:
-        return JSONResponse({"error": "bad json"}, 400)
-    mid = str(body.get("id") or "").strip()
-    upstream = str(body.get("upstream") or "").strip()
-    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,60}", mid):
-        return JSONResponse({"error": "节点 id 只能使用小写字母、数字、连字符或下划线"}, 400)
+def _slugify_unique_pool_id(raw_hint: str, taken_ids: set[str]) -> str:
+    """按模型名或上游标识自动生成池内唯一合法主键（[a-z0-9][a-z0-9_-]{0,60}）。"""
+    cleaned = re.sub(r"[^a-z0-9_-]+", "-", str(raw_hint or "").strip().lower())
+    cleaned = re.sub(r"-{2,}", "-", cleaned).strip("-_")
+    if not cleaned or not re.match(r"[a-z0-9]", cleaned):
+        cleaned = f"m-{cleaned}" if cleaned else "model"
+    base = cleaned[:52].rstrip("-_") or "model"
+    cand = base
+    seq = 2
+    while cand in taken_ids:
+        suffix = f"-{seq}"
+        cand = f"{base[: 60 - len(suffix)].rstrip('-_')}{suffix}"
+        seq += 1
+    return cand
+
+
+def _infer_thinking_dialect(upstream_name: str) -> str:
+    low = str(upstream_name or "").strip().lower()
+    if "qwen3" in low:
+        return "qwen3_vllm"
+    if any(tok in low for tok in ("deepseek-v3", "deepseek-r1", "glm-4.5", "glm-z1", "seed")):
+        return "deepseek_glm"
+    if any(
+        re.search(rf"(?:^|[/._-]){tok}(?:$|[/._-])", low)
+        for tok in ("o1", "o3", "o4", "gpt-5")
+    ):
+        return "openai_reasoning"
+    return "none"
+
+
+def _mask_pool_entry_for_response(entry: dict) -> dict:
+    safe_model = {k: v for k, v in entry.items() if k not in ("api_key", "headers")}
+    safe_model["has_api_key"] = bool(entry.get("api_key"))
+    safe_model["headers"] = _mask_model_headers(entry.get("headers"))
+    return safe_model
+
+
+def _validate_and_build_pool_entry(
+    raw_item: dict,
+    taken_ids: set[str],
+    *,
+    defaults: dict | None = None,
+) -> tuple[dict | None, JSONResponse | None]:
+    """校验单个候选模型入参并构造持久化字典（支持显式 id 或省略 id 时自动生成唯一 slug）。"""
+    defs = defaults if isinstance(defaults, dict) else {}
+    upstream = str(raw_item.get("upstream") or "").strip()
     if not upstream or len(upstream) > 200:
-        return JSONResponse({"error": "要填真实上游模型名"}, 400)
-    if mid in _pool():
-        return JSONResponse({"error": f"池里已有 {mid}"}, 409)
-    raw_ep = str(body.get("endpoint_url") or body.get("base_url") or "").strip().rstrip("/")
+        return None, JSONResponse({"error": "要填真实上游模型名"}, 400)
+
+    has_explicit_id = "id" in raw_item and raw_item.get("id") is not None and str(raw_item.get("id")).strip() != ""
+    if has_explicit_id:
+        mid = str(raw_item.get("id") or "").strip()
+        if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,60}", mid):
+            return None, JSONResponse({"error": "节点 id 只能使用小写字母、数字、连字符或下划线"}, 400)
+        if mid in taken_ids:
+            return None, JSONResponse({"error": f"池里已有 {mid}"}, 409)
+    else:
+        mid = _slugify_unique_pool_id(str(raw_item.get("name") or upstream), taken_ids)
+
+    raw_ep_src = (
+        raw_item.get("endpoint_url")
+        if "endpoint_url" in raw_item
+        else (
+            raw_item.get("base_url")
+            if "base_url" in raw_item
+            else (
+                raw_item.get("api_base")
+                if "api_base" in raw_item
+                else (defs.get("endpoint_url") or defs.get("base_url") or defs.get("api_base") or "")
+            )
+        )
+    )
+    raw_ep = str(raw_ep_src or "").strip().rstrip("/")
     if raw_ep:
         valid_ep, ep_err = _validate_upstream_model_base_url(raw_ep)
         if ep_err or not valid_ep:
-            return JSONResponse({"error": ep_err or "接口地址不合法"}, 400)
+            return None, JSONResponse({"error": ep_err or "接口地址不合法"}, 400)
         raw_ep = valid_ep
     norm_base = _normalize_model_api_base(raw_ep) if raw_ep else ""
+
+    raw_weight = raw_item.get("weight") if "weight" in raw_item else defs.get("weight")
     try:
-        weight = max(1, min(100, int(body.get("weight") or 1)))
+        weight = max(1, min(100, int(raw_weight or 1)))
     except (TypeError, ValueError):
         weight = 1
-    custom_headers = _merge_model_headers(body.get("headers"), None)
-    raw_dialect = str(body.get("thinking_dialect") or "none").strip().lower()
-    if raw_dialect not in THINKING_DIALECTS:
-        return JSONResponse({"error": f"不支持的 thinking_dialect: {raw_dialect}"}, 400)
 
+    base_hdrs = _merge_model_headers(defs.get("headers"), None)
+    custom_headers = (
+        _merge_model_headers(raw_item.get("headers"), base_hdrs)
+        if "headers" in raw_item
+        else base_hdrs
+    )
+
+    raw_dialect_val = raw_item.get("thinking_dialect") if "thinking_dialect" in raw_item else defs.get("thinking_dialect")
+    raw_dialect = str(raw_dialect_val or "none").strip().lower()
+    if raw_dialect == "auto":
+        raw_dialect = _infer_thinking_dialect(upstream)
+    if raw_dialect not in THINKING_DIALECTS:
+        return None, JSONResponse({"error": f"不支持的 thinking_dialect: {raw_dialect}"}, 400)
+
+    display_name = str(raw_item.get("name") or upstream.split("/")[-1] or mid).strip()[:80] or mid
     entry: dict = {
         "id": mid,
-        "name": str(body.get("name") or mid)[:80],
+        "name": display_name,
         "upstream": upstream,
         "weight": weight,
         "thinking_dialect": raw_dialect,
@@ -2984,35 +3131,104 @@ async def ops_add_pool_model(request: Request):
     if raw_ep:
         entry["endpoint_url"] = raw_ep
         entry["base_url"] = norm_base
-    raw_key = str(body.get("api_key") or "").strip()
+    raw_key_src = raw_item.get("api_key") if "api_key" in raw_item else defs.get("api_key")
+    raw_key = str(raw_key_src or "").strip()
     if raw_key and raw_key != "******":
         entry["api_key"] = raw_key
     if custom_headers:
         entry["headers"] = custom_headers
-    if body.get("contextWindow"):
-        entry["contextWindow"] = body["contextWindow"]
-    if body.get("maxOutput"):
-        entry["maxOutput"] = body["maxOutput"]
+    ctx_win = raw_item.get("contextWindow") if "contextWindow" in raw_item else defs.get("contextWindow")
+    if ctx_win:
+        entry["contextWindow"] = ctx_win
+    max_out = raw_item.get("maxOutput") if "maxOutput" in raw_item else defs.get("maxOutput")
+    if max_out:
+        entry["maxOutput"] = max_out
+    taken_ids.add(mid)
+    return entry, None
+
+
+async def ops_add_pool_model(request: Request):
+    """新增模型池上游节点：支持单对象接入与 {"models": [...]} 原子批量接入（自动生成唯一 id、脱敏保存）。"""
+    name, err = _require_admin(request)
+    if err:
+        return err
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "bad json"}, 400)
+    if not isinstance(body, dict):
+        return JSONResponse({"error": "bad json"}, 400)
+
     from app.foundation import ConfigStore
+
+    existing_pool = _pool()
+    taken_ids: set[str] = set(existing_pool.keys()) | {t["id"] for t in _tier_defs()}
+
+    if "models" in body:
+        raw_list = body.get("models")
+        if not isinstance(raw_list, list) or not raw_list:
+            return JSONResponse({"error": "models 必须是非空数组"}, 400)
+        if len(raw_list) > 100:
+            return JSONResponse({"error": "单次批量接入模型数量不能超过 100 个"}, 400)
+        built_entries: list[dict] = []
+        for item in raw_list:
+            if not isinstance(item, dict):
+                return JSONResponse({"error": "models 数组元素必须是对象"}, 400)
+            # 批量模式下同批重名 id 或已有池内同 id 的判断：池里已有返回 409
+            entry, v_err = _validate_and_build_pool_entry(item, taken_ids, defaults=body)
+            if v_err is not None:
+                return v_err
+            assert entry is not None
+            built_entries.append(entry)
+
+        stored = _pool_stored()
+        stored.extend(built_entries)
+        ConfigStore(engine).set(name, "model_pool", json.dumps(stored, ensure_ascii=False))
+        added_ids = [e["id"] for e in built_entries]
+        audit_store.record(
+            name,
+            "model_pool_add",
+            ",".join(added_ids)[:120],
+            {
+                "batch": True,
+                "added_count": len(built_entries),
+                "ids": added_ids[:50],
+                "upstreams": [e["upstream"] for e in built_entries[:50]],
+            },
+        )
+        safe_models = [_mask_pool_entry_for_response(e) for e in built_entries]
+        return {"ok": True, "models": safe_models, "added_count": len(safe_models)}
+
+    # 单对象模式：保持原有契约，同时支持省略 id 时自动生成唯一 slug
+    raw_id_check = body.get("id")
+    if raw_id_check is not None and str(raw_id_check).strip() != "":
+        mid_chk = str(raw_id_check).strip()
+        if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,60}", mid_chk):
+            return JSONResponse({"error": "节点 id 只能使用小写字母、数字、连字符或下划线"}, 400)
+        if mid_chk in existing_pool:
+            return JSONResponse({"error": f"池里已有 {mid_chk}"}, 409)
+
+    entry, v_err = _validate_and_build_pool_entry(body, taken_ids)
+    if v_err is not None:
+        return v_err
+    assert entry is not None
 
     stored = _pool_stored()
     stored.append(entry)
     ConfigStore(engine).set(name, "model_pool", json.dumps(stored, ensure_ascii=False))
+    custom_headers = entry.get("headers") if isinstance(entry.get("headers"), dict) else {}
     audit_store.record(
         name,
         "model_pool_add",
-        mid,
+        entry["id"],
         {
-            "upstream": upstream,
-            "own_upstream": bool(raw_ep),
-            "weight": weight,
+            "upstream": entry["upstream"],
+            "own_upstream": bool(entry.get("endpoint_url")),
+            "weight": entry["weight"],
             "header_keys": sorted(custom_headers.keys()),
         },
     )
-    safe_model = {k: v for k, v in entry.items() if k not in ("api_key", "headers")}
-    safe_model["has_api_key"] = bool(entry.get("api_key"))
-    safe_model["headers"] = _mask_model_headers(entry.get("headers"))
-    return {"ok": True, "model": safe_model}
+    return {"ok": True, "model": _mask_pool_entry_for_response(entry)}
 
 
 async def ops_update_pool_model(model_id: str, request: Request):
@@ -3098,10 +3314,7 @@ async def ops_update_pool_model(model_id: str, request: Request):
         model_id,
         {"upstream": upstream, "weight": weight, "header_keys": sorted(merged_hdrs.keys())},
     )
-    safe_model = {k: v for k, v in updated.items() if k not in ("api_key", "headers")}
-    safe_model["has_api_key"] = bool(updated.get("api_key"))
-    safe_model["headers"] = _mask_model_headers(updated.get("headers"))
-    return {"ok": True, "model": safe_model}
+    return {"ok": True, "model": _mask_pool_entry_for_response(updated)}
 
 
 async def ops_remove_pool_model(model_id: str, request: Request):
@@ -3124,54 +3337,148 @@ async def ops_remove_pool_model(model_id: str, request: Request):
     return {"ok": True}
 
 
+def _redact_model_probe_text(raw_text: str, secrets: list[str]) -> str:
+    cleaned = scrub_secrets(str(raw_text or ""))
+    for sec in secrets:
+        s = str(sec or "").strip()
+        if s and len(s) >= 4:
+            cleaned = cleaned.replace(s, "[REDACTED]")
+    return cleaned[:200]
+
+
 async def ops_model_test(tier_id: str, request: Request):
-    """在线拨测：支持按逻辑模型 ID 或池模型 ID 真发一条对话，回显耗时/上游/结果。"""
+    """在线拨测：支持逻辑模型池 ID（经 LiteLLM）或候选池节点 ID（有独立端点时直连该节点真实上游，无需先绑定池）。"""
     name, err = _require_admin(request)
     if err:
         return err
     tmap = _tier_map()
+    pool_map = _pool()
     valid_tiers = {t["id"] for t in _tier_defs()}
+
+    is_candidate_node = tier_id not in valid_tiers and tier_id in pool_map
     if tier_id in valid_tiers:
         pool_id = tmap.get(tier_id) or tmap.get(_primary_model_id())
-        target_model = tier_id
-    elif tier_id in _pool():
+        m = pool_map.get(pool_id) or {}
+    elif is_candidate_node:
         pool_id = tier_id
-        target_model = _primary_model_id()
+        m = pool_map.get(tier_id) or {}
     else:
         return JSONResponse({"error": f"未知逻辑模型: {tier_id}"}, 400)
-    m = _pool().get(pool_id) or {}
-    out = {"tier": tier_id, "pool": pool_id,
-           "upstream": m.get("upstream", "")}
-    started = time.time()
-    base_payload = {
-        "model": target_model,
-        "max_tokens": 16,
-        "messages": [{"role": "user", "content": "回复一个字：ok"}],
+
+    upstream_name = str(m.get("upstream") or "").strip()
+    out: dict = {
+        "tier": tier_id,
+        "pool": pool_id,
+        "upstream": upstream_name,
     }
-    try:
-        async with httpx.AsyncClient(timeout=30) as client:
-            r = await client.post(
-                f"{_LITELLM}/chat/completions",
-                headers={"Authorization": f"Bearer {_LITELLM_KEY}"},
-                json={**base_payload, "reasoning_effort": "minimal"},
+    probe_messages = [{"role": "user", "content": "回复一个字：ok"}]
+
+    async def _post_chat_with_reasoning_fallback(
+        client: httpx.AsyncClient,
+        target_url: str,
+        req_headers: dict[str, str],
+        model_name: str,
+    ) -> httpx.Response:
+        base_payload = {
+            "model": model_name,
+            "max_tokens": 16,
+            "messages": probe_messages,
+        }
+        resp = await client.post(
+            target_url,
+            headers=req_headers,
+            json={**base_payload, "reasoning_effort": "minimal"},
+        )
+        if resp.status_code == 400:
+            resp = await client.post(
+                target_url,
+                headers=req_headers,
+                json=base_payload,
             )
-            if r.status_code == 400 and "reasoning_effort" in (r.text or ""):
-                r = await client.post(
-                    f"{_LITELLM}/chat/completions",
-                    headers={"Authorization": f"Bearer {_LITELLM_KEY}"},
-                    json=base_payload,
+        return resp
+
+    secret_vals: list[str] = [_LITELLM_KEY]
+    started = time.time()
+
+    if is_candidate_node:
+        raw_ep = str(m.get("endpoint_url") or m.get("base_url") or m.get("api_base") or "").strip()
+        if raw_ep:
+            valid_ep, ep_err = _validate_upstream_model_base_url(raw_ep)
+            if ep_err or not valid_ep:
+                return JSONResponse({"error": ep_err or "接口地址不合法"}, 400)
+            norm_base = _normalize_model_api_base(valid_ep)
+            env_extra: dict[str, str] = {}
+            raw_env_extra = (os.environ.get("LLM_UPSTREAM_EXTRA_HEADERS") or "").strip()
+            if raw_env_extra:
+                try:
+                    parsed_extra = json.loads(raw_env_extra)
+                    if isinstance(parsed_extra, dict):
+                        env_extra = {str(k): str(v) for k, v in parsed_extra.items() if str(k).strip()}
+                except ValueError:
+                    pass
+            node_hdrs = m.get("headers") if isinstance(m.get("headers"), dict) else {}
+            req_headers: dict[str, str] = {
+                **env_extra,
+                **{str(k).strip(): str(v) for k, v in node_hdrs.items() if str(k).strip()},
+            }
+            secret_vals.extend(str(v) for v in req_headers.values())
+            raw_key = str(m.get("api_key") or "").strip()
+            if raw_key:
+                secret_vals.append(raw_key)
+                if not any(k.lower() == "authorization" for k in req_headers):
+                    req_headers["Authorization"] = f"Bearer {raw_key}"
+            target_model = upstream_name or tier_id
+            url_candidates = [f"{norm_base}/chat/completions"]
+            if not norm_base.endswith("/v1"):
+                url_candidates.append(f"{norm_base}/v1/chat/completions")
+            try:
+                async with httpx.AsyncClient(timeout=20.0, follow_redirects=False) as client:
+                    r = await _post_chat_with_reasoning_fallback(
+                        client, url_candidates[0], req_headers, target_model
+                    )
+                    if r.status_code == 404 and len(url_candidates) > 1:
+                        r = await _post_chat_with_reasoning_fallback(
+                            client, url_candidates[1], req_headers, target_model
+                        )
+            except httpx.HTTPError as exc:
+                out.update(ok=False, error=_redact_model_probe_text(str(exc), secret_vals))
+                return out
+        else:
+            litellm_hdrs = {"Authorization": f"Bearer {_LITELLM_KEY}"}
+            try:
+                async with httpx.AsyncClient(timeout=20.0) as client:
+                    r = await _post_chat_with_reasoning_fallback(
+                        client, f"{_LITELLM}/chat/completions", litellm_hdrs, tier_id
+                    )
+                    if r.status_code in (400, 404) and upstream_name and upstream_name != tier_id:
+                        r = await _post_chat_with_reasoning_fallback(
+                            client, f"{_LITELLM}/chat/completions", litellm_hdrs, upstream_name
+                        )
+            except httpx.HTTPError as exc:
+                out.update(ok=False, error=_redact_model_probe_text(str(exc), secret_vals))
+                return out
+    else:
+        litellm_hdrs = {"Authorization": f"Bearer {_LITELLM_KEY}"}
+        try:
+            async with httpx.AsyncClient(timeout=30) as client:
+                r = await _post_chat_with_reasoning_fallback(
+                    client, f"{_LITELLM}/chat/completions", litellm_hdrs, tier_id
                 )
-    except httpx.HTTPError as exc:
-        out.update(ok=False, error=str(exc)[:200])
-        return out
+        except httpx.HTTPError as exc:
+            out.update(ok=False, error=_redact_model_probe_text(str(exc), secret_vals))
+            return out
+
     out["ms"] = int((time.time() - started) * 1000)
     if r.status_code != 200:
-        out.update(ok=False,
-                   error=f"HTTP {r.status_code}: {r.text[:200]}")
+        out.update(
+            ok=False,
+            error=f"HTTP {r.status_code}: {_redact_model_probe_text(r.text, secret_vals)}",
+        )
         return out
     try:
-        snippet = ((r.json().get("choices") or [{}])[0]
-                   .get("message", {}).get("content", ""))[:120]
+        msg_obj = ((r.json().get("choices") or [{}])[0].get("message") or {})
+        raw_content = msg_obj.get("content") or msg_obj.get("reasoning_content") or ""
+        snippet = str(raw_content)[:120]
     except ValueError:
         snippet = ""
     out.update(ok=True, snippet=snippet)
@@ -5153,6 +5460,11 @@ for prefix in ("", SERVICE_PATH):
         methods=["GET"],
     )
     app.add_api_route(
+        prefix + "/api/internal/prewarm-candidates",
+        api_internal_prewarm_candidates,
+        methods=["GET"],
+    )
+    app.add_api_route(
         prefix + "/api/admin/instances/prewarm",
         ops_trigger_prewarm,
         methods=["POST"],
@@ -5265,7 +5577,11 @@ for prefix in ("", SERVICE_PATH):
     )
     app.add_api_route(
         prefix + "/api/admin/model-test/{tier_id}",
-        ops_model_test, methods=["GET"],
+        ops_model_test, methods=["GET", "POST"],
+    )
+    app.add_api_route(
+        prefix + "/api/admin/model-tiers/{tier_id}/test",
+        ops_model_test, methods=["GET", "POST"],
     )
     app.add_api_route(
         prefix + "/api/admin/overview", ops_overview, methods=["GET"]

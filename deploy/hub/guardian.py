@@ -155,6 +155,11 @@ def _find_instance_container(cname: str):
 API = os.environ["JUPYTERHUB_API_URL"].rstrip("/")
 TOKEN = os.environ["JUPYTERHUB_API_TOKEN"]
 RUNNER_TOKEN = os.environ.get("DSH_PLATFORM_API_TOKEN", "")
+PLATFORM_URL = (
+    os.environ.get("DSH_PLATFORM_URL")
+    or os.environ.get("DSH_PLATFORM_INTERNAL_URL")
+    or "http://platform:8000"
+).strip().rstrip("/")
 INTERNAL_NET = os.environ.get("DSH_INTERNAL_NETWORK", "dsh-web-internal")
 _APP_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,28}$")
 _USERNAME_RE = re.compile(r"^[a-zA-Z0-9._-]{1,64}$")
@@ -181,10 +186,11 @@ _circuit = {}    # user -> cooldown_until
 _lock = threading.Lock()
 
 
-def _hub_post(path):
-    req = urllib.request.Request(
-        API + path, method="POST",
-        headers={"Authorization": f"token {TOKEN}"})
+def _hub_post(path, body: bytes | None = None):
+    headers = {"Authorization": f"token {TOKEN}"}
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(API + path, data=body, method="POST", headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=30) as r:
             return r.status
@@ -733,7 +739,7 @@ class Handler(BaseHTTPRequestHandler):
         if running:
             read_py = (
                 "import json, pathlib, sys; n = int(sys.argv[1]); out = {}; "
-                "paths = ['/tmp/dsh-preinstall.log', '/tmp/dsh-fulfill.log', '/tmp/dsh-web.log']; "
+                "paths = ['/tmp/dsh-preinstall.log', '/tmp/dsh-fulfill.log', '/tmp/dsh-web.log', '/tmp/dsh-boot-timing.log']; "
                 "[out.__setitem__(pathlib.Path(p).name, '\\n'.join(pathlib.Path(p).read_text('utf-8','replace').splitlines()[-n:])) "
                 " for p in paths if pathlib.Path(p).is_file()]; "
                 "print(json.dumps(out, ensure_ascii=False))"
@@ -1306,44 +1312,118 @@ class Handler(BaseHTTPRequestHandler):
 
     def _prewarm_instances(self, body: dict) -> tuple[int, dict]:
         """按需将已获准入成员的个人工作台实例在后台静默预热拉起（自动遵守宿主机可用内存水位与最大预热数上限）。"""
-        raw_users = body.get("usernames") or []
-        if not isinstance(raw_users, list):
-            return 400, {"error": "usernames must be a list"}
-        clean_users = [
-            str(u).strip()
-            for u in raw_users
-            if str(u).strip() and _USERNAME_RE.fullmatch(str(u).strip())
-        ]
+        return _trigger_prewarm_for_users(
+            body.get("usernames"),
+            max_instances=body.get("max_instances"),
+            min_free_mem_pct=body.get("min_free_mem_pct"),
+            sync=False,
+        )
+
+
+_prewarm_inflight: set[str] = set()
+_prewarm_lock = threading.Lock()
+
+
+def _is_auto_prewarm_enabled(env_map: dict | None = None) -> bool:
+    src = os.environ if env_map is None else env_map
+    raw = str(src.get("DSH_PREWARM_AUTO", "1") or "1").strip().lower()
+    return raw not in ("0", "false", "no", "off")
+
+
+def _fetch_prewarm_candidates(platform_url: str = "", token: str = "") -> list[str]:
+    """从平台控制面获取当前准入且活跃的热实例预热候选账号列表（排除未授权或已停用账号）。"""
+    base = (
+        platform_url
+        or os.environ.get("DSH_PLATFORM_URL")
+        or os.environ.get("DSH_PLATFORM_INTERNAL_URL")
+        or PLATFORM_URL
+    ).strip().rstrip("/")
+    tok = (token or os.environ.get("DSH_PLATFORM_API_TOKEN", RUNNER_TOKEN) or "").strip()
+    if not base or not tok:
+        return []
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    req = urllib.request.Request(
+        f"{base}/api/internal/prewarm-candidates",
+        headers={"Authorization": f"token {tok}", "Accept": "application/json"},
+        method="GET",
+    )
+    try:
+        with opener.open(req, timeout=6.0) as resp:
+            if getattr(resp, "status", 200) != 200:
+                return []
+            payload = json.loads(resp.read().decode("utf-8") or "{}")
+    except Exception:
+        return []
+    raw_list = payload.get("usernames") if isinstance(payload, dict) else None
+    if not isinstance(raw_list, list):
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in raw_list:
+        u = str(item or "").strip()
+        if u and u not in seen and _USERNAME_RE.fullmatch(u):
+            seen.add(u)
+            out.append(u)
+    return out
+
+
+def _trigger_prewarm_for_users(
+    raw_users,
+    *,
+    max_instances=None,
+    min_free_mem_pct=None,
+    sync: bool = False,
+) -> tuple[int, dict]:
+    """共享热实例预热执行器：支持手动 POST /instances/prewarm 与后台定时巡检共用。"""
+    if raw_users is None:
+        raw_users = []
+    if not isinstance(raw_users, list):
+        return 400, {"error": "usernames must be a list"}
+    clean_users: list[str] = []
+    seen_u: set[str] = set()
+    for u in raw_users:
+        su = str(u or "").strip()
+        if su and su not in seen_u and _USERNAME_RE.fullmatch(su):
+            seen_u.add(su)
+            clean_users.append(su)
+    try:
+        raw_max = max_instances if max_instances is not None else (os.environ.get("DSH_PREWARM_MAX_INSTANCES", "12") or 12)
+        max_inst = max(0, min(int(raw_max), 200))
+    except (TypeError, ValueError):
+        max_inst = 12
+    try:
+        raw_mem = (
+            min_free_mem_pct
+            if min_free_mem_pct is not None
+            else (os.environ.get("DSH_PREWARM_MIN_FREE_MEM_PCT", "20") or 20)
+        )
+        min_free_pct = max(5.0, min(float(raw_mem), 90.0))
+    except (TypeError, ValueError):
+        min_free_pct = 20.0
+
+    host_mem = _host_memory_summary()
+    avail_pct = host_mem.get("available_pct")
+    if isinstance(avail_pct, (int, float)) and avail_pct < min_free_pct:
+        return 200, {
+            "ok": True,
+            "spawned": [],
+            "skipped_reason": "low_memory",
+            "host_memory": host_mem,
+        }
+
+    running_users: set[str] = set()
+    for _, cli in _worker_docker_clients():
         try:
-            max_inst = max(0, min(int(body.get("max_instances") or os.environ.get("DSH_PREWARM_MAX_INSTANCES", "12") or 12), 200))
-        except (TypeError, ValueError):
-            max_inst = 12
-        try:
-            min_free_pct = max(5.0, min(float(body.get("min_free_mem_pct") or os.environ.get("DSH_PREWARM_MIN_FREE_MEM_PCT", "20") or 20), 90.0))
-        except (TypeError, ValueError):
-            min_free_pct = 20.0
+            for c in cli.containers.list():
+                nm = c.name or ""
+                if nm.startswith("dsh-web-") and not (c.labels or {}).get("com.docker.compose.container-number"):
+                    running_users.add(nm.removeprefix("dsh-web-"))
+        except Exception:
+            continue
 
-        host_mem = _host_memory_summary()
-        avail_pct = host_mem.get("available_pct")
-        if isinstance(avail_pct, (int, float)) and avail_pct < min_free_pct:
-            return 200, {
-                "ok": True,
-                "spawned": [],
-                "skipped_reason": "low_memory",
-                "host_memory": host_mem,
-            }
-
-        running_users: set[str] = set()
-        for _, cli in _worker_docker_clients():
-            try:
-                for c in cli.containers.list():
-                    nm = c.name or ""
-                    if nm.startswith("dsh-web-") and not (c.labels or {}).get("com.docker.compose.container-number"):
-                        running_users.add(nm.removeprefix("dsh-web-"))
-            except Exception:
-                continue
-
-        if max_inst > 0 and len(running_users) >= max_inst:
+    with _prewarm_lock:
+        active_set = running_users | _prewarm_inflight
+        if max_inst > 0 and len(active_set) >= max_inst:
             return 200, {
                 "ok": True,
                 "spawned": [],
@@ -1351,35 +1431,93 @@ class Handler(BaseHTTPRequestHandler):
                 "skipped_reason": "pool_full",
                 "host_memory": host_mem,
             }
-
         to_spawn: list[str] = []
         for u in clean_users:
-            if u in running_users:
+            if u in active_set:
                 continue
-            if max_inst > 0 and (len(running_users) + len(to_spawn)) >= max_inst:
+            if max_inst > 0 and (len(active_set) + len(to_spawn)) >= max_inst:
                 break
             to_spawn.append(u)
+        _prewarm_inflight.update(to_spawn)
 
-        def _bg_warm(targets: list[str]) -> None:
-            for u in targets:
+    try:
+        gap_sec = max(0.0, float(os.environ.get("DSH_PREWARM_SPAWN_GAP_SEC", "1.5") or 1.5))
+    except ValueError:
+        gap_sec = 1.5
+
+    def _bg_warm(targets: list[str]) -> None:
+        try:
+            for idx, u in enumerate(targets):
                 mem_now = _host_memory_summary()
                 ap = mem_now.get("available_pct")
                 if isinstance(ap, (int, float)) and ap < min_free_pct:
                     break
                 q_u = urllib.parse.quote(u, safe="")
                 code = _hub_post(f"/users/{q_u}/server")
+                if code == 404:
+                    _hub_post(f"/users/{q_u}", b"{}")
+                    code = _hub_post(f"/users/{q_u}/server")
                 print(f"[guardian] 热实例池后台预热 {u} -> HTTP {code}", flush=True)
-                time.sleep(2.0)
+                with _prewarm_lock:
+                    _prewarm_inflight.discard(u)
+                if gap_sec > 0 and idx + 1 < len(targets):
+                    time.sleep(gap_sec)
+        finally:
+            with _prewarm_lock:
+                for u in targets:
+                    _prewarm_inflight.discard(u)
 
-        if to_spawn:
+    if to_spawn:
+        if sync:
+            _bg_warm(to_spawn)
+        else:
             threading.Thread(target=_bg_warm, args=(to_spawn,), daemon=True).start()
 
-        return 200, {
-            "ok": True,
-            "queued": to_spawn,
-            "running_count": len(running_users),
-            "host_memory": host_mem,
-        }
+    return 200, {
+        "ok": True,
+        "queued": to_spawn,
+        "running_count": len(running_users),
+        "host_memory": host_mem,
+    }
+
+
+def _auto_prewarm_once() -> dict:
+    candidates = _fetch_prewarm_candidates()
+    if not candidates:
+        return {"ok": True, "queued": [], "candidates": []}
+    _, result = _trigger_prewarm_for_users(candidates, sync=True)
+    return {**result, "candidates": candidates}
+
+
+def _auto_prewarm_loop(stop_event: threading.Event | None = None) -> None:
+    """后台常驻热实例池维持线程：默认启动 8s 后首轮补热，随后每 60s 自动为活跃准入员工保持实例热态。"""
+    if not _is_auto_prewarm_enabled():
+        return
+    try:
+        init_delay = max(0.05, float(os.environ.get("DSH_PREWARM_INITIAL_DELAY_SEC", "8") or 8))
+    except ValueError:
+        init_delay = 8.0
+    if stop_event is not None:
+        if stop_event.wait(init_delay):
+            return
+    else:
+        time.sleep(init_delay)
+
+    while stop_event is None or not stop_event.is_set():
+        if _is_auto_prewarm_enabled():
+            try:
+                _auto_prewarm_once()
+            except Exception as exc:
+                print(f"[guardian] 自动热实例池巡检异常: {exc}", flush=True)
+        try:
+            interval = max(5.0, float(os.environ.get("DSH_PREWARM_INTERVAL_SEC", "60") or 60))
+        except ValueError:
+            interval = 60.0
+        if stop_event is not None:
+            if stop_event.wait(interval):
+                return
+        else:
+            time.sleep(interval)
 
 
 def _host_memory_summary() -> dict:
@@ -1408,7 +1546,9 @@ def _host_memory_summary() -> dict:
 
 def main():
     threading.Thread(target=_watch_events, daemon=True).start()
-    print(f"[guardian] 启动：docker events + /stats + /instances/run-task :{BIND[1]}", flush=True)
+    if _is_auto_prewarm_enabled():
+        threading.Thread(target=_auto_prewarm_loop, name="dsh-auto-prewarm", daemon=True).start()
+    print(f"[guardian] 启动：docker events + auto-prewarm + /stats + /instances/run-task :{BIND[1]}", flush=True)
     ThreadingHTTPServer(BIND, Handler).serve_forever()
 
 

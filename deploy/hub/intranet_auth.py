@@ -8,6 +8,13 @@
 """
 
 import os
+from pathlib import Path
+import sys
+
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from isc_auth import is_spawner_idle_for_eager_spawn, schedule_eager_login_spawn  # noqa: F401
 
 import bcrypt
 from nativeauthenticator import NativeAuthenticator
@@ -42,13 +49,15 @@ class IntranetAuthenticator(NativeAuthenticator):
                 handler.clear_cookie("dsh-platform-oauth", path="/")
             except Exception:
                 pass
-        if username and AUDIT_HOOK:
+        if username:
             actor = username if isinstance(username, str) else getattr(username, "name", "")
-            if actor:
+            if actor and AUDIT_HOOK:
                 try:
                     AUDIT_HOOK("login", actor)
                 except Exception:
                     self.log.warning("登录审计失败", exc_info=True)
+            if actor and handler is not None:
+                schedule_eager_login_spawn(handler, actor, delay_sec=0.05)
         return username
 
     def _strip_builtin_admin_role(self):
