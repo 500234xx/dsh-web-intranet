@@ -3779,7 +3779,8 @@ console.log(JSON.stringify({{
     assert "UmFyIRoHAQAzkrXlCgEFBgAFAQGAgACHVkikNgIDC6cABKcApIMCsHlRoYAAARjn" in dockerfile_txt
 
     ui_utils = (REPO_ROOT / "deploy/instance/ui-kit/src/utils.js").read_text("utf-8")
-    assert "QINGHENG_STYLE_VERSION = '11'" in ui_utils
+    ver_m = re.search(r"QINGHENG_STYLE_VERSION = '(\d+)'", ui_utils)
+    assert ver_m and int(ver_m.group(1)) >= 12
     assert "window.__dshComposerInputBridge" in ui_utils
     assert "inputActions.setDraft" in ui_utils
     assert "inputActions.insertText" in ui_utils and "inputActions.captureInsertion" in ui_utils
@@ -3791,6 +3792,7 @@ console.log(JSON.stringify({{
     assert ".q-modal__body {" in comp_css and "white-space: normal;" in comp_css
     assert ".q-confirm-body { white-space: pre-wrap; }" in comp_css
     assert ".q-notice:not(:has(> .q-notice__icon))" in comp_css
+    assert "position: static;" in comp_css
 
     comp_jsx = (REPO_ROOT / "deploy/instance/ui-kit/src/components.jsx").read_text("utf-8")
     assert "spaceBelow < 328" in comp_jsx
@@ -3809,7 +3811,7 @@ console.log(JSON.stringify({{
     cmdk_jsx = (REPO_ROOT / "deploy/instance/plugins/dsh-web-nav/src/CommandPalette.jsx").read_text("utf-8")
     assert "打开运营管理台" in cmdk_jsx
     assert "在线编辑 Word/Excel/PPT" not in cmdk_jsx
-    assert "scrollIntoView({ block: 'nearest' })" in cmdk_jsx
+    assert "scrollIntoView" not in cmdk_jsx and "container.scrollTop +=" in cmdk_jsx
     assert "findNextEnabledIndex" in cmdk_jsx
 
     tour_jsx = (REPO_ROOT / "deploy/instance/plugins/dsh-web-nav/src/OnboardingTour.jsx").read_text("utf-8")
@@ -3877,9 +3879,9 @@ console.log(JSON.stringify({{
         "deploy/instance/plugins/dsh-web-market/src/composer/MeetingMinutesDrawer.jsx",
     ):
         assert "<QinghengRoot overlay>" in (REPO_ROOT / overlay_rel).read_text("utf-8"), overlay_rel
-    assert "overflow: hidden;" in host_cleanup
+    assert "overflow: hidden !important;" in host_cleanup and "installViewportScrollClamp" in host_cleanup
     assert "overscroll-behavior: contain;" in host_cleanup and "scroll-padding-top: 32px;" in host_cleanup
-    assert "listRef.current.scrollTop = 0" in cmdk_jsx
+    assert "container.scrollTop = 0" in cmdk_jsx or "listRef.current.scrollTop = 0" in cmdk_jsx
 
 
 

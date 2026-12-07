@@ -753,7 +753,7 @@ export async function renderUsers(view, toolsEl, opts = {}) {
 
         <div class="ops-toolbar">
           <div class="ops-filters" style="flex:1 1 auto;">
-            <input type="search" class="q-input q-input--sm" id="users-search-inp" value="${esc(searchKw)}" placeholder="搜索姓名、账号、工号、单位、部门、岗位或已授能力（支持空格多词组合，如：重庆 督办）…" style="flex:1 1 320px;max-width:520px;" />
+            <input type="search" class="q-input q-input--sm" id="users-search-inp" value="${esc(searchKw)}" placeholder="搜索姓名、账号、工号、单位、部门、岗位或已授能力（支持空格多词组合，如：信通 数字化）…" style="flex:1 1 320px;max-width:520px;" />
           </div>
           <span class="q-subtle" data-testid="ops-users-range-indicator">第 ${totalFiltered > 0 ? startIdx + 1 : 0}–${endIdx} 条 / 共 ${totalFiltered} 人</span>
         </div>
