@@ -11,10 +11,19 @@ OUT_DIR="${1:-./offline-dist}"
 TS="$(date +%Y%m%d-%H%M)"
 mkdir -p "$OUT_DIR"
 
-# 实例镜像标签在 .env 里（spawner 按它拉容器）；
-# .env 有带空格的值不能直接 source，按需取值
-INSTANCE_IMAGE="$(grep -E '^DSH_INSTANCE_IMAGE=' .env 2>/dev/null | cut -d= -f2-)"
-INSTANCE_IMAGE="${INSTANCE_IMAGE:-dsh-web-instance:latest}"
+# 实例镜像标签与 .env / .env.example 保持单一事实源（spawner 与 market-sync 按它拉容器）；
+# .env 含 JSON / 空格值不能直接 source，使用 grep/cut 安全提取
+ENV_SOURCE_FILE=".env"
+if [ ! -f "${ENV_SOURCE_FILE}" ]; then
+    ENV_SOURCE_FILE="${ENV_EXAMPLE_FILE:-.env.example}"
+fi
+if [ -z "${INSTANCE_IMAGE:-}" ]; then
+    INSTANCE_IMAGE="$(grep -E '^DSH_INSTANCE_IMAGE=' "${ENV_SOURCE_FILE}" 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' || true)"
+    if [ -z "${INSTANCE_IMAGE}" ] && [ "${ENV_SOURCE_FILE}" != ".env.example" ] && [ -f ".env.example" ]; then
+        INSTANCE_IMAGE="$(grep -E '^DSH_INSTANCE_IMAGE=' ".env.example" 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' || true)"
+    fi
+    INSTANCE_IMAGE="${INSTANCE_IMAGE:-dsh-web-instance:0.2.2-rc.2}"
+fi
 
 # compose 声明的镜像 + 实例镜像（instance-image 服务一般已覆盖，
 # 仍显式带上防漏；整体去重）

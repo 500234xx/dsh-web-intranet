@@ -15,7 +15,11 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 VERSION="${VERSION:-3.0.0}"
 OUT_DIR="${OUT_DIR:-${SCRIPT_DIR}/offline-dist}"
-INSTANCE_IMAGE="${INSTANCE_IMAGE:-dsh-web-instance:local}"
+ENV_EXAMPLE_FILE="${ENV_EXAMPLE_FILE:-${SCRIPT_DIR}/.env.example}"
+if [ -z "${INSTANCE_IMAGE:-}" ]; then
+  INSTANCE_IMAGE="$(grep -E '^DSH_INSTANCE_IMAGE=' "${ENV_EXAMPLE_FILE}" 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' || true)"
+  INSTANCE_IMAGE="${INSTANCE_IMAGE:-dsh-web-instance:0.2.2-rc.2}"
+fi
 PKG="dsh-web-offline-${VERSION}-amd64"
 STAGE="${OUT_DIR}/${PKG}"
 BUNDLE="${OUT_DIR}/${PKG}.tar"
@@ -43,7 +47,7 @@ ALL_IMAGES=(
   "${INSTANCE_IMAGE}"
 )
 
-PY_BIN="${REPO_ROOT}/.venv/bin/python"
+PY_BIN="${PY_BIN:-${REPO_ROOT}/.venv/bin/python}"
 if [ ! -x "${PY_BIN}" ]; then
   PY_BIN="$(command -v python3 || command -v python)"
 fi
@@ -103,6 +107,13 @@ mkdir -p "${STAGE}/deploy/verdaccio" "${STAGE}/bundles"
 for f in .env.example dshctl.sh docker-compose.yml plugins-manifest.json migration-tool.py; do
   cp "${SCRIPT_DIR}/${f}" "${STAGE}/deploy/${f}"
 done
+if grep -qE '^DSH_INSTANCE_IMAGE=' "${STAGE}/deploy/.env.example" 2>/dev/null; then
+  awk -v v="${INSTANCE_IMAGE}" '
+    index($0, "DSH_INSTANCE_IMAGE=") == 1 { print "DSH_INSTANCE_IMAGE=" v; next }
+    { print }
+  ' "${STAGE}/deploy/.env.example" > "${STAGE}/deploy/.env.example.tmp"
+  mv "${STAGE}/deploy/.env.example.tmp" "${STAGE}/deploy/.env.example"
+fi
 cp "${SCRIPT_DIR}/verdaccio/config.yaml" "${STAGE}/deploy/verdaccio/config.yaml"
 cp -R "${SCRIPT_DIR}/fonts" "${STAGE}/deploy/fonts"
 if [ -d "${SCRIPT_DIR}/tls" ]; then

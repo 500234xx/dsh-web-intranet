@@ -6,6 +6,7 @@
 #   PORT=31082 bash install.sh                              # 指定对外门户端口（灰度备口）
 #   PORT=31081 PUBLIC_ORIGIN=http://<ELB_VIP>:31081 bash install.sh
 #   SKIP_LOAD=1 bash install.sh                             # 镜像已加载过，跳过 docker load 直接重启/升级
+#   SKIP_BUNDLES=1 bash install.sh                          # 跳过 bundles/*.tgz 随包扩展一体包自动上架
 #   PROJECT_NAME=dsh-web bash install.sh                    # 自定义 Compose 项目名（默认 dsh-web）
 set -euo pipefail
 umask 077
@@ -15,6 +16,8 @@ cd "${SCRIPT_DIR}"
 
 IMAGE_TAR="${IMAGE_TAR:-dsh-web-images.tar.gz}"
 IMAGES_LIST="${IMAGES_LIST:-images.txt}"
+BUNDLES_DIR="${BUNDLES_DIR:-${SCRIPT_DIR}/bundles}"
+SKIP_BUNDLES="${SKIP_BUNDLES:-0}"
 DEPLOY_DIR="${SCRIPT_DIR}/deploy"
 ENV_FILE="${DEPLOY_DIR}/.env"
 ENV_EXAMPLE="${DEPLOY_DIR}/.env.example"
@@ -69,6 +72,19 @@ get_env_val() {
   local file="$1"
   local key="$2"
   grep -E "^${key}=" "${file}" 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d '\r' || true
+}
+
+file_sha256() {
+  local target="$1"
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "${target}" | awk '{print tolower($1)}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "${target}" | awk '{print tolower($1)}'
+  elif command -v openssl >/dev/null 2>&1; then
+    openssl dgst -sha256 "${target}" | awk '{print tolower($NF)}'
+  else
+    printf ''
+  fi
 }
 
 # ── 1. 环境检查 ────────────────────────────────────────────────
@@ -217,19 +233,284 @@ if ! compose_stack "04-core" up -d --no-build --wait; then
   die "04-core 启动失败。若提示端口 ${FINAL_PORT} 被占用，可换端口重试：PORT=<空闲端口> bash install.sh"
 fi
 
-# ── 6. 最终就绪探针 ─────────────────────────────────────────────
+# ── 6. 最终就绪探针与随包扩展一体包自动上架 ───────────────────────
 say "==> [6/6] 验证核心服务健康状态"
-READY=0
-for _ in $(seq 1 30); do
-  if compose_stack "04-core" exec -T platform python3 -c \
-      "import urllib.request; r=urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3); assert r.status==200" \
-      >/dev/null 2>&1; then
-    READY=1
-    break
+wait_platform_healthy() {
+  local ok=0
+  local _i
+  for _i in $(seq 1 30); do
+    if compose_stack "04-core" exec -T platform python3 -c \
+        "import urllib.request; r=urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3); assert r.status==200" \
+        >/dev/null 2>&1; then
+      ok=1
+      break
+    fi
+    sleep 2
+  done
+  [ "${ok}" = "1" ]
+}
+
+wait_platform_healthy || die "platform /healthz 未就绪，请检查日志：docker compose -p ${PROJECT_NAME} -f deploy/stacks/04-core/compose.yml --env-file deploy/.env logs --tail=80"
+
+BUNDLE_FILES=()
+if [ -d "${BUNDLES_DIR}" ]; then
+  for _b_cand in "${BUNDLES_DIR}"/*.tgz; do
+    [ -f "${_b_cand}" ] || continue
+    BUNDLE_FILES+=("${_b_cand}")
+  done
+fi
+
+if [ "${#BUNDLE_FILES[@]}" -gt 0 ]; then
+  if [ "${SKIP_BUNDLES}" = "1" ]; then
+    say "    检测到 ${#BUNDLE_FILES[@]} 个随包扩展一体包，已按 SKIP_BUNDLES=1 跳过自动上架"
+  else
+    say "==> [6.1] 自动检验并幂等上架随包扩展一体包 (共 ${#BUNDLE_FILES[@]} 个)"
+    read -r -d '' BUNDLE_PUBLISH_PY <<'PY' || true
+# __DSH_BUNDLE_PUBLISH_BEGIN__
+import asyncio
+import base64
+import hashlib
+import os
+import sys
+import time
+import urllib.parse
+
+if not os.environ.get("DATABASE_URL"):
+    _dsn = os.environ["DSH_PLATFORM_DB_DSN"]
+    _pw = urllib.parse.quote(os.environ["DSH_PLATFORM_DB_PASSWORD"], safe="")
+    os.environ["DATABASE_URL"] = _dsn.replace("platform@", f"platform:{_pw}@", 1)
+
+import httpx
+from fastapi import FastAPI
+import app.main as main_mod
+from app.catalog import (
+    extract_native_presets_from_tgz,
+    extract_tgz_manifest,
+    normalize_plugin_tgz_for_intranet,
+    register_catalog_routes,
+    split_tgz_frontend_and_service,
+    unpublish_from_registry,
+)
+
+
+def _fail(msg: str) -> "NoReturn":
+    sys.stderr.write(f"{msg}\n")
+    sys.exit(1)
+
+
+bundle_file = sys.argv[1]
+init_vis = (sys.argv[2] if len(sys.argv) > 2 else "").strip()
+raw_bytes = sys.stdin.buffer.read()
+if not raw_bytes:
+    _fail(f"{bundle_file} 内容为空")
+
+try:
+    manifest = extract_tgz_manifest(raw_bytes)
+    pkg = str(manifest.get("name") or "").strip()
+    version = str(manifest.get("version") or "").strip()
+    dsh = manifest.get("dsh") if isinstance(manifest.get("dsh"), dict) else {}
+    frontend_data, service_tar, be_cfg = split_tgz_frontend_and_service(raw_bytes, pkg, dsh)
+    norm_frontend, norm_manifest, _ = normalize_plugin_tgz_for_intranet(frontend_data, dict(manifest))
+    native_presets = extract_native_presets_from_tgz(norm_frontend, norm_manifest)
+except Exception as exc:
+    _fail(f"解析扩展包 {bundle_file} 失败: {exc}")
+
+expected_sha256 = hashlib.sha256(norm_frontend).hexdigest()
+expected_integrity = "sha512-" + base64.b64encode(hashlib.sha512(norm_frontend).digest()).decode("ascii")
+
+main_mod.audit_store.ensure()
+main_mod.egress_store.ensure()
+main_mod.service_store.ensure()
+main_mod.catalog_store.ensure()
+
+reg = os.environ.get("DSH_NPM_REGISTRY", "http://verdaccio:4873").rstrip("/")
+quoted_pkg = urllib.parse.quote(pkg, safe="@/")
+existing = main_mod.catalog_store.get_item(pkg)
+
+reg_has_same = False
+reg_has_diff_same_ver = False
+try:
+    r_doc = httpx.get(f"{reg}/{quoted_pkg}", timeout=5.0)
+    if r_doc.status_code == 200:
+        v_meta = ((r_doc.json().get("versions") or {}).get(version)) or {}
+        if v_meta:
+            dist_int = str((v_meta.get("dist") or {}).get("integrity") or "")
+            if dist_int == expected_integrity:
+                reg_has_same = True
+            else:
+                reg_has_diff_same_ver = True
+except httpx.HTTPError:
+    pass
+
+svc_ready = True
+if service_tar is not None:
+    svc_info = main_mod.service_store.get(be_cfg["service_name"])
+    svc_ready = False
+    if svc_info and svc_info.get("url"):
+        try:
+            hr = httpx.get(f"{svc_info['url'].rstrip('/')}{be_cfg['healthz']}", timeout=3.0)
+            svc_ready = hr.status_code == 200
+        except httpx.HTTPError:
+            svc_ready = False
+
+presets_ready = True
+for np in native_presets:
+    pid = str(np.get("presetId") or "").strip()
+    if pid and main_mod.catalog_store.get_item(f"preset-{pid}") is None:
+        presets_ready = False
+        break
+
+if (
+    existing is not None
+    and existing.get("version") == version
+    and str((existing.get("spec") or {}).get("tarballSha256") or "") == expected_sha256
+    and reg_has_same
+    and svc_ready
+    and presets_ready
+):
+    cat = existing.get("category") or "app"
+    print(f"DSH_BUNDLE_RESULT|skipped|{pkg}|{version}||{cat}|{expected_sha256[:12]}", flush=True)
+    sys.exit(0)
+
+if service_tar is not None:
+    g_url = (
+        os.environ.get("DSH_GUARDIAN_URL")
+        or os.environ.get("DSH_RUNNER_URL")
+        or "http://hub:8091"
+    ).rstrip("/")
+    pf_tok = main_mod.SERVICE_TOKEN
+    g_ok = False
+    for _ in range(30):
+        try:
+            gr = httpx.get(
+                f"{g_url}/apps/status",
+                headers={"Authorization": f"Bearer {pf_tok}"},
+                timeout=2.0,
+            )
+            if gr.status_code == 200:
+                g_ok = True
+                break
+        except httpx.HTTPError:
+            pass
+        time.sleep(1.0)
+    if not g_ok:
+        _fail(f"等待容器编排守护服务 ({g_url}) 就绪超时")
+
+replaced_same_ver = False
+if reg_has_diff_same_ver:
+    ok_unpub, _, unpub_msg = unpublish_from_registry(pkg, reg, version=version)
+    if not ok_unpub:
+        _fail(f"清理同版本旧包失败 ({pkg}@{version}): {unpub_msg}")
+    replaced_same_ver = True
+
+cli_app = FastAPI()
+register_catalog_routes(
+    cli_app,
+    "",
+    catalog=main_mod.catalog_store,
+    egress=main_mod.egress_store,
+    services=main_mod.service_store,
+    audit=main_mod.audit_store,
+    identify=lambda _req: ("system", "browser"),
+    roles_of=lambda _u: {"platform-admin"},
+    service_token=main_mod.SERVICE_TOKEN,
+    gateway_url_fn=lambda: main_mod._LITELLM,
+    master_key=main_mod._LITELLM_KEY,
+    default_model_fn=main_mod._default_chat_model_id,
+)
+
+req_url = "/api/admin/catalog"
+if existing is None and init_vis:
+    req_url = f"/api/admin/catalog?visibility_mode={urllib.parse.quote(init_vis, safe='')}"
+
+
+async def _do_publish():
+    transport = httpx.ASGITransport(app=cli_app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://internal.local", timeout=180.0) as client:
+        return await client.post(
+            req_url,
+            content=raw_bytes,
+            headers={"Content-Type": "application/gzip"},
+        )
+
+
+resp = asyncio.run(_do_publish())
+if resp.status_code != 200:
+    try:
+        detail = resp.json().get("error") or resp.text[:300]
+    except Exception:
+        detail = resp.text[:300]
+    _fail(f"HTTP {resp.status_code}: {detail}")
+
+body = resp.json()
+prev_ver = str(existing.get("version") or "") if existing else ""
+if existing is None:
+    action = "installed"
+elif replaced_same_ver or prev_ver == version:
+    action = "refreshed"
+else:
+    action = "upgraded"
+out_pkg = str(body.get("name") or pkg)
+out_ver = str(body.get("version") or version)
+out_cat = str(body.get("category") or "app")
+print(f"DSH_BUNDLE_RESULT|{action}|{out_pkg}|{out_ver}|{prev_ver}|{out_cat}|{expected_sha256[:12]}", flush=True)
+# __DSH_BUNDLE_PUBLISH_END__
+PY
+
+    CHANGED_BUNDLES=0
+    SKIPPED_BUNDLES=0
+    for b_tgz in "${BUNDLE_FILES[@]}"; do
+      b_name="$(basename "${b_tgz}")"
+      if [ -f "${SCRIPT_DIR}/SHA256SUMS.txt" ]; then
+        expected_sum="$(awk -v rel="bundles/${b_name}" '$2 == rel {print tolower($1); exit}' "${SCRIPT_DIR}/SHA256SUMS.txt" | tr -d '\r' || true)"
+        if [ -n "${expected_sum}" ]; then
+          actual_sum="$(file_sha256 "${b_tgz}")"
+          if [ -n "${actual_sum}" ] && [ "${actual_sum}" != "${expected_sum}" ]; then
+            die "随包扩展一体包 bundles/${b_name} SHA256 校验失败（期望 ${expected_sum}，实际 ${actual_sum}）"
+          fi
+        fi
+      fi
+      say "    正在处理随包扩展一体包: ${b_name} ..."
+      if ! PUB_OUT="$(compose_stack "04-core" exec -T platform python3 -c "${BUNDLE_PUBLISH_PY}" "${b_name}" "${BUNDLE_VISIBILITY:-}" < "${b_tgz}" 2>&1)"; then
+        die "随包扩展一体包 ${b_name} 自动上架失败: ${PUB_OUT}"
+      fi
+      RES_LINE="$(printf '%s\n' "${PUB_OUT}" | grep '^DSH_BUNDLE_RESULT|' | tail -n 1 || true)"
+      if [ -z "${RES_LINE}" ]; then
+        die "随包扩展一体包 ${b_name} 未返回有效上架结果: ${PUB_OUT}"
+      fi
+      IFS='|' read -r _b_tag b_action b_pkg b_ver b_prev b_cat b_sha <<< "${RES_LINE}"
+      case "${b_action}" in
+        installed)
+          say "    -> [首次上架] ${b_pkg}@${b_ver} (分类: ${b_cat}, SHA256: ${b_sha})"
+          CHANGED_BUNDLES=$((CHANGED_BUNDLES + 1))
+          ;;
+        upgraded)
+          say "    -> [平滑升级] ${b_pkg}: ${b_prev} -> ${b_ver} (分类: ${b_cat}, 已保留现有人员授权)"
+          CHANGED_BUNDLES=$((CHANGED_BUNDLES + 1))
+          ;;
+        refreshed)
+          say "    -> [平滑更新] ${b_pkg}@${b_ver} (SHA256: ${b_sha}, 已保留现有人员授权)"
+          CHANGED_BUNDLES=$((CHANGED_BUNDLES + 1))
+          ;;
+        skipped)
+          say "    -> [已就绪/跳过] ${b_pkg}@${b_ver} (SHA256: ${b_sha} 一致，幂等跳过)"
+          SKIPPED_BUNDLES=$((SKIPPED_BUNDLES + 1))
+          ;;
+        *)
+          die "随包扩展一体包 ${b_name} 返回未知状态: ${RES_LINE}"
+          ;;
+      esac
+    done
+
+    if [ "${CHANGED_BUNDLES}" -gt 0 ]; then
+      compose_stack "04-core" restart platform >/dev/null
+      wait_platform_healthy || die "扩展一体包上架后 platform /healthz 复核未就绪"
+      say "    随包扩展一体包自动上架完成：新增/更新 ${CHANGED_BUNDLES} 个，幂等跳过 ${SKIPPED_BUNDLES} 个"
+    else
+      say "    随包扩展一体包核验完成：全部 ${SKIPPED_BUNDLES} 个均已是最新状态（幂等跳过）"
+    fi
   fi
-  sleep 2
-done
-[ "${READY}" = "1" ] || die "platform /healthz 未就绪，请检查日志：docker compose -p ${PROJECT_NAME} -f deploy/stacks/04-core/compose.yml --env-file deploy/.env logs --tail=80"
+fi
 
 CONTAINER_TIME="$(compose_stack "04-core" exec -T platform date '+%Y-%m-%d %H:%M:%S %Z' 2>/dev/null || echo '未知')"
 

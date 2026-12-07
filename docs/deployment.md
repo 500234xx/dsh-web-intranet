@@ -46,6 +46,22 @@ cp .env.example .env && chmod 600 .env
 ./dshctl.sh import ./backups/dsh-backup-20261203.tar.gz
 ```
 
+### 内网全量离线部署包构建与随包应用静默上架（`build-offline.sh` / `install.sh`）
+
+```bash
+# 1. 在构建机一键封装 linux/amd64 单平台离线整包（未显式设 INSTANCE_IMAGE 时自动从 deploy/.env.example 提取 DSH_INSTANCE_IMAGE 单一事实源）
+#    可选通过 EXTRA_BUNDLES_DIR 附带已打包的标准业务应用/插件一体包（.tgz），自动归入 bundles/ 并写入 SHA256SUMS.txt
+EXTRA_BUNDLES_DIR=./dist-bundles bash deploy/build-offline.sh
+
+# 2. 目标内网服务器解压并一键安装 / 平滑升级
+tar -xf dsh-web-offline-3.0.0-amd64.tar
+cd dsh-web-offline-3.0.0-amd64
+PORT=31081 PUBLIC_ORIGIN=http://<ELB_VIP>:31081 bash install.sh
+```
+
+- **实例镜像标签同源防漂移**：`deploy/build-offline.sh`、`deploy/offline-export.sh` 与 `deploy/build-offline.ps1` 均从 `deploy/.env.example` 动态提取 `DSH_INSTANCE_IMAGE`（当前 `dsh-web-instance:0.2.2-rc.2`，支持环境变量 `INSTANCE_IMAGE` 显式覆盖并同步模板），确保 `install.sh` 阶段 `[5.4] market-sync` 与 `hub` 实例拉起零标签错位。
+- **随包 `.tgz` 静默自动上架与 100% 升级幂等**：当离线包 `bundles/*.tgz` 存在扩展一体包且未设置 `SKIP_BUNDLES=1` 时，`install.sh` 在 `[6/6]` `platform /healthz` 就绪后自动校验 `SHA256SUMS.txt`，并在 `platform` 容器内调用同源发布管线完成 Verdaccio 推送、全栈托管容器（`dsh-app-*`）部署及随包数字员工合入（不放宽外部 `/api/admin/catalog` 浏览器会话鉴权边界）；重跑或平滑升级时若 `tarballSha256` 一致且后端健康则自动跳过，版本更新时完整保留已配置的人员授权范围。
+
 ---
 
 ## 二、`5 × 16C/32G (x86_64)` + `2TB` 云块盘生产集群标准落位方案
