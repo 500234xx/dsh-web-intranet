@@ -90,7 +90,7 @@ if ($SkipBuild) {
             throw "镜像 $img 不存在，请去掉 -SkipBuild 重跑。"
         }
     }
-    Write-Host "    已跳过构建（本地 9 个镜像全部存在）"
+    Write-Host "    已跳过构建（本地 $($AllImages.Count) 个镜像全部存在）"
 } else {
     foreach ($baseImg in @("postgres:16-alpine", "verdaccio/verdaccio:6")) {
         Write-Host "    -> pull $baseImg (linux/amd64)" -ForegroundColor DarkCyan
