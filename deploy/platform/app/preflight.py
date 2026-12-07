@@ -934,7 +934,7 @@ def _preflight_tgz_bundle(fname: str, raw_bytes: bytes, *, npm_registry_url: str
                     f"{rel}: 检测到硬编码根路径 `fetch('/api/...')`，在 JupyterHub `/user/<name>/` 子路径下将 404，请追加子路径前缀"
                 )
             if "documentPreviews" in txt and pkg_name != "@obstinate/dsh-univer-office":
-                pcheck_warns.append(f"{rel}: 检测到注册 `documentPreviews`，请确认未与 Univer 办公后缀（.docx/.xlsx/.pptx/.csv）冲突")
+                pcheck_warns.append(f"{rel}: 检测到注册 `documentPreviews`，请确认未与 Univer 在线编辑（.docx/.xlsx/.csv）及版式逐页预览（.pptx/.pdf/.ofd）后缀冲突")
     if pcheck_fails:
         checks.append({"id": "c4_pcheck", "title": "4. 槽位、路由与子路径防撞车 (P-CHECK)", "status": "fail", "detail": "；".join(pcheck_fails[:3])})
     else:

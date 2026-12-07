@@ -301,7 +301,7 @@ def test_open_gateway_dual_protocols_scoped_keys_failover_and_dsh_open_cli(monke
         public_origin="https://dsh.intranet.test",
         llm_gateway_url_fn=lambda: "http://model-gateway:4000/v1",
         primary_model_fn=lambda: "qwen-intranet",
-        model_tiers_snapshot_fn=lambda: {"tiers": [{"id": "dsh-default", "name": "渝电光明"}]},
+        model_tiers_snapshot_fn=lambda: {"tiers": [{"id": "dsh-default", "name": "深度思考"}]},
         automation_trigger_fn=fake_auto_trigger,
     )
 

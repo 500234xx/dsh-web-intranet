@@ -275,6 +275,13 @@ SEED = {
             "DUTY": "专责", "EMPLOY_NO": "CQ10013", "EMAIL": "linjing@cqxt.sgcc.local",
             "password": "Cqep.1234",
         },
+        {
+            "USER_ID": "u-zhengyuanbing", "LOGIN_NAME": "zhengyuanbing", "REAL_NAME": "郑元兵",
+            "USER_STATUS": "1", "BIZORG_ID": "o1", "BASE_ORG_ID": "o1",
+            "POSITION_NAME": "主任", "DUTY": "主任",
+            "COMPANY_NAME": "重庆公司", "DEPT_NAME": "数字化部",
+            "password": "Cqep.1234",
+        },
     ],
 }
 
@@ -751,12 +758,13 @@ def _build_soap_envelope(op: str, records: list) -> bytes:
                 org_list = [x.strip() for x in str(raw_orgs or "").split(",") if x.strip()]
             for oid in org_list:
                 fields.append(f"<BIZORG_ID>{_xml_esc(oid)}</BIZORG_ID>")
-            # 手册用户扩展属性 BASE_ORG_ID 经 <EXTENDS> 传递
-            if u.get("BASE_ORG_ID"):
-                fields.append(
-                    "<EXTENDS><KEY>BASE_ORG_ID</KEY>"
-                    f"<VALUE>{_xml_esc(u['BASE_ORG_ID'])}</VALUE></EXTENDS>"
-                )
+            # 手册用户扩展属性 BASE_ORG_ID 及自定义单位/部门文本经 <EXTENDS> 传递
+            for ext_k in ("BASE_ORG_ID", "COMPANY_NAME", "DEPT_NAME"):
+                if u.get(ext_k):
+                    fields.append(
+                        f"<EXTENDS><KEY>{ext_k}</KEY>"
+                        f"<VALUE>{_xml_esc(u[ext_k])}</VALUE></EXTENDS>"
+                    )
             parts.append("<UserList>" + "".join(fields) + "</UserList>")
     xml = (
         '<?xml version="1.0" encoding="UTF-8"?>'
@@ -982,37 +990,55 @@ async def admin_page(q: str = "", edit: str = "", org_edit: str = ""):
 
 @app.post("/admin/user/save", response_class=HTMLResponse)
 async def admin_user_save(
+    request: Request,
     login_name: str = Form(""),
     real_name: str = Form(""),
     employ_no: str = Form(""),
     position_name: str = Form(""),
     duty: str = Form(""),
+    company_name: str = Form(""),
+    dept_name: str = Form(""),
     bizorg_id: str = Form(""),
     extra_bizorg_id: str = Form(""),
     password: str = Form(""),
 ):
-    user = USERS.get(login_name) or {
+    clean_login = login_name.strip()
+    if not clean_login:
+        return JSONResponse({"error": "login_name required"}, status_code=400)
+    prev = USERS.get(clean_login)
+    user = dict(prev) if prev else {
         "USER_ID": "u-" + secrets.token_hex(4),
-        "LOGIN_NAME": login_name,
+        "LOGIN_NAME": clean_login,
     }
-    orgs_val = [x for x in (bizorg_id, extra_bizorg_id) if x]
+    orgs_val = [x for x in (bizorg_id.strip(), extra_bizorg_id.strip()) if x]
     if len(orgs_val) == 1:
         orgs_field = orgs_val[0]
+        base_org_field = orgs_val[0]
     elif len(orgs_val) > 1:
         orgs_field = list(dict.fromkeys(orgs_val))
+        base_org_field = orgs_val[0]
+    elif prev is not None:
+        orgs_field = prev.get("BIZORG_ID", "")
+        base_org_field = prev.get("BASE_ORG_ID", "")
     else:
         orgs_field = ""
+        base_org_field = ""
+    effective_pwd = password if password else (str(prev.get("password") or "Cqep.1234") if prev else "Cqep.1234")
     user.update({
-        "REAL_NAME": real_name,
+        "REAL_NAME": real_name.strip() or user.get("REAL_NAME", ""),
         "USER_STATUS": user.get("USER_STATUS") or "1",
         "BIZORG_ID": orgs_field,
-        "BASE_ORG_ID": bizorg_id,
-        "EMPLOY_NO": employ_no,
-        "POSITION_NAME": position_name,
-        "DUTY": duty,
-        "password": password or "Cqep.1234",
+        "BASE_ORG_ID": base_org_field,
+        "EMPLOY_NO": employ_no.strip() if employ_no.strip() else user.get("EMPLOY_NO", ""),
+        "POSITION_NAME": position_name.strip() if position_name.strip() else user.get("POSITION_NAME", ""),
+        "DUTY": duty.strip() if duty.strip() else user.get("DUTY", ""),
+        "password": effective_pwd,
     })
-    USERS[login_name] = user
+    if company_name.strip():
+        user["COMPANY_NAME"] = company_name.strip()
+    if dept_name.strip():
+        user["DEPT_NAME"] = dept_name.strip()
+    USERS[clean_login] = user
     await _push(
         "syncUser",
         [
@@ -1020,6 +1046,9 @@ async def admin_user_save(
             | {"UPDATE_DATE": _now(), "IS_DELETED": "0"}
         ],
     )
+    accept = (request.headers.get("accept") or "").lower()
+    if "application/json" in accept and "text/html" not in accept:
+        return JSONResponse({"ok": True, "login_name": clean_login, "user_id": user["USER_ID"]})
     return RedirectResponse("/admin", status_code=303)
 
 

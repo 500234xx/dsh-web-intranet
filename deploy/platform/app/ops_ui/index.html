@@ -5,7 +5,7 @@
   <meta name="google" content="notranslate">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>渝电小信 · 运营管理台</title>
-  <link rel="icon" type="image/png" href="ops-assets/brand-logo.png">
+  <link rel="icon" type="image/png" href="ops-assets/brand-logo.png?v=20261207e">
   <script id="dsh-compat-shim">
     (function () {
       if (!Object.hasOwn) {
@@ -60,14 +60,28 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="ops-assets/qingheng.css?v=20261207d">
-  <link rel="stylesheet" href="ops-assets/ops.css?v=20261207d">
+  <link rel="stylesheet" href="ops-assets/qingheng.css?v=20261207e">
+  <link rel="stylesheet" href="ops-assets/ops.css?v=20261207e">
 </head>
 <body class="q-root" data-theme="light">
+  <script id="ops-early-theme">
+    (function () {
+      try {
+        var saved = localStorage.getItem('dsh.ops.theme') || localStorage.getItem('dsh-theme') || '';
+        var t = saved === 'dark' || saved === 'light'
+          ? saved
+          : (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+        document.documentElement.setAttribute('data-theme', t);
+        document.documentElement.setAttribute('data-q-theme', t);
+        document.body.setAttribute('data-theme', t);
+        document.body.setAttribute('data-q-theme', t);
+      } catch (e) {}
+    })();
+  </script>
   <div class="ops-shell">
     <aside class="ops-sidebar" aria-label="运营管理导航">
       <div class="ops-brand">
-        <img class="ops-brand__logo" src="ops-assets/brand-logo.png" width="32" height="32" alt="渝电小信">
+        <img class="ops-brand__logo" id="ops-brand-logo" src="ops-assets/brand-logo.png?v=20261207e" width="32" height="32" alt="渝电小信">
         <div class="ops-brand__meta">
           <div class="ops-brand__name" id="ops-brand-name">渝电小信</div>
           <div class="ops-brand__sub">运营管理台</div>
@@ -106,6 +120,7 @@
         <h1 class="ops-topbar__title" id="ops-page-title">数据看板</h1>
         <div class="ops-topbar__right">
           <div class="ops-topbar__tools" id="ops-topbar-tools"></div>
+          <button type="button" class="q-btn q-btn--ghost q-btn--sm" id="ops-btn-theme-toggle" data-testid="ops-theme-toggle" title="切换浅色 / 深色外观">深色</button>
           <button type="button" class="q-btn q-btn--ghost q-btn--sm" id="ops-btn-sys-settings" title="配置全站顶栏公告、品牌名称与资料库配额">公告与设置</button>
           <button type="button" class="ops-health-pill" data-tone="ok" id="ops-global-health-pill" title="点击查看底层组件探测详情">
             <i class="q-status__dot"></i>
@@ -124,6 +139,6 @@
     <div class="q-toast-stack" id="ops-toast-stack" role="status" aria-live="polite"></div>
   </div>
 
-  <script type="module" src="ops-assets/core.js?v=20261207d"></script>
+  <script type="module" src="ops-assets/core.js?v=20261207e"></script>
 </body>
 </html>

@@ -92,12 +92,20 @@ export function inferThinkingDialect(modelName) {
   return 'none';
 }
 
+export function normalizeModelApiBase(rawUrl) {
+  let clean = String(rawUrl || '').trim().replace(/\/+$/, '');
+  for (const suffix of ['/chat/completions', '/models']) {
+    if (clean.endsWith(suffix)) {
+      clean = clean.slice(0, -suffix.length).replace(/\/+$/, '');
+    }
+  }
+  return clean;
+}
+
 function previewCompletionsEndpoint(rawUrl) {
-  const s = String(rawUrl || '').trim().replace(/\/+$/, '');
+  const s = normalizeModelApiBase(rawUrl);
   if (!s) return '将沿用平台默认模型网关上游地址';
-  if (s.endsWith('/chat/completions')) return s;
-  if (/\/v\d+$/i.test(s)) return `${s}/chat/completions`;
-  return `${s}/v1/chat/completions`;
+  return `${s}/chat/completions`;
 }
 
 function slugifyPoolId(modelName, existingIds) {
@@ -165,6 +173,7 @@ export async function renderModels(view, toolsEl) {
                 class="q-input"
                 name="endpoint_url"
                 id="modal-ep-input"
+                data-base-input="m-base"
                 value="${esc(initUrl)}"
                 placeholder="${esc(activePreset.placeholder)}"
               />
@@ -419,27 +428,33 @@ export async function renderModels(view, toolsEl) {
                 api_key: apiKey,
                 headers,
                 ...(seedNode?.id ? { model_id: seedNode.id } : {}),
+                ...(cloneFromNode?.id ? { clone_from_id: cloneFromNode.id } : {}),
               },
             });
             discoverBtn.disabled = false;
             discoverBtn.textContent = '连接并获取模型列表';
 
             if (!r.ok) {
-              discoverSlot.innerHTML = `<div class="q-notice" data-tone="danger">${esc(r.error || '获取模型列表失败，可在下方手动输入模型名')}</div>`;
+              discoverSlot.innerHTML = `<div class="q-notice" data-tone="danger"><div>${esc(r.error || '获取模型列表失败，可在下方手动输入模型名')}</div></div>`;
               return;
             }
             const data = r.data || {};
+            const resolvedBase = String(data.resolved_base_url || data.normalized_base_url || '').trim();
+            if (resolvedBase && epInput) {
+              epInput.value = resolvedBase;
+              syncEpPreview();
+            }
             const list = Array.isArray(data.models) ? data.models : [];
             if (!list.length) {
-              discoverSlot.innerHTML = `<div class="q-notice">已连通上游（耗时 ${esc(data.ms)} ms），但未返回模型列表，请在下方手动输入模型名。</div>`;
+              discoverSlot.innerHTML = `<div class="q-notice"><div>已连通上游（耗时 ${esc(data.ms)} ms），但未返回模型列表，请在下方手动输入模型名。</div></div>`;
               return;
             }
             discoveredModels = list;
             checkedModels.clear();
-            const curEpNorm = baseUrl.replace(/\/+$/, '');
+            const curEpNorm = normalizeModelApiBase(epInput?.value || baseUrl);
             const alreadyUpstreams = new Set(
               currentPool
-                .filter((p) => String(p.endpoint_url || p.base_url || '').replace(/\/+$/, '') === curEpNorm)
+                .filter((p) => normalizeModelApiBase(p.endpoint_url || p.base_url || '') === curEpNorm)
                 .map((p) => p.upstream),
             );
             const firstNew = list.find((m) => !alreadyUpstreams.has(m));
@@ -455,7 +470,7 @@ export async function renderModels(view, toolsEl) {
           ev.preventDefault();
           const submitBtn = form.querySelector('#pool-submit-btn');
           const fd = new FormData(form);
-          const endpointUrl = String(fd.get('endpoint_url') || '').trim();
+          const endpointUrl = normalizeModelApiBase(fd.get('endpoint_url') || '');
           const rawKey = String(fd.get('api_key') || '').trim();
           const weight = Math.max(1, Math.min(100, Number.parseInt(String(fd.get('weight') || '10'), 10) || 10));
           const dialectSel = String(fd.get('thinking_dialect') || 'auto').trim();
@@ -503,6 +518,7 @@ export async function renderModels(view, toolsEl) {
 
           if (submitBtn) submitBtn.disabled = true;
           const usedIds = new Set(existingPoolIds);
+          const cloneFromId = cloneFromNode?.id ? String(cloneFromNode.id) : '';
           const batchItems = wantedUpstreams.map((upName) => {
             const genId = slugifyPoolId(upName, usedIds);
             usedIds.add(genId);
@@ -514,6 +530,7 @@ export async function renderModels(view, toolsEl) {
               weight,
               thinking_dialect: dialectSel === 'auto' ? inferThinkingDialect(upName) : dialectSel,
               headers,
+              ...(cloneFromId ? { clone_from_id: cloneFromId } : {}),
             };
             if (rawKey) item.api_key = rawKey;
             return item;
@@ -537,7 +554,10 @@ export async function renderModels(view, toolsEl) {
 
           const batchRes = await api('/admin/model-pool', {
             method: 'POST',
-            body: { models: batchItems },
+            body: {
+              ...(cloneFromId ? { clone_from_id: cloneFromId } : {}),
+              models: batchItems,
+            },
           });
           if (batchRes.ok) {
             closeModal();
@@ -593,13 +613,17 @@ export async function renderModels(view, toolsEl) {
   const autoThinkingUpgrade = Boolean(md.auto_thinking_upgrade);
   const pool = md.pool || [];
   currentPool = pool;
-  const tiers = Array.isArray(md.tiers) && md.tiers.length
-    ? md.tiers
-    : [
-        { id: 'dsh-fast', name: '极速对话池', fallbackTier: 'dsh-default' },
-        { id: 'dsh-default', name: '深度思考池' },
-        { id: 'dsh-vl', name: '视觉理解池', fallbackTier: 'dsh-default' },
-      ];
+  const builtinTiers = [
+    { id: 'dsh-fast', name: '极速对话池', fallbackTier: 'dsh-default' },
+    { id: 'dsh-default', name: '深度思考池' },
+    { id: 'dsh-vl', name: '视觉理解池', fallbackTier: 'dsh-default' },
+  ];
+  const rawTiers = Array.isArray(md.tiers) ? md.tiers.filter((t) => t && t.id) : [];
+  const seenTierIds = new Set(rawTiers.map((t) => t.id));
+  const tiers = [
+    ...rawTiers,
+    ...builtinTiers.filter((bt) => !seenTierIds.has(bt.id)),
+  ];
   existingPoolIds = new Set(pool.map((p) => p.id));
   const explicitRoutes = md.pool_routes || {};
   const effectiveRoutes = md.effective_routes || {};
@@ -655,7 +679,7 @@ export async function renderModels(view, toolsEl) {
           <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="btn-probe-primary">拨测默认对话池</button>
         </div>
 
-        <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;align-items:stretch;" class="ops-tier-grid">
+        <div class="ops-tier-grid">
           ${tiers
             .map((t) => {
               const tid = t.id;
@@ -827,7 +851,7 @@ export async function renderModels(view, toolsEl) {
                       </td>
                       <td style="max-width:210px;word-break:break-all;"><code>${esc(p.upstream)}</code></td>
                       <td style="min-width:190px;">
-                        <div class="q-subtle" style="font-family:var(--q-font-mono);font-size:12px;">${esc(epText || '默认网关上游')}</div>
+                        <div class="q-subtle" style="font-family:var(--q-font-mono);font-size:12px;" data-node-ep-text="${esc(p.id)}">${esc(epText || '默认网关上游')}</div>
                         ${authBadges.length ? `<div class="q-subtle" style="font-size:11.5px;">鉴权：${esc(authBadges.join(' · '))}</div>` : ''}
                       </td>
                       <td class="q-nowrap"><span class="q-tag">${esc(DIALECT_LABELS[dialectKey] || dialectKey)}</span></td>
@@ -998,14 +1022,14 @@ export async function renderModels(view, toolsEl) {
   const runProbeTier = async (tierId, triggerBtn, labelText = tierId) => {
     if (triggerBtn) triggerBtn.disabled = true;
     const slot = view.querySelector('#probe-result-slot');
-    slot.innerHTML = `<div class="q-notice">正在拨测 <b>${esc(labelText)}</b> 连通性与首字耗时…</div>`;
+    slot.innerHTML = `<div class="q-notice"><div>正在拨测 <b>${esc(labelText)}</b> 连通性与首字耗时…</div></div>`;
     const r = await api(`/admin/model-test/${encodeURIComponent(tierId)}`, { noCache: true });
     if (triggerBtn) triggerBtn.disabled = false;
     const d = r.data || {};
     if (r.ok && d.ok) {
-      slot.innerHTML = `<div class="q-notice" style="color:var(--q-brand-text);">${CHECK_SVG}<b>${esc(labelText)}</b> 拨测通过（耗时 ${esc(d.ms)} ms · 命中模型 ${esc(d.upstream)}）：${esc(d.snippet || 'ok')}</div>`;
+      slot.innerHTML = `<div class="q-notice" style="color:var(--q-brand-text);"><div>${CHECK_SVG}<b>${esc(labelText)}</b> 拨测通过（耗时 ${esc(d.ms)} ms · 命中模型 ${esc(d.upstream)}）：${esc(d.snippet || 'ok')}</div></div>`;
     } else {
-      slot.innerHTML = `<div class="q-notice" data-tone="danger"><b>${esc(labelText)}</b> 拨测异常：${esc(d.error || r.error || '上游无响应')}</div>`;
+      slot.innerHTML = `<div class="q-notice" data-tone="danger"><div><b>${esc(labelText)}</b> 拨测异常：${esc(d.error || r.error || '上游无响应')}</div></div>`;
     }
   };
 
@@ -1046,9 +1070,9 @@ export async function renderModels(view, toolsEl) {
       btn.disabled = false;
       const pd = pr.data || {};
       if (pr.ok && pd.ok) {
-        slot.innerHTML = `<div class="q-notice" style="color:var(--q-brand-text);">${CHECK_SVG}独立决策服务连通正常（HTTP ${esc(pd.status_code)} · ${esc(pd.ms)} ms）</div>`;
+        slot.innerHTML = `<div class="q-notice" style="color:var(--q-brand-text);"><div>${CHECK_SVG}独立决策服务连通正常（HTTP ${esc(pd.status_code)} · ${esc(pd.ms)} ms）</div></div>`;
       } else {
-        slot.innerHTML = `<div class="q-notice" data-tone="danger">独立决策服务不可达：${esc(pd.diagnosis_zh || pr.error || '连接失败')}</div>`;
+        slot.innerHTML = `<div class="q-notice" data-tone="danger"><div>独立决策服务不可达：${esc(pd.diagnosis_zh || pr.error || '连接失败')}</div></div>`;
       }
       return;
     }
@@ -1067,11 +1091,20 @@ export async function renderModels(view, toolsEl) {
         rowSlot.textContent = '测速中…';
         rowSlot.style.color = 'var(--q-text-2)';
       }
-      const r = await api(`/admin/model-test/${encodeURIComponent(nid)}`, { noCache: true });
+      const r = await api(`/admin/model-pool/${encodeURIComponent(nid)}/probe`, { method: 'POST', body: {} });
       btn.disabled = false;
       const d = r.data || {};
       if (!rowSlot) return;
       if (r.ok && d.ok) {
+        if (d.resolved_base_url) {
+          const itemObj = poolMap.get(nid);
+          if (itemObj) {
+            itemObj.endpoint_url = d.resolved_base_url;
+            itemObj.base_url = d.resolved_base_url;
+          }
+          const epCell = view.querySelector(`[data-node-ep-text="${nid}"]`);
+          if (epCell) epCell.textContent = d.resolved_base_url;
+        }
         rowSlot.innerHTML = `<span style="color:var(--q-brand-text);font-weight:600;">${CHECK_SVG}${esc(d.ms)} ms</span>`;
       } else {
         const errTxt = String(d.error || r.error || '连接失败');

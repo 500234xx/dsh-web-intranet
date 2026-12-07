@@ -163,7 +163,7 @@ def test_personal_sync_idempotency_prune_missing_and_rich_extraction(lib_env):
     docx_raw = _build_sample_docx_bytes("冬季用电安全专项通知", "二楼核心机房双路UPS巡检须每日签字留痕。")
     xlsx_raw = _build_sample_xlsx_bytes(
         "预算执行表",
-        [["项目名称", "年度预算万元"], ["渝电光明二期", "260"]],
+        [["项目名称", "年度预算万元"], ["渝电小信二期", "260"]],
     )
     items_batch_1 = [
         {
@@ -185,7 +185,7 @@ def test_personal_sync_idempotency_prune_missing_and_rich_extraction(lib_env):
             "title": "立项参数配置.json",
             "ext": ".json",
             "size_bytes": 68,
-            "content_text": '{"project": "渝电光明", "budget_wan": 128}',
+            "content_text": '{"project": "渝电小信", "budget_wan": 128}',
         },
         {
             "rel_path": "技术方案与架构专员/工单审批流.drawio",
@@ -236,7 +236,7 @@ def test_personal_sync_idempotency_prune_missing_and_rich_extraction(lib_env):
 
     for query, expected_rel in [
         ("双路UPS巡检", "公文拟稿专员/用电安全通知.docx"),
-        ("渝电光明二期", "数据分析与图表专家/预算跟踪表.xlsx"),
+        ("渝电小信二期", "数据分析与图表专家/预算跟踪表.xlsx"),
         ("budget_wan", "个人上传与笔记/立项参数配置.json"),
         ("跨处室联调会签节点", "技术方案与架构专员/工单审批流.drawio"),
         ("主备路由切换正常", "重点专项/2026迎峰度冬/现场踏勘纪要.md"),

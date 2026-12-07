@@ -686,7 +686,7 @@ BUILTIN_DIGITAL_EMPLOYEES = [
         "item": "preset-cordis",
         "preset_id": "cordis",
         "title": "DSH 扩展开发助手",
-        "description": "按需开启的去联网版原生扩展研发助手：内置官方 DSH Cordis 插件/槽位研发文档库与渝电小信内网定制规范双知识库，辅助编写技能、工作台插件与业务应用并通过 7 项离线兼容性测试。",
+        "description": "按需开启的去联网版原生扩展研发助手：内置官方 DSH 工作台插件/槽位研发文档库与渝电小信内网定制规范双知识库，辅助编写技能、工作台插件与业务应用并通过 7 项离线兼容性测试后上架至「运营管理台 → 运营管控 → 能力目录与上架审批」。",
         "version": "3.1.0",
         "default_enabled": False,
         "spec": {

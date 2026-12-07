@@ -246,7 +246,6 @@ export async function renderAudit(view, toolsEl) {
   ]);
   const catalogTitleMap = buildCatalogTitleMap((catRes.data && catRes.data.items) || []);
   const users = (uRes.data && uRes.data.users) || [];
-  const units = (uRes.data && uRes.data.units) || [];
   const runningUsers = new Set(
     ((instRes.data && instRes.data.instances) || [])
       .filter((it) => it.running)
@@ -258,14 +257,6 @@ export async function renderAudit(view, toolsEl) {
   const userNameMap = new Map(
     users.map((u) => [u.username, u.real_name ? `${u.real_name} (${u.username})` : u.username]),
   );
-  const unitUserSetMap = new Map();
-  for (const u of users) {
-    const un = String(u.unit_name || u.company_name || '').trim();
-    if (un) {
-      if (!unitUserSetMap.has(un)) unitUserSetMap.set(un, new Set());
-      unitUserSetMap.get(un).add(u.username);
-    }
-  }
 
   view.innerHTML = `
     <div class="ops-toolbar">
@@ -277,16 +268,12 @@ export async function renderAudit(view, toolsEl) {
     </div>
 
     <form id="aud-filter-form" class="ops-toolbar">
-      <div class="ops-filters">
-        <select class="q-input" name="unit_filter" style="width:190px;">
-          <option value="">全部所属单位</option>
-          ${units.map((un) => `<option value="${esc(un)}">${esc(un)}</option>`).join('')}
-        </select>
-        <select class="q-input" name="action" style="width:186px;">
+      <div class="ops-filters" style="flex:1 1 auto;">
+        <select class="q-input" name="action" id="aud-action-select" style="width:186px;${subTab === 'sessions' ? 'display:none;' : ''}">
           ${ACTION_FILTER_OPTIONS.map((opt) => `<option value="${esc(opt.value)}">${esc(opt.label)}</option>`).join('')}
         </select>
         <input class="q-input" name="actor" placeholder="按成员账号筛选…" style="width:156px;" />
-        <input class="q-input" name="q" placeholder="搜索提问摘要、网址或会话标识…" style="width:236px;" />
+        <input class="q-input" name="q" placeholder="搜索姓名、单位、部门、提问摘要、网址或会话标识（支持空格多词）…" style="flex:1 1 280px;max-width:440px;" />
         <button type="submit" class="q-btn q-btn--primary q-btn--md">查询</button>
         <button type="reset" class="q-btn q-btn--ghost q-btn--md" id="aud-reset-btn">重置</button>
       </div>
@@ -300,11 +287,11 @@ export async function renderAudit(view, toolsEl) {
     const fd = new FormData(form);
     const p = new URLSearchParams();
     for (const [k, v] of fd.entries()) {
-      if (k === 'unit_filter') continue;
+      if (k === 'action' && subTab === 'sessions') continue;
       if (String(v || '').trim()) p.set(k, String(v).trim());
     }
     p.set('limit', '100');
-    return { params: p, unitFilter: String(fd.get('unit_filter') || '').trim() };
+    return p;
   };
 
   if (toolsEl) {
@@ -315,15 +302,11 @@ export async function renderAudit(view, toolsEl) {
   const runQuery = async () => {
     const box = view.querySelector('#aud-results-box');
     if (!box) return;
-    const { params: p, unitFilter } = buildParams();
-    const allowedUnitUsers = unitFilter ? unitUserSetMap.get(unitFilter) || new Set() : null;
+    const p = buildParams();
 
     if (subTab === 'sessions') {
       const r = await api(`/admin/audit/sessions?${p.toString()}`);
-      let sessions = (r.data && r.data.sessions) || [];
-      if (allowedUnitUsers) {
-        sessions = sessions.filter((s) => allowedUnitUsers.has(s.actor));
-      }
+      const sessions = (r.data && r.data.sessions) || [];
       box.innerHTML = `
         <div class="q-table-wrap">
           <table class="q-table">
@@ -400,10 +383,7 @@ export async function renderAudit(view, toolsEl) {
     } else {
       p.set('category', 'default');
       const r = await api(`/admin/audit?${p.toString()}`);
-      let events = (r.data && r.data.events) || [];
-      if (allowedUnitUsers) {
-        events = events.filter((e) => allowedUnitUsers.has(e.actor));
-      }
+      const events = (r.data && r.data.events) || [];
       box.innerHTML = `
         <div class="q-table-wrap">
           <table class="q-table q-table--compact">
@@ -442,16 +422,19 @@ export async function renderAudit(view, toolsEl) {
     }
   };
 
+  const actionSel = view.querySelector('#aud-action-select');
   view.querySelector('#aud-tab-sess').onclick = () => {
     subTab = 'sessions';
     view.querySelector('#aud-tab-sess').setAttribute('aria-pressed', 'true');
     view.querySelector('#aud-tab-ev').setAttribute('aria-pressed', 'false');
+    if (actionSel) actionSel.style.display = 'none';
     void runQuery();
   };
   view.querySelector('#aud-tab-ev').onclick = () => {
     subTab = 'events';
     view.querySelector('#aud-tab-ev').setAttribute('aria-pressed', 'true');
     view.querySelector('#aud-tab-sess').setAttribute('aria-pressed', 'false');
+    if (actionSel) actionSel.style.display = '';
     void runQuery();
   };
   form.onsubmit = (e) => {
@@ -460,7 +443,7 @@ export async function renderAudit(view, toolsEl) {
   };
   view.querySelector('#aud-reset-btn').onclick = () => setTimeout(runQuery, 0);
   view.querySelector('#aud-export-csv').onclick = () => {
-    const { params: p } = buildParams();
+    const p = buildParams();
     window.open(`${BASE}/api/admin/audit/export.csv?${p.toString()}`, '_blank', 'noopener');
   };
 

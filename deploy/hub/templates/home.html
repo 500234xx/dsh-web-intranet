@@ -5,8 +5,8 @@
 <meta name="google" content="notranslate">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>渝电小信 · 个人工作台入口</title>
-<link rel="icon" type="image/png" href="/services/platform/ops-assets/brand-logo.png">
-<link rel="stylesheet" href="/services/platform/ops-assets/qingheng.css">
+<link rel="icon" type="image/png" href="/services/platform/ops-assets/brand-logo.png?v=20261207e">
+<link rel="stylesheet" href="/services/platform/ops-assets/qingheng.css?v=20261207e">
 <style>
   * { box-sizing: border-box; }
   body {
@@ -30,34 +30,52 @@
   h1 { font-size: 16px; font-weight: 600; margin: 0 0 8px; color: var(--q-text-1); }
   .desc { color: var(--q-text-2); font-size: 13px; margin: 0 0 22px; }
   .actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
-  .btn {
-    display: inline-flex; align-items: center; justify-content: center;
-    height: 36px; padding: 0 18px; border-radius: var(--q-r-md);
-    font-size: 13px; font-weight: 500; text-decoration: none;
-    border: 1px solid var(--q-line-strong); background: var(--q-surface-0); color: var(--q-text-1);
-  }
-  .btn:hover { background: var(--q-surface-1); }
-  .btn.primary { background: var(--q-brand); border-color: var(--q-brand); color: var(--q-brand-ink); }
-  .btn.primary:hover { background: var(--q-brand-hover); border-color: var(--q-brand-hover); }
 </style>
 </head>
 <body class="q-root" data-theme="light">
+<script>
+  (function () {
+    try {
+      var saved = localStorage.getItem('dsh.ops.theme') || localStorage.getItem('dsh-theme') || '';
+      var t = (saved === 'dark' || saved === 'light')
+        ? saved
+        : (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+      document.documentElement.setAttribute('data-theme', t);
+      document.body.setAttribute('data-theme', t);
+    } catch (e) {}
+  })();
+</script>
 <div class="card">
-  <div class="brand"><img src="/services/platform/ops-assets/brand-logo.png" width="28" height="28" alt=""><span id="pf-name">渝电小信</span></div>
+  <div class="brand"><img id="pf-logo" src="/services/platform/ops-assets/brand-logo.png?v=20261207e" width="28" height="28" alt="渝电小信"><span id="pf-name">渝电小信</span></div>
   {% if user %}
     <h1>欢迎回来，{{ user.name }}</h1>
     <p class="desc">点击下方按钮进入您的专属智能体工作台。</p>
     <div class="actions">
-      <a class="btn primary" href="/user/{{ user.name }}/">进入我的工作台</a>
-      <a class="btn" href="/hub/logout">退出登录</a>
+      <a class="q-btn q-btn--primary q-btn--md" href="/user/{{ user.name }}/">进入我的工作台</a>
+      <a class="q-btn q-btn--secondary q-btn--md" href="/hub/logout">退出登录</a>
     </div>
   {% else %}
     <h1>请先登录</h1>
     <p class="desc">使用统一权限认证账号登录个人工作台。</p>
     <div class="actions">
-      <a class="btn primary" href="/hub/login">前往统一登录</a>
+      <a class="q-btn q-btn--primary q-btn--md" href="/hub/login">前往统一登录</a>
     </div>
   {% endif %}
 </div>
+<script>
+  if (window.fetch) {
+    fetch('/services/platform/api/public/config', { cache: 'no-store' }).then(function (r) {
+      return r.ok ? r.json() : null;
+    }).then(function (d) {
+      if (!d || !d.config || !d.config.product_name) return;
+      var nm = d.config.product_name;
+      var pf = document.getElementById('pf-name');
+      if (pf) pf.textContent = nm;
+      var lg = document.getElementById('pf-logo');
+      if (lg) lg.alt = nm;
+      document.title = nm + ' · 个人工作台入口';
+    }).catch(function () {});
+  }
+</script>
 </body>
 </html>

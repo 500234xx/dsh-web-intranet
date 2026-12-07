@@ -1,4 +1,4 @@
-import { buildPanelSkeletonHtml } from '../core.js';
+import { buildPanelSkeletonHtml, syncSubTabHash } from '../core.js';
 import { renderCatalog } from './catalog.js';
 import { triggerPlatformBackupExport } from './external.js';
 import { renderUsers } from './users.js';
@@ -91,10 +91,19 @@ export async function renderFoundation(view, toolsEl, opts = {}) {
     }
   };
 
+  const initialSlug =
+    activeSection === 'mirrors'
+      ? 'mirrors'
+      : opts.tab === 'quotas'
+        ? 'quotas'
+        : 'users';
+  syncSubTabHash(`foundation/${initialSlug}`, { push: false });
+
   view.querySelectorAll('[data-fnd-sec]').forEach((b) => {
     b.onclick = () => {
       activeSection = b.getAttribute('data-fnd-sec') || 'users';
-      void mountActive({});
+      syncSubTabHash(`foundation/${activeSection}`, { push: true });
+      void mountActive(activeSection === 'users' ? { tab: 'list' } : {});
     };
   });
 

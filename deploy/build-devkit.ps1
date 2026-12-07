@@ -1,5 +1,5 @@
 ﻿<#
-    渝电光明（dsh-web-intranet）Windows x64 内网离线开发专用包 —— 构建脚本（在有外网的 Windows x64 构建机执行）
+    渝电小信（dsh-web-intranet）Windows x64 内网离线开发专用包 —— 构建脚本（在有外网的 Windows x64 构建机执行）
 
     内置内容：
       1. 完整项目源码（工作区当前最新代码，含 builtin_scripts、vendor-plugins、tests、tools、docs）

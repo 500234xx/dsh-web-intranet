@@ -889,7 +889,7 @@ LIBRARY_MCP_TOOLS = [
                 "query": {"type": "string", "description": "检索关键词或问题短语"},
                 "path_prefix": {
                     "type": "string",
-                    "description": "可选限定检索的文件夹相对路径前缀（如 数据分析与图表专家 或 2026电网迎峰度冬）",
+                    "description": "可选限定检索的文件夹相对路径前缀（如 通用助手 或 2026电网迎峰度冬）",
                 },
                 "limit": {"type": "integer", "description": "返回最大分块条数（默认 8）"},
             },
@@ -903,7 +903,7 @@ LIBRARY_MCP_TOOLS = [
             "type": "object",
             "properties": {
                 "doc_id": {"type": "string", "description": "检索结果返回的文档 ID（与 rel_path 二选一即可）"},
-                "rel_path": {"type": "string", "description": "个人资料库内的相对路径（如 公文拟稿专员/通知.docx）"},
+                "rel_path": {"type": "string", "description": "个人资料库内的相对路径（如 通用助手/通知.docx）"},
             },
         },
     },

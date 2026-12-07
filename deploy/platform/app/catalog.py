@@ -2561,7 +2561,7 @@ def register_catalog_routes(
             return _err(403, "instance token required")
         return catalog.list_instance_fulfillment(name)
 
-    # ---- 员工端：能力广场（数字员工 / 技能 / MCP） ----
+    # ---- 员工端：能力目录（数字员工 / 技能 / MCP） ----
     def user_catalog(request: Request):
         name, source = identify(request)
         if not name or source not in ("browser", "instance"):
@@ -3371,7 +3371,7 @@ def register_catalog_routes(
         return {"items": rows}
 
     async def admin_managed_app_logs(service_name: str, request: Request):
-        """管理员在 /ops「应用与能力中心」实时查看全栈一体包后端容器运行状态、探活延迟与最近日志。"""
+        """管理员在 /ops「运营管控 → 能力目录与上架审批」实时查看全栈一体包后端容器运行状态、探活延迟与最近日志。"""
         _, err = _admin(request)
         if err:
             return err

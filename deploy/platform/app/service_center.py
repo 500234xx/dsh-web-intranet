@@ -67,12 +67,12 @@ def build_extension_starter_kit_zip_bytes(product_name: str = "渝电小信") ->
             "本脚手架包提供 100% 遵循公网开放生态与内网断网自包含规范的三类标准扩展最小模板：\n\n"
             "1. `skill-demo/SKILL.md`：标准 Markdown 专业技能模板（零私有必填字段，外网社区技能可直接迁入）；\n"
             "2. `mcp-demo/mcp.json`：标准 Streamable-HTTP MCP 工具连接器配置模板；\n"
-            "3. `plugin-demo/`：标准 Cordis / DSH `.tgz` 工作台插件骨架（含 `package.json`、`cordis.patch.yml`、`host.js`、`lib/client.js`）；\n"
+            "3. `plugin-demo/`：标准 DSH `.tgz` 工作台插件骨架（含 `package.json`、`cordis.patch.yml`、`host.js`、`lib/client.js`）；\n"
             "4. `7项离线兼容性自检清单.md`：上架前必检的离线自包含与防撞车核对表。\n\n"
             "## 环境变量与接口调用约定（严禁硬编码 IP / 端口 / 密钥）\n\n"
             "- 在个人工作台或托管应用容器内调用底座开放能力网关时，统一读取环境变量 `DSH_OPEN_API_URL`（如 `${DSH_OPEN_API_URL}/doc/extract`）；\n"
             "- 在浏览器前端插件中请求同源网关接口时，统一使用相对路径（如 `/services/platform/api/open/v1/...`）；\n"
-            "- 插件打包命令：`cd plugin-demo && npm pack`，随后在运营管理台「应用与能力中心」执行兼容性预检并上架。\n"
+            "- 插件打包命令：`cd plugin-demo && npm pack`，随后在运营管理台「运营管控 → 能力目录与上架审批」执行兼容性预检并上架。\n"
         ),
         "skill-demo/SKILL.md": (
             "---\n"
@@ -106,7 +106,7 @@ def build_extension_starter_kit_zip_bytes(product_name: str = "渝电小信") ->
                 {
                     "name": "dsh-plugin-starter-demo",
                     "version": "0.1.0",
-                    "description": f"{prod} 标准 Cordis 工作台扩展插件最小示例",
+                    "description": f"{prod} 标准工作台扩展插件最小示例",
                     "main": "host.js",
                     "license": "MIT",
                     "files": ["host.js", "lib/", "cordis.patch.yml"],
@@ -117,7 +117,7 @@ def build_extension_starter_kit_zip_bytes(product_name: str = "渝电小信") ->
             + "\n"
         ),
         "plugin-demo/cordis.patch.yml": (
-            "# 标准 Cordis 增量挂载声明（仅使用 insert / disabled / 一对一替换，严禁修改宿主产物）\n"
+            "# 标准工作台插件增量挂载声明（仅使用 insert / disabled / 一对一替换，严禁修改宿主产物）\n"
             "plugins:\n"
             "  dsh-plugin-starter-demo: {}\n"
         ),
@@ -711,8 +711,12 @@ def register_service_center_routes(
         base_root = service_path if req_path.startswith(service_path) else ""
         openapi_url = f"{base_root}/api/open/v1/openapi.json"
         scalar_js_url = f"{base_root}/api-docs/assets/scalar.js"
-        favicon_url = f"{service_path}/ops-assets/brand-logo.png"
+        favicon_url = f"{service_path}/ops-assets/brand-logo.png?v=20261207e"
         prod_name = get_product_name(engine or registry.engine)
+        q_theme = (request.query_params.get("theme") or "").strip().lower()
+        forced_theme: Literal["dark", "light"] | None = (
+            "dark" if q_theme == "dark" else ("light" if q_theme == "light" else None)
+        )
 
         resp = get_scalar_api_reference(
             openapi_url=openapi_url,
@@ -720,6 +724,8 @@ def register_service_center_routes(
             scalar_favicon_url=favicon_url,
             title=f"{prod_name} · 服务中心（OpenAPI 3.1 接口手册与在线调试台）",
             layout=Layout.MODERN,
+            dark_mode=(True if forced_theme == "dark" else (False if forced_theme == "light" else None)),
+            force_dark_mode_state=forced_theme,
             default_open_all_tags=True,
             expand_all_model_sections=False,
             with_default_fonts=False,
@@ -727,7 +733,8 @@ def register_service_center_routes(
             show_developer_tools="never",
             agent=AgentScalarConfig(disabled=True),
             custom_css=(
-                ":root { --scalar-font: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif; "
+                ":root { --scalar-font: 'HarmonyOS Sans SC', 'PingFang SC', 'Microsoft YaHei UI', "
+                "'Microsoft YaHei', system-ui, -apple-system, BlinkMacSystemFont, sans-serif; "
                 "--scalar-color-accent: #006B5B; }\n"
                 "@media (max-width: 1366px) {\n"
                 "  :root { --refs-sidebar-width: 236px; --scalar-sidebar-width: 236px; }\n"
@@ -758,6 +765,19 @@ def register_service_center_routes(
             ),
         )
         html_str = resp.body.decode("utf-8", errors="replace")
+        theme_boot_js = (
+            "(function(cfg){try{"
+            "var qp=new URLSearchParams(window.location.search||'').get('theme');"
+            "var st=qp||localStorage.getItem('dsh.ops.theme')||localStorage.getItem('dsh-theme')||'';"
+            "var dark=(st==='dark')||(st!=='light'&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches);"
+            "if(cfg.darkMode===undefined)cfg.darkMode=dark;"
+            "localStorage.setItem('isDark',dark?'true':'false');"
+            "document.body.classList.toggle('dark-mode',dark);"
+            "document.body.classList.toggle('light-mode',!dark);"
+            "}catch(e){}return Scalar.createApiReference('#app',cfg);})("
+        )
+        if 'Scalar.createApiReference("#app", ' in html_str:
+            html_str = html_str.replace('Scalar.createApiReference("#app", ', theme_boot_js, 1)
         if "<head>" in html_str:
             html_str = html_str.replace("<head>", f"<head>\n{_CHROME88_COMPAT_SHIM}", 1)
         else:

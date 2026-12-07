@@ -123,7 +123,7 @@ def test_models_listed_in_dsh_settings():
     resp = dsh_api(s, ADMIN)
     assert resp.status_code == 200
     text = resp.text
-    # 唯一逻辑模型收敛（Platform 2.0）：员工实例仅下发单一逻辑模型 dsh-default（渝电光明），
+    # 逻辑模型池收敛：员工实例下发标准逻辑模型（如 dsh-default 深度思考），
     # 底层模型映射与主备切换由运营后台在网关侧统一管控
     assert "dsh-default" in text, f"模型列表里没有唯一逻辑模型 dsh-default: {text[:500]}"
 

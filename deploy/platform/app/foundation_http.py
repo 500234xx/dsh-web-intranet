@@ -40,6 +40,7 @@ from app.foundation import (
     get_product_name,
     get_user_brief,
     parse_announcement_config,
+    parse_raw_json_col,
 )
 from app.isc_soap import MAX_SOAP_BODY_BYTES, build_soap_response, parse_soap_request
 
@@ -50,6 +51,68 @@ def _parse_bool_flag(val) -> bool:
     if isinstance(val, bool):
         return val
     return str(val or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _resolve_idp_runtime_info() -> dict[str, str]:
+    """判定当前运行态认证源形态（local | mock_isc | isc），供 /ops 一步建号设密与准入闭环使用。"""
+    idp_raw = (os.environ.get("DSH_IDP") or identity.provider_name() or "local").strip().lower()
+    if idp_raw != "isc":
+        return {
+            "mode": "local",
+            "label": "平台本地账号认证",
+            "mock_isc_url": "",
+        }
+    mock_key = os.environ.get("DSH_MOCK_ISC_ADMIN_KEY", "").strip()
+    explicit_mock_url = os.environ.get("DSH_MOCK_ISC_URL", "").strip().rstrip("/")
+    candidates = [
+        os.environ.get(k, "").strip()
+        for k in (
+            "DSH_ISC_BASE",
+            "DSH_ISC_BASE_URL",
+            "DSH_ISC_PUBLIC_BASE",
+            "DSH_ISC_AUTHORIZE_URL",
+        )
+    ]
+    has_mock_endpoint = any(
+        "mock-isc" in c.lower() or ":9100" in c.lower() or ":32109" in c.lower()
+        for c in candidates
+        if c
+    )
+    if mock_key or explicit_mock_url or has_mock_endpoint:
+        resolved_url = explicit_mock_url
+        if not resolved_url:
+            for c in candidates:
+                if not c:
+                    continue
+                parsed = urllib.parse.urlsplit(c)
+                if parsed.scheme in ("http", "https") and parsed.netloc:
+                    if (
+                        "mock-isc" in parsed.netloc.lower()
+                        or ":9100" in parsed.netloc
+                        or ":32109" in parsed.netloc
+                    ):
+                        resolved_url = f"{parsed.scheme}://{parsed.netloc}"
+                        break
+        if not resolved_url:
+            for c in candidates[:2]:
+                if not c:
+                    continue
+                parsed = urllib.parse.urlsplit(c)
+                if parsed.scheme in ("http", "https") and parsed.netloc:
+                    resolved_url = f"{parsed.scheme}://{parsed.netloc}"
+                    break
+        if not resolved_url:
+            resolved_url = "http://mock-isc:9100"
+        return {
+            "mode": "mock_isc",
+            "label": "模拟 ISC 认证源（联调环境）",
+            "mock_isc_url": resolved_url.rstrip("/"),
+        }
+    return {
+        "mode": "isc",
+        "label": "国网 ISC 统一权限平台",
+        "mock_isc_url": "",
+    }
 
 
 def stop_and_kick_hub_user(
@@ -428,9 +491,24 @@ def register_foundation(
         if action_param:
             inc_actions = {action_param} if inc_actions is None else (set(inc_actions) & {action_param})
 
+        def _user_search_meta_map() -> dict[str, str]:
+            snap = directory_snapshot(engine)
+            meta: dict[str, str] = {}
+            for u in snap.get("users") or []:
+                un = str(u.get("username") or "").strip()
+                if un:
+                    meta[un] = (
+                        f"{un} {u.get('real_name') or ''} {u.get('employ_no') or ''}"
+                        f" {u.get('company_name') or ''} {u.get('dept') or ''} {u.get('dept_path') or ''}"
+                    ).lower()
+            return meta
+
+        q_terms = [t for t in q.lower().split() if t]
+        user_meta = _user_search_meta_map() if q_terms else {}
         org_actors = org_subtree_usernames(engine, org_id, include_disabled=True) if org_id else None
+        fetch_limit = max(limit, 500) if q_terms else limit
         events = audit.list(
-            limit,
+            fetch_limit,
             actor=actor,
             actors=org_actors,
             session_id=session_id,
@@ -438,11 +516,21 @@ def register_foundation(
             since=since,
             until=until,
             tool_filter=tool_filter,
-            q=q,
+            q="",
             order=order,
             actions=inc_actions,
             exclude_actions=exc_actions,
         )
+        if q_terms:
+            events = [
+                ev
+                for ev in events
+                if all(
+                    t
+                    in f"{user_meta.get(str(ev.get('actor') or ''), '')} {json.dumps(ev, ensure_ascii=False).lower()}"
+                    for t in q_terms
+                )
+            ]
         if (
             ai_calls is not None
             and category not in ("admin", "sync")
@@ -451,7 +539,7 @@ def register_foundation(
             and not tool_filter
             and (not action_param or action_param == "ai_call")
         ):
-            for ev in ai_calls(actor, limit):
+            for ev in ai_calls(actor, fetch_limit):
                 if actor and ev.get("actor") != actor:
                     continue
                 if org_actors is not None and ev.get("actor") not in org_actors:
@@ -460,14 +548,16 @@ def register_foundation(
                     continue
                 if until and str(ev.get("at") or "") > until:
                     continue
-                if q and q.lower() not in json.dumps(ev, ensure_ascii=False).lower():
-                    continue
+                if q_terms:
+                    hay = f"{user_meta.get(str(ev.get('actor') or ''), '')} {json.dumps(ev, ensure_ascii=False).lower()}"
+                    if not all(t in hay for t in q_terms):
+                        continue
                 events.append(ev)
             events.sort(
                 key=lambda e: _ts_key(e.get("at", "")),
                 reverse=(order.lower() != "asc"),
             )
-            events = events[:limit]
+        events = events[:limit]
         return events
 
     def get_audit(request: Request):
@@ -547,19 +637,38 @@ def register_foundation(
         except ValueError:
             limit = 60
         org_actors = org_subtree_usernames(engine, org_id, include_disabled=True) if org_id else None
-        return {
-            "sessions": audit.list_sessions(
-                actor=actor,
-                actors=org_actors,
-                preset_id=preset_id,
-                since=since,
-                until=until,
-                tool_filter=tool_filter,
-                action=action_param,
-                limit=limit,
-                q=q,
-            )
-        }
+        q_terms = [t for t in q.lower().split() if t]
+        sessions = audit.list_sessions(
+            actor=actor,
+            actors=org_actors,
+            preset_id=preset_id,
+            since=since,
+            until=until,
+            tool_filter=tool_filter,
+            action=action_param,
+            limit=max(limit, 200) if q_terms else limit,
+            q="",
+        )
+        if q_terms:
+            snap = directory_snapshot(engine)
+            user_meta = {
+                str(u.get("username") or "").strip(): (
+                    f"{u.get('username') or ''} {u.get('real_name') or ''} {u.get('employ_no') or ''}"
+                    f" {u.get('company_name') or ''} {u.get('dept') or ''} {u.get('dept_path') or ''}"
+                ).lower()
+                for u in (snap.get("users") or [])
+                if str(u.get("username") or "").strip()
+            }
+            sessions = [
+                s
+                for s in sessions
+                if all(
+                    t
+                    in f"{user_meta.get(str(s.get('actor') or ''), '')} {json.dumps(s, ensure_ascii=False).lower()}"
+                    for t in q_terms
+                )
+            ][:limit]
+        return {"sessions": sessions}
 
     async def post_idp_soap(request: Request):
         """国网 ISC WebServices 原生 SOAP 同步端点（isc_services_v1.0.wsdl）。"""
@@ -1066,7 +1175,7 @@ def register_foundation(
         return {"ok": True, "bizorg_id": oid, "bizorg_name": name}
 
     async def post_admin_manual_user(request: Request):
-        """管理员手动维护补充成员档案（如未在信通通讯录中的试点/协作账号），与门户自动同步互不覆盖。"""
+        """管理员手动维护补充成员档案与一步准入（平台库零口令留存；mock_isc/local 模式下直通认证源设密）。"""
         actor, err = _guard_admin(request)
         if err:
             return err
@@ -1077,73 +1186,243 @@ def register_foundation(
         if not isinstance(body, dict):
             return _json_error(400, "bad json")
 
-        login_name = str(body.get("login_name") or "").strip()[:200]
-        real_name = str(body.get("real_name") or "").strip()[:200]
-        if not login_name or not real_name:
-            return _json_error(400, "请填写 ISC 域账号与真实姓名")
-
-        from sqlalchemy import text as _sqla_text
-
-        uid = str(body.get("user_id") or "").strip()[:100]
-        if not uid:
-            with engine.connect() as conn:
-                old = conn.execute(
-                    _sqla_text(
-                        "SELECT user_id FROM isc_users WHERE login_name = :ln"
-                        " ORDER BY is_deleted ASC, update_date DESC LIMIT 1"
-                    ),
-                    {"ln": login_name},
-                ).first()
-                uid = str(old.user_id) if old and old.user_id else f"manual-{login_name}"
-
-        raw_orgs = body.get("bizorg_ids")
-        if isinstance(raw_orgs, list):
-            org_ids = [str(x or "").strip()[:100] for x in raw_orgs if str(x or "").strip()]
-        else:
-            single = str(body.get("bizorg_id") or "").strip()[:100]
-            org_ids = [x.strip() for x in single.split(",") if x.strip()] if single else []
-
-        unit_txt = str(body.get("unit_name") or body.get("company_name") or "").strip()[:190]
-        dept_txt = str(body.get("dept_name") or body.get("dept") or "").strip()[:190]
-        ts_now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        rec = {
-            "USER_ID": uid,
-            "LOGIN_NAME": login_name,
-            "REAL_NAME": real_name,
-            "USER_STATUS": "0" if str(body.get("user_status") or "1").strip() == "0" else "1",
-            "BIZORG_ID": org_ids if len(org_ids) > 1 else (org_ids[0] if org_ids else ""),
-            "BASE_ORG_ID": org_ids[0] if org_ids else "",
-            "COMPANY_NAME": unit_txt,
-            "DEPT_NAME": dept_txt,
-            "POSITION_NAME": str(body.get("position_name") or body.get("position") or "").strip()[:200],
-            "DUTY": str(body.get("duty") or "").strip()[:100],
-            "EMPLOY_NO": str(body.get("employ_no") or "").strip()[:60],
-            "EMAIL": str(body.get("email") or "").strip()[:120],
-            "IS_DELETED": "1" if str(body.get("is_deleted") or "") == "1" else "0",
-            "UPDATE_DATE": ts_now,
+        raw_password = str(body.get("password") or "")
+        body = {
+            k: v
+            for k, v in body.items()
+            if str(k).lower() not in ("password", "passwd", "pwd")
         }
-        counts = idp_sync.apply("syncUser", [rec])
-        if "allowed" in body:
-            access_policy.set_user_access_batch(actor, [login_name], bool(body.get("allowed")), note="manual_user")
-        if "granted_items" in body and catalog is not None and isinstance(body.get("granted_items"), list):
-            catalog.set_user_grants(actor, login_name, body.get("granted_items") or [], mode="replace")
-        warnings: list[str] = []
-        _kick_deleted(counts.pop("deleted", []))
-        ensured = counts.pop("ensured", [])
-        if ensured:
-            unreach = _ensure_hub_users(ensured)
-            if unreach > 0:
-                msg = f"Hub 用户建档通信失败（{unreach} 名用户未就位）"
-                logger.warning(msg)
-                warnings.append(msg)
-        _evict(login_name, warnings=warnings)
-        audit.record(
-            actor,
-            "manual_user_upsert",
-            login_name,
-            {"user_id": uid, "real_name": real_name, "org_count": len(org_ids)},
-        )
-        return {"ok": True, "username": login_name, "user_id": uid, "warnings": warnings}
+        try:
+            login_name = str(body.get("login_name") or "").strip()[:200]
+            real_name = str(body.get("real_name") or "").strip()[:200]
+            if not login_name or not real_name:
+                return _json_error(400, "请填写登录账号与真实姓名")
+
+            old_row = None
+            try:
+                with engine.connect() as conn:
+                    old_row = conn.execute(
+                        sqla_text(
+                            "SELECT user_id, bizorg_id, base_org_id, position_name,"
+                            " duty, employ_no, email, raw"
+                            " FROM isc_users WHERE login_name = :ln"
+                            " ORDER BY is_deleted ASC, update_date DESC LIMIT 1"
+                        ),
+                        {"ln": login_name},
+                    ).first()
+            except Exception:
+                old_row = None
+
+            is_existing_user = old_row is not None
+            prev_raw = parse_raw_json_col(old_row.raw if old_row is not None else None)
+
+            uid = str(body.get("user_id") or "").strip()[:100]
+            if not uid:
+                uid = str(old_row.user_id) if old_row and old_row.user_id else f"manual-{login_name}"
+
+            raw_orgs = body.get("bizorg_ids")
+            if isinstance(raw_orgs, list):
+                org_ids = [str(x or "").strip()[:100] for x in raw_orgs if str(x or "").strip()]
+            elif "bizorg_id" in body:
+                single = str(body.get("bizorg_id") or "").strip()[:100]
+                org_ids = [x.strip() for x in single.split(",") if x.strip()] if single else []
+            elif old_row is not None and old_row.bizorg_id:
+                org_ids = [str(old_row.bizorg_id).strip()[:100]]
+            else:
+                org_ids = []
+
+            if "unit_name" in body or "company_name" in body:
+                unit_txt = str(body.get("unit_name") or body.get("company_name") or "").strip()[:190]
+            else:
+                unit_txt = str(prev_raw.get("COMPANY_NAME") or prev_raw.get("company_name") or "").strip()[:190]
+
+            if "dept_name" in body or "dept" in body:
+                dept_txt = str(body.get("dept_name") or body.get("dept") or "").strip()[:190]
+            else:
+                dept_txt = str(prev_raw.get("DEPT_NAME") or prev_raw.get("dept") or "").strip()[:190]
+
+            if "position_name" in body or "position" in body:
+                pos_txt = str(body.get("position_name") or body.get("position") or "").strip()[:200]
+            else:
+                pos_txt = str(old_row.position_name if old_row else "").strip()[:200]
+
+            duty_txt = (
+                str(body.get("duty") or "").strip()[:100]
+                if "duty" in body
+                else str(old_row.duty if old_row else "").strip()[:100]
+            )
+            employ_txt = (
+                str(body.get("employ_no") or "").strip()[:60]
+                if "employ_no" in body
+                else str(old_row.employ_no if old_row else "").strip()[:60]
+            )
+            email_txt = (
+                str(body.get("email") or "").strip()[:120]
+                if "email" in body
+                else str(old_row.email if old_row else "").strip()[:120]
+            )
+            is_del = "1" if str(body.get("is_deleted") or "") == "1" else "0"
+            has_allowed = "allowed" in body and body.get("allowed") is not None
+            is_adm_target = (login_name == actor) or ("platform-admin" in set(roles_of(login_name) or ()))
+            eff_allowed: bool | None = (
+                (True if is_adm_target else bool(body.get("allowed"))) if has_allowed else None
+            )
+
+            warnings: list[str] = []
+            idp_rt = _resolve_idp_runtime_info()
+            idp_mode = idp_rt["mode"]
+            default_test_pwd = (
+                os.environ.get("DSH_DEFAULT_TEST_PASSWORD", "Cqep.1234").strip() or "Cqep.1234"
+            )
+            pwd_synced = False
+
+            if is_del != "1" and idp_mode == "mock_isc":
+                pwd_to_sync = raw_password if raw_password else ("" if is_existing_user else default_test_pwd)
+                mock_admin_key = (
+                    os.environ.get("DSH_MOCK_ISC_ADMIN_KEY", "").strip()
+                    or service_token
+                    or os.environ.get("DSH_PLATFORM_API_TOKEN", "").strip()
+                )
+                mock_form = {
+                    "login_name": login_name,
+                    "real_name": real_name,
+                    "position_name": pos_txt,
+                    "duty": duty_txt,
+                    "employ_no": employ_txt,
+                    "company_name": unit_txt,
+                    "dept_name": dept_txt,
+                    "bizorg_id": org_ids[0] if org_ids else "",
+                }
+                if pwd_to_sync:
+                    mock_form["password"] = pwd_to_sync
+                try:
+                    mr = await asyncio.to_thread(
+                        httpx.post,
+                        f"{idp_rt['mock_isc_url']}/admin/user/save",
+                        headers={
+                            "Authorization": f"Bearer {mock_admin_key}",
+                            "Accept": "application/json",
+                        },
+                        data=mock_form,
+                        timeout=6.0,
+                    )
+                    if mr.status_code not in (200, 302, 303):
+                        if raw_password:
+                            return _json_error(
+                                502,
+                                f"同步登录口令至模拟 ISC 失败（HTTP {mr.status_code}），请检查 mock-isc 管理密钥配置",
+                            )
+                        warnings.append(f"模拟 ISC 账号同步返回 HTTP {mr.status_code}")
+                    else:
+                        pwd_synced = bool(pwd_to_sync)
+                except httpx.HTTPError:
+                    if raw_password:
+                        return _json_error(
+                            502,
+                            "无法连接模拟 ISC 认证源同步登录口令，请检查 mock-isc 服务状态",
+                        )
+                    warnings.append("模拟 ISC 认证源暂不可达，仅在平台目录完成建档")
+                finally:
+                    mock_form.clear()
+                    pwd_to_sync = ""
+            elif is_del != "1" and idp_mode == "local":
+                pwd_to_sync = raw_password if raw_password else ("" if is_existing_user else default_test_pwd)
+                hub = os.environ.get("JUPYTERHUB_API_URL", "").rstrip("/")
+                if hub and service_token and (pwd_to_sync or eff_allowed is not None):
+                    hub_base = hub.removesuffix("/api")
+                    local_payload: dict = {"username": login_name}
+                    if pwd_to_sync:
+                        local_payload["password"] = pwd_to_sync
+                    if eff_allowed is not None:
+                        local_payload["authorized"] = eff_allowed
+                    try:
+                        lr = await asyncio.to_thread(
+                            httpx.post,
+                            f"{hub_base}/api-ext/users",
+                            headers={"Authorization": f"token {service_token}"},
+                            json=local_payload,
+                            timeout=6.0,
+                        )
+                        if lr.status_code >= 400:
+                            if raw_password:
+                                err_txt = "同步本地账号口令失败"
+                                try:
+                                    err_txt = str((lr.json() or {}).get("error") or err_txt)
+                                except Exception:
+                                    pass
+                                return _json_error(400 if lr.status_code == 400 else 502, err_txt)
+                            warnings.append(f"本地认证网关账号同步返回 HTTP {lr.status_code}")
+                        else:
+                            pwd_synced = bool(pwd_to_sync)
+                    except httpx.HTTPError:
+                        if raw_password:
+                            return _json_error(502, "无法连接本地认证网关同步登录口令")
+                        warnings.append("本地认证网关暂不可达，仅在平台目录完成建档")
+                    finally:
+                        local_payload.clear()
+                        pwd_to_sync = ""
+
+            ts_now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            rec = {
+                "USER_ID": uid,
+                "LOGIN_NAME": login_name,
+                "REAL_NAME": real_name,
+                "USER_STATUS": "0" if str(body.get("user_status") or "1").strip() == "0" else "1",
+                "BIZORG_ID": org_ids if len(org_ids) > 1 else (org_ids[0] if org_ids else ""),
+                "BASE_ORG_ID": (
+                    org_ids[0]
+                    if org_ids
+                    else (str(old_row.base_org_id) if old_row and old_row.base_org_id else "")
+                ),
+                "COMPANY_NAME": unit_txt,
+                "DEPT_NAME": dept_txt,
+                "POSITION_NAME": pos_txt,
+                "DUTY": duty_txt,
+                "EMPLOY_NO": employ_txt,
+                "EMAIL": email_txt,
+                "IS_DELETED": is_del,
+                "UPDATE_DATE": ts_now,
+            }
+            counts = idp_sync.apply("syncUser", [rec])
+            if eff_allowed is not None:
+                access_policy.set_user_access_batch(actor, [login_name], eff_allowed, note="manual_user")
+            if "granted_items" in body and catalog is not None and isinstance(body.get("granted_items"), list):
+                catalog.set_user_grants(actor, login_name, body.get("granted_items") or [], mode="replace")
+
+            _kick_deleted(counts.pop("deleted", []))
+            ensured = counts.pop("ensured", [])
+            if eff_allowed is False:
+                kick_res = stop_and_kick_hub_user(login_name, service_token=service_token)
+                warnings.extend(kick_res["warnings"])
+            elif ensured:
+                unreach = _ensure_hub_users(ensured)
+                if unreach > 0:
+                    msg = f"Hub 用户建档通信失败（{unreach} 名用户未就位）"
+                    logger.warning(msg)
+                    warnings.append(msg)
+            _evict(login_name, warnings=warnings)
+            audit.record(
+                actor,
+                "manual_user_upsert",
+                login_name,
+                {
+                    "user_id": uid,
+                    "real_name": real_name,
+                    "org_count": len(org_ids),
+                    "idp_mode": idp_mode,
+                    "password_synced": pwd_synced,
+                },
+            )
+            return {
+                "ok": True,
+                "username": login_name,
+                "user_id": uid,
+                "idp_mode": idp_mode,
+                "password_synced": pwd_synced,
+                "warnings": warnings,
+            }
+        finally:
+            raw_password = ""
 
     def get_idp_user_groups(username: str, request: Request):
         """hub 登录及已注册场景服务查询用户的内部角色组名、账号启停与平台准入状态。
@@ -1542,6 +1821,7 @@ def register_foundation(
                     }
                 )
 
+        idp_rt = _resolve_idp_runtime_info()
         return {
             "ok": True,
             "users": rows_out,
@@ -1549,6 +1829,10 @@ def register_foundation(
             "depts": sorted(depts_set),
             "access_policy": policy,
             "assignable_items": assignable_items,
+            "idp_info": {
+                "mode": idp_rt["mode"],
+                "label": idp_rt["label"],
+            },
         }
 
     async def post_admin_users_permissions_batch(request: Request):
@@ -1802,14 +2086,7 @@ def register_foundation(
             ):
                 ln = str(r.login_name or "").strip()
                 if ln:
-                    raw_d = {}
-                    if r.raw:
-                        try:
-                            pr = json.loads(r.raw)
-                            if isinstance(pr, dict):
-                                raw_d = pr
-                        except Exception:
-                            raw_d = {}
+                    raw_d = parse_raw_json_col(r.raw)
                     existing_map[ln] = {
                         "user_id": str(r.user_id or f"u-{ln}"),
                         "real_name": str(r.real_name or ""),

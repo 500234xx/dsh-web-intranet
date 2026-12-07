@@ -5,8 +5,8 @@
 <meta name="google" content="notranslate">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>渝电小信 · 访问提示</title>
-<link rel="icon" type="image/png" href="/services/platform/ops-assets/brand-logo.png">
-<link rel="stylesheet" href="/services/platform/ops-assets/qingheng.css">
+<link rel="icon" type="image/png" href="/services/platform/ops-assets/brand-logo.png?v=20261207e">
+<link rel="stylesheet" href="/services/platform/ops-assets/qingheng.css?v=20261207e">
 <style>
   * { box-sizing: border-box; }
   body {
@@ -41,30 +41,33 @@
     background: var(--q-surface-2); color: var(--q-text-1); font-weight: 500; font-size: 12.5px;
   }
   .actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
-  .btn {
-    display: inline-flex; align-items: center; justify-content: center;
-    height: 36px; padding: 0 18px; border-radius: var(--q-r-md);
-    font-size: 13px; font-weight: 500; text-decoration: none; cursor: pointer;
-    border: 1px solid var(--q-line-strong); background: var(--q-surface-0); color: var(--q-text-1);
-  }
-  .btn:hover { background: var(--q-surface-1); }
-  .btn.primary { background: var(--q-brand); border-color: var(--q-brand); color: var(--q-brand-ink); }
-  .btn.primary:hover { background: var(--q-brand-hover); border-color: var(--q-brand-hover); }
   .sub { margin-top: 16px; font-size: 12px; color: var(--q-text-3); }
 </style>
 </head>
 <body class="q-root" data-theme="light">
+<script>
+  (function () {
+    try {
+      var saved = localStorage.getItem('dsh.ops.theme') || localStorage.getItem('dsh-theme') || '';
+      var t = (saved === 'dark' || saved === 'light')
+        ? saved
+        : (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+      document.documentElement.setAttribute('data-theme', t);
+      document.body.setAttribute('data-theme', t);
+    } catch (e) {}
+  })();
+</script>
 <div class="card">
-  <div class="brand"><img src="/services/platform/ops-assets/brand-logo.png" width="28" height="28" alt=""><span id="pf-name">渝电小信</span></div>
+  <div class="brand"><img id="pf-logo" src="/services/platform/ops-assets/brand-logo.png?v=20261207e" width="28" height="28" alt="渝电小信"><span id="pf-name">渝电小信</span></div>
   {% set is_cross_workspace = (status_code == 404 and user and request and request.uri and ('/user/' in request.uri)) %}
   {% set is_platform_gate = (status_code == 403 and (access_denied is defined and access_denied or (message and ('未开通' in message or '使用权限' in message or '停用' in message)))) %}
   {% if is_platform_gate %}
     <div class="badge warn">!</div>
     <h1>{{ '账号已被停用' if (message and '停用' in message) else '暂未开通平台使用权限' }}</h1>
-    <p class="desc">{{ message or '当前账号暂未开通『渝电小信』平台使用权限，请联系管理员在运营管理台开通授权' }}</p>
+    <p class="desc" id="pf-gate-desc" data-default-gate="{{ '0' if message else '1' }}">{{ message or '当前账号暂未开通『渝电小信』平台使用权限，请联系管理员在运营管理台开通授权' }}</p>
     <div class="actions">
-      <a class="btn primary" href="/hub/logout">切换其他账号重新登录</a>
-      <a class="btn" href="/hub/login">重新发起认证</a>
+      <a class="q-btn q-btn--primary q-btn--md" href="/hub/logout">切换其他账号重新登录</a>
+      <a class="q-btn q-btn--secondary q-btn--md" href="/hub/login">重新发起认证</a>
     </div>
   {% elif status_code == 403 or is_cross_workspace %}
     <div class="badge warn">!</div>
@@ -75,15 +78,15 @@
         个人工作台与数据卷按人严格隔离，无法访问他人的工作空间。
       </p>
       <div class="actions">
-        <a class="btn primary" href="/user/{{ user.name }}/">进入我的工作台</a>
-        <a class="btn" href="/hub/logout">切换其他账号重新登录</a>
+        <a class="q-btn q-btn--primary q-btn--md" href="/user/{{ user.name }}/">进入我的工作台</a>
+        <a class="q-btn q-btn--secondary q-btn--md" href="/hub/logout">切换其他账号重新登录</a>
       </div>
     {% else %}
       <h1>请求校验未通过（403）</h1>
       <p class="desc">{{ message or '页面会话或安全令牌已过期，请刷新登录页后重新提交。' }}</p>
       <div class="actions">
-        <a class="btn primary" href="/hub/login">刷新重新登录</a>
-        <a class="btn" href="/hub/logout">清除会话重试</a>
+        <a class="q-btn q-btn--primary q-btn--md" href="/hub/login">刷新重新登录</a>
+        <a class="q-btn q-btn--secondary q-btn--md" href="/hub/logout">清除会话重试</a>
       </div>
     {% endif %}
   {% elif status_code == 404 %}
@@ -92,10 +95,10 @@
     <p class="desc" id="err-desc">请检查链接地址是否正确，或直接返回个人工作台。</p>
     <div class="actions" id="err-actions">
       {% if user %}
-        <a class="btn primary" href="/user/{{ user.name }}/">返回我的工作台</a>
-        <a class="btn" id="err-switch" href="/hub/logout" style="display:none">切换账号重新登录</a>
+        <a class="q-btn q-btn--primary q-btn--md" href="/user/{{ user.name }}/">返回我的工作台</a>
+        <a class="q-btn q-btn--secondary q-btn--md" id="err-switch" href="/hub/logout" style="display:none">切换账号重新登录</a>
       {% else %}
-        <a class="btn primary" href="/hub/login">前往统一登录</a>
+        <a class="q-btn q-btn--primary q-btn--md" href="/hub/login">前往统一登录</a>
       {% endif %}
     </div>
     {% if user %}
@@ -118,10 +121,10 @@
     <p class="desc">{{ message or status_message or '服务正在就绪或网络短暂波动，请稍后重试。' }}</p>
     <div class="actions">
       {% if user %}
-        <a class="btn primary" href="/user/{{ user.name }}/">返回我的工作台</a>
-        <a class="btn" href="/hub/logout">切换账号</a>
+        <a class="q-btn q-btn--primary q-btn--md" href="/user/{{ user.name }}/">返回我的工作台</a>
+        <a class="q-btn q-btn--secondary q-btn--md" href="/hub/logout">切换账号</a>
       {% else %}
-        <a class="btn primary" href="/hub/login">重新登录</a>
+        <a class="q-btn q-btn--primary q-btn--md" href="/hub/login">重新登录</a>
       {% endif %}
     </div>
   {% endif %}
@@ -130,6 +133,23 @@
     if (window.__dshCrossUser403) {
       var c = document.getElementById('err-code');
       if (c) c.textContent = '状态码 403';
+    }
+    if (window.fetch) {
+      fetch('/services/platform/api/public/config', { cache: 'no-store' }).then(function (r) {
+        return r.ok ? r.json() : null;
+      }).then(function (d) {
+        if (!d || !d.config || !d.config.product_name) return;
+        var nm = d.config.product_name;
+        var pf = document.getElementById('pf-name');
+        if (pf) pf.textContent = nm;
+        var lg = document.getElementById('pf-logo');
+        if (lg) lg.alt = nm;
+        document.title = nm + ' · 访问提示';
+        var gd = document.getElementById('pf-gate-desc');
+        if (gd && gd.getAttribute('data-default-gate') === '1') {
+          gd.textContent = '当前账号暂未开通『' + nm + '』平台使用权限，请联系管理员在运营管理台开通授权';
+        }
+      }).catch(function () {});
     }
   </script>
 </div>

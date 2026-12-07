@@ -907,24 +907,37 @@ def _check_selectable(username: str):
     return None
 
 
-def _render_access_denied_html(username: str, display_name: str = "", message: str = "") -> str:
+def _render_status_card_html(
+    *,
+    prod_raw: str,
+    title_suffix: str,
+    heading: str,
+    desc_html: str,
+    primary_href: str,
+    primary_label: str,
+    secondary_href: str,
+    secondary_label: str,
+    card_width: int = 440,
+) -> str:
     import html as _html
 
-    who = _html.escape(f"{display_name}（{username}）" if display_name else username)
-    prod_raw = get_product_name(engine)
     prod = _html.escape(prod_raw)
-    msg = _html.escape(
-        message or f"当前账号暂未开通「{prod_raw}」平台使用权限，请联系管理员在运营管理台开通授权"
-    )
-    who_line = f'当前登录账号为 <span class="who">{who}</span>。<br>' if who else ""
+    suf = _html.escape(title_suffix)
+    suf_js = json.dumps(title_suffix, ensure_ascii=False)
+    head_esc = _html.escape(heading)
+    p_href = _html.escape(primary_href, quote=True)
+    p_lbl = _html.escape(primary_label)
+    s_href = _html.escape(secondary_href, quote=True)
+    s_lbl = _html.escape(secondary_label)
     return f"""<!DOCTYPE html>
-<html lang="zh">
+<html lang="zh-CN" translate="no" class="notranslate">
 <head>
 <meta charset="utf-8">
+<meta name="google" content="notranslate">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{prod} · 暂未开通访问权限</title>
-<link rel="icon" type="image/png" href="{SERVICE_PATH}/ops-assets/brand-logo.png">
-<link rel="stylesheet" href="{SERVICE_PATH}/ops-assets/qingheng.css">
+<title>{prod} · {suf}</title>
+<link rel="icon" type="image/png" href="{SERVICE_PATH}/ops-assets/brand-logo.png?v=20261207e">
+<link rel="stylesheet" href="{SERVICE_PATH}/ops-assets/qingheng.css?v=20261207e">
 <style>
   * {{ box-sizing: border-box; }}
   body {{
@@ -934,7 +947,7 @@ def _render_access_denied_html(username: str, display_name: str = "", message: s
     background: var(--q-canvas); color: var(--q-text-1);
   }}
   .card {{
-    width: 460px; max-width: calc(100vw - 32px);
+    width: {card_width}px; max-width: calc(100vw - 32px);
     background: var(--q-surface-0); border: 1px solid var(--q-line);
     border-radius: var(--q-r-lg); padding: 32px;
     text-align: center; box-shadow: var(--q-shadow-card);
@@ -952,27 +965,69 @@ def _render_access_denied_html(username: str, display_name: str = "", message: s
     background: var(--q-surface-2); color: var(--q-text-1); font-weight: 500; font-size: 13px;
   }}
   .actions {{ display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }}
-  .btn {{
-    display: inline-flex; align-items: center; justify-content: center;
-    height: 36px; padding: 0 18px; border-radius: var(--q-r-md);
-    font-size: 13px; font-weight: 500; text-decoration: none;
-    border: 1px solid var(--q-line-strong); background: var(--q-surface-0); color: var(--q-text-1);
-  }}
-  .btn.primary {{ background: var(--q-brand); border-color: var(--q-brand); color: var(--q-brand-ink); }}
 </style>
 </head>
 <body class="q-root" data-theme="light">
+<script>
+  (function () {{
+    try {{
+      var saved = localStorage.getItem('dsh.ops.theme') || localStorage.getItem('dsh-theme') || '';
+      var t = (saved === 'dark' || saved === 'light')
+        ? saved
+        : (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+      document.documentElement.setAttribute('data-theme', t);
+      document.body.setAttribute('data-theme', t);
+    }} catch (e) {{}}
+  }})();
+</script>
 <div class="card">
-  <div class="brand"><img src="{SERVICE_PATH}/ops-assets/brand-logo.png" width="28" height="28" alt=""><span>{prod}</span></div>
-  <h1>暂未开通平台使用权限</h1>
-  <p class="desc">{who_line}{msg}</p>
+  <div class="brand"><img id="pf-logo" src="{SERVICE_PATH}/ops-assets/brand-logo.png?v=20261207e" width="28" height="28" alt="{prod}"><span id="pf-name">{prod}</span></div>
+  <h1>{head_esc}</h1>
+  <p class="desc">{desc_html}</p>
   <div class="actions">
-    <a class="btn primary" href="/hub/logout">切换其他账号重新登录</a>
-    <a class="btn" href="/hub/oauth_login">重新发起认证</a>
+    <a class="q-btn q-btn--primary q-btn--md" href="{p_href}">{p_lbl}</a>
+    <a class="q-btn q-btn--secondary q-btn--md" href="{s_href}">{s_lbl}</a>
   </div>
 </div>
+<script>
+  if (window.fetch) {{
+    fetch('{SERVICE_PATH}/api/public/config', {{ cache: 'no-store' }}).then(function (r) {{
+      return r.ok ? r.json() : null;
+    }}).then(function (d) {{
+      if (!d || !d.config || !d.config.product_name) return;
+      var nm = d.config.product_name;
+      var pf = document.getElementById('pf-name');
+      if (pf) pf.textContent = nm;
+      var lg = document.getElementById('pf-logo');
+      if (lg) lg.alt = nm;
+      document.title = nm + ' · ' + {suf_js};
+    }}).catch(function () {{}});
+  }}
+</script>
 </body>
 </html>"""
+
+
+def _render_access_denied_html(username: str, display_name: str = "", message: str = "") -> str:
+    import html as _html
+
+    who = _html.escape(f"{display_name}（{username}）" if display_name else username)
+    prod_raw = get_product_name(engine)
+    msg = _html.escape(
+        message or f"当前账号暂未开通「{prod_raw}」平台使用权限，请联系管理员在运营管理台开通授权"
+    )
+    who_line = f'当前登录账号为 <span class="who">{who}</span>。<br>' if who else ""
+    return _render_status_card_html(
+        prod_raw=prod_raw,
+        title_suffix="暂未开通访问权限",
+        heading="暂未开通平台使用权限",
+        desc_html=f"{who_line}{msg}",
+        primary_href="/hub/logout",
+        primary_label="切换其他账号重新登录",
+        secondary_href="/hub/oauth_login",
+        secondary_label="重新发起认证",
+        card_width=460,
+    )
 
 
 def _render_forbidden_html(username: str, display_name: str = "") -> str:
@@ -980,66 +1035,18 @@ def _render_forbidden_html(username: str, display_name: str = "") -> str:
 
     who = _html.escape(f"{display_name}（{username}）" if display_name else username)
     user_href = f"/user/{urllib.parse.quote(username, safe='')}/" if username else "/hub/home"
-    prod = _html.escape(get_product_name(engine))
-    return f"""<!DOCTYPE html>
-<html lang="zh">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{prod} · 访问受限</title>
-<link rel="icon" type="image/png" href="{SERVICE_PATH}/ops-assets/brand-logo.png">
-<link rel="stylesheet" href="{SERVICE_PATH}/ops-assets/qingheng.css">
-<style>
-  * {{ box-sizing: border-box; }}
-  body {{
-    margin: 0; min-height: 100vh; display: flex;
-    align-items: center; justify-content: center;
-    font: 14px/1.6 var(--q-font-sans);
-    background: var(--q-canvas); color: var(--q-text-1);
-  }}
-  .card {{
-    width: 440px; max-width: calc(100vw - 32px);
-    background: var(--q-surface-0); border: 1px solid var(--q-line);
-    border-radius: var(--q-r-lg); padding: 32px;
-    text-align: center; box-shadow: var(--q-shadow-card);
-  }}
-  .brand {{
-    display: inline-flex; align-items: center; justify-content: center; gap: 9px;
-    font-size: 20px; line-height: 28px; font-weight: 650;
-    color: var(--q-text-1); margin-bottom: 16px;
-  }}
-  .brand img {{ width: 28px; height: 28px; object-fit: contain; display: block; }}
-  h1 {{ font-size: 16px; font-weight: 600; margin: 0 0 8px; color: var(--q-text-1); }}
-  .desc {{ color: var(--q-text-2); font-size: 13px; margin: 0 0 24px; line-height: 1.65; }}
-  .who {{
-    display: inline-block; padding: 2px 8px; border-radius: var(--q-r-sm);
-    background: var(--q-surface-2); color: var(--q-text-1); font-weight: 500; font-size: 13px;
-  }}
-  .actions {{ display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }}
-  .btn {{
-    display: inline-flex; align-items: center; justify-content: center;
-    height: 36px; padding: 0 18px; border-radius: var(--q-r-md);
-    font-size: 13px; font-weight: 500; text-decoration: none;
-    border: 1px solid var(--q-line-strong); background: var(--q-surface-0); color: var(--q-text-1);
-  }}
-  .btn.primary {{ background: var(--q-brand); border-color: var(--q-brand); color: var(--q-brand-ink); }}
-</style>
-</head>
-<body class="q-root" data-theme="light">
-<div class="card">
-  <div class="brand"><img src="{SERVICE_PATH}/ops-assets/brand-logo.png" width="28" height="28" alt=""><span>{prod}</span></div>
-  <h1>无权访问运营管理台</h1>
-  <p class="desc">
-    当前登录身份为 <span class="who">{who}</span>。<br>
-    运营管理台仅向具备平台管理员权限的账号开放。
-  </p>
-  <div class="actions">
-    <a class="btn primary" href="{user_href}">返回我的工作台</a>
-    <a class="btn" href="/hub/logout">切换管理员账号登录</a>
-  </div>
-</div>
-</body>
-</html>"""
+    prod_raw = get_product_name(engine)
+    return _render_status_card_html(
+        prod_raw=prod_raw,
+        title_suffix="访问受限",
+        heading="无权访问运营管理台",
+        desc_html=f'当前登录身份为 <span class="who">{who}</span>。<br>运营管理台仅向具备平台管理员权限的账号开放。',
+        primary_href=user_href,
+        primary_label="返回我的工作台",
+        secondary_href="/hub/logout",
+        secondary_label="切换管理员账号登录",
+        card_width=440,
+    )
 
 
 _OPS_UI_DIR = os.path.realpath(os.path.join(os.path.dirname(__file__), "ops_ui"))
@@ -2495,20 +2502,26 @@ def build_thinking_dialect_params(dialect: str, *, enable_thinking: bool) -> dic
 
 
 def _tier_defs() -> list:
+    prod = get_product_name(engine)
+    builtin = [
+        {
+            **x,
+            "name": x["name"].replace("渝电小信", prod) if prod != "渝电小信" else x["name"],
+        }
+        for x in _DEFAULT_MODEL_TIERS
+    ]
     try:
         tiers = json.loads(os.environ.get("DSH_MODEL_TIERS") or "[]")
     except ValueError:
         tiers = []
-    valid = [t for t in tiers if isinstance(t, dict) and t.get("id")]
+    valid = [dict(t) for t in tiers if isinstance(t, dict) and t.get("id")]
     if not valid:
-        prod = get_product_name(engine)
-        return [
-            {
-                **x,
-                "name": x["name"].replace("渝电小信", prod) if prod != "渝电小信" else x["name"],
-            }
-            for x in _DEFAULT_MODEL_TIERS
-        ]
+        return builtin
+    seen_ids = {t["id"] for t in valid}
+    for bt in builtin:
+        if bt["id"] not in seen_ids:
+            valid.append(bt)
+            seen_ids.add(bt["id"])
     return valid
 
 
@@ -2532,10 +2545,11 @@ def _default_chat_model_id() -> str:
 
 
 def _normalize_model_api_base(raw_url: str) -> str:
-    """将完整端点（如 .../chat/completions）或 OpenAI 根路径统一规整为 LiteLLM api_base，零厂商后缀强加。"""
+    """将完整端点（如 .../chat/completions 或 .../models）或 OpenAI 根路径统一规整为 LiteLLM api_base，零厂商后缀强加。"""
     clean = str(raw_url or "").strip().rstrip("/")
-    if clean.endswith("/chat/completions"):
-        clean = clean[: -len("/chat/completions")].rstrip("/")
+    for suffix in ("/chat/completions", "/models"):
+        if clean.endswith(suffix):
+            clean = clean[: -len(suffix)].rstrip("/")
     return clean
 
 
@@ -2930,24 +2944,30 @@ async def ops_discover_pool_models(request: Request):
         return JSONResponse({"error": "bad json"}, 400)
 
     raw_probe_url = str(body.get("endpoint_url") or body.get("base_url") or "").strip()
-    clean_base, url_err = _validate_upstream_model_base_url(raw_probe_url)
-    if url_err or not clean_base:
+    raw_valid, url_err = _validate_upstream_model_base_url(raw_probe_url)
+    if url_err or not raw_valid:
         return JSONResponse({"error": url_err or "无效的上游接口地址"}, 400)
-    clean_base = _normalize_model_api_base(clean_base)
+    had_explicit_models_suffix = raw_valid.endswith("/models")
+    clean_base = _normalize_model_api_base(raw_valid)
 
-    existing_node = _pool().get(str(body.get("model_id") or "").strip()) or {}
+    lookup_id = str(body.get("model_id") or body.get("clone_from_id") or "").strip()
+    existing_node = _pool().get(lookup_id) or {}
     api_key = str(body.get("api_key") or "").strip()
-    if api_key == "******":
-        api_key = str(existing_node.get("api_key") or "").strip()
+    if api_key in ("******", "") and lookup_id and existing_node.get("api_key"):
+        if api_key == "******" or body.get("clone_from_id"):
+            api_key = str(existing_node.get("api_key") or "").strip()
     custom_hdrs = _merge_model_headers(body.get("headers"), existing_node.get("headers"))
     headers = {"Accept": "application/json", **custom_hdrs}
     if api_key and not any(k.lower() == "authorization" for k in headers):
         headers["Authorization"] = f"Bearer {api_key}"
 
-    if clean_base.endswith("/models"):
-        candidates = [(clean_base, clean_base[:-len("/models")] or clean_base)]
-    elif clean_base.endswith("/v1"):
+    if re.search(r"/v\d+$", clean_base, re.IGNORECASE):
         candidates = [(f"{clean_base}/models", clean_base)]
+    elif had_explicit_models_suffix:
+        candidates = [
+            (f"{clean_base}/models", clean_base),
+            (f"{clean_base}/v1/models", f"{clean_base}/v1"),
+        ]
     else:
         candidates = [
             (f"{clean_base}/v1/models", f"{clean_base}/v1"),
@@ -3015,6 +3035,7 @@ async def ops_discover_pool_models(request: Request):
         "ok": True,
         "endpoint": used_endpoint,
         "normalized_base_url": normalized_base,
+        "resolved_base_url": normalized_base,
         "ms": elapsed_ms,
         "models": models,
     }
@@ -3062,9 +3083,16 @@ def _validate_and_build_pool_entry(
     taken_ids: set[str],
     *,
     defaults: dict | None = None,
+    existing_pool: dict | None = None,
 ) -> tuple[dict | None, JSONResponse | None]:
-    """校验单个候选模型入参并构造持久化字典（支持显式 id 或省略 id 时自动生成唯一 slug）。"""
+    """校验单个候选模型入参并构造持久化字典（支持显式 id、省略 id 自动生成 slug，以及 clone_from_id 继承密钥与脱敏请求头）。"""
     defs = defaults if isinstance(defaults, dict) else {}
+    pool_lookup = existing_pool if isinstance(existing_pool, dict) else {}
+    clone_id = str(raw_item.get("clone_from_id") or defs.get("clone_from_id") or "").strip()
+    clone_src = pool_lookup.get(clone_id) if clone_id else None
+    if not isinstance(clone_src, dict):
+        clone_src = None
+
     upstream = str(raw_item.get("upstream") or "").strip()
     if not upstream or len(upstream) > 200:
         return None, JSONResponse({"error": "要填真实上游模型名"}, 400)
@@ -3088,7 +3116,15 @@ def _validate_and_build_pool_entry(
             else (
                 raw_item.get("api_base")
                 if "api_base" in raw_item
-                else (defs.get("endpoint_url") or defs.get("base_url") or defs.get("api_base") or "")
+                else (
+                    defs.get("endpoint_url")
+                    or defs.get("base_url")
+                    or defs.get("api_base")
+                    or (clone_src.get("endpoint_url") if clone_src else "")
+                    or (clone_src.get("base_url") if clone_src else "")
+                    or (clone_src.get("api_base") if clone_src else "")
+                    or ""
+                )
             )
         )
     )
@@ -3106,9 +3142,15 @@ def _validate_and_build_pool_entry(
     except (TypeError, ValueError):
         weight = 1
 
-    base_hdrs = _merge_model_headers(defs.get("headers"), None)
+    clone_prev_hdrs = clone_src.get("headers") if (clone_src and isinstance(clone_src.get("headers"), dict)) else None
+    if "headers" in defs:
+        base_hdrs = _merge_model_headers(defs.get("headers"), clone_prev_hdrs)
+    elif clone_prev_hdrs:
+        base_hdrs = dict(clone_prev_hdrs)
+    else:
+        base_hdrs = {}
     custom_headers = (
-        _merge_model_headers(raw_item.get("headers"), base_hdrs)
+        _merge_model_headers(raw_item.get("headers"), base_hdrs or clone_prev_hdrs)
         if "headers" in raw_item
         else base_hdrs
     )
@@ -3135,6 +3177,11 @@ def _validate_and_build_pool_entry(
     raw_key = str(raw_key_src or "").strip()
     if raw_key and raw_key != "******":
         entry["api_key"] = raw_key
+    elif clone_src:
+        if clone_src.get("api_key"):
+            entry["api_key"] = str(clone_src["api_key"])
+        if clone_src.get("api_key_enc"):
+            entry["api_key_enc"] = str(clone_src["api_key_enc"])
     if custom_headers:
         entry["headers"] = custom_headers
     ctx_win = raw_item.get("contextWindow") if "contextWindow" in raw_item else defs.get("contextWindow")
@@ -3148,7 +3195,7 @@ def _validate_and_build_pool_entry(
 
 
 async def ops_add_pool_model(request: Request):
-    """新增模型池上游节点：支持单对象接入与 {"models": [...]} 原子批量接入（自动生成唯一 id、脱敏保存）。"""
+    """新增模型池上游节点：支持单对象接入与 {"models": [...]} 原子批量接入（自动生成唯一 id、脱敏保存、支持 clone_from_id）。"""
     name, err = _require_admin(request)
     if err:
         return err
@@ -3175,7 +3222,9 @@ async def ops_add_pool_model(request: Request):
             if not isinstance(item, dict):
                 return JSONResponse({"error": "models 数组元素必须是对象"}, 400)
             # 批量模式下同批重名 id 或已有池内同 id 的判断：池里已有返回 409
-            entry, v_err = _validate_and_build_pool_entry(item, taken_ids, defaults=body)
+            entry, v_err = _validate_and_build_pool_entry(
+                item, taken_ids, defaults=body, existing_pool=existing_pool
+            )
             if v_err is not None:
                 return v_err
             assert entry is not None
@@ -3199,7 +3248,7 @@ async def ops_add_pool_model(request: Request):
         safe_models = [_mask_pool_entry_for_response(e) for e in built_entries]
         return {"ok": True, "models": safe_models, "added_count": len(safe_models)}
 
-    # 单对象模式：保持原有契约，同时支持省略 id 时自动生成唯一 slug
+    # 单对象模式：保持原有契约，同时支持省略 id 时自动生成唯一 slug 与 clone_from_id 继承密钥
     raw_id_check = body.get("id")
     if raw_id_check is not None and str(raw_id_check).strip() != "":
         mid_chk = str(raw_id_check).strip()
@@ -3208,7 +3257,7 @@ async def ops_add_pool_model(request: Request):
         if mid_chk in existing_pool:
             return JSONResponse({"error": f"池里已有 {mid_chk}"}, 409)
 
-    entry, v_err = _validate_and_build_pool_entry(body, taken_ids)
+    entry, v_err = _validate_and_build_pool_entry(body, taken_ids, existing_pool=existing_pool)
     if v_err is not None:
         return v_err
     assert entry is not None
@@ -3399,6 +3448,8 @@ async def ops_model_test(tier_id: str, request: Request):
 
     secret_vals: list[str] = [_LITELLM_KEY]
     started = time.time()
+    resolved_base_url: str | None = None
+    persisted_v1_base = False
 
     if is_candidate_node:
         raw_ep = str(m.get("endpoint_url") or m.get("base_url") or m.get("api_base") or "").strip()
@@ -3428,21 +3479,38 @@ async def ops_model_test(tier_id: str, request: Request):
                 if not any(k.lower() == "authorization" for k in req_headers):
                     req_headers["Authorization"] = f"Bearer {raw_key}"
             target_model = upstream_name or tier_id
-            url_candidates = [f"{norm_base}/chat/completions"]
-            if not norm_base.endswith("/v1"):
-                url_candidates.append(f"{norm_base}/v1/chat/completions")
+            url_candidates: list[tuple[str, str]] = [(f"{norm_base}/chat/completions", norm_base)]
+            if not re.search(r"/v\d+$", norm_base, re.IGNORECASE):
+                url_candidates.append((f"{norm_base}/v1/chat/completions", f"{norm_base}/v1"))
+            resolved_base_url = norm_base
             try:
                 async with httpx.AsyncClient(timeout=20.0, follow_redirects=False) as client:
                     r = await _post_chat_with_reasoning_fallback(
-                        client, url_candidates[0], req_headers, target_model
+                        client, url_candidates[0][0], req_headers, target_model
                     )
                     if r.status_code == 404 and len(url_candidates) > 1:
                         r = await _post_chat_with_reasoning_fallback(
-                            client, url_candidates[1], req_headers, target_model
+                            client, url_candidates[1][0], req_headers, target_model
                         )
+                        if r.status_code == 200:
+                            resolved_base_url = url_candidates[1][1]
             except httpx.HTTPError as exc:
                 out.update(ok=False, error=_redact_model_probe_text(str(exc), secret_vals))
                 return out
+            if r.status_code == 200 and resolved_base_url and resolved_base_url != norm_base:
+                from app.foundation import ConfigStore
+
+                stored = _pool_stored()
+                s_idx = next((i for i, x in enumerate(stored) if x.get("id") == tier_id), -1)
+                if s_idx >= 0:
+                    stored[s_idx]["endpoint_url"] = resolved_base_url
+                    stored[s_idx]["base_url"] = resolved_base_url
+                    ConfigStore(engine).set(name, "model_pool", json.dumps(stored, ensure_ascii=False))
+                    persisted_v1_base = True
+                    eff_routes, _ = _effective_tier_routes()
+                    for tid_k, nids in eff_routes.items():
+                        if tier_id in nids:
+                            _apply_tier_nodes(tid_k, nids)
         else:
             litellm_hdrs = {"Authorization": f"Bearer {_LITELLM_KEY}"}
             try:
@@ -3469,6 +3537,10 @@ async def ops_model_test(tier_id: str, request: Request):
             return out
 
     out["ms"] = int((time.time() - started) * 1000)
+    if resolved_base_url:
+        out["resolved_base_url"] = resolved_base_url
+        if persisted_v1_base:
+            out["persisted_base_url"] = resolved_base_url
     if r.status_code != 200:
         out.update(
             ok=False,
@@ -3483,6 +3555,68 @@ async def ops_model_test(tier_id: str, request: Request):
         snippet = ""
     out.update(ok=True, snippet=snippet)
     return out
+
+
+async def ops_probe_draft_pool_model(request: Request):
+    """未落库草稿节点连接拨测：自动探测 /v1/chat/completions 回退并返回 resolved_base_url（零密钥回显）。"""
+    _name, err = _require_admin(request)
+    if err:
+        return err
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "bad json"}, 400)
+    if not isinstance(body, dict):
+        return JSONResponse({"error": "bad json"}, 400)
+
+    raw_url = str(body.get("endpoint_url") or body.get("base_url") or "").strip()
+    valid_ep, ep_err = _validate_upstream_model_base_url(raw_url)
+    if ep_err or not valid_ep:
+        return JSONResponse({"error": ep_err or "接口地址不合法"}, 400)
+    norm_base = _normalize_model_api_base(valid_ep)
+    upstream = str(body.get("upstream") or body.get("model") or "").strip()
+    if not upstream:
+        return JSONResponse({"error": "要填真实上游模型名"}, 400)
+
+    lookup_id = str(body.get("model_id") or body.get("clone_from_id") or "").strip()
+    existing_node = _pool().get(lookup_id) or {}
+    api_key = str(body.get("api_key") or "").strip()
+    if api_key in ("******", "") and lookup_id and existing_node.get("api_key"):
+        if api_key == "******" or body.get("clone_from_id"):
+            api_key = str(existing_node.get("api_key") or "").strip()
+    custom_hdrs = _merge_model_headers(body.get("headers"), existing_node.get("headers"))
+    req_headers: dict[str, str] = {**custom_hdrs}
+    secret_vals = [str(v) for v in req_headers.values()]
+    if api_key:
+        secret_vals.append(api_key)
+        if not any(k.lower() == "authorization" for k in req_headers):
+            req_headers["Authorization"] = f"Bearer {api_key}"
+
+    url_candidates: list[tuple[str, str]] = [(f"{norm_base}/chat/completions", norm_base)]
+    if not re.search(r"/v\d+$", norm_base, re.IGNORECASE):
+        url_candidates.append((f"{norm_base}/v1/chat/completions", f"{norm_base}/v1"))
+    resolved_base = norm_base
+    probe_payload = {"model": upstream, "max_tokens": 16, "messages": [{"role": "user", "content": "回复一个字：ok"}]}
+    started = time.time()
+    try:
+        async with httpx.AsyncClient(timeout=20.0, follow_redirects=False) as client:
+            r = await client.post(url_candidates[0][0], headers=req_headers, json=probe_payload)
+            if r.status_code == 404 and len(url_candidates) > 1:
+                r = await client.post(url_candidates[1][0], headers=req_headers, json=probe_payload)
+                if r.status_code == 200:
+                    resolved_base = url_candidates[1][1]
+    except httpx.HTTPError as exc:
+        return {"ok": False, "error": _redact_model_probe_text(str(exc), secret_vals)}
+
+    elapsed_ms = int((time.time() - started) * 1000)
+    if r.status_code != 200:
+        return {
+            "ok": False,
+            "ms": elapsed_ms,
+            "resolved_base_url": resolved_base,
+            "error": f"HTTP {r.status_code}: {_redact_model_probe_text(r.text, secret_vals)}",
+        }
+    return {"ok": True, "ms": elapsed_ms, "resolved_base_url": resolved_base, "upstream": upstream}
 
 
 async def ops_set_tier(request: Request):
@@ -3967,7 +4101,7 @@ async def ops_set_runtime_quotas(request: Request):
             return JSONResponse({"error": "CPU 上限需在 0.5 ~ 32 核之间"}, status_code=400)
         mem = str(body.get("instance_mem_limit", cur["instance_mem_limit"])).strip().lower()
         if not _MEM_SPEC_RE.match(mem):
-            return JSONResponse({"error": "内存上限格式需如 2g、2.5g、3072m"}, status_code=400)
+            return JSONResponse({"error": "内存上限格式需如 4g、2.5g、3072m"}, status_code=400)
         pids = int(body.get("instance_pids_limit", cur["instance_pids_limit"]))
         if not (64 <= pids <= 4096):
             return JSONResponse({"error": "单实例最大进程数需在 64 ~ 4096 之间"}, status_code=400)
@@ -5566,6 +5700,14 @@ for prefix in ("", SERVICE_PATH):
     app.add_api_route(
         prefix + "/api/admin/model-pool/discover", ops_discover_pool_models,
         methods=["POST"],
+    )
+    app.add_api_route(
+        prefix + "/api/admin/model-pool/probe", ops_probe_draft_pool_model,
+        methods=["POST"],
+    )
+    app.add_api_route(
+        prefix + "/api/admin/model-pool/{tier_id}/probe",
+        ops_model_test, methods=["GET", "POST"],
     )
     app.add_api_route(
         prefix + "/api/admin/model-pool/{model_id}",
