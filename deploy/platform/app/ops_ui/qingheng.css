@@ -274,6 +274,9 @@ body.dark,
 body:not(.q-root) > .q-root,
 .q-root--overlay,
 #q-portal-host {
+  position: fixed;
+  top: 0;
+  left: 0;
   width: 0;
   height: 0;
   min-height: 0;
@@ -1146,6 +1149,12 @@ body:not(.q-root) > .q-root,
 }
 @media (max-width: 900px) {
   .q-table [data-pri="2"] { display: none; }
+  .q-table th.q-col-actions,
+  .q-table td.q-col-actions,
+  .q-col-actions {
+    position: static;
+    right: auto;
+  }
 }
 
 /* 行内计数筛选器（台账工具栏） */

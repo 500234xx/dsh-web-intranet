@@ -18,7 +18,7 @@ export function resolveProductName(preferred = '') {
 }
 
 const STYLE_EL_ID = 'qingheng-ds-styles';
-const QINGHENG_STYLE_VERSION = '11';
+const QINGHENG_STYLE_VERSION = '12';
 let hostThemeObserverInstalled = false;
 
 function parseBgLuminance(rawBg) {

@@ -1,9 +1,16 @@
 // 宿主界面统一修饰与设置弹窗布局样式（全量复用青衡设计系统 var(--q-*) 语义令牌）
 const HOST_CLEANUP_CSS = `
-/* 锁定工作台主视口（杜绝 body 被 Portal 节点撑高导致滚动穿透将 #root 推离视口顶部） */
+/* 锁定工作台主视口（杜绝 body 被 Portal 节点或 scrollIntoView 撑高/偏移导致 #root 偏离视口） */
 html,
 body {
   height: 100%;
+  max-height: 100%;
+  overflow: hidden !important;
+  overscroll-behavior: none;
+}
+body > #root {
+  height: 100%;
+  max-height: 100%;
   overflow: hidden;
 }
 
@@ -1047,11 +1054,35 @@ function installWorkspaceSubtitleScrubber() {
   else document.addEventListener('DOMContentLoaded', attach, { once: true });
 }
 
-const HOST_CLEANUP_VER = '4';
+function installViewportScrollClamp() {
+  if (typeof window === 'undefined' || typeof document === 'undefined' || window.__dshViewportScrollClampInstalled) {
+    return;
+  }
+  window.__dshViewportScrollClampInstalled = true;
+  const clamp = () => {
+    if (window.scrollY !== 0 || window.scrollX !== 0) {
+      window.scrollTo(0, 0);
+    }
+    if (document.documentElement && document.documentElement.scrollTop !== 0) {
+      document.documentElement.scrollTop = 0;
+    }
+    if (document.body && document.body.scrollTop !== 0) {
+      document.body.scrollTop = 0;
+    }
+    const root = document.getElementById('root');
+    if (root && root.scrollTop !== 0) {
+      root.scrollTop = 0;
+    }
+  };
+  window.addEventListener('scroll', clamp, { passive: true, capture: true });
+}
+
+const HOST_CLEANUP_VER = '5';
 
 export function ensureHostCleanupStyles() {
   if (typeof document === 'undefined') return;
   installWorkspaceSubtitleScrubber();
+  installViewportScrollClamp();
   let style = document.getElementById('dsh-web-nav-cleanup-css');
   if (!style) {
     style = document.createElement('style');

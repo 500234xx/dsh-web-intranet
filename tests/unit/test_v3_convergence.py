@@ -159,7 +159,7 @@ def test_v3_port_matrix_and_golden_profile_contracts():
     assert (REPO_ROOT / "deploy/fonts/65-sgcc-doc-aliases.conf").is_file()
 
     sa_proxy = (REPO_ROOT / "deploy/instance/run-standaloneproxy.py").read_text(encoding="utf-8")
-    assert "104857600" in sa_proxy or "100 * 1024 * 1024" in sa_proxy
+    assert "210 * 1024 * 1024" in sa_proxy
 
     front_proxy = (REPO_ROOT / "deploy/instance/front-proxy.cjs").read_text(encoding="utf-8")
     assert "8889" in front_proxy and "TRUSTED_HOSTS" in front_proxy

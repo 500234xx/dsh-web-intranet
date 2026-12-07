@@ -535,7 +535,10 @@ export function CommandPalette({ slots, layout, shortcuts }) {
       .slice(0, 36);
   }, [allItems, query]);
 
+  const navSourceRef = useRef('keyboard');
+
   useEffect(() => {
+    navSourceRef.current = 'keyboard';
     const firstEnabled = filtered.findIndex((item) => !item?.disabled);
     setActiveIndex(firstEnabled >= 0 ? firstEnabled : 0);
   }, [query, filtered]);
@@ -547,15 +550,22 @@ export function CommandPalette({ slots, layout, shortcuts }) {
   }, [open, query]);
 
   useEffect(() => {
-    if (!open || !listRef.current) return;
+    const container = listRef.current;
+    if (!open || !container || navSourceRef.current !== 'keyboard') return;
     const firstEnabled = filtered.findIndex((item) => !item?.disabled);
     if (activeIndex <= 0 || activeIndex === firstEnabled) {
-      listRef.current.scrollTop = 0;
+      container.scrollTop = 0;
       return;
     }
-    const activeEl = listRef.current.querySelector(`[data-cmdk-idx="${activeIndex}"]`);
-    if (activeEl && typeof activeEl.scrollIntoView === 'function') {
-      activeEl.scrollIntoView({ block: 'nearest' });
+    const activeEl = container.querySelector(`[data-cmdk-idx="${activeIndex}"]`);
+    if (activeEl) {
+      const cRect = container.getBoundingClientRect();
+      const eRect = activeEl.getBoundingClientRect();
+      if (eRect.top < cRect.top + 8) {
+        container.scrollTop += eRect.top - cRect.top - 8;
+      } else if (eRect.bottom > cRect.bottom - 8) {
+        container.scrollTop += eRect.bottom - cRect.bottom + 8;
+      }
     }
   }, [open, activeIndex, filtered]);
 
@@ -569,9 +579,11 @@ export function CommandPalette({ slots, layout, shortcuts }) {
     if (e.isComposing || e.keyCode === 229) return;
     if (e.key === 'ArrowDown') {
       e.preventDefault();
+      navSourceRef.current = 'keyboard';
       setActiveIndex((i) => findNextEnabledIndex(filtered, i, 1));
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
+      navSourceRef.current = 'keyboard';
       setActiveIndex((i) => findNextEnabledIndex(filtered, i, -1));
     } else if (e.key === 'Enter') {
       e.preventDefault();
@@ -644,7 +656,10 @@ export function CommandPalette({ slots, layout, shortcuts }) {
                         data-cmdk-idx={flatIdx}
                         data-testid={`cmdk-item-${item.id}`}
                         onMouseEnter={() => {
-                          if (!item.disabled) setActiveIndex(flatIdx);
+                          if (!item.disabled) {
+                            navSourceRef.current = 'pointer';
+                            setActiveIndex(flatIdx);
+                          }
                         }}
                         onClick={() => executeItem(item)}
                       >

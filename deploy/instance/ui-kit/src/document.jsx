@@ -240,10 +240,13 @@ export function DocumentSurface({
 
   useEffect(() => {
     const targetNo = Number(initialPage) || 1;
-    if (!pageBundle || targetNo <= 1 || !pagesContainerRef.current) return;
-    const node = pagesContainerRef.current.querySelector(`[data-page="${targetNo}"]`);
-    if (node && typeof node.scrollIntoView === 'function') {
-      node.scrollIntoView({ block: 'start', behavior: 'auto' });
+    const container = pagesContainerRef.current;
+    if (!pageBundle || targetNo <= 1 || !container) return;
+    const node = container.querySelector(`[data-page="${targetNo}"]`);
+    if (node) {
+      const cRect = container.getBoundingClientRect();
+      const nRect = node.getBoundingClientRect();
+      container.scrollTop += nRect.top - cRect.top - 12;
     }
   }, [pageBundle, initialPage]);
 

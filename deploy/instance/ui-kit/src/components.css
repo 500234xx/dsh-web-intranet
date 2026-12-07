@@ -617,6 +617,12 @@
 }
 @media (max-width: 900px) {
   .q-table [data-pri="2"] { display: none; }
+  .q-table th.q-col-actions,
+  .q-table td.q-col-actions,
+  .q-col-actions {
+    position: static;
+    right: auto;
+  }
 }
 
 /* 行内计数筛选器（台账工具栏） */
