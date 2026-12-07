@@ -103,7 +103,6 @@ export async function renderExternal(view, toolsEl, opts = {}) {
 
   if (toolsEl) {
     toolsEl.innerHTML = `
-      <a class="q-btn q-btn--secondary q-btn--sm" href="api-docs" target="_blank" rel="noopener">打开服务中心（接口手册）</a>
       <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="ext-cats-btn">服务分类管理</button>
       <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="ext-refresh-btn">刷新状态</button>
       <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="ext-add-svc-btn">+ 登记透传服务池</button>
@@ -115,9 +114,9 @@ export async function renderExternal(view, toolsEl, opts = {}) {
     <section class="q-card" style="padding:20px 22px;display:flex;flex-direction:column;gap:16px;">
       <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap;">
         <div style="display:flex;flex-direction:column;gap:4px;">
-          <h3 style="margin:0;font-size:16px;font-weight:600;color:var(--q-text-1);">统一开放公共能力目录与双向真流式服务池</h3>
+          <h3 style="margin:0;font-size:16px;font-weight:600;color:var(--q-text-1);">公共能力服务目录（内置就绪能力 + 外部算力挂载池）</h3>
           <div class="q-subtle" style="line-height:1.6;">
-            所有公共能力（含智能体对话 <code>agent</code>、快速决策 <code>decision</code>、逻辑模型池 <code>llm</code>、含 OFD 的文档服务 <code>doc</code>、个人资料库 <code>library</code> 及自定义视觉/语音/图像算力）统一挂载于 <code>/services/platform/api/open/v1/&lt;服务标识&gt;/*</code>，按有序分类动态同步至<b>服务中心（OpenAPI 3.1 手册）</b>。
+            下方已按<b>「免配置直接可用」</b>与<b>「需按需挂载内网算力地址」</b>分表展示，所有服务统一汇总于<b>服务中心（接口手册）</b>对外提供标准调用。
           </div>
         </div>
         <a class="q-btn q-btn--secondary q-btn--sm" href="api-docs" target="_blank" rel="noopener">查看 OpenAPI 3.1 手册与在线调试</a>
@@ -526,85 +525,123 @@ export async function renderExternal(view, toolsEl, opts = {}) {
     cachedServices = Array.isArray(res.data?.services) ? res.data.services : [];
     availableScopes = cachedServices.map((s) => s.id);
 
-    wrap.innerHTML = `
-      <div class="q-table-wrap">
-        <table class="q-table q-table--compact" data-testid="ops-open-services-table">
-          <thead>
-            <tr>
-              <th style="width:264px;min-width:252px;">公共能力服务</th>
-              <th style="width:136px;">运行状态</th>
-              <th style="min-width:200px;">能力说明与后端节点</th>
-              <th style="width:284px;">统一调用入口（点击一键复制）</th>
-              <th class="q-col-actions">节点治理</th>
+    const mountableServices = cachedServices.filter((s) => s.mode === 'upstream_pool');
+    const nativeServices = cachedServices.filter((s) => s.mode !== 'upstream_pool');
+
+    const renderSvcRows = (rows) =>
+      rows
+        .map((s) => {
+          const tone =
+            s.status === 'online' ? 'ok' : s.status === 'unconfigured' ? 'idle' : 'danger';
+          const stLabel =
+            s.status === 'online'
+              ? s.mode === 'native'
+                ? '平台内置就绪'
+                : `在线 (${s.healthy_nodes}/${s.total_nodes})`
+              : s.status === 'unconfigured'
+                ? '待配置地址'
+                : `节点离线 (0/${s.total_nodes})`;
+          const nodeBadges =
+            Array.isArray(s.nodes) && s.nodes.length
+              ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">${s.nodes
+                  .map(
+                    (n) =>
+                      `<span style="font-size:12px;padding:2px 8px;border-radius:var(--q-r-sm);background:var(--q-surface-2);color:var(--q-text-2);font-family:var(--q-font-mono);">${esc(n.url)}${n.ok ? ` · ${n.ms}ms` : ` · ${n.diagnosis_zh || '不可达'}`}</span>`,
+                  )
+                  .join('')}</div>`
+              : '';
+          return `
+            <tr class="q-row">
+              <td style="min-width:252px;">
+                <div style="font-weight:600;color:var(--q-text-1);">${esc(s.title)}</div>
+                <div class="q-subtle" style="font-family:var(--q-font-mono);font-size:12px;">${esc(s.id)} · ${esc(s.category || '')}${s.adapter ? ` · ${esc(s.adapter)}` : ''}${!s.builtin && s.visibility_mode === 'assigned' ? ` · 指定人员 (${Number(s.allowed_user_count || 0)}人)` : ''}</div>
+              </td>
+              <td class="q-nowrap">
+                <span class="q-status" data-tone="${tone}">
+                  <i class="q-status__dot"></i>
+                  <span>${esc(stLabel)}</span>
+                </span>
+              </td>
+              <td>
+                <div class="q-subtle" style="line-height:1.5;">${esc(s.description || '')}</div>
+                ${nodeBadges}
+              </td>
+              <td class="q-nowrap">
+                <div style="display:inline-flex;gap:6px;align-items:center;flex-wrap:nowrap;">
+                  <button type="button" class="q-btn q-btn--secondary q-btn--sm" data-copy-url="${esc(s.rest_base_url)}" data-copy-label="${esc(s.title)} HTTP 接口前缀">复制 HTTP 地址</button>
+                  ${
+                    s.mcp_url
+                      ? `<button type="button" class="q-btn q-btn--secondary q-btn--sm" data-copy-url="${esc(s.mcp_url)}" data-copy-label="${esc(s.title)} 独立连接地址">复制智能体连接地址</button>`
+                      : ''
+                  }
+                </div>
+              </td>
+              <td class="q-col-actions">
+                <div class="q-actions">
+                  ${
+                    s.mode === 'upstream_pool'
+                      ? `<button type="button" class="q-btn q-btn--secondary q-btn--sm" data-cfg-svc="${esc(s.id)}">配置节点池</button>`
+                      : `<span class="q-subtle" style="font-size:12px;">免配置就绪</span>`
+                  }
+                  ${
+                    !s.builtin
+                      ? `<button type="button" class="q-btn q-btn--danger q-btn--sm" data-del-svc="${esc(s.id)}" data-del-title="${esc(s.title)}">移除</button>`
+                      : ''
+                  }
+                </div>
+              </td>
             </tr>
-          </thead>
-          <tbody>
-            ${cachedServices
-              .map((s) => {
-                const tone =
-                  s.status === 'online' ? 'ok' : s.status === 'unconfigured' ? 'idle' : 'danger';
-                const stLabel =
-                  s.status === 'online'
-                    ? s.mode === 'native'
-                      ? '平台原生就绪'
-                      : `在线 (${s.healthy_nodes}/${s.total_nodes})`
-                    : s.status === 'unconfigured'
-                      ? '待接入空置'
-                      : `节点离线 (0/${s.total_nodes})`;
-                const nodeBadges = Array.isArray(s.nodes) && s.nodes.length
-                  ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">${s.nodes
-                      .map(
-                        (n) =>
-                          `<span style="font-size:12px;padding:2px 8px;border-radius:var(--q-r-sm);background:var(--q-surface-2);color:var(--q-text-2);font-family:var(--q-font-mono);">${esc(n.url)}${n.ok ? ` · ${n.ms}ms` : ` · ${n.diagnosis_zh || '不可达'}`}</span>`,
-                      )
-                      .join('')}</div>`
-                  : '';
-                return `
-                  <tr class="q-row">
-                    <td style="min-width:252px;">
-                      <div style="font-weight:600;color:var(--q-text-1);">${esc(s.title)}</div>
-                      <div class="q-subtle" style="font-family:var(--q-font-mono);font-size:12px;">${esc(s.id)} · ${esc(s.category || '')}${s.adapter ? ` · ${esc(s.adapter)}` : ''}${!s.builtin && s.visibility_mode === 'assigned' ? ` · 指定人员 (${Number(s.allowed_user_count || 0)}人)` : ''}</div>
-                    </td>
-                    <td class="q-nowrap">
-                      <span class="q-status" data-tone="${tone}">
-                        <i class="q-status__dot"></i>
-                        <span>${esc(stLabel)}</span>
-                      </span>
-                    </td>
-                    <td>
-                      <div class="q-subtle" style="line-height:1.5;">${esc(s.description || '')}</div>
-                      ${nodeBadges}
-                    </td>
-                    <td class="q-nowrap">
-                      <div style="display:inline-flex;gap:6px;align-items:center;flex-wrap:nowrap;">
-                        <button type="button" class="q-btn q-btn--secondary q-btn--sm" data-copy-url="${esc(s.rest_base_url)}" data-copy-label="${esc(s.title)} HTTP 接口前缀">复制 HTTP 地址</button>
-                        ${
-                          s.mcp_url
-                            ? `<button type="button" class="q-btn q-btn--secondary q-btn--sm" data-copy-url="${esc(s.mcp_url)}" data-copy-label="${esc(s.title)} 独立连接地址">复制智能体连接地址</button>`
-                            : ''
-                        }
-                      </div>
-                    </td>
-                    <td class="q-col-actions">
-                      <div class="q-actions">
-                        ${
-                          s.mode === 'upstream_pool'
-                            ? `<button type="button" class="q-btn q-btn--secondary q-btn--sm" data-cfg-svc="${esc(s.id)}">配置节点池</button>`
-                            : `<span class="q-subtle" style="font-size:12px;">内置托管</span>`
-                        }
-                        ${
-                          !s.builtin
-                            ? `<button type="button" class="q-btn q-btn--danger q-btn--sm" data-del-svc="${esc(s.id)}" data-del-title="${esc(s.title)}">移除</button>`
-                            : ''
-                        }
-                      </div>
-                    </td>
-                  </tr>
-                `;
-              })
-              .join('')}
-          </tbody>
-        </table>
+          `;
+        })
+        .join('');
+
+    wrap.innerHTML = `
+      <div style="display:flex;flex-direction:column;gap:18px;">
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          <div style="display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <span style="font-size:14px;font-weight:600;color:var(--q-text-1);">一、外部算力挂载池（按需配置内网多节点负载均衡地址 · 共 ${mountableServices.length} 项）</span>
+            <span class="q-subtle">语音转写、视觉 OCR、文生图、快速决策及自定义外部服务在此填写内网算力节点 IP</span>
+          </div>
+          <div class="q-table-wrap">
+            <table class="q-table q-table--compact" data-testid="ops-open-services-table">
+              <thead>
+                <tr>
+                  <th style="width:264px;min-width:252px;">公共能力服务</th>
+                  <th style="width:136px;">运行状态</th>
+                  <th style="min-width:200px;">能力说明与后端节点</th>
+                  <th style="width:284px;">统一调用入口（点击一键复制）</th>
+                  <th class="q-col-actions">节点治理</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${renderSvcRows(mountableServices)}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          <div style="display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <span style="font-size:14px;font-weight:600;color:var(--q-text-1);">二、平台内置就绪能力（随底座开箱可用，免额外配置 · 共 ${nativeServices.length} 项）</span>
+            <span class="q-subtle">智能体对话、个人资料库、身份目录与模型路由由平台内核直接提供</span>
+          </div>
+          <div class="q-table-wrap">
+            <table class="q-table q-table--compact" data-testid="ops-native-services-table">
+              <thead>
+                <tr>
+                  <th style="width:264px;min-width:252px;">公共能力服务</th>
+                  <th style="width:136px;">运行状态</th>
+                  <th style="min-width:200px;">能力说明</th>
+                  <th style="width:284px;">统一调用入口（点击一键复制）</th>
+                  <th class="q-col-actions">节点治理</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${renderSvcRows(nativeServices)}
+              </tbody>
+            </table>
+          </div>
+        </div>
       </div>
     `;
 
@@ -660,8 +697,8 @@ export async function renderExternal(view, toolsEl, opts = {}) {
       html: `
         <div style="display:flex;flex-direction:column;gap:14px;">
           <label style="display:flex;flex-direction:column;gap:6px;">
-            <span style="font-size:13px;font-weight:600;color:var(--q-text-1);">调用方或场景名称</span>
-            <input class="q-input" id="ak-name-input" placeholder="例如：审计场景后端 / 张三本地桌面智能体" value="${esc(existingKey?.name || '')}" />
+            <span style="font-size:13px;font-weight:600;color:var(--q-text-1);">调用方或系统名称</span>
+            <input class="q-input" id="ak-name-input" placeholder="例如：业务系统后端 / 张三本地桌面智能体" value="${esc(existingKey?.name || '')}" />
           </label>
           <label style="display:flex;flex-direction:column;gap:6px;">
             <span style="font-size:13px;font-weight:600;color:var(--q-text-1);">允许代理的用户账号边界（subjects · 填 * 表示不限人员，多账号用逗号分隔）</span>
@@ -669,7 +706,14 @@ export async function renderExternal(view, toolsEl, opts = {}) {
             <span class="q-subtle">个人桌面智能体建议绑定本人账号（如 <code>zhangsan</code>），调用 <code>agent/chat</code> 与 <code>library/*</code> 时将严格限制在该名单内。</span>
           </label>
           <div style="display:flex;flex-direction:column;gap:8px;">
-            <span style="font-size:13px;font-weight:600;color:var(--q-text-1);">允许调用的公共服务范围（最小权限控制）</span>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+              <span style="font-size:13px;font-weight:600;color:var(--q-text-1);">允许调用的公共服务范围（最小权限控制）</span>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;" data-testid="ak-scope-presets">
+                <button type="button" class="q-btn q-btn--ghost q-btn--sm" data-ak-preset="all">全能力调用</button>
+                <button type="button" class="q-btn q-btn--ghost q-btn--sm" data-ak-preset="llm">仅模型与多模态</button>
+                <button type="button" class="q-btn q-btn--ghost q-btn--sm" data-ak-preset="doc">仅文档与资料库</button>
+              </div>
+            </div>
             <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:12px;border-radius:var(--q-r-md);background:var(--q-surface-1);border:1px solid var(--q-line);max-height:220px;overflow:auto;">
               ${scopeChoices
                 .map(
@@ -691,6 +735,19 @@ export async function renderExternal(view, toolsEl, opts = {}) {
       `,
       onMount: (el) => {
         el.querySelector('#ak-cancel-btn').onclick = closeModal;
+        el.querySelectorAll('[data-ak-preset]').forEach((pBtn) => {
+          pBtn.onclick = () => {
+            const kind = pBtn.getAttribute('data-ak-preset');
+            const llmSet = new Set(['llm', 'decision', 'vision', 'speech', 'image', 'embedding']);
+            const docSet = new Set(['doc', 'library', 'idp', 'directory']);
+            el.querySelectorAll('[data-ak-scope]').forEach((cb) => {
+              const sc = cb.getAttribute('data-ak-scope') || '';
+              if (kind === 'all') cb.checked = true;
+              else if (kind === 'llm') cb.checked = llmSet.has(sc);
+              else if (kind === 'doc') cb.checked = docSet.has(sc);
+            });
+          };
+        });
         el.querySelector('#ak-submit-btn').onclick = async () => {
           const name = (el.querySelector('#ak-name-input')?.value || '').trim();
           const rawSubj = (el.querySelector('#ak-subjects-input')?.value || '*').trim();

@@ -420,6 +420,14 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
       if (typeof window !== 'undefined' && typeof window.__dshInsertLibraryCitation === 'function') {
         window.__dshInsertLibraryCitation(citation, sessionId || undefined);
       }
+      if (typeof document !== 'undefined') {
+        setTimeout(() => {
+          const ce = document.querySelector(
+            '[data-composer-seat] [contenteditable="true"], [contenteditable="true"][role="textbox"], [data-composer-card] textarea',
+          );
+          if (ce && typeof ce.focus === 'function') ce.focus();
+        }, 90);
+      }
       if (toast) {
         const label =
           citation && citation.scope === 'folder'
@@ -488,6 +496,14 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
           title: displayName,
           ext: fileRow.ext || '',
         });
+      }
+      if (typeof document !== 'undefined') {
+        setTimeout(() => {
+          const ce = document.querySelector(
+            '[data-composer-seat] [contenteditable="true"], [contenteditable="true"][role="textbox"], [data-composer-card] textarea',
+          );
+          if (ce && typeof ce.focus === 'function') ce.focus();
+        }, 90);
       }
       if (toast) toast(`已将《${displayName}》挂载至当前对话引用条带`);
     },
@@ -1107,6 +1123,8 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
                   {
                     key: 'actions',
                     title: '操作',
+                    width: '188px',
+                    minWidth: '172px',
                     isActions: true,
                     alwaysShowActions: true,
                     render: (row) => (

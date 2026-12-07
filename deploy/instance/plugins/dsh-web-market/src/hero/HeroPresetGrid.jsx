@@ -3,7 +3,9 @@ import {
   Avatar,
   Icon,
   Skeleton,
+  expectedUrlUser,
   fillComposerInput,
+  getInspectContext,
   greetingNow,
   platformFetch,
   stripPtcSuffix,
@@ -112,7 +114,17 @@ export function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
     await ensureBlankSessionWithPreset({ sessions, uiWorkspace, remote }, nextId);
   };
 
-  const greetingText = displayName ? `${greetingNow()}，${displayName}` : greetingNow();
+  const inspectCtx = getInspectContext();
+  const targetOwner = (inspectCtx && inspectCtx.targetOwner) || expectedUrlUser();
+  const isInspectMode = Boolean(
+    (inspectCtx && inspectCtx.active) ||
+      (typeof window !== 'undefined' && /[#&?]inspect_session=/.test(String(window.location.hash || ''))),
+  );
+  const greetingText = isInspectMode
+    ? `只读巡检视图 · 成员 ${targetOwner || '当前实例'}`
+    : displayName
+      ? `${greetingNow()}，${displayName}`
+      : greetingNow();
   const baseSlice = presets.slice(0, 9);
   const visiblePresets =
     baseSlice.some((p) => p.presetId === activePresetId) || !matchedActiveMeta

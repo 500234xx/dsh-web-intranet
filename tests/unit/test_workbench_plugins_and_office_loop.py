@@ -3368,25 +3368,75 @@ def test_frontend_table_cell_alignment_and_zero_flex_on_table_cells():
     ).read_text("utf-8")
     assert "if (!props.open) return null;" not in minutes_jsx
     assert 'data-testid="minutes-reset-btn"' in minutes_jsx
+    assert 'title="记录会议"' in minutes_jsx
     assert "已归档音频原件" in minutes_jsx
+    assert "minutes-push-supervision-btn" not in minutes_jsx
+    assert "quickVoiceState" not in minutes_jsx
     equip_jsx = (
         REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/composer/EquipmentBar.jsx"
     ).read_text("utf-8")
     assert "w < 460 ? 'tight'" in equip_jsx
+    assert 'data-testid="composer-model-mode-pill"' in equip_jsx
+    assert 'data-testid="composer-model-mode-menu"' in equip_jsx
+    assert "快速获取答案与日常办公" in equip_jsx and "擅长复杂推理与深度分析" in equip_jsx
+    for scene_tid in (
+        "composer-scene-writing-btn",
+        "composer-scene-ppt-btn",
+        "composer-scene-data-btn",
+        "composer-scene-minutes-btn",
+    ):
+        assert scene_tid in equip_jsx
+    assert 'data-testid="composer-more-btn"' in equip_jsx
+    assert 'data-testid="composer-voice-btn"' in equip_jsx
+    assert 'data-testid="dictation-finish-btn"' in equip_jsx
+    assert "dsh-sgcc-sso-auth-btn" in equip_jsx
     host_cleanup = (
         REPO_ROOT / "deploy/instance/plugins/dsh-web-nav/src/hostCleanupCss.js"
     ).read_text("utf-8")
     assert '[data-chat-group-part="response"] table:not(.q-table)' in host_cleanup
+    assert "#dsh-sgcc-sso-auth-btn" in host_cleanup
+    nav_client_jsx = (
+        REPO_ROOT / "deploy/instance/plugins/dsh-web-nav/src/client.jsx"
+    ).read_text("utf-8")
+    assert "installInspectModeSsoGuard" in nav_client_jsx and "dsh-sgcc-sso" in nav_client_jsx
+    hero_jsx = (
+        REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/hero/HeroPresetGrid.jsx"
+    ).read_text("utf-8")
+    assert "只读巡检视图 · 成员" in hero_jsx
+    cat_drawer_jsx = (
+        REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/toolbox/CatalogItemDrawer.jsx"
+    ).read_text("utf-8")
+    assert "<details" in cat_drawer_jsx and "查看技能底层执行说明（SKILL.md）" in cat_drawer_jsx
+    toolbox_jsx = (
+        REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/toolbox/ToolboxPage.jsx"
+    ).read_text("utf-8")
+    assert "activePubRequests" in toolbox_jsx and 'data-testid="toolbox-tab-guide"' in toolbox_jsx
+    assert "开放接口手册" in toolbox_jsx and "内网离线软件源" in toolbox_jsx and "扩展包离线自测与脚手架" in toolbox_jsx
     fb_modal = (
         REPO_ROOT / "deploy/instance/plugins/dsh-web-nav/src/FeedbackModal.jsx"
     ).read_text("utf-8")
     assert "description=" not in fb_modal and 'desc="您提交的问题反馈与管理员处理回复将在此处集中展示。"' in fb_modal
 
-    # 3. /ops 管理台缓存指纹、暗色粘性列背景同步、Excel 预检与关键列对齐门禁
+    # 2b. 纯底座边界门禁：前端插件与管理台零督办/审计垂直场景硬编码耦合
+    for fe_root in (
+        REPO_ROOT / "deploy/instance/plugins",
+        REPO_ROOT / "deploy/instance/ui-kit/src",
+        REPO_ROOT / "deploy/platform/app/ops_ui",
+    ):
+        for p in fe_root.rglob("*"):
+            if not p.is_file() or p.suffix not in {".js", ".jsx", ".mjs", ".css", ".html"}:
+                continue
+            if "node_modules" in p.parts:
+                continue
+            txt = p.read_text("utf-8")
+            for forbidden_biz in ("supervision", "督办", "项目审计", "数字化审计"):
+                assert forbidden_biz not in txt, f"{p} 残留业务耦合字样: {forbidden_biz}"
+
+    # 3. /ops 管理台缓存指纹、暗色粘性列背景同步、Excel 预检、Cherry/Dify 模型接入与关键列对齐门禁
     ops_html = (REPO_ROOT / "deploy/platform/app/ops_ui/index.html").read_text("utf-8")
-    assert "ops-assets/qingheng.css?v=20261207b" in ops_html
-    assert "ops-assets/ops.css?v=20261207b" in ops_html
-    assert "ops-assets/core.js?v=20261207b" in ops_html
+    assert "ops-assets/qingheng.css?v=20261207c" in ops_html
+    assert "ops-assets/ops.css?v=20261207c" in ops_html
+    assert "ops-assets/core.js?v=20261207c" in ops_html
 
     ops_css = (REPO_ROOT / "deploy/platform/app/ops_ui/ops.css").read_text("utf-8")
     assert (
@@ -3397,6 +3447,21 @@ def test_frontend_table_cell_alignment_and_zero_flex_on_table_cells():
     ext_js = (REPO_ROOT / "deploy/platform/app/ops_ui/panels/external.js").read_text("utf-8")
     assert "width:264px;min-width:252px;" in ext_js
     assert '<th class="q-col-actions">节点治理</th>' in ext_js
+    assert 'data-testid="ops-native-services-table"' in ext_js
+    assert 'data-testid="ak-scope-presets"' in ext_js
+    assert "打开服务中心（接口手册）" not in ext_js
+
+    models_js = (REPO_ROOT / "deploy/platform/app/ops_ui/panels/models.js").read_text("utf-8")
+    assert 'data-testid="provider-preset-bar"' in models_js
+    assert 'data-testid="discovered-models-checklist"' in models_js
+    assert 'data-testid="decision-pool-node-select"' in models_js
+    assert "data-probe-node=" in models_js and "data-clone-endpoint=" in models_js
+    assert "inferThinkingDialect" in models_js
+    assert "btn-swap-backup" not in models_js and 'name="backup_pool"' not in models_js
+
+    cat_js = (REPO_ROOT / "deploy/platform/app/ops_ui/panels/catalog.js").read_text("utf-8")
+    assert "needCatalog" in cat_js and "needMirrors" in cat_js
+    assert "@deepseek-ai/dsh-agent-preset" not in cat_js
 
     ov_js = (REPO_ROOT / "deploy/platform/app/ops_ui/panels/overview.js").read_text("utf-8")
     assert ov_js.count('class="q-col-num"') >= 20

@@ -862,7 +862,8 @@ html, body {
   .ops-split-layout,
   .ops-mode-grid,
   .ops-guide-grid,
-  .ops-replay-grid {
-    grid-template-columns: minmax(0, 1fr);
+  .ops-replay-grid,
+  .ops-tier-grid {
+    grid-template-columns: minmax(0, 1fr) !important;
   }
 }

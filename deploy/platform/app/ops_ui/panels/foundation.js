@@ -10,24 +10,34 @@ export async function renderFoundation(view, toolsEl, opts = {}) {
     activeSection = opts.section;
   }
 
+  const fndGuides = {
+    users: '按人员直接管理平台登录准入与可用业务应用/插件授权，支持 Excel 模板先预检校验再一键批量赋权。',
+    mirrors: '维护内网离线 Python / Node / 驱动软件源清单，并一键导出含完整性校验的全量逻辑备份归档包。',
+  };
+
   view.innerHTML = `
-    <div class="q-seg" role="group" aria-label="基础管控分栏" id="ops-foundation-seg" style="align-self:flex-start;">
-      <button type="button" class="q-seg__item" aria-pressed="${activeSection === 'users'}" data-fnd-sec="users">
-        用户与权限及实例配额
-      </button>
-      <button type="button" class="q-seg__item" aria-pressed="${activeSection === 'mirrors'}" data-fnd-sec="mirrors">
-        离线软件源与数据备份
-      </button>
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+      <div class="q-seg" role="group" aria-label="基础管控分栏" id="ops-foundation-seg">
+        <button type="button" class="q-seg__item" aria-pressed="${activeSection === 'users'}" data-fnd-sec="users">
+          用户与权限及实例配额
+        </button>
+        <button type="button" class="q-seg__item" aria-pressed="${activeSection === 'mirrors'}" data-fnd-sec="mirrors">
+          离线软件源与数据备份
+        </button>
+      </div>
+      <span class="q-subtle" id="ops-foundation-guide">${fndGuides[activeSection] || ''}</span>
     </div>
     <div id="ops-foundation-subview" style="display:flex;flex-direction:column;gap:20px;"></div>
   `;
 
   const subView = view.querySelector('#ops-foundation-subview');
+  const guideEl = view.querySelector('#ops-foundation-guide');
 
   const mountActive = async (forwardOpts = {}) => {
     view.querySelectorAll('[data-fnd-sec]').forEach((b) => {
       b.setAttribute('aria-pressed', b.getAttribute('data-fnd-sec') === activeSection ? 'true' : 'false');
     });
+    if (guideEl) guideEl.textContent = fndGuides[activeSection] || '';
     if (!subView) return;
     const subPanel = document.createElement('div');
     subPanel.style.display = 'contents';

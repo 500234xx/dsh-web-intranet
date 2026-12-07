@@ -189,13 +189,13 @@ export function CatalogItemDrawer({
             </div>
           ) : null}
           {item.category === 'skill' && typeof spec.skill_md === 'string' && spec.skill_md.trim() ? (
-            <div style={{ marginTop: 14 }}>
-              <div className="q-section-title" style={{ marginBottom: 8 }}>
-                技能要点摘录
-              </div>
+            <details className="q-skill-md-fold" data-testid="catalog-skill-md-fold" style={{ marginTop: 14 }}>
+              <summary className="q-skill-md-fold__sum">
+                查看技能底层执行说明（SKILL.md）
+              </summary>
               <pre
                 style={{
-                  margin: 0,
+                  margin: '8px 0 0',
                   padding: 12,
                   borderRadius: 'var(--q-r-md)',
                   background: 'var(--q-surface-1)',
@@ -209,7 +209,7 @@ export function CatalogItemDrawer({
               >
                 {spec.skill_md.replace(/^---[\s\S]*?---\s*/, '').trim()}
               </pre>
-            </div>
+            </details>
           ) : null}
         </div>
 

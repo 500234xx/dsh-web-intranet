@@ -130,15 +130,19 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
     mirrorKind = opts.mirrorKind;
   }
 
+  const needCatalog = catalogMode !== 'mirrorsOnly';
+  const needMirrors = catalogMode !== 'excludeMirrors';
+  const emptyRes = { ok: true, data: {} };
+
   const [catRes, reqRes, wsRes, uRes, pypiRes, npmRes, artRes, mreqRes] = await Promise.all([
-    api('/admin/catalog'),
-    api('/admin/publish-requests'),
-    api('/admin/workshop-items'),
-    api('/admin/users'),
-    api('/pypi/packages'),
-    api(mirrorIncludeDsh ? '/mirrors/npm?include_dsh=1' : '/mirrors/npm'),
-    api('/mirrors/artifacts'),
-    api('/mirrors/requests?all=1'),
+    needCatalog ? api('/admin/catalog') : Promise.resolve(emptyRes),
+    needCatalog ? api('/admin/publish-requests') : Promise.resolve(emptyRes),
+    needCatalog ? api('/admin/workshop-items') : Promise.resolve(emptyRes),
+    needCatalog ? api('/admin/users') : Promise.resolve(emptyRes),
+    needMirrors ? api('/pypi/packages') : Promise.resolve(emptyRes),
+    needMirrors ? api(mirrorIncludeDsh ? '/mirrors/npm?include_dsh=1' : '/mirrors/npm') : Promise.resolve(emptyRes),
+    needMirrors ? api('/mirrors/artifacts') : Promise.resolve(emptyRes),
+    needMirrors ? api('/mirrors/requests?all=1') : Promise.resolve(emptyRes),
   ]);
   const items = (catRes.data && catRes.data.items) || [];
   const requests = (reqRes.data && reqRes.data.requests) || [];
@@ -945,7 +949,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
       html: `
         <div style="display:flex;flex-direction:column;gap:14px;">
           <div class="q-subtle" style="line-height:1.6;">
-            支持上传原生 DSH 业务应用与插件包（<code>.tgz</code>，含随包 <code>@deepseek-ai/dsh-agent-preset</code>）或标准技能包（<code>.zip / .md</code>），在写入制品源前自动完成契约结构、离线依赖闭包、零公网地址、槽位子路径防撞车、青衡设计门禁、前端沙箱加载与后端健康探针 7 项合规体检。
+            支持上传标准 DSH 业务应用与插件包（<code>.tgz</code>，含随包数字员工）或标准技能包（<code>.zip / .md</code>），在写入制品源前自动完成契约结构、离线依赖闭包、零公网地址、槽位子路径防撞车、青衡设计门禁、前端沙箱加载与后端健康探针 7 项合规体检。
           </div>
           <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:12px 14px;border-radius:var(--q-r-md);background:var(--q-surface-1);border:1px solid var(--q-line);">
             <span style="font-size:13px;font-weight:500;color:var(--q-text-1);">选择本地待检包文件（上限 50 MB）</span>
@@ -2605,7 +2609,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
           : subTab === 'presets'
             ? `
         <div class="ops-toolbar">
-          <div class="q-subtle">统一展示官方组装型数字员工与业务应用随包原生数字员工（@deepseek-ai/dsh-agent-preset），支持在线配置或随应用包自动提取合入。</div>
+          <div class="q-subtle">统一展示平台在线组装的数字员工与独立业务应用包随包自带的专属数字员工，支持在线编辑角色指令、关联技能或随包自动提取更新。</div>
         </div>
         ${renderCatalogTable(presetItems, '暂无数字员工')}
       `

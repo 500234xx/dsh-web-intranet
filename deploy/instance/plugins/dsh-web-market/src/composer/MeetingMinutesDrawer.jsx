@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import * as Slots from '@deepseek-ai/dsh-client-ui-slots';
 import {
   Button,
   Drawer,
@@ -9,6 +8,7 @@ import {
   Input,
   QinghengRoot,
   Tag,
+  copyToClipboard,
   fillComposerInput,
   formatBytes,
   instanceApiUrl,
@@ -17,63 +17,9 @@ import {
   warmSession,
 } from '@dsh-web/ui';
 import { PBASE } from '../defaults.js';
-import { runtimeBus } from '../runtimeBus.js';
 import { ensureBlankSessionWithPreset } from '../session/startPresetSession.js';
+import { canUseLiveMic, fmtSec, pickSupportedAudioMime } from './audioUtils.js';
 import { armCapabilityInSession, attachCitationToSession } from './citationBus.js';
-
-function fmtSec(sec) {
-  const s = Math.max(0, Math.floor(Number(sec) || 0));
-  const m = Math.floor(s / 60);
-  const r = s % 60;
-  return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
-}
-
-function pickSupportedAudioMime() {
-  if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') {
-    return { mime: 'audio/webm', ext: '.webm' };
-  }
-  const candidates = [
-    { mime: 'audio/webm;codecs=opus', ext: '.webm' },
-    { mime: 'audio/webm', ext: '.webm' },
-    { mime: 'audio/mp4', ext: '.m4a' },
-    { mime: 'audio/ogg;codecs=opus', ext: '.ogg' },
-  ];
-  for (const c of candidates) {
-    if (MediaRecorder.isTypeSupported(c.mime)) return c;
-  }
-  return { mime: '', ext: '.webm' };
-}
-
-function canUseLiveMic() {
-  if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
-  return Boolean(
-    window.isSecureContext &&
-      navigator.mediaDevices &&
-      typeof navigator.mediaDevices.getUserMedia === 'function' &&
-      typeof MediaRecorder !== 'undefined',
-  );
-}
-
-function findAuthorizedSupervisionPanelId(slots) {
-  try {
-    const entries = (slots && typeof slots.entries === 'function' && slots.entries('sidebar.panellist')) || [];
-    for (const s of entries) {
-      const id = String((s.options && s.options.id) || '');
-      const label = String(Slots.resolveSlotLabel(s.options && s.options.label) || '');
-      if (/supervision|督办/i.test(`${id} ${label}`)) {
-        return id;
-      }
-    }
-  } catch {
-    // ignore
-  }
-  for (const app of runtimeBus.apps || []) {
-    if (app && /supervision|督办/i.test(`${app.item || ''} ${app.title || ''}`)) {
-      return app.item;
-    }
-  }
-  return '';
-}
 
 function MeetingMinutesDrawerInner({
   open,
@@ -82,7 +28,6 @@ function MeetingMinutesDrawerInner({
   uiWorkspace,
   remote,
   layout,
-  slots,
 }) {
   const toast = useToast();
 
@@ -101,13 +46,8 @@ function MeetingMinutesDrawerInner({
   const [rawFullText, setRawFullText] = useState('');
   const [speakerMap, setSpeakerMap] = useState({});
   const [generatingDocx, setGeneratingDocx] = useState(false);
-  const [quickVoiceState, setQuickVoiceState] = useState('idle'); // 'idle' | 'recording' | 'transcribing'
 
   const fileInputRef = useRef(null);
-  const quickFileInputRef = useRef(null);
-  const quickRecRef = useRef(null);
-  const quickStreamRef = useRef(null);
-  const quickChunksRef = useRef([]);
   const recorderRef = useRef(null);
   const streamRef = useRef(null);
   const chunksMemRef = useRef([]);
@@ -128,14 +68,6 @@ function MeetingMinutesDrawerInner({
         // ignore
       }
       streamRef.current = null;
-    }
-    if (quickStreamRef.current) {
-      try {
-        quickStreamRef.current.getTracks().forEach((t) => t.stop());
-      } catch {
-        // ignore
-      }
-      quickStreamRef.current = null;
     }
   }, []);
 
@@ -217,7 +149,7 @@ function MeetingMinutesDrawerInner({
     setDiarizeError('');
     if (!canUseLiveMic()) {
       setDiarizeError(
-        '当前访问地址未开启 HTTPS 安全连接，浏览器限制直接调用麦克风录音。您可直接点击右侧「上传本地音频」选择 .mp3 / .m4a / .wav / .webm 会议录音文件（不受 HTTP/HTTPS 限制），或改用 HTTPS 地址访问。',
+        '当前访问地址未开启 HTTPS 安全连接，浏览器限制直接调用麦克风录音。请直接点击右侧「上传会议录音文件」选择 .mp3 / .m4a / .wav / .webm 音频文件（不受 HTTP/HTTPS 限制），或改用 HTTPS 地址访问。',
       );
       return;
     }
@@ -252,7 +184,7 @@ function MeetingMinutesDrawerInner({
     } catch (err) {
       stopTracksAndTimer();
       setDiarizeError(
-        `无法访问麦克风（${err?.message || '权限被拒绝或未检测到音频输入设备'}），也可直接上传本地音频文件进行转写。`,
+        `无法访问麦克风（${err?.message || '权限被拒绝或未检测到音频输入设备'}），可直接上传本地会议录音文件进行转写。`,
       );
     }
   };
@@ -317,7 +249,7 @@ function MeetingMinutesDrawerInner({
         setSavedRelPath(finData.file.relPath);
         setSavedBytes(finData.file.size_bytes || fullBlob.size);
         setAudioFilename(finData.file.title || `会议录音${ext}`);
-        if (toast) toast(`录音已归档至资料库：${finData.file.relPath}`);
+        if (toast) toast(`录音已归档至个人资料库：${finData.file.relPath}`);
       } else {
         setAudioFilename(`${meetingTitle.trim() || '现场会议录音'}${ext}`);
       }
@@ -364,7 +296,7 @@ function MeetingMinutesDrawerInner({
 
   const handleRunDiarize = async () => {
     if (!audioBlob) {
-      if (toast) toast('请先完成现场录音或选择本地会议音频文件', 'danger');
+      if (toast) toast('请先完成实时会议录音或选择本地会议录音文件', 'danger');
       return;
     }
     setDiarizing(true);
@@ -382,7 +314,7 @@ function MeetingMinutesDrawerInner({
       if (resp.status === 503) {
         throw new Error(
           (data && (data.detail || data.error)) ||
-            '平台尚未在管理后台配置多人声纹分离与语音转写服务池，请联系管理员在「运营管理台」配置语音服务地址。',
+            '平台尚未在管理后台配置语音转写与多人声纹分离服务池，请联系管理员在「运营管理台 → 运营管控 → 公共能力与密钥」配置语音服务地址。',
         );
       }
       if (!resp.ok) {
@@ -401,7 +333,7 @@ function MeetingMinutesDrawerInner({
         if (sp && !(sp in initMap)) initMap[sp] = sp;
       }
       setSpeakerMap(initMap);
-      if (toast) toast('多人声纹分离转写已完成，可在上方修改参会人真实姓名');
+      if (toast) toast('多人声纹分离转写已完成，可在下方核对并替换参会人真实姓名');
     } catch (err) {
       setDiarizeError(err.message || '声纹分离转写失败，请检查语音服务状态');
     } finally {
@@ -409,92 +341,11 @@ function MeetingMinutesDrawerInner({
     }
   };
 
-  const transcribeQuickBlobToComposer = async (blob, filename = 'voice-input.webm') => {
-    if (!blob || blob.size === 0) return;
-    setQuickVoiceState('transcribing');
-    setDiarizeError('');
-    try {
-      await warmSession(PBASE);
-      const fd = new FormData();
-      fd.append('file', blob, filename);
-      fd.append('model', 'whisper-1');
-      const r = await fetch(`${PBASE}/api/open/v1/speech/v1/audio/transcriptions`, {
-        method: 'POST',
-        credentials: 'include',
-        body: fd,
-      });
-      const data = await r.json().catch(() => ({}));
-      if (r.status === 503) {
-        throw new Error(
-          (data && (data.detail || data.error)) ||
-            '平台尚未配置语音识别服务池，请管理员在「运营管理台 → 运营管控 → 公共能力与密钥」填写语音服务地址。',
-        );
-      }
-      if (!r.ok) {
-        throw new Error((data && (data.detail || data.error)) || `语音识别请求失败（HTTP ${r.status}）`);
-      }
-      const recognized = String(data?.text || '').trim();
-      if (!recognized) {
-        if (toast) toast('未识别到清晰语音内容，请靠近麦克风重试');
-        return;
-      }
-      fillComposerInput(recognized, { onlyIfEmpty: false });
-      onClose();
-      if (toast) toast('已将语音识别文字填入当前对话输入框');
-    } catch (err) {
-      setDiarizeError(err.message || '语音转文字失败，请稍后重试');
-    } finally {
-      setQuickVoiceState('idle');
-    }
-  };
-
-  const handleQuickDictateClick = async () => {
-    if (quickVoiceState === 'transcribing') return;
-    if (quickVoiceState === 'recording') {
-      const rec = quickRecRef.current;
-      if (rec && rec.state !== 'inactive') rec.stop();
-      return;
-    }
-    setDiarizeError('');
-    if (!canUseLiveMic()) {
-      setDiarizeError('当前环境不支持直接开启浏览器麦克风，可点击旁侧「选择语音文件转文字」上传音频填入对话。');
-      return;
-    }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      quickStreamRef.current = stream;
-      quickChunksRef.current = [];
-      const { mime, ext } = pickSupportedAudioMime();
-      const rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
-      quickRecRef.current = rec;
-      rec.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) quickChunksRef.current.push(ev.data);
-      };
-      rec.onstop = () => {
-        if (quickStreamRef.current) {
-          try {
-            quickStreamRef.current.getTracks().forEach((t) => t.stop());
-          } catch {
-            // ignore
-          }
-          quickStreamRef.current = null;
-        }
-        const blob = new Blob(quickChunksRef.current, { type: rec.mimeType || mime || 'audio/webm' });
-        void transcribeQuickBlobToComposer(blob, `voice-input${ext}`);
-      };
-      rec.start();
-      setQuickVoiceState('recording');
-    } catch (err) {
-      setDiarizeError(`无法开启麦克风权限（${err?.message || '请检查站点麦克风授权'}），可改用选择语音文件转文字。`);
-      setQuickVoiceState('idle');
-    }
-  };
-
-  const handleQuickAudioFile = (e) => {
-    const file = e.target && e.target.files && e.target.files[0];
-    if (e.target) e.target.value = '';
-    if (!file) return;
-    void transcribeQuickBlobToComposer(file, file.name);
+  const handleCopyTranscript = async () => {
+    const transcript = formattedDialogueText.trim();
+    if (!transcript) return;
+    const ok = await copyToClipboard(transcript);
+    if (toast) toast(ok ? '已复制会议转写全文至剪贴板' : '复制失败，请手动选中文本复制');
   };
 
   const handleInsertTranscriptToChat = () => {
@@ -502,7 +353,7 @@ function MeetingMinutesDrawerInner({
     if (!transcript) return;
     fillComposerInput(transcript, { onlyIfEmpty: false });
     onClose();
-    if (toast) toast('已将转写对话记录填入当前对话输入框');
+    if (toast) toast('已将会议转写实录填入当前对话输入框');
   };
 
   const handleGenerateOfficialDocx = async () => {
@@ -552,50 +403,13 @@ function MeetingMinutesDrawerInner({
       }
 
       const prompt = savedTranscriptRel
-        ? `请读取已关联的会议转写稿《${upData.file.title || mdFilename}》，结合 skill-audio-minutes 与 skill-sgcc-word 技能规范，提炼会议议题、讨论共识与议定待办责任清单，生成符合 GB/T 9704 国标公文版式的正式《${cleanTitle}.docx》会议纪要文档。`
-        : `请结合 skill-audio-minutes 与 skill-sgcc-word 技能规范，将以下会议转写记录提炼整理为符合 GB/T 9704 国标公文版式的正式《${cleanTitle}.docx》会议纪要文档：\n\n${transcript.slice(0, 12000)}`;
+        ? `请读取已关联的会议转写稿《${upData.file.title || mdFilename}》，结合 skill-audio-minutes 与 skill-sgcc-word 技能规范，提炼会议议题、讨论共识与议定待办责任清单，生成符合 GB/T 9704 国标公文版式的正式《${cleanTitle}.docx》会议纪要文档并存入个人资料库。`
+        : `请结合 skill-audio-minutes 与 skill-sgcc-word 技能规范，将以下会议转写记录提炼整理为符合 GB/T 9704 国标公文版式的正式《${cleanTitle}.docx》会议纪要文档并存入个人资料库：\n\n${transcript.slice(0, 12000)}`;
       submitComposerInput(prompt, { onlyIfEmpty: false });
     } catch (err) {
       if (toast) toast(err.message || '发起正式会议纪要生成失败', 'danger');
     } finally {
       setGeneratingDocx(false);
-    }
-  };
-
-  const handlePushToSupervision = () => {
-    const transcript = formattedDialogueText.trim();
-    if (!transcript) {
-      if (toast) toast('请先执行声纹分离转写获得会议记录后再推送立项', 'danger');
-      return;
-    }
-    const intentPayload = {
-      type: 'create_from_minutes',
-      title: meetingTitle.trim() || '会议议定督办事项',
-      text: transcript,
-      segments: renamedSegments,
-      at: new Date().toISOString(),
-    };
-    try {
-      sessionStorage.setItem('dsh.scenario.intent', JSON.stringify(intentPayload));
-    } catch {
-      // ignore sessionStorage quota error
-    }
-    window.dispatchEvent(new CustomEvent('dsh:scenario-intent', { detail: intentPayload }));
-
-    const supPanelId = findAuthorizedSupervisionPanelId(slots);
-    onClose();
-    if (supPanelId && layout) {
-      try {
-        if (typeof layout.selectPanel === 'function') layout.selectPanel(supPanelId);
-        else if (typeof layout.openPanel === 'function') layout.openPanel(supPanelId);
-        if (toast) toast('已将会议议定事项推送至督办工作台立项');
-        return;
-      } catch {
-        // ignore
-      }
-    }
-    if (toast) {
-      toast('议定事项已就绪并写入跨场景总线，请在左侧打开已授权的督办应用完成立项');
     }
   };
 
@@ -605,11 +419,9 @@ function MeetingMinutesDrawerInner({
   const handleResetSession = useCallback(() => {
     stopTracksAndTimer();
     recorderRef.current = null;
-    quickRecRef.current = null;
     chunksMemRef.current = [];
     recordingIdRef.current = '';
     setRecState('idle');
-    setQuickVoiceState('idle');
     setElapsedSec(0);
     setSavedChunks(0);
     setSavedBytes(0);
@@ -625,22 +437,20 @@ function MeetingMinutesDrawerInner({
   }, [stopTracksAndTimer, toast]);
 
   const handleDrawerClose = useCallback(() => {
-    if (recState !== 'idle' || quickVoiceState !== 'idle') {
+    if (recState !== 'idle') {
       stopTracksAndTimer();
       recorderRef.current = null;
-      quickRecRef.current = null;
       setRecState('idle');
-      setQuickVoiceState('idle');
     }
     if (onClose) onClose();
-  }, [recState, quickVoiceState, stopTracksAndTimer, onClose]);
+  }, [recState, stopTracksAndTimer, onClose]);
 
   return (
     <Drawer
       open={Boolean(open)}
       size="l"
-      eyebrow="智能语音与会议协同"
-      title="语音输入与会议纪要"
+      eyebrow="会议实时转写与纪要成稿"
+      title="记录会议"
       onClose={handleDrawerClose}
       testId="meeting-minutes-drawer"
       footer={
@@ -660,21 +470,21 @@ function MeetingMinutesDrawerInner({
           </Button>
           <Button
             variant="secondary"
+            icon="copy"
+            disabled={!hasTranscript}
+            data-testid="minutes-copy-transcript-btn"
+            onClick={() => void handleCopyTranscript()}
+          >
+            复制转写文本
+          </Button>
+          <Button
+            variant="secondary"
             icon="message"
             disabled={!hasTranscript}
             data-testid="minutes-insert-chat-btn"
             onClick={handleInsertTranscriptToChat}
           >
             填入当前对话
-          </Button>
-          <Button
-            variant="secondary"
-            icon="external"
-            disabled={!hasTranscript}
-            data-testid="minutes-push-supervision-btn"
-            onClick={handlePushToSupervision}
-          >
-            推送议定事项至督办立项
           </Button>
           <Button
             variant="primary"
@@ -690,53 +500,10 @@ function MeetingMinutesDrawerInner({
       }
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-        {/* 快捷语音速记（一句话转文字填入当前对话输入框） */}
-        <div className="q-minutes-card" data-testid="voice-quick-dictate-card">
-          <div className="q-minutes-card__head">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Icon name="mic" size={16} />
-              <span className="q-minutes-card__title">快捷语音输入（直接转文字填入对话输入框）</span>
-            </div>
-            {quickVoiceState === 'recording' ? <Tag tone="brand">正在聆听口述…</Tag> : null}
-          </div>
-          <div className="q-subtle">
-            日常提问或交办任务时，可直接口述一段语音或选择短语音文件，识别结果将自动填入当前对话输入框供您审阅发送。
-          </div>
-          <input
-            ref={quickFileInputRef}
-            type="file"
-            accept=".mp3,.m4a,.wav,.webm,.ogg,audio/*"
-            style={{ display: 'none' }}
-            onChange={handleQuickAudioFile}
-          />
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-            <Button
-              variant={quickVoiceState === 'recording' ? 'danger' : 'primary'}
-              icon={quickVoiceState === 'recording' ? 'stop' : 'mic'}
-              busy={quickVoiceState === 'transcribing'}
-              disabled={recState !== 'idle'}
-              data-testid="voice-quick-dictate-btn"
-              onClick={() => void handleQuickDictateClick()}
-            >
-              {quickVoiceState === 'transcribing'
-                ? '正在识别转文字…'
-                : quickVoiceState === 'recording'
-                  ? '结束口述并填入输入框'
-                  : '开始语音口述'}
-            </Button>
-            <Button
-              variant="secondary"
-              icon="upload"
-              disabled={quickVoiceState !== 'idle' || recState !== 'idle'}
-              data-testid="voice-quick-upload-btn"
-              onClick={() => quickFileInputRef.current && quickFileInputRef.current.click()}
-            >
-              选择语音文件转文字
-            </Button>
-          </div>
-        </div>
-
-        <Field label="会议主题名称（长时会议纪要）" hint="长时录音分片与转写文稿将自动归档至「个人资料库 → 个人上传与笔记 / 会议录音」">
+        <Field
+          label="会议主题名称"
+          hint="录音原件、转写文稿与生成的 .docx 正式纪要将自动归档至「个人资料库 → 个人上传与笔记 / 会议录音」，可直接在 Univer 在线编辑"
+        >
           <Input
             value={meetingTitle}
             onChange={(e) => setMeetingTitle(e.target.value)}
@@ -745,12 +512,12 @@ function MeetingMinutesDrawerInner({
           />
         </Field>
 
-        {/* 步骤 1：长时防丢录音或上传音频 */}
+        {/* 步骤 1：实时防丢录音或上传会议音频 */}
         <div className="q-minutes-card">
           <div className="q-minutes-card__head">
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Icon name="mic" size={16} />
-              <span className="q-minutes-card__title">1. 现场防丢录音 / 上传会议音频</span>
+              <Icon name="recordCircle" size={16} />
+              <span className="q-minutes-card__title">1. 开始实时会议录音 / 上传会议录音文件</span>
             </div>
             {recState !== 'idle' ? (
               <Tag tone="brand">
@@ -762,7 +529,7 @@ function MeetingMinutesDrawerInner({
           </div>
 
           <div className="q-subtle">
-            现场录音每 30 秒自动分片落盘至个人资料库，即使意外关闭浏览器标签页也不会丢失已录片段；同样支持直接选择本地 .mp3 / .m4a / .wav / .webm 录音文件。
+            实时会议录音每 30 秒自动分片落盘至个人资料库，即使意外关闭浏览器标签页也不会丢失已录片段；也可直接选择本地 .mp3 / .m4a / .wav / .webm 会议录音文件。
           </div>
 
           <input
@@ -777,11 +544,11 @@ function MeetingMinutesDrawerInner({
             {recState === 'idle' ? (
               <Button
                 variant="primary"
-                icon="mic"
+                icon="recordCircle"
                 data-testid="minutes-start-record-btn"
                 onClick={handleStartRecording}
               >
-                开始现场防丢录音
+                开始实时会议录音
               </Button>
             ) : (
               <>
@@ -813,7 +580,7 @@ function MeetingMinutesDrawerInner({
               data-testid="minutes-upload-audio-btn"
               onClick={() => fileInputRef.current && fileInputRef.current.click()}
             >
-              上传本地音频（.mp3/.m4a/.wav/.webm）
+              上传会议录音文件（.mp3/.m4a/.wav/.webm）
             </Button>
 
             <Button
@@ -841,7 +608,7 @@ function MeetingMinutesDrawerInner({
         </div>
 
         {diarizeError ? (
-          <InlineNotice tone="warn" title="语音录制或转写提示">
+          <InlineNotice tone="warn" title="会议录音或转写提示">
             {diarizeError}
           </InlineNotice>
         ) : null}
@@ -860,7 +627,7 @@ function MeetingMinutesDrawerInner({
             {distinctSpeakers.length > 0 ? (
               <div className="q-minutes-speaker-bar" data-testid="minutes-speaker-rename-bar">
                 <div className="q-subtle" style={{ marginBottom: 6 }}>
-                  发言人姓名映射（输入真实参会人姓名后，下方全部对话流与导出的纪要将实时批量替换）：
+                  发言人姓名映射（输入真实参会人姓名后，下方全部对话流与生成的 .docx 纪要将实时批量替换）：
                 </div>
                 <div className="q-minutes-speaker-grid">
                   {distinctSpeakers.map((origSp) => (

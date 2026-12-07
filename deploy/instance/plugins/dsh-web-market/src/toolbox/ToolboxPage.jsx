@@ -499,6 +499,19 @@ function ToolboxPageInner() {
     return map;
   }, [pubRequests]);
 
+  const activePubRequests = useMemo(() => {
+    const wsIdSet = new Set(workshopItems.map((w) => String(w.id)));
+    const wsSlugSet = new Set(
+      workshopItems.map((w) => `${w.category}:${w.slug || w.item || ''}`),
+    );
+    return pubRequests.filter((r) => {
+      if (!r) return false;
+      if (r.status === 'approved') return true;
+      if (r.workshop_item_id) return wsIdSet.has(String(r.workshop_item_id));
+      return wsSlugSet.has(`${r.category}:${r.slug || ''}`);
+    });
+  }, [pubRequests, workshopItems]);
+
   if (editorState) {
     return (
       <div style={{ height: '100%', overflowY: 'auto' }}>
@@ -593,6 +606,17 @@ function ToolboxPageInner() {
             ]}
           />
 
+          <div className="q-tb-guide-banner" data-testid="toolbox-tab-guide">
+            <Icon name="info" size={15} />
+            <span>
+              {tab === 'catalog'
+                ? '开启或关闭您需要的数字员工、技能与工作台插件；点击任意卡片可查看演示视频、操作手册与归口部门。'
+                : tab === 'workshop'
+                  ? '零代码组装个人专属数字员工、技能与工具连接器，保存即刻出现在新会话首页，并可申请共享给同事。'
+                  : '面向脚本与扩展研发人员：切换下方子页签查阅开放接口手册、拉取内网离线依赖包或执行扩展包离线兼容性自测。'}
+            </span>
+          </div>
+
           {tab === 'service-center' ? (
             <div className="q-tb-toolbar">
               <Segmented
@@ -600,9 +624,9 @@ function ToolboxPageInner() {
                 onChange={setDevSection}
                 testId="developer-center-seg"
                 items={[
-                  { value: 'openapi', label: '开放能力接口', testId: 'dev-seg-openapi' },
-                  { value: 'mirrors', label: '内网软件源', testId: 'toolbox-tab-mirrors' },
-                  { value: 'preflight', label: '扩展脚手架与自测', testId: 'dev-seg-preflight' },
+                  { value: 'openapi', label: '开放接口手册', testId: 'dev-seg-openapi' },
+                  { value: 'mirrors', label: '内网离线软件源', testId: 'toolbox-tab-mirrors' },
+                  { value: 'preflight', label: '扩展包离线自测与脚手架', testId: 'dev-seg-preflight' },
                 ]}
               />
             </div>
@@ -1020,13 +1044,13 @@ function ToolboxPageInner() {
                 </div>
               )}
 
-              {pubRequests.length > 0 ? (
+              {activePubRequests.length > 0 ? (
                 <section style={{ marginTop: 12, paddingTop: 16, borderTop: '1px solid var(--q-line)' }}>
                   <div className="q-section-title" style={{ marginBottom: 10 }}>
                     上架审核记录
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'column' }}>
-                    {pubRequests.map((r) => (
+                    {activePubRequests.map((r) => (
                       <div
                         key={r.id}
                         style={{

@@ -113,7 +113,10 @@ var ICONS = {
   video: ["m22 8-6 4 6 4V8Z", "M2 6h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z"],
   grid: ["M3 3h7v7H3z", "M14 3h7v7h-7z", "M14 14h7v7h-7z", "M3 14h7v7H3z"],
   code: ["m16 18 6-6-6-6", "m8 6-6 6 6 6"],
-  volume: ["M11 5 6 9H2v6h4l5 4V5Z", "M15.54 8.46a5 5 0 0 1 0 7.07", "M19.07 4.93a10 10 0 0 1 0 14.14"]
+  volume: ["M11 5 6 9H2v6h4l5 4V5Z", "M15.54 8.46a5 5 0 0 1 0 7.07", "M19.07 4.93a10 10 0 0 1 0 14.14"],
+  recordCircle: ["M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z", "M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z"],
+  pptSlide: ["M3 4h18v12H3z", "M8 20h8", "M12 16v4", "M7 8h4", "M7 12h6", "M15 8v4h2"],
+  pieChart: ["M21.21 15.89A10 10 0 1 1 8 2.83", "M22 12A10 10 0 0 0 12 2v10z"]
 };
 function Icon({ name, size = 16, filled = false, className = "", title, style }) {
   const paths = ICONS[name] || ICONS.info;
@@ -151,7 +154,7 @@ var QINGHENG_CSS = '/* 青衡设计系统（Qingheng DS）语义令牌 —— �
 
 // deploy/instance/ui-kit/src/utils.js
 var STYLE_EL_ID = "qingheng-ds-styles";
-var QINGHENG_STYLE_VERSION = "8";
+var QINGHENG_STYLE_VERSION = "9";
 var hostThemeObserverInstalled = false;
 function parseBgLuminance(rawBg) {
   const s = String(rawBg || "").trim();
@@ -1720,10 +1723,10 @@ function CommandPalette({ slots, layout, shortcuts }) {
       entries.push({
         id: "act:meeting-minutes",
         group: "快捷动作",
-        icon: "mic",
-        title: "语音输入与会议纪要（语音转文字 / 防丢录音 / 声纹分离）",
-        subtitle: "一句话语音转文字填入对话，或长录音分角色转写导出正式纪要与督办立项",
-        keywords: "语音 会议纪要 录音 转写 声纹 督办 voice minutes audio",
+        icon: "recordCircle",
+        title: "记录会议（实时防丢录音 / 上传音频 / 声纹分离转纪要）",
+        subtitle: "现场分片防丢录音或上传会议音频，多人声纹分离并一键生成可编辑 .docx 正式会议纪要",
+        keywords: "记录会议 会议纪要 录音 转写 声纹 音频 minutes audio",
         run: async () => {
           activatePanelById(layout, null);
           if (typeof window.__dshStartPresetSession === "function") {
@@ -3170,6 +3173,23 @@ html body[data-ds-dark-theme] {
 [data-dsh-composer-toolbar="true"] input[type="file"] {
   display: none !important;
 }
+/* 隐藏内网统一认证在底栏的常驻文字胶囊（保留 React 实例与登录弹窗挂载，统一由「更多 → 内网统一认证」唤起） */
+#dsh-sgcc-sso-auth-btn,
+[data-testid="composer-sgcc-sso-btn"] {
+  position: absolute !important;
+  width: 0 !important;
+  height: 0 !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border: 0 !important;
+  overflow: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  clip: rect(0 0 0 0) !important;
+}
+[data-dsh-composer-right="true"] {
+  gap: 8px !important;
+}
 [data-composer-card] :is(div, footer, section):has([data-testid="composer-equipment-bar"]):not(:has([contenteditable="true"])):not(:has([role="textbox"])):not(:has(textarea)) {
   display: flex !important;
   flex-wrap: nowrap !important;
@@ -4143,7 +4163,7 @@ function installWorkspaceSubtitleScrubber() {
   if (document.body) attach();
   else document.addEventListener("DOMContentLoaded", attach, { once: true });
 }
-var HOST_CLEANUP_VER = "2";
+var HOST_CLEANUP_VER = "3";
 function ensureHostCleanupStyles() {
   if (typeof document === "undefined") return;
   installWorkspaceSubtitleScrubber();
@@ -4272,9 +4292,39 @@ var inject = {
   uiWorkspace: { required: false },
   workspaces: { required: false }
 };
+var inspectSsoFetchGuarded = false;
+function installInspectModeSsoGuard() {
+  if (inspectSsoFetchGuarded || typeof window === "undefined" || typeof window.fetch !== "function") {
+    return;
+  }
+  inspectSsoFetchGuarded = true;
+  const origFetch = window.fetch.bind(window);
+  window.fetch = function guardedInspectFetch(input, init) {
+    try {
+      const hash = String(window.location && window.location.hash || "");
+      const inspectCtx = getInspectContext();
+      const inInspect = Boolean(inspectCtx && inspectCtx.active || /[#&?]inspect_session=/.test(hash));
+      if (inInspect) {
+        const method = String(init && init.method || input && input.method || "GET").toUpperCase();
+        const rawUrl = typeof input === "string" ? input : String(input && input.url || "");
+        if (method === "GET" && /\/api\/dsh-sgcc-sso\/status(?:\?|$)/.test(rawUrl)) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({ configured: false, logged_in: false, inspect_mode: true }),
+              { status: 200, headers: { "content-type": "application/json" } }
+            )
+          );
+        }
+      }
+    } catch {
+    }
+    return origFetch(input, init);
+  };
+}
 function apply(ctx) {
   ensureQinghengStyles();
   ensureHostCleanupStyles();
+  installInspectModeSsoGuard();
   installSessionWarmBridge();
   void warmSession();
   adoptChineseLocaleDefault(ctx && ctx.locale);

@@ -29,6 +29,23 @@ html body[data-ds-dark-theme] {
 [data-dsh-composer-toolbar="true"] input[type="file"] {
   display: none !important;
 }
+/* 隐藏内网统一认证在底栏的常驻文字胶囊（保留 React 实例与登录弹窗挂载，统一由「更多 → 内网统一认证」唤起） */
+#dsh-sgcc-sso-auth-btn,
+[data-testid="composer-sgcc-sso-btn"] {
+  position: absolute !important;
+  width: 0 !important;
+  height: 0 !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border: 0 !important;
+  overflow: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  clip: rect(0 0 0 0) !important;
+}
+[data-dsh-composer-right="true"] {
+  gap: 8px !important;
+}
 [data-composer-card] :is(div, footer, section):has([data-testid="composer-equipment-bar"]):not(:has([contenteditable="true"])):not(:has([role="textbox"])):not(:has(textarea)) {
   display: flex !important;
   flex-wrap: nowrap !important;
@@ -1012,7 +1029,7 @@ function installWorkspaceSubtitleScrubber() {
   else document.addEventListener('DOMContentLoaded', attach, { once: true });
 }
 
-const HOST_CLEANUP_VER = '2';
+const HOST_CLEANUP_VER = '3';
 
 export function ensureHostCleanupStyles() {
   if (typeof document === 'undefined') return;

@@ -27,6 +27,7 @@ export {
   useDelayedLoading,
   useResizeObserver,
   fillComposerInput,
+  appendComposerInput,
   submitComposerInput,
   instanceApiUrl,
 } from './utils.js';

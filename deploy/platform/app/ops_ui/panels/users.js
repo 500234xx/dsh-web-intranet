@@ -43,21 +43,21 @@ export async function renderUsers(view, toolsEl, opts = {}) {
       html: `
         <form id="excel-perm-import-form" style="display:flex;flex-direction:column;gap:14px;">
           <div class="q-notice">
-            以用户为中心极简管理：无需拼装虚构多级组织编号树。模板 Sheet 1 填写「登录账号、姓名、所属单位、所属部门、岗位、允许登录平台(是/否)、授权能力ID清单」，Sheet 2 自动附带当前平台已上架场景与能力实时字典供对照复制。
+            标准三步安全导入：<b>1. 下载双表模板</b>（Sheet 2 自动附带实时已上架能力字典） → <b>2. 点击「预检校验（不落库）」</b>预览新增/更新行数与错行明细 → <b>3. 确认无误后点击「确认正式导入」</b>（授权列留空保留原权限，填写「清空」才清除）。
           </div>
           <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 12px;border-radius:var(--q-r-md);background:var(--q-surface-1);border:1px solid var(--q-line);">
-            <span class="q-subtle">下载含实时能力字典的标准双表 Excel 模板：</span>
+            <span class="q-subtle">第一步：下载含实时能力字典的标准双表 Excel 模板</span>
             <a class="q-btn q-btn--secondary q-btn--sm" href="${BASE}/api/admin/users/import-template.xlsx" download>下载用户赋权模板 (.xlsx)</a>
           </div>
           <div class="q-field">
-            <label class="q-field__label">选择填写完成的 .xlsx 文件（幂等新建或更新文本属性、登录准入与能力赋权）</label>
+            <label class="q-field__label">第二步：选择填写完成的 .xlsx 文件（自动按账号新建或更新属性、准入开关与能力赋权）</label>
             <input class="q-input" type="file" id="excel-perm-file" accept=".xlsx" required style="padding-top:6px;" />
           </div>
           <div id="excel-perm-result"></div>
           <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;">
             <button type="button" class="q-btn q-btn--ghost q-btn--md" id="excel-perm-cancel">取消</button>
             <button type="button" class="q-btn q-btn--secondary q-btn--md" id="excel-perm-dryrun" data-testid="excel-perm-dryrun">预检校验（不落库）</button>
-            <button type="submit" class="q-btn q-btn--primary q-btn--md" id="excel-perm-submit">开始导入赋权</button>
+            <button type="submit" class="q-btn q-btn--primary q-btn--md" id="excel-perm-submit">确认正式导入</button>
           </div>
         </form>
       `,
