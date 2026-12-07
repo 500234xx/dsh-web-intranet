@@ -4,6 +4,7 @@
 要换成门户登录：把 authenticator_class 换掉即可，见 docs/deployment.md。
 """
 
+import asyncio
 import json
 import os
 import sys
@@ -270,7 +271,7 @@ c.JupyterHub.load_roles = [
         "name": "guardian-api",
         "scopes": [
             "read:users", "list:users", "read:servers",
-            "servers", "users:activity",
+            "admin:users", "servers", "users:activity",
         ],
         "services": ["dsh-guardian"],
     },
@@ -380,6 +381,10 @@ c.JupyterHub.services = [
             "DSH_APP_CPU_LIMIT": os.environ.get("DSH_APP_CPU_LIMIT", "2"),
             "DSH_APP_MEM_LIMIT": os.environ.get("DSH_APP_MEM_LIMIT", "512m"),
             "DSH_APP_OPEN_API_URL": os.environ.get("DSH_APP_OPEN_API_URL", "http://platform:8000/api/open/v1"),
+            "DSH_PLATFORM_URL": PLATFORM_INTERNAL_URL,
+            "DSH_PREWARM_AUTO": os.environ.get("DSH_PREWARM_AUTO", "1"),
+            "DSH_PREWARM_INITIAL_DELAY_SEC": os.environ.get("DSH_PREWARM_INITIAL_DELAY_SEC", "8"),
+            "DSH_PREWARM_INTERVAL_SEC": os.environ.get("DSH_PREWARM_INTERVAL_SEC", "60"),
             "DSH_PREWARM_MAX_INSTANCES": os.environ.get("DSH_PREWARM_MAX_INSTANCES", "12"),
             "DSH_PREWARM_MIN_FREE_MEM_PCT": os.environ.get("DSH_PREWARM_MIN_FREE_MEM_PCT", "20"),
         },
@@ -683,6 +688,88 @@ def resolve_instance_seccomp_opt(mode: str, server_version: str = "") -> str | N
     return None
 
 
+async def wait_for_http_ready_fast(
+    url: str,
+    *,
+    timeout: float = 180.0,
+    ssl_context=None,
+    fast_interval: float | None = None,
+    fast_window: float | None = None,
+    steady_interval: float | None = None,
+    fetch_fn=None,
+):
+    """高频线性就绪探活：前 20s 每 150ms 探测一次，随后 500ms，消除 JupyterHub 默认指数退避造成的 2.5s~4.5s 空睡。"""
+    budget = max(0.5, float(timeout or 180.0))
+    dt_fast = max(
+        0.02,
+        float(
+            os.environ.get("DSH_SPAWN_WAIT_FAST_INTERVAL", "0.15") or 0.15
+            if fast_interval is None
+            else fast_interval
+        ),
+    )
+    win_fast = max(
+        0.0,
+        float(
+            os.environ.get("DSH_SPAWN_WAIT_FAST_WINDOW", "20") or 20.0
+            if fast_window is None
+            else fast_window
+        ),
+    )
+    dt_steady = max(
+        0.05,
+        float(
+            os.environ.get("DSH_SPAWN_WAIT_STEADY_INTERVAL", "0.5") or 0.5
+            if steady_interval is None
+            else steady_interval
+        ),
+    )
+
+    if fetch_fn is None:
+        from tornado.httpclient import AsyncHTTPClient, HTTPRequest
+
+        http_client = AsyncHTTPClient()
+
+        async def _default_fetch(target_url: str, req_timeout: float):
+            req_kwargs: dict = {
+                "method": "GET",
+                "follow_redirects": False,
+                "connect_timeout": min(1.5, max(0.2, req_timeout)),
+                "request_timeout": min(2.5, max(0.3, req_timeout)),
+            }
+            if ssl_context is not None:
+                req_kwargs["ssl_options"] = ssl_context
+            return await http_client.fetch(HTTPRequest(target_url, **req_kwargs), raise_error=False)
+
+        probe_once = _default_fetch
+    else:
+        probe_once = fetch_fn
+
+    started = time.monotonic()
+    deadline = started + budget
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError(f"Server at {url} didn't respond in {budget} seconds")
+        try:
+            resp = await probe_once(url, remaining)
+            code = int(getattr(resp, "code", 599) or 599)
+            if 100 <= code < 500:
+                return resp
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            err_code = int(getattr(exc, "code", 0) or 0)
+            if 100 <= err_code < 500:
+                return getattr(exc, "response", None) or True
+        now = time.monotonic()
+        if now >= deadline:
+            raise TimeoutError(f"Server at {url} didn't respond in {budget} seconds")
+        elapsed = now - started
+        step = dt_fast if elapsed < win_fast else dt_steady
+        await asyncio.sleep(min(step, max(0.01, deadline - now)))
+
+
 class IntranetSpawner(DockerSpawner):
     """实例先挂 internal。启动前再接 egress，支持单机 docker.sock 与多节点 DSH_DOCKER_HOSTS 自动调度。"""
 
@@ -832,6 +919,24 @@ class IntranetSpawner(DockerSpawner):
                 self.log.warning("实例接出网网卡失败: %s", exc)
         return await super().start_object()
 
+    async def wait_up(self, http=False, *args, **kwargs):
+        if args:
+            return await super().wait_up(http, *args, **kwargs)
+        if kwargs or not http:
+            return await super().wait_up(http=http, **kwargs)
+        server = getattr(self, "server", None)
+        url = str(getattr(server, "url", "") or "").strip() if server is not None else ""
+        if not url:
+            return await super().wait_up(http=http)
+        get_ssl = getattr(self, "get_ssl_context", None)
+        ssl_ctx = get_ssl() if callable(get_ssl) else None
+        timeout_sec = float(getattr(self, "http_timeout", 180) or 180)
+        return await wait_for_http_ready_fast(
+            url,
+            timeout=timeout_sec,
+            ssl_context=ssl_ctx,
+        )
+
 
 c.JupyterHub.spawner_class = IntranetSpawner
 if len(WORKER_DOCKER_HOSTS) == 1:
@@ -847,7 +952,7 @@ c.DockerSpawner.name_template = "dsh-web-{username}"
 # 每用户一个持久卷：DSH 数据目录（含 cookie 签名密钥、会话历史）和工作区都在里面
 c.DockerSpawner.volumes = {"dsh-web-{username}": "/home/dsh"}
 c.Spawner.port = 8888
-c.Spawner.poll_interval = 5
+c.Spawner.poll_interval = int(os.environ.get("DSH_SPAWN_POLL_INTERVAL", "2"))
 # 并发拉起风暴里实例就绪慢于单发起：90s 在 A9 满载时不够；
 # 冷环境（CI runner、低配机）更慢，部署可用 DSH_SPAWN_HTTP_TIMEOUT 加预算
 c.Spawner.http_timeout = int(os.environ.get("DSH_SPAWN_HTTP_TIMEOUT", "180"))
@@ -923,9 +1028,8 @@ c.DockerSpawner.environment = {
 
 # 每个用户一把虚拟密钥：首次启动实例时向网关签发，存持久卷复用。
 # 实例环境只有这把虚拟密钥；真实上游密钥只在 model-gateway 容器里。
-import asyncio
-import tempfile
-import threading
+import tempfile  # noqa: E402
+import threading  # noqa: E402
 
 _KEYS_PATH = "/srv/jupyterhub/llm-keys.json"
 _GATEWAY_ADMIN = LLM_GATEWAY_URL.removesuffix("/v1")

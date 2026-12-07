@@ -152,7 +152,8 @@ def main() -> None:
         pnpm_store_dir = Path(os.environ.get("NPM_CONFIG_STORE_DIR") or "/opt/dsh-web/pnpm-store")
         pnpm_store_dir.mkdir(parents=True, exist_ok=True)
         (fake_home / ".npmrc").write_text(
-            f"ignore-workspace-root-check=true\nstore-dir={pnpm_store_dir}\nregistry=http://127.0.0.1:{port}\nfetch-retries=1\n",
+            f"ignore-workspace-root-check=true\nstore-dir={pnpm_store_dir}\nregistry=http://127.0.0.1:{port}\n"
+            "fetch-retries=1\nprefer-offline=true\npackage-import-method=clone-or-copy\nverify-store-integrity=false\n",
             encoding="utf-8",
         )
         env = {
