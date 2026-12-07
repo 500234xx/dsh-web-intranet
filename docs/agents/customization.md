@@ -29,10 +29,10 @@
 
 | 组件 | 挂载位置 | 职责说明 | 升级上游 DSH 时核对点 |
 | --- | --- | --- | --- |
-| **`admin-patch.mjs`** | `start.sh` 生成 `/tmp/dsh-admin.patch.yml` 与 `/tmp/dsh-headless.patch.yml` | 注入 `llm-pi-ai` 内网极速/思考逻辑模型池配置、保留基础层 `ptc-runtime` 供数字员工热挂载 `PTC`、挂载官方 `speech-to-text` 短语音接缝、剥离原生 `preset-cordis` 公网 `tool-web`。 | 核对 `llm-pi-ai` 配置结构及 `ptc-runtime` 服务名。 |
+| **`admin-patch.mjs` + `dsh-web-speech.mjs`** | `start.sh` 生成 `/tmp/dsh-admin.patch.yml` 与 `/tmp/dsh-headless.patch.yml` | 注入 `llm-pi-ai` 内网极速/思考逻辑模型池配置、保留基础层 `ptc-runtime` 供数字员工热挂载 `PTC`、直接挂载上游官方 `@deepseek-ai/dsh-experimental-{speech-to-text,api-speech-to-text,client-ui-voice-input}` 原生语音输入组件并通过 `dsh-web-speech.mjs` 注册内网 `127.0.0.1:18935/api/open/v1/speech` 识别提供方（零公网模型下载）、剥离原生 `preset-cordis` 公网 `tool-web`。 | 核对 `llm-pi-ai` 配置结构、`ptc-runtime` 服务名与 `ctx.speechToText.register` 签名。 |
 | **`dsh-web-compat.mjs` + `dsh-web-compat-dom.js` + `build-compat-bundle.mjs`** | `admin-patch` 首位注入 + 复用于 Univer Viewer、`/ops` 与 `/api-docs` | **国网安全浏览器（Chromium 88+）全站零侵入离线兼容层**，并配合 `community-bundles.py` `esbuild --target=chrome88` 构建期语法降级。 | 复核新增现代 ES/CSS 特性与 `core-js-builder` 目标版本。 |
 | **`golden-profile` + `preinstall-plugins.sh` + `fulfill-plugins.sh`** | 构建期预烘焙于 `/opt/dsh-web/golden-profile`，启动期差量同步 | 默认配置实例秒级复用镜像预烘焙 Profile（零 `pnpm` 解包）；程序镜像与用户持久卷物理分离保障无感升级。 | 核对 `dsh plugin --profile web` 目录结构。 |
-| **`run-standaloneproxy.py` + `front-proxy.cjs`** | 容器 `:8888 -> :8889 -> :3080` | `100MB` WebSocket 帧上限、`Host/Origin/Cookie` 归一化，并在 **`front-proxy.cjs` 实施管理员跨实例巡检服务端只读硬护栏（直接 `403` 阻断非属主管理员访问终端、受控浏览器交互、SSO 状态与资料库写删接口）**。 | 核对实例写路由清单与巡检身份头签名。 |
+| **`run-standaloneproxy.py` + `front-proxy.cjs`** | 容器 `:8888 -> :8889 -> :3080` | 并行预启动 `:8889` Tornado 反代（动态读取 `/tmp/.dsh-upstream-cookie`）、`210MB` WebSocket 帧上限、`Host/Origin/Cookie` 归一化，并在 **`front-proxy.cjs` 实施管理员跨实例巡检服务端只读硬护栏（直接 `403` 阻断非属主管理员访问终端、受控浏览器交互、SSO 状态与资料库写删接口）**。 | 核对实例写路由清单与巡检身份头签名。 |
 | **`host-token.mjs` + `dsh-web-mcp.mjs` + `dsh-open.py`** | 宿主内存隔离令牌 + `127.0.0.1:18935` | 读后即焚加载 Hub 令牌，提供免密钥直连 `/api/open/v1/*` 的回环代理、`dsh-open` 多模态/快速决策 CLI 与 `soffice` 转换桥接。 | 核对 `mcpManager.register` 协议。 |
 | **`dsh-web-activity.mjs` + `dsh-web-recover.mjs` + `dsh-web-branding.mjs` + `dsh-web-workspace.mjs` + `audit-watch.mjs` + `browser-gate.mjs`** | 宿主补丁与后台守护 | 运行期活跃上报、防抖恢复看门狗、「渝电小信」品牌与按 `mtime` 缓存异步流式 49 款字库投喂、会话删除与 `present` 交付物审计上报、受控浏览器门面。 | 核对各对应上游事件与会话 `.jsonl.zstd` 格式。 |
 
