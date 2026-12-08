@@ -1042,8 +1042,13 @@ def test_embedded_bundle_publisher_e2e_idempotent_upgrade_and_auth_boundary(monk
     )
     assert main_mod.catalog_store.get_item("dsh-web-demo-portal")["usernames"] == ["alice", "bob"]
 
-    # 2) 使用完全相同的 v1.0.0 包重跑：100% 幂等跳过，零容器重建、零重复推送、完整保留人员授权
+    # 2) 使用完全相同的 v1.0.0 包跨秒/跨天重跑（模拟时钟推进 +86400s）：GZip mtime=0 确定性拆包 100% 幂等跳过，零容器重建、完整保留人员授权
+    import time as _time_mod
+
+    _orig_time = _time_mod.time
+    monkeypatch.setattr(_time_mod, "time", lambda: _orig_time() + 86400.0)
     out2 = _run_publisher(tgz_v1, "dsh-web-demo-portal-1.0.0.tgz")
+    monkeypatch.setattr(_time_mod, "time", _orig_time)
     assert out2.startswith("DSH_BUNDLE_RESULT|skipped|dsh-web-demo-portal|1.0.0||app|")
     assert len(guardian_deploys) == 1
     assert len(verdaccio_puts) == 1

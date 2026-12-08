@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 from datetime import datetime, timezone
+import gzip
 import hashlib
 import io
 import json
@@ -2182,15 +2183,25 @@ def normalize_plugin_tgz_for_intranet(data: bytes, manifest: dict) -> tuple[byte
         return data, cleaned_manifest, has_host_service
 
     new_pkg_bytes = (json.dumps(cleaned_manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    norm_entries = [
+        (arc, new_pkg_bytes if arc == "package/package.json" else content, mode)
+        for arc, content, mode in entries
+    ]
+    return _pack_deterministic_tgz(norm_entries), cleaned_manifest, has_host_service
+
+
+def _pack_deterministic_tgz(entries: list[tuple[str, bytes, int]]) -> bytes:
+    """生成时间戳恒定（mtime=0）的确定性 .tgz 字节流，确保跨秒/跨天重跑 SHA256/SHA512 100% 幂等一致。"""
     out_buf = io.BytesIO()
-    with tarfile.open(fileobj=out_buf, mode="w:gz") as tf_out:
-        for arc, content, mode in entries:
-            body = new_pkg_bytes if arc == "package/package.json" else content
-            ti = tarfile.TarInfo(arc)
-            ti.size = len(body)
-            ti.mode = mode
-            tf_out.addfile(ti, io.BytesIO(body))
-    return out_buf.getvalue(), cleaned_manifest, has_host_service
+    with gzip.GzipFile(filename="", mode="wb", fileobj=out_buf, mtime=0) as gz_out:
+        with tarfile.open(fileobj=gz_out, mode="w") as tf_out:
+            for arc, body, mode in entries:
+                ti = tarfile.TarInfo(arc)
+                ti.size = len(body)
+                ti.mode = mode
+                ti.mtime = 0
+                tf_out.addfile(ti, io.BytesIO(body))
+    return out_buf.getvalue()
 
 
 def ensure_managed_app_database(engine, svc_name: str) -> str:
@@ -2296,23 +2307,7 @@ def split_tgz_frontend_and_service(data: bytes, pkg: str, dsh: dict) -> tuple[by
     if not healthz.startswith("/"):
         healthz = "/" + healthz
 
-    fe_buf = io.BytesIO()
-    with tarfile.open(fileobj=fe_buf, mode="w:gz") as tf_fe:
-        for arc, content, mode in fe_files:
-            ti = tarfile.TarInfo(arc)
-            ti.size = len(content)
-            ti.mode = mode
-            tf_fe.addfile(ti, io.BytesIO(content))
-
-    be_buf = io.BytesIO()
-    with tarfile.open(fileobj=be_buf, mode="w:gz") as tf_be:
-        for arc, content, mode in be_files:
-            ti = tarfile.TarInfo(arc)
-            ti.size = len(content)
-            ti.mode = mode
-            tf_be.addfile(ti, io.BytesIO(content))
-
-    return fe_buf.getvalue(), be_buf.getvalue(), {
+    return _pack_deterministic_tgz(fe_files), _pack_deterministic_tgz(be_files), {
         "service_name": svc_name,
         "port": port,
         "healthz": healthz,
