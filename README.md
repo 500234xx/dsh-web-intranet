@@ -129,7 +129,7 @@
   - [docs/manual.md](docs/manual.md) — 「渝电小信」人工智能平台底座系统功能与操作说明书全文（配套图文版 [docs/DSH平台操作手册.docx](docs/DSH平台操作手册.docx)）
   - [docs/DSH平台快速上手与常见问答.md](docs/DSH平台快速上手与常见问答.md) — 员工 5 分钟极速上手卡、`/ops` 七面板速查与 FAQ 10 问（配套 [docs/DSH平台快速上手与常见问答.docx](docs/DSH平台快速上手与常见问答.docx)，与内置技能 `skill-platform-help` 同源）
 - **3. 准备上线部署、接入重庆 ISC 或按需部署配套算力服务**：
-  - [docs/deployment.md](docs/deployment.md) — `5 × 16C/32G + 2 TB` 纯跨节点五子栈部署全步骤、防火墙与高端口矩阵、ISC 两阶段接入、`voice-desk / OCR / Jev / 生图 / 向量` 配套服务部署与转 MCP 清单、版本平滑升级
+  - [docs/deployment.md](docs/deployment.md) — `5 × 16C/32G + 2 TB` 纯跨节点五子栈部署全步骤、防火墙与高端口矩阵、ISC 两阶段接入、`voice-desk / OCR / Jev / 生图 / 向量` 配套服务部署与转 MCP 清单、版本平滑升级（配套正式 Word 版 [docs/DSH平台部署与跨节点运维手册.docx](docs/DSH平台部署与跨节点运维手册.docx)；执行 `python tools/build_deployment_manual.py` 可一键整理全部部署文档与脚本至 `dist/渝电小信-部署与全套手册包/`）
   - [deploy/offline/部署说明.md](deploy/offline/部署说明.md) — 离线镜像交付包内容清单与跨节点分栈导入说明
 - **4. 准备研发或接入独立业务场景、工作台插件、MCP 连接器与标准 Skill**：
   - [docs/scenario-onboarding.md](docs/scenario-onboarding.md) — 5 类扩展能力接入实战、开放公共能力网关、自动化唤醒与十条安全合规红线（配套 [docs/DSH平台场景接入手册.docx](docs/DSH平台场景接入手册.docx) 与开箱即用脚手架包 `docs/渝电小信底座扩展开发手册与脚手架包.zip`）

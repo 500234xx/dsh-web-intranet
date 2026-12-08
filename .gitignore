@@ -11,6 +11,7 @@ docs/*.xlsx
 deploy/backups/
 deploy/dist/
 deploy/offline-dist/
+dist/
 # 仅跟踪底座内置插件目录与构建脚本，屏蔽场景构建时临时拷入的外部插件（防污染底座仓）
 deploy/instance/plugins/*
 !deploy/instance/plugins/build.mjs

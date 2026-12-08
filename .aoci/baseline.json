@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-12-01T05:28:45Z",
-  "updated_at": "2026-12-08T05:13:48Z",
+  "updated_at": "2026-12-08T05:21:24Z",
   "files": {
     ".agents/skills/dsh-chain-governance/SKILL.md": {
       "role": "index",
@@ -41,9 +41,9 @@
     },
     ".gitignore": {
       "role": "index",
-      "sha256": "91a210818b1ba67e58a5001b3dd3cf6ae2189181e70c2486395281d022ae86b4",
-      "size": 1395,
-      "normalized_sha256": "91a210818b1ba67e58a5001b3dd3cf6ae2189181e70c2486395281d022ae86b4"
+      "sha256": "2f31f81f400e922c40daf44580b07ed2d304babe1bd6e6bd2d5fd0cc5076c73c",
+      "size": 1401,
+      "normalized_sha256": "2f31f81f400e922c40daf44580b07ed2d304babe1bd6e6bd2d5fd0cc5076c73c"
     },
     "AGENTS.md": {
       "role": "index",
@@ -71,15 +71,15 @@
     },
     "README.md": {
       "role": "index",
-      "sha256": "60d5fa634c47754e550bb48f55ead187e7f3e4b11fb08d4e7d25be591f590a0a",
-      "size": 20601,
-      "normalized_sha256": "60d5fa634c47754e550bb48f55ead187e7f3e4b11fb08d4e7d25be591f590a0a"
+      "sha256": "2a22e704c9b2cd28da4ee8699d57e8c5aad17e56aa1bb0201a57030d3f900570",
+      "size": 20874,
+      "normalized_sha256": "2a22e704c9b2cd28da4ee8699d57e8c5aad17e56aa1bb0201a57030d3f900570"
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "f753611137aea27e07fbfcfc84b4a3fb9f3418a2a3d4e0bb0001c18e02e3d214",
-      "size": 159234,
-      "normalized_sha256": "f753611137aea27e07fbfcfc84b4a3fb9f3418a2a3d4e0bb0001c18e02e3d214"
+      "sha256": "aec8cec3d96d133592d1b47610b9d8771f30ef33aec6a8bd5ecf16db34e7c41a",
+      "size": 159838,
+      "normalized_sha256": "aec8cec3d96d133592d1b47610b9d8771f30ef33aec6a8bd5ecf16db34e7c41a"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -2269,9 +2269,9 @@
     },
     "docs/deployment.md": {
       "role": "index",
-      "sha256": "c2b3904efd55c58b2cf77013b24024a92c507a7a85ef4c9bc86afbb1b087c2f6",
-      "size": 35605,
-      "normalized_sha256": "c2b3904efd55c58b2cf77013b24024a92c507a7a85ef4c9bc86afbb1b087c2f6"
+      "sha256": "5061b99250ea9aa89cd6963e6c241e95adc70a41221d3f99d630078f70cfe7d3",
+      "size": 35948,
+      "normalized_sha256": "5061b99250ea9aa89cd6963e6c241e95adc70a41221d3f99d630078f70cfe7d3"
     },
     "docs/foundation.md": {
       "role": "index",
@@ -2687,6 +2687,12 @@
       "size": 99677,
       "normalized_sha256": "bcf1b2089e05517cb46ec745bfdf1bb837df06faabfada577b37777190765930"
     },
+    "tools/build_deployment_manual.py": {
+      "role": "index",
+      "sha256": "6d83895d0d24d945aabf270e86c44ae99ec9e0cabc270762c0fa6d07907ce8db",
+      "size": 8617,
+      "normalized_sha256": "6d83895d0d24d945aabf270e86c44ae99ec9e0cabc270762c0fa6d07907ce8db"
+    },
     "tools/build_platform_manual.py": {
       "role": "index",
       "sha256": "5886c107c4138277b61646def4430deaa20c28b88c1c342426fa02cef6fdc892",
@@ -2701,9 +2707,9 @@
     },
     "tools/build_scenario_onboarding.py": {
       "role": "index",
-      "sha256": "d76ba86215b19ee75275767c84fdd754817d38079ec7d5bbc0f6b93b48f4a31c",
-      "size": 72551,
-      "normalized_sha256": "d76ba86215b19ee75275767c84fdd754817d38079ec7d5bbc0f6b93b48f4a31c"
+      "sha256": "fbcbea26976d6c809ea7c6231951c14d432d9cb1c53f858e54badf3a37a895fa",
+      "size": 72971,
+      "normalized_sha256": "fbcbea26976d6c809ea7c6231951c14d432d9cb1c53f858e54badf3a37a895fa"
     },
     "tools/import_org_roster.py": {
       "role": "index",
@@ -2725,15 +2731,15 @@
     },
     "tools/release.py": {
       "role": "index",
-      "sha256": "897dfca2e8619e123b538f8b13d0cafbf349dbce672e1b29f17ee728cdf0bc6c",
-      "size": 15715,
-      "normalized_sha256": "897dfca2e8619e123b538f8b13d0cafbf349dbce672e1b29f17ee728cdf0bc6c"
+      "sha256": "57593825aed419d18e08e0dd818f71bdbbe5cb6f1f8942601feecd2c4eb4e12d",
+      "size": 16011,
+      "normalized_sha256": "57593825aed419d18e08e0dd818f71bdbbe5cb6f1f8942601feecd2c4eb4e12d"
     },
     "tools/repo-check.py": {
       "role": "index",
-      "sha256": "d963d34e840e28dd96ea534fb0294644a0d4903055b79da1bd5df3e34b61e4b3",
-      "size": 33704,
-      "normalized_sha256": "d963d34e840e28dd96ea534fb0294644a0d4903055b79da1bd5df3e34b61e4b3"
+      "sha256": "782cf6c9bf216e2e668022f43cefaa8a4f72436bc52d7aa8a847ac256a91db95",
+      "size": 33859,
+      "normalized_sha256": "782cf6c9bf216e2e668022f43cefaa8a4f72436bc52d7aa8a847ac256a91db95"
     },
     "tools/sync_portal_org.py": {
       "role": "index",

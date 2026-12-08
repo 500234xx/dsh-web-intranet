@@ -36,6 +36,7 @@ RELEASE_DOC_DELIVERABLES: tuple[tuple[str, str, str], ...] = (
     ("docs/DSH平台操作手册.docx", "dsh-platform-manual-v{ver}.docx", "DSH平台操作手册.docx"),
     ("docs/DSH平台快速上手与常见问答.docx", "dsh-platform-quickstart-v{ver}.docx", "DSH平台快速上手与常见问答.docx"),
     ("docs/DSH平台场景接入手册.docx", "dsh-scenario-onboarding-v{ver}.docx", "DSH平台场景接入手册.docx"),
+    ("docs/DSH平台部署与跨节点运维手册.docx", "dsh-deployment-manual-v{ver}.docx", "DSH平台部署与跨节点运维手册.docx"),
     (
         "docs/渝电小信底座扩展开发手册与脚手架包.zip",
         "dsh-extension-starter-kit-v{ver}.zip",
@@ -245,12 +246,13 @@ def stage_release_assets(
     py_exe = sys.executable
 
     if rebuild_docs:
-        for script in (
-            "tools/build_platform_quickstart.py",
-            "tools/build_platform_manual.py",
-            "tools/build_scenario_onboarding.py",
+        for script_cmd in (
+            [py_exe, str(repo_root / "tools/build_platform_quickstart.py")],
+            [py_exe, str(repo_root / "tools/build_platform_manual.py")],
+            [py_exe, str(repo_root / "tools/build_scenario_onboarding.py")],
+            [py_exe, str(repo_root / "tools/build_deployment_manual.py"), "--docx-only"],
         ):
-            _run([py_exe, str(repo_root / script)], cwd=repo_root)
+            _run(script_cmd, cwd=repo_root)
 
     if out_dir.exists():
         shutil.rmtree(out_dir)

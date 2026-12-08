@@ -100,6 +100,11 @@ DOCX_PAIRS: tuple[tuple[str, str, str], ...] = (
         "docs/DSH平台场景接入手册.docx",
         "python tools/build_scenario_onboarding.py",
     ),
+    (
+        "docs/deployment.md",
+        "docs/DSH平台部署与跨节点运维手册.docx",
+        "python tools/build_deployment_manual.py",
+    ),
 )
 
 

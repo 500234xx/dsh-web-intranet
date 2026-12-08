@@ -198,8 +198,19 @@ def _add_figure(doc: Document, raw_target: str, caption: str, *, width_cm: float
     _set_run_font(cap.add_run(caption), size=9.2, bold=True, color=RGB_MUTED)
 
 
-def build_scenario_onboarding_docx() -> Path:
-    md_text = SRC_MD.read_text(encoding="utf-8")
+def render_markdown_manual_docx(
+    *,
+    src_md: Path,
+    out_docx: Path,
+    banner_text: str,
+    title_text: str,
+    subtitle_text: str,
+    header_text: str,
+    footer_text: str,
+    log_tag: str = "manual",
+) -> Path:
+    """将结构化 Markdown 规范正文同源渲染为青衡配色 A4 Word 手册。"""
+    md_text = src_md.read_text(encoding="utf-8")
     doc = Document()
     sec = doc.sections[0]
     sec.page_width = Cm(21.0)
@@ -212,18 +223,10 @@ def build_scenario_onboarding_docx() -> Path:
 
     hdr_p = sec.header.paragraphs[0]
     hdr_p.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-    _set_run_font(
-        hdr_p.add_run("「渝电小信」人工智能平台底座 · 扩展能力与业务场景接入开发手册"),
-        size=8.5,
-        color=RGB_MUTED,
-    )
+    _set_run_font(hdr_p.add_run(header_text), size=8.5, color=RGB_MUTED)
     ftr_p = sec.footer.paragraphs[0]
     ftr_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    _set_run_font(
-        ftr_p.add_run("5 类业务用途 × 2 种装载通道统一治理契约  |  场景接入与安全准入规范"),
-        size=8.5,
-        color=RGB_MUTED,
-    )
+    _set_run_font(ftr_p.add_run(footer_text), size=8.5, color=RGB_MUTED)
 
     bar = doc.add_table(rows=1, cols=1)
     bar.alignment = WD_TABLE_ALIGNMENT.CENTER
@@ -231,28 +234,18 @@ def build_scenario_onboarding_docx() -> Path:
     bc.width = Cm(16.6)
     _shade_cell(bc, HEX_BRAND)
     _set_cell_margins(bc, top=60, bottom=60, left=140, right=140)
-    _set_run_font(
-        bc.paragraphs[0].add_run("STATE GRID QINGHENG  ·  SCENARIO ONBOARDING & EXTENSION STARTER SUITE"),
-        size=8.5,
-        bold=True,
-        color=RGB_WHITE,
-    )
+    _set_run_font(bc.paragraphs[0].add_run(banner_text), size=8.5, bold=True, color=RGB_WHITE)
 
     tp = doc.add_paragraph()
     tp.alignment = WD_ALIGN_PARAGRAPH.CENTER
     tp.paragraph_format.space_before = Pt(28)
     tp.paragraph_format.space_after = Pt(6)
-    _set_run_font(tp.add_run("「渝电小信」扩展能力与业务场景接入手册"), size=20, bold=True, color=RGB_DARK)
+    _set_run_font(tp.add_run(title_text), size=20, bold=True, color=RGB_DARK)
 
     sp = doc.add_paragraph()
     sp.alignment = WD_ALIGN_PARAGRAPH.CENTER
     sp.paragraph_format.space_after = Pt(16)
-    _set_run_font(
-        sp.add_run("5 类业务用途 × 2 种装载通道 · 技能/MCP/数字员工/插件/全栈应用实战 · 外部自动化唤醒 · 十条红线"),
-        size=10.2,
-        bold=True,
-        color=RGB_BRAND,
-    )
+    _set_run_font(sp.add_run(subtitle_text), size=10.2, bold=True, color=RGB_BRAND)
 
     lines = md_text.splitlines()
     in_code = False
@@ -279,14 +272,12 @@ def build_scenario_onboarding_docx() -> Path:
         if not code_buf:
             return
         if code_lang == "mermaid":
-            steps_line = "  ".join(
-                re.findall(r'\["([^"]+)"\]', "\n".join(code_buf))
-            )
+            steps_line = "  ".join(re.findall(r'\["([^"]+)"\]', "\n".join(code_buf)))
             p = doc.add_paragraph()
             p.paragraph_format.left_indent = Cm(0.4)
             p.paragraph_format.space_after = Pt(5)
             _set_run_font(
-                p.add_run(f"【标准闭环流程】{steps_line or '详见同目录 scenario-onboarding.md 流程图'}"),
+                p.add_run(f"【拓扑/流程概览】{steps_line or f'详见同目录 {src_md.name} 流程图'}"),
                 size=9.5,
                 bold=True,
                 color=RGB_BRAND,
@@ -395,10 +386,23 @@ def build_scenario_onboarding_docx() -> Path:
     flush_table()
     flush_code()
 
-    ONBOARD_DOCX.parent.mkdir(parents=True, exist_ok=True)
-    doc.save(str(ONBOARD_DOCX))
-    print(f"[onboarding] Generated {ONBOARD_DOCX.relative_to(REPO)} ({ONBOARD_DOCX.stat().st_size / 1024:.1f} KB)")
-    return ONBOARD_DOCX
+    out_docx.parent.mkdir(parents=True, exist_ok=True)
+    doc.save(str(out_docx))
+    print(f"[{log_tag}] Generated {out_docx.relative_to(REPO)} ({out_docx.stat().st_size / 1024:.1f} KB)")
+    return out_docx
+
+
+def build_scenario_onboarding_docx() -> Path:
+    return render_markdown_manual_docx(
+        src_md=SRC_MD,
+        out_docx=ONBOARD_DOCX,
+        banner_text="STATE GRID QINGHENG  ·  SCENARIO ONBOARDING & EXTENSION STARTER SUITE",
+        title_text="「渝电小信」扩展能力与业务场景接入手册",
+        subtitle_text="5 类业务用途 × 2 种装载通道 · 技能/MCP/数字员工/插件/全栈应用实战 · 外部自动化唤醒 · 十条红线",
+        header_text="「渝电小信」人工智能平台底座 · 扩展能力与业务场景接入开发手册",
+        footer_text="5 类业务用途 × 2 种装载通道统一治理契约  |  场景接入与安全准入规范",
+        log_tag="onboarding",
+    )
 
 
 def _make_docx_bytes(title: str, paragraphs: list[str]) -> bytes:
