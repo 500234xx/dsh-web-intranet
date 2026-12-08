@@ -291,7 +291,7 @@ jobs:
       - name: Install lightweight packaging & manual build dependencies
         if: steps.plan.outputs.should_build == 'true'
         run: |
-          pip install --quiet pyyaml python-docx openpyxl
+          pip install --quiet pyyaml python-docx openpyxl pillow
 
       - name: Set up Node.js 22 & cache esbuild binary
         if: steps.plan.outputs.should_build == 'true' && steps.plan.outputs.needs_ui_build == 'true'

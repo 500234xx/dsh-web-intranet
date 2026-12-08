@@ -349,6 +349,8 @@ def _seen_user(username: str, source: str) -> None:
         last_ts = _SEEN_USER_LAST_WRITE.get(key)
         if last_ts is not None and (now_mono - last_ts) < SEEN_USER_WRITE_THROTTLE_SEC:
             return
+        for other_k in [k for k in _SEEN_USER_LAST_WRITE if k[0] == uname and k[1] != src]:
+            _SEEN_USER_LAST_WRITE.pop(other_k, None)
         _SEEN_USER_LAST_WRITE[key] = now_mono
     try:
         with engine.begin() as conn:
