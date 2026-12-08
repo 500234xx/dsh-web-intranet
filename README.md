@@ -35,7 +35,7 @@
 | `python tools/verify.py smoke` | `~5m` | 启动测试栈并执行 3 个核心底座 E2E 套件（25 条用例） |
 | `python tools/verify.py e2e` | `~20m` | 启动测试栈并执行全量底座 E2E 回归（103 条用例；业务场景测试随独立场景仓） |
 | `python tools/repo-check.py` | `< 2s` | 仓内文档防漂移与 `plugins-manifest.json` 同步 6 项巡检（加 `--strict` 将 `.docx` 提示升为错误） |
-| `cd deploy && cp .env.example .env && ./dshctl.sh up all` | — | 五子栈集群 / 单机一键起栈（亦兼容 `docker compose up -d --build`） |
+| `cd deploy && cp .env.example .env && ./dshctl.sh up data && ./dshctl.sh up core` | — | 五子栈跨节点集群分栈起停与部署（完整 5 节点命令见 `docs/deployment.md`） |
 | `cd deploy && ./dshctl.sh export ./backups/mig.tar.gz` | — | 平滑数据导出（对应 `./dshctl.sh import ./backups/mig.tar.gz` 幂等导入） |
 
 ## 文档导航（唯一事实源）

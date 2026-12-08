@@ -543,7 +543,7 @@ def _make_admission_review_workbook_bytes() -> bytes:
 
     dv_cat = DataValidation(
         type="list",
-        formula1='"1-技能(skill),2-扩展工具连接器(mcp),3-数字员工(preset),4-工作台插件(plugin),5-全栈业务应用(app)"',
+        formula1='"1-技能(skill),2-工具连接器(mcp),3-数字员工(preset),4-工作台插件(plugin),5-全栈业务应用(app)"',
         allow_blank=False,
     )
     ws_info.add_data_validation(dv_cat)
@@ -729,68 +729,145 @@ def build_extension_starter_kit_zip() -> Path:
     )
     mcp_remote_reqs = "fastapi>=0.115.0\nuvicorn>=0.30.0\n"
 
-    mcp_connector_cfg = json.dumps(
+    mcp_http_json = json.dumps(
         {
-            "name": "mcp-device-ledger",
-            "title": "设备维保台账查询连接器",
-            "transport": "streamable-http",
-            "url": "http://10.20.30.50:8200/mcp",
-            "headers": {"X-Instance-Token": "${JUPYTERHUB_API_TOKEN}"},
+            "mcpServers": {
+                "device-ledger-http": {
+                    "url": "http://10.20.30.50:8200/mcp",
+                    "headers": {
+                        "X-Instance-Token": "${JUPYTERHUB_API_TOKEN}"
+                    },
+                }
+            }
         },
         ensure_ascii=False,
         indent=2,
     ) + "\n"
 
-    mcp_hosted_pkg = json.dumps(
+    mcp_stdio_py = (
+        '"""标准本地进程 stdio MCP 样板（零第三方依赖 JSON-RPC 2.0）。"""\n'
+        "import json\n"
+        "import sys\n\n"
+        "TOOLS = [\n"
+        "    {\n"
+        "        'name': 'query_device_ledger',\n"
+        "        'description': '按设备名称或资产编号关键词查询机房设备台账',\n"
+        "        'inputSchema': {\n"
+        "            'type': 'object',\n"
+        "            'properties': {'keyword': {'type': 'string', 'description': '设备关键词'}},\n"
+        "            'required': ['keyword'],\n"
+        "        },\n"
+        "    }\n"
+        "]\n\n\n"
+        "def handle_request(req: dict) -> dict | None:\n"
+        "    method, req_id = req.get('method'), req.get('id')\n"
+        "    if method == 'notifications/initialized' or req_id is None:\n"
+        "        return None\n"
+        "    if method == 'initialize':\n"
+        "        return {\n"
+        "            'jsonrpc': '2.0',\n"
+        "            'id': req_id,\n"
+        "            'result': {\n"
+        "                'protocolVersion': '2024-11-05',\n"
+        "                'capabilities': {'tools': {}},\n"
+        "                'serverInfo': {'name': 'equip-stdio-helper', 'version': '1.0.0'},\n"
+        "            },\n"
+        "        }\n"
+        "    if method == 'tools/list':\n"
+        "        return {'jsonrpc': '2.0', 'id': req_id, 'result': {'tools': TOOLS}}\n"
+        "    if method == 'tools/call':\n"
+        "        params = req.get('params') or {}\n"
+        "        if params.get('name') == 'query_device_ledger':\n"
+        "            kw = str((params.get('arguments') or {}).get('keyword', '')).strip()\n"
+        "            if not kw:\n"
+        "                return {'jsonrpc': '2.0', 'id': req_id, 'result': {'content': [{'type': 'text', 'text': '请提供设备关键词'}], 'isError': True}}\n"
+        "            rows = [{'asset_no': 'EQ-2026-018', 'name': f'{kw}精密空调', 'status': '在运正常'}]\n"
+        "            return {'jsonrpc': '2.0', 'id': req_id, 'result': {'content': [{'type': 'text', 'text': json.dumps(rows, ensure_ascii=False)}], 'isError': False}}\n"
+        "    return {'jsonrpc': '2.0', 'id': req_id, 'error': {'code': -32601, 'message': f'不支持的 MCP 方法: {method}'}}\n\n\n"
+        "def main() -> None:\n"
+        "    for raw in sys.stdin:\n"
+        "        line = raw.strip()\n"
+        "        if not line:\n"
+        "            continue\n"
+        "        resp = handle_request(json.loads(line))\n"
+        "        if resp is not None:\n"
+        "            sys.stdout.write(json.dumps(resp, ensure_ascii=False) + '\\n')\n"
+        "            sys.stdout.flush()\n\n\n"
+        "if __name__ == '__main__':\n"
+        "    main()\n"
+    )
+
+    mcp_stdio_json = json.dumps(
         {
-            "name": "dsh-mcp-equip-hosted",
-            "version": "1.0.0",
-            "type": "module",
-            "main": "host.js",
-            "description": "随包附带服务端容器源码的原生托管设备台账连接器服务包",
-            "dsh": {
-                "kind": "plugin",
-                "title": "自托管设备台账连接器服务",
-                "backend": {"serviceName": "equip-mcp", "port": 8000, "healthz": "/healthz"},
-                "bundle": {"patch": "./cordis.patch.yml"},
+            "mcpServers": {
+                "equip-stdio-helper": {
+                    "command": "python3",
+                    "args": ["/opt/dsh-tools/equip_stdio_mcp.py"],
+                    "env": {
+                        "LOG_LEVEL": "info"
+                    },
+                }
+            }
+        },
+        ensure_ascii=False,
+        indent=2,
+    ) + "\n"
+
+    mcp_openapi_json = json.dumps(
+        {
+            "openapi": "3.1.0",
+            "info": {
+                "title": "设备维保台账查询接口",
+                "version": "1.0.0",
+                "description": "供 /ops「OpenAPI / HTTP 转 MCP」零代码编译上架为标准 MCP 工具的样板规范。",
+            },
+            "servers": [{"url": "http://10.20.30.50:8200"}],
+            "paths": {
+                "/devices/ledger": {
+                    "get": {
+                        "operationId": "query_device_ledger",
+                        "summary": "按关键词查询机房设备在运与维保台账",
+                        "parameters": [
+                            {
+                                "name": "keyword",
+                                "in": "query",
+                                "required": True,
+                                "description": "设备名称或资产编号关键词",
+                                "schema": {"type": "string"},
+                            }
+                        ],
+                        "responses": {
+                            "200": {
+                                "description": "设备台账列表",
+                                "content": {
+                                    "application/json": {
+                                        "schema": {
+                                            "type": "object",
+                                            "properties": {
+                                                "items": {
+                                                    "type": "array",
+                                                    "items": {
+                                                        "type": "object",
+                                                        "properties": {
+                                                            "asset_no": {"type": "string"},
+                                                            "name": {"type": "string"},
+                                                            "status": {"type": "string"},
+                                                        },
+                                                    },
+                                                }
+                                            },
+                                        }
+                                    }
+                                },
+                            }
+                        },
+                    }
+                }
             },
         },
         ensure_ascii=False,
         indent=2,
     ) + "\n"
-    mcp_hosted_patch = "- insert:\n    - id: dsh-mcp-equip-hosted\n      name: ./host.js\n"
-    mcp_hosted_host = "export const name = 'dsh-mcp-equip-hosted';\nexport function apply() {}\n"
-    mcp_hosted_dockerfile = (
-        "FROM python:3.12-slim\n"
-        "WORKDIR /app\n"
-        "COPY requirements.txt ./\n"
-        "RUN pip install --no-cache-dir --index-url http://pypi:8080/simple/ --trusted-host pypi -r requirements.txt\n"
-        "COPY app.py ./\n"
-        "EXPOSE 8000\n"
-        'CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000"]\n'
-    )
-    pack_hosted_mcp_py = (
-        '"""一键打包带 service/Dockerfile 的原生托管服务连接器 .tgz。"""\n'
-        "from pathlib import Path\n"
-        "import tarfile\n\n"
-        "HERE = Path(__file__).resolve().parent\n"
-        "OUT = HERE / 'dsh-mcp-equip-hosted-1.0.0.tgz'\n"
-        "for_pack = ('package.json', 'cordis.patch.yml', 'host.js', 'service/Dockerfile', 'service/requirements.txt', 'service/app.py')\n"
-        "with tarfile.open(OUT, 'w:gz') as tf:\n"
-        "    for rel in for_pack:\n"
-        "        tf.add(HERE / rel, arcname=f'package/{rel}')\n"
-        "print('Generated:', OUT)\n"
-    )
-    mcp_hosted_tgz = _pack_tgz_bytes(
-        [
-            ("package/package.json", mcp_hosted_pkg),
-            ("package/cordis.patch.yml", mcp_hosted_patch),
-            ("package/host.js", mcp_hosted_host),
-            ("package/service/Dockerfile", mcp_hosted_dockerfile),
-            ("package/service/requirements.txt", mcp_remote_reqs),
-            ("package/service/app.py", mcp_remote_app_py),
-        ]
-    )
 
     # =========================================================================
     # 03. 原生 @deepseek-ai/dsh-agent-preset 数字员工包脚手架
@@ -1354,19 +1431,14 @@ def build_extension_starter_kit_zip() -> Path:
         zf.writestr(f"{s1}/03-script-skill/scripts/check_budget_table.py", script_skill_py.encode("utf-8"))
         zf.writestr(f"{s1}/03-script-skill.zip", script_skill_zip)
 
-        # 类别 2：MCP 连接器与原生托管服务包
+        # 类别 2：标准 MCP 连接器三种行业接入形态
         s2 = f"{root}/scaffolds/02-mcp-connectors"
-        zf.writestr(f"{s2}/remote-http-mcp-server/app.py", mcp_remote_app_py.encode("utf-8"))
-        zf.writestr(f"{s2}/remote-http-mcp-server/requirements.txt", mcp_remote_reqs.encode("utf-8"))
-        zf.writestr(f"{s2}/remote-http-mcp-server/connector-config.json", mcp_connector_cfg.encode("utf-8"))
-        zf.writestr(f"{s2}/self-hosted-mcp-pkg/package.json", mcp_hosted_pkg.encode("utf-8"))
-        zf.writestr(f"{s2}/self-hosted-mcp-pkg/cordis.patch.yml", mcp_hosted_patch.encode("utf-8"))
-        zf.writestr(f"{s2}/self-hosted-mcp-pkg/host.js", mcp_hosted_host.encode("utf-8"))
-        zf.writestr(f"{s2}/self-hosted-mcp-pkg/service/Dockerfile", mcp_hosted_dockerfile.encode("utf-8"))
-        zf.writestr(f"{s2}/self-hosted-mcp-pkg/service/requirements.txt", mcp_remote_reqs.encode("utf-8"))
-        zf.writestr(f"{s2}/self-hosted-mcp-pkg/service/app.py", mcp_remote_app_py.encode("utf-8"))
-        zf.writestr(f"{s2}/self-hosted-mcp-pkg/pack_self_hosted_mcp_tgz.py", pack_hosted_mcp_py.encode("utf-8"))
-        zf.writestr(f"{s2}/self-hosted-mcp-pkg/dsh-mcp-equip-hosted-1.0.0.tgz", mcp_hosted_tgz)
+        zf.writestr(f"{s2}/01-remote-http-mcp/app.py", mcp_remote_app_py.encode("utf-8"))
+        zf.writestr(f"{s2}/01-remote-http-mcp/requirements.txt", mcp_remote_reqs.encode("utf-8"))
+        zf.writestr(f"{s2}/01-remote-http-mcp/mcpServers.http.json", mcp_http_json.encode("utf-8"))
+        zf.writestr(f"{s2}/02-stdio-mcp/equip_stdio_mcp.py", mcp_stdio_py.encode("utf-8"))
+        zf.writestr(f"{s2}/02-stdio-mcp/mcpServers.stdio.json", mcp_stdio_json.encode("utf-8"))
+        zf.writestr(f"{s2}/03-openapi-to-mcp/device-openapi-3.1.json", mcp_openapi_json.encode("utf-8"))
 
         # 类别 3：原生 @deepseek-ai/dsh-agent-preset 数字员工
         s3 = f"{root}/scaffolds/03-digital-employee/dsh-preset-equip-inspector"

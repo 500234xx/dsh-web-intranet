@@ -11,35 +11,38 @@
 
 ### 1.1 「5 类业务用途 × 2 种装载通道」全景选型决策总表
 
-平台将一切可扩展对象统一收敛为 **5 类业务用途**（与员工端「工具箱 → 能力目录」及运营管理台「运营管控 → 能力目录」分类 `1:1` 对齐），并提供 **2 种标准化装载通道**：
+平台将一切可扩展对象统一收敛为 **5 类业务用途**（与员工端「工具箱 → 能力目录」及运营管理台「能力目录」5 个分栏 `1:1` 对齐），并严格按行业与宿主标准划分 **2 种标准化装载通道**：
 
-- **通道 A：在线可视化配置与标准技能文件直传（零编译 · 秒级发布）**
-  - **管理员直发**：平台管理员在 `/services/platform/ops → 运营管控` 对应栏目通过 **`+ 新建/登记`** 抽屉直接在线创建/上传技能（`.md/.zip`）、登记 MCP 工具连接或组件服务透传池、组装数字员工并按部门发布；
-  - **员工自建与申请共享**：业务骨干在个人工作台 `工具箱 → 我的工坊` 在线编写自测（保存后本人 0 秒自用），验证成熟后点击右上角 **「申请上架」** 勾选目标共享部门，经管理员一键批准即向目标组织开放。
-- **通道 B：原生 DSH Bundle（`.tgz`）先跑「兼容性测试」再正式入库**
+- **通道 A：在线可视化配置与行业标准包直传（零编译 · 秒级发布）**
+  - **管理员直发**：平台管理员在 `/services/platform/ops → 能力目录` 对应分栏通过 **`+ 导入技能 (.zip / .md)` / `+ 在线编写技能`**、**`+ 新建连接器`**（远程 `HTTP/SSE` / 本地 `stdio` / `OpenAPI 转 MCP`）或 **`+ 新建数字员工`** 直接上架并按人赋权；亦可在 `/ops → 服务与模型 → HTTP 服务与基础引擎` 登记业务接口并一键 **「转 MCP」**；
+  - **员工自建与申请共享**：业务骨干在个人工作台 `工具箱 → 我的工坊` 在线编写自测（保存后本人 0 秒自用），验证成熟后点击右上角 **「申请上架」** 选择全员或指定人员提交审批，经管理员在 `/ops → 能力目录 → 上架审批` 一键批准即生效。
+- **通道 B：原生 DSH Bundle（`.tgz`）先跑「兼容性预检」再正式入库（仅限工作台插件与业务应用）**
   - 所有 `.tgz` 制品包 **100% 遵循原生 `@deepseek-ai/dsh@0.2.2-rc.2` Bundle 标准**（桌面端插件包零魔改通用，已废止假 `dsh.kind: "skill"|"mcp"|"preset"` `.tgz` 与私有 `dsh.digitalEmployee` 字段）；
-  - 管理员在 `/services/platform/ops → 运营管控` 先点击 **`兼容性测试`**（`POST /api/admin/catalog/preflight`）在内存沙箱一键跑完 7 项离线与防撞车体检，全绿后点击 **`导入标准包 (.tgz)`**：平台自动识别是功能插件还是业务应用、静态提取包内 `cordis.patch.yml` 原生 `@deepseek-ai/dsh-agent-preset` 合入唯一【数字员工】表，并对含 `package/service/` 的全栈包自动在 `32200~32299` 端口段起容器并分配独立数据库 `DSH_APP_DB_URL`。
+  - 管理员在 `/services/platform/ops → 能力目录 → 业务应用 / 工作台插件` 先点击 **`兼容性预检`**（`POST /api/admin/catalog/preflight`）在内存沙箱一键跑完 7 项离线与防撞车体检，全绿后点击 **`导入标准包 (.tgz)`**：平台自动识别是功能插件还是业务应用、静态提取包内 `cordis.patch.yml` 原生 `@deepseek-ai/dsh-agent-preset` 合入唯一【数字员工】表，并对含 `package/service/` 的全栈包自动在 `32200~32299` 端口段起容器并分配独立数据库 `DSH_APP_DB_URL`。
 
 | 业务用途类别 | 标准制品规范 | 什么时候选这一类？（业务选型判据） | 通道 A：在线配置 / 标准文件直传 | 通道 B：原生 DSH Bundle（`.tgz`）导入 | 默认启用与授权建议 |
 | --- | --- | --- | --- | --- | --- |
-| **1. 技能**<br>(`skill`) | 行业通用 Agent Skills（`SKILL.md` `.md` 或含 `scripts/templates/references` 的 `.zip`） | 需要教会 AI **部门制度口径、标准作业规程（SOP）、公文/通报参考模板**，或附带 **确定性 Python 脚本** 零误差完成算表、验算金额、抽 PDF 表与画中文统计图 | **唯一标准通道**：`/ops` 或 `我的工坊` 在线写 `SKILL.md`、直传 `.md/.zip`、沙箱试跑并支持行内编辑 | 随功能插件/业务应用 `.tgz` 内 `skills/` 目录自动挂载 | 全员通用基础技能设为 **默认开启**；专项业务规程设为 `assigned` 按人员精准授权并设为 **按需开启** |
-| **2. MCP 工具连接 / 组件服务**<br>(`mcp` / `service`) | 标准 MCP（`stdio` / `Streamable-HTTP`）或标准 HTTP REST / `Dockerfile` | 需要让智能体或场景后端**调用外部业务数据库、传统 HTTP API 或外部 OCR/语音算力池**，且密钥留在服务端不下发个人容器 | **首选通道**：在 `/ops → 运营管控` 填目标地址 + 自定义单向掩码请求头（支持多节点负载均衡纯透传池与一键测通预览工具） | 需平台托管后端时，将 `service/Dockerfile`（暴露 `GET /healthz`）打入包内由 `guardian` 托管于 `32200~32299` | 官方通用本地工具设为 **默认开启**；垂直业务连接器与透传池按人员（`assigned`）或 `scopes` 最小权限授权 |
-| **3. 数字员工**<br>(`preset`) | 原生 `@deepseek-ai/dsh-agent-preset` | 需要把 **岗位职责说明 + 3 条开场引导词 + 专属技能 + 工具连接 + 受控网页操作开关** 组装成岗位专员（自动建专属资料库目录） | **在线组装**：`/ops` 或 `我的工坊` 可视化勾选技能与连接器（支持一句话智能生成草稿） | **原生提取**：业务应用 `.tgz` 在 `cordis.patch.yml` 声明 `@deepseek-ai/dsh-agent-preset`，导入时自动合入【数字员工】表且保留原生工具树 | 全能「通用助手」设为 **默认开启**；业务条线专员按人员（`assigned`）可见开放 |
-| **4. 功能插件**<br>(`plugin`) | 原生 DSH Bundle `.tgz`（`dsh.bundle.patch` + 可选 `dsh.client`） | 需要扩展对话工作台的**局部槽位面板、右侧栏专属预览器/画布、消息操作条或个人容器 `/api/` 宿主增强接口** | 后台行内支持配置「授权范围」（`public / assigned`）与切换「默认开启 / 按需开启」 | **标准装载通道**：先跑 7 项「兼容性测试」，通过后经 `导入标准包 (.tgz)` 入库发布至内网 `verdaccio` | 零干扰通用增强件设为 **默认开启**；特定文种或发送前置拦截插件设为 **按需开启** |
-| **5. 业务应用**<br>(`app`) | 原生 DSH Bundle `.tgz`（带 `dsh.appKind: "business-app"`，可选含 `service/` 与原生 `Preset`） | 需要建设**挂在工作台最左侧一级主导航栏、拥有独立多页面工作台（或独立持久化数据库与跨部门流转）**的垂直业务系统（如督办、项目审计） | 后台行内支持「授权范围」（全员公开 `public` / 指定人员授权 `assigned`）与侧挂展陈视频手册维护、免 SSH「容器日志」查看与一键「下架」 | **标准装载通道**：经「兼容性测试」验证后一键导入，同时自动归位左侧菜单、托管后端容器（含独立库）与随包原生数字员工 | **强制按需授权**：新上架默认为指定范围（`assigned`），经 `/ops → 基础管控 → 用户与权限及实例配额` 勾选人员或 Excel 批量导入授权后生效 |
+| **1. 技能**<br>(`skill`) | `agentskills.io` 标准（`SKILL.md` `.md` 或含 `scripts/templates/references` 的 `.zip`） | 需要教会 AI **部门制度口径、标准作业规程（SOP）、公文/通报参考模板**，或附带 **确定性 Python 脚本** 零误差完成算表、验算金额、抽 PDF 表与画中文统计图 | **唯一标准通道**：`/ops → 能力目录 → 技能` 点 `+ 导入技能 (.zip / .md)` / `+ 在线编写技能`（支持行内 `导出 (.zip)`），或工坊沙箱试跑上架 | 随功能插件/业务应用 `.tgz` 内 `skills/` 目录自动挂载 | 全员通用基础技能设为 **默认开启**；专项业务规程设为 `assigned` 按人员精准授权并设为 **按需开启** |
+| **2. 工具连接器 / 基础引擎**<br>(`mcp` / `service`) | 标准 MCP（远程 `HTTP/SSE` / 本地 `stdio` / `OpenAPI 转 MCP`）或 HTTP REST Pool | 需要让智能体或场景后端**调用外部业务数据库、传统 HTTP API 或外部 OCR/语音/Jev 算力池**，且密钥留在服务端不下发个人容器 | **唯一标准通道**：`/ops → 能力目录 → 工具连接器 (MCP)` 接入远程/本地/OpenAPI MCP；或在 `/ops → 服务与模型 → + 接入 HTTP 服务` 配置透传池并一键「转 MCP」 | 若业务应用本身还需平台托管微服务，则在**全栈业务应用 `.tgz`** 内携带 `service/Dockerfile` | 官方通用本地工具设为 **默认开启**；垂直业务连接器与 HTTP 服务池按人员（`assigned`）或 `scopes` 最小权限授权 |
+| **3. 数字员工**<br>(`preset`) | 原生 `@deepseek-ai/dsh-agent-preset` | 需要把 **岗位职责说明 + 3 条开场引导词 + 专属技能 + 工具连接器 + 受控网页操作开关** 组装成岗位专员（自动建专属资料库目录） | **在线组装**：`/ops → 能力目录 → 数字员工` 或 `我的工坊` 可视化勾选技能、连接器与依赖 HTTP 引擎（支持一句话智能生成） | **原生提取**：业务应用 `.tgz` 在 `cordis.patch.yml` 声明 `@deepseek-ai/dsh-agent-preset`，导入时自动合入【数字员工】表且保留原生工具树 | 全能「通用助手」设为 **默认开启**；业务条线专员按人员（`assigned`）可见开放 |
+| **4. 工作台插件**<br>(`plugin`) | 原生 DSH Bundle `.tgz`（`dsh.bundle.patch` + 可选 `dsh.client`） | 需要扩展对话工作台的**局部槽位面板、右侧栏专属预览器/画布、消息操作条或个人容器 `/api/` 宿主增强接口** | 点击行内「配置与展陈」维护授权范围（`public / assigned`）、旁路视频手册、依赖 HTTP 引擎及切换默认启用状态 | **唯一标准通道**：在「工作台插件」分栏先跑 7 项「兼容性预检」，通过后经 `导入标准包 (.tgz)` 发布至内网 `verdaccio` | 零干扰通用增强件设为 **默认开启**；特定文种或发送前置拦截插件设为 **按需开启** |
+| **5. 业务应用**<br>(`app`) | 原生 DSH Bundle `.tgz`（带 `dsh.appKind: "business-app"`，可选含 `service/` 与原生 `Preset`） | 需要建设**挂在工作台最左侧一级主导航栏、拥有独立多页面工作台（或独立持久化数据库与跨部门流转）**的垂直业务系统 | 点击行内「配置与展陈」维护授权范围与旁路视频手册，点「运行参数 / 运行日志」免 SSH 热调托管容器，支持除 3 项核心能力外全品类真「下架」 | **唯一标准通道**：经「兼容性预检」后经 `导入标准包 (.tgz)` 自动归位左侧菜单、托管后端容器（含独立库）与随包原生数字员工 | **强制按需授权**：新上架默认为指定范围（`assigned`），经 `/ops → 人员与权限` 勾选人员或 Excel 批量导入授权后生效 |
 
-![图 1-1：运营管理台「运营管控 → 能力目录与上架审批」治理架构、本栏专属新建与顶栏唯一「导入标准包 (.tgz)」](../deploy/platform/assets/help/17_ops_skills_7tabs_and_inline_toggle.png)
+![图 1-1：运营管理台「能力目录」分栏治理、行业标准接入与真下架能力矩阵](../deploy/platform/assets/help/17_ops_skills_7tabs_and_inline_toggle.png)
 
-### 1.2 默认启用策略与按人员精准授权治理铁律
+### 1.2 默认启用策略、双向引擎联动与全品类真下架治理铁律
 
 为兼顾「普通员工开箱好用」与「ISC 缺少组织信息时依然 100% 可用且严格隔离」，平台对所有扩展能力执行「全员公开 (`public`) / 指定范围 (`assigned`)」两态治理分层（详见 [ADR 0009](adr/0009-xiaoxin-user-acl-system-one-ptc-and-native-trajectory.md)）：
 
 1. **通用基础能力默认开启（`default_enabled: true`）**：
-   - 凡属全员日常办公高频共用、纯离线无公网依赖且无数据越权风险的基础能力——包括平台内置的全能 **「通用助手」**、**11 项默认开启的通用内置技能**（含国网写作、Word/PPT 排版、语音与会议纪要、统计图表报告、多模态创作与平台使用帮助等）、**4 款官方开源本地连接器**，以及 **10 款默认开启的纯离线通用工作台插件**（`dsh-univer-office` 去水印同源办公编辑、`dsh-sgcc-sso-auth` 统一认证与邮箱弹窗、`dsh-ask-selection` 划词右键追问改稿、`dsh-md-plus` 流程图与表格增强、`dsh-genui` 交互看板、`@showin2333/dsh-plugin-share-image` 勾选分享长图、动态会话标题、跨会话检索、消息回滚、`meow-memory` 个人长期记忆）——统一设为 `public` 且 `default_enabled: true`，员工首次登录零开关负担即可直接使用；
+   - 凡属全员日常办公高频共用、纯离线无公网依赖且无数据越权风险的基础能力——包括平台内置的全能 **「通用助手」**、**11 项默认开启的通用内置技能**、**4 款官方开源本地连接器**，以及 **10 款默认开启的纯离线通用工作台插件**——统一设为 `public` 且 `default_enabled: true`，员工首次登录零开关负担即可直接使用；
    - 当管理员在 `/ops` 将某项能力切换为「默认开启」时，平台会自动清除历史残留的个人 `disabled` 覆盖记录，确保全员策略即时对齐。
 2. **垂直业务强相关能力设为指定范围（`assigned`）按人员精准授权（`default_enabled: false`）**：
-   - 凡属特定业务部门专属规程技能、对接内部生产数据库/业务 API 的远程 MCP 连接器、**4 款专项按需工作台插件**（`gongwen-skill` 国标公文修复、`@deepwhale-cn/dsh-doc-merge` 多部门材料合稿、`dsh-xmind-excel` 思维导图转 Excel 台账、`dsh-mask` 敏感信息前置脱敏），以及所有 **全栈业务应用（`app`）**，一律设为 `default_enabled: false`；
-   - 管理员在 `/ops → 基础管控 → 用户与权限及实例配额` 通过单人勾选或下载双表 Excel 模板批量导入人员能力授权（`user_capability_grants`），**零依赖 ISC 组织架构树且绝不自动派生假组织节点**；未获授权人员既看不到入口，直连同源接口也会被网关硬拦截返回 `403`。业务场景内部的业务角色与归口部门同样应在场景自身按人员与 Excel 独立配置。
+   - 凡属特定业务部门专属规程技能、对接内部生产数据库/业务 API 的 MCP 连接器、**4 款专项按需工作台插件**，以及所有 **全栈业务应用（`app`）**，一律设为 `default_enabled: false`；
+   - 管理员在 `/ops → 人员与权限` 通过单人勾选或下载双表 Excel 模板批量导入人员能力授权（`user_capability_grants`），**零依赖 ISC 组织架构树且绝不自动派生假组织节点**；未获授权人员既看不到入口，直连同源接口也会被网关硬拦截返回 `403`。
+3. **基础设施引擎双向健康联动与全品类真下架规则**：
+   - **双向联动**：在目录项的「配置与展陈」抽屉中勾选「依赖的 HTTP 基础引擎」（如 `speech`、`vision`、`doc`、`decision`、自定义服务）后，能力目录行实时展示引擎在线/待配置状态胶囊（支持一键跳往 `服务与模型` 配置）；反之在 `服务与模型 → HTTP 服务与基础引擎` 实时聚合展示「支撑能力」反向跳转胶囊，且禁止删除仍被其他目录项依赖的自定义服务（`409`）；
+   - **全品类真下架**：除 **通用助手 (`preset-standard`)**、**Univer 办公套件 (`dsh-univer-office`)** 与 **平台使用帮助 (`skill-platform-help`)** 3 项核心底座外，其余所有内置及扩展能力均可一键「下架」，内置能力下架后记录墓碑 **重启与升级永不自动复活**（仅重导同 ID 时恢复）。
 
 ### 1.3 研发环境与离线依赖供给（三合一「内网软件源」与实名认证说明）
 
@@ -69,7 +72,7 @@
 | 字段名 | 是否必填 | 格式校验规则 | 平台解析与治理行为 |
 | --- | --- | --- | --- |
 | `name` | **必填** | `2~49` 位小写英文字母、数字与连字符 `-`（正则：`^[a-z0-9][a-z0-9-]{1,48}$`，如 `equip-sop-guide`） | **严禁带 `@` 作用域前缀、空格、下划线或中文字符**；若历史包误带 `@` 前缀，平台在工坊审批与 `/ops` 保存时会自动清洗修正 |
-| `description` | **必填** | 精炼的一句话中文说明（建议 `20~120` 字），写明“遇到什么业务诉求时触发本技能、产出什么结果” | 平台自动提取作为运营管理台「能力目录与上架审批」和员工端「工具箱」卡片的场景摘要，同时作为大模型按需唤醒该技能的唯一路由判据 |
+| `description` | **必填** | 精炼的一句话中文说明（建议 `20~120` 字），写明“遇到什么业务诉求时触发本技能、产出什么结果” | 平台自动提取作为运营管理台「能力目录」和员工端「工具箱」卡片的场景摘要，同时作为大模型按需唤醒该技能的唯一路由判据 |
 
 ### 2.2 形态 ①：纯规范 / SOP 型（单文件 `SKILL.md`）
 
@@ -92,9 +95,9 @@ description: 按电网检修停电信息发布规范起草与审校停电通知�
 4. **成稿沉淀**：如需导出 `.docx` 正式文档，保存在当前会话对应的个人资料库目录，严禁在回复正文中暴露服务器底层目录路径。
 ```
 
-- **接入操作步骤**：
-  1. 管理员进入 `/services/platform/ops → 运营管控 → 能力目录与上架审批 → 技能`，点击右上角 **`+ 新建技能`**（员工自用进入 `工具箱 → 我的工坊 → + 新建技能`）；
-  2. 直接上传 `01-pure-sop-skill.md` 文件（或在线粘贴 Markdown 正文），确认自动提取的名称与场景简介，选择可见范围（通用设为 `全员公开 public`，专项规程选 `指定范围 assigned` 且不勾选默认开启，后在「用户与权限」勾选人员或导入 Excel 授权），点击 **「保存并发布」** 即刻生效。
+- **接入与标准导出操作**：
+  1. 管理员进入 `/services/platform/ops → 能力目录 → 技能`，可直接点击顶栏 **`+ 导入技能 (.zip / .md)`** 一键直传 `01-pure-sop-skill.md`（或在线点击 **`+ 在线编写技能`** 粘贴正文；员工自用进入 `工具箱 → 我的工坊 → + 新建技能`）；
+  2. 系统自动提取 `name` 与 `description`，在「配置与展陈」抽屉中选择可见范围（通用设为 `全员公开 public`，专项规程选 `指定范围 assigned` 后在「人员与权限」勾选人员或导入 Excel 授权），点击 **「保存并发布」** 即刻生效；已上架技能支持点击行内 **`导出 (.zip)`** 导出标准压缩包复用。
 
 ### 2.3 形态 ②：制度参考与标准模板型（`SKILL.md` + `references/*.md` + `templates/*`）
 
@@ -125,8 +128,8 @@ description: 对照通信机房巡检分级判定细则分析巡检记录，并�
 ```
 
 - **接入与在线编辑保留附属文件规则**：
-  1. 在 `/ops → 运营管控 → 能力目录与上架审批 → 技能 → + 新建技能`（或个人工坊）上传 `02-template-ref-skill.zip`，列表项自动展示附属文件计数徽标；
-  2. 后续如需微调主说明文字，直接点击该行右侧 **`编辑`** 按钮在线修改 `SKILL.md`，保持勾选抽屉内的 **「保留包内已有附属文件」** 选项保存即可，包内原有的 `references/*` 与 `templates/*` 将 100% 完整保留不丢失。
+  1. 在 `/ops → 能力目录 → 技能` 点 **`+ 导入技能 (.zip / .md)`** 上传 `02-template-ref-skill.zip`（或个人工坊），列表项「形态与来源」列自动展示附属文件计数徽标；
+  2. 后续如需微调主说明文字或关联依赖的 HTTP 基础引擎，点击该行右侧 **`配置与展陈`** 按钮在线修改 `SKILL.md` 并保持勾选 **「已托管附属文件」** 保存即可，包内原有的 `references/*` 与 `templates/*` 将 100% 完整保留不丢失。
 
 ### 2.4 形态 ③：确定性复合脚本型（`SKILL.md` + `scripts/*.py`）
 
@@ -176,33 +179,33 @@ python3 "$SKILL_SCRIPT" --input "<待核查Excel路径>" --output "./预算核�
 
 - **工坊沙箱试跑 → 审批上架 → 一键「去对话使用」全链路实操**：
   1. **沙箱试跑**：在 `工具箱 → 我的工坊 → + 新建技能` 上传 `03-script-skill.zip`（或在线编辑 `scripts/*.py`），点击 **「在沙箱中试运行」** 实时查看脚本退出码、标准输出 JSON 与耗时；
-  2. **审批或直发**：个人作品点击右上角 **「申请上架」** 勾选开放部门并经管理员审批通过（或由管理员在 `/ops → 技能` 直接发布）；
+  2. **审批或直发**：个人作品点击右上角 **「申请上架」** 选择公开或指定人员范围并经管理员在 `/ops → 能力目录 → 上架审批` 批准通过（或由管理员在 `/ops → 能力目录 → 技能` 点 `+ 导入技能 (.zip / .md)` 直接发布）；
   3. **焦点自动同步与按需启停**：员工切回 `工具箱 → 能力目录 → 技能` 时页面自动同步最新授权目录；拨动开关即可启用该技能并在 `+ 新会话` 对话底栏「技能与工具」中按需勾选使用。
 
 ![图 2-1：工具箱「技能」详情抽屉查阅确定性脚本调用要点并点击「开启并去对话使用」](../deploy/platform/assets/help/13_toolbox_skill_drawer_use_btn.png)
 
 ![图 2-2：点击后一键跳回对话工作台并在输入框正上方自动预挂目标技能](../deploy/platform/assets/help/14_skill_jumped_to_chat.png)
 
-### 2.4 形态 ④：外部业务系统 CLI 接入（业务侧 `SKILL.md + scripts/` + 底座透传服务池）
+### 2.5 形态 ④：外部业务系统 CLI 接入（业务侧 `SKILL.md + scripts/` + 底座透传服务池）
 
 在极速 `PTC`（编程式并发工具调用）与多步链式数据处理场景下，把外部业务系统封装为命令行脚本并配合 `SKILL.md` 使用，比大体积 Schema 更省上下文且支持管道编排。职责分工保持极简正交：
 
-1. **业务系统侧（CLI 封装主体）**：将业务接口或经 `CLI-Anything` 改造的无接口软件封装为支持 `--help` 与 `--json` 的脚本，放入标准 `Skill (.zip)` 的 `scripts/` 目录（或将依赖 `.whl` 发布至 `/ops → 离线软件源`）；
-2. **小信平台侧（服务接入与按人控权）**：管理员在 `/ops → 运营管控 → 公共能力与接入密钥 → + 登记透传服务池` 填入外部系统 URL 与单向掩码鉴权 Header，并设置 **`全员公开（public）`** 或 **`指定人员可用（assigned）`**；容器内业务脚本直接请求免密回环口 `http://127.0.0.1:18935/api/open/v1/<service_id>/...`（或直接调 `dsh-open call <service_id>/<subpath> --json`），生产密钥全程零进个人容器，且平台网关自动完成人员级 `403` 拦截、`X-DSH-Caller` 实名透传与 `usage_daily` 计量。
+1. **业务系统侧（CLI 封装主体）**：将业务接口或经 `CLI-Anything` 改造的无接口软件封装为支持 `--help` 与 `--json` 的脚本，放入标准 `Skill (.zip)` 的 `scripts/` 目录（或将依赖 `.whl` 发布至 `/ops → 运维与安全 → 内网软件源`）；
+2. **小信平台侧（服务接入与按人控权）**：管理员在 `/ops → 服务与模型 → HTTP 服务与基础引擎 → + 接入 HTTP 服务` 填入外部系统 URL 与单向掩码鉴权 Header，并设置 **`全员公开（public）`** 或 **`指定人员可用（assigned）`**；在技能「配置与展陈」中勾选依赖该 HTTP 服务即可实时监控连通状态。容器内业务脚本直接请求免密回环口 `http://127.0.0.1:18935/api/open/v1/<service_id>/...`（或直接调 `dsh-open call <service_id>/<subpath> --json`），生产密钥全程零进个人容器，且平台网关自动完成人员级 `403` 拦截、`X-DSH-Caller` 实名透传与 `usage_daily` 计量。
 
 ---
 
-## 第 3 章 类别二：`扩展工具连接器 (MCP)` 三种接入形态实战
+## 第 3 章 类别二：`工具连接器 (MCP)` 三种行业标准接入形态实战
 
-当智能体需要**实时读取外部业务数据库**（PostgreSQL / 瀚高 / 金仓 / MySQL / 达梦 DM8）或**调用企业内网既有微服务接口**（设备台账、工单进度、值班排班），同时必须确保数据库账号密码与接口私钥**只留在服务端、绝不进入个人工作台容器**时，采用标准 MCP（Model Context Protocol）扩展工具连接器接入。
+当智能体需要**实时读取外部业务数据库**（PostgreSQL / 瀚高 / 金仓 / MySQL / 达梦 DM8）、**调用企业内网既有微服务接口**（设备台账、工单进度、值班排班）或**直接运行开源/自研标准本地命令行 MCP** 时，进入 `/ops → 能力目录 → 工具连接器 (MCP)` 采用行业标准 MCP（Model Context Protocol）三模式接入（**彻底废除非标的 `.tgz` 进程包模式**）。
 
-### 3.1 形态 ①：远程 Streamable-HTTP 连接器（最常用 · 在线可视化测通发布）
+### 3.1 形态 ①：远程 Streamable-HTTP / SSE 连接器（服务端部署 · 支持连通测试与工具调试）
 
-由研发团队在已打通业务库网络的内网服务器上启动一个极简 HTTP 接口服务，管理员在 `/ops` 网页端直接填入 URL 与鉴权头即可测通上线。
+由研发团队在已打通业务库网络的内网服务器上启动一个标准 Streamable-HTTP/SSE MCP 服务，管理员在 `/ops` 网页端直接填入 URL 与鉴权头即可测通上线。
 
 #### （1）60 行可直接运行的 Python FastAPI Streamable-HTTP MCP 服务端完整模板
 
-直接复制脚手架包 `scaffolds/02-mcp-connectors/remote-http-mcp-server/app.py`（执行 `uvicorn app:app --host 0.0.0.0 --port 8200` 即可运行），只需实现 `GET /healthz` 探针与响应 `initialize`、`notifications/initialized`、`tools/list`、`tools/call` 四个标准 JSON-RPC 动作的 `POST /mcp` 端点：
+直接复制脚手架包 `scaffolds/02-mcp-connectors/01-remote-http-mcp/app.py`（执行 `uvicorn app:app --host 0.0.0.0 --port 8200` 即可运行），只需实现 `GET /healthz` 探针与响应 `initialize`、`notifications/initialized`、`tools/list`、`tools/call` 四个标准 JSON-RPC 动作的 `POST /mcp` 端点：
 
 ```python
 import os
@@ -266,58 +269,57 @@ async def mcp_endpoint(request: Request, authorization: str = Header(default="")
 #### （2）必经前置步骤与后台在线可视化测通四步法
 
 1. **第 1 步（必经！放行内网私有 IP 出站规则）**：
-   - 平台默认启用双层 SSRF 防护与受控出站代理管控。若连接器部署在公司内网私有网段（如 `10.20.30.50:8200`），管理员**必须先进入 `/services/platform/ops → 运维监控 → 安全围栏策略`**，添加针对目标内网 IP/网段或域名的 **`allow`（放行）规则**（0 秒免重启对全平台即时生效；注意平台核心内部主机名如 `platform`、`hub`、`verdaccio`、`pypi`、`127.0.0.1` 始终受硬保护禁止探测）。
-2. **第 2 步（填写连接地址与单向掩码鉴权 Header）**：
-   - 进入 `/services/platform/ops → 运营管控 → 能力目录与上架审批 → 扩展工具连接器`，点击右上角 **`+ 新建连接器`**；
-   - 填写「连接器名称」、「适用场景简介」及「服务连接地址 (URL)」（如 `http://10.20.30.50:8200/mcp`）；
-   - 在「鉴权请求头」中按需配置密钥头（如键填 `Authorization`、值填 `Bearer <生产访问令牌>`）。**安全铁律**：所有请求头密钥经平台后端单向加密落库，保存后任何界面与接口响应均仅显示掩码 `******` 绝不回显明文；后续再次点行内 **`编辑`** 修改名称或授权时，**请求头值留空即自动保持原密文不变**。
-3. **第 3 步（点击「一键测试连通并预览工具」现场核验）**：
-   - 点击抽屉中的 **「一键测试连通并预览工具」** 按钮，平台立即向目标地址发起标准 `initialize` 与 `tools/list` 握手，当场回显响应延迟及解析出的全部工具名称、中文描述与入参结构（若地址不通或鉴权失败直接报中文错误原因，零假数据兜底）。
+   - 平台默认启用双层 SSRF 防护与受控出站代理管控。若连接器部署在公司内网私有网段（如 `10.20.30.50:8200`），管理员**必须先进入 `/services/platform/ops → 运维与安全`**，添加针对目标内网 IP/网段或域名的 **`allow`（放行）规则**（0 秒免重启对全平台即时生效；注意平台核心内部主机名如 `platform`、`hub`、`verdaccio`、`pypi`、`127.0.0.1` 始终受硬保护禁止探测）。
+2. **第 2 步（填写连接地址 / 粘贴标准 `mcpServers` JSON）**：
+   - 进入 `/services/platform/ops → 能力目录 → 工具连接器 (MCP)`，点击右上角 **`+ 新建连接器`**，默认停留在 **「远程 MCP (HTTP/SSE)」** 页签；
+   - 可直接填写「连接器名称」、「用途简介」、「远程 MCP 地址 (URL)」与「鉴权请求头」，**或直接展开「粘贴标准 mcpServers JSON 一键填入」** 粘贴通用 JSON（支持 `${JUPYTERHUB_API_TOKEN}` 占位符）；**安全铁律**：所有请求头密钥经平台后端单向加密落库，回显均脱敏为 `******`，编辑时保持 `******` 即自动沿用原密钥。
+3. **第 3 步（点击「测试连通」并支持随时「调试工具」）**：
+   - 点击抽屉中的 **「测试连通」**（或编辑抽屉中的 **「一键测试连通并预览工具」**），平台发起标准 `initialize` 与 `tools/list` 握手并展示解析出的全部工具；上架后在列表点击 **「调试工具」** 还可直接传参实测 `tools/call`。
 4. **第 4 步（按人员授权发布）**：
-   - 选择「可见范围」（如设为 `指定范围 assigned`，保持「默认启用」未勾选以遵循业务强相关按需开启原则），点击 **「保存并发布」** 并在「基础管控 → 用户与权限及实例配额」勾选人员或导入 Excel 授权。获权员工在 `工具箱 → 能力目录 → 扩展工具连接器` 中点亮开关即可在对话中实时调用。
+   - 点击 **「保存并上架连接器」** 后在行内「配置与展陈」中设可见范围（垂直系统推荐 `assigned` 按人按需启用）并在 **「人员与权限」** 勾选人员或导入 Excel 授权。获权员工在 `工具箱 → 能力目录 → 工具连接器 (MCP)` 点亮开关即可调用。
 
-![图 3-1：运营管理台「新建扩展工具连接器」可视化配置抽屉、单向掩码请求头与「一键测试连通并预览工具」](../deploy/platform/assets/help/18_ops_mcp_visual_drawer.png)
+![图 3-1：运营管理台「新建 / 接入工具连接器」三模式接入、单向掩码请求头与一键测试连通](../deploy/platform/assets/help/18_ops_mcp_visual_drawer.png)
 
-![图 3-2：员工端工具箱「能力目录 → 扩展工具连接器」已授权连接器列表](../deploy/platform/assets/help/15_toolbox_mcps_4_official.png)
+![图 3-2：员工端工具箱「能力目录 → 工具连接器 (MCP)」已授权连接器列表](../deploy/platform/assets/help/15_toolbox_mcps_4_official.png)
 
-### 3.2 形态 ②：版本化连接器配置归档（`connector-config.json` + 在线测通入库）
+### 3.2 形态 ②：本地进程 `stdio` 连接器（标准 `command / args / env` · 容器沙箱直起）
 
-需要将远程 MCP 服务配置纳入 Git 版本管理的团队（对应脚手架包 `scaffolds/02-mcp-connectors/remote-http-mcp-server/connector-config.json`），维护标准 JSON 清单并在 `/ops → 运营管控 → 扩展工具连接器 → + 新建连接器` 中粘贴地址与请求头测通发布（支持 `${JUPYTERHUB_API_TOKEN}` 运行时实例身份占位符）：
+当工具直接运行在员工容器隔离沙箱本地（例如社区现成 MCP 命令 `npx`、`uvx`、`python3`、`node`，或团队自研命令行工具，对应脚手架包 `scaffolds/02-mcp-connectors/02-stdio-mcp/`），**100% 遵循社区标准 `stdio` MCP 规范，无需打包为私有 `.tgz`**：
+
+1. **标准 `mcpServers` 配置样板**（可直接复制到 **「+ 新建连接器 → 本地进程 MCP (stdio)」** 或远程页签的 JSON 粘贴框，系统识别 `command` 字段后**自动切换至 `stdio` 页签并回填**）：
 
 ```json
 {
-  "name": "mcp-device-ledger",
-  "title": "设备维保台账查询连接器",
-  "transport": "streamable-http",
-  "url": "http://10.20.30.50:8200/mcp",
-  "headers": {
-    "X-Instance-Token": "${JUPYTERHUB_API_TOKEN}"
+  "mcpServers": {
+    "equip-stdio-helper": {
+      "command": "python3",
+      "args": ["/opt/dsh-tools/equip_stdio_mcp.py"],
+      "env": {
+        "LOG_LEVEL": "info",
+        "API_TOKEN": "sec-token-masked-in-db"
+      }
+    }
   }
 }
 ```
 
-### 3.3 形态 ③：原生 DSH 托管服务包（`dsh.kind: "plugin"` + `package/service/`）
+2. **安全基线与密钥脱敏**：
+   - 平台后端严格拦截 `LD_PRELOAD`、`LD_LIBRARY_PATH`、`NODE_OPTIONS`、`PYTHONPATH` 等高危进程注入环境变量（提交即返回 `400`）；
+   - 变量名含 `TOKEN` / `KEY` / `SECRET` / `PASSWORD` 等敏感字段向前端回显时自动单向脱敏为 `******`，后续通过行内 **「配置与展陈」** 编辑保存 `******` 时自动保留原密文不变。
 
-若业务团队没有独立应用服务器，希望把连接器或辅助微服务后端代码打成原生 `.tgz` 交由平台底座托管运行（对应脚手架包 `scaffolds/02-mcp-connectors/self-hosted-mcp-pkg/`），遵循原生 `dsh.kind: "plugin"` 契约增加 `package/service/` 目录并声明 `dsh.backend`：
+### 3.3 形态 ③：OpenAPI / HTTP 转 MCP（零代码将内网 REST 接口编译为 MCP 工具）
 
-```text
-package/
-├── package.json                  # 声明原生 dsh.kind="plugin" 及 dsh.backend={"serviceName":"equip-mcp","port":8000}
-├── cordis.patch.yml              # 最小原生 Cordis 补丁入口
-├── host.js                       # 宿主入口模块
-└── service/                      # Guardian 在 32200~32299 端口池拉起隔离容器 dsh-app-equip-mcp，并自动分配独立数据库 DSH_APP_DB_URL
-    ├── Dockerfile                # 标准非特权容器构建文件（自动走内网离线 pypi 源安装依赖）
-    ├── requirements.txt          # 如 fastapi、uvicorn、sqlalchemy
-    └── app.py                    # 暴露 GET /healthz 与 POST /mcp 的连接器服务端源码
-```
+当单位已有传统内网 HTTP / REST 接口系统且不方便额外改造为 MCP 服务端时，直接在 `/ops` 零代码一键编译暴露为标准 MCP 工具集（对应脚手架包 `scaffolds/02-mcp-connectors/03-openapi-to-mcp/`）：
 
-先在 `/ops → 运营管控 → 兼容性预检` 验证 7 项指标全绿，再通过顶栏 **`导入标准包 (.tgz)`** 上传，平台即自动构建并启动隔离容器 `dsh-app-equip-mcp`（连接 URL 指向内网 `http://dsh-app-equip-mcp:8000/mcp`），并在管理台登记该扩展工具连接器。
+1. 在 `/ops → 服务与模型 → HTTP 服务与基础引擎` 行内点击 **「转 MCP」**，或进入 `/ops → 能力目录 → 工具连接器 (MCP) → + 新建连接器 → OpenAPI / HTTP 转 MCP`；
+2. 粘贴 OpenAPI 3.0/3.1（JSON/YAML）规范或 `cURL` 命令，点击 **「解析规范并预览 MCP 工具」** 核对生成工具名（如 `<service_id>__<operation_id>`）与参数 Schema；
+3. 点击 **「编译并上架为 MCP 连接器」**，平台自动生成同源服务端代理连接器 `open-svc-<service_id>`（鉴权头由网关服务端注入，绝不下发容器）并支持行内「调试工具」直接实测 `tools/list` 与 `tools/call`；后续若仅下架连接器（`open-svc-<sid>`），系统仅关闭 `expose_as_plugin` 而不影响原 HTTP 服务。
 
 ---
 
 ## 第 4 章 类别三：`数字员工 (Preset)` 岗位组装与默认装备联动
 
-数字员工（`Preset`）并非孤立的一段提示词，而是将 **岗位职责规矩 + 开场任务引导词 + 确定性技能包（`skills`）+ 扩展工具连接器（`mcps`）+ 受控浏览器开关** 封装为一位职责清晰的数字化岗位专员。
+数字员工（`Preset`）并非孤立的一段提示词，而是将 **岗位职责规矩 + 开场任务引导词 + 确定性技能包（`skills`）+ 工具连接器（`mcps`）+ 依赖基础引擎（`required_services`）+ 受控浏览器开关** 封装为一位职责清晰的数字化岗位专员。
 
 ### 4.1 岗位配置五要素与双通道装载方法
 
@@ -327,11 +329,11 @@ package/
 | **职责头衔与场景简介** | `roleTitle` / `description` | 用平实业务语言概括核心能力（如 `运检支撑 · 台账核查与门户巡检`），展示在专员名称右侧及工具箱卡片 |
 | **开场引导词（3 条）** | `starterPrompts` | 编写 3 条最具代表性的具体业务指令；在新建对话页选中该专员时动态切换展示，点击即可一键填入输入框 |
 | **岗位职责说明** | `systemPrompt` | 按「工作目标 → 核对与工具调用准则 → 交付物版式 → 安全边界（严禁编造数据、严禁在回复中暴露底层目录路径）」结构化编写 |
-| **默认绑定装备清单** | `skills` / `mcps` / `playwright` | 勾选关联的 `技能`、关联的 `扩展工具连接器` 以及是否默认点亮 `网页操作`（受控浏览器） |
+| **默认绑定装备清单** | `skills` / `mcps` / `playwright` / `required_services` | 勾选关联的 `技能`、关联的 `工具连接器 (MCP)`、依赖的 `HTTP 基础引擎` 以及是否默认点亮 `网页操作`（受控浏览器） |
 
 - **通道 A（在线可视化组装 · 通用角色推荐）**：
-  - 管理员进入 `/services/platform/ops → 运营管控 → 数字员工 → + 新建数字员工`，在可视化抽屉中填写岗位要素并直接勾选已上架的技能与扩展工具连接器，点击「保存并发布」；
-  - 业务骨干亦可在 `工具箱 → 我的工坊` 输入一句自然语言诉求点击 **「智能生成」** 自动填齐五要素，保存自测后点击右上角 **「申请上架」** 共享给本部门。
+  - 管理员进入 `/services/platform/ops → 能力目录 → 数字员工 → + 新建数字员工`，在可视化抽屉中填写岗位要素并直接勾选已上架的技能与工具连接器，点击「保存并发布」；
+  - 业务骨干亦可在 `工具箱 → 我的工坊` 输入一句自然语言诉求点击 **「智能生成」** 自动填齐五要素，保存自测后点击右上角 **「申请上架」** 提交管理员审批。
 - **通道 B（原生 `@deepseek-ai/dsh-agent-preset` 随包提取 · 工程化与垂直场景推荐）**：在原生 DSH Bundle（`dsh.kind: "plugin"`，对应脚手架包 `scaffolds/03-digital-employee/dsh-preset-equip-inspector/`）的 `cordis.patch.yml` 中声明标准 `@deepseek-ai/dsh-agent-preset`：
 
 ```yaml
@@ -502,7 +504,7 @@ window.__ModuleLoader__.load({
 2. **静态合规扫描、打包与自动归类流程**：
    - 执行 `node ui-lint.mjs scaffolds/04-workbench-plugin/dsh-custom-panel/lib/client.js`，确认输出 `PASSED (1 files clean, 0 violations)`；
    - 在插件目录执行 `npm pack`（或运行脚手架自带的免 Node 脚本 `python3 pack_plugin_tgz.py`）生成 `dsh-custom-panel-1.0.0.tgz`；
-   - 管理员在 `/services/platform/ops → 运营管控` 先通过 7 项「兼容性测试」，再点击 **`导入标准包 (.tgz)`** 上传该文件，平台检测到 `dsh.kind === "plugin"` 且无 `business-app` 标记，即自动分流归入 **「工作台插件」** 栏目；配置可见范围（`public` 或 `assigned` 按人授权）后，获权员工在 `工具箱 → 能力目录 → 工作台插件` 开启并点击「立即重启工作台生效」即可完成装载（后续升级上传新版本 `.tgz` 时，容器自动比对 `.bundle-sha256` 指纹刷新缓存平滑升级）。
+   - 管理员在 `/services/platform/ops → 能力目录 → 工作台插件` 先通过 7 项「兼容性预检」，再点击 **`导入标准包 (.tgz)`** 上传该文件，平台检测到 `dsh.kind === "plugin"` 且无 `business-app` 标记，即自动分流归入 **「工作台插件」** 栏目；在「配置与展陈」中维护可见范围（`public` 或 `assigned` 按人授权）后，获权员工在 `工具箱 → 能力目录 → 工作台插件` 开启并点击「立即重启工作台生效」即可完成装载（后续升级上传新版本 `.tgz` 时，容器自动比对 `.bundle-sha256` 指纹刷新缓存平滑升级）。
 
 ![图 5-1：运营管理台「工作台插件」治理页签与顶栏唯一「导入标准包 (.tgz)」工程包入口](../deploy/platform/assets/help/19_ops_plugins_topbar_clean.png)
 
@@ -518,7 +520,7 @@ window.__ModuleLoader__.load({
 | --- | --- | --- |
 | **适用系统规模** | 单后端服务（FastAPI / Go / Node）+ 平台自动挂载 `/data` 持久化卷或连接既有企业外部数据库的中小业务系统（如设备借用台账、值班排班、巡检工单、资产盘点） | 含独立多节点数据库集群、消息队列、异步重算 Worker 的大型独立仓库系统 |
 | **交付制品形态** | **仅交付 1 个 `.tgz` 包**（`≤ 50MB`，同时内含 `package/lib/client.js` 前端视图与 `package/service/` 后端源码） | 独立仓库 `compose.yml` 后端集群 + 纯前端侧栏插件 `.tgz` 包 |
-| **部署与挂载方式** | **零 SSH、零命令行**：管理员在 `/ops` 顶栏点击 `导入标准包 (.tgz)`，Guardian 自动离线构建启动隔离容器 `dsh-app-<svc>` 并挂载同源代理 `/services/platform/apps/<svc>/*`；勾选授权部门后**在线员工左侧栏免重启自动挂出菜单** | 运维启动场景后端容器组，管理员在 `/ops → 业务应用` 配置后端服务路由（如 `http://<svc>:8000`）并导入前端 `.tgz` 包 |
+| **部署与挂载方式** | **零 SSH、零命令行**：管理员在 `/ops → 能力目录 → 业务应用` 点击 `导入标准包 (.tgz)`，Guardian 自动离线构建启动隔离容器 `dsh-app-<svc>` 并挂载同源代理 `/services/platform/apps/<svc>/*`；在「人员与权限」按人授权后**在线员工左侧栏免重启自动挂出菜单** | 运维启动场景后端容器组，管理员在 `/ops → 能力目录 → 业务应用` 点「后端服务路由配置」登记服务路由（如 `http://<svc>:8000`）并导入前端 `.tgz` 包 |
 | **升级与下架回收** | 再次上传新版本 `.tgz` 自动平滑重建容器且 `/data` 持久卷数据无损保留；点击「下架」**员工左侧菜单免重启即时移除**并自动停止清理后端容器 | 独立滚动升级场景容器组；在 `/ops` 下架前端包并撤销服务路由 |
 
 #### （1）模式一：All-in-One 全栈 `.tgz` 一体包目录结构与 `package.json`
@@ -583,7 +585,7 @@ package/
 | **网关注入请求头** | `X-DSH-Is-Admin` | `"1"` 为平台管理员，`"0"` 为普通员工（注：业务内部审批角色与归口部门必须由业务场景按人员与 Excel 自行维护，零强依赖底座组织树） |
 | **容器环境变量** | `DSH_APP_DATA_DIR` / `DSH_APP_DB_URL` | `/data` 独立持久卷与平台在 `platform-db` 自动创建的独立隔离库 `postgresql://platform:***@platform-db:5432/dsh_app_<serviceName>`（升级重建容器不丢数据） |
 | **容器环境变量** | `DSH_PLATFORM_URL` / `DSH_SERVICE_TOKEN` | 平台内网地址 `http://platform:8000` 与只读服务令牌，供后端调 `GET /api/idp/directory` 查询实名人员档案（`company_name`/`dept`/`position` 为可选展示字段，缺失时场景须照常工作） |
-| **容器环境变量** | `DSH_LLM_BASE_URL` / `DSH_LLM_API_KEY` | 唯一逻辑模型网关 `http://model-gateway:4000/v1` 与应用专属密钥（支持 `dsh-fast` 极速池、`dsh-default` 思考池、`dsh-vl` 视觉池） |
+| **容器环境变量** | `DSH_LLM_BASE_URL` / `DSH_LLM_API_KEY` | 唯一逻辑模型网关 `http://model-gateway:4000/v1` 与应用专属密钥（支持 `dsh-fast` 极速池与 `dsh-default` 思考池；对话模型原生自带多模态识图） |
 
 **后端完整安全鉴权、组织树查询、外部库连接与实名审计日志模板（`service/app.py` 核心片段）**：
 
@@ -671,8 +673,8 @@ async def create_borrow_record(request: Request):
 | 能力域标识 | REST 路由前缀 | 独立 MCP 连接地址 | 核心能力与复用底座 |
 | --- | --- | --- | --- |
 | **`agent`** | `/api/open/v1/agent/{chat,jobs/{id},sessions,sessions/{id}/messages}` | `/services/platform/api/open/v1/agent/mcp` | **平台智能体标准对话接口族**：复用 `dsh headless --json` 无损提取回复与 `present` 交付物，支持 `mode`（`fast` 极速默认启用 PTC / `think` 思考）、`async: true` 异步任务轮询、指定 `preset_id` 与多轮续聊 |
-| **`llm`** | `/api/open/v1/llm/v1/{chat/completions,models}` | `/services/platform/api/open/v1/llm/mcp` | **OpenAI 100% 兼容双向流式模型池**：按权重负载均衡调用 `dsh-fast`（极速池）、`dsh-default`（思考池）、`dsh-vl`（视觉池），底层按节点方言自动注入思考强度与鉴权头 |
-| **`decision`** | `/api/open/v1/decision/evaluate` | `/services/platform/api/open/v1/decision/mcp` | **「系统一」非生成式快速判断服务**：兼容开源 `Strands Decider / Von / NanoJev / Karpo Decision / GLiClass` 校准概率判别（`noul / choice / score` + `probabilities` + `confidence`），未配地址时优雅待命 |
+| **`llm`** | `/api/open/v1/llm/v1/{chat/completions,models}` | `/services/platform/api/open/v1/llm/mcp` | **OpenAI 100% 兼容双向流式模型池**：按权重负载均衡调用 `dsh-fast`（极速池）与 `dsh-default`（思考池）（对话模型原生多模态并在 `vision` 内联切换复用模型或独立 OCR），底层自动注入鉴权头 |
+| **`decision`** | `/api/open/v1/decision/evaluate` | `/services/platform/api/open/v1/decision/mcp` | **System-One 非生成式快速判断服务**：原生适配 **TypeSafe Jev**（`/v1/systemone`）与开源 `Strands Decider / Von`（`noul / choice / score`），未配地址时优雅待命 |
 | **`doc`** | `/api/open/v1/doc/{convert,extract,archive/list,archive/extract}` | `/services/platform/api/open/v1/doc/mcp` | 无状态公共文档服务（`doc-service`，复用 LibreOffice Headless、OpenJDK 17 + `ofdrw-renderer` 原生 `.ofd` 转双层 PDF/带印章 PNG 与提取、7-Zip RAR、PyMuPDF 与 49 套公文字库，转换即焚零留存） |
 | **`library`** | `/api/open/v1/library/{list,upload,search,download}` | `/services/platform/api/open/v1/library/mcp` | **个人资料库外向流式服务族**：严格按 `subjects` 授权对本人或指定人员个人资料库执行目录列举、流式上传下载与全文检索（硬拦截 `.dsh/.sgcc-sso-state/.trash`） |
 | **`idp`** | `/api/open/v1/idp/{directory,user_groups}` | `/services/platform/api/open/v1/idp/mcp` | 实名成员名录与可选组织展示属性只读查询（零自动派生假组织） |
@@ -687,10 +689,10 @@ async def create_borrow_record(request: Request):
 #### （1）外部自动化唤醒接入准备两步配置
 
 1. **签发带 `scopes` 最小权限的接入密钥（`ak-...`）**：
-   - 平台管理员进入 `/services/platform/ops → 运营管控 → 公共能力与接入密钥`；
+   - 平台管理员进入 `/services/platform/ops → 路由与编排 → 接入密钥 (ak-*)`；
    - 点击签发独立的外部自动化调用密钥（以 `ak-` 开头，平台数据库仅存单向 SHA256 哈希摘要，绝不明文落盘；若密钥轮换可随时单把吊销，不影响底座内部服务通信；同栈受信任容器亦兼容 `Authorization: Bearer ${DSH_PLATFORM_API_TOKEN}`）。
 2. **按需开启重点值守账号「常驻保活」**：
-   - 在 `/services/platform/ops → 基础管控 → 用户与权限及实例配额` 中，可为承担高频自动化值守任务的专责账号点亮 **「常驻保活」（`keep_alive`）** 开关，使其容器免除 24 小时空闲回收保持全天候热待命；
+   - 在 `/services/platform/ops → 人员与权限` 中，可为承担高频自动化值守任务的专责账号点亮 **「常驻保活」（`keep_alive`）** 开关，使其容器免除 24 小时空闲回收保持全天候热待命；
    - 即使目标获准入员工的容器当前处于休眠离线状态，调用触发接口时平台也会**自动通过 Hub Spawner API 冷态拉起其实例容器、轮询等待就绪后执行任务**，并将全程记入中文审计事件 `触发外部自动唤醒`（`automation_trigger`）。
 
 #### （2）接口契约与「新建任务 / 恢复会话」双模式调用示例
@@ -760,10 +762,10 @@ flowchart LR
 
 1. **① 脚手架开发 / 工坊沙箱自测**：解压配套脚手架包复制对应类别模板改写（或使用「我的工坊」沙箱试运行），严守底座零源码改动边界；
 2. **② `ui-lint.mjs` 静态扫描与十条红线自检**：对所有前端源码运行 `node ui-lint.mjs <代码路径>` 确保 `0 violations`，逐项核验下方十条强制红线并填写《`场景接入安全合规准入评审表.xlsx`》；
-3. **③ 提交标准包与《准入安全评审表》**：工坊作品勾选目标组织范围提交「申请上架」；工程团队提交 `.zip`（`≤ 8MB`）或 `.tgz`（`≤ 50MB`）成品包及签字版评审表；
-4. **④ 管理员审阅测通与试点人员授权**：管理员在 `/ops → 运营管控 → 能力目录与上架审批` 逐字审阅脚本、点「一键测试连通并预览工具」核验连接器，首次上线按 `assigned` 仅勾选试点人员灰度验证；
-5. **⑤ 顶栏健康探针与北京时间运行日志巡检**：依托 `/ops` 顶栏「系统服务正常」胶囊实时巡检 `/healthz`，通过「运维监控 → 容器运行日志与诊断」核查北京时间实名业务审计，通过「统一运行与审计日志」复核会话轨迹与受控网页关键帧；
-6. **⑥ 异常封禁 / 一键下架回收容器**：违规工坊能力一键「封禁」秒级停用；业务应用与自托管连接器点击「下架」即时撤回前端入口并自动停止清理托管容器。
+3. **③ 提交标准包与《准入安全评审表》**：工坊作品选择公开或指定范围提交「申请上架」；工程团队提交 `.zip`（`≤ 8MB`）或 `.tgz`（`≤ 50MB`）成品包及签字版评审表；
+4. **④ 管理员审阅测通与试点人员授权**：管理员在 `/ops → 能力目录` 逐字审阅脚本、点「测试连通 / 调试工具」核验连接器，首次上线按 `assigned` 在「配置与展陈」设可见范围并在「人员与权限」仅勾选试点人员灰度验证；
+5. **⑤ 顶栏健康探针与北京时间运行日志巡检**：依托 `/ops` 顶栏「系统服务正常」胶囊实时巡检 `/healthz`，通过「运维与安全」查看北京时间容器实名日志，通过「操作审计」复核会话轨迹与受控网页关键帧；
+6. **⑥ 异常封禁 / 全品类真下架回收容器**：违规工坊能力一键「封禁」秒级停用；除 3 项核心底座外，全品类（业务应用、数字员工、技能、工具连接器、工作台插件）均支持一键「下架」即时撤回前端入口且重启不复活，全栈应用自动停止清理托管容器。
 
 #### （2）十条安全合规刚性红线核对表（一票否决项）
 
@@ -800,9 +802,10 @@ flowchart LR
     │   ├── 02-template-ref-skill.zip                 # 形态 ②：可直接上传 /ops 或工坊的成品 .zip 包
     │   ├── 03-script-skill/                          # 形态 ③：确定性 Python 脚本技能源码目录
     │   └── 03-script-skill.zip                       # 形态 ③：可直接通过兼容性自测与上传试跑的成品 .zip 包
-    ├── 02-mcp-connectors/                            # 【类别二：标准 MCP 连接器与原生托管服务包】
-    │   ├── remote-http-mcp-server/                   # 形态 ①/②：60 行 FastAPI Streamable-HTTP MCP 服务端 + connector-config.json
-    │   └── self-hosted-mcp-pkg/                      # 形态 ③：原生 dsh.kind="plugin" + service/Dockerfile 托管服务一体包 + 成品 .tgz
+    ├── 02-mcp-connectors/                            # 【类别二：标准 MCP 连接器三种行业接入形态】
+    │   ├── 01-remote-http-mcp/                       # 形态 ①：60 行 FastAPI Streamable-HTTP MCP 服务端 + mcpServers.http.json
+    │   ├── 02-stdio-mcp/                             # 形态 ②：标准本地 stdio MCP 进程脚本 + mcpServers.stdio.json
+    │   └── 03-openapi-to-mcp/                        # 形态 ③：OpenAPI 3.1 规范样板（供 /ops「转 MCP」零代码编译）
     ├── 03-digital-employee/                          # 【类别三：原生 @deepseek-ai/dsh-agent-preset 数字员工包】
     │   └── dsh-preset-equip-inspector/               # 原生 package.json + cordis.patch.yml 声明 Agent Preset + 成品 .tgz
     ├── 04-workbench-plugin/                          # 【类别四：原生工作台插件】

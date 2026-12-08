@@ -9,9 +9,9 @@
    - **全栈后端托管与自动分库**：若包内含 `package/service/Dockerfile`，`guardian` 在 `32200~32299` 固定端口段自动构建拉起容器 `dsh-app-<名>`，自动创建独立 PostgreSQL 数据库并注入 `DSH_APP_DB_URL`、持久目录与平台服务令牌，前端经 `/services/platform/apps/<名>/*` 同源反代（剥外部伪造头、注实名 `X-DSH-User`）访问。
 3. **对话与工作台增强能力（`preset | skill | mcp | plugin` + 开发辅助）**：
    - **数字员工（`preset`）**：支持在线可视化组装或由业务应用 `.tgz` 原生提取；同时按需开放去联网版原生 **`preset-cordis`（「DSH 扩展开发助手」）**，自带官方 `dsh-doc` 与内网规范技能 `skill-dsh-intranet-spec` 双知识库；
-   - **技能（`skill`）**：标准 `.md` 或多文件 `.zip`（顶层含 `SKILL.md`）；内置通用办公技能与跨内网系统纯 API 免密跳转技能 `skill-sgcc-isc-jump`；
-   - **MCP 工具连接（`mcp`）**：内置 4 款本地 `stdio` 连接器 + 在线配置远程 `Streamable-HTTP` 连接器；
-   - **功能插件（`plugin`）**：单一事实清单 `deploy/plugins-manifest.json` 维护 14 款正交纯离线插件（10 默认开启 + 4 按需开启）及第三方导入的原生 DSH Bundle `.tgz`（100% 保持公网原生标准包结构，展陈视频与手册由平台控制面旁路挂载，无重点推广置顶噪音）。
+   - **技能（`skill`）**：遵循 `agentskills.io` 标准 `.md` 或多文件 `.zip`（顶层含 `SKILL.md`），支持顶栏 `+ 导入技能 (.zip / .md)` 直传及每行 `导出 (.zip)`；内置通用办公技能与跨内网系统纯 API 免密跳转技能 `skill-sgcc-isc-jump`；
+   - **工具连接器 (MCP)（`mcp`）**：内置 4 款本地 `stdio` 连接器，并在 `/ops → 能力目录 → 工具连接器 (MCP)` 支持标准三模式接入：**远程 `Streamable-HTTP / SSE`**、**本地进程 `stdio`（`command / args / env` + `mcpServers` JSON）** 与 **`OpenAPI / HTTP 转 MCP`**；
+   - **功能插件（`plugin`）**：单一事实清单 `deploy/plugins-manifest.json` 维护 14 款正交纯离线插件（10 默认开启 + 4 按需开启）及第三方导入的原生 DSH Bundle `.tgz`（100% 保持公网原生标准包结构，展陈视频与手册由平台控制面「配置与展陈」旁路挂载，无重点推广置顶噪音）。除 `preset-standard`、`dsh-univer-office` 与 `skill-platform-help` 三项核心底座能力外，其余内置与扩展项均支持全品类真实下架且不自动复活。
 
 ## 原生 DSH Bundle 目录结构示例
 
@@ -27,7 +27,7 @@ my-dsh-extension/
 
 ## 导包一键离线兼容性测试器（`POST /api/admin/catalog/preflight`）与 `P-CHECK-1 ~ 6` 门禁
 
-任何外部开发完成的 `.tgz` 或 `.zip/.md` 在 `/ops → 运营管控`（或个人工坊）上传时，可先执行零副作用内存沙箱兼容性测试，逐项核验：
+任何外部开发完成的 `.tgz` 或 `.zip/.md` 在 `/ops → 能力目录`（或个人工坊）上传时，`.tgz` 包可先执行零副作用内存沙箱兼容性测试，逐项核验：
 
 1. **原生 Manifest 与 Preset 语法**：校验 `package.json`、全部 `cordis.patch.yml` 及原生 `@deepseek-ai/dsh-agent-preset` 结构合法，拦截已废止的假 `.tgz` 方言。
 2. **内网离线依赖闭包**：核对 `dependencies` / `optionalDependencies` 在平台内网 `Verdaccio`（含 `@dsh-web/ui` 与 16 款黄金包及 Linux `x64` 二进制子包）全部可解。
