@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tarfile
 import types
+import yaml
 
 from fastapi.testclient import TestClient
 import httpx
@@ -26,6 +27,40 @@ DEPLOY_DIR = REPO_ROOT / "deploy"
 PLATFORM_DIR = DEPLOY_DIR / "platform"
 if str(PLATFORM_DIR) not in sys.path:
     sys.path.insert(0, str(PLATFORM_DIR))
+
+
+def _find_working_bash() -> str:
+    if os.name == "nt":
+        git_bin = shutil.which("git")
+        candidates: list[str] = []
+        if git_bin:
+            git_root = Path(git_bin).resolve().parent.parent
+            for rel in ("bin/bash.exe", "usr/bin/bash.exe"):
+                cand = git_root / rel
+                if cand.is_file():
+                    candidates.append(str(cand))
+        for fixed in (r"C:\Program Files\Git\bin\bash.exe", r"C:\Program Files\Git\usr\bin\bash.exe"):
+            if Path(fixed).is_file() and fixed not in candidates:
+                candidates.append(fixed)
+        for cand in candidates:
+            probe = subprocess.run([cand, "-c", "true"], capture_output=True, check=False)
+            if probe.returncode == 0:
+                return cand
+    bash_bin = shutil.which("bash")
+    assert bash_bin is not None
+    return bash_bin
+
+
+def _bash_path(p: Path) -> str:
+    s = p.resolve().as_posix()
+    if os.name == "nt" and len(s) >= 3 and s[1:3] == ":/":
+        return f"/{s[0].lower()}/{s[3:]}"
+    return s
+
+
+def _prepend_fake_bin_env(base: dict[str, str], fake_bin: Path) -> dict[str, str]:
+    sep = ";" if os.name == "nt" else ":"
+    return {**base, "PATH": f"{fake_bin}{sep}{base.get('PATH', '')}"}
 
 
 def _make_executable(path: Path, content: str) -> Path:
@@ -104,18 +139,29 @@ def _extract_embedded_bundle_publisher() -> str:
 
 
 def test_offline_scripts_shell_syntax_and_single_source_guards():
-    """验证 build-offline.sh / offline-export.sh / install.sh 语法合法，禁 source .env 且清零旧 local 默认值。"""
-    bash_bin = shutil.which("bash")
-    assert bash_bin is not None
+    """验证 build-offline.sh / offline-export.sh / install*.sh 语法合法，禁 source .env 且清零旧 local 默认值。"""
+    bash_bin = _find_working_bash()
 
-    for rel in ("deploy/build-offline.sh", "deploy/offline-export.sh", "deploy/offline/install.sh"):
+    for rel in (
+        "deploy/build-offline.sh",
+        "deploy/offline-export.sh",
+        "deploy/offline/install.sh",
+        "deploy/offline/install-doc.sh",
+        "deploy/offline/install-worker.sh",
+    ):
         proc = subprocess.run(
-            [bash_bin, "-n", str(REPO_ROOT / rel)],
+            [bash_bin, "-n", _bash_path(REPO_ROOT / rel)],
             capture_output=True,
             text=True,
             check=False,
         )
         assert proc.returncode == 0, f"{rel} bash -n failed: {proc.stderr}"
+
+    doc_comp = yaml.safe_load((DEPLOY_DIR / "offline" / "doc-compose.yml").read_text(encoding="utf-8"))
+    assert set((doc_comp.get("services") or {}).keys()) == {"doc-service-1", "doc-service-2"}
+    for svc in (doc_comp["services"]["doc-service-1"], doc_comp["services"]["doc-service-2"]):
+        assert svc["image"] == "dsh-web-doc-service:local"
+        assert svc["pull_policy"] == "never"
 
     build_src = (DEPLOY_DIR / "build-offline.sh").read_text(encoding="utf-8")
     export_src = (DEPLOY_DIR / "offline-export.sh").read_text(encoding="utf-8")
@@ -135,8 +181,7 @@ def test_offline_scripts_shell_syntax_and_single_source_guards():
 
 def test_build_offline_and_export_extract_instance_image(tmp_path):
     """验证 build-offline.sh 与 offline-export.sh 动态从 .env.example 提取 DSH_INSTANCE_IMAGE、支持覆盖与缺失兜底。"""
-    bash_bin = shutil.which("bash")
-    assert bash_bin is not None
+    bash_bin = _find_working_bash()
 
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir(parents=True, exist_ok=True)
@@ -170,12 +215,15 @@ exit 0
 """,
     )
 
-    base_env = {
-        **os.environ,
-        "PATH": f"{fake_bin.as_posix()}:{os.environ.get('PATH', '')}",
-        "PY_BIN": sys.executable,
-    }
+    base_env = _prepend_fake_bin_env(
+        {
+            **os.environ,
+            "PY_BIN": sys.executable,
+        },
+        fake_bin,
+    )
     base_env.pop("INSTANCE_IMAGE", None)
+    base_env.pop("ROLE", None)
 
     bundles_in = tmp_path / "extra-bundles"
     bundles_in.mkdir()
@@ -185,13 +233,13 @@ exit 0
     # 1) 默认从真实 deploy/.env.example 提取 dsh-web-instance:0.2.2-rc.2 并附带 bundles/*.tgz
     out_default = tmp_path / "out-default"
     r1 = subprocess.run(
-        [bash_bin, str(DEPLOY_DIR / "build-offline.sh")],
+        [bash_bin, _bash_path(DEPLOY_DIR / "build-offline.sh")],
         env={
             **base_env,
             "SKIP_BUILD": "1",
             "VERSION": "3.0.0-test",
-            "OUT_DIR": str(out_default),
-            "EXTRA_BUNDLES_DIR": str(bundles_in),
+            "OUT_DIR": _bash_path(out_default),
+            "EXTRA_BUNDLES_DIR": _bash_path(bundles_in),
         },
         capture_output=True,
         text=True,
@@ -222,13 +270,13 @@ exit 0
     )
     out_custom = tmp_path / "out-custom"
     r2 = subprocess.run(
-        [bash_bin, str(DEPLOY_DIR / "build-offline.sh")],
+        [bash_bin, _bash_path(DEPLOY_DIR / "build-offline.sh")],
         env={
             **base_env,
             "SKIP_BUILD": "1",
             "VERSION": "3.0.1-test",
-            "OUT_DIR": str(out_custom),
-            "ENV_EXAMPLE_FILE": str(custom_env_ex),
+            "OUT_DIR": _bash_path(out_custom),
+            "ENV_EXAMPLE_FILE": _bash_path(custom_env_ex),
         },
         capture_output=True,
         text=True,
@@ -244,13 +292,13 @@ exit 0
     empty_env_ex.write_text("DSH_PUBLIC_PORT=31081\n", encoding="utf-8")
     out_fallback = tmp_path / "out-fallback"
     r3 = subprocess.run(
-        [bash_bin, str(DEPLOY_DIR / "build-offline.sh")],
+        [bash_bin, _bash_path(DEPLOY_DIR / "build-offline.sh")],
         env={
             **base_env,
             "SKIP_BUILD": "1",
             "VERSION": "3.0.2-test",
-            "OUT_DIR": str(out_fallback),
-            "ENV_EXAMPLE_FILE": str(empty_env_ex),
+            "OUT_DIR": _bash_path(out_fallback),
+            "ENV_EXAMPLE_FILE": _bash_path(empty_env_ex),
         },
         capture_output=True,
         text=True,
@@ -264,12 +312,12 @@ exit 0
     # 4) 显式环境变量 INSTANCE_IMAGE 覆盖，并同步写入包内 deploy/.env.example
     out_override = tmp_path / "out-override"
     r4 = subprocess.run(
-        [bash_bin, str(DEPLOY_DIR / "build-offline.sh")],
+        [bash_bin, _bash_path(DEPLOY_DIR / "build-offline.sh")],
         env={
             **base_env,
             "SKIP_BUILD": "1",
             "VERSION": "3.0.3-test",
-            "OUT_DIR": str(out_override),
+            "OUT_DIR": _bash_path(out_override),
             "INSTANCE_IMAGE": "dsh-web-instance:custom-tag",
         },
         capture_output=True,
@@ -290,7 +338,7 @@ exit 0
     shutil.copy2(DEPLOY_DIR / ".env.example", export_ws / ".env.example")
     export_out = export_ws / "dist"
     r_exp = subprocess.run(
-        [bash_bin, str(export_ws / "offline-export.sh"), str(export_out)],
+        [bash_bin, _bash_path(export_ws / "offline-export.sh"), _bash_path(export_out)],
         env=base_env,
         capture_output=True,
         text=True,
@@ -304,8 +352,7 @@ exit 0
 
 def test_install_sh_bundle_handling_skip_and_checksum_guard(tmp_path):
     """验证 install.sh 在 [6/6] 就绪后自动处理 bundles/*.tgz、支持 SKIP_BUNDLES=1 及损坏包 SHA256 硬拦截。"""
-    bash_bin = shutil.which("bash")
-    assert bash_bin is not None
+    bash_bin = _find_working_bash()
 
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir(parents=True, exist_ok=True)
@@ -361,16 +408,18 @@ exit 0
         encoding="utf-8",
     )
 
-    run_env = {
-        **os.environ,
-        "PATH": f"{fake_bin.as_posix()}:{os.environ.get('PATH', '')}",
-        "SKIP_LOAD": "1",
-    }
+    run_env = _prepend_fake_bin_env(
+        {
+            **os.environ,
+            "SKIP_LOAD": "1",
+        },
+        fake_bin,
+    )
     run_env.pop("SKIP_BUNDLES", None)
 
     # 1) 默认自动上架随包 .tgz 并输出清晰中文进度
     r_ok = subprocess.run(
-        [bash_bin, str(stage / "install.sh")],
+        [bash_bin, _bash_path(stage / "install.sh")],
         env=run_env,
         capture_output=True,
         text=True,
@@ -385,7 +434,7 @@ exit 0
     # 2) SKIP_BUNDLES=1 时跳过上架
     exec_log.write_text("", encoding="utf-8")
     r_skip = subprocess.run(
-        [bash_bin, str(stage / "install.sh")],
+        [bash_bin, _bash_path(stage / "install.sh")],
         env={**run_env, "SKIP_BUNDLES": "1"},
         capture_output=True,
         text=True,
@@ -401,7 +450,7 @@ exit 0
         encoding="utf-8",
     )
     r_bad = subprocess.run(
-        [bash_bin, str(stage / "install.sh")],
+        [bash_bin, _bash_path(stage / "install.sh")],
         env=run_env,
         capture_output=True,
         text=True,
@@ -409,6 +458,334 @@ exit 0
     )
     assert r_bad.returncode != 0
     assert "SHA256 校验失败" in r_bad.stderr
+
+
+def test_role_based_split_offline_packaging_and_role_installers(tmp_path):
+    """验证按五节点用途分包构建（split / control / doc / worker / core）及各角色包专属安装脚本与安全守卫。"""
+    bash_bin = _find_working_bash()
+
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir(parents=True, exist_ok=True)
+    docker_log = tmp_path / "role-docker.log"
+
+    _make_executable(fake_bin / "node", "#!/usr/bin/env bash\nexit 0\n")
+    _make_executable(
+        fake_bin / "docker",
+        f"""#!/usr/bin/env bash
+set -euo pipefail
+echo "$*" >> "{_bash_path(docker_log)}"
+if [ "${{1:-}}" = "version" ]; then exit 0; fi
+if [ "${{1:-}}" = "compose" ] && [ "${{2:-}}" = "version" ]; then exit 0; fi
+if [ "${{1:-}}" = "image" ] && [ "${{2:-}}" = "inspect" ]; then exit 0; fi
+if [ "${{1:-}}" = "inspect" ]; then exit 1; fi
+if [ "${{1:-}}" = "network" ]; then exit 0; fi
+if [ "${{1:-}}" = "load" ]; then cat >/dev/null; exit 0; fi
+if [ "${{1:-}}" = "save" ]; then
+  if [ "${{2:-}}" = "-o" ]; then
+    printf 'FAKE_TAR' > "${{3}}"
+  else
+    printf 'FAKE_TAR_STREAM'
+  fi
+  exit 0
+fi
+exit 0
+""",
+    )
+
+    base_env = _prepend_fake_bin_env(
+        {
+            **os.environ,
+            "PY_BIN": sys.executable,
+            "PYTHONUTF8": "1",
+        },
+        fake_bin,
+    )
+    base_env.pop("INSTANCE_IMAGE", None)
+    base_env.pop("ROLE", None)
+
+    bundles_in = tmp_path / "extra-bundles"
+    bundles_in.mkdir()
+    sample_tgz = _build_fullstack_tgz(version="1.2.0")
+    (bundles_in / "dsh-web-demo-portal-1.2.0.tgz").write_bytes(sample_tgz)
+
+    # 1) ROLE=split 一次构建产出 control / doc / worker 三个独立用途包
+    split_out = tmp_path / "out-split"
+    r_split = subprocess.run(
+        [bash_bin, _bash_path(DEPLOY_DIR / "build-offline.sh"), "--role", "split", "--skip-build"],
+        env={
+            **base_env,
+            "VERSION": "1.0.0-split",
+            "OUT_DIR": _bash_path(split_out),
+            "EXTRA_BUNDLES_DIR": _bash_path(bundles_in),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert r_split.returncode == 0, f"ROLE=split failed:\n{r_split.stdout}\n{r_split.stderr}"
+
+    ctrl_tar = split_out / "dsh-web-offline-control-1.0.0-split-amd64.tar"
+    doc_tar = split_out / "dsh-web-offline-doc-1.0.0-split-amd64.tar"
+    worker_tar = split_out / "dsh-web-offline-worker-1.0.0-split-amd64.tar"
+    assert ctrl_tar.is_file() and doc_tar.is_file() and worker_tar.is_file()
+
+    # 核验 control 包：9 个镜像（不含 doc-service），04-core 中 doc-service 被归入 local-doc profile，且含 bundles/*.tgz
+    ctrl_extract = tmp_path / "run-control"
+    with tarfile.open(ctrl_tar, "r") as tf:
+        tf.extractall(ctrl_extract)
+    ctrl_dir = ctrl_extract / "dsh-web-offline-control-1.0.0-split-amd64"
+    ctrl_imgs = (ctrl_dir / "images.txt").read_text(encoding="utf-8").splitlines()
+    assert (ctrl_dir / "ROLE.txt").read_text(encoding="utf-8").strip() == "control"
+    assert len(ctrl_imgs) == 9
+    assert "dsh-web-doc-service:local" not in ctrl_imgs
+    assert "dsh-web-instance:0.2.2-rc.2" in ctrl_imgs
+    assert (ctrl_dir / "bundles" / "dsh-web-demo-portal-1.2.0.tgz").read_bytes() == sample_tgz
+    core_comp = yaml.safe_load((ctrl_dir / "deploy" / "stacks" / "04-core" / "compose.yml").read_text(encoding="utf-8"))
+    assert core_comp["services"]["doc-service"]["profiles"] == ["local-doc"]
+    assert core_comp["services"]["platform"]["pull_policy"] == "never"
+
+    # 核验 doc 包：仅 1 个镜像 (dsh-web-doc-service:local) + 双副本 compose + .env.example
+    doc_extract = tmp_path / "run-doc"
+    with tarfile.open(doc_tar, "r") as tf:
+        tf.extractall(doc_extract)
+    doc_dir = doc_extract / "dsh-web-offline-doc-1.0.0-split-amd64"
+    assert (doc_dir / "ROLE.txt").read_text(encoding="utf-8").strip() == "doc"
+    assert (doc_dir / "images.txt").read_text(encoding="utf-8").splitlines() == ["dsh-web-doc-service:local"]
+    assert (doc_dir / "docker-compose.yml").is_file() and (doc_dir / ".env.example").is_file()
+    assert not (doc_dir / "deploy").exists()
+
+    # 核验 worker 包：仅 1 个镜像 (dsh-web-instance:0.2.2-rc.2)，零主控冗余
+    worker_extract = tmp_path / "run-worker"
+    with tarfile.open(worker_tar, "r") as tf:
+        tf.extractall(worker_extract)
+    worker_dir = worker_extract / "dsh-web-offline-worker-1.0.0-split-amd64"
+    assert (worker_dir / "ROLE.txt").read_text(encoding="utf-8").strip() == "worker"
+    assert (worker_dir / "images.txt").read_text(encoding="utf-8").splitlines() == ["dsh-web-instance:0.2.2-rc.2"]
+    assert not (worker_dir / "deploy").exists() and not (worker_dir / "bundles").exists()
+
+    # 2) ROLE=core 控制面轻量热更包：仅检验并打包 3 个控制面镜像
+    docker_log.write_text("", encoding="utf-8")
+    core_out = tmp_path / "out-core"
+    r_core = subprocess.run(
+        [bash_bin, _bash_path(DEPLOY_DIR / "build-offline.sh"), "--role=core", "--skip-build"],
+        env={
+            **base_env,
+            "VERSION": "1.0.0-patch",
+            "OUT_DIR": _bash_path(core_out),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert r_core.returncode == 0, r_core.stderr
+    core_calls = docker_log.read_text(encoding="utf-8")
+    assert "image inspect postgres:16-alpine" not in core_calls
+    assert "image inspect dsh-web-doc-service:local" not in core_calls
+    core_extract = tmp_path / "run-core"
+    with tarfile.open(core_out / "dsh-web-offline-core-1.0.0-patch-amd64.tar", "r") as tf:
+        tf.extractall(core_extract)
+    core_dir = core_extract / "dsh-web-offline-core-1.0.0-patch-amd64"
+    assert (core_dir / "images.txt").read_text(encoding="utf-8").splitlines() == [
+        "dsh-web-hub:local",
+        "dsh-web-platform:local",
+        "dsh-web-egress-proxy:local",
+    ]
+
+    # 3) 实测各角色包 install.sh 行为与安全拦截
+    # 3a) control 包 PREPARE_ONLY=1：自动生成 deploy/.env 强密钥并停在起栈前
+    docker_log.write_text("", encoding="utf-8")
+    r_prep = subprocess.run(
+        [bash_bin, _bash_path(ctrl_dir / "install.sh")],
+        env={**base_env, "PREPARE_ONLY": "1", "SKIP_LOAD": "1"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert r_prep.returncode == 0, f"PREPARE_ONLY failed:\n{r_prep.stdout}\n{r_prep.stderr}"
+    gen_env = (ctrl_dir / "deploy" / ".env").read_text(encoding="utf-8")
+    assert "DSH_PLATFORM_API_TOKEN=dsh-pf-" in gen_env
+    assert "compose" not in [ln for ln in docker_log.read_text(encoding="utf-8").splitlines() if " up " in ln]
+
+    # 3b) core 增量包未拷贝 deploy/.env 时硬拦截；拷贝后仅热更新 04-core
+    r_core_no_env = subprocess.run(
+        [bash_bin, _bash_path(core_dir / "install.sh")],
+        env={**base_env, "SKIP_LOAD": "1"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert r_core_no_env.returncode != 0
+    assert "core 控制面轻量热更包" in r_core_no_env.stderr
+
+    shutil.copy2(ctrl_dir / "deploy" / ".env", core_dir / "deploy" / ".env")
+    docker_log.write_text("", encoding="utf-8")
+    r_core_up = subprocess.run(
+        [bash_bin, _bash_path(core_dir / "install.sh")],
+        env={**base_env, "SKIP_LOAD": "1"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert r_core_up.returncode == 0, f"core upgrade failed:\n{r_core_up.stdout}\n{r_core_up.stderr}"
+    core_up_calls = docker_log.read_text(encoding="utf-8")
+    assert "04-core/compose.yml" in core_up_calls
+    assert "01-data/compose.yml" not in core_up_calls
+    assert "market-sync" not in core_up_calls
+
+    # 3c) doc 包：未传 DOC_TOKEN 时拦截，传入 DOC_TOKEN 后写 .env 并拉起双副本 compose
+    r_doc_no_tok = subprocess.run(
+        [bash_bin, _bash_path(doc_dir / "install.sh")],
+        env={**base_env, "SKIP_LOAD": "1"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert r_doc_no_tok.returncode != 0
+    assert "DSH_DOC_API_TOKEN" in r_doc_no_tok.stderr
+
+    fonts_tmp = tmp_path / "fonts-ro"
+    fonts_tmp.mkdir()
+    docker_log.write_text("", encoding="utf-8")
+    r_doc_ok = subprocess.run(
+        [bash_bin, _bash_path(doc_dir / "install.sh")],
+        env={
+            **base_env,
+            "SKIP_LOAD": "1",
+            "SKIP_PROBE": "1",
+            "DOC_TOKEN": "dsh-pf-shared-tok-999",
+            "BIND_IP": "10.20.30.12",
+            "FONTS_DIR": _bash_path(fonts_tmp),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert r_doc_ok.returncode == 0, f"doc install failed:\n{r_doc_ok.stdout}\n{r_doc_ok.stderr}"
+    assert "DSH_DOC_API_TOKEN=dsh-pf-shared-tok-999" in (doc_dir / ".env").read_text(encoding="utf-8")
+    assert "DSH_DOC_SERVICE_URLS=http://10.20.30.12:32110,http://10.20.30.12:32111" in r_doc_ok.stdout
+    assert "compose -p dsh-doc" in docker_log.read_text(encoding="utf-8")
+
+    # 3d) worker 包：严禁 NODE_IP=0.0.0.0；合法内网 IP 时合并 daemon.json 并生成 :32376 drop-in
+    r_wk_bad = subprocess.run(
+        [bash_bin, _bash_path(worker_dir / "install.sh")],
+        env={**base_env, "SKIP_LOAD": "1", "CONFIGURE_DAEMON": "1", "NODE_IP": "0.0.0.0"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert r_wk_bad.returncode != 0
+    assert "0.0.0.0" in r_wk_bad.stderr
+
+    daemon_json = tmp_path / "etc-docker" / "daemon.json"
+    daemon_json.parent.mkdir(parents=True)
+    daemon_json.write_text('{"data-root": "/data/docker"}\n', encoding="utf-8")
+    dropin_dir = tmp_path / "systemd-dropin"
+    r_wk_ok = subprocess.run(
+        [bash_bin, _bash_path(worker_dir / "install.sh")],
+        env={
+            **base_env,
+            "SKIP_LOAD": "1",
+            "SKIP_SYSTEMCTL": "1",
+            "CONFIGURE_DAEMON": "1",
+            "NODE_IP": "10.20.30.31",
+            "DOCKER_DAEMON_JSON": _bash_path(daemon_json),
+            "DOCKER_SYSTEMD_DROPIN_DIR": _bash_path(dropin_dir),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert r_wk_ok.returncode == 0, f"worker install failed:\n{r_wk_ok.stdout}\n{r_wk_ok.stderr}"
+    merged_daemon = json.loads(daemon_json.read_text(encoding="utf-8"))
+    assert merged_daemon["data-root"] == "/data/docker"
+    assert merged_daemon["log-opts"]["max-size"] == "50m"
+    assert "tcp://10.20.30.31:32376" in (dropin_dir / "dsh-worker.conf").read_text(encoding="utf-8")
+
+
+def test_powershell_build_offline_split_and_core_parity(tmp_path):
+    """验证 Windows 构建脚本 deploy/build-offline.ps1 在 -Role split / -Role core 下与 bash 版产出一致的角色包结构。"""
+    pwsh_bin = shutil.which("pwsh")
+    if pwsh_bin is None:
+        pytest.skip("pwsh unavailable on current host")
+
+    fake_bin = tmp_path / "ps-bin"
+    fake_bin.mkdir(parents=True, exist_ok=True)
+    if os.name == "nt":
+        (fake_bin / "docker.cmd").write_text(
+            "@echo off\r\n"
+            "if \"%1\"==\"image\" exit /b 0\r\n"
+            "if \"%1\"==\"save\" (\r\n"
+            "  if \"%2\"==\"-o\" (\r\n"
+            "    echo FAKE_PS_TAR> \"%~3\"\r\n"
+            "    exit /b 0\r\n"
+            "  )\r\n"
+            ")\r\n"
+            "exit /b 0\r\n",
+            encoding="utf-8",
+        )
+    else:
+        _make_executable(
+            fake_bin / "docker",
+            "#!/usr/bin/env bash\n"
+            "if [ \"${1:-}\" = \"save\" ] && [ \"${2:-}\" = \"-o\" ]; then printf 'FAKE_PS_TAR' > \"${3}\"; fi\n"
+            "exit 0\n",
+        )
+
+    ps_out = tmp_path / "ps-dist"
+    bundles_in = tmp_path / "ps-bundles"
+    bundles_in.mkdir()
+    sample_tgz = _build_fullstack_tgz(version="1.3.0")
+    (bundles_in / "dsh-web-demo-portal-1.3.0.tgz").write_bytes(sample_tgz)
+
+    env = _prepend_fake_bin_env({**os.environ, "PYTHONUTF8": "1"}, fake_bin)
+    r_ps = subprocess.run(
+        [
+            pwsh_bin,
+            "-NoProfile",
+            "-File",
+            str(DEPLOY_DIR / "build-offline.ps1"),
+            "-Role",
+            "split",
+            "-SkipBuild",
+            "-Version",
+            "1.0.0-ps",
+            "-OutDir",
+            str(ps_out),
+            "-ExtraBundlesDir",
+            str(bundles_in),
+            "-InstanceImage",
+            "dsh-web-instance:0.2.2-rc.2-ps",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert r_ps.returncode == 0, f"build-offline.ps1 -Role split failed:\n{r_ps.stdout}\n{r_ps.stderr}"
+
+    for role_name, expected_count in (("control", 9), ("doc", 1), ("worker", 1)):
+        tar_file = ps_out / f"dsh-web-offline-{role_name}-1.0.0-ps-amd64.tar"
+        assert tar_file.is_file(), f"missing {tar_file}"
+        prefix = f"dsh-web-offline-{role_name}-1.0.0-ps-amd64"
+        with tarfile.open(tar_file, "r") as tf:
+            role_txt = tf.extractfile(f"{prefix}/ROLE.txt").read().decode("utf-8").strip()
+            imgs = tf.extractfile(f"{prefix}/images.txt").read().decode("utf-8").splitlines()
+            assert role_txt == role_name
+            assert len(imgs) == expected_count
+            if role_name == "control":
+                assert "dsh-web-doc-service:local" not in imgs
+                assert "dsh-web-instance:0.2.2-rc.2-ps" in imgs
+                env_ex = tf.extractfile(f"{prefix}/deploy/.env.example").read().decode("utf-8")
+                assert "DSH_INSTANCE_IMAGE=dsh-web-instance:0.2.2-rc.2-ps" in env_ex.splitlines()
+                comp_core = yaml.safe_load(
+                    tf.extractfile(f"{prefix}/deploy/stacks/04-core/compose.yml").read().decode("utf-8")
+                )
+                assert comp_core["services"]["doc-service"]["profiles"] == ["local-doc"]
+                assert tf.extractfile(f"{prefix}/bundles/dsh-web-demo-portal-1.3.0.tgz").read() == sample_tgz
+            elif role_name == "doc":
+                assert imgs == ["dsh-web-doc-service:local"]
+            elif role_name == "worker":
+                assert imgs == ["dsh-web-instance:0.2.2-rc.2-ps"]
 
 
 def test_embedded_bundle_publisher_e2e_idempotent_upgrade_and_auth_boundary(monkeypatch, tmp_path):

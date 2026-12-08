@@ -50,20 +50,34 @@ flowchart LR
 
 > 以下假定 5 台机器内网 IP 分别为 `<NODE1_IP>` ～ `<NODE5_IP>`（实操时替换为现场真实内网 IP）。
 
-#### 第 1 步：在联网构建机打全量离线交付包并分发到节点 1 ~ 5
+#### 第 1 步：在联网构建机按节点用途分包构建，并精准分发至对应服务器
+
+不再需要向每台服务器重复传输全量 10 个镜像（免除节点 2 与节点 3~5 系统盘冗余占用及堡垒机重复拷贝）。在联网构建机执行 `ROLE=split` 即可一次构建镜像、同时产出按职责裁剪的三套底座包（后续日常迭代也可单打某一用途包）：
+
+| 包用途 (`ROLE`) | 产物文件名 | 投放目标 | 内含镜像与脚本 |
+| --- | --- | --- | --- |
+| **主控与网关包（`control`）** | `dsh-web-offline-control-1.0.0-amd64.tar` | **仅传节点 1** | 9 个镜像（PG16、Verdaccio、PyPI、LiteLLM、Hub、Platform、Egress、Mock-ISC、工作台镜像用于 `market-sync` 种子同步；不含本地 `doc-service`）+ `deploy/`（49 字库、TLS 签发、`dshctl.sh`）+ `bundles/*.tgz` + `install.sh` |
+| **公共文档引擎包（`doc`）** | `dsh-web-offline-doc-1.0.0-amd64.tar` | **仅传节点 2** | **仅 1 个镜像**（`dsh-web-doc-service:local`）+ 双副本 `docker-compose.yml` + `.env.example` + 一键 `install.sh` |
+| **隔离容器计算包（`worker`）** | `dsh-web-offline-worker-1.0.0-amd64.tar` | **仅传节点 3 ~ 5** | **仅 1 个镜像**（`dsh-web-instance:0.2.2-rc.2`）+ 一键 `install.sh`（核验 Landlock、建双隔离网、配 `:32376` 与防火墙白名单） |
+| **控制面轻量热更包（`core`，日常选配）** | `dsh-web-offline-core-1.0.0-amd64.tar` | **仅传节点 1** | **仅 3 个轻量镜像**（`hub` + `platform` + `egress-proxy`，约 180 MB 堡垒机秒传）+ `deploy/` + `bundles/*.tgz` |
+| **GPU 语音引擎包（独立仓按需）** | `voice-desk-server-offline-amd64-*.tar.gz` | **独立 GPU 语音机** | 由同级独立仓 `../voice-desk` 构建（含 `Qwen3-ASR-1.7B` + `Nemotron-3` 声纹分离 + `deploy.sh`），详见第五节 |
 
 ```bash
-# 1. 从 deploy/.env.example 同源读取 DSH_INSTANCE_IMAGE（当前 dsh-web-instance:0.2.2-rc.2）构建 linux/amd64 离线包
-#    若需随包附带独立业务应用 .tgz（如督办、审计），可设 EXTRA_BUNDLES_DIR=./dist-bundles 自动封装进 bundles/
-EXTRA_BUNDLES_DIR=./dist-bundles bash deploy/build-offline.sh
-# 产物：deploy/offline-dist/dsh-web-offline-1.0.0-amd64.tar
+# 1. Linux / macOS 构建机：一键产出 control + doc + worker 三套分角色离线包（从 deploy/.env.example 同源读取 DSH_INSTANCE_IMAGE）
+#    若需随主控包附带独立业务应用 .tgz（如督办、审计），可设 EXTRA_BUNDLES_DIR=./dist-bundles 自动封装进 control 包的 bundles/
+EXTRA_BUNDLES_DIR=./dist-bundles ROLE=split bash deploy/build-offline.sh
+#    Windows PowerShell 构建机等价命令：
+#    pwsh -File deploy/build-offline.ps1 -Role split -ExtraBundlesDir ./dist-bundles
+#
+#    日常增量单打某类包：ROLE=core / ROLE=doc / ROLE=worker / ROLE=control（默认不传 ROLE 为单机 10 镜像全量包 ROLE=all）
 
-# 2. 将离线包分发至节点 1 ~ 5 后在各节点解压：
-tar -xf dsh-web-offline-1.0.0-amd64.tar
-cd dsh-web-offline-1.0.0-amd64
+# 2. 按上表将对应角色包分别拷入目标服务器解压（各节点仅拷自身所需的 1 个包）：
+#    节点 1：tar -xf dsh-web-offline-control-1.0.0-amd64.tar && cd dsh-web-offline-control-1.0.0-amd64
+#    节点 2：tar -xf dsh-web-offline-doc-1.0.0-amd64.tar     && cd dsh-web-offline-doc-1.0.0-amd64
+#    节点 3~5：tar -xf dsh-web-offline-worker-1.0.0-amd64.tar && cd dsh-web-offline-worker-1.0.0-amd64
 ```
 
-#### 第 2 步：部署节点 1（初始化 `2TB` 块盘、NFSv4 导出、跨节点 `.env` 与基础四栈）
+#### 第 2 步：部署节点 1（初始化 `2TB` 块盘、NFSv4 导出、导入 `control` 包与预备密钥）
 
 ```bash
 # 1. 创建块盘目录结构、将节点 1 Docker 数据目录迁至 2TB 块盘（防 100GB 系统盘写满）并初始化 49 款内置公文字库
@@ -77,6 +91,8 @@ cat <<'EOF' | sudo tee /etc/docker/daemon.json
 }
 EOF
 sudo systemctl daemon-reload && sudo systemctl restart docker
+
+cd /path/to/dsh-web-offline-control-1.0.0-amd64
 sudo cp -a ./deploy/fonts/. /data/fonts/
 
 # 2. 配置 NFSv4 导出（/etc/exports），仅向节点 2~5 授权
@@ -86,14 +102,9 @@ cat <<'EOF' | sudo tee -a /etc/exports
 EOF
 sudo exportfs -ra
 
-# 3. 导入全部离线 Docker 镜像
-gzip -dc dsh-web-images.tar.gz | docker load
-
-# 4. 生成随机强密钥（每项单独生成后填入 deploy/.env）
-openssl rand -hex 24
-
-# 5. 编写节点 1 跨节点生产配置 deploy/.env
-cd deploy && cp .env.example .env && chmod 600 .env
+# 3. 一键校验并导入 control 包 9 个离线镜像、创建网络，同时自动生成 deploy/.env 全套随机强密钥
+#    （执行完毕会直接打印 DSH_PLATFORM_API_TOKEN，复制该值供第 3 步节点 2 使用）
+PREPARE_ONLY=1 bash install.sh
 ```
 
 在节点 1 `deploy/.env` 中写入/修改以下跨节点关键参数（保留其他安全密钥为随机强口令）：
@@ -136,11 +147,11 @@ DSH_INSTANCE_NPM_REGISTRY=http://<NODE1_IP>:32107
 然后按顺序在节点 1 启动数据、软件源、插件同步与大模型网关（先暂不启动 `core`，等节点 2～5 就绪）：
 
 ```bash
-cd /path/to/dsh-web-offline-1.0.0-amd64/deploy
-./dshctl.sh up data && ./dshctl.sh up mirrors && ./dshctl.sh up worker && ./dshctl.sh up llm
+cd /path/to/dsh-web-offline-control-1.0.0-amd64/deploy
+./dshctl.sh up data --no-build && ./dshctl.sh up mirrors --no-build && ./dshctl.sh up worker --no-build && ./dshctl.sh up llm --no-build
 ```
 
-#### 第 3 步：部署节点 2（只读挂载字库并启动双副本 `doc-service` 池）
+#### 第 3 步：部署节点 2（使用 `doc` 专属包只读挂载字库并一键启动双副本 `doc-service` 池）
 
 ```bash
 # 1. 在节点 2 挂载节点 1 导出的只读字库目录并写入开机挂载
@@ -148,45 +159,20 @@ sudo mkdir -p /data/fonts
 sudo mount -t nfs4 -o ro <NODE1_IP>:/data/fonts /data/fonts
 echo "<NODE1_IP>:/data/fonts /data/fonts nfs4 ro,_netdev 0 0" | sudo tee -a /etc/fstab
 
-# 2. 加载离线镜像（仅加载整包也可）并设置与节点 1 一致的 DSH_PLATFORM_API_TOKEN 启动双副本
-gzip -dc dsh-web-images.tar.gz | docker load
-DOC_TOKEN="<与节点1 .env 中 DSH_PLATFORM_API_TOKEN 相同>"
-
-for idx_port in "1:32110" "2:32111"; do
-  idx="${idx_port%%:*}"; port="${idx_port##*:}"
-  docker rm -f "dsh-doc-service-${idx}" 2>/dev/null || true
-  docker run -d --name "dsh-doc-service-${idx}" --restart unless-stopped \
-    --cpus 4 --memory 5g \
-    -p "<NODE2_IP>:${port}:8090" \
-    -v /data/fonts:/opt/dsh-fonts:ro \
-    -v /data/fonts:/usr/local/share/fonts/dsh-sgcc:ro \
-    -e TZ=Asia/Shanghai \
-    -e DSH_DOC_API_TOKEN="${DOC_TOKEN}" \
-    -e DSH_DOC_MAX_CONCURRENCY=4 \
-    -e DSH_DOC_MAX_FILE_MB=200 \
-    dsh-web-doc-service:local
-done
-
-# 3. 验证节点 2 双副本探活均正常
-curl -fsS "http://<NODE2_IP>:32110/healthz" && curl -fsS "http://<NODE2_IP>:32111/healthz"
+# 2. 进入节点 2 的 doc 专属包目录（仅含 1 个 dsh-web-doc-service 镜像），一键导入镜像、启动 :32110/:32111 双副本、写入防火墙白名单并完成探活
+cd /path/to/dsh-web-offline-doc-1.0.0-amd64
+sudo DOC_TOKEN="<与节点1 deploy/.env 中 DSH_PLATFORM_API_TOKEN 相同>" \
+  BIND_IP=<NODE2_IP> CONTROL_IP=<NODE1_IP> APPLY_FIREWALL=1 bash install.sh
 ```
 
 > 节点 2 宿主机仅放行 `<NODE1_IP>` 访问 `:32110` 与 `:32111`；剩余 `~8C / 20G` 资源可在进阶阶段部署 TypeSafe Jev 或 CPU 版 `RapidOCR`。
 
-#### 第 4 步：部署节点 3 ~ 节点 5（挂载共享目录、开放受控 `:32376` 并创建隔离网络）
+#### 第 4 步：部署节点 3 ~ 节点 5（使用 `worker` 专属包挂载共享目录并一键就绪）
 
 在节点 3、节点 4、节点 5 **每台 Worker 机器** 上依次执行：
 
 ```bash
-# 1. 核验内核 Landlock LSM 已启用（返回非空且 >= 1）
-python3 - <<'PY'
-import ctypes
-abi = ctypes.CDLL(None, use_errno=True).syscall(444, None, 0, 1)
-assert abi >= 1, f"Landlock not ready (abi={abi})"
-print(f"Landlock ABI v{abi} OK")
-PY
-
-# 2. 挂载节点 1 NFSv4（仅工作空间与轻量持久化状态走 NFS；节点本地 SSD 跑 Golden Profile 与依赖层）
+# 1. 挂载节点 1 NFSv4（仅工作空间与轻量持久化状态走 NFS；节点本地 SSD 跑 Golden Profile 与依赖层）
 sudo mkdir -p /data/users /data/fonts
 sudo mount -t nfs4 -o rw,nfsvers=4.1 <NODE1_IP>:/data/users /data/users
 sudo mount -t nfs4 -o ro,nfsvers=4.1 <NODE1_IP>:/data/fonts /data/fonts
@@ -195,50 +181,26 @@ cat <<'EOF' | sudo tee -a /etc/fstab
 <NODE1_IP>:/data/fonts /data/fonts nfs4 ro,nfsvers=4.1,_netdev 0 0
 EOF
 
-# 3. 加载工作台实例离线镜像并创建与节点 1 同名的双隔离网络
-gzip -dc dsh-web-images.tar.gz | docker load
-docker network create --driver bridge --internal dsh-web-internal || true
-docker network create --driver bridge dsh-web-egress || true
-
-# 4. 配置 Docker 日志轮转 + 仅在内网 IP 监听 :32376（严禁监听 0.0.0.0！）
-sudo mkdir -p /etc/docker /etc/systemd/system/docker.service.d
-cat <<'EOF' | sudo tee /etc/docker/daemon.json
-{
-  "log-driver": "json-file",
-  "log-opts": { "max-size": "50m", "max-file": "3" }
-}
-EOF
-cat <<'EOF' | sudo tee /etc/systemd/system/docker.service.d/dsh-worker.conf
-[Service]
-ExecStart=
-ExecStart=/usr/bin/dockerd -H unix:///var/run/docker.sock -H tcp://<本节点内网IP>:32376
-EOF
-sudo systemctl daemon-reload && sudo systemctl restart docker
-
-# 5. 宿主机防火墙强白名单：仅允许节点 1 控制面访问 :32376 与 :32300~32499
-#    A) 麒麟 Kylin V10 / EulerOS / BCLinux / CentOS（firewalld 默认启用场景）：
-sudo firewall-cmd --permanent --add-rich-rule='rule family="ipv4" source address="<NODE1_IP>" port protocol="tcp" port="32376" accept'
-sudo firewall-cmd --permanent --add-rich-rule='rule family="ipv4" source address="<NODE1_IP>" port protocol="tcp" port="32300-32499" accept'
-sudo firewall-cmd --reload
-#    B) Ubuntu / Debian（ufw 场景）：
-# sudo ufw allow from <NODE1_IP> to any port 32376 proto tcp
-# sudo ufw allow from <NODE1_IP> to any port 32300:32499 proto tcp
+# 2. 进入 worker 专属包目录（仅含 1 个工作台实例镜像），一键核验 Landlock ABI、配置日志轮转与内网 :32376 受控监听（拒绝 0.0.0.0）、
+#    导入实例镜像、创建 dsh-web-internal / dsh-web-egress 双隔离网络，并按 firewalld（麒麟/EulerOS）或 ufw 自动写入仅放行节点 1 的强白名单
+cd /path/to/dsh-web-offline-worker-1.0.0-amd64
+sudo STRICT_LANDLOCK=1 CONFIGURE_DAEMON=1 APPLY_FIREWALL=1 \
+  NODE_IP=<本节点内网IP> CONTROL_IP=<NODE1_IP> bash install.sh
 ```
 
 > 在节点 1 上用 `docker -H tcp://<NODE3_IP>:32376 info >/dev/null`（依次对节点 3~5 验证），确认调度连通且无延迟告警。
 
-#### 第 5 步：回到节点 1 签发 HTTPS 证书、拉起 `04-core`、接入大模型并验收
+#### 第 5 步：回到节点 1 签发 HTTPS 证书、拉起 `04-core`（含随包扩展自动上架）、接入大模型并验收
 
 ```bash
-cd /path/to/dsh-web-offline-1.0.0-amd64/deploy
+cd /path/to/dsh-web-offline-control-1.0.0-amd64
 
 # 1. 生成 20 年私有根 CA 与多 SAN 服务端证书（若使用信通正式证书则直接拷入 deploy/tls/server.crt 与 server.key）
-./tls/gen-intranet-cert.sh
+./deploy/tls/gen-intranet-cert.sh
 
-# 2. 启动核心控制面与网关栈（如节点 1 无需兜底本地 doc-service，启动后可停掉本地副以节省内存）
-./dshctl.sh up core
-./dshctl.sh doctor
-./dshctl.sh status
+# 2. 一键完成核心控制面拉起、/healthz 探活与 bundles/*.tgz 随包扩展幂等上架（control 包已自动跳过本地 doc-service，节省节点 1 内存）
+SKIP_LOAD=1 bash install.sh
+cd deploy && ./dshctl.sh doctor && ./dshctl.sh status
 ```
 
 1. 终端电脑可从平台登录页下载 `yudian-xiaoxin-root-ca.crt` 安装到「受信任的根证书颁发机构」。
@@ -366,8 +328,10 @@ cd /path/to/dsh-web/deploy
 # 3. 每日凌晨 02:00 定时增量备份（保留最新 7 份）
 ./dshctl.sh backup-auto ./backups --keep 7
 
-# 4. 升级/新集群恢复：在节点 2~5 重新 docker load 新版离线镜像后，回节点 1 分栈热更新
-./dshctl.sh up data && ./dshctl.sh up mirrors && ./dshctl.sh up worker && ./dshctl.sh up llm && ./dshctl.sh up core
+# 4. 按用途分包热升级（改哪更哪，无需全量重传）：
+#    - 仅改控制面 (/ops、鉴权、网关) -> 在节点 1 解压 ROLE=core 轻量包，拷入旧 deploy/.env 与 deploy/tls/* 后跑 bash install.sh
+#    - 仅改文档引擎 -> 在节点 2 解压 ROLE=doc 包，拷入旧 .env 后跑 bash install.sh
+#    - 仅改工作台镜像 -> 在节点 3~5 解压 ROLE=worker 包跑 bash install.sh（若内置插件版本变了，节点 1 同步跑 control 包升级）
 # 若迁移全站数据：./dshctl.sh import ./backups/dsh-backup-20261208.tar.gz
 ```
 

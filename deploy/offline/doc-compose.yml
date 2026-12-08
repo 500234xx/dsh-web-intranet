@@ -1,0 +1,60 @@
+name: dsh-doc
+
+services:
+  doc-service-1:
+    image: dsh-web-doc-service:local
+    container_name: dsh-doc-service-1
+    pull_policy: never
+    cpus: ${DSH_DOC_CPUS:-4}
+    mem_limit: ${DSH_DOC_MEM_LIMIT:-5g}
+    environment:
+      TZ: Asia/Shanghai
+      DSH_DOC_API_TOKEN: ${DSH_DOC_API_TOKEN}
+      DSH_DOC_MAX_CONCURRENCY: ${DSH_DOC_MAX_CONCURRENCY:-4}
+      DSH_DOC_MAX_FILE_MB: ${DSH_DOC_MAX_FILE_MB:-200}
+      DSH_DOC_TIMEOUT_SEC: ${DSH_DOC_TIMEOUT_SEC:-90}
+    ports:
+      - "${DSH_DOC_BIND_IP:-127.0.0.1}:${DSH_DOC_PORT_1:-32110}:8090"
+    volumes:
+      - ${DSH_FONTS_DIR:-/data/fonts}:/opt/dsh-fonts:ro
+      - ${DSH_FONTS_DIR:-/data/fonts}:/usr/local/share/fonts/dsh-sgcc:ro
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request;urllib.request.urlopen('http://127.0.0.1:8090/healthz',timeout=5)\""]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
+
+  doc-service-2:
+    image: dsh-web-doc-service:local
+    container_name: dsh-doc-service-2
+    pull_policy: never
+    cpus: ${DSH_DOC_CPUS:-4}
+    mem_limit: ${DSH_DOC_MEM_LIMIT:-5g}
+    environment:
+      TZ: Asia/Shanghai
+      DSH_DOC_API_TOKEN: ${DSH_DOC_API_TOKEN}
+      DSH_DOC_MAX_CONCURRENCY: ${DSH_DOC_MAX_CONCURRENCY:-4}
+      DSH_DOC_MAX_FILE_MB: ${DSH_DOC_MAX_FILE_MB:-200}
+      DSH_DOC_TIMEOUT_SEC: ${DSH_DOC_TIMEOUT_SEC:-90}
+    ports:
+      - "${DSH_DOC_BIND_IP:-127.0.0.1}:${DSH_DOC_PORT_2:-32111}:8090"
+    volumes:
+      - ${DSH_FONTS_DIR:-/data/fonts}:/opt/dsh-fonts:ro
+      - ${DSH_FONTS_DIR:-/data/fonts}:/usr/local/share/fonts/dsh-sgcc:ro
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request;urllib.request.urlopen('http://127.0.0.1:8090/healthz',timeout=5)\""]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"

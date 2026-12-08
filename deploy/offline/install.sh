@@ -2,10 +2,11 @@
 # 渝电小信（dsh-web-intranet）内网离线部署镜像包 —— 一键安装 / 平滑升级脚本
 #
 # 用法：
-#   bash install.sh                                         # 默认高端口 31081，加载全部 10 个镜像并启动五子栈
+#   bash install.sh                                         # 默认高端口 31081，加载包内镜像并按角色启动子栈
+#   PREPARE_ONLY=1 bash install.sh                          # 节点 1 跨机首装预备：仅导入镜像、生成 deploy/.env 强密钥并建网络
 #   PORT=31082 bash install.sh                              # 指定对外门户端口（灰度备口）
-#   PORT=31081 PUBLIC_ORIGIN=http://<ELB_VIP>:31081 bash install.sh
-#   SKIP_LOAD=1 bash install.sh                             # 镜像已加载过，跳过 docker load 直接重启/升级
+#   PORT=31081 PUBLIC_ORIGIN=https://<ELB_VIP>:31081 bash install.sh
+#   SKIP_LOAD=1 bash install.sh                             # 镜像已加载过，跳过 docker load 直接启动/平滑升级
 #   SKIP_BUNDLES=1 bash install.sh                          # 跳过 bundles/*.tgz 随包扩展一体包自动上架
 #   PROJECT_NAME=dsh-web bash install.sh                    # 自定义 Compose 项目名（默认 dsh-web）
 set -euo pipefail
@@ -24,6 +25,13 @@ ENV_EXAMPLE="${DEPLOY_DIR}/.env.example"
 PROJECT_NAME="${PROJECT_NAME:-${DSH_COMPOSE_PROJECT:-dsh-web}}"
 INTERNAL_NET="${INTERNAL_NET:-${DSH_INTERNAL_NETWORK:-${PROJECT_NAME}-internal}}"
 EGRESS_NET="${EGRESS_NET:-${DSH_EGRESS_NETWORK:-${PROJECT_NAME}-egress}}"
+if [ -z "${PACKAGE_ROLE:-}" ] && [ -f "${SCRIPT_DIR}/ROLE.txt" ]; then
+  PACKAGE_ROLE="$(head -n 1 "${SCRIPT_DIR}/ROLE.txt" | tr -d '\r[:space:]' || true)"
+fi
+PACKAGE_ROLE="${PACKAGE_ROLE:-all}"
+if [ "${CORE_ONLY:-0}" = "1" ]; then
+  PACKAGE_ROLE="core"
+fi
 
 say() { printf '%s\n' "$*"; }
 die() { printf '[失败] %s\n' "$*" >&2; exit 1; }
@@ -88,11 +96,14 @@ file_sha256() {
 }
 
 # ── 1. 环境检查 ────────────────────────────────────────────────
-say "==> [1/6] 检查 Docker 与离线包完整性"
+say "==> [1/6] 检查 Docker 与离线包完整性 (角色包: ${PACKAGE_ROLE})"
 docker version >/dev/null 2>&1 || die "docker 不可用，请确认已安装 Docker 且当前用户具备执行权限"
 docker compose version >/dev/null 2>&1 || die "docker compose v2 插件不可用，请先安装 docker-compose-plugin"
 [ -d "${DEPLOY_DIR}/stacks" ] || die "缺少 deploy/stacks 目录，请确认在解压后的离线包根目录执行"
 [ -f "${ENV_EXAMPLE}" ] || die "缺少 deploy/.env.example"
+if [ "${PACKAGE_ROLE}" = "core" ] && [ ! -f "${ENV_FILE}" ] && [ "${ALLOW_FRESH_CORE:-0}" != "1" ]; then
+  die "当前为 core 控制面轻量热更包（不含数据库与离线软件源镜像），请先将节点 1 现有 deploy/.env（及 deploy/tls/ 证书）拷入 ./deploy/ 后再执行 bash install.sh"
+fi
 chmod +x "${DEPLOY_DIR}/dshctl.sh" 2>/dev/null || true
 chmod a+r "${DEPLOY_DIR}/verdaccio/config.yaml" "${DEPLOY_DIR}/plugins-manifest.json" "${DEPLOY_DIR}/migration-tool.py" 2>/dev/null || true
 
@@ -108,6 +119,15 @@ if [ "${SKIP_LOAD:-0}" = "1" ]; then
   say "    已设置 SKIP_LOAD=1，跳过 docker load"
 else
   [ -f "${IMAGE_TAR}" ] || die "找不到 ${IMAGE_TAR}"
+  if [ -f "${SCRIPT_DIR}/SHA256SUMS.txt" ]; then
+    _exp_img_sum="$(awk -v rel="${IMAGE_TAR}" '$2 == rel {print tolower($1); exit}' "${SCRIPT_DIR}/SHA256SUMS.txt" | tr -d '\r' || true)"
+    if [ -n "${_exp_img_sum}" ]; then
+      _act_img_sum="$(file_sha256 "${IMAGE_TAR}")"
+      if [ -n "${_act_img_sum}" ] && [ "${_act_img_sum}" != "${_exp_img_sum}" ]; then
+        die "${IMAGE_TAR} SHA256 校验失败（期望 ${_exp_img_sum}，实际 ${_act_img_sum}）"
+      fi
+    fi
+  fi
   say "    正在解压并导入 ${IMAGE_TAR}（约需 1~3 分钟）..."
   gzip -dc "${IMAGE_TAR}" | docker load
 fi
@@ -201,6 +221,31 @@ if ! docker network inspect "${EGRESS_NET}" >/dev/null 2>&1; then
     "${EGRESS_NET}" >/dev/null
 fi
 
+if [ "${PREPARE_ONLY:-0}" = "1" ]; then
+  _PF_TOK="$(get_env_val "${ENV_FILE}" "DSH_PLATFORM_API_TOKEN")"
+  say ""
+  say "============================================================"
+  say " 节点 1 跨机预备已完成（镜像已导入、网络已就绪、deploy/.env 密钥已初始化）"
+  say "============================================================"
+  say " 节点 2 文档池共享令牌 (DSH_PLATFORM_API_TOKEN): ${_PF_TOK}"
+  say " 下一步："
+  say "   1) 编辑 deploy/.env 填入跨机地址 (DSH_DOCKER_HOSTS / DSH_DOC_SERVICE_URLS 等)"
+  say "   2) 如开启 HTTPS，执行: bash deploy/tls/gen-intranet-cert.sh"
+  say "   3) 待节点 2 (doc 包) 与节点 3~5 (worker 包) 就绪后，执行: SKIP_LOAD=1 bash install.sh"
+  say "============================================================"
+  exit 0
+fi
+
+FINAL_TLS="$(get_env_val "${ENV_FILE}" "DSH_TLS_ENABLE" | tr '[:upper:]' '[:lower:]')"
+if [ "${FINAL_TLS}" = "1" ] || [ "${FINAL_TLS}" = "true" ] || [ "${FINAL_TLS}" = "yes" ] || [ "${FINAL_TLS}" = "on" ]; then
+  FINAL_CERT="$(get_env_val "${ENV_FILE}" "DSH_TLS_CERT_FILE")"
+  if [ -z "${FINAL_CERT}" ] || [ "${FINAL_CERT#/etc/dsh-tls}" != "${FINAL_CERT}" ]; then
+    if [ ! -f "${DEPLOY_DIR}/tls/server.crt" ] && [ ! -f "${DEPLOY_DIR}/tls/certs/server.crt" ]; then
+      die "deploy/.env 已开启 DSH_TLS_ENABLE=1 但未找到 deploy/tls/server.crt。首次安装请先执行 bash deploy/tls/gen-intranet-cert.sh；版本升级请先执行 cp -a <旧版本目录>/deploy/tls/. ./deploy/tls/"
+    fi
+  fi
+fi
+
 compose_stack() {
   local stack_dir="$1"
   shift
@@ -212,25 +257,33 @@ compose_stack() {
     --env-file "${ENV_FILE}" "$@"
 }
 
-# ── 5. 按序离线拉起五子栈（全程 --no-build，零公网访问） ─────────
-say "==> [5/6] 按序离线启动五子栈 (data -> mirrors -> llm -> market-sync -> core)"
+# ── 5. 按序离线拉起子栈（全程 --no-build，零公网访问） ───────────
+if [ "${PACKAGE_ROLE}" = "core" ]; then
+  say "==> [5/6] 离线热更新 04-core 核心控制面 (platform + egress-proxy + hub + mock-isc)"
+  if ! compose_stack "04-core" up -d --no-build --wait; then
+    say ""
+    die "04-core 热更新失败。请检查日志：docker compose -p ${PROJECT_NAME} -f deploy/stacks/04-core/compose.yml --env-file deploy/.env logs --tail=80"
+  fi
+else
+  say "==> [5/6] 按序离线启动子栈 (data -> mirrors -> llm -> market-sync -> core)"
 
-say "    [5.1] 启动 01-data (platform-db)..."
-compose_stack "01-data" up -d --no-build --wait
+  say "    [5.1] 启动 01-data (platform-db)..."
+  compose_stack "01-data" up -d --no-build --wait
 
-say "    [5.2] 启动 02-mirrors (verdaccio + pypi)..."
-compose_stack "02-mirrors" up -d --no-build --wait
+  say "    [5.2] 启动 02-mirrors (verdaccio + pypi)..."
+  compose_stack "02-mirrors" up -d --no-build --wait
 
-say "    [5.3] 启动 03-llm-gateway (litellm-db + model-gateway)..."
-compose_stack "03-llm-gateway" up -d --no-build --wait
+  say "    [5.3] 启动 03-llm-gateway (litellm-db + model-gateway)..."
+  compose_stack "03-llm-gateway" up -d --no-build --wait
 
-say "    [5.4] 同步离线插件与共享 UI 包至内网 verdaccio (market-sync)..."
-compose_stack "05-worker" run --rm --no-deps market-sync
+  say "    [5.4] 同步离线插件与共享 UI 包至内网 verdaccio (market-sync)..."
+  compose_stack "05-worker" run --rm --no-deps market-sync
 
-say "    [5.5] 启动 04-core (platform + egress-proxy + hub + mock-isc)..."
-if ! compose_stack "04-core" up -d --no-build --wait; then
-  say ""
-  die "04-core 启动失败。若提示端口 ${FINAL_PORT} 被占用，可换端口重试：PORT=<空闲端口> bash install.sh"
+  say "    [5.5] 启动 04-core (platform + egress-proxy + hub + mock-isc)..."
+  if ! compose_stack "04-core" up -d --no-build --wait; then
+    say ""
+    die "04-core 启动失败。若提示端口 ${FINAL_PORT} 被占用，可换端口重试：PORT=<空闲端口> bash install.sh"
+  fi
 fi
 
 # ── 6. 最终就绪探针与随包扩展一体包自动上架 ───────────────────────
