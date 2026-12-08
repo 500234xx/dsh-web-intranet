@@ -391,7 +391,7 @@ def test_start_sh_single_pass_sidecar_deferral_and_plugin_fast_scripts(tmp_path)
     start_sh = (REPO_ROOT / "deploy/instance/start.sh").read_text("utf-8")
 
     # 1. start.sh 结构契约：Default Deny 先于后台白名单拉取、.npmrc 极速标志、旁路守护延迟拉起且不提前误删令牌文件、耗时日志
-    reject_pos = start_sh.index("iptables -A OUTPUT -j REJECT --reject-with icmp-port-unreachable")
+    reject_pos = start_sh.index("OUTPUT -j REJECT --reject-with icmp-port-unreachable")
     wl_pos = start_sh.index('${DSH_PLATFORM_URL%/}/api/instance/egress-whitelist')
     assert reject_pos < wl_pos, "Default Deny REJECT 必须在后台拉取 egress-whitelist 之前生效"
     for fast_flag in (

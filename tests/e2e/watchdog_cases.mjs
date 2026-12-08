@@ -3,6 +3,7 @@
 // 单次/两次网络抖动不误报、连续 3 次网络抖动展示顶部弱提示并在恢复后自隐、
 // 连续 2 次回落 /hub/user/<name>/（或 424）唤醒重拉、连续 2 次回落 /hub/login（或 401/403）跳登录页及非用户页不轮询。
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -10,7 +11,7 @@ const defaultRecoverPath = (() => {
   const inContainer = '/opt/dsh-web/dsh-web-recover.mjs';
   const here = path.dirname(fileURLToPath(import.meta.url));
   const localPath = path.resolve(here, '../../deploy/instance/dsh-web-recover.mjs');
-  return process.env.DSH_RECOVER_MODULE || localPath || inContainer;
+  return process.env.DSH_RECOVER_MODULE || (fs.existsSync(localPath) ? localPath : inContainer);
 })();
 
 const mod = await import(pathToFileURL(defaultRecoverPath).href);

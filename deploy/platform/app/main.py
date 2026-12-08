@@ -1867,7 +1867,7 @@ def api_internal_prewarm_candidates(request: Request):
     err = _require_hub_service_token(request)
     if err is not None:
         return err
-    if not _prewarm_enabled():
+    if str(os.environ.get("DSH_PREWARM_ENABLED", "1") or "1").strip().lower() in ("0", "false", "no", "off"):
         return {"ok": True, "usernames": []}
     raw_lim = request.query_params.get("limit", "50")
     try:
@@ -5700,7 +5700,7 @@ def api_internal_verify_inspector(request: Request):
         hub_tok = (request.query_params.get("hub_token") or request.headers.get("x-dsh-hub-token") or "").strip()
         if hub_tok:
             inspector = str(_user_for_token(hub_tok) or "").strip()
-    if not inspector and is_service_caller:
+    if not inspector and (is_service_caller or is_owner_instance_caller):
         inspector = (
             request.query_params.get("inspector")
             or request.query_params.get("username")

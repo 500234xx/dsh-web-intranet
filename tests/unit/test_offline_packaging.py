@@ -529,10 +529,12 @@ exit 0
     worker_tar = split_out / "dsh-web-offline-worker-1.0.0-split-amd64.tar"
     assert ctrl_tar.is_file() and doc_tar.is_file() and worker_tar.is_file()
 
+    extract_kw = {"filter": "data"} if hasattr(tarfile, "data_filter") else {}
+
     # 核验 control 包：9 个镜像（不含 doc-service），04-core 中 doc-service 被归入 local-doc profile，且含 bundles/*.tgz
     ctrl_extract = tmp_path / "run-control"
     with tarfile.open(ctrl_tar, "r") as tf:
-        tf.extractall(ctrl_extract)
+        tf.extractall(ctrl_extract, **extract_kw)
     ctrl_dir = ctrl_extract / "dsh-web-offline-control-1.0.0-split-amd64"
     ctrl_imgs = (ctrl_dir / "images.txt").read_text(encoding="utf-8").splitlines()
     assert (ctrl_dir / "ROLE.txt").read_text(encoding="utf-8").strip() == "control"
@@ -547,7 +549,7 @@ exit 0
     # 核验 doc 包：仅 1 个镜像 (dsh-web-doc-service:local) + 双副本 compose + .env.example
     doc_extract = tmp_path / "run-doc"
     with tarfile.open(doc_tar, "r") as tf:
-        tf.extractall(doc_extract)
+        tf.extractall(doc_extract, **extract_kw)
     doc_dir = doc_extract / "dsh-web-offline-doc-1.0.0-split-amd64"
     assert (doc_dir / "ROLE.txt").read_text(encoding="utf-8").strip() == "doc"
     assert (doc_dir / "images.txt").read_text(encoding="utf-8").splitlines() == ["dsh-web-doc-service:local"]
@@ -557,7 +559,7 @@ exit 0
     # 核验 worker 包：仅 1 个镜像 (dsh-web-instance:0.2.2-rc.2)，零主控冗余
     worker_extract = tmp_path / "run-worker"
     with tarfile.open(worker_tar, "r") as tf:
-        tf.extractall(worker_extract)
+        tf.extractall(worker_extract, **extract_kw)
     worker_dir = worker_extract / "dsh-web-offline-worker-1.0.0-split-amd64"
     assert (worker_dir / "ROLE.txt").read_text(encoding="utf-8").strip() == "worker"
     assert (worker_dir / "images.txt").read_text(encoding="utf-8").splitlines() == ["dsh-web-instance:0.2.2-rc.2"]
@@ -583,7 +585,7 @@ exit 0
     assert "image inspect dsh-web-doc-service:local" not in core_calls
     core_extract = tmp_path / "run-core"
     with tarfile.open(core_out / "dsh-web-offline-core-1.0.0-patch-amd64.tar", "r") as tf:
-        tf.extractall(core_extract)
+        tf.extractall(core_extract, **extract_kw)
     core_dir = core_extract / "dsh-web-offline-core-1.0.0-patch-amd64"
     assert (core_dir / "images.txt").read_text(encoding="utf-8").splitlines() == [
         "dsh-web-hub:local",
