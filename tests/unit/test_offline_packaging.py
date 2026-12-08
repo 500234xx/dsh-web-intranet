@@ -330,6 +330,9 @@ exit 0
         stage_env4 = tf.extractfile("dsh-web-offline-3.0.3-test-amd64/deploy/.env.example").read().decode("utf-8")
     assert "dsh-web-instance:custom-tag" in imgs4.splitlines()
     assert "DSH_INSTANCE_IMAGE=dsh-web-instance:custom-tag" in stage_env4.splitlines()
+    assert "DSH_IDP=isc" in stage_env4.splitlines()
+    assert "DSH_ISC_MODE=cas_direct" in stage_env4.splitlines()
+    assert "DSH_DEFAULT_ACCESS_MODE=all" in stage_env4.splitlines()
 
     # 5) 验证 offline-export.sh 在无 .env 时同样从 .env.example 提取 dsh-web-instance:0.2.2-rc.2
     export_ws = tmp_path / "export-ws"
@@ -781,6 +784,8 @@ def test_powershell_build_offline_split_and_core_parity(tmp_path):
                 assert "dsh-web-instance:0.2.2-rc.2-ps" in imgs
                 env_ex = tf.extractfile(f"{prefix}/deploy/.env.example").read().decode("utf-8")
                 assert "DSH_INSTANCE_IMAGE=dsh-web-instance:0.2.2-rc.2-ps" in env_ex.splitlines()
+                assert "DSH_IDP=isc" in env_ex.splitlines()
+                assert "DSH_ISC_MODE=cas_direct" in env_ex.splitlines()
                 comp_core = yaml.safe_load(
                     tf.extractfile(f"{prefix}/deploy/stacks/04-core/compose.yml").read().decode("utf-8")
                 )

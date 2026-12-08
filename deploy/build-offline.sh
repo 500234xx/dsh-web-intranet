@@ -89,12 +89,12 @@ if [ -z "${INSTANCE_IMAGE:-}" ]; then
   INSTANCE_IMAGE="${INSTANCE_IMAGE:-dsh-web-instance:0.2.2-rc.2}"
 fi
 
-IDP="${IDP:-}"
+IDP="${IDP:-isc}"
 ISC_MODE="${ISC_MODE:-cas_direct}"
 ISC_BASE="${ISC_BASE:-http://cas.cq.sgcc.com.cn}"
 PORTAL_BASE="${PORTAL_BASE:-http://portalnew.cq.sgcc.com.cn}"
 VERIFY_SERVICE="${VERIFY_SERVICE:-http://tbbb.cq.sgcc.com.cn:80/report_main}"
-ACCESS_MODE="${ACCESS_MODE:-}"
+ACCESS_MODE="${ACCESS_MODE:-all}"
 PLATFORM_ADMINS="${PLATFORM_ADMINS:-}"
 
 export COPYFILE_DISABLE=1

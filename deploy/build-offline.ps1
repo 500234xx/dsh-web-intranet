@@ -23,12 +23,12 @@ param(
     [string]$ExtraBundlesDir = "",
     [string]$InstanceImage = "",
     [switch]$SkipBuild,
-    [string]$Idp = "",
+    [string]$Idp = "isc",
     [string]$IscMode = "cas_direct",
     [string]$IscBase = "http://cas.cq.sgcc.com.cn",
     [string]$PortalBase = "http://portalnew.cq.sgcc.com.cn",
     [string]$VerifyService = "http://tbbb.cq.sgcc.com.cn:80/report_main",
-    [string]$AccessMode = "",
+    [string]$AccessMode = "all",
     [string]$PlatformAdmins = ""
 )
 $ErrorActionPreference = 'Stop'

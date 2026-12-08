@@ -754,6 +754,11 @@ def test_cas_login_template_has_jupyterhub_xsrf_and_error_page_no_misleading_403
     assert '<input type="hidden" name="_xsrf" value="{{ xsrf }}">' in cas_html
     assert "xsrf_input" not in cas_html
 
+    native_html = (REPO_ROOT / "deploy/hub/templates/native-login.html").read_text(encoding="utf-8")
+    assert '<input type="hidden" name="_xsrf" value="{{ xsrf }}">' in native_html
+    assert "/services/platform/ops-assets/qingheng.css" in native_html
+    assert "btn-jupyter" not in native_html and "JupyterHub seems to be served" not in native_html
+
     err_html = (REPO_ROOT / "deploy/hub/templates/error.html").read_text(encoding="utf-8")
     assert "请求校验未通过（403）" in err_html
     assert "刷新重新登录" in err_html

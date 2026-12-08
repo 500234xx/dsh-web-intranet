@@ -67,6 +67,13 @@
     margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--q-line);
     font-size: 12px; color: var(--q-text-3); line-height: 1.6;
   }
+  .ca-row {
+    margin-top: 8px;
+  }
+  .ca-link {
+    color: var(--q-brand); text-decoration: none; font-weight: 500;
+  }
+  .ca-link:hover { text-decoration: underline; }
 </style>
 </head>
 <body class="q-root" data-theme="light">
@@ -116,7 +123,10 @@
   </form>
 
   <div class="foot">
-    口令仅在本次认证瞬间经国密 SM2 加密提交至统一身份认证中心验票，平台严禁留存任何口令凭据。
+    <div>口令仅在本次认证瞬间经加密通道提交至统一身份认证中心验票，平台严禁留存任何口令凭据。</div>
+    <div class="ca-row" id="pf-ca-row" hidden>
+      <a id="pf-ca-link" class="ca-link" href="/services/platform/api/public/root-ca.crt" download="yudian-xiaoxin-root-ca.crt">下载内网 HTTPS 根证书 (yudian-xiaoxin-root-ca.crt)</a>
+    </div>
   </div>
 </div>
 <script>
@@ -124,20 +134,29 @@
     fetch('/services/platform/api/public/config', { cache: 'no-store' }).then(function (r) {
       return r.ok ? r.json() : null;
     }).then(function (d) {
-      if (!d || !d.config) return;
-      if (d.config.product_name) {
-        var nm = d.config.product_name;
+      var cfg = (d && d.config) ? d.config : d;
+      if (!cfg) return;
+      if (cfg.product_name) {
+        var nm = cfg.product_name;
         var el = document.getElementById('pf-name');
         if (el) el.textContent = nm;
         var lg = document.getElementById('pf-logo');
         if (lg) lg.alt = nm;
         document.title = nm + ' · 统一身份登录';
       }
-      if (d.config.login_notice) {
+      if (cfg.login_notice) {
         var n = document.getElementById('pf-notice');
         if (n && !n.textContent) {
-          n.textContent = d.config.login_notice;
+          n.textContent = cfg.login_notice;
           n.hidden = false;
+        }
+      }
+      if (cfg.root_ca_url) {
+        var caRow = document.getElementById('pf-ca-row');
+        var caLink = document.getElementById('pf-ca-link');
+        if (caRow && caLink) {
+          caLink.href = cfg.root_ca_url;
+          caRow.hidden = false;
         }
       }
     }).catch(function () {});

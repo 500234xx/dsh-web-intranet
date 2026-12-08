@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="zh-CN" translate="no" class="notranslate">
+<head>
+<meta charset="utf-8">
+<meta name="google" content="notranslate">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>渝电小信 · 平台登录</title>
+<link rel="icon" type="image/png" href="/services/platform/ops-assets/brand-logo.png?v=20261207e">
+<link rel="stylesheet" href="/services/platform/ops-assets/qingheng.css?v=20261207e">
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: flex;
+    align-items: center; justify-content: center;
+    font: 14px/1.6 var(--q-font-sans);
+    background: var(--q-canvas); color: var(--q-text-1);
+    padding: 20px;
+  }
+  .card {
+    width: 420px; max-width: 100%;
+    background: var(--q-surface-0); border: 1px solid var(--q-line);
+    border-radius: var(--q-r-lg); padding: 34px 32px 28px;
+    box-shadow: var(--q-shadow-card);
+  }
+  .brand {
+    display: flex; align-items: center; justify-content: center; gap: 10px;
+    font-size: 20px; line-height: 28px; font-weight: 650;
+    color: var(--q-text-1); margin-bottom: 6px;
+  }
+  .brand img { width: 28px; height: 28px; object-fit: contain; display: block; }
+  .subtitle {
+    text-align: center; font-size: 13px; color: var(--q-text-3);
+    margin: 0 0 24px;
+  }
+  .field { margin-bottom: 16px; }
+  .field label {
+    display: block; font-size: 13px; font-weight: 500;
+    color: var(--q-text-2); margin-bottom: 6px;
+  }
+  .pwd-wrap { position: relative; display: flex; align-items: center; }
+  .field input {
+    width: 100%; height: 40px; padding: 0 12px;
+    font: inherit; color: var(--q-text-1);
+    background: var(--q-surface-0);
+    border: 1px solid var(--q-line-strong); border-radius: var(--q-r-md);
+    outline: none; transition: border-color .15s, box-shadow .15s;
+  }
+  .pwd-wrap input { padding-right: 54px; }
+  .field input:focus {
+    border-color: var(--q-brand);
+    box-shadow: 0 0 0 3px var(--q-brand-subtle);
+  }
+  .pwd-toggle {
+    position: absolute; right: 8px; height: 26px; padding: 0 8px;
+    border: 1px solid var(--q-line); border-radius: var(--q-r-sm);
+    background: var(--q-surface-1); color: var(--q-text-3);
+    font: 12px/1 var(--q-font-sans); cursor: pointer;
+  }
+  .pwd-toggle:hover { color: var(--q-text-1); border-color: var(--q-line-strong); }
+  .alert {
+    margin: 0 0 16px; padding: 10px 12px; border-radius: var(--q-r-md);
+    font-size: 13px; line-height: 1.55;
+    background: var(--q-danger-bg); color: var(--q-danger);
+    border: 1px solid var(--q-danger);
+  }
+  .notice {
+    margin: 0 0 16px; padding: 9px 12px; border-radius: var(--q-r-md);
+    font-size: 12.5px; line-height: 1.55;
+    background: var(--q-surface-1); color: var(--q-text-2);
+    border: 1px solid var(--q-line);
+  }
+  .login-submit {
+    width: 100%; height: 38px; justify-content: center; font-size: 14px;
+  }
+  .foot {
+    margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--q-line);
+    font-size: 12px; color: var(--q-text-3); line-height: 1.6;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  }
+  .ca-link {
+    color: var(--q-brand); text-decoration: none; font-weight: 500;
+  }
+  .ca-link:hover { text-decoration: underline; }
+</style>
+</head>
+<body class="q-root" data-theme="light">
+<script>
+  (function () {
+    try {
+      var saved = localStorage.getItem('dsh.ops.theme') || localStorage.getItem('dsh-theme') || '';
+      var t = (saved === 'dark' || saved === 'light')
+        ? saved
+        : (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+      document.documentElement.setAttribute('data-theme', t);
+      document.body.setAttribute('data-theme', t);
+    } catch (e) {}
+  })();
+</script>
+<div class="card" id="login-main">
+  <div class="brand">
+    <img id="pf-logo" src="/services/platform/ops-assets/brand-logo.png?v=20261207e" width="28" height="28" alt="渝电小信">
+    <span id="pf-name">渝电小信</span>
+  </div>
+  <p class="subtitle">请使用平台授权账号与登录口令进入工作台</p>
+
+  <div class="notice" id="pf-notice" hidden></div>
+
+  {% if login_error %}
+  <div class="alert login_error" role="alert">
+    {% if login_error == 'Invalid username or password.' %}
+      账号或口令不正确，请核对后重试（{{ login_error }}）
+    {% elif 'not been authorized' in login_error %}
+      当前账号尚未开通登录准入权限，请联系平台管理员（{{ login_error }}）
+    {% else %}
+      {{ login_error }}
+    {% endif %}
+  </div>
+  {% endif %}
+
+  <form method="post" action="{{ login_url }}{% if next %}?next={{ next }}{% endif %}" autocomplete="on" role="form">
+    <input type="hidden" name="_xsrf" value="{{ xsrf }}">
+    <div class="field">
+      <label for="username_input">登录账号</label>
+      <input id="username_input" name="username" type="text" value="{{ username or '' }}" placeholder="请输入登录账号" autocapitalize="off" autocorrect="off" autofocus required autocomplete="username">
+    </div>
+    <div class="field">
+      <label for="password_input">登录口令</label>
+      <div class="pwd-wrap">
+        <input id="password_input" name="password" type="password" placeholder="请输入登录口令" autocapitalize="off" autocorrect="off" required autocomplete="current-password">
+        <button id="eye" class="pwd-toggle" type="button" aria-label="切换口令显示">显示</button>
+      </div>
+    </div>
+    {% if two_factor_auth %}
+    <div class="field">
+      <label for="2fa_input">动态验证码</label>
+      <input id="2fa_input" name="2fa" type="text" placeholder="未启用双因素认证可留空" autocomplete="one-time-code">
+    </div>
+    {% endif %}
+    <button id="login_submit" type="submit" class="q-btn q-btn--primary q-btn--md login-submit">登 录</button>
+  </form>
+
+  <div class="foot">
+    <span>内网隔离运行环境 · 未获准入账号零实例唤醒</span>
+    <a id="pf-ca-link" class="ca-link" href="/services/platform/api/public/root-ca.crt" download="yudian-xiaoxin-root-ca.crt" hidden>下载根证书 (.crt)</a>
+  </div>
+</div>
+<script>
+  (function () {
+    var btn = document.getElementById('eye');
+    var pwd = document.getElementById('password_input');
+    if (btn && pwd) {
+      btn.addEventListener('click', function () {
+        var isPwd = pwd.getAttribute('type') === 'password';
+        pwd.setAttribute('type', isPwd ? 'text' : 'password');
+        btn.textContent = isPwd ? '隐藏' : '显示';
+      });
+    }
+    if (window.fetch) {
+      fetch('/services/platform/api/public/config', { cache: 'no-store' }).then(function (r) {
+        return r.ok ? r.json() : null;
+      }).then(function (d) {
+        var cfg = (d && d.config) ? d.config : d;
+        if (!cfg) return;
+        if (cfg.product_name) {
+          var nm = cfg.product_name;
+          var el = document.getElementById('pf-name');
+          if (el) el.textContent = nm;
+          var lg = document.getElementById('pf-logo');
+          if (lg) lg.alt = nm;
+          document.title = nm + ' · 平台登录';
+        }
+        if (cfg.login_notice) {
+          var n = document.getElementById('pf-notice');
+          if (n && !n.textContent) {
+            n.textContent = cfg.login_notice;
+            n.hidden = false;
+          }
+        }
+        if (cfg.root_ca_url) {
+          var ca = document.getElementById('pf-ca-link');
+          if (ca) {
+            ca.href = cfg.root_ca_url;
+            ca.hidden = false;
+          }
+        }
+      }).catch(function () {});
+    }
+  })();
+</script>
+</body>
+</html>
