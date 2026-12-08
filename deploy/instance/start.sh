@@ -159,110 +159,157 @@ PY
     # 出网策略（Default Deny）：internal 与 egress 双网卡统一默认拒绝，
     # 仅放行回环、内置 DNS、平台核心基础设施、已注册业务应用服务，以及
     # 管理员在 /ops「容器出站白名单」显式登记的 IP/CIDR/域名:端口。
-    iptables -P OUTPUT DROP
-    iptables -A OUTPUT -o lo -j ACCEPT
-    iptables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
-    iptables -A OUTPUT -d 127.0.0.11 -j ACCEPT  # docker 内置 DNS（先放行才能解析名字）
-    iptables -N DSH_CORE_OUT 2>/dev/null || iptables -F DSH_CORE_OUT
-    iptables -A OUTPUT -j DSH_CORE_OUT
-
-    # 分栈/跨节点启动时序防竞争：按实际配置的 DSH_PLATFORM_URL 与 DSH_MODEL_BASE_URL 提取目标主机（IP 字面量 0ms 直过，杜绝远程 Worker 空等 15s）
-    for _wait_i in $(seq 1 15); do
-        _all_ok=1
-        for _wh in $_WAIT_HOSTS; do
-            if ! getent ahostsv4 "$_wh" >/dev/null 2>&1; then
-                _all_ok=0
-                break
-            fi
-        done
-        [ "$_all_ok" = "1" ] && break
-        sleep 0.5
+    # 自动探测 iptables / iptables-legacy / iptables-nft；仅显式设 DSH_ALLOW_NO_IPTABLES=1 时允许在受限内核降级。
+    _ALLOW_NO_IPTABLES=0
+    case "${DSH_ALLOW_NO_IPTABLES:-0}" in
+        1|true|TRUE|yes|YES) _ALLOW_NO_IPTABLES=1 ;;
+    esac
+    _IPT_BIN=""
+    for _cand_ipt in iptables iptables-legacy iptables-nft; do
+        if command -v "$_cand_ipt" >/dev/null 2>&1 && "$_cand_ipt" -w 5 -L OUTPUT -n >/dev/null 2>&1; then
+            _IPT_BIN="$_cand_ipt"
+            break
+        fi
     done
-    unset _WAIT_HOSTS _all_ok
 
-    _resolve_core_ip_ports() {
-        printf '%s\n' "$_CORE_TARGETS" | while IFS=$'\t' read -r _h _p; do
-            [ -n "$_h" ] && [ -n "$_p" ] || continue
-            _ips="$(getent ahostsv4 "$_h" 2>/dev/null | awk '{print $1}' | awk '!seen[$0]++' || true)"
-            for _ip in $_ips; do
-                printf '%s\t%s\t%s\n' "$_ip" "$_p" "$_h"
+    if [ -z "$_IPT_BIN" ]; then
+        if [ "$_ALLOW_NO_IPTABLES" = "1" ]; then
+            echo "[dsh-web] 警告：宿主机内核不可用 iptables/iptables-legacy，已按 DSH_ALLOW_NO_IPTABLES=1 降级跳过容器防火墙" >&2
+        else
+            echo "[dsh-web] 错误：宿主机内核不可用 iptables/iptables-legacy，实例拒绝启动（如需在受限内核降级请显式设 DSH_ALLOW_NO_IPTABLES=1）" >&2
+            exit 1
+        fi
+    else
+        "$_IPT_BIN" -w 5 -P OUTPUT DROP
+        "$_IPT_BIN" -w 5 -A OUTPUT -o lo -j ACCEPT
+        if ! "$_IPT_BIN" -w 5 -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT 2>/dev/null; then
+            if "$_IPT_BIN" -w 5 -A OUTPUT -m state --state ESTABLISHED,RELATED -j ACCEPT 2>/dev/null; then
+                echo "[dsh-web] 警告：内核缺少 xt_conntrack，已自动回退至 xt_state 匹配 ESTABLISHED,RELATED" >&2
+            elif [ "$_ALLOW_NO_IPTABLES" = "1" ]; then
+                echo "[dsh-web] 警告：内核缺少 xt_conntrack/xt_state 模块，已按 DSH_ALLOW_NO_IPTABLES=1 降级跳过容器防火墙" >&2
+                "$_IPT_BIN" -w 5 -P OUTPUT ACCEPT 2>/dev/null || true
+                "$_IPT_BIN" -w 5 -F OUTPUT 2>/dev/null || true
+                _IPT_BIN=""
+            else
+                echo "[dsh-web] 错误：内核缺少 xt_conntrack 模块，实例拒绝启动（如需降级请显式设 DSH_ALLOW_NO_IPTABLES=1）" >&2
+                exit 1
+            fi
+        fi
+    fi
+
+    if [ -n "$_IPT_BIN" ]; then
+        "$_IPT_BIN" -w 5 -A OUTPUT -d 127.0.0.11 -j ACCEPT  # docker 内置 DNS（先放行才能解析名字）
+        "$_IPT_BIN" -w 5 -N DSH_CORE_OUT 2>/dev/null || "$_IPT_BIN" -w 5 -F DSH_CORE_OUT
+        "$_IPT_BIN" -w 5 -A OUTPUT -j DSH_CORE_OUT
+
+        # 分栈/跨节点启动时序防竞争：按实际配置的 DSH_PLATFORM_URL 与 DSH_MODEL_BASE_URL 提取目标主机（IP 字面量 0ms 直过，杜绝远程 Worker 空等 15s）
+        for _wait_i in $(seq 1 15); do
+            _all_ok=1
+            for _wh in $_WAIT_HOSTS; do
+                if ! getent ahostsv4 "$_wh" >/dev/null 2>&1; then
+                    _all_ok=0
+                    break
+                fi
             done
+            [ "$_all_ok" = "1" ] && break
+            sleep 0.5
         done
-    }
 
-    _INITIAL_RESOLVED="$(_resolve_core_ip_ports)"
-    _ACTIVE_PAIRS=""
-    while IFS=$'\t' read -r _ip _p _h; do
-        [ -n "$_ip" ] && [ -n "$_p" ] || continue
-        iptables -w 5 -C DSH_CORE_OUT -d "$_ip" -p tcp --dport "$_p" -j ACCEPT 2>/dev/null \
-            || iptables -w 5 -A DSH_CORE_OUT -d "$_ip" -p tcp --dport "$_p" -j ACCEPT
-        echo "[dsh-web] 核心服务放行 ${_h}:${_p} (${_ip})"
-        _ACTIVE_PAIRS="${_ACTIVE_PAIRS}${_ip}:${_p}"$'\n'
-    done <<< "$_INITIAL_RESOLVED"
-
-    # 启动只读、无令牌环境的 root 守护子进程（双 fork 托管至 PID 1 tini）：每 10 秒复核核心服务 DNS，
-    # 当任意核心子栈容器重建换 IP 时先加新规、再删旧规，实现 0 丢包热刷新且维持实例间严格隔离。
-    (
-        env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin \
-            CORE_TARGETS="$_CORE_TARGETS" \
-            INIT_PAIRS="$_ACTIVE_PAIRS" \
-            /bin/bash -c '
-            active_pairs="$INIT_PAIRS"
-            while sleep 10; do
-                next_pairs=""
-                while IFS=$'\''\t'\'' read -r h p; do
-                    [ -n "$h" ] && [ -n "$p" ] || continue
-                    ips="$(getent ahostsv4 "$h" 2>/dev/null | awk '\''{print $1}'\'' | awk '\''!seen[$0]++'\'' || true)"
-                    for ip in $ips; do
-                        next_pairs="${next_pairs}${ip}:${p}"$'\''\n'\''
-                    done
-                done <<< "$CORE_TARGETS"
-                next_sorted="$(printf "%s" "$next_pairs" | sed "/^$/d" | sort -u)"
-                prev_sorted="$(printf "%s" "$active_pairs" | sed "/^$/d" | sort -u)"
-                [ -n "$next_sorted" ] || continue
-                [ "$next_sorted" != "$prev_sorted" ] || continue
-                while IFS=: read -r nip nport; do
-                    [ -n "$nip" ] && [ -n "$nport" ] || continue
-                    iptables -w 5 -C DSH_CORE_OUT -d "$nip" -p tcp --dport "$nport" -j ACCEPT 2>/dev/null \
-                        || iptables -w 5 -A DSH_CORE_OUT -d "$nip" -p tcp --dport "$nport" -j ACCEPT 2>/dev/null || true
-                done <<< "$next_sorted"
-                while IFS=: read -r oip oport; do
-                    [ -n "$oip" ] && [ -n "$oport" ] || continue
-                    if ! printf "%s\n" "$next_sorted" | grep -qxF "${oip}:${oport}"; then
-                        iptables -w 5 -D DSH_CORE_OUT -d "$oip" -p tcp --dport "$oport" -j ACCEPT 2>/dev/null || true
-                    fi
-                done <<< "$prev_sorted"
-                active_pairs="$next_sorted"
+        _resolve_core_ip_ports() {
+            printf '%s\n' "$_CORE_TARGETS" | while IFS=$'\t' read -r _h _p; do
+                [ -n "$_h" ] && [ -n "$_p" ] || continue
+                _ips="$(getent ahostsv4 "$_h" 2>/dev/null | awk '{print $1}' | awk '!seen[$0]++' || true)"
+                for _ip in $_ips; do
+                    printf '%s\t%s\t%s\n' "$_ip" "$_p" "$_h"
+                done
             done
-        ' >/dev/null 2>&1 &
-    )
-    unset _CORE_TARGETS _INITIAL_RESOLVED _ACTIVE_PAIRS
-    unset -f _resolve_core_ip_ports
+        }
 
-    # 动态拉取平台容器出站白名单（/api/instance/egress-whitelist）：
-    # 先挂载 DSH_EGRESS_WL 链并立即锁定 Default Deny REJECT，零空窗期；
-    # 随后在短生命周期后台子壳内拉取白名单（经 stdin 传入令牌并立即 unset JUPYTERHUB_API_TOKEN），消除同步 curl 阻塞启动。
-    iptables -w 5 -N DSH_EGRESS_WL 2>/dev/null || iptables -w 5 -F DSH_EGRESS_WL
-    iptables -w 5 -A OUTPUT -j DSH_EGRESS_WL
-    iptables -w 5 -A OUTPUT -j REJECT --reject-with icmp-port-unreachable
-    echo "[dsh-web] 双网出站默认拒绝策略（Default Deny + 白名单）已生效"
+        _INITIAL_RESOLVED="$(_resolve_core_ip_ports)"
+        _ACTIVE_PAIRS=""
+        _POLL_TARGETS=""
+        while IFS=$'\t' read -r _ip _p _h; do
+            [ -n "$_ip" ] && [ -n "$_p" ] || continue
+            "$_IPT_BIN" -w 5 -C DSH_CORE_OUT -d "$_ip" -p tcp --dport "$_p" -j ACCEPT 2>/dev/null \
+                || "$_IPT_BIN" -w 5 -A DSH_CORE_OUT -d "$_ip" -p tcp --dport "$_p" -j ACCEPT
+            echo "[dsh-web] 核心服务放行 ${_h}:${_p} (${_ip})"
+            _ACTIVE_PAIRS="${_ACTIVE_PAIRS}${_ip}:${_p}"$'\n'
+            # 仅对启动时解析成功的非 IP 域名启用 10s 热刷新（远程 Worker 静态 IP 与未使用的本地 compose 别名免空转轮询）
+            if [[ ! "$_h" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+                _POLL_TARGETS="${_POLL_TARGETS}${_h}"$'\t'"${_p}"$'\n'
+            fi
+        done <<< "$_INITIAL_RESOLVED"
+        _POLL_TARGETS="$(printf '%s' "$_POLL_TARGETS" | sed '/^$/d' | sort -u)"
 
-    if [ -n "${DSH_PLATFORM_URL:-}" ] && [ -n "${JUPYTERHUB_API_TOKEN:-}" ]; then
-        (
-            _wl_tok="${JUPYTERHUB_API_TOKEN}"
-            _wl_url="${DSH_PLATFORM_URL%/}/api/instance/egress-whitelist"
-            unset JUPYTERHUB_API_TOKEN
+        # 启动只读、无令牌环境的 root 守护子进程（双 fork 托管至 PID 1 tini）：每 10 秒复核动态解析核心服务 DNS，
+        # 当任意核心子栈容器重建换 IP 时先加新规、再删旧规，实现 0 丢包热刷新且维持实例间严格隔离。
+        if [ -n "$_POLL_TARGETS" ]; then
             (
-                _wl_raw="$(printf 'header = "Authorization: token %s"\n' "$_wl_tok" \
-                    | env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin \
-                        curl -sS -m 1.5 -K - "$_wl_url" 2>/dev/null || true)"
-                unset _wl_tok _wl_url
-                if [ -n "$_wl_raw" ]; then
-                    env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin WL_RAW="$_wl_raw" python3 - <<'PY' >/dev/null 2>&1 || true
+                env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin \
+                    IPT_BIN="$_IPT_BIN" \
+                    CORE_TARGETS="$_POLL_TARGETS" \
+                    INIT_PAIRS="$_ACTIVE_PAIRS" \
+                    /bin/bash -c '
+                    active_pairs="$INIT_PAIRS"
+                    while sleep 10; do
+                        next_pairs=""
+                        while IFS=$'\''\t'\'' read -r h p; do
+                            [ -n "$h" ] && [ -n "$p" ] || continue
+                            ips="$(getent ahostsv4 "$h" 2>/dev/null | awk '\''{print $1}'\'' | awk '\''!seen[$0]++'\'' || true)"
+                            for ip in $ips; do
+                                next_pairs="${next_pairs}${ip}:${p}"$'\''\n'\''
+                            done
+                        done <<< "$CORE_TARGETS"
+                        next_sorted="$(printf "%s" "$next_pairs" | sed "/^$/d" | sort -u)"
+                        prev_sorted="$(printf "%s" "$active_pairs" | sed "/^$/d" | sort -u)"
+                        [ -n "$next_sorted" ] || continue
+                        [ "$next_sorted" != "$prev_sorted" ] || continue
+                        while IFS=: read -r nip nport; do
+                            [ -n "$nip" ] && [ -n "$nport" ] || continue
+                            "$IPT_BIN" -w 5 -C DSH_CORE_OUT -d "$nip" -p tcp --dport "$nport" -j ACCEPT 2>/dev/null \
+                                || "$IPT_BIN" -w 5 -A DSH_CORE_OUT -d "$nip" -p tcp --dport "$nport" -j ACCEPT 2>/dev/null || true
+                        done <<< "$next_sorted"
+                        while IFS=: read -r oip oport; do
+                            [ -n "$oip" ] && [ -n "$oport" ] || continue
+                            if ! printf "%s\n" "$next_sorted" | grep -qxF "${oip}:${oport}"; then
+                                "$IPT_BIN" -w 5 -D DSH_CORE_OUT -d "$oip" -p tcp --dport "$oport" -j ACCEPT 2>/dev/null || true
+                            fi
+                        done <<< "$prev_sorted"
+                        active_pairs="$next_sorted"
+                    done
+                ' >/dev/null 2>&1 &
+            )
+        fi
+        unset -f _resolve_core_ip_ports
+
+        # 动态拉取平台容器出站白名单（/api/instance/egress-whitelist）：
+        # 先挂载 DSH_EGRESS_WL 链并立即锁定 Default Deny REJECT（内核缺 ipt_REJECT 时保持 OUTPUT 默认 DROP 兜底），零空窗期；
+        # 随后在短生命周期后台子壳内拉取白名单（经 stdin 传入令牌并立即 unset JUPYTERHUB_API_TOKEN），消除同步 curl 阻塞启动。
+        "$_IPT_BIN" -w 5 -N DSH_EGRESS_WL 2>/dev/null || "$_IPT_BIN" -w 5 -F DSH_EGRESS_WL
+        "$_IPT_BIN" -w 5 -A OUTPUT -j DSH_EGRESS_WL
+        if ! "$_IPT_BIN" -w 5 -A OUTPUT -j REJECT --reject-with icmp-port-unreachable 2>/dev/null; then
+            echo "[dsh-web] 警告：内核缺少 ipt_REJECT 模块，已保持 OUTPUT 默认 DROP 策略兜底" >&2
+        fi
+        echo "[dsh-web] 双网出站默认拒绝策略（Default Deny + 白名单，引擎=${_IPT_BIN}）已生效"
+
+        if [ -n "${DSH_PLATFORM_URL:-}" ] && [ -n "${JUPYTERHUB_API_TOKEN:-}" ]; then
+            (
+                _wl_tok="${JUPYTERHUB_API_TOKEN}"
+                _wl_url="${DSH_PLATFORM_URL%/}/api/instance/egress-whitelist"
+                _wl_ipt="${_IPT_BIN}"
+                unset JUPYTERHUB_API_TOKEN
+                (
+                    _wl_raw="$(printf 'header = "Authorization: token %s"\n' "$_wl_tok" \
+                        | env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin \
+                            curl -sS -m 1.5 -K - "$_wl_url" 2>/dev/null || true)"
+                    unset _wl_tok _wl_url
+                    if [ -n "$_wl_raw" ]; then
+                        env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin IPT_BIN="$_wl_ipt" WL_RAW="$_wl_raw" python3 - <<'PY' >/dev/null 2>&1 || true
 from concurrent.futures import ThreadPoolExecutor, wait
 import ipaddress, json, os, socket, subprocess
 
 socket.setdefaulttimeout(1.0)
+ipt_bin = os.environ.get("IPT_BIN") or "iptables"
 try:
     rules = json.loads(os.environ.get("WL_RAW") or "{}").get("rules") or []
 except Exception:
@@ -272,6 +319,7 @@ def _add_rule(dst: str, port: int, proto: str) -> None:
     protos = [proto] if proto in ("tcp", "udp") else (["tcp", "udp"] if port else ["all"])
     for pr in protos:
         cmd = ["iptables", "-w", "5", "-A", "DSH_EGRESS_WL", "-d", dst]
+        cmd[0] = ipt_bin
         if pr in ("tcp", "udp"):
             cmd += ["-p", pr]
         if port:
@@ -324,10 +372,12 @@ if domain_jobs:
     wait(futs, timeout=1.0)
     pool.shutdown(wait=False, cancel_futures=True)
 PY
-                fi
-            ) >/dev/null 2>&1 &
-        )
+                    fi
+                ) >/dev/null 2>&1 &
+            )
+        fi
     fi
+    unset _WAIT_HOSTS _all_ok _CORE_TARGETS _INITIAL_RESOLVED _ACTIVE_PAIRS _POLL_TARGETS _IPT_BIN _ALLOW_NO_IPTABLES
 
     if [ -d /root/.cache/ms-playwright ]; then
         chmod o+x /root /root/.cache /root/.cache/ms-playwright 2>/dev/null || true
@@ -935,7 +985,7 @@ rm -f "$_DSH_BOOT_PID_FILE"
     env -u JUPYTERHUB_API_TOKEN dsh web --patch /tmp/dsh-admin.patch.yml \
         --no-open --host 127.0.0.1 --port 3080 \
         --public-url "${PUBLIC_URL}" --trusted-host "${AUTHORITY}" \
-        > /tmp/dsh.log 2>&1 &
+        >> /tmp/dsh.log 2>&1 &
     printf '%s\n' "$!" > "$_DSH_BOOT_PID_FILE"
 )
 DSH_PID="$(< "$_DSH_BOOT_PID_FILE")"
@@ -1044,21 +1094,39 @@ _T_SP_MS="$(_now_ms)"
 # 5. 非关键旁路守护延迟拉起（在 :8889 就绪、即将监听 :8888 后再延迟 1.5s 启动，彻底避免与 dsh web / front-proxy 争抢冷启动 CPU）：
 #    host-token.mjs 与 browser-gate.mjs 读入令牌后即刻 unlink 各自文件；15s 后做兜底清扫确保零残留。
 _SIDECAR_DEFER_SEC="${DSH_SIDECAR_DEFER_SEC:-1.5}"
+_LOG_MAX_BYTES="${DSH_LOG_MAX_BYTES:-20971520}"
+_LOG_CHECK_INTERVAL_SEC="${DSH_LOG_CHECK_INTERVAL_SEC:-300}"
 (
     (
         sleep "$_SIDECAR_DEFER_SEC"
         env -u JUPYTERHUB_API_TOKEN DSH_HOST_HUB_TOKEN_FILE="$_AUDIT_HUB_TOK_FILE" \
-            node /opt/dsh-web/audit-watch.mjs >/tmp/audit-watch.log 2>&1
+            node /opt/dsh-web/audit-watch.mjs >>/tmp/audit-watch.log 2>&1
     ) &
     (
         sleep "$_SIDECAR_DEFER_SEC"
         env -u JUPYTERHUB_API_TOKEN DSH_BROWSER_HUB_TOKEN_FILE="$_BROWSER_HUB_TOK_FILE" \
-            node /opt/dsh-web/browser-gate.mjs >/tmp/dsh-browser-gate.log 2>&1
+            node /opt/dsh-web/browser-gate.mjs >>/tmp/dsh-browser-gate.log 2>&1
     ) &
     (
         sleep 15
         rm -f "$_AUDIT_HUB_TOK_FILE" "$_BROWSER_HUB_TOK_FILE" 2>/dev/null || true
     ) &
+    (
+        env -u JUPYTERHUB_API_TOKEN /bin/bash -c '
+            max_b="${1:-20971520}"
+            interval="${2:-300}"
+            while sleep "$interval"; do
+                for lf in /tmp/dsh.log /tmp/audit-watch.log /tmp/dsh-browser-gate.log; do
+                    [ -f "$lf" ] || continue
+                    sz="$(wc -c < "$lf" 2>/dev/null || echo 0)"
+                    if [ "${sz:-0}" -gt "$max_b" ]; then
+                        tail -c 524288 "$lf" > "${lf}.1" 2>/dev/null || true
+                        : > "$lf" 2>/dev/null || true
+                    fi
+                done
+            done
+        ' _ "$_LOG_MAX_BYTES" "$_LOG_CHECK_INTERVAL_SEC" >/dev/null 2>&1 &
+    )
 )
 
 _BOOT_TOTAL_MS="$(( _T_SP_MS - DSH_BOOT_T0_MS ))"

@@ -37,10 +37,83 @@ _VENDOR_SCALAR_GZ = Path(__file__).resolve().parent / "vendor" / "scalar-api-ref
 _CHROME88_COMPAT_SHIM = """<script>
 (function(){
   if(typeof globalThis==='undefined'){window.globalThis=window;}
+  var def=function(obj,k,fn){try{Object.defineProperty(obj,k,{value:fn,writable:true,configurable:true,enumerable:false});}catch(e){obj[k]=fn;}};
   if(!Object.hasOwn){Object.hasOwn=function(o,k){return Object.prototype.hasOwnProperty.call(Object(o),k);};}
-  if(!Array.prototype.at){Array.prototype.at=function(n){n=Math.trunc(n)||0;if(n<0)n+=this.length;return(n<0||n>=this.length)?undefined:this[n];};}
-  if(!String.prototype.at){String.prototype.at=function(n){n=Math.trunc(n)||0;if(n<0)n+=this.length;return(n<0||n>=this.length)?undefined:String(this).charAt(n);};}
-  if(!String.prototype.replaceAll){String.prototype.replaceAll=function(s,r){return s instanceof RegExp?this.replace(s,r):this.split(String(s)).join(String(r));};}
+  if(!Array.prototype.at){def(Array.prototype,'at',function(n){n=Math.trunc(n)||0;if(n<0)n+=this.length;return(n<0||n>=this.length)?undefined:this[n];});}
+  if(!Array.prototype.findLast){
+    def(Array.prototype,'findLast',function(fn,thisArg){
+      if(typeof fn!=='function')throw new TypeError('Predicate must be a function');
+      var o=Object(this),len=o.length>>>0;
+      for(var i=len-1;i>=0;i--){var v=o[i];if(fn.call(thisArg,v,i,o))return v;}
+      return undefined;
+    });
+  }
+  if(!Array.prototype.findLastIndex){
+    def(Array.prototype,'findLastIndex',function(fn,thisArg){
+      if(typeof fn!=='function')throw new TypeError('Predicate must be a function');
+      var o=Object(this),len=o.length>>>0;
+      for(var i=len-1;i>=0;i--){if(fn.call(thisArg,o[i],i,o))return i;}
+      return -1;
+    });
+  }
+  if(!Array.prototype.toSorted){
+    def(Array.prototype,'toSorted',function(cmp){
+      if(cmp!==undefined&&typeof cmp!=='function')throw new TypeError('Compare function must be a function');
+      var a=Array.prototype.slice.call(this);
+      return cmp?a.sort(cmp):a.sort();
+    });
+  }
+  if(!Array.prototype.toReversed){
+    def(Array.prototype,'toReversed',function(){return Array.prototype.slice.call(this).reverse();});
+  }
+  if(!String.prototype.at){def(String.prototype,'at',function(n){n=Math.trunc(n)||0;if(n<0)n+=this.length;return(n<0||n>=this.length)?undefined:String(this).charAt(n);});}
+  if(!String.prototype.replaceAll){def(String.prototype,'replaceAll',function(s,r){return s instanceof RegExp?this.replace(s,r):this.split(String(s)).join(String(r));});}
+  if(typeof Promise==='function'&&typeof Promise.withResolvers!=='function'){
+    Promise.withResolvers=function(){var res,rej,p=new this(function(a,b){res=a;rej=b;});return{promise:p,resolve:res,reject:rej};};
+  }
+  if(typeof URL==='function'&&typeof URL.canParse!=='function'){
+    URL.canParse=function(u,b){try{arguments.length>1&&b!==undefined?new URL(u,b):new URL(u);return true;}catch(e){return false;}};
+  }
+  if(typeof AbortSignal==='function'&&typeof AbortController==='function'){
+    var mkErr=function(n,m){try{if(typeof DOMException==='function')return new DOMException(m,n);}catch(e){}var e=new Error(m);e.name=n;return e;};
+    if(AbortSignal.prototype&&!('reason' in AbortSignal.prototype)){
+      var rm=typeof WeakMap==='function'?new WeakMap():null;
+      var oa=AbortController.prototype.abort;
+      AbortController.prototype.abort=function(r){
+        if(this&&this.signal&&!this.signal.aborted&&rm){rm.set(this.signal,arguments.length>0&&r!==undefined?r:mkErr('AbortError','The operation was aborted.'));}
+        return oa.apply(this,arguments);
+      };
+      try{Object.defineProperty(AbortSignal.prototype,'reason',{configurable:true,enumerable:true,get:function(){if(!this||!this.aborted)return undefined;return rm&&rm.has(this)?rm.get(this):mkErr('AbortError','The operation was aborted.');}});}catch(e){}
+    }
+    if(typeof AbortSignal.timeout!=='function'){
+      AbortSignal.timeout=function(ms){
+        var d=Number(ms);if(isNaN(d)||d<0||!isFinite(d))throw new TypeError('Invalid timeout');
+        var c=new AbortController();
+        setTimeout(function(){c.abort(mkErr('TimeoutError','The operation timed out.'));},d);
+        return c.signal;
+      };
+    }
+    if(typeof AbortSignal.any!=='function'){
+      AbortSignal.any=function(sigs){
+        if(sigs==null||typeof Symbol!=='function'||typeof sigs[Symbol.iterator]!=='function')throw new TypeError('Parameter 1 is not iterable');
+        var arr=Array.from(sigs),c=new AbortController(),seen=[],binds=[];
+        for(var i=0;i<arr.length;i++){
+          var s=arr[i];
+          if(!s||typeof s!=='object'||!('aborted' in s)||typeof s.addEventListener!=='function')throw new TypeError('Member is not an AbortSignal');
+          if(s.aborted){c.abort('reason' in s&&s.reason!==undefined?s.reason:mkErr('AbortError','The operation was aborted.'));return c.signal;}
+          if(seen.indexOf(s)===-1)seen.push(s);
+        }
+        var clean=function(){for(var k=0;k<binds.length;k++){try{binds[k].s.removeEventListener('abort',binds[k].f);}catch(e){}}binds.length=0;};
+        for(var j=0;j<seen.length;j++){
+          (function(src){
+            var fn=function(){clean();if(!c.signal.aborted)c.abort('reason' in src&&src.reason!==undefined?src.reason:mkErr('AbortError','The operation was aborted.'));};
+            binds.push({s:src,f:fn});src.addEventListener('abort',fn,{once:true});
+          })(seen[j]);
+        }
+        return c.signal;
+      };
+    }
+  }
   if(typeof structuredClone!=='function'){window.structuredClone=function(v){return v===undefined?undefined:JSON.parse(JSON.stringify(v));};}
   if(window.crypto&&typeof window.crypto.randomUUID!=='function'){
     window.crypto.randomUUID=function(){
@@ -798,7 +871,15 @@ def register_service_center_routes(
             custom_css=(
                 ":root { --scalar-font: 'HarmonyOS Sans SC', 'PingFang SC', 'Microsoft YaHei UI', "
                 "'Microsoft YaHei', system-ui, -apple-system, BlinkMacSystemFont, sans-serif; "
-                "--scalar-color-accent: #006B5B; }\n"
+                "--scalar-color-accent: #006B5B; --full-height: 100vh; }\n"
+                "html, body, #app { min-height: 100vh; min-height: 100dvh; }\n"
+                ".scalar-app, .references-layout { min-height: 100vh; min-height: 100dvh; --full-height: 100vh !important; }\n"
+                ".scalar-app .h-dvh { height: 100vh; height: 100dvh; }\n"
+                ".scalar-app .max-h-dvh { max-height: 100vh; max-height: 100dvh; }\n"
+                "@supports (height: 100dvh) {\n"
+                "  :root { --full-height: 100dvh; }\n"
+                "  .scalar-app, .references-layout { --full-height: 100dvh !important; }\n"
+                "}\n"
                 "@media (max-width: 1366px) {\n"
                 "  :root { --refs-sidebar-width: 236px; --scalar-sidebar-width: 236px; }\n"
                 "  .section-container, .section-accordion-wrapper { padding-left: 28px !important; padding-right: 28px !important; }\n"
@@ -810,7 +891,7 @@ def register_service_center_routes(
                 "  :root { --refs-sidebar-width: 224px; --scalar-sidebar-width: 224px; --scalar-header-height: 0px; --refs-header-height: 0px; }\n"
                 "  .scalar-api-references-standalone-mobile:not(.references-classic) { --scalar-header-height: 0px !important; }\n"
                 "  .references-layout {\n"
-                "    --refs-sidebar-height: calc(100dvh - var(--scalar-custom-header-height, 0px)) !important;\n"
+                "    --refs-sidebar-height: calc(100vh - var(--scalar-custom-header-height, 0px)) !important;\n"
                 "    grid-template-columns: var(--refs-sidebar-width, 224px) minmax(0, 1fr) !important;\n"
                 "    grid-template-rows: var(--scalar-header-height, 0px) repeat(2, auto) !important;\n"
                 "    grid-template-areas: \"header header\" \"navigation rendered\" \"footer footer\" !important;\n"
@@ -819,8 +900,18 @@ def register_service_center_routes(
                 "    display: flex !important;\n"
                 "    position: sticky !important;\n"
                 "    top: var(--refs-header-height, 0px) !important;\n"
-                "    height: var(--refs-sidebar-height, 100dvh) !important;\n"
+                "    height: 100vh !important;\n"
+                "    height: 100dvh !important;\n"
+                "    height: var(--refs-sidebar-height, 100vh) !important;\n"
                 "    width: var(--refs-sidebar-width, 224px) !important;\n"
+                "  }\n"
+                "  @supports (height: 100dvh) {\n"
+                "    .references-layout {\n"
+                "      --refs-sidebar-height: calc(100dvh - var(--scalar-custom-header-height, 0px)) !important;\n"
+                "    }\n"
+                "    .references-layout > .t-doc__sidebar {\n"
+                "      height: var(--refs-sidebar-height, 100dvh) !important;\n"
+                "    }\n"
                 "  }\n"
                 "  .references-layout > .t-doc__header { display: none !important; }\n"
                 "  .references-rendered { position: relative !important; min-width: 0 !important; }\n"
@@ -959,8 +1050,11 @@ def register_service_center_routes(
 <title>在线接口调试台</title>
 {_CHROME88_COMPAT_SHIM}
 <style>
-  html, body {{ margin: 0; padding: 0; height: 100%; font-family: 'HarmonyOS Sans SC', 'PingFang SC', 'Microsoft YaHei UI', system-ui, sans-serif; }}
-  :root {{ --scalar-color-accent: #006B5B; }}
+  html, body {{ margin: 0; padding: 0; height: 100%; min-height: 100vh; min-height: 100dvh; font-family: 'HarmonyOS Sans SC', 'PingFang SC', 'Microsoft YaHei UI', system-ui, sans-serif; }}
+  :root {{ --scalar-color-accent: #006B5B; --full-height: 100vh; }}
+  .scalar-app, .references-layout {{ min-height: 100vh; min-height: 100dvh; --full-height: 100vh !important; }}
+  .scalar-app .h-dvh {{ height: 100vh; height: 100dvh; }}
+  @supports (height: 100dvh) {{ :root {{ --full-height: 100dvh; }} .scalar-app, .references-layout {{ --full-height: 100dvh !important; }} }}
   .references-header, .t-doc__header {{ display: none !important; }}
 </style>
 </head>

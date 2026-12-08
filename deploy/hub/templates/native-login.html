@@ -81,6 +81,26 @@
     color: var(--q-brand); text-decoration: none; font-weight: 500;
   }
   .ca-link:hover { text-decoration: underline; }
+  .http-tip {
+    width: 100%; margin-top: 6px;
+    font-size: 12px; line-height: 1.55; color: var(--q-text-3);
+  }
+  .compat-banner {
+    position: fixed; top: 0; left: 0; right: 0; z-index: 2000;
+    display: none; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 10px 16px;
+    font: 13px/1.55 var(--q-font-sans);
+    background: var(--q-warning-subtle); color: var(--q-warning);
+    border-bottom: 1px solid var(--q-line-strong);
+    box-shadow: var(--q-shadow-pop);
+  }
+  .compat-banner__msg { flex: 1; min-width: 0; }
+  .compat-banner__close {
+    flex-shrink: 0; height: 26px; padding: 0 10px; cursor: pointer;
+    border: 1px solid var(--q-line-strong); border-radius: var(--q-r-sm);
+    background: var(--q-surface-0); color: var(--q-text-1);
+    font: 12px/1 var(--q-font-sans);
+  }
 </style>
 </head>
 <body class="q-root" data-theme="light">
@@ -96,6 +116,10 @@
     } catch (e) {}
   })();
 </script>
+<div id="dsh-browser-compat-banner" class="compat-banner" role="alert" hidden>
+  <span id="dsh-browser-compat-msg" class="compat-banner__msg"></span>
+  <button id="dsh-browser-compat-close" class="compat-banner__close" type="button">关闭</button>
+</div>
 <div class="card" id="login-main">
   <div class="brand">
     <img id="pf-logo" src="/services/platform/ops-assets/brand-logo.png?v=20261207e" width="28" height="28" alt="渝电小信">
@@ -142,8 +166,55 @@
   <div class="foot">
     <span>内网隔离运行环境 · 未获准入账号零实例唤醒</span>
     <a id="pf-ca-link" class="ca-link" href="/services/platform/api/public/root-ca.crt" download="yudian-xiaoxin-root-ca.crt" hidden>下载根证书 (.crt)</a>
+    <div id="pf-http-tip" class="http-tip" hidden>提示：当前为 HTTP 访问，日常对话与上传音频文件均可正常使用；如需使用浏览器实时麦克风录音，请改用 HTTPS 地址并安装平台根证书。</div>
   </div>
 </div>
+<script id="dsh-browser-selfcheck">
+  (function () {
+    try {
+      var ua = (navigator && navigator.userAgent) ? String(navigator.userAgent) : '';
+      var isIE = /MSIE\s|Trident\//i.test(ua) || typeof document.documentMode === 'number';
+      var cm = ua.match(/(?:Chrom(?:e|ium)|Edg|CriOS)\/(\d+)/i);
+      var ver = cm ? parseInt(cm[1], 10) : 0;
+      var detected = '';
+      if (isIE) {
+        var ieM = ua.match(/(?:MSIE\s|rv:)(\d+(?:\.\d+)?)/i);
+        detected = ieM ? ('IE ' + ieM[1] + ' / 兼容模式') : 'IE / 兼容模式';
+      } else if (ver > 0 && ver < 89) {
+        detected = 'Chromium ' + ver;
+      }
+      if (detected) {
+        var bar = document.getElementById('dsh-browser-compat-banner');
+        var msg = document.getElementById('dsh-browser-compat-msg');
+        var closeBtn = document.getElementById('dsh-browser-compat-close');
+        if (bar && msg) {
+          msg.textContent = '当前识别内核：' + detected + '。检测到当前浏览器内核偏旧（如 IE/兼容模式或 Chromium < 89），建议切换极速模式或使用 Chrome / Edge 100+（Win7 推荐 Chrome 109 / Edge 109 离线版，信创推荐奇安信/360 极速内核）。';
+          bar.hidden = false;
+          bar.removeAttribute('hidden');
+          bar.style.display = 'flex';
+          if (closeBtn) {
+            closeBtn.onclick = function () {
+              bar.style.display = 'none';
+              bar.hidden = true;
+            };
+          }
+        }
+      }
+      var loc = window.location || {};
+      var proto = loc.protocol ? String(loc.protocol).toLowerCase() : '';
+      var host = loc.hostname ? String(loc.hostname).toLowerCase() : '';
+      var isLocal = host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
+      if (proto === 'http:' && !isLocal) {
+        var tip = document.getElementById('pf-http-tip');
+        if (tip) {
+          tip.hidden = false;
+          tip.removeAttribute('hidden');
+          tip.style.display = 'block';
+        }
+      }
+    } catch (e) {}
+  })();
+</script>
 <script>
   (function () {
     var btn = document.getElementById('eye');

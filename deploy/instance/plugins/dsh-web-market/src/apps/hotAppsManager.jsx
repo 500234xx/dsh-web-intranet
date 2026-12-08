@@ -557,19 +557,44 @@ function syncSidebarDataPanelAttributes(ctx, revokedStaticIds, knownStaticTitles
     labelToId.set(label, pid);
   }
 
+  const revokedLabels = new Set();
+  for (const [label, mappedPid] of labelToId.entries()) {
+    if (revokedStaticIds.has(mappedPid)) {
+      revokedLabels.add(label);
+    }
+  }
+
   document.querySelectorAll('aside button[aria-label], nav button[aria-label]').forEach((btn) => {
     const aria = btn.getAttribute('aria-label') || '';
     const pid = labelToId.get(aria);
-    if (!pid) return;
     const rowWrap = btn.parentElement;
-    if (rowWrap && rowWrap.tagName === 'DIV') {
+    if (!rowWrap || rowWrap.tagName !== 'DIV') return;
+    if (pid && rowWrap.getAttribute('data-panel-id') !== pid) {
       rowWrap.setAttribute('data-panel-id', pid);
+    }
+    const isRevoked = Boolean(
+      (pid && revokedStaticIds.has(pid)) || (aria && revokedLabels.has(aria)),
+    );
+    if (isRevoked) {
+      if (rowWrap.getAttribute('data-dsh-hidden-nav') !== '1') {
+        rowWrap.setAttribute('data-dsh-hidden-nav', '1');
+      }
+    } else if (rowWrap.hasAttribute('data-dsh-hidden-nav')) {
+      rowWrap.removeAttribute('data-dsh-hidden-nav');
     }
   });
 
+  if (revokedStaticIds.size === 0) {
+    document
+      .querySelectorAll('aside div[data-dsh-hidden-nav="1"], nav div[data-dsh-hidden-nav="1"]')
+      .forEach((el) => {
+        el.removeAttribute('data-dsh-hidden-nav');
+      });
+  }
+
   let styleEl = document.getElementById('dsh-revoked-apps-css');
   if (revokedStaticIds.size === 0) {
-    if (styleEl) styleEl.textContent = '';
+    if (styleEl && styleEl.textContent) styleEl.textContent = '';
     return;
   }
   if (!styleEl) {
@@ -578,7 +603,7 @@ function syncSidebarDataPanelAttributes(ctx, revokedStaticIds, knownStaticTitles
     document.head.appendChild(styleEl);
   }
 
-  const rules = [];
+  const rules = ['[data-dsh-hidden-nav="1"] { display: none !important; }'];
   for (const pid of revokedStaticIds) {
     const safePid = pid.replace(/["\\]/g, '\\$&');
     rules.push(`[data-panel-id="${safePid}"] { display: none !important; }`);
@@ -586,12 +611,18 @@ function syncSidebarDataPanelAttributes(ctx, revokedStaticIds, knownStaticTitles
       if (mappedPid === pid) {
         const safeLabel = label.replace(/["\\]/g, '\\$&');
         rules.push(
-          `aside div:has(> button[aria-label="${safeLabel}"]), nav div:has(> button[aria-label="${safeLabel}"]) { display: none !important; }`,
+          `aside div:has(> button[aria-label="${safeLabel}"]) { display: none !important; }`,
+        );
+        rules.push(
+          `nav div:has(> button[aria-label="${safeLabel}"]) { display: none !important; }`,
         );
       }
     }
   }
-  styleEl.textContent = rules.join('\n');
+  const nextCss = rules.join('\n');
+  if (styleEl.textContent !== nextCss) {
+    styleEl.textContent = nextCss;
+  }
 }
 
 export function installHotAppsManager(ctx) {
@@ -827,11 +858,22 @@ export function installHotAppsManager(ctx) {
         void reconcileAuthorizedApps(runtimeBus.apps);
       }
     });
-    const offSlots = ctx.slots.subscribe('sidebar.panellist', () => {
-      requestAnimationFrame(() =>
-        syncSidebarDataPanelAttributes(ctx, revokedStaticIds, knownStaticTitles),
-      );
-    });
+    let sidebarSyncRaf = 0;
+    const scheduleSidebarSync = () => {
+      if (sidebarSyncRaf) return;
+      sidebarSyncRaf = requestAnimationFrame(() => {
+        sidebarSyncRaf = 0;
+        syncSidebarDataPanelAttributes(ctx, revokedStaticIds, knownStaticTitles);
+      });
+    };
+    const offSlots = ctx.slots.subscribe('sidebar.panellist', scheduleSidebarSync);
+    let sidebarObserver = null;
+    if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined' && document.body) {
+      sidebarObserver = new MutationObserver(() => {
+        if (revokedStaticIds.size > 0) scheduleSidebarSync();
+      });
+      sidebarObserver.observe(document.body, { childList: true, subtree: true });
+    }
 
     window.addEventListener('focus', onFocus);
     window.addEventListener('dsh:apps-updated', onFocus);
@@ -847,6 +889,8 @@ export function installHotAppsManager(ctx) {
 
     return () => {
       clearInterval(timer);
+      if (sidebarSyncRaf) cancelAnimationFrame(sidebarSyncRaf);
+      if (sidebarObserver) sidebarObserver.disconnect();
       offBus();
       if (typeof offSlots === 'function') offSlots();
       window.removeEventListener('focus', onFocus);

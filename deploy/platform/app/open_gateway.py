@@ -47,6 +47,7 @@ from app.model_orchestrator import (
     apply_tier_request_overrides,
     compute_resource_references,
     evaluate_system_one_route,
+    load_gateway_resilience,
     load_system_one_router_config,
     normalize_auth_mode,
     normalize_model_api_base,
@@ -3670,6 +3671,10 @@ def register_open_gateway_routes(
                 if fallback_tier_id == target_tier:
                     fallback_tier_id = ""
 
+                resilience_cfg = await asyncio.to_thread(load_gateway_resilience, engine)
+                gw_timeout_sec = float(resilience_cfg.get("timeout_sec") or 180)
+                gw_timeout = httpx.Timeout(gw_timeout_sec, connect=min(10.0, gw_timeout_sec))
+
                 is_stream = bool(parsed_req.get("stream", False))
                 gw_base = str(llm_gateway_url_fn() or "http://model-gateway:4000/v1").rstrip("/")
                 if not gw_base.endswith("/v1"):
@@ -3684,27 +3689,43 @@ def register_open_gateway_routes(
                 extra_resp_hdrs = {"X-DSH-Upgraded-Model": upgraded_target} if upgraded_target else {}
                 if is_stream:
                     async def _llm_sse_stream():
+                        sent_any = False
                         try:
-                            async with cli.stream("POST", target_url, content=send_bytes, headers=up_headers) as sresp:
+                            async with cli.stream("POST", target_url, content=send_bytes, headers=up_headers, timeout=gw_timeout) as sresp:
                                 if sresp.status_code == 400 and injected_effort:
                                     retry_req = {k: v for k, v in parsed_req.items() if k != "reasoning_effort"}
                                     retry_bytes = json.dumps(retry_req, ensure_ascii=False).encode("utf-8")
-                                    async with cli.stream("POST", target_url, content=retry_bytes, headers=up_headers) as rresp:
+                                    async with cli.stream("POST", target_url, content=retry_bytes, headers=up_headers, timeout=gw_timeout) as rresp:
                                         async for chunk in rresp.aiter_bytes():
+                                            sent_any = True
                                             yield chunk
                                     return
                                 if sresp.status_code in (502, 503, 504) and fallback_tier_id:
                                     fb_bytes = json.dumps(
                                         {**parsed_req, "model": fallback_tier_id}, ensure_ascii=False
                                     ).encode("utf-8")
-                                    async with cli.stream("POST", target_url, content=fb_bytes, headers=up_headers) as fb_resp:
+                                    async with cli.stream("POST", target_url, content=fb_bytes, headers=up_headers, timeout=gw_timeout) as fb_resp:
                                         async for chunk in fb_resp.aiter_bytes():
+                                            sent_any = True
                                             yield chunk
                                     return
                                 async for chunk in sresp.aiter_bytes():
+                                    sent_any = True
                                     yield chunk
                         except httpx.HTTPError as exc:
-                            err_chunk = json.dumps({"error": {"message": f"模型网关连接失败: {exc}"}}, ensure_ascii=False)
+                            err_detail: Exception = exc
+                            if fallback_tier_id and not sent_any:
+                                fb_bytes = json.dumps(
+                                    {**parsed_req, "model": fallback_tier_id}, ensure_ascii=False
+                                ).encode("utf-8")
+                                try:
+                                    async with cli.stream("POST", target_url, content=fb_bytes, headers=up_headers, timeout=gw_timeout) as fb_resp:
+                                        async for chunk in fb_resp.aiter_bytes():
+                                            yield chunk
+                                    return
+                                except httpx.HTTPError as fb_exc:
+                                    err_detail = fb_exc
+                            err_chunk = json.dumps({"error": {"message": f"模型网关连接失败: {err_detail}"}}, ensure_ascii=False)
                             yield f"data: {err_chunk}\n\ndata: [DONE]\n\n".encode("utf-8")
 
                     _record_open_audit(caller, "llm", "chat/completions:stream")
@@ -3714,22 +3735,34 @@ def register_open_gateway_routes(
                         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", **extra_resp_hdrs},
                     )
                 try:
-                    resp = await cli.post(target_url, content=send_bytes, headers=up_headers)
+                    resp = await cli.post(target_url, content=send_bytes, headers=up_headers, timeout=gw_timeout)
                     if resp.status_code == 400 and injected_effort:
                         retry_req = {k: v for k, v in parsed_req.items() if k != "reasoning_effort"}
                         retry_bytes = json.dumps(retry_req, ensure_ascii=False).encode("utf-8")
-                        resp = await cli.post(target_url, content=retry_bytes, headers=up_headers)
+                        resp = await cli.post(target_url, content=retry_bytes, headers=up_headers, timeout=gw_timeout)
                     if resp.status_code in (502, 503, 504) and fallback_tier_id:
                         fb_bytes = json.dumps({**parsed_req, "model": fallback_tier_id}, ensure_ascii=False).encode(
                             "utf-8"
                         )
-                        fb_resp = await cli.post(target_url, content=fb_bytes, headers=up_headers)
+                        fb_resp = await cli.post(target_url, content=fb_bytes, headers=up_headers, timeout=gw_timeout)
                         if fb_resp.status_code < 500:
                             resp = fb_resp
                             extra_resp_hdrs["X-DSH-Fallback-Model"] = fallback_tier_id
                 except httpx.HTTPError as exc:
-                    _record_open_audit(caller, "llm", "chat/completions", ok=False)
-                    return JSONResponse({"error": f"连接逻辑模型网关失败：{exc}"}, status_code=502)
+                    if fallback_tier_id:
+                        fb_bytes = json.dumps({**parsed_req, "model": fallback_tier_id}, ensure_ascii=False).encode(
+                            "utf-8"
+                        )
+                        try:
+                            fb_resp = await cli.post(target_url, content=fb_bytes, headers=up_headers, timeout=gw_timeout)
+                            resp = fb_resp
+                            extra_resp_hdrs["X-DSH-Fallback-Model"] = fallback_tier_id
+                        except httpx.HTTPError as fb_exc:
+                            _record_open_audit(caller, "llm", "chat/completions", ok=False)
+                            return JSONResponse({"error": f"连接逻辑模型网关失败：{fb_exc}"}, status_code=502)
+                    else:
+                        _record_open_audit(caller, "llm", "chat/completions", ok=False)
+                        return JSONResponse({"error": f"连接逻辑模型网关失败：{exc}"}, status_code=502)
                 _record_open_audit(caller, "llm", "chat/completions", ok=resp.status_code < 400)
                 return Response(
                     content=resp.content,

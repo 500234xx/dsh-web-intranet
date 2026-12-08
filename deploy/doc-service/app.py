@@ -16,7 +16,10 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from collections import OrderedDict
+from contextlib import asynccontextmanager
 import csv
+import hashlib
 import hmac
 import html as _html
 import io
@@ -27,6 +30,8 @@ import shutil
 import signal
 import subprocess
 import tempfile
+import threading
+import time
 import urllib.parse
 import zipfile
 
@@ -39,10 +44,154 @@ MAX_FILE_MB = max(1, int(os.environ.get("DSH_DOC_MAX_FILE_MB", "100")))
 MAX_FILE_BYTES = MAX_FILE_MB * 1024 * 1024
 MAX_EXTRACT_BYTES = max(1024 * 1024, int(os.environ.get("DSH_DOC_MAX_EXTRACT_BYTES", str(200 * 1024 * 1024))))
 CMD_TIMEOUT_SEC = max(10, int(os.environ.get("DSH_DOC_TIMEOUT_SEC", "90")))
+QUEUE_TIMEOUT_SEC = max(0.05, float(os.environ.get("DSH_DOC_QUEUE_TIMEOUT_SEC", "60") or 60))
+CACHE_MAX_ENTRIES = max(0, int(os.environ.get("DSH_DOC_CACHE_MAX_ENTRIES", "64") or 64))
+CACHE_MAX_BYTES = max(1024 * 1024, int(os.environ.get("DSH_DOC_CACHE_MAX_BYTES", str(256 * 1024 * 1024))))
+CACHE_MAX_ITEM_BYTES = max(1024 * 1024, int(os.environ.get("DSH_DOC_CACHE_MAX_ITEM_BYTES", str(32 * 1024 * 1024))))
+TMP_ORPHAN_AGE_SEC = max(60.0, float(os.environ.get("DSH_DOC_TMP_MAX_AGE_SEC", "3600") or 3600))
+
+
+def _resolve_java_xmx() -> str:
+    raw = (os.environ.get("DSH_DOC_JAVA_XMX") or "1536m").strip()
+    if re.fullmatch(r"\d+[kKmMgG]", raw):
+        return raw
+    return "1536m"
+
+
+JAVA_XMX = _resolve_java_xmx()
 
 _SEMAPHORE = asyncio.Semaphore(MAX_CONCURRENCY)
 _INFLIGHT = 0
 _OPTIONAL_FILE = File(default=None)
+_CACHE_LOCK = threading.Lock()
+_RESULT_CACHE: OrderedDict[tuple, tuple[object, int]] = OrderedDict()
+_CACHE_TOTAL_BYTES = 0
+
+
+def _effective_cache_max_entries() -> int:
+    raw = os.environ.get("DSH_DOC_CACHE_MAX_ENTRIES")
+    if raw is not None and str(raw).strip() != "":
+        try:
+            return max(0, int(str(raw).strip()))
+        except ValueError:
+            return CACHE_MAX_ENTRIES
+    return CACHE_MAX_ENTRIES
+
+
+def _effective_queue_timeout_sec() -> float:
+    raw = os.environ.get("DSH_DOC_QUEUE_TIMEOUT_SEC")
+    if raw is not None and str(raw).strip() != "":
+        try:
+            return max(0.05, float(str(raw).strip()))
+        except ValueError:
+            return QUEUE_TIMEOUT_SEC
+    return QUEUE_TIMEOUT_SEC
+
+
+def _cache_get(key: tuple):
+    max_entries = _effective_cache_max_entries()
+    if max_entries <= 0:
+        return None
+    with _CACHE_LOCK:
+        entry = _RESULT_CACHE.get(key)
+        if entry is None:
+            return None
+        _RESULT_CACHE.move_to_end(key)
+        return entry[0]
+
+
+def _cache_put(key: tuple, value: object, approx_bytes: int) -> None:
+    global _CACHE_TOTAL_BYTES
+    max_entries = _effective_cache_max_entries()
+    if max_entries <= 0 or approx_bytes <= 0 or approx_bytes > CACHE_MAX_ITEM_BYTES:
+        return
+    with _CACHE_LOCK:
+        old = _RESULT_CACHE.pop(key, None)
+        if old is not None:
+            _CACHE_TOTAL_BYTES = max(0, _CACHE_TOTAL_BYTES - old[1])
+        while _RESULT_CACHE and (
+            len(_RESULT_CACHE) >= max_entries or (_CACHE_TOTAL_BYTES + approx_bytes) > CACHE_MAX_BYTES
+        ):
+            _, evicted = _RESULT_CACHE.popitem(last=False)
+            _CACHE_TOTAL_BYTES = max(0, _CACHE_TOTAL_BYTES - evicted[1])
+        _RESULT_CACHE[key] = (value, approx_bytes)
+        _CACHE_TOTAL_BYTES += approx_bytes
+
+
+def _cache_clear() -> None:
+    global _CACHE_TOTAL_BYTES
+    with _CACHE_LOCK:
+        _RESULT_CACHE.clear()
+        _CACHE_TOTAL_BYTES = 0
+
+
+def _cleanup_orphaned_tempdirs(tmp_root: Path | None = None, *, min_age_sec: float = 0.0) -> int:
+    """清扫异常中断残留的 /tmp/dsh-docsvc-* 临时目录（启动时全清，运行期定期清理超龄目录）。"""
+    root = tmp_root if tmp_root is not None else Path(tempfile.gettempdir())
+    if not root.is_dir():
+        return 0
+    now = time.time()
+    removed = 0
+    try:
+        entries = list(root.iterdir())
+    except OSError:
+        return 0
+    for entry in entries:
+        if not entry.name.startswith("dsh-docsvc-"):
+            continue
+        try:
+            if not entry.is_dir() or entry.is_symlink():
+                continue
+            if min_age_sec > 0.0:
+                age = now - entry.stat().st_mtime
+                if age < min_age_sec:
+                    continue
+            shutil.rmtree(entry, ignore_errors=True)
+            removed += 1
+        except OSError:
+            continue
+    return removed
+
+
+async def _acquire_doc_slot() -> bool:
+    try:
+        await asyncio.wait_for(_SEMAPHORE.acquire(), timeout=_effective_queue_timeout_sec())
+        return True
+    except asyncio.TimeoutError:
+        return False
+
+
+def _busy_response() -> JSONResponse:
+    return JSONResponse(
+        {"error": "公共文档服务当前并发繁忙，排队等待超时，请稍后重试"},
+        status_code=503,
+    )
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    await asyncio.to_thread(_cleanup_orphaned_tempdirs, None, min_age_sec=0.0)
+    stop_evt = asyncio.Event()
+
+    async def _periodic_sweeper() -> None:
+        while not stop_evt.is_set():
+            try:
+                await asyncio.wait_for(stop_evt.wait(), timeout=1800.0)
+                break
+            except asyncio.TimeoutError:
+                await asyncio.to_thread(_cleanup_orphaned_tempdirs, None, min_age_sec=TMP_ORPHAN_AGE_SEC)
+
+    sweeper_task = asyncio.create_task(_periodic_sweeper())
+    try:
+        yield
+    finally:
+        stop_evt.set()
+        sweeper_task.cancel()
+        try:
+            await sweeper_task
+        except asyncio.CancelledError:
+            pass
+
 
 CONVERT_TARGETS = {"pdf", "docx", "xlsx", "pptx", "png_pages"}
 DIRECT_SOFFICE_EXTS = {
@@ -71,7 +220,7 @@ MIME_MAP = {
     "zip": "application/zip",
 }
 
-app = FastAPI(title="dsh-web-doc-service", docs_url=None, redoc_url=None)
+app = FastAPI(title="dsh-web-doc-service", docs_url=None, redoc_url=None, lifespan=_lifespan)
 
 
 def _resolve_bin(rel_runtime: str, fallback_names: tuple[str, ...]) -> str:
@@ -278,7 +427,7 @@ def _invoke_ofdrw_renderer(ofd_path: Path, out_dir: Path, max_pages: int = 200) 
     if not jar_path:
         raise FileNotFoundError("当前文档服务未找到 ofdrw-renderer.jar（/opt/dsh-runtime/ofdrw-renderer.jar）")
     out_dir.mkdir(parents=True, exist_ok=True)
-    cmd = [java_bin, "-Djava.awt.headless=true"]
+    cmd = [java_bin, f"-Xmx{_resolve_java_xmx()}", "-Djava.awt.headless=true"]
     font_home = _prepare_ofdrw_font_home()
     if font_home:
         cmd.append(f"-Duser.home={font_home}")
@@ -1188,6 +1337,10 @@ async def healthz():
         "inflight": _INFLIGHT,
         "max_concurrency": MAX_CONCURRENCY,
         "max_file_mb": MAX_FILE_MB,
+        "java_xmx": _resolve_java_xmx(),
+        "queue_timeout_sec": _effective_queue_timeout_sec(),
+        "cache_entries": len(_RESULT_CACHE),
+        "cache_max_entries": _effective_cache_max_entries(),
         "capabilities": ["convert", "extract", "archive_list", "archive_extract"],
         "runtimes": {
             "soffice": bool(_resolve_bin("office/program/soffice", ("soffice", "libreoffice"))),
@@ -1196,6 +1349,47 @@ async def healthz():
             "ofd_renderer": bool(_resolve_bin("java/bin/java", ("java",)) and _resolve_ofd_renderer_jar()),
         },
     }
+
+
+def _format_png_pages_response(fname: str, mode: str, total_pages: int, page_items: list[dict]):
+    if mode == "binary":
+        zbuf = io.BytesIO()
+        with zipfile.ZipFile(zbuf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for item in page_items:
+                zf.writestr(f"page-{item['page']:04d}.png", base64.b64decode(item["content_base64"]))
+        out_zip = zbuf.getvalue()
+        stem = Path(fname).stem or "pages"
+        quoted = urllib.parse.quote(f"{stem}-pages.zip")
+        return Response(
+            content=out_zip,
+            media_type="application/zip",
+            headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quoted}"},
+        )
+    return {
+        "ok": True,
+        "source_filename": fname,
+        "target_format": "png_pages",
+        "page_count": total_pages,
+        "pages": [dict(p) for p in page_items],
+    }
+
+
+def _format_convert_file_response(fname: str, fmt: str, mode: str, out_bytes: bytes, mime: str):
+    out_name = f"{Path(fname).stem or 'converted'}.{fmt}"
+    if mode == "json":
+        return {
+            "ok": True,
+            "filename": out_name,
+            "mime": mime,
+            "size_bytes": len(out_bytes),
+            "content_base64": base64.b64encode(out_bytes).decode("ascii"),
+        }
+    quoted = urllib.parse.quote(out_name)
+    return Response(
+        content=out_bytes,
+        media_type=mime,
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quoted}"},
+    )
 
 
 @app.post("/v1/convert")
@@ -1230,11 +1424,27 @@ async def v1_convert(
     if not raw_bytes:
         return JSONResponse({"error": "上传文件内容为空"}, status_code=400)
 
-    async with _SEMAPHORE:
+    src_ext = Path(fname).suffix.lower()
+    content_sha = hashlib.sha256(raw_bytes).hexdigest()
+    if fmt == "png_pages":
+        cache_key = ("convert_png_pages", content_sha, src_ext, dpi_val, pages_val)
+        cached_png = _cache_get(cache_key)
+        if cached_png is not None:
+            total_pages, page_items = cached_png
+            return _format_png_pages_response(fname, mode, total_pages, page_items)
+    else:
+        cache_key = ("convert_file", content_sha, src_ext, fmt, pages_val)
+        cached_file = _cache_get(cache_key)
+        if cached_file is not None:
+            out_bytes, mime = cached_file
+            return _format_convert_file_response(fname, fmt, mode, out_bytes, mime)
+
+    if not await _acquire_doc_slot():
+        return _busy_response()
+    try:
         _INFLIGHT += 1
         tmp_dir = Path(tempfile.mkdtemp(prefix="dsh-docsvc-conv-"))
         try:
-            src_ext = Path(fname).suffix.lower()
             if fmt == "png_pages":
                 if src_ext == ".ofd":
                     bundle = await asyncio.to_thread(_render_ofd_bundle, raw_bytes, tmp_dir, 200)
@@ -1271,26 +1481,9 @@ async def v1_convert(
                     total_pages, page_items = await asyncio.to_thread(
                         _render_pdf_pages_png, pdf_bytes, dpi_val, pages_val, tmp_dir
                     )
-                if mode == "binary":
-                    zbuf = io.BytesIO()
-                    with zipfile.ZipFile(zbuf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-                        for item in page_items:
-                            zf.writestr(f"page-{item['page']:04d}.png", base64.b64decode(item["content_base64"]))
-                    out_zip = zbuf.getvalue()
-                    stem = Path(fname).stem or "pages"
-                    quoted = urllib.parse.quote(f"{stem}-pages.zip")
-                    return Response(
-                        content=out_zip,
-                        media_type="application/zip",
-                        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quoted}"},
-                    )
-                return {
-                    "ok": True,
-                    "source_filename": fname,
-                    "target_format": "png_pages",
-                    "page_count": total_pages,
-                    "pages": page_items,
-                }
+                approx_sz = sum(len(str(it.get("content_base64") or "")) for it in page_items) + 256
+                _cache_put(cache_key, (total_pages, [dict(it) for it in page_items]), approx_sz)
+                return _format_png_pages_response(fname, mode, total_pages, page_items)
 
             if src_ext == ".ofd":
                 if fmt != "pdf":
@@ -1308,22 +1501,9 @@ async def v1_convert(
                 out_path = await asyncio.to_thread(_soffice_convert, src_file, fmt, tmp_dir)
                 out_bytes = out_path.read_bytes()
 
-            out_name = f"{Path(fname).stem or 'converted'}.{fmt}"
             mime = MIME_MAP.get(fmt, "application/octet-stream")
-            if mode == "json":
-                return {
-                    "ok": True,
-                    "filename": out_name,
-                    "mime": mime,
-                    "size_bytes": len(out_bytes),
-                    "content_base64": base64.b64encode(out_bytes).decode("ascii"),
-                }
-            quoted = urllib.parse.quote(out_name)
-            return Response(
-                content=out_bytes,
-                media_type=mime,
-                headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quoted}"},
-            )
+            _cache_put(cache_key, (out_bytes, mime), len(out_bytes) + 64)
+            return _format_convert_file_response(fname, fmt, mode, out_bytes, mime)
         except ValueError as exc:
             return JSONResponse({"error": str(exc)}, status_code=422)
         except TimeoutError as exc:
@@ -1337,6 +1517,8 @@ async def v1_convert(
         finally:
             _INFLIGHT -= 1
             shutil.rmtree(tmp_dir, ignore_errors=True)
+    finally:
+        _SEMAPHORE.release()
 
 
 @app.post("/v1/extract")
@@ -1359,22 +1541,33 @@ async def v1_extract(
 
     inc_chunks = bool(jbody.get("include_chunks", include_chunks))
     max_pg = max(1, min(2000, int(jbody.get("max_pages") or max_pages or 500)))
+    src_ext = Path(fname).suffix.lower()
+    cache_key = ("extract", hashlib.sha256(raw_bytes).hexdigest(), src_ext, max_pg, inc_chunks)
+    cached_ext = _cache_get(cache_key)
+    if cached_ext is not None:
+        return {"ok": True, "filename": fname, **cached_ext}
 
-    async with _SEMAPHORE:
+    if not await _acquire_doc_slot():
+        return _busy_response()
+    try:
         _INFLIGHT += 1
         tmp_dir = Path(tempfile.mkdtemp(prefix="dsh-docsvc-ext-"))
         try:
             res = await asyncio.to_thread(_extract_structured, fname, raw_bytes, tmp_dir, max_pg)
-            out = {
-                "ok": True,
-                "filename": fname,
+            payload_core = {
                 "page_count": res["page_count"],
                 "markdown": res["markdown"],
                 "tables": res["tables"],
             }
             if inc_chunks:
-                out["chunks"] = _split_chunks(res["markdown"])
-            return out
+                payload_core["chunks"] = _split_chunks(res["markdown"])
+            approx_sz = len(str(payload_core["markdown"]).encode("utf-8")) + len(str(payload_core["tables"]).encode("utf-8")) + 256
+            _cache_put(cache_key, payload_core, approx_sz)
+            return {
+                "ok": True,
+                "filename": fname,
+                **payload_core,
+            }
         except ValueError as exc:
             return JSONResponse({"error": str(exc)}, status_code=422)
         except TimeoutError as exc:
@@ -1386,6 +1579,8 @@ async def v1_extract(
         finally:
             _INFLIGHT -= 1
             shutil.rmtree(tmp_dir, ignore_errors=True)
+    finally:
+        _SEMAPHORE.release()
 
 
 @app.post("/v1/archive/list")
@@ -1404,7 +1599,9 @@ async def v1_archive_list(
     except Exception as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
 
-    async with _SEMAPHORE:
+    if not await _acquire_doc_slot():
+        return _busy_response()
+    try:
         _INFLIGHT += 1
         tmp_dir = Path(tempfile.mkdtemp(prefix="dsh-docsvc-arclist-"))
         try:
@@ -1426,6 +1623,8 @@ async def v1_archive_list(
         finally:
             _INFLIGHT -= 1
             shutil.rmtree(tmp_dir, ignore_errors=True)
+    finally:
+        _SEMAPHORE.release()
 
 
 @app.post("/v1/archive/extract")
@@ -1453,7 +1652,9 @@ async def v1_archive_extract(
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
 
-    async with _SEMAPHORE:
+    if not await _acquire_doc_slot():
+        return _busy_response()
+    try:
         _INFLIGHT += 1
         tmp_dir = Path(tempfile.mkdtemp(prefix="dsh-docsvc-arcext-"))
         try:
@@ -1488,3 +1689,5 @@ async def v1_archive_extract(
         finally:
             _INFLIGHT -= 1
             shutil.rmtree(tmp_dir, ignore_errors=True)
+    finally:
+        _SEMAPHORE.release()

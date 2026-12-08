@@ -4,6 +4,13 @@ services:
   # 虚拟密钥与路由热切换落库 PostgreSQL，仅挂内网隔离段
   litellm-db:
     image: postgres:16-alpine
+    command:
+      - postgres
+      - "-c"
+      - "max_connections=${DSH_LITELLM_PG_MAX_CONNECTIONS:-150}"
+      - "-c"
+      - "shared_buffers=${DSH_LITELLM_PG_SHARED_BUFFERS:-256MB}"
+    mem_limit: ${DSH_LITELLM_PG_MEM_LIMIT:-1g}
     environment:
       POSTGRES_USER: litellm
       POSTGRES_PASSWORD: ${LITELLM_DB_PASSWORD}
@@ -18,11 +25,17 @@ services:
     networks:
       - internal
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
 
   # 唯一透明模型路由池网关：唯一持有真实上游模型密钥与自定义鉴权 Header 的服务（宿主机高端口默认 32104）
   model-gateway:
     build: ../../model-gateway
     image: dsh-web-model-gateway:local
+    mem_limit: ${DSH_MODEL_GATEWAY_MEM_LIMIT:-2g}
     environment:
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
       LLM_UPSTREAM_BASE_URL: ${LLM_UPSTREAM_BASE_URL}
@@ -33,6 +46,10 @@ services:
       STORE_MODEL_IN_DB: "True"
       LITELLM_DB_PASSWORD: ${LITELLM_DB_PASSWORD}
       LITELLM_DB_DSN: postgresql://litellm@litellm-db:5432/litellm
+      LITELLM_NUM_WORKERS: ${LITELLM_NUM_WORKERS:-2}
+      LITELLM_REQUEST_TIMEOUT: ${LITELLM_REQUEST_TIMEOUT:-180}
+      LITELLM_STREAM_TIMEOUT: ${LITELLM_STREAM_TIMEOUT:-180}
+      LITELLM_ROUTING_STRATEGY: ${LITELLM_ROUTING_STRATEGY:-simple-shuffle}
     ports:
       - "${DSH_LLM_GATEWAY_BIND:-127.0.0.1}:${DSH_LLM_GATEWAY_PORT:-32104}:4000"
     healthcheck:
@@ -47,6 +64,11 @@ services:
       litellm-db:
         condition: service_healthy
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
 
   # 开发与端到端测试假模型：profile 隔离，正式部署不启动
   mock-llm:

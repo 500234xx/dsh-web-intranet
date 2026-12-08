@@ -689,7 +689,7 @@ def test_mock_isc_oauth2_all_modes(monkeypatch):
     r_auth = tc.post(
         "/isc_sso/oauth2.0/authorize",
         data={
-            "login_name": "dengjunlin",
+            "login_name": "dengjl4430",
             "password": "Cqep.1234",
             "client_id": mock_mod.CLIENT_ID,
             "redirect_uri": "http://127.0.0.1:8000/hub/oauth_callback",
@@ -720,9 +720,9 @@ def test_mock_isc_oauth2_all_modes(monkeypatch):
     r_prof = tc.get("/isc_sso/oauth2.0/profile", params={"access_token": tok_val})
     assert r_prof.status_code == 200
     prof = r_prof.json()
-    assert prof["iscAdCode"] == "dengjunlin"
+    assert prof["iscAdCode"] == "dengjl4430"
     assert prof["id"] == prof["iscUserId"]
-    assert prof["username"] == "dengjunlin"
+    assert prof["username"] == "dengjl4430"
     assert prof["state"] == 1
     assert isinstance(prof["logintime"], int)
 
@@ -731,7 +731,7 @@ def test_mock_isc_oauth2_all_modes(monkeypatch):
     r_imp = tc.post(
         "/isc_sso/oauth2.0/authorize",
         data={
-            "login_name": "dengjunlin",
+            "login_name": "dengjl4430",
             "password": "Cqep.1234",
             "client_id": mock_mod.CLIENT_ID,
             "redirect_uri": "http://127.0.0.1:8000/hub/oauth_callback",

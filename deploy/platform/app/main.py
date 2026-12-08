@@ -10,6 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 import asyncio
 import datetime
+import gzip
 import hashlib
 import hmac
 import io
@@ -33,6 +34,7 @@ from fastapi.responses import (
     JSONResponse, RedirectResponse, Response)
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 from sqlalchemy import create_engine, inspect as sa_inspect, text
+from starlette.datastructures import Headers, MutableHeaders
 
 from app.catalog import CatalogStore, register_catalog_routes
 from app.foundation import (
@@ -213,6 +215,105 @@ async def _lifespan(_app: FastAPI):
 app = FastAPI(title="dsh-web platform", lifespan=_lifespan)
 
 
+class _SafeGZipMiddleware:
+    """SSE 安全的 GZip 压缩中间件：对 >= minimum_size 的非流式 JSON/文本/静态响应压缩，
+    严格跳过 text/event-stream、/events、/stream、/chat/completions、/mcp 与流式分片响应，防止 SSE 缓冲。"""
+
+    _SKIP_PATH_TOKENS = ("/events", "/stream", "/chat/completions")
+    _SKIP_CONTENT_TYPES = (
+        "text/event-stream",
+        "application/grpc",
+        "application/gzip",
+        "application/x-gzip",
+        "application/zip",
+        "application/pdf",
+        "application/octet-stream",
+        "font/woff",
+        "font/woff2",
+    )
+    _SKIP_TYPE_PREFIXES = ("image/", "audio/", "video/")
+
+    def __init__(self, app_asgi, minimum_size: int = 1024, compresslevel: int = 6):
+        self.app = app_asgi
+        self.minimum_size = max(256, int(minimum_size))
+        self.compresslevel = max(1, min(9, int(compresslevel)))
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+
+        req_headers = Headers(scope=scope)
+        accept_enc = req_headers.get("accept-encoding", "").lower()
+        if "gzip" not in accept_enc:
+            await self.app(scope, receive, send)
+            return
+
+        path = (scope.get("path") or "").lower()
+        accept = req_headers.get("accept", "").lower()
+        if (
+            "text/event-stream" in accept
+            or any(tok in path for tok in self._SKIP_PATH_TOKENS)
+            or path.endswith("/mcp")
+        ):
+            await self.app(scope, receive, send)
+            return
+
+        initial_message = None
+        passthrough = False
+        started = False
+
+        async def _send_wrapper(message):
+            nonlocal initial_message, passthrough, started
+            msg_type = message.get("type")
+            if msg_type == "http.response.start":
+                resp_headers = Headers(raw=message.get("headers") or [])
+                ctype = resp_headers.get("content-type", "").partition(";")[0].strip().lower()
+                status_code = int(message.get("status") or 200)
+                if (
+                    status_code in (204, 206, 304)
+                    or "content-encoding" in resp_headers
+                    or ctype in self._SKIP_CONTENT_TYPES
+                    or ctype.startswith(self._SKIP_TYPE_PREFIXES)
+                ):
+                    passthrough = True
+                    await send(message)
+                    return
+                initial_message = message
+                return
+
+            if passthrough or initial_message is None:
+                await send(message)
+                return
+
+            if msg_type == "http.response.body" and not started:
+                started = True
+                body = message.get("body", b"") or b""
+                more_body = bool(message.get("more_body", False))
+                if more_body or len(body) < self.minimum_size:
+                    passthrough = True
+                    await send(initial_message)
+                    await send(message)
+                    return
+                compressed = gzip.compress(body, compresslevel=self.compresslevel)
+                headers = MutableHeaders(scope=initial_message)
+                headers.add_vary_header("Accept-Encoding")
+                if len(compressed) < len(body):
+                    headers["Content-Encoding"] = "gzip"
+                    headers["Content-Length"] = str(len(compressed))
+                    message = {**message, "body": compressed}
+                await send(initial_message)
+                await send(message)
+                return
+
+            if msg_type != "http.response.body" and not started:
+                passthrough = True
+                await send(initial_message)
+            await send(message)
+
+        await self.app(scope, receive, _send_wrapper)
+
+
 @app.middleware("http")
 async def _security_headers_and_csrf_guard(request: Request, call_next):
     if (
@@ -233,6 +334,13 @@ async def _security_headers_and_csrf_guard(request: Request, call_next):
     resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
     return resp
 
+
+try:
+    _GZIP_MIN_SIZE = max(256, int(os.environ.get("DSH_GZIP_MIN_SIZE", "1024") or 1024))
+except ValueError:
+    _GZIP_MIN_SIZE = 1024
+app.add_middleware(_SafeGZipMiddleware, minimum_size=_GZIP_MIN_SIZE)
+
 audit_store = AuditLog(engine)
 service_store = ServiceStore(engine)
 user_status_store = UserStatusStore(engine)
@@ -244,6 +352,35 @@ catalog_store = CatalogStore(engine)
 library_store = LibraryStore(engine)
 egress_store = EgressWhitelistStore(engine)
 frame_store = BrowserFrameStore(engine)
+
+try:
+    _PROCESS_CACHE_MAX_ENTRIES = max(64, int(os.environ.get("DSH_PROCESS_CACHE_MAX_ENTRIES", "4096") or 4096))
+except ValueError:
+    _PROCESS_CACHE_MAX_ENTRIES = 4096
+
+
+def _prune_bounded_cache(
+    cache: dict,
+    *,
+    now_mono: float,
+    max_entries: int | None = None,
+    ttl_sec: float | None = None,
+) -> None:
+    """限制进程内字典缓存最大容量：先清理已过期项，若仍达上限则按插入顺序淘汰最旧项。"""
+    limit = _PROCESS_CACHE_MAX_ENTRIES if max_entries is None else max(1, int(max_entries))
+    if len(cache) < limit:
+        return
+    if ttl_sec is not None:
+        expired = [k for k, v in cache.items() if (now_mono - v) >= ttl_sec]
+    else:
+        expired = [k for k, v in cache.items() if isinstance(v, tuple) and len(v) >= 2 and v[1] <= now_mono]
+    for k in expired:
+        cache.pop(k, None)
+    overflow = len(cache) - limit + 1
+    if overflow > 0:
+        for k in list(cache.keys())[:overflow]:
+            cache.pop(k, None)
+
 
 HUB_ACTIVITY_THROTTLE_SEC = 120.0
 _LAST_HUB_ACTIVITY_TOUCH: dict[str, float] = {}
@@ -289,6 +426,12 @@ def _maybe_touch_hub_activity(username: str) -> bool:
         last = _LAST_HUB_ACTIVITY_TOUCH.get(uname)
         if last is not None and (now_mono - last) < HUB_ACTIVITY_THROTTLE_SEC:
             return False
+        if uname not in _LAST_HUB_ACTIVITY_TOUCH:
+            _prune_bounded_cache(
+                _LAST_HUB_ACTIVITY_TOUCH,
+                now_mono=now_mono,
+                ttl_sec=HUB_ACTIVITY_THROTTLE_SEC,
+            )
         _LAST_HUB_ACTIVITY_TOUCH[uname] = now_mono
     _ACTIVITY_EXECUTOR.submit(_post_hub_user_activity, uname)
     return True
@@ -333,6 +476,8 @@ def _cached_user_brief(username: str) -> dict | None:
             return dict(cached[0]) if cached[0] is not None else None
     brief = get_user_brief(engine, uname)
     with _USER_CACHE_LOCK:
+        if uname not in _USER_BRIEF_CACHE:
+            _prune_bounded_cache(_USER_BRIEF_CACHE, now_mono=now_mono)
         _USER_BRIEF_CACHE[uname] = (dict(brief) if brief is not None else None, now_mono + USER_BRIEF_CACHE_TTL_SEC)
     return brief
 
@@ -351,6 +496,12 @@ def _seen_user(username: str, source: str) -> None:
             return
         for other_k in [k for k in _SEEN_USER_LAST_WRITE if k[0] == uname and k[1] != src]:
             _SEEN_USER_LAST_WRITE.pop(other_k, None)
+        if key not in _SEEN_USER_LAST_WRITE:
+            _prune_bounded_cache(
+                _SEEN_USER_LAST_WRITE,
+                now_mono=now_mono,
+                ttl_sec=SEEN_USER_WRITE_THROTTLE_SEC,
+            )
         _SEEN_USER_LAST_WRITE[key] = now_mono
     try:
         with engine.begin() as conn:
@@ -397,6 +548,8 @@ def _user_for_token(token: str) -> str | None:
     resolved = payload.get("name") if isinstance(payload, dict) else None
     if resolved:
         with _USER_CACHE_LOCK:
+            if tok_sha not in _TOKEN_USER_CACHE:
+                _prune_bounded_cache(_TOKEN_USER_CACHE, now_mono=now_mono)
             _TOKEN_USER_CACHE[tok_sha] = (str(resolved), now_mono + TOKEN_USER_CACHE_TTL_SEC)
     return resolved
 
@@ -1133,13 +1286,23 @@ def ops_assets(asset_path: str, request: Request):
         return JSONResponse({"error": "unsupported asset", "code": "bad_asset"}, status_code=404)
     with open(full, "rb") as f:
         content = f.read()
+    etag = f'"{hashlib.sha256(content).hexdigest()[:16]}"'
+    has_version = bool((request.query_params.get("v") or "").strip())
+    cache_control = "public, max-age=3600" if has_version else "no-cache"
+    asset_headers = {
+        "Cache-Control": cache_control,
+        "ETag": etag,
+        "X-Content-Type-Options": "nosniff",
+    }
+    raw_inm = (request.headers.get("if-none-match") or "").strip()
+    if raw_inm:
+        candidates = [tok.strip().removeprefix("W/").strip() for tok in raw_inm.split(",")]
+        if "*" in candidates or etag in candidates:
+            return Response(status_code=304, headers=asset_headers)
     return Response(
         content=content,
         media_type=media_type,
-        headers={
-            "Cache-Control": "no-store",
-            "X-Content-Type-Options": "nosniff",
-        },
+        headers=asset_headers,
     )
 
 

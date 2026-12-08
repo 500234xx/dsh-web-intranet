@@ -4901,8 +4901,11 @@ def register_catalog_routes(
 
         rt_cfg = _normalize_app_runtime_config((app_row.get("spec") or {}).get("runtime_config"))
         proxy_timeout = float(rt_cfg.get("proxy_timeout_sec") or 300)
+        req_timeout = httpx.Timeout(proxy_timeout, connect=min(10.0, proxy_timeout))
         req_body = await request.body()
-        pcli = httpx.AsyncClient(timeout=httpx.Timeout(proxy_timeout, connect=10.0), trust_env=False, follow_redirects=False)
+        import app.open_gateway as _open_gw
+
+        pcli = _open_gw.get_shared_async_client()
         low_rel = rel_path.lower()
         is_api_sub = (
             low_rel == "api"
@@ -4952,16 +4955,24 @@ def register_catalog_routes(
             }
             return Response(content=up_resp.content, status_code=up_resp.status_code, headers=resp_headers)
 
-        up_req = pcli.build_request(
-            request.method,
-            target_url,
-            headers=fwd_headers,
-            content=req_body,
-        )
+        try:
+            up_req = pcli.build_request(
+                request.method,
+                target_url,
+                headers=fwd_headers,
+                content=req_body,
+                timeout=req_timeout,
+            )
+        except TypeError:
+            up_req = pcli.build_request(
+                request.method,
+                target_url,
+                headers=fwd_headers,
+                content=req_body,
+            )
         try:
             up_resp = await pcli.send(up_req, stream=True)
         except httpx.HTTPError as exc:
-            await pcli.aclose()
             return _err(502, f"业务应用后端暂不可达: {exc}")
 
         up_ct = (up_resp.headers.get("content-type") or "").lower()
@@ -4970,7 +4981,6 @@ def register_catalog_routes(
                 err_bytes = await up_resp.aread()
             finally:
                 await up_resp.aclose()
-                await pcli.aclose()
             trimmed_body = (err_bytes or b"").lstrip()[:32].lower()
             if "text/html" in up_ct or trimmed_body.startswith((b"<!doctype", b"<html")):
                 return JSONResponse(
@@ -5017,7 +5027,6 @@ def register_catalog_routes(
                     yield chunk
             finally:
                 await up_resp.aclose()
-                await pcli.aclose()
 
         return StreamingResponse(
             _stream_app(),

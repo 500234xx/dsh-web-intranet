@@ -111,6 +111,15 @@ def allocate_app_host_port(cli, svc_name: str, port_range: tuple[int, int] = (32
     raise RuntimeError(f"全栈应用高端口池 {lo}-{hi} 已耗尽")
 
 
+def _close_docker_client(cli) -> None:
+    """安全关闭临时 DockerClient，防止长时间运行累积 socket FD 泄漏。"""
+    if cli is not None and hasattr(cli, "close"):
+        try:
+            cli.close()
+        except Exception:
+            pass
+
+
 def _docker_client(base_url: str = ""):
     """支持可选远程计算节点 Docker Engine，未指定时使用本机 docker.from_env()。"""
     target = (base_url or "").strip()
@@ -144,12 +153,22 @@ def _core_docker_client():
 
 def _find_instance_container(cname: str):
     """跨全部 Worker 节点池定位指定用户的 dsh-web-<username> 容器（返回 (node_label, container) 或 (None, None)）。"""
-    for node_label, cli in _worker_docker_clients():
+    clients = _worker_docker_clients()
+    found = (None, None)
+    matched_cli = None
+    for node_label, cli in clients:
         try:
-            return node_label, cli.containers.get(cname)
+            ctr = cli.containers.get(cname)
+            found = (node_label, ctr)
+            matched_cli = cli
+            break
         except Exception:
+            _close_docker_client(cli)
             continue
-    return None, None
+    for _, cli in clients:
+        if cli is not matched_cli:
+            _close_docker_client(cli)
+    return found
 
 
 API = os.environ["JUPYTERHUB_API_URL"].rstrip("/")
@@ -180,6 +199,16 @@ WINDOW = 600          # 熔断窗口（秒）
 MAX_RESPAWN = 5       # 窗口内最多重拉次数
 COOLDOWN = 1800       # 熔断后冷却
 IGNORE_EXIT = {0, 143}  # 0=干净退出；143=SIGTERM（docker stop/idle 回收）
+NO_RESPAWN_EXIT = {137}  # 137=SIGKILL/OOMKilled（禁止自动重拉引发 OOM 崩溃风暴）
+
+
+def _should_respawn_exit(code: int, attrs: dict | None = None) -> tuple[bool, str]:
+    """判断异常退出容器是否允许自动重拉，返回 (should_respawn, reason)。"""
+    if code in IGNORE_EXIT:
+        return False, "graceful"
+    if code in NO_RESPAWN_EXIT or str((attrs or {}).get("oomKilled") or "").strip().lower() == "true":
+        return False, "oom_killed"
+    return True, "crash"
 
 _attempts = {}   # user -> [ts, ...]
 _circuit = {}    # user -> cooldown_until
@@ -220,6 +249,7 @@ def _respawn(user):
 
 def _watch_node_events(host_url: str = ""):
     while True:
+        cli = None
         try:
             cli = _docker_client(host_url)
             for ev in cli.events(decode=True,
@@ -238,7 +268,14 @@ def _watch_node_events(host_url: str = ""):
                                .get("exitCode", "0"))
                 except ValueError:
                     code = 0
-                if code in IGNORE_EXIT:
+                should_respawn, reason = _should_respawn_exit(code, attrs)
+                if not should_respawn:
+                    if reason == "oom_killed":
+                        print(
+                            f"[guardian] 警告：{user} 实例因 OOM/SIGKILL 退出 code={code} (node={host_url or 'local'})，"
+                            "跳过自动重拉以防止 OOM 崩溃风暴",
+                            flush=True,
+                        )
                     continue
                 print(f"[guardian] {user} 实例异常退出 code={code} (node={host_url or 'local'})", flush=True)
                 threading.Thread(target=_respawn, args=(user,),
@@ -246,6 +283,8 @@ def _watch_node_events(host_url: str = ""):
         except Exception as exc:
             print(f"[guardian] docker events ({host_url or 'local'}) 断流，5s 重连: {exc}", flush=True)
             time.sleep(5)
+        finally:
+            _close_docker_client(cli)
 
 
 def _watch_events():
@@ -499,6 +538,8 @@ class Handler(BaseHTTPRequestHandler):
                 )
             except Exception as exc:
                 self._json(404, {"error": str(exc)})
+            finally:
+                _close_docker_client(cli)
             return
         if parsed.path == "/logs/core":
             qs = urllib.parse.parse_qs(parsed.query)
@@ -591,35 +632,38 @@ class Handler(BaseHTTPRequestHandler):
         cli = _core_docker_client()
         matched = None
         try:
-            ctrs = cli.containers.list(all=True, filters={"label": f"com.docker.compose.service={svc}"})
-            if ctrs:
-                matched = ctrs[0]
-            else:
-                for cand in (f"dsh-web-{svc}-1", svc):
-                    try:
-                        matched = cli.containers.get(cand)
-                        break
-                    except Exception:
-                        continue
-        except Exception as exc:
-            return 502, {"error": f"读取核心 Docker 守护进程失败: {exc}"}
-        if matched is None:
-            return 404, {"error": f"未在当前主控节点找到核心服务容器: {svc}"}
-        attrs = matched.attrs or {}
-        st = attrs.get("State") or {}
-        cfg = attrs.get("Config") or {}
-        logs = matched.logs(tail=tail).decode("utf-8", errors="replace")
-        return 200, {
-            "ok": True,
-            "service": svc,
-            "container": matched.name,
-            "status": str(st.get("Status") or "unknown"),
-            "running": bool(st.get("Running")),
-            "started_at": _fmt_started_at(st.get("StartedAt")),
-            "restart_count": int(attrs.get("RestartCount") or 0),
-            "image": str(cfg.get("Image") or ""),
-            "logs": logs,
-        }
+            try:
+                ctrs = cli.containers.list(all=True, filters={"label": f"com.docker.compose.service={svc}"})
+                if ctrs:
+                    matched = ctrs[0]
+                else:
+                    for cand in (f"dsh-web-{svc}-1", svc):
+                        try:
+                            matched = cli.containers.get(cand)
+                            break
+                        except Exception:
+                            continue
+            except Exception as exc:
+                return 502, {"error": f"读取核心 Docker 守护进程失败: {exc}"}
+            if matched is None:
+                return 404, {"error": f"未在当前主控节点找到核心服务容器: {svc}"}
+            attrs = matched.attrs or {}
+            st = attrs.get("State") or {}
+            cfg = attrs.get("Config") or {}
+            logs = matched.logs(tail=tail).decode("utf-8", errors="replace")
+            return 200, {
+                "ok": True,
+                "service": svc,
+                "container": matched.name,
+                "status": str(st.get("Status") or "unknown"),
+                "running": bool(st.get("Running")),
+                "started_at": _fmt_started_at(st.get("StartedAt")),
+                "restart_count": int(attrs.get("RestartCount") or 0),
+                "image": str(cfg.get("Image") or ""),
+                "logs": logs,
+            }
+        finally:
+            _close_docker_client(cli)
 
     def _external_service_logs(
         self, svc: str, tail: int, *, container_hint: str = ""
@@ -633,140 +677,146 @@ class Handler(BaseHTTPRequestHandler):
 
         cli = _core_docker_client()
         try:
-            all_ctrs = cli.containers.list(all=True)
-        except Exception as exc:
-            return 502, {"error": f"读取核心 Docker 守护进程失败: {exc}"}
+            try:
+                all_ctrs = cli.containers.list(all=True)
+            except Exception as exc:
+                return 502, {"error": f"读取核心 Docker 守护进程失败: {exc}"}
 
-        slug_variants = {svc}
-        if svc.startswith("dsh-"):
-            slug_variants.add(svc.removeprefix("dsh-"))
-        else:
-            slug_variants.add(f"dsh-{svc}")
-        if clean_hint:
-            slug_variants.add(clean_hint)
+            slug_variants = {svc}
+            if svc.startswith("dsh-"):
+                slug_variants.add(svc.removeprefix("dsh-"))
+            else:
+                slug_variants.add(f"dsh-{svc}")
+            if clean_hint:
+                slug_variants.add(clean_hint)
 
-        exact_names: set[str] = set()
-        dsh_prefixes: tuple[str, ...] = tuple(
-            sorted({f"dsh-{s}" for s in slug_variants} | {f"dsh-web-{s}" for s in slug_variants})
-        )
-        for s in slug_variants:
-            exact_names.update(
-                {
-                    s,
-                    f"{s}-1",
-                    f"{s}-backend",
-                    f"{s}-backend-1",
-                    f"dsh-{s}",
-                    f"dsh-{s}-1",
-                    f"dsh-{s}-backend-1",
-                    f"dsh-web-{s}",
-                    f"dsh-web-{s}-1",
-                    f"dsh-app-{s}",
-                }
+            exact_names: set[str] = set()
+            dsh_prefixes: tuple[str, ...] = tuple(
+                sorted({f"dsh-{s}" for s in slug_variants} | {f"dsh-web-{s}" for s in slug_variants})
             )
+            for s in slug_variants:
+                exact_names.update(
+                    {
+                        s,
+                        f"{s}-1",
+                        f"{s}-backend",
+                        f"{s}-backend-1",
+                        f"dsh-{s}",
+                        f"dsh-{s}-1",
+                        f"dsh-{s}-backend-1",
+                        f"dsh-web-{s}",
+                        f"dsh-web-{s}-1",
+                        f"dsh-app-{s}",
+                    }
+                )
 
-        matched = None
-        for c in all_ctrs:
-            cname = str(getattr(c, "name", "") or "").lstrip("/").lower()
-            if not cname:
-                continue
-            # 严禁通过外部服务日志入口越界读取员工个人工作台容器或底座核心容器
-            labels = getattr(c, "labels", None) or {}
-            compose_svc = str(labels.get("com.docker.compose.service") or "").strip().lower()
-            if compose_svc in _CORE_LOG_SERVICES or cname in _CORE_LOG_SERVICES:
-                continue
-            if cname.startswith("dsh-web-") and not labels.get("com.docker.compose.container-number") and cname not in exact_names:
-                continue
+            matched = None
+            for c in all_ctrs:
+                cname = str(getattr(c, "name", "") or "").lstrip("/").lower()
+                if not cname:
+                    continue
+                # 严禁通过外部服务日志入口越界读取员工个人工作台容器或底座核心容器
+                labels = getattr(c, "labels", None) or {}
+                compose_svc = str(labels.get("com.docker.compose.service") or "").strip().lower()
+                if compose_svc in _CORE_LOG_SERVICES or cname in _CORE_LOG_SERVICES:
+                    continue
+                if cname.startswith("dsh-web-") and not labels.get("com.docker.compose.container-number") and cname not in exact_names:
+                    continue
 
-            attrs = getattr(c, "attrs", None) or {}
-            networks = ((attrs.get("NetworkSettings") or {}).get("Networks")) or {}
-            on_internal_net = INTERNAL_NET in networks or any(
-                "dsh" in str(net_k).lower() for net_k in networks.keys()
-            )
-            net_aliases: set[str] = set()
-            for net_cfg in networks.values():
-                if isinstance(net_cfg, dict):
-                    for al in net_cfg.get("Aliases") or []:
-                        if al:
-                            net_aliases.add(str(al).strip().lower())
+                attrs = getattr(c, "attrs", None) or {}
+                networks = ((attrs.get("NetworkSettings") or {}).get("Networks")) or {}
+                on_internal_net = INTERNAL_NET in networks or any(
+                    "dsh" in str(net_k).lower() for net_k in networks.keys()
+                )
+                net_aliases: set[str] = set()
+                for net_cfg in networks.values():
+                    if isinstance(net_cfg, dict):
+                        for al in net_cfg.get("Aliases") or []:
+                            if al:
+                                net_aliases.add(str(al).strip().lower())
 
-            name_matched = (
-                cname in exact_names
-                or cname.startswith(tuple(f"{p}-" for p in dsh_prefixes))
-                or compose_svc in slug_variants
-                or bool(net_aliases & slug_variants)
-            )
-            if not name_matched:
-                continue
+                name_matched = (
+                    cname in exact_names
+                    or cname.startswith(tuple(f"{p}-" for p in dsh_prefixes))
+                    or compose_svc in slug_variants
+                    or bool(net_aliases & slug_variants)
+                )
+                if not name_matched:
+                    continue
 
-            # 安全硬门禁：仅允许 `dsh-` 命名前缀容器或挂载在平台内部隔离网络上的已登记场景容器
-            if not (cname.startswith("dsh-") or on_internal_net):
-                continue
+                # 安全硬门禁：仅允许 `dsh-` 命名前缀容器或挂载在平台内部隔离网络上的已登记场景容器
+                if not (cname.startswith("dsh-") or on_internal_net):
+                    continue
 
-            matched = c
+                matched = c
+                st = attrs.get("State") or {}
+                if st.get("Running"):
+                    break
+
+            if matched is None:
+                return 404, {"error": f"未找到已接入场景服务容器: {svc}（请确认场景容器已启动并接入内部网络）"}
+
+            attrs = getattr(matched, "attrs", None) or {}
             st = attrs.get("State") or {}
-            if st.get("Running"):
-                break
-
-        if matched is None:
-            return 404, {"error": f"未找到已接入场景服务容器: {svc}（请确认场景容器已启动并接入内部网络）"}
-
-        attrs = getattr(matched, "attrs", None) or {}
-        st = attrs.get("State") or {}
-        cfg = attrs.get("Config") or {}
-        logs = matched.logs(tail=tail).decode("utf-8", errors="replace")
-        return 200, {
-            "ok": True,
-            "service": svc,
-            "container": matched.name,
-            "status": str(st.get("Status") or "unknown"),
-            "running": bool(st.get("Running")),
-            "started_at": _fmt_started_at(st.get("StartedAt")),
-            "restart_count": int(attrs.get("RestartCount") or 0),
-            "image": str(cfg.get("Image") or ""),
-            "logs": logs,
-        }
+            cfg = attrs.get("Config") or {}
+            logs = matched.logs(tail=tail).decode("utf-8", errors="replace")
+            return 200, {
+                "ok": True,
+                "service": svc,
+                "container": matched.name,
+                "status": str(st.get("Status") or "unknown"),
+                "running": bool(st.get("Running")),
+                "started_at": _fmt_started_at(st.get("StartedAt")),
+                "restart_count": int(attrs.get("RestartCount") or 0),
+                "image": str(cfg.get("Image") or ""),
+                "logs": logs,
+            }
+        finally:
+            _close_docker_client(cli)
 
     def _instance_logs(self, username: str, tail: int) -> tuple[int, dict]:
         cname = f"dsh-web-{username}"
         node_label, container = _find_instance_container(cname)
         if container is None:
             return 404, {"error": f"用户 {username} 当前无运行或残留实例容器", "status": "no_instance"}
-        attrs = getattr(container, "attrs", None) or {}
-        st = attrs.get("State") or {}
-        running = bool(st.get("Running")) or getattr(container, "status", "") == "running"
         try:
-            ctr_logs = container.logs(tail=tail).decode("utf-8", errors="replace")
-        except Exception as exc:
-            ctr_logs = f"[读取容器日志失败: {exc}]"
-        boot_logs: dict[str, str] = {}
-        if running:
-            read_py = (
-                "import json, pathlib, sys; n = int(sys.argv[1]); out = {}; "
-                "paths = ['/tmp/dsh-preinstall.log', '/tmp/dsh-fulfill.log', '/tmp/dsh-web.log', '/tmp/dsh-boot-timing.log']; "
-                "[out.__setitem__(pathlib.Path(p).name, '\\n'.join(pathlib.Path(p).read_text('utf-8','replace').splitlines()[-n:])) "
-                " for p in paths if pathlib.Path(p).is_file()]; "
-                "print(json.dumps(out, ensure_ascii=False))"
-            )
+            attrs = getattr(container, "attrs", None) or {}
+            st = attrs.get("State") or {}
+            running = bool(st.get("Running")) or getattr(container, "status", "") == "running"
             try:
-                res = container.exec_run(["python3", "-c", read_py, str(min(tail, 300))], user="dsh", detach=False)
-                out = res.output if hasattr(res, "output") else res[1]
-                raw_txt = out.decode("utf-8", errors="replace").strip() if isinstance(out, (bytes, bytearray)) else str(out or "").strip()
-                if raw_txt.startswith("{"):
-                    boot_logs = json.loads(raw_txt)
-            except Exception:
-                pass
-        return 200, {
-            "ok": True,
-            "username": username,
-            "node": node_label or "local",
-            "container": cname,
-            "status": str(st.get("Status") or ("running" if running else "stopped")),
-            "running": running,
-            "started_at": _fmt_started_at(st.get("StartedAt")),
-            "logs": ctr_logs,
-            "boot_logs": boot_logs,
-        }
+                ctr_logs = container.logs(tail=tail).decode("utf-8", errors="replace")
+            except Exception as exc:
+                ctr_logs = f"[读取容器日志失败: {exc}]"
+            boot_logs: dict[str, str] = {}
+            if running:
+                read_py = (
+                    "import json, pathlib, sys; n = int(sys.argv[1]); out = {}; "
+                    "paths = ['/tmp/dsh-preinstall.log', '/tmp/dsh-fulfill.log', '/tmp/dsh-web.log', '/tmp/dsh-boot-timing.log']; "
+                    "[out.__setitem__(pathlib.Path(p).name, '\\n'.join(pathlib.Path(p).read_text('utf-8','replace').splitlines()[-n:])) "
+                    " for p in paths if pathlib.Path(p).is_file()]; "
+                    "print(json.dumps(out, ensure_ascii=False))"
+                )
+                try:
+                    res = container.exec_run(["python3", "-c", read_py, str(min(tail, 300))], user="dsh", detach=False)
+                    out = res.output if hasattr(res, "output") else res[1]
+                    raw_txt = out.decode("utf-8", errors="replace").strip() if isinstance(out, (bytes, bytearray)) else str(out or "").strip()
+                    if raw_txt.startswith("{"):
+                        boot_logs = json.loads(raw_txt)
+                except Exception:
+                    pass
+            return 200, {
+                "ok": True,
+                "username": username,
+                "node": node_label or "local",
+                "container": cname,
+                "status": str(st.get("Status") or ("running" if running else "stopped")),
+                "running": running,
+                "started_at": _fmt_started_at(st.get("StartedAt")),
+                "logs": ctr_logs,
+                "boot_logs": boot_logs,
+            }
+        finally:
+            _close_docker_client(getattr(container, "client", None))
 
     def _reset_instance_plugins(self, body: dict) -> tuple[int, dict]:
         username = str(body.get("username") or "").strip()
@@ -775,31 +825,34 @@ class Handler(BaseHTTPRequestHandler):
         cname = f"dsh-web-{username}"
         node_label, container = _find_instance_container(cname)
         cleaned_live = False
-        if container is not None:
-            st = ((getattr(container, "attrs", None) or {}).get("State") or {})
-            if bool(st.get("Running")) or getattr(container, "status", "") == "running":
-                try:
-                    container.exec_run(
-                        [
-                            "python3",
-                            "-c",
-                            "import pathlib, shutil; p = pathlib.Path('/home/dsh/.dsh/profiles/web'); "
-                            "shutil.rmtree(p, ignore_errors=True); "
-                            "f = pathlib.Path('/home/dsh/.dsh/.reset-golden-profile'); "
-                            "f.parent.mkdir(parents=True, exist_ok=True); f.write_text('1', 'utf-8')",
-                        ],
-                        user="dsh",
-                        detach=False,
-                    )
-                    cleaned_live = True
-                except Exception:
-                    pass
-        return 200, {
-            "ok": True,
-            "username": username,
-            "node": node_label or "",
-            "cleaned_live": cleaned_live,
-        }
+        try:
+            if container is not None:
+                st = ((getattr(container, "attrs", None) or {}).get("State") or {})
+                if bool(st.get("Running")) or getattr(container, "status", "") == "running":
+                    try:
+                        container.exec_run(
+                            [
+                                "python3",
+                                "-c",
+                                "import pathlib, shutil; p = pathlib.Path('/home/dsh/.dsh/profiles/web'); "
+                                "shutil.rmtree(p, ignore_errors=True); "
+                                "f = pathlib.Path('/home/dsh/.dsh/.reset-golden-profile'); "
+                                "f.parent.mkdir(parents=True, exist_ok=True); f.write_text('1', 'utf-8')",
+                            ],
+                            user="dsh",
+                            detach=False,
+                        )
+                        cleaned_live = True
+                    except Exception:
+                        pass
+            return 200, {
+                "ok": True,
+                "username": username,
+                "node": node_label or "",
+                "cleaned_live": cleaned_live,
+            }
+        finally:
+            _close_docker_client(getattr(container, "client", None))
 
     def _run_instance_task(self, body: dict) -> tuple[int, dict]:
         """在指定用户的运行中实例容器内以 user="dsh"、参数列表 cmd=[...] 安全执行 dsh headless --json 任务。"""
@@ -840,6 +893,7 @@ class Handler(BaseHTTPRequestHandler):
         st = ((getattr(container, "attrs", None) or {}).get("State") or {})
         is_running = bool(st.get("Running")) or getattr(container, "status", "") == "running"
         if not is_running:
+            _close_docker_client(getattr(container, "client", None))
             return 409, {"error": f"实例容器未处于运行态: {cname}", "status": "not_running"}
 
         safe_prompt = (" " + prompt) if prompt.startswith("-") else prompt
@@ -878,6 +932,8 @@ class Handler(BaseHTTPRequestHandler):
                 )
             except Exception as exc:
                 return 500, {"error": f"投递后台任务失败: {exc}", "status": "exec_error"}
+            finally:
+                _close_docker_client(getattr(container, "client", None))
             return 200, {
                 "ok": True,
                 "username": username,
@@ -1004,6 +1060,8 @@ class Handler(BaseHTTPRequestHandler):
                     pass
             except Exception as exc:
                 box["error"] = str(exc)
+            finally:
+                _close_docker_client(getattr(container, "client", None))
 
         worker = threading.Thread(target=_exec_sync, daemon=True)
         worker.start()
@@ -1065,6 +1123,7 @@ class Handler(BaseHTTPRequestHandler):
 
         tmpdir = tempfile.mkdtemp(prefix=f"dsh-app-build-{svc}-")
         tmpdir_real = os.path.realpath(tmpdir)
+        cli = None
         try:
             tar_bytes = base64.b64decode(tar_b64)
             total_extracted = 0
@@ -1210,6 +1269,7 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as exc:
             return 500, {"error": f"构建或启动应用后端容器失败: {exc}"}
         finally:
+            _close_docker_client(cli)
             shutil.rmtree(tmpdir, ignore_errors=True)
 
     def _reconfigure_app(self, body: dict) -> tuple[int, dict]:
@@ -1218,6 +1278,12 @@ class Handler(BaseHTTPRequestHandler):
         if not _APP_NAME_RE.match(svc) or svc in _RESERVED_APPS:
             return 400, {"error": "invalid service_name"}
         cli = _core_docker_client()
+        try:
+            return self._reconfigure_app_with_client(cli, svc, body)
+        finally:
+            _close_docker_client(cli)
+
+    def _reconfigure_app_with_client(self, cli, svc: str, body: dict) -> tuple[int, dict]:
         cname = f"dsh-app-{svc}"
         try:
             old = cli.containers.get(cname)
@@ -1383,6 +1449,8 @@ class Handler(BaseHTTPRequestHandler):
                 print(f"[guardian] 已下架清理应用容器: {cname}", flush=True)
         except Exception:
             pass
+        finally:
+            _close_docker_client(cli)
         return 200, {"ok": True}
 
     def _apps_status(self) -> dict:
@@ -1411,71 +1479,78 @@ class Handler(BaseHTTPRequestHandler):
                 }
         except Exception:
             pass
+        finally:
+            _close_docker_client(cli)
         return {"apps": apps}
 
     def _stats(self):
         """并发采集全部 Worker 节点运行中用户实例容器的实时 CPU/内存/PIDs（/ops 监测用）。"""
         from concurrent.futures import ThreadPoolExecutor
 
+        worker_clients = _worker_docker_clients()
         targets = []
-        for node_label, cli in _worker_docker_clients():
-            try:
-                for c in cli.containers.list():
-                    name = c.name or ""
-                    if not name.startswith("dsh-web-"):
-                        continue
-                    if (c.labels or {}).get("com.docker.compose.container-number"):
-                        continue
-                    targets.append((name.removeprefix("dsh-web-"), c, node_label))
-            except Exception:
-                continue
+        try:
+            for node_label, cli in worker_clients:
+                try:
+                    for c in cli.containers.list():
+                        name = c.name or ""
+                        if not name.startswith("dsh-web-"):
+                            continue
+                        if (c.labels or {}).get("com.docker.compose.container-number"):
+                            continue
+                        targets.append((name.removeprefix("dsh-web-"), c, node_label))
+                except Exception:
+                    continue
 
-        def _one(item):
-            user, c, node_label = item
-            try:
-                st = c.stats(stream=False)
-                cpu_st = st.get("cpu_stats") or {}
-                pre_st = st.get("precpu_stats") or {}
-                cpu_d = (cpu_st.get("cpu_usage") or {}).get("total_usage", 0) - (
-                    (pre_st.get("cpu_usage") or {}).get("total_usage", 0)
-                )
-                sys_d = (cpu_st.get("system_cpu_usage") or 0) - (
-                    pre_st.get("system_cpu_usage") or 0
-                )
-                online = cpu_st.get("online_cpus") or len(
-                    (cpu_st.get("cpu_usage") or {}).get("percpu_usage") or [1]
-                )
-                cpu_pct = round((cpu_d / sys_d) * online * 100.0, 1) if sys_d > 0 and cpu_d > 0 else 0.0
-                mem_st = st.get("memory_stats") or {}
-                mem_u = mem_st.get("usage") or 0
-                cache = ((mem_st.get("stats") or {}).get("inactive_file")
-                         or (mem_st.get("stats") or {}).get("cache") or 0)
-                mem_used = max(0, mem_u - cache)
-                mem_lim = mem_st.get("limit") or 0
-                mem_mb = round(mem_used / (1024 * 1024), 1)
-                lim_mb = round(mem_lim / (1024 * 1024), 1)
-                mem_pct = round((mem_used / mem_lim) * 100.0, 1) if mem_lim > 0 else 0.0
-                pids = (st.get("pids_stats") or {}).get("current") or 0
-                started = _fmt_started_at(((c.attrs or {}).get("State") or {}).get("StartedAt", ""))
-                return user, {
-                    "cpu_pct": cpu_pct,
-                    "mem_mb": mem_mb,
-                    "mem_limit_mb": lim_mb,
-                    "mem_pct": mem_pct,
-                    "pids": int(pids),
-                    "started_at": started,
-                    "node": node_label,
-                }
-            except Exception:
-                return user, {}
+            def _one(item):
+                user, c, node_label = item
+                try:
+                    st = c.stats(stream=False)
+                    cpu_st = st.get("cpu_stats") or {}
+                    pre_st = st.get("precpu_stats") or {}
+                    cpu_d = (cpu_st.get("cpu_usage") or {}).get("total_usage", 0) - (
+                        (pre_st.get("cpu_usage") or {}).get("total_usage", 0)
+                    )
+                    sys_d = (cpu_st.get("system_cpu_usage") or 0) - (
+                        pre_st.get("system_cpu_usage") or 0
+                    )
+                    online = cpu_st.get("online_cpus") or len(
+                        (cpu_st.get("cpu_usage") or {}).get("percpu_usage") or [1]
+                    )
+                    cpu_pct = round((cpu_d / sys_d) * online * 100.0, 1) if sys_d > 0 and cpu_d > 0 else 0.0
+                    mem_st = st.get("memory_stats") or {}
+                    mem_u = mem_st.get("usage") or 0
+                    cache = ((mem_st.get("stats") or {}).get("inactive_file")
+                             or (mem_st.get("stats") or {}).get("cache") or 0)
+                    mem_used = max(0, mem_u - cache)
+                    mem_lim = mem_st.get("limit") or 0
+                    mem_mb = round(mem_used / (1024 * 1024), 1)
+                    lim_mb = round(mem_lim / (1024 * 1024), 1)
+                    mem_pct = round((mem_used / mem_lim) * 100.0, 1) if mem_lim > 0 else 0.0
+                    pids = (st.get("pids_stats") or {}).get("current") or 0
+                    started = _fmt_started_at(((c.attrs or {}).get("State") or {}).get("StartedAt", ""))
+                    return user, {
+                        "cpu_pct": cpu_pct,
+                        "mem_mb": mem_mb,
+                        "mem_limit_mb": lim_mb,
+                        "mem_pct": mem_pct,
+                        "pids": int(pids),
+                        "started_at": started,
+                        "node": node_label,
+                    }
+                except Exception:
+                    return user, {}
 
-        out = {}
-        if targets:
-            with ThreadPoolExecutor(max_workers=min(8, len(targets))) as ex:
-                for user, val in ex.map(_one, targets):
-                    if val:
-                        out[user] = val
-        return {"stats": out, "host_memory": _host_memory_summary()}
+            out = {}
+            if targets:
+                with ThreadPoolExecutor(max_workers=min(8, len(targets))) as ex:
+                    for user, val in ex.map(_one, targets):
+                        if val:
+                            out[user] = val
+            return {"stats": out, "host_memory": _host_memory_summary()}
+        finally:
+            for _, cli in worker_clients:
+                _close_docker_client(cli)
 
     def _prewarm_instances(self, body: dict) -> tuple[int, dict]:
         """按需将已获准入成员的个人工作台实例在后台静默预热拉起（自动遵守宿主机可用内存水位与最大预热数上限）。"""
@@ -1590,6 +1665,8 @@ def _trigger_prewarm_for_users(
                     running_users.add(nm.removeprefix("dsh-web-"))
         except Exception:
             continue
+        finally:
+            _close_docker_client(cli)
 
     with _prewarm_lock:
         active_set = running_users | _prewarm_inflight

@@ -1955,7 +1955,7 @@ def test_backend_p1_p2_hardening_allowed_users_warnings_counts_grants_sync_and_h
         tc.get("/services/platform/api/open/v1/agent/sessions", headers=zs_h)
 
     # mock-isc yikedeng 姓名修正 + Scalar 768~999px 侧栏保持展开样式
-    mock_isc_txt = (REPO_ROOT / "deploy" / "mock-isc" / "app.py").read_text(encoding="utf-8")
+    mock_isc_txt = (REPO_ROOT / "deploy" / "mock-isc" / "roster_seed.json").read_text(encoding="utf-8")
     assert '"REAL_NAME": "易剋燈"' in mock_isc_txt and "易剋㔁" not in mock_isc_txt
     docs_html = tc.get("/services/platform/api-docs", headers=adm_h).text
     assert "@media (min-width: 768px) and (max-width: 999px)" in docs_html

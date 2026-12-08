@@ -4,6 +4,17 @@ services:
   # 平台主数据库与全栈托管服务隔离库底座：默认直跑在本地块盘（严禁放 NFS）
   platform-db:
     image: postgres:16-alpine
+    command:
+      - postgres
+      - "-c"
+      - "max_connections=${DSH_PG_MAX_CONNECTIONS:-300}"
+      - "-c"
+      - "shared_buffers=${DSH_PG_SHARED_BUFFERS:-512MB}"
+      - "-c"
+      - "effective_cache_size=${DSH_PG_EFFECTIVE_CACHE_SIZE:-2GB}"
+      - "-c"
+      - "work_mem=${DSH_PG_WORK_MEM:-8MB}"
+    mem_limit: ${DSH_PG_MEM_LIMIT:-4g}
     environment:
       POSTGRES_USER: platform
       POSTGRES_PASSWORD: ${DSH_PLATFORM_DB_PASSWORD}
@@ -22,6 +33,11 @@ services:
       - internal
       - front
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
 
 networks:
   front:

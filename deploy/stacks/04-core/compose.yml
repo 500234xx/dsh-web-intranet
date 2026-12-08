@@ -5,6 +5,7 @@ services:
   hub:
     build: ../../hub
     image: dsh-web-hub:local
+    mem_limit: ${DSH_HUB_MEM_LIMIT:-2g}
     environment:
       DSH_PUBLIC_ORIGIN: ${DSH_PUBLIC_ORIGIN}
       DSH_TRUSTED_HOSTS: ${DSH_TRUSTED_HOSTS:-}
@@ -22,6 +23,8 @@ services:
       DSH_APP_MEM_LIMIT: ${DSH_APP_MEM_LIMIT:-512m}
       DSH_INSTANCE_SECCOMP: ${DSH_INSTANCE_SECCOMP:-auto}
       DSH_ALLOW_NO_LANDLOCK: ${DSH_ALLOW_NO_LANDLOCK:-0}
+      DSH_ALLOW_NO_IPTABLES: ${DSH_ALLOW_NO_IPTABLES:-0}
+      DSH_CONCURRENT_SPAWN_LIMIT: ${DSH_CONCURRENT_SPAWN_LIMIT:-12}
       DSH_IDLE_TIMEOUT: ${DSH_IDLE_TIMEOUT:-86400}
       DSH_PREWARM_ENABLED: ${DSH_PREWARM_ENABLED:-1}
       DSH_PREWARM_MAX_INSTANCES: ${DSH_PREWARM_MAX_INSTANCES:-12}
@@ -93,11 +96,17 @@ services:
       egress-proxy:
         condition: service_healthy
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
 
   # 平台控制面与治理内核（经 /services/platform 同源代理，宿主机内网高端口默认 32102）
   platform:
     build: ../../platform
     image: dsh-web-platform:local
+    mem_limit: ${DSH_PLATFORM_MEM_LIMIT:-2g}
     environment:
       TZ: Asia/Shanghai
       JUPYTERHUB_API_URL: http://hub:8081/hub/api
@@ -171,6 +180,11 @@ services:
       timeout: 5s
       retries: 30
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
 
   # 无状态公共离线文档处理服务（宿主机高端口默认 32110，支持 /opt/dsh-fonts 免重构建字库挂载）
   doc-service:
@@ -179,12 +193,16 @@ services:
       additional_contexts:
         deploy_root: ../..
     image: dsh-web-doc-service:local
+    mem_limit: ${DSH_DOC_MEM_LIMIT:-6g}
     environment:
       TZ: Asia/Shanghai
       DSH_DOC_API_TOKEN: ${DSH_PLATFORM_API_TOKEN}
       DSH_DOC_MAX_CONCURRENCY: ${DSH_DOC_MAX_CONCURRENCY:-4}
       DSH_DOC_MAX_FILE_MB: ${DSH_DOC_MAX_FILE_MB:-100}
       DSH_DOC_TIMEOUT_SEC: ${DSH_DOC_TIMEOUT_SEC:-90}
+      DSH_DOC_JAVA_XMX: ${DSH_DOC_JAVA_XMX:-1536m}
+      DSH_DOC_QUEUE_TIMEOUT_SEC: ${DSH_DOC_QUEUE_TIMEOUT_SEC:-60}
+      DSH_DOC_CACHE_MAX_ENTRIES: ${DSH_DOC_CACHE_MAX_ENTRIES:-64}
     ports:
       - "${DSH_DOC_SERVICE_BIND:-127.0.0.1}:${DSH_DOC_SERVICE_PORT:-32110}:8090"
     volumes:
@@ -198,11 +216,17 @@ services:
       timeout: 5s
       retries: 20
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
 
   # 受控双模出站代理网关（宿主机高端口默认 32103）
   egress-proxy:
     build: ../../egress-proxy
     image: dsh-web-egress-proxy:local
+    mem_limit: ${DSH_EGRESS_MEM_LIMIT:-512m}
     environment:
       TZ: Asia/Shanghai
       DSH_PLATFORM_URL: http://platform:8000
@@ -225,11 +249,17 @@ services:
       timeout: 5s
       retries: 20
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
 
   # 联调模拟 ISC_SSO 服务（容器网内 :9100，宿主机回环高端口默认 32109；正式内网切换真 ISC 后不对外使用）
   mock-isc:
     build: ../../mock-isc
     image: dsh-web-mock-isc:local
+    mem_limit: ${DSH_MOCK_ISC_MEM_LIMIT:-512m}
     environment:
       TZ: Asia/Shanghai
       DSH_MOCK_ISC_ADMIN_KEY: ${DSH_MOCK_ISC_ADMIN_KEY:-}
@@ -243,6 +273,11 @@ services:
       - internal
       - front
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
 
 networks:
   front:

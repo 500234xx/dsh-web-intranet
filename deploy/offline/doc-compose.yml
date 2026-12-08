@@ -5,14 +5,17 @@ services:
     image: dsh-web-doc-service:local
     container_name: dsh-doc-service-1
     pull_policy: never
-    cpus: ${DSH_DOC_CPUS:-4}
-    mem_limit: ${DSH_DOC_MEM_LIMIT:-5g}
+    cpus: ${DSH_DOC_CPUS:-7}
+    mem_limit: ${DSH_DOC_MEM_LIMIT:-12g}
     environment:
       TZ: Asia/Shanghai
       DSH_DOC_API_TOKEN: ${DSH_DOC_API_TOKEN}
-      DSH_DOC_MAX_CONCURRENCY: ${DSH_DOC_MAX_CONCURRENCY:-4}
+      DSH_DOC_MAX_CONCURRENCY: ${DSH_DOC_MAX_CONCURRENCY:-6}
       DSH_DOC_MAX_FILE_MB: ${DSH_DOC_MAX_FILE_MB:-200}
       DSH_DOC_TIMEOUT_SEC: ${DSH_DOC_TIMEOUT_SEC:-90}
+      DSH_DOC_JAVA_XMX: ${DSH_DOC_JAVA_XMX:-1536m}
+      DSH_DOC_QUEUE_TIMEOUT_SEC: ${DSH_DOC_QUEUE_TIMEOUT_SEC:-60}
+      DSH_DOC_CACHE_MAX_ENTRIES: ${DSH_DOC_CACHE_MAX_ENTRIES:-64}
     ports:
       - "${DSH_DOC_BIND_IP:-127.0.0.1}:${DSH_DOC_PORT_1:-32110}:8090"
     volumes:
@@ -34,14 +37,17 @@ services:
     image: dsh-web-doc-service:local
     container_name: dsh-doc-service-2
     pull_policy: never
-    cpus: ${DSH_DOC_CPUS:-4}
-    mem_limit: ${DSH_DOC_MEM_LIMIT:-5g}
+    cpus: ${DSH_DOC_CPUS:-7}
+    mem_limit: ${DSH_DOC_MEM_LIMIT:-12g}
     environment:
       TZ: Asia/Shanghai
       DSH_DOC_API_TOKEN: ${DSH_DOC_API_TOKEN}
-      DSH_DOC_MAX_CONCURRENCY: ${DSH_DOC_MAX_CONCURRENCY:-4}
+      DSH_DOC_MAX_CONCURRENCY: ${DSH_DOC_MAX_CONCURRENCY:-6}
       DSH_DOC_MAX_FILE_MB: ${DSH_DOC_MAX_FILE_MB:-200}
       DSH_DOC_TIMEOUT_SEC: ${DSH_DOC_TIMEOUT_SEC:-90}
+      DSH_DOC_JAVA_XMX: ${DSH_DOC_JAVA_XMX:-1536m}
+      DSH_DOC_QUEUE_TIMEOUT_SEC: ${DSH_DOC_QUEUE_TIMEOUT_SEC:-60}
+      DSH_DOC_CACHE_MAX_ENTRIES: ${DSH_DOC_CACHE_MAX_ENTRIES:-64}
     ports:
       - "${DSH_DOC_BIND_IP:-127.0.0.1}:${DSH_DOC_PORT_2:-32111}:8090"
     volumes:

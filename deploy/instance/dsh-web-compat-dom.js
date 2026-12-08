@@ -308,4 +308,93 @@
       } catch (e) {}
     }
   }
+
+  // 9. 纯 HTTP（非 localhost）麦克风权限友好中文引导垫片：
+  // 防止员工在纯 HTTP 内网点击对话框原生麦克风按钮时静默失败或弹出英文 TypeError。
+  try {
+    var loc = g.location;
+    var proto = loc && loc.protocol ? String(loc.protocol).toLowerCase() : '';
+    var host = loc && loc.hostname ? String(loc.hostname).toLowerCase() : '';
+    var isLocal = host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
+    if (
+      !g.__DSH_HTTP_MIC_SHIM_INSTALLED__ &&
+      proto === 'http:' &&
+      !isLocal &&
+      typeof g.navigator === 'object' &&
+      g.navigator &&
+      (!g.navigator.mediaDevices || typeof g.navigator.mediaDevices.getUserMedia !== 'function')
+    ) {
+      g.__DSH_HTTP_MIC_SHIM_INSTALLED__ = true;
+      var httpMicTip =
+        '当前为 HTTP 访问，浏览器限制网页直接调用麦克风。请改用 HTTPS 并安装平台根证书，或使用「会议纪要 → 上传音频文件」，临时调试也可在 Chrome/Edge 地址栏访问 chrome://flags/#unsafely-treat-insecure-origin-as-secure 添加本平台地址。';
+      var micTipTimer = 0;
+      var showHttpMicTip = function () {
+        if (typeof document === 'undefined' || !document.body) return;
+        var el = document.getElementById('dsh-http-mic-tip');
+        if (!el) {
+          el = document.createElement('div');
+          el.id = 'dsh-http-mic-tip';
+          el.setAttribute('role', 'alert');
+          el.style.cssText =
+            'position:fixed;bottom:24px;left:50%;transform:translateX(-50%);z-index:2147483000;max-width:560px;width:calc(100vw - 32px);display:flex;align-items:flex-start;gap:12px;padding:12px 16px;border-radius:var(--q-r-md,8px);background:var(--q-warning-subtle);color:var(--q-warning);border:1px solid var(--q-line-strong);box-shadow:var(--q-shadow-pop);font:13px/1.6 var(--q-font);box-sizing:border-box;';
+          var tx = document.createElement('span');
+          tx.style.cssText = 'flex:1;min-width:0;word-break:break-word;';
+          tx.textContent = httpMicTip;
+          var cb = document.createElement('button');
+          cb.type = 'button';
+          cb.textContent = '关闭';
+          cb.style.cssText =
+            'flex-shrink:0;height:26px;padding:0 10px;border:1px solid var(--q-line-strong);border-radius:var(--q-r-sm,6px);background:var(--q-surface-0);color:var(--q-text-1);font:12px/1 var(--q-font);cursor:pointer;';
+          cb.onclick = function () {
+            if (el.parentNode) el.parentNode.removeChild(el);
+          };
+          el.appendChild(tx);
+          el.appendChild(cb);
+          document.body.appendChild(el);
+        }
+        if (micTipTimer) clearTimeout(micTipTimer);
+        micTipTimer = setTimeout(function () {
+          if (el && el.parentNode) el.parentNode.removeChild(el);
+        }, 12000);
+      };
+      g.__DSH_SHOW_HTTP_MIC_TIP__ = showHttpMicTip;
+      var getUserMediaShim = function getUserMedia() {
+        showHttpMicTip();
+        var err = createDomError('NotAllowedError', httpMicTip);
+        return Promise.reject(err);
+      };
+      if (!g.navigator.mediaDevices) {
+        var mdShim = { getUserMedia: getUserMediaShim, __dshHttpMicShim: true };
+        try {
+          Object.defineProperty(g.navigator, 'mediaDevices', {
+            value: mdShim,
+            configurable: true,
+            writable: true,
+          });
+        } catch (e) {
+          try {
+            if (typeof g.Navigator === 'function' && g.Navigator.prototype) {
+              Object.defineProperty(g.Navigator.prototype, 'mediaDevices', {
+                value: mdShim,
+                configurable: true,
+                writable: true,
+              });
+            }
+          } catch (e2) {}
+        }
+      } else {
+        try {
+          Object.defineProperty(g.navigator.mediaDevices, 'getUserMedia', {
+            value: getUserMediaShim,
+            configurable: true,
+            writable: true,
+          });
+        } catch (e) {
+          try {
+            g.navigator.mediaDevices.getUserMedia = getUserMediaShim;
+          } catch (e2) {}
+        }
+      }
+    }
+  } catch (e) {}
 })();

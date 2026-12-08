@@ -8,6 +8,8 @@ import asyncio
 import json
 import os
 import sys
+import tempfile
+import threading
 import time
 import urllib.request
 
@@ -568,33 +570,66 @@ def parse_port_range(raw_range: str, default: tuple[int, int] = (32300, 32499)) 
     return lo, hi
 
 
+_PORT_ALLOC_LOCK = threading.Lock()
+_PORT_RESERVATIONS: dict[tuple[str, int], tuple[str, float]] = {}
+try:
+    _PORT_RESERVATION_TTL_SEC = max(10.0, float(os.environ.get("DSH_PORT_RESERVATION_TTL_SEC", "60") or 60))
+except ValueError:
+    _PORT_RESERVATION_TTL_SEC = 60.0
+
+
 def allocate_worker_host_port(
     client,
     username: str,
     port_range: tuple[int, int] = (32300, 32499),
+    node_key: str = "",
 ) -> int:
-    """在目标 Worker Docker 节点上为员工实例分配确定性高端口（优先复用本人容器旧端口，否则环形线性探测空闲端口）。"""
+    """在目标 Worker Docker 节点上为员工实例分配确定性高端口（加锁 + 短时在途预留防并发登录撞端口）。"""
     lo, hi = port_range
     span = hi - lo + 1
     cname = f"dsh-web-{username}"
-    used: set[int] = set()
-    try:
-        for item in client.containers(all=True):
-            names = [(n or "").lstrip("/") for n in (item.get("Names") or [])]
-            ports = item.get("Ports") or []
-            for p in ports:
-                pub = p.get("PublicPort")
-                if isinstance(pub, int) and lo <= pub <= hi:
-                    if cname in names:
-                        return pub
-                    used.add(pub)
-    except Exception:
-        pass
-    offset = _zlib.crc32(username.encode("utf-8")) % span
-    for i in range(span):
-        cand = lo + ((offset + i) % span)
-        if cand not in used:
-            return cand
+    eff_node = str(node_key or getattr(client, "base_url", "") or "local").strip() or "local"
+    now_mono = time.monotonic()
+
+    with _PORT_ALLOC_LOCK:
+        stale_keys = [k for k, (_, exp) in _PORT_RESERVATIONS.items() if exp <= now_mono]
+        for sk in stale_keys:
+            _PORT_RESERVATIONS.pop(sk, None)
+
+        used: set[int] = set()
+        try:
+            for item in client.containers(all=True):
+                names = [(n or "").lstrip("/") for n in (item.get("Names") or [])]
+                ports = item.get("Ports") or []
+                for p in ports:
+                    pub = p.get("PublicPort")
+                    if isinstance(pub, int) and lo <= pub <= hi:
+                        if cname in names:
+                            _PORT_RESERVATIONS[(eff_node, pub)] = (username, now_mono + _PORT_RESERVATION_TTL_SEC)
+                            return pub
+                        used.add(pub)
+        except Exception:
+            pass
+
+        existing_reserved: int | None = None
+        for (rk_node, rk_port), (rk_user, _) in _PORT_RESERVATIONS.items():
+            if rk_node != eff_node or not (lo <= rk_port <= hi):
+                continue
+            if rk_user == username and rk_port not in used:
+                existing_reserved = rk_port
+            else:
+                used.add(rk_port)
+
+        if existing_reserved is not None:
+            _PORT_RESERVATIONS[(eff_node, existing_reserved)] = (username, now_mono + _PORT_RESERVATION_TTL_SEC)
+            return existing_reserved
+
+        offset = _zlib.crc32(username.encode("utf-8")) % span
+        for i in range(span):
+            cand = lo + ((offset + i) % span)
+            if cand not in used:
+                _PORT_RESERVATIONS[(eff_node, cand)] = (username, now_mono + _PORT_RESERVATION_TTL_SEC)
+                return cand
     raise RuntimeError(f"Worker 节点高端口池 {lo}-{hi} 已满，无法分配空闲端口")
 
 
@@ -888,6 +923,7 @@ class IntranetSpawner(DockerSpawner):
                 self.client,
                 self.user.name,
                 WORKER_PORT_RANGE,
+                self._selected_worker_url or "local",
             )
             hc = dict(self.extra_host_config or {})
             hc["port_bindings"] = {self.port: (self.host_ip or "0.0.0.0", alloc_port)}
@@ -945,6 +981,11 @@ class IntranetSpawner(DockerSpawner):
 
 
 c.JupyterHub.spawner_class = IntranetSpawner
+try:
+    _CONCURRENT_SPAWN_LIMIT = max(1, int(os.environ.get("DSH_CONCURRENT_SPAWN_LIMIT", "12") or 12))
+except ValueError:
+    _CONCURRENT_SPAWN_LIMIT = 12
+c.JupyterHub.concurrent_spawn_limit = _CONCURRENT_SPAWN_LIMIT
 if len(WORKER_DOCKER_HOSTS) == 1:
     c.DockerSpawner.client_kwargs = {"base_url": WORKER_DOCKER_HOSTS[0]}
     _worker_connect_ip = os.environ.get("DSH_WORKER_CONNECT_IP", "").strip()
@@ -1055,13 +1096,12 @@ c.DockerSpawner.environment = {
     "DSH_BROWSER_IDLE_MS": os.environ.get("DSH_BROWSER_IDLE_MS", "120000"),
     # 旧内核（<5.13 无 Landlock，如华为云 EulerOS 2.0 5.10）显式兼容降级开关（默认 0 保持硬门禁）
     "DSH_ALLOW_NO_LANDLOCK": os.environ.get("DSH_ALLOW_NO_LANDLOCK", "0"),
+    # 受限内核无 iptables/xt_conntrack 模块时显式降级开关（默认 0 保持默认拒绝硬门禁）
+    "DSH_ALLOW_NO_IPTABLES": os.environ.get("DSH_ALLOW_NO_IPTABLES", "0"),
 }
 
 # 每个用户一把虚拟密钥：首次启动实例时向网关签发，存持久卷复用。
 # 实例环境只有这把虚拟密钥；真实上游密钥只在 model-gateway 容器里。
-import tempfile  # noqa: E402
-import threading  # noqa: E402
-
 _KEYS_PATH = "/srv/jupyterhub/llm-keys.json"
 _GATEWAY_ADMIN = LLM_GATEWAY_URL.removesuffix("/v1")
 # 签发和写文件放到线程里做：hub 事件循环上不能做阻塞网络 I/O；
@@ -1474,7 +1514,39 @@ if _mem:
     c.DockerSpawner.mem_limit = int(float(_val) * (_unit or 1))
 
 # ---- 持久化与日志 ----
-c.JupyterHub.db_url = "sqlite:////srv/jupyterhub/jupyterhub.sqlite"
+def _configure_sqlite_wal_for_hub(db_url: str) -> None:
+    """当 Hub 使用 SQLite 时启用 WAL 模式与 30s busy_timeout，消除多用户并发登录锁库。"""
+    if not str(db_url or "").startswith("sqlite"):
+        return
+    c.JupyterHub.db_kwargs = {"connect_args": {"timeout": 30}}
+    try:
+        from sqlalchemy import event as _sa_event
+        from sqlalchemy.engine import Engine as _SAEngine
+    except Exception:
+        return
+    if getattr(_SAEngine, "_dsh_hub_sqlite_wal_installed", False):
+        return
+
+    @_sa_event.listens_for(_SAEngine, "connect")
+    def _on_sqlite_connect(dbapi_conn, _conn_record):
+        if "sqlite" not in type(dbapi_conn).__module__.lower():
+            return
+        cur = dbapi_conn.cursor()
+        try:
+            cur.execute("PRAGMA journal_mode=WAL")
+            cur.execute("PRAGMA busy_timeout=30000")
+            cur.execute("PRAGMA synchronous=NORMAL")
+        except Exception:
+            pass
+        finally:
+            cur.close()
+
+    _SAEngine._dsh_hub_sqlite_wal_installed = True
+
+
+_HUB_DB_URL = (os.environ.get("DSH_HUB_DB_URL") or "sqlite:////srv/jupyterhub/jupyterhub.sqlite").strip()
+c.JupyterHub.db_url = _HUB_DB_URL
+_configure_sqlite_wal_for_hub(_HUB_DB_URL)
 # proxy pid 文件放在容器临时目录，防止容器重建后旧卷残留 pid 与新容器子进程撞号卡死启动
 c.ConfigurableHTTPProxy.pid_file = "/tmp/jupyterhub-proxy.pid"
 # 同源免密只读软件源路由：CHP 层直接零跳转转发至物理只读端口 pypi:8080

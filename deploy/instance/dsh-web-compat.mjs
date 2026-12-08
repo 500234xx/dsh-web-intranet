@@ -40,10 +40,41 @@ export function loadCompatBundleBytes() {
   throw new Error('[dsh-web-compat] 未找到兼容包 dsh-web-compat-bundle.js 或 dsh-web-compat-dom.js');
 }
 
+const HTTP_MIC_DIAG_TIP =
+  '当前为 HTTP 访问，浏览器限制网页直接调用麦克风。请改用 HTTPS 并安装平台根证书，或使用「会议纪要 → 上传音频文件」，临时调试也可在 Chrome/Edge 地址栏访问 chrome://flags/#unsafely-treat-insecure-origin-as-secure 添加本平台地址。';
+
+function buildHttpMicShimSnippet() {
+  const tipJson = JSON.stringify(HTTP_MIC_DIAG_TIP);
+  return (
+    `try{var lp=g.location&&g.location.protocol?String(g.location.protocol).toLowerCase():'';` +
+    `var lh=g.location&&g.location.hostname?String(g.location.hostname).toLowerCase():'';` +
+    `var il=lh==='localhost'||lh==='127.0.0.1'||lh==='::1'||lh==='[::1]';` +
+    `if(!g.__DSH_HTTP_MIC_SHIM_INSTALLED__&&lp==='http:'&&!il&&typeof g.navigator==='object'&&g.navigator&&(!g.navigator.mediaDevices||typeof g.navigator.mediaDevices.getUserMedia!=='function')){` +
+    `g.__DSH_HTTP_MIC_SHIM_INSTALLED__=true;` +
+    `var mt=${tipJson};var mtTimer=0;` +
+    `var showTip=function(){if(typeof document==='undefined'||!document.body)return;` +
+    `var el=document.getElementById('dsh-http-mic-tip');` +
+    `if(!el){el=document.createElement('div');el.id='dsh-http-mic-tip';el.setAttribute('role','alert');` +
+    `el.style.cssText='position:fixed;bottom:24px;left:50%;transform:translateX(-50%);z-index:2147483000;max-width:560px;width:calc(100vw - 32px);display:flex;align-items:flex-start;gap:12px;padding:12px 16px;border-radius:var(--q-r-md,8px);background:var(--q-warning-subtle);color:var(--q-warning);border:1px solid var(--q-line-strong);box-shadow:var(--q-shadow-pop);font:13px/1.6 var(--q-font);box-sizing:border-box;';` +
+    `var tx=document.createElement('span');tx.style.cssText='flex:1;min-width:0;word-break:break-word;';tx.textContent=mt;` +
+    `var cb=document.createElement('button');cb.type='button';cb.textContent='关闭';` +
+    `cb.style.cssText='flex-shrink:0;height:26px;padding:0 10px;border:1px solid var(--q-line-strong);border-radius:var(--q-r-sm,6px);background:var(--q-surface-0);color:var(--q-text-1);font:12px/1 var(--q-font);cursor:pointer;';` +
+    `cb.onclick=function(){if(el.parentNode)el.parentNode.removeChild(el);};` +
+    `el.appendChild(tx);el.appendChild(cb);document.body.appendChild(el);}` +
+    `if(mtTimer)clearTimeout(mtTimer);mtTimer=setTimeout(function(){if(el&&el.parentNode)el.parentNode.removeChild(el);},12000);};` +
+    `g.__DSH_SHOW_HTTP_MIC_TIP__=showTip;` +
+    `var gum=function getUserMedia(){showTip();var err;try{err=typeof g.DOMException==='function'?new g.DOMException(mt,'NotAllowedError'):new Error(mt);}catch(e){err=new Error(mt);}if(!err.name||err.name==='Error')err.name='NotAllowedError';return Promise.reject(err);};` +
+    `if(!g.navigator.mediaDevices){var md={getUserMedia:gum,__dshHttpMicShim:true};try{Object.defineProperty(g.navigator,'mediaDevices',{value:md,configurable:true,writable:true});}catch(e){try{if(typeof g.Navigator==='function'&&g.Navigator.prototype){Object.defineProperty(g.Navigator.prototype,'mediaDevices',{value:md,configurable:true,writable:true});}}catch(e2){}}}` +
+    `else{try{Object.defineProperty(g.navigator.mediaDevices,'getUserMedia',{value:gum,configurable:true,writable:true});}catch(e){try{g.navigator.mediaDevices.getUserMedia=gum;}catch(e2){}}}` +
+    `}}catch(e){}`
+  );
+}
+
 export function buildCompatLoaderScript(bundleHash) {
   const ver = String(bundleHash || 'dev').replace(/[^a-zA-Z0-9_-]/g, '');
+  const httpMicShim = buildHttpMicShimSnippet();
   // 严禁出现 </script 字面量（dsh-host-webserver injections.ts 契约要求），纯 ES5 语法确保老内核无解析报错
-  return `(function(){'use strict';var g=typeof globalThis!=='undefined'?globalThis:window;if(g.crypto&&typeof g.crypto.getRandomValues==='function'&&typeof g.crypto.randomUUID!=='function'){var u=function(){var b=new Uint8Array(16);g.crypto.getRandomValues(b);b[6]=(b[6]&15)|64;b[8]=(b[8]&63)|128;var h='';for(var i=0;i<16;i++){h+=(b[i]<16?'0':'')+b[i].toString(16);}return h.slice(0,8)+'-'+h.slice(8,12)+'-'+h.slice(12,16)+'-'+h.slice(16,20)+'-'+h.slice(20);};try{Object.defineProperty(g.crypto,'randomUUID',{value:u,configurable:true,writable:true});}catch(e){}}var m=location.pathname.match(/^(\\/user\\/[^/]+)(?:\\/|$)/);var rel=(m?m[1]:'')+'${COMPAT_ROUTE}?v=${ver}';try{g.__DSH_COMPAT_URL__=new URL(rel,location.href).href;}catch(e){g.__DSH_COMPAT_URL__=rel;}var need=typeof Promise!=='function'||typeof Promise.withResolvers!=='function'||typeof Promise.try!=='function'||typeof AbortSignal!=='function'||typeof AbortSignal.any!=='function'||typeof AbortSignal.timeout!=='function'||!AbortSignal.prototype||typeof AbortSignal.prototype.throwIfAborted!=='function'||!('reason' in AbortSignal.prototype)||typeof Object.hasOwn!=='function'||typeof URL!=='function'||typeof URL.canParse!=='function'||typeof structuredClone!=='function'||typeof Iterator!=='function'||!Iterator.prototype||typeof Array.prototype.at!=='function'||typeof Array.prototype.findLast!=='function'||typeof Array.prototype.toSorted!=='function'||typeof Symbol!=='function'||!('dispose' in Symbol)||typeof Uint8Array!=='function'||!Uint8Array.prototype||typeof Uint8Array.prototype.toHex!=='function'||typeof Map!=='function'||!Map.prototype||typeof Map.prototype.getOrInsertComputed!=='function';if(need){g.__DSH_COMPAT_ACTIVE__=true;document.write('<script src="'+rel+'"><'+'/script>');}})();`;
+  return `(function(){'use strict';var g=typeof globalThis!=='undefined'?globalThis:window;if(g.crypto&&typeof g.crypto.getRandomValues==='function'&&typeof g.crypto.randomUUID!=='function'){var u=function(){var b=new Uint8Array(16);g.crypto.getRandomValues(b);b[6]=(b[6]&15)|64;b[8]=(b[8]&63)|128;var h='';for(var i=0;i<16;i++){h+=(b[i]<16?'0':'')+b[i].toString(16);}return h.slice(0,8)+'-'+h.slice(8,12)+'-'+h.slice(12,16)+'-'+h.slice(16,20)+'-'+h.slice(20);};try{Object.defineProperty(g.crypto,'randomUUID',{value:u,configurable:true,writable:true});}catch(e){}}${httpMicShim}var m=location.pathname.match(/^(\\/user\\/[^/]+)(?:\\/|$)/);var rel=(m?m[1]:'')+'${COMPAT_ROUTE}?v=${ver}';try{g.__DSH_COMPAT_URL__=new URL(rel,location.href).href;}catch(e){g.__DSH_COMPAT_URL__=rel;}var need=typeof Promise!=='function'||typeof Promise.withResolvers!=='function'||typeof Promise.try!=='function'||typeof AbortSignal!=='function'||typeof AbortSignal.any!=='function'||typeof AbortSignal.timeout!=='function'||!AbortSignal.prototype||typeof AbortSignal.prototype.throwIfAborted!=='function'||!('reason' in AbortSignal.prototype)||typeof Object.hasOwn!=='function'||typeof URL!=='function'||typeof URL.canParse!=='function'||typeof structuredClone!=='function'||typeof Iterator!=='function'||!Iterator.prototype||typeof Array.prototype.at!=='function'||typeof Array.prototype.findLast!=='function'||typeof Array.prototype.toSorted!=='function'||typeof Symbol!=='function'||!('dispose' in Symbol)||typeof Uint8Array!=='function'||!Uint8Array.prototype||typeof Uint8Array.prototype.toHex!=='function'||typeof Map!=='function'||!Map.prototype||typeof Map.prototype.getOrInsertComputed!=='function';if(need){g.__DSH_COMPAT_ACTIVE__=true;document.write('<script src="'+rel+'"><'+'/script>');}})();`;
 }
 
 export function apply(ctx) {

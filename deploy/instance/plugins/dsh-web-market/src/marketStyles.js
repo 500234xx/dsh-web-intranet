@@ -211,6 +211,11 @@ const MARKET_CSS = `
   overflow: hidden;
   text-overflow: ellipsis;
 }
+@media (max-width: 640px) {
+  .q-header-preset {
+    display: none;
+  }
+}
 @container (max-width: 540px) {
   .q-header-preset {
     display: none;
@@ -224,7 +229,10 @@ const MARKET_CSS = `
 [data-chat-flow-kind="dsh-turn-speaker"] + [data-chat-flow-kind="turn-process"] {
   --dsh-chat-flow-gap: 4px !important;
 }
-[data-chat-flow-kind="dsh-turn-speaker"] + [data-chat-flow-kind="turn-process"]:is(:empty, :has(> [data-slot="conversation.chat.node"]:empty)) + * {
+[data-chat-flow-kind="dsh-turn-speaker"] + [data-chat-flow-kind="turn-process"]:empty + * {
+  --dsh-chat-flow-gap: 8px !important;
+}
+[data-chat-flow-kind="dsh-turn-speaker"] + [data-chat-flow-kind="turn-process"]:has(> [data-slot="conversation.chat.node"]:empty) + * {
   --dsh-chat-flow-gap: 8px !important;
 }
 [data-chat-flow-kind="dsh-turn-speaker"] + [data-chat-group-part="response"] {
@@ -1479,7 +1487,7 @@ const MARKET_CSS = `
 }
 `;
 
-const MARKET_CSS_VER = '6';
+const MARKET_CSS_VER = '7';
 
 export function ensureMarketStyles() {
   if (typeof document === 'undefined') return;

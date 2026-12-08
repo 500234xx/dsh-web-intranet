@@ -8,6 +8,9 @@ import json
 import os
 import re
 import secrets
+import threading
+import time
+import weakref
 from datetime import datetime, timezone
 
 from sqlalchemy import inspect, text
@@ -860,11 +863,35 @@ def parse_announcement_config(raw_val: str | None) -> dict | None:
     }
 
 
+_CONFIG_CACHE_LOCK = threading.Lock()
+_CONFIG_CACHE: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
+def _config_cache_ttl_sec() -> float:
+    raw = os.environ.get("DSH_CONFIG_CACHE_TTL_SEC")
+    if raw is not None and str(raw).strip() != "":
+        try:
+            return max(0.0, float(str(raw).strip()))
+        except ValueError:
+            return 2.0
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return 0.0
+    return 2.0
+
+
 class ConfigStore:
     def __init__(self, engine, *, ensure_on_init: bool = False):
         self.engine = engine
         if ensure_on_init:
             self.ensure()
+
+    @classmethod
+    def invalidate_cache(cls, engine=None) -> None:
+        with _CONFIG_CACHE_LOCK:
+            if engine is None:
+                _CONFIG_CACHE.clear()
+            else:
+                _CONFIG_CACHE.pop(engine, None)
 
     def ensure(self, *, force: bool = False) -> None:
         if not force and getattr(self.engine, "_dsh_config_ensured", False):
@@ -888,9 +915,18 @@ class ConfigStore:
             self.engine._dsh_config_ensured = True
         except Exception:
             pass
+        if force:
+            self.invalidate_cache(self.engine)
 
     def get_all(self) -> dict:
         self.ensure()
+        ttl = _config_cache_ttl_sec()
+        if ttl > 0.0:
+            now_mono = time.monotonic()
+            with _CONFIG_CACHE_LOCK:
+                cached = _CONFIG_CACHE.get(self.engine)
+                if cached is not None and cached[1] > now_mono:
+                    return dict(cached[0])
         conf = {k: v for k, (v, _d) in CONFIG_KEYS.items()}
         try:
             with self.engine.connect() as conn:
@@ -907,6 +943,12 @@ class ConfigStore:
                 )):
                     if r.key in conf:
                         conf[r.key] = r.value
+        if ttl > 0.0:
+            with _CONFIG_CACHE_LOCK:
+                try:
+                    _CONFIG_CACHE[self.engine] = (dict(conf), time.monotonic() + ttl)
+                except TypeError:
+                    pass
         return conf
 
     def set(self, actor: str, key: str, value) -> str:
@@ -924,7 +966,18 @@ class ConfigStore:
                 " value=EXCLUDED.value, updated_by=EXCLUDED.updated_by,"
                 " updated_at=EXCLUDED.updated_at"
             ), {"k": key, "v": value, "by": actor, "at": now})
+        self.invalidate_cache(self.engine)
         return value
+
+    def delete(self, key: str) -> None:
+        if key not in CONFIG_KEYS:
+            raise ValueError(f"未知配置项: {key}")
+        with self.engine.begin() as conn:
+            conn.execute(
+                text("DELETE FROM platform_config WHERE key = :k"),
+                {"k": key},
+            )
+        self.invalidate_cache(self.engine)
 
 
 class KeepAliveStore:
@@ -2216,6 +2269,7 @@ class PlatformAccessStore:
                     ),
                     {"k": self.POLICY_KEY, "v": raw_val, "at": now},
                 )
+            ConfigStore.invalidate_cache(self.engine)
             if clean_users:
                 self.set_user_access_batch("system", clean_users, True, note="initial_seed")
         except Exception:
@@ -2352,6 +2406,7 @@ class PlatformAccessStore:
                 ),
                 {"k": self.POLICY_KEY, "v": raw_val, "by": by, "at": now},
             )
+            ConfigStore.invalidate_cache(self.engine)
             if usernames is not None:
                 # 同步平台级用户准入表：显式传入 usernames 列表时覆写白名单
                 existing_rows = {

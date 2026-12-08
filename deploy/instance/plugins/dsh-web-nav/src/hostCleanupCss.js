@@ -81,7 +81,11 @@ html body[data-ds-dark-theme] {
   white-space: nowrap !important;
 }
 [data-dsh-composer-toolbar="true"]:not([hidden]) button,
-[data-dsh-composer-toolbar="true"]:not([hidden]) [role="button"],
+[data-dsh-composer-toolbar="true"]:not([hidden]) [role="button"] {
+  white-space: nowrap !important;
+  word-break: keep-all !important;
+  flex-shrink: 0 !important;
+}
 [data-composer-card] :is(div, footer, section):not([hidden]):has([data-testid="composer-equipment-bar"]):not(:has([contenteditable="true"])):not(:has([role="textbox"])):not(:has(textarea)) button {
   white-space: nowrap !important;
   word-break: keep-all !important;
@@ -193,7 +197,9 @@ nav [class*="_workspaceName"],
   font-weight: 500;
 }
 /* 未发出首条消息的空白会话不在左侧列表重复展示（上方已有唯一「+ 新会话」按钮） */
-[data-blank-session="true"],
+[data-blank-session="true"] {
+  display: none !important;
+}
 [data-row-key^="session:"]:not([data-blank-session="false"]):not(:has(> span:nth-child(3))) {
   display: none !important;
 }
@@ -1077,7 +1083,7 @@ function installViewportScrollClamp() {
   window.addEventListener('scroll', clamp, { passive: true, capture: true });
 }
 
-const HOST_CLEANUP_VER = '6';
+const HOST_CLEANUP_VER = '7';
 
 export function ensureHostCleanupStyles() {
   if (typeof document === 'undefined') return;

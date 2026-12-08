@@ -334,28 +334,28 @@ def test_cas_direct_form_flow_and_risk_guards(monkeypatch):
 
         # 1) 正常 SM2/SM3 五步流验票成功，且 passWord 已被 100% 脱敏
         user, prof = isc_cas.authenticate_cas_direct(
-            srv.base_url, verify_svc, "dengjunlin", "Cqep.1234"
+            srv.base_url, verify_svc, "dengjl4430", "Cqep.1234"
         )
-        assert user == "dengjunlin"
+        assert user == "dengjl4430"
         assert prof["name"] == "邓钧霖"
-        assert prof["baseOrgId"] == "o9"
+        assert prof["baseOrgId"] == "o10"
         assert "passWord" not in prof
         assert "MOCK_SENSITIVE_DIGEST" not in json.dumps(prof)
 
         # 2) 未注册白名单 service 必须返回 HTTP 500 并立即中止
         with pytest.raises(isc_cas.CasDirectError) as e_wl:
             isc_cas.authenticate_cas_direct(
-                srv.base_url, "http://unregistered.local/cb", "dengjunlin", "Cqep.1234"
+                srv.base_url, "http://unregistered.local/cb", "dengjl4430", "Cqep.1234"
             )
         assert e_wl.value.code == "UNREGISTERED_SERVICE"
         assert e_wl.value.retryable is False
 
         # 3) 命中 L-100514..L-100517 风控码必须立即中止不重试
         for rcode in ("L-100514", "L-100515", "L-100516", "L-100517"):
-            monkeypatch.setenv("ISC_MOCK_RISK_USERS", json.dumps({"dengjunlin": rcode}))
+            monkeypatch.setenv("ISC_MOCK_RISK_USERS", json.dumps({"dengjl4430": rcode}))
             with pytest.raises(isc_cas.CasDirectError) as e_risk:
                 isc_cas.authenticate_cas_direct(
-                    srv.base_url, verify_svc, "dengjunlin", "Cqep.1234"
+                    srv.base_url, verify_svc, "dengjl4430", "Cqep.1234"
                 )
             assert e_risk.value.code == rcode
             assert e_risk.value.retryable is False
@@ -365,7 +365,7 @@ def test_cas_direct_form_flow_and_risk_guards(monkeypatch):
         monkeypatch.setenv("ISC_MOCK_FORCE_CAPTCHA", "1")
         with pytest.raises(isc_cas.CasDirectError) as e_cap:
             isc_cas.authenticate_cas_direct(
-                srv.base_url, verify_svc, "dengjunlin", "Cqep.1234"
+                srv.base_url, verify_svc, "dengjl4430", "Cqep.1234"
             )
         assert e_cap.value.code == "CAPTCHA_REQUIRED"
         monkeypatch.delenv("ISC_MOCK_FORCE_CAPTCHA", raising=False)
@@ -373,7 +373,7 @@ def test_cas_direct_form_flow_and_risk_guards(monkeypatch):
         # 5) 错密立即中止且异常消息绝不回显明文口令
         secret_pwd = "WrongSecret!9988"
         with pytest.raises(isc_cas.CasDirectError) as e_bad:
-            isc_cas.authenticate_cas_direct(srv.base_url, verify_svc, "dengjunlin", secret_pwd)
+            isc_cas.authenticate_cas_direct(srv.base_url, verify_svc, "dengjl4430", secret_pwd)
         assert e_bad.value.code == "INVALID_CREDENTIALS"
         assert secret_pwd not in str(e_bad.value)
 

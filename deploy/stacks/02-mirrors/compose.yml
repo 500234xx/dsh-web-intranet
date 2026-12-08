@@ -4,6 +4,7 @@ services:
   # 内网离线 npm 与插件源（uplinks 置空零公网穿透，写操作仅限受控 market-bot，宿主机高端口默认 32107）
   verdaccio:
     image: verdaccio/verdaccio:6
+    mem_limit: ${DSH_VERDACCIO_MEM_LIMIT:-1g}
     ports:
       - "${DSH_VERDACCIO_BIND:-127.0.0.1}:${DSH_VERDACCIO_PORT:-32107}:4873"
     healthcheck:
@@ -18,11 +19,17 @@ services:
       - verdaccio-data:/verdaccio/storage
       - ../../verdaccio/config.yaml:/verdaccio/conf/config.yaml:ro
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
 
   # 三合一内网软件与依赖源中心：:8080 物理只读门面（宿主机默认 32105），:8081 内网受控管理口（回环 32106）
   pypi:
     build: ../../pypi
     image: dsh-web-pypi:local
+    mem_limit: ${DSH_PYPI_MEM_LIMIT:-1g}
     environment:
       TZ: Asia/Shanghai
       DSH_PLATFORM_API_TOKEN: ${DSH_PLATFORM_API_TOKEN}
@@ -45,6 +52,11 @@ services:
       timeout: 5s
       retries: 20
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
 
 networks:
   front:

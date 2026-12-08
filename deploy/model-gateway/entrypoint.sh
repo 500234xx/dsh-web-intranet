@@ -99,26 +99,29 @@ def _build_node_entries(item: dict) -> list[dict]:
         if isinstance(ep, dict):
             u = str(ep.get("url") or ep.get("endpoint_url") or "").strip()
             w = ep.get("weight")
+            k = str(ep.get("api_key") or "").strip()
         else:
             u = str(ep or "").strip()
             w = None
+            k = ""
         if u:
-            ep_rows.append((u, w))
+            ep_rows.append((u, w, k))
     if not ep_rows:
         raw_url = str(item.get("endpoint_url") or item.get("base_url") or "").strip()
-        ep_rows.append((raw_url, item.get("weight")))
+        ep_rows.append((raw_url, item.get("weight"), ""))
 
     out = []
-    for ep_url, ep_w in ep_rows:
+    for ep_url, ep_w, ep_key in ep_rows:
         api_base = normalize_api_base(ep_url) if ep_url else "os.environ/LLM_UPSTREAM_BASE_URL"
         if query_params and api_base and not api_base.startswith("os.environ/"):
             import urllib.parse as _up
             sep = "&" if "?" in api_base else "?"
             api_base = f"{api_base}{sep}{_up.urlencode(query_params)}"
+        eff_api_key = ep_key if ep_key and auth_mode not in ("none", "custom_headers", "query") else api_key
         p = {
             "model": model_str,
             "api_base": api_base,
-            "api_key": api_key,
+            "api_key": eff_api_key,
         }
         if merged_headers:
             p["extra_headers"] = merged_headers
@@ -143,18 +146,38 @@ for m in models:
         sys.exit(f"LLM_MODELS 条目缺 id/upstream: {m!r}")
     entries.extend(_build_node_entries(m))
 
+
+def _env_int(name: str, default: int, lo: int, hi: int) -> int:
+    try:
+        return max(lo, min(hi, int(os.environ.get(name) or default)))
+    except (TypeError, ValueError):
+        return default
+
+
+request_timeout = _env_int("LITELLM_REQUEST_TIMEOUT", 180, 5, 600)
+stream_timeout = _env_int("LITELLM_STREAM_TIMEOUT", 180, 5, 600)
+num_retries = _env_int("LITELLM_NUM_RETRIES", 2, 0, 5)
+allowed_fails = _env_int("LITELLM_ALLOWED_FAILS", 2, 1, 20)
+cooldown_time = _env_int("LITELLM_COOLDOWN_TIME", 15, 0, 300)
+routing_strategy = (os.environ.get("LITELLM_ROUTING_STRATEGY") or "simple-shuffle").strip() or "simple-shuffle"
+
 # 逻辑模型池部署（dsh-default / dsh-fast 等）不进静态 config：
 # 统一由 platform 经 LiteLLM 管理 API 落 DB（STORE_MODEL_IN_DB），支持多节点负载均衡热增删与回退。
 config = {
     "model_list": entries,
     "router_settings": {
-        "routing_strategy": "simple-shuffle",
-        "num_retries": 2,
-        "allowed_fails": 2,
-        "cooldown_time": 15,
+        "routing_strategy": routing_strategy,
+        "num_retries": num_retries,
+        "allowed_fails": allowed_fails,
+        "cooldown_time": cooldown_time,
+        "timeout": request_timeout,
     },
     "general_settings": {"master_key": "os.environ/LITELLM_MASTER_KEY"},
-    "litellm_settings": {"drop_params": True},
+    "litellm_settings": {
+        "drop_params": True,
+        "request_timeout": request_timeout,
+        "stream_timeout": stream_timeout,
+    },
 }
 with open("/app/litellm-config.yaml", "w") as f:
     json.dump(config, f)
@@ -208,4 +231,8 @@ except Exception:
 PY
 
 export PYTHONPATH="/app${PYTHONPATH:+:$PYTHONPATH}"
-exec litellm --config /app/litellm-config.yaml --port 4000 --host 0.0.0.0
+_NUM_WORKERS="${LITELLM_NUM_WORKERS:-2}"
+if ! [[ "$_NUM_WORKERS" =~ ^[1-9][0-9]*$ ]]; then
+    _NUM_WORKERS="2"
+fi
+exec litellm --config /app/litellm-config.yaml --port 4000 --host 0.0.0.0 --num_workers "${_NUM_WORKERS}"
