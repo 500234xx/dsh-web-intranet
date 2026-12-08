@@ -22,6 +22,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import time
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -31,11 +32,15 @@ SEMVER_RE = re.compile(
 PYPROJECT_VER_RE = re.compile(r'^(version\s*=\s*")([^"]+)(")', re.MULTILINE)
 FOUNDATION_VER_RE = re.compile(r'^(PLATFORM_VERSION\s*=\s*")([^"]+)(")', re.MULTILINE)
 
-RELEASE_DOC_DELIVERABLES: tuple[str, ...] = (
-    "docs/DSH平台操作手册.docx",
-    "docs/DSH平台快速上手与常见问答.docx",
-    "docs/DSH平台场景接入手册.docx",
-    "docs/渝电小信底座扩展开发手册与脚手架包.zip",
+RELEASE_DOC_DELIVERABLES: tuple[tuple[str, str, str], ...] = (
+    ("docs/DSH平台操作手册.docx", "dsh-platform-manual-v{ver}.docx", "DSH平台操作手册.docx"),
+    ("docs/DSH平台快速上手与常见问答.docx", "dsh-platform-quickstart-v{ver}.docx", "DSH平台快速上手与常见问答.docx"),
+    ("docs/DSH平台场景接入手册.docx", "dsh-scenario-onboarding-v{ver}.docx", "DSH平台场景接入手册.docx"),
+    (
+        "docs/渝电小信底座扩展开发手册与脚手架包.zip",
+        "dsh-extension-starter-kit-v{ver}.zip",
+        "渝电小信底座扩展开发手册与脚手架包.zip",
+    ),
 )
 
 MANIFEST_BUNDLE_FIXED_FILES: tuple[str, ...] = (
@@ -252,16 +257,19 @@ def stage_release_assets(
     out_dir.mkdir(parents=True, exist_ok=True)
 
     assets: list[Path] = []
-    for rel in RELEASE_DOC_DELIVERABLES:
+    upload_specs: list[str] = []
+    for rel, ascii_tpl, label in RELEASE_DOC_DELIVERABLES:
         src = repo_root / rel
         if not src.is_file():
             raise FileNotFoundError(f"缺少交付物: {rel}")
-        dst = out_dir / src.name
+        dst = out_dir / ascii_tpl.format(ver=norm_ver)
         shutil.copy2(src, dst)
         assets.append(dst)
+        upload_specs.append(f"{dst}#{label}")
 
     manifests_tgz = build_deploy_manifests_bundle(repo_root, norm_ver, out_dir)
     assets.append(manifests_tgz)
+    upload_specs.append(f"{manifests_tgz}#{manifests_tgz.name}")
 
     notes_text = extract_changelog_notes(
         (repo_root / "CHANGELOG.md").read_text(encoding="utf-8"),
@@ -274,6 +282,7 @@ def stage_release_assets(
     sha_path = out_dir / "SHA256SUMS.txt"
     sha_path.write_text("\n".join(sha_lines) + "\n", encoding="utf-8")
     assets.append(sha_path)
+    upload_specs.append(f"{sha_path}#{sha_path.name}")
 
     return {
         "version": norm_ver,
@@ -282,6 +291,7 @@ def stage_release_assets(
         "out_dir": str(out_dir),
         "notes_file": str(notes_path),
         "assets": [str(p) for p in assets],
+        "upload_specs": upload_specs,
     }
 
 
@@ -310,7 +320,7 @@ def publish_github_release(repo_root: Path, staged: dict) -> None:
     _run(["git", "push", "origin", "main"], cwd=repo_root)
     _run(["git", "push", "origin", tag], cwd=repo_root)
 
-    asset_args = staged["assets"]
+    upload_specs = staged["upload_specs"]
     view = subprocess.run(
         ["gh", "release", "view", tag],
         cwd=str(repo_root),
@@ -320,7 +330,6 @@ def publish_github_release(repo_root: Path, staged: dict) -> None:
     flag_latest = "--prerelease" if staged["is_prerelease"] else "--latest"
     title = f"渝电小信（dsh-web-intranet）{tag}"
     if view.returncode == 0:
-        _run(["gh", "release", "upload", tag, "--clobber", *asset_args], cwd=repo_root)
         _run(
             [
                 "gh",
@@ -342,7 +351,6 @@ def publish_github_release(repo_root: Path, staged: dict) -> None:
                 "release",
                 "create",
                 tag,
-                *asset_args,
                 "--title",
                 title,
                 "--notes-file",
@@ -351,6 +359,14 @@ def publish_github_release(repo_root: Path, staged: dict) -> None:
             ],
             cwd=repo_root,
         )
+        time.sleep(2.0)
+
+    for spec in upload_specs:
+        try:
+            _run(["gh", "release", "upload", tag, "--clobber", spec], cwd=repo_root)
+        except subprocess.CalledProcessError:
+            time.sleep(2.0)
+            _run(["gh", "release", "upload", tag, "--clobber", spec], cwd=repo_root)
 
 
 def build_parser() -> argparse.ArgumentParser:

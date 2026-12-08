@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-12-01T05:28:45Z",
-  "updated_at": "2026-12-08T05:09:57Z",
+  "updated_at": "2026-12-08T05:13:48Z",
   "files": {
     ".agents/skills/dsh-chain-governance/SKILL.md": {
       "role": "index",
@@ -77,9 +77,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "a8b8d2c66222791174b89208df00b6126ddfdcef62ec8719dc457afe02c0e7cf",
-      "size": 159224,
-      "normalized_sha256": "a8b8d2c66222791174b89208df00b6126ddfdcef62ec8719dc457afe02c0e7cf"
+      "sha256": "f753611137aea27e07fbfcfc84b4a3fb9f3418a2a3d4e0bb0001c18e02e3d214",
+      "size": 159234,
+      "normalized_sha256": "f753611137aea27e07fbfcfc84b4a3fb9f3418a2a3d4e0bb0001c18e02e3d214"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -2725,9 +2725,9 @@
     },
     "tools/release.py": {
       "role": "index",
-      "sha256": "791b8aff5eee654ce04957a67de651e4925130c632459c1a2074c56cbdbf37e2",
-      "size": 14844,
-      "normalized_sha256": "791b8aff5eee654ce04957a67de651e4925130c632459c1a2074c56cbdbf37e2"
+      "sha256": "897dfca2e8619e123b538f8b13d0cafbf349dbce672e1b29f17ee728cdf0bc6c",
+      "size": 15715,
+      "normalized_sha256": "897dfca2e8619e123b538f8b13d0cafbf349dbce672e1b29f17ee728cdf0bc6c"
     },
     "tools/repo-check.py": {
       "role": "index",
