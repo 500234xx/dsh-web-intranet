@@ -810,7 +810,7 @@ class IntranetSpawner(DockerSpawner):
 
     async def get_ip_and_port(self):
         ip, port = await super().get_ip_and_port()
-        if not self.use_internal_ip and ip in ("0.0.0.0", "127.0.0.1", "") and self._selected_worker_url:
+        if not self.use_internal_ip and ip in ("0.0.0.0", "127.0.0.1", "localhost", "") and self._selected_worker_url:
             explicit_ip = os.environ.get("DSH_WORKER_CONNECT_IP", "").strip()
             parsed_host = urllib.parse.urlparse(self._selected_worker_url).hostname or ""
             target_ip = explicit_ip or parsed_host
