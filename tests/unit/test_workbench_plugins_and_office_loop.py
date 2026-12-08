@@ -3664,6 +3664,9 @@ const provider = speechMod.createIntranetSpeechProvider({{
     if (calls.length === 2) {{
       return new Response(JSON.stringify({{ code: 'service_unconfigured' }}), {{ status: 503 }});
     }}
+    if (calls.length === 3) {{
+      return new Response(JSON.stringify({{ detail: 'ASR 引擎正忙（对齐任务运行中），请稍后重试' }}), {{ status: 503 }});
+    }}
     return new Response(JSON.stringify({{ detail: '音频采样率不受支持' }}), {{ status: 400 }});
   }},
 }});
@@ -3678,6 +3681,13 @@ try {{
   await provider.transcribe({{ audio: wav, language: 'zh' }}, ac.signal);
 }} catch (e) {{
   err503 = e.message;
+}}
+
+let err503Busy = '';
+try {{
+  await provider.transcribe({{ audio: wav, language: 'zh' }}, ac.signal);
+}} catch (e) {{
+  err503Busy = e.message;
 }}
 
 let err400 = '';
@@ -3706,6 +3716,7 @@ console.log(JSON.stringify({{
   calls,
   okRes,
   err503,
+  err503Busy,
   err400,
   registeredInfo,
 }}));
@@ -3738,14 +3749,16 @@ console.log(JSON.stringify({{
         "language": None,
     }
     assert sp_out["calls"][1]["language"] == "zh"
-    assert sp_out["calls"][2]["language"] == "en"
+    assert sp_out["calls"][2]["language"] == "zh"
+    assert sp_out["calls"][3]["language"] == "en"
     assert sp_out["okRes"]["text"] == "迎峰度冬保电方案已定稿"
     assert abs(sp_out["okRes"]["audioSeconds"] - 2.0) < 1e-6
     assert sp_out["okRes"]["inferenceSeconds"] >= 0
     assert (
         sp_out["err503"]
-        == "语音识别服务尚未接入，请联系管理员在「运营管理台 → 运营管控 → 公共能力与接入密钥」中配置语音识别算力节点"
+        == "语音识别服务尚未接入，请联系管理员在「运营管理台 → 服务与模型 → HTTP 服务与基础引擎」中配置语音识别算力节点"
     )
+    assert sp_out["err503Busy"] == "ASR 引擎正忙（对齐任务运行中），请稍后重试"
     assert sp_out["err400"] == "音频采样率不受支持"
 
     # 3. 验证 start.sh 并行预启动 standaloneproxy 与 run-standaloneproxy.py 动态 Cookie 缓存 + 210MB WS + 动态 Manifest
@@ -3865,7 +3878,7 @@ console.log(JSON.stringify({{
         REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/toolbox/IntranetMirrorsPanel.jsx"
     ).read_text("utf-8")
     assert "应用与能力中心" not in mirrors_jsx
-    assert "运营管理台 → 基础管控 → 离线软件源与数据备份" in mirrors_jsx
+    assert "运营管理台 → 运维与安全 → 离线源与备份" in mirrors_jsx
 
     toolbox_jsx = (
         REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/toolbox/ToolboxPage.jsx"
@@ -3940,6 +3953,155 @@ console.log(JSON.stringify({{
     assert shipped_inserts["ui-voice-input"] == str(
         fake_nm / "@deepseek-ai/dsh-experimental-client-ui-voice-input/lib/index.js"
     )
+
+
+def test_intranet_cluster_daily_flows_and_security_hardening(tmp_path: Path, monkeypatch):
+    """验证内网跨节点集群、员工日常工作流与网安安评加固契约。"""
+    import sys
+    import types
+
+    sys.path.insert(0, str(REPO_ROOT / "deploy/platform"))
+    from sqlalchemy import create_engine
+    from app import catalog as cat_mod
+    from app import foundation as fnd_mod
+    from app import model_orchestrator as mo_mod
+    from app import open_gateway as og_mod
+
+    # 1. /ops 前置路由保存枚举契约 + bound_pool_node 兼容 + 自定义服务转 MCP 保留多节点与 health_path
+    models_js = (REPO_ROOT / "deploy/platform/app/ops_ui/panels/models.js").read_text("utf-8")
+    assert "decision_service" not in models_js
+    assert "s1Router.provider_mode === 'pool_node' ? 'pool_node' : 'open_service'" in models_js
+    assert "syncSubTabHash(activeOrchTab === 'tiers' ? 'orchestration' : `orchestration/${activeOrchTab}`)" in models_js
+    assert 'max="300" id="gw-cooldown-inp"' in models_js
+
+    users_js = (REPO_ROOT / "deploy/platform/app/ops_ui/panels/users.js").read_text("utf-8")
+    assert 'max="1440" name="idle_timeout_minutes"' in users_js
+
+    eng = create_engine(f"sqlite:///{tmp_path / 'router.db'}")
+    fnd_mod.ConfigStore(eng, ensure_on_init=True)
+    tiers = [{"id": "dsh-fast", "name": "极速模式"}, {"id": "dsh-default", "name": "思考模式"}]
+    saved_r = mo_mod.save_system_one_router_config(
+        eng,
+        "admin",
+        {"enabled": False, "provider_mode": "open_service", "service_id": "decision"},
+        tiers=tiers,
+        pool_map={},
+    )
+    assert saved_r["provider_mode"] == "open_service" and saved_r["enabled"] is False
+
+    reg = og_mod.OpenCapabilityRegistry(eng)
+    reg._lookup_model_pool_node = (
+        lambda nid: {"id": nid, "upstream": "jev-mini", "endpoint_url": "http://10.10.1.9:8000/v1"}
+        if nid == "node-jev"
+        else None
+    )
+    reg.upsert_service("admin", {"id": "decision", "bound_pool_node": "node-jev"})
+    dec_def = reg.get_definition("decision")
+    assert dec_def is not None and dec_def["bound_pool_node"] == "node-jev" and dec_def["urls"] == ["http://10.10.1.9:8000/v1"]
+
+    reg.upsert_service(
+        "admin",
+        {
+            "id": "ext_api",
+            "title": "内网台账服务",
+            "urls": ["http://10.10.2.1:9000", "http://10.10.2.2:9000"],
+            "health_path": "/api/ping",
+            "upstream_mcp_path": "/mcp-ext",
+        },
+    )
+    reg.upsert_service(
+        "admin",
+        {
+            "id": "ext_api",
+            "title": "内网台账服务",
+            "urls": ["http://10.10.2.1:9000", "http://10.10.2.2:9000"],
+            "expose_as_plugin": True,
+        },
+    )
+    ext_def = reg.get_definition("ext_api")
+    assert ext_def is not None
+    assert ext_def["urls"] == ["http://10.10.2.1:9000", "http://10.10.2.2:9000"]
+    assert ext_def["health_path"] == "/api/ping"
+    assert ext_def["upstream_mcp_path"] == "/mcp-ext"
+
+    # 2. 下划线服务 ID 联动、数据分析技能 ID、带点号域账号 302 跳转、dsh-vl 清退与打包脚本默认参数
+    assert cat_mod._resolve_item_required_services("open-svc-ext_api", {}) == ["ext_api"]
+    assert cat_mod._normalize_required_services(["ext_api", "openapi_svc"]) == ["ext_api", "openapi_svc"]
+
+    eq_jsx = (REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/composer/EquipmentBar.jsx").read_text("utf-8")
+    assert "'skill-excel-reconcile'" in eq_jsx and "'skill-excel-diff'" not in eq_jsx
+    assert "tier.reasoning_effort" in eq_jsx
+
+    proxy_src = (REPO_ROOT / "deploy/instance/run-standaloneproxy.py").read_text("utf-8")
+    assert 'raw_base = self.base_url.rstrip("/")' in proxy_src
+    assert 'dict(url=f"{raw_base}/")' in proxy_src
+
+    env_ex = (REPO_ROOT / "deploy/.env.example").read_text("utf-8")
+    jhub_cfg = (REPO_ROOT / "deploy/hub/jupyterhub_config.py").read_text("utf-8")
+    assert "dsh-vl" not in env_ex and "dsh-vl" not in jhub_cfg
+    assert '"DSH_PREWARM_ENABLED": os.environ.get("DSH_PREWARM_ENABLED", "1")' in jhub_cfg
+
+    build_sh = (REPO_ROOT / "deploy/build-offline.sh").read_text("utf-8")
+    assert 'ISC_BASE="${ISC_BASE:-http://cas.cq.sgcc.com.cn}"' in build_sh
+    build_ps1 = (REPO_ROOT / "deploy/build-offline.ps1").read_text("utf-8")
+    assert "Join-Path $StageDeploy 'tls'" in build_ps1
+
+    # 3. 5 节点跨机 guardian Core Docker 路由 + DSH_PREWARM_ENABLED + dsh-web-speech 503 忙时透传
+    if "docker" not in sys.modules:
+        monkeypatch.setitem(sys.modules, "docker", types.SimpleNamespace())
+    monkeypatch.setenv("JUPYTERHUB_API_URL", "http://hub:8081/hub/api")
+    monkeypatch.setenv("JUPYTERHUB_API_TOKEN", "test-guardian-tok")
+    guardian_mod = _load_script_module("guardian_intranet_test", "deploy/hub/guardian.py")
+    assert guardian_mod._is_auto_prewarm_enabled({"DSH_PREWARM_ENABLED": "0", "DSH_PREWARM_AUTO": "1"}) is False
+    assert guardian_mod._is_auto_prewarm_enabled({"DSH_PREWARM_ENABLED": "1", "DSH_PREWARM_AUTO": "1"}) is True
+    guardian_src = (REPO_ROOT / "deploy/hub/guardian.py").read_text("utf-8")
+    for fn_header in ("def _remove_app(", "def _apps_status("):
+        seg = guardian_src.split(fn_header, 1)[1][:360]
+        assert "= _core_docker_client()" in seg and "= _docker_client()" not in seg
+
+    speech_url = (REPO_ROOT / "deploy/instance/dsh-web-speech.mjs").as_uri()
+    proc_sp = subprocess.run(
+        [
+            "node",
+            "--input-type=module",
+            "-e",
+            f"""
+import * as sp from {json.dumps(speech_url)};
+let n = 0;
+const p = sp.createIntranetSpeechProvider({{
+  fetchImpl: async () => {{
+    n += 1;
+    if (n === 1) return new Response(JSON.stringify({{ code: 'service_unconfigured' }}), {{ status: 503 }});
+    return new Response(JSON.stringify({{ detail: 'ASR 引擎正忙（对齐任务运行中），请稍后重试' }}), {{ status: 503 }});
+  }},
+}});
+const wav = new Uint8Array(44);
+let e1 = '', e2 = '';
+try {{ await p.transcribe({{ audio: wav, language: 'zh' }}); }} catch (e) {{ e1 = e.message; }}
+try {{ await p.transcribe({{ audio: wav, language: 'zh' }}); }} catch (e) {{ e2 = e.message; }}
+console.log(JSON.stringify({{ e1, e2 }}));
+""",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    sp_res = json.loads(proc_sp.stdout.strip().splitlines()[-1])
+    assert "运营管理台 → 服务与模型 → HTTP 服务与基础引擎" in sp_res["e1"]
+    assert sp_res["e2"] == "ASR 引擎正忙（对齐任务运行中），请稍后重试"
+
+    # 4. 网安安评三项加固：端点密钥脱敏、容器 iptables 过滤 deny 黑名单 + -w 锁、automation/verify-inspector 鉴权
+    main_src = (REPO_ROOT / "deploy/platform/app/main.py").read_text("utf-8")
+    assert '"endpoints": _node_endpoints(m),' not in main_src
+    assert '"endpoints": _node_endpoints(m, mask_keys=True),' in main_src
+    assert 'AutomationKeyStore.allows_subject(matched_key, target_uname)' in main_src
+    assert 'matched_key.get("_rate_limited_reason")' in main_src
+    assert "if not inspector and is_service_caller:" in main_src
+
+    start_sh = (REPO_ROOT / "deploy/instance/start.sh").read_text("utf-8")
+    assert 'if str(r.get("rule_type") or "allow").strip().lower() != "allow":' in start_sh
+    assert '["iptables", "-w", "5", "-A", "DSH_EGRESS_WL"' in start_sh
+
 
 
 

@@ -1685,6 +1685,11 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
             toast('请填写服务标识、后端地址并先解析 OpenAPI / cURL 规范以生成 MCP 工具', 'warn');
             return;
           }
+          const existingSvc = svcList.find((x) => x.id === sid);
+          const preservedUrls =
+            existingSvc && Array.isArray(existingSvc.urls) && existingSvc.urls.length > 1 && existingSvc.urls[0] === baseUrl
+              ? existingSvc.urls
+              : [baseUrl];
           const btn = ev.currentTarget;
           btn.disabled = true;
           const r = await api('/admin/open-services', {
@@ -1692,7 +1697,10 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
             body: {
               id: sid,
               title: title || sid,
-              urls: [baseUrl],
+              urls: preservedUrls,
+              ...(existingSvc && Array.isArray(existingSvc.instances) && existingSvc.instances.length > 1 && existingSvc.urls?.[0] === baseUrl
+                ? { instances: existingSvc.instances }
+                : {}),
               endpoints: parsedEndpoints,
               expose_as_plugin: true,
             },

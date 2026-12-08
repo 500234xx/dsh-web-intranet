@@ -419,10 +419,11 @@ def _build_server_class():
                 hub_auth.cache_max_age = 600
                 _install_concurrent_safe_state_cookies(hub_auth)
 
-            base_url = re.escape(self.base_url)
+            raw_base = self.base_url.rstrip("/")
+            base_url = re.escape(raw_base)
             return web.Application(
                 [
-                    (f"^{base_url}$", RedirectHandler, dict(url=f"{base_url}/")),
+                    (f"^{base_url}$", RedirectHandler, dict(url=f"{raw_base}/")),
                     (f"^{base_url}/manifest\\.webmanifest$", StaticManifestHandler),
                     (f"^{base_url}/__dsh_hub_visitor__$", HubVisitorProbeHandler),
                     (f"^{base_url}/oauth_callback", ResilientHubOAuthCallbackHandler),

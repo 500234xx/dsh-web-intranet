@@ -29,9 +29,9 @@ BUNDLE="${OUT_DIR}/${PKG}.tar"
 
 IDP="${IDP:-}"
 ISC_MODE="${ISC_MODE:-cas_direct}"
-ISC_BASE="${ISC_BASE:-http://isc.cq.sgcc.com.cn/isc_sso}"
-PORTAL_BASE="${PORTAL_BASE:-http://portal.cq.sgcc.com.cn}"
-VERIFY_SERVICE="${VERIFY_SERVICE:-http://mh.cq.sgcc.com.cn/cris_login.jsp}"
+ISC_BASE="${ISC_BASE:-http://cas.cq.sgcc.com.cn}"
+PORTAL_BASE="${PORTAL_BASE:-http://portalnew.cq.sgcc.com.cn}"
+VERIFY_SERVICE="${VERIFY_SERVICE:-http://tbbb.cq.sgcc.com.cn:80/report_main}"
 ACCESS_MODE="${ACCESS_MODE:-}"
 PLATFORM_ADMINS="${PLATFORM_ADMINS:-}"
 

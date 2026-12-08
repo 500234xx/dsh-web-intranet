@@ -66,9 +66,17 @@ cd dsh-web-offline-1.0.0-amd64
 #### 第 2 步：部署节点 1（初始化 `2TB` 块盘、NFSv4 导出、跨节点 `.env` 与基础四栈）
 
 ```bash
-# 1. 创建块盘目录结构并初始化 49 款内置公文字库（假定 2TB 云块盘已格式化挂载到 /data）
-sudo mkdir -p /data/{pgdata,backups,users,fonts}
+# 1. 创建块盘目录结构、将节点 1 Docker 数据目录迁至 2TB 块盘（防 100GB 系统盘写满）并初始化 49 款内置公文字库
+sudo mkdir -p /data/{docker,pgdata,backups,users,fonts} /etc/docker
 sudo chmod 755 /data /data/users /data/fonts
+cat <<'EOF' | sudo tee /etc/docker/daemon.json
+{
+  "data-root": "/data/docker",
+  "log-driver": "json-file",
+  "log-opts": { "max-size": "50m", "max-file": "3" }
+}
+EOF
+sudo systemctl daemon-reload && sudo systemctl restart docker
 sudo cp -a ./deploy/fonts/. /data/fonts/
 
 # 2. 配置 NFSv4 导出（/etc/exports），仅向节点 2~5 授权
@@ -208,8 +216,13 @@ EOF
 sudo systemctl daemon-reload && sudo systemctl restart docker
 
 # 5. 宿主机防火墙强白名单：仅允许节点 1 控制面访问 :32376 与 :32300~32499
-sudo ufw allow from <NODE1_IP> to any port 32376 proto tcp
-sudo ufw allow from <NODE1_IP> to any port 32300:32499 proto tcp
+#    A) 麒麟 Kylin V10 / EulerOS / BCLinux / CentOS（firewalld 默认启用场景）：
+sudo firewall-cmd --permanent --add-rich-rule='rule family="ipv4" source address="<NODE1_IP>" port protocol="tcp" port="32376" accept'
+sudo firewall-cmd --permanent --add-rich-rule='rule family="ipv4" source address="<NODE1_IP>" port protocol="tcp" port="32300-32499" accept'
+sudo firewall-cmd --reload
+#    B) Ubuntu / Debian（ufw 场景）：
+# sudo ufw allow from <NODE1_IP> to any port 32376 proto tcp
+# sudo ufw allow from <NODE1_IP> to any port 32300:32499 proto tcp
 ```
 
 > 在节点 1 上用 `docker -H tcp://<NODE3_IP>:32376 info >/dev/null`（依次对节点 3~5 验证），确认调度连通且无延迟告警。
@@ -383,7 +396,7 @@ cd /path/to/dsh-web/deploy
 
 ## 五、配套内网语音服务（`../voice-desk`）对接、离线部署与后续迭代约定
 
-「渝电小信」对话底栏 **「语音」** 入口与开放网关 `speech` 能力域（`/api/open/v1/speech/*`、`dsh-open asr/diarize`、`speech_asr` MCP）默认对接同级独立 GPU 服务仓库 **`../voice-desk`**（`voice-desk-server`，E89 及以上基线；遵循纯底座边界，本仓不内置 ASR/分离模型与 GPU 推理代码）。
+「渝电小信」工作台原生语音转文字、「记录会议」与开放网关 `speech` 能力域（`/api/open/v1/speech/*`、`dsh-open asr/diarize`、`speech_asr` MCP）默认对接同级独立 GPU 服务仓库 **`../voice-desk`**（`voice-desk-server`，E89 及以上基线；遵循纯底座边界，本仓不内置 ASR/分离模型与 GPU 推理代码）。
 
 ### 5.1 模型栈、硬件适配与默认内置资源（`voice-desk-server` E88/E89）
 
@@ -405,5 +418,5 @@ cd /path/to/dsh-web/deploy
    - `POST /api/open/v1/speech/mcp` 的 `speech_asr` 工具同样转发 `/v1/audio/transcriptions`（`voice-desk-server` 不提供 TTS）。
 3. **离线构建与双仓解耦**：
    - 在 `../voice-desk` 执行 `voice-desk-server/offline/build-offline.ps1 -RuntimeBaseImage voice-desk-server:runtime-e89-amd64 -Force` 与 `--network none` 实机验收 `verify-offline.ps1`；
-   - 目标 GPU 机执行 `./deploy.sh` 拉起 `:8020`（双卡 `docker compose --profile dual-gpu up -d`）并配置 `ufw` 仅放行 `<NODE1_IP>` 访问；
+   - 目标 GPU 机执行 `./deploy.sh` 拉起 `:8020`（双卡 `docker compose --profile dual-gpu up -d`），并通过宿主机防火墙（麒麟/EulerOS `firewall-cmd` 或 Ubuntu `ufw`）仅放行 `<NODE1_IP>` 访问 `:8020`（及 `:8021`）；
    - `../voice-desk` 原生桌面端接口与本平台使用的 OpenAI 兼容层严格隔离，只需保持 `/healthz` 与 `/v1/audio/transcriptions` 契约稳定即可零改码独立热升级。

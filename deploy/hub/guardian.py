@@ -473,7 +473,7 @@ class Handler(BaseHTTPRequestHandler):
                 tail = max(10, min(int((qs.get("tail") or ["120"])[0]), 500))
             except ValueError:
                 tail = 120
-            cli = _docker_client()
+            cli = _core_docker_client()
             try:
                 c = cli.containers.get(f"dsh-app-{svc}")
                 attrs = c.attrs or {}
@@ -1374,7 +1374,7 @@ class Handler(BaseHTTPRequestHandler):
         svc = str(body.get("service_name") or "").strip().lower()
         if not _APP_NAME_RE.match(svc) or svc in _RESERVED_APPS:
             return 400, {"error": "invalid service_name"}
-        cli = _docker_client()
+        cli = _core_docker_client()
         cname = f"dsh-app-{svc}"
         try:
             c = cli.containers.get(cname)
@@ -1387,7 +1387,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _apps_status(self) -> dict:
         """汇总全部全栈托管业务应用容器（dsh.managed_app）运行态，供 /ops 应用与能力中心一眼观测。"""
-        cli = _docker_client()
+        cli = _core_docker_client()
         apps = {}
         try:
             for c in cli.containers.list(all=True, filters={"label": "dsh.managed_app"}):
@@ -1493,8 +1493,11 @@ _prewarm_lock = threading.Lock()
 
 def _is_auto_prewarm_enabled(env_map: dict | None = None) -> bool:
     src = os.environ if env_map is None else env_map
-    raw = str(src.get("DSH_PREWARM_AUTO", "1") or "1").strip().lower()
-    return raw not in ("0", "false", "no", "off")
+    for key in ("DSH_PREWARM_ENABLED", "DSH_PREWARM_AUTO"):
+        if key in src and str(src.get(key) or "").strip() != "":
+            if str(src.get(key)).strip().lower() in ("0", "false", "no", "off"):
+                return False
+    return True
 
 
 def _fetch_prewarm_candidates(platform_url: str = "", token: str = "") -> list[str]:

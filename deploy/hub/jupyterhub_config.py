@@ -32,7 +32,6 @@ _PRODUCT_NAME = os.environ.get("DSH_PRODUCT_NAME", "渝电小信").strip() or "�
 _DEFAULT_LOGIC_TIERS = [
     {"id": "dsh-fast", "name": f"{_PRODUCT_NAME} · 极速模式", "contextWindow": 128000},
     {"id": "dsh-default", "name": f"{_PRODUCT_NAME} · 思考模式", "contextWindow": 200000},
-    {"id": "dsh-vl", "name": f"{_PRODUCT_NAME} · 多模态视觉池", "contextWindow": 128000},
 ]
 try:
     _tiers = [
@@ -388,7 +387,8 @@ c.JupyterHub.services = [
             "DSH_APP_MEM_LIMIT": os.environ.get("DSH_APP_MEM_LIMIT", "512m"),
             "DSH_APP_OPEN_API_URL": os.environ.get("DSH_APP_OPEN_API_URL", "http://platform:8000/api/open/v1"),
             "DSH_PLATFORM_URL": PLATFORM_INTERNAL_URL,
-            "DSH_PREWARM_AUTO": os.environ.get("DSH_PREWARM_AUTO", "1"),
+            "DSH_PREWARM_ENABLED": os.environ.get("DSH_PREWARM_ENABLED", "1"),
+            "DSH_PREWARM_AUTO": os.environ.get("DSH_PREWARM_AUTO", os.environ.get("DSH_PREWARM_ENABLED", "1")),
             "DSH_PREWARM_INITIAL_DELAY_SEC": os.environ.get("DSH_PREWARM_INITIAL_DELAY_SEC", "8"),
             "DSH_PREWARM_INTERVAL_SEC": os.environ.get("DSH_PREWARM_INTERVAL_SEC", "60"),
             "DSH_PREWARM_MAX_INSTANCES": os.environ.get("DSH_PREWARM_MAX_INSTANCES", "12"),

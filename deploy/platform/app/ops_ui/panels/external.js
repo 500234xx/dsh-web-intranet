@@ -784,8 +784,8 @@ export async function renderExternal(view, toolsEl, opts = {}) {
                       <option value="service" ${curVisionMode === 'service' ? 'selected' : ''}>使用下方独立 OCR 服务实例</option>
                     </select>
                     <select class="q-input" id="svc-vision-tier-sel" ${curVisionMode === 'model_tier' ? '' : 'disabled'}>
-                      ${(cachedTiers.length ? cachedTiers : [{ id: 'dsh-fast', label: '极速模型 (dsh-fast)' }])
-                        .map((t) => `<option value="${esc(t.id)}" ${t.id === curVisionTier ? 'selected' : ''}>${esc(t.label || t.id)} (${esc(t.id)})</option>`)
+                      ${(cachedTiers.length ? cachedTiers : [{ id: 'dsh-fast', name: '极速模式' }])
+                        .map((t) => `<option value="${esc(t.id)}" ${t.id === curVisionTier ? 'selected' : ''}>${esc(t.name || t.short_name || t.label || t.id)} (${esc(t.id)})</option>`)
                         .join('')}
                     </select>
                   </div>

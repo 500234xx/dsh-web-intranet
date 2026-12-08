@@ -1116,7 +1116,7 @@ export function IntranetMirrorsPanel() {
                 ? '如果内网软件源暂未收录您所需的依赖库，可点击下方按钮提交补包申请，由平台管理员统一审核入库。'
                 : pypiDepCount > 0 && !showDeps
                   ? `已收折 ${pypiDepCount} 个底层依赖轮子，您可开启右上角「显示底层依赖包」查看，或申请补充新包。`
-                  : '管理员可在「运营管理台 → 基础管控 → 离线软件源与数据备份」上传离线轮子包供全员复用。'
+                  : '管理员可在「运营管理台 → 运维与安全 → 离线源与备份」上传离线轮子包供全员复用。'
             }
             action={
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
@@ -1229,7 +1229,7 @@ export function IntranetMirrorsPanel() {
                 ? '如果内网软件源暂未收录您所需的前端或 Node 开发包，可点击下方按钮提交补包申请（DSH 工作台增强插件请切至「工作台插件」栏目启停）。'
                 : npmDepCount > 0 && !showDeps
                   ? `已收折 ${npmDepCount} 个底层支撑子包，您可开启右上角「显示底层依赖包」查看，或申请补充新包。`
-                  : '管理员可在「运营管理台 → 基础管控 → 离线软件源与数据备份」上传标准 npm .tgz 包供全员安装。'
+                  : '管理员可在「运营管理台 → 运维与安全 → 离线源与备份」上传标准 npm .tgz 包供全员安装。'
             }
             action={
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
@@ -1344,7 +1344,7 @@ export function IntranetMirrorsPanel() {
               ? '当前筛选条件下暂无匹配工具包'
               : '暂未收录离线驱动与工具包'
           }
-          desc="管理员可在「运营管理台 → 基础管控 → 离线软件源与数据备份」上传数据库客户端驱动（如达梦 DM8）、开发运行时、编辑器插件与办公字体供全员直链下载。"
+          desc="管理员可在「运营管理台 → 运维与安全 → 离线源与备份」上传数据库客户端驱动（如达梦 DM8）、开发运行时、编辑器插件与办公字体供全员直链下载。"
           action={
             <Button
               size="sm"

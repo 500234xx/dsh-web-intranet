@@ -2190,6 +2190,7 @@ export async function apply(ctx) {
           description: String(item.description || '').trim(),
           ptc_enabled: Boolean(item.ptc_enabled),
           is_default: Boolean(item.is_default),
+          reasoning_effort: String(item.reasoning_effort || ''),
           thinking_mode: String(item.thinking_mode || 'passthrough'),
         })
       }

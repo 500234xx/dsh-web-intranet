@@ -1121,8 +1121,8 @@ export async function renderUsers(view, toolsEl, opts = {}) {
               <input class="q-input" type="number" min="0" max="500" name="max_concurrent_instances" value="${esc(quotas.max_concurrent_instances ?? 0)}" required />
             </div>
             <div class="q-field">
-              <label class="q-field__label">工作台闲置自动回收（分钟，不少于 1 分钟）</label>
-              <input class="q-input" type="number" min="1" max="10080" name="idle_timeout_minutes" value="${esc(quotas.idle_timeout_minutes ?? 1440)}" required />
+              <label class="q-field__label">工作台闲置自动回收（分钟，1 ~ 1440 分钟）</label>
+              <input class="q-input" type="number" min="1" max="1440" name="idle_timeout_minutes" value="${esc(quotas.idle_timeout_minutes ?? 1440)}" required />
             </div>
             <div class="q-field">
               <label class="q-field__label">网页操作闲置释放（分钟）</label>

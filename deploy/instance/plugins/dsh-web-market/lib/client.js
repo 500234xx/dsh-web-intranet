@@ -5377,14 +5377,27 @@ function MeetingMinutesDrawerInner({
         body: fd
       });
       const data = await resp.json().catch(() => ({}));
+      const pickErrText = (d) => {
+        if (!d || typeof d !== "object") return "";
+        const cand = d.detail || (d.error && typeof d.error === "object" ? d.error.message : d.error) || d.message || "";
+        return typeof cand === "string" ? cand.trim() : "";
+      };
+      const errCode = String(
+        (data?.error && typeof data.error === "object" ? data.error.code : "") || data?.code || ""
+      ).trim();
       if (resp.status === 503) {
+        if (errCode === "service_unconfigured") {
+          throw new Error(
+            "平台尚未在运营管理台配置语音转写与多人声纹分离服务池，请联系管理员在「运营管理台 → 服务与模型 → HTTP 服务与基础引擎」配置语音服务地址。"
+          );
+        }
         throw new Error(
-          data && (data.detail || data.error) || "平台尚未在运营管理台配置语音转写与多人声纹分离服务池，请联系管理员在「运营管理台 → 运营管控 → 公共能力与接入密钥」配置语音服务地址。"
+          pickErrText(data) || "平台尚未在运营管理台配置语音转写与多人声纹分离服务池，请联系管理员在「运营管理台 → 服务与模型 → HTTP 服务与基础引擎」配置语音服务地址。"
         );
       }
       if (!resp.ok) {
         throw new Error(
-          data && (data.detail || data.error || data.message) || `声纹分离转写请求失败（HTTP ${resp.status}）`
+          pickErrText(data) || `声纹分离转写请求失败（HTTP ${resp.status}）`
         );
       }
       const segs = Array.isArray(data?.segments) ? data.segments : [];
@@ -5397,7 +5410,13 @@ function MeetingMinutesDrawerInner({
         if (sp && !(sp in initMap)) initMap[sp] = sp;
       }
       setSpeakerMap(initMap);
-      if (toast) toast("多人声纹分离转写已完成，可在下方核对并替换参会人真实姓名");
+      if (toast) {
+        if (segs.length === 0 && !text) {
+          toast("当前音频未检测到有效人声发言", "warn");
+        } else {
+          toast("多人声纹分离转写已完成，可在下方核对并替换参会人真实姓名");
+        }
+      }
     } catch (err) {
       setDiarizeError(err.message || "声纹分离转写失败，请检查语音服务状态");
     } finally {
@@ -5507,13 +5526,18 @@ ${transcript.slice(0, 12e3)}`;
     if (toast) toast("已清空当前会议音频与转写内容");
   }, [stopTracksAndTimer, toast]);
   const handleDrawerClose = (0, import_react6.useCallback)(() => {
-    if (recState !== "idle") {
+    if (recState === "finalizing") {
+      return;
+    }
+    if (recState === "recording" || recState === "paused") {
+      void handleStopRecording();
+    } else if (recState !== "idle") {
       stopTracksAndTimer();
       recorderRef.current = null;
       setRecState("idle");
     }
     if (onClose) onClose();
-  }, [recState, stopTracksAndTimer, onClose]);
+  }, [recState, handleStopRecording, stopTracksAndTimer, onClose]);
   return /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
     Drawer,
     {
@@ -5724,7 +5748,8 @@ function MeetingMinutesDrawer(props) {
 var import_jsx_runtime5 = require("react/jsx-runtime");
 function isThinkingLikeTier(tier) {
   if (!tier || typeof tier !== "object") return false;
-  if (tier.id === "dsh-default" || tier.thinking_mode === "enable") return true;
+  const effort = String(tier.reasoning_effort || "").trim().toLowerCase();
+  if (tier.id === "dsh-default" || tier.thinking_mode === "enable" || effort && effort !== "none") return true;
   return /思考|推理|深度/.test(`${tier.name || ""} ${tier.full_name || ""}`);
 }
 var OFFICE_SCENES = [
@@ -5749,7 +5774,7 @@ var OFFICE_SCENES = [
     label: "数据分析",
     icon: "pieChart",
     testId: "composer-scene-data-btn",
-    skills: ["skill-excel-diff", "skill-chart-report"],
+    skills: ["skill-excel-reconcile", "skill-chart-report"],
     placeholder: "上传或引用表格数据，为您执行多表比对、口径统计与图表生成…"
   },
   {
@@ -12169,7 +12194,7 @@ pnpm config set registry ${npmRegistryUrl}`;
       {
         icon: "inbox",
         title: hasKeyword ? "未找到匹配的 Python 软件包" : "当前分类暂无推荐主包",
-        desc: hasKeyword ? "如果内网软件源暂未收录您所需的依赖库，可点击下方按钮提交补包申请，由平台管理员统一审核入库。" : pypiDepCount > 0 && !showDeps ? `已收折 ${pypiDepCount} 个底层依赖轮子，您可开启右上角「显示底层依赖包」查看，或申请补充新包。` : "管理员可在「运营管理台 → 基础管控 → 离线软件源与数据备份」上传离线轮子包供全员复用。",
+        desc: hasKeyword ? "如果内网软件源暂未收录您所需的依赖库，可点击下方按钮提交补包申请，由平台管理员统一审核入库。" : pypiDepCount > 0 && !showDeps ? `已收折 ${pypiDepCount} 个底层依赖轮子，您可开启右上角「显示底层依赖包」查看，或申请补充新包。` : "管理员可在「运营管理台 → 运维与安全 → 离线源与备份」上传离线轮子包供全员复用。",
         action: /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { style: { display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }, children: [
           !hasKeyword && pypiDepCount > 0 && !showDeps ? /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(Button, { size: "sm", variant: "secondary", onClick: () => setShowDeps(true), children: [
             "展开底层依赖包（",
@@ -12293,7 +12318,7 @@ pnpm config set registry ${npmRegistryUrl}`;
       {
         icon: "inbox",
         title: hasKeyword ? "未找到匹配的 Node (npm) 软件包" : "当前分类暂无推荐前端包",
-        desc: hasKeyword ? "如果内网软件源暂未收录您所需的前端或 Node 开发包，可点击下方按钮提交补包申请（DSH 工作台增强插件请切至「工作台插件」栏目启停）。" : npmDepCount > 0 && !showDeps ? `已收折 ${npmDepCount} 个底层支撑子包，您可开启右上角「显示底层依赖包」查看，或申请补充新包。` : "管理员可在「运营管理台 → 基础管控 → 离线软件源与数据备份」上传标准 npm .tgz 包供全员安装。",
+        desc: hasKeyword ? "如果内网软件源暂未收录您所需的前端或 Node 开发包，可点击下方按钮提交补包申请（DSH 工作台增强插件请切至「工作台插件」栏目启停）。" : npmDepCount > 0 && !showDeps ? `已收折 ${npmDepCount} 个底层支撑子包，您可开启右上角「显示底层依赖包」查看，或申请补充新包。` : "管理员可在「运营管理台 → 运维与安全 → 离线源与备份」上传标准 npm .tgz 包供全员安装。",
         action: /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { style: { display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }, children: [
           !hasKeyword && npmDepCount > 0 && !showDeps ? /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(Button, { size: "sm", variant: "secondary", onClick: () => setShowDeps(true), children: [
             "展开底层依赖包（",
@@ -12409,7 +12434,7 @@ pnpm config set registry ${npmRegistryUrl}`;
       {
         icon: "inbox",
         title: hasKeyword || artifactCat !== "all" ? "当前筛选条件下暂无匹配工具包" : "暂未收录离线驱动与工具包",
-        desc: "管理员可在「运营管理台 → 基础管控 → 离线软件源与数据备份」上传数据库客户端驱动（如达梦 DM8）、开发运行时、编辑器插件与办公字体供全员直链下载。",
+        desc: "管理员可在「运营管理台 → 运维与安全 → 离线源与备份」上传数据库客户端驱动（如达梦 DM8）、开发运行时、编辑器插件与办公字体供全员直链下载。",
         action: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
           Button,
           {

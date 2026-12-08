@@ -1867,6 +1867,8 @@ def api_internal_prewarm_candidates(request: Request):
     err = _require_hub_service_token(request)
     if err is not None:
         return err
+    if not _prewarm_enabled():
+        return {"ok": True, "usernames": []}
     raw_lim = request.query_params.get("limit", "50")
     try:
         cap = max(1, min(int(raw_lim), 50))
@@ -1998,6 +2000,14 @@ async def api_automation_trigger(request: Request):
     matched_key = None if is_master else automation_key_store.verify_and_touch(provided_token, service_id="automation")
     if not is_master and matched_key is None:
         return JSONResponse({"error": "invalid bearer token"}, status_code=403)
+    if not is_master and matched_key.get("_rate_limited_reason"):
+        return JSONResponse(
+            {
+                "error": str(matched_key["_rate_limited_reason"]),
+                "code": str(matched_key.get("_rate_limited_code") or "rate_limited"),
+            },
+            status_code=429,
+        )
     if not is_master and not AutomationKeyStore.allows_scope(matched_key, "automation"):
         return JSONResponse(
             {
@@ -2013,6 +2023,15 @@ async def api_automation_trigger(request: Request):
         return JSONResponse({"error": "请求体必须是合法 JSON"}, status_code=400)
     if not isinstance(body, dict):
         return JSONResponse({"error": "请求体必须是 JSON 对象"}, status_code=400)
+    target_uname = str(body.get("username") or "").strip()
+    if not is_master and target_uname and not AutomationKeyStore.allows_subject(matched_key, target_uname):
+        return JSONResponse(
+            {
+                "error": f"当前接入密钥「{matched_key['name']}」未被授权代理操作员工 '{target_uname}'",
+                "code": "subject_denied",
+            },
+            status_code=403,
+        )
     return await _execute_automation_trigger(request, body, caller_label)
 
 
@@ -2967,7 +2986,7 @@ def ops_model_tiers(request: Request):
                 "source": "console" if k in stored_ids else ("env" if k in env_ids else "console"),
                 "base_url": m.get("base_url", ""),
                 "endpoint_url": m.get("endpoint_url") or m.get("base_url", ""),
-                "endpoints": _node_endpoints(m),
+                "endpoints": _node_endpoints(m, mask_keys=True),
                 "weight": int(m.get("weight") or 1),
                 "has_api_key": bool(m.get("api_key")),
                 "headers": _mask_model_headers(m.get("headers")),
@@ -4530,7 +4549,7 @@ async def ops_put_model_router(request: Request):
         try:
             open_capability_registry.upsert_service(
                 name,
-                {"id": "decision", "bound_pool_node": saved["bound_pool_node"]},
+                {"id": "decision", "bind_pool_node": saved["bound_pool_node"]},
             )
         except ValueError:
             pass
@@ -5681,7 +5700,7 @@ def api_internal_verify_inspector(request: Request):
         hub_tok = (request.query_params.get("hub_token") or request.headers.get("x-dsh-hub-token") or "").strip()
         if hub_tok:
             inspector = str(_user_for_token(hub_tok) or "").strip()
-    if not inspector:
+    if not inspector and is_service_caller:
         inspector = (
             request.query_params.get("inspector")
             or request.query_params.get("username")
@@ -5697,6 +5716,10 @@ def api_internal_verify_inspector(request: Request):
         t_key = (inspector, target_user, inspect_session)
         should_log = False
         with _INSPECT_LOCK:
+            if len(_INSPECT_AUDIT_THROTTLE) > 1024:
+                stale_keys = [k for k, ts in _INSPECT_AUDIT_THROTTLE.items() if (now_m - ts) >= 60.0]
+                for k in stale_keys:
+                    _INSPECT_AUDIT_THROTTLE.pop(k, None)
             last_m = _INSPECT_AUDIT_THROTTLE.get(t_key)
             if last_m is None or (now_m - last_m) >= 60.0:
                 _INSPECT_AUDIT_THROTTLE[t_key] = now_m
@@ -6422,7 +6445,7 @@ for prefix in ("", SERVICE_PATH):
                         has_headers=bool(m.get("headers")),
                         has_query=bool(m.get("query_params")),
                     ),
-                    "endpoints": _node_endpoints(m),
+                    "endpoints": _node_endpoints(m, mask_keys=True),
                     "weight": int(m.get("weight") or 1),
                     "contextWindow": m.get("contextWindow", ""),
                 }

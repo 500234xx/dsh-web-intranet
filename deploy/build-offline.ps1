@@ -155,6 +155,14 @@ foreach ($f in @('.env.example', 'dshctl.sh', 'docker-compose.yml', 'plugins-man
 Copy-Item -LiteralPath (Join-Path $Deploy 'verdaccio\config.yaml') -Destination (Join-Path $StageVerdaccio 'config.yaml')
 Copy-Item -LiteralPath (Join-Path $Deploy 'fonts') -Destination $StageDeploy -Recurse
 Copy-Item -LiteralPath (Join-Path $Deploy 'stacks') -Destination $StageDeploy -Recurse
+if (Test-Path -LiteralPath (Join-Path $Deploy 'tls')) {
+    $StageTls = [IO.Directory]::CreateDirectory((Join-Path $StageDeploy 'tls')).FullName
+    Get-ChildItem -LiteralPath (Join-Path $Deploy 'tls') -File | Where-Object {
+        $_.Extension -notin @('.key', '.pem', '.crt', '.p12', '.pfx')
+    } | ForEach-Object {
+        Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $StageTls $_.Name)
+    }
+}
 
 # 使用 Python 净化打包期 deploy/stacks/*/compose.yml：
 # - 去除所有 build: 字段并强制 pull_policy: never，杜绝内网断网触发重新构建或公网拉取；

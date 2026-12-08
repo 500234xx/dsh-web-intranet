@@ -451,7 +451,7 @@ IDP_MCP_TOOLS: list[dict] = [
 LLM_MCP_TOOLS: list[dict] = [
     {
         "name": "llm_list_models",
-        "description": "查询平台逻辑模型路由池（dsh-fast 极速模式 / dsh-default 思考模式 / dsh-vl 多模态视觉池）当前生效节点与接入端点",
+        "description": "查询平台逻辑模型路由池（默认 dsh-fast 极速模式 / dsh-default 思考模式及自定义逻辑档位）当前生效节点与接入端点",
         "inputSchema": {"type": "object", "properties": {}},
     },
 ]
@@ -700,7 +700,7 @@ class OpenCapabilityRegistry:
             "title": "极速/思考两档逻辑模型路由网关",
             "category_id": "llm",
             "category": "模型路由与快速决策",
-            "description": "默认提供 dsh-fast（极速模式：默认关闭思考并开启并发工具加速）与 dsh-default（思考模式）及 dsh-vl，支持快速决策 200ms 自动升档与多节点负载均衡。",
+            "description": "默认提供 dsh-fast（极速模式：默认关闭思考并开启并发工具加速）与 dsh-default（思考模式），原生支持多模态图文输入、快速决策 200ms 自动升档与多节点负载均衡。",
             "mode": "native",
             "rest_examples": ["/api/open/v1/llm/v1/chat/completions", "/api/open/v1/llm/v1/models"],
             "mcp_tools": LLM_MCP_TOOLS,
@@ -1182,7 +1182,11 @@ class OpenCapabilityRegistry:
             if builtin_map[sid]["mode"] != "upstream_pool":
                 raise ValueError(f"内置原生服务 '{sid}' 无需配置外部节点池")
             entry = dict(overrides.get(sid) or {})
-            bind_node_id = str(payload.get("bind_pool_node") or "").strip() if sid == "decision" else ""
+            bind_node_id = (
+                str(payload.get("bind_pool_node") or payload.get("bound_pool_node") or "").strip()
+                if sid == "decision"
+                else ""
+            )
             if sid == "decision" and bind_node_id:
                 pool_node = self._lookup_model_pool_node(bind_node_id)
                 if pool_node is None:
@@ -1277,10 +1281,20 @@ class OpenCapabilityRegistry:
                 if "headers" in payload
                 else (dict(prev.get("headers") or {}) if isinstance(prev.get("headers"), dict) else {})
             )
-            health_path = str(payload.get("health_path") or "/healthz").strip()
+            raw_hp_val = (
+                payload.get("health_path")
+                if "health_path" in payload and str(payload.get("health_path") or "").strip()
+                else (prev.get("health_path") or "/healthz")
+            )
+            health_path = str(raw_hp_val).strip()
             if not health_path.startswith("/"):
                 health_path = "/" + health_path
-            mcp_path = str(payload.get("upstream_mcp_path") or "").strip()
+            raw_mcp_val = (
+                payload.get("upstream_mcp_path")
+                if "upstream_mcp_path" in payload
+                else (prev.get("upstream_mcp_path") or "")
+            )
+            mcp_path = str(raw_mcp_val or "").strip()
             if mcp_path and not mcp_path.startswith("/"):
                 mcp_path = "/" + mcp_path
             cat_id = str(payload.get("category_id") or prev.get("category_id") or "custom").strip().lower()[:64]
@@ -2374,7 +2388,7 @@ def register_open_gateway_routes(
             return None
         return JSONResponse(
             {
-                "error": f"当前账号 '{actor}' 未获外部服务「{defn['title']}」（{defn['id']}）的调用授权，请联系管理员在「公共能力与接入密钥」开通权限。",
+                "error": f"当前账号 '{actor}' 未获外部服务「{defn['title']}」（{defn['id']}）的调用授权，请联系管理员在「运营管理台 → 服务与模型 → HTTP 服务与基础引擎」开通权限。",
                 "code": "service_access_denied",
             },
             status_code=403,
@@ -2635,7 +2649,7 @@ def register_open_gateway_routes(
                     client=get_shared_async_client(),
                     llm_gateway_url=llm_gateway_url_fn(),
                     llm_gateway_key=llm_gateway_key_fn(),
-                    model_tier=str(b.get("model_tier") or "dsh-vl"),
+                    model_tier=str(b.get("model_tier") or "dsh-fast"),
                     filename=fname,
                     file_bytes=file_bytes,
                     mime_type=mime,
@@ -3806,7 +3820,7 @@ def register_open_gateway_routes(
                         client=get_shared_async_client(),
                         llm_gateway_url=llm_gateway_url_fn(),
                         llm_gateway_key=llm_gateway_key_fn(),
-                        model_tier=str(b_vis.get("model_tier") or "dsh-vl"),
+                        model_tier=str(b_vis.get("model_tier") or "dsh-fast"),
                         filename=fname_v,
                         file_bytes=raw_img,
                         mime_type=mime_v,

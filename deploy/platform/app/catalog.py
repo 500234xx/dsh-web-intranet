@@ -309,7 +309,7 @@ DEFAULT_BUILTIN_REQUIRED_SERVICES: dict[str, list[str]] = {
     "skill-pdf-toolkit": ["doc"],
     "dsh-univer-office": ["doc"],
 }
-_VALID_SVC_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
+_VALID_SVC_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 _DANGEROUS_STDIO_ENV_KEYS: frozenset[str] = frozenset(
     {
         "LD_PRELOAD",
@@ -3560,7 +3560,7 @@ def register_catalog_routes(
 
         # 平台内部 OpenAPI 编译生成的 MCP（open-svc-<id>）走进程内免自环调试，既避免单进程互锁也能直测 tools/list 与 tools/call
         parsed_u = urllib.parse.urlparse(url) if url else urllib.parse.urlparse("")
-        m_open_mcp = re.search(r"/api/open/v1/([a-z0-9][a-z0-9-]*)/mcp/?$", (parsed_u.path or "").lower())
+        m_open_mcp = re.search(r"/api/open/v1/([a-z0-9][a-z0-9_-]*)/mcp/?$", (parsed_u.path or "").lower())
         internal_sid = ""
         if item_key.startswith("open-svc-") and (not url or m_open_mcp or (parsed_u.hostname or "").lower() in ("127.0.0.1", "localhost", "platform")):
             internal_sid = (m_open_mcp.group(1) if m_open_mcp else str(prev_spec.get("service_id") or item_key.removeprefix("open-svc-"))).strip().lower()

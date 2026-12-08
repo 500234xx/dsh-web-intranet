@@ -27,7 +27,8 @@ import {
 
 function isThinkingLikeTier(tier) {
   if (!tier || typeof tier !== 'object') return false;
-  if (tier.id === 'dsh-default' || tier.thinking_mode === 'enable') return true;
+  const effort = String(tier.reasoning_effort || '').trim().toLowerCase();
+  if (tier.id === 'dsh-default' || tier.thinking_mode === 'enable' || (effort && effort !== 'none')) return true;
   return /思考|推理|深度/.test(`${tier.name || ''} ${tier.full_name || ''}`);
 }
 
@@ -53,7 +54,7 @@ export const OFFICE_SCENES = [
     label: '数据分析',
     icon: 'pieChart',
     testId: 'composer-scene-data-btn',
-    skills: ['skill-excel-diff', 'skill-chart-report'],
+    skills: ['skill-excel-reconcile', 'skill-chart-report'],
     placeholder: '上传或引用表格数据，为您执行多表比对、口径统计与图表生成…',
   },
   {

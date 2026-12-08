@@ -1790,9 +1790,19 @@ def register_foundation(
             config.set(actor, "fast_mode_ptc_default", ptc_v)
             changed["fast_mode_ptc_default"] = bool(body.get("fast_mode_ptc_default"))
         if "auto_thinking_upgrade" in body:
-            upg_v = "1" if bool(body.get("auto_thinking_upgrade")) else "0"
+            en_bool = bool(body.get("auto_thinking_upgrade"))
+            upg_v = "1" if en_bool else "0"
             config.set(actor, "auto_thinking_upgrade", upg_v)
-            changed["auto_thinking_upgrade"] = bool(body.get("auto_thinking_upgrade"))
+            raw_s1 = (config.get("system_one_router") or "").strip()
+            if raw_s1:
+                try:
+                    parsed_s1 = json.loads(raw_s1)
+                    if isinstance(parsed_s1, dict):
+                        parsed_s1["enabled"] = en_bool
+                        config.set(actor, "system_one_router", json.dumps(parsed_s1, ensure_ascii=False))
+                except ValueError:
+                    pass
+            changed["auto_thinking_upgrade"] = en_bool
         if changed:
             audit.record(actor, "announcement_update", "system_settings", changed)
         return get_admin_system_settings(request)

@@ -360,7 +360,7 @@ export async function renderModels(view, toolsEl, opts = {}) {
                             `;
                           })
                           .join('')
-                      : '<tr><td colspan="4" class="q-subtle" style="padding:12px;text-align:center;">请先在「1. 服务与模型资源库」接入大模型节点</td></tr>'
+                      : '<tr><td colspan="4" class="q-subtle" style="padding:12px;text-align:center;">请先在「服务与模型」接入大模型节点</td></tr>'
                   }
                 </tbody>
               </table>
@@ -509,7 +509,7 @@ export async function renderModels(view, toolsEl, opts = {}) {
           </div>
           <div class="q-field">
             <label class="q-field__label">熔断冷却时间 (秒)</label>
-            <input class="q-input q-input--sm" type="number" min="5" max="600" id="gw-cooldown-inp" value="${esc(gwRes.cooldown_sec ?? 30)}" />
+            <input class="q-input q-input--sm" type="number" min="5" max="300" id="gw-cooldown-inp" value="${esc(gwRes.cooldown_sec ?? 30)}" />
           </div>
         </div>
       </section>
@@ -754,7 +754,7 @@ export async function renderModels(view, toolsEl, opts = {}) {
         pane.hidden = pane.getAttribute('data-orch-pane') !== next;
       });
       paintTopbarTools();
-      syncSubTabHash('orchestration', activeOrchTab === 'tiers' ? '' : activeOrchTab);
+      syncSubTabHash(activeOrchTab === 'tiers' ? 'orchestration' : `orchestration/${activeOrchTab}`);
     });
   });
 
@@ -835,11 +835,12 @@ export async function renderModels(view, toolsEl, opts = {}) {
   const readRouterDraftFromDom = () => {
     const enabled = Boolean(view.querySelector('input[name="auto_thinking_upgrade"]')?.checked);
     const srcTiers = Array.from(view.querySelectorAll('[data-router-src]:checked')).map((cb) => cb.getAttribute('data-router-src'));
+    const prevMode = s1Router.provider_mode === 'pool_node' ? 'pool_node' : 'open_service';
     return {
       enabled,
-      provider_mode: enabled ? 'decision_service' : 'disabled',
-      service_id: 'decision',
-      bound_pool_node: '',
+      provider_mode: prevMode,
+      service_id: String(s1Router.service_id || 'decision'),
+      bound_pool_node: prevMode === 'pool_node' ? String(s1Router.bound_pool_node || '') : '',
       source_tiers: srcTiers.length ? srcTiers : [defaultChatModel],
       target_tier: String(view.querySelector('#router-target-tier')?.value || 'dsh-default').trim(),
       threshold: Math.max(0, Math.min(1, Number(view.querySelector('#router-threshold-inp')?.value ?? 0.5))),
@@ -899,7 +900,7 @@ export async function renderModels(view, toolsEl, opts = {}) {
       return;
     }
     const routerCfg = readRouterDraftFromDom();
-    if (routerCfg.enabled && !decUrls.length) {
+    if (routerCfg.enabled && routerCfg.provider_mode !== 'pool_node' && !decUrls.length) {
       toast('请先点击「配置 Jev 引擎」填入 /v1/systemone 实例地址', 'warn');
       return;
     }

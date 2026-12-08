@@ -10,7 +10,7 @@ const DEFAULT_TRANSCRIBE_URL =
   'http://127.0.0.1:18935/api/open/v1/speech/v1/audio/transcriptions'
 
 const UNCONFIGURED_SPEECH_MESSAGE =
-  '语音识别服务尚未接入，请联系管理员在「运营管理台 → 运营管控 → 公共能力与接入密钥」中配置语音识别算力节点'
+  '语音识别服务尚未接入，请联系管理员在「运营管理台 → 服务与模型 → HTTP 服务与基础引擎」中配置语音识别算力节点'
 
 export function resolveSpeechProductName(configPath = '/tmp/dsh-platform-config.json') {
   let product = (process.env.DSH_PRODUCT_NAME || '').trim() || '渝电小信'
@@ -33,7 +33,6 @@ function extractSpeechErrorMessage(status, payload, rawText) {
   ).trim()
 
   if (
-    status === 503 ||
     code === 'service_unconfigured' ||
     String(rawText || '').includes('service_unconfigured')
   ) {
@@ -50,6 +49,9 @@ function extractSpeechErrorMessage(status, payload, rawText) {
 
   if (candidate && !/^(?:<!doctype\s+html|<html[\s>])/i.test(candidate)) {
     return candidate
+  }
+  if (status === 503) {
+    return UNCONFIGURED_SPEECH_MESSAGE
   }
   return `语音识别请求失败（HTTP ${status}）`
 }

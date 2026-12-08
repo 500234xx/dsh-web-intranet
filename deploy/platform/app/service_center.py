@@ -729,7 +729,8 @@ def register_service_center_routes(
                 return True
             if services.verify_token(bearer):
                 return True
-            if automation_keys.verify_and_touch(bearer, service_id="openapi") is not None:
+            matched_ak = automation_keys.verify_and_touch(bearer, service_id="openapi")
+            if matched_ak is not None and not matched_ak.get("_rate_limited_reason"):
                 return True
             return False
         user, _src = identify(request)

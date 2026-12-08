@@ -179,8 +179,8 @@ PY
     _ACTIVE_PAIRS=""
     while IFS=$'\t' read -r _ip _p _h; do
         [ -n "$_ip" ] && [ -n "$_p" ] || continue
-        iptables -C DSH_CORE_OUT -d "$_ip" -p tcp --dport "$_p" -j ACCEPT 2>/dev/null \
-            || iptables -A DSH_CORE_OUT -d "$_ip" -p tcp --dport "$_p" -j ACCEPT
+        iptables -w 5 -C DSH_CORE_OUT -d "$_ip" -p tcp --dport "$_p" -j ACCEPT 2>/dev/null \
+            || iptables -w 5 -A DSH_CORE_OUT -d "$_ip" -p tcp --dport "$_p" -j ACCEPT
         echo "[dsh-web] 核心服务放行 ${_h}:${_p} (${_ip})"
         _ACTIVE_PAIRS="${_ACTIVE_PAIRS}${_ip}:${_p}"$'\n'
     done <<< "$_INITIAL_RESOLVED"
@@ -208,13 +208,13 @@ PY
                 [ "$next_sorted" != "$prev_sorted" ] || continue
                 while IFS=: read -r nip nport; do
                     [ -n "$nip" ] && [ -n "$nport" ] || continue
-                    iptables -C DSH_CORE_OUT -d "$nip" -p tcp --dport "$nport" -j ACCEPT 2>/dev/null \
-                        || iptables -A DSH_CORE_OUT -d "$nip" -p tcp --dport "$nport" -j ACCEPT 2>/dev/null || true
+                    iptables -w 5 -C DSH_CORE_OUT -d "$nip" -p tcp --dport "$nport" -j ACCEPT 2>/dev/null \
+                        || iptables -w 5 -A DSH_CORE_OUT -d "$nip" -p tcp --dport "$nport" -j ACCEPT 2>/dev/null || true
                 done <<< "$next_sorted"
                 while IFS=: read -r oip oport; do
                     [ -n "$oip" ] && [ -n "$oport" ] || continue
                     if ! printf "%s\n" "$next_sorted" | grep -qxF "${oip}:${oport}"; then
-                        iptables -D DSH_CORE_OUT -d "$oip" -p tcp --dport "$oport" -j ACCEPT 2>/dev/null || true
+                        iptables -w 5 -D DSH_CORE_OUT -d "$oip" -p tcp --dport "$oport" -j ACCEPT 2>/dev/null || true
                     fi
                 done <<< "$prev_sorted"
                 active_pairs="$next_sorted"
@@ -227,9 +227,9 @@ PY
     # 动态拉取平台容器出站白名单（/api/instance/egress-whitelist）：
     # 先挂载 DSH_EGRESS_WL 链并立即锁定 Default Deny REJECT，零空窗期；
     # 随后在短生命周期后台子壳内拉取白名单（经 stdin 传入令牌并立即 unset JUPYTERHUB_API_TOKEN），消除同步 curl 阻塞启动。
-    iptables -N DSH_EGRESS_WL 2>/dev/null || iptables -F DSH_EGRESS_WL
-    iptables -A OUTPUT -j DSH_EGRESS_WL
-    iptables -A OUTPUT -j REJECT --reject-with icmp-port-unreachable
+    iptables -w 5 -N DSH_EGRESS_WL 2>/dev/null || iptables -w 5 -F DSH_EGRESS_WL
+    iptables -w 5 -A OUTPUT -j DSH_EGRESS_WL
+    iptables -w 5 -A OUTPUT -j REJECT --reject-with icmp-port-unreachable
     echo "[dsh-web] 双网出站默认拒绝策略（Default Deny + 白名单）已生效"
 
     if [ -n "${DSH_PLATFORM_URL:-}" ] && [ -n "${JUPYTERHUB_API_TOKEN:-}" ]; then
@@ -256,7 +256,7 @@ except Exception:
 def _add_rule(dst: str, port: int, proto: str) -> None:
     protos = [proto] if proto in ("tcp", "udp") else (["tcp", "udp"] if port else ["all"])
     for pr in protos:
-        cmd = ["iptables", "-A", "DSH_EGRESS_WL", "-d", dst]
+        cmd = ["iptables", "-w", "5", "-A", "DSH_EGRESS_WL", "-d", dst]
         if pr in ("tcp", "udp"):
             cmd += ["-p", pr]
         if port:
@@ -266,6 +266,8 @@ def _add_rule(dst: str, port: int, proto: str) -> None:
 
 domain_jobs = []
 for r in rules:
+    if str(r.get("rule_type") or "allow").strip().lower() != "allow":
+        continue
     h = str(r.get("host") or "").strip()
     if not h or h.startswith("*."):
         continue

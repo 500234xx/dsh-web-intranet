@@ -312,15 +312,28 @@ function MeetingMinutesDrawerInner({
         body: fd,
       });
       const data = await resp.json().catch(() => ({}));
+      const pickErrText = (d) => {
+        if (!d || typeof d !== 'object') return '';
+        const cand = d.detail || (d.error && typeof d.error === 'object' ? d.error.message : d.error) || d.message || '';
+        return typeof cand === 'string' ? cand.trim() : '';
+      };
+      const errCode = String(
+        (data?.error && typeof data.error === 'object' ? data.error.code : '') || data?.code || '',
+      ).trim();
       if (resp.status === 503) {
+        if (errCode === 'service_unconfigured') {
+          throw new Error(
+            '平台尚未在运营管理台配置语音转写与多人声纹分离服务池，请联系管理员在「运营管理台 → 服务与模型 → HTTP 服务与基础引擎」配置语音服务地址。',
+          );
+        }
         throw new Error(
-          (data && (data.detail || data.error)) ||
-            '平台尚未在运营管理台配置语音转写与多人声纹分离服务池，请联系管理员在「运营管理台 → 运营管控 → 公共能力与接入密钥」配置语音服务地址。',
+          pickErrText(data) ||
+            '平台尚未在运营管理台配置语音转写与多人声纹分离服务池，请联系管理员在「运营管理台 → 服务与模型 → HTTP 服务与基础引擎」配置语音服务地址。',
         );
       }
       if (!resp.ok) {
         throw new Error(
-          (data && (data.detail || data.error || data.message)) ||
+          pickErrText(data) ||
             `声纹分离转写请求失败（HTTP ${resp.status}）`,
         );
       }
@@ -334,7 +347,13 @@ function MeetingMinutesDrawerInner({
         if (sp && !(sp in initMap)) initMap[sp] = sp;
       }
       setSpeakerMap(initMap);
-      if (toast) toast('多人声纹分离转写已完成，可在下方核对并替换参会人真实姓名');
+      if (toast) {
+        if (segs.length === 0 && !text) {
+          toast('当前音频未检测到有效人声发言', 'warn');
+        } else {
+          toast('多人声纹分离转写已完成，可在下方核对并替换参会人真实姓名');
+        }
+      }
     } catch (err) {
       setDiarizeError(err.message || '声纹分离转写失败，请检查语音服务状态');
     } finally {
@@ -451,13 +470,18 @@ function MeetingMinutesDrawerInner({
   }, [stopTracksAndTimer, toast]);
 
   const handleDrawerClose = useCallback(() => {
-    if (recState !== 'idle') {
+    if (recState === 'finalizing') {
+      return;
+    }
+    if (recState === 'recording' || recState === 'paused') {
+      void handleStopRecording();
+    } else if (recState !== 'idle') {
       stopTracksAndTimer();
       recorderRef.current = null;
       setRecState('idle');
     }
     if (onClose) onClose();
-  }, [recState, stopTracksAndTimer, onClose]);
+  }, [recState, handleStopRecording, stopTracksAndTimer, onClose]);
 
   return (
     <Drawer
