@@ -265,7 +265,11 @@ package_one_role() {
   echo "==> [2/5] (${cur_role}) 导出并压缩 ${#role_images[@]} 个镜像 -> ${pkg}/dsh-web-images.tar.gz"
   rm -rf "${stage}"
   mkdir -p "${stage}" "${OUT_DIR}"
-  docker save "${role_images[@]}" | gzip -1 > "${stage}/dsh-web-images.tar.gz"
+  if command -v pigz >/dev/null 2>&1; then
+    docker save "${role_images[@]}" | pigz -1 > "${stage}/dsh-web-images.tar.gz"
+  else
+    docker save "${role_images[@]}" | gzip -1 > "${stage}/dsh-web-images.tar.gz"
+  fi
   ls -lh "${stage}/dsh-web-images.tar.gz"
 
   echo "==> [3/5] (${cur_role}) 组装角色专属编排文件、安装脚本与说明文档"

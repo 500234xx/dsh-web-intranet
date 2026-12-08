@@ -57,6 +57,10 @@ MANIFEST_BUNDLE_FIXED_FILES: tuple[str, ...] = (
     "deploy/verdaccio/config.yaml",
     "deploy/tls/gen-intranet-cert.sh",
     "deploy/offline/install.sh",
+    "deploy/offline/install-doc.sh",
+    "deploy/offline/install-worker.sh",
+    "deploy/offline/doc-compose.yml",
+    "deploy/offline/doc.env.example",
     "deploy/offline/部署说明.md",
 )
 

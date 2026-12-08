@@ -1,0 +1,509 @@
+name: offline-packages
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths:
+      - "deploy/**"
+      - "pyproject.toml"
+      - ".github/workflows/offline-packages.yml"
+  workflow_dispatch:
+    inputs:
+      role:
+        description: "离线包用途（auto=按变更路径智能选包；core=控制面热更；split=全套四包）"
+        required: true
+        default: "core"
+        type: choice
+        options:
+          - core
+          - worker
+          - doc
+          - control
+          - split
+          - all
+          - auto
+      version:
+        description: "自定义版本号（留空自动读取 pyproject.toml）"
+        required: false
+        default: ""
+        type: string
+      platform_admins:
+        description: "预置平台管理员 ISC 域账号（留空自动读取仓库变量 DSH_PLATFORM_ADMINS）"
+        required: false
+        default: ""
+        type: string
+      publish_release:
+        description: "是否同步上传至 GitHub Release (v<版本号>，超 1.9GiB 自动分卷)"
+        required: false
+        default: false
+        type: boolean
+      retention_days:
+        description: "Actions 产物保留天数"
+        required: true
+        default: "14"
+        type: choice
+        options:
+          - "7"
+          - "14"
+          - "30"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: offline-packages-${{ github.ref }}-${{ inputs.role || 'auto' }}
+  cancel-in-progress: ${{ github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  build-offline-bundles:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Detect changed roles & target images
+        id: plan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          BEFORE_SHA: ${{ github.event.before || '' }}
+          HEAD_SHA: ${{ github.sha }}
+          INPUT_ROLE: ${{ inputs.role || 'auto' }}
+          INPUT_VERSION: ${{ inputs.version || '' }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import subprocess
+
+          repo = Path.cwd()
+          event_name = os.environ["EVENT_NAME"]
+          ref_type = os.environ["REF_TYPE"]
+          ref_name = os.environ["REF_NAME"]
+          input_role = (os.environ.get("INPUT_ROLE") or "auto").strip()
+          input_ver = (os.environ.get("INPUT_VERSION") or "").strip()
+
+          # 1) 解析版本号与实例镜像标签
+          if input_ver:
+              version = input_ver.lstrip("vV")
+          elif ref_type == "tag" and ref_name.startswith("v"):
+              version = ref_name.lstrip("vV")
+          else:
+              pyproj = (repo / "pyproject.toml").read_text(encoding="utf-8")
+              m = re.search(r'^version\s*=\s*"([^"]+)"', pyproj, re.M)
+              version = m.group(1).strip() if m else "1.0.0"
+
+          instance_img = "dsh-web-instance:0.2.2-rc.2"
+          for ln in (repo / "deploy/.env.example").read_text(encoding="utf-8").splitlines():
+              if ln.startswith("DSH_INSTANCE_IMAGE="):
+                  instance_img = ln.split("=", 1)[1].strip() or instance_img
+                  break
+
+          # 2) 计算本次需要构建的角色包列表
+          roles: list[str] = []
+          reason = ""
+          if ref_type == "tag":
+              roles = ["control", "doc", "worker", "core"]
+              reason = f"Git Tag {ref_name} 正式发版：全套四包"
+          elif event_name == "workflow_dispatch" and input_role != "auto":
+              if input_role == "split":
+                  roles = ["control", "doc", "worker", "core"]
+              else:
+                  roles = [input_role]
+              reason = f"手动指定构建角色: {input_role}"
+          else:
+              before = (os.environ.get("BEFORE_SHA") or "").strip()
+              head = os.environ["HEAD_SHA"].strip()
+              changed: list[str] = []
+              if before and set(before) != {"0"}:
+                  proc = subprocess.run(
+                      ["git", "diff", "--name-only", before, head],
+                      capture_output=True,
+                      text=True,
+                      check=False,
+                  )
+                  if proc.returncode == 0:
+                      changed = [x.strip() for x in proc.stdout.splitlines() if x.strip()]
+              if not changed:
+                  proc2 = subprocess.run(
+                      ["git", "diff-tree", "--no-commit-id", "--name-only", "-r", head],
+                      capture_output=True,
+                      text=True,
+                      check=False,
+                  )
+                  changed = [x.strip() for x in proc2.stdout.splitlines() if x.strip()]
+
+              print(f"Changed files ({len(changed)}):", changed)
+              need_control = False
+              need_core = False
+              need_doc = False
+              need_worker = False
+
+              for f in changed:
+                  if any(
+                      f.startswith(p)
+                      for p in ("deploy/pypi/", "deploy/model-gateway/", "deploy/verdaccio/", "deploy/mock-isc/")
+                  ):
+                      need_control = True
+                  elif f.startswith("deploy/doc-service/"):
+                      need_doc = True
+                  elif f.startswith("deploy/instance/") or f == "deploy/plugins-manifest.json":
+                      need_worker = True
+                      if f == "deploy/plugins-manifest.json" or "market-bundles" in f or "vendor-plugins" in f:
+                          need_control = True
+                  elif any(
+                      f.startswith(p)
+                      for p in (
+                          "deploy/platform/",
+                          "deploy/hub/",
+                          "deploy/egress-proxy/",
+                          "deploy/stacks/",
+                          "deploy/offline/",
+                          "deploy/tls/",
+                      )
+                  ) or f in (
+                      "deploy/.env.example",
+                      "deploy/dshctl.sh",
+                      "deploy/docker-compose.yml",
+                      "deploy/migration-tool.py",
+                      "deploy/build-offline.sh",
+                      "deploy/build-offline.ps1",
+                      "pyproject.toml",
+                      ".github/workflows/offline-packages.yml",
+                  ):
+                      need_core = True
+
+              if need_control:
+                  roles.append("control")
+              if need_core:
+                  roles.append("core")
+              if need_doc:
+                  roles.append("doc")
+              if need_worker:
+                  roles.append("worker")
+              reason = f"按变更路径自动推导: {', '.join(roles) if roles else '无运行时镜像变更（跳过）'}"
+
+          # 3) 由角色列表汇总最小必建 Bake 目标与是否需要基础镜像 / 前端编译
+          role_to_targets = {
+              "core": ["hub", "platform", "egress-proxy"],
+              "doc": ["doc-service"],
+              "worker": ["instance-image"],
+              "control": ["pypi", "model-gateway", "hub", "platform", "egress-proxy", "mock-isc", "instance-image"],
+              "all": [
+                  "pypi",
+                  "model-gateway",
+                  "hub",
+                  "platform",
+                  "doc-service",
+                  "egress-proxy",
+                  "mock-isc",
+                  "instance-image",
+              ],
+          }
+          bake_targets: list[str] = []
+          for r in roles:
+              for t in role_to_targets[r]:
+                  if t not in bake_targets:
+                      bake_targets.append(t)
+
+          needs_base_pull = any(r in ("control", "all") for r in roles)
+          needs_ui_build = "instance-image" in bake_targets
+          should_build = len(roles) > 0
+
+          # 4) 生成与 e2e.yml 共享相同 GHA BuildKit 缓存作用域的并行 Bake 计划
+          target_specs = {
+              "pypi": ("deploy/pypi", "dsh-web-pypi:local", "dsh-pypi", False),
+              "model-gateway": ("deploy/model-gateway", "dsh-web-model-gateway:local", "dsh-model-gateway", False),
+              "hub": ("deploy/hub", "dsh-web-hub:local", "dsh-hub", False),
+              "platform": ("deploy/platform", "dsh-web-platform:local", "dsh-platform", False),
+              "doc-service": ("deploy/doc-service", "dsh-web-doc-service:local", "dsh-doc-service", True),
+              "egress-proxy": ("deploy/egress-proxy", "dsh-web-egress-proxy:local", "dsh-egress-proxy", False),
+              "mock-isc": ("deploy/mock-isc", "dsh-web-mock-isc:local", "dsh-mock-isc", False),
+              "instance-image": ("deploy/instance", instance_img, "dsh-instance-image", True),
+          }
+          if should_build:
+              bake_obj = {
+                  "group": {"default": {"targets": bake_targets}},
+                  "target": {},
+              }
+              for t in bake_targets:
+                  ctx, tag, scope, need_deploy_ctx = target_specs[t]
+                  t_def = {
+                      "context": ctx,
+                      "dockerfile": "Dockerfile",
+                      "tags": [tag],
+                      "platforms": ["linux/amd64"],
+                      "cache-from": [f"type=gha,scope={scope}"],
+                      "cache-to": [f"type=gha,mode=max,scope={scope},ignore-error=true"],
+                  }
+                  if need_deploy_ctx:
+                      t_def["contexts"] = {"deploy_root": "deploy"}
+                  bake_obj["target"][t] = t_def
+              (repo / "docker-bake.offline.json").write_text(
+                  json.dumps(bake_obj, indent=2, ensure_ascii=False) + "\n",
+                  encoding="utf-8",
+              )
+
+          gh_out = Path(os.environ["GITHUB_OUTPUT"])
+          with gh_out.open("a", encoding="utf-8") as fh:
+              fh.write(f"should_build={'true' if should_build else 'false'}\n")
+              fh.write(f"roles={' '.join(roles)}\n")
+              fh.write(f"bake_targets={','.join(bake_targets)}\n")
+              fh.write(f"needs_base_pull={'true' if needs_base_pull else 'false'}\n")
+              fh.write(f"needs_ui_build={'true' if needs_ui_build else 'false'}\n")
+              fh.write(f"version={version}\n")
+              fh.write(f"instance_image={instance_img}\n")
+              fh.write(f"reason={reason}\n")
+          print(f"[plan] should_build={should_build} roles={roles} targets={bake_targets} version={version}")
+          PY
+
+      - name: Free runner disk space & ensure pigz
+        if: steps.plan.outputs.should_build == 'true'
+        run: |
+          sudo rm -rf /usr/share/dotnet &
+          sudo rm -rf /opt/ghc &
+          sudo rm -rf /usr/local/lib/android &
+          sudo rm -rf /usr/local/share/boost &
+          (docker system prune -af --volumes || true) &
+          if ! command -v pigz >/dev/null 2>&1; then
+            (sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends pigz >/dev/null) &
+          fi
+          wait
+          df -h /
+
+      - name: Set up Python 3.12 (with pip cache)
+        if: steps.plan.outputs.should_build == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: |
+            deploy/platform/requirements.txt
+            pyproject.toml
+
+      - name: Install lightweight packaging & manual build dependencies
+        if: steps.plan.outputs.should_build == 'true'
+        run: |
+          pip install --quiet pyyaml python-docx openpyxl
+
+      - name: Set up Node.js 22 & cache esbuild binary
+        if: steps.plan.outputs.should_build == 'true' && steps.plan.outputs.needs_ui_build == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Cache global esbuild CLI for UI compilation
+        if: steps.plan.outputs.should_build == 'true' && steps.plan.outputs.needs_ui_build == 'true'
+        id: esbuild-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/dsh-esbuild
+          key: dsh-esbuild-linux-x64-0.25.0
+
+      - name: Compile UI kit & built-in workbench plugins
+        if: steps.plan.outputs.should_build == 'true' && steps.plan.outputs.needs_ui_build == 'true'
+        run: |
+          if [ ! -x "$HOME/.cache/dsh-esbuild/node_modules/.bin/esbuild" ]; then
+            mkdir -p "$HOME/.cache/dsh-esbuild"
+            npm install --prefix "$HOME/.cache/dsh-esbuild" --no-save --no-audit --no-fund esbuild@0.25.0
+          fi
+          export ESBUILD_BIN="$HOME/.cache/dsh-esbuild/node_modules/.bin/esbuild"
+          node deploy/instance/ui-kit/build.mjs
+          node deploy/instance/plugins/build.mjs
+
+      - name: Optional restore cached enterprise fonts (if provisioned)
+        if: steps.plan.outputs.should_build == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            deploy/fonts/*.ttf
+            deploy/fonts/*.ttc
+            deploy/fonts/*.otf
+          key: dsh-offline-fonts-v1
+
+      - name: Set up Docker Buildx
+        if: steps.plan.outputs.should_build == 'true'
+        uses: docker/setup-buildx-action@v3
+
+      - name: Cache upstream base images (postgres:16-alpine + verdaccio:6)
+        if: steps.plan.outputs.should_build == 'true' && steps.plan.outputs.needs_base_pull == 'true'
+        id: base-imgs-cache
+        uses: actions/cache@v4
+        with:
+          path: /tmp/dsh-base-images
+          key: dsh-base-imgs-amd64-pg16-verdaccio6-v1
+
+      - name: Load or pull upstream base images
+        if: steps.plan.outputs.should_build == 'true' && steps.plan.outputs.needs_base_pull == 'true'
+        run: |
+          if [ -f /tmp/dsh-base-images/base.tar.gz ]; then
+            echo "==> Restoring cached postgres:16-alpine & verdaccio/verdaccio:6 via pigz..."
+            pigz -dc /tmp/dsh-base-images/base.tar.gz | docker load
+          else
+            mkdir -p /tmp/dsh-base-images
+            docker pull --platform linux/amd64 postgres:16-alpine
+            docker pull --platform linux/amd64 verdaccio/verdaccio:6
+            docker save postgres:16-alpine verdaccio/verdaccio:6 | pigz -1 > /tmp/dsh-base-images/base.tar.gz
+          fi
+
+      - name: Build required role images in parallel (shared GHA BuildKit cache)
+        if: steps.plan.outputs.should_build == 'true'
+        uses: docker/bake-action@v6
+        with:
+          source: .
+          files: docker-bake.offline.json
+          load: true
+          provenance: false
+          sbom: false
+
+      - name: Package offline role bundles & one-stop manual zip
+        if: steps.plan.outputs.should_build == 'true'
+        env:
+          BUILD_ROLES: ${{ steps.plan.outputs.roles }}
+          VERSION: ${{ steps.plan.outputs.version }}
+          PLAN_REASON: ${{ steps.plan.outputs.reason }}
+          PLATFORM_ADMINS: ${{ inputs.platform_admins || vars.DSH_PLATFORM_ADMINS || '' }}
+          OUT_DIR: ${{ github.workspace }}/deploy/offline-dist
+        run: |
+          rm -f docker-bake.offline.json
+          mkdir -p "${OUT_DIR}"
+          for r in ${BUILD_ROLES}; do
+            echo "==> Packaging offline bundle for role=${r} (version=${VERSION})..."
+            SKIP_BUILD=1 \
+            ROLE="${r}" \
+            VERSION="${VERSION}" \
+            OUT_DIR="${OUT_DIR}" \
+            IDP=isc \
+            ISC_MODE=cas_direct \
+            ACCESS_MODE=all \
+            PLATFORM_ADMINS="${PLATFORM_ADMINS}" \
+            PY_BIN="$(command -v python3)" \
+            bash deploy/build-offline.sh
+          done
+
+          # 同步生成一站式全套手册与运维工具包 .zip
+          python3 tools/build_deployment_manual.py
+          cp "dist/渝电小信-部署与全套手册包.zip" "${OUT_DIR}/dsh-web-manuals-and-tools-${VERSION}.zip"
+
+          # 生成顶层 SHA256SUMS 清单与运行摘要表
+          python3 - "${OUT_DIR}" "${VERSION}" <<'PY'
+          import hashlib
+          import os
+          from pathlib import Path
+          import sys
+
+          out_dir = Path(sys.argv[1])
+          ver = sys.argv[2]
+          reason = os.environ.get("PLAN_REASON", "")
+
+          files = sorted(
+              [p for p in out_dir.iterdir() if p.is_file() and (p.suffix in (".tar", ".zip"))],
+              key=lambda x: x.name,
+          )
+          sum_lines = []
+          summary_rows = []
+          role_hints = {
+              "core": ("节点 1（控制面热更）", "cp <旧目录>/deploy/.env ./deploy/.env && bash install.sh"),
+              "control": ("节点 1（主控完整包）", "PREPARE_ONLY=1 bash install.sh"),
+              "doc": ("节点 2（文档双副本池）", "DOC_TOKEN=<令牌> BIND_IP=<NODE2_IP> bash install.sh"),
+              "worker": ("节点 3~5（计算节点池）", "bash install.sh"),
+          }
+          for f in files:
+              h = hashlib.sha256()
+              with f.open("rb") as fp:
+                  for chunk in iter(lambda: fp.read(8 * 1024 * 1024), b""):
+                      h.update(chunk)
+              digest = h.hexdigest()
+              mb = round(f.stat().st_size / (1024 * 1024), 1)
+              sum_lines.append(f"{digest}  {f.name}")
+              target_node, cmd_hint = ("配套手册与工具包", "解压查阅 Word 手册与现场工具")
+              for rk, (tn, ch) in role_hints.items():
+                  if f"-{rk}-" in f.name:
+                      target_node, cmd_hint = tn, ch
+                      break
+              if f.name == f"dsh-web-offline-{ver}-amd64.tar":
+                  target_node, cmd_hint = ("单机全量合包", "bash install.sh")
+              summary_rows.append(f"| `{f.name}` | **{mb} MB** | {target_node} | `{digest}` | `{cmd_hint}` |")
+
+          (out_dir / f"SHA256SUMS-offline-{ver}.txt").write_text("\n".join(sum_lines) + "\n", encoding="utf-8")
+
+          step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          if step_summary:
+              md = [
+                  f"## 渝电小信离线交付包自动化构建结果 (`v{ver}`)",
+                  "",
+                  f"- **触发说明**：{reason}",
+                  f"- **默认预置认证**：`DSH_IDP=isc` · `DSH_ISC_MODE=cas_direct` · `DSH_DEFAULT_ACCESS_MODE=all`",
+                  "",
+                  "| 产物文件名 | 体积 | 投放目标 | SHA-256 | 内网执行命令 |",
+                  "| --- | --- | --- | --- | --- |",
+                  *summary_rows,
+                  "",
+              ]
+              with open(step_summary, "a", encoding="utf-8") as sf:
+                  sf.write("\n".join(md))
+          PY
+          ls -lh "${OUT_DIR}"
+
+      - name: Upload offline bundles to GitHub Actions Artifacts
+        if: steps.plan.outputs.should_build == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: dsh-web-offline-${{ steps.plan.outputs.version }}-${{ github.run_number }}
+          path: |
+            deploy/offline-dist/*.tar
+            deploy/offline-dist/*.zip
+            deploy/offline-dist/SHA256SUMS-offline-*.txt
+          compression-level: 0
+          retention-days: ${{ inputs.retention_days || 14 }}
+
+      - name: Publish or update GitHub Release (tags or publish_release=true)
+        if: >-
+          steps.plan.outputs.should_build == 'true' &&
+          (startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.plan.outputs.version }}
+          OUT_DIR: ${{ github.workspace }}/deploy/offline-dist
+        run: |
+          TAG="v${VERSION}"
+          REL_STAGE="${OUT_DIR}/release-upload"
+          mkdir -p "${REL_STAGE}"
+
+          # GitHub Release 单附件上限 2.0 GiB：对 <= 1900 MiB 的包直传，超出自动按 1900M 无损分卷 (.part-aa/.part-ab)
+          MAX_BYTES=$((1900 * 1024 * 1024))
+          for f in "${OUT_DIR}"/*.tar "${OUT_DIR}"/*.zip "${OUT_DIR}"/SHA256SUMS-offline-*.txt; do
+            [ -f "${f}" ] || continue
+            sz="$(stat -c '%s' "${f}")"
+            base="$(basename "${f}")"
+            if [ "${sz}" -le "${MAX_BYTES}" ]; then
+              ln -f "${f}" "${REL_STAGE}/${base}"
+            else
+              echo "==> Splitting ${base} (${sz} bytes > 1900 MiB) for GitHub Release 2GiB limit..."
+              split -b 1900M "${f}" "${REL_STAGE}/${base}.part-"
+            fi
+          done
+
+          NOTES_FILE="${REL_STAGE}/RELEASE_NOTES.md"
+          if ! python3 -c "import pathlib, sys; sys.path.insert(0, 'tools'); import release; pathlib.Path('${NOTES_FILE}').write_text(release.extract_changelog_notes(pathlib.Path('CHANGELOG.md').read_text('utf-8'), '${VERSION}'), 'utf-8')" 2>/dev/null; then
+            printf '渝电小信（dsh-web-intranet）%s 自动化离线交付包发布。\n\n> 注：若下载了 `.tar.part-*` 分卷文件，在内网执行 `cat dsh-web-offline-control-*.tar.part-* > dsh-web-offline-control-%s-amd64.tar` 合并后校验 SHA256 即可。\n' "${TAG}" "${VERSION}" > "${NOTES_FILE}"
+          fi
+
+          if ! gh release view "${TAG}" >/dev/null 2>&1; then
+            PRE_FLAG=""
+            case "${VERSION}" in *-*) PRE_FLAG="--prerelease" ;; esac
+            gh release create "${TAG}" --title "渝电小信（dsh-web-intranet）${TAG}" --notes-file "${NOTES_FILE}" ${PRE_FLAG}
+          fi
+
+          for asset in "${REL_STAGE}"/*; do
+            [ -f "${asset}" ] || continue
+            [ "$(basename "${asset}")" = "RELEASE_NOTES.md" ] && continue
+            gh release upload "${TAG}" --clobber "${asset}"
+          done

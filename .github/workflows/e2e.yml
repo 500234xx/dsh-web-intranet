@@ -3,6 +3,10 @@ name: e2e
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "*.md"
+      - ".agents/**"
   pull_request:
     branches: [main]
     types: [labeled, synchronize, reopened]

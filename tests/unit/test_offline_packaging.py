@@ -797,6 +797,82 @@ def test_powershell_build_offline_split_and_core_parity(tmp_path):
                 assert imgs == ["dsh-web-instance:0.2.2-rc.2-ps"]
 
 
+def test_github_actions_offline_workflow_cache_scopes_and_plan_logic(tmp_path):
+    """验证 .github/workflows/offline-packages.yml 语法安全（run 块零 ${{}} 注入）、与 e2e.yml 共享全部 8 个 BuildKit GHA 缓存作用域，且路径推导精准。"""
+    wf_dir = REPO_ROOT / ".github" / "workflows"
+    ci_wf = yaml.safe_load((wf_dir / "ci.yml").read_text(encoding="utf-8"))
+    e2e_wf = yaml.safe_load((wf_dir / "e2e.yml").read_text(encoding="utf-8"))
+    off_raw = (wf_dir / "offline-packages.yml").read_text(encoding="utf-8")
+    off_wf = yaml.safe_load(off_raw)
+
+    assert ci_wf and e2e_wf and off_wf
+    steps = off_wf["jobs"]["build-offline-bundles"]["steps"]
+    for st in steps:
+        run_script = st.get("run") or ""
+        assert "${{" not in run_script, f"Step {st.get('name')!r} run 块严禁内联 ${{{{...}}}} 表达式，应走 env 传参"
+
+    # 核验与 e2e.yml 共享完全一致的 8 个 BuildKit GHA 缓存 scope
+    e2e_raw = (wf_dir / "e2e.yml").read_text(encoding="utf-8")
+    for scope in (
+        "dsh-pypi",
+        "dsh-model-gateway",
+        "dsh-hub",
+        "dsh-platform",
+        "dsh-doc-service",
+        "dsh-egress-proxy",
+        "dsh-mock-isc",
+        "dsh-instance-image",
+    ):
+        assert f"scope={scope}" in e2e_raw
+        assert f'"{scope}"' in off_raw
+
+    # 核验 Bake 步骤关闭 provenance/sbom，且 upload-artifact 关闭二次压缩
+    bake_step = next(s for s in steps if s.get("uses", "").startswith("docker/bake-action@"))
+    assert bake_step["with"]["provenance"] is False
+    assert bake_step["with"]["sbom"] is False
+    upload_step = next(s for s in steps if s.get("uses", "").startswith("actions/upload-artifact@"))
+    assert upload_step["with"]["compression-level"] == 0
+
+    # 提取并实跑 plan 步骤中的 Python 计划生成器（验证 Tag 全包 / 手动 core / Bake JSON 生成）
+    plan_run = next(s["run"] for s in steps if s.get("id") == "plan")
+    py_code = plan_run.split("python3 - <<'PY'\n", 1)[1].rsplit("\nPY", 1)[0]
+
+    gh_out = tmp_path / "gh_output.txt"
+    gh_out.write_text("", encoding="utf-8")
+    fake_repo = tmp_path / "repo"
+    (fake_repo / "deploy").mkdir(parents=True)
+    shutil.copy2(REPO_ROOT / "pyproject.toml", fake_repo / "pyproject.toml")
+    shutil.copy2(DEPLOY_DIR / ".env.example", fake_repo / "deploy" / ".env.example")
+
+    r_plan = subprocess.run(
+        [sys.executable, "-c", py_code],
+        cwd=str(fake_repo),
+        env={
+            **os.environ,
+            "EVENT_NAME": "workflow_dispatch",
+            "REF_TYPE": "branch",
+            "REF_NAME": "main",
+            "HEAD_SHA": "deadbeef",
+            "INPUT_ROLE": "core",
+            "INPUT_VERSION": "",
+            "GITHUB_OUTPUT": str(gh_out),
+        },
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "roles=['core']" in r_plan.stdout
+    out_kv = dict(ln.split("=", 1) for ln in gh_out.read_text(encoding="utf-8").splitlines() if "=" in ln)
+    assert out_kv["should_build"] == "true"
+    assert out_kv["roles"] == "core"
+    assert out_kv["bake_targets"] == "hub,platform,egress-proxy"
+    assert out_kv["needs_base_pull"] == "false"
+    assert out_kv["needs_ui_build"] == "false"
+    bake_json = json.loads((fake_repo / "docker-bake.offline.json").read_text(encoding="utf-8"))
+    assert bake_json["group"]["default"]["targets"] == ["hub", "platform", "egress-proxy"]
+    assert bake_json["target"]["hub"]["cache-from"] == ["type=gha,scope=dsh-hub"]
+
+
 def test_embedded_bundle_publisher_e2e_idempotent_upgrade_and_auth_boundary(monkeypatch, tmp_path):
     """直接执行 install.sh 内嵌 Python 发布器，验证首次安装、重复幂等跳过、同版本更新、跨版保留授权及外部鉴权边界零弱化。"""
     db_file = tmp_path / "offline_bundle_test.db"
