@@ -90,15 +90,15 @@ $CoreImages = @(
     "dsh-web-egress-proxy:local"
 )
 
-$RequiredImages = switch ($Role) {
+[string[]]$RequiredImages = @(switch ($Role) {
     "all"     { $AllImages }
     "split"   { $AllImages }
     "control" { $ControlImages }
     "doc"     { $DocImages }
     "worker"  { $WorkerImages }
     "core"    { $CoreImages }
-}
-$TargetRoles = if ($Role -eq "split") { @("control", "doc", "worker") } else { @($Role) }
+})
+[string[]]$TargetRoles = @(if ($Role -eq "split") { "control", "doc", "worker" } else { $Role })
 
 $pyBin = (Get-Command python -ErrorAction SilentlyContinue).Source
 if (-not $pyBin) { $pyBin = (Get-Command python3).Source }
@@ -134,8 +134,15 @@ function Invoke-DockerBuildAmd64 {
         $args += @("--build-context", "$k=$($ExtraContexts[$k])")
     }
     $args += $Context
-    & docker @args
-    if ($LASTEXITCODE -ne 0) { throw "docker buildx build failed for $Tag" }
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        & docker @args
+        if ($LASTEXITCODE -eq 0) { return }
+        if ($attempt -lt 3) {
+            Write-Warning "$Tag 构建遇到瞬时网络错误（第 $attempt/3 次），4 秒后自动重试..."
+            Start-Sleep -Seconds 4
+        }
+    }
+    throw "docker buildx build failed for $Tag"
 }
 
 Write-Host "==> [1/5] 准备与构建目标角色 ($Role) 所需的 $($RequiredImages.Count) 个 linux/amd64 单平台镜像" -ForegroundColor Cyan
@@ -151,8 +158,13 @@ if ($SkipBuild) {
     foreach ($baseImg in @("postgres:16-alpine", "verdaccio/verdaccio:6")) {
         if ($RequiredImages -contains $baseImg) {
             Write-Host "    -> pull $baseImg (linux/amd64)" -ForegroundColor DarkCyan
-            & docker pull --platform linux/amd64 $baseImg
-            if ($LASTEXITCODE -ne 0) { throw "docker pull failed for $baseImg" }
+            $pulled = $false
+            for ($attempt = 1; $attempt -le 3; $attempt++) {
+                & docker pull --platform linux/amd64 $baseImg
+                if ($LASTEXITCODE -eq 0) { $pulled = $true; break }
+                if ($attempt -lt 3) { Start-Sleep -Seconds 4 }
+            }
+            if (-not $pulled) { throw "docker pull failed for $baseImg" }
         }
     }
 
@@ -238,13 +250,13 @@ $BuiltBundles = @()
 
 foreach ($curRole in $TargetRoles) {
     $Pkg = if ($curRole -eq "all") { "dsh-web-offline-$Version-amd64" } else { "dsh-web-offline-$curRole-$Version-amd64" }
-    $RoleImages = switch ($curRole) {
+    [string[]]$RoleImages = @(switch ($curRole) {
         "all"     { $AllImages }
         "control" { $ControlImages }
         "doc"     { $DocImages }
         "worker"  { $WorkerImages }
         "core"    { $CoreImages }
-    }
+    })
     $Stage = Join-Path $Dist $Pkg
 
     Write-Host ""
@@ -263,7 +275,7 @@ foreach ($curRole in $TargetRoles) {
     $GzPath = Join-Path $Stage "dsh-web-images.tar.gz"
     $inStream = [System.IO.File]::OpenRead($RawTar)
     $outStream = [System.IO.File]::Create($GzPath)
-    $gzStream = New-Object System.IO.Compression.GZipStream($outStream, [System.IO.Compression.CompressionLevel]::Fastest)
+    $gzStream = New-Object System.IO.Compression.GZipStream($outStream, [System.IO.Compression.CompressionLevel]::Optimal)
     try {
         $inStream.CopyTo($gzStream)
     } finally {

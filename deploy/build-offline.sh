@@ -180,15 +180,25 @@ build_amd64() {
   local tag="$1"
   local ctx="$2"
   shift 2
+  local attempt
   echo "    -> build ${tag} (linux/amd64)"
-  docker buildx build \
-    --platform linux/amd64 \
-    --provenance=false \
-    --sbom=false \
-    --load \
-    -t "${tag}" \
-    "$@" \
-    "${ctx}"
+  for attempt in 1 2 3; do
+    if docker buildx build \
+      --platform linux/amd64 \
+      --provenance=false \
+      --sbom=false \
+      --load \
+      -t "${tag}" \
+      "$@" \
+      "${ctx}"; then
+      return 0
+    fi
+    if [ "${attempt}" -lt 3 ]; then
+      echo "    [WARN] ${tag} 构建遇到瞬时错误（第 ${attempt}/3 次），4 秒后重试..." >&2
+      sleep 4
+    fi
+  done
+  return 1
 }
 
 echo "==> [1/5] 准备与构建目标角色 (${ROLE}) 所需的 ${#REQUIRED_IMAGES[@]} 个 linux/amd64 单平台镜像"
