@@ -33,6 +33,7 @@ from sqlalchemy import text
 
 from app.catalog import CatalogStore, record_usage_daily
 from app.foundation import (
+    PLATFORM_VERSION,
     AutomationKeyStore,
     ConfigStore,
     RoleStore,
@@ -243,7 +244,7 @@ async def dispatch_mcp_jsonrpc(
     request: Request,
     *,
     server_name: str,
-    server_version: str = "2.0.0",
+    server_version: str = PLATFORM_VERSION,
     tools: list[dict],
     call_handler: Callable[[str, dict], Any],
 ):

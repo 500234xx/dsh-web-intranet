@@ -27,7 +27,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 from pydantic import BaseModel, ConfigDict, Field
 from scalar_fastapi import AgentScalarConfig, Layout, get_scalar_api_reference
 
-from app.foundation import AutomationKeyStore, ServiceStore, get_product_name
+from app.foundation import AutomationKeyStore, ServiceStore, get_platform_version, get_product_name
 from app.model_orchestrator import normalize_model_api_base
 from app.open_api_bridge import build_single_service_openapi_spec, normalize_service_endpoints
 from app.open_gateway import OpenCapabilityRegistry
@@ -517,7 +517,7 @@ def build_open_gateway_openapi_spec(
 
     spec = get_openapi(
         title=f"{product_name} · 平台开放服务中心接口规范",
-        version="3.1.0",
+        version=get_platform_version(),
         openapi_version="3.1.0",
         summary=f"{product_name} 内网多用户智能体平台底座 —— 双向真流式开放能力网关统一 OpenAPI 3.1 契约",
         description=(

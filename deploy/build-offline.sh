@@ -13,7 +13,10 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-VERSION="${VERSION:-3.0.0}"
+if [ -z "${VERSION:-}" ]; then
+  VERSION="$(grep -E '^version[[:space:]]*=[[:space:]]*"' "${REPO_ROOT}/pyproject.toml" 2>/dev/null | head -n 1 | cut -d'"' -f2 || true)"
+  VERSION="${VERSION:-1.0.0}"
+fi
 OUT_DIR="${OUT_DIR:-${SCRIPT_DIR}/offline-dist}"
 ENV_EXAMPLE_FILE="${ENV_EXAMPLE_FILE:-${SCRIPT_DIR}/.env.example}"
 if [ -z "${INSTANCE_IMAGE:-}" ]; then

@@ -13,8 +13,14 @@ from datetime import datetime, timezone
 from sqlalchemy import inspect, text
 
 
+PLATFORM_VERSION = "1.0.0"
 DEFAULT_LIBRARY_QUOTA_MB = 2048
 DEFAULT_PLATFORM_INTERNAL_URL = "http://platform:8000"
+
+
+def get_platform_version() -> str:
+    """读取平台底座当前语义化版本号（优先 DSH_PLATFORM_VERSION，默认同源对齐 1.0.0）。"""
+    return os.environ.get("DSH_PLATFORM_VERSION", "").strip() or PLATFORM_VERSION
 
 
 def get_platform_internal_url() -> str:

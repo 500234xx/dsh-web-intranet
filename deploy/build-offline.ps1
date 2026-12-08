@@ -13,7 +13,7 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = "1.0.0",
+    [string]$Version = "",
     [string]$OutDir = "",
     [switch]$SkipBuild,
     [string]$Idp = "",
@@ -27,6 +27,16 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $Root = Split-Path $PSScriptRoot -Parent
+if ([string]::IsNullOrWhiteSpace($Version)) {
+    $pyproj = Join-Path $Root 'pyproject.toml'
+    if (Test-Path $pyproj) {
+        $verMatch = Select-String -Path $pyproj -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
+        if ($verMatch -and $verMatch.Matches.Count -gt 0) {
+            $Version = $verMatch.Matches[0].Groups[1].Value.Trim()
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($Version)) { $Version = "1.0.0" }
+}
 $Deploy = $PSScriptRoot
 $Dist = if ($OutDir) { [IO.Directory]::CreateDirectory($OutDir).FullName } else { [IO.Directory]::CreateDirectory((Join-Path $Deploy 'dist')).FullName }
 $Pkg = "dsh-web-offline-$Version-amd64"

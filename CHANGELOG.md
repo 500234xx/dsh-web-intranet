@@ -1,0 +1,35 @@
+# 变更日志（CHANGELOG）
+
+本文件按照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 规范与 [语义化版本 2.0.0（SemVer）](https://semver.org/lang/zh-CN/) 记录 **「渝电小信」平台底座（`dsh-web-intranet`）** 的正式版本里程碑。
+
+> **独立场景解耦声明**：垂直业务应用（如 `dsh-supervision`、`dsh-audit-plugin`）各自在独立仓库按独立版本号发版打包为标准 `.tgz` 上传平台热挂载，不混入本底座变更日志。
+
+---
+
+## [1.0.0] - 2026-12-08
+
+**首个正式生产定版基线（「渝电小信」纯底座 × 五子栈跨节点集群 × `/ops` v4.5 行业标准运营台）**
+
+### 新增 (Added)
+- **生产跨节点五子栈集群体系（`5 × 16C/32G + 2 TB`）**：拆分为 `01-data`（PostgreSQL 16 独立块盘）、`02-mirrors`（PyPI / Verdaccio / 驱动三合一离线源）、`03-llm-gateway`（LiteLLM 逻辑路由）、`04-core`（Hub / Platform / Egress Proxy + 托管应用 `dsh-app-*` `:32200~32299`）与 `05-worker`（`:32376` 跨机调度与 `:32300~32499` 隔离实例池），对外收敛唯一 `:31081` 高端口，配套一键自签根 CA HTTPS（`deploy/tls/gen-intranet-cert.sh`）、`dshctl.sh doctor` 巡检与 26 张核心逻辑表无损平滑迁移工具（`deploy/migration-tool.py`）。
+- **统一身份、人员精准授权与极速预热池**：对接重庆 `ISC_SSO` 三模认证（`oauth2` / `cas_direct` / `cas_sso`）与国网 SOAP 组织同步；取消对脆弱组织树的强耦合，支持在 `/ops → 人员与权限` 按人员配置准入与能力批量赋权及双 Sheet Excel 预检导入；内置 Golden Profile 预烘焙、单实例默认 `4 GiB / 24h` 配额、「常驻保活」及 `guardian` 热实例预热池实现 `< 1s` 秒进工作台。
+- **员工工作台四大工作面与全平台统一文档表面**：
+  - 对话工作台：可在线定制的「通用助手（`preset-standard`）」+ 按需研发助手 + 12 项内置通用技能（11 默认 + 1 按需）+ 4 款本地连接器、`极速 › | 思考 ›` 动态胶囊与原生 `PTC` 并发调用、4 个快捷办公场景胶囊及 `Ctrl/Cmd + K` 指令面板；
+  - 分层解耦语音能力：右下角紧邻发送键复用宿主原生 `conversation.input.activity` 语音转文字，并解耦提供独立「记录会议」工作台（30 秒分片防丢录音/传音频 + 多人声纹分离 + 参会人映射 + `.docx` 纪要）；
+  - 个人多级资料库：与工作空间 1:1 同源、200 MB 分块上传、7 天 `.trash` 回收站与全文分块索引；`.docx/.xlsx/.csv/.tsv` 默认直进定制去水印版 `dsh-univer-office@0.6.2` 在线编辑自动回存，`.ofd/.pdf/.pptx/旧 Office` 由 `doc-service`（`LibreOffice` + `OFDRW` + **内置 49 款国网与办公字库**）提供高清逐页预览；
+  - 正交三栏工具箱：`能力目录`（14 款纯离线工作台插件：`8 默认 + 6 按需`，旁路视频与手册展陈）、`我的工坊`（AI 生成 + 沙箱试跑 + 申报上架）与 `开发者中心`（离线 Scalar OpenAPI 3.1 文档 / 三合一内网软件源 / 7 项扩展离线预检与脚手架）。
+- **独立运营管理台 `/services/platform/ops`（v4.5 七大无编号扁平治理面板）**：覆盖 `运行总览`（去重成效表与三 Sheet `.xlsx` 导出）、`服务与模型`（5 要素全量 URL 直探大模型与 4 要素 HTTP 服务/基础引擎、青衡原生单层调试抽屉与一键转 MCP）、`路由与编排`（`TypeSafe Jev` `/v1/systemone` 前置升档、`ak-*` 密钥、A/B 沙箱）、`能力目录`（行业标准分流接入、合并「配置与展陈」）、`人员与权限`、`操作审计`（`front-proxy` 服务端只读护栏下原生轨迹巡检）与 `运维与安全`（工单、日志、0 秒联网围栏、软件源与备份）。
+- **双向流式开放公共能力网关与脚本工具链**：暴露 `/api/open/v1/*`（LLM、System-One 决策、文档解析转换、OCR、语音、生图、向量、个人资料库、人员名录与休眠容器唤醒 `automation/trigger`）及容器内免密 `dsh-open` CLI。
+- **工程治理与标准发版体系**：沉淀 `tools/verify.py`（7 项严格快检 + 真 PG16 往返迁移 CI）、`tools/repo-check.py`（文档与七大链路防漂移）、青衡 `ui-lint.mjs`、根目录 `CHANGELOG.md` 及一键发版脚本 `tools/release.py`。
+
+### 变更与优化 (Changed)
+- **全仓语义化版本收敛**：统一 `pyproject.toml`、`deploy/platform/app/foundation.py`（网关 MCP 与 OpenAPI 版本输出）及离线打包脚本默认版本号至 `1.0.0`。
+- **能力目录与视觉识别体验收敛**：`vision` 支持在「HTTP 服务与基础引擎」行内直选复用对话多模态档位或独立 OCR 服务；实现基础引擎 ↔ 能力目录健康徽标双向联动跳转与删除 `409` 拦截；放开除 `preset-standard`、`dsh-univer-office`、`skill-platform-help` 3 项核心底座外的全品类真下架（记入墓碑、重启不复活）。
+- **场景脚手架标准化**：全栈业务应用打包、导出脚本与开发文档统一对齐 `agentskills.io`（`.zip/.md`）、标准三模式 MCP（`Streamable-HTTP/SSE`、`stdio`、`OpenAPI 转 MCP`）及原生 `.tgz` 插件/应用契约。
+
+### 安全与隔离基线 (Security)
+- 未获准入账号在网关与门户双层强制 `403` 拦截且零容器唤醒；平台数据库与日志零业务口令留存。
+- 全栈业务应用写接口双重校验同源 `X-DSH-User` 与 `X-DSH-Source: browser`；容器出站强制走双模 `egress-proxy` 与 `iptables` Default Deny + Landlock 沙箱；受控浏览器硬拦截反控 `/ops`，登录页自动暂停由员工本人实时手登；`stdio` 连接器阻断 `LD_PRELOAD` / `NODE_OPTIONS` 等高危环境变量并全量单向脱敏敏感键。
+
+### 已退役清理 (Removed)
+- 彻底清退 `onlyoffice/documentserver`、团队共享知识库、自动登录凭据保险箱、自研资料库页内简易编辑器、月度 `YYYY-MM` 套娃目录、`dsh-vl` 独立视觉模型档位、冗余「标准能力槽绑定」二次映射页签以及针对 Skill/MCP 的非标准私有 `.tgz` 封装。

@@ -55,11 +55,11 @@ flowchart LR
 # 1. 从 deploy/.env.example 同源读取 DSH_INSTANCE_IMAGE（当前 dsh-web-instance:0.2.2-rc.2）构建 linux/amd64 离线包
 #    若需随包附带独立业务应用 .tgz（如督办、审计），可设 EXTRA_BUNDLES_DIR=./dist-bundles 自动封装进 bundles/
 EXTRA_BUNDLES_DIR=./dist-bundles bash deploy/build-offline.sh
-# 产物：deploy/offline-dist/dsh-web-offline-3.0.0-amd64.tar
+# 产物：deploy/offline-dist/dsh-web-offline-1.0.0-amd64.tar
 
 # 2. 将离线包分发至节点 1 ~ 5 后在各节点解压：
-tar -xf dsh-web-offline-3.0.0-amd64.tar
-cd dsh-web-offline-3.0.0-amd64
+tar -xf dsh-web-offline-1.0.0-amd64.tar
+cd dsh-web-offline-1.0.0-amd64
 ```
 
 #### 第 2 步：部署节点 1（初始化 `2TB` 块盘、NFSv4 导出、跨节点 `.env` 与基础四栈）
@@ -127,7 +127,7 @@ DSH_INSTANCE_NPM_REGISTRY=http://<NODE1_IP>:32107
 然后按顺序在节点 1 启动数据、软件源、插件同步与大模型网关（先暂不启动 `core`，等节点 2～5 就绪）：
 
 ```bash
-cd /path/to/dsh-web-offline-3.0.0-amd64/deploy
+cd /path/to/dsh-web-offline-1.0.0-amd64/deploy
 ./dshctl.sh up data && ./dshctl.sh up mirrors && ./dshctl.sh up worker && ./dshctl.sh up llm
 ```
 
@@ -216,7 +216,7 @@ sudo ufw allow from <NODE1_IP> to any port 32300:32499 proto tcp
 #### 第 5 步：回到节点 1 签发 HTTPS 证书、拉起 `04-core`、接入大模型并验收
 
 ```bash
-cd /path/to/dsh-web-offline-3.0.0-amd64/deploy
+cd /path/to/dsh-web-offline-1.0.0-amd64/deploy
 
 # 1. 生成 20 年私有根 CA 与多 SAN 服务端证书（若使用信通正式证书则直接拷入 deploy/tls/server.crt 与 server.key）
 ./tls/gen-intranet-cert.sh

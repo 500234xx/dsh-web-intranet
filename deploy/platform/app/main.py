@@ -45,6 +45,7 @@ from app.foundation import (
     ServiceStore,
     UserStatusStore,
     directory_snapshot,
+    get_platform_version,
     get_product_name,
     get_user_brief,
     is_managed_app_url,
@@ -697,7 +698,7 @@ async def mcp(request: Request):
     return await dispatch_mcp_jsonrpc(
         request,
         server_name="dsh-web-platform",
-        server_version="2.0.0",
+        server_version=get_platform_version(),
         tools=_MCP_TOOLS,
         call_handler=_handle_builtin_tool,
     )

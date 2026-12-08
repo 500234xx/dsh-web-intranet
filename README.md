@@ -135,7 +135,8 @@
   - [docs/scenario-onboarding.md](docs/scenario-onboarding.md) — 5 类扩展能力接入实战、开放公共能力网关、自动化唤醒与十条安全合规红线（配套 [docs/DSH平台场景接入手册.docx](docs/DSH平台场景接入手册.docx) 与开箱即用脚手架包 `docs/渝电小信底座扩展开发手册与脚手架包.zip`）
   - [docs/plugins.md](docs/plugins.md) — Golden Profile 6 个系统必须件、14 款离线插件分层契约与 `P-CHECK-1~6` 预检门禁
   - [docs/agents/customization.md](docs/agents/customization.md) — 上游 `@deepseek-ai/dsh` 零手术定制维护账本
-- **5. 底座工程规范、决策档案与验收清单**：
+- **5. 底座工程规范、版本账本与验收清单**：
+  - [CHANGELOG.md](CHANGELOG.md) — 平台底座语义化版本演进与发行变更账本
   - [docs/adr/](docs/adr/) — 重大架构决策记录（最新定版见 [ADR 0009](docs/adr/0009-xiaoxin-user-acl-system-one-ptc-and-native-trajectory.md)）
   - [docs/agents/engineering.md](docs/agents/engineering.md) / [docs/agents/review.md](docs/agents/review.md) — 工程铁律、交付审查规范与五维代码洁净度核查
   - [docs/plans/README.md](docs/plans/README.md) / [docs/tickets/](docs/tickets/) — 微型执行单约定、容量压测基线与早期裁剪清单
