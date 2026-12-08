@@ -29,8 +29,9 @@ def test_single_source_version_and_changelog_aligned():
     """验证 pyproject.toml、foundation.py 与 CHANGELOG.md 在当前仓库完全一致。"""
     mod = _load_release_mod()
     info = mod.check_repo_release_state(REPO)
-    assert info["version"] == PLATFORM_VERSION == get_platform_version() == "1.0.0"
-    assert info["prerelease"] == "false"
+    norm_ver, is_pre = mod.parse_semver(info["version"])
+    assert info["version"] == norm_ver == PLATFORM_VERSION == get_platform_version()
+    assert info["prerelease"] == ("true" if is_pre else "false")
     assert int(info["notes_chars"]) > 200
 
 

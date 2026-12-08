@@ -4,10 +4,6 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
-    paths:
-      - "deploy/**"
-      - "pyproject.toml"
-      - ".github/workflows/offline-packages.yml"
   workflow_dispatch:
     inputs:
       role:
@@ -271,6 +267,8 @@ jobs:
           sudo rm -rf /opt/ghc &
           sudo rm -rf /usr/local/lib/android &
           sudo rm -rf /usr/local/share/boost &
+          sudo rm -rf /usr/lib/jvm &
+          sudo rm -rf /usr/local/share/powershell &
           (docker system prune -af --volumes || true) &
           if ! command -v pigz >/dev/null 2>&1; then
             (sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends pigz >/dev/null) &
@@ -434,18 +432,25 @@ jobs:
 
           (out_dir / f"SHA256SUMS-offline-{ver}.txt").write_text("\n".join(sum_lines) + "\n", encoding="utf-8")
 
+          table_md = [
+              "### 离线交付包清单与 SHA-256 校验表",
+              "",
+              f"- **默认预置认证**：`DSH_IDP=isc` · `DSH_ISC_MODE=cas_direct` · `DSH_DEFAULT_ACCESS_MODE=all`",
+              "",
+              "| 产物文件名 | 体积 | 投放目标 | SHA-256 | 内网执行命令 |",
+              "| --- | --- | --- | --- | --- |",
+              *summary_rows,
+              "",
+          ]
+          (out_dir / "RELEASE_TABLE.md").write_text("\n".join(table_md), encoding="utf-8")
+
           step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
           if step_summary:
               md = [
                   f"## 渝电小信离线交付包自动化构建结果 (`v{ver}`)",
                   "",
                   f"- **触发说明**：{reason}",
-                  f"- **默认预置认证**：`DSH_IDP=isc` · `DSH_ISC_MODE=cas_direct` · `DSH_DEFAULT_ACCESS_MODE=all`",
-                  "",
-                  "| 产物文件名 | 体积 | 投放目标 | SHA-256 | 内网执行命令 |",
-                  "| --- | --- | --- | --- | --- |",
-                  *summary_rows,
-                  "",
+                  *table_md,
               ]
               with open(step_summary, "a", encoding="utf-8") as sf:
                   sf.write("\n".join(md))
@@ -473,12 +478,17 @@ jobs:
           VERSION: ${{ steps.plan.outputs.version }}
           OUT_DIR: ${{ github.workspace }}/deploy/offline-dist
         run: |
+          # 所有离线包已落盘并上传完 Artifact，释放 Docker 镜像层磁盘空间以供大包无损分卷
+          docker system prune -af >/dev/null 2>&1 || true
+          df -h /
+
           TAG="v${VERSION}"
           REL_STAGE="${OUT_DIR}/release-upload"
           mkdir -p "${REL_STAGE}"
 
           # GitHub Release 单附件上限 2.0 GiB：对 <= 1900 MiB 的包直传，超出自动按 1900M 无损分卷 (.part-aa/.part-ab)
           MAX_BYTES=$((1900 * 1024 * 1024))
+          HAS_SPLIT=0
           for f in "${OUT_DIR}"/*.tar "${OUT_DIR}"/*.zip "${OUT_DIR}"/SHA256SUMS-offline-*.txt; do
             [ -f "${f}" ] || continue
             sz="$(stat -c '%s' "${f}")"
@@ -488,22 +498,33 @@ jobs:
             else
               echo "==> Splitting ${base} (${sz} bytes > 1900 MiB) for GitHub Release 2GiB limit..."
               split -b 1900M "${f}" "${REL_STAGE}/${base}.part-"
+              HAS_SPLIT=1
             fi
           done
 
           NOTES_FILE="${REL_STAGE}/RELEASE_NOTES.md"
           if ! python3 -c "import pathlib, sys; sys.path.insert(0, 'tools'); import release; pathlib.Path('${NOTES_FILE}').write_text(release.extract_changelog_notes(pathlib.Path('CHANGELOG.md').read_text('utf-8'), '${VERSION}'), 'utf-8')" 2>/dev/null; then
-            printf '渝电小信（dsh-web-intranet）%s 自动化离线交付包发布。\n\n> 注：若下载了 `.tar.part-*` 分卷文件，在内网执行 `cat dsh-web-offline-control-*.tar.part-* > dsh-web-offline-control-%s-amd64.tar` 合并后校验 SHA256 即可。\n' "${TAG}" "${VERSION}" > "${NOTES_FILE}"
+            printf '渝电小信（dsh-web-intranet）%s 自动化离线交付包发布。\n' "${TAG}" > "${NOTES_FILE}"
+          fi
+          if [ -f "${OUT_DIR}/RELEASE_TABLE.md" ]; then
+            printf '\n---\n\n' >> "${NOTES_FILE}"
+            cat "${OUT_DIR}/RELEASE_TABLE.md" >> "${NOTES_FILE}"
+          fi
+          if [ "${HAS_SPLIT}" = "1" ]; then
+            printf '\n> **大包分卷合并提示**：因 GitHub Release 限制单个附件不超过 2 GiB，`control` 主控包已自动按 1.9 GiB 无损切分为 `.tar.part-aa` / `.tar.part-ab`。下载到内网跳板机或节点 1 后执行：\n> ```bash\n> cat dsh-web-offline-control-%s-amd64.tar.part-* > dsh-web-offline-control-%s-amd64.tar\n> sha256sum -c SHA256SUMS-offline-%s.txt --ignore-missing\n> ```\n' "${VERSION}" "${VERSION}" "${VERSION}" >> "${NOTES_FILE}"
           fi
 
+          PRE_FLAG=""
+          case "${VERSION}" in *-*) PRE_FLAG="--prerelease" ;; esac
           if ! gh release view "${TAG}" >/dev/null 2>&1; then
-            PRE_FLAG=""
-            case "${VERSION}" in *-*) PRE_FLAG="--prerelease" ;; esac
             gh release create "${TAG}" --title "渝电小信（dsh-web-intranet）${TAG}" --notes-file "${NOTES_FILE}" ${PRE_FLAG}
+          else
+            gh release edit "${TAG}" --title "渝电小信（dsh-web-intranet）${TAG}" --notes-file "${NOTES_FILE}"
           fi
 
           for asset in "${REL_STAGE}"/*; do
             [ -f "${asset}" ] || continue
             [ "$(basename "${asset}")" = "RELEASE_NOTES.md" ] && continue
+            echo "==> Uploading Release asset: $(basename "${asset}")..."
             gh release upload "${TAG}" --clobber "${asset}"
           done

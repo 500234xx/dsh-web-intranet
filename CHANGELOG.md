@@ -6,6 +6,20 @@
 
 ---
 
+## [1.0.1] - 2026-12-08
+
+**五节点按用途分包交付、重庆内网 `cas_direct` 开箱即用与 GitHub Actions 自动化多层缓存发版体系**
+
+### 新增 (Added)
+- **五节点角色化离线分包与专属一键安装器（`control / doc / worker / core`）**：`deploy/build-offline.sh` 与 `deploy/build-offline.ps1` 支持按目标服务器职责拆分构建主控完整包（`control`，9 镜像 + 业务 `.tgz` + 字库）、文档双副本节点包（`doc`，独立 `:32110,:32111` `install-doc.sh` + `doc-compose.yml`）、算力节点包（`worker`，含 Landlock 内核参数、`:32376` 守护进程与防火墙配置的 `install-worker.sh`）以及控制面轻量热更包（`core`，仅 `hub + platform + egress-proxy` 约 `250~540 MB` 秒级滚动热更）。
+- **GitHub Actions 自动化离线分包与 Release 发版流水线（`.github/workflows/offline-packages.yml`）**：支持 `main` 分支按变更目录智能增量打对应角色包、手动 `workflow_dispatch` 指定角色打包以及 `v*` 标签全自动构建全套四包 + 全套 `.docx` 手册工具包并发布 GitHub Release（自动与 `e2e.yml` 共享 8 个 BuildKit `type=gha` 缓存作用域并行 Bake、`pigz` 多核并行归档、缓存基础镜像与 `esbuild` CLI，并对超 `1.9 GiB` 主控包自动无损分卷上传）。
+
+### 变更与优化 (Changed)
+- **重庆电力内网开箱即用默认认证与青衡 2.0 本地登录页**：离线构建包默认预置 `DSH_IDP=isc`、`DSH_ISC_MODE=cas_direct`（对接重庆 `cas.cq.sgcc.com.cn`）与 `DSH_DEFAULT_ACCESS_MODE=all`，登录页直挂内网根证书一键下载入口；同时提供青衡 2.0 视觉对齐的 `native-login.html` 替代上游原生 JupyterHub 橙色表单。
+- **扩展包 `.tgz` 确定性时间戳幂等拆包**：`catalog.py` 统一采用 `mtime=0` 恒定 GZip 头封装拆分后的前后端 `.tgz`，确保跨秒/跨天重跑 `install.sh` 100% 幂等跳过、零冗余容器重建。
+
+---
+
 ## [1.0.0] - 2026-12-08
 
 **首个正式生产定版基线（「渝电小信」纯底座 × 五子栈跨节点集群 × `/ops` v4.5 行业标准运营台）**
