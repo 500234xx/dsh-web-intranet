@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-12-01T05:28:45Z",
-  "updated_at": "2026-12-08T04:31:11Z",
+  "updated_at": "2026-12-08T04:56:16Z",
   "files": {
     ".agents/skills/dsh-chain-governance/SKILL.md": {
       "role": "index",
@@ -65,15 +65,15 @@
     },
     "README.md": {
       "role": "index",
-      "sha256": "e546c4875869228a6f6113f60dcee53695f785b5d7c6a7907b18a13336f16b7f",
-      "size": 6946,
-      "normalized_sha256": "e546c4875869228a6f6113f60dcee53695f785b5d7c6a7907b18a13336f16b7f"
+      "sha256": "f016de1e289d2d9bc05ca3571a9673b21d9604d4be3b4585ddd71fc688bbcffd",
+      "size": 20509,
+      "normalized_sha256": "f016de1e289d2d9bc05ca3571a9673b21d9604d4be3b4585ddd71fc688bbcffd"
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "effe539beeff17f43dd447f681b7e73595ea4f46bcc3e80ca870c785410754df",
-      "size": 158577,
-      "normalized_sha256": "effe539beeff17f43dd447f681b7e73595ea4f46bcc3e80ca870c785410754df"
+      "sha256": "fa74b64b088dbcbfa8a407a57c01de3fd30f327a8a1096b809d2c4122caa3cc5",
+      "size": 158530,
+      "normalized_sha256": "fa74b64b088dbcbfa8a407a57c01de3fd30f327a8a1096b809d2c4122caa3cc5"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -1414,9 +1414,9 @@
     },
     "deploy/offline/部署说明.md": {
       "role": "index",
-      "sha256": "f24ca535245f24feacb98ebae2e200efdc6b40b373fa3fb1a6600e2a355f6300",
-      "size": 7718,
-      "normalized_sha256": "f24ca535245f24feacb98ebae2e200efdc6b40b373fa3fb1a6600e2a355f6300"
+      "sha256": "76d3be82737b305741827029c4080005b4fc9f938d16225c2411e4d5646a5091",
+      "size": 7699,
+      "normalized_sha256": "76d3be82737b305741827029c4080005b4fc9f938d16225c2411e4d5646a5091"
     },
     "deploy/platform/Dockerfile": {
       "role": "index",
@@ -1725,9 +1725,9 @@
     },
     "deploy/platform/app/help_kb.py": {
       "role": "index",
-      "sha256": "d22eea9aa3d345a55b8d699ebac61f2bbe69a71e09a0149603b501748f6c9503",
-      "size": 42199,
-      "normalized_sha256": "d22eea9aa3d345a55b8d699ebac61f2bbe69a71e09a0149603b501748f6c9503"
+      "sha256": "10755a3097431e61390c8f6bc90a3169b0547b43d7a9b4a26bf1b005bf98e26d",
+      "size": 42218,
+      "normalized_sha256": "10755a3097431e61390c8f6bc90a3169b0547b43d7a9b4a26bf1b005bf98e26d"
     },
     "deploy/platform/app/identity.py": {
       "role": "index",
@@ -2059,9 +2059,9 @@
     },
     "docs/DSH平台快速上手与常见问答.md": {
       "role": "index",
-      "sha256": "ec9c88d89133f1e7845aff69bb7dc6d8a90e0577900d3164e2a3ecd14203f356",
-      "size": 12620,
-      "normalized_sha256": "ec9c88d89133f1e7845aff69bb7dc6d8a90e0577900d3164e2a3ecd14203f356"
+      "sha256": "546aa8ce009f1e74000500fed58c740e09c329eb65cf3a7fef73e9996ed834b5",
+      "size": 12663,
+      "normalized_sha256": "546aa8ce009f1e74000500fed58c740e09c329eb65cf3a7fef73e9996ed834b5"
     },
     "docs/DSH平台操作手册.docx": {
       "role": "index",
@@ -2172,9 +2172,9 @@
     },
     "docs/architecture.md": {
       "role": "index",
-      "sha256": "e99d6daa368cd9c60910f3532b47e8763d94a337049d61ceb6d7804ba89299a1",
-      "size": 15203,
-      "normalized_sha256": "e99d6daa368cd9c60910f3532b47e8763d94a337049d61ceb6d7804ba89299a1"
+      "sha256": "5cafa996f92627e6a1902776060ebca8628b91f33a28ebd1e8bcc46872e7c6e1",
+      "size": 15496,
+      "normalized_sha256": "5cafa996f92627e6a1902776060ebca8628b91f33a28ebd1e8bcc46872e7c6e1"
     },
     "docs/assets/pr55/panel-after.png": {
       "role": "index",
@@ -2275,9 +2275,9 @@
     },
     "docs/manual.md": {
       "role": "index",
-      "sha256": "3cadead9638014913c65f06268efb3b80d9e0df3cb1c6ca0aa920cf2af266cda",
-      "size": 47763,
-      "normalized_sha256": "3cadead9638014913c65f06268efb3b80d9e0df3cb1c6ca0aa920cf2af266cda"
+      "sha256": "5fe309456c5826775de65f968384f25e7d68d5ca3e1405f0aa417f076d0d8ad0",
+      "size": 47811,
+      "normalized_sha256": "5fe309456c5826775de65f968384f25e7d68d5ca3e1405f0aa417f076d0d8ad0"
     },
     "docs/plans/README.md": {
       "role": "index",
@@ -2311,9 +2311,9 @@
     },
     "docs/plugins.md": {
       "role": "index",
-      "sha256": "5d8cf29f8a914a8d3cb84e3a055011a736eb26958a8dbb28344d82f8a550f28a",
-      "size": 5926,
-      "normalized_sha256": "5d8cf29f8a914a8d3cb84e3a055011a736eb26958a8dbb28344d82f8a550f28a"
+      "sha256": "9b79558b07e46f5369655815500f49e88c8e541a16e6ee8b692425fb73c07234",
+      "size": 5924,
+      "normalized_sha256": "9b79558b07e46f5369655815500f49e88c8e541a16e6ee8b692425fb73c07234"
     },
     "docs/reviews/2026-12-06-post-v3-cross-repo-verify.md": {
       "role": "index",
@@ -2677,9 +2677,9 @@
     },
     "tools/build_platform_manual.py": {
       "role": "index",
-      "sha256": "49a614f2d7acc443324dab739f1dec6c0c665a60cd0eb1fb54325448c617e967",
-      "size": 63309,
-      "normalized_sha256": "49a614f2d7acc443324dab739f1dec6c0c665a60cd0eb1fb54325448c617e967"
+      "sha256": "5886c107c4138277b61646def4430deaa20c28b88c1c342426fa02cef6fdc892",
+      "size": 63343,
+      "normalized_sha256": "5886c107c4138277b61646def4430deaa20c28b88c1c342426fa02cef6fdc892"
     },
     "tools/build_platform_quickstart.py": {
       "role": "index",

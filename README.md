@@ -1,18 +1,93 @@
-# dsh-web-intranet
+# dsh-web-intranet（「渝电小信」企业内网多用户智能体平台底座）
 
-内网多用户智能体与数字员工平台底座（「渝电小信」）：统一身份（ISC_SSO）、以用户为中心的极简人员与 Excel 授权、每用户独立隔离 DSH 实例（Golden Profile 秒级拉起、热实例预热池、常驻保活与自动化唤醒）、极速（默认关思考+原生 PTC 并发）/思考两档模型路由池与 System-One 快速决策网关、个人多级层级资料库（7 天防误删回收站 + 去水印 `dsh-univer-office@0.6.2` + `OFDRW` `.ofd` 原生解析 + 49 款真字库）、工具箱旁路视频/手册展陈与 14 款纯离线插件、受控浏览器（登录页暂停手登）、五子栈解耦集群编排及管理员原生轨迹只读巡检审计。**本仓严守纯底座边界**，业务场景（如平级仓库 `../dsh-supervision`、`../dsh-audit-plugin`）一律一场景一独立仓，经底座标准机制挂载。
+**「渝电小信」**（`dsh-web-intranet`）是面向企业私有化断网内网自主建设的**多用户智能体与数字员工平台底座**。
 
-## 底座阶段里程碑与验收基线
+平台围绕 **「统一身份与按人精准授权 · 每人独立隔离工作台秒进 · 极速/思考动态路由与 System-One 决策网关 · 个人层级资料库与 Univer/OFD 统一文档表面 · 行业标准能力目录（.tgz / SKILL.md / MCP） · 五子栈跨节点集群与只读原生轨迹巡检」** 构建通用基础设施；严格遵循 **纯底座与垂直业务解耦** 原则——仓库内不含任何垂直业务场景代码或测试，各类业务系统（如平级独立仓库 `../dsh-supervision`、`../dsh-audit-plugin`）一律打包为标准 `.tgz` 一体包经运营管理台热挂载上线。
+
+---
+
+## 一、平台当前实际功能与双工作面全景
+
+系统以单一对外高端口（默认 **`:31081`**）统一提供两大核心访问面，共用一套统一身份会话，**平台管理员 ≠ 业务应用管理员**：
+
+### 1. 员工个人工作台（四大一级工作面 · `/user/<账号>/`）
+
+| 一级工作面 | 核心功能与当前落地能力 |
+| --- | --- |
+| **1. 对话工作台**<br>(`+ 新会话` / `Ctrl+K`) | - **全能通用助手 + 已授权业务专员**：默认由可在线定制配置的全能「通用助手（`standard`）」承接通用办公，同时展示随 `.tgz` 业务包或在线工坊授权挂载的专项数字员工，点选即自动武装绑定技能与 MCP 工具连接器。<br>- **极速 / 思考双档动态胶囊与快捷场景**：输入框左侧支持 `极速 ›`（默认关闭思考 + 原生 `PTC` 并发工具调用）/ `思考 ›` 动态切换（若后台仅启 1 档自动隐去切换器）；中部提供 **`帮我写作`、`PPT 生成`、`数据分析`、`记录会议`** 场景胶囊与 **`更多`** 全能力上弹菜单。<br>- **语音与受控网页操作**：右下角原生语音转文字按钮（复用宿主 `conversation.input.activity`）直填草稿；「记录会议」独立抽屉支持 30 秒分片录音/上传音频 + 多人声纹分离 + 参会人映射 + 一键生成 `.docx` 纪要；开启「网页操作」遇登录页自动暂停于右侧实时交互画布，由员工本人手登后自动续跑（零口令落盘、硬阻断反访 `/ops`）。 |
+| **2. 资料库**<br>(1:1 映射个人工作空间) | - **清晰专属目录与 7 天回收站**：自动实建 `通用助手/`、已启用数字员工目录、`个人上传与笔记/`、`待整理/`（无 `YYYY-MM` 日期层），支持任意深层子文件夹、200 MB 分块流式上传、多级全文分块检索与左下角 **7 天防误删 `.trash` 回收站**。<br>- **全平台统一文档与版式能力**：`.docx / .xlsx / .csv / .tsv / .univer` 默认由去水印定制版 `dsh-univer-office@0.6.2` 直进在线可编辑态并自动回存（配合网关 `.gz` 预压缩与后台预热守护实现秒开）；`.ofd` 电子公文/数电发票、`.pdf`、`.pptx` 及旧版 `.doc / .xls / .ppt` 由无状态 `doc-service`（`LibreOffice` + Apache-2.0 `OFDRW` + `PyMuPDF` + **内置 49 款国网与办公公文字库**）呈现高清逐页 PNG 版式卡片。 |
+| **3. 工具箱**<br>(正交三栏分工) | - **能力目录**：启停开关（含 14 款纯离线工作台插件）、旁路演示视频（`HTTP 206`）与操作手册查阅（零重点推广置顶噪音）。<br>- **我的工坊**：一句话智能生成个人数字员工、在线试跑 `.md/.zip` 技能与配置受控 MCP 连接器，按 `public` 或 `assigned` 申报上架。<br>- **开发者中心**：三子页签收口 **开放接口手册**（离线 Scalar OpenAPI 3.1）、**三合一内网离线软件源**（Python `pip` 41 款主包 / Node `npm` 16 款黄金包 + `@dsh-web/ui` / 驱动工具包及补包申请）与 **扩展包离线自测与脚手架**。 |
+| **4. 已授权业务应用**<br>(按人挂载左侧主导航) | - 经运营管理台导入的独立场景 All-in-One `.tgz` 包（如「重点工作督办」「项目全过程智能审计」），由主控节点自动构建隔离后端容器并分配独立 PG 分库，经人员级授权后免重启自动出现在获授权员工左侧栏。 |
+
+### 2. 独立运营管理台（七大无编号扁平治理面板 · `/services/platform/ops`）
+
+| 治理面板 | 当前实际职责与治理特性 |
+| --- | --- |
+| **1. 运行总览** | 核心运行指标卡（含磁盘/证书临期预警）、`7/30/90` 天活跃双柱趋势图（自动剔除预热与管理员巡检噪音）、按东八区 `usage_daily` 去重统计的《分业务场景与能力运营明细表》《分单位部门应用成效表》、一键导出三 Sheet `.xlsx` 报表及闲置实例回收。 |
+| **2. 服务与模型** | **大模型服务**（5 要素极简直连：展示名、`model` 编码、`OpenAI / Anthropic`、鉴权、1~N 全量接口地址含权重与可选独立 Key，`max_tokens=1` 直探零 `/models` 依赖，初始种子支持在线编辑与 `_deleted` 墓碑删除）\| **HTTP 服务与基础引擎**（4 要素配置 `vision`［内联选择复用对话档位或独立 OCR］、`speech`、`decision`、`image`、`embedding` 及自定义服务，支持一键 **「转 MCP」**、与能力目录双向健康胶囊联动及青衡原生单层调试抽屉）。 |
+| **3. 路由与编排** | **逻辑档位与前置路由**（单一配置抽屉编排 `极速 dsh-fast` / `思考 dsh-default` 及自定义档位、权重、`reasoning_effort`、`PTC` 并发与消费 `TypeSafe Jev` `/v1/systemone` 引擎的毫秒级前置升档）\| **在线对话与 A/B 沙箱** \| **外部调用密钥**（`ak-*` 配额与结构化代理人员范围表）。 |
+| **4. 能力目录** | 严格按国际与宿主标准分流：`业务应用`与`工作台插件`导入原生 `.tgz`（内置 7 项离线兼容性沙箱预检，支持托管容器资源与单向掩码环境变量 `<1s` 免重打包热重建）；`技能`直接导入/导出标准 `.zip / .md`（`agentskills.io`）；`工具连接器 (MCP)` 支持远程 `HTTP/SSE`、本地 `stdio`（`command/args/env` + `mcpServers` JSON 互转）与 `OpenAPI 转 MCP` 及工具实测；合并「配置与展陈」抽屉，除 `通用助手`、`dsh-univer-office`、`平台使用帮助` 3 项核心底座外其余内置与扩展项均支持**真实下架（重启不复活）**。 |
+| **5. 人员与权限** | 三选一登录准入策略（默认实名准入/白名单审批/全员放行）、按人员与按能力批量双向授权、全量 ISC 字段维护与非 ISC 测试账号两步预览清理、《用户与权限》双 Sheet Excel 预检导入、单实例默认 `4 GiB` / `24h` 配额、重点账号「常驻保活」与 `guardian` 热实例预热池（命中 `< 1s` 秒进）。 |
+| **6. 操作审计** | 事件筛选、中文输入法零打断多词即时搜索、受控浏览器红框关键帧回放、CSV 导出，以及新标签页免二次确认直达成员原生 DSH「轨迹」的**只读巡检模式**（`front-proxy.cjs` 服务端 `403` 硬拦截一切写删操作并计入审计）。 |
+| **7. 运维与安全** | 用户反馈工单（一键直跳成员轨迹排查）、免 SSH 容器与实例实时日志诊断、受控出站代理 `open / whitelist` **0 秒免重启切换**、三合一离线软件源与补包办结、以及 26 张核心逻辑表 + 持久卷全站备份导出。 |
+
+---
+
+## 二、开箱即用内置资产与标准扩展体系
+
+### 1. 纯通用开箱即用底座能力矩阵（全量可在 `/ops` 在线治理）
+
+- **数字员工（Preset）**：`1` 个默认全能 **「通用助手（`preset-standard`）」**（支持在 `/ops` 在线修改名称、头像、简介、开场提问表、职责准则与绑定工具且重启不覆写） + `1` 个按需研发专员 **「扩展开发助手（`preset-cordis`）」**。
+- **内置通用技能（12 项：11 默认 + 1 按需）**：涵盖平台使用帮助（与 [DSH平台快速上手与常见问答.md](docs/DSH平台快速上手与常见问答.md) 单一事实同源）、国网材料写作、GB/T 9704 Word 排版、16:9 汇报 PPT 生成、高清统计图、语音会议纪要、多模态与决策编排、Excel 双表对账、PDF 抽表拆并、内网邮箱 API、ISC 跨系统跳转（默认开启），以及 DSH 底座研发规范 `skill-dsh-intranet-spec`（按需开启）。
+- **内置本地连接器（4 款）**：官方开源纯本地工具（文件读写、Shell、Fetch 等受沙箱约束）。
+- **纯离线工作台插件（[plugins-manifest.json](deploy/plugins-manifest.json) 纳管 14 款：8 默认 + 6 按需）**：
+  - **8 款默认开启**：`dsh-univer-office@0.6.2`（在线办公编辑）、`dsh-md-plus@0.6.2`（流程图与排版）、`dsh-genui@0.3.4`（内联交互图表看板）、`dsh-ask-selection@0.2.1`（划词追问改稿）、`@showin2333/dsh-plugin-share-image@1.1.3`（分享长图）、`@deepseek-ai/dsh-experimental-session-titles-bundle`（动态标题）、`@deepseek-ai/dsh-experimental-session-search`（跨会话检索）、`dsh-message-rewind@1.4.1`（消息回滚）。
+  - **6 款按需开启**：`dsh-sgcc-sso-auth@1.0.0`（内网统一认证与邮箱弹窗）、`meow-memory@0.33.4`（跨会话长期记忆）、`gongwen-skill@2.17.0`（国标公文修复）、`dsh-mask@0.2.29`（敏感信息前置脱敏）、`@deepwhale-cn/dsh-doc-merge@0.1.0`（多部门材料合稿）、`dsh-xmind-excel@1.0.6`（导图转台账）。
+- **双向流式开放公共能力网关（`/api/open/v1/*`）+ 容器免密工具 `dsh-open`**：向在线容器、业务应用与外部 `ak-*` 调用方统一提供 `llm`、System-One `decision`（`/v1/systemone`）、`doc`（`/v1/convert` & `/v1/extract` & 解压）、`vision`、`speech`（ASR / Diarize / TTS）、`image`、`embedding`、`library`、`catalog`、`idp` 与异步 `agent/chat` / `automation/trigger`（睡眠容器自动冷唤醒并续跑）。
+
+### 2. 五类标准扩展能力接入速览（公网生态 100% 同构兼容）
+
+| 能力类别 | 标准形态与规范 | 平台上架与更新方式 | 详情规范文档 |
+| --- | --- | --- | --- |
+| **技能（Skill）** | 遵循 `agentskills.io` 的单文件 `.md` 或文件夹 `.zip`（顶层含 `SKILL.md`） | `/ops → 能力目录 → 技能` 直传导入/导出 `.zip`，免重启热下发 | [scenario-onboarding.md](docs/scenario-onboarding.md) |
+| **工具连接器（MCP）** | 远程 `Streamable-HTTP/SSE`、本地进程 `stdio`（`command/args/env`）、`OpenAPI 3.0/3.1` 转 MCP | 支持粘贴标准 `mcpServers` JSON、在线连通测试与 `tools/call` 调试 | [scenario-onboarding.md](docs/scenario-onboarding.md) |
+| **数字员工（Preset）** | 在线五要素组装、个人工坊 AI 生成，或随 `.tgz` 原生声明 `@deepseek-ai/dsh-agent-preset` | 独立配置开场引导词、关联技能/连接器、依赖引擎与 `PTC` 开关 | [scenario-onboarding.md](docs/scenario-onboarding.md) |
+| **工作台插件（Plugin）** | 原生 `@deepseek-ai/dsh` Bundle（`.tgz`，`dsh.kind: "plugin"`，无 `appKind`） | `/ops` 执行 7 项离线沙箱预检后发布至内网 `Verdaccio` | [plugins.md](docs/plugins.md) |
+| **全栈业务应用（App）** | 独立仓库打包 All-in-One `.tgz`（含 `lib/client.js` + `service/`，端口由网关分配 `32200~32299`） | `/ops` 上传即自动建库起隔离容器，**升级保留业务库与数据卷**，支持真下架回收 | [scenario-onboarding.md](docs/scenario-onboarding.md) |
+
+---
+
+## 三、生产跨节点集群架构与底座演进里程碑
+
+### 1. 跨节点五子栈集群拓扑（`5 × 16C/32G + 2 TB` 云块盘，端口严格收敛于 `31081 ~ 32499`）
+
+```text
+办公终端 / ELB ──▶ 节点 1（主控 · 16C/32G + 2TB /data）
+                    ├─ :31081 (HTTPS/WSS 唯一对外门户 hub) · 04-core (hub/platform/egress-proxy)
+                    ├─ 01-data (PostgreSQL 16 直写本地块盘 /data/pgdata) + 02-mirrors (pypi/verdaccio)
+                    ├─ 03-llm-gateway (LiteLLM 逻辑路由网关) + guardian 托管业务应用池 dsh-app-* (:32200~32299)
+                    └─ NFSv4 Server 导出 /data/users（读写）与 /data/fonts（49 款内置字库只读）
+                    │
+                    ├──▶ 节点 2（16C/32G）：doc-service 双副本池 (:32110, :32111) + 可选 CPU 辅助引擎
+                    └──▶ 节点 3~5（3 × 16C/32G · Linux 5.13+ Landlock · :32376 防火墙仅放行节点 1）：
+                         05-worker 隔离员工容器池 dsh-web-* (:32300~32499 · 本地盘 Golden Profile 秒启)
+```
+
+### 2. 底座阶段里程碑（`M1 ~ M7`）
 
 | 阶段 | 里程碑内容 | 架构基线 / 关键落点 | 状态 |
 | --- | --- | --- | --- |
-| M1 地基与单源访问面 | ISC 四级组织同步、单域名分层访问面、工具箱目录模型 | [ADR 0001](docs/adr/0001-toolbox-catalog-and-user-declarations.md) / [ADR 0002](docs/adr/0002-access-faces-single-origin.md) | 已落地 |
-| M2 平台 2.0 与青衡视觉 | 四大一级工作面、同构数字员工 Preset、青衡 `@dsh-web/ui` 与 `ui-lint` 门禁 | [ADR 0003](docs/adr/0003-digital-employees-library-and-egress-guard.md) / [ADR 0004](docs/adr/0004-qingheng-design-system.md) | 已落地 |
-| M3 离线源与出站治理 | 三合一离线软件源（pip/npm/驱动）、双模 `egress-proxy` 0 秒热切、双模平台准入控制 | [docs/deployment.md](docs/deployment.md) / `deploy/stacks/02-mirrors/` | 已落地 |
-| M4 纯底座收敛定版 | 纯个人多级资料库 + 去水印 `dsh-univer-office@0.6.2` + 10 款纯离线插件、零口令持久浏览器手登、常驻保活与 `ak-...` 唤醒、五子栈集群、Alembic `0032` 收敛 | [ADR 0006](docs/adr/0006-foundation-convergence-personal-library-and-five-stack-cluster.md) / `957e89c` | 已落地 |
-| M5 轻量化工程治理 | `tools/verify.py` 分层门禁、PR 快检 + 真 PG16 迁移 CI、`tools/repo-check.py` 防漂移门禁、ADR 冻结与契约/发版验收体系 | [tools/repo-check.py](tools/repo-check.py) / [docs/plans/README.md](docs/plans/README.md) | 已落地 |
+| **M1** 地基与单源访问面 | ISC 四级组织同步、单域名分层访问面、工具箱目录模型 | [ADR 0001](docs/adr/0001-toolbox-catalog-and-user-declarations.md) / [ADR 0002](docs/adr/0002-access-faces-single-origin.md) | 已落地 |
+| **M2** 平台 2.0 与青衡视觉 | 四大一级工作面、同构数字员工 Preset、青衡 `@dsh-web/ui` 与 `ui-lint` 门禁 | [ADR 0003](docs/adr/0003-digital-employees-library-and-egress-guard.md) / [ADR 0004](docs/adr/0004-qingheng-design-system.md) | 已落地 |
+| **M3** 离线源与出站治理 | 三合一离线软件源（pip/npm/驱动）、双模 `egress-proxy` 0 秒热切、双模平台准入控制 | [docs/deployment.md](docs/deployment.md) / `deploy/stacks/02-mirrors/` | 已落地 |
+| **M4** 纯底座收敛定版 | 纯个人多级资料库 + 去水印 `dsh-univer-office@0.6.2` + 纯离线插件清退冗余、零口令手登、五子栈与 Alembic `0032` | [ADR 0006](docs/adr/0006-foundation-convergence-personal-library-and-five-stack-cluster.md) / `957e89c` | 已落地 |
+| **M5** 轻量化工程治理 | `tools/verify.py` 分层门禁、PR 快检 + 真 PG16 迁移 CI、`tools/repo-check.py` 防漂移与契约/发版验收体系 | [tools/repo-check.py](tools/repo-check.py) / [docs/plans/README.md](docs/plans/README.md) | 已落地 |
+| **M6** V3 原生标准与极速冷启 | 原生 DSH `.tgz` + 随包专员提取、7 项离线兼容性预检、黄金 Profile + 预热池、49 款流式字库与离线 Scalar 服务中心 | [ADR 0008](docs/adr/0008-production-v3-native-bundle-gateway-and-fast-boot.md) | 已落地 |
+| **M7** 渝电小信正式定版 | 零组织树按人精准授权与双 Sheet Excel 导入、`极速 PTC + TypeSafe Jev` 路由、7 面板 `/ops` v4.5、标准 Skill/MCP 分流与全品类真下架 | [ADR 0009](docs/adr/0009-xiaoxin-user-acl-system-one-ptc-and-native-trajectory.md) / [docs/specs/platform.md](docs/specs/platform.md) | 已落地 |
 
-## 仍未验证与待联调清单（Honest Unverified Ledger）
+---
+
+## 四、仍未验证与待联调清单（Honest Unverified Ledger）
 
 > 凡未在真实目标环境完成实测的边界项均如实登记于此；禁止用单元测试或 `mock-isc` 替代真实生产环境验收结论。
 
@@ -23,33 +98,44 @@
 | 编号 | 待验证项 | 当前替代验证手段 | 真实闭环条件 |
 | --- | --- | --- | --- |
 | U1 | **国网 SOAP 组织同步与真 ISC 注销/换号/403 全链路**（正式门户 ISC SSO 登录已核销，见上） | 联调容器 `mock-isc`、门户静态导入与单元测试 | 真实内网环境实测通过 |
-| U2 | **多物理机跨节点五子栈集群部署**（`01-data ~ 05-worker` + `DSH_DOCKER_HOST`） | 单机聚合编排与 Compose 双配置校验 | 跨物理机分栈部署、远程 Worker 建容器并实测回连与恢复 |
+| U2 | **多物理机跨节点五子栈集群部署**（`01-data ~ 05-worker` + `DSH_DOCKER_HOSTS`） | 单机五子栈聚合编排与 Compose 双配置校验 | 跨物理机分栈部署、远程 Worker 建容器并实测回连与恢复 |
 | U4 | **Issue `#104` 试用环境一键复位脚本**（`needs-triage`） | 待与维护者对齐删表/保正式 ISC 数据边界后再编码 | 边界拍板落档后独立交付并实测 |
 
-## 一键验证与运维速查
+---
+
+## 五、一键验证与跨节点运维速查
 
 | 命令 | 耗时 | 说明 |
 | --- | --- | --- |
-| `python tools/verify.py fast` | `< 20s` | **日常必跑快检**：ruff / `ui-lint` / `repo-check` / `.sh` 语法 / Compose 双校验 / 单元与契约测试（CI 加 `--strict`） |
+| `python tools/verify.py fast --strict` | `~75s` | **日常必跑严格快检（7 项）**：ruff / `ui-lint` / UI 构建一致性 / `repo-check --strict` / `.sh` 语法 / Compose 校验 / 208 项单元与契约测试 |
 | `python tools/verify.py pg` | `~30s` | 临时起 `postgres:16-alpine` 容器，实跑真实 Alembic `upgrade head → downgrade 0031 → upgrade head` |
-| `python tools/verify.py smoke` | `~5m` | 启动测试栈并执行 3 个核心底座 E2E 套件（25 条用例） |
-| `python tools/verify.py e2e` | `~20m` | 启动测试栈并执行全量底座 E2E 回归（103 条用例；业务场景测试随独立场景仓） |
-| `python tools/repo-check.py` | `< 2s` | 仓内文档防漂移与 `plugins-manifest.json` 同步 6 项巡检（加 `--strict` 将 `.docx` 提示升为错误） |
-| `cd deploy && cp .env.example .env && ./dshctl.sh up data && ./dshctl.sh up core` | — | 五子栈跨节点集群分栈起停与部署（完整 5 节点命令见 `docs/deployment.md`） |
-| `cd deploy && ./dshctl.sh export ./backups/mig.tar.gz` | — | 平滑数据导出（对应 `./dshctl.sh import ./backups/mig.tar.gz` 幂等导入） |
+| `python tools/verify.py smoke` | `~5m` | 启动测试栈并执行核心底座 E2E 冒烟套件 |
+| `python tools/verify.py e2e` | `~20m` | 启动测试栈并执行全量底座 E2E 回归（业务场景测试随独立场景仓） |
+| `python tools/repo-check.py --strict` | `< 2s` | 仓内文档防漂移、`.docx` 同步、`plugins-manifest.json` 同步与七大链路门禁巡检 |
+| `cd deploy && ./dshctl.sh doctor` | `< 3s` | 跨节点控制端上线巡检（高端口冲突、磁盘水位、Landlock、TLS、49 款字库、PG 与模型网关连通性） |
+| `cd deploy && ./dshctl.sh export ./backups/mig.tar.gz` | — | 26 张核心逻辑表 + 持久卷平滑无损备份导出（对应 `./dshctl.sh import ./backups/mig.tar.gz` 幂等恢复） |
 
-## 文档导航（唯一事实源）
+---
 
-- [GLOSSARY.md](GLOSSARY.md) — 底座与场景共用标准词汇表
-- [docs/specs/platform.md](docs/specs/platform.md) — 平台目标态唯一权威行为规格
-- [docs/adr/](docs/adr/) — 重大架构取舍记录（最新定版见 [ADR 0009](docs/adr/0009-xiaoxin-user-acl-system-one-ptc-and-native-trajectory.md)）
-- [docs/architecture.md](docs/architecture.md) — 架构视图与全平台页面功能联动表
-- [docs/agents/customization.md](docs/agents/customization.md) — 上游 `@deepseek-ai/dsh` 定制与版本升级维护账本
-- [docs/deployment.md](docs/deployment.md) — 五子栈集群部署、一键自签 HTTPS、版本平滑数据迁移与真 ISC 切换手册
-- [docs/manual.md](docs/manual.md) — 「渝电小信」人工智能平台底座系统功能与操作说明书（配套图文版 [docs/DSH平台操作手册.docx](docs/DSH平台操作手册.docx)）
-- [docs/DSH平台快速上手与常见问答.md](docs/DSH平台快速上手与常见问答.md) — 平台 5 分钟快速上手速查卡与高频排障 FAQ（配套 [docs/DSH平台快速上手与常见问答.docx](docs/DSH平台快速上手与常见问答.docx)，与全员默认开启的内置技能 `skill-platform-help` 共享单一事实源）
-- [docs/scenario-onboarding.md](docs/scenario-onboarding.md) — 场景接入与扩展开发规范手册（配套 [docs/DSH平台场景接入手册.docx](docs/DSH平台场景接入手册.docx)）
-- [docs/plugins.md](docs/plugins.md) — 系统必须件预装机制与工具箱包结构
-- [docs/plans/README.md](docs/plans/README.md) — 跨模块任务微型执行单约定与标准模板
-- [docs/agents/engineering.md](docs/agents/engineering.md) / [docs/agents/review.md](docs/agents/review.md) — 工程铁律与交付审查规范
-- [docs/tickets/](docs/tickets/) — 容量实测报告与早期裁剪清单
+## 六、详细文档与交付物索引（按角色直达 · 单一事实源）
+
+> 仓库内不重复抄写同一细节，请按你的工作视角直达对应权威文档：
+
+- **1. 想了解平台实际架构、各模块怎么联动**：
+  - [docs/architecture.md](docs/architecture.md) — 访问面分层（L0~L2）、员工面与管理面联动全图、`5 × 16C/32G` 集群拓扑与七大端到端链路
+  - [docs/specs/platform.md](docs/specs/platform.md) — 平台目标态唯一权威行为规格（包含全部页面行为、接口契约与 `/ops` v4.5 细则）
+  - [GLOSSARY.md](GLOSSARY.md) — 底座与独立业务场景共用标准术语词汇表
+- **2. 想给员工或管理员分发操作说明书 / 速查指南**：
+  - [docs/manual.md](docs/manual.md) — 「渝电小信」人工智能平台底座系统功能与操作说明书全文（配套图文版 [docs/DSH平台操作手册.docx](docs/DSH平台操作手册.docx)）
+  - [docs/DSH平台快速上手与常见问答.md](docs/DSH平台快速上手与常见问答.md) — 员工 5 分钟极速上手卡、`/ops` 七面板速查与 FAQ 10 问（配套 [docs/DSH平台快速上手与常见问答.docx](docs/DSH平台快速上手与常见问答.docx)，与内置技能 `skill-platform-help` 同源）
+- **3. 准备上线部署、接入重庆 ISC 或按需部署配套算力服务**：
+  - [docs/deployment.md](docs/deployment.md) — `5 × 16C/32G + 2 TB` 纯跨节点五子栈部署全步骤、防火墙与高端口矩阵、ISC 两阶段接入、`voice-desk / OCR / Jev / 生图 / 向量` 配套服务部署与转 MCP 清单、版本平滑升级
+  - [deploy/offline/部署说明.md](deploy/offline/部署说明.md) — 离线镜像交付包内容清单与跨节点分栈导入说明
+- **4. 准备研发或接入独立业务场景、工作台插件、MCP 连接器与标准 Skill**：
+  - [docs/scenario-onboarding.md](docs/scenario-onboarding.md) — 5 类扩展能力接入实战、开放公共能力网关、自动化唤醒与十条安全合规红线（配套 [docs/DSH平台场景接入手册.docx](docs/DSH平台场景接入手册.docx) 与开箱即用脚手架包 `docs/渝电小信底座扩展开发手册与脚手架包.zip`）
+  - [docs/plugins.md](docs/plugins.md) — Golden Profile 6 个系统必须件、14 款离线插件分层契约与 `P-CHECK-1~6` 预检门禁
+  - [docs/agents/customization.md](docs/agents/customization.md) — 上游 `@deepseek-ai/dsh` 零手术定制维护账本
+- **5. 底座工程规范、决策档案与验收清单**：
+  - [docs/adr/](docs/adr/) — 重大架构决策记录（最新定版见 [ADR 0009](docs/adr/0009-xiaoxin-user-acl-system-one-ptc-and-native-trajectory.md)）
+  - [docs/agents/engineering.md](docs/agents/engineering.md) / [docs/agents/review.md](docs/agents/review.md) — 工程铁律、交付审查规范与五维代码洁净度核查
+  - [docs/plans/README.md](docs/plans/README.md) / [docs/tickets/](docs/tickets/) — 微型执行单约定、容量压测基线与早期裁剪清单
