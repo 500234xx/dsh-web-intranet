@@ -1053,6 +1053,8 @@ c.DockerSpawner.environment = {
     "DSH_DEFAULT_MODEL": os.environ.get("DSH_DEFAULT_MODEL", "dsh-fast"),
     # 受控无头浏览器无任务闲置多久自动停（ms），默认 120000（2 分钟），0=不回收
     "DSH_BROWSER_IDLE_MS": os.environ.get("DSH_BROWSER_IDLE_MS", "120000"),
+    # 旧内核（<5.13 无 Landlock，如华为云 EulerOS 2.0 5.10）显式兼容降级开关（默认 0 保持硬门禁）
+    "DSH_ALLOW_NO_LANDLOCK": os.environ.get("DSH_ALLOW_NO_LANDLOCK", "0"),
 }
 
 # 每个用户一把虚拟密钥：首次启动实例时向网关签发，存持久卷复用。

@@ -220,6 +220,17 @@ const webOnlyInserts = [
 ];
 
 function buildBasePatch(inserts) {
+  const noLandlockFlagPath =
+    process.env.DSH_NO_LANDLOCK_FLAG_FILE || "/tmp/.dsh-no-landlock";
+  const noLandlockFallback = fs.existsSync(noLandlockFlagPath);
+  const effectivePermMode = (process.env.DSH_PERMISSION_MODE || "").trim();
+  const useUnconfinedSandbox =
+    noLandlockFallback &&
+    (!effectivePermMode || effectivePermMode === "danger-full-access");
+  const wsRoot =
+    (process.env.DSH_WORKSPACE_DIR || "").trim() ||
+    `${process.env.HOME || "/home/dsh"}/工作空间`;
+
   const patch = [
     {
       id: "llm-pi-ai",
@@ -252,6 +263,18 @@ function buildBasePatch(inserts) {
       id: "plugin-manager",
       config: { fallbackRegistries: [] },
     },
+    ...(useUnconfinedSandbox
+      ? [
+          {
+            id: "sandbox-policy",
+            config: { mode: "danger-full-access", workspaceRoot: wsRoot },
+          },
+          {
+            id: "approval",
+            config: { policy: "never" },
+          },
+        ]
+      : []),
     { insert: inserts },
   ];
 

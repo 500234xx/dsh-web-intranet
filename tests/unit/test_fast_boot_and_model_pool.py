@@ -697,3 +697,95 @@ def test_candidate_model_direct_probe_and_batch_model_pool_api(fast_boot_app, mo
     assert r_seed.status_code == 200
     assert r_seed.json()["ok"] is True
     assert [c["json"]["model"] for c in probed_calls] == ["seed-qwen", "Qwen2.5-72B"]
+
+
+def test_landlock_fallback_opt_in_and_admin_patch_sync(tmp_path):
+    """验证默认硬门禁拒启无 Landlock 内核，且显式设置 DSH_ALLOW_NO_LANDLOCK=1 时自动降级 start.sh 与 admin-patch.mjs。"""
+    start_sh = (REPO_ROOT / "deploy" / "instance" / "start.sh").read_text(encoding="utf-8")
+    compose_txt = (REPO_ROOT / "deploy" / "stacks" / "04-core" / "compose.yml").read_text(encoding="utf-8")
+    jhub_txt = (REPO_ROOT / "deploy" / "hub" / "jupyterhub_config.py").read_text(encoding="utf-8")
+
+    assert "DSH_ALLOW_NO_LANDLOCK: ${DSH_ALLOW_NO_LANDLOCK:-0}" in compose_txt
+    assert '"DSH_ALLOW_NO_LANDLOCK": os.environ.get("DSH_ALLOW_NO_LANDLOCK", "0")' in jhub_txt
+    assert 'export DSH_PERMISSION_MODE="${DSH_PERMISSION_MODE:-danger-full-access}"' in start_sh
+
+    py_init = start_sh.split("_ROOT_INIT=\"$(python3 - <<'PY'\n", 1)[1].split("\nPY\n)\"", 1)[0]
+    fake_pip_conf = tmp_path / "etc_pip.conf"
+    flag_file = tmp_path / ".dsh-no-landlock"
+
+    py_no_ll = (
+        py_init.replace(
+            "abi = ctypes.CDLL(None, use_errno=True).syscall(\n        444, None, 0, 1)  # landlock_create_ruleset(NULL,0,VERSION)",
+            "has_syscall = False; abi = -1",
+        )
+        .replace('"/etc/pip.conf"', json.dumps(fake_pip_conf.as_posix()))
+        .replace("os.write(3, ", "sys.stdout.buffer.write(")
+    )
+
+    # 1) 默认 DSH_ALLOW_NO_LANDLOCK=0：严格拒启并退出非 0
+    r_refuse = subprocess.run(
+        [sys.executable, "-c", py_no_ll],
+        env={**os.environ, "PYTHONUTF8": "1", "DSH_ALLOW_NO_LANDLOCK": "0", "DSH_NO_LANDLOCK_FLAG_FILE": str(flag_file)},
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    assert r_refuse.returncode != 0
+    assert "实例拒绝启动" in r_refuse.stderr
+    assert not flag_file.exists()
+
+    # 2) 显式开启 DSH_ALLOW_NO_LANDLOCK=1（适配 5.10 旧内核）：告警放行并落盘标记
+    r_allow = subprocess.run(
+        [sys.executable, "-c", py_no_ll],
+        env={**os.environ, "PYTHONUTF8": "1", "DSH_ALLOW_NO_LANDLOCK": "1", "DSH_NO_LANDLOCK_FLAG_FILE": str(flag_file)},
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    assert "降级为容器隔离模式继续启动" in r_allow.stderr
+    assert flag_file.read_text(encoding="utf-8") == "1"
+
+    # 3) admin-patch.mjs 检测到降级标记时，向 admin 与 headless 补丁同步写入 danger-full-access + approval=never
+    admin_yml = tmp_path / "dsh-admin.patch.yml"
+    headless_yml = tmp_path / "dsh-headless.patch.yml"
+    plat_cfg = tmp_path / "dsh-platform-config.json"
+    subprocess.run(
+        ["node", str(REPO_ROOT / "deploy" / "instance" / "admin-patch.mjs")],
+        env={
+            **os.environ,
+            "DSH_MODEL_BASE_URL": "http://127.0.0.1:18935/api/open/v1/llm/v1",
+            "DSH_MODEL_LIST": json.dumps([{"id": "dsh-fast", "name": "极速", "contextWindow": 128000}]),
+            "DSH_NO_LANDLOCK_FLAG_FILE": str(flag_file),
+            "DSH_WORKSPACE_DIR": "/home/dsh/工作空间",
+            "ADMIN_PATCH_PATH": str(admin_yml),
+            "HEADLESS_PATCH_PATH": str(headless_yml),
+            "PLATFORM_CONFIG_PATH": str(plat_cfg),
+        },
+        check=True,
+    )
+    for yml_p in (admin_yml, headless_yml):
+        entries = json.loads(yml_p.read_text(encoding="utf-8"))
+        sb_row = next((e for e in entries if e.get("id") == "sandbox-policy"), None)
+        ap_row = next((e for e in entries if e.get("id") == "approval"), None)
+        assert sb_row is not None and sb_row["config"] == {
+            "mode": "danger-full-access",
+            "workspaceRoot": "/home/dsh/工作空间",
+        }
+        assert ap_row is not None and ap_row["config"] == {"policy": "never"}
+
+    # 4) 当内核升级至 5.13+（abi >= 1）时，即使保留 DSH_ALLOW_NO_LANDLOCK=1 亦自动清理标记并恢复原生 workspace-write
+    py_has_ll = (
+        py_init.replace(
+            "abi = ctypes.CDLL(None, use_errno=True).syscall(\n        444, None, 0, 1)  # landlock_create_ruleset(NULL,0,VERSION)",
+            "abi = 4",
+        )
+        .replace('"/etc/pip.conf"', json.dumps(fake_pip_conf.as_posix()))
+        .replace("os.write(3, ", "sys.stdout.buffer.write(")
+    )
+    subprocess.run(
+        [sys.executable, "-c", py_has_ll],
+        env={**os.environ, "PYTHONUTF8": "1", "DSH_ALLOW_NO_LANDLOCK": "1", "DSH_NO_LANDLOCK_FLAG_FILE": str(flag_file)},
+        check=True,
+    )
+    assert not flag_file.exists()

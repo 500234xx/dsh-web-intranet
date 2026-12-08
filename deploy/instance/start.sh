@@ -47,23 +47,38 @@ if [ "$(id -u)" = "0" ] && [ "${1:-}" != "--as-user" ]; then
     _ROOT_INIT="$(python3 - <<'PY'
 import ctypes, json, os, pathlib, sys, urllib.parse
 
+no_ll_flag = pathlib.Path(os.environ.get("DSH_NO_LANDLOCK_FLAG_FILE") or "/tmp/.dsh-no-landlock")
+allow_no_ll = os.environ.get("DSH_ALLOW_NO_LANDLOCK", "").strip().lower() in ("1", "true", "yes")
+has_syscall = True
 try:
     abi = ctypes.CDLL(None, use_errno=True).syscall(
         444, None, 0, 1)  # landlock_create_ruleset(NULL,0,VERSION)
 except AttributeError:
-    print("[dsh-web] Landlock 不支持：内核未提供该系统调用，实例拒绝启动",
-          file=sys.stderr)
-    sys.exit(1)
+    has_syscall = False
+    abi = -1
 if abi < 1:
-    err = ctypes.get_errno()
-    print(f"[dsh-web] Landlock 不支持（errno={err}）：内核 <5.13 或 LSM 未启用，"
-          "实例拒绝启动", file=sys.stderr)
-    sys.exit(1)
-if abi < 3:
-    print(f"[dsh-web] Landlock ABI v{abi} 部分生效（较旧）："
-          "工作区写限制生效，其余能力按内核版本降级", file=sys.stderr)
+    err = ctypes.get_errno() if has_syscall else 38
+    if allow_no_ll:
+        print(f"[dsh-web] 警告：宿主机内核不支持 Landlock（errno={err}），已按 DSH_ALLOW_NO_LANDLOCK=1 降级为容器隔离模式继续启动",
+              file=sys.stderr)
+        no_ll_flag.write_text("1", encoding="utf-8")
+        no_ll_flag.chmod(0o644)
+    elif not has_syscall:
+        print("[dsh-web] Landlock 不支持：内核未提供该系统调用，实例拒绝启动",
+              file=sys.stderr)
+        sys.exit(1)
+    else:
+        print(f"[dsh-web] Landlock 不支持（errno={err}）：内核 <5.13 或 LSM 未启用，"
+              "实例拒绝启动", file=sys.stderr)
+        sys.exit(1)
 else:
-    os.write(3, f"[dsh-web] Landlock ABI v{abi}\n".encode("utf-8"))
+    if no_ll_flag.exists():
+        no_ll_flag.unlink()
+    if abi < 3:
+        print(f"[dsh-web] Landlock ABI v{abi} 部分生效（较旧）："
+              "工作区写限制生效，其余能力按内核版本降级", file=sys.stderr)
+    else:
+        os.write(3, f"[dsh-web] Landlock ABI v{abi}\n".encode("utf-8"))
 
 pypi_base = (os.environ.get("DSH_PYPI_INTERNAL_URL") or "http://pypi:8080").strip().rstrip("/")
 pypi_host = urllib.parse.urlparse(pypi_base).hostname or "pypi"
@@ -334,6 +349,9 @@ _USER_T0_MS="$(_now_ms)"
 : "${DSH_BOOT_ROOT_MS:=0}"
 
 export HOME=/home/dsh
+if [ -f "${DSH_NO_LANDLOCK_FLAG_FILE:-/tmp/.dsh-no-landlock}" ]; then
+    export DSH_PERMISSION_MODE="${DSH_PERMISSION_MODE:-danger-full-access}"
+fi
 export LANG="${LANG:-C.UTF-8}"
 export LC_ALL="${LC_ALL:-C.UTF-8}"
 export DSH_DOC_RUNTIME_DIR="${DSH_DOC_RUNTIME_DIR:-/opt/dsh-runtime}"
