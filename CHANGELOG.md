@@ -6,6 +6,23 @@
 
 ---
 
+## [1.0.2] - 2026-12-09
+
+**跨节点生产集群稳态加固、EulerOS 5.10 / 信创旧浏览器兼容与全链路高并发调优**
+
+### 新增 (Added)
+- **旧内核与受限宿主机显式兼容降级（`DSH_ALLOW_NO_LANDLOCK=1` / `DSH_ALLOW_NO_IPTABLES=1`）**：默认维持硬门禁；针对华为云 EulerOS 2.0（Linux `5.10` `< 5.13`）等无 Landlock 系统调用的算力节点，开启 `DSH_ALLOW_NO_LANDLOCK=1` 后自动告警降级开机并同步将 `dsh web` / `dsh headless` 沙箱策略切换至容器级隔离（内核升至 `5.13+` 自动恢复原生 Landlock）；容器 `start.sh` 自动探测 `iptables / iptables-legacy / iptables-nft` 及 `xt_state` 回退。
+- **Win7 / 信创低内核浏览器与纯 HTTP 局域网兼容层**：`dsh-web-compat-dom.js` 补齐旧版 Chromium 缺失的 `AbortSignal.any / timeout / abort / throwIfAborted`、纯 HTTP 来源下的 `crypto.randomUUID` 以及 `pdf.js` Blob Worker 垫片透传；登录门户与 `/ops` 运营管理台增加低版本/IE 兼容内核提醒横幅；演练 `mock-isc` 内置 21 部门、302 账号脱敏组织名录 `roster_seed.json`。
+
+### 变更与优化 (Changed)
+- **全子栈容器资源护栏与数据库/文档节点调优**：全栈容器补齐 `mem_limit` 上限与 `50m × 3` 日志轮转；PostgreSQL 16 调优至 `max_connections=300 / shared_buffers=512MB`；节点 2 `16C/32G` 专职文档池调优为双副本各 `7C / 12G`、`JVM -Xmx1536m`，并增加孤儿临时目录定期清理、排队超时 `503` 快速保护与有界 `SHA256` 渲染缓存；实例内 `/tmp/*.log` 超 `20 MB` 自动截断轮转，远程静态 IP 免 10 秒 DNS 空转轮询。
+- **控制面与网关高并发加速**：`ConfigStore` 引入短 TTL 内存缓存（写操作即时失效）、静态资源 `ETag / 304` 与避开 SSE 流的安全 GZip；托管业务应用反代改为共享 `httpx.AsyncClient` 连接池复用；LiteLLM 支持多 Worker 与超时注入，`OpenGateway` 支持上游 `HTTPError` 主备节点自动降级。
+
+### 修复 (Fixed)
+- **跨节点调度与守护稳定性修复**：修复 `DockerSpawner.get_ip_and_port()` 在 `host_ip=0.0.0.0` 下返回 `localhost` 导致跨机回连失败的问题；高端口分配增加并发锁与 60 秒在途预留，Hub SQLite 开启 `WAL` 模式与 `30s busy_timeout`；修复 `guardian` `DockerClient` 连接句柄未关闭泄漏，并禁止对 `OOM (exitCode=137)` 容器盲目死循环重拉。
+
+---
+
 ## [1.0.1] - 2026-12-08
 
 **五节点按用途分包交付、重庆内网 `cas_direct` 开箱即用与 GitHub Actions 自动化多层缓存发版体系**

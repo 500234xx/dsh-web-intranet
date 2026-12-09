@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from sqlalchemy import inspect, text
 
 
-PLATFORM_VERSION = "1.0.1"
+PLATFORM_VERSION = "1.0.2"
 DEFAULT_LIBRARY_QUOTA_MB = 2048
 DEFAULT_PLATFORM_INTERNAL_URL = "http://platform:8000"
 
