@@ -95,6 +95,7 @@ RESERVED_SERVICE_IDS = {
 }
 CORE_NON_DELETABLE_SERVICES = frozenset({"doc"})
 OPTIONAL_PRESET_SERVICE_IDS = frozenset({"speech", "vision", "image", "embedding", "decision"})
+SLOT_ROUTED_VIRTUAL_SERVICE_IDS = frozenset({"speech", "vision", "image", "image_edit", "embedding", "rerank", "decision"})
 DECISION_ADAPTERS = ("system_one", "openai_structured")
 VISION_ADAPTERS = ("", "rest", "openai_chat_vision")
 IMAGE_ADAPTERS = ("", "openai_images", "openai_chat_image")
@@ -1335,10 +1336,10 @@ class OpenCapabilityRegistry:
         },
         {
             "id": "speech",
-            "title": "双层语音转写、说话人分离与合成服务（ASR/Diarize/TTS）",
+            "title": "语音识别服务（ASR）",
             "category_id": "multimodal",
             "category": "视觉与语音多模态",
-            "description": "支持 OpenAI 兼容语音转写（默认对接 voice-desk Qwen3-ASR / Faster-Whisper）、多人声纹分离（diarize=true / /speech/diarize，如 Nemotron 3 ONNX CPU）及流式语音合成（TTS）。",
+            "description": "单职责语音识别服务（如 voice-desk / Whisper）；若同服务兼任会议说话人分离，可在「工作台能力映射」复用指向，也可拆分独立服务。",
             "mode": "upstream_pool",
             "env_var": "DSH_SPEECH_SERVICE_URLS",
             "default_urls": "",
@@ -1352,23 +1353,23 @@ class OpenCapabilityRegistry:
         },
         {
             "id": "image",
-            "title": "文生图与图生图视觉生成服务",
+            "title": "文生图服务（Text-to-Image）",
             "category_id": "multimodal",
             "category": "视觉与语音多模态",
-            "description": "支持 OpenAI Images 标准服务或直接复用模型池节点（如 qwen-image Chat 协议文生图/图生图），可按需编辑或移除。",
+            "description": "单职责文生图服务（支持 OpenAI Images 协议或 Chat 生图协议，亦可在「工作台能力映射」直接复用模型池节点如 qwen-image）。",
             "mode": "upstream_pool",
             "env_var": "DSH_IMAGE_SERVICE_URLS",
             "default_urls": "",
             "health_path": "/healthz",
-            "rest_examples": ["/api/open/v1/image/v1/images/generations", "/api/open/v1/image/v1/images/edits"],
+            "rest_examples": ["/api/open/v1/image/v1/images/generations"],
             "mcp_tools": IMAGE_MCP_TOOLS,
         },
         {
             "id": "embedding",
-            "title": "文本向量化与重排服务（Embedding/Rerank）",
+            "title": "文本向量化服务（Embedding）",
             "category_id": "llm",
             "category": "模型路由与快速决策",
-            "description": "标准 OpenAI Embeddings 兼容向量计算服务池（待接入空置，可在 /ops 挂载节点 URL）。",
+            "description": "单职责文本向量化服务（支持全量完整 URL 直发；语义重排 Rerank 独立接入与映射）。",
             "mode": "upstream_pool",
             "env_var": "DSH_EMBEDDING_SERVICE_URLS",
             "default_urls": "",
@@ -1543,28 +1544,121 @@ class OpenCapabilityRegistry:
         self._health_snapshot_ts = 0.0
         self.invalidate_cache()
 
+    ATOMIC_SERVICE_TEMPLATES: tuple[dict[str, str], ...] = (
+        {
+            "id": "asr",
+            "short_title": "语音识别 (ASR)",
+            "title": "语音识别服务（ASR）",
+            "description": "单职责短语音转文字服务（如 voice-desk / Whisper），支持全量完整 URL 直发。",
+            "category_id": "multimodal",
+            "category": "视觉与语音多模态",
+            "health_path": "/healthz",
+            "default_adapter": "",
+            "slot_id": "speech_asr",
+            "url_placeholder": "http://10.x.x.x:8020/v1/audio/transcriptions",
+        },
+        {
+            "id": "diarize",
+            "short_title": "说话人分离 (Diarize)",
+            "title": "会议说话人分离服务（Diarize）",
+            "description": "单职责会议长音频分人转写服务（如 Nemotron / PyAnnote / voice-desk），支持全量完整 URL 直发。",
+            "category_id": "multimodal",
+            "category": "视觉与语音多模态",
+            "health_path": "/healthz",
+            "default_adapter": "",
+            "slot_id": "speech_diarize",
+            "url_placeholder": "http://10.x.x.x:8020/v1/audio/transcriptions",
+        },
+        {
+            "id": "tts",
+            "short_title": "语音合成 (TTS)",
+            "title": "语音合成服务（TTS）",
+            "description": "单职责文字转语音服务（如 CosyVoice / Kokoro / ChatTTS），支持全量完整 URL 直发。",
+            "category_id": "multimodal",
+            "category": "视觉与语音多模态",
+            "health_path": "/healthz",
+            "default_adapter": "",
+            "slot_id": "speech_tts",
+            "url_placeholder": "http://10.x.x.x:8022/v1/audio/speech",
+        },
+        {
+            "id": "vision",
+            "short_title": "视觉 OCR",
+            "title": "视觉与票据 OCR 服务",
+            "description": "单职责图片/扫描件文字识别服务（支持 REST OCR 或 Chat 图文协议如 PaddleOCR-VL）。",
+            "category_id": "multimodal",
+            "category": "视觉与语音多模态",
+            "health_path": "/healthz",
+            "default_adapter": "rest",
+            "slot_id": "vision_ocr",
+            "url_placeholder": "http://10.x.x.x:18064/llm/paddleocr",
+        },
+        {
+            "id": "image",
+            "short_title": "文生图",
+            "title": "文生图服务（Text-to-Image）",
+            "description": "单职责文生图服务（支持 OpenAI Images 或 Chat 生图协议如 qwen-image）。",
+            "category_id": "multimodal",
+            "category": "视觉与语音多模态",
+            "health_path": "/healthz",
+            "default_adapter": "openai_images",
+            "slot_id": "image_gen",
+            "url_placeholder": "http://10.x.x.x:18064/llm/image",
+        },
+        {
+            "id": "image_edit",
+            "short_title": "图生图",
+            "title": "图生图与图像编辑服务（Image-to-Image）",
+            "description": "单职责图生图/改图服务（独立于文生图，支持 OpenAI Edits 或 Chat 改图协议）。",
+            "category_id": "multimodal",
+            "category": "视觉与语音多模态",
+            "health_path": "/healthz",
+            "default_adapter": "openai_chat_image",
+            "slot_id": "image_edit",
+            "url_placeholder": "http://10.x.x.x:18064/llm/image",
+        },
+        {
+            "id": "embedding",
+            "short_title": "向量化 (Embedding)",
+            "title": "文本向量化服务（Embedding）",
+            "description": "单职责文本向量化服务（如 BGE-M3 / Qwen3-Embedding），支持全量完整 URL 直发。",
+            "category_id": "llm",
+            "category": "模型路由与快速决策",
+            "health_path": "/healthz",
+            "default_adapter": "",
+            "slot_id": "embedding",
+            "url_placeholder": "http://10.x.x.x:8080/v1/embeddings",
+        },
+        {
+            "id": "rerank",
+            "short_title": "语义重排 (Rerank)",
+            "title": "语义重排服务（Rerank）",
+            "description": "单职责检索结果语义重排序服务（如 BGE-Reranker / Qwen3-Reranker），支持全量完整 URL 直发。",
+            "category_id": "llm",
+            "category": "模型路由与快速决策",
+            "health_path": "/healthz",
+            "default_adapter": "",
+            "slot_id": "rerank",
+            "url_placeholder": "http://10.x.x.x:8080/v1/rerank",
+        },
+        {
+            "id": "decision",
+            "short_title": "快速决策 (Decision)",
+            "title": "System-One 快速结构化决策服务",
+            "description": "单职责 System-One (Jev) / OpenAI Structured 快速是非/分类决策服务。",
+            "category_id": "llm",
+            "category": "模型路由与快速决策",
+            "health_path": "/healthz",
+            "default_adapter": "system_one",
+            "slot_id": "",
+            "url_placeholder": "http://10.x.x.x:8080/v1/systemone",
+        },
+    )
+
     def list_preset_templates(self) -> list[dict]:
-        """返回 5 项可选预置基础引擎模板及当前挂载状态（供「+ 接入 HTTP 服务」一键回挂）。"""
-        overrides = self._load_overrides()
-        out: list[dict] = []
-        for spec in self.BUILTIN_SPECS:
-            sid = spec["id"]
-            if sid not in OPTIONAL_PRESET_SERVICE_IDS:
-                continue
-            ov = overrides.get(sid) if isinstance(overrides.get(sid), dict) else {}
-            out.append(
-                {
-                    "id": sid,
-                    "title": spec["title"],
-                    "description": spec.get("description") or "",
-                    "category_id": spec.get("category_id") or "multimodal",
-                    "category": spec.get("category") or "视觉与语音多模态",
-                    "health_path": spec.get("health_path") or "/healthz",
-                    "default_adapter": spec.get("default_adapter") or "",
-                    "installed": not bool(ov.get("_removed")),
-                }
-            )
-        return out
+        """返回 9 项单职责原子服务快捷模板及当前安装状态（供「+ 接入 HTTP 服务」按需接入）。"""
+        installed_ids = {d["id"] for d in self._raw_definitions_without_cat_join()}
+        return [{**tpl, "installed": tpl["id"] in installed_ids} for tpl in self.ATOMIC_SERVICE_TEMPLATES]
 
     def _raw_definitions_without_cat_join(self) -> list[dict]:
         overrides = self._load_overrides()
@@ -1584,6 +1678,9 @@ class OpenCapabilityRegistry:
                 else:
                     urls = _parse_env_urls(spec["env_var"], spec["default_urls"])
                     url_source = "env"
+                # 仅保留核心 doc 与真正已配置（环境变量非空或在 /ops 显式建过）的可选引擎；默认不预塞未配置的多合一空壳卡！
+                if sid in OPTIONAL_PRESET_SERVICE_IDS and not ov and not urls:
+                    continue
             else:
                 urls = []
                 url_source = "native"
@@ -2486,6 +2583,8 @@ _CANONICAL_OPEN_SUBPATHS = frozenset(
     {
         "v1/embeddings",
         "embeddings",
+        "v1/rerank",
+        "rerank",
         "v1/images/generations",
         "v1/images/edits",
         "generations",
@@ -3277,7 +3376,7 @@ def register_open_gateway_routes(
             svc_name = services.verify_token(tok_val)
             if svc_name:
                 dynamic_ids = {d["id"] for d in registry.list_definitions() if d["id"] != "automation"}
-                allowed = {"agent", "idp", "doc", "vision", "speech", "image", "embedding", "llm", "decision", "directory", "library"} | dynamic_ids
+                allowed = {"agent", "idp", "doc", "vision", "speech", "image", "image_edit", "embedding", "rerank", "llm", "decision", "directory", "library"} | dynamic_ids
                 if required_scope and required_scope not in allowed:
                     return None, JSONResponse(
                         {"error": f"场景服务令牌未授权访问 '{required_scope}' 能力域", "code": "scope_denied"},
@@ -3326,7 +3425,7 @@ def register_open_gateway_routes(
         if user:
             is_adm = "platform-admin" in roles_of(user)
             dynamic_ids = {d["id"] for d in registry.list_definitions() if d["id"] != "automation"}
-            allowed_user_scopes = {"agent", "doc", "vision", "speech", "image", "embedding", "llm", "idp", "decision", "directory", "library"} | dynamic_ids
+            allowed_user_scopes = {"agent", "doc", "vision", "speech", "image", "image_edit", "embedding", "rerank", "llm", "idp", "decision", "directory", "library"} | dynamic_ids
             if required_scope and required_scope not in allowed_user_scopes:
                 return None, JSONResponse(
                     {"error": f"个人工作台会话不允许跨账号调用 '{required_scope}' 服务", "code": "scope_denied"},
@@ -4594,7 +4693,7 @@ def register_open_gateway_routes(
         sid = str(service_id or "").strip().lower()
         sub = str(action_path or "").strip("/")
         defn = await asyncio.to_thread(registry.get_definition, sid)
-        if defn is None and sid not in OPTIONAL_PRESET_SERVICE_IDS:
+        if defn is None and sid not in SLOT_ROUTED_VIRTUAL_SERVICE_IDS:
             return JSONResponse({"error": f"未知的公共能力服务：{sid}"}, status_code=404)
         caller, err = await asyncio.to_thread(_authenticate_caller, request, sid)
         if err is not None:
@@ -5485,10 +5584,21 @@ def register_open_gateway_routes(
             _schedule_open_audit(caller, "speech", sub or "root", ok=resp.status_code < 400)
             return resp
 
-        if sid == "image":
-            b_img, eff_img_defn, bound_img_path = await asyncio.to_thread(
-                _resolve_bound_service_target, "image_gen", "image", "/v1/images/generations"
-            )
+        if sid in ("image", "image_edit"):
+            is_edit_action = sid == "image_edit" or sub in ("edits", "v1/images/edits")
+            if is_edit_action:
+                b_img, eff_img_defn, bound_img_path = await asyncio.to_thread(
+                    _resolve_bound_service_target, "image_edit", "image_edit", "/v1/images/edits"
+                )
+                # 若未显式配置独立图生图映射且未新建 image_edit 服务，则平滑回退复用文生图映射（兼容 qwen-image 一体端点）
+                if not (b_img and b_img.get("customized")) and eff_img_defn is None:
+                    b_img, eff_img_defn, bound_img_path = await asyncio.to_thread(
+                        _resolve_bound_service_target, "image_gen", "image", "/v1/images/edits"
+                    )
+            else:
+                b_img, eff_img_defn, bound_img_path = await asyncio.to_thread(
+                    _resolve_bound_service_target, "image_gen", "image", "/v1/images/generations"
+                )
             img_ttype = str((b_img or {}).get("target_type") or "service").strip().lower()
             is_std_img_action = sub in ("", "generations", "v1/images/generations", "edits", "v1/images/edits")
             use_chat_img = is_std_img_action and (
@@ -5608,9 +5718,10 @@ def register_open_gateway_routes(
                 _schedule_open_audit(caller, "image", f"{sub or 'generations'}:{prov_i}", ok=code_i < 400)
                 return JSONResponse(payload_i, status_code=code_i)
             if eff_img_defn is None:
-                return JSONResponse({"error": "文生图/图生图服务尚未配置或未绑定", "code": "service_unconfigured"}, status_code=503)
-            if sub in ("edits", "v1/images/edits"):
-                eff_p_img = "/v1/images/edits"
+                err_lbl = "图生图服务" if is_edit_action else "文生图服务"
+                return JSONResponse({"error": f"{err_lbl}尚未配置或未绑定", "code": "service_unconfigured"}, status_code=503)
+            if is_edit_action:
+                eff_p_img = bound_img_path if (sub in ("", "edits", "v1/images/edits") and (sub == "" or (b_img and b_img.get("customized")))) else "/v1/images/edits"
             elif sub in ("", "generations", "v1/images/generations"):
                 eff_p_img = bound_img_path if (sub == "" or (b_img and b_img.get("customized"))) else "/v1/images/generations"
             else:
@@ -5620,6 +5731,15 @@ def register_open_gateway_routes(
             return resp
 
         if sid == "embedding":
+            if sub in ("rerank", "v1/rerank"):
+                b_rr, eff_rr_defn, bound_rr_path = await asyncio.to_thread(
+                    _resolve_bound_service_target, "rerank", "rerank", "/v1/rerank"
+                )
+                if eff_rr_defn is not None:
+                    eff_rr_p = bound_rr_path if (b_rr and b_rr.get("customized")) else "/v1/rerank"
+                    resp = await _forward_to_pool(registry, eff_rr_defn, eff_rr_p, request, caller=caller)
+                    _schedule_open_audit(caller, eff_rr_defn["id"], sub, ok=resp.status_code < 400)
+                    return resp
             b_ie, eff_ie_defn, bound_ie_path = await asyncio.to_thread(
                 _resolve_bound_service_target, "embedding", "embedding", "/v1/embeddings"
             )
@@ -5633,6 +5753,22 @@ def register_open_gateway_routes(
             )
             resp = await _forward_to_pool(registry, eff_ie_defn, eff_p, request, caller=caller)
             _schedule_open_audit(caller, eff_ie_defn["id"], sub or "root", ok=resp.status_code < 400)
+            return resp
+
+        if sid == "rerank":
+            b_rr, eff_rr_defn, bound_rr_path = await asyncio.to_thread(
+                _resolve_bound_service_target, "rerank", "rerank", "/v1/rerank"
+            )
+            if eff_rr_defn is None:
+                return JSONResponse({"error": "语义重排（Rerank）服务尚未配置或未绑定", "code": "service_unconfigured"}, status_code=503)
+            eff_p_rr = (
+                bound_rr_path
+                if sub in ("", "rerank", "v1/rerank")
+                and (sub == "" or (b_rr and b_rr.get("customized")))
+                else f"/{sub}"
+            )
+            resp = await _forward_to_pool(registry, eff_rr_defn, eff_p_rr, request, caller=caller)
+            _schedule_open_audit(caller, eff_rr_defn["id"], sub or "root", ok=resp.status_code < 400)
             return resp
 
         # 动态自定义注册服务透传池

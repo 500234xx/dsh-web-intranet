@@ -760,9 +760,9 @@ def main(argv: list[str] | None = None) -> int:
                 "documents": args.documents,
                 "top_n": args.top_n,
             }
-            r = cli.post(f"{base}/embedding/v1/rerank", headers=headers, json=req_body)
+            r = cli.post(f"{base}/rerank/v1/rerank", headers=headers, json=req_body)
             if r.status_code == 404:
-                r = cli.post(f"{base}/rerank/v1/rerank", headers=headers, json=req_body)
+                r = cli.post(f"{base}/embedding/v1/rerank", headers=headers, json=req_body)
             if r.status_code != 200:
                 _fail(f"重排序调用失败 ({r.status_code})：{r.text}", as_json=want_json)
             rendered = json.dumps(r.json(), ensure_ascii=False, indent=2)

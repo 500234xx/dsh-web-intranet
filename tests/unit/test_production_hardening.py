@@ -2172,7 +2172,11 @@ def test_flexible_services_removable_presets_and_three_way_speech_full_urls(monk
 
         registry = og_mod.OpenCapabilityRegistry(engine)
         registry.ensure()
-        _, raw_key = ak_store.create_key("admin", "speech-split-tester", scopes=["speech", "vision", "image"])
+        _, raw_key = ak_store.create_key(
+            "admin",
+            "speech-split-tester",
+            scopes=["speech", "vision", "image", "image_edit", "embedding", "rerank"],
+        )
 
         gw_app = FastAPI()
         og_mod.register_open_gateway_routes(
@@ -2200,54 +2204,46 @@ def test_flexible_services_removable_presets_and_three_way_speech_full_urls(monk
         monkeypatch.setattr(og_mod, "_probe_node_async", _fake_probe)
         tc = TestClient(gw_app)
 
-        # 1) 初始列表：仅 doc 不可移除，其余 5 项预置 removable=True 且 preset_templates 返回 5 项
+        # 1) 全新初始列表：仅 core doc 存在且不可删；不预塞任何未配置的多合一空壳卡；9 项单职责原子模板全部就绪
         r_list = tc.get("/api/admin/open-services")
         assert r_list.status_code == 200, r_list.text
         data0 = r_list.json()
         svc_map = {s["id"]: s for s in data0["services"]}
         assert svc_map["doc"]["removable"] is False
         assert svc_map["doc"]["core_required"] is True
-        for opt_sid in ("speech", "vision", "image", "embedding", "decision"):
-            assert svc_map[opt_sid]["removable"] is True
-            assert svc_map[opt_sid]["core_required"] is False
-        assert len(data0["preset_templates"]) == 5
-        assert all(t["installed"] is True for t in data0["preset_templates"])
+        for ghost_sid in ("speech", "vision", "image", "embedding", "decision"):
+            assert ghost_sid not in svc_map
+        tpl_ids = [t["id"] for t in data0["preset_templates"]]
+        assert tpl_ids == ["asr", "diarize", "tts", "vision", "image", "image_edit", "embedding", "rerank", "decision"]
+        assert all(t["installed"] is False for t in data0["preset_templates"])
+        assert len(data0["capability_bindings"]) == 9
 
         # 2) doc 无覆盖时禁止删除（400）
         r_del_doc = tc.delete("/api/admin/open-services/doc")
         assert r_del_doc.status_code == 400
 
-        # 3) 可选预置服务支持在线改名、改说明与彻底移除（墓碑持久化，重新实例化 Registry 也不复活）
+        # 3) 按需新增可选预置服务后支持在线改名、改说明与彻底移除（墓碑持久化，重新实例化 Registry 也不复活）
         r_edit_vis = tc.post(
             "/api/admin/open-services",
-            json={"id": "vision", "title": "票据视觉识别", "description": "自定义说明", "urls": []},
+            json={"id": "vision", "title": "票据视觉识别", "description": "自定义说明", "urls": ["http://10.185.4.250:8090/v1/ocr"]},
         )
         assert r_edit_vis.status_code == 200, r_edit_vis.text
         assert r_edit_vis.json()["service"]["title"] == "票据视觉识别"
+        assert r_edit_vis.json()["service"]["removable"] is True
+        assert tc.delete("/api/admin/open-services/vision").status_code == 200
 
-        for opt_sid in ("speech", "embedding", "decision", "vision", "image"):
-            r_del = tc.delete(f"/api/admin/open-services/{opt_sid}")
-            assert r_del.status_code == 200, f"delete {opt_sid} failed: {r_del.text}"
-
-        # 模拟重启：新建 Registry 读取同一数据库，5 项均不得复活
+        # 模拟重启：新建 Registry 读取同一数据库，已移除项绝不复活
         fresh_reg = og_mod.OpenCapabilityRegistry(engine)
         fresh_ids = {d["id"] for d in fresh_reg.list_definitions()}
-        assert "doc" in fresh_ids
-        for opt_sid in ("speech", "embedding", "decision", "vision", "image"):
-            assert opt_sid not in fresh_ids
-        assert all(t["installed"] is False for t in fresh_reg.list_preset_templates())
+        assert "doc" in fresh_ids and "vision" not in fresh_ids
 
-        # 验证可通过 POST 一键重新接入已移除预置模板，随后再次移除
-        r_readd = tc.post("/api/admin/open-services", json={"id": "decision", "urls": []})
-        assert r_readd.status_code == 200
-        assert any(t["id"] == "decision" and t["installed"] is True for t in registry.list_preset_templates())
-        assert tc.delete("/api/admin/open-services/decision").status_code == 200
-
-        # 4) 在 speech 预置已被移除的前提下，拆开接入 3 个全量 URL 独立自定义语音服务并分别绑定
+        # 4) 拆开接入 5 个全量 URL 独立单职责服务（ASR / Diarize / TTS / Embedding / Rerank）并分别映射
         for cid, title, full_url in (
             ("voice-asr", "短语音识别服务", "http://10.185.4.240:8020/v1/audio/transcriptions"),
             ("voice-diarize", "会议声纹分离服务", "http://10.185.4.241:8021/custom/diarize"),
             ("cosyvoice-tts", "CosyVoice 合成服务", "http://10.185.4.242:8022/api/v2/tts"),
+            ("bge-embed", "BGE 文本向量化服务", "http://10.185.4.243:8023/api/embed"),
+            ("bge-rerank", "BGE 语义重排服务", "http://10.185.4.244:8024/api/rerank"),
         ):
             r_up = tc.post(
                 "/api/admin/open-services",
@@ -2262,13 +2258,16 @@ def test_flexible_services_removable_presets_and_three_way_speech_full_urls(monk
                     "speech_asr": {"target_type": "service", "service_id": "voice-asr", "path": ""},
                     "speech_diarize": {"target_type": "service", "service_id": "voice-diarize", "path": ""},
                     "speech_tts": {"target_type": "service", "service_id": "cosyvoice-tts", "path": ""},
+                    "embedding": {"target_type": "service", "service_id": "bge-embed", "path": ""},
+                    "rerank": {"target_type": "service", "service_id": "bge-rerank", "path": ""},
                 }
             },
         )
         assert r_bind.status_code == 200, r_bind.text
 
-        # 被 speech_tts 绑定中的自定义服务受 409 删除保护
+        # 被 speech_tts / rerank 绑定中的自定义服务受 409 删除保护
         assert tc.delete("/api/admin/open-services/cosyvoice-tts").status_code == 409
+        assert tc.delete("/api/admin/open-services/bge-rerank").status_code == 409
 
         captured_urls: list[tuple[str, str]] = []
 
@@ -2324,6 +2323,32 @@ def test_flexible_services_removable_presets_and_three_way_speech_full_urls(monk
         assert r_tts.status_code == 200, r_tts.text
         assert r_tts.content == b"FAKE_MP3_BYTES"
         assert captured_urls[-1] == ("POST", "http://10.185.4.242:8022/api/v2/tts")
+
+        # 向量化 Embedding 与语义重排 Rerank 彻底拆开，各自命中全量 URL
+        r_emb = tc.post(
+            "/api/open/v1/embedding/v1/embeddings",
+            headers=ak_hdr,
+            json={"input": "电网调度"},
+        )
+        assert r_emb.status_code == 200, r_emb.text
+        assert captured_urls[-1] == ("POST", "http://10.185.4.243:8023/api/embed")
+
+        r_rr = tc.post(
+            "/api/open/v1/rerank/v1/rerank",
+            headers=ak_hdr,
+            json={"query": "主变冷却", "documents": ["A", "B"]},
+        )
+        assert r_rr.status_code == 200, r_rr.text
+        assert captured_urls[-1] == ("POST", "http://10.185.4.244:8024/api/rerank")
+
+        # 旧路径 /embedding/v1/rerank 亦自动路由至独立 Rerank 服务
+        r_rr_legacy = tc.post(
+            "/api/open/v1/embedding/v1/rerank",
+            headers=ak_hdr,
+            json={"query": "主变冷却", "documents": ["A", "B"]},
+        )
+        assert r_rr_legacy.status_code == 200, r_rr_legacy.text
+        assert captured_urls[-1] == ("POST", "http://10.185.4.244:8024/api/rerank")
     finally:
         engine.dispose()
 
@@ -2372,6 +2397,18 @@ def test_paddleocr_vl_and_qwen_image_model_node_reuse_e2e(monkeypatch):
                 "headers": {"TSAK-Authorization": "img-app-key-777"},
                 "query_params": {},
                 "endpoints": [{"url": "http://25.64.72.153:18064/llm/image", "weight": 1}],
+                "default_body": {},
+            },
+            "qwen-image-edit": {
+                "id": "qwen-image-edit",
+                "name": "Qwen-Image-Edit",
+                "upstream": "qwen-image-edit",
+                "protocol": "openai",
+                "auth_mode": "custom_headers",
+                "api_key": NO_BEARER_SENTINEL,
+                "headers": {"TSAK-Authorization": "edit-app-key-888"},
+                "query_params": {},
+                "endpoints": [{"url": "http://25.64.72.153:18064/llm/image-edit", "weight": 1}],
                 "default_body": {},
             },
         }
@@ -2522,5 +2559,20 @@ def test_paddleocr_vl_and_qwen_image_model_node_reuse_e2e(monkeypatch):
         assert c_i2i_post["body"]["extra_body"]["width"] == 1024
         assert c_i2i_post["body"]["extra_body"]["height"] == 1024
         assert c_i2i_get == {"method": "GET", "url": "http://25.64.72.153:19000/generated/ragdoll.png"}
+
+        # 4) 独立拆分 image_edit 到专用改图节点 qwen-image-edit，文生图仍走 qwen-image 互不干扰
+        r_bind_edit = tc.put(
+            "/api/admin/open-capability-bindings",
+            json={"bindings": {"image_edit": {"target_type": "model_node", "model_node_id": "qwen-image-edit"}}},
+        )
+        assert r_bind_edit.status_code == 200, r_bind_edit.text
+        r_i2i_sep = tc.post(
+            "/api/open/v1/image/v1/images/edits",
+            headers=ak_hdr,
+            json={"prompt": "调亮背景", "image_base64": fake_png_b64},
+        )
+        assert r_i2i_sep.status_code == 200, r_i2i_sep.text
+        assert recorded_calls[-2]["url"] == "http://25.64.72.153:18064/llm/image-edit"
+        assert recorded_calls[-2]["headers"]["TSAK-Authorization"] == "edit-app-key-888"
     finally:
         engine.dispose()

@@ -306,12 +306,13 @@ def test_resource_409_deletion_protection_and_ak_quotas(v4_platform):
     )
     assert client.delete("/services/platform/api/admin/model-pool/bound-node", headers=adm).status_code == 200
 
-    # Built-in foundation services have no self-referential capability_slot refs by default
+    # Fresh default upstream_pool list only contains core doc (no unconfigured multi-in-one ghost cards)
     r_svcs = client.get("/services/platform/api/admin/open-services", headers=adm)
     assert r_svcs.status_code == 200
     svc_by_id = {s["id"]: s for s in r_svcs.json()["services"]}
-    for builtin_id in ("doc", "vision", "speech", "image", "embedding"):
-        assert svc_by_id[builtin_id]["referenced_by"] == []
+    assert svc_by_id["doc"]["referenced_by"] == []
+    for ghost_id in ("vision", "speech", "image", "embedding", "decision"):
+        assert ghost_id not in svc_by_id
 
     # Custom OpenService referenced by vision_ocr -> 409 until unbound
     r_svc = client.post(
@@ -1021,6 +1022,14 @@ def test_v45_catalog_standards_true_unpublish_and_service_linkage(v4_platform):
     assert r_reimp.json()["item"]["spec"]["skill_md"]
 
     # 5) 选项 A 双向联动：基础引擎 linked_capabilities + 409 删除拦截 + open-svc 下架自动关闭 expose_as_plugin
+    assert (
+        client.post(
+            "/services/platform/api/admin/open-services",
+            headers=adm,
+            json={"id": "speech", "title": "语音识别服务", "urls": ["http://10.88.9.19:8020/v1/audio/transcriptions"]},
+        ).status_code
+        == 200
+    )
     r_svcs = client.get("/services/platform/api/admin/open-services", headers=adm)
     assert r_svcs.status_code == 200
     svcs_by_id = {s["id"]: s for s in r_svcs.json()["services"]}

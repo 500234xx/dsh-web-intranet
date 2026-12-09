@@ -48,18 +48,24 @@ const AUTH_MODE_BADGES = {
 };
 
 const SERVICE_TEMPLATE_LABELS = {
-  speech: '语音服务 (voice-desk)',
+  asr: '语音识别 (ASR)',
+  diarize: '说话人分离 (Diarize)',
+  tts: '语音合成 (TTS)',
+  speech: '语音识别 (ASR)',
   vision: '视觉 OCR',
-  image: '文生图/图生图',
+  image: '文生图',
+  image_edit: '图生图',
   embedding: '向量化 (Embedding)',
+  rerank: '语义重排 (Rerank)',
   decision: '快速决策 (Decision)',
 };
 
-const REMOVABLE_PRESET_IDS = new Set(['speech', 'vision', 'image', 'embedding', 'decision']);
+const REMOVABLE_PRESET_IDS = new Set(['speech', 'vision', 'image', 'image_edit', 'embedding', 'rerank', 'decision']);
 
 const CAP_SLOT_BY_SERVICE = {
   vision: 'vision_ocr',
   image: 'image_gen',
+  image_edit: 'image_edit',
 };
 
 const DEFAULT_IMAGE_PARAMS = {
@@ -84,12 +90,12 @@ function buildAdapterOptions(sid, curAdapter) {
       { value: chatVal, label: 'OpenAI Chat 图文协议 (如 PaddleOCR-VL)' },
     ];
   }
-  if (sid === 'image') {
+  if (sid === 'image' || sid === 'image_edit') {
     const stdVal = cur === 'rest' ? 'rest' : 'openai_images';
     const chatVal = cur === 'openai_chat' ? 'openai_chat' : 'openai_chat_image';
     return [
-      { value: stdVal, label: 'OpenAI Images (/v1/images/generations)' },
-      { value: chatVal, label: 'OpenAI Chat 生图/图生图协议 (如 qwen-image)' },
+      { value: stdVal, label: sid === 'image_edit' ? 'OpenAI Images Edits (/v1/images/edits)' : 'OpenAI Images (/v1/images/generations)' },
+      { value: chatVal, label: 'OpenAI Chat 图像协议 (如 qwen-image)' },
     ];
   }
   return [];
@@ -1158,7 +1164,7 @@ export async function renderExternal(view, toolsEl, opts = {}) {
 
         const syncCapabilityModeUi = ({ resetReuseSelection = false } = {}) => {
           const sid = getEffectiveSid();
-          const hasCapReuse = sid === 'vision' || sid === 'image';
+          const hasCapReuse = sid === 'vision' || sid === 'image' || sid === 'image_edit';
           if (capModeBox) capModeBox.hidden = !hasCapReuse;
           if (healthWrap) healthWrap.hidden = sid === 'decision';
 
@@ -1173,7 +1179,7 @@ export async function renderExternal(view, toolsEl, opts = {}) {
 
           if (capModeTitle) {
             capModeTitle.innerHTML = `${
-              sid === 'image' ? '文生图/图生图供给方式' : '视觉 OCR 供给方式'
+              sid === 'image_edit' ? '图生图供给方式' : sid === 'image' ? '文生图供给方式' : '视觉 OCR 供给方式'
             } ${helpTip('推荐直接复用模型接口池节点（如 PaddleOCR-VL、qwen-image）或逻辑档位，免重复配置地址与请求头；也可切为独立 HTTP 服务池。')}`;
           }
           if (lastAdapterKind !== sid) {
@@ -1186,6 +1192,7 @@ export async function renderExternal(view, toolsEl, opts = {}) {
           const isReuse = supplyModeSel?.value === 'reuse_model';
           const curAdapter = String(adapterSel?.value || '').trim().toLowerCase();
           const isChatAdp = !isReuse && isChatProtocolAdapter(curAdapter);
+          const isImageKind = sid === 'image' || sid === 'image_edit';
 
           if (reuseTargetWrap) reuseTargetWrap.hidden = !isReuse;
           if (adapterWrap) adapterWrap.hidden = isReuse;
@@ -1193,10 +1200,10 @@ export async function renderExternal(view, toolsEl, opts = {}) {
           if (probeBtn) probeBtn.hidden = isReuse;
           if (upstreamModelWrap) upstreamModelWrap.hidden = !isChatAdp;
           if (upstreamModelInput) {
-            upstreamModelInput.placeholder = sid === 'image' ? '例如：qwen-image' : '例如：PaddleOCR-VL';
+            upstreamModelInput.placeholder = isImageKind ? '例如：qwen-image' : '例如：PaddleOCR-VL';
           }
           if (visionPromptWrap) visionPromptWrap.hidden = !(sid === 'vision' && (isReuse || isChatAdp));
-          if (imageParamsWrap) imageParamsWrap.hidden = !(sid === 'image' && (isReuse || isChatAdp));
+          if (imageParamsWrap) imageParamsWrap.hidden = !(isImageKind && (isReuse || isChatAdp));
         };
 
         authSel?.addEventListener('change', syncSvcAuthUi);
@@ -1209,10 +1216,11 @@ export async function renderExternal(view, toolsEl, opts = {}) {
             el.querySelectorAll('[data-svc-template]').forEach((chip) => {
               chip.setAttribute('aria-pressed', chip.getAttribute('data-svc-template') === curId ? 'true' : 'false');
             });
-            syncCapabilityModeUi({ resetReuseSelection: curId === 'vision' || curId === 'image' });
+            syncCapabilityModeUi({ resetReuseSelection: curId === 'vision' || curId === 'image' || curId === 'image_edit' });
           });
         }
 
+        let selectedTemplateSlotId = '';
         el.querySelectorAll('[data-svc-template]').forEach((chip) => {
           chip.onclick = () => {
             const tid = String(chip.getAttribute('data-svc-template') || '').trim().toLowerCase();
@@ -1225,10 +1233,12 @@ export async function renderExternal(view, toolsEl, opts = {}) {
               if (titleInput) titleInput.value = '';
               if (descInput) descInput.value = '';
               activeTemplateAdapter = '';
+              selectedTemplateSlotId = '';
               syncCapabilityModeUi();
               return;
             }
             chip.setAttribute('aria-pressed', 'true');
+            selectedTemplateSlotId = String(tpl.slot_id || '').trim();
             if (idInput) idInput.value = tpl.id;
             if (titleInput) titleInput.value = tpl.title || templateChipLabel(tpl);
             if (descInput) descInput.value = tpl.description || '';
@@ -1238,7 +1248,7 @@ export async function renderExternal(view, toolsEl, opts = {}) {
             }
             if (healthInput) healthInput.value = tpl.health_path || '/healthz';
             activeTemplateAdapter = String(tpl.adapter || tpl.default_adapter || (tid === 'decision' ? 'system_one' : '')).trim().toLowerCase();
-            if ((tid === 'vision' || tid === 'image') && supplyModeSel) {
+            if ((tid === 'vision' || tid === 'image' || tid === 'image_edit') && supplyModeSel) {
               const existingBind = getSlotBinding(tid);
               const preferReuse =
                 existingBind.target_type === 'model_node' ||
@@ -1417,7 +1427,7 @@ export async function renderExternal(view, toolsEl, opts = {}) {
             }
             if (sid === 'vision') {
               bindingCfg.prompt = (el.querySelector('#svc-vision-prompt-input')?.value || '').trim();
-            } else if (sid === 'image') {
+            } else if (sid === 'image' || sid === 'image_edit') {
               bindingCfg.default_body = readImageDefaultBody();
             }
 
@@ -1452,29 +1462,30 @@ export async function renderExternal(view, toolsEl, opts = {}) {
             return;
           }
 
-          const isPresetSid = Boolean(isEditBuiltin || REMOVABLE_PRESET_IDS.has(sid) || templateById.has(sid));
+          const isPresetSid = Boolean(isEditBuiltin || REMOVABLE_PRESET_IDS.has(sid));
           if (!isPresetSid && !instances.length) {
             toast('请至少填写 1 个服务实例地址', 'warn');
             return;
           }
 
+          const isImageKind = sid === 'image' || sid === 'image_edit';
           const selectedAdapter =
-            sid === 'vision' || sid === 'image'
+            sid === 'vision' || isImageKind
               ? String(adapterSel?.value || '').trim()
               : sid === 'decision'
                 ? String(svc?.adapter || activeTemplateAdapter || 'system_one').trim()
                 : String(svc?.adapter || activeTemplateAdapter || '').trim();
-          const isChatAdp = (sid === 'vision' || sid === 'image') && isChatProtocolAdapter(selectedAdapter);
+          const isChatAdp = (sid === 'vision' || isImageKind) && isChatProtocolAdapter(selectedAdapter);
           const upstreamModelVal = isChatAdp ? (upstreamModelInput?.value || '').trim() : '';
 
           const payload = {
             ...buildBaseServicePayload(),
             ...(selectedAdapter ? { adapter: selectedAdapter } : {}),
           };
-          if (sid === 'vision' || sid === 'image') {
+          if (sid === 'vision' || isImageKind) {
             payload.upstream_model = upstreamModelVal;
           }
-          if (sid === 'image') {
+          if (isImageKind) {
             payload.default_body = isChatAdp ? readImageDefaultBody() : {};
           }
 
@@ -1485,25 +1496,32 @@ export async function renderExternal(view, toolsEl, opts = {}) {
               toast(r.error || '保存服务配置失败', 'danger');
               return;
             }
-            if (slotKey) {
-              const curBind = getSlotBinding(sid);
-              const defaultPath = sid === 'vision' ? '/v1/ocr' : '/v1/images/generations';
-              const sb = {
-                target_type: 'service',
-                service_id: sid,
-                path: curBind.path || defaultPath,
-              };
-              if (sid === 'vision') {
-                sb.prompt = (el.querySelector('#svc-vision-prompt-input')?.value || '').trim();
-              } else if (sid === 'image' && isChatAdp) {
-                sb.default_body = readImageDefaultBody();
-              }
-              const rb = await api('/admin/open-capability-bindings', {
-                method: 'PUT',
-                body: { bindings: { [slotKey]: sb } },
-              });
-              if (!rb.ok) {
-                toast(rb.error || '服务已保存，但供给模式更新失败', 'warn');
+            const autoSlotKey = slotKey || (isCreate ? selectedTemplateSlotId : '');
+            if (autoSlotKey) {
+              const curBind = cachedBindings.find((b) => b && b.slot_id === autoSlotKey) || {};
+              const alreadyBoundActive =
+                !slotKey &&
+                (curBind.target_type === 'model_node' ||
+                  curBind.target_type === 'model_tier' ||
+                  (curBind.service_id && cachedServices.some((x) => x && x.id === curBind.service_id)));
+              if (!alreadyBoundActive) {
+                const sb = {
+                  target_type: 'service',
+                  service_id: sid,
+                  path: '',
+                };
+                if (sid === 'vision') {
+                  sb.prompt = (el.querySelector('#svc-vision-prompt-input')?.value || '').trim();
+                } else if (isImageKind && isChatAdp) {
+                  sb.default_body = readImageDefaultBody();
+                }
+                const rb = await api('/admin/open-capability-bindings', {
+                  method: 'PUT',
+                  body: { bindings: { [autoSlotKey]: sb } },
+                });
+                if (!rb.ok) {
+                  toast(rb.error || '服务已保存，但能力映射更新失败', 'warn');
+                }
               }
             }
             closeModal();
@@ -1522,12 +1540,14 @@ export async function renderExternal(view, toolsEl, opts = {}) {
     const poolMapLocal = new Map(cachedPool.map((p) => [p.id, p]));
     const svcMapLocal = new Map(mountableList.map((s) => [s.id, s]));
     const slotOrder = [
-      { id: 'speech_asr', label: '工作台语音输入（麦克风听写 ASR）', caller: '对话框右下角麦克风', allowModel: false, defaultPath: '/v1/audio/transcriptions' },
-      { id: 'speech_diarize', label: '会议录音与纪要（多人声纹分离）', caller: '「记录会议」与会议纪要', allowModel: false, defaultPath: '/v1/audio/transcriptions' },
+      { id: 'speech_asr', label: '对话语音输入（ASR）', caller: '对话框右下角麦克风', allowModel: false, defaultPath: '/v1/audio/transcriptions' },
+      { id: 'speech_diarize', label: '会议说话人分离（Diarize）', caller: '「记录会议」与会议纪要', allowModel: false, defaultPath: '/v1/audio/transcriptions' },
       { id: 'speech_tts', label: '语音合成播报（TTS）', caller: '语音输出 / dsh-open tts', allowModel: false, defaultPath: '/v1/audio/speech' },
-      { id: 'vision_ocr', label: '票据与图片识别（视觉 OCR）', caller: '票据识别 / 场景 OCR', allowModel: true, defaultPath: '/v1/ocr' },
-      { id: 'image_gen', label: '文生图与图生图（图像生成）', caller: '绘图工具 / dsh-open image', allowModel: true, defaultPath: '/v1/images/generations' },
-      { id: 'embedding', label: '文本向量化（Embedding）', caller: '向量检索与重排', allowModel: false, defaultPath: '/v1/embeddings' },
+      { id: 'vision_ocr', label: '视觉与票据 OCR', caller: '票据识别 / 场景 OCR', allowModel: true, defaultPath: '/v1/ocr' },
+      { id: 'image_gen', label: '文生图（Text-to-Image）', caller: '文生图 / dsh-open image', allowModel: true, defaultPath: '/v1/images/generations' },
+      { id: 'image_edit', label: '图生图 / 改图（Image-to-Image）', caller: '图生图 / dsh-open image --input', allowModel: true, defaultPath: '/v1/images/edits' },
+      { id: 'embedding', label: '文本向量化（Embedding）', caller: '向量检索 / dsh-open embed', allowModel: false, defaultPath: '/v1/embeddings' },
+      { id: 'rerank', label: '语义重排（Rerank）', caller: '检索重排 / dsh-open rerank', allowModel: false, defaultPath: '/v1/rerank' },
       { id: 'doc_engine', label: '公共文档版式转换引擎', caller: 'OFD / Office 预览与转换', allowModel: false, defaultPath: '/v1/convert' },
     ];
     const bindMap = new Map(cachedBindings.map((b) => [b.slot_id, b]));
@@ -2012,9 +2032,11 @@ export async function renderExternal(view, toolsEl, opts = {}) {
                   speech_asr: '工作台：语音输入 (ASR)',
                   speech_diarize: '工作台：会议声纹分离',
                   speech_tts: '工作台：语音合成 (TTS)',
-                  vision_ocr: '工作台：票据与图片 OCR',
-                  image_gen: '工作台：文生图/图生图',
+                  vision_ocr: '工作台：视觉 OCR',
+                  image_gen: '工作台：文生图',
+                  image_edit: '工作台：图生图',
                   embedding: '工作台：文本向量化',
+                  rerank: '工作台：语义重排',
                   doc_engine: '工作台：文档预览与转换',
                 };
                 return shortSlotNames[b.slot_id] || '';
@@ -2092,15 +2114,25 @@ export async function renderExternal(view, toolsEl, opts = {}) {
           })
           .join('');
 
+      const installedSvcIdSet = new Set(cachedServices.map((s) => s && s.id).filter(Boolean));
+      const boundCapCount = cachedBindings.filter((b) => {
+        if (!b) return false;
+        const tt = String(b.target_type || 'service').trim().toLowerCase();
+        if (tt === 'model_node') return Boolean(b.model_node_id && poolMap.has(b.model_node_id));
+        if (tt === 'model_tier') return Boolean(b.model_tier);
+        return Boolean(b.service_id && installedSvcIdSet.has(b.service_id));
+      }).length;
+      const totalCapCount = cachedBindings.length || 9;
+
       apiHost.innerHTML = `
         <div style="display:flex;flex-direction:column;gap:18px;">
           <section class="ops-card" style="padding:20px 22px;display:flex;flex-direction:column;gap:14px;">
             <div class="q-section-head">
               <div style="display:flex;align-items:center;gap:6px;">
                 <span class="q-section-title">专用算力与业务 API (${mountableServices.length})</span>
-                ${helpTip('接入各类外部 HTTP 服务（支持全量完整 URL 原样直发、不拼接路径），并通过右侧「工作台能力映射」将语音输入、会议声纹分离、语音合成、视觉 OCR、生图等内置功能独立指向对应服务或模型节点。')}
+                ${helpTip('一个独立接口一条记录（全量完整 URL 原样直发、不拼接路径），默认不塞未配置的多合一空壳卡；点右侧「工作台能力映射」可将 9 项原子能力分别指向独立服务或模型池节点。')}
               </div>
-              <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="btn-workbench-routing" data-testid="btn-workbench-routing">工作台能力映射</button>
+              <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="btn-workbench-routing" data-testid="btn-workbench-routing">工作台能力映射 (${boundCapCount}/${totalCapCount})</button>
             </div>
             <div class="q-table-wrap">
               <table class="q-table q-table--compact" data-testid="ops-open-services-table">

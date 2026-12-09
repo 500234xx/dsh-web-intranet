@@ -6,6 +6,19 @@
 
 ---
 
+## [1.1.1] - 2026-12-09
+
+**单职责原子化 HTTP 服务体系（零多合一空壳卡）、9 项原子能力独立映射与 `/ops` 静态资源自动指纹防缓存**
+
+### 变更与优化 (Changed)
+- **彻底拆清多合一占位卡，践行「1 个真实接口 = 1 条独立服务」**：`/ops → 服务与模型 → HTTP 服务与基础引擎` 全新部署默认仅保留运行中的核心底座 **`doc`**（以及 `.env` 显式配置了地址的服务），不再预塞未配置的 `speech / vision / image / embedding / decision` 多合一空壳卡片；「+ 接入 HTTP 服务」快捷模板全面拆分为 **9 项单职责原子模板**（`语音识别 (ASR)`、`说话人分离 (Diarize)`、`语音合成 (TTS)`、`视觉 OCR`、`文生图`、`图生图`、`向量化 (Embedding)`、`语义重排 (Rerank)`、`快速决策 (Decision)`），保存时自动关联对应未绑定的原子能力。
+- **「工作台能力映射」升级为 9 项独立原子能力**：将 `图生图（image_edit）` 与 `文生图（image_gen）`、`语义重排（rerank）` 与 `文本向量化（embedding）` 彻底拆分为独立映射项（共 9 项：`speech_asr / speech_diarize / speech_tts / vision_ocr / image_gen / image_edit / embedding / rerank / doc_engine`），支持全量完整 URL 原样直发零拼接；同一底层服务提供多项能力时可按需指向同一服务，拆分部署时独立切换互不牵连。
+
+### 修复 (Fixed)
+- **`/ops` 前端模块化资源自动内容指纹防旧缓存**：`main.py` 启动时自动对 `ops_ui/` 全部 `.js / .css / .png` 计算 12 位 SHA-256 内容指纹并动态注入 `/ops` 页面与完整 7 面板 `importmap`，彻底消除版本升级后浏览器 `max-age=3600` 读到旧前端脚本的问题。
+
+---
+
 ## [1.1.0] - 2026-12-09
 
 **五节点生产拉网加固、HTTP 服务彻底解耦与 `PaddleOCR-VL` / `qwen-image` / 语音三能力独立路由**

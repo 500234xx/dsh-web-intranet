@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dsh-web-intranet"
-version = "1.1.0"
+version = "1.1.1"
 description = "内网多用户智能体平台底座（渝电小信）工程配置与验证基线"
 requires-python = ">=3.12"
 

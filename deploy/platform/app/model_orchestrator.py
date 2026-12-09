@@ -887,7 +887,9 @@ def compute_resource_references(
         "vision_ocr": "vision",
         "doc_engine": "doc",
         "image_gen": "image",
+        "image_edit": "image_edit",
         "embedding": "embedding",
+        "rerank": "rerank",
     }
     for sb in binding_items:
         slot_id = str(sb.get("slot_id") or "").strip().lower()
