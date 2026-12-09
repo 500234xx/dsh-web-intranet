@@ -48,15 +48,17 @@ def _fmt_started_at(raw_val) -> str:
 
 
 def parse_worker_docker_hosts(env_map: dict | None = None) -> list[str]:
-    """解析单节点 DSH_DOCKER_HOST 或多节点池 DSH_DOCKER_HOSTS（逗号分隔，去重保序）。"""
+    """解析多节点池 DSH_DOCKER_HOSTS（非空时为主权威源，逗号分隔、去尾斜杠去重保序），为空时回退 DSH_DOCKER_HOST。"""
     src = os.environ if env_map is None else env_map
     merged: list[str] = []
     for chunk in str(src.get("DSH_DOCKER_HOSTS") or "").split(","):
-        val = chunk.strip()
+        val = chunk.strip().rstrip("/")
         if val and val not in merged:
             merged.append(val)
-    single = str(src.get("DSH_DOCKER_HOST") or "").strip()
-    if single and single not in merged:
+    if merged:
+        return merged
+    single = str(src.get("DSH_DOCKER_HOST") or "").strip().rstrip("/")
+    if single:
         merged.append(single)
     return merged
 
@@ -120,55 +122,85 @@ def _close_docker_client(cli) -> None:
             pass
 
 
-def _docker_client(base_url: str = ""):
-    """支持可选远程计算节点 Docker Engine，未指定时使用本机 docker.from_env()。"""
-    target = (base_url or "").strip()
+def _docker_client(base_url: str = "", *, timeout: int | None = 5):
+    """支持可选远程计算节点 Docker Engine，查询客户端默认 5s 超时（events 长流显式传 timeout=None）。"""
+    target = (base_url or "").strip().rstrip("/")
+    if not target:
+        hosts = parse_worker_docker_hosts()
+        if hosts:
+            target = hosts[0]
     if target:
-        return docker.DockerClient(base_url=target)
-    hosts = parse_worker_docker_hosts()
-    if hosts:
-        return docker.DockerClient(base_url=hosts[0])
-    return docker.from_env()
+        try:
+            return docker.DockerClient(base_url=target, timeout=timeout)
+        except TypeError:
+            return docker.DockerClient(base_url=target)
+    try:
+        return docker.from_env(timeout=timeout)
+    except TypeError:
+        return docker.from_env()
 
 
-def _worker_docker_clients() -> list[tuple[str, object]]:
+def _worker_docker_clients(*, timeout: int | None = 5) -> list[tuple[str, object]]:
     """返回全部配置的 Worker 节点客户端列表 [(node_label, client), ...]。"""
     hosts = parse_worker_docker_hosts()
     if not hosts:
-        return [("local", _docker_client())]
+        return [("local", _docker_client(timeout=timeout))]
     clients: list[tuple[str, object]] = []
     for h in hosts:
         label = urllib.parse.urlparse(h).hostname or h
         try:
-            clients.append((label, _docker_client(h)))
+            clients.append((label, _docker_client(h, timeout=timeout)))
         except Exception:
             continue
     return clients
 
 
-def _core_docker_client():
-    """核心控制面本地 Docker 客户端（始终连接 04-core 所在宿主机 docker.sock）。"""
-    return docker.from_env()
+def _core_docker_client(*, timeout: int | None = 5):
+    """核心控制面本地 Docker 客户端（始终连接 04-core 所在宿主机 docker.sock，查询默认 5s 超时）。"""
+    try:
+        return docker.from_env(timeout=timeout)
+    except TypeError:
+        return docker.from_env()
 
 
 def _find_instance_container(cname: str):
-    """跨全部 Worker 节点池定位指定用户的 dsh-web-<username> 容器（返回 (node_label, container) 或 (None, None)）。"""
+    """跨全部 Worker 节点池定位指定用户的 dsh-web-<username> 容器（优先返回运行态容器，无运行态再回退最近非运行态）。"""
     clients = _worker_docker_clients()
-    found = (None, None)
-    matched_cli = None
+    running_match = (None, None, None)   # (node_label, ctr, cli)
+    fallback_match = (None, None, None)  # (node_label, ctr, cli)
+    closed_ids: set[int] = set()
+
+    def _close_once(cli_obj) -> None:
+        if cli_obj is None:
+            return
+        cid = id(cli_obj)
+        if cid in closed_ids:
+            return
+        closed_ids.add(cid)
+        _close_docker_client(cli_obj)
+
     for node_label, cli in clients:
         try:
             ctr = cli.containers.get(cname)
-            found = (node_label, ctr)
-            matched_cli = cli
-            break
         except Exception:
-            _close_docker_client(cli)
+            _close_once(cli)
             continue
+        st = (getattr(ctr, "attrs", None) or {}).get("State") or {}
+        is_running = bool(st.get("Running")) or getattr(ctr, "status", "") == "running"
+        if is_running:
+            running_match = (node_label, ctr, cli)
+            break
+        if fallback_match[1] is None:
+            fallback_match = (node_label, ctr, cli)
+        else:
+            _close_once(cli)
+
+    chosen = running_match if running_match[1] is not None else fallback_match
+    matched_cli = chosen[2]
     for _, cli in clients:
         if cli is not matched_cli:
-            _close_docker_client(cli)
-    return found
+            _close_once(cli)
+    return chosen[0], chosen[1]
 
 
 API = os.environ["JUPYTERHUB_API_URL"].rstrip("/")
@@ -251,7 +283,7 @@ def _watch_node_events(host_url: str = ""):
     while True:
         cli = None
         try:
-            cli = _docker_client(host_url)
+            cli = _docker_client(host_url, timeout=None)
             for ev in cli.events(decode=True,
                                  filters={"type": "container", "event": "die"}):
                 attrs = (ev.get("Actor") or {}).get("Attributes", {})
@@ -532,7 +564,7 @@ class Handler(BaseHTTPRequestHandler):
                         "started_at": _fmt_started_at(st.get("StartedAt")),
                         "restart_count": int(attrs.get("RestartCount") or 0),
                         "image": str(cfg.get("Image") or ""),
-                        "mem_limit_mb": round(mem_lim / (1024 * 1024), 1) if mem_lim > 0 else 512.0,
+                        "mem_limit_mb": round(mem_lim / (1024 * 1024), 1) if mem_lim > 0 else 1536.0,
                         "logs": logs,
                     },
                 )
@@ -629,7 +661,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(404); self.end_headers()
 
     def _core_service_logs(self, svc: str, tail: int) -> tuple[int, dict]:
-        cli = _core_docker_client()
+        doc_host = os.environ.get("DSH_DOC_DOCKER_HOST", "").strip() if svc == "doc-service" else ""
+        cli = _docker_client(doc_host) if doc_host else _core_docker_client()
         matched = None
         try:
             try:
@@ -637,7 +670,12 @@ class Handler(BaseHTTPRequestHandler):
                 if ctrs:
                     matched = ctrs[0]
                 else:
-                    for cand in (f"dsh-web-{svc}-1", svc):
+                    cands = (
+                        (f"dsh-{svc}-1", f"dsh-{svc}-2", f"dsh-web-{svc}-1", svc)
+                        if svc == "doc-service"
+                        else (f"dsh-web-{svc}-1", svc)
+                    )
+                    for cand in cands:
                         try:
                             matched = cli.containers.get(cand)
                             break
@@ -902,13 +940,65 @@ class Handler(BaseHTTPRequestHandler):
             cmd.extend(["--session-id", session_id])
         cmd.append(safe_prompt)
 
-        egress_proxy = os.environ.get("DSH_EGRESS_PROXY_URL", "http://egress-proxy:3128").strip()
-        no_proxy = "127.0.0.1,localhost,platform,hub,verdaccio,pypi,model-gateway,mock-isc,egress-proxy"
+        ctr_env: dict[str, str] = {}
+        ctr_cfg = (getattr(container, "attrs", None) or {}).get("Config") or {}
+        for env_item in ctr_cfg.get("Env") or []:
+            if isinstance(env_item, str) and "=" in env_item:
+                ek, ev = env_item.split("=", 1)
+                if ek:
+                    ctr_env[ek] = ev
+
+        egress_proxy = (
+            ctr_env.get("DSH_EGRESS_PROXY_URL", "").strip()
+            or os.environ.get("DSH_INSTANCE_EGRESS_PROXY_URL", "").strip()
+            or os.environ.get("DSH_EGRESS_PROXY_URL", "http://egress-proxy:3128").strip()
+        )
+        inst_platform_url = (
+            ctr_env.get("DSH_PLATFORM_URL", "").strip()
+            or os.environ.get("DSH_INSTANCE_PLATFORM_URL", "").strip()
+            or PLATFORM_URL
+        )
+        no_proxy_hosts: list[str] = [
+            "127.0.0.1", "localhost", "platform", "hub", "verdaccio",
+            "pypi", "model-gateway", "mock-isc", "egress-proxy",
+        ]
+
+        def _append_no_proxy_host(raw_val: str) -> None:
+            v = str(raw_val or "").strip()
+            if not v:
+                return
+            if "://" in v:
+                h = (urllib.parse.urlparse(v).hostname or "").strip()
+                if h and h not in no_proxy_hosts:
+                    no_proxy_hosts.append(h)
+                return
+            for part in v.split(","):
+                p = part.strip()
+                if p and p not in no_proxy_hosts:
+                    no_proxy_hosts.append(p)
+
+        _append_no_proxy_host(ctr_env.get("NO_PROXY") or ctr_env.get("no_proxy") or "")
+        for _url_cand in (
+            inst_platform_url,
+            egress_proxy,
+            ctr_env.get("JUPYTERHUB_API_URL", ""),
+            ctr_env.get("DSH_MODEL_BASE_URL", ""),
+            ctr_env.get("DSH_NPM_REGISTRY", ""),
+            ctr_env.get("DSH_PYPI_INTERNAL_URL", ""),
+            os.environ.get("DSH_INSTANCE_PLATFORM_URL", ""),
+            os.environ.get("DSH_INSTANCE_HUB_API_URL", ""),
+            os.environ.get("DSH_INSTANCE_EGRESS_PROXY_URL", ""),
+        ):
+            _append_no_proxy_host(_url_cand)
+        no_proxy = ",".join(no_proxy_hosts)
+
         exec_env = {
             "HOME": "/home/dsh",
             "DSH_HOME": "/home/dsh/.dsh",
             "DSH_DOC_RUNTIME_DIR": "/opt/dsh-runtime",
             "DSH_OPEN_API_URL": "http://127.0.0.1:18935/api/open/v1",
+            "DSH_PLATFORM_URL": inst_platform_url,
+            "DSH_EGRESS_PROXY_URL": egress_proxy,
             "DSH_TELEMETRY_DISABLED": "1",
             "PATH": "/home/dsh/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
             "HTTP_PROXY": egress_proxy,
@@ -1211,7 +1301,7 @@ class Handler(BaseHTTPRequestHandler):
             vol_name = f"dsh-app-data-{svc}"
             app_volumes = {vol_name: {"bind": "/data", "mode": "rw"}}
             extra_fonts = os.environ.get("DSH_EXTRA_FONTS_DIR", "").strip().rstrip("/")
-            if extra_fonts and os.path.isdir(extra_fonts):
+            if extra_fonts:
                 app_volumes[extra_fonts] = {"bind": "/opt/dsh-fonts", "mode": "ro"}
             app_bind_ip = os.environ.get("DSH_APP_PORT_BIND", "127.0.0.1").strip() or "127.0.0.1"
             default_open_api_url = (
@@ -1361,9 +1451,9 @@ class Handler(BaseHTTPRequestHandler):
             if re.match(r"^[A-Z_][A-Z0-9_]*$", sk) and sk not in _FORBIDDEN_ENV_KEYS:
                 merged_env[sk] = str(v)
 
-        mem_limit_val = str(body.get("mem_limit") or os.environ.get("DSH_APP_MEM_LIMIT") or "512m").strip().lower() or "512m"
+        mem_limit_val = str(body.get("mem_limit") or os.environ.get("DSH_APP_MEM_LIMIT") or "1536m").strip().lower() or "1536m"
         if not re.fullmatch(r"\d+(?:\.\d+)?[bkmg]?", mem_limit_val):
-            return 400, {"error": f"非法的内存配额格式: {mem_limit_val}（示例：512m、1g、2g）"}
+            return 400, {"error": f"非法的内存配额格式: {mem_limit_val}（示例：512m、1536m、2g）"}
         raw_cpu_lim = body.get("cpu_limit") if body.get("cpu_limit") is not None else os.environ.get("DSH_APP_CPU_LIMIT", "2")
         try:
             cpu_float = max(0.25, min(float(raw_cpu_lim), 32.0))
@@ -1374,7 +1464,7 @@ class Handler(BaseHTTPRequestHandler):
         vol_name = f"dsh-app-data-{svc}"
         app_volumes = {vol_name: {"bind": "/data", "mode": "rw"}}
         extra_fonts = os.environ.get("DSH_EXTRA_FONTS_DIR", "").strip().rstrip("/")
-        if extra_fonts and os.path.isdir(extra_fonts):
+        if extra_fonts:
             app_volumes[extra_fonts] = {"bind": "/opt/dsh-fonts", "mode": "ro"}
         app_bind_ip = os.environ.get("DSH_APP_PORT_BIND", "127.0.0.1").strip() or "127.0.0.1"
         default_open_api_url = (
@@ -1391,8 +1481,23 @@ class Handler(BaseHTTPRequestHandler):
             }
         )
 
+        bak_name = f"{cname}_bak"
+        renamed_old = False
+        stopped_old = False
         try:
-            old.remove(force=True)
+            try:
+                stale_bak = cli.containers.get(bak_name)
+                stale_bak.remove(force=True)
+            except Exception:
+                pass
+            if hasattr(old, "stop"):
+                try:
+                    old.stop(timeout=10)
+                    stopped_old = True
+                except Exception:
+                    pass
+            old.rename(bak_name)
+            renamed_old = True
             cli.containers.run(
                 img_ref,
                 name=cname,
@@ -1424,6 +1529,10 @@ class Handler(BaseHTTPRequestHandler):
                     "Config": {"max-size": "50m", "max-file": "3"},
                 },
             )
+            try:
+                old.remove(force=True)
+            except Exception:
+                pass
             print(f"[guardian] 已热更新托管应用配置: {cname} (mem={mem_limit_val}, cpu={cpu_float})", flush=True)
             return 200, {
                 "ok": True,
@@ -1434,7 +1543,23 @@ class Handler(BaseHTTPRequestHandler):
                 "cpu_limit": cpu_float,
             }
         except Exception as exc:
-            return 500, {"error": f"热更新托管应用容器失败: {exc}"}
+            try:
+                failed_new = cli.containers.get(cname)
+                if failed_new is not old:
+                    failed_new.remove(force=True)
+            except Exception:
+                pass
+            if renamed_old:
+                try:
+                    old.rename(cname)
+                except Exception as rb_rename_exc:
+                    print(f"[guardian] 回滚重命名托管应用 {cname} 失败: {rb_rename_exc}", flush=True)
+            if stopped_old and hasattr(old, "start"):
+                try:
+                    old.start()
+                except Exception as rb_start_exc:
+                    print(f"[guardian] 回滚拉起托管应用 {cname} 失败: {rb_start_exc}", flush=True)
+            return 500, {"error": f"热更新托管应用容器失败（已回滚旧容器）: {exc}"}
 
     def _remove_app(self, body: dict) -> tuple[int, dict]:
         svc = str(body.get("service_name") or "").strip().lower()
@@ -1474,7 +1599,7 @@ class Handler(BaseHTTPRequestHandler):
                     "started_at": _fmt_started_at(st.get("StartedAt")),
                     "version": str(labels.get("dsh.version") or ""),
                     "host_port": int(labels["dsh.host_port"]) if str(labels.get("dsh.host_port") or "").isdigit() else None,
-                    "mem_limit_mb": round(mem_bytes / (1024 * 1024)) if mem_bytes > 0 else 512,
+                    "mem_limit_mb": round(mem_bytes / (1024 * 1024)) if mem_bytes > 0 else 1536,
                     "cpu_limit": round(nano_cpus / 1_000_000_000, 2) if nano_cpus > 0 else 2.0,
                 }
         except Exception:
@@ -1483,12 +1608,60 @@ class Handler(BaseHTTPRequestHandler):
             _close_docker_client(cli)
         return {"apps": apps}
 
-    def _stats(self):
-        """并发采集全部 Worker 节点运行中用户实例容器的实时 CPU/内存/PIDs（/ops 监测用）。"""
+    def _stats(self, *, force_refresh: bool = False):
+        """并发采集全部 Worker 节点运行中用户实例容器的实时 CPU/内存/PIDs（含 8s 单飞 TTL 缓存与远程 Worker 内存聚合）。"""
+        try:
+            ttl_sec = max(0.0, float(os.environ.get("DSH_STATS_CACHE_TTL_SEC", "8") or 8))
+        except ValueError:
+            ttl_sec = 8.0
+
+        wait_evt = None
+        if not force_refresh and ttl_sec > 0:
+            now_m = time.monotonic()
+            with _STATS_CACHE_LOCK:
+                cached = _STATS_CACHE_STATE.get("data")
+                cached_ts = float(_STATS_CACHE_STATE.get("ts") or 0.0)
+                if cached is not None and (now_m - cached_ts) < ttl_sec:
+                    return dict(cached)
+                inflight = _STATS_CACHE_STATE.get("inflight")
+                if inflight is not None:
+                    wait_evt = inflight
+                else:
+                    my_evt = threading.Event()
+                    _STATS_CACHE_STATE["inflight"] = my_evt
+        else:
+            my_evt = None
+
+        if wait_evt is not None:
+            wait_evt.wait(timeout=15.0)
+            with _STATS_CACHE_LOCK:
+                cached = _STATS_CACHE_STATE.get("data")
+                if cached is not None:
+                    return dict(cached)
+            return self._collect_stats_uncached()
+
+        try:
+            result = self._collect_stats_uncached()
+            if ttl_sec > 0:
+                with _STATS_CACHE_LOCK:
+                    _STATS_CACHE_STATE["data"] = result
+                    _STATS_CACHE_STATE["ts"] = time.monotonic()
+            return dict(result)
+        finally:
+            if not force_refresh and ttl_sec > 0:
+                with _STATS_CACHE_LOCK:
+                    evt = _STATS_CACHE_STATE.get("inflight")
+                    _STATS_CACHE_STATE["inflight"] = None
+                    if evt is not None:
+                        evt.set()
+
+    def _collect_stats_uncached(self) -> dict:
         from concurrent.futures import ThreadPoolExecutor
 
+        remote_mode = bool(parse_worker_docker_hosts())
         worker_clients = _worker_docker_clients()
         targets = []
+        worker_mem_raw: dict[str, tuple[float, float | None]] = {}
         try:
             for node_label, cli in worker_clients:
                 try:
@@ -1501,6 +1674,24 @@ class Handler(BaseHTTPRequestHandler):
                         targets.append((name.removeprefix("dsh-web-"), c, node_label))
                 except Exception:
                     continue
+                if remote_mode:
+                    info_fn = getattr(cli, "info", None)
+                    if callable(info_fn):
+                        try:
+                            ninfo = info_fn() or {}
+                            if isinstance(ninfo, dict):
+                                raw_tot = ninfo.get("MemTotal") or 0
+                                raw_av = ninfo.get("MemAvailable") or ninfo.get("MemFree") or 0
+                                if isinstance(raw_tot, (int, float)) and raw_tot > 0:
+                                    tot_mb = float(raw_tot) / (1024.0 * 1024.0)
+                                    av_mb = (
+                                        float(raw_av) / (1024.0 * 1024.0)
+                                        if isinstance(raw_av, (int, float)) and raw_av > 0
+                                        else None
+                                    )
+                                    worker_mem_raw[node_label] = (tot_mb, av_mb)
+                        except Exception:
+                            pass
 
             def _one(item):
                 user, c, node_label = item
@@ -1543,11 +1734,42 @@ class Handler(BaseHTTPRequestHandler):
 
             out = {}
             if targets:
-                with ThreadPoolExecutor(max_workers=min(8, len(targets))) as ex:
+                with ThreadPoolExecutor(max_workers=min(24, len(targets))) as ex:
                     for user, val in ex.map(_one, targets):
                         if val:
                             out[user] = val
-            return {"stats": out, "host_memory": _host_memory_summary()}
+
+            if remote_mode and worker_mem_raw:
+                used_by_node: dict[str, float] = {}
+                for stat_val in out.values():
+                    nd = str(stat_val.get("node") or "")
+                    used_by_node[nd] = used_by_node.get(nd, 0.0) + float(stat_val.get("mem_mb") or 0.0)
+                agg_total_mb = 0.0
+                agg_avail_mb = 0.0
+                workers_mem_list: list[dict] = []
+                for nd_label, (tot_mb, av_mb) in worker_mem_raw.items():
+                    agg_total_mb += tot_mb
+                    est_av = av_mb if av_mb is not None else max(0.0, tot_mb - used_by_node.get(nd_label, 0.0))
+                    agg_avail_mb += est_av
+                    workers_mem_list.append(
+                        {
+                            "node": nd_label,
+                            "total_mb": round(tot_mb, 1),
+                            "available_mb": round(est_av, 1),
+                            "available_pct": round((est_av / tot_mb) * 100.0, 1) if tot_mb > 0 else 0.0,
+                        }
+                    )
+                host_mem = {
+                    "total_mb": round(agg_total_mb, 1),
+                    "available_mb": round(agg_avail_mb, 1),
+                    "available_pct": round((agg_avail_mb / agg_total_mb) * 100.0, 1) if agg_total_mb > 0 else 0.0,
+                    "scope": "workers",
+                    "workers": workers_mem_list,
+                }
+            else:
+                host_mem = _host_memory_summary()
+
+            return {"stats": out, "host_memory": host_mem}
         finally:
             for _, cli in worker_clients:
                 _close_docker_client(cli)
@@ -1563,6 +1785,8 @@ class Handler(BaseHTTPRequestHandler):
         )
 
 
+_STATS_CACHE_LOCK = threading.Lock()
+_STATS_CACHE_STATE: dict[str, object] = {"ts": 0.0, "data": None, "inflight": None}
 _prewarm_inflight: set[str] = set()
 _prewarm_lock = threading.Lock()
 

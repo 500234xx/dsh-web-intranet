@@ -7,6 +7,7 @@
 不变则数据不用迁移。详见 docs/deployment.md 的"换成门户登录"一节。
 """
 
+import asyncio
 import os
 from pathlib import Path
 import sys
@@ -52,10 +53,13 @@ class IntranetAuthenticator(NativeAuthenticator):
         if username:
             actor = username if isinstance(username, str) else getattr(username, "name", "")
             if actor and AUDIT_HOOK:
-                try:
-                    AUDIT_HOOK("login", actor)
-                except Exception:
-                    self.log.warning("登录审计失败", exc_info=True)
+                def _run_login_audit() -> None:
+                    try:
+                        AUDIT_HOOK("login", actor)
+                    except Exception:
+                        self.log.warning("登录审计失败", exc_info=True)
+
+                await asyncio.to_thread(_run_login_audit)
             if actor and handler is not None:
                 schedule_eager_login_spawn(handler, actor, delay_sec=0.05)
         return username

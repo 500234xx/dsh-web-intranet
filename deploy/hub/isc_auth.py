@@ -482,6 +482,12 @@ def _emit_login_audit(actor: str, logger=None) -> None:
                 logger.warning("登录审计失败", exc_info=True)
 
 
+async def _emit_login_audit_async(actor: str, logger=None) -> None:
+    """将登录审计卸载至线程池执行，确保即便外部注入阻塞型 AUDIT_HOOK 也绝不卡住 Tornado 事件循环。"""
+    if AUDIT_HOOK and actor:
+        await asyncio.to_thread(_emit_login_audit, actor, logger)
+
+
 def is_spawner_idle_for_eager_spawn(spawner) -> bool:
     """判断 JupyterHub 5 用户 Spawner 是否处于完全空闲态（严防与进行中的 spawn/stop 并发冲突）。"""
     if spawner is None:
@@ -709,7 +715,11 @@ class IscCallbackHandler(OAuthCallbackHandler):
                 httponly=True,
             )
         else:
-            self.clear_cookie(STATE_COOKIE_NAME)
+            cookie_path = getattr(getattr(self, "hub", None), "base_url", None)
+            if cookie_path:
+                self.clear_cookie(STATE_COOKIE_NAME, path=cookie_path)
+            else:
+                self.clear_cookie(STATE_COOKIE_NAME)
 
     def get_next_url(self, user=None):
         uname = getattr(user, "name", None) if user is not None else None
@@ -896,7 +906,7 @@ class IscAuthenticator(OAuthenticator):
             actor = str(result.get("name") or "")
         else:
             actor = str(getattr(result, "name", "") or "")
-        _emit_login_audit(actor, getattr(self, "log", None))
+        await _emit_login_audit_async(actor, getattr(self, "log", None))
         return result
 
     def build_access_tokens_request_params(self, handler, data=None):
@@ -1297,7 +1307,7 @@ class IscCasAuthenticator(_JHubAuthenticator):
         _enforce_platform_access(groups, enabled, platform_allowed, deny_reason)
 
         _clear_stale_platform_cookie(handler)
-        _emit_login_audit(username, getattr(self, "log", None))
+        await _emit_login_audit_async(username, getattr(self, "log", None))
         return {
             "name": username,
             "groups": groups,
@@ -1338,9 +1348,10 @@ class _DirectLoginRateLimiter:
             self._prune(self._user_fails[u], t)
             if len(self._user_fails[u]) >= self.max_failures:
                 return True
+        ip_limit = max(60, self.max_failures * 12)
         if ip and ip in self._ip_fails:
             self._prune(self._ip_fails[ip], t)
-            if len(self._ip_fails[ip]) >= self.max_failures * 3:
+            if len(self._ip_fails[ip]) >= ip_limit:
                 return True
         return False
 
@@ -1361,6 +1372,23 @@ class _DirectLoginRateLimiter:
         u = str(username or "").strip().lower()
         if u:
             self._user_fails.pop(u, None)
+
+
+def _extract_client_ip(handler) -> str:
+    """提取真实客户端来源 IP：ELB/反向代理透传 X-Forwarded-For 时取最左侧客户端 IP，否则回退 remote_ip。"""
+    if handler is None:
+        return ""
+    req = getattr(handler, "request", None)
+    if req is None:
+        return ""
+    headers = getattr(req, "headers", None)
+    if headers is not None and hasattr(headers, "get"):
+        xff = str(headers.get("X-Forwarded-For") or headers.get("x-forwarded-for") or "").strip()
+        if xff:
+            first_ip = xff.split(",", 1)[0].strip()
+            if first_ip:
+                return first_ip
+    return str(getattr(req, "remote_ip", "") or "").strip()
 
 
 class CasDirectLoginHandler(_JHubBaseHandler):
@@ -1473,10 +1501,7 @@ class IscCasDirectAuthenticator(_JHubAuthenticator):
         payload = data or {}
         username = str(payload.get("username") or "").strip()
         password = str(payload.get("password") or "")
-        client_ip = ""
-        if handler is not None:
-            req = getattr(handler, "request", None)
-            client_ip = str(getattr(req, "remote_ip", "") or "").strip()
+        client_ip = _extract_client_ip(handler)
 
         if not username or not password:
             raise web.HTTPError(400, "请输入 ISC 域账号与登录口令")
@@ -1507,7 +1532,7 @@ class IscCasDirectAuthenticator(_JHubAuthenticator):
         _enforce_platform_access(groups, enabled, platform_allowed, deny_reason)
 
         _clear_stale_platform_cookie(handler)
-        _emit_login_audit(resolved_user, getattr(self, "log", None))
+        await _emit_login_audit_async(resolved_user, getattr(self, "log", None))
         return {
             "name": resolved_user,
             "groups": groups,

@@ -49,6 +49,7 @@ CACHE_MAX_ENTRIES = max(0, int(os.environ.get("DSH_DOC_CACHE_MAX_ENTRIES", "64")
 CACHE_MAX_BYTES = max(1024 * 1024, int(os.environ.get("DSH_DOC_CACHE_MAX_BYTES", str(256 * 1024 * 1024))))
 CACHE_MAX_ITEM_BYTES = max(1024 * 1024, int(os.environ.get("DSH_DOC_CACHE_MAX_ITEM_BYTES", str(32 * 1024 * 1024))))
 TMP_ORPHAN_AGE_SEC = max(60.0, float(os.environ.get("DSH_DOC_TMP_MAX_AGE_SEC", "3600") or 3600))
+MAX_RENDER_PAGES = max(1, int(os.environ.get("DSH_DOC_MAX_RENDER_PAGES", "60") or 60))
 
 
 def _resolve_java_xmx() -> str:
@@ -64,8 +65,39 @@ _SEMAPHORE = asyncio.Semaphore(MAX_CONCURRENCY)
 _INFLIGHT = 0
 _OPTIONAL_FILE = File(default=None)
 _CACHE_LOCK = threading.Lock()
+_FONT_HOME_LOCK = threading.Lock()
 _RESULT_CACHE: OrderedDict[tuple, tuple[object, int]] = OrderedDict()
 _CACHE_TOTAL_BYTES = 0
+
+
+def _effective_max_render_pages() -> int:
+    raw = os.environ.get("DSH_DOC_MAX_RENDER_PAGES")
+    if raw is not None and str(raw).strip() != "":
+        try:
+            return max(1, int(str(raw).strip()))
+        except ValueError:
+            return MAX_RENDER_PAGES
+    return MAX_RENDER_PAGES
+
+
+def _parse_int_param(raw, default: int, name: str) -> int:
+    if raw is None or (isinstance(raw, str) and raw.strip() == ""):
+        return default
+    if isinstance(raw, bool):
+        raise ValueError(f"参数 {name} 必须为有效整数")
+    try:
+        return int(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"参数 {name} 必须为有效整数") from exc
+
+
+def _check_render_page_cap(selected: list[int], total_pages: int) -> None:
+    cap = _effective_max_render_pages()
+    if len(selected) > cap:
+        raise ValueError(
+            f"单次最多渲染 {cap} 页（当前请求 {len(selected)} 页 / 共 {total_pages} 页），"
+            f"请通过 pages 参数分段指定页码（如 1-{cap}）"
+        )
 
 
 def _effective_cache_max_entries() -> int:
@@ -407,14 +439,27 @@ def _prepare_ofdrw_font_home() -> str | None:
         return None
     home_dir = Path(tempfile.gettempdir()) / "dsh-ofdrw-font-home"
     dot_fonts = home_dir / ".fonts"
-    dot_fonts.mkdir(parents=True, exist_ok=True)
-    for f in font_files:
-        dest = dot_fonts / f.name
-        if not dest.exists():
+    with _FONT_HOME_LOCK:
+        dot_fonts.mkdir(parents=True, exist_ok=True)
+        for f in font_files:
+            dest = dot_fonts / f.name
+            if dest.exists():
+                continue
             try:
                 os.link(f, dest)
+            except FileExistsError:
+                continue
             except OSError:
-                shutil.copy2(f, dest)
+                tmp_dest = dot_fonts / f".{f.name}.{os.getpid()}.{threading.get_ident()}.tmp"
+                try:
+                    shutil.copy2(f, tmp_dest)
+                    os.replace(tmp_dest, dest)
+                finally:
+                    if tmp_dest.exists():
+                        try:
+                            tmp_dest.unlink()
+                        except OSError:
+                            pass
     return str(home_dir)
 
 
@@ -794,12 +839,12 @@ def _run_bounded_cmd(
     )
     chunks: list[bytes] = []
     total = 0
+    sel = None
     try:
         assert proc.stdout is not None
         assert proc.stderr is not None
         # 在独立线程外使用 communicate 会一次性缓冲超大输出；这里使用 selector / 分块限额读取
         import selectors
-        import time
 
         deadline = time.monotonic() + timeout_sec
         sel = selectors.DefaultSelector()
@@ -831,20 +876,37 @@ def _run_bounded_cmd(
                     if err_len < 32768:
                         err_chunks.append(data)
                         err_len += len(data)
-        sel.close()
         rc = proc.wait(timeout=5)
         if rc != 0:
             err_msg = b"".join(err_chunks).decode("utf-8", errors="replace").strip()[-1200:]
             out_msg = b"".join(chunks).decode("utf-8", errors="replace").strip()[-600:]
             raise RuntimeError(f"命令执行失败（退出码 {rc}）：{err_msg or out_msg or args[0]}")
         return b"".join(chunks)
-    except Exception:
+    except BaseException:
         try:
             os.killpg(proc.pid, signal.SIGKILL)
         except Exception:
-            proc.kill()
-        proc.wait()
+            try:
+                proc.kill()
+            except Exception:
+                pass
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            pass
         raise
+    finally:
+        if sel is not None:
+            try:
+                sel.close()
+            except Exception:
+                pass
+        for pipe in (proc.stdout, proc.stderr):
+            if pipe is not None:
+                try:
+                    pipe.close()
+                except Exception:
+                    pass
 
 
 def _soffice_convert(src_path: Path, target_fmt: str, work_dir: Path) -> Path:
@@ -902,6 +964,7 @@ def _render_pdf_pages_png(pdf_bytes: bytes, dpi: int, pages_spec: str, work_dir:
             if total_pages < 1:
                 raise ValueError("PDF 文件不包含任何有效页面")
             selected = _parse_page_selection(pages_spec, total_pages)
+            _check_render_page_cap(selected, total_pages)
             pages_out: list[dict] = []
             for pno in selected:
                 pix = doc.load_page(pno - 1).get_pixmap(dpi=dpi, alpha=False)
@@ -930,6 +993,7 @@ def _render_pdf_pages_png(pdf_bytes: bytes, dpi: int, pages_spec: str, work_dir:
         if total_pages < 1:
             raise ValueError("PDF 文件不包含任何有效页面")
         selected = _parse_page_selection(pages_spec, total_pages)
+        _check_render_page_cap(selected, total_pages)
         pdftoppm = shutil.which("pdftoppm")
         if pdftoppm:
             pdf_file = work_dir / "render_in.pdf"
@@ -1310,7 +1374,7 @@ async def _read_input_payload(
         b64 = str(body.get("content_base64") or "").strip()
         if not b64:
             raise ValueError("缺少必填字段 content_base64")
-        raw = base64.b64decode(b64, validate=False)
+        raw = await asyncio.to_thread(base64.b64decode, b64, validate=False)
         if len(raw) > MAX_FILE_BYTES:
             raise OverflowError(f"文件体积超过单次处理上限（{MAX_FILE_MB} MB）")
         return fname, raw, body
@@ -1392,12 +1456,37 @@ def _format_convert_file_response(fname: str, fmt: str, mode: str, out_bytes: by
     )
 
 
+def _build_ofd_png_pages(bundle: dict, pages_val: str) -> tuple[int, list[dict]]:
+    total_pages = int(bundle["page_count"])
+    selected = _parse_page_selection(pages_val, total_pages)
+    _check_render_page_cap(selected, total_pages)
+    by_pno = {p["page"]: p for p in bundle["pages"]}
+    from PIL import Image
+
+    page_items = []
+    for pno in selected:
+        png_raw = by_pno[pno]["png_bytes"]
+        with Image.open(io.BytesIO(png_raw)) as im:
+            pw, ph = im.size
+        page_items.append(
+            {
+                "page": pno,
+                "width": pw,
+                "height": ph,
+                "mime": "image/png",
+                "size_bytes": len(png_raw),
+                "content_base64": base64.b64encode(png_raw).decode("ascii"),
+            }
+        )
+    return total_pages, page_items
+
+
 @app.post("/v1/convert")
 async def v1_convert(
     request: Request,
     file: UploadFile | None = _OPTIONAL_FILE,
     target_format: str = Form(default="pdf"),
-    dpi: int = Form(default=150),
+    dpi: str = Form(default="150"),
     pages: str = Form(default=""),
     response_mode: str = Form(default=""),
 ):
@@ -1413,7 +1502,11 @@ async def v1_convert(
         return JSONResponse({"error": str(exc)}, status_code=400)
 
     fmt = str(jbody.get("target_format") or target_format or "pdf").strip().lower().lstrip(".")
-    dpi_val = int(jbody.get("dpi") or dpi or 150)
+    raw_dpi = jbody.get("dpi") if ("dpi" in jbody and jbody.get("dpi") is not None) else dpi
+    try:
+        dpi_val = _parse_int_param(raw_dpi, 150, "dpi")
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
     pages_val = str(jbody.get("pages") if "pages" in jbody else pages or "").strip()
     mode = str(jbody.get("response_mode") or response_mode or ("json" if jbody else "binary")).strip().lower()
     if fmt not in CONVERT_TARGETS:
@@ -1425,57 +1518,38 @@ async def v1_convert(
         return JSONResponse({"error": "上传文件内容为空"}, status_code=400)
 
     src_ext = Path(fname).suffix.lower()
-    content_sha = hashlib.sha256(raw_bytes).hexdigest()
+    content_sha = await asyncio.to_thread(lambda b: hashlib.sha256(b).hexdigest(), raw_bytes)
     if fmt == "png_pages":
-        cache_key = ("convert_png_pages", content_sha, src_ext, dpi_val, pages_val)
+        cache_key = ("convert_png_pages", content_sha, src_ext, dpi_val, pages_val, _effective_max_render_pages())
         cached_png = _cache_get(cache_key)
         if cached_png is not None:
             total_pages, page_items = cached_png
-            return _format_png_pages_response(fname, mode, total_pages, page_items)
+            return await asyncio.to_thread(_format_png_pages_response, fname, mode, total_pages, page_items)
     else:
         cache_key = ("convert_file", content_sha, src_ext, fmt, pages_val)
         cached_file = _cache_get(cache_key)
         if cached_file is not None:
             out_bytes, mime = cached_file
-            return _format_convert_file_response(fname, fmt, mode, out_bytes, mime)
+            return await asyncio.to_thread(_format_convert_file_response, fname, fmt, mode, out_bytes, mime)
 
     if not await _acquire_doc_slot():
         return _busy_response()
     try:
-        _INFLIGHT += 1
-        tmp_dir = Path(tempfile.mkdtemp(prefix="dsh-docsvc-conv-"))
+        tmp_dir = Path(await asyncio.to_thread(tempfile.mkdtemp, prefix="dsh-docsvc-conv-"))
         try:
+            _INFLIGHT += 1
             if fmt == "png_pages":
                 if src_ext == ".ofd":
                     bundle = await asyncio.to_thread(_render_ofd_bundle, raw_bytes, tmp_dir, 200)
-                    total_pages = int(bundle["page_count"])
-                    selected = _parse_page_selection(pages_val, total_pages)
-                    by_pno = {p["page"]: p for p in bundle["pages"]}
-                    from PIL import Image
-
-                    page_items = []
-                    for pno in selected:
-                        png_raw = by_pno[pno]["png_bytes"]
-                        with Image.open(io.BytesIO(png_raw)) as im:
-                            pw, ph = im.size
-                        page_items.append(
-                            {
-                                "page": pno,
-                                "width": pw,
-                                "height": ph,
-                                "mime": "image/png",
-                                "size_bytes": len(png_raw),
-                                "content_base64": base64.b64encode(png_raw).decode("ascii"),
-                            }
-                        )
+                    total_pages, page_items = await asyncio.to_thread(_build_ofd_png_pages, bundle, pages_val)
                 else:
                     if src_ext == ".pdf":
                         pdf_bytes = raw_bytes
                     elif src_ext in DIRECT_SOFFICE_EXTS:
                         src_file = tmp_dir / fname
-                        src_file.write_bytes(raw_bytes)
+                        await asyncio.to_thread(src_file.write_bytes, raw_bytes)
                         pdf_path = await asyncio.to_thread(_soffice_convert, src_file, "pdf", tmp_dir)
-                        pdf_bytes = pdf_path.read_bytes()
+                        pdf_bytes = await asyncio.to_thread(pdf_path.read_bytes)
                     else:
                         return JSONResponse({"error": f"不支持将该后缀渲染为页面图像：{src_ext or '(无后缀)'}"}, status_code=400)
                     total_pages, page_items = await asyncio.to_thread(
@@ -1483,7 +1557,7 @@ async def v1_convert(
                     )
                 approx_sz = sum(len(str(it.get("content_base64") or "")) for it in page_items) + 256
                 _cache_put(cache_key, (total_pages, [dict(it) for it in page_items]), approx_sz)
-                return _format_png_pages_response(fname, mode, total_pages, page_items)
+                return await asyncio.to_thread(_format_png_pages_response, fname, mode, total_pages, page_items)
 
             if src_ext == ".ofd":
                 if fmt != "pdf":
@@ -1497,13 +1571,13 @@ async def v1_convert(
                 out_bytes = raw_bytes
             else:
                 src_file = tmp_dir / fname
-                src_file.write_bytes(raw_bytes)
+                await asyncio.to_thread(src_file.write_bytes, raw_bytes)
                 out_path = await asyncio.to_thread(_soffice_convert, src_file, fmt, tmp_dir)
-                out_bytes = out_path.read_bytes()
+                out_bytes = await asyncio.to_thread(out_path.read_bytes)
 
             mime = MIME_MAP.get(fmt, "application/octet-stream")
             _cache_put(cache_key, (out_bytes, mime), len(out_bytes) + 64)
-            return _format_convert_file_response(fname, fmt, mode, out_bytes, mime)
+            return await asyncio.to_thread(_format_convert_file_response, fname, fmt, mode, out_bytes, mime)
         except ValueError as exc:
             return JSONResponse({"error": str(exc)}, status_code=422)
         except TimeoutError as exc:
@@ -1515,8 +1589,8 @@ async def v1_convert(
         except Exception as exc:
             return JSONResponse({"error": f"文档转换失败：{exc}"}, status_code=422)
         finally:
-            _INFLIGHT -= 1
-            shutil.rmtree(tmp_dir, ignore_errors=True)
+            _INFLIGHT = max(0, _INFLIGHT - 1)
+            await asyncio.to_thread(shutil.rmtree, tmp_dir, ignore_errors=True)
     finally:
         _SEMAPHORE.release()
 
@@ -1526,7 +1600,7 @@ async def v1_extract(
     request: Request,
     file: UploadFile | None = _OPTIONAL_FILE,
     include_chunks: bool = Form(default=True),
-    max_pages: int = Form(default=500),
+    max_pages: str = Form(default="500"),
 ):
     global _INFLIGHT
     auth_err = _check_internal_token(request)
@@ -1540,9 +1614,14 @@ async def v1_extract(
         return JSONResponse({"error": str(exc)}, status_code=400)
 
     inc_chunks = bool(jbody.get("include_chunks", include_chunks))
-    max_pg = max(1, min(2000, int(jbody.get("max_pages") or max_pages or 500)))
+    raw_max_pg = jbody.get("max_pages") if ("max_pages" in jbody and jbody.get("max_pages") is not None) else max_pages
+    try:
+        max_pg = max(1, min(2000, _parse_int_param(raw_max_pg, 500, "max_pages")))
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
     src_ext = Path(fname).suffix.lower()
-    cache_key = ("extract", hashlib.sha256(raw_bytes).hexdigest(), src_ext, max_pg, inc_chunks)
+    content_sha = await asyncio.to_thread(lambda b: hashlib.sha256(b).hexdigest(), raw_bytes)
+    cache_key = ("extract", content_sha, src_ext, max_pg, inc_chunks)
     cached_ext = _cache_get(cache_key)
     if cached_ext is not None:
         return {"ok": True, "filename": fname, **cached_ext}
@@ -1550,9 +1629,9 @@ async def v1_extract(
     if not await _acquire_doc_slot():
         return _busy_response()
     try:
-        _INFLIGHT += 1
-        tmp_dir = Path(tempfile.mkdtemp(prefix="dsh-docsvc-ext-"))
+        tmp_dir = Path(await asyncio.to_thread(tempfile.mkdtemp, prefix="dsh-docsvc-ext-"))
         try:
+            _INFLIGHT += 1
             res = await asyncio.to_thread(_extract_structured, fname, raw_bytes, tmp_dir, max_pg)
             payload_core = {
                 "page_count": res["page_count"],
@@ -1560,7 +1639,7 @@ async def v1_extract(
                 "tables": res["tables"],
             }
             if inc_chunks:
-                payload_core["chunks"] = _split_chunks(res["markdown"])
+                payload_core["chunks"] = await asyncio.to_thread(_split_chunks, res["markdown"])
             approx_sz = len(str(payload_core["markdown"]).encode("utf-8")) + len(str(payload_core["tables"]).encode("utf-8")) + 256
             _cache_put(cache_key, payload_core, approx_sz)
             return {
@@ -1577,8 +1656,8 @@ async def v1_extract(
         except Exception as exc:
             return JSONResponse({"error": f"文档结构化提取失败：{exc}"}, status_code=422)
         finally:
-            _INFLIGHT -= 1
-            shutil.rmtree(tmp_dir, ignore_errors=True)
+            _INFLIGHT = max(0, _INFLIGHT - 1)
+            await asyncio.to_thread(shutil.rmtree, tmp_dir, ignore_errors=True)
     finally:
         _SEMAPHORE.release()
 
@@ -1602,11 +1681,11 @@ async def v1_archive_list(
     if not await _acquire_doc_slot():
         return _busy_response()
     try:
-        _INFLIGHT += 1
-        tmp_dir = Path(tempfile.mkdtemp(prefix="dsh-docsvc-arclist-"))
+        tmp_dir = Path(await asyncio.to_thread(tempfile.mkdtemp, prefix="dsh-docsvc-arclist-"))
         try:
+            _INFLIGHT += 1
             arc_file = tmp_dir / fname
-            arc_file.write_bytes(raw_bytes)
+            await asyncio.to_thread(arc_file.write_bytes, raw_bytes)
             members = await asyncio.to_thread(_list_archive_members, arc_file, tmp_dir)
             return {
                 "ok": True,
@@ -1621,8 +1700,8 @@ async def v1_archive_list(
         except Exception as exc:
             return JSONResponse({"error": f"归档列表读取失败：{exc}"}, status_code=422)
         finally:
-            _INFLIGHT -= 1
-            shutil.rmtree(tmp_dir, ignore_errors=True)
+            _INFLIGHT = max(0, _INFLIGHT - 1)
+            await asyncio.to_thread(shutil.rmtree, tmp_dir, ignore_errors=True)
     finally:
         _SEMAPHORE.release()
 
@@ -1655,20 +1734,21 @@ async def v1_archive_extract(
     if not await _acquire_doc_slot():
         return _busy_response()
     try:
-        _INFLIGHT += 1
-        tmp_dir = Path(tempfile.mkdtemp(prefix="dsh-docsvc-arcext-"))
+        tmp_dir = Path(await asyncio.to_thread(tempfile.mkdtemp, prefix="dsh-docsvc-arcext-"))
         try:
+            _INFLIGHT += 1
             arc_file = tmp_dir / fname
-            arc_file.write_bytes(raw_bytes)
+            await asyncio.to_thread(arc_file.write_bytes, raw_bytes)
             extracted = await asyncio.to_thread(_extract_archive_member, arc_file, safe_member, tmp_dir)
             base_name = os.path.basename(safe_member)
             if mode == "json":
+                b64_out = await asyncio.to_thread(lambda b: base64.b64encode(b).decode("ascii"), extracted)
                 return {
                     "ok": True,
                     "archive": fname,
                     "member": safe_member,
                     "size_bytes": len(extracted),
-                    "content_base64": base64.b64encode(extracted).decode("ascii"),
+                    "content_base64": b64_out,
                 }
             quoted = urllib.parse.quote(base_name)
             return Response(
@@ -1687,7 +1767,7 @@ async def v1_archive_extract(
         except Exception as exc:
             return JSONResponse({"error": f"归档成员提取失败：{exc}"}, status_code=422)
         finally:
-            _INFLIGHT -= 1
-            shutil.rmtree(tmp_dir, ignore_errors=True)
+            _INFLIGHT = max(0, _INFLIGHT - 1)
+            await asyncio.to_thread(shutil.rmtree, tmp_dir, ignore_errors=True)
     finally:
         _SEMAPHORE.release()

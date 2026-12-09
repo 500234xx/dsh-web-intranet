@@ -4097,7 +4097,7 @@ console.log(JSON.stringify({{ e1, e2 }}));
     assert 'AutomationKeyStore.allows_subject(matched_key, target_uname)' in main_src
     assert 'matched_key.get("_rate_limited_reason")' in main_src
     assert "if not inspector and (is_service_caller or is_owner_instance_caller):" in main_src
-    assert "if len(_INSPECT_AUDIT_THROTTLE) > 1024:" in main_src
+    assert "_prune_bounded_cache(" in main_src and "max_entries=1024" in main_src
 
     start_sh = (REPO_ROOT / "deploy/instance/start.sh").read_text("utf-8")
     assert 'if str(r.get("rule_type") or "allow").strip().lower() != "allow":' in start_sh

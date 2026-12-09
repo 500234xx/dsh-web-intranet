@@ -168,7 +168,9 @@ needs_image() {
   return 1
 }
 
-if needs_image "${INSTANCE_IMAGE}"; then
+if [ "${SKIP_BUILD:-0}" = "1" ]; then
+  echo "==> [0/5] 已设置 SKIP_BUILD=1，跳过前端插件编译"
+elif needs_image "${INSTANCE_IMAGE}"; then
   echo "==> [0/5] 编译前端青衡组件库与内置工作台插件"
   node "${SCRIPT_DIR}/instance/ui-kit/build.mjs"
   node "${SCRIPT_DIR}/instance/plugins/build.mjs"
@@ -318,9 +320,12 @@ for yml_path in sorted(stacks.glob('*/compose.yml')):
         if svc_name == 'market-sync':
             svc.pop('depends_on', None)
         # 跨节点 control / core 包不含本地 doc-service 镜像（文档转换由节点 2 双副本池承接），
-        # 将本地 doc-service 归入可选 profile，避免节点 1 执行 dshctl.sh up core 时报错或空耗内存。
+        # 将本地 doc-service 归入可选 profile，并将联调模拟 mock-isc 归入 dev-mock profile，
+        # 避免节点 1 执行 dshctl.sh up core 时报错或拉起不必要的模拟认证容器。
         if svc_name == 'doc-service' and cur_role in ('control', 'core'):
             svc['profiles'] = ['local-doc']
+        if svc_name == 'mock-isc' and cur_role in ('control', 'core'):
+            svc['profiles'] = ['dev-mock']
         env = svc.get('environment')
         if isinstance(env, dict):
             env.setdefault('TZ', 'Asia/Shanghai')
@@ -333,6 +338,20 @@ for yml_path in sorted(stacks.glob('*/compose.yml')):
         nets['egress']['name'] = '${DSH_EGRESS_NETWORK:-dsh-web-egress}'
     yml_path.write_text(
         yaml.safe_dump(data, allow_unicode=True, sort_keys=False),
+        encoding='utf-8',
+        newline='\n',
+    )
+
+deps_yml = stacks / 'single-host-deps.yml'
+if cur_role in ('control', 'core') and deps_yml.is_file():
+    deps_data = yaml.safe_load(deps_yml.read_text(encoding='utf-8')) or {}
+    pf_deps = ((deps_data.get('services') or {}).get('platform') or {}).get('depends_on')
+    if isinstance(pf_deps, dict):
+        pf_deps.pop('doc-service', None)
+    elif isinstance(pf_deps, list):
+        deps_data['services']['platform']['depends_on'] = [x for x in pf_deps if x != 'doc-service']
+    deps_yml.write_text(
+        yaml.safe_dump(deps_data, allow_unicode=True, sort_keys=False),
         encoding='utf-8',
         newline='\n',
     )

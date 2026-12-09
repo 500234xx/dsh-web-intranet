@@ -836,6 +836,15 @@ export async function renderModels(view, toolsEl, opts = {}) {
     const enabled = Boolean(view.querySelector('input[name="auto_thinking_upgrade"]')?.checked);
     const srcTiers = Array.from(view.querySelectorAll('[data-router-src]:checked')).map((cb) => cb.getAttribute('data-router-src'));
     const prevMode = s1Router.provider_mode === 'pool_node' ? 'pool_node' : 'open_service';
+    const rawThreshold = String(view.querySelector('#router-threshold-inp')?.value ?? '').trim();
+    const parsedThreshold = rawThreshold === '' ? Number.NaN : Number(rawThreshold);
+    if (!Number.isFinite(parsedThreshold) || parsedThreshold < 0 || parsedThreshold > 1) {
+      toast('升档阈值必须为 0 至 1 之间的有效数值（如 0.5）', 'warn');
+      return null;
+    }
+    const rawTimeout = String(view.querySelector('#router-timeout-inp')?.value ?? '').trim();
+    const parsedTimeout = rawTimeout === '' ? 250 : Number(rawTimeout);
+    const safeTimeout = Number.isFinite(parsedTimeout) ? Math.max(50, Math.min(5000, parsedTimeout)) : 250;
     return {
       enabled,
       provider_mode: prevMode,
@@ -843,8 +852,8 @@ export async function renderModels(view, toolsEl, opts = {}) {
       bound_pool_node: prevMode === 'pool_node' ? String(s1Router.bound_pool_node || '') : '',
       source_tiers: srcTiers.length ? srcTiers : [defaultChatModel],
       target_tier: String(view.querySelector('#router-target-tier')?.value || 'dsh-default').trim(),
-      threshold: Math.max(0, Math.min(1, Number(view.querySelector('#router-threshold-inp')?.value ?? 0.5))),
-      timeout_ms: Math.max(50, Math.min(5000, Number(view.querySelector('#router-timeout-inp')?.value ?? 250))),
+      threshold: parsedThreshold,
+      timeout_ms: safeTimeout,
       rule_prompt: String(view.querySelector('#router-rule-inp')?.value || '').trim(),
     };
   };
@@ -863,10 +872,11 @@ export async function renderModels(view, toolsEl, opts = {}) {
       toast('请先输入一条测试问题再试跑路由', 'warn');
       return;
     }
+    const routerDraft = readRouterDraftFromDom();
+    if (!routerDraft) return;
     const btn = ev.currentTarget;
     btn.disabled = true;
     btn.textContent = '判定中…';
-    const routerDraft = readRouterDraftFromDom();
     const r = await api('/admin/model-router/test', {
       method: 'POST',
       body: {
@@ -900,6 +910,7 @@ export async function renderModels(view, toolsEl, opts = {}) {
       return;
     }
     const routerCfg = readRouterDraftFromDom();
+    if (!routerCfg) return;
     if (routerCfg.enabled && routerCfg.provider_mode !== 'pool_node' && !decUrls.length) {
       toast('请先点击「配置 Jev 引擎」填入 /v1/systemone 实例地址', 'warn');
       return;

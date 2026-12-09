@@ -12,6 +12,7 @@ import sys
 import tempfile
 import threading
 import time
+from typing import Any
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -339,14 +340,16 @@ c.JupyterHub.oauth_token_expires_in = max(IDLE_TIMEOUT * 2, 57600)
 c.JupyterHub.implicit_spawn_seconds = 4
 
 def parse_worker_docker_hosts(raw_hosts: str = "", single_host: str = "") -> list[str]:
-    """解析单节点 DSH_DOCKER_HOST 或多节点池 DSH_DOCKER_HOSTS（逗号分隔，去重保序）。"""
+    """解析多节点池 DSH_DOCKER_HOSTS（非空时为主权威源，逗号分隔、去尾斜杠去重保序），为空时回退 DSH_DOCKER_HOST。"""
     merged: list[str] = []
     for chunk in (raw_hosts or "").split(","):
-        val = chunk.strip()
+        val = chunk.strip().rstrip("/")
         if val and val not in merged:
             merged.append(val)
-    single = (single_host or "").strip()
-    if single and single not in merged:
+    if merged:
+        return merged
+    single = (single_host or "").strip().rstrip("/")
+    if single:
         merged.append(single)
     return merged
 
@@ -387,9 +390,10 @@ c.JupyterHub.services = [
             "DSH_EXTRA_FONTS_DIR": os.environ.get("DSH_EXTRA_FONTS_DIR", ""),
             "DSH_EGRESS_PROXY_URL": os.environ.get("DSH_EGRESS_PROXY_URL", "http://egress-proxy:3128"),
             "DSH_APP_CPU_LIMIT": os.environ.get("DSH_APP_CPU_LIMIT", "2"),
-            "DSH_APP_MEM_LIMIT": os.environ.get("DSH_APP_MEM_LIMIT", "512m"),
+            "DSH_APP_MEM_LIMIT": os.environ.get("DSH_APP_MEM_LIMIT", "1536m"),
             "DSH_APP_OPEN_API_URL": os.environ.get("DSH_APP_OPEN_API_URL", "http://platform:8000/api/open/v1"),
             "DSH_PLATFORM_URL": PLATFORM_INTERNAL_URL,
+            "DSH_DOC_DOCKER_HOST": os.environ.get("DSH_DOC_DOCKER_HOST", "").strip(),
             "DSH_PREWARM_ENABLED": os.environ.get("DSH_PREWARM_ENABLED", "1"),
             "DSH_PREWARM_AUTO": os.environ.get("DSH_PREWARM_AUTO", os.environ.get("DSH_PREWARM_ENABLED", "1")),
             "DSH_PREWARM_INITIAL_DELAY_SEC": os.environ.get("DSH_PREWARM_INITIAL_DELAY_SEC", "8"),
@@ -644,6 +648,110 @@ USER_DATA_ROOT = os.environ.get("DSH_USER_DATA_ROOT", "").strip().rstrip("/")
 EXTRA_FONTS_DIR = os.environ.get("DSH_EXTRA_FONTS_DIR", "").strip().rstrip("/")
 
 
+_WORKER_CLIENT_POOL_LOCK = threading.Lock()
+_WORKER_CLIENT_POOL: dict[str, Any] = {}
+
+
+def _get_pooled_worker_client(worker_url: str) -> Any:
+    """按 Worker URL 维护线程安全的独立 APIClient 池，彻底规避 DockerSpawner.client 类级单例串台。"""
+    clean_url = (worker_url or "").strip().rstrip("/")
+    with _WORKER_CLIENT_POOL_LOCK:
+        cli = _WORKER_CLIENT_POOL.get(clean_url)
+        if cli is None:
+            try:
+                timeout_sec = max(5, int(os.environ.get("DSH_DOCKER_CLIENT_TIMEOUT", "30") or 30))
+            except ValueError:
+                timeout_sec = 30
+            try:
+                cli = _docker_sdk.APIClient(base_url=clean_url, timeout=timeout_sec)
+            except TypeError:
+                cli = _docker_sdk.APIClient(base_url=clean_url)
+            _WORKER_CLIENT_POOL[clean_url] = cli
+        return cli
+
+
+def _locate_existing_worker_sync(
+    username: str,
+    worker_hosts: list[str],
+    preferred_url: str = "",
+) -> str:
+    """只读探测用户既有容器所在 Worker（优先运行态；严禁写入 30s 在途调度预留，供 poll/stop 安全复用）。"""
+    if not worker_hosts:
+        return ""
+    if len(worker_hosts) == 1:
+        return worker_hosts[0]
+    cname = f"dsh-web-{username}"
+    fallback_host = ""
+    ordered = list(worker_hosts)
+    if preferred_url and preferred_url in ordered:
+        ordered.remove(preferred_url)
+        ordered.insert(0, preferred_url)
+    for host_url in ordered:
+        cli = None
+        try:
+            cli = _docker_sdk.APIClient(base_url=host_url, timeout=4)
+            for item in cli.containers(all=True):
+                names = [(n or "").lstrip("/") for n in (item.get("Names") or [])]
+                if cname not in names:
+                    continue
+                if item.get("State") == "running":
+                    return host_url
+                if not fallback_host:
+                    fallback_host = host_url
+        except Exception:
+            continue
+        finally:
+            if cli is not None and hasattr(cli, "close"):
+                try:
+                    cli.close()
+                except Exception:
+                    pass
+    return fallback_host
+
+
+def _cleanup_stale_containers_on_other_workers(
+    username: str,
+    target_worker_url: str,
+    worker_hosts: list[str],
+    logger=None,
+) -> int:
+    """共享 NFS 模式下在目标 Worker 创建新容器前，顺手清理其他 Worker 上同用户的非运行态残留容器。"""
+    if not target_worker_url or len(worker_hosts) <= 1:
+        return 0
+    cname = f"dsh-web-{username}"
+    removed = 0
+    for host_url in worker_hosts:
+        if host_url == target_worker_url:
+            continue
+        cli = None
+        try:
+            cli = _docker_sdk.APIClient(base_url=host_url, timeout=4)
+            for item in cli.containers(all=True):
+                names = [(n or "").lstrip("/") for n in (item.get("Names") or [])]
+                if cname in names and item.get("State") != "running":
+                    cid = item.get("Id") or cname
+                    cli.remove_container(cid, force=True)
+                    removed += 1
+        except Exception as exc:
+            if logger is not None:
+                logger.debug("[hub] 清理其他 Worker(%s) 残留容器 %s 跳过: %s", host_url, cname, exc)
+        finally:
+            if cli is not None and hasattr(cli, "close"):
+                try:
+                    cli.close()
+                except Exception:
+                    pass
+    return removed
+
+
+_WORKER_INFLIGHT_LOCK = threading.Lock()
+_WORKER_INFLIGHT_ASSIGNMENTS: dict[str, tuple[str, float]] = {}
+try:
+    _WORKER_RESERVATION_TTL_SEC = max(5.0, float(os.environ.get("DSH_WORKER_RESERVATION_TTL_SEC", "30") or 30))
+except ValueError:
+    _WORKER_RESERVATION_TTL_SEC = 30.0
+
+
 def select_worker_node_for_user(
     username: str,
     worker_hosts: list[str],
@@ -656,7 +764,8 @@ def select_worker_node_for_user(
 
     - 共享存储模式（配置了 DSH_USER_DATA_ROOT / shared_storage=True）：
       仅在目标容器已运行（State=running）时保持原地亲和；跳过本机数据卷粘滞，
-      按 (running_users, -free_mem_mb_bucket, idx) 将新建/重建实例均衡调度至全部 Worker。
+      叠加短时在途预留计数（防止并发预热/登录风暴瞬间全挤向同一节点），
+      按 (running_users + inflight_users, -free_mem_mb_bucket, idx) 均衡调度至全部 Worker。
     - 本机卷模式（shared_storage=False）：
       沿用「既有容器亲和 -> 既有本机数据卷亲和 -> 最少运行实例」保护用户本地数据。
     """
@@ -667,6 +776,25 @@ def select_worker_node_for_user(
 
     import logging as _logging
     import os as _os
+    import threading as _threading
+    import time as _time
+
+    inflight_lock = globals().get("_WORKER_INFLIGHT_LOCK")
+    if inflight_lock is None:
+        inflight_lock = _threading.Lock()
+        globals()["_WORKER_INFLIGHT_LOCK"] = inflight_lock
+    inflight_map = globals().get("_WORKER_INFLIGHT_ASSIGNMENTS")
+    if inflight_map is None:
+        inflight_map = {}
+        globals()["_WORKER_INFLIGHT_ASSIGNMENTS"] = inflight_map
+    try:
+        reservation_ttl = float(
+            globals().get("_WORKER_RESERVATION_TTL_SEC")
+            or _os.environ.get("DSH_WORKER_RESERVATION_TTL_SEC", "30")
+            or 30
+        )
+    except (TypeError, ValueError):
+        reservation_ttl = 30.0
 
     log = logger or _logging.getLogger("JupyterHub")
     if shared_storage is None:
@@ -678,9 +806,20 @@ def select_worker_node_for_user(
         use_shared = bool(shared_storage)
 
     cname = f"dsh-web-{username}"
-    factory = api_client_factory or (lambda url: _docker_sdk.APIClient(base_url=url, timeout=4))
+    if api_client_factory is not None:
+        factory = api_client_factory
+    else:
+        def _default_factory(url: str):
+            sdk = globals().get("_docker_sdk")
+            if sdk is None:
+                import docker as sdk  # type: ignore[no-redef]
+            return sdk.APIClient(base_url=url, timeout=4)
+
+        factory = _default_factory
     volume_match = ""
-    candidates: list[tuple[int, int, int, str]] = []
+    probed: list[tuple[int, int, int, str]] = []
+    running_by_host: dict[str, set[str]] = {}
+    all_running_users: set[str] = set()
 
     for idx, host_url in enumerate(worker_hosts):
         cli = None
@@ -688,11 +827,14 @@ def select_worker_node_for_user(
             cli = factory(host_url)
             all_ctrs = cli.containers(all=True)
             running_users = 0
+            host_running_names: set[str] = set()
             for item in all_ctrs:
                 names = [(n or "").lstrip("/") for n in (item.get("Names") or [])]
                 is_running = item.get("State") == "running"
                 if cname in names:
                     if is_running or not use_shared:
+                        with inflight_lock:
+                            inflight_map.pop(username, None)
                         return host_url
                 labels = item.get("Labels") or {}
                 if (
@@ -701,6 +843,12 @@ def select_worker_node_for_user(
                     and not labels.get("com.docker.compose.container-number")
                 ):
                     running_users += 1
+                    for nm in names:
+                        if nm.startswith("dsh-web-"):
+                            u_key = nm[len("dsh-web-"):]
+                            host_running_names.add(u_key)
+                            all_running_users.add(u_key)
+            running_by_host[host_url] = host_running_names
             if not use_shared and not volume_match:
                 vols = (cli.volumes(filters={"name": cname}) or {}).get("Volumes") or []
                 if any(v.get("Name") == cname for v in vols):
@@ -724,7 +872,7 @@ def select_worker_node_for_user(
                 except Exception:
                     free_mem_mb_bucket = 0
 
-            candidates.append((running_users, -free_mem_mb_bucket, idx, host_url))
+            probed.append((running_users, -free_mem_mb_bucket, idx, host_url))
         except Exception as exc:
             log.warning(
                 "[hub] 连接 Worker 节点 %s 失败，已跳过该节点参与本次调度: %s",
@@ -741,9 +889,35 @@ def select_worker_node_for_user(
 
     if not use_shared and volume_match:
         return volume_match
-    if candidates:
-        candidates.sort(key=lambda t: (t[0], t[1], t[2]))
-        return candidates[0][3]
+    if probed:
+        reachable_hosts = {t[3] for t in probed}
+        now_mono = _time.monotonic()
+        with inflight_lock:
+            stale_users = [
+                u for u, (h, exp) in inflight_map.items()
+                if exp <= now_mono or u in all_running_users or h not in reachable_hosts
+            ]
+            for su in stale_users:
+                inflight_map.pop(su, None)
+
+            # 同用户在一次拉起流程内（start -> create_object）复用在途预留，避免中途抖动切节点
+            existing = inflight_map.get(username)
+            if existing and existing[0] in reachable_hosts:
+                return existing[0]
+
+            inflight_counts: dict[str, int] = {}
+            for r_user, (r_host, _) in inflight_map.items():
+                if r_user != username and r_host in reachable_hosts and r_user not in running_by_host.get(r_host, ()):
+                    inflight_counts[r_host] = inflight_counts.get(r_host, 0) + 1
+
+            ranked = [
+                (running_u + inflight_counts.get(h_url, 0), neg_mem_bucket, idx_i, h_url)
+                for (running_u, neg_mem_bucket, idx_i, h_url) in probed
+            ]
+            ranked.sort(key=lambda t: (t[0], t[1], t[2]))
+            chosen = ranked[0][3]
+            inflight_map[username] = (chosen, now_mono + reservation_ttl)
+            return chosen
     log.warning(
         "[hub] 所有 Worker 节点 (%s) 均不可达，回退使用首个节点 %s",
         ", ".join(worker_hosts),
@@ -871,36 +1045,49 @@ class IntranetSpawner(DockerSpawner):
 
     _selected_worker_url: str = ""
 
+    @property
+    def client(self):
+        if self._selected_worker_url:
+            return _get_pooled_worker_client(self._selected_worker_url)
+        if WORKER_DOCKER_HOSTS:
+            return _get_pooled_worker_client(WORKER_DOCKER_HOSTS[0])
+        return super().client
+
     def _bind_worker_url(self, worker_url: str) -> None:
-        clean_url = (worker_url or "").strip()
-        prev_url = self._selected_worker_url
+        clean_url = (worker_url or "").strip().rstrip("/")
         self._selected_worker_url = clean_url
         if not self._selected_worker_url:
             return
-        if prev_url and prev_url != self._selected_worker_url:
-            old_cli = getattr(self, "_client", None)
-            if old_cli is not None:
-                try:
-                    old_cli.close()
-                except Exception:
-                    pass
-                try:
-                    self._client = None
-                except Exception:
-                    pass
         self.client_kwargs = {"base_url": self._selected_worker_url}
         explicit_connect_ip = os.environ.get("DSH_WORKER_CONNECT_IP", "").strip()
         overlay_mode = os.environ.get("DSH_WORKER_OVERLAY", "").strip() == "1"
         parsed = urllib.parse.urlparse(self._selected_worker_url)
-        if explicit_connect_ip:
-            self.host_ip = explicit_connect_ip
-        elif len(WORKER_DOCKER_HOSTS) > 1 and parsed.scheme in ("tcp", "http", "https") and parsed.hostname and not overlay_mode:
-            # 多台独立虚拟机无 Overlay 网络时，自动通过宿主动态映射端口回连对应 Worker 节点内网 IP
+        if parsed.scheme in ("tcp", "http", "https") and parsed.hostname and not overlay_mode:
+            # 远程 TCP Worker（无论单台还是多台）无 Overlay 网络时，统一经宿主映射高端口回连 Worker 内网 IP
             self.use_internal_ip = False
             self.host_ip = "0.0.0.0"
+        if explicit_connect_ip and len(WORKER_DOCKER_HOSTS) == 1:
+            self.host_ip = explicit_connect_ip
 
     def _has_shared_user_data(self) -> bool:
         return bool(USER_DATA_ROOT or os.environ.get("DSH_USER_DATA_ROOT", "").strip())
+
+    async def _locate_existing_worker(self) -> str:
+        """只读定位用户既有容器所在 Worker，绝不写入调度在途预留。"""
+        if not WORKER_DOCKER_HOSTS:
+            return ""
+        if len(WORKER_DOCKER_HOSTS) == 1:
+            self._bind_worker_url(WORKER_DOCKER_HOSTS[0])
+            return WORKER_DOCKER_HOSTS[0]
+        found = await asyncio.to_thread(
+            _locate_existing_worker_sync,
+            self.user.name,
+            WORKER_DOCKER_HOSTS,
+            self._selected_worker_url,
+        )
+        if found:
+            self._bind_worker_url(found)
+        return found
 
     async def _select_worker_for_spawn(self) -> str:
         """为本次拉起重新评估最佳 Worker 节点；共享 NFS 模式下不盲从陈旧 saved_host 粘滞。"""
@@ -927,7 +1114,7 @@ class IntranetSpawner(DockerSpawner):
 
     def load_state(self, state):
         super().load_state(state)
-        saved_host = str((state or {}).get("worker_docker_host") or "").strip()
+        saved_host = str((state or {}).get("worker_docker_host") or "").strip().rstrip("/")
         if saved_host and (not WORKER_DOCKER_HOSTS or saved_host in WORKER_DOCKER_HOSTS):
             self._bind_worker_url(saved_host)
 
@@ -937,12 +1124,30 @@ class IntranetSpawner(DockerSpawner):
             or not self._selected_worker_url
         ):
             await self._select_worker_for_spawn()
-        return await super().start()
+        try:
+            return await super().start()
+        except Exception:
+            with _WORKER_INFLIGHT_LOCK:
+                _WORKER_INFLIGHT_ASSIGNMENTS.pop(self.user.name, None)
+            raise
+
+    async def stop(self, now=False):
+        if WORKER_DOCKER_HOSTS:
+            found = await self._locate_existing_worker()
+            if not found and not self._selected_worker_url:
+                with _WORKER_INFLIGHT_LOCK:
+                    _WORKER_INFLIGHT_ASSIGNMENTS.pop(self.user.name, None)
+                return None
+        try:
+            return await super().stop(now=now)
+        finally:
+            with _WORKER_INFLIGHT_LOCK:
+                _WORKER_INFLIGHT_ASSIGNMENTS.pop(self.user.name, None)
 
     async def get_ip_and_port(self):
         ip, port = await super().get_ip_and_port()
         if not self.use_internal_ip and ip in ("0.0.0.0", "127.0.0.1", "localhost", "") and self._selected_worker_url:
-            explicit_ip = os.environ.get("DSH_WORKER_CONNECT_IP", "").strip()
+            explicit_ip = os.environ.get("DSH_WORKER_CONNECT_IP", "").strip() if len(WORKER_DOCKER_HOSTS) == 1 else ""
             parsed_host = urllib.parse.urlparse(self._selected_worker_url).hostname or ""
             target_ip = explicit_ip or parsed_host
             if target_ip:
@@ -951,7 +1156,9 @@ class IntranetSpawner(DockerSpawner):
 
     async def get_object(self):
         if WORKER_DOCKER_HOSTS and not self._selected_worker_url:
-            await self._select_worker_for_spawn()
+            found = await self._locate_existing_worker()
+            if not found:
+                return None
         return await super().get_object()
 
     def _apply_seccomp_compat(self) -> None:
@@ -990,8 +1197,22 @@ class IntranetSpawner(DockerSpawner):
         self.extra_host_config = hc
 
     async def create_object(self):
-        if WORKER_DOCKER_HOSTS:
+        if WORKER_DOCKER_HOSTS and not self._selected_worker_url:
             await self._select_worker_for_spawn()
+        if self._has_shared_user_data() and len(WORKER_DOCKER_HOSTS) > 1 and self._selected_worker_url:
+            await asyncio.to_thread(
+                _cleanup_stale_containers_on_other_workers,
+                self.user.name,
+                self._selected_worker_url,
+                WORKER_DOCKER_HOSTS,
+                getattr(self, "log", None),
+            )
+        if self.environment is None:
+            self.environment = {}
+        # 目标 Worker 已绑定，此时再查询该 Worker 本地的 dsh-web-egress 网关 IP，彻底避免跨节点错配 CCE01 网关
+        self.environment["DSH_EGRESS_GATEWAY"] = await asyncio.to_thread(
+            _egress_gateway, self
+        )
         safe_u = _re.sub(r"[^a-zA-Z0-9._-]", "_", self.user.name) or "user"
         vols: dict = {f"dsh-web-{self.user.name}": "/home/dsh"}
         if USER_DATA_ROOT:
@@ -1043,8 +1264,38 @@ class IntranetSpawner(DockerSpawner):
                 network,
             )
         except Exception as exc:
-            if "already" not in str(exc).lower():
-                self.log.warning("实例接出网网卡失败: %s", exc)
+            err_low = str(exc).lower()
+            if "already" in err_low:
+                pass
+            else:
+                not_found_cls = getattr(docker_errors, "NotFound", ())
+                is_not_found = (
+                    getattr(exc, "status_code", None) == 404
+                    or (isinstance(not_found_cls, type) and isinstance(exc, not_found_cls))
+                    or "not found" in err_low
+                )
+                if not self.use_internal_ip and is_not_found:
+                    self.log.warning(
+                        "[hub] Worker(%s) 缺少出站网络 %s，正在自动创建并重挂",
+                        self._selected_worker_url or "local",
+                        network,
+                    )
+                    await asyncio.to_thread(
+                        self.client.create_network,
+                        network,
+                        driver="bridge",
+                    )
+                    try:
+                        await asyncio.to_thread(
+                            self.client.connect_container_to_network,
+                            self.container_id,
+                            network,
+                        )
+                    except Exception as exc2:
+                        if "already" not in str(exc2).lower():
+                            raise
+                else:
+                    raise
         return await super().start_object()
 
     async def wait_up(self, http=False, *args, **kwargs):
@@ -1072,14 +1323,19 @@ try:
 except ValueError:
     _CONCURRENT_SPAWN_LIMIT = 12
 c.JupyterHub.concurrent_spawn_limit = _CONCURRENT_SPAWN_LIMIT
-if len(WORKER_DOCKER_HOSTS) == 1:
-    c.DockerSpawner.client_kwargs = {"base_url": WORKER_DOCKER_HOSTS[0]}
-    _worker_connect_ip = os.environ.get("DSH_WORKER_CONNECT_IP", "").strip()
-    if _worker_connect_ip:
-        c.DockerSpawner.host_ip = _worker_connect_ip
 c.DockerSpawner.image = INSTANCE_IMAGE
 c.DockerSpawner.network_name = INTERNAL_NETWORK
 c.DockerSpawner.use_internal_ip = True
+if len(WORKER_DOCKER_HOSTS) == 1:
+    c.DockerSpawner.client_kwargs = {"base_url": WORKER_DOCKER_HOSTS[0]}
+    _w0_parsed = urllib.parse.urlparse(WORKER_DOCKER_HOSTS[0])
+    _w0_overlay = os.environ.get("DSH_WORKER_OVERLAY", "").strip() == "1"
+    if _w0_parsed.scheme in ("tcp", "http", "https") and _w0_parsed.hostname and not _w0_overlay:
+        c.DockerSpawner.use_internal_ip = False
+        c.DockerSpawner.host_ip = "0.0.0.0"
+    _worker_connect_ip = os.environ.get("DSH_WORKER_CONNECT_IP", "").strip()
+    if _worker_connect_ip:
+        c.DockerSpawner.host_ip = _worker_connect_ip
 c.DockerSpawner.remove = True
 c.DockerSpawner.name_template = "dsh-web-{username}"
 # 每用户一个持久卷：DSH 数据目录（含 cookie 签名密钥、会话历史）和工作区都在里面
@@ -1090,8 +1346,15 @@ c.Spawner.poll_interval = int(os.environ.get("DSH_SPAWN_POLL_INTERVAL", "2"))
 # 冷环境（CI runner、低配机）更慢，部署可用 DSH_SPAWN_HTTP_TIMEOUT 加预算
 c.Spawner.http_timeout = int(os.environ.get("DSH_SPAWN_HTTP_TIMEOUT", "180"))
 c.Spawner.cmd = ["/opt/dsh-web/start.sh"]
-# NET_ADMIN 只给实例自己的 netns 配 iptables（internal 分段），非特权模式
-c.DockerSpawner.extra_host_config = {"cap_add": ["NET_ADMIN"]}
+# NET_ADMIN 只给实例自己的 netns 配 iptables（internal 分段），非特权模式；默认 pids_limit=512 防 fork 炸弹
+try:
+    _INSTANCE_PIDS_LIMIT = max(64, int(os.environ.get("DSH_INSTANCE_PIDS_LIMIT", "512") or 512))
+except ValueError:
+    _INSTANCE_PIDS_LIMIT = 512
+c.DockerSpawner.extra_host_config = {
+    "cap_add": ["NET_ADMIN"],
+    "pids_limit": _INSTANCE_PIDS_LIMIT,
+}
 
 def normalize_hub_connect_url(raw_url: str) -> str:
     """规范化实例回连 Hub API 的源地址：去除尾部斜杠及误填的 /hub/api 或 /hub 后缀。
@@ -1123,6 +1386,14 @@ _inst_egress_proxy_url = (
     os.environ.get("DSH_INSTANCE_EGRESS_PROXY_URL", "").strip()
     or os.environ.get("DSH_EGRESS_PROXY_URL", "http://egress-proxy:3128")
 )
+for _svc_def in c.JupyterHub.services:
+    if isinstance(_svc_def, dict) and _svc_def.get("name") == "dsh-guardian":
+        _svc_env = _svc_def.setdefault("environment", {})
+        _svc_env["DSH_INSTANCE_EGRESS_PROXY_URL"] = _inst_egress_proxy_url
+        _svc_env["DSH_EGRESS_PROXY_URL"] = _inst_egress_proxy_url
+        _svc_env["DSH_INSTANCE_PLATFORM_URL"] = _inst_platform_url
+        _svc_env["DSH_INSTANCE_HUB_API_URL"] = _inst_hub_api_url
+        break
 def resolve_instance_llm_base_url(base_url_env: str = "", legacy_gateway_env: str = "") -> str:
     """解析个人工作台实例默认大模型接口地址。
 
@@ -1245,18 +1516,28 @@ def _issue_llm_key(username: str) -> str:
             keys = {}
         if username in keys:
             return keys[username]
-        req = urllib.request.Request(
-            f"{_GATEWAY_ADMIN}/key/generate",
-            data=json.dumps(
-                {"key_alias": f"dsh-web-{username}", "metadata": {"user": username}}
-            ).encode(),
-            headers={
-                "Authorization": f"Bearer {LLM_MASTER_KEY}",
-                "Content-Type": "application/json",
-            },
-        )
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            key = json.load(resp)["key"]
+
+    req = urllib.request.Request(
+        f"{_GATEWAY_ADMIN}/key/generate",
+        data=json.dumps(
+            {"key_alias": f"dsh-web-{username}", "metadata": {"user": username}}
+        ).encode(),
+        headers={
+            "Authorization": f"Bearer {LLM_MASTER_KEY}",
+            "Content-Type": "application/json",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        key = json.load(resp)["key"]
+
+    with _KEYS_LOCK:
+        try:
+            with open(_KEYS_PATH) as f:
+                keys = json.load(f)
+        except (OSError, ValueError):
+            keys = {}
+        if username in keys:
+            return keys[username]
         keys[username] = key
         fd, tmp = tempfile.mkstemp(dir=os.path.dirname(_KEYS_PATH))
         with os.fdopen(fd, "w") as f:
@@ -1283,13 +1564,32 @@ def _post_audit(action, actor, target="account"):
         print(f"[dsh-web] 审计 {action} 没记上: {exc}", file=sys.stderr)
 
 
-intranet_auth.AUDIT_HOOK = lambda action, actor: _post_audit(action, actor)
+def _post_audit_async(action, actor, target="account"):
+    """非阻塞异步投递审计请求，绝不让平台慢响应拖住 Tornado 主事件循环。"""
+    try:
+        from tornado.ioloop import IOLoop
+
+        loop = IOLoop.current(instance=False)
+        if loop is not None:
+            loop.spawn_callback(asyncio.to_thread, _post_audit, action, actor, target)
+            return
+    except Exception:
+        pass
+    threading.Thread(
+        target=_post_audit,
+        args=(action, actor, target),
+        name=f"dsh-audit-{action}",
+        daemon=True,
+    ).start()
+
+
+intranet_auth.AUDIT_HOOK = lambda action, actor: _post_audit_async(action, actor)
 
 # ISC 模式同款：登录成功记一行 login。两种认证只激活一个，
 # 钩子都挂无妨——IscCasAuthenticator / IscCasDirectAuthenticator 仅在 ISC 模式被走到。
 import isc_auth  # noqa: E402
 
-isc_auth.AUDIT_HOOK = lambda action, actor: _post_audit(action, actor)
+isc_auth.AUDIT_HOOK = lambda action, actor: _post_audit_async(action, actor)
 
 
 def _install_logout_audit():
@@ -1302,7 +1602,7 @@ def _install_logout_audit():
     async def get(self, *args, **kwargs):
         user = self.current_user
         if user is not None:
-            _post_audit("logout", user.name)
+            _post_audit_async("logout", user.name)
         # 登出清平台会话 cookie（名字与 platform app main.py 的
         # SESSION_COOKIE 同一枚，全平台服务共用）。不清的话同一
         # 浏览器换人登录，服务侧还顶着上一人的身份（24h 残留）。
@@ -1612,16 +1912,24 @@ async def _llm_pre_spawn_hook(spawner):
                 quotas.get("default_model_tier") or ""
             )
 
-    key = await asyncio.to_thread(_issue_llm_key, spawner.user.name)
+    if "/api/open/v1/llm" in (_inst_llm_gateway_url or "").lower():
+        try:
+            key = await asyncio.to_thread(_issue_llm_key, spawner.user.name)
+        except Exception as exc:
+            logging.getLogger("JupyterHub").warning(
+                "[hub] LiteLLM 虚拟密钥签发异常（实例经开放能力网关 %s，降级使用占位密钥不阻断登录）: %s",
+                _inst_llm_gateway_url,
+                exc,
+            )
+            key = "dsh-open-gateway-managed"
+    else:
+        key = await asyncio.to_thread(_issue_llm_key, spawner.user.name)
     spawner.environment["DSH_MODEL_API_KEY"] = key
-    spawner.environment["DSH_EGRESS_GATEWAY"] = await asyncio.to_thread(
-        _egress_gateway, spawner
-    )
-    await asyncio.to_thread(_post_audit, "instance_start", spawner.user.name, "instance")
+    _post_audit_async("instance_start", spawner.user.name, "instance")
 
 
 async def _audit_post_stop(spawner):
-    await asyncio.to_thread(_post_audit, "instance_stop", spawner.user.name, "instance")
+    _post_audit_async("instance_stop", spawner.user.name, "instance")
 
 
 c.Spawner.pre_spawn_hook = _llm_pre_spawn_hook

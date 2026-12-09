@@ -13,7 +13,7 @@ import path from 'node:path'
 import { readHostHubToken } from './host-token.mjs'
 
 const roots = ['/home/dsh/.dsh/sessions', '/home/dsh/.dsh']
-const cursorFile = process.env.DSH_AUDIT_CURSOR || '/home/dsh/.dsh/.audit-cursor.json'
+const cursorFile = process.env.DSH_AUDIT_CURSOR || path.join(process.env.DSH_PERSIST_STATE_DIR || '/home/dsh/.dsh', '.audit-cursor.json')
 const endpoint = `${(process.env.DSH_PLATFORM_URL || '').replace(/\/$/, '')}/api/audit`
 const token = readHostHubToken()
 

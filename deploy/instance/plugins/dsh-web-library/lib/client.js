@@ -1534,6 +1534,14 @@ function DocumentSurface({
   const bufferHostRef = (0, import_react4.useRef)(null);
   const pagesContainerRef = (0, import_react4.useRef)(null);
   const univerHaltedRef = (0, import_react4.useRef)(false);
+  const onDirtyRef = (0, import_react4.useRef)(onDirty);
+  const onSaveRef = (0, import_react4.useRef)(onSave);
+  const onErrorRef = (0, import_react4.useRef)(onError);
+  onDirtyRef.current = onDirty;
+  onSaveRef.current = onSave;
+  onErrorRef.current = onError;
+  const pagePreviewSeqRef = (0, import_react4.useRef)(0);
+  const pagePreviewAbortRef = (0, import_react4.useRef)(null);
   const [bufferErr, setBufferErr] = (0, import_react4.useState)("");
   const [univerState, setUniverState] = (0, import_react4.useState)(null);
   const [univerErr, setUniverErr] = (0, import_react4.useState)("");
@@ -1558,11 +1566,18 @@ function DocumentSurface({
       readOnly: effectiveReadOnly,
       sheet,
       range,
-      onDirty,
-      onSave,
+      onDirty: (dirty) => {
+        if (onDirtyRef.current) onDirtyRef.current(dirty);
+      },
+      onSave: (...args) => {
+        if (typeof onSaveRef.current !== "function") {
+          return Promise.reject(new Error("文稿保存接口未配置"));
+        }
+        return onSaveRef.current(...args);
+      },
       onError: (e) => {
         if (!cancelled) setBufferErr(e?.message || "文稿加载失败");
-        if (onError) onError(e);
+        if (onErrorRef.current) onErrorRef.current(e);
       }
     }).then((h) => {
       if (cancelled) {
@@ -1579,7 +1594,7 @@ function DocumentSurface({
       if (editorRef && editorRef.current === activeHandle) editorRef.current = null;
       if (activeHandle) activeHandle.destroy();
     };
-  }, [isUniverBytes, bytes, displayTitle, effectiveReadOnly, sheet, range, onDirty, onSave, onError, editorRef]);
+  }, [isUniverBytes, bytes, displayTitle, effectiveReadOnly, sheet, range, editorRef]);
   const fetchWorkspaceUniverState = (0, import_react4.useCallback)(
     async (silent = false) => {
       if (!cleanPath || bytes || !UNIVER_EXTS.has(ext)) return;
@@ -1623,20 +1638,85 @@ function DocumentSurface({
     if (bytes || !cleanPath || !UNIVER_EXTS.has(ext)) return void 0;
     void fetchWorkspaceUniverState(false);
     if (effectiveReadOnly) return void 0;
+    const IDLE_PAUSE_MS = 5 * 60 * 1e3;
+    let lastActiveAt = Date.now();
+    let pausedForIdle = false;
+    const markActive = () => {
+      const wasPaused = pausedForIdle;
+      lastActiveAt = Date.now();
+      if (wasPaused && (typeof document === "undefined" || !document.hidden)) {
+        pausedForIdle = false;
+        void fetchWorkspaceUniverState(true);
+      }
+    };
+    const onFocus = () => {
+      lastActiveAt = Date.now();
+      if (typeof document === "undefined" || !document.hidden) {
+        pausedForIdle = false;
+        void fetchWorkspaceUniverState(true);
+      }
+    };
+    const onVisibility = () => {
+      if (typeof document !== "undefined" && !document.hidden) {
+        lastActiveAt = Date.now();
+        pausedForIdle = false;
+        void fetchWorkspaceUniverState(true);
+      }
+    };
+    const activityEvents = ["pointerdown", "keydown", "wheel", "touchstart"];
+    if (typeof window !== "undefined") {
+      for (const ev of activityEvents) {
+        window.addEventListener(ev, markActive, { passive: true, capture: true });
+      }
+      window.addEventListener("focus", onFocus);
+    }
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibility);
+    }
     const t = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) {
+        pausedForIdle = true;
+        return;
+      }
+      if (Date.now() - lastActiveAt >= IDLE_PAUSE_MS) {
+        pausedForIdle = true;
+        return;
+      }
       void fetchWorkspaceUniverState(true);
     }, 3e3);
-    return () => clearInterval(t);
+    return () => {
+      clearInterval(t);
+      if (typeof window !== "undefined") {
+        for (const ev of activityEvents) {
+          window.removeEventListener(ev, markActive, true);
+        }
+        window.removeEventListener("focus", onFocus);
+      }
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibility);
+      }
+    };
   }, [bytes, cleanPath, ext, effectiveReadOnly, fetchWorkspaceUniverState]);
   const fetchPagePreview = (0, import_react4.useCallback)(async () => {
     if (!isPagePreviewExt || !bytes && !cleanPath) {
       return;
     }
+    if (pagePreviewAbortRef.current) {
+      try {
+        pagePreviewAbortRef.current.abort();
+      } catch {
+      }
+      pagePreviewAbortRef.current = null;
+    }
+    const seq = ++pagePreviewSeqRef.current;
+    const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+    pagePreviewAbortRef.current = ctrl;
     setPageBundle(null);
     setPageErr("");
     try {
       if (bytes) {
         const bundle = await renderOfficeBufferPages(bytes, { name: displayTitle });
+        if (seq !== pagePreviewSeqRef.current || ctrl?.signal?.aborted) return;
         setPageBundle({
           cacheKey: bundle.cacheKey,
           pageCount: bundle.pageCount,
@@ -1647,9 +1727,10 @@ function DocumentSurface({
       }
       const resp = await fetch(
         instanceApiUrl(`api/dsh-web-library/preview-pages?path=${encodeURIComponent(cleanPath)}`),
-        { credentials: "same-origin" }
+        { credentials: "same-origin", ...ctrl ? { signal: ctrl.signal } : {} }
       );
       const data = await resp.json().catch(() => ({}));
+      if (seq !== pagePreviewSeqRef.current || ctrl?.signal?.aborted) return;
       if (!resp.ok || !data || data.ok === false || !Array.isArray(data.pages) || !data.cacheKey) {
         throw new Error(data && (data.error || data.message) || "生成高清版式预览页面失败");
       }
@@ -1663,7 +1744,14 @@ function DocumentSurface({
         )
       });
     } catch (err) {
+      if (seq !== pagePreviewSeqRef.current || ctrl?.signal?.aborted || err?.name === "AbortError") {
+        return;
+      }
       setPageErr(err && err.message || "生成高清版式预览页面失败");
+    } finally {
+      if (pagePreviewAbortRef.current === ctrl) {
+        pagePreviewAbortRef.current = null;
+      }
     }
   }, [bytes, cleanPath, displayTitle, isPagePreviewExt]);
   (0, import_react4.useEffect)(() => {
@@ -1672,7 +1760,16 @@ function DocumentSurface({
     }
     setPageZoom(100);
     void fetchPagePreview();
-    return void 0;
+    return () => {
+      pagePreviewSeqRef.current += 1;
+      if (pagePreviewAbortRef.current) {
+        try {
+          pagePreviewAbortRef.current.abort();
+        } catch {
+        }
+        pagePreviewAbortRef.current = null;
+      }
+    };
   }, [bytes, cleanPath, isPagePreviewExt, fetchPagePreview]);
   (0, import_react4.useEffect)(() => {
     const targetNo = Number(initialPage) || 1;
@@ -1962,6 +2059,8 @@ function DocumentSurface({
           `api/dsh-web-library/preview-page-image?key=${encodeURIComponent(pageBundle.cacheKey)}&page=${p.page}`
         );
         const cardWidthPx = Math.round(780 * (pageZoom / 100));
+        const imgWidth = Number(p.width) || 1240;
+        const imgHeight = Number(p.height) || 1754;
         return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
           "figure",
           {
@@ -1975,6 +2074,9 @@ function DocumentSurface({
                   className: "q-doc-page-img",
                   src: pageUrl,
                   alt: `${displayTitle} 第 ${p.page} 页`,
+                  width: imgWidth,
+                  height: imgHeight,
+                  style: { aspectRatio: `${imgWidth} / ${imgHeight}` },
                   loading: p.page <= 2 ? "eager" : "lazy"
                 }
               ),
@@ -4475,7 +4577,10 @@ function installGlobalPickerModal() {
   window.__dshLibraryPickModal = (onPicked) => {
     ensureQinghengStyles();
     const prev = document.getElementById("q-lib-global-picker");
-    if (prev) prev.remove();
+    if (prev) {
+      prev.__dshClose?.();
+      if (prev.isConnected) prev.remove();
+    }
     const root = document.createElement("div");
     root.id = "q-lib-global-picker";
     root.className = "q-portal-root";
@@ -4503,12 +4608,21 @@ function installGlobalPickerModal() {
     modal.setAttribute("role", "dialog");
     modal.setAttribute("aria-modal", "true");
     modal.setAttribute("data-testid", "library-picker-modal");
+    let timer = null;
+    let isComposing = false;
+    let querySeq = 0;
     const close = () => {
+      querySeq += 1;
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
       document.removeEventListener("keydown", onKey, true);
       if (themeObs) themeObs.disconnect();
       if (mq?.removeEventListener) mq.removeEventListener("change", syncRootTheme);
       root.remove();
     };
+    root.__dshClose = close;
     const onKey = (ev) => {
       if (ev.key === "Escape") {
         ev.preventDefault();
@@ -4721,18 +4835,31 @@ function installGlobalPickerModal() {
       } catch {
       }
     };
-    let timer = null;
     const queryDocs = async (q) => {
+      const seq = ++querySeq;
       try {
         const data = await libraryFetch(`search?q=${encodeURIComponent(q || "")}&limit=24`);
+        if (seq !== querySeq || !root.isConnected) return;
         renderDocs(data.items || []);
       } catch {
+        if (seq !== querySeq || !root.isConnected) return;
         renderDocs([]);
       }
     };
-    searchInput.oninput = () => {
+    const scheduleQuery = () => {
       clearTimeout(timer);
       timer = setTimeout(() => void queryDocs(searchInput.value.trim()), 180);
+    };
+    searchInput.addEventListener("compositionstart", () => {
+      isComposing = true;
+    });
+    searchInput.addEventListener("compositionend", () => {
+      isComposing = false;
+      scheduleQuery();
+    });
+    searchInput.oninput = (ev) => {
+      if (isComposing || ev && ev.isComposing) return;
+      scheduleQuery();
     };
     body.appendChild(allLibBtn);
     body.appendChild(folderWrap);

@@ -2701,6 +2701,14 @@ function DocumentSurface({
   const bufferHostRef = (0, import_react4.useRef)(null);
   const pagesContainerRef = (0, import_react4.useRef)(null);
   const univerHaltedRef = (0, import_react4.useRef)(false);
+  const onDirtyRef = (0, import_react4.useRef)(onDirty);
+  const onSaveRef = (0, import_react4.useRef)(onSave);
+  const onErrorRef = (0, import_react4.useRef)(onError);
+  onDirtyRef.current = onDirty;
+  onSaveRef.current = onSave;
+  onErrorRef.current = onError;
+  const pagePreviewSeqRef = (0, import_react4.useRef)(0);
+  const pagePreviewAbortRef = (0, import_react4.useRef)(null);
   const [bufferErr, setBufferErr] = (0, import_react4.useState)("");
   const [univerState, setUniverState] = (0, import_react4.useState)(null);
   const [univerErr, setUniverErr] = (0, import_react4.useState)("");
@@ -2725,11 +2733,18 @@ function DocumentSurface({
       readOnly: effectiveReadOnly,
       sheet,
       range,
-      onDirty,
-      onSave,
+      onDirty: (dirty) => {
+        if (onDirtyRef.current) onDirtyRef.current(dirty);
+      },
+      onSave: (...args) => {
+        if (typeof onSaveRef.current !== "function") {
+          return Promise.reject(new Error("文稿保存接口未配置"));
+        }
+        return onSaveRef.current(...args);
+      },
       onError: (e) => {
         if (!cancelled) setBufferErr(e?.message || "文稿加载失败");
-        if (onError) onError(e);
+        if (onErrorRef.current) onErrorRef.current(e);
       }
     }).then((h) => {
       if (cancelled) {
@@ -2746,7 +2761,7 @@ function DocumentSurface({
       if (editorRef && editorRef.current === activeHandle) editorRef.current = null;
       if (activeHandle) activeHandle.destroy();
     };
-  }, [isUniverBytes, bytes, displayTitle, effectiveReadOnly, sheet, range, onDirty, onSave, onError, editorRef]);
+  }, [isUniverBytes, bytes, displayTitle, effectiveReadOnly, sheet, range, editorRef]);
   const fetchWorkspaceUniverState = (0, import_react4.useCallback)(
     async (silent = false) => {
       if (!cleanPath || bytes || !UNIVER_EXTS.has(ext)) return;
@@ -2790,20 +2805,85 @@ function DocumentSurface({
     if (bytes || !cleanPath || !UNIVER_EXTS.has(ext)) return void 0;
     void fetchWorkspaceUniverState(false);
     if (effectiveReadOnly) return void 0;
+    const IDLE_PAUSE_MS = 5 * 60 * 1e3;
+    let lastActiveAt = Date.now();
+    let pausedForIdle = false;
+    const markActive = () => {
+      const wasPaused = pausedForIdle;
+      lastActiveAt = Date.now();
+      if (wasPaused && (typeof document === "undefined" || !document.hidden)) {
+        pausedForIdle = false;
+        void fetchWorkspaceUniverState(true);
+      }
+    };
+    const onFocus = () => {
+      lastActiveAt = Date.now();
+      if (typeof document === "undefined" || !document.hidden) {
+        pausedForIdle = false;
+        void fetchWorkspaceUniverState(true);
+      }
+    };
+    const onVisibility = () => {
+      if (typeof document !== "undefined" && !document.hidden) {
+        lastActiveAt = Date.now();
+        pausedForIdle = false;
+        void fetchWorkspaceUniverState(true);
+      }
+    };
+    const activityEvents = ["pointerdown", "keydown", "wheel", "touchstart"];
+    if (typeof window !== "undefined") {
+      for (const ev of activityEvents) {
+        window.addEventListener(ev, markActive, { passive: true, capture: true });
+      }
+      window.addEventListener("focus", onFocus);
+    }
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibility);
+    }
     const t = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) {
+        pausedForIdle = true;
+        return;
+      }
+      if (Date.now() - lastActiveAt >= IDLE_PAUSE_MS) {
+        pausedForIdle = true;
+        return;
+      }
       void fetchWorkspaceUniverState(true);
     }, 3e3);
-    return () => clearInterval(t);
+    return () => {
+      clearInterval(t);
+      if (typeof window !== "undefined") {
+        for (const ev of activityEvents) {
+          window.removeEventListener(ev, markActive, true);
+        }
+        window.removeEventListener("focus", onFocus);
+      }
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibility);
+      }
+    };
   }, [bytes, cleanPath, ext, effectiveReadOnly, fetchWorkspaceUniverState]);
   const fetchPagePreview = (0, import_react4.useCallback)(async () => {
     if (!isPagePreviewExt || !bytes && !cleanPath) {
       return;
     }
+    if (pagePreviewAbortRef.current) {
+      try {
+        pagePreviewAbortRef.current.abort();
+      } catch {
+      }
+      pagePreviewAbortRef.current = null;
+    }
+    const seq = ++pagePreviewSeqRef.current;
+    const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+    pagePreviewAbortRef.current = ctrl;
     setPageBundle(null);
     setPageErr("");
     try {
       if (bytes) {
         const bundle = await renderOfficeBufferPages(bytes, { name: displayTitle });
+        if (seq !== pagePreviewSeqRef.current || ctrl?.signal?.aborted) return;
         setPageBundle({
           cacheKey: bundle.cacheKey,
           pageCount: bundle.pageCount,
@@ -2814,9 +2894,10 @@ function DocumentSurface({
       }
       const resp = await fetch(
         instanceApiUrl(`api/dsh-web-library/preview-pages?path=${encodeURIComponent(cleanPath)}`),
-        { credentials: "same-origin" }
+        { credentials: "same-origin", ...ctrl ? { signal: ctrl.signal } : {} }
       );
       const data = await resp.json().catch(() => ({}));
+      if (seq !== pagePreviewSeqRef.current || ctrl?.signal?.aborted) return;
       if (!resp.ok || !data || data.ok === false || !Array.isArray(data.pages) || !data.cacheKey) {
         throw new Error(data && (data.error || data.message) || "生成高清版式预览页面失败");
       }
@@ -2830,7 +2911,14 @@ function DocumentSurface({
         )
       });
     } catch (err) {
+      if (seq !== pagePreviewSeqRef.current || ctrl?.signal?.aborted || err?.name === "AbortError") {
+        return;
+      }
       setPageErr(err && err.message || "生成高清版式预览页面失败");
+    } finally {
+      if (pagePreviewAbortRef.current === ctrl) {
+        pagePreviewAbortRef.current = null;
+      }
     }
   }, [bytes, cleanPath, displayTitle, isPagePreviewExt]);
   (0, import_react4.useEffect)(() => {
@@ -2839,7 +2927,16 @@ function DocumentSurface({
     }
     setPageZoom(100);
     void fetchPagePreview();
-    return void 0;
+    return () => {
+      pagePreviewSeqRef.current += 1;
+      if (pagePreviewAbortRef.current) {
+        try {
+          pagePreviewAbortRef.current.abort();
+        } catch {
+        }
+        pagePreviewAbortRef.current = null;
+      }
+    };
   }, [bytes, cleanPath, isPagePreviewExt, fetchPagePreview]);
   (0, import_react4.useEffect)(() => {
     const targetNo = Number(initialPage) || 1;
@@ -3129,6 +3226,8 @@ function DocumentSurface({
           `api/dsh-web-library/preview-page-image?key=${encodeURIComponent(pageBundle.cacheKey)}&page=${p.page}`
         );
         const cardWidthPx = Math.round(780 * (pageZoom / 100));
+        const imgWidth = Number(p.width) || 1240;
+        const imgHeight = Number(p.height) || 1754;
         return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
           "figure",
           {
@@ -3142,6 +3241,9 @@ function DocumentSurface({
                   className: "q-doc-page-img",
                   src: pageUrl,
                   alt: `${displayTitle} 第 ${p.page} 页`,
+                  width: imgWidth,
+                  height: imgHeight,
+                  style: { aspectRatio: `${imgWidth} / ${imgHeight}` },
                   loading: p.page <= 2 ? "eager" : "lazy"
                 }
               ),
@@ -4159,7 +4261,7 @@ function evaluateClientBundle(item, code) {
         };
       }
       const val = target[prop];
-      return typeof val === "function" ? val.bind(target) : val;
+      return typeof val === "function" && !val.prototype && !/^[A-Z]/.test(String(prop)) ? val.bind(target) : val;
     }
   });
   const runner = new Function("window", "globalThis", "self", code);
@@ -4621,11 +4723,26 @@ function installHotAppsManager(ctx) {
     }
   };
   ctx.effect(() => {
+    const IDLE_PAUSE_MS = 5 * 60 * 1e3;
+    let lastActiveAt = Date.now();
+    let pausedForIdle = false;
+    const markActive = () => {
+      const wasPaused = pausedForIdle;
+      lastActiveAt = Date.now();
+      if (wasPaused && (typeof document === "undefined" || !document.hidden)) {
+        pausedForIdle = false;
+        void pollCatalogApps();
+      }
+    };
     const onFocus = () => {
+      lastActiveAt = Date.now();
+      pausedForIdle = false;
       void pollCatalogApps();
     };
     const onVis = () => {
       if (typeof document !== "undefined" && !document.hidden) {
+        lastActiveAt = Date.now();
+        pausedForIdle = false;
         void pollCatalogApps();
       }
     };
@@ -4650,13 +4767,23 @@ function installHotAppsManager(ctx) {
       });
       sidebarObserver.observe(document.body, { childList: true, subtree: true });
     }
+    const activityEvents = ["pointerdown", "keydown", "wheel", "touchstart"];
+    for (const ev of activityEvents) {
+      window.addEventListener(ev, markActive, { passive: true, capture: true });
+    }
     window.addEventListener("focus", onFocus);
     window.addEventListener("dsh:apps-updated", onFocus);
     document.addEventListener("visibilitychange", onVis);
     const timer = setInterval(() => {
-      if (typeof document === "undefined" || !document.hidden) {
-        void pollCatalogApps();
+      if (typeof document !== "undefined" && document.hidden) {
+        pausedForIdle = true;
+        return;
       }
+      if (Date.now() - lastActiveAt >= IDLE_PAUSE_MS) {
+        pausedForIdle = true;
+        return;
+      }
+      void pollCatalogApps();
     }, 15e3);
     void pollCatalogApps();
     return () => {
@@ -4665,6 +4792,9 @@ function installHotAppsManager(ctx) {
       if (sidebarObserver) sidebarObserver.disconnect();
       offBus();
       if (typeof offSlots === "function") offSlots();
+      for (const ev of activityEvents) {
+        window.removeEventListener(ev, markActive, true);
+      }
       window.removeEventListener("focus", onFocus);
       window.removeEventListener("dsh:apps-updated", onFocus);
       document.removeEventListener("visibilitychange", onVis);
@@ -5173,6 +5303,7 @@ function MeetingMinutesDrawerInner({
   const [savedChunks, setSavedChunks] = (0, import_react6.useState)(0);
   const [savedBytes, setSavedBytes] = (0, import_react6.useState)(0);
   const [savedRelPath, setSavedRelPath] = (0, import_react6.useState)("");
+  const [chunkUploadErr, setChunkUploadErr] = (0, import_react6.useState)("");
   const [audioBlob, setAudioBlob] = (0, import_react6.useState)(null);
   const [audioFilename, setAudioFilename] = (0, import_react6.useState)("");
   const [diarizing, setDiarizing] = (0, import_react6.useState)(false);
@@ -5259,8 +5390,18 @@ function MeetingMinutesDrawerInner({
           setSavedChunks((n) => n + 1);
           if (data.size_bytes) setSavedBytes(Number(data.size_bytes));
           if (data.relPath) setSavedRelPath(String(data.relPath));
+          setChunkUploadErr("");
+        } else {
+          setChunkUploadErr(
+            String(
+              data && (data.error || data.message) || `录音分片自动落盘失败（HTTP ${r.status}），已录片段仍保留在本地缓存中`
+            )
+          );
         }
-      }).catch(() => {
+      }).catch((err) => {
+        setChunkUploadErr(
+          `录音分片自动落盘异常（${err && err.message || "网络异常"}），已录片段仍保留在本地缓存中`
+        );
       });
       appendChainRef.current = nextTask;
       return nextTask;
@@ -5285,6 +5426,7 @@ function MeetingMinutesDrawerInner({
       setSavedChunks(0);
       setSavedBytes(0);
       setSavedRelPath("");
+      setChunkUploadErr("");
       setElapsedSec(0);
       const recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
       recorderRef.current = recorder;
@@ -5346,6 +5488,7 @@ function MeetingMinutesDrawerInner({
     const fullBlob = new Blob(chunksMemRef.current, {
       type: chunksMemRef.current[0] && chunksMemRef.current[0].type || "audio/webm"
     });
+    chunksMemRef.current = [];
     try {
       const finResp = await fetch(instanceApiUrl("api/dsh-web-library/recording/finalize"), {
         method: "POST",
@@ -5376,6 +5519,7 @@ function MeetingMinutesDrawerInner({
     if (e.target) e.target.value = "";
     if (!file) return;
     setDiarizeError("");
+    setChunkUploadErr("");
     setAudioBlob(file);
     setAudioFilename(file.name);
     if (!meetingTitle.trim()) {
@@ -5556,6 +5700,7 @@ ${transcript.slice(0, 12e3)}`;
     setSavedChunks(0);
     setSavedBytes(0);
     setSavedRelPath("");
+    setChunkUploadErr("");
     setAudioBlob(null);
     setAudioFilename("");
     setDiarizeError("");
@@ -5728,9 +5873,10 @@ ${transcript.slice(0, 12e3)}`;
               }
             )
           ] }),
-          savedChunks > 0 || savedRelPath ? /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "q-minutes-status-line", "data-testid": "minutes-autosave-status", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { children: savedChunks > 0 ? `已自动落盘防丢保存 ${savedChunks} 个分片（${formatBytes(savedBytes)}）` : `已归档音频原件（${formatBytes(savedBytes)}）` }),
-            savedRelPath ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { children: `保存位置：${savedRelPath}` }) : null
+          savedChunks > 0 || savedRelPath || chunkUploadErr ? /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "q-minutes-status-line", "data-testid": "minutes-autosave-status", children: [
+            savedChunks > 0 || savedRelPath ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { children: savedChunks > 0 ? `已自动落盘防丢保存 ${savedChunks} 个分片（${formatBytes(savedBytes)}）` : `已归档音频原件（${formatBytes(savedBytes)}）` }) : null,
+            savedRelPath ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { children: `保存位置：${savedRelPath}` }) : null,
+            chunkUploadErr ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { style: { color: "var(--q-danger)" }, role: "alert", "data-testid": "minutes-chunk-error", children: chunkUploadErr }) : null
           ] }) : null
         ] }),
         diarizeError ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(InlineNotice, { tone: "warn", title: "会议录音或转写提示", children: diarizeError }) : null,

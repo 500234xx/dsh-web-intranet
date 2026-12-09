@@ -135,7 +135,9 @@ up_single_stack() {
 
   local -a extra_flags=()
   if ! has_flag "--no-build" "$@" && ! has_flag "--build" "$@"; then
-    extra_flags+=("--build")
+    if grep -qE '^[[:space:]]+build:' "${compose_file}" 2>/dev/null; then
+      extra_flags+=("--build")
+    fi
   fi
 
   echo "==> 启动子栈 [${target}] (${compose_file#"${REPO_ROOT}/"})"
@@ -344,17 +346,36 @@ except Exception:
     docker_ok = False
 
 # 1) Port range 31081 & 32101-32499 listener / conflict status
-hub_port = int(cfg("DSH_HUB_PORT", "31081") or "31081")
+hub_port = int(cfg("DSH_PUBLIC_PORT", "") or cfg("DSH_HUB_PORT", "31081") or "31081")
 range_raw = cfg("DSH_PORT_SCAN_RANGE", "32101-32499")
 m_rng = re.match(r"^(\d+)-(\d+)$", range_raw)
 rng_lo, rng_hi = (int(m_rng.group(1)), int(m_rng.group(2))) if m_rng else (32101, 32499)
-key_ports = [hub_port, rng_lo, int(cfg("DSH_PLATFORM_HOST_PORT", "32102") or "32102"), int(cfg("DSH_GATEWAY_HOST_PORT", "32103") or "32103")]
+pf_port = int(cfg("DSH_PLATFORM_PORT", "") or cfg("DSH_PLATFORM_HOST_PORT", "32102") or "32102")
+egress_port = int(cfg("DSH_EGRESS_PORT", "32103") or "32103")
+gw_port = int(cfg("DSH_LLM_GATEWAY_PORT", "") or cfg("DSH_GATEWAY_HOST_PORT", "32104") or "32104")
+pf_bind = cfg("DSH_PLATFORM_BIND", "127.0.0.1") or "127.0.0.1"
+gw_bind = cfg("DSH_LLM_GATEWAY_BIND", "127.0.0.1") or "127.0.0.1"
+pf_probe_host = "127.0.0.1" if pf_bind in ("0.0.0.0", "::", "") else pf_bind
+gw_probe_host = "127.0.0.1" if gw_bind in ("0.0.0.0", "::", "") else gw_bind
+
+port_probe_hosts: dict[int, str] = {
+    hub_port: "127.0.0.1",
+    rng_lo: "127.0.0.1",
+    pf_port: pf_probe_host,
+    egress_port: "127.0.0.1",
+    gw_port: gw_probe_host,
+}
 conflicts: list[int] = []
 active_own: list[int] = []
-for p in sorted(set(key_ports)):
+for p in sorted(port_probe_hosts.keys()):
+    probe_ip = port_probe_hosts[p]
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.settimeout(0.2)
-        in_use = s.connect_ex(("127.0.0.1", p)) == 0
+        in_use = s.connect_ex((probe_ip, p)) == 0
+        if not in_use and probe_ip != "127.0.0.1":
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s2:
+                s2.settimeout(0.2)
+                in_use = s2.connect_ex(("127.0.0.1", p)) == 0
     if in_use:
         if p in docker_bound_ports or any(c.startswith(("dsh-", f"{project_name}-")) for c in running_containers):
             active_own.append(p)
@@ -595,9 +616,7 @@ if not pf_ctr and not gw_ctr:
         detail = f"{detail}；{worker_summary}"
     emit("WARN", conn_title, detail)
 else:
-    pf_port = int(cfg("DSH_PLATFORM_HOST_PORT", "32102") or "32102")
-    gw_port = int(cfg("DSH_GATEWAY_HOST_PORT", "32103") or "32103")
-    pf_ok = probe_http(f"http://127.0.0.1:{pf_port}/healthz")
+    pf_ok = probe_http(f"http://{pf_probe_host}:{pf_port}/healthz")
     if not pf_ok and pf_ctr:
         p_exec = subprocess.run(
             ["docker", "exec", pf_ctr, "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"],
@@ -607,7 +626,7 @@ else:
         )
         pf_ok = p_exec.returncode == 0
 
-    gw_ok = probe_http(f"http://127.0.0.1:{gw_port}/health/liveliness")
+    gw_ok = probe_http(f"http://{gw_probe_host}:{gw_port}/health/liveliness")
     if not gw_ok and pf_ctr:
         g_exec = subprocess.run(
             ["docker", "exec", pf_ctr, "python3", "-c", "import urllib.request; urllib.request.urlopen('http://model-gateway:4000/health/liveliness', timeout=3)"],
@@ -618,16 +637,16 @@ else:
         gw_ok = g_exec.returncode == 0
 
     if pf_ok and gw_ok:
-        detail = f"platform(:{pf_port}/healthz) 与 model-gateway 均响应正常"
+        detail = f"platform({pf_probe_host}:{pf_port}/healthz) 与 model-gateway({gw_probe_host}:{gw_port}) 均响应正常"
         if worker_summary:
             detail = f"{detail}；{worker_summary}"
         emit("WARN" if worker_unreachable else "PASS", conn_title, detail)
     else:
         bad = []
         if not pf_ok:
-            bad.append(f"platform(http://127.0.0.1:{pf_port}/healthz 不可达)")
+            bad.append(f"platform(http://{pf_probe_host}:{pf_port}/healthz 不可达)")
         if not gw_ok:
-            bad.append("model-gateway(/health/liveliness 不可达)")
+            bad.append(f"model-gateway(http://{gw_probe_host}:{gw_port}/health/liveliness 不可达)")
         if worker_summary:
             bad.append(worker_summary)
         emit("FAIL", conn_title, "；".join(bad))

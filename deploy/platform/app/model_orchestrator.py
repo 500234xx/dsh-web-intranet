@@ -121,15 +121,22 @@ def normalize_auth_mode(raw_mode: Any, *, has_api_key: bool = False, has_headers
 
 def normalize_reasoning_effort(raw_val: Any, *, tier_id: str = "", legacy_thinking_mode: Any = "") -> str:
     """将思考强度统一规整为标准 OpenAI / LiteLLM `reasoning_effort` 取值（空串表示跟随模型默认不传参）。"""
-    clean = str(raw_val if raw_val is not None else "").strip().lower()
-    if clean in REASONING_EFFORTS:
-        return clean
+    clean = str(raw_val).strip().lower() if raw_val is not None else ""
+    if raw_val is not None and clean != "":
+        if clean in REASONING_EFFORTS:
+            return clean
+        if clean in ("off", "force_off"):
+            return "none"
+        if clean in ("on", "force_on"):
+            return "high"
+        if clean in ("auto", "passthrough"):
+            return ""
     legacy = str(legacy_thinking_mode or "").strip().lower()
-    if legacy == "force_off":
+    if legacy in ("off", "force_off"):
         return "none"
-    if legacy == "force_on":
+    if legacy in ("on", "force_on"):
         return "high"
-    if legacy == "passthrough":
+    if legacy in ("auto", "passthrough"):
         return ""
     if raw_val is None and not legacy:
         if tier_id == "dsh-fast":
@@ -284,7 +291,7 @@ def build_direct_llm_headers(
         has_api_key=bool(ep_key or def_key),
         has_headers=bool(node_headers or env_extra_headers),
     )
-    eff_key = ep_key or (def_key if mode == "bearer" else "")
+    eff_key = (ep_key or def_key) if mode == "bearer" else ""
     if eff_key:
         if proto == "anthropic":
             if not any(k.lower() in ("x-api-key", "authorization") for k in headers):
@@ -1261,39 +1268,61 @@ async def _eval_via_pool_node(
     llm_gateway_key: str,
     timeout_sec: float,
 ) -> float:
+    from app.open_gateway import get_shared_async_client
+
     _ = normalize_api_base_fn
     eps = _extract_raw_node_endpoints(node)
-    first_ep = eps[0] if eps else None
-    raw_ep = str((first_ep or {}).get("url") or node.get("endpoint_url") or node.get("base_url") or "").strip()
-    if raw_ep:
-        proto = normalize_protocol(node.get("protocol"))
-        q_params = node.get("query_params") if isinstance(node.get("query_params"), dict) else None
+    proto = normalize_protocol(node.get("protocol"))
+    q_params = node.get("query_params") if isinstance(node.get("query_params"), dict) else None
+    env_hdrs = parse_env_extra_headers()
+    node_hdrs = node.get("headers") if isinstance(node.get("headers"), dict) else None
+    targets: list[tuple[str, dict[str, str], str]] = []
+    if eps:
         model_name = strip_litellm_protocol_prefix(str(node.get("upstream") or node.get("id") or ""))
-        chat_url = append_query_params(resolve_exact_llm_target_url(raw_ep, proto), q_params)
-        hdrs = build_direct_llm_headers(
-            protocol=proto,
-            auth_mode=str(node.get("auth_mode") or ""),
-            node_headers=node.get("headers") if isinstance(node.get("headers"), dict) else None,
-            default_api_key=str(node.get("api_key") or ""),
-            endpoint_api_key=str((first_ep or {}).get("api_key") or ""),
-            env_extra_headers=parse_env_extra_headers(),
-        )
+        for ep in eps:
+            ep_url = str(ep.get("url") or "").strip()
+            if not ep_url:
+                continue
+            chat_url = append_query_params(resolve_exact_llm_target_url(ep_url, proto), q_params)
+            hdrs = build_direct_llm_headers(
+                protocol=proto,
+                auth_mode=str(node.get("auth_mode") or ""),
+                node_headers=node_hdrs,
+                default_api_key=str(node.get("api_key") or ""),
+                endpoint_api_key=str(ep.get("api_key") or ""),
+                env_extra_headers=env_hdrs,
+            )
+            targets.append((chat_url, hdrs, model_name))
     else:
-        api_base = str(llm_gateway_url or "http://model-gateway:4000/v1").rstrip("/")
-        if not api_base.endswith("/v1"):
-            api_base = f"{api_base}/v1"
-        model_name = str(node.get("id") or node.get("upstream") or "")
-        chat_url = f"{api_base}/chat/completions"
-        hdrs = {"Content-Type": "application/json"}
-        if llm_gateway_key:
-            hdrs["Authorization"] = f"Bearer {llm_gateway_key}"
+        raw_ep = str(node.get("endpoint_url") or node.get("base_url") or "").strip()
+        if raw_ep:
+            model_name = strip_litellm_protocol_prefix(str(node.get("upstream") or node.get("id") or ""))
+            chat_url = append_query_params(resolve_exact_llm_target_url(raw_ep, proto), q_params)
+            hdrs = build_direct_llm_headers(
+                protocol=proto,
+                auth_mode=str(node.get("auth_mode") or ""),
+                node_headers=node_hdrs,
+                default_api_key=str(node.get("api_key") or ""),
+                endpoint_api_key="",
+                env_extra_headers=env_hdrs,
+            )
+            targets.append((chat_url, hdrs, model_name))
+        else:
+            api_base = str(llm_gateway_url or "http://model-gateway:4000/v1").rstrip("/")
+            if not api_base.endswith("/v1"):
+                api_base = f"{api_base}/v1"
+            model_name = str(node.get("id") or node.get("upstream") or "")
+            chat_url = f"{api_base}/chat/completions"
+            hdrs = {"Content-Type": "application/json"}
+            if llm_gateway_key:
+                hdrs["Authorization"] = f"Bearer {llm_gateway_key}"
+            targets.append((chat_url, hdrs, model_name))
 
     sys_msg = (
         "你是毫秒级前置路由分类器。请根据规则对用户请求打分，严格只输出 JSON 对象 "
         '{"score": 0.0~1.0}，不要输出任何其他文字。'
     )
-    payload: dict[str, Any] = {
-        "model": model_name,
+    base_payload: dict[str, Any] = {
         "temperature": 0.0,
         "max_tokens": 32,
         "reasoning_effort": "none",
@@ -1305,15 +1334,37 @@ async def _eval_via_pool_node(
     }
     if isinstance(node.get("default_body"), dict):
         for bk, bv in node["default_body"].items():
-            if bk not in ("model", "messages", "stream") and bk not in payload:
-                payload[bk] = bv
+            if bk not in ("model", "messages", "stream") and bk not in base_payload:
+                base_payload[bk] = bv
 
-    async with httpx.AsyncClient(timeout=timeout_sec, trust_env=False, follow_redirects=False) as cli:
-        resp = await cli.post(chat_url, json=payload, headers=hdrs)
-        if resp.status_code == 400 and ("response_format" in payload or "reasoning_effort" in payload):
-            payload.pop("response_format", None)
-            payload.pop("reasoning_effort", None)
-            resp = await cli.post(chat_url, json=payload, headers=hdrs)
+    cli = get_shared_async_client()
+
+    async def _post_once(url: str, body: dict[str, Any], headers: dict[str, str]):
+        try:
+            return await cli.post(url, json=body, headers=headers, timeout=timeout_sec)
+        except TypeError:
+            return await cli.post(url, json=body, headers=headers)
+
+    last_exc: Exception | None = None
+    last_resp = None
+    for idx, (chat_url, hdrs, model_name) in enumerate(targets):
+        req_payload = {"model": model_name, **base_payload}
+        try:
+            resp = await _post_once(chat_url, req_payload, hdrs)
+            if resp.status_code in (400, 422) and (
+                "response_format" in req_payload or "reasoning_effort" in req_payload
+            ):
+                req_payload.pop("response_format", None)
+                req_payload.pop("reasoning_effort", None)
+                resp = await _post_once(chat_url, req_payload, hdrs)
+        except httpx.HTTPError as exc:
+            last_exc = exc
+            if idx + 1 < len(targets):
+                continue
+            raise
+        if resp.status_code in (502, 503, 504) and idx + 1 < len(targets):
+            last_resp = resp
+            continue
         resp.raise_for_status()
         data = resp.json()
         txt = str(((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
@@ -1323,3 +1374,9 @@ async def _eval_via_pool_node(
             return max(0.0, min(1.0, float(obj.get("score") or 0.0)))
         num_m = re.search(r"(0(?:\.\d+)?|1(?:\.0+)?)", txt)
         return float(num_m.group(1)) if num_m else 0.0
+
+    if last_resp is not None:
+        last_resp.raise_for_status()
+    if last_exc is not None:
+        raise last_exc
+    return 0.0

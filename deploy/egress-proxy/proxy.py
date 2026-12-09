@@ -35,6 +35,121 @@ STATIC_ASSET_SUFFIXES = (
 )
 DEFAULT_BLOCKED_EGRESS_HOSTS = ("api.weixin.qq.com",)
 
+# 无条件硬阻断清单（先于 open 模式与规则匹配生效，杜绝经 egress-proxy 反打核心控制面或 Worker Docker Daemon :32376 RCE）
+FORBIDDEN_INTERNAL_SERVICES = frozenset({
+    "hub",
+    "platform",
+    "platform-db",
+    "litellm-db",
+    "model-gateway",
+    "pypi",
+    "verdaccio",
+    "egress-proxy",
+    "doc-service",
+    "mock-isc",
+})
+FORBIDDEN_CONTROL_PORTS = frozenset({
+    2375,
+    2376,
+    32376,
+    2049,
+    5432,
+    8081,
+    8091,
+    4000,
+    3128,
+})
+FORBIDDEN_CONTROL_PORT_RANGE = (32101, 32499)
+_CLUSTER_DENY_ENV_KEYS = (
+    "DSH_EGRESS_DENY_HOSTS",
+    "DSH_DOCKER_HOSTS",
+    "DSH_DOCKER_HOST",
+    "DSH_DOC_SERVICE_URLS",
+    "DSH_INSTANCE_HUB_API_URL",
+    "DSH_INSTANCE_PLATFORM_URL",
+    "DSH_INSTANCE_EGRESS_PROXY_URL",
+    "DSH_INSTANCE_PYPI_URL",
+    "DSH_INSTANCE_NPM_REGISTRY",
+)
+_cluster_deny_cache: tuple[tuple[str, ...], set[str], list] | None = None
+
+
+def _extract_deny_entry(raw_item: str, deny_hosts: set[str], deny_nets: list) -> None:
+    item = (raw_item or "").strip()
+    if not item:
+        return
+    if "/" in item and "://" not in item:
+        try:
+            deny_nets.append(ipaddress.ip_network(item, strict=False))
+            return
+        except ValueError:
+            pass
+    host_cand = item
+    if "://" in item:
+        try:
+            parsed = urllib.parse.urlparse(item)
+            host_cand = parsed.hostname or ""
+        except Exception:
+            host_cand = ""
+    else:
+        host_cand = host_cand.split("/", 1)[0].strip()
+        if host_cand.startswith("[") and "]" in host_cand:
+            host_cand = host_cand[1 : host_cand.index("]")]
+        elif host_cand.count(":") == 1:
+            host_cand = host_cand.rsplit(":", 1)[0]
+    norm = host_cand.strip().lower().strip("[]")
+    if not norm:
+        return
+    try:
+        ip_obj = ipaddress.ip_address(norm)
+        deny_hosts.add(str(ip_obj))
+    except ValueError:
+        deny_hosts.add(norm)
+
+
+def _get_cluster_deny_targets() -> tuple[set[str], list]:
+    global _cluster_deny_cache
+    sig = tuple((os.environ.get(k) or "").strip() for k in _CLUSTER_DENY_ENV_KEYS)
+    if _cluster_deny_cache is not None and _cluster_deny_cache[0] == sig:
+        return _cluster_deny_cache[1], _cluster_deny_cache[2]
+    deny_hosts: set[str] = set()
+    deny_nets: list = []
+    for raw_val in sig:
+        if not raw_val:
+            continue
+        for chunk in raw_val.split(","):
+            _extract_deny_entry(chunk, deny_hosts, deny_nets)
+    _cluster_deny_cache = (sig, deny_hosts, deny_nets)
+    return deny_hosts, deny_nets
+
+
+def _is_denied_cluster_target(host_or_ip: str, deny_hosts: set[str], deny_nets: list) -> bool:
+    norm = (host_or_ip or "").strip().lower().strip("[]")
+    if not norm:
+        return False
+    if norm in deny_hosts:
+        return True
+    try:
+        ip_obj = ipaddress.ip_address(norm)
+    except ValueError:
+        return False
+    if str(ip_obj) in deny_hosts:
+        return True
+    for net in deny_nets:
+        try:
+            if ip_obj in net:
+                return True
+        except TypeError:
+            continue
+    return False
+
+
+def _is_forbidden_control_port(port: int) -> bool:
+    p = int(port)
+    return p in FORBIDDEN_CONTROL_PORTS or (
+        FORBIDDEN_CONTROL_PORT_RANGE[0] <= p <= FORBIDDEN_CONTROL_PORT_RANGE[1]
+    )
+
 _policy_cache = {
     "fetched_at": 0.0,
     "mode": DEFAULT_MODE,
@@ -232,6 +347,15 @@ async def check_destination(host: str, port: int) -> tuple[bool, str, list[str]]
     if not host or port <= 0 or port > 65535:
         return False, "无效的目标主机或端口", []
 
+    # 0. 无条件安全硬阻断（先于 open 模式与任何放行规则执行，彻底阻断内网集群 SSRF / Docker RCE）
+    if host in FORBIDDEN_INTERNAL_SERVICES:
+        return False, f"安全策略禁止经出站代理访问平台核心内部服务 ({host}:{port})", []
+    if _is_forbidden_control_port(port):
+        return False, f"安全策略禁止经出站代理访问集群控制面或受保护端口 ({host}:{port})", []
+    deny_hosts, deny_nets = _get_cluster_deny_targets()
+    if _is_denied_cluster_target(host, deny_hosts, deny_nets):
+        return False, f"安全策略禁止经出站代理访问集群节点地址 ({host}:{port})", []
+
     mode, rules = await get_policy()
 
     try:
@@ -249,12 +373,14 @@ async def check_destination(host: str, port: int) -> tuple[bool, str, list[str]]
     if not ips:
         return False, f"无法解析目标地址: {host}", []
 
-    # 1. 永远阻断回环与云元数据地址（如 169.254.169.254）
+    # 1. 永远阻断回环、云元数据地址（如 169.254.169.254）及解析到集群节点 IP/CIDR 的域名
     has_private = False
     for ip_s in ips:
         always_bad, is_priv = _is_forbidden_ip(ip_s)
         if always_bad:
             return False, f"安全策略阻断本地回环或云元数据地址 ({host})", []
+        if _is_denied_cluster_target(ip_s, deny_hosts, deny_nets):
+            return False, f"安全策略禁止经出站代理访问集群节点地址 ({host} -> {ip_s}:{port})", []
         if is_priv:
             has_private = True
 

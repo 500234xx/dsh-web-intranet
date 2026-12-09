@@ -336,7 +336,7 @@
           el.id = 'dsh-http-mic-tip';
           el.setAttribute('role', 'alert');
           el.style.cssText =
-            'position:fixed;bottom:24px;left:50%;transform:translateX(-50%);z-index:2147483000;max-width:560px;width:calc(100vw - 32px);display:flex;align-items:flex-start;gap:12px;padding:12px 16px;border-radius:var(--q-r-md,8px);background:var(--q-warning-subtle);color:var(--q-warning);border:1px solid var(--q-line-strong);box-shadow:var(--q-shadow-pop);font:13px/1.6 var(--q-font);box-sizing:border-box;';
+            'position:fixed;bottom:24px;left:50%;transform:translateX(-50%);z-index:2147483000;max-width:560px;width:calc(100vw - 32px);display:flex;align-items:flex-start;gap:12px;padding:12px 16px;border-radius:var(--q-r-md,8px);background:var(--q-warning-subtle, #fef3c7);color:var(--q-warning, #b45309);border:1px solid var(--q-line-strong, #d97706);box-shadow:var(--q-shadow-pop, 0 8px 24px rgba(15,23,42,0.16));font:13px/1.6 var(--q-font, sans-serif);box-sizing:border-box;';
           var tx = document.createElement('span');
           tx.style.cssText = 'flex:1;min-width:0;word-break:break-word;';
           tx.textContent = httpMicTip;
@@ -344,7 +344,7 @@
           cb.type = 'button';
           cb.textContent = '关闭';
           cb.style.cssText =
-            'flex-shrink:0;height:26px;padding:0 10px;border:1px solid var(--q-line-strong);border-radius:var(--q-r-sm,6px);background:var(--q-surface-0);color:var(--q-text-1);font:12px/1 var(--q-font);cursor:pointer;';
+            'flex-shrink:0;height:26px;padding:0 10px;border:1px solid var(--q-line-strong, #cbd5e1);border-radius:var(--q-r-sm,6px);background:var(--q-surface-0, #ffffff);color:var(--q-text-1, #1e293b);font:12px/1 var(--q-font, sans-serif);cursor:pointer;';
           cb.onclick = function () {
             if (el.parentNode) el.parentNode.removeChild(el);
           };
@@ -363,8 +363,18 @@
         var err = createDomError('NotAllowedError', httpMicTip);
         return Promise.reject(err);
       };
+      var enumerateDevicesShim = function enumerateDevices() {
+        return Promise.resolve([]);
+      };
+      var noopListener = function () {};
       if (!g.navigator.mediaDevices) {
-        var mdShim = { getUserMedia: getUserMediaShim, __dshHttpMicShim: true };
+        var mdShim = {
+          getUserMedia: getUserMediaShim,
+          enumerateDevices: enumerateDevicesShim,
+          addEventListener: noopListener,
+          removeEventListener: noopListener,
+          __dshHttpMicShim: true,
+        };
         try {
           Object.defineProperty(g.navigator, 'mediaDevices', {
             value: mdShim,
@@ -393,6 +403,128 @@
           try {
             g.navigator.mediaDevices.getUserMedia = getUserMediaShim;
           } catch (e2) {}
+        }
+        if (typeof g.navigator.mediaDevices.enumerateDevices !== 'function') {
+          try {
+            Object.defineProperty(g.navigator.mediaDevices, 'enumerateDevices', {
+              value: enumerateDevicesShim,
+              configurable: true,
+              writable: true,
+            });
+          } catch (e) {
+            try {
+              g.navigator.mediaDevices.enumerateDevices = enumerateDevicesShim;
+            } catch (e2) {}
+          }
+        }
+        if (typeof g.navigator.mediaDevices.addEventListener !== 'function') {
+          try {
+            g.navigator.mediaDevices.addEventListener = noopListener;
+          } catch (e) {}
+        }
+        if (typeof g.navigator.mediaDevices.removeEventListener !== 'function') {
+          try {
+            g.navigator.mediaDevices.removeEventListener = noopListener;
+          } catch (e) {}
+        }
+      }
+    }
+  } catch (e) {}
+
+  // 10. 纯 HTTP 局域网 navigator.clipboard.writeText 兜底（隐藏 textarea + execCommand('copy')）
+  try {
+    var clipLoc = g.location;
+    var clipProto = clipLoc && clipLoc.protocol ? String(clipLoc.protocol).toLowerCase() : '';
+    if (!clipProto && clipLoc && clipLoc.href && String(clipLoc.href).toLowerCase().indexOf('http://') === 0) {
+      clipProto = 'http:';
+    }
+    if (
+      !g.__DSH_HTTP_CLIPBOARD_SHIM_INSTALLED__ &&
+      typeof g.navigator === 'object' &&
+      g.navigator &&
+      typeof document !== 'undefined' &&
+      (clipProto === 'http:' ||
+        !g.navigator.clipboard ||
+        typeof g.navigator.clipboard.writeText !== 'function' ||
+        g.isSecureContext === false)
+    ) {
+      var origWriteText =
+        g.navigator.clipboard && typeof g.navigator.clipboard.writeText === 'function'
+          ? g.navigator.clipboard.writeText.bind(g.navigator.clipboard)
+          : null;
+      if (!(clipProto === 'http:' && g.isSecureContext === true && origWriteText)) {
+        g.__DSH_HTTP_CLIPBOARD_SHIM_INSTALLED__ = true;
+        var writeTextFallback = function writeText(text) {
+          return new Promise(function (resolve, reject) {
+            try {
+              var ta = document.createElement('textarea');
+              ta.value = String(text == null ? '' : text);
+              ta.setAttribute('readonly', '');
+              ta.style.cssText =
+                'position:fixed;top:0;left:-9999px;width:1px;height:1px;padding:0;border:0;opacity:0;pointer-events:none;';
+              var prev = document.activeElement;
+              var host =
+                (prev && prev.closest && prev.closest('[role="dialog"]')) ||
+                document.body ||
+                document.documentElement;
+              host.appendChild(ta);
+              try {
+                ta.focus({ preventScroll: true });
+              } catch (e) {
+                ta.focus();
+              }
+              ta.select();
+              try {
+                ta.setSelectionRange(0, ta.value.length);
+              } catch (e) {}
+              var copied = false;
+              try {
+                copied = document.execCommand('copy');
+              } catch (e) {
+                copied = false;
+              }
+              if (ta.parentNode) ta.parentNode.removeChild(ta);
+              try {
+                if (prev && typeof prev.focus === 'function') prev.focus();
+              } catch (e) {}
+              if (copied) resolve();
+              else reject(new Error('Clipboard copy failed'));
+            } catch (err) {
+              reject(err);
+            }
+          });
+        };
+        if (!g.navigator.clipboard) {
+          var clipShim = { writeText: writeTextFallback, __dshHttpClipboardShim: true };
+          try {
+            Object.defineProperty(g.navigator, 'clipboard', {
+              value: clipShim,
+              configurable: true,
+              writable: true,
+            });
+          } catch (e) {
+            try {
+              if (typeof g.Navigator === 'function' && g.Navigator.prototype) {
+                Object.defineProperty(g.Navigator.prototype, 'clipboard', {
+                  value: clipShim,
+                  configurable: true,
+                  writable: true,
+                });
+              }
+            } catch (e2) {}
+          }
+        } else {
+          try {
+            Object.defineProperty(g.navigator.clipboard, 'writeText', {
+              value: writeTextFallback,
+              configurable: true,
+              writable: true,
+            });
+          } catch (e) {
+            try {
+              g.navigator.clipboard.writeText = writeTextFallback;
+            } catch (e2) {}
+          }
         }
       }
     }

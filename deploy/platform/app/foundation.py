@@ -12,8 +12,11 @@ import threading
 import time
 import weakref
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import inspect, text
+
+_SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
 
 
 PLATFORM_VERSION = "1.0.2"
@@ -281,11 +284,13 @@ class AuditLog:
         self.engine = engine
 
     def ensure(self) -> None:
+        is_sqlite = getattr(getattr(self.engine, "dialect", None), "name", "") == "sqlite"
+        id_pk = "INTEGER PRIMARY KEY AUTOINCREMENT" if is_sqlite else "SERIAL PRIMARY KEY"
         with self.engine.begin() as conn:
             conn.execute(
                 text(
                     "CREATE TABLE IF NOT EXISTS action_log ("
-                    " id INTEGER PRIMARY KEY,"
+                    f" id {id_pk},"
                     " at TEXT NOT NULL,"
                     " actor TEXT NOT NULL,"
                     " action TEXT NOT NULL,"
@@ -865,6 +870,11 @@ def parse_announcement_config(raw_val: str | None) -> dict | None:
 
 _CONFIG_CACHE_LOCK = threading.Lock()
 _CONFIG_CACHE: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+_AUTH_CACHE_LOCK = threading.Lock()
+_ROLE_CACHE: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+_USER_STATUS_CACHE: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+_PLATFORM_ACCESS_CACHE: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+_AK_STATS_LOCK = threading.Lock()
 
 
 def _config_cache_ttl_sec() -> float:
@@ -877,6 +887,16 @@ def _config_cache_ttl_sec() -> float:
     if os.environ.get("PYTEST_CURRENT_TEST"):
         return 0.0
     return 2.0
+
+
+def _auth_cache_ttl_sec() -> float:
+    raw = os.environ.get("DSH_AUTH_CACHE_TTL_SEC")
+    if raw is not None and str(raw).strip() != "":
+        try:
+            return max(0.0, float(str(raw).strip()))
+        except ValueError:
+            return 15.0
+    return 15.0
 
 
 class ConfigStore:
@@ -892,6 +912,12 @@ class ConfigStore:
                 _CONFIG_CACHE.clear()
             else:
                 _CONFIG_CACHE.pop(engine, None)
+        if engine is not None:
+            try:
+                engine._dsh_config_gen = int(getattr(engine, "_dsh_config_gen", 0)) + 1
+            except Exception:
+                pass
+        PlatformAccessStore.invalidate_cache(engine)
 
     def ensure(self, *, force: bool = False) -> None:
         if not force and getattr(self.engine, "_dsh_config_ensured", False):
@@ -1051,6 +1077,15 @@ class RoleStore:
                 " PRIMARY KEY (username, role))"
             ))
 
+    @classmethod
+    def invalidate_cache(cls, engine=None) -> None:
+        with _AUTH_CACHE_LOCK:
+            if engine is None:
+                _ROLE_CACHE.clear()
+            else:
+                _ROLE_CACHE.pop(engine, None)
+        PlatformAccessStore.invalidate_cache(engine)
+
     def seed(self, usernames) -> None:
         """启动时把 env 给的种子管理员挂上 platform-admin。"""
         with self.engine.begin() as conn:
@@ -1064,16 +1099,34 @@ class RoleStore:
                         " platform_user_roles WHERE username=:u"
                         " AND role='platform-admin')"
                     ), {"u": name})
+        self.invalidate_cache(self.engine)
 
-    def list(self) -> list:
+    def _load_all_rows(self) -> list[dict]:
+        ttl = _auth_cache_ttl_sec()
+        if ttl > 0.0:
+            now_mono = time.monotonic()
+            with _AUTH_CACHE_LOCK:
+                cached = _ROLE_CACHE.get(self.engine)
+                if cached is not None and cached[1] > now_mono:
+                    return [dict(item) for item in cached[0]]
         with self.engine.connect() as conn:
-            return [
+            rows = [
                 {"username": r.username, "role": r.role}
                 for r in conn.execute(text(
                     "SELECT username, role FROM platform_user_roles"
                     " ORDER BY username, role"
                 ))
             ]
+        if ttl > 0.0:
+            with _AUTH_CACHE_LOCK:
+                try:
+                    _ROLE_CACHE[self.engine] = ([dict(item) for item in rows], time.monotonic() + ttl)
+                except TypeError:
+                    pass
+        return rows
+
+    def list(self) -> list:
+        return self._load_all_rows()
 
     def grant(self, username: str, role: str) -> None:
         if role not in INTERNAL_ROLES:
@@ -1087,6 +1140,7 @@ class RoleStore:
                 " SELECT :u, :r WHERE NOT EXISTS (SELECT 1 FROM"
                 " platform_user_roles WHERE username=:u AND role=:r)"
             ), {"u": username, "r": role})
+        self.invalidate_cache(self.engine)
 
     def revoke(self, username: str, role: str) -> bool:
         with self.engine.begin() as conn:
@@ -1094,16 +1148,14 @@ class RoleStore:
                 "DELETE FROM platform_user_roles"
                 " WHERE username=:u AND role=:r"
             ), {"u": str(username).strip(), "r": role}).rowcount
+        self.invalidate_cache(self.engine)
         return bool(n)
 
     def roles_of(self, username: str) -> list:
-        with self.engine.connect() as conn:
-            return [
-                r.role for r in conn.execute(text(
-                    "SELECT role FROM platform_user_roles"
-                    " WHERE username=:u"
-                ), {"u": username})
-            ]
+        uname = str(username or "").strip()
+        if not uname:
+            return []
+        return [r["role"] for r in self._load_all_rows() if r["username"] == uname]
 
 
 class IscSyncStore:
@@ -1181,15 +1233,24 @@ class IscSyncStore:
         if isinstance(records, dict):
             records = [records]
         records = [r for r in (records or []) if isinstance(r, dict)]
-        self._deleted_logins = []
-        self._ensured_logins = []
+        deleted_logins: list[str] = []
+        ensured_logins: list[str] = []
         with self.engine.begin() as conn:
-            n = getattr(self, self.OPS[op])(conn, records)
+            if op == "syncUser":
+                n = self._sync_user(
+                    conn,
+                    records,
+                    deleted_logins=deleted_logins,
+                    ensured_logins=ensured_logins,
+                )
+            else:
+                n = getattr(self, self.OPS[op])(conn, records)
+        PlatformAccessStore.invalidate_cache(self.engine)
         result = {op: n}
-        if self._deleted_logins:
-            result["deleted"] = self._deleted_logins
-        if self._ensured_logins:
-            result["ensured"] = self._ensured_logins
+        if deleted_logins:
+            result["deleted"] = deleted_logins
+        if ensured_logins:
+            result["ensured"] = ensured_logins
         return result
 
     # ---- 各 sync 操作：字段名照搬 WSDL ----
@@ -1218,7 +1279,14 @@ class IscSyncStore:
             val = rec["EXTENDS"].get(key)
         return str(val or "").strip()[:n]
 
-    def _sync_user(self, conn, records) -> int:
+    def _sync_user(
+        self,
+        conn,
+        records,
+        *,
+        deleted_logins: list[str] | None = None,
+        ensured_logins: list[str] | None = None,
+    ) -> int:
         n = 0
         for r in records:
             uid = self._s(r.get("USER_ID"), 100)
@@ -1275,11 +1343,11 @@ class IscSyncStore:
                 text("DELETE FROM isc_user_orgs WHERE user_id=:u"), {"u": uid}
             )
             if self._inactive(merged_rec):
-                if login:
-                    self._deleted_logins.append(login)
+                if login and deleted_logins is not None:
+                    deleted_logins.append(login)
             else:
-                if login:
-                    self._ensured_logins.append(login)
+                if login and ensured_logins is not None:
+                    ensured_logins.append(login)
             org_ids = self._org_ids(merged_rec.get("BIZORG_ID"))
             primary_org = org_ids[0] if org_ids else ""
             conn.execute(text(
@@ -1599,6 +1667,7 @@ class IscSyncStore:
                     {"u": login_name},
                 )
 
+        PlatformAccessStore.invalidate_cache(self.engine, login_name)
         return {
             "username": login_name,
             "user_id": resolved_uid,
@@ -1615,6 +1684,15 @@ class UserStatusStore:
     def __init__(self, engine):
         self.engine = engine
 
+    @classmethod
+    def invalidate_cache(cls, engine=None) -> None:
+        with _AUTH_CACHE_LOCK:
+            if engine is None:
+                _USER_STATUS_CACHE.clear()
+            else:
+                _USER_STATUS_CACHE.pop(engine, None)
+        PlatformAccessStore.invalidate_cache(engine)
+
     def ensure(self) -> None:
         with self.engine.begin() as conn:
             conn.execute(
@@ -1628,15 +1706,29 @@ class UserStatusStore:
             )
 
     def disabled_usernames(self) -> set[str]:
+        ttl = _auth_cache_ttl_sec()
+        if ttl > 0.0:
+            now_mono = time.monotonic()
+            with _AUTH_CACHE_LOCK:
+                cached = _USER_STATUS_CACHE.get(self.engine)
+                if cached is not None and cached[1] > now_mono:
+                    return set(cached[0])
         try:
             with self.engine.connect() as conn:
-                return {
+                res = {
                     str(r.username).strip()
                     for r in conn.execute(text("SELECT username FROM platform_disabled_users"))
                     if str(r.username or "").strip()
                 }
         except Exception:
             return set()
+        if ttl > 0.0:
+            with _AUTH_CACHE_LOCK:
+                try:
+                    _USER_STATUS_CACHE[self.engine] = (frozenset(res), time.monotonic() + ttl)
+                except TypeError:
+                    pass
+        return res
 
     def is_disabled(self, username: str) -> bool:
         uname = str(username or "").strip()
@@ -1677,6 +1769,7 @@ class UserStatusStore:
                     )
                 except Exception:
                     pass
+        self.invalidate_cache(self.engine)
 
 
 def parse_raw_json_col(val) -> dict:
@@ -2138,6 +2231,21 @@ class PlatformAccessStore:
         self.engine = engine
         self._is_admin_fn = is_admin_fn
 
+    @classmethod
+    def invalidate_cache(cls, engine=None, username: str | None = None) -> None:
+        with _AUTH_CACHE_LOCK:
+            if engine is None:
+                _PLATFORM_ACCESS_CACHE.clear()
+                return
+            if username is None:
+                _PLATFORM_ACCESS_CACHE.pop(engine, None)
+                return
+            bucket = _PLATFORM_ACCESS_CACHE.get(engine)
+            if isinstance(bucket, dict):
+                uname = str(username or "").strip()
+                for k in [key for key in list(bucket.keys()) if key[0] == uname]:
+                    bucket.pop(k, None)
+
     def ensure(self) -> None:
         ConfigStore(self.engine).ensure()
         if getattr(self.engine, "_dsh_user_access_ensured", False):
@@ -2246,6 +2354,7 @@ class PlatformAccessStore:
                     ),
                     {"u": u, "al": bool(allowed), "nt": clean_note, "by": by, "at": now},
                 )
+        self.invalidate_cache(self.engine)
         return len(clean_users)
 
     def _persist_initial_scoped(self, usernames: list[str], default_new_user_policy: str) -> dict:
@@ -2430,6 +2539,7 @@ class PlatformAccessStore:
                             text("DELETE FROM platform_user_access WHERE username = :u"),
                             {"u": old_u},
                         )
+        self.invalidate_cache(self.engine)
         return {**payload_obj, "updated_by": by, "updated_at": now}
 
     def _is_admin(self, username: str) -> bool:
@@ -2488,6 +2598,47 @@ class PlatformAccessStore:
         uname = str(username or "").strip()
         if not uname:
             return False, "not_authorized"
+        ttl = _auth_cache_ttl_sec()
+        cache_key = None
+        if ttl > 0.0:
+            env_sig = (
+                os.environ.get("DSH_DEFAULT_ACCESS_MODE", ""),
+                os.environ.get("DSH_DEFAULT_ACCESS_USERS", ""),
+                os.environ.get("DSH_DEFAULT_NEW_USER_POLICY", ""),
+                os.environ.get("DSH_PLATFORM_ADMINS", ""),
+                os.environ.get("DSH_IDP", ""),
+                os.environ.get("DSH_ADMIN_USER", ""),
+                id(self._is_admin_fn) if self._is_admin_fn is not None else 0,
+            )
+            cache_key = (uname, env_sig)
+            now_mono = time.monotonic()
+            with _AUTH_CACHE_LOCK:
+                bucket = _PLATFORM_ACCESS_CACHE.get(self.engine)
+                if isinstance(bucket, dict):
+                    cached = bucket.get(cache_key)
+                    if cached is not None and cached[1] > now_mono:
+                        return cached[0]
+        verdict = self._check_access_uncached(uname)
+        if ttl > 0.0 and cache_key is not None:
+            with _AUTH_CACHE_LOCK:
+                try:
+                    bucket = _PLATFORM_ACCESS_CACHE.get(self.engine)
+                    if not isinstance(bucket, dict):
+                        bucket = {}
+                        _PLATFORM_ACCESS_CACHE[self.engine] = bucket
+                    if len(bucket) >= 4096:
+                        now_m = time.monotonic()
+                        expired = [k for k, v in bucket.items() if v[1] <= now_m]
+                        for k in expired:
+                            bucket.pop(k, None)
+                        if len(bucket) >= 4096:
+                            bucket.clear()
+                    bucket[cache_key] = (verdict, time.monotonic() + ttl)
+                except TypeError:
+                    pass
+        return verdict
+
+    def _check_access_uncached(self, uname: str) -> tuple[bool, str]:
         if self._is_admin(uname):
             return True, ""
         if UserStatusStore(self.engine).is_disabled(uname) or self._is_isc_user_disabled(uname):
@@ -3195,14 +3346,15 @@ class AutomationKeyStore:
             pass
 
     def _runtime_stats(self) -> dict[str, dict]:
-        st = getattr(self.engine, "_dsh_ak_stats", None)
-        if not isinstance(st, dict):
-            st = {}
-            try:
-                self.engine._dsh_ak_stats = st
-            except Exception:
-                pass
-        return st
+        with _AK_STATS_LOCK:
+            st = getattr(self.engine, "_dsh_ak_stats", None)
+            if not isinstance(st, dict):
+                st = {}
+                try:
+                    self.engine._dsh_ak_stats = st
+                except Exception:
+                    pass
+            return st
 
     def _load_raw(self) -> list[dict]:
         self.ensure()
@@ -3216,6 +3368,8 @@ class AutomationKeyStore:
                     " FROM automation_keys"
                 )
             ).all()
+        with _AK_STATS_LOCK:
+            stats_snap = {k: dict(v) for k, v in stats.items() if isinstance(v, dict)}
         for r in rows:
             if not bool(r.enabled) or str(r.revoked_at or "").strip():
                 continue
@@ -3227,7 +3381,7 @@ class AutomationKeyStore:
                 subs = json.loads(r.subjects_json or '["*"]')
             except Exception:
                 subs = ["*"]
-            meta = stats.get(str(r.key_id)) or {}
+            meta = stats_snap.get(str(r.key_id)) or {}
             out.append(
                 {
                     "id": str(r.key_id),
@@ -3482,7 +3636,9 @@ class AutomationKeyStore:
         if kid in qmap:
             qmap.pop(kid, None)
             self._save_quotas_map(actor, qmap)
-        self._runtime_stats().pop(kid, None)
+        stats = self._runtime_stats()
+        with _AK_STATS_LOCK:
+            stats.pop(kid, None)
         return self._public_view(removed)
 
     def check_and_consume_quota(self, key_id: str) -> str | None:
@@ -3496,23 +3652,29 @@ class AutomationKeyStore:
         if rpm_lim <= 0 and day_lim <= 0:
             return None
         stats = self._runtime_stats()
-        meta = stats.setdefault(key_id, {"call_count": 0, "last_service": "", "rpm_ts": [], "day_key": "", "day_count": 0})
         now_mono = _t.monotonic()
-        if rpm_lim > 0:
+        today = datetime.now(_SHANGHAI_TZ).strftime("%Y-%m-%d")
+        with _AK_STATS_LOCK:
+            meta = stats.setdefault(
+                key_id,
+                {"call_count": 0, "last_service": "", "rpm_ts": [], "day_key": "", "day_count": 0},
+            )
             ts_list = [t for t in (meta.get("rpm_ts") or []) if now_mono - t < 60.0]
-            if len(ts_list) >= rpm_lim:
+            if rpm_lim > 0 and len(ts_list) >= rpm_lim:
                 meta["rpm_ts"] = ts_list
                 return f"已触发密钥每分钟限流（{rpm_lim} 次/分），请稍后重试"
-            ts_list.append(now_mono)
-            meta["rpm_ts"] = ts_list
-        if day_lim > 0:
-            today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-            if meta.get("day_key") != today:
+            cur_day_count = int(meta.get("day_count") or 0) if meta.get("day_key") == today else 0
+            if day_lim > 0 and cur_day_count >= day_lim:
+                meta["rpm_ts"] = ts_list
                 meta["day_key"] = today
-                meta["day_count"] = 0
-            if int(meta.get("day_count") or 0) >= day_lim:
+                meta["day_count"] = cur_day_count
                 return f"已达到密钥每日调用配额上限（{day_lim} 次/日）"
-            meta["day_count"] = int(meta.get("day_count") or 0) + 1
+            if rpm_lim > 0:
+                ts_list.append(now_mono)
+                meta["rpm_ts"] = ts_list
+            if day_lim > 0:
+                meta["day_key"] = today
+                meta["day_count"] = cur_day_count + 1
         return None
 
     def verify_and_touch(self, provided_token: str, *, service_id: str = "") -> dict | None:
@@ -3542,12 +3704,13 @@ class AutomationKeyStore:
         now = now_iso()
         matched["last_used_at"] = now
         stats = self._runtime_stats()
-        meta = stats.setdefault(matched["id"], {"call_count": 0, "last_service": ""})
-        meta["call_count"] = int(meta.get("call_count") or 0) + 1
-        if service_id:
-            meta["last_service"] = str(service_id).strip()[:32]
-        matched["call_count"] = meta["call_count"]
-        matched["last_service"] = meta["last_service"]
+        with _AK_STATS_LOCK:
+            meta = stats.setdefault(matched["id"], {"call_count": 0, "last_service": ""})
+            meta["call_count"] = int(meta.get("call_count") or 0) + 1
+            if service_id:
+                meta["last_service"] = str(service_id).strip()[:32]
+            matched["call_count"] = meta["call_count"]
+            matched["last_service"] = meta["last_service"]
         with self.engine.begin() as conn:
             conn.execute(
                 text("UPDATE automation_keys SET last_used_at = :lu WHERE key_id = :id"),

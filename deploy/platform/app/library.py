@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import csv
 import hashlib
@@ -14,6 +15,7 @@ import io
 import json
 import os
 import re
+import threading
 import urllib.request
 
 from fastapi import Request
@@ -108,28 +110,68 @@ _DOC_SERVICE_EXTRACT_EXTS = {
 }
 
 
-def _extract_via_doc_service(ext: str, raw_bytes: bytes) -> str | None:
-    """当已配置公共离线文档服务（doc-service）时，优先同源复用 /v1/extract 抽取（原生支持 .ofd/.doc/.xls/.ppt）。"""
-    raw_urls = str(os.environ.get("DSH_DOC_SERVICE_URLS") or "").strip()
-    if not raw_urls or not raw_bytes or ext not in _DOC_SERVICE_EXTRACT_EXTS:
-        return None
-    for cand in [u.strip().rstrip("/") for u in raw_urls.split(",") if u.strip()]:
+_DOC_SERVICE_RR_LOCK = threading.Lock()
+_DOC_SERVICE_RR_CURSOR = 0
+
+
+def _doc_service_timeout_sec() -> float:
+    raw = (os.environ.get("DSH_LIBRARY_DOC_TIMEOUT_SEC") or "").strip()
+    if raw:
         try:
-            payload = json.dumps(
-                {
-                    "filename": f"document{ext}",
-                    "content_base64": base64.b64encode(raw_bytes).decode("ascii"),
-                    "extract_tables": True,
-                }
-            ).encode("utf-8")
+            return max(5.0, min(300.0, float(raw)))
+        except ValueError:
+            pass
+    return 45.0
+
+
+def _extract_via_doc_service(
+    ext: str,
+    raw_bytes: bytes,
+    *,
+    doc_urls: list[str] | None = None,
+    doc_token: str = "",
+) -> str | None:
+    """当已配置公共离线文档服务（doc-service）时，优先同源复用 /v1/extract 抽取（原生支持 .ofd/.doc/.xls/.ppt）。"""
+    global _DOC_SERVICE_RR_CURSOR
+    if not raw_bytes or ext not in _DOC_SERVICE_EXTRACT_EXTS:
+        return None
+    candidates = [str(u).strip().rstrip("/") for u in (doc_urls or []) if str(u or "").strip()]
+    if not candidates:
+        raw_urls = str(os.environ.get("DSH_DOC_SERVICE_URLS") or "").strip()
+        candidates = [u.strip().rstrip("/") for u in raw_urls.split(",") if u.strip()]
+    if not candidates:
+        return None
+    with _DOC_SERVICE_RR_LOCK:
+        start = _DOC_SERVICE_RR_CURSOR % len(candidates)
+        _DOC_SERVICE_RR_CURSOR += 1
+    ordered = candidates[start:] + candidates[:start]
+    eff_token = str(
+        doc_token
+        or os.environ.get("DSH_DOC_API_TOKEN")
+        or os.environ.get("DSH_PLATFORM_API_TOKEN")
+        or ""
+    ).strip()
+    headers = {"Content-Type": "application/json"}
+    if eff_token:
+        headers["Authorization"] = f"Bearer {eff_token}"
+    timeout_sec = _doc_service_timeout_sec()
+    payload = json.dumps(
+        {
+            "filename": f"document{ext}",
+            "content_base64": base64.b64encode(raw_bytes).decode("ascii"),
+            "extract_tables": True,
+        }
+    ).encode("utf-8")
+    for cand in ordered:
+        try:
             req = urllib.request.Request(
                 f"{cand}/v1/extract",
                 data=payload,
-                headers={"Content-Type": "application/json"},
+                headers=headers,
                 method="POST",
             )
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-            with opener.open(req, timeout=12.0) as resp:
+            with opener.open(req, timeout=timeout_sec) as resp:
                 if resp.status != 200:
                     continue
                 data = json.loads(resp.read().decode("utf-8", errors="replace"))
@@ -141,7 +183,14 @@ def _extract_via_doc_service(ext: str, raw_bytes: bytes) -> str | None:
     return None
 
 
-def extract_structured_markdown(ext: str, raw_bytes: bytes, text_fallback: str = "") -> str:
+def extract_structured_markdown(
+    ext: str,
+    raw_bytes: bytes,
+    text_fallback: str = "",
+    *,
+    doc_urls: list[str] | None = None,
+    doc_token: str = "",
+) -> str:
     """将常见办公文档字节流提取为结构化 Markdown，供个人资料库同步与全文检索使用。"""
     ext = (ext or "").lower()
     if ext in (".html", ".htm"):
@@ -156,7 +205,7 @@ def extract_structured_markdown(ext: str, raw_bytes: bytes, text_fallback: str =
         txt = raw_bytes.decode("utf-8", errors="replace") if raw_bytes else text_fallback
         return strip_base64_noise(txt).strip()
 
-    doc_svc_md = _extract_via_doc_service(ext, raw_bytes)
+    doc_svc_md = _extract_via_doc_service(ext, raw_bytes, doc_urls=doc_urls, doc_token=doc_token)
     if doc_svc_md:
         return doc_svc_md
 
@@ -347,9 +396,24 @@ def _extract_snippet(text_val: str, terms: list[str], max_len: int = 220) -> str
 class LibraryStore:
     """纯个人资料库检索索引存储（严格按 space_id='personal:<username>' 隔离）。"""
 
-    def __init__(self, engine):
+    def __init__(self, engine, *, doc_service_resolver=None):
         self.engine = engine
         self._ensured = False
+        self._doc_service_resolver = doc_service_resolver
+        self._b64_hashes: dict[tuple[str, str], str] = {}
+        self._b64_hashes_lock = threading.Lock()
+
+    def _resolve_doc_service_config(self) -> tuple[list[str], str]:
+        if callable(self._doc_service_resolver):
+            try:
+                res = self._doc_service_resolver()
+                if isinstance(res, tuple) and len(res) == 2:
+                    urls, tok = res
+                    clean_urls = [str(u).strip().rstrip("/") for u in (urls or []) if str(u or "").strip()]
+                    return clean_urls, str(tok or "").strip()
+            except Exception:
+                pass
+        return [], ""
 
     def ensure(self) -> None:
         if self._ensured:
@@ -491,7 +555,25 @@ class LibraryStore:
             raise ValueError("单次同步文件数量超出上限（5000）")
 
         now = now_iso()
-        normalized_rows: list[dict] = []
+        existing_map: dict[str, dict] = {}
+        with self.engine.connect() as conn:
+            for r in conn.execute(
+                text(
+                    "SELECT id, title, ext, size_bytes, updated_at, content_text, is_deleted"
+                    " FROM library_docs WHERE space_id = :sid"
+                ),
+                {"sid": sid},
+            ):
+                existing_map[str(r.id)] = {
+                    "title": str(r.title or ""),
+                    "ext": str(r.ext or ""),
+                    "size_bytes": int(r.size_bytes or 0),
+                    "updated_at": str(r.updated_at or ""),
+                    "content_text": str(r.content_text or ""),
+                    "is_deleted": int(r.is_deleted or 0),
+                }
+
+        deduped_items: list[tuple[str, str, dict]] = []
         seen_ids: set[str] = set()
         for raw_item in items:
             if not isinstance(raw_item, dict):
@@ -499,9 +581,14 @@ class LibraryStore:
             rel_path = normalize_personal_rel_path(str(raw_item.get("rel_path") or ""))
             doc_id = personal_doc_id(username, rel_path)
             if doc_id in seen_ids:
-                normalized_rows = [r for r in normalized_rows if r["doc_id"] != doc_id]
+                deduped_items = [pair for pair in deduped_items if pair[0] != doc_id]
             seen_ids.add(doc_id)
+            deduped_items.append((doc_id, rel_path, raw_item))
 
+        doc_urls, doc_token = self._resolve_doc_service_config()
+        changed_rows: list[dict] = []
+        skipped = 0
+        for doc_id, rel_path, raw_item in deduped_items:
             default_title = os.path.basename(rel_path) or rel_path
             title = str(raw_item.get("title") or default_title).strip()[:240] or default_title
             ext = str(
@@ -513,18 +600,70 @@ class LibraryStore:
                 size_bytes = max(0, int(raw_item.get("size_bytes") or 0))
             except (TypeError, ValueError):
                 size_bytes = 0
-            updated_at = str(raw_item.get("updated_at") or now).strip()[:64] or now
+            raw_updated_at = str(raw_item.get("updated_at") or "").strip()[:64]
+            updated_at = raw_updated_at or now
 
             raw_text = str(raw_item.get("content_text") or "")
-            if not raw_text and raw_item.get("content_b64"):
+            raw_b64 = str(raw_item.get("content_b64") or "")
+            prev = existing_map.get(doc_id)
+            meta_same = (
+                prev is not None
+                and prev["is_deleted"] == 0
+                and prev["title"] == title
+                and prev["ext"] == ext
+                and prev["size_bytes"] == size_bytes
+            )
+
+            if meta_same and not raw_text and raw_b64:
+                b64_hash = hashlib.sha256(raw_b64.encode("ascii", errors="ignore")).hexdigest()
+                with self._b64_hashes_lock:
+                    prev_hash = self._b64_hashes.get((sid, doc_id))
+                mtime_same = bool(raw_updated_at and raw_updated_at == prev["updated_at"])
+                hash_same = bool(prev_hash and prev_hash == b64_hash)
+                if prev["content_text"] and (mtime_same or hash_same):
+                    skipped += 1
+                    continue
                 try:
-                    raw_bytes = base64.b64decode(str(raw_item.get("content_b64") or ""), validate=False)
-                    raw_text = extract_structured_markdown(ext, raw_bytes)
+                    raw_bytes = base64.b64decode(raw_b64, validate=False)
+                    raw_text = extract_structured_markdown(
+                        ext,
+                        raw_bytes,
+                        doc_urls=doc_urls,
+                        doc_token=doc_token,
+                    )
                 except Exception:
                     raw_text = ""
-            content_text = strip_base64_noise(raw_text).strip()
+                with self._b64_hashes_lock:
+                    if len(self._b64_hashes) > 10000:
+                        self._b64_hashes.clear()
+                    self._b64_hashes[(sid, doc_id)] = b64_hash
+            elif not raw_text and raw_b64:
+                b64_hash = hashlib.sha256(raw_b64.encode("ascii", errors="ignore")).hexdigest()
+                try:
+                    raw_bytes = base64.b64decode(raw_b64, validate=False)
+                    raw_text = extract_structured_markdown(
+                        ext,
+                        raw_bytes,
+                        doc_urls=doc_urls,
+                        doc_token=doc_token,
+                    )
+                except Exception:
+                    raw_text = ""
+                with self._b64_hashes_lock:
+                    if len(self._b64_hashes) > 10000:
+                        self._b64_hashes.clear()
+                    self._b64_hashes[(sid, doc_id)] = b64_hash
 
-            normalized_rows.append(
+            content_text = strip_base64_noise(raw_text).strip()
+            if (
+                meta_same
+                and content_text == prev["content_text"]
+                and (not raw_updated_at or raw_updated_at == prev["updated_at"])
+            ):
+                skipped += 1
+                continue
+
+            changed_rows.append(
                 {
                     "doc_id": doc_id,
                     "rel_path": rel_path,
@@ -539,7 +678,7 @@ class LibraryStore:
 
         pruned = 0
         with self.engine.begin() as conn:
-            for row in normalized_rows:
+            for row in changed_rows:
                 conn.execute(
                     text(
                         "INSERT INTO library_docs"
@@ -600,8 +739,11 @@ class LibraryStore:
                         {"sid": sid},
                     )
                     pruned = int(del_res.rowcount or 0)
+                with self._b64_hashes_lock:
+                    for key in [k for k in list(self._b64_hashes.keys()) if k[0] == sid and k[1] not in seen_ids]:
+                        self._b64_hashes.pop(key, None)
 
-        return {"ok": True, "synced": len(normalized_rows), "pruned": pruned}
+        return {"ok": True, "synced": len(deduped_items), "skipped": skipped, "pruned": pruned}
 
     def search_personal(self, username: str, query: str = "", *, limit: int = 20) -> list[dict]:
         """在调用者本人的 personal:<username> 空间内检索文档标题、路径与正文分块。"""
@@ -1002,7 +1144,7 @@ def register_library_routes(
         return name, None
 
     async def post_personal_sync(request: Request):
-        name, err = _caller(request)
+        name, err = await asyncio.to_thread(_caller, request)
         if err:
             return err
         try:
@@ -1016,18 +1158,25 @@ def register_library_routes(
             raw_items = []
         prune_missing = bool(body.get("prune_missing", False))
         try:
-            res = library.sync_personal_items(
+            res = await asyncio.to_thread(
+                library.sync_personal_items,
                 name,
                 raw_items,
                 prune_missing=prune_missing,
             )
         except ValueError as exc:
             return _err(400, str(exc))
-        audit.record(
+        await asyncio.to_thread(
+            audit.record,
             name,
             "library_sync",
             f"personal:{name}",
-            {"synced": res["synced"], "pruned": res["pruned"], "prune_missing": prune_missing},
+            {
+                "synced": res["synced"],
+                "skipped": res.get("skipped", 0),
+                "pruned": res["pruned"],
+                "prune_missing": prune_missing,
+            },
         )
         return {"ok": True, "synced": res["synced"], "pruned": res["pruned"]}
 

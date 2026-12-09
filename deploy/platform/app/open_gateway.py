@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import base64
 from collections.abc import Callable
+import copy
 import hmac
 import ipaddress
 import json
@@ -21,6 +22,7 @@ import os
 import re
 import secrets
 import ssl
+import sys
 import threading
 import time
 from typing import Any
@@ -31,6 +33,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 import httpx
 from sqlalchemy import text
+from starlette.background import BackgroundTask
 
 from app.catalog import CatalogStore, record_usage_daily
 from app.foundation import (
@@ -45,6 +48,7 @@ from app.foundation import (
     scrub_secrets,
 )
 from app.model_orchestrator import (
+    append_query_params,
     apply_tier_request_overrides,
     build_direct_llm_headers,
     compute_resource_references,
@@ -146,6 +150,34 @@ DEFAULT_OPEN_CATEGORIES: tuple[tuple[str, str, int], ...] = (
 _REAL_ASYNC_CLIENT = httpx.AsyncClient
 _LOOP_HTTP_CLIENTS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient] = weakref.WeakKeyDictionary()
 _BG_AGENT_TASKS: set[asyncio.Task] = set()
+_AUDIT_BG_TASKS: set[asyncio.Task] = set()
+_AUDIT_BG_MAX_PENDING = 512
+
+
+async def close_shared_async_clients() -> None:
+    """应用关闭时优雅收尾进程级共享 httpx.AsyncClient 与后台异步审计/任务句柄，防止连接与任务泄漏。"""
+    clients = list(_LOOP_HTTP_CLIENTS.values())
+    _LOOP_HTTP_CLIENTS.clear()
+    for cli in clients:
+        try:
+            if not cli.is_closed:
+                await cli.aclose()
+        except Exception:
+            pass
+    if _AUDIT_BG_TASKS:
+        pending_audit = [t for t in list(_AUDIT_BG_TASKS) if not t.done()]
+        if pending_audit:
+            try:
+                await asyncio.wait(pending_audit, timeout=2.0)
+            except Exception:
+                pass
+        for t in list(_AUDIT_BG_TASKS):
+            if not t.done():
+                t.cancel()
+    if _BG_AGENT_TASKS:
+        for t in list(_BG_AGENT_TASKS):
+            if not t.done():
+                t.cancel()
 
 
 def _build_tls_verify_context() -> ssl.SSLContext | bool:
@@ -335,40 +367,51 @@ def validate_upstream_service_url(raw_url: str) -> str:
 
 
 class UpstreamNodePool:
-    """无状态公共服务多节点池负载均衡器（least-inflight 最少在途请求优先 + 故障自动摘除转移）。"""
+    """无状态公共服务多节点池负载均衡器（least-inflight 最少在途请求优先 + 同载轮询游标 + 故障自动摘除转移）。"""
 
     def __init__(self, cooldown_sec: float = 15.0):
         self.cooldown_sec = cooldown_sec
+        self._lock = threading.Lock()
+        self._rr_cursor = 0
         self._inflight: dict[str, int] = {}
         self._unhealthy_until: dict[str, float] = {}
 
     def order_candidates(self, urls: list[str]) -> list[str]:
-        clean = [u.strip().rstrip("/") for u in urls if u and u.strip()]
+        clean = list(dict.fromkeys(u.strip().rstrip("/") for u in urls if u and u.strip()))
         if not clean:
             return []
         now = time.monotonic()
-        healthy = [u for u in clean if self._unhealthy_until.get(u, 0.0) <= now]
-        degraded = [u for u in clean if self._unhealthy_until.get(u, 0.0) > now]
-        healthy.sort(key=lambda u: self._inflight.get(u, 0))
-        degraded.sort(key=lambda u: self._inflight.get(u, 0))
+        with self._lock:
+            start = self._rr_cursor % len(clean)
+            self._rr_cursor += 1
+            rotated = clean[start:] + clean[:start]
+            healthy = [u for u in rotated if self._unhealthy_until.get(u, 0.0) <= now]
+            degraded = [u for u in rotated if self._unhealthy_until.get(u, 0.0) > now]
+            healthy.sort(key=lambda u: self._inflight.get(u, 0))
+            degraded.sort(key=lambda u: self._inflight.get(u, 0))
         return healthy + degraded
 
     def acquire(self, url: str) -> None:
-        self._inflight[url] = self._inflight.get(url, 0) + 1
+        key = url.rstrip("/")
+        with self._lock:
+            self._inflight[key] = self._inflight.get(key, 0) + 1
 
     def release(self, url: str, *, failed: bool = False) -> None:
-        cur = self._inflight.get(url, 0)
-        if cur <= 1:
-            self._inflight.pop(url, None)
-        else:
-            self._inflight[url] = cur - 1
-        if failed:
-            self._unhealthy_until[url] = time.monotonic() + self.cooldown_sec
-        else:
-            self._unhealthy_until.pop(url, None)
+        key = url.rstrip("/")
+        with self._lock:
+            cur = self._inflight.get(key, 0)
+            if cur <= 1:
+                self._inflight.pop(key, None)
+            else:
+                self._inflight[key] = cur - 1
+            if failed:
+                self._unhealthy_until[key] = time.monotonic() + self.cooldown_sec
+            else:
+                self._unhealthy_until.pop(key, None)
 
     def inflight_of(self, url: str) -> int:
-        return self._inflight.get(url.rstrip("/"), 0)
+        with self._lock:
+            return self._inflight.get(url.rstrip("/"), 0)
 
 
 class ExactLlmEndpointRouter:
@@ -584,7 +627,7 @@ async def dispatch_exact_tier_sync(
         send_bytes = json.dumps(req_body, ensure_ascii=False).encode("utf-8")
         try:
             resp = await cli.post(target_url, content=send_bytes, headers=req_headers, timeout=gw_timeout)
-            if resp.status_code == 400 and injected_effort:
+            if resp.status_code in (400, 422) and injected_effort:
                 retry_body = {k: v for k, v in req_body.items() if k != "reasoning_effort"}
                 retry_bytes = json.dumps(retry_body, ensure_ascii=False).encode("utf-8")
                 resp = await cli.post(target_url, content=retry_bytes, headers=req_headers, timeout=gw_timeout)
@@ -702,76 +745,96 @@ async def dispatch_exact_tier_stream(
             eff_router.record_failure(cand["key"], allowed_fails=allowed_fails, cooldown_sec=cooldown_sec)
             return "transient_err", {"error": err_s}
 
-        if sresp.status_code == 400 and injected_effort:
-            try:
-                await cm.__aexit__(None, None, None)
-            except Exception:
-                pass
-            retry_body = {k: v for k, v in req_body.items() if k != "reasoning_effort"}
-            retry_bytes = json.dumps(retry_body, ensure_ascii=False).encode("utf-8")
-            cm, sresp, err_s = await _enter_stream(retry_bytes)
-            if err_s or cm is None or sresp is None:
+        active_cm = cm
+        try:
+            if sresp.status_code in (400, 422) and injected_effort:
+                cm_to_close = active_cm
+                active_cm = None
+                try:
+                    await cm_to_close.__aexit__(None, None, None)
+                except Exception:
+                    pass
+                retry_body = {k: v for k, v in req_body.items() if k != "reasoning_effort"}
+                retry_bytes = json.dumps(retry_body, ensure_ascii=False).encode("utf-8")
+                cm, sresp, err_s = await _enter_stream(retry_bytes)
+                if err_s or cm is None or sresp is None:
+                    eff_router.record_failure(cand["key"], allowed_fails=allowed_fails, cooldown_sec=cooldown_sec)
+                    return "transient_err", {"error": err_s}
+                active_cm = cm
+
+            if _is_retryable_exact_llm_status(sresp.status_code):
+                status_code = sresp.status_code
+                err_body, err_media = await _read_stream_error_body(sresp)
+                cm_to_close = active_cm
+                active_cm = None
+                try:
+                    await cm_to_close.__aexit__(None, None, None)
+                except Exception:
+                    pass
                 eff_router.record_failure(cand["key"], allowed_fails=allowed_fails, cooldown_sec=cooldown_sec)
-                return "transient_err", {"error": err_s}
+                kind = "retryable_404" if status_code == 404 else "transient_status"
+                return kind, {"status_code": status_code, "body": err_body, "media_type": err_media}
 
-        if _is_retryable_exact_llm_status(sresp.status_code):
-            status_code = sresp.status_code
-            err_body, err_media = await _read_stream_error_body(sresp)
-            try:
-                await cm.__aexit__(None, None, None)
-            except Exception:
-                pass
-            eff_router.record_failure(cand["key"], allowed_fails=allowed_fails, cooldown_sec=cooldown_sec)
-            kind = "retryable_404" if status_code == 404 else "transient_status"
-            return kind, {"status_code": status_code, "body": err_body, "media_type": err_media}
+            if sresp.status_code >= 400:
+                status_code = sresp.status_code
+                err_body, err_media = await _read_stream_error_body(sresp)
+                cm_to_close = active_cm
+                active_cm = None
+                try:
+                    await cm_to_close.__aexit__(None, None, None)
+                except Exception:
+                    pass
+                return "done_error", {
+                    "ok": True,
+                    "failed_retryable": False,
+                    "cm": None,
+                    "aiter": None,
+                    "first_chunk": None,
+                    "status_code": status_code,
+                    "body": err_body,
+                    "media_type": err_media,
+                    "error": "",
+                    "candidate": cand,
+                }
 
-        if sresp.status_code >= 400:
-            status_code = sresp.status_code
-            err_body, err_media = await _read_stream_error_body(sresp)
+            aiter = sresp.aiter_bytes()
+            first_chunk: bytes | None = None
             try:
-                await cm.__aexit__(None, None, None)
-            except Exception:
-                pass
-            return "done_error", {
+                first_chunk = await aiter.__anext__()
+            except StopAsyncIteration:
+                first_chunk = None
+            except httpx.HTTPError as exc:
+                cm_to_close = active_cm
+                active_cm = None
+                try:
+                    await cm_to_close.__aexit__(None, None, None)
+                except Exception:
+                    pass
+                eff_router.record_failure(cand["key"], allowed_fails=allowed_fails, cooldown_sec=cooldown_sec)
+                return "transient_err", {"error": _redact_exact_error(str(exc), secrets_list)}
+
+            eff_router.record_success(cand["key"])
+            handed_cm = active_cm
+            active_cm = None
+            return "done_stream", {
                 "ok": True,
                 "failed_retryable": False,
-                "cm": None,
-                "aiter": None,
-                "first_chunk": None,
-                "status_code": status_code,
-                "body": err_body,
-                "media_type": err_media,
+                "cm": handed_cm,
+                "aiter": aiter,
+                "first_chunk": first_chunk,
+                "status_code": sresp.status_code,
+                "body": b"",
+                "media_type": "text/event-stream",
                 "error": "",
                 "candidate": cand,
             }
-
-        aiter = sresp.aiter_bytes()
-        first_chunk: bytes | None = None
-        try:
-            first_chunk = await aiter.__anext__()
-        except StopAsyncIteration:
-            first_chunk = None
-        except httpx.HTTPError as exc:
-            try:
-                await cm.__aexit__(None, None, None)
-            except Exception:
-                pass
-            eff_router.record_failure(cand["key"], allowed_fails=allowed_fails, cooldown_sec=cooldown_sec)
-            return "transient_err", {"error": _redact_exact_error(str(exc), secrets_list)}
-
-        eff_router.record_success(cand["key"])
-        return "done_stream", {
-            "ok": True,
-            "failed_retryable": False,
-            "cm": cm,
-            "aiter": aiter,
-            "first_chunk": first_chunk,
-            "status_code": sresp.status_code,
-            "body": b"",
-            "media_type": "text/event-stream",
-            "error": "",
-            "candidate": cand,
-        }
+        except BaseException:
+            if active_cm is not None:
+                try:
+                    await active_cm.__aexit__(*sys.exc_info())
+                except Exception:
+                    pass
+            raise
 
     for cand in ordered:
         last_cand = cand
@@ -1295,6 +1358,34 @@ class OpenCapabilityRegistry:
         self.pool = UpstreamNodePool()
         self._health_snapshot: dict[tuple[str, str], dict] = {}
         self._health_snapshot_ts: float = 0.0
+        self._defs_cache_lock = threading.Lock()
+        self._defs_cache: tuple[tuple, list[dict], float] | None = None
+
+    def invalidate_cache(self) -> None:
+        with self._defs_cache_lock:
+            self._defs_cache = None
+
+    def _defs_cache_ttl_sec(self) -> float:
+        raw = os.environ.get("DSH_OPEN_DEFS_CACHE_TTL_SEC")
+        if raw is not None and str(raw).strip() != "":
+            try:
+                return max(0.0, float(str(raw).strip()))
+            except ValueError:
+                return 15.0
+        return 15.0
+
+    def _defs_cache_sig(self) -> tuple:
+        env_vals = tuple(
+            os.environ.get(str(spec.get("env_var") or ""), "")
+            for spec in self.BUILTIN_SPECS
+            if spec.get("env_var")
+        )
+        return (
+            env_vals,
+            os.environ.get("DSH_DECISION_ADAPTER", ""),
+            os.environ.get("DSH_DECISION_UPSTREAM_MODEL", ""),
+            int(getattr(self.engine, "_dsh_config_gen", 0)),
+        )
 
     def ensure(self) -> None:
         self.conf.ensure()
@@ -1389,6 +1480,7 @@ class OpenCapabilityRegistry:
                 ),
                 {"id": cid, "t": clean_title, "s": s_ord, "at": now},
             )
+        self.invalidate_cache()
         return next((c for c in self.list_categories() if c["category_id"] == cid), {"category_id": cid, "title": clean_title, "sort_order": s_ord})
 
     def delete_category(self, category_id: str) -> None:
@@ -1404,6 +1496,7 @@ class OpenCapabilityRegistry:
                 text("DELETE FROM open_service_categories WHERE category_id = :id"),
                 {"id": cid},
             )
+        self.invalidate_cache()
 
     def _load_overrides(self) -> dict[str, dict]:
         self.conf.ensure()
@@ -1422,6 +1515,7 @@ class OpenCapabilityRegistry:
             json.dumps(overrides, ensure_ascii=False),
         )
         self._health_snapshot_ts = 0.0
+        self.invalidate_cache()
 
     def _raw_definitions_without_cat_join(self) -> list[dict]:
         overrides = self._load_overrides()
@@ -1568,6 +1662,14 @@ class OpenCapabilityRegistry:
 
     def list_definitions(self) -> list[dict]:
         self.ensure()
+        ttl = self._defs_cache_ttl_sec()
+        sig = self._defs_cache_sig() if ttl > 0.0 else None
+        if ttl > 0.0:
+            now_mono = time.monotonic()
+            with self._defs_cache_lock:
+                cached = self._defs_cache
+                if cached is not None and cached[0] == sig and cached[2] > now_mono:
+                    return copy.deepcopy(cached[1])
         raw_defs = self._raw_definitions_without_cat_join()
         with self.engine.connect() as conn:
             cat_rows = conn.execute(
@@ -1586,6 +1688,9 @@ class OpenCapabilityRegistry:
                 d["category_sort_order"] = by_title[ctitle][1]
             else:
                 d["category_sort_order"] = 100
+        if ttl > 0.0 and sig is not None:
+            with self._defs_cache_lock:
+                self._defs_cache = (sig, copy.deepcopy(raw_defs), time.monotonic() + ttl)
         return raw_defs
 
     def get_definition(self, service_id: str) -> dict | None:
@@ -2250,6 +2355,54 @@ _PASSTHROUGH_RESP_HEADERS = (
 )
 
 
+_CANONICAL_OPEN_SUBPATHS = frozenset(
+    {
+        "v1/embeddings",
+        "v1/images/generations",
+        "v1/audio/transcriptions",
+        "v1/audio/speech",
+        "v1/ocr",
+        "chat/completions",
+        "v1/chat/completions",
+    }
+)
+
+
+def _set_header_ci(hdrs: dict[str, str], key: str, value: str) -> None:
+    """大小写无关覆盖 HTTP Header，杜绝同时发送 Authorization 与 authorization 重复头。"""
+    kl = str(key).lower()
+    for existing_k in [k for k in list(hdrs.keys()) if k.lower() == kl and k != key]:
+        hdrs.pop(existing_k, None)
+    hdrs[key] = value
+
+
+def _build_pool_target_url(node_url: str, clean_sub: str) -> str:
+    """拼接后端节点池 URL：当节点已声明完整非 /v1 自定义路径且子路径为标准默认别名时原样保留精确路径，避免 /v1/v1 重复。"""
+    raw_node = str(node_url or "").strip()
+    if "?" in raw_node:
+        base_part, inline_q = raw_node.split("?", 1)
+    else:
+        base_part, inline_q = raw_node, ""
+    base_part = base_part.rstrip("/")
+    sub = str(clean_sub or "").strip().lstrip("/")
+    if not sub:
+        out = base_part
+    else:
+        parsed_path = (urllib.parse.urlsplit(base_part).path or "").rstrip("/")
+        if parsed_path:
+            if parsed_path == f"/{sub}" or parsed_path.endswith(f"/{sub}"):
+                out = base_part
+            elif sub.startswith("v1/") and parsed_path.endswith("/v1"):
+                out = f"{base_part}/{sub[3:]}"
+            elif sub in _CANONICAL_OPEN_SUBPATHS and not parsed_path.endswith("/v1"):
+                out = base_part
+            else:
+                out = f"{base_part}/{sub}"
+        else:
+            out = f"{base_part}/{sub}"
+    return f"{out}?{inline_q}" if inline_q else out
+
+
 async def _forward_to_pool(
     registry: OpenCapabilityRegistry,
     defn: dict,
@@ -2285,7 +2438,7 @@ async def _forward_to_pool(
         pass
     elif override_json is not None:
         raw_body = json.dumps(override_json, ensure_ascii=False).encode("utf-8")
-        fwd_headers["Content-Type"] = "application/json"
+        _set_header_ci(fwd_headers, "Content-Type", "application/json")
     elif request is not None:
         _skip_req_headers = {
             "host", "cookie", "authorization", "x-api-key", "content-length",
@@ -2296,57 +2449,76 @@ async def _forward_to_pool(
             if hkl in _skip_req_headers or hkl.startswith("x-dsh-"):
                 continue
             if hkl in ("content-type", "accept", "accept-language", "range") or hkl.startswith("x-"):
-                fwd_headers[hk] = hv
+                _set_header_ci(fwd_headers, hk, hv)
 
     if caller:
         caller_actor = str(caller.get("actor") or "").strip()
         caller_source = str(caller.get("source") or "").strip()
         if caller_actor:
-            fwd_headers["X-DSH-Caller"] = (
-                caller_actor if caller_actor.isascii() else urllib.parse.quote(caller_actor, safe=":._-@")
+            _set_header_ci(
+                fwd_headers,
+                "X-DSH-Caller",
+                caller_actor if caller_actor.isascii() else urllib.parse.quote(caller_actor, safe=":._-@"),
             )
         if caller_source:
-            fwd_headers["X-DSH-Source"] = (
-                caller_source if caller_source.isascii() else urllib.parse.quote(caller_source, safe=":._-@")
+            _set_header_ci(
+                fwd_headers,
+                "X-DSH-Source",
+                caller_source if caller_source.isascii() else urllib.parse.quote(caller_source, safe=":._-@"),
             )
 
     pool_headers = defn.get("headers") if isinstance(defn.get("headers"), dict) else {}
     for pk, pv in pool_headers.items():
         if str(pk).strip():
-            fwd_headers[str(pk).strip()] = str(pv)
+            _set_header_ci(fwd_headers, str(pk).strip(), str(pv))
     if isinstance(override_extra_headers, dict):
         for ek, ev in override_extra_headers.items():
             if str(ek).strip() and str(ek).strip().lower() not in {"authorization", "cookie", "host"}:
-                fwd_headers[str(ek).strip()] = str(ev)
+                _set_header_ci(fwd_headers, str(ek).strip(), str(ev))
 
     tok = defn.get("auth_token") or (default_internal_token if defn["id"] == "doc" else "")
     svc_auth_mode = str(defn.get("auth_mode") or "").strip().lower()
     if svc_auth_mode in ("", "bearer") and tok and not any(k.lower() == "authorization" for k in fwd_headers):
-        fwd_headers["Authorization"] = f"Bearer {tok}"
+        _set_header_ci(fwd_headers, "Authorization", f"Bearer {tok}")
 
     default_body = defn.get("default_body") if isinstance(defn.get("default_body"), dict) else {}
     if override_json is not None and isinstance(override_json, dict) and default_body:
         raw_body = json.dumps({**default_body, **override_json}, ensure_ascii=False).encode("utf-8")
 
-    # 单候选节点且无 override 时直接双向流式透传请求体，多候选节点缓存请求体以支持 502/503 故障重试
+    try:
+        stream_threshold = int(os.environ.get("DSH_PROXY_STREAM_THRESHOLD_BYTES") or str(4 * 1024 * 1024))
+    except ValueError:
+        stream_threshold = 4 * 1024 * 1024
+    req_cl = -1
+    is_chunked = False
+    if request is not None:
+        raw_cl = (request.headers.get("content-length") or "").strip()
+        try:
+            req_cl = int(raw_cl) if raw_cl else -1
+        except ValueError:
+            req_cl = -1
+        is_chunked = "chunked" in (request.headers.get("transfer-encoding") or "").lower()
+
+    # 单候选节点或大文件（> 4MB / chunked）直接双向流式透传，严禁把百兆上传缓冲进 RAM；多候选小请求缓存以支持故障重试
     stream_req_body = (
         request is not None
         and override_json is None
         and override_files is None
         and not default_body
-        and len(candidates) == 1
         and method not in ("GET", "HEAD")
+        and (len(candidates) == 1 or req_cl > stream_threshold or is_chunked)
     )
     if not stream_req_body and raw_body is None and override_files is None:
         raw_body = await request.body() if request is not None else b""
     if default_body and raw_body is not None and override_json is None and method in ("POST", "PUT", "PATCH"):
-        ctype_now = (fwd_headers.get("Content-Type") or fwd_headers.get("content-type") or "").lower()
+        ctype_now = next((v for k, v in fwd_headers.items() if k.lower() == "content-type"), "").lower()
         if not raw_body or "application/json" in ctype_now:
             try:
                 parsed_b = json.loads(raw_body.decode("utf-8")) if raw_body else {}
                 if isinstance(parsed_b, dict):
                     raw_body = json.dumps({**default_body, **parsed_b}, ensure_ascii=False).encode("utf-8")
-                    fwd_headers.setdefault("Content-Type", "application/json")
+                    if not any(k.lower() == "content-type" for k in fwd_headers):
+                        _set_header_ci(fwd_headers, "Content-Type", "application/json")
             except Exception:
                 pass
 
@@ -2372,16 +2544,17 @@ async def _forward_to_pool(
     }
 
     for node_url in candidates:
-        target = f"{node_url}/{clean_sub}" if clean_sub else node_url
+        target = _build_pool_target_url(node_url, clean_sub)
         if query_str and (svc_q or override_query or (override_json is None and override_files is None)):
             sep = "&" if "?" in target else "?"
             target = f"{target}{sep}{query_str}"
         hop_headers = dict(fwd_headers)
         inst_key = inst_key_map.get(node_url.rstrip("/"), "")
-        if inst_key:
-            hop_headers["Authorization"] = f"Bearer {inst_key}"
+        if inst_key and svc_auth_mode in ("", "bearer"):
+            _set_header_ci(hop_headers, "Authorization", f"Bearer {inst_key}")
         registry.pool.acquire(node_url)
         released = False
+        active_resp = None
         try:
             if override_files is not None:
                 req_obj = cli.build_request(
@@ -2407,7 +2580,9 @@ async def _forward_to_pool(
                 )
 
             resp = await cli.send(req_obj, stream=True)
-            if resp.status_code in (502, 503, 504) and len(candidates) > 1:
+            active_resp = resp
+            if resp.status_code in (502, 503, 504) and len(candidates) > 1 and not stream_req_body:
+                active_resp = None
                 await resp.aclose()
                 registry.pool.release(node_url, failed=True)
                 released = True
@@ -2425,6 +2600,7 @@ async def _forward_to_pool(
 
             if should_buffer:
                 body_bytes = await resp.aread()
+                active_resp = None
                 await resp.aclose()
                 registry.pool.release(node_url, failed=False)
                 released = True
@@ -2436,8 +2612,10 @@ async def _forward_to_pool(
                 )
 
             chosen_node = node_url
+            handed_resp = resp
+            active_resp = None
 
-            async def _stream_upstream(_resp=resp, _chosen=chosen_node):
+            async def _stream_upstream(_resp=handed_resp, _chosen=chosen_node):
                 stream_failed = False
                 try:
                     async for chunk in _resp.aiter_bytes():
@@ -2451,17 +2629,30 @@ async def _forward_to_pool(
             released = True  # 由 _stream_upstream.finally 负责释放
             return StreamingResponse(
                 _stream_upstream(),
-                status_code=resp.status_code,
+                status_code=handed_resp.status_code,
                 media_type=media_type,
                 headers=out_headers,
             )
         except httpx.HTTPError as exc:
+            if active_resp is not None:
+                try:
+                    await active_resp.aclose()
+                except Exception:
+                    pass
+                active_resp = None
             if not released:
                 registry.pool.release(node_url, failed=True)
                 released = True
             last_err = f"{node_url}: {exc}"
+            if stream_req_body:
+                break
             continue
-        except Exception:
+        except BaseException:
+            if active_resp is not None:
+                try:
+                    await active_resp.aclose()
+                except Exception:
+                    pass
             if not released:
                 registry.pool.release(node_url, failed=True)
             raise
@@ -2516,13 +2707,16 @@ async def _evaluate_decision_pool(
         }
 
     adapter = str(defn.get("adapter") or "system_one").strip().lower()
+    svc_auth_mode = str(defn.get("auth_mode") or "").strip().lower()
+    svc_q = defn.get("query_params") if isinstance(defn.get("query_params"), dict) else {}
+    default_body = defn.get("default_body") if isinstance(defn.get("default_body"), dict) else {}
     headers: dict[str, str] = {"Content-Type": "application/json"}
     for pk, pv in (defn.get("headers") or {}).items():
         if str(pk).strip():
-            headers[str(pk).strip()] = str(pv)
+            _set_header_ci(headers, str(pk).strip(), str(pv))
     tok = str(defn.get("auth_token") or "").strip()
-    if tok and not any(k.lower() == "authorization" for k in headers):
-        headers["Authorization"] = f"Bearer {tok}"
+    if svc_auth_mode in ("", "bearer") and tok and not any(k.lower() == "authorization" for k in headers):
+        _set_header_ci(headers, "Authorization", f"Bearer {tok}")
 
     cli = get_shared_async_client()
     last_err = ""
@@ -2558,7 +2752,7 @@ async def _evaluate_decision_pool(
             "additionalProperties": False,
         }
         state_str = state if isinstance(state, str) else json.dumps(state, ensure_ascii=False)
-        oai_payload = {
+        oai_payload: dict[str, Any] = {
             "model": str(defn.get("upstream_model") or "default"),
             "temperature": 0.0,
             "messages": [
@@ -2574,25 +2768,43 @@ async def _evaluate_decision_pool(
                 },
             },
         }
+        if default_body:
+            for bk, bv in default_body.items():
+                if bk not in ("model", "messages", "stream") and bk not in oai_payload:
+                    oai_payload[bk] = bv
         for node_url in candidates:
             base = node_url.rstrip("/")
             node_headers = dict(headers)
-            if not any(k.lower() == "authorization" for k in node_headers):
+            inst_key = inst_key_map.get(base, "")
+            if inst_key and svc_auth_mode in ("", "bearer"):
+                _set_header_ci(node_headers, "Authorization", f"Bearer {inst_key}")
+            elif svc_auth_mode in ("", "bearer") and not any(k.lower() == "authorization" for k in node_headers):
                 auto_tok = _internal_model_gateway_token_for_url(node_url)
                 if auto_tok:
-                    node_headers["Authorization"] = f"Bearer {auto_tok}"
-            if is_exact_custom_llm_endpoint(base) or base.endswith("/chat/completions"):
+                    _set_header_ci(node_headers, "Authorization", f"Bearer {auto_tok}")
+            base_path = (urllib.parse.urlsplit(base).path or "").rstrip("/")
+            if is_exact_custom_llm_endpoint(base) or base_path.endswith("/chat/completions"):
                 ep_urls = [base]
-            elif base.endswith("/v1"):
+            elif base_path.endswith("/v1"):
                 ep_urls = [f"{base}/chat/completions"]
             else:
                 ep_urls = [f"{base}/v1/chat/completions", f"{base}/chat/completions"]
+            if svc_q:
+                ep_urls = [append_query_params(ep, svc_q) for ep in ep_urls]
             registry.pool.acquire(node_url)
             failed = False
             try:
                 resp = None
                 for idx, ep in enumerate(ep_urls):
-                    resp = await cli.post(ep, json=oai_payload, headers=node_headers, timeout=timeout_sec)
+                    attempt_body = dict(oai_payload)
+                    resp = await cli.post(ep, json=attempt_body, headers=node_headers, timeout=timeout_sec)
+                    if resp.status_code in (400, 422) and isinstance(attempt_body.get("response_format"), dict):
+                        attempt_body["response_format"] = {"type": "json_object"}
+                        resp = await cli.post(ep, json=attempt_body, headers=node_headers, timeout=timeout_sec)
+                    if resp.status_code in (400, 422):
+                        attempt_body.pop("response_format", None)
+                        attempt_body.pop("reasoning_effort", None)
+                        resp = await cli.post(ep, json=attempt_body, headers=node_headers, timeout=timeout_sec)
                     if resp.status_code == 404 and idx + 1 < len(ep_urls):
                         continue
                     break
@@ -2636,6 +2848,10 @@ async def _evaluate_decision_pool(
     s1_body: dict[str, Any] = {"state": state, "questions": questions}
     if str(defn.get("upstream_model") or "").strip():
         s1_body["model"] = str(defn.get("upstream_model") or "").strip()
+    if default_body:
+        for bk, bv in default_body.items():
+            if bk not in ("state", "questions") and bk not in s1_body:
+                s1_body[bk] = bv
     for node_url in candidates:
         base = node_url.rstrip("/")
         parsed_path = (urllib.parse.urlsplit(base).path or "").rstrip("/")
@@ -2644,10 +2860,12 @@ async def _evaluate_decision_pool(
             ep_urls = [base]
         else:
             ep_urls = [f"{base}/evaluate", f"{base}/v1/systemone"]
+        if svc_q:
+            ep_urls = [append_query_params(ep, svc_q) for ep in ep_urls]
         node_headers = dict(headers)
         inst_key = inst_key_map.get(base, "")
-        if inst_key:
-            node_headers["Authorization"] = f"Bearer {inst_key}"
+        if inst_key and svc_auth_mode in ("", "bearer"):
+            _set_header_ci(node_headers, "Authorization", f"Bearer {inst_key}")
         registry.pool.acquire(node_url)
         failed = False
         t_eval0 = time.monotonic()
@@ -2737,7 +2955,7 @@ def register_open_gateway_routes(
 ) -> None:
     """挂载 /api/open/v1/* 统一开放公共能力网关、分类管理与拨测路由。"""
     cap_bindings = CapabilityBindingStore(engine)
-    exact_llm_router = ExactLlmEndpointRouter()
+    _EXACT_LLM_ROUTER.reset()
 
     def _resolve_bound_service_target(slot_id: str, default_sid: str, default_path: str) -> tuple[dict | None, dict, str]:
         b = cap_bindings.get_binding(slot_id)
@@ -2749,21 +2967,28 @@ def register_open_gateway_routes(
             target_path = "/" + target_path
         return b, target_defn, target_path
 
-    def _build_exact_vision_dispatch_fn(tier_id: str):
+    async def _build_exact_vision_dispatch_fn(tier_id: str):
         if resolve_exact_tier_nodes_fn is None:
             return None
-        try:
-            raw_nodes = resolve_exact_tier_nodes_fn(tier_id) or []
-        except Exception:
+
+        def _load_vision_ctx():
+            try:
+                nodes = resolve_exact_tier_nodes_fn(tier_id) or []
+            except Exception:
+                return None, None, None
+            if not tier_has_exact_custom_llm_endpoint(nodes):
+                return None, None, None
+            snap = model_tiers_snapshot_fn() or {}
+            t_def = next(
+                (t for t in (snap.get("tiers") or []) if isinstance(t, dict) and str(t.get("id") or "") == tier_id),
+                None,
+            )
+            r_cfg = load_gateway_resilience(engine)
+            return nodes, t_def, r_cfg
+
+        raw_nodes, tier_def, resilience_cfg = await asyncio.to_thread(_load_vision_ctx)
+        if not raw_nodes:
             return None
-        if not tier_has_exact_custom_llm_endpoint(raw_nodes):
-            return None
-        snap = model_tiers_snapshot_fn() or {}
-        tier_def = next(
-            (t for t in (snap.get("tiers") or []) if isinstance(t, dict) and str(t.get("id") or "") == tier_id),
-            None,
-        )
-        resilience_cfg = snap.get("gateway_resilience") if isinstance(snap.get("gateway_resilience"), dict) else {}
 
         async def _dispatch(payload_obj: dict[str, Any]) -> dict[str, Any]:
             return await dispatch_exact_tier_sync(
@@ -2774,7 +2999,7 @@ def register_open_gateway_routes(
                 resilience_cfg=resilience_cfg,
                 has_fallback_tier=False,
                 client=get_shared_async_client(),
-                router=exact_llm_router,
+                router=_EXACT_LLM_ROUTER,
             )
 
         return _dispatch
@@ -2782,16 +3007,22 @@ def register_open_gateway_routes(
     def _authenticate_caller(request: Request, required_scope: str | None) -> tuple[dict | None, JSONResponse | None]:
         x_key = (request.headers.get("x-api-key") or "").strip()
         auth = (request.headers.get("authorization") or "").strip()
+        auth_low = auth.lower()
         bearer = ""
+        token_scheme_val = ""
         if x_key:
             bearer = x_key
-        elif auth.lower().startswith("bearer "):
+        elif auth_low.startswith("bearer "):
             bearer = auth[7:].strip()
+        elif auth_low.startswith("token "):
+            token_scheme_val = auth[6:].strip()
 
-        if bearer:
-            if service_token and hmac.compare_digest(bearer, service_token):
-                return {"actor": "service:platform", "source": "master_token", "scopes": ["*"], "privileged_idp": True}, None
-            svc_name = services.verify_token(bearer)
+        def _try_service_or_master(tok_val: str) -> tuple[dict | None, JSONResponse | None, bool]:
+            if not tok_val:
+                return None, None, False
+            if service_token and hmac.compare_digest(tok_val, service_token):
+                return {"actor": "service:platform", "source": "master_token", "scopes": ["*"], "privileged_idp": True, "is_admin": True}, None, True
+            svc_name = services.verify_token(tok_val)
             if svc_name:
                 dynamic_ids = {d["id"] for d in registry.list_definitions() if d["id"] != "automation"}
                 allowed = {"agent", "idp", "doc", "vision", "speech", "llm", "decision", "directory", "library"} | dynamic_ids
@@ -2799,8 +3030,19 @@ def register_open_gateway_routes(
                     return None, JSONResponse(
                         {"error": f"场景服务令牌未授权访问 '{required_scope}' 能力域", "code": "scope_denied"},
                         status_code=403,
-                    )
-                return {"actor": f"service:{svc_name}", "source": "scenario_service", "scopes": sorted(allowed), "privileged_idp": True}, None
+                    ), True
+                return {"actor": f"service:{svc_name}", "source": "scenario_service", "scopes": sorted(allowed), "privileged_idp": True, "is_admin": False}, None, True
+            return None, None, False
+
+        if token_scheme_val:
+            svc_caller, svc_err, matched_svc = _try_service_or_master(token_scheme_val)
+            if matched_svc:
+                return svc_caller, svc_err
+
+        if bearer:
+            svc_caller, svc_err, matched_svc = _try_service_or_master(bearer)
+            if matched_svc:
+                return svc_caller, svc_err
 
             matched = automation_keys.verify_and_touch(bearer, service_id=required_scope or "catalog")
             if matched is None:
@@ -2825,6 +3067,7 @@ def register_open_gateway_routes(
                 "subjects": matched.get("subjects") or ["*"],
                 "api_key_view": matched,
                 "privileged_idp": True,
+                "is_admin": False,
             }, None
 
         user, src = identify(request)
@@ -2842,12 +3085,70 @@ def register_open_gateway_routes(
                 "source": src or "instance",
                 "scopes": sorted(allowed_user_scopes),
                 "privileged_idp": is_adm,
+                "is_admin": is_adm,
             }, None
 
         return None, JSONResponse(
             {"error": "需要提供有效的接入密钥（Authorization: Bearer ak-...）或平台登录身份"},
             status_code=401,
         )
+
+    def _is_llm_admin_caller(caller: dict) -> bool:
+        if caller.get("kind") == "admin" or bool(caller.get("is_admin")):
+            return True
+        src = str(caller.get("source") or "")
+        if src == "master_token":
+            return True
+        if src in ("browser", "instance"):
+            return "platform-admin" in roles_of(str(caller.get("actor") or ""))
+        return False
+
+    def _public_llm_models_payload(snap: dict, *, is_admin: bool) -> dict:
+        tiers = snap.get("tiers") if isinstance(snap.get("tiers"), list) else []
+        visible_tiers = tiers if is_admin else [t for t in tiers if isinstance(t, dict) and t.get("enabled", True)]
+        now_epoch = int(time.time())
+        openai_models = [
+            {
+                "id": t.get("id"),
+                "object": "model",
+                "created": now_epoch,
+                "owned_by": "dsh-model-gateway",
+                "description": t.get("name", ""),
+            }
+            for t in visible_tiers
+            if isinstance(t, dict) and t.get("id")
+        ]
+        if is_admin:
+            return {
+                "ok": True,
+                "object": "list",
+                "data": openai_models,
+                "default_logic_model": snap.get("default_model") or "dsh-fast",
+                "primary_logic_model": "dsh-default",
+                "primary_pool_model": primary_model_fn(),
+                "internal_openai_base_url": llm_gateway_url_fn(),
+                **snap,
+            }
+        safe_tiers = [
+            {
+                k: v
+                for k, v in t.items()
+                if k not in ("nodes", "endpoints", "extra_body", "pool_ids", "pool_id")
+            }
+            for t in visible_tiers
+            if isinstance(t, dict)
+        ]
+        return {
+            "ok": True,
+            "object": "list",
+            "data": openai_models,
+            "default_logic_model": snap.get("default_model") or "dsh-fast",
+            "primary_logic_model": "dsh-default",
+            "default_model": snap.get("default_model") or "dsh-fast",
+            "fast_mode_ptc_default": snap.get("fast_mode_ptc_default"),
+            "auto_thinking_upgrade": snap.get("auto_thinking_upgrade"),
+            "tiers": safe_tiers,
+        }
 
     def _check_service_user_acl(defn: dict, caller: dict) -> JSONResponse | None:
         if defn.get("builtin") or str(defn.get("visibility_mode") or "public") != "assigned":
@@ -2935,8 +3236,76 @@ def register_open_gateway_routes(
                         op,
                     )
 
+    def _schedule_open_audit(
+        caller: dict,
+        service_id: str,
+        op: str,
+        ok: bool = True,
+        *,
+        target_user: str = "",
+    ) -> None:
+        """非阻塞后台审计落库：流式/代理路由绝不阻塞事件循环或 SSE 首包发送，有界队列防任务堆积。"""
+        if len(_AUDIT_BG_TASKS) >= _AUDIT_BG_MAX_PENDING:
+            logger.warning(
+                "开放网关后台审计队列已达上限 (%d)，跳过落库 (service=%s, op=%s)",
+                _AUDIT_BG_MAX_PENDING,
+                service_id,
+                op,
+            )
+            return
+
+        async def _run_bg() -> None:
+            try:
+                await asyncio.to_thread(
+                    _record_open_audit,
+                    caller,
+                    service_id,
+                    op,
+                    ok,
+                    target_user=target_user,
+                )
+            except Exception:
+                logger.exception(
+                    "开放网关后台审计任务异常 (service=%s, op=%s)",
+                    service_id,
+                    op,
+                )
+
+        try:
+            task = asyncio.create_task(_run_bg())
+        except RuntimeError:
+            try:
+                _record_open_audit(caller, service_id, op, ok, target_user=target_user)
+            except Exception:
+                pass
+            return
+        _AUDIT_BG_TASKS.add(task)
+        task.add_done_callback(_AUDIT_BG_TASKS.discard)
+
+    def _json_with_audit(
+        content: Any,
+        caller: dict,
+        service_id: str,
+        op: str,
+        *,
+        status_code: int = 200,
+        ok: bool = True,
+        target_user: str = "",
+        headers: dict[str, str] | None = None,
+    ) -> JSONResponse:
+        """返回 JSONResponse 并将同步审计挂至 Starlette BackgroundTask（响应发出后线程池执行，零阻塞事件循环）。"""
+        bg = BackgroundTask(
+            _record_open_audit,
+            caller,
+            service_id,
+            op,
+            ok,
+            target_user=target_user,
+        )
+        return JSONResponse(content, status_code=status_code, headers=headers, background=bg)
+
     async def open_catalog(request: Request):
-        caller, err = _authenticate_caller(request, None)
+        caller, err = await asyncio.to_thread(_authenticate_caller, request, None)
         if err is not None:
             return err
         assert caller is not None
@@ -2946,12 +3315,13 @@ def register_open_gateway_routes(
             include_node_details=False,
             default_internal_token=service_token,
         )
-        defs_by_id = {d["id"]: d for d in registry.list_definitions()}
+        all_defs = await asyncio.to_thread(registry.list_definitions)
+        defs_by_id = {d["id"]: d for d in all_defs}
         caller_scopes = set(caller.get("scopes") or [])
         for item in snap:
             scope_ok = ("*" in caller_scopes) or (item["id"] in caller_scopes)
             defn_item = defs_by_id.get(item["id"])
-            acl_ok = _check_service_user_acl(defn_item, caller) is None if defn_item else True
+            acl_ok = (await asyncio.to_thread(_check_service_user_acl, defn_item, caller)) is None if defn_item else True
             item["authorized"] = bool(scope_ok and acl_ok)
         cats = await asyncio.to_thread(registry.list_categories)
         return {
@@ -3010,7 +3380,7 @@ def register_open_gateway_routes(
 
     async def _call_domain_mcp_tool(caller: dict, tool_name: str, args: dict) -> dict:
         if tool_name in {"doc_convert", "doc_extract", "doc_archive_list", "doc_archive_extract"}:
-            defn = registry.get_definition("doc")
+            defn = await asyncio.to_thread(registry.get_definition, "doc")
             assert defn is not None
             route_map = {
                 "doc_convert": "/v1/convert",
@@ -3030,19 +3400,19 @@ def register_open_gateway_routes(
                 override_method="POST",
                 buffer_response=True,
             )
-            _record_open_audit(caller, "doc", f"mcp:{tool_name}", ok=resp.status_code < 400)
+            _schedule_open_audit(caller, "doc", f"mcp:{tool_name}", ok=resp.status_code < 400)
             txt = resp.body.decode("utf-8", errors="replace")
             return {"content": [{"type": "text", "text": txt}], "isError": resp.status_code >= 400}
 
         if tool_name == "decision_evaluate":
-            defn = registry.get_definition("decision")
+            defn = await asyncio.to_thread(registry.get_definition, "decision")
             assert defn is not None
             try:
                 qs = _validate_decision_questions(args.get("questions"))
             except ValueError as exc:
                 return {"content": [{"type": "text", "text": json.dumps({"error": str(exc)}, ensure_ascii=False)}], "isError": True}
             code, res_obj = await _evaluate_decision_pool(registry, defn, state=args.get("state"), questions=qs)
-            _record_open_audit(caller, "decision", "mcp:decision_evaluate", ok=code < 400)
+            _schedule_open_audit(caller, "decision", "mcp:decision_evaluate", ok=code < 400)
             return {"content": [{"type": "text", "text": json.dumps(res_obj, ensure_ascii=False)}], "isError": code >= 400}
 
         if tool_name == "idp_list_orgs":
@@ -3051,7 +3421,7 @@ def register_open_gateway_routes(
             orgs = snap.get("orgs") or []
             if kw:
                 orgs = [o for o in orgs if kw in json.dumps(o, ensure_ascii=False).lower()]
-            _record_open_audit(caller, "idp", "mcp:idp_list_orgs")
+            _schedule_open_audit(caller, "idp", "mcp:idp_list_orgs")
             return {"content": [{"type": "text", "text": json.dumps({"orgs": orgs}, ensure_ascii=False)}], "isError": False}
 
         if tool_name == "idp_search_users":
@@ -3061,13 +3431,15 @@ def register_open_gateway_routes(
             users = snap.get("users") or []
             if kw:
                 users = [u for u in users if kw in json.dumps(u, ensure_ascii=False).lower()]
-            _record_open_audit(caller, "idp", "mcp:idp_search_users")
+            _schedule_open_audit(caller, "idp", "mcp:idp_search_users")
             return {"content": [{"type": "text", "text": json.dumps({"users": users[:limit]}, ensure_ascii=False)}], "isError": False}
 
         if tool_name == "llm_list_models":
             info = await asyncio.to_thread(model_tiers_snapshot_fn)
-            _record_open_audit(caller, "llm", "mcp:llm_list_models")
-            return {"content": [{"type": "text", "text": json.dumps(info, ensure_ascii=False)}], "isError": False}
+            is_adm_llm = await asyncio.to_thread(_is_llm_admin_caller, caller)
+            pub_info = _public_llm_models_payload(info, is_admin=is_adm_llm)
+            _schedule_open_audit(caller, "llm", "mcp:llm_list_models")
+            return {"content": [{"type": "text", "text": json.dumps(pub_info, ensure_ascii=False)}], "isError": False}
 
         if tool_name == "agent_chat":
             res = await _execute_agent_chat(None, args, caller)
@@ -3085,7 +3457,7 @@ def register_open_gateway_routes(
             sessions = await asyncio.to_thread(
                 audit.list_sessions, actor=target_u, preset_id=pid, limit=lim
             )
-            _record_open_audit(caller, "agent", "mcp:agent_list_sessions", target_user=target_u)
+            _schedule_open_audit(caller, "agent", "mcp:agent_list_sessions", target_user=target_u)
             return {"content": [{"type": "text", "text": json.dumps({"username": target_u, "sessions": sessions}, ensure_ascii=False)}], "isError": False}
 
         if tool_name == "agent_get_session_messages":
@@ -3097,13 +3469,13 @@ def register_open_gateway_routes(
                 return {"content": [{"type": "text", "text": json.dumps({"error": "缺少 session_id"}, ensure_ascii=False)}], "isError": True}
             msg_payload = await asyncio.to_thread(_build_session_messages_payload, target_u, sid_arg)
             if not msg_payload.get("found", False):
-                _record_open_audit(caller, "agent", "mcp:agent_get_session_messages", ok=False, target_user=target_u)
+                _schedule_open_audit(caller, "agent", "mcp:agent_get_session_messages", ok=False, target_user=target_u)
                 return {
                     "content": [{"type": "text", "text": json.dumps({"error": "会话不存在或无权访问", "code": "session_not_found"}, ensure_ascii=False)}],
                     "isError": True,
                 }
             msg_payload.pop("found", None)
-            _record_open_audit(caller, "agent", "mcp:agent_get_session_messages", target_user=target_u)
+            _schedule_open_audit(caller, "agent", "mcp:agent_get_session_messages", target_user=target_u)
             return {"content": [{"type": "text", "text": json.dumps(msg_payload, ensure_ascii=False)}], "isError": False}
 
         if tool_name == "automation_trigger":
@@ -3123,7 +3495,7 @@ def register_open_gateway_routes(
         if tool_name == "vision_ocr":
             fname = str(args.get("filename") or "image.png").strip() or "image.png"
             try:
-                file_bytes = base64.b64decode(str(args.get("content_base64") or ""), validate=False)
+                file_bytes = await asyncio.to_thread(base64.b64decode, str(args.get("content_base64") or ""), validate=False)
             except Exception as exc:
                 return {"content": [{"type": "text", "text": f"content_base64 解码失败: {exc}"}], "isError": True}
             mime = mimetypes.guess_type(fname)[0] or "application/octet-stream"
@@ -3132,6 +3504,7 @@ def register_open_gateway_routes(
             )
             if b and b.get("target_type") == "model_tier":
                 vision_tier_id = str(b.get("model_tier") or "dsh-fast")
+                exact_vis_fn = await _build_exact_vision_dispatch_fn(vision_tier_id)
                 code, res_payload = await execute_vision_ocr_via_model_tier(
                     client=get_shared_async_client(),
                     llm_gateway_url=llm_gateway_url_fn(),
@@ -3141,9 +3514,9 @@ def register_open_gateway_routes(
                     file_bytes=file_bytes,
                     mime_type=mime,
                     prompt=str(args.get("prompt") or b.get("prompt") or ""),
-                    exact_dispatch_fn=_build_exact_vision_dispatch_fn(vision_tier_id),
+                    exact_dispatch_fn=exact_vis_fn,
                 )
-                _record_open_audit(caller, "vision", "mcp:vision_ocr:model_tier", ok=code < 400)
+                _schedule_open_audit(caller, "vision", "mcp:vision_ocr:model_tier", ok=code < 400)
                 return {
                     "content": [{"type": "text", "text": json.dumps(res_payload, ensure_ascii=False)}],
                     "isError": code >= 400,
@@ -3158,7 +3531,7 @@ def register_open_gateway_routes(
                 override_method=str((b or {}).get("method") or "POST"),
                 buffer_response=True,
             )
-            _record_open_audit(caller, eff_defn["id"], "mcp:vision_ocr", ok=resp.status_code < 400)
+            _schedule_open_audit(caller, eff_defn["id"], "mcp:vision_ocr", ok=resp.status_code < 400)
             body_txt = resp.body.decode("utf-8", errors="replace")
             if resp.status_code < 400 and b and b.get("response_text_field"):
                 try:
@@ -3174,7 +3547,7 @@ def register_open_gateway_routes(
         if tool_name == "speech_asr":
             fname = str(args.get("filename") or "audio.wav").strip() or "audio.wav"
             try:
-                audio_bytes = base64.b64decode(str(args.get("content_base64") or ""), validate=False)
+                audio_bytes = await asyncio.to_thread(base64.b64decode, str(args.get("content_base64") or ""), validate=False)
             except Exception as exc:
                 return {"content": [{"type": "text", "text": f"content_base64 解码失败: {exc}"}], "isError": True}
             mime = mimetypes.guess_type(fname)[0] or "application/octet-stream"
@@ -3201,11 +3574,11 @@ def register_open_gateway_routes(
                 override_method=str((b or {}).get("method") or "POST"),
                 buffer_response=True,
             )
-            _record_open_audit(caller, eff_defn["id"], "mcp:speech_asr", ok=resp.status_code < 400)
+            _schedule_open_audit(caller, eff_defn["id"], "mcp:speech_asr", ok=resp.status_code < 400)
             return {"content": [{"type": "text", "text": resp.body.decode("utf-8", errors="replace")}], "isError": resp.status_code >= 400}
 
         if tool_name == "speech_tts":
-            defn = registry.get_definition("speech")
+            defn = await asyncio.to_thread(registry.get_definition, "speech")
             assert defn is not None
             resp = await _forward_to_pool(
                 registry,
@@ -3217,7 +3590,7 @@ def register_open_gateway_routes(
                 override_method="POST",
                 buffer_response=True,
             )
-            _record_open_audit(caller, "speech", "mcp:speech_tts", ok=resp.status_code < 400)
+            _schedule_open_audit(caller, "speech", "mcp:speech_tts", ok=resp.status_code < 400)
             if resp.status_code < 400 and not (resp.headers.get("content-type") or "").startswith("application/json"):
                 b64_audio = base64.b64encode(resp.body).decode("ascii")
                 return {
@@ -3234,7 +3607,7 @@ def register_open_gateway_routes(
                 None,
             )
             if matched_defn is not None:
-                acl_err = _check_service_user_acl(matched_defn, caller)
+                acl_err = await asyncio.to_thread(_check_service_user_acl, matched_defn, caller)
                 if acl_err is not None:
                     return {
                         "content": [{"type": "text", "text": acl_err.body.decode("utf-8", errors="replace")}],
@@ -3265,7 +3638,7 @@ def register_open_gateway_routes(
                     default_internal_token=service_token if matched_defn["id"] == "doc" else "",
                     buffer_response=True,
                 )
-                _record_open_audit(caller, matched_defn["id"], f"mcp:{tool_name}", ok=resp.status_code < 400)
+                _schedule_open_audit(caller, matched_defn["id"], f"mcp:{tool_name}", ok=resp.status_code < 400)
                 resp_txt = resp.body.decode("utf-8", errors="replace")
                 if resp.status_code < 400 and isinstance(ep_meta, dict) and ep_meta.get("response_extract_path"):
                     try:
@@ -3290,14 +3663,14 @@ def register_open_gateway_routes(
         caller = None
         tools: list[dict] = []
         for sid in dict.fromkeys(req_ids):
-            defn = registry.get_definition(sid)
+            defn = await asyncio.to_thread(registry.get_definition, sid)
             if defn is None:
                 return JSONResponse({"error": f"未知的公共能力服务：{sid}"}, status_code=404)
-            c, err = _authenticate_caller(request, sid)
+            c, err = await asyncio.to_thread(_authenticate_caller, request, sid)
             if err is not None:
                 return err
             assert c is not None
-            acl_err = _check_service_user_acl(defn, c)
+            acl_err = await asyncio.to_thread(_check_service_user_acl, defn, c)
             if acl_err is not None:
                 return acl_err
             caller = c
@@ -3312,20 +3685,20 @@ def register_open_gateway_routes(
 
     async def open_service_mcp(service_id: str, request: Request):
         sid = str(service_id or "").strip().lower()
-        defn = registry.get_definition(sid)
+        defn = await asyncio.to_thread(registry.get_definition, sid)
         if defn is None:
             return JSONResponse({"error": f"未知的公共能力服务：{sid}"}, status_code=404)
-        caller, err = _authenticate_caller(request, sid)
+        caller, err = await asyncio.to_thread(_authenticate_caller, request, sid)
         if err is not None:
             return err
         assert caller is not None
-        acl_err = _check_service_user_acl(defn, caller)
+        acl_err = await asyncio.to_thread(_check_service_user_acl, defn, caller)
         if acl_err is not None:
-            _record_open_audit(caller, sid, "mcp:proxy", ok=False)
+            _schedule_open_audit(caller, sid, "mcp:proxy", ok=False)
             return acl_err
         if not defn["builtin"] and defn.get("upstream_mcp_path"):
             resp = await _forward_to_pool(registry, defn, defn["upstream_mcp_path"], request, caller=caller)
-            _record_open_audit(caller, sid, "mcp:proxy", ok=resp.status_code < 400)
+            _schedule_open_audit(caller, sid, "mcp:proxy", ok=resp.status_code < 400)
             return resp
         return await dispatch_mcp_jsonrpc(
             request,
@@ -3460,7 +3833,7 @@ def register_open_gateway_routes(
         }
         trig_res = await automation_trigger_fn(request, trig_body, str(caller.get("actor") or "agent_api"))
         if isinstance(trig_res, JSONResponse):
-            _record_open_audit(caller, "agent", "chat", ok=False, target_user=target_u)
+            _schedule_open_audit(caller, "agent", "chat", ok=False, target_user=target_u)
             return trig_res
         resolved_sid = str((trig_res or {}).get("session_id") or session_id or "")
         task_info = (trig_res or {}).get("task") if isinstance((trig_res or {}).get("task"), dict) else {}
@@ -3482,7 +3855,7 @@ def register_open_gateway_routes(
             if s_dp and s_dp not in merged_deliverables:
                 merged_deliverables.append(s_dp)
 
-        _record_open_audit(caller, "agent", "chat", ok=bool((trig_res or {}).get("ok", True)), target_user=target_u)
+        _schedule_open_audit(caller, "agent", "chat", ok=bool((trig_res or {}).get("ok", True)), target_user=target_u)
         return {
             "ok": bool((trig_res or {}).get("ok", True)) and (task_info.get("ok", True) is not False),
             "id": f"agentchat-{int(time.time() * 1000)}",
@@ -3644,15 +4017,25 @@ def register_open_gateway_routes(
                 hits = await asyncio.to_thread(library.search_personal, target_u, q_kw, limit=30)
                 if safe_path:
                     hits = [h for h in hits if _matches_lib_prefix(h.get("rel_path"))]
-                _record_open_audit(caller, "library", "search", target_user=target_u)
-                return {"ok": True, "username": target_u, "instance_running": False, "items": hits}
+                return _json_with_audit(
+                    {"ok": True, "username": target_u, "instance_running": False, "items": hits},
+                    caller,
+                    "library",
+                    "search",
+                    target_user=target_u,
+                )
 
         if sub == "list" and request.method == "GET" and not instance_ready and library is not None:
             docs = await asyncio.to_thread(library.search_personal, target_u, "", limit=100)
             if safe_path:
                 docs = [d for d in docs if _matches_lib_prefix(d.get("rel_path"))]
-            _record_open_audit(caller, "library", "list", target_user=target_u)
-            return {"ok": True, "username": target_u, "path": safe_path, "instance_running": False, "items": docs}
+            return _json_with_audit(
+                {"ok": True, "username": target_u, "path": safe_path, "instance_running": False, "items": docs},
+                caller,
+                "library",
+                "list",
+                target_user=target_u,
+            )
 
         if not instance_ready:
             want_wake = (
@@ -3782,35 +4165,39 @@ def register_open_gateway_routes(
                 )
             resp = await cli.send(req_obj, stream=True)
         except httpx.HTTPError as exc:
-            _record_open_audit(caller, "library", sub, ok=False, target_user=target_u)
+            _schedule_open_audit(caller, "library", sub, ok=False, target_user=target_u)
             return JSONResponse({"error": f"连接目标个人资料库实例失败：{exc}"}, status_code=502)
 
-        _record_open_audit(caller, "library", sub, ok=resp.status_code < 400, target_user=target_u)
-        out_hdrs = {hk: resp.headers[hk] for hk in _PASSTHROUGH_RESP_HEADERS if hk in resp.headers}
-        mtype = resp.headers.get("content-type", "application/json")
+        try:
+            _schedule_open_audit(caller, "library", sub, ok=resp.status_code < 400, target_user=target_u)
+            out_hdrs = {hk: resp.headers[hk] for hk in _PASSTHROUGH_RESP_HEADERS if hk in resp.headers}
+            mtype = resp.headers.get("content-type", "application/json")
 
-        async def _stream_lib():
-            try:
-                async for chunk in resp.aiter_bytes():
-                    yield chunk
-            finally:
-                await resp.aclose()
+            async def _stream_lib():
+                try:
+                    async for chunk in resp.aiter_bytes():
+                        yield chunk
+                finally:
+                    await resp.aclose()
 
-        return StreamingResponse(_stream_lib(), status_code=resp.status_code, media_type=mtype, headers=out_hdrs)
+            return StreamingResponse(_stream_lib(), status_code=resp.status_code, media_type=mtype, headers=out_hdrs)
+        except BaseException:
+            await resp.aclose()
+            raise
 
     async def open_service_rest(service_id: str, action_path: str, request: Request):
         sid = str(service_id or "").strip().lower()
         sub = str(action_path or "").strip("/")
-        defn = registry.get_definition(sid)
+        defn = await asyncio.to_thread(registry.get_definition, sid)
         if defn is None:
             return JSONResponse({"error": f"未知的公共能力服务：{sid}"}, status_code=404)
-        caller, err = _authenticate_caller(request, sid)
+        caller, err = await asyncio.to_thread(_authenticate_caller, request, sid)
         if err is not None:
             return err
         assert caller is not None
-        acl_err = _check_service_user_acl(defn, caller)
+        acl_err = await asyncio.to_thread(_check_service_user_acl, defn, caller)
         if acl_err is not None:
-            _record_open_audit(caller, sid, sub or "root", ok=False)
+            _schedule_open_audit(caller, sid, sub or "root", ok=False)
             return acl_err
 
         if sid == "agent":
@@ -3920,8 +4307,9 @@ def register_open_gateway_routes(
                 _, u_err = _resolve_target_user_with_subjects(caller, job_row["username"])
                 if u_err is not None:
                     return u_err
-                _record_open_audit(caller, "agent", "job_status", target_user=job_row["username"])
-                return job_row
+                return _json_with_audit(
+                    job_row, caller, "agent", "job_status", target_user=job_row["username"]
+                )
 
             if sub == "sessions" and request.method == "GET":
                 target_u, u_err = _resolve_target_user_with_subjects(caller, request.query_params.get("username"))
@@ -3936,8 +4324,13 @@ def register_open_gateway_routes(
                 sessions = await asyncio.to_thread(
                     audit.list_sessions, actor=target_u, preset_id=pid, limit=lim, q=q
                 )
-                _record_open_audit(caller, "agent", "sessions", target_user=target_u)
-                return {"ok": True, "username": target_u, "sessions": sessions}
+                return _json_with_audit(
+                    {"ok": True, "username": target_u, "sessions": sessions},
+                    caller,
+                    "agent",
+                    "sessions",
+                    target_user=target_u,
+                )
 
             if sub.startswith("sessions/") and request.method == "GET":
                 rest_parts = [p for p in sub.split("/")[1:] if p]
@@ -3948,11 +4341,23 @@ def register_open_gateway_routes(
                     sid_val = rest_parts[0]
                     payload = await asyncio.to_thread(_build_session_messages_payload, target_u, sid_val)
                     if not payload.get("found", False):
-                        _record_open_audit(caller, "agent", "session_messages", ok=False, target_user=target_u)
-                        return JSONResponse({"error": "会话不存在或无权访问", "code": "session_not_found"}, status_code=404)
+                        return _json_with_audit(
+                            {"error": "会话不存在或无权访问", "code": "session_not_found"},
+                            caller,
+                            "agent",
+                            "session_messages",
+                            status_code=404,
+                            ok=False,
+                            target_user=target_u,
+                        )
                     payload.pop("found", None)
-                    _record_open_audit(caller, "agent", "session_messages", target_user=target_u)
-                    return payload
+                    return _json_with_audit(
+                        payload,
+                        caller,
+                        "agent",
+                        "session_messages",
+                        target_user=target_u,
+                    )
 
             return JSONResponse({"error": f"未知的 agent 接口路径：{sub}"}, status_code=404)
 
@@ -3972,8 +4377,7 @@ def register_open_gateway_routes(
             code, res_obj = await _evaluate_decision_pool(
                 registry, defn, state=body.get("state"), questions=qs
             )
-            _record_open_audit(caller, "decision", "evaluate", ok=code < 400)
-            return JSONResponse(res_obj, status_code=code)
+            return _json_with_audit(res_obj, caller, "decision", "evaluate", status_code=code, ok=code < 400)
 
         if sid == "directory":
             if request.method != "GET" or sub not in ("presets", "skills"):
@@ -4023,8 +4427,13 @@ def register_open_gateway_routes(
                     for x in all_rows
                     if x["visibility_mode"] == "public"
                 ]
-            _record_open_audit(caller, "directory", sub, target_user=resolved_dir_user)
-            return {"ok": True, "category": cat_filter, "items": filtered}
+            return _json_with_audit(
+                {"ok": True, "category": cat_filter, "items": filtered},
+                caller,
+                "directory",
+                sub,
+                target_user=resolved_dir_user,
+            )
 
         if sid == "library":
             return await _handle_library_open_api(sub, request, caller)
@@ -4034,43 +4443,23 @@ def register_open_gateway_routes(
                 return JSONResponse({"error": "Method Not Allowed"}, status_code=405)
             if sub == "directory":
                 data = await asyncio.to_thread(_idp_directory_payload, bool(caller.get("privileged_idp")))
-                _record_open_audit(caller, "idp", "directory")
-                return data
+                return _json_with_audit(data, caller, "idp", "directory")
             if sub == "user_groups":
-                rs = RoleStore(engine)
-                rs.ensure()
-                groups = await asyncio.to_thread(rs.all_groups)
-                _record_open_audit(caller, "idp", "user_groups")
-                return {"groups": groups}
+                def _load_groups():
+                    rs = RoleStore(engine)
+                    rs.ensure()
+                    return rs.all_groups()
+
+                groups = await asyncio.to_thread(_load_groups)
+                return _json_with_audit({"groups": groups}, caller, "idp", "user_groups")
             return JSONResponse({"error": f"未知的 idp 接口路径：{sub}"}, status_code=404)
 
         if sid == "llm":
             if request.method == "GET" and sub in ("models", "v1/models"):
                 snap = await asyncio.to_thread(model_tiers_snapshot_fn)
-                tiers = snap.get("tiers") or []
-                now_epoch = int(time.time())
-                openai_models = [
-                    {
-                        "id": t.get("id"),
-                        "object": "model",
-                        "created": now_epoch,
-                        "owned_by": "dsh-model-gateway",
-                        "description": t.get("name", ""),
-                    }
-                    for t in tiers
-                    if t.get("id")
-                ]
-                _record_open_audit(caller, "llm", sub)
-                return {
-                    "ok": True,
-                    "object": "list",
-                    "data": openai_models,
-                    "default_logic_model": snap.get("default_model") or "dsh-fast",
-                    "primary_logic_model": "dsh-default",
-                    "primary_pool_model": primary_model_fn(),
-                    "internal_openai_base_url": llm_gateway_url_fn(),
-                    **snap,
-                }
+                is_adm_llm = await asyncio.to_thread(_is_llm_admin_caller, caller)
+                payload_out = _public_llm_models_payload(snap, is_admin=is_adm_llm)
+                return _json_with_audit(payload_out, caller, "llm", sub)
             if request.method == "POST" and sub in ("chat/completions", "v1/chat/completions"):
                 raw_body = await request.body()
                 try:
@@ -4088,6 +4477,29 @@ def register_open_gateway_routes(
 
                 if not parsed_req.get("model"):
                     parsed_req["model"] = str(snap.get("default_model") or "dsh-fast")
+
+                is_adm_llm = await asyncio.to_thread(_is_llm_admin_caller, caller)
+                req_model_pre = str(parsed_req.get("model") or "").strip()
+                pre_tier_def = next(
+                    (t for t in tiers_list if isinstance(t, dict) and t.get("id") == req_model_pre),
+                    None,
+                )
+                if not is_adm_llm:
+                    if pre_tier_def is not None and not pre_tier_def.get("enabled", True):
+                        _schedule_open_audit(caller, "llm", "chat/completions:tier_disabled", ok=False)
+                        return JSONResponse(
+                            {"error": f"逻辑模型档位 '{req_model_pre}' 当前已停用", "code": "tier_disabled"},
+                            status_code=403,
+                        )
+                    if pre_tier_def is None and (req_model_pre in pool_map or bool(tiers_list)):
+                        _schedule_open_audit(caller, "llm", "chat/completions:physical_denied", ok=False)
+                        return JSONResponse(
+                            {
+                                "error": f"仅允许调用已发布的逻辑模型档位，禁止直连底层物理模型 '{req_model_pre}'",
+                                "code": "physical_model_denied",
+                            },
+                            status_code=403,
+                        )
 
                 router_cfg = (
                     snap["system_one_router"]
@@ -4196,13 +4608,13 @@ def register_open_gateway_routes(
                             resilience_cfg=resilience_cfg,
                             has_fallback_tier=has_fb,
                             client=cli,
-                            router=exact_llm_router,
+                            router=_EXACT_LLM_ROUTER,
                         )
                     req_payload, inj_eff = _prepare_litellm_req(tid, tdef)
                     send_bytes = json.dumps(req_payload, ensure_ascii=False).encode("utf-8")
                     try:
                         resp = await cli.post(target_url, content=send_bytes, headers=up_headers, timeout=gw_timeout)
-                        if resp.status_code == 400 and inj_eff:
+                        if resp.status_code in (400, 422) and inj_eff:
                             retry_req = {k: v for k, v in req_payload.items() if k != "reasoning_effort"}
                             retry_bytes = json.dumps(retry_req, ensure_ascii=False).encode("utf-8")
                             resp = await cli.post(target_url, content=retry_bytes, headers=up_headers, timeout=gw_timeout)
@@ -4222,7 +4634,7 @@ def register_open_gateway_routes(
                             resilience_cfg=resilience_cfg,
                             has_fallback_tier=has_fb,
                             client=cli,
-                            router=exact_llm_router,
+                            router=_EXACT_LLM_ROUTER,
                         )
                     req_payload, inj_eff = _prepare_litellm_req(tid, tdef)
                     send_bytes = json.dumps(req_payload, ensure_ascii=False).encode("utf-8")
@@ -4248,15 +4660,84 @@ def register_open_gateway_routes(
                             "media_type": "application/json",
                             "error": err_s,
                         }
-                    if sresp.status_code == 400 and inj_eff:
+                    active_cm = cm
+                    try:
+                        if sresp.status_code in (400, 422) and inj_eff:
+                            cm_to_close = active_cm
+                            active_cm = None
+                            try:
+                                await cm_to_close.__aexit__(None, None, None)
+                            except Exception:
+                                pass
+                            retry_req = {k: v for k, v in req_payload.items() if k != "reasoning_effort"}
+                            retry_bytes = json.dumps(retry_req, ensure_ascii=False).encode("utf-8")
+                            cm, sresp, err_s = await _enter_gw_stream(retry_bytes)
+                            if err_s or cm is None or sresp is None:
+                                return {
+                                    "ok": False,
+                                    "failed_retryable": True,
+                                    "cm": None,
+                                    "aiter": None,
+                                    "first_chunk": None,
+                                    "status_code": 0,
+                                    "body": b"",
+                                    "media_type": "application/json",
+                                    "error": err_s,
+                                }
+                            active_cm = cm
+                        if sresp.status_code in (502, 503, 504):
+                            sc = sresp.status_code
+                            err_body, err_media = await _read_stream_error_body(sresp)
+                            cm_to_close = active_cm
+                            active_cm = None
+                            try:
+                                await cm_to_close.__aexit__(None, None, None)
+                            except Exception:
+                                pass
+                            return {
+                                "ok": False,
+                                "failed_retryable": True,
+                                "cm": None,
+                                "aiter": None,
+                                "first_chunk": None,
+                                "status_code": sc,
+                                "body": err_body,
+                                "media_type": err_media,
+                                "error": "",
+                            }
+                        if sresp.status_code >= 400:
+                            sc = sresp.status_code
+                            err_body, err_media = await _read_stream_error_body(sresp)
+                            cm_to_close = active_cm
+                            active_cm = None
+                            try:
+                                await cm_to_close.__aexit__(None, None, None)
+                            except Exception:
+                                pass
+                            return {
+                                "ok": True,
+                                "failed_retryable": False,
+                                "cm": None,
+                                "aiter": None,
+                                "first_chunk": None,
+                                "status_code": sc,
+                                "body": err_body,
+                                "media_type": err_media,
+                                "error": "",
+                            }
+                        aiter = sresp.aiter_bytes()
+                        first_chunk: bytes | None = None
                         try:
-                            await cm.__aexit__(None, None, None)
-                        except Exception:
-                            pass
-                        retry_req = {k: v for k, v in req_payload.items() if k != "reasoning_effort"}
-                        retry_bytes = json.dumps(retry_req, ensure_ascii=False).encode("utf-8")
-                        cm, sresp, err_s = await _enter_gw_stream(retry_bytes)
-                        if err_s or cm is None or sresp is None:
+                            first_chunk = await aiter.__anext__()
+                        except StopAsyncIteration:
+                            first_chunk = None
+                        except httpx.HTTPError as exc:
+                            cm_to_close = active_cm
+                            active_cm = None
+                            try:
+                                await cm_to_close.__aexit__(None, None, None)
+                            except Exception:
+                                pass
                             return {
                                 "ok": False,
                                 "failed_retryable": True,
@@ -4266,77 +4747,28 @@ def register_open_gateway_routes(
                                 "status_code": 0,
                                 "body": b"",
                                 "media_type": "application/json",
-                                "error": err_s,
+                                "error": scrub_secrets(str(exc)),
                             }
-                    if sresp.status_code in (502, 503, 504):
-                        sc = sresp.status_code
-                        err_body, err_media = await _read_stream_error_body(sresp)
-                        try:
-                            await cm.__aexit__(None, None, None)
-                        except Exception:
-                            pass
-                        return {
-                            "ok": False,
-                            "failed_retryable": True,
-                            "cm": None,
-                            "aiter": None,
-                            "first_chunk": None,
-                            "status_code": sc,
-                            "body": err_body,
-                            "media_type": err_media,
-                            "error": "",
-                        }
-                    if sresp.status_code >= 400:
-                        sc = sresp.status_code
-                        err_body, err_media = await _read_stream_error_body(sresp)
-                        try:
-                            await cm.__aexit__(None, None, None)
-                        except Exception:
-                            pass
+                        handed_cm = active_cm
+                        active_cm = None
                         return {
                             "ok": True,
                             "failed_retryable": False,
-                            "cm": None,
-                            "aiter": None,
-                            "first_chunk": None,
-                            "status_code": sc,
-                            "body": err_body,
-                            "media_type": err_media,
+                            "cm": handed_cm,
+                            "aiter": aiter,
+                            "first_chunk": first_chunk,
+                            "status_code": sresp.status_code,
+                            "body": b"",
+                            "media_type": "text/event-stream",
                             "error": "",
                         }
-                    aiter = sresp.aiter_bytes()
-                    first_chunk: bytes | None = None
-                    try:
-                        first_chunk = await aiter.__anext__()
-                    except StopAsyncIteration:
-                        first_chunk = None
-                    except httpx.HTTPError as exc:
-                        try:
-                            await cm.__aexit__(None, None, None)
-                        except Exception:
-                            pass
-                        return {
-                            "ok": False,
-                            "failed_retryable": True,
-                            "cm": None,
-                            "aiter": None,
-                            "first_chunk": None,
-                            "status_code": 0,
-                            "body": b"",
-                            "media_type": "application/json",
-                            "error": scrub_secrets(str(exc)),
-                        }
-                    return {
-                        "ok": True,
-                        "failed_retryable": False,
-                        "cm": cm,
-                        "aiter": aiter,
-                        "first_chunk": first_chunk,
-                        "status_code": sresp.status_code,
-                        "body": b"",
-                        "media_type": "text/event-stream",
-                        "error": "",
-                    }
+                    except BaseException:
+                        if active_cm is not None:
+                            try:
+                                await active_cm.__aexit__(*sys.exc_info())
+                            except Exception:
+                                pass
+                        raise
 
                 if is_stream:
                     s_res = await _dispatch_tier_stream(target_tier, tier_def, has_fb=bool(fallback_tier_id))
@@ -4371,14 +4803,14 @@ def register_open_gateway_routes(
                                 except Exception:
                                     pass
 
-                        _record_open_audit(caller, "llm", "chat/completions:stream")
+                        _schedule_open_audit(caller, "llm", "chat/completions:stream")
                         return StreamingResponse(
                             _llm_sse_stream(),
                             media_type="text/event-stream",
                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", **extra_resp_hdrs},
                         )
 
-                    _record_open_audit(caller, "llm", "chat/completions:stream", ok=False)
+                    _schedule_open_audit(caller, "llm", "chat/completions:stream", ok=False)
                     if s_res.get("status_code"):
                         return Response(
                             content=s_res.get("body", b""),
@@ -4404,13 +4836,13 @@ def register_open_gateway_routes(
 
                 resp = sync_res.get("response")
                 if resp is None:
-                    _record_open_audit(caller, "llm", "chat/completions", ok=False)
+                    _schedule_open_audit(caller, "llm", "chat/completions", ok=False)
                     return JSONResponse(
                         {"error": f"连接逻辑模型网关失败：{sync_res.get('error') or '上游不可达'}"},
                         status_code=502,
                         headers=extra_resp_hdrs,
                     )
-                _record_open_audit(caller, "llm", "chat/completions", ok=resp.status_code < 400)
+                _schedule_open_audit(caller, "llm", "chat/completions", ok=resp.status_code < 400)
                 raw_content = getattr(resp, "content", None)
                 if raw_content is None:
                     raw_content = str(getattr(resp, "text", "") or "").encode("utf-8")
@@ -4467,7 +4899,7 @@ def register_open_gateway_routes(
                 caller=caller,
                 default_internal_token=service_token if eff_doc_defn["id"] == "doc" else "",
             )
-            _record_open_audit(caller, eff_doc_defn["id"], sub, ok=resp.status_code < 400)
+            _schedule_open_audit(caller, eff_doc_defn["id"], sub, ok=resp.status_code < 400)
             return resp
 
         if sid == "vision":
@@ -4496,12 +4928,13 @@ def register_open_gateway_routes(
                             return JSONResponse({"error": "请上传 multipart/form-data 图片或提交 JSON Base64"}, status_code=400)
                         fname_v = str((body_v or {}).get("filename") or "image.png")
                         try:
-                            raw_img = base64.b64decode(str((body_v or {}).get("content_base64") or ""), validate=False)
+                            raw_img = await asyncio.to_thread(base64.b64decode, str((body_v or {}).get("content_base64") or ""), validate=False)
                         except Exception:
                             return JSONResponse({"error": "content_base64 解码失败"}, status_code=400)
                         mime_v = mimetypes.guess_type(fname_v)[0] or "image/png"
                         req_prompt = str((body_v or {}).get("prompt") or "")
                     vision_tier_id = str(b_vis.get("model_tier") or "dsh-fast")
+                    exact_vis_fn = await _build_exact_vision_dispatch_fn(vision_tier_id)
                     code_v, payload_v = await execute_vision_ocr_via_model_tier(
                         client=get_shared_async_client(),
                         llm_gateway_url=llm_gateway_url_fn(),
@@ -4511,16 +4944,16 @@ def register_open_gateway_routes(
                         file_bytes=raw_img,
                         mime_type=mime_v,
                         prompt=req_prompt or str(b_vis.get("prompt") or ""),
-                        exact_dispatch_fn=_build_exact_vision_dispatch_fn(vision_tier_id),
+                        exact_dispatch_fn=exact_vis_fn,
                     )
-                    _record_open_audit(caller, "vision", "ocr:model_tier", ok=code_v < 400)
+                    _schedule_open_audit(caller, "vision", "ocr:model_tier", ok=code_v < 400)
                     return JSONResponse(payload_v, status_code=code_v)
                 resp = await _forward_to_pool(registry, eff_vis_defn, bound_vis_path, request, caller=caller)
-                _record_open_audit(caller, eff_vis_defn["id"], sub or "ocr", ok=resp.status_code < 400)
+                _schedule_open_audit(caller, eff_vis_defn["id"], sub or "ocr", ok=resp.status_code < 400)
                 return resp
             up_path = f"/{sub}"
             resp = await _forward_to_pool(registry, defn, up_path, request, caller=caller)
-            _record_open_audit(caller, "vision", sub or "root", ok=resp.status_code < 400)
+            _schedule_open_audit(caller, "vision", sub or "root", ok=resp.status_code < 400)
             return resp
 
         if sid == "speech":
@@ -4563,7 +4996,7 @@ def register_open_gateway_routes(
                         return JSONResponse({"error": "请通过 multipart/form-data 上传音频或提交 JSON Base64"}, status_code=400)
                     fname = str((body or {}).get("filename") or "audio.wav")
                     try:
-                        raw_audio = base64.b64decode(str((body or {}).get("content_base64") or ""), validate=False)
+                        raw_audio = await asyncio.to_thread(base64.b64decode, str((body or {}).get("content_base64") or ""), validate=False)
                     except Exception:
                         return JSONResponse({"error": "content_base64 解码失败"}, status_code=400)
                     mime = mimetypes.guess_type(fname)[0] or "application/octet-stream"
@@ -4580,7 +5013,7 @@ def register_open_gateway_routes(
                         override_data=fdata,
                         override_method="POST",
                     )
-                _record_open_audit(caller, eff_diar_defn["id"], "diarize", ok=resp.status_code < 400)
+                _schedule_open_audit(caller, eff_diar_defn["id"], "diarize", ok=resp.status_code < 400)
                 return resp
 
             if sub in ("asr", "v1/audio/transcriptions"):
@@ -4588,7 +5021,7 @@ def register_open_gateway_routes(
                     _resolve_bound_service_target, "speech_asr", "speech", "/v1/audio/transcriptions"
                 )
                 resp = await _forward_to_pool(registry, eff_asr_defn, eff_asr_path, request, caller=caller)
-                _record_open_audit(caller, eff_asr_defn["id"], sub, ok=resp.status_code < 400)
+                _schedule_open_audit(caller, eff_asr_defn["id"], sub, ok=resp.status_code < 400)
                 return resp
 
             speech_map = {
@@ -4597,7 +5030,7 @@ def register_open_gateway_routes(
             }
             up_path = speech_map.get(sub, f"/{sub}")
             resp = await _forward_to_pool(registry, defn, up_path, request, caller=caller)
-            _record_open_audit(caller, "speech", sub or "root", ok=resp.status_code < 400)
+            _schedule_open_audit(caller, "speech", sub or "root", ok=resp.status_code < 400)
             return resp
 
         if sid in ("image", "embedding"):
@@ -4613,12 +5046,12 @@ def register_open_gateway_routes(
                 else f"/{sub}"
             )
             resp = await _forward_to_pool(registry, eff_ie_defn, eff_p, request, caller=caller)
-            _record_open_audit(caller, eff_ie_defn["id"], sub or "root", ok=resp.status_code < 400)
+            _schedule_open_audit(caller, eff_ie_defn["id"], sub or "root", ok=resp.status_code < 400)
             return resp
 
         # 动态自定义注册服务透传池
         resp = await _forward_to_pool(registry, defn, f"/{sub}", request, caller=caller)
-        _record_open_audit(caller, sid, sub or "root", ok=resp.status_code < 400)
+        _schedule_open_audit(caller, sid, sub or "root", ok=resp.status_code < 400)
         return resp
 
     app.state.open_gateway_unexpose_mcp = lambda sid, actor="admin": registry.set_expose_as_plugin(actor, sid, False)
@@ -4687,7 +5120,7 @@ def register_open_gateway_routes(
         return s_refs
 
     async def ops_list_open_services(request: Request):
-        _, err = require_admin(request)
+        _, err = await asyncio.to_thread(require_admin, request)
         if err is not None:
             return err
         force_ref = str(request.query_params.get("refresh") or "").lower() in ("1", "true", "yes")
@@ -4719,7 +5152,7 @@ def register_open_gateway_routes(
         }
 
     async def ops_parse_open_service_spec(request: Request):
-        _, err = require_admin(request)
+        _, err = await asyncio.to_thread(require_admin, request)
         if err is not None:
             return err
         try:
@@ -4738,14 +5171,14 @@ def register_open_gateway_routes(
         return {"ok": True, "draft": draft}
 
     async def ops_get_capability_bindings(request: Request):
-        _, err = require_admin(request)
+        _, err = await asyncio.to_thread(require_admin, request)
         if err is not None:
             return err
         bindings = await asyncio.to_thread(cap_bindings.list_bindings)
         return {"ok": True, "bindings": bindings}
 
     async def ops_put_capability_bindings(request: Request):
-        actor, err = require_admin(request)
+        actor, err = await asyncio.to_thread(require_admin, request)
         if err is not None:
             return err
         assert actor is not None
@@ -4760,12 +5193,12 @@ def register_open_gateway_routes(
             saved = await asyncio.to_thread(cap_bindings.save_bindings, actor, updates)
         except ValueError as exc:
             return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
-        audit.record(actor, "open_capability_bindings_update", "slots", {"count": len(saved)})
+        await asyncio.to_thread(audit.record, actor, "open_capability_bindings_update", "slots", {"count": len(saved)})
         return {"ok": True, "bindings": saved}
 
     async def ops_api_client_proxy(request: Request):
         """管理员专属 Scalar API Client 在线调试 SSRF 安全代理（兼容 ?scalar_url= 直通协议与 JSON 封装协议）。"""
-        actor, err = require_admin(request)
+        actor, err = await asyncio.to_thread(require_admin, request)
         if err is not None:
             return err
         assert actor is not None
@@ -4826,7 +5259,8 @@ def register_open_gateway_routes(
                 )
             except ValueError as exc:
                 return JSONResponse({"error": str(exc)}, status_code=400)
-            audit.record(
+            await asyncio.to_thread(
+                audit.record,
                 actor,
                 "admin_api_client_debug",
                 debug_sid or debug_nid or scalar_url[:120],
@@ -4883,7 +5317,8 @@ def register_open_gateway_routes(
         except ValueError as exc:
             return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
 
-        audit.record(
+        await asyncio.to_thread(
+            audit.record,
             actor,
             "admin_api_client_debug",
             debug_sid or debug_nid or str(res.get("url") or "")[:120],
@@ -4894,7 +5329,7 @@ def register_open_gateway_routes(
 
     async def ops_probe_open_service(request: Request):
         """保存前草稿 URL 一键拨测（强制经 validate_upstream_service_url 防 SSRF，返回状态码、耗时与中文诊断）。"""
-        _, err = require_admin(request)
+        _, err = await asyncio.to_thread(require_admin, request)
         if err is not None:
             return err
         try:
@@ -4913,7 +5348,7 @@ def register_open_gateway_routes(
             return JSONResponse({"ok": False, "error": str(exc), "diagnosis_zh": str(exc)}, status_code=400)
 
         sid = str(body.get("id") or body.get("service_id") or "").strip().lower()
-        existing = registry.get_definition(sid) if sid else None
+        existing = await asyncio.to_thread(registry.get_definition, sid) if sid else None
         probe_adapter = str(body.get("adapter") or (existing or {}).get("adapter") or "").strip().lower()
         health_path = _effective_health_path(
             probe_adapter,
@@ -4965,7 +5400,7 @@ def register_open_gateway_routes(
         }
 
     async def ops_upsert_open_service(request: Request):
-        actor, err = require_admin(request)
+        actor, err = await asyncio.to_thread(require_admin, request)
         if err is not None:
             return err
         assert actor is not None
@@ -4979,7 +5414,8 @@ def register_open_gateway_routes(
             saved = await asyncio.to_thread(registry.upsert_service, actor, body)
         except ValueError as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
-        audit.record(
+        await asyncio.to_thread(
+            audit.record,
             actor,
             "open_service_upsert",
             saved["id"],
@@ -4997,7 +5433,7 @@ def register_open_gateway_routes(
         return {"ok": True, "service": safe_saved}
 
     async def ops_delete_open_service(service_id: str, request: Request):
-        actor, err = require_admin(request)
+        actor, err = await asyncio.to_thread(require_admin, request)
         if err is not None:
             return err
         assert actor is not None
@@ -5016,18 +5452,18 @@ def register_open_gateway_routes(
         ok = await asyncio.to_thread(registry.delete_or_reset_service, actor, service_id)
         if not ok:
             return JSONResponse({"error": "未找到对应的自定义服务或节点覆盖配置"}, status_code=404)
-        audit.record(actor, "open_service_delete", service_id, {})
+        await asyncio.to_thread(audit.record, actor, "open_service_delete", service_id, {})
         return {"ok": True, "id": service_id}
 
     async def ops_list_open_categories(request: Request):
-        _, err = require_admin(request)
+        _, err = await asyncio.to_thread(require_admin, request)
         if err is not None:
             return err
         cats = await asyncio.to_thread(registry.list_categories)
         return {"ok": True, "categories": cats}
 
     async def ops_create_open_category(request: Request):
-        actor, err = require_admin(request)
+        actor, err = await asyncio.to_thread(require_admin, request)
         if err is not None:
             return err
         assert actor is not None
@@ -5046,11 +5482,11 @@ def register_open_gateway_routes(
             )
         except ValueError as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
-        audit.record(actor, "open_category_upsert", saved["category_id"], {"title": saved["title"], "sort_order": saved["sort_order"]})
+        await asyncio.to_thread(audit.record, actor, "open_category_upsert", saved["category_id"], {"title": saved["title"], "sort_order": saved["sort_order"]})
         return {"ok": True, "category": saved}
 
     async def ops_update_open_category(category_id: str, request: Request):
-        actor, err = require_admin(request)
+        actor, err = await asyncio.to_thread(require_admin, request)
         if err is not None:
             return err
         assert actor is not None
@@ -5069,11 +5505,11 @@ def register_open_gateway_routes(
             )
         except ValueError as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
-        audit.record(actor, "open_category_upsert", saved["category_id"], {"title": saved["title"], "sort_order": saved["sort_order"]})
+        await asyncio.to_thread(audit.record, actor, "open_category_upsert", saved["category_id"], {"title": saved["title"], "sort_order": saved["sort_order"]})
         return {"ok": True, "category": saved}
 
     async def ops_delete_open_category(category_id: str, request: Request):
-        actor, err = require_admin(request)
+        actor, err = await asyncio.to_thread(require_admin, request)
         if err is not None:
             return err
         assert actor is not None
@@ -5083,7 +5519,7 @@ def register_open_gateway_routes(
             return JSONResponse({"error": str(exc)}, status_code=404)
         except ValueError as exc:
             return JSONResponse({"error": str(exc), "code": "category_not_empty"}, status_code=409)
-        audit.record(actor, "open_category_delete", category_id, {})
+        await asyncio.to_thread(audit.record, actor, "open_category_delete", category_id, {})
         return {"ok": True, "category_id": category_id}
 
     async def _debug_service_mcp(service_id: str, *, actor: str, call_tool: dict | None = None) -> dict | None:

@@ -80,6 +80,14 @@ export function DocumentSurface({
   const bufferHostRef = useRef(null);
   const pagesContainerRef = useRef(null);
   const univerHaltedRef = useRef(false);
+  const onDirtyRef = useRef(onDirty);
+  const onSaveRef = useRef(onSave);
+  const onErrorRef = useRef(onError);
+  onDirtyRef.current = onDirty;
+  onSaveRef.current = onSave;
+  onErrorRef.current = onError;
+  const pagePreviewSeqRef = useRef(0);
+  const pagePreviewAbortRef = useRef(null);
   const [bufferErr, setBufferErr] = useState('');
 
   const [univerState, setUniverState] = useState(null);
@@ -109,11 +117,18 @@ export function DocumentSurface({
       readOnly: effectiveReadOnly,
       sheet,
       range,
-      onDirty,
-      onSave,
+      onDirty: (dirty) => {
+        if (onDirtyRef.current) onDirtyRef.current(dirty);
+      },
+      onSave: (...args) => {
+        if (typeof onSaveRef.current !== 'function') {
+          return Promise.reject(new Error('文稿保存接口未配置'));
+        }
+        return onSaveRef.current(...args);
+      },
       onError: (e) => {
         if (!cancelled) setBufferErr(e?.message || '文稿加载失败');
-        if (onError) onError(e);
+        if (onErrorRef.current) onErrorRef.current(e);
       },
     })
       .then((h) => {
@@ -132,7 +147,7 @@ export function DocumentSurface({
       if (editorRef && editorRef.current === activeHandle) editorRef.current = null;
       if (activeHandle) activeHandle.destroy();
     };
-  }, [isUniverBytes, bytes, displayTitle, effectiveReadOnly, sheet, range, onDirty, onSave, onError, editorRef]);
+  }, [isUniverBytes, bytes, displayTitle, effectiveReadOnly, sheet, range, editorRef]);
 
   const fetchWorkspaceUniverState = useCallback(
     async (silent = false) => {
@@ -183,21 +198,85 @@ export function DocumentSurface({
     if (bytes || !cleanPath || !UNIVER_EXTS.has(ext)) return undefined;
     void fetchWorkspaceUniverState(false);
     if (effectiveReadOnly) return undefined;
+    const IDLE_PAUSE_MS = 5 * 60 * 1000;
+    let lastActiveAt = Date.now();
+    let pausedForIdle = false;
+    const markActive = () => {
+      const wasPaused = pausedForIdle;
+      lastActiveAt = Date.now();
+      if (wasPaused && (typeof document === 'undefined' || !document.hidden)) {
+        pausedForIdle = false;
+        void fetchWorkspaceUniverState(true);
+      }
+    };
+    const onFocus = () => {
+      lastActiveAt = Date.now();
+      if (typeof document === 'undefined' || !document.hidden) {
+        pausedForIdle = false;
+        void fetchWorkspaceUniverState(true);
+      }
+    };
+    const onVisibility = () => {
+      if (typeof document !== 'undefined' && !document.hidden) {
+        lastActiveAt = Date.now();
+        pausedForIdle = false;
+        void fetchWorkspaceUniverState(true);
+      }
+    };
+    const activityEvents = ['pointerdown', 'keydown', 'wheel', 'touchstart'];
+    if (typeof window !== 'undefined') {
+      for (const ev of activityEvents) {
+        window.addEventListener(ev, markActive, { passive: true, capture: true });
+      }
+      window.addEventListener('focus', onFocus);
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibility);
+    }
     const t = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) {
+        pausedForIdle = true;
+        return;
+      }
+      if (Date.now() - lastActiveAt >= IDLE_PAUSE_MS) {
+        pausedForIdle = true;
+        return;
+      }
       void fetchWorkspaceUniverState(true);
     }, 3000);
-    return () => clearInterval(t);
+    return () => {
+      clearInterval(t);
+      if (typeof window !== 'undefined') {
+        for (const ev of activityEvents) {
+          window.removeEventListener(ev, markActive, true);
+        }
+        window.removeEventListener('focus', onFocus);
+      }
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibility);
+      }
+    };
   }, [bytes, cleanPath, ext, effectiveReadOnly, fetchWorkspaceUniverState]);
 
   const fetchPagePreview = useCallback(async () => {
     if (!isPagePreviewExt || (!bytes && !cleanPath)) {
       return;
     }
+    if (pagePreviewAbortRef.current) {
+      try {
+        pagePreviewAbortRef.current.abort();
+      } catch {}
+      pagePreviewAbortRef.current = null;
+    }
+    const seq = ++pagePreviewSeqRef.current;
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    pagePreviewAbortRef.current = ctrl;
     setPageBundle(null);
     setPageErr('');
     try {
       if (bytes) {
         const bundle = await renderOfficeBufferPages(bytes, { name: displayTitle });
+        if (seq !== pagePreviewSeqRef.current || ctrl?.signal?.aborted) return;
         setPageBundle({
           cacheKey: bundle.cacheKey,
           pageCount: bundle.pageCount,
@@ -208,9 +287,10 @@ export function DocumentSurface({
       }
       const resp = await fetch(
         instanceApiUrl(`api/dsh-web-library/preview-pages?path=${encodeURIComponent(cleanPath)}`),
-        { credentials: 'same-origin' },
+        { credentials: 'same-origin', ...(ctrl ? { signal: ctrl.signal } : {}) },
       );
       const data = await resp.json().catch(() => ({}));
+      if (seq !== pagePreviewSeqRef.current || ctrl?.signal?.aborted) return;
       if (!resp.ok || !data || data.ok === false || !Array.isArray(data.pages) || !data.cacheKey) {
         throw new Error((data && (data.error || data.message)) || '生成高清版式预览页面失败');
       }
@@ -225,7 +305,14 @@ export function DocumentSurface({
           ),
       });
     } catch (err) {
+      if (seq !== pagePreviewSeqRef.current || ctrl?.signal?.aborted || err?.name === 'AbortError') {
+        return;
+      }
       setPageErr((err && err.message) || '生成高清版式预览页面失败');
+    } finally {
+      if (pagePreviewAbortRef.current === ctrl) {
+        pagePreviewAbortRef.current = null;
+      }
     }
   }, [bytes, cleanPath, displayTitle, isPagePreviewExt]);
 
@@ -235,7 +322,15 @@ export function DocumentSurface({
     }
     setPageZoom(100);
     void fetchPagePreview();
-    return undefined;
+    return () => {
+      pagePreviewSeqRef.current += 1;
+      if (pagePreviewAbortRef.current) {
+        try {
+          pagePreviewAbortRef.current.abort();
+        } catch {}
+        pagePreviewAbortRef.current = null;
+      }
+    };
   }, [bytes, cleanPath, isPagePreviewExt, fetchPagePreview]);
 
   useEffect(() => {
@@ -550,6 +645,8 @@ export function DocumentSurface({
                         `api/dsh-web-library/preview-page-image?key=${encodeURIComponent(pageBundle.cacheKey)}&page=${p.page}`,
                       );
                 const cardWidthPx = Math.round(780 * (pageZoom / 100));
+                const imgWidth = Number(p.width) || 1240;
+                const imgHeight = Number(p.height) || 1754;
                 return (
                   <figure
                     key={p.page}
@@ -561,6 +658,9 @@ export function DocumentSurface({
                       className="q-doc-page-img"
                       src={pageUrl}
                       alt={`${displayTitle} 第 ${p.page} 页`}
+                      width={imgWidth}
+                      height={imgHeight}
+                      style={{ aspectRatio: `${imgWidth} / ${imgHeight}` }}
                       loading={p.page <= 2 ? 'eager' : 'lazy'}
                     />
                     <figcaption className="q-doc-page-no">

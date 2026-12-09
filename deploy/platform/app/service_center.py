@@ -19,6 +19,7 @@ import os
 from pathlib import Path
 import re
 from typing import Annotated, Any, Literal
+import urllib.parse
 import zipfile
 
 from fastapi import APIRouter, Body, FastAPI, Path as PathParam, Query, Request
@@ -28,7 +29,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from scalar_fastapi import AgentScalarConfig, Layout, get_scalar_api_reference
 
 from app.foundation import AutomationKeyStore, ServiceStore, get_platform_version, get_product_name
-from app.model_orchestrator import normalize_model_api_base
+from app.model_orchestrator import normalize_protocol, resolve_exact_llm_target_url
 from app.open_api_bridge import build_single_service_openapi_spec, normalize_service_endpoints
 from app.open_gateway import OpenCapabilityRegistry
 
@@ -66,6 +67,22 @@ _CHROME88_COMPAT_SHIM = """<script>
   if(!Array.prototype.toReversed){
     def(Array.prototype,'toReversed',function(){return Array.prototype.slice.call(this).reverse();});
   }
+  if(!Array.prototype.toSpliced){
+    def(Array.prototype,'toSpliced',function(){
+      var a=Array.prototype.slice.call(this);
+      a.splice.apply(a,arguments);
+      return a;
+    });
+  }
+  if(!Array.prototype.with){
+    def(Array.prototype,'with',function(index,value){
+      var a=Array.prototype.slice.call(this),len=a.length,i=Math.trunc(Number(index))||0;
+      if(i<0)i+=len;
+      if(i<0||i>=len)throw new RangeError('Invalid index');
+      a[i]=value;
+      return a;
+    });
+  }
   if(!String.prototype.at){def(String.prototype,'at',function(n){n=Math.trunc(n)||0;if(n<0)n+=this.length;return(n<0||n>=this.length)?undefined:String(this).charAt(n);});}
   if(!String.prototype.replaceAll){def(String.prototype,'replaceAll',function(s,r){return s instanceof RegExp?this.replace(s,r):this.split(String(s)).join(String(r));});}
   if(typeof Promise==='function'&&typeof Promise.withResolvers!=='function'){
@@ -84,6 +101,11 @@ _CHROME88_COMPAT_SHIM = """<script>
         return oa.apply(this,arguments);
       };
       try{Object.defineProperty(AbortSignal.prototype,'reason',{configurable:true,enumerable:true,get:function(){if(!this||!this.aborted)return undefined;return rm&&rm.has(this)?rm.get(this):mkErr('AbortError','The operation was aborted.');}});}catch(e){}
+    }
+    if(AbortSignal.prototype&&typeof AbortSignal.prototype.throwIfAborted!=='function'){
+      def(AbortSignal.prototype,'throwIfAborted',function(){
+        if(this&&this.aborted){throw('reason' in this&&this.reason!==undefined)?this.reason:mkErr('AbortError','The operation was aborted.');}
+      });
     }
     if(typeof AbortSignal.timeout!=='function'){
       AbortSignal.timeout=function(ms){
@@ -123,6 +145,39 @@ _CHROME88_COMPAT_SHIM = """<script>
       return h.slice(0,8)+'-'+h.slice(8,12)+'-'+h.slice(12,16)+'-'+h.slice(16,20)+'-'+h.slice(20);
     };
   }
+  try{
+    if(typeof navigator==='object'&&navigator&&(!navigator.clipboard||typeof navigator.clipboard.writeText!=='function'||window.isSecureContext===false)){
+      var copyFallback=function(text){
+        return new Promise(function(resolve,reject){
+          try{
+            var ta=document.createElement('textarea');
+            ta.value=String(text==null?'':text);
+            ta.setAttribute('readonly','');
+            ta.style.cssText='position:fixed;top:0;left:-9999px;width:1px;height:1px;padding:0;border:0;opacity:0;pointer-events:none;';
+            var prev=document.activeElement;
+            var host=(prev&&prev.closest&&prev.closest('[role="dialog"]'))||document.body||document.documentElement;
+            host.appendChild(ta);
+            try{ta.focus({preventScroll:true});}catch(e){ta.focus();}
+            ta.select();
+            try{ta.setSelectionRange(0,ta.value.length);}catch(e){}
+            var ok=false;
+            try{ok=document.execCommand('copy');}catch(e){ok=false;}
+            if(ta.parentNode)ta.parentNode.removeChild(ta);
+            try{if(prev&&typeof prev.focus==='function')prev.focus();}catch(e){}
+            if(ok)resolve();else reject(new Error('Clipboard copy failed'));
+          }catch(err){reject(err);}
+        });
+      };
+      if(!navigator.clipboard){
+        var clipObj={writeText:copyFallback,__dshHttpClipboardShim:true};
+        try{Object.defineProperty(navigator,'clipboard',{value:clipObj,configurable:true,writable:true});}
+        catch(e){try{if(typeof Navigator==='function'&&Navigator.prototype){Object.defineProperty(Navigator.prototype,'clipboard',{value:clipObj,configurable:true,writable:true});}}catch(e2){}}
+      }else{
+        try{Object.defineProperty(navigator.clipboard,'writeText',{value:copyFallback,configurable:true,writable:true});}
+        catch(e){try{navigator.clipboard.writeText=copyFallback;}catch(e2){}}
+      }
+    }
+  }catch(e){}
 })();
 </script>"""
 
@@ -920,7 +975,8 @@ def register_service_center_routes(
         )
         html_str = resp.body.decode("utf-8", errors="replace")
         theme_boot_js = (
-            "(function(cfg){try{"
+            "(function(cfg){if(cfg&&typeof cfg==='object'){cfg.proxyUrl='';}"
+            "try{"
             "var qp=new URLSearchParams(window.location.search||'').get('theme');"
             "var st=qp||localStorage.getItem('dsh.ops.theme')||localStorage.getItem('dsh-theme')||'';"
             "var dark=(st==='dark')||(st!=='light'&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches);"
@@ -988,36 +1044,61 @@ def register_service_center_routes(
                 initial_spec = build_single_service_openapi_spec({"id": q_sid, "title": q_sid, "urls": []})
         elif q_nid:
             node = registry._lookup_model_pool_node(q_nid) or {}
+            proto = normalize_protocol(node.get("protocol"))
             raw_ep = str(node.get("endpoint_url") or node.get("base_url") or "").strip()
-            srv_u = normalize_model_api_base(raw_ep) if raw_ep else "http://model-gateway:4000/v1"
+            default_target = (
+                "http://model-gateway:4000/v1/messages"
+                if proto == "anthropic"
+                else "http://model-gateway:4000/v1/chat/completions"
+            )
+            target_url = resolve_exact_llm_target_url(raw_ep, protocol=proto) if raw_ep else default_target
+            parsed_target = urllib.parse.urlsplit(target_url)
+            if parsed_target.scheme and parsed_target.netloc:
+                srv_u = f"{parsed_target.scheme}://{parsed_target.netloc}"
+                chat_path = parsed_target.path or ("/v1/messages" if proto == "anthropic" else "/v1/chat/completions")
+            else:
+                srv_u = "http://model-gateway:4000"
+                chat_path = "/v1/messages" if proto == "anthropic" else "/v1/chat/completions"
+            query_params = [
+                {"name": k, "in": "query", "required": False, "default": v}
+                for k, v in urllib.parse.parse_qsl(parsed_target.query, keep_blank_values=True)
+                if k
+            ]
             up_model = str(node.get("upstream") or q_nid or "model")
+            node_endpoints: list[dict[str, Any]] = [
+                {
+                    "operation_id": "chat_completions",
+                    "method": "POST",
+                    "path": chat_path,
+                    "summary": f"发送对话请求 ({chat_path})",
+                    **({"parameters": query_params} if query_params else {}),
+                    "sample_body": {
+                        "model": up_model,
+                        "messages": [{"role": "user", "content": "你好，请用一句话做连通性自检。"}],
+                        "temperature": 0.2,
+                        "max_tokens": 128,
+                        "stream": False,
+                    },
+                },
+            ]
+            if chat_path.lower().endswith("/chat/completions"):
+                models_path = chat_path[: -len("/chat/completions")] + "/models"
+                node_endpoints.append(
+                    {
+                        "operation_id": "list_models",
+                        "method": "GET",
+                        "path": models_path,
+                        "summary": f"读取上游可用模型列表 ({models_path})",
+                        **({"parameters": query_params} if query_params else {}),
+                    }
+                )
             initial_spec = build_single_service_openapi_spec(
                 {
                     "id": q_nid,
                     "title": str(node.get("name") or q_nid),
                     "description": "在线发包调试模型节点（服务端自动注入已保存的密钥与自定义请求头）",
                     "urls": [srv_u],
-                    "endpoints": [
-                        {
-                            "operation_id": "chat_completions",
-                            "method": "POST",
-                            "path": "/chat/completions",
-                            "summary": "发送对话请求 (/chat/completions)",
-                            "sample_body": {
-                                "model": up_model,
-                                "messages": [{"role": "user", "content": "你好，请用一句话做连通性自检。"}],
-                                "temperature": 0.2,
-                                "max_tokens": 128,
-                                "stream": False,
-                            },
-                        },
-                        {
-                            "operation_id": "list_models",
-                            "method": "GET",
-                            "path": "/models",
-                            "summary": "读取上游可用模型列表 (/models)",
-                        },
-                    ],
+                    "endpoints": node_endpoints,
                 }
             )
         else:
@@ -1109,6 +1190,7 @@ def register_service_center_routes(
     if (typeof Scalar !== "undefined" && Scalar.createApiReference) {{
       scalarApp = Scalar.createApiReference("#app", {{
         content: specObj,
+        proxyUrl: "",
         darkMode: dark,
         layout: "modern",
         withDefaultFonts: false,

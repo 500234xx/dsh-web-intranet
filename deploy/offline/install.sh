@@ -22,9 +22,9 @@ SKIP_BUNDLES="${SKIP_BUNDLES:-0}"
 DEPLOY_DIR="${SCRIPT_DIR}/deploy"
 ENV_FILE="${DEPLOY_DIR}/.env"
 ENV_EXAMPLE="${DEPLOY_DIR}/.env.example"
-PROJECT_NAME="${PROJECT_NAME:-${DSH_COMPOSE_PROJECT:-dsh-web}}"
-INTERNAL_NET="${INTERNAL_NET:-${DSH_INTERNAL_NETWORK:-${PROJECT_NAME}-internal}}"
-EGRESS_NET="${EGRESS_NET:-${DSH_EGRESS_NETWORK:-${PROJECT_NAME}-egress}}"
+_EXPLICIT_PROJECT="${PROJECT_NAME:-${DSH_COMPOSE_PROJECT:-}}"
+_EXPLICIT_INTERNAL_NET="${INTERNAL_NET:-${DSH_INTERNAL_NETWORK:-}}"
+_EXPLICIT_EGRESS_NET="${EGRESS_NET:-${DSH_EGRESS_NETWORK:-}}"
 if [ -z "${PACKAGE_ROLE:-}" ] && [ -f "${SCRIPT_DIR}/ROLE.txt" ]; then
   PACKAGE_ROLE="$(head -n 1 "${SCRIPT_DIR}/ROLE.txt" | tr -d '\r[:space:]' || true)"
 fi
@@ -53,7 +53,7 @@ detect_host_ip() {
     ip="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
   fi
   if [ -z "${ip}" ] && command -v ip >/dev/null 2>&1; then
-    ip="$(ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") {print $(i+1); exit}}' || true)"
+    ip="$(ip -4 -o addr show scope global 2>/dev/null | awk '{split($4, a, "/"); if (a[1] !~ /^127\./) {print a[1]; exit}}' || true)"
   fi
   printf '%s' "${ip:-127.0.0.1}"
 }
@@ -64,9 +64,9 @@ set_env_kv() {
   local val="$3"
   local tmp="${file}.tmp.$$"
   if grep -qE "^${key}=" "${file}" 2>/dev/null; then
-    awk -v k="${key}" -v v="${val}" '
-      BEGIN { prefix = k "=" }
-      index($0, prefix) == 1 { print prefix v; next }
+    _DSH_KV_K="${key}" _DSH_KV_V="${val}" awk '
+      BEGIN { prefix = ENVIRON["_DSH_KV_K"] "="; val = ENVIRON["_DSH_KV_V"] }
+      index($0, prefix) == 1 { print prefix val; next }
       { print }
     ' "${file}" > "${tmp}"
   else
@@ -81,6 +81,22 @@ get_env_val() {
   local key="$2"
   grep -E "^${key}=" "${file}" 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d '\r' || true
 }
+
+if [ -z "${_EXPLICIT_PROJECT}" ] && [ -f "${ENV_FILE}" ]; then
+  _env_proj="$(get_env_val "${ENV_FILE}" "DSH_COMPOSE_PROJECT")"
+  [ -n "${_env_proj}" ] && _EXPLICIT_PROJECT="${_env_proj}"
+fi
+PROJECT_NAME="${_EXPLICIT_PROJECT:-dsh-web}"
+if [ -z "${_EXPLICIT_INTERNAL_NET}" ] && [ -f "${ENV_FILE}" ]; then
+  _env_inet="$(get_env_val "${ENV_FILE}" "DSH_INTERNAL_NETWORK")"
+  [ -n "${_env_inet}" ] && _EXPLICIT_INTERNAL_NET="${_env_inet}"
+fi
+INTERNAL_NET="${_EXPLICIT_INTERNAL_NET:-${PROJECT_NAME}-internal}"
+if [ -z "${_EXPLICIT_EGRESS_NET}" ] && [ -f "${ENV_FILE}" ]; then
+  _env_enet="$(get_env_val "${ENV_FILE}" "DSH_EGRESS_NETWORK")"
+  [ -n "${_env_enet}" ] && _EXPLICIT_EGRESS_NET="${_env_enet}"
+fi
+EGRESS_NET="${_EXPLICIT_EGRESS_NET:-${PROJECT_NAME}-egress}"
 
 file_sha256() {
   local target="$1"

@@ -15,8 +15,14 @@ const proxy = httpProxy
   : { web() {}, ws() {}, on() {} };
 proxy.on("error", (error, req, res) => {
   if (res && res.writeHead && !res.headersSent) {
-    res.writeHead(502, { "content-type": "text/plain; charset=utf-8" });
-    res.end("bad gateway");
+    try {
+      res.writeHead(502, { "content-type": "text/plain; charset=utf-8" });
+      res.end("bad gateway");
+    } catch {}
+  } else if (res && !res.writeHead && typeof res.destroy === "function") {
+    try {
+      res.destroy();
+    } catch {}
   }
   console.error("[dsh-web] proxy", req && req.url, error.message);
 });
@@ -572,60 +578,113 @@ const server = http.createServer(async (req, res) => {
   proxy.web(req, res, { target: "http://127.0.0.1:8889" });
 });
 
+function parseSupervisedPids(rawSpec) {
+  return String(rawSpec || "")
+    .split(",")
+    .map((s) => Number.parseInt(s.trim(), 10))
+    .filter((n) => Number.isInteger(n) && n > 1);
+}
+
+function startSupervisedPidMonitor(rawSpec, opts = {}) {
+  const pids = parseSupervisedPids(rawSpec);
+  if (!pids.length) return null;
+  const intervalMs = Math.max(200, Number(opts.intervalMs) || 2000);
+  const checkPid = typeof opts.checkPid === "function" ? opts.checkPid : (pid) => process.kill(pid, 0);
+  const onDead =
+    typeof opts.onDead === "function"
+      ? opts.onDead
+      : (pid) => {
+          console.error(
+            `[dsh-web] 关键子进程 (pid=${pid}) 已退出，front-proxy 立即退出以触发容器健康自愈`
+          );
+          process.exit(1);
+        };
+  const timer = setInterval(() => {
+    for (const pid of pids) {
+      try {
+        checkPid(pid);
+      } catch (err) {
+        if (err && err.code === "ESRCH") {
+          clearInterval(timer);
+          onDead(pid);
+          return;
+        }
+      }
+    }
+  }, intervalMs);
+  return timer;
+}
+
 server.on("upgrade", async (req, socket, head) => {
-  const { pathname, subPath } = splitUrlPath(req.url);
-  if (/\/browser\//.test(pathname)) {
-    socket.write("HTTP/1.1 410 Gone\r\nConnection: close\r\n\r\n");
-    socket.destroy();
-    return;
-  }
-  if (!isAllowedOrigin(req)) {
-    socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
-    socket.destroy();
-    return;
-  }
+  socket.on("error", () => {});
+  try {
+    const { pathname, subPath } = splitUrlPath(req.url);
+    if (/\/browser\//.test(pathname)) {
+      if (!socket.destroyed && socket.writable) {
+        socket.write("HTTP/1.1 410 Gone\r\nConnection: close\r\n\r\n");
+      }
+      socket.destroy();
+      return;
+    }
+    if (!isAllowedOrigin(req)) {
+      if (!socket.destroyed && socket.writable) {
+        socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+      }
+      socket.destroy();
+      return;
+    }
 
-  const identity = await resolveVisitorIdentity(req);
-  if (
-    identity.authenticated &&
-    OWNER_USER &&
-    identity.username &&
-    identity.username !== OWNER_USER &&
-    !identity.isAdmin
-  ) {
-    rejectSocketJson(socket, 403, "Forbidden", {
-      code: "forbidden_cross_user",
-      error: "禁止跨账号连接其他成员的工作空间实例",
-    });
-    return;
-  }
+    const identity = await resolveVisitorIdentity(req);
+    if (socket.destroyed || !socket.writable) return;
 
-  const inspectMode = Boolean(
-    identity.authenticated &&
+    if (
+      identity.authenticated &&
       OWNER_USER &&
       identity.username &&
       identity.username !== OWNER_USER &&
-      identity.isAdmin
-  );
-
-  if (inspectMode) {
-    reportAdminInspectAudit(identity.username, req);
-    const guard = checkInspectGuardrail("GET", pathname, subPath);
-    if (guard.blocked) {
+      !identity.isAdmin
+    ) {
       rejectSocketJson(socket, 403, "Forbidden", {
-        code: "inspect_readonly",
-        reason: guard.reason,
-        inspect_mode: true,
-        error: guard.message,
+        code: "forbidden_cross_user",
+        error: "禁止跨账号连接其他成员的工作空间实例",
       });
       return;
     }
-  }
 
-  proxy.ws(req, socket, head, { target: "http://127.0.0.1:8889" });
+    const inspectMode = Boolean(
+      identity.authenticated &&
+        OWNER_USER &&
+        identity.username &&
+        identity.username !== OWNER_USER &&
+        identity.isAdmin
+    );
+
+    if (inspectMode) {
+      reportAdminInspectAudit(identity.username, req);
+      const guard = checkInspectGuardrail("GET", pathname, subPath);
+      if (guard.blocked) {
+        rejectSocketJson(socket, 403, "Forbidden", {
+          code: "inspect_readonly",
+          reason: guard.reason,
+          inspect_mode: true,
+          error: guard.message,
+        });
+        return;
+      }
+    }
+
+    if (socket.destroyed || !socket.writable) return;
+    proxy.ws(req, socket, head, { target: "http://127.0.0.1:8889" });
+  } catch (err) {
+    console.error("[dsh-web] ws upgrade error", req && req.url, err && err.message);
+    try {
+      socket.destroy();
+    } catch {}
+  }
 });
 
 if (require.main === module) {
+  startSupervisedPidMonitor(process.env.DSH_SUPERVISE_PIDS);
   server.listen(8888, "0.0.0.0");
 }
 
@@ -634,4 +693,6 @@ module.exports = {
   splitUrlPath,
   checkInspectGuardrail,
   resolveVisitorIdentity,
+  parseSupervisedPids,
+  startSupervisedPidMonitor,
 };

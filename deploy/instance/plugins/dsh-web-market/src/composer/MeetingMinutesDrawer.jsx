@@ -38,6 +38,7 @@ function MeetingMinutesDrawerInner({
   const [savedChunks, setSavedChunks] = useState(0);
   const [savedBytes, setSavedBytes] = useState(0);
   const [savedRelPath, setSavedRelPath] = useState('');
+  const [chunkUploadErr, setChunkUploadErr] = useState('');
   const [audioBlob, setAudioBlob] = useState(null);
   const [audioFilename, setAudioFilename] = useState('');
 
@@ -137,9 +138,21 @@ function MeetingMinutesDrawerInner({
             setSavedChunks((n) => n + 1);
             if (data.size_bytes) setSavedBytes(Number(data.size_bytes));
             if (data.relPath) setSavedRelPath(String(data.relPath));
+            setChunkUploadErr('');
+          } else {
+            setChunkUploadErr(
+              String(
+                (data && (data.error || data.message)) ||
+                  `录音分片自动落盘失败（HTTP ${r.status}），已录片段仍保留在本地缓存中`,
+              ),
+            );
           }
         })
-        .catch(() => {});
+        .catch((err) => {
+          setChunkUploadErr(
+            `录音分片自动落盘异常（${(err && err.message) || '网络异常'}），已录片段仍保留在本地缓存中`,
+          );
+        });
       appendChainRef.current = nextTask;
       return nextTask;
     },
@@ -164,6 +177,7 @@ function MeetingMinutesDrawerInner({
       setSavedChunks(0);
       setSavedBytes(0);
       setSavedRelPath('');
+      setChunkUploadErr('');
       setElapsedSec(0);
 
       const recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
@@ -234,6 +248,7 @@ function MeetingMinutesDrawerInner({
     const fullBlob = new Blob(chunksMemRef.current, {
       type: (chunksMemRef.current[0] && chunksMemRef.current[0].type) || 'audio/webm',
     });
+    chunksMemRef.current = [];
 
     try {
       const finResp = await fetch(instanceApiUrl('api/dsh-web-library/recording/finalize'), {
@@ -267,6 +282,7 @@ function MeetingMinutesDrawerInner({
     if (e.target) e.target.value = '';
     if (!file) return;
     setDiarizeError('');
+    setChunkUploadErr('');
     setAudioBlob(file);
     setAudioFilename(file.name);
     if (!meetingTitle.trim()) {
@@ -459,6 +475,7 @@ function MeetingMinutesDrawerInner({
     setSavedChunks(0);
     setSavedBytes(0);
     setSavedRelPath('');
+    setChunkUploadErr('');
     setAudioBlob(null);
     setAudioFilename('');
     setDiarizeError('');
@@ -633,14 +650,21 @@ function MeetingMinutesDrawerInner({
             </Button>
           </div>
 
-          {savedChunks > 0 || savedRelPath ? (
+          {savedChunks > 0 || savedRelPath || chunkUploadErr ? (
             <div className="q-minutes-status-line" data-testid="minutes-autosave-status">
-              <span>
-                {savedChunks > 0
-                  ? `已自动落盘防丢保存 ${savedChunks} 个分片（${formatBytes(savedBytes)}）`
-                  : `已归档音频原件（${formatBytes(savedBytes)}）`}
-              </span>
+              {savedChunks > 0 || savedRelPath ? (
+                <span>
+                  {savedChunks > 0
+                    ? `已自动落盘防丢保存 ${savedChunks} 个分片（${formatBytes(savedBytes)}）`
+                    : `已归档音频原件（${formatBytes(savedBytes)}）`}
+                </span>
+              ) : null}
               {savedRelPath ? <span>{`保存位置：${savedRelPath}`}</span> : null}
+              {chunkUploadErr ? (
+                <span style={{ color: 'var(--q-danger)' }} role="alert" data-testid="minutes-chunk-error">
+                  {chunkUploadErr}
+                </span>
+              ) : null}
             </div>
           ) : null}
         </div>

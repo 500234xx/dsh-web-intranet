@@ -282,7 +282,9 @@ function evaluateClientBundle(item, code) {
         };
       }
       const val = target[prop];
-      return typeof val === 'function' ? val.bind(target) : val;
+      return typeof val === 'function' && !val.prototype && !/^[A-Z]/.test(String(prop))
+        ? val.bind(target)
+        : val;
     },
   });
 
@@ -845,11 +847,27 @@ export function installHotAppsManager(ctx) {
   };
 
   ctx.effect(() => {
+    const IDLE_PAUSE_MS = 5 * 60 * 1000;
+    let lastActiveAt = Date.now();
+    let pausedForIdle = false;
+
+    const markActive = () => {
+      const wasPaused = pausedForIdle;
+      lastActiveAt = Date.now();
+      if (wasPaused && (typeof document === 'undefined' || !document.hidden)) {
+        pausedForIdle = false;
+        void pollCatalogApps();
+      }
+    };
     const onFocus = () => {
+      lastActiveAt = Date.now();
+      pausedForIdle = false;
       void pollCatalogApps();
     };
     const onVis = () => {
       if (typeof document !== 'undefined' && !document.hidden) {
+        lastActiveAt = Date.now();
+        pausedForIdle = false;
         void pollCatalogApps();
       }
     };
@@ -875,14 +893,24 @@ export function installHotAppsManager(ctx) {
       sidebarObserver.observe(document.body, { childList: true, subtree: true });
     }
 
+    const activityEvents = ['pointerdown', 'keydown', 'wheel', 'touchstart'];
+    for (const ev of activityEvents) {
+      window.addEventListener(ev, markActive, { passive: true, capture: true });
+    }
     window.addEventListener('focus', onFocus);
     window.addEventListener('dsh:apps-updated', onFocus);
     document.addEventListener('visibilitychange', onVis);
 
     const timer = setInterval(() => {
-      if (typeof document === 'undefined' || !document.hidden) {
-        void pollCatalogApps();
+      if (typeof document !== 'undefined' && document.hidden) {
+        pausedForIdle = true;
+        return;
       }
+      if (Date.now() - lastActiveAt >= IDLE_PAUSE_MS) {
+        pausedForIdle = true;
+        return;
+      }
+      void pollCatalogApps();
     }, 15000);
 
     void pollCatalogApps();
@@ -893,6 +921,9 @@ export function installHotAppsManager(ctx) {
       if (sidebarObserver) sidebarObserver.disconnect();
       offBus();
       if (typeof offSlots === 'function') offSlots();
+      for (const ev of activityEvents) {
+        window.removeEventListener(ev, markActive, true);
+      }
       window.removeEventListener('focus', onFocus);
       window.removeEventListener('dsh:apps-updated', onFocus);
       document.removeEventListener('visibilitychange', onVis);

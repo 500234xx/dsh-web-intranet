@@ -644,7 +644,7 @@ BUILTIN_GENERAL_MCPS = [
         "mcp": {
             "transport": "stdio",
             "command": "mcp-server-sqlite",
-            "args": ["--db-path", "/home/dsh/工作空间/个人分析库.db"],
+            "args": ["--db-path", "/home/dsh/.dsh/local-analysis.db"],
             "cwd": "/home/dsh/工作空间",
         },
     },

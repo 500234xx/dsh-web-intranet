@@ -59,7 +59,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 0
 
       - name: Detect changed roles & target images
         id: plan
@@ -143,7 +143,11 @@ jobs:
               need_worker = False
 
               for f in changed:
-                  if any(
+                  if f.startswith("deploy/fonts/"):
+                      need_doc = True
+                      need_worker = True
+                      need_core = True
+                  elif any(
                       f.startswith(p)
                       for p in ("deploy/pypi/", "deploy/model-gateway/", "deploy/verdaccio/", "deploy/mock-isc/")
                   ):
@@ -152,15 +156,26 @@ jobs:
                       need_doc = True
                   elif f.startswith("deploy/instance/") or f == "deploy/plugins-manifest.json":
                       need_worker = True
-                      if f == "deploy/plugins-manifest.json" or "market-bundles" in f or "vendor-plugins" in f:
+                      if (
+                          f == "deploy/plugins-manifest.json"
+                          or f == "deploy/instance/community-bundles.py"
+                          or f.startswith(("deploy/instance/plugins/", "deploy/instance/ui-kit/"))
+                          or "market-bundles" in f
+                          or "vendor-plugins" in f
+                      ):
                           need_control = True
+                  elif f.startswith("deploy/stacks/"):
+                      if f.startswith("deploy/stacks/04-core/"):
+                          need_core = True
+                      else:
+                          need_control = True
+                          need_core = True
                   elif any(
                       f.startswith(p)
                       for p in (
                           "deploy/platform/",
                           "deploy/hub/",
                           "deploy/egress-proxy/",
-                          "deploy/stacks/",
                           "deploy/offline/",
                           "deploy/tls/",
                       )

@@ -27,7 +27,7 @@ detect_host_ip() {
     ip="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
   fi
   if [ -z "${ip}" ] && command -v ip >/dev/null 2>&1; then
-    ip="$(ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") {print $(i+1); exit}}' || true)"
+    ip="$(ip -4 -o addr show scope global 2>/dev/null | awk '{split($4, a, "/"); if (a[1] !~ /^127\./) {print a[1]; exit}}' || true)"
   fi
   printf '%s' "${ip:-127.0.0.1}"
 }
@@ -38,9 +38,9 @@ set_env_kv() {
   local val="$3"
   local tmp="${file}.tmp.$$"
   if grep -qE "^${key}=" "${file}" 2>/dev/null; then
-    awk -v k="${key}" -v v="${val}" '
-      BEGIN { prefix = k "=" }
-      index($0, prefix) == 1 { print prefix v; next }
+    _DSH_KV_K="${key}" _DSH_KV_V="${val}" awk '
+      BEGIN { prefix = ENVIRON["_DSH_KV_K"] "="; val = ENVIRON["_DSH_KV_V"] }
+      index($0, prefix) == 1 { print prefix val; next }
       { print }
     ' "${file}" > "${tmp}"
   else
@@ -164,7 +164,7 @@ FINAL_FONTS="$(get_env_val "${ENV_FILE}" "DSH_FONTS_DIR")"
 FINAL_FONTS="${FINAL_FONTS:-/data/fonts}"
 
 if [ ! -d "${FINAL_FONTS}" ]; then
-  mkdir -p "${FINAL_FONTS}" 2>/dev/null || say "    [警告] 公文字库目录 ${FINAL_FONTS} 尚未创建，请确认已挂载 <NODE1_IP>:/data/fonts"
+  mkdir -m 0755 -p "${FINAL_FONTS}" 2>/dev/null || say "    [警告] 公文字库目录 ${FINAL_FONTS} 尚未创建，请确认已挂载 <NODE1_IP>:/data/fonts"
 fi
 if [ -d "${FINAL_FONTS}" ]; then
   FONT_COUNT="$(find "${FINAL_FONTS}" -type f \( -iname '*.ttf' -o -iname '*.otf' -o -iname '*.ttc' \) 2>/dev/null | wc -l | tr -d ' ' || echo 0)"

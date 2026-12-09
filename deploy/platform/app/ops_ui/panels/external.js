@@ -18,6 +18,10 @@ import {
 const MODEL_PROTOCOL_OPTIONS = [
   { value: 'openai', label: 'OpenAI Chat Completions' },
   { value: 'anthropic', label: 'Anthropic Messages' },
+  { value: 'deepseek', label: 'DeepSeek' },
+  { value: 'dashscope', label: '阿里百炼 / 通义' },
+  { value: 'volcengine', label: '火山方舟' },
+  { value: 'ollama_chat', label: 'Ollama Chat' },
 ];
 
 const PROTOCOL_LABELS = {
@@ -33,6 +37,7 @@ const AUTH_MODE_OPTIONS = [
   { value: 'none', label: '免鉴权' },
   { value: 'bearer', label: 'Bearer Token' },
   { value: 'custom_headers', label: '自定义请求头' },
+  { value: 'query', label: 'Query 参数鉴权' },
 ];
 
 const AUTH_MODE_BADGES = {
@@ -455,15 +460,21 @@ export async function renderExternal(view, toolsEl, opts = {}) {
     const isEdit = Boolean(existingNode);
     const seedNode = existingNode || cloneFromNode || null;
     const initUrl = seedNode?.endpoint_url || seedNode?.base_url || '';
-    const rawProto = String(seedNode?.protocol || 'openai');
-    const curProtocol = rawProto === 'anthropic' ? 'anthropic' : 'openai';
-    const rawAuth = String(seedNode?.auth_mode || (seedNode?.has_api_key ? 'bearer' : 'none'));
-    const curAuthMode = ['none', 'bearer', 'custom_headers'].includes(rawAuth) ? rawAuth : 'custom_headers';
+    const rawProto = String(seedNode?.protocol || 'openai').trim().toLowerCase() || 'openai';
+    const curProtocol = rawProto;
+    const protoOptions = MODEL_PROTOCOL_OPTIONS.some((op) => op.value === curProtocol)
+      ? MODEL_PROTOCOL_OPTIONS
+      : [...MODEL_PROTOCOL_OPTIONS, { value: curProtocol, label: PROTOCOL_LABELS[curProtocol] || curProtocol }];
+    const rawAuth = String(seedNode?.auth_mode || (seedNode?.has_api_key ? 'bearer' : 'none')).trim().toLowerCase() || 'none';
+    const curAuthMode = rawAuth;
+    const authOptions = AUTH_MODE_OPTIONS.some((op) => op.value === curAuthMode)
+      ? AUTH_MODE_OPTIONS
+      : [...AUTH_MODE_OPTIONS, { value: curAuthMode, label: AUTH_MODE_BADGES[curAuthMode] || curAuthMode }];
     const initialInstances =
       Array.isArray(seedNode?.endpoints) && seedNode.endpoints.length
         ? seedNode.endpoints
         : initUrl
-          ? [{ url: initUrl, weight: seedNode?.weight ?? 10, has_api_key: Boolean(seedNode?.has_api_key) }]
+          ? [{ url: initUrl, weight: seedNode?.weight ?? 10, has_api_key: false }]
           : [{ url: '', weight: 10, api_key: '', has_api_key: false }];
 
     openModal({
@@ -490,7 +501,7 @@ export async function renderExternal(view, toolsEl, opts = {}) {
             <div class="q-field">
               <label class="q-field__label">协议类型 ${helpTip('OpenAI Chat Completions 兼容 vLLM / SGLang / MindIE / Ollama 等绝大多数推理引擎；Anthropic 原生用于 Claude /messages 接口。')}</label>
               <select class="q-input" name="protocol" id="modal-proto-select">
-                ${MODEL_PROTOCOL_OPTIONS.map(
+                ${protoOptions.map(
                   (op) => `<option value="${esc(op.value)}" ${curProtocol === op.value ? 'selected' : ''}>${esc(op.label)}</option>`,
                 ).join('')}
               </select>
@@ -498,7 +509,7 @@ export async function renderExternal(view, toolsEl, opts = {}) {
             <div class="q-field">
               <label class="q-field__label">默认鉴权 ${helpTip('所有实例共享的默认鉴权方式；若各负载实例 Key 不同，可在下方实例表每行单独填写覆盖。')}</label>
               <select class="q-input" name="auth_mode" id="modal-auth-mode">
-                ${AUTH_MODE_OPTIONS.map(
+                ${authOptions.map(
                   (op) => `<option value="${esc(op.value)}" ${curAuthMode === op.value ? 'selected' : ''}>${esc(op.label)}</option>`,
                 ).join('')}
               </select>
@@ -520,8 +531,8 @@ export async function renderExternal(view, toolsEl, opts = {}) {
             />
           </div>
 
-          <div class="q-field" id="modal-headers-wrap" ${curAuthMode === 'custom_headers' ? '' : 'hidden'}>
-            <span class="q-field__label">默认自定义请求头 (Headers) ${helpTip('适用于 X-Api-Key、Auth-Token 等非 Bearer 鉴权请求头；敏感值服务端脱敏保存，编辑时留空不变。')}</span>
+          <div class="q-field" id="modal-headers-wrap">
+            <span class="q-field__label">自定义请求头 (Headers，选填) ${helpTip('适用于 X-Api-Key、Auth-Token、租户标识等自定义请求头，可与 Bearer 鉴权同时使用；敏感值服务端脱敏保存，编辑时留空不变。')}</span>
             <div id="pool-headers-editor"></div>
           </div>
 
@@ -570,7 +581,7 @@ export async function renderExternal(view, toolsEl, opts = {}) {
         const syncAuthVisibility = () => {
           const mode = authSelect?.value || 'none';
           if (keyWrap) keyWrap.hidden = mode !== 'bearer';
-          if (hdrWrap) hdrWrap.hidden = mode !== 'custom_headers';
+          if (hdrWrap) hdrWrap.hidden = false;
         };
         authSelect?.addEventListener('change', syncAuthVisibility);
         syncAuthVisibility();
@@ -578,7 +589,8 @@ export async function renderExternal(view, toolsEl, opts = {}) {
         form.querySelector('#pool-draft-probe-btn')?.addEventListener('click', async (ev) => {
           const fd = new FormData(form);
           const testUpstream = String(fd.get('upstream') || '').trim();
-          const instances = instEditor.getInstances({ includeMask: true });
+          const probeAuthMode = String(authSelect?.value || 'none');
+          const instances = instEditor.getInstances({ includeMask: probeAuthMode === 'bearer' });
           if (!instances.length || !testUpstream) {
             toast('请先填写至少 1 个实例接口地址与模型请求编码', 'warn');
             return;
@@ -587,18 +599,23 @@ export async function renderExternal(view, toolsEl, opts = {}) {
           btn.disabled = true;
           btn.textContent = '逐实例拨测中…';
           const rawKey = String(fd.get('api_key') || '').trim();
+          const effectiveProbeKey =
+            probeAuthMode === 'bearer' ? rawKey || (seedNode?.has_api_key ? '******' : '') : '';
           const r = await api('/admin/model-pool/probe', {
             method: 'POST',
             body: {
               ...(seedNode?.id ? { model_id: seedNode.id } : {}),
-              ...(cloneFromNode?.id ? { clone_from_id: cloneFromNode.id } : {}),
+              ...(cloneFromNode?.id && probeAuthMode === 'bearer' ? { clone_from_id: cloneFromNode.id } : {}),
               endpoints: instances,
               endpoint_url: instances[0].url,
               upstream: testUpstream,
               protocol: protoSelect?.value || 'openai',
-              auth_mode: authSelect?.value || 'none',
-              api_key: rawKey || (seedNode?.has_api_key ? '******' : ''),
-              headers: authSelect?.value === 'custom_headers' ? poolHeadersEditor.getObject() : {},
+              auth_mode: probeAuthMode,
+              api_key: effectiveProbeKey,
+              headers: poolHeadersEditor.getObject(),
+              ...(seedNode?.query_params && Object.keys(seedNode.query_params).length
+                ? { query_params: seedNode.query_params }
+                : {}),
             },
           });
           btn.disabled = false;
@@ -641,8 +658,8 @@ export async function renderExternal(view, toolsEl, opts = {}) {
           const authMode = String(authSelect?.value || 'none');
           const rawKey = String(keyInput?.value || '').trim();
           const contextWindow = Math.max(4096, Number.parseInt(String(fd.get('contextWindow') || '128000'), 10) || 128000);
-          const headers = authMode === 'custom_headers' ? poolHeadersEditor.getObject() : {};
-          const instances = instEditor.getInstances({ includeMask: true });
+          const headers = poolHeadersEditor.getObject();
+          const instances = instEditor.getInstances({ includeMask: authMode === 'bearer' });
           if (!instances.length) {
             toast('请至少填写 1 个实例接口地址', 'warn');
             return;
@@ -662,10 +679,18 @@ export async function renderExternal(view, toolsEl, opts = {}) {
               weight: avgWeight,
               contextWindow,
               headers,
+              ...(existingNode.query_params && Object.keys(existingNode.query_params).length
+                ? { query_params: existingNode.query_params }
+                : {}),
+              ...(existingNode.default_body && Object.keys(existingNode.default_body).length
+                ? { default_body: existingNode.default_body }
+                : {}),
             };
             if (authMode === 'bearer') {
               if (rawKey) payload.api_key = rawKey;
               else if (existingNode.has_api_key) payload.api_key = '******';
+            } else {
+              payload.api_key = '';
             }
             const r = await api(`/admin/model-pool/${encodeURIComponent(existingNode.id)}`, {
               method: 'PUT',
@@ -696,9 +721,13 @@ export async function renderExternal(view, toolsEl, opts = {}) {
             weight: avgWeight,
             contextWindow,
             headers,
-            ...(cloneFromId ? { clone_from_id: cloneFromId } : {}),
+            ...(cloneFromNode?.query_params && Object.keys(cloneFromNode.query_params).length
+              ? { query_params: cloneFromNode.query_params }
+              : {}),
+            ...(cloneFromId && authMode === 'bearer' ? { clone_from_id: cloneFromId } : {}),
           };
           if (authMode === 'bearer' && rawKey) payload.api_key = rawKey;
+          else if (authMode !== 'bearer') payload.api_key = '';
           const r = await api('/admin/model-pool', { method: 'POST', body: payload });
           if (!r.ok) {
             if (submitBtn) submitBtn.disabled = false;
@@ -724,8 +753,11 @@ export async function renderExternal(view, toolsEl, opts = {}) {
         ? `编辑 HTTP 服务 · ${svc.title}`
         : '接入 HTTP 服务';
     const curCatId = svc?.category_id || (cachedCategories[0] && cachedCategories[0].category_id) || 'multimodal';
-    const rawAuth = String(svc?.auth_mode || (svc?.has_auth_token ? 'bearer' : 'none'));
-    const curAuthMode = ['none', 'bearer', 'custom_headers'].includes(rawAuth) ? rawAuth : 'custom_headers';
+    const rawAuth = String(svc?.auth_mode || (svc?.has_auth_token ? 'bearer' : 'none')).trim().toLowerCase() || 'none';
+    const curAuthMode = rawAuth;
+    const svcAuthOptions = AUTH_MODE_OPTIONS.some((op) => op.value === curAuthMode)
+      ? AUTH_MODE_OPTIONS
+      : [...AUTH_MODE_OPTIONS, { value: curAuthMode, label: AUTH_MODE_BADGES[curAuthMode] || curAuthMode }];
     const curVisionBinding = cachedBindings.find((b) => b && b.slot_id === 'vision_ocr') || {};
     const curVisionMode = curVisionBinding.target_type === 'model_tier' ? 'model_tier' : 'service';
     const curVisionTier = curVisionBinding.model_tier || 'dsh-fast';
@@ -734,7 +766,7 @@ export async function renderExternal(view, toolsEl, opts = {}) {
       Array.isArray(svc?.instances) && svc.instances.length
         ? svc.instances
         : Array.isArray(svc?.urls) && svc.urls.length
-          ? svc.urls.map((u) => ({ url: u, weight: 10, has_api_key: Boolean(svc?.has_auth_token) }))
+          ? svc.urls.map((u) => ({ url: u, weight: 10, has_api_key: false }))
           : [{ url: '', weight: 10, api_key: '', has_api_key: false }];
 
     openModal({
@@ -805,7 +837,7 @@ export async function renderExternal(view, toolsEl, opts = {}) {
             <div class="q-field">
               <span class="q-field__label">默认鉴权</span>
               <select class="q-input" id="svc-auth-mode-sel">
-                ${AUTH_MODE_OPTIONS.map(
+                ${svcAuthOptions.map(
                   (op) => `<option value="${esc(op.value)}" ${curAuthMode === op.value ? 'selected' : ''}>${esc(op.label)}</option>`,
                 ).join('')}
               </select>
@@ -820,8 +852,8 @@ export async function renderExternal(view, toolsEl, opts = {}) {
             </div>
           </div>
 
-          <div class="q-field" id="svc-headers-wrap" ${curAuthMode === 'custom_headers' ? '' : 'hidden'}>
-            <span class="q-field__label">默认自定义请求头 (Headers)</span>
+          <div class="q-field" id="svc-headers-wrap">
+            <span class="q-field__label">自定义请求头 (Headers，选填) ${helpTip('可与 Bearer 鉴权同时使用；敏感值服务端脱敏保存，编辑时留空不变。')}</span>
             <div id="svc-headers-editor"></div>
           </div>
 
@@ -868,7 +900,7 @@ export async function renderExternal(view, toolsEl, opts = {}) {
         const syncSvcAuthUi = () => {
           const mode = authSel?.value || 'none';
           if (tokenWrap) tokenWrap.hidden = mode !== 'bearer';
-          if (hdrWrap) hdrWrap.hidden = mode !== 'custom_headers';
+          if (hdrWrap) hdrWrap.hidden = false;
         };
         authSel?.addEventListener('change', syncSvcAuthUi);
         syncSvcAuthUi();
@@ -882,7 +914,8 @@ export async function renderExternal(view, toolsEl, opts = {}) {
         }
 
         el.querySelector('#svc-probe-btn').onclick = async (ev) => {
-          const instances = instEditor.getInstances({ includeMask: true });
+          const mode = String(authSel?.value || 'none');
+          const instances = instEditor.getInstances({ includeMask: mode === 'bearer' });
           if (!instances.length) {
             toast('请先填写至少 1 个实例 URL 再拨测', 'warn');
             return;
@@ -891,7 +924,10 @@ export async function renderExternal(view, toolsEl, opts = {}) {
           btn.disabled = true;
           btn.textContent = '拨测中…';
           const rawTok = (el.querySelector('#svc-token-input')?.value || '').trim();
-          const mode = authSel?.value || 'none';
+          const effectiveProbeTok =
+            mode === 'bearer'
+              ? rawTok || (instances[0].api_key ? instances[0].api_key : svc?.has_auth_token ? '******' : '')
+              : '';
           const r = await api('/admin/open-services/probe', {
             method: 'POST',
             body: {
@@ -900,8 +936,11 @@ export async function renderExternal(view, toolsEl, opts = {}) {
               adapter: isDecision ? 'system_one' : svc?.adapter || '',
               health_path: (el.querySelector('#svc-health-input')?.value || '/healthz').trim(),
               auth_mode: mode,
-              auth_token: rawTok || (instances[0].api_key ? instances[0].api_key : svc?.has_auth_token ? '******' : ''),
-              headers: mode === 'custom_headers' ? headersEditor.getObject() : {},
+              auth_token: effectiveProbeTok,
+              headers: headersEditor.getObject(),
+              ...(svc?.query_params && Object.keys(svc.query_params).length
+                ? { query_params: svc.query_params }
+                : {}),
             },
           });
           btn.disabled = false;
@@ -918,6 +957,7 @@ export async function renderExternal(view, toolsEl, opts = {}) {
           const instances = instEditor.getInstances({ includeMask: false });
           const sid = isEditBuiltin ? svc.id : (el.querySelector('#svc-id-input')?.value || '').trim().toLowerCase();
           const stitle = isEditBuiltin ? svc.title : (el.querySelector('#svc-title-input')?.value || sid || 'HTTP 服务').trim();
+          closeModal();
           openApiDebuggerDrawer({
             title: `在线调试 · ${stitle}`,
             serviceId: sid,
@@ -942,50 +982,73 @@ export async function renderExternal(view, toolsEl, opts = {}) {
           await loadAll(false);
         });
 
-        el.querySelector('#svc-save-btn').onclick = async () => {
+        el.querySelector('#svc-save-btn').onclick = async (ev) => {
+          const saveBtn = ev.currentTarget || el.querySelector('#svc-save-btn');
+          if (saveBtn && saveBtn.disabled) return;
           const sid = isEditBuiltin ? svc.id : (el.querySelector('#svc-id-input')?.value || '').trim().toLowerCase();
-          const instances = instEditor.getInstances({ includeMask: true });
+          const stitle = isEditBuiltin ? svc.title : (el.querySelector('#svc-title-input')?.value || '').trim();
+          if (!isEditBuiltin) {
+            if (!stitle) {
+              toast('请填写服务名称', 'warn');
+              return;
+            }
+            if (!sid) {
+              toast('请填写服务标识 (id)', 'warn');
+              return;
+            }
+          }
+          const mode = String(authSel?.value || 'none');
+          const instances = instEditor.getInstances({ includeMask: mode === 'bearer' });
           const rawTok = (el.querySelector('#svc-token-input')?.value || '').trim();
-          const mode = authSel?.value || 'none';
           const payload = {
             id: sid,
             instances,
             urls: instances.map((x) => x.url),
             health_path: (el.querySelector('#svc-health-input')?.value || '/healthz').trim(),
             auth_mode: mode,
-            headers: mode === 'custom_headers' ? headersEditor.getObject() : {},
+            headers: headersEditor.getObject(),
+            ...(svc?.query_params && Object.keys(svc.query_params).length
+              ? { query_params: svc.query_params }
+              : {}),
             ...(isDecision ? { adapter: 'system_one' } : {}),
           };
           if (!isEditBuiltin) {
-            payload.title = (el.querySelector('#svc-title-input')?.value || '').trim();
+            payload.title = stitle;
             payload.description = (el.querySelector('#svc-desc-input')?.value || '').trim();
             payload.category_id = (el.querySelector('#svc-cat-select')?.value || 'multimodal').trim();
           }
           if (mode === 'bearer') {
             if (rawTok) payload.auth_token = rawTok;
             else if (svc?.has_auth_token) payload.auth_token = '******';
+          } else {
+            payload.auth_token = '';
           }
 
-          const r = await api('/admin/open-services', { method: 'POST', body: payload });
-          if (!r.ok) {
-            toast(r.error || '保存服务配置失败', 'danger');
-            return;
-          }
-          if (isVision && visionTypeSel) {
-            const vb = visionTypeSel.value === 'service'
-              ? { target_type: 'service', service_id: 'vision', path: curVisionBinding.path || '/v1/ocr' }
-              : { target_type: 'model_tier', model_tier: visionTierSel?.value || 'dsh-fast' };
-            const rb = await api('/admin/open-capability-bindings', {
-              method: 'PUT',
-              body: { bindings: { vision_ocr: vb } },
-            });
-            if (!rb.ok) {
-              toast(rb.error || '服务已保存，但视觉供给模式更新失败', 'warn');
+          if (saveBtn) saveBtn.disabled = true;
+          try {
+            const r = await api('/admin/open-services', { method: 'POST', body: payload });
+            if (!r.ok) {
+              toast(r.error || '保存服务配置失败', 'danger');
+              return;
             }
+            if (isVision && visionTypeSel) {
+              const vb = visionTypeSel.value === 'service'
+                ? { target_type: 'service', service_id: 'vision', path: curVisionBinding.path || '/v1/ocr' }
+                : { target_type: 'model_tier', model_tier: visionTierSel?.value || 'dsh-fast' };
+              const rb = await api('/admin/open-capability-bindings', {
+                method: 'PUT',
+                body: { bindings: { vision_ocr: vb } },
+              });
+              if (!rb.ok) {
+                toast(rb.error || '服务已保存，但视觉供给模式更新失败', 'warn');
+              }
+            }
+            closeModal();
+            toast('服务配置已生效');
+            await loadAll(false);
+          } finally {
+            if (saveBtn) saveBtn.disabled = false;
           }
-          closeModal();
-          toast('服务配置已生效');
-          await loadAll(false);
         };
       },
     });
@@ -1449,7 +1512,7 @@ export async function renderExternal(view, toolsEl, opts = {}) {
     if (!view.isConnected) return;
     cachedPool = Array.isArray(tierRes.data?.pool) ? tierRes.data.pool : [];
     cachedTiers = Array.isArray(tierRes.data?.tiers) ? tierRes.data.tiers : [];
-    existingPoolIds = new Set(cachedPool.map((p) => p.id));
+    existingPoolIds = new Set([...cachedPool.map((p) => p.id), ...cachedTiers.map((t) => t.id)].filter(Boolean));
     cachedServices = Array.isArray(svcRes.data?.services) ? svcRes.data.services : [];
     cachedBindings = Array.isArray(svcRes.data?.capability_bindings) ? svcRes.data.capability_bindings : [];
     cachedCategories = Array.isArray(catRes.data?.categories) ? catRes.data.categories : [];

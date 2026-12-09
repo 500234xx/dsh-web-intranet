@@ -85,6 +85,16 @@ _UNIVER_VIEWER_COMPAT_TAG = (
     "var h='';for(var i=0;i<16;i++){h+=(b[i]<16?'0':'')+b[i].toString(16);}"
     "return h.slice(0,8)+'-'+h.slice(8,12)+'-'+h.slice(12,16)+'-'+h.slice(16,20)+'-'+h.slice(20);};"
     "try{Object.defineProperty(g.crypto,'randomUUID',{value:u,configurable:true,writable:true});}catch(e){}}"
+    "try{var clp=g.location&&g.location.protocol?String(g.location.protocol).toLowerCase():'';"
+    "if(!clp&&g.location&&g.location.href&&String(g.location.href).toLowerCase().indexOf('http://')===0)clp='http:';"
+    "if(!g.__DSH_HTTP_CLIPBOARD_SHIM_INSTALLED__&&typeof g.navigator==='object'&&g.navigator&&typeof document!=='undefined'&&(clp==='http:'||!g.navigator.clipboard||typeof g.navigator.clipboard.writeText!=='function'||g.isSecureContext===false)){"
+    "var origWt=g.navigator.clipboard&&typeof g.navigator.clipboard.writeText==='function'?g.navigator.clipboard.writeText.bind(g.navigator.clipboard):null;"
+    "if(!(clp==='http:'&&g.isSecureContext===true&&origWt)){"
+    "g.__DSH_HTTP_CLIPBOARD_SHIM_INSTALLED__=true;"
+    "var wt=function writeText(text){return new Promise(function(res,rej){try{var ta=document.createElement('textarea');ta.value=String(text==null?'':text);ta.setAttribute('readonly','');ta.style.cssText='position:fixed;top:0;left:-9999px;width:1px;height:1px;padding:0;border:0;opacity:0;pointer-events:none;';var prev=document.activeElement;var host=(prev&&prev.closest&&prev.closest('[role=\"dialog\"]'))||document.body||document.documentElement;host.appendChild(ta);try{ta.focus({preventScroll:true});}catch(e){ta.focus();}ta.select();try{ta.setSelectionRange(0,ta.value.length);}catch(e){}var ok=false;try{ok=document.execCommand('copy');}catch(e){ok=false;}if(ta.parentNode)ta.parentNode.removeChild(ta);try{if(prev&&typeof prev.focus==='function')prev.focus();}catch(e){}if(ok)res();else rej(new Error('Clipboard copy failed'));}catch(err){rej(err);}});};"
+    "if(!g.navigator.clipboard){var co={writeText:wt,__dshHttpClipboardShim:true};try{Object.defineProperty(g.navigator,'clipboard',{value:co,configurable:true,writable:true});}catch(e){try{if(typeof g.Navigator==='function'&&g.Navigator.prototype){Object.defineProperty(g.Navigator.prototype,'clipboard',{value:co,configurable:true,writable:true});}}catch(e2){}}}"
+    "else{try{Object.defineProperty(g.navigator.clipboard,'writeText',{value:wt,configurable:true,writable:true});}catch(e){try{g.navigator.clipboard.writeText=wt;}catch(e2){}}}"
+    "}}}catch(e){}"
     "var need=typeof Promise!=='function'||typeof Promise.withResolvers!=='function'||"
     "typeof AbortSignal!=='function'||typeof AbortSignal.any!=='function'||typeof AbortSignal.timeout!=='function'||"
     "!AbortSignal.prototype||typeof AbortSignal.prototype.throwIfAborted!=='function'||!('reason' in AbortSignal.prototype)||"
@@ -1868,19 +1878,24 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
                 : React.createElement(
                     "div",
                     { className: "uvf_pageStack", "data-testid": "univer-sidebar-page-cards" },
-                    pageBundle.pages.map((p) =>
-                      React.createElement(
+                    pageBundle.pages.map((p) => {
+                      const imgW = Number(p.width) || 1240;
+                      const imgH = Number(p.height) || 1754;
+                      return React.createElement(
                         "figure",
                         { key: p.page, className: "uvf_pageCard", style: { width: `min(100%, ${Math.round(760 * (pageZoom / 100))}px)` } },
                         React.createElement("img", {
                           className: "uvf_pageImg",
                           src: `${jhp}/api/dsh-web-library/preview-page-image?key=${encodeURIComponent(pageBundle.cacheKey)}&page=${p.page}`,
                           alt: `第 ${p.page} 页`,
+                          width: imgW,
+                          height: imgH,
+                          style: { aspectRatio: `${imgW} / ${imgH}` },
                           loading: p.page <= 2 ? "eager" : "lazy",
                         }),
                         React.createElement("figcaption", { className: "uvf_pageNo" }, `第 ${p.page} / ${pageBundle.pageCount} 页`)
-                      )
-                    )
+                      );
+                    })
                   )
           )
         );
@@ -2012,7 +2027,7 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
         ".uvf_obDot_ok{background:#006b5b}"
         ".uvf_officeActions{display:inline-flex;align-items:center;gap:6px;flex:none}"
         ".uvf_officeActBtn{height:24px;padding:0 9px;border-radius:6px;border:1px solid var(--dsw-alias-border-l2,#d0d7de);background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#1f2328);font-size:12px;cursor:pointer}"
-        ".uvf_officeActBtn:hover{background:color-mix(in srgb,var(--dsw-alias-label-primary,#1f2328) 6%,var(--dsw-alias-bg-base,#fff))}"
+        ".uvf_officeActBtn:hover{background:var(--dsw-alias-fill-tsp-secondary, rgba(31, 35, 40, 0.06))}"
         ".uvf_officeActBtn_primary{border-color:#006b5b;background:#006b5b;color:#fff}"
         ".uvf_fileView>.uvf_viewerShell{flex:1;min-height:0;display:flex;flex-direction:column;position:relative;background:var(--dsw-alias-bg-layer-1,#f6f8f7)}"
         ".uvf_fileView .uvf_frame{flex:1;width:100%;height:100%;border:0;transition:opacity 180ms ease}"
@@ -2044,10 +2059,6 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
         out = out.replace(
             'exts: ["univer"]',
             'exts: ["univer", "xlsx", "csv", "tsv", "docx", "pptx", "doc", "xls", "ppt", "ofd"]',
-        )
-        out = out.replace(
-            "window.setInterval(() => void poll(), 900)",
-            "window.setInterval(() => void poll(), 3000)",
         )
         if "__uvf4xxCooldown" not in out:
             out = out.replace(
@@ -2133,7 +2144,7 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
                 "          polling = false;\n"
                 "        };\n"
                 "        void poll();\n"
-                "        const timer = window.setInterval(() => void poll(), 3000);\n"
+                "        const timer = window.setInterval(() => void poll(), 900);\n"
                 "        const onVisibility = () => {\n"
                 '          if (document.visibilityState === "visible") void poll();\n'
                 "        };\n"
@@ -2164,6 +2175,9 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
                 "        const rejectedFiles = new Set();\n"
                 "        let polling = false;\n"
                 "        let timer = 0;\n"
+                "        let lastActiveAt = Date.now();\n"
+                "        let pausedForIdle = false;\n"
+                "        const IDLE_PAUSE_MS = 5 * 60 * 1000;\n"
                 "        const poll = async () => {\n"
                 "          if (polling) return;\n"
                 "          const pendingFiles = trackedFiles.filter((f) => !rejectedFiles.has(f));\n"
@@ -2199,15 +2213,45 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
                 "          }\n"
                 "          polling = false;\n"
                 "        };\n"
-                "        void poll();\n"
-                "        timer = window.setInterval(() => void poll(), 3000);\n"
-                "        const onVisibility = () => {\n"
-                '          if (document.visibilityState === "visible") void poll();\n'
+                "        const markActive = () => {\n"
+                "          const wasPaused = pausedForIdle;\n"
+                "          lastActiveAt = Date.now();\n"
+                "          if (wasPaused && !document.hidden) {\n"
+                "            pausedForIdle = false;\n"
+                "            void poll();\n"
+                "          }\n"
                 "        };\n"
+                "        const onFocus = () => {\n"
+                "          lastActiveAt = Date.now();\n"
+                "          if (!document.hidden) {\n"
+                "            pausedForIdle = false;\n"
+                "            void poll();\n"
+                "          }\n"
+                "        };\n"
+                "        const onVisibility = () => {\n"
+                '          if (document.visibilityState === "visible" && !document.hidden) {\n'
+                "            lastActiveAt = Date.now();\n"
+                "            pausedForIdle = false;\n"
+                "            void poll();\n"
+                "          }\n"
+                "        };\n"
+                '        const actEvents = ["pointerdown", "keydown", "wheel", "touchstart"];\n'
+                "        for (const ev of actEvents) window.addEventListener(ev, markActive, { passive: true, capture: true });\n"
+                '        window.addEventListener("focus", onFocus);\n'
                 '        document.addEventListener("visibilitychange", onVisibility);\n'
+                "        void poll();\n"
+                "        timer = window.setInterval(() => {\n"
+                "          if (document.hidden || Date.now() - lastActiveAt >= IDLE_PAUSE_MS) {\n"
+                "            pausedForIdle = true;\n"
+                "            return;\n"
+                "          }\n"
+                "          void poll();\n"
+                "        }, 3000);\n"
                 "        return () => {\n"
                 "          controller.abort();\n"
                 "          if (timer) window.clearInterval(timer);\n"
+                "          for (const ev of actEvents) window.removeEventListener(ev, markActive, true);\n"
+                '          window.removeEventListener("focus", onFocus);\n'
                 '          document.removeEventListener("visibilitychange", onVisibility);\n'
                 "        };\n"
                 "      }, [key, effSessionId]);\n"
@@ -2215,6 +2259,10 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
                 "    }",
                 1,
             )
+        out = out.replace(
+            "window.setInterval(() => void poll(), 900)",
+            'window.setInterval(() => (typeof document === "undefined" || !document.hidden) && (typeof window === "undefined" || !window.__dshUvfLastActiveAt || Date.now() - window.__dshUvfLastActiveAt < 300000) && void poll(), 3000)',
+        )
         if "univer-office-autobridge-bar" not in out:
             out = re.sub(
                 r"function UniverPreviewBody\(props\)\s*\{.*?\n    \}\n\n    // src/client/components/univer-file-viewer\.tsx",

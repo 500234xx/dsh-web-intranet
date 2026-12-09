@@ -32,7 +32,7 @@ detect_host_ip() {
     ip="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
   fi
   if [ -z "${ip}" ] && command -v ip >/dev/null 2>&1; then
-    ip="$(ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") {print $(i+1); exit}}' || true)"
+    ip="$(ip -4 -o addr show scope global 2>/dev/null | awk '{split($4, a, "/"); if (a[1] !~ /^127\./) {print a[1]; exit}}' || true)"
   fi
   printf '%s' "${ip:-}"
 }
@@ -153,6 +153,18 @@ check_docker_root_partition
 
 if [ -d "${USERS_DIR}" ]; then
   say "    个人工作空间共享根已就绪: ${USERS_DIR}"
+  if [ "${SKIP_NFS_PROBE:-0}" != "1" ] && { [ "$(id -u)" = "0" ] || [ "${FORCE_NFS_CHOWN_PROBE:-0}" = "1" ]; }; then
+    _nfs_probe_dir="${USERS_DIR}/.dsh-nfs-probe-$$"
+    if ! mkdir -p "${_nfs_probe_dir}" 2>/dev/null; then
+      die "${USERS_DIR} 不可写（mkdir 失败），请确认 NFS 已按 rw 挂载且服务端配置了 no_root_squash"
+    fi
+    if ! chown 1001:1001 "${_nfs_probe_dir}" 2>/dev/null; then
+      rmdir "${_nfs_probe_dir}" 2>/dev/null || true
+      die "${USERS_DIR} 执行 chown 1001:1001 失败（疑似 NFS 启用了 root_squash），请在服务端 /etc/exports 配置 no_root_squash 后重新挂载"
+    fi
+    rmdir "${_nfs_probe_dir}" 2>/dev/null || true
+    say "    NFS 写权限与 chown 1001:1001 (no_root_squash) 实测通过: ${USERS_DIR}"
+  fi
 else
   say "    [提示] 尚未检测到 ${USERS_DIR}，投产前请挂载节点 1 NFSv4: mount -t nfs4 -o rw,nfsvers=4.1 <NODE1_IP>:/data/users ${USERS_DIR}"
 fi
@@ -173,13 +185,25 @@ if [ "${CONFIGURE_DAEMON:-0}" = "1" ]; then
   DAEMON_JSON="${DOCKER_DAEMON_JSON:-/etc/docker/daemon.json}"
   DROPIN_DIR="${DOCKER_SYSTEMD_DROPIN_DIR:-/etc/systemd/system/docker.service.d}"
   mkdir -p "$(dirname "${DAEMON_JSON}")" "${DROPIN_DIR}"
+  DOCKERD_BIN="$(command -v dockerd || echo /usr/bin/dockerd)"
   if command -v python3 >/dev/null 2>&1; then
-    python3 - "${DAEMON_JSON}" <<'PY'
-import json, pathlib, sys
-p = pathlib.Path(sys.argv[1])
+    python3 - "${DAEMON_JSON}" "${DROPIN_DIR}/dsh-worker.conf" "${DOCKERD_BIN}" "${RESOLVED_NODE_IP}" "${WORKER_PORT}" "${DOCKER_SERVICE_UNIT_FILE:-}" "${SKIP_SYSTEMCTL:-0}" <<'PY'
+import json, pathlib, shlex, subprocess, sys
+
+daemon_path = pathlib.Path(sys.argv[1])
+dropin_path = pathlib.Path(sys.argv[2])
+dockerd_bin = sys.argv[3] or "/usr/bin/dockerd"
+node_ip = sys.argv[4]
+worker_port = sys.argv[5]
+unit_override = sys.argv[6].strip()
+skip_systemctl = sys.argv[7] == "1"
+
+tcp_host = f"tcp://{node_ip}:{worker_port}"
+unix_host = "unix:///var/run/docker.sock"
+
 cfg = {}
-if p.is_file():
-    raw = p.read_text(encoding="utf-8").strip()
+if daemon_path.is_file():
+    raw = daemon_path.read_text(encoding="utf-8").strip()
     if raw:
         cfg = json.loads(raw)
 cfg.setdefault("log-driver", "json-file")
@@ -187,22 +211,103 @@ opts = cfg.setdefault("log-opts", {})
 if isinstance(opts, dict):
     opts.setdefault("max-size", "50m")
     opts.setdefault("max-file", "3")
-p.write_text(json.dumps(cfg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+has_daemon_hosts = isinstance(cfg.get("hosts"), list)
+if has_daemon_hosts:
+    hosts = [str(h).strip() for h in cfg["hosts"] if str(h).strip()]
+    if unix_host not in hosts and not any(h.startswith("unix://") for h in hosts):
+        hosts.insert(0, unix_host)
+    if tcp_host not in hosts:
+        hosts.append(tcp_host)
+    cfg["hosts"] = hosts
+
+daemon_path.write_text(json.dumps(cfg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _read_existing_exec_start() -> str:
+    candidates: list[str] = []
+    if unit_override:
+        p = pathlib.Path(unit_override)
+        if p.is_file():
+            candidates.append(p.read_text(encoding="utf-8", errors="replace"))
+    elif not skip_systemctl:
+        try:
+            proc = subprocess.run(
+                ["systemctl", "cat", "docker.service"],
+                capture_output=True,
+                text=True,
+                timeout=3,
+                check=False,
+            )
+            if proc.returncode == 0 and proc.stdout.strip():
+                candidates.append(proc.stdout)
+        except Exception:
+            pass
+    if not candidates:
+        for fp in ("/usr/lib/systemd/system/docker.service", "/lib/systemd/system/docker.service"):
+            p = pathlib.Path(fp)
+            if p.is_file():
+                candidates.append(p.read_text(encoding="utf-8", errors="replace"))
+                break
+    last_exec = ""
+    for text in candidates:
+        for raw_ln in text.splitlines():
+            ln = raw_ln.strip()
+            if ln.startswith("ExecStart="):
+                val = ln.split("=", 1)[1].strip()
+                if val:
+                    last_exec = val
+    return last_exec
+
+
+raw_exec = _read_existing_exec_start()
+preserved_tokens: list[str] = []
+if raw_exec:
+    try:
+        toks = shlex.split(raw_exec)
+    except ValueError:
+        toks = raw_exec.split()
+    i = 0
+    while i < len(toks):
+        tok = toks[i]
+        if tok in ("-H", "--host"):
+            i += 2
+            continue
+        if tok.startswith("-H=") or tok.startswith("--host="):
+            i += 1
+            continue
+        preserved_tokens.append(tok)
+        i += 1
+
+if not preserved_tokens:
+    preserved_tokens = [dockerd_bin]
+
+if has_daemon_hosts:
+    final_tokens = preserved_tokens
+else:
+    final_tokens = [*preserved_tokens, "-H", unix_host, "-H", tcp_host]
+
+exec_line = shlex.join(final_tokens)
+dropin_path.write_text(
+    f"[Service]\nExecStart=\nExecStart={exec_line}\n",
+    encoding="utf-8",
+)
 PY
-  elif [ ! -f "${DAEMON_JSON}" ]; then
-    cat > "${DAEMON_JSON}" <<'EOF'
+  else
+    if [ ! -f "${DAEMON_JSON}" ]; then
+      cat > "${DAEMON_JSON}" <<'EOF'
 {
   "log-driver": "json-file",
   "log-opts": { "max-size": "50m", "max-file": "3" }
 }
 EOF
-  fi
-  DOCKERD_BIN="$(command -v dockerd || echo /usr/bin/dockerd)"
-  cat > "${DROPIN_DIR}/dsh-worker.conf" <<EOF
+    fi
+    cat > "${DROPIN_DIR}/dsh-worker.conf" <<EOF
 [Service]
 ExecStart=
 ExecStart=${DOCKERD_BIN} -H unix:///var/run/docker.sock -H tcp://${RESOLVED_NODE_IP}:${WORKER_PORT}
 EOF
+  fi
   if [ "${SKIP_SYSTEMCTL:-0}" != "1" ] && command -v systemctl >/dev/null 2>&1; then
     systemctl daemon-reload
     systemctl restart docker

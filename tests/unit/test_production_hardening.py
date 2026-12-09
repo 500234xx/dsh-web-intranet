@@ -23,6 +23,8 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+
+import pytest
 import threading
 import time
 import types
@@ -1433,5 +1435,722 @@ def test_ops_playground_and_gateway_exact_custom_llm_end_to_end(monkeypatch, tmp
         assert "渝电流式" in r_gw_sse.text
         assert upstream_hits[-1]["mode"] == "stream"
         assert upstream_hits[-1]["url"] == sgcc_url
+    finally:
+        main_mod.engine.dispose()
+
+
+def test_normalize_reasoning_effort_full_matrix():
+    """回归 P0-6：normalize_reasoning_effort 必须正确解析默认档位、legacy thinking_mode 与 off/on/auto 别名。"""
+    from app.model_orchestrator import normalize_reasoning_effort
+
+    # None 走档位默认值
+    assert normalize_reasoning_effort(None, tier_id="dsh-fast") == "none"
+    assert normalize_reasoning_effort(None, tier_id="dsh-default") == "high"
+    assert normalize_reasoning_effort(None, tier_id="custom-tier") == ""
+
+    # 显式空串保持不传参，但若显式传了 legacy_thinking_mode 则按 legacy 生效
+    assert normalize_reasoning_effort("", tier_id="dsh-fast") == ""
+    assert normalize_reasoning_effort("", tier_id="dsh-default") == ""
+    assert normalize_reasoning_effort("", tier_id="dsh-fast", legacy_thinking_mode="force_on") == "high"
+    assert normalize_reasoning_effort(None, tier_id="dsh-default", legacy_thinking_mode="force_off") == "none"
+    assert normalize_reasoning_effort(None, tier_id="dsh-default", legacy_thinking_mode="passthrough") == ""
+    assert normalize_reasoning_effort(None, tier_id="dsh-fast", legacy_thinking_mode="on") == "high"
+
+    # off / on / auto / force_off / force_on / passthrough 别名
+    assert normalize_reasoning_effort("off") == "none"
+    assert normalize_reasoning_effort("force_off") == "none"
+    assert normalize_reasoning_effort("on") == "high"
+    assert normalize_reasoning_effort("force_on") == "high"
+    assert normalize_reasoning_effort("auto", tier_id="dsh-default") == ""
+    assert normalize_reasoning_effort("passthrough", tier_id="dsh-default") == ""
+
+    # 显式标准档位优先于 legacy
+    assert normalize_reasoning_effort("low", tier_id="dsh-default", legacy_thinking_mode="force_off") == "low"
+    assert normalize_reasoning_effort("xhigh", tier_id="dsh-fast") == "xhigh"
+
+
+def test_streaming_cancelled_error_closes_context_manager():
+    """回归 P0-7：流式请求在首包前触发 CancelledError 时必须立即调用 cm.__aexit__ 归还连接池。"""
+    import asyncio
+    from app.open_gateway import dispatch_exact_tier_stream
+
+    exit_calls: list[tuple] = []
+
+    class _CancelAiter:
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            raise asyncio.CancelledError()
+
+    class _CancelStreamResp:
+        status_code = 200
+        headers = {"content-type": "text/event-stream"}
+
+        def aiter_bytes(self):
+            return _CancelAiter()
+
+    class _TrackingCM:
+        async def __aenter__(self):
+            return _CancelStreamResp()
+
+        async def __aexit__(self, exc_type, exc, tb):
+            exit_calls.append((exc_type, exc))
+            return False
+
+    class _FakeStreamClient:
+        def stream(self, method, url, **kwargs):
+            return _TrackingCM()
+
+    async def _run():
+        with pytest.raises(asyncio.CancelledError):
+            await dispatch_exact_tier_stream(
+                tier_id="dsh-fast",
+                base_req={"model": "dsh-fast", "stream": True, "messages": [{"role": "user", "content": "hi"}]},
+                tier_def={"id": "dsh-fast", "reasoning_effort": "none"},
+                bound_nodes=[
+                    {
+                        "id": "exact-node",
+                        "upstream": "qwen38-flash",
+                        "protocol": "openai",
+                        "auth_mode": "none",
+                        "endpoints": [{"url": "http://10.99.0.1:8000/llm/qwen/flash", "weight": 1}],
+                    }
+                ],
+                client=_FakeStreamClient(),  # type: ignore[arg-type]
+            )
+
+    asyncio.run(_run())
+    assert len(exit_calls) == 1
+    assert exit_calls[0][0] is asyncio.CancelledError
+
+
+def test_managed_app_auth_bearer_and_token_parity():
+    """回归 P0-3：open_gateway 与 foundation_http 必须同时兼容 Authorization: Bearer 与 token 两种标准头。"""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.pool import StaticPool
+
+    from app.foundation import AuditLog, AutomationKeyStore, ConfigStore, RoleStore, ServiceStore
+    from app.foundation_http import register_foundation
+    from app.open_gateway import OpenCapabilityRegistry, register_open_gateway_routes
+
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "CREATE TABLE isc_users (user_id TEXT PRIMARY KEY, login_name TEXT, real_name TEXT,"
+                    " user_status TEXT DEFAULT '1', bizorg_id TEXT DEFAULT '', position_name TEXT DEFAULT '',"
+                    " position_code TEXT DEFAULT '', duty TEXT DEFAULT '', employ_no TEXT DEFAULT '',"
+                    " base_org_id TEXT DEFAULT '', email TEXT DEFAULT '', mobile TEXT DEFAULT '',"
+                    " job TEXT DEFAULT '', is_deleted INTEGER DEFAULT 0, update_date TEXT DEFAULT '', raw TEXT DEFAULT '{}')"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE TABLE isc_bizorgs (bizorg_id TEXT PRIMARY KEY, bizorg_name TEXT, parent_bizorg_id TEXT,"
+                    " bizorg_type TEXT DEFAULT '', bizorg_code TEXT DEFAULT '', short_name TEXT DEFAULT '',"
+                    " bizorg_catlog TEXT DEFAULT '1', sort_no TEXT DEFAULT '', base_org_code TEXT DEFAULT '',"
+                    " bizorg_desc TEXT DEFAULT '', is_deleted INTEGER DEFAULT 0, update_date TEXT DEFAULT '', raw TEXT DEFAULT '{}')"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE TABLE isc_user_orgs (user_id TEXT, bizorg_id TEXT, is_primary INTEGER DEFAULT 1,"
+                    " update_date TEXT DEFAULT '', PRIMARY KEY (user_id, bizorg_id))"
+                )
+            )
+        ConfigStore(engine).ensure()
+        audit = AuditLog(engine)
+        audit.ensure()
+        roles = RoleStore(engine)
+        roles.ensure()
+        services = ServiceStore(engine)
+        services.ensure()
+        ak_store = AutomationKeyStore(engine)
+        ak_store.ensure()
+        reg = OpenCapabilityRegistry(engine)
+        reg.ensure()
+
+        reg_svc = services.register("admin", "demoapp", "http://dsh-app-demoapp:8000", title="演示应用")
+        app_token = reg_svc["token"]
+        master_tok = "pf-master-secret-token-001"
+
+        app = FastAPI()
+
+        def _identify(req):
+            auth = req.headers.get("authorization", "")
+            if auth == "token user-hub-tok-zhangsan":
+                return ("zhangsan", "instance")
+            return (None, None)
+
+        register_foundation(app, "", engine, _identify, roles.roles_of, master_tok)
+        register_open_gateway_routes(
+            app,
+            "",
+            engine=engine,
+            registry=reg,
+            automation_keys=ak_store,
+            services=services,
+            audit=audit,
+            identify=_identify,
+            require_admin=lambda r: (None, None),
+            roles_of=roles.roles_of,
+            service_token=master_tok,
+            public_origin="http://127.0.0.1:8000",
+            llm_gateway_url_fn=lambda: "http://127.0.0.1:4000/v1",
+        )
+
+        tc = TestClient(app)
+        # foundation_http: /api/idp/directory (_any_service) 同时认 Bearer 与 token
+        assert tc.get("/api/idp/directory", headers={"Authorization": f"Bearer {app_token}"}).status_code == 200
+        assert tc.get("/api/idp/directory", headers={"Authorization": f"token {app_token}"}).status_code == 200
+        assert tc.get("/api/idp/directory", headers={"Authorization": f"Bearer {master_tok}"}).status_code == 200
+        assert tc.get("/api/idp/directory", headers={"Authorization": f"token {master_tok}"}).status_code == 200
+        # foundation_http: /api/services/registry (_service) 同时认 Bearer 与 token
+        assert tc.get("/api/services/registry", headers={"Authorization": f"Bearer {master_tok}"}).status_code == 200
+        assert tc.get("/api/services/registry", headers={"Authorization": f"token {master_tok}"}).status_code == 200
+
+        # open_gateway: /api/open/v1/idp/directory 同时认 Bearer / token 场景应用令牌与主令牌，且不破坏普通用户 token 透传
+        r_b = tc.get("/api/open/v1/idp/directory", headers={"Authorization": f"Bearer {app_token}"})
+        r_t = tc.get("/api/open/v1/idp/directory", headers={"Authorization": f"token {app_token}"})
+        r_m = tc.get("/api/open/v1/idp/directory", headers={"Authorization": f"token {master_tok}"})
+        r_u = tc.get("/api/open/v1/idp/directory", headers={"Authorization": "token user-hub-tok-zhangsan"})
+        assert r_b.status_code == 200
+        assert r_t.status_code == 200
+        assert r_m.status_code == 200
+        assert r_u.status_code == 200
+    finally:
+        engine.dispose()
+
+
+def test_library_doc_service_auth_header_rotation_and_skip_unchanged(monkeypatch):
+    """回归 P0-4：library.py 调用 doc-service 携带 Bearer 令牌、45s 超时、多副本轮询，并跳过未变化文档。"""
+    import base64
+    from sqlalchemy import create_engine
+    from sqlalchemy.pool import StaticPool
+    import urllib.request
+
+    import app.library as lib_mod
+
+    seen_calls: list[dict] = []
+
+    class _FakeResp:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            return json.dumps({"markdown": "# 提取正文\n测试内容"}).encode("utf-8")
+
+    class _FakeOpener:
+        def open(self, req, timeout=None):
+            seen_calls.append(
+                {
+                    "url": req.full_url,
+                    "auth": req.get_header("Authorization"),
+                    "timeout": timeout,
+                }
+            )
+            return _FakeResp()
+
+    monkeypatch.setattr(urllib.request, "build_opener", lambda *a, **kw: _FakeOpener())
+    monkeypatch.setenv("DSH_DOC_API_TOKEN", "doc-secret-tok-99")
+    monkeypatch.delenv("DSH_LIBRARY_DOC_TIMEOUT_SEC", raising=False)
+
+    urls = ["http://doc-node-1:8090", "http://doc-node-2:8090"]
+    md1 = lib_mod._extract_via_doc_service(".pdf", b"%PDF-1.4 fake", doc_urls=urls)
+    md2 = lib_mod._extract_via_doc_service(".pdf", b"%PDF-1.4 fake", doc_urls=urls)
+    assert md1 == "# 提取正文\n测试内容"
+    assert md2 == "# 提取正文\n测试内容"
+    assert len(seen_calls) == 2
+    assert seen_calls[0]["auth"] == "Bearer doc-secret-tok-99"
+    assert seen_calls[0]["timeout"] == 45.0
+    assert seen_calls[0]["url"] != seen_calls[1]["url"]
+
+    # 验证 sync_personal_items 跳过未变化文档（mtime/size 与内容哈希未变时不重调 doc-service）
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    try:
+        store = lib_mod.LibraryStore(engine, doc_service_resolver=lambda: (urls, "doc-secret-tok-99"))
+        store.ensure()
+        b64_doc = base64.b64encode(b"%PDF-1.4 sample").decode("ascii")
+        item = {
+            "rel_path": "报告/测试.pdf",
+            "title": "测试.pdf",
+            "ext": ".pdf",
+            "size_bytes": 15,
+            "updated_at": "2026-12-09T01:00:00Z",
+            "content_b64": b64_doc,
+        }
+        before_calls = len(seen_calls)
+        res1 = store.sync_personal_items("alice", [item])
+        assert res1["synced"] == 1 and res1["skipped"] == 0
+        assert len(seen_calls) == before_calls + 1
+
+        # 第二次同步完全一致的条目：跳过提取与重索引，不再调用 doc-service
+        res2 = store.sync_personal_items("alice", [item])
+        assert res2["synced"] == 1 and res2["skipped"] == 1
+        assert len(seen_calls) == before_calls + 1
+    finally:
+        engine.dispose()
+
+
+def test_doc_service_dpi_max_pages_validation_and_render_page_cap(monkeypatch, tmp_path):
+    """回归 doc-service：非法 dpi/max_pages 返回 400、DSH_DOC_MAX_RENDER_PAGES 限页生效且 _run_bounded_cmd 关闭管道 FD。"""
+    import base64
+    from fastapi.testclient import TestClient
+
+    docsvc = _load_script_module("docsvc_audit_fix_test", DEPLOY_DIR / "doc-service/app.py")
+    monkeypatch.delenv("DSH_DOC_API_TOKEN", raising=False)
+    monkeypatch.delenv("DSH_PLATFORM_API_TOKEN", raising=False)
+    monkeypatch.setenv("DSH_DOC_MAX_RENDER_PAGES", "2")
+
+    tc = TestClient(docsvc.app)
+    b64_small = base64.b64encode(b"hello world").decode("ascii")
+
+    # 1) 非法 dpi / max_pages 返回 HTTP 400（不抛 500 ValueError）
+    r_bad_dpi = tc.post(
+        "/v1/convert",
+        json={"filename": "a.pdf", "content_base64": b64_small, "target_format": "png_pages", "dpi": "not-a-number"},
+    )
+    assert r_bad_dpi.status_code == 400
+
+    r_bad_mp = tc.post(
+        "/v1/extract",
+        json={"filename": "a.txt", "content_base64": b64_small, "max_pages": "xyz"},
+    )
+    assert r_bad_mp.status_code == 400
+
+    # 2) DSH_DOC_MAX_RENDER_PAGES=2 限制 png_pages 单次渲染页数（通过 3 页 OFD bundle 端到端验证）
+    import io
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (4, 4), color=(255, 255, 255)).save(buf, format="PNG")
+    tiny_png = buf.getvalue()
+    monkeypatch.setattr(
+        docsvc,
+        "_render_ofd_bundle",
+        lambda raw, tmp_d, max_p=200: {
+            "page_count": 3,
+            "pages": [
+                {"page": 1, "png_bytes": tiny_png, "text": "p1"},
+                {"page": 2, "png_bytes": tiny_png, "text": "p2"},
+                {"page": 3, "png_bytes": tiny_png, "text": "p3"},
+            ],
+        },
+    )
+    b64_ofd = base64.b64encode(b"PK\x03\x04fake-ofd").decode("ascii")
+
+    r_over = tc.post(
+        "/v1/convert",
+        json={"filename": "three.ofd", "content_base64": b64_ofd, "target_format": "png_pages"},
+    )
+    assert r_over.status_code == 422
+    assert "最多渲染 2 页" in r_over.json()["error"]
+
+    r_ok = tc.post(
+        "/v1/convert",
+        json={"filename": "three.ofd", "content_base64": b64_ofd, "target_format": "png_pages", "pages": "1-2"},
+    )
+    assert r_ok.status_code == 200, r_ok.text
+    assert len(r_ok.json()["pages"]) == 2
+
+    # 3) _run_bounded_cmd 正常与失败路径均关闭 stdout/stderr
+    out = docsvc._run_bounded_cmd([sys.executable, "-c", "print('ok')"], cwd=tmp_path)
+    assert out.strip() == b"ok"
+    with pytest.raises(RuntimeError):
+        docsvc._run_bounded_cmd([sys.executable, "-c", "import sys; sys.exit(2)"], cwd=tmp_path)
+
+
+def test_upstream_node_pool_round_robin_tie_breaker():
+    """回归 UpstreamNodePool：相同 inflight 下采用轮询游标均匀分流，高载/故障节点自动退后。"""
+    from app.open_gateway import UpstreamNodePool
+
+    pool = UpstreamNodePool(cooldown_sec=10.0)
+    urls = ["http://doc-a:8090", "http://doc-b:8090"]
+    first_picks = [pool.order_candidates(urls)[0] for _ in range(6)]
+    assert first_picks == [
+        "http://doc-a:8090",
+        "http://doc-b:8090",
+        "http://doc-a:8090",
+        "http://doc-b:8090",
+        "http://doc-a:8090",
+        "http://doc-b:8090",
+    ]
+    # inflight 更高时退后
+    pool.acquire("http://doc-a:8090")
+    assert pool.order_candidates(urls)[0] == "http://doc-b:8090"
+    pool.release("http://doc-a:8090", failed=True)
+    # 故障冷却期退后
+    assert pool.order_candidates(urls)[0] == "http://doc-b:8090"
+
+
+def test_isc_sync_store_concurrent_isolation(tmp_path):
+    """回归 IscSyncStore：并发 apply('syncUser') 绝不共享可变 _deleted_logins/_ensured_logins。"""
+    from sqlalchemy import create_engine, text
+
+    from app.foundation import IscSyncStore
+
+    db_path = tmp_path / "isc_conc.db"
+    engine = create_engine(f"sqlite:///{db_path}", connect_args={"check_same_thread": False, "timeout": 30})
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "CREATE TABLE isc_users (user_id TEXT PRIMARY KEY, login_name TEXT, real_name TEXT,"
+                    " user_status TEXT DEFAULT '1', bizorg_id TEXT DEFAULT '', position_name TEXT DEFAULT '',"
+                    " position_code TEXT DEFAULT '', duty TEXT DEFAULT '', employ_no TEXT DEFAULT '',"
+                    " base_org_id TEXT DEFAULT '', email TEXT DEFAULT '', mobile TEXT DEFAULT '',"
+                    " job TEXT DEFAULT '', is_deleted INTEGER DEFAULT 0, update_date TEXT DEFAULT '', raw TEXT DEFAULT '{}')"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE TABLE isc_user_orgs (user_id TEXT, bizorg_id TEXT, is_primary INTEGER DEFAULT 1,"
+                    " update_date TEXT DEFAULT '', PRIMARY KEY (user_id, bizorg_id))"
+                )
+            )
+        store = IscSyncStore(engine)
+        assert not hasattr(store, "_deleted_logins")
+        assert not hasattr(store, "_ensured_logins")
+
+        def _worker(i: int):
+            is_del = (i % 2 == 1)
+            login = f"u_conc_{i}"
+            res = store.apply(
+                "syncUser",
+                [
+                    {
+                        "USER_ID": f"uid_{i}",
+                        "LOGIN_NAME": login,
+                        "REAL_NAME": f"员工{i}",
+                        "USER_STATUS": "0" if is_del else "1",
+                        "IS_DELETED": "1" if is_del else "0",
+                        "UPDATE_DATE": "2026-12-09 12:00:00",
+                    }
+                ],
+            )
+            return i, is_del, login, res
+
+        with ThreadPoolExecutor(max_workers=6) as ex:
+            results = list(ex.map(_worker, range(12)))
+        for _i, is_del, login, res in results:
+            if is_del:
+                assert res.get("deleted") == [login]
+                assert "ensured" not in res
+            else:
+                assert res.get("ensured") == [login]
+                assert "deleted" not in res
+    finally:
+        engine.dispose()
+
+
+def test_workshop_ai_draft_exact_path_dispatch_and_422_retry(monkeypatch):
+    """回归 P0-5：POST /api/workshop/ai-draft 支持非标精确端点直连与 422 剥离 reasoning_effort 重试。"""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from sqlalchemy import create_engine
+    from sqlalchemy.pool import StaticPool
+
+    from app.catalog import CatalogStore, register_catalog_routes
+    from app.foundation import AuditLog, RoleStore, ServiceStore
+    from app.security import EgressWhitelistStore
+
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    try:
+        cat = CatalogStore(engine)
+        cat.ensure()
+        eg = EgressWhitelistStore(engine)
+        eg.ensure()
+        svcs = ServiceStore(engine)
+        svcs.ensure()
+        aud = AuditLog(engine)
+        aud.ensure()
+        roles = RoleStore(engine)
+        roles.ensure()
+
+        exact_calls: list[dict] = []
+        draft_json = json.dumps(
+            {
+                "title": "变电巡检助手",
+                "avatarChar": "巡",
+                "roleTitle": "运维 · 变电巡检",
+                "description": "核对每日变电站巡检记录与隐患闭环。",
+                "systemPrompt": "1. 逐项核对巡检表；2. 严禁编造数据。",
+                "skills": ["office-xlsx"],
+                "playwright": False,
+                "starterPrompts": ["生成今日巡检日报"],
+            },
+            ensure_ascii=False,
+        )
+
+        async def _fake_exact_dispatch(tier_id: str, payload_obj: dict, *, timeout_sec: float = 60.0):
+            exact_calls.append({"tier_id": tier_id, "payload": dict(payload_obj), "timeout_sec": timeout_sec})
+            return 200, {"choices": [{"message": {"content": draft_json}}]}
+
+        app = FastAPI()
+        register_catalog_routes(
+            app,
+            "",
+            catalog=cat,
+            egress=eg,
+            services=svcs,
+            audit=aud,
+            identify=lambda r: ("alice", "browser"),
+            roles_of=roles.roles_of,
+            default_model_fn=lambda: "dsh-fast",
+            exact_llm_dispatch_fn=_fake_exact_dispatch,
+        )
+        tc = TestClient(app)
+        r = tc.post("/api/workshop/ai-draft", json={"idea": "每天核对变电站巡检记录"})
+        assert r.status_code == 200, r.text
+        assert r.json()["draft"]["title"] == "变电巡检助手"
+        assert len(exact_calls) == 1
+        assert exact_calls[0]["tier_id"] == "dsh-fast"
+        assert exact_calls[0]["payload"]["reasoning_effort"] == "minimal"
+
+        # 当精确端点回调返回 None 时走 LiteLLM 共享客户端，且 422 自动剥离 reasoning_effort 重试
+        litellm_payloads: list[dict] = []
+
+        class _Fake422Client:
+            def __init__(self, *a, **kw):
+                pass
+
+            async def post(self, url, headers=None, json=None, **kw):
+                litellm_payloads.append(dict(json or {}))
+                if "reasoning_effort" in (json or {}):
+                    return type("R", (), {"status_code": 422, "text": "Unprocessable Entity", "json": lambda self: {}})()
+                return type(
+                    "R",
+                    (),
+                    {
+                        "status_code": 200,
+                        "text": draft_json,
+                        "json": lambda self: {"choices": [{"message": {"content": draft_json}}]},
+                    },
+                )()
+
+        monkeypatch.setattr(httpx, "AsyncClient", _Fake422Client)
+
+        async def _none_exact(*a, **kw):
+            return None
+
+        app3 = FastAPI()
+        register_catalog_routes(
+            app3,
+            "",
+            catalog=cat,
+            egress=eg,
+            services=svcs,
+            audit=aud,
+            identify=lambda r: ("alice", "browser"),
+            roles_of=roles.roles_of,
+            gateway_url_fn=lambda: "http://litellm:4000/v1",
+            master_key="sk-test",
+            default_model_fn=lambda: "dsh-default",
+            exact_llm_dispatch_fn=_none_exact,
+        )
+        r3 = TestClient(app3).post("/api/workshop/ai-draft", json={"idea": "变电巡检"})
+        assert r3.status_code == 200, r3.text
+        assert len(litellm_payloads) == 2
+        assert litellm_payloads[0].get("reasoning_effort") == "minimal"
+        assert "reasoning_effort" not in litellm_payloads[1]
+    finally:
+        engine.dispose()
+
+
+def test_p0_p1_hardening_gateway_oauth_non_admin_llm_and_sqlite_path(tmp_path, monkeypatch):
+    """回归多项核心审计修复：
+    - entrypoint.sh 允许空 LLM_UPSTREAM_API_KEY 且 query_params 不重复进 api_base；
+    - builtin_capabilities mcp-sqlite 指向本地 /home/dsh/.dsh/local-analysis.db；
+    - _apply_tier_nodes 零中断先增后删 + 多端点按比例缩权；
+    - ops_set_tier 非标精确端点遇 LiteLLM 故障返回 200 + litellm_sync_warning；
+    - 非管理员调用 /api/open/v1/llm/v1/models 剥离内部池配置，调用直连物理模型 ID 返回 403；
+    - oauth_login 遵循 DSH_TRUSTED_HOSTS 双域名 Cookie 且拦截未授权 Host。
+    """
+    import importlib
+    from fastapi.testclient import TestClient
+
+    # 1) mcp-sqlite 路径不再落 NFS /home/dsh/工作空间
+    from app.builtin_capabilities import BUILTIN_GENERAL_MCPS
+
+    sqlite_mcp = next(m for m in BUILTIN_GENERAL_MCPS if m["item"] == "mcp-sqlite")
+    assert sqlite_mcp["mcp"]["args"] == ["--db-path", "/home/dsh/.dsh/local-analysis.db"]
+
+    # 2) entrypoint.sh 允许空 LLM_UPSTREAM_API_KEY 且 query_params 仅收口至 extra_query
+    entry_src = (DEPLOY_DIR / "model-gateway/entrypoint.sh").read_text(encoding="utf-8")
+    assert 'export LLM_UPSTREAM_API_KEY="__dsh_no_bearer__"' in entry_src
+    py_start = entry_src.rindex("python3 - <<'PY'\n") + len("python3 - <<'PY'\n")
+    py_end = entry_src.index("\nPY\n", py_start)
+    py_body = (
+        entry_src[py_start:py_end]
+        .replace('"/app/litellm-config.yaml"', json.dumps(str(tmp_path / "litellm-config.yaml")))
+        .replace('"/app/sitecustomize.py"', json.dumps(str(tmp_path / "sitecustomize.py")))
+    )
+    models_json = json.dumps(
+        [
+            {
+                "id": "q-node",
+                "upstream": "qwen-plus",
+                "auth_mode": "query",
+                "endpoint_url": "http://10.1.0.9:8000/v1?ak=old",
+                "query_params": {"ak": "q123"},
+            }
+        ]
+    )
+    subprocess.run(
+        [sys.executable, "-c", py_body],
+        env={**os.environ, "LLM_MODELS": models_json},
+        check=True,
+    )
+    cfg = json.loads((tmp_path / "litellm-config.yaml").read_text(encoding="utf-8"))
+    lp = cfg["model_list"][0]["litellm_params"]
+    assert "?" not in lp["api_base"]
+    assert lp["extra_query"] == {"ak": "q123"}
+
+    # 3) Platform main.py 综合回归：zero-downtime swap + exact non-fatal warning + non-admin LLM + oauth_login
+    db_file = tmp_path / "hardening_full.db"
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db_file}")
+    monkeypatch.setenv("JUPYTERHUB_API_URL", "http://hub:8081/hub/api")
+    monkeypatch.setenv("DSH_PUBLIC_ORIGIN", "https://dsh.500234.cn")
+    monkeypatch.setenv("DSH_TRUSTED_HOSTS", "10.64.10.20:31080,alt.intranet.local")
+    monkeypatch.setenv("DSH_PLATFORM_API_TOKEN", "svc-tok-hardening-all")
+    monkeypatch.setenv("DSH_PLATFORM_SECRET", "hardening-all-secret-key-32bytes!")
+    monkeypatch.setenv("LITELLM_MASTER_KEY", "sk-litellm-hardening-all")
+    monkeypatch.setenv("DSH_PLATFORM_ADMINS", "admin")
+    monkeypatch.setenv("DSH_IDP", "local")
+    monkeypatch.setenv(
+        "LLM_MODELS",
+        json.dumps(
+            [
+                {
+                    "id": "seed-multi",
+                    "upstream": "qwen3-32b",
+                    "weight": 1,
+                    "endpoints": [
+                        {"url": "http://10.50.0.1:8000/v1", "weight": 60},
+                        {"url": "http://10.50.0.2:8000/v1", "weight": 40},
+                    ],
+                },
+                {
+                    "id": "exact-cq",
+                    "upstream": "qwen38-flash",
+                    "auth_mode": "custom_headers",
+                    "headers": {"X-App-Key": "secret-x"},
+                    "endpoint_url": "http://10.50.0.9:18064/llm/qwen38/flash",
+                },
+            ]
+        ),
+    )
+
+    import app.main as main_mod
+
+    main_mod = importlib.reload(main_mod)
+    try:
+        main_mod.audit_store.ensure()
+        main_mod.service_store.ensure()
+        main_mod.user_status_store.ensure()
+        main_mod.RoleStore(main_mod.engine).ensure()
+        main_mod.RoleStore(main_mod.engine).seed(["admin"])
+        main_mod.access_store.ensure()
+        main_mod.open_capability_registry.ensure()
+        main_mod.automation_key_store.ensure()
+
+        # 3a) _apply_tier_nodes 先 POST /model/new 再 POST /model/delete + 多端点权重同步缩放
+        litellm_ops: list[tuple[str, str, dict]] = []
+        created_counter = {"n": 0}
+
+        def _fake_litellm(method: str, path: str, body=None):
+            litellm_ops.append((method, path, dict(body) if isinstance(body, dict) else {}))
+            if method == "GET" and path == "/model/info":
+                return type(
+                    "R",
+                    (),
+                    {
+                        "status_code": 200,
+                        "text": "{}",
+                        "json": lambda self: {"data": [{"model_name": "dsh-default", "model_info": {"id": "old-dep-1"}}]},
+                    },
+                )()
+            if method == "POST" and path == "/model/new":
+                created_counter["n"] += 1
+                cid = f"new-dep-{created_counter['n']}"
+                return type(
+                    "R",
+                    (),
+                    {"status_code": 200, "text": "{}", "json": lambda self, _cid=cid: {"model_info": {"id": _cid}}},
+                )()
+            return type("R", (), {"status_code": 200, "text": "{}", "json": lambda self: {}})()
+
+        monkeypatch.setattr(main_mod, "_litellm", _fake_litellm)
+        tier_def_scaled = {"id": "dsh-default", "nodes": [{"id": "seed-multi", "weight": 2}]}
+        err = main_mod._apply_tier_nodes("dsh-default", ["seed-multi"], tier_def=tier_def_scaled)
+        assert err is None
+        paths_seq = [p for _, p, _ in litellm_ops]
+        assert paths_seq == ["/model/info", "/model/new", "/model/new", "/model/delete"]
+        new_weights = [b["litellm_params"]["weight"] for _, p, b in litellm_ops if p == "/model/new"]
+        assert new_weights == [100, 67]  # 60*2=120, 40*2=80 -> 归一化至 max=100 -> [100, 67]
+        assert "reasoning_effort" not in litellm_ops[1][2]["litellm_params"]
+
+        # 3b) ops_set_tier 非标精确端点遇 LiteLLM 宕机返回 200 + litellm_sync_warning
+        def _failing_litellm(method: str, path: str, body=None):
+            raise httpx.ConnectError("litellm down")
+
+        monkeypatch.setattr(main_mod, "_litellm", _failing_litellm)
+        monkeypatch.setattr(main_mod, "_users_directory", lambda: {"admin": True})
+        tc = TestClient(main_mod.app)
+        adm_ck = main_mod.signer.dumps({"u": "admin"})
+        adm_h = {"Cookie": f"{main_mod.SESSION_COOKIE}={adm_ck}", "Origin": "https://dsh.500234.cn"}
+        r_set = tc.post(
+            "/services/platform/api/admin/model-tiers",
+            headers=adm_h,
+            json={"pool_routes": {"dsh-fast": ["exact-cq"], "dsh-default": ["exact-cq"]}},
+        )
+        assert r_set.status_code == 200, r_set.text
+        assert r_set.json()["ok"] is True
+        assert "dsh-fast" in (r_set.json().get("litellm_sync_warning") or {})
+
+        # 3c) 非管理员 /llm/v1/models 剥离内部池细节，且拦截直连底层物理模型 ID
+        _, raw_ak = main_mod.automation_key_store.create_key("admin", "non-admin-llm", scopes=["llm"])
+        ak_h = {"Authorization": f"Bearer {raw_ak}"}
+        r_models = tc.get("/services/platform/api/open/v1/llm/v1/models", headers=ak_h)
+        assert r_models.status_code == 200, r_models.text
+        m_data = r_models.json()
+        assert m_data["ok"] is True and m_data["object"] == "list"
+        for forbidden_key in ("pool", "effective_routes", "internal_openai_base_url", "system_one_router"):
+            assert forbidden_key not in m_data
+
+        r_phys = tc.post(
+            "/services/platform/api/open/v1/llm/v1/chat/completions",
+            headers=ak_h,
+            json={"model": "seed-multi", "messages": [{"role": "user", "content": "hi"}]},
+        )
+        assert r_phys.status_code == 403
+        assert r_phys.json()["code"] == "physical_model_denied"
+
+        # 3d) oauth_login 支持 DSH_TRUSTED_HOSTS 双域名且拦截未授权 Host
+        r_http_trusted = tc.get(
+            "/services/platform/oauth_login?next=/ops",
+            headers={"Host": "10.64.10.20:31080", "X-Forwarded-Proto": "http"},
+            follow_redirects=False,
+        )
+        assert r_http_trusted.status_code in (302, 307)
+        assert r_http_trusted.headers["location"].startswith("http://10.64.10.20:31080/hub/api/oauth2/authorize?")
+        assert "Secure" not in r_http_trusted.headers.get("set-cookie", "")
+
+        r_evil_host = tc.get(
+            "/services/platform/oauth_login?next=/ops",
+            headers={"Host": "evil.attacker.com", "X-Forwarded-Proto": "http"},
+            follow_redirects=False,
+        )
+        assert r_evil_host.headers["location"].startswith("https://dsh.500234.cn/hub/api/oauth2/authorize?")
+        assert "Secure" in r_evil_host.headers.get("set-cookie", "")
     finally:
         main_mod.engine.dispose()

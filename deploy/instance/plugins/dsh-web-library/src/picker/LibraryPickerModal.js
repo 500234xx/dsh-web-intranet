@@ -7,7 +7,10 @@ export function installGlobalPickerModal() {
   window.__dshLibraryPickModal = (onPicked) => {
     ensureQinghengStyles();
     const prev = document.getElementById('q-lib-global-picker');
-    if (prev) prev.remove();
+    if (prev) {
+      prev.__dshClose?.();
+      if (prev.isConnected) prev.remove();
+    }
 
     const root = document.createElement('div');
     root.id = 'q-lib-global-picker';
@@ -43,12 +46,22 @@ export function installGlobalPickerModal() {
     modal.setAttribute('aria-modal', 'true');
     modal.setAttribute('data-testid', 'library-picker-modal');
 
+    let timer = null;
+    let isComposing = false;
+    let querySeq = 0;
+
     const close = () => {
+      querySeq += 1;
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
       document.removeEventListener('keydown', onKey, true);
       if (themeObs) themeObs.disconnect();
       if (mq?.removeEventListener) mq.removeEventListener('change', syncRootTheme);
       root.remove();
     };
+    root.__dshClose = close;
     const onKey = (ev) => {
       if (ev.key === 'Escape') {
         ev.preventDefault();
@@ -301,19 +314,33 @@ export function installGlobalPickerModal() {
       }
     };
 
-    let timer = null;
     const queryDocs = async (q) => {
+      const seq = ++querySeq;
       try {
         const data = await libraryFetch(`search?q=${encodeURIComponent(q || '')}&limit=24`);
+        if (seq !== querySeq || !root.isConnected) return;
         renderDocs(data.items || []);
       } catch {
+        if (seq !== querySeq || !root.isConnected) return;
         renderDocs([]);
       }
     };
 
-    searchInput.oninput = () => {
+    const scheduleQuery = () => {
       clearTimeout(timer);
       timer = setTimeout(() => void queryDocs(searchInput.value.trim()), 180);
+    };
+
+    searchInput.addEventListener('compositionstart', () => {
+      isComposing = true;
+    });
+    searchInput.addEventListener('compositionend', () => {
+      isComposing = false;
+      scheduleQuery();
+    });
+    searchInput.oninput = (ev) => {
+      if (isComposing || (ev && ev.isComposing)) return;
+      scheduleQuery();
     };
 
     body.appendChild(allLibBtn);

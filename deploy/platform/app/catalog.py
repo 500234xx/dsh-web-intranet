@@ -2216,18 +2216,40 @@ def ensure_managed_app_database(engine, svc_name: str) -> str:
     role_name = f"dsh_app_{safe_ident}"
     conf = ConfigStore(engine)
     conf.ensure()
-    raw_secrets = conf.get_all().get("managed_app_db_passwords") or "{}"
-    try:
-        pw_map = json.loads(raw_secrets)
-    except Exception:
-        pw_map = {}
-    if not isinstance(pw_map, dict):
-        pw_map = {}
-    app_pw = str(pw_map.get(safe_ident) or "")
+    pw_key = f"managed_app_db_pw:{safe_ident}"
+    app_pw = ""
+    with engine.connect() as conn:
+        row = conn.execute(
+            text("SELECT value FROM platform_config WHERE key = :k"),
+            {"k": pw_key},
+        ).first()
+        if row and str(row.value or "").strip():
+            app_pw = str(row.value).strip()
     if not app_pw:
-        app_pw = secrets.token_hex(20)
-        pw_map[safe_ident] = app_pw
-        conf.set("system", "managed_app_db_passwords", json.dumps(pw_map))
+        legacy_pw = ""
+        raw_secrets = conf.get_all().get("managed_app_db_passwords") or "{}"
+        try:
+            pw_map = json.loads(raw_secrets)
+        except Exception:
+            pw_map = {}
+        if isinstance(pw_map, dict):
+            legacy_pw = str(pw_map.get(safe_ident) or "").strip()
+        cand_pw = legacy_pw or secrets.token_hex(20)
+        now = now_iso()
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO platform_config (key, value, updated_by, updated_at)"
+                    " VALUES (:k, :v, 'system', :at)"
+                    " ON CONFLICT (key) DO NOTHING"
+                ),
+                {"k": pw_key, "v": cand_pw, "at": now},
+            )
+            row = conn.execute(
+                text("SELECT value FROM platform_config WHERE key = :k"),
+                {"k": pw_key},
+            ).first()
+            app_pw = str((row.value if row else "") or cand_pw).strip()
 
     escaped_pw = app_pw.replace("'", "''")
     with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
@@ -2244,6 +2266,7 @@ def ensure_managed_app_database(engine, svc_name: str) -> str:
             {"d": db_name},
         ).scalar()
         if not db_exists:
+            conn.execute(text(f"GRANT {role_name} TO CURRENT_USER"))
             conn.execute(text(f"CREATE DATABASE {db_name} OWNER {role_name} ENCODING 'UTF8'"))
 
     url_obj = engine.url
@@ -2834,13 +2857,15 @@ def register_catalog_routes(
     gateway_url_fn=None,
     master_key: str = "",
     default_model_fn=None,
+    exact_llm_dispatch_fn=None,
 ):
     def _err(status: int, msg: str):
         return JSONResponse({"error": msg}, status_code=status)
 
     def _is_service_token(request: Request) -> bool:
-        auth = request.headers.get("authorization", "")
-        if not auth.lower().startswith("token "):
+        auth = str(request.headers.get("authorization") or "").strip()
+        low = auth.lower()
+        if not (low.startswith("token ") or low.startswith("bearer ")):
             return False
         tok = auth.split(None, 1)[1].strip()
         if not tok:
@@ -3247,29 +3272,67 @@ def register_catalog_routes(
                 {"role": "user", "content": f"需求描述：{idea}"},
             ],
         }
-        try:
-            async with httpx.AsyncClient(timeout=60.0) as client:
-                r = await client.post(
-                    f"{gw}/chat/completions",
-                    headers={"Authorization": f"Bearer {mkey}"},
-                    json={**req_payload, "reasoning_effort": "minimal"},
+        resp_json: dict | None = None
+        if callable(exact_llm_dispatch_fn):
+            try:
+                exact_res = await exact_llm_dispatch_fn(
+                    model_id,
+                    {**req_payload, "reasoning_effort": "minimal"},
+                    timeout_sec=60.0,
                 )
-                if r.status_code == 400 and "reasoning_effort" in (r.text or ""):
-                    r = await client.post(
-                        f"{gw}/chat/completions",
-                        headers={"Authorization": f"Bearer {mkey}"},
-                        json=req_payload,
+            except httpx.HTTPError as exc:
+                err_detail = (str(exc).strip() or exc.__class__.__name__)[:120]
+                return _err(502, f"模型网关连接失败，无法智能生成配置：{err_detail}")
+            if exact_res is not None:
+                ex_status, ex_body = exact_res
+                if ex_status != 200 or not isinstance(ex_body, dict):
+                    err_txt = (
+                        json.dumps(ex_body, ensure_ascii=False)[:160]
+                        if isinstance(ex_body, dict)
+                        else str(ex_body or "")[:160]
                     )
-        except httpx.HTTPError as exc:
-            err_detail = (str(exc).strip() or exc.__class__.__name__)[:120]
-            return _err(502, f"模型网关连接失败，无法智能生成配置：{err_detail}")
+                    return _err(502, f"模型网关返回异常（HTTP {ex_status}）：{err_txt}")
+                resp_json = ex_body
 
-        if r.status_code != 200:
-            return _err(502, f"模型网关返回异常（HTTP {r.status_code}）：{r.text[:160]}")
+        if resp_json is None:
+            import app.open_gateway as _open_gw
+
+            client = _open_gw.get_shared_async_client()
+            post_headers = {"Authorization": f"Bearer {mkey}"}
+
+            async def _post_draft(payload_obj: dict):
+                try:
+                    return await client.post(
+                        f"{gw}/chat/completions",
+                        headers=post_headers,
+                        json=payload_obj,
+                        timeout=60.0,
+                    )
+                except TypeError:
+                    return await client.post(
+                        f"{gw}/chat/completions",
+                        headers=post_headers,
+                        json=payload_obj,
+                    )
+
+            try:
+                r = await _post_draft({**req_payload, "reasoning_effort": "minimal"})
+                if r.status_code in (400, 422):
+                    r = await _post_draft(req_payload)
+            except httpx.HTTPError as exc:
+                err_detail = (str(exc).strip() or exc.__class__.__name__)[:120]
+                return _err(502, f"模型网关连接失败，无法智能生成配置：{err_detail}")
+
+            if r.status_code != 200:
+                return _err(502, f"模型网关返回异常（HTTP {r.status_code}）：{r.text[:160]}")
+            try:
+                resp_json = r.json()
+            except Exception:
+                return _err(502, "模型网关返回的配置格式无法解析，请稍后重试或调整描述")
 
         try:
             raw_content = (
-                ((r.json().get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+                (((resp_json or {}).get("choices") or [{}])[0].get("message") or {}).get("content") or ""
             ).strip()
             cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_content, flags=re.IGNORECASE | re.DOTALL).strip()
             brace_start = cleaned.find("{")
@@ -4902,10 +4965,41 @@ def register_catalog_routes(
         rt_cfg = _normalize_app_runtime_config((app_row.get("spec") or {}).get("runtime_config"))
         proxy_timeout = float(rt_cfg.get("proxy_timeout_sec") or 300)
         req_timeout = httpx.Timeout(proxy_timeout, connect=min(10.0, proxy_timeout))
-        req_body = await request.body()
         import app.open_gateway as _open_gw
 
         pcli = _open_gw.get_shared_async_client()
+
+        def _rewrite_app_location(loc_val: str) -> str:
+            loc = str(loc_val or "").strip()
+            if not loc.startswith("/") or loc.startswith("//"):
+                return loc_val
+            app_prefix = f"/services/platform/apps/{clean_svc}"
+            if (
+                loc == app_prefix
+                or loc.startswith(f"{app_prefix}/")
+                or loc.startswith("/hub/")
+                or loc.startswith("/services/platform/")
+            ):
+                return loc
+            return f"{app_prefix}{loc}"
+
+        try:
+            stream_threshold = int(os.environ.get("DSH_PROXY_STREAM_THRESHOLD_BYTES") or str(4 * 1024 * 1024))
+        except ValueError:
+            stream_threshold = 4 * 1024 * 1024
+        raw_cl = (request.headers.get("content-length") or "").strip()
+        try:
+            req_cl = int(raw_cl) if raw_cl else -1
+        except ValueError:
+            req_cl = -1
+        is_chunked = "chunked" in (request.headers.get("transfer-encoding") or "").lower()
+        can_stream_req = (
+            hasattr(pcli, "build_request")
+            and hasattr(pcli, "send")
+            and is_write_method
+            and (req_cl > stream_threshold or is_chunked)
+        )
+        req_body = request.stream() if can_stream_req else (await request.body())
         low_rel = rel_path.lower()
         is_api_sub = (
             low_rel == "api"
@@ -4949,7 +5043,7 @@ def register_catalog_routes(
             ):
                 record_usage_daily(catalog.engine, item_kind="app", item_id=app_row["item"], username=uname)
             resp_headers = {
-                k: v
+                k: (_rewrite_app_location(v) if k.lower() == "location" else v)
                 for k, v in up_resp.headers.items()
                 if k.lower() not in ("content-encoding", "transfer-encoding", "content-length", "connection")
             }
@@ -4975,65 +5069,70 @@ def register_catalog_routes(
         except httpx.HTTPError as exc:
             return _err(502, f"业务应用后端暂不可达: {exc}")
 
-        up_ct = (up_resp.headers.get("content-type") or "").lower()
-        if up_resp.status_code >= 400 and is_api_sub:
-            try:
-                err_bytes = await up_resp.aread()
-            finally:
-                await up_resp.aclose()
-            trimmed_body = (err_bytes or b"").lstrip()[:32].lower()
-            if "text/html" in up_ct or trimmed_body.startswith((b"<!doctype", b"<html")):
-                return JSONResponse(
-                    {
-                        "error": f"业务应用后端接口异常（HTTP {up_resp.status_code}）",
-                        "status_code": up_resp.status_code,
-                        "service": clean_svc,
-                    },
-                    status_code=up_resp.status_code,
+        try:
+            up_ct = (up_resp.headers.get("content-type") or "").lower()
+            if up_resp.status_code >= 400 and is_api_sub:
+                try:
+                    err_bytes = await up_resp.aread()
+                finally:
+                    await up_resp.aclose()
+                trimmed_body = (err_bytes or b"").lstrip()[:32].lower()
+                if "text/html" in up_ct or trimmed_body.startswith((b"<!doctype", b"<html")):
+                    return JSONResponse(
+                        {
+                            "error": f"业务应用后端接口异常（HTTP {up_resp.status_code}）",
+                            "status_code": up_resp.status_code,
+                            "service": clean_svc,
+                        },
+                        status_code=up_resp.status_code,
+                    )
+                resp_headers = {
+                    k: (_rewrite_app_location(v) if k.lower() == "location" else v)
+                    for k, v in up_resp.headers.items()
+                    if k.lower() not in ("content-encoding", "transfer-encoding", "content-length", "connection")
+                }
+                return Response(content=err_bytes, status_code=up_resp.status_code, headers=resp_headers)
+
+            # 按 日 × 用户 × 应用 轻量幂等记入 usage_daily（排除静态资源子请求与巡检请求）
+            if (
+                up_resp.status_code < 500
+                and not is_static_sub
+                and request.method.upper() != "OPTIONS"
+                and request.headers.get("x-dsh-inspect") != "1"
+            ):
+                await asyncio.to_thread(
+                    record_usage_daily,
+                    catalog.engine,
+                    item_kind="app",
+                    item_id=app_row["item"],
+                    username=uname,
                 )
-            resp_headers = {
-                k: v
-                for k, v in up_resp.headers.items()
-                if k.lower() not in ("content-encoding", "transfer-encoding", "content-length", "connection")
-            }
-            return Response(content=err_bytes, status_code=up_resp.status_code, headers=resp_headers)
 
-        # 按 日 × 用户 × 应用 轻量幂等记入 usage_daily（排除静态资源子请求与巡检请求）
-        if (
-            up_resp.status_code < 500
-            and not is_static_sub
-            and request.method.upper() != "OPTIONS"
-            and request.headers.get("x-dsh-inspect") != "1"
-        ):
-            record_usage_daily(
-                catalog.engine,
-                item_kind="app",
-                item_id=app_row["item"],
-                username=uname,
+            resp_headers = {}
+            for k, v in up_resp.headers.items():
+                if k.lower() in ("content-encoding", "transfer-encoding", "content-length", "connection"):
+                    continue
+                resp_headers[k] = _rewrite_app_location(v) if k.lower() == "location" else v
+            if "text/event-stream" in up_ct:
+                resp_headers.setdefault("Cache-Control", "no-cache")
+                resp_headers.setdefault("X-Accel-Buffering", "no")
+
+            async def _stream_app():
+                try:
+                    async for chunk in up_resp.aiter_bytes():
+                        yield chunk
+                finally:
+                    await up_resp.aclose()
+
+            return StreamingResponse(
+                _stream_app(),
+                status_code=up_resp.status_code,
+                media_type=up_resp.headers.get("content-type"),
+                headers=resp_headers,
             )
-
-        resp_headers = {}
-        for k, v in up_resp.headers.items():
-            if k.lower() in ("content-encoding", "transfer-encoding", "content-length", "connection"):
-                continue
-            resp_headers[k] = v
-        if "text/event-stream" in up_ct:
-            resp_headers.setdefault("Cache-Control", "no-cache")
-            resp_headers.setdefault("X-Accel-Buffering", "no")
-
-        async def _stream_app():
-            try:
-                async for chunk in up_resp.aiter_bytes():
-                    yield chunk
-            finally:
-                await up_resp.aclose()
-
-        return StreamingResponse(
-            _stream_app(),
-            status_code=up_resp.status_code,
-            media_type=up_resp.headers.get("content-type"),
-            headers=resp_headers,
-        )
+        except BaseException:
+            await up_resp.aclose()
+            raise
 
     async def proxy_managed_app_root(service_name: str, request: Request):
         return await proxy_managed_app(service_name, "", request)

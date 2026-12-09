@@ -97,8 +97,10 @@ from app.model_orchestrator import (
 )
 from app.open_api_bridge import CapabilityBindingStore
 from app.open_gateway import (
+    _EXACT_LLM_ROUTER,
     OpenCapabilityRegistry,
     _evaluate_decision_pool,
+    close_shared_async_clients,
     collect_exact_node_secrets,
     dispatch_exact_tier_sync,
     dispatch_mcp_jsonrpc,
@@ -216,6 +218,8 @@ async def _lifespan(_app: FastAPI):
                     await t
                 except asyncio.CancelledError:
                     pass
+        await close_shared_async_clients()
+        _shutdown_activity_executor()
 
 
 app = FastAPI(title="dsh-web platform", lifespan=_lifespan)
@@ -355,7 +359,24 @@ keep_alive_store = KeepAliveStore(engine)
 automation_key_store = AutomationKeyStore(engine)
 open_capability_registry = OpenCapabilityRegistry(engine)
 catalog_store = CatalogStore(engine)
-library_store = LibraryStore(engine)
+
+
+def _resolve_doc_service_for_library() -> tuple[list[str], str]:
+    try:
+        defn = open_capability_registry.get_definition("doc")
+    except Exception:
+        defn = None
+    urls = list((defn or {}).get("urls") or [])
+    tok = str(
+        (defn or {}).get("auth_token")
+        or os.environ.get("DSH_DOC_API_TOKEN")
+        or SERVICE_TOKEN
+        or ""
+    ).strip()
+    return urls, tok
+
+
+library_store = LibraryStore(engine, doc_service_resolver=_resolve_doc_service_for_library)
 egress_store = EgressWhitelistStore(engine)
 frame_store = BrowserFrameStore(engine)
 
@@ -391,7 +412,29 @@ def _prune_bounded_cache(
 HUB_ACTIVITY_THROTTLE_SEC = 120.0
 _LAST_HUB_ACTIVITY_TOUCH: dict[str, float] = {}
 _ACTIVITY_TOUCH_LOCK = threading.Lock()
-_ACTIVITY_EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="hub-activity")
+_ACTIVITY_EXECUTOR: ThreadPoolExecutor | None = ThreadPoolExecutor(max_workers=4, thread_name_prefix="hub-activity")
+
+
+def _get_activity_executor() -> ThreadPoolExecutor:
+    global _ACTIVITY_EXECUTOR
+    with _ACTIVITY_TOUCH_LOCK:
+        if _ACTIVITY_EXECUTOR is None or getattr(_ACTIVITY_EXECUTOR, "_shutdown", False):
+            _ACTIVITY_EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="hub-activity")
+        return _ACTIVITY_EXECUTOR
+
+
+def _shutdown_activity_executor() -> None:
+    global _ACTIVITY_EXECUTOR
+    with _ACTIVITY_TOUCH_LOCK:
+        ex = _ACTIVITY_EXECUTOR
+        _ACTIVITY_EXECUTOR = None
+    if ex is not None:
+        try:
+            ex.shutdown(wait=False, cancel_futures=True)
+        except TypeError:
+            ex.shutdown(wait=False)
+        except Exception:
+            pass
 
 
 def _post_hub_user_activity(username: str) -> bool:
@@ -439,36 +482,46 @@ def _maybe_touch_hub_activity(username: str) -> bool:
                 ttl_sec=HUB_ACTIVITY_THROTTLE_SEC,
             )
         _LAST_HUB_ACTIVITY_TOUCH[uname] = now_mono
-    _ACTIVITY_EXECUTOR.submit(_post_hub_user_activity, uname)
+    try:
+        _get_activity_executor().submit(_post_hub_user_activity, uname)
+    except RuntimeError:
+        pass
     return True
 
 
 TOKEN_USER_CACHE_TTL_SEC = 30.0
 USER_BRIEF_CACHE_TTL_SEC = 15.0
+USERS_DIR_CACHE_TTL_SEC = 15.0
 SEEN_USER_WRITE_THROTTLE_SEC = 60.0
 
 _USER_CACHE_LOCK = threading.Lock()
 _TOKEN_USER_CACHE: dict[str, tuple[str, float]] = {}
 _USER_BRIEF_CACHE: dict[str, tuple[dict | None, float]] = {}
+_USERS_DIR_CACHE: tuple[str, dict | None, float] | None = None
 _SEEN_USER_LAST_WRITE: dict[tuple[str, str], float] = {}
 
 
 def evict_user_caches(username: str | None = None) -> None:
-    """0ms 同步驱逐进程内令牌与用户档案缓存（账号启停、准入调整、角色变更、Excel 导入时立即调用）。"""
+    """0ms 同步驱逐进程内令牌、用户档案与认证/准入短缓存（账号启停、准入调整、角色变更、Excel 导入时立即调用）。"""
+    global _USERS_DIR_CACHE
     target = str(username or "").strip() if username is not None else None
     with _USER_CACHE_LOCK:
+        _USERS_DIR_CACHE = None
         if not target:
             _TOKEN_USER_CACHE.clear()
             _USER_BRIEF_CACHE.clear()
             _SEEN_USER_LAST_WRITE.clear()
-            return
-        _USER_BRIEF_CACHE.pop(target, None)
-        stale_tokens = [k for k, (u, _) in _TOKEN_USER_CACHE.items() if u == target]
-        for k in stale_tokens:
-            _TOKEN_USER_CACHE.pop(k, None)
-        stale_seen = [k for k in _SEEN_USER_LAST_WRITE if k[0] == target]
-        for k in stale_seen:
-            _SEEN_USER_LAST_WRITE.pop(k, None)
+        else:
+            _USER_BRIEF_CACHE.pop(target, None)
+            stale_tokens = [k for k, (u, _) in _TOKEN_USER_CACHE.items() if u == target]
+            for k in stale_tokens:
+                _TOKEN_USER_CACHE.pop(k, None)
+            stale_seen = [k for k in _SEEN_USER_LAST_WRITE if k[0] == target]
+            for k in stale_seen:
+                _SEEN_USER_LAST_WRITE.pop(k, None)
+    UserStatusStore.invalidate_cache(engine)
+    RoleStore.invalidate_cache(engine)
+    PlatformAccessStore.invalidate_cache(engine, target if target else None)
 
 
 def _cached_user_brief(username: str) -> dict | None:
@@ -708,6 +761,57 @@ if (window.parent && window.parent !== window) {{
 </script></body></html>"""
 
 
+def _resolve_oauth_origin(request: Request) -> str:
+    """解析浏览器登录请求所属的可信站点源（支持 DSH_TRUSTED_HOSTS 双域名/IP+域名场景；未命中白名单一律回落 PUBLIC_ORIGIN 防 Host 注入）。"""
+    pub = PUBLIC_ORIGIN.rstrip("/")
+    pub_p = urllib.parse.urlsplit(pub)
+    trusted_netlocs: set[str] = set()
+    trusted_hosts: set[str] = set()
+    if pub_p.netloc:
+        trusted_netlocs.add(pub_p.netloc.lower())
+    if pub_p.hostname:
+        trusted_hosts.add(pub_p.hostname.lower())
+    raw_trusted = os.environ.get("DSH_TRUSTED_HOSTS", "")
+    for tok in re.split(r"[,;\s]+", raw_trusted):
+        item = tok.strip().lower()
+        if not item:
+            continue
+        if "://" in item:
+            tp = urllib.parse.urlsplit(item)
+            if tp.netloc:
+                trusted_netlocs.add(tp.netloc.lower())
+            if tp.hostname:
+                trusted_hosts.add(tp.hostname.lower())
+        else:
+            clean_item = item.split("/", 1)[0].strip()
+            if clean_item:
+                trusted_netlocs.add(clean_item)
+                hp = urllib.parse.urlsplit(f"http://{clean_item}")
+                if hp.hostname:
+                    trusted_hosts.add(hp.hostname.lower())
+
+    raw_host = (
+        request.headers.get("x-forwarded-host")
+        or request.headers.get("host")
+        or ""
+    ).split(",")[0].strip().lower()
+    if not raw_host or any(ch in raw_host for ch in ("/", "\\", "@", " ", "\r", "\n")):
+        return pub
+    parsed_req_host = urllib.parse.urlsplit(f"http://{raw_host}")
+    bare_host = (parsed_req_host.hostname or "").lower()
+    if raw_host not in trusted_netlocs and bare_host not in trusted_hosts:
+        return pub
+
+    xfp = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+    if xfp in ("http", "https"):
+        scheme = xfp
+    elif raw_host == (pub_p.netloc or "").lower():
+        scheme = pub_p.scheme or "http"
+    else:
+        scheme = (request.url.scheme or pub_p.scheme or "http").lower()
+    return f"{scheme}://{raw_host}"
+
+
 async def oauth_login(request: Request):
     state = secrets.token_urlsafe(16)
     next_url = _sanitize_next_url(request.query_params.get("next", "/"))
@@ -721,20 +825,22 @@ async def oauth_login(request: Request):
                 "Content-Security-Policy": "frame-ancestors 'self'",
             },
         )
+    eff_origin = _resolve_oauth_origin(request)
+    redirect_uri = f"{eff_origin}{SERVICE_PATH}/oauth_callback"
     query = urllib.parse.urlencode(
         {
             "client_id": CLIENT_ID,
-            "redirect_uri": f"{PUBLIC_ORIGIN}{SERVICE_PATH}/oauth_callback",
+            "redirect_uri": redirect_uri,
             "response_type": "code",
             "state": state,
         }
     )
-    resp = RedirectResponse(f"{PUBLIC_ORIGIN}/hub/api/oauth2/authorize?{query}")
+    resp = RedirectResponse(f"{eff_origin}/hub/api/oauth2/authorize?{query}")
     resp.set_cookie(
         OAUTH_STATE_COOKIE,
-        signer.dumps({"s": state, "next": next_url}),
+        signer.dumps({"s": state, "next": next_url, "ru": redirect_uri, "orig": eff_origin}),
         httponly=True,
-        secure=PUBLIC_ORIGIN.startswith("https://"),
+        secure=eff_origin.startswith("https://"),
         samesite="lax",
         max_age=600,
         path="/",
@@ -752,6 +858,8 @@ def oauth_callback(request: Request, code: str = "", state: str = ""):
         saved = None
     if not code or not saved or saved.get("s") != state:
         return JSONResponse({"error": "bad oauth state"}, status_code=400)
+    eff_origin = str(saved.get("orig") or "").strip().rstrip("/") or _resolve_oauth_origin(request)
+    redirect_uri = str(saved.get("ru") or f"{eff_origin}{SERVICE_PATH}/oauth_callback")
     r = httpx.post(
         f"{HUB_API}/oauth2/token",
         data={
@@ -759,7 +867,7 @@ def oauth_callback(request: Request, code: str = "", state: str = ""):
             "client_secret": SERVICE_TOKEN,
             "grant_type": "authorization_code",
             "code": code,
-            "redirect_uri": f"{PUBLIC_ORIGIN}{SERVICE_PATH}/oauth_callback",
+            "redirect_uri": redirect_uri,
         },
         timeout=15,
     )
@@ -796,7 +904,7 @@ def oauth_callback(request: Request, code: str = "", state: str = ""):
         SESSION_COOKIE,
         signer.dumps({"u": name}),
         httponly=True,
-        secure=PUBLIC_ORIGIN.startswith("https://"),
+        secure=eff_origin.startswith("https://"),
         samesite="lax",
         max_age=86400,
         path="/",
@@ -836,12 +944,18 @@ async def mcp(request: Request):
     parts = auth.split(None, 1)
     if len(parts) != 2 or not parts[1].strip():
         return JSONResponse({"error": "invalid token"}, status_code=401)
-    name = _user_for_token(parts[1].strip())
-    if not name or _is_instance_account_disabled(name):
-        return JSONResponse({"error": "invalid token"}, status_code=401)
-    if not access_store.is_platform_access_allowed(name):
-        return JSONResponse({"error": "platform access not authorized"}, status_code=403)
-    _seen_user(name, "instance")
+    def _auth_mcp_caller(tok_str: str) -> tuple[str | None, JSONResponse | None]:
+        uname = _user_for_token(tok_str)
+        if not uname or _is_instance_account_disabled(uname):
+            return None, JSONResponse({"error": "invalid token"}, status_code=401)
+        if not access_store.is_platform_access_allowed(uname):
+            return None, JSONResponse({"error": "platform access not authorized"}, status_code=403)
+        _seen_user(uname, "instance")
+        return uname, None
+
+    name, auth_err = await asyncio.to_thread(_auth_mcp_caller, parts[1].strip())
+    if auth_err is not None or not name:
+        return auth_err or JSONResponse({"error": "invalid token"}, status_code=401)
 
     def _handle_builtin_tool(tool_name: str, args: dict) -> dict:
         if tool_name == "whoami":
@@ -1009,9 +1123,17 @@ def _is_admin(username: str) -> bool:
 
 
 def _users_directory() -> dict | None:
-    """账号是否还能用。本地认证模式查授权表；ISC 模式直接以 Hub 与 isc_users 为准（避免无效请求 /api-ext/users 刷 404）。"""
+    """账号是否还能用（带 15s 短 TTL 内存缓存，evict_user_caches 实时清零）。本地认证模式查授权表；ISC 模式直接以 Hub 与 isc_users 为准。"""
+    global _USERS_DIR_CACHE
+    idp_mode = os.environ.get("DSH_IDP", "").strip().lower()
+    now_mono = time.monotonic()
+    with _USER_CACHE_LOCK:
+        cached = _USERS_DIR_CACHE
+        if cached is not None and cached[0] == idp_mode and cached[2] > now_mono:
+            return dict(cached[1]) if cached[1] is not None else None
+
     native = {}
-    is_isc = os.environ.get("DSH_IDP", "").strip().lower() == "isc"
+    is_isc = idp_mode == "isc"
     if not is_isc:
         r = None
         try:
@@ -1033,14 +1155,22 @@ def _users_directory() -> dict | None:
         listed = _hub_get("/users")
     except httpx.HTTPError:
         if not is_isc:
-            return native or None
+            res = native or None
+            if res is not None:
+                with _USER_CACHE_LOCK:
+                    _USERS_DIR_CACHE = (idp_mode, dict(res), time.monotonic() + USERS_DIR_CACHE_TTL_SEC)
+            return res
     if listed is not None and listed.status_code == 200:
         for user in listed.json():
             name = user.get("name")
             if name and name not in native:
                 native[name] = True
     elif not is_isc:
-        return native or None
+        res = native or None
+        if res is not None:
+            with _USER_CACHE_LOCK:
+                _USERS_DIR_CACHE = (idp_mode, dict(res), time.monotonic() + USERS_DIR_CACHE_TTL_SEC)
+        return res
     try:
         with engine.connect() as conn:
             # 按 update_date 升序覆盖：同 LOGIN_NAME 重建新 USER_ID 时以最新行定启停，
@@ -1062,7 +1192,11 @@ def _users_directory() -> dict | None:
             return None
     for disabled_u in user_status_store.disabled_usernames():
         native[disabled_u] = False
-    return native or None
+    res = native or None
+    if res is not None:
+        with _USER_CACHE_LOCK:
+            _USERS_DIR_CACHE = (idp_mode, dict(res), time.monotonic() + USERS_DIR_CACHE_TTL_SEC)
+    return res
 
 
 def _require_admin(request: Request):
@@ -1320,12 +1454,16 @@ GUARDIAN_URL = (
 
 
 def _instance_live_stats() -> dict:
-    """经 guardian /stats 采集用户实例容器实时 CPU/内存/PIDs。"""
+    """经 guardian /stats 采集用户实例容器实时 CPU/内存/PIDs 与所在节点标识。"""
+    try:
+        stats_timeout = max(2.0, min(60.0, float(os.environ.get("DSH_GUARDIAN_STATS_TIMEOUT_SEC") or 10)))
+    except ValueError:
+        stats_timeout = 10.0
     try:
         r = httpx.get(
             f"{GUARDIAN_URL}/stats",
             headers={"Authorization": f"Bearer {SERVICE_TOKEN}"},
-            timeout=5,
+            timeout=stats_timeout,
         )
         if r.status_code == 200:
             return r.json().get("stats") or {}
@@ -1364,6 +1502,7 @@ def ops_instances(request: Request):
             "running": bool(running),
             "keep_alive": uname in keep_alive_set,
             "url": running[0]["url"] if running else "",
+            "node": st.get("node", ""),
             "cpu_pct": st.get("cpu_pct"),
             "mem_mb": st.get("mem_mb"),
             "mem_limit_mb": st.get("mem_limit_mb"),
@@ -1567,7 +1706,7 @@ def ops_log_targets(request: Request):
 
 async def ops_diagnostics_logs(request: Request):
     """免 SSH 在线日志查看器：统一读取核心控制面服务、已接入外部场景服务、指定用户实例或托管应用最近日志并脱敏。"""
-    _, err = _require_admin(request)
+    _, err = await asyncio.to_thread(_require_admin, request)
     if err:
         return err
     scope = (request.query_params.get("scope") or "core").strip().lower()
@@ -1637,7 +1776,7 @@ async def ops_diagnostics_bundle(request: Request):
     import zipfile as _zipfile
     from fastapi.responses import Response
 
-    actor, err = _require_admin(request)
+    actor, err = await asyncio.to_thread(_require_admin, request)
     if err:
         return err
     target_user = (request.query_params.get("username") or "").strip()
@@ -2061,7 +2200,7 @@ def ops_list_keep_alive(request: Request):
 
 async def ops_trigger_prewarm(request: Request):
     """管理员按需触发热实例预热池（或预检当前优先预热候选名单）。"""
-    actor, err = _require_admin(request)
+    actor, err = await asyncio.to_thread(_require_admin, request)
     if err:
         return err
     try:
@@ -2092,7 +2231,7 @@ async def ops_trigger_prewarm(request: Request):
 
 
 async def ops_set_keep_alive(username: str, request: Request):
-    actor, err = _require_admin(request)
+    actor, err = await asyncio.to_thread(_require_admin, request)
     if err:
         return err
     target = str(username or "").strip()
@@ -2168,7 +2307,13 @@ async def api_automation_trigger(request: Request):
         return JSONResponse({"error": "invalid bearer token"}, status_code=403)
 
     is_master = bool(SERVICE_TOKEN and hmac.compare_digest(provided_token, SERVICE_TOKEN))
-    matched_key = None if is_master else automation_key_store.verify_and_touch(provided_token, service_id="automation")
+    matched_key = (
+        None
+        if is_master
+        else await asyncio.to_thread(
+            automation_key_store.verify_and_touch, provided_token, service_id="automation"
+        )
+    )
     if not is_master and matched_key is None:
         return JSONResponse({"error": "invalid bearer token"}, status_code=403)
     if not is_master and matched_key.get("_rate_limited_reason"):
@@ -2401,7 +2546,7 @@ def ops_list_automation_keys(request: Request):
 
 
 async def ops_create_automation_key(request: Request):
-    actor, err = _require_admin(request)
+    actor, err = await asyncio.to_thread(_require_admin, request)
     if err:
         return err
     try:
@@ -2441,7 +2586,7 @@ async def ops_create_automation_key(request: Request):
 
 
 async def ops_update_automation_key(key_id: str, request: Request):
-    actor, err = _require_admin(request)
+    actor, err = await asyncio.to_thread(_require_admin, request)
     if err:
         return err
     try:
@@ -2516,7 +2661,7 @@ def _load_migration_tool_module():
 
 
 async def ops_export_backup(request: Request):
-    actor, err = _require_admin(request)
+    actor, err = await asyncio.to_thread(_require_admin, request)
     if err:
         return err
     import datetime as _dt
@@ -2609,10 +2754,11 @@ def ops_health(request: Request):
         True,
     ))
     doc_defn = open_capability_registry.get_definition("doc")
-    doc_urls = (doc_defn or {}).get("urls") or []
+    doc_urls = [str(u).strip().rstrip("/") for u in ((doc_defn or {}).get("urls") or []) if str(u or "").strip()]
+    doc_check_idx = len(checks)
     checks.append((
         "doc-service",
-        (doc_urls[0].rstrip("/") + "/healthz") if doc_urls else None,
+        (doc_urls[0] + "/healthz") if len(doc_urls) == 1 else (None if not doc_urls else "__multi_doc__"),
         True,
     ))
     if os.environ.get("DSH_IDP", "").strip().lower() == "isc":
@@ -2627,6 +2773,7 @@ def ops_health(request: Request):
 
     services: list[dict | None] = [None] * len(checks)
     http_tasks: list[tuple[int, str, str, bool]] = []
+    multi_doc_urls: list[str] = doc_urls if len(doc_urls) > 1 else []
     for idx, (svc, url, is_opt) in enumerate(checks):
         if svc == "platform":
             services[idx] = {"name": svc, "ok": True, "ms": 0, "detail": "self", "optional": False}
@@ -2650,20 +2797,44 @@ def ops_health(request: Request):
                     "detail": str(exc)[:80],
                     "optional": False,
                 }
+        elif url == "__multi_doc__":
+            continue
         elif not url:
             services[idx] = {"name": svc, "ok": False, "ms": 0, "detail": "未配置", "optional": is_opt}
         else:
             http_tasks.append((idx, svc, url, is_opt))
 
-    if http_tasks:
+    if http_tasks or multi_doc_urls:
         def _run_probe(item: tuple[int, str, str, bool]):
             i, s_name, u_str, opt_flag = item
             probed = _probe(u_str, timeout=1.5 if opt_flag else 3.0)
             return i, {"name": s_name, **probed, "optional": opt_flag}
 
-        with ThreadPoolExecutor(max_workers=min(8, len(http_tasks))) as pool:
-            for i, res_item in pool.map(_run_probe, http_tasks):
+        def _run_doc_node(u_base: str) -> dict:
+            probed = _probe(f"{u_base}/healthz", timeout=1.5)
+            return {"url": u_base, **probed}
+
+        total_jobs = len(http_tasks) + len(multi_doc_urls)
+        with ThreadPoolExecutor(max_workers=min(8, max(1, total_jobs))) as pool:
+            futs_std = [pool.submit(_run_probe, item) for item in http_tasks]
+            futs_doc = [pool.submit(_run_doc_node, u_base) for u_base in multi_doc_urls]
+            for fut in futs_std:
+                i, res_item = fut.result()
                 services[i] = res_item
+            if futs_doc:
+                node_rows = [fut.result() for fut in futs_doc]
+                healthy_cnt = sum(1 for row in node_rows if row.get("ok"))
+                max_ms = max((int(row.get("ms") or 0) for row in node_rows), default=0)
+                services[doc_check_idx] = {
+                    "name": "doc-service",
+                    "ok": healthy_cnt > 0,
+                    "ms": max_ms,
+                    "detail": f"{healthy_cnt}/{len(node_rows)} 节点在线",
+                    "healthy_nodes": healthy_cnt,
+                    "total_nodes": len(node_rows),
+                    "nodes": node_rows,
+                    "optional": True,
+                }
 
     out_services = [s for s in services if s is not None]
     builtin_titles = {
@@ -2894,23 +3065,30 @@ def _node_endpoints(m: dict, *, mask_keys: bool = False) -> list[dict]:
     return [item]
 
 
-def _resolve_exact_tier_nodes(tier_id: str) -> list[dict]:
-    """解析逻辑档位（或物理模型 ID）当前生效的完整未脱敏节点池，供非标精确端点直连网关与 /ops 沙箱共用。"""
+def _resolve_exact_tier_nodes(
+    tier_id: str,
+    *,
+    allow_disabled: bool = False,
+    allow_pool_direct: bool = False,
+) -> list[dict]:
+    """解析逻辑档位当前生效的完整未脱敏节点池（默认严守 enabled=True 且拒绝直连底层物理模型 ID），供非标精确端点直连网关与 /ops 沙箱共用。"""
     tid = str(tier_id or "").strip()
     if not tid:
         return []
     pool_map = _pool()
     tdefs = _tier_defs()
     tdef = next((t for t in tdefs if t.get("id") == tid), None)
+    if isinstance(tdef, dict) and not allow_disabled and not tdef.get("enabled", True):
+        return []
     eff_routes, _ = _effective_tier_routes()
-    node_ids = list(eff_routes.get(tid) or [])
+    node_ids = list(eff_routes.get(tid) or []) if (tdef is not None or tid in eff_routes) else []
     if not node_ids and isinstance(tdef, dict):
         node_ids = [
             str(n.get("id") or "").strip()
             for n in (tdef.get("nodes") or [])
             if isinstance(n, dict) and str(n.get("id") or "").strip() in pool_map
         ]
-    if not node_ids and tid in pool_map:
+    if not node_ids and allow_pool_direct and tid in pool_map:
         node_ids = [tid]
 
     tier_node_weights: dict[str, int] = {}
@@ -3002,10 +3180,10 @@ def _litellm_params_for_node(
     )
     ep_key = str(endpoint_api_key_override or "").strip()
     raw_key = ep_key or str(m.get("api_key") or "").strip()
-    if ep_key:
-        api_key = ep_key
-    elif auth_mode in ("none", "custom_headers", "query"):
+    if auth_mode in ("none", "custom_headers", "query"):
         api_key = NO_BEARER_SENTINEL
+    elif ep_key:
+        api_key = ep_key
     elif raw_key:
         api_key = raw_key
     elif merged_hdrs or query_params:
@@ -3034,13 +3212,7 @@ def _litellm_params_for_node(
     if weight > 1:
         params["weight"] = min(weight, 100)
 
-    r_effort = normalize_reasoning_effort(
-        (tier_def or {}).get("reasoning_effort"),
-        tier_id=tier_id,
-        legacy_thinking_mode=(tier_def or {}).get("thinking_mode"),
-    )
-    if r_effort:
-        params["reasoning_effort"] = r_effort
+    # reasoning_effort 由开放模型网关按请求动态注入并支持 400/422 剥离重试，不再固化进 LiteLLM DB litellm_params
 
     merged_eb: dict = {}
     node_body = m.get("default_body")
@@ -3055,7 +3227,7 @@ def _litellm_params_for_node(
 
 
 def _apply_tier_nodes(tier_id: str, pool_ids: list[str], *, tier_def: dict | None = None) -> str | None:
-    """将逻辑模型池同步至 LiteLLM：先清该 model_name 旧部署，再逐节点及多端点权重注册。"""
+    """将逻辑模型池无损热同步至 LiteLLM：先注册全部新部署再删除旧部署 ID（零中断平滑切换，失败自动回滚新部署）。"""
     pool_map = _pool()
     valid_nodes = [pid for pid in pool_ids if pid in pool_map]
     if not valid_nodes:
@@ -3066,19 +3238,39 @@ def _apply_tier_nodes(tier_id: str, pool_ids: list[str], *, tier_def: dict | Non
         for n in ((tdef or {}).get("nodes") or [])
         if isinstance(n, dict) and str(n.get("id") or "").strip()
     }
+    old_ids: list[str] = []
+    new_ids: list[str] = []
     try:
         info = _litellm("GET", "/model/info")
         if info.status_code == 200:
             for d in info.json().get("data") or []:
                 if d.get("model_name") == tier_id:
-                    _litellm("POST", "/model/delete",
-                             {"id": (d.get("model_info") or {}).get("id")})
+                    old_id = (d.get("model_info") or {}).get("id")
+                    if old_id:
+                        old_ids.append(str(old_id))
+
         for pid in valid_nodes:
             node_obj = pool_map[pid]
             eps = _node_endpoints(node_obj)
             has_tier_w = pid in node_weights
-            for idx, ep in enumerate(eps):
-                w_override = (node_weights[pid] if has_tier_w and idx == 0 else ep["weight"])
+            try:
+                node_base_w = max(1, int(node_obj.get("weight") or 1))
+            except (TypeError, ValueError):
+                node_base_w = 1
+            tier_w = max(1, min(100, int(node_weights[pid]))) if has_tier_w else node_base_w
+            if len(eps) == 1:
+                ep_weights = [tier_w if has_tier_w else max(1, int(eps[0].get("weight") or 1))]
+            elif has_tier_w and tier_w != node_base_w:
+                scaled = [max(1, round(max(1, int(ep.get("weight") or 1)) * tier_w / node_base_w)) for ep in eps]
+                max_s = max(scaled, default=1)
+                if max_s > 100:
+                    factor = 100.0 / float(max_s)
+                    scaled = [max(1, round(w * factor)) for w in scaled]
+                ep_weights = scaled
+            else:
+                ep_weights = [max(1, int(ep.get("weight") or 1)) for ep in eps]
+
+            for ep, w_override in zip(eps, ep_weights, strict=False):
                 params = _litellm_params_for_node(
                     node_obj,
                     tier_id=tier_id,
@@ -3090,8 +3282,33 @@ def _apply_tier_nodes(tier_id: str, pool_ids: list[str], *, tier_def: dict | Non
                 r = _litellm("POST", "/model/new",
                              {"model_name": tier_id, "litellm_params": params})
                 if r.status_code != 200:
+                    for nid_new in new_ids:
+                        try:
+                            _litellm("POST", "/model/delete", {"id": nid_new})
+                        except Exception:
+                            pass
                     return f"model/new({pid}) HTTP {r.status_code}: {r.text[:150]}"
+                try:
+                    rj = r.json()
+                    created_id = (rj.get("model_info") or {}).get("id") or rj.get("model_id") or rj.get("id")
+                    if created_id:
+                        new_ids.append(str(created_id))
+                except Exception:
+                    pass
+
+        new_id_set = set(new_ids)
+        for oid in old_ids:
+            if oid and oid not in new_id_set:
+                try:
+                    _litellm("POST", "/model/delete", {"id": oid})
+                except Exception:
+                    pass
     except httpx.HTTPError as exc:
+        for nid_new in new_ids:
+            try:
+                _litellm("POST", "/model/delete", {"id": nid_new})
+            except Exception:
+                pass
         return str(exc)[:200]
     return None
 
@@ -3321,7 +3538,7 @@ def _extract_discovered_model_ids(payload: object) -> list[str]:
 
 async def ops_discover_pool_models(request: Request):
     """由平台服务端代发 GET {base_url}/models 探测上游可用模型列表（密钥不出服务端、绝不回显）。"""
-    name, err = _require_admin(request)
+    name, err = await asyncio.to_thread(_require_admin, request)
     if err:
         return err
     try:
@@ -3695,7 +3912,7 @@ def _validate_and_build_pool_entry(
 
 async def ops_add_pool_model(request: Request):
     """新增模型池上游节点：支持单对象接入与 {"models": [...]} 原子批量接入（自动生成唯一 id、脱敏保存、支持 clone_from_id）。"""
-    name, err = _require_admin(request)
+    name, err = await asyncio.to_thread(_require_admin, request)
     if err:
         return err
     try:
@@ -3736,6 +3953,7 @@ async def ops_add_pool_model(request: Request):
         ]
         raw_records.extend(built_entries)
         ConfigStore(engine).set(name, "model_pool", json.dumps(raw_records, ensure_ascii=False))
+        _EXACT_LLM_ROUTER.reset()
         added_id_list = [e["id"] for e in built_entries]
         audit_store.record(
             name,
@@ -3771,6 +3989,7 @@ async def ops_add_pool_model(request: Request):
     ]
     raw_records.append(entry)
     ConfigStore(engine).set(name, "model_pool", json.dumps(raw_records, ensure_ascii=False))
+    _EXACT_LLM_ROUTER.reset()
     custom_headers = entry.get("headers") if isinstance(entry.get("headers"), dict) else {}
     audit_store.record(
         name,
@@ -3788,7 +4007,7 @@ async def ops_add_pool_model(request: Request):
 
 async def ops_update_pool_model(model_id: str, request: Request):
     """编辑已有模型节点（支持台加节点及初始种子节点在线覆盖，保留 ****** 未改动的密钥与自定义 Header，热重放关联档位与 System-One）。"""
-    name, err = _require_admin(request)
+    name, err = await asyncio.to_thread(_require_admin, request)
     if err:
         return err
     try:
@@ -3916,13 +4135,15 @@ async def ops_update_pool_model(model_id: str, request: Request):
         raw_records = [x for x in raw_records if x.get("id") != model_id]
         raw_records.append(updated)
     ConfigStore(engine).set(name, "model_pool", json.dumps(raw_records, ensure_ascii=False))
+    _EXACT_LLM_ROUTER.reset()
     eff_routes, _ = _effective_tier_routes()
     for tid, nids in eff_routes.items():
         if model_id in nids:
-            _apply_tier_nodes(tid, nids)
+            await asyncio.to_thread(_apply_tier_nodes, tid, nids)
     dec_svc = open_capability_registry.get_definition("decision") or {}
     if dec_svc.get("bound_pool_node") == model_id:
-        open_capability_registry.upsert_service(
+        await asyncio.to_thread(
+            open_capability_registry.upsert_service,
             name,
             {"id": "decision", "bind_pool_node": model_id, "adapter": "openai_structured"},
         )
@@ -3936,7 +4157,7 @@ async def ops_update_pool_model(model_id: str, request: Request):
 
 
 async def ops_remove_pool_model(model_id: str, request: Request):
-    name, err = _require_admin(request)
+    name, err = await asyncio.to_thread(_require_admin, request)
     if err:
         return err
     from app.foundation import ConfigStore
@@ -3974,6 +4195,7 @@ async def ops_remove_pool_model(model_id: str, request: Request):
     if model_id in _env_seed_models():
         next_records.append({"id": model_id, "_deleted": True})
     ConfigStore(engine).set(name, "model_pool", json.dumps(next_records, ensure_ascii=False))
+    _EXACT_LLM_ROUTER.reset()
     audit_store.record(name, "model_pool_remove", model_id, {})
     return {"ok": True}
 
@@ -4068,7 +4290,7 @@ async def _probe_llm_instance_once(
                 headers=req_headers,
                 json={**base_payload, "reasoning_effort": effort_to_send},
             )
-            if r.status_code == 400:
+            if r.status_code in (400, 422):
                 r = await client.post(target_url, headers=req_headers, json=base_payload)
         else:
             r = await client.post(target_url, headers=req_headers, json=base_payload)
@@ -4116,7 +4338,7 @@ async def _probe_llm_instance_once(
 
 async def ops_model_test(tier_id: str, request: Request):
     """在线拨测与沙箱实测：支持逻辑模型池（经 LiteLLM）或候选节点，支持传入自定义 prompt/messages 与返回思考正文。"""
-    _name, err = _require_admin(request)
+    _name, err = await asyncio.to_thread(_require_admin, request)
     if err:
         return err
     req_body: dict = {}
@@ -4194,7 +4416,7 @@ async def ops_model_test(tier_id: str, request: Request):
                 headers=req_headers,
                 json={**base_payload, "reasoning_effort": effort_to_send},
             )
-            if resp.status_code == 400:
+            if resp.status_code in (400, 422):
                 resp = await client.post(
                     target_url,
                     headers=req_headers,
@@ -4310,14 +4532,14 @@ async def ops_model_test(tier_id: str, request: Request):
             out.update(ok=False, error=_redact_model_probe_text(str(exc), secret_vals))
             return out
     else:
-        bound_nodes = _resolve_exact_tier_nodes(tier_id)
+        bound_nodes = _resolve_exact_tier_nodes(tier_id, allow_disabled=True)
         if tier_has_exact_custom_llm_endpoint(bound_nodes):
             resilience_cfg = load_gateway_resilience(engine)
             fallback_tier_id = str((tier_def or {}).get("fallbackTier") or "").strip()
             if fallback_tier_id == tier_id:
                 fallback_tier_id = ""
             fb_tier_def = tdefs_by_id.get(fallback_tier_id) if fallback_tier_id else None
-            fb_nodes = _resolve_exact_tier_nodes(fallback_tier_id) if fallback_tier_id else []
+            fb_nodes = _resolve_exact_tier_nodes(fallback_tier_id, allow_disabled=True) if fallback_tier_id else []
             secret_vals.extend(collect_exact_node_secrets([*bound_nodes, *fb_nodes]))
 
             effort_to_send = tier_effort if is_playground else (tier_effort or "minimal")
@@ -4431,7 +4653,7 @@ async def ops_model_test(tier_id: str, request: Request):
 
 async def ops_probe_draft_pool_model(request: Request):
     """未落库草稿节点连接拨测：直接向每个完整实例地址发 max_tokens=1 真实请求探活（零 /models 依赖、支持每实例独立密钥）。"""
-    _name, err = _require_admin(request)
+    _name, err = await asyncio.to_thread(_require_admin, request)
     if err:
         return err
     try:
@@ -4565,7 +4787,7 @@ def _sync_tier_routes_into_defs(
 
 
 async def ops_set_tier(request: Request):
-    name, err = _require_admin(request)
+    name, err = await asyncio.to_thread(_require_admin, request)
     if err:
         return err
     try:
@@ -4671,19 +4893,29 @@ async def ops_set_tier(request: Request):
     conf_store.set(name, "model_tiers", json.dumps(single_map, ensure_ascii=False))
 
     errors = {}
+    warnings = {}
     tdefs_by_id = {t["id"]: t for t in _tier_defs()}
     for tier, nids in eff_routes.items():
         if not nids:
             continue
-        err = _apply_tier_nodes(tier, nids, tier_def=tdefs_by_id.get(tier))
+        err = await asyncio.to_thread(_apply_tier_nodes, tier, nids, tier_def=tdefs_by_id.get(tier))
         if tier in wanted_routes:
             audit_store.record(
                 name, "model_tier", tier, {"pool": nids[0], "nodes": nids, "err": err or ""})
         if err:
-            errors[tier] = err
+            tier_nodes_exact = _resolve_exact_tier_nodes(tier, allow_disabled=True)
+            if tier_has_exact_custom_llm_endpoint(tier_nodes_exact):
+                warnings[tier] = err
+            else:
+                errors[tier] = err
+    _EXACT_LLM_ROUTER.reset()
     if errors:
         return JSONResponse(
-            {"ok": False, "error": f"已存路由池但网关热更新失败: {errors}"},
+            {
+                "ok": False,
+                "error": f"已存路由池但网关热更新失败: {errors}",
+                **({"litellm_sync_warning": warnings} if warnings else {}),
+            },
             502)
     applied_single = {tid: (eff_routes.get(tid) or [""])[0] for tid in wanted_routes}
     return {
@@ -4692,12 +4924,13 @@ async def ops_set_tier(request: Request):
         "pool_routes": explicit_routes,
         "effective_routes": eff_routes,
         "backup_pool": _backup_pool_id(),
+        **({"litellm_sync_warning": warnings} if warnings else {}),
     }
 
 
 async def ops_save_model_tier_defs(request: Request):
     """新增、编辑或重排序动态逻辑模型档位定义并即时生效至 LiteLLM 与前端工作台。"""
-    name, err = _require_admin(request)
+    name, err = await asyncio.to_thread(_require_admin, request)
     if err:
         return err
     try:
@@ -4749,7 +4982,8 @@ async def ops_save_model_tier_defs(request: Request):
     eff_routes, _ = _effective_tier_routes()
     single_map = {tid: (nids[0] if nids else "") for tid, nids in eff_routes.items()}
     conf_store.set(name, "model_tiers", json.dumps(single_map, ensure_ascii=False))
-    _apply_tiers()
+    await asyncio.to_thread(_apply_tiers)
+    _EXACT_LLM_ROUTER.reset()
 
     default_id, chat_tiers, _ = build_public_chat_model_tiers(prepared)
     audit_store.record(
@@ -4770,7 +5004,7 @@ async def ops_save_model_tier_defs(request: Request):
 
 async def ops_delete_model_tier_def(tier_id: str, request: Request):
     """删除一个逻辑模型档位（保护最后 1 个默认对话档位不被删空）。"""
-    name, err = _require_admin(request)
+    name, err = await asyncio.to_thread(_require_admin, request)
     if err:
         return err
     clean_id = str(tier_id or "").strip().lower()
@@ -4795,7 +5029,8 @@ async def ops_delete_model_tier_def(tier_id: str, request: Request):
     eff_routes, _ = _effective_tier_routes()
     single_map = {tid: (nids[0] if nids else "") for tid, nids in eff_routes.items()}
     conf_store.set(name, "model_tiers", json.dumps(single_map, ensure_ascii=False))
-    _apply_tiers()
+    await asyncio.to_thread(_apply_tiers)
+    _EXACT_LLM_ROUTER.reset()
 
     default_id, chat_tiers, _ = build_public_chat_model_tiers(prepared)
     audit_store.record(name, "model_tier_def_delete", clean_id, {})
@@ -4809,15 +5044,15 @@ async def ops_delete_model_tier_def(tier_id: str, request: Request):
 
 async def ops_get_gateway_resilience(request: Request):
     """读取网关全局超时、重试与熔断韧性配置。"""
-    _name, err = _require_admin(request)
+    _name, err = await asyncio.to_thread(_require_admin, request)
     if err:
         return err
-    return {"ok": True, "gateway_resilience": load_gateway_resilience(engine)}
+    return {"ok": True, "gateway_resilience": await asyncio.to_thread(load_gateway_resilience, engine)}
 
 
 async def ops_put_gateway_resilience(request: Request):
     """保存网关全局超时、重试与熔断韧性配置并尽力同步 LiteLLM 路由设置。"""
-    name, err = _require_admin(request)
+    name, err = await asyncio.to_thread(_require_admin, request)
     if err:
         return err
     try:
@@ -4828,9 +5063,11 @@ async def ops_put_gateway_resilience(request: Request):
         saved = save_gateway_resilience(engine, name, body)
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, 400)
+    _EXACT_LLM_ROUTER.reset()
     sync_err = ""
     try:
-        r = _litellm(
+        r = await asyncio.to_thread(
+            _litellm,
             "POST",
             "/config/update",
             {
@@ -4851,7 +5088,7 @@ async def ops_put_gateway_resilience(request: Request):
 
 async def ops_put_model_router(request: Request):
     """更新前置意图路由（System-One）编排配置。"""
-    name, err = _require_admin(request)
+    name, err = await asyncio.to_thread(_require_admin, request)
     if err:
         return err
     try:
@@ -4889,7 +5126,7 @@ async def ops_put_model_router(request: Request):
 
 async def ops_test_model_router(request: Request):
     """在运营管理台对任意测试句执行单次前置意图路由试跑打分（不改变落库配置）。"""
-    _name, err = _require_admin(request)
+    _name, err = await asyncio.to_thread(_require_admin, request)
     if err:
         return err
     try:
@@ -4943,7 +5180,7 @@ async def ops_test_model_router(request: Request):
 
 async def ops_swap_backup(request: Request):
     """一键主备热切换：将唯一主力逻辑池的主用节点与热备节点对调并即时热更新 LiteLLM，员工侧零感知。"""
-    name, err = _require_admin(request)
+    name, err = await asyncio.to_thread(_require_admin, request)
     if err:
         return err
     from app.foundation import ConfigStore
@@ -4968,20 +5205,43 @@ async def ops_swap_backup(request: Request):
     ConfigStore(engine).set(name, "model_tiers", json.dumps(single_map, ensure_ascii=False))
     ConfigStore(engine).set(name, "model_backup", cur_primary)
     err_msg = None
+    sync_warnings: dict[str, str] = {}
     for tid, nids in eff_routes.items():
         if nids:
-            e = _apply_tier_nodes(tid, nids)
-            if e and not err_msg:
-                err_msg = e
+            e = await asyncio.to_thread(_apply_tier_nodes, tid, nids)
+            if e:
+                tier_nodes_exact = _resolve_exact_tier_nodes(tid, allow_disabled=True)
+                if tier_has_exact_custom_llm_endpoint(tier_nodes_exact):
+                    sync_warnings[tid] = e
+                elif not err_msg:
+                    err_msg = e
+    _EXACT_LLM_ROUTER.reset()
     audit_store.record(
         name,
         "model_backup",
         primary_id,
-        {"swapped_from": cur_primary, "swapped_to": cur_backup, "err": err_msg or ""},
+        {
+            "swapped_from": cur_primary,
+            "swapped_to": cur_backup,
+            "err": err_msg or "",
+            **({"warning": json.dumps(sync_warnings, ensure_ascii=False)[:240]} if sync_warnings else {}),
+        },
     )
     if err_msg:
-        return JSONResponse({"ok": False, "error": f"主备对调已保存但网关热更新失败: {err_msg}"}, 502)
-    return {"ok": True, "primary_pool": cur_backup, "backup_pool": cur_primary}
+        return JSONResponse(
+            {
+                "ok": False,
+                "error": f"主备对调已保存但网关热更新失败: {err_msg}",
+                **({"litellm_sync_warning": sync_warnings} if sync_warnings else {}),
+            },
+            502,
+        )
+    return {
+        "ok": True,
+        "primary_pool": cur_backup,
+        "backup_pool": cur_primary,
+        **({"litellm_sync_warning": sync_warnings} if sync_warnings else {}),
+    }
 
 
 # ---- 工作台：/ops 首屏一屏看全 ----
@@ -5295,7 +5555,7 @@ def ops_get_runtime_quotas(request: Request):
 
 
 async def ops_set_runtime_quotas(request: Request):
-    name, err = _require_admin(request)
+    name, err = await asyncio.to_thread(_require_admin, request)
     if err:
         return err
     body = await request.json()
@@ -5595,7 +5855,7 @@ def ops_users(request: Request):
 
 async def ops_set_user_status(username: str, request: Request):
     """管理员在 /ops 即时停用或恢复成员账号：停用后立即阻断浏览器会话、停止运行实例并吊销 Hub 会话与令牌。"""
-    actor, err = _require_admin(request)
+    actor, err = await asyncio.to_thread(_require_admin, request)
     if err:
         return err
     target = str(username or "").strip()
@@ -5860,7 +6120,7 @@ feedback_store = FeedbackStore(engine)
 
 
 async def api_submit_feedback(request: Request):
-    uname, source = _identify(request)
+    uname, source = await asyncio.to_thread(_identify, request)
     if not uname or source not in ("browser", "instance"):
         return JSONResponse({"error": "login required"}, status_code=401)
     try:
@@ -5927,7 +6187,7 @@ def ops_list_feedback(request: Request):
 
 
 async def ops_patch_feedback(ticket_id: str, request: Request):
-    actor, err = _require_admin(request)
+    actor, err = await asyncio.to_thread(_require_admin, request)
     if err:
         return err
     try:
@@ -6035,12 +6295,15 @@ def api_internal_verify_inspector(request: Request):
         t_key = (inspector, target_user, inspect_session)
         should_log = False
         with _INSPECT_LOCK:
-            if len(_INSPECT_AUDIT_THROTTLE) > 1024:
-                stale_keys = [k for k, ts in _INSPECT_AUDIT_THROTTLE.items() if (now_m - ts) >= 60.0]
-                for k in stale_keys:
-                    _INSPECT_AUDIT_THROTTLE.pop(k, None)
             last_m = _INSPECT_AUDIT_THROTTLE.get(t_key)
             if last_m is None or (now_m - last_m) >= 60.0:
+                if t_key not in _INSPECT_AUDIT_THROTTLE:
+                    _prune_bounded_cache(
+                        _INSPECT_AUDIT_THROTTLE,
+                        now_mono=now_m,
+                        max_entries=1024,
+                        ttl_sec=60.0,
+                    )
                 _INSPECT_AUDIT_THROTTLE[t_key] = now_m
                 should_log = True
         if should_log:
@@ -6664,6 +6927,37 @@ for prefix in ("", SERVICE_PATH):
         catalog=catalog_store,
         evict_user_caches_fn=evict_user_caches,
     )
+    async def _dispatch_workshop_exact_llm(tier_id: str, payload_obj: dict, *, timeout_sec: float = 60.0):
+        def _load_ctx():
+            nodes = _resolve_exact_tier_nodes(tier_id)
+            if not tier_has_exact_custom_llm_endpoint(nodes):
+                return None, None, None
+            t_def = next((t for t in _tier_defs() if t.get("id") == tier_id), None)
+            r_cfg = dict(load_gateway_resilience(engine))
+            r_cfg["timeout_sec"] = max(float(r_cfg.get("timeout_sec") or 60), float(timeout_sec))
+            return nodes, t_def, r_cfg
+
+        nodes, t_def, r_cfg = await asyncio.to_thread(_load_ctx)
+        if not nodes:
+            return None
+        res = await dispatch_exact_tier_sync(
+            tier_id=tier_id,
+            base_req=payload_obj,
+            tier_def=t_def,
+            bound_nodes=nodes,
+            resilience_cfg=r_cfg,
+            has_fallback_tier=False,
+            router=_EXACT_LLM_ROUTER,
+        )
+        resp = res.get("response")
+        if resp is None:
+            raise httpx.ConnectError(str(res.get("error") or "exact upstream unreachable"))
+        try:
+            parsed = resp.json()
+        except Exception:
+            parsed = getattr(resp, "text", "")
+        return resp.status_code, parsed
+
     register_catalog_routes(
         app,
         prefix,
@@ -6677,6 +6971,7 @@ for prefix in ("", SERVICE_PATH):
         gateway_url_fn=lambda: _LITELLM,
         master_key=_LITELLM_KEY,
         default_model_fn=_default_chat_model_id,
+        exact_llm_dispatch_fn=_dispatch_workshop_exact_llm,
     )
     register_mirrors_routes(
         app,
@@ -6768,6 +7063,9 @@ for prefix in ("", SERVICE_PATH):
                     "endpoints": _node_endpoints(m, mask_keys=True),
                     "weight": int(m.get("weight") or 1),
                     "contextWindow": m.get("contextWindow", ""),
+                    "default_body": dict(m["default_body"]) if isinstance(m.get("default_body"), dict) else {},
+                    "reasoning_effort": str(m.get("reasoning_effort") or "").strip(),
+                    "thinking_mode": str(m.get("thinking_mode") or "").strip(),
                 }
                 for k, m in _pool().items()
             ],

@@ -33,6 +33,10 @@ if [ "$(id -u)" = "0" ] && [ "${1:-}" != "--as-user" ]; then
         if [ "$(stat -c '%u' "$_top_dir" 2>/dev/null || echo 0)" != "$_DSH_UID" ]; then
             chown dsh:dsh "$_top_dir" 2>/dev/null || true
         fi
+        if [ ! -d "$_top_dir" ] || ! setpriv --reuid=dsh --regid=dsh test -w "$_top_dir" 2>/dev/null; then
+            echo "[dsh-web] 错误：用户 dsh(uid=${_DSH_UID}) 对目录 ${_top_dir} 无写权限（若使用 NFS /data/users 共享挂载，请在服务端 /etc/exports 配置 no_root_squash 并确保目录属主可写）" >&2
+            exit 1
+        fi
     done
     if [ -d /home/dsh/.dsh/storages ] && [ "$(stat -c '%u' /home/dsh/.dsh/storages 2>/dev/null || echo "$_DSH_UID")" = "0" ]; then
         chown -R dsh:dsh /home/dsh/.dsh 2>/dev/null || true
@@ -165,35 +169,47 @@ PY
         1|true|TRUE|yes|YES) _ALLOW_NO_IPTABLES=1 ;;
     esac
     _IPT_BIN=""
+    _IPT_CONNTRACK_MODE=""
     for _cand_ipt in iptables iptables-legacy iptables-nft; do
-        if command -v "$_cand_ipt" >/dev/null 2>&1 && "$_cand_ipt" -w 5 -L OUTPUT -n >/dev/null 2>&1; then
-            _IPT_BIN="$_cand_ipt"
-            break
+        if ! command -v "$_cand_ipt" >/dev/null 2>&1; then
+            continue
+        fi
+        if ! "$_cand_ipt" -w 5 -L OUTPUT -n >/dev/null 2>&1; then
+            continue
+        fi
+        "$_cand_ipt" -w 5 -F DSH_IPT_PROBE 2>/dev/null || true
+        "$_cand_ipt" -w 5 -X DSH_IPT_PROBE 2>/dev/null || true
+        if "$_cand_ipt" -w 5 -N DSH_IPT_PROBE 2>/dev/null; then
+            if "$_cand_ipt" -w 5 -A DSH_IPT_PROBE -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT 2>/dev/null; then
+                _IPT_BIN="$_cand_ipt"
+                _IPT_CONNTRACK_MODE="conntrack"
+            elif "$_cand_ipt" -w 5 -A DSH_IPT_PROBE -m state --state ESTABLISHED,RELATED -j ACCEPT 2>/dev/null; then
+                _IPT_BIN="$_cand_ipt"
+                _IPT_CONNTRACK_MODE="state"
+            fi
+            "$_cand_ipt" -w 5 -F DSH_IPT_PROBE 2>/dev/null || true
+            "$_cand_ipt" -w 5 -X DSH_IPT_PROBE 2>/dev/null || true
+            if [ -n "$_IPT_BIN" ]; then
+                break
+            fi
         fi
     done
 
     if [ -z "$_IPT_BIN" ]; then
         if [ "$_ALLOW_NO_IPTABLES" = "1" ]; then
-            echo "[dsh-web] 警告：宿主机内核不可用 iptables/iptables-legacy，已按 DSH_ALLOW_NO_IPTABLES=1 降级跳过容器防火墙" >&2
+            echo "[dsh-web] 警告：宿主机内核不可用支持 xt_conntrack/xt_state 的 iptables/iptables-legacy，已按 DSH_ALLOW_NO_IPTABLES=1 降级跳过容器防火墙" >&2
         else
-            echo "[dsh-web] 错误：宿主机内核不可用 iptables/iptables-legacy，实例拒绝启动（如需在受限内核降级请显式设 DSH_ALLOW_NO_IPTABLES=1）" >&2
+            echo "[dsh-web] 错误：宿主机内核不可用支持 xt_conntrack/xt_state 的 iptables/iptables-legacy，实例拒绝启动（如需在受限内核降级请显式设 DSH_ALLOW_NO_IPTABLES=1）" >&2
             exit 1
         fi
     else
         "$_IPT_BIN" -w 5 -P OUTPUT DROP
         "$_IPT_BIN" -w 5 -A OUTPUT -o lo -j ACCEPT
-        if ! "$_IPT_BIN" -w 5 -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT 2>/dev/null; then
-            if "$_IPT_BIN" -w 5 -A OUTPUT -m state --state ESTABLISHED,RELATED -j ACCEPT 2>/dev/null; then
-                echo "[dsh-web] 警告：内核缺少 xt_conntrack，已自动回退至 xt_state 匹配 ESTABLISHED,RELATED" >&2
-            elif [ "$_ALLOW_NO_IPTABLES" = "1" ]; then
-                echo "[dsh-web] 警告：内核缺少 xt_conntrack/xt_state 模块，已按 DSH_ALLOW_NO_IPTABLES=1 降级跳过容器防火墙" >&2
-                "$_IPT_BIN" -w 5 -P OUTPUT ACCEPT 2>/dev/null || true
-                "$_IPT_BIN" -w 5 -F OUTPUT 2>/dev/null || true
-                _IPT_BIN=""
-            else
-                echo "[dsh-web] 错误：内核缺少 xt_conntrack 模块，实例拒绝启动（如需降级请显式设 DSH_ALLOW_NO_IPTABLES=1）" >&2
-                exit 1
-            fi
+        if [ "$_IPT_CONNTRACK_MODE" = "conntrack" ]; then
+            "$_IPT_BIN" -w 5 -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+        else
+            "$_IPT_BIN" -w 5 -A OUTPUT -m state --state ESTABLISHED,RELATED -j ACCEPT
+            echo "[dsh-web] 警告：内核缺少 xt_conntrack，已自动回退至 xt_state 匹配 ESTABLISHED,RELATED（引擎=${_IPT_BIN}）" >&2
         fi
     fi
 
@@ -299,9 +315,14 @@ PY
                 _wl_ipt="${_IPT_BIN}"
                 unset JUPYTERHUB_API_TOKEN
                 (
-                    _wl_raw="$(printf 'header = "Authorization: token %s"\n' "$_wl_tok" \
-                        | env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin \
-                            curl -sS -m 1.5 -K - "$_wl_url" 2>/dev/null || true)"
+                    _wl_raw=""
+                    for _wl_try in 1 2 3; do
+                        _wl_raw="$(printf 'header = "Authorization: token %s"\n' "$_wl_tok" \
+                            | env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin \
+                                curl -fsS -m 5 -K - "$_wl_url" 2>/dev/null || true)"
+                        [ -n "$_wl_raw" ] && break
+                        sleep 1
+                    done
                     unset _wl_tok _wl_url
                     if [ -n "$_wl_raw" ]; then
                         env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin IPT_BIN="$_wl_ipt" WL_RAW="$_wl_raw" python3 - <<'PY' >/dev/null 2>&1 || true
@@ -377,7 +398,7 @@ PY
             )
         fi
     fi
-    unset _WAIT_HOSTS _all_ok _CORE_TARGETS _INITIAL_RESOLVED _ACTIVE_PAIRS _POLL_TARGETS _IPT_BIN _ALLOW_NO_IPTABLES
+    unset _WAIT_HOSTS _all_ok _CORE_TARGETS _INITIAL_RESOLVED _ACTIVE_PAIRS _POLL_TARGETS _IPT_BIN _IPT_CONNTRACK_MODE _ALLOW_NO_IPTABLES
 
     if [ -d /root/.cache/ms-playwright ]; then
         chmod o+x /root /root/.cache /root/.cache/ms-playwright 2>/dev/null || true
@@ -1135,4 +1156,5 @@ printf '%s\n' "$_BOOT_TIMING_LINE" > /tmp/dsh-boot-timing.log 2>/dev/null || tru
 echo "$_BOOT_TIMING_LINE" >&2
 
 export NODE_PATH=/usr/local/lib/node_modules
+export DSH_SUPERVISE_PIDS="${DSH_PID},${SP_PID}"
 exec env -u JUPYTERHUB_API_TOKEN DSH_PROXY_HUB_TOKEN_FILE="$_PROXY_HUB_TOK_FILE" node /opt/dsh-web/front-proxy.cjs

@@ -81,14 +81,29 @@ def _load_hub_config_isolated(monkeypatch, extra_env: dict[str, str] | None = No
     fake_dockerspawner = types.ModuleType("dockerspawner")
 
     class _FakeDockerSpawner:
+        _client = None
+
         def __init__(self):
             self.client_kwargs = {}
             self.host_ip = ""
             self.use_internal_ip = True
-            self._client = None
+            self.port = 8888
+            self.container_id = "fake-cid"
+            self.container_name = "dsh-web-user"
+            self.environment = {}
+            self.extra_host_config = {}
+            self.volumes = {}
             self.state_loaded = {}
             self.start_seen_worker_urls = []
             self.log = logging.getLogger("JupyterHub")
+
+        @property
+        def client(self):
+            # 真实复刻 dockerspawner==14.0.0 的类级单例 cls._client 缓存行为
+            cls = type(self)
+            if cls._client is None:
+                cls._client = types.SimpleNamespace(base_url="unix://local-singleton")
+            return cls._client
 
         def get_state(self):
             return {}
@@ -100,11 +115,17 @@ def _load_hub_config_isolated(monkeypatch, extra_env: dict[str, str] | None = No
             self.start_seen_worker_urls.append(self.client_kwargs.get("base_url", ""))
             return ("10.0.0.1", 32300)
 
+        async def stop(self, now=False):
+            return None
+
         async def get_object(self):
             return None
 
         async def create_object(self):
             return {"Id": "fake-ctr"}
+
+        async def start_object(self):
+            return None
 
     fake_dockerspawner.DockerSpawner = _FakeDockerSpawner
 
@@ -272,32 +293,60 @@ def test_nfs_multi_worker_rebalancing_warning_logs_and_stale_saved_host(monkeypa
     # 2) alice 正在 Worker0 运行中 -> 保持运行态亲和
     assert select_fn("alice", workers, api_client_factory=_FakeApiClient, shared_storage=True) == workers[0]
 
-    # 3) bob 在 Worker0 仅残留 exited 容器 + 本地卷 -> NFS 模式下重新均衡到更空闲的 Worker2
-    assert select_fn("bob", workers, api_client_factory=_FakeApiClient, shared_storage=True) == workers[2]
+    # 3) bob 在 Worker0 仅残留 exited 容器 + 本地卷 -> NFS 模式下重新均衡到更空闲的 Worker1（carol 已在途占去 Worker2 一席）
+    assert select_fn("bob", workers, api_client_factory=_FakeApiClient, shared_storage=True) == workers[1]
 
-    # 4) IntranetSpawner.start()：即使 sqlite load_state 残留陈旧 saved_host=Worker0 且曾缓存 _client，
-    #    重新拉起已停止用户时也必须重新均衡至最空闲节点，并关闭/重置旧 _client
+    # 3b) 并发预热风暴：3 台全空 Worker 同时涌入 12 个新用户（容器尚未进入 running），必须均匀打散为 4 / 4 / 4
+    ns["_WORKER_INFLIGHT_ASSIGNMENTS"].clear()
+    for w in workers:
+        cluster_state[w]["containers"] = []
+        cluster_state[w]["info"] = {"MemTotal": 32 * 1024**3, "MemAvailable": 24 * 1024**3}
+    burst_counts: dict[str, int] = {w: 0 for w in workers}
+    for i in range(12):
+        picked = select_fn(f"burst_u{i}", workers, api_client_factory=_FakeApiClient, shared_storage=True)
+        burst_counts[picked] += 1
+    assert burst_counts == {workers[0]: 4, workers[1]: 4, workers[2]: 4}
+    # 同一用户 start -> create_object 连续二次调用复用原预留，不中途抖动切换
+    assert select_fn("burst_u0", workers, api_client_factory=_FakeApiClient, shared_storage=True) == workers[0]
+    ns["_WORKER_INFLIGHT_ASSIGNMENTS"].clear()
+
+    # 4) IntranetSpawner.start()：即使 sqlite load_state 残留陈旧 saved_host=Worker0 且基类缓存了类级 cls._client，
+    #    重新拉起已停止用户时也必须重新均衡至最空闲节点，并通过每 Worker 独立连接池返回隔离客户端（绝不关闭共享类级单例）
     closed_stale_client = []
 
-    class _StaleDockerClient:
+    class _ClassSingletonClient:
         def close(self):
             closed_stale_client.append(True)
 
+    cluster_state[workers[0]]["containers"] = [
+        {"Names": ["/dsh-web-u1"], "State": "running", "Labels": {}},
+    ]
+    cluster_state[workers[2]]["containers"] = [
+        {"Names": ["/dsh-web-u4"], "State": "running", "Labels": {}},
+    ]
     cluster_state[workers[1]]["containers"] = []  # Worker1 0 运行实例（最空闲）
-    monkeypatch.setattr(ns["_docker_sdk"], "APIClient", lambda base_url, timeout=4: _FakeApiClient(base_url))
 
+    def _pooled_api_factory(base_url, timeout=30):
+        cli = _FakeApiClient(base_url)
+        cli.base_url = base_url
+        return cli
+
+    ns["_WORKER_CLIENT_POOL"].clear()
+    monkeypatch.setattr(ns["_docker_sdk"], "APIClient", _pooled_api_factory)
+
+    spawner_cls._client = _ClassSingletonClient()
     sp = spawner_cls()
     sp.user = types.SimpleNamespace(name="dave")
     sp.load_state({"worker_docker_host": workers[0]})
     assert sp._selected_worker_url == workers[0]
-    sp._client = _StaleDockerClient()
+    assert sp.client.base_url == workers[0]
 
     asyncio.run(sp.start())
     assert sp._selected_worker_url == workers[1]
     assert sp.client_kwargs == {"base_url": workers[1]}
     assert sp.start_seen_worker_urls == [workers[1]]
-    assert closed_stale_client == [True]
-    assert sp._client is None
+    assert sp.client.base_url == workers[1]
+    assert closed_stale_client == []  # 绝不关闭/破坏类级 cls._client 单例
 
 
 def test_guardian_remote_worker_prewarm_capacity_guard(monkeypatch):
@@ -746,3 +795,702 @@ def test_dshctl_doctor_elb_tls_hub_api_url_and_worker_connectivity(tmp_path):
         assert len(elb_lines) == 7, r_elb.stdout
         assert "前置 ELB HTTPS 卸载模式" in r_elb.stdout
         assert "含尾部 /hub/api" not in r_elb.stdout
+
+
+def test_p0_1_multi_worker_client_pool_isolation_egress_gw_readonly_locate_and_llm_resilience(monkeypatch, tmp_path):
+    """P0-1 回归：3 Worker 并发 Spawner 客户端池隔离（破除 DockerSpawner 类级 cls._client 单例）、
+    egress gateway 移至 create_object 绑节点后计算、get_object/stop 只读探测零预留泄漏、
+    NFS 清理其他 Worker 残留非运行容器、单远程 Worker 自动关 use_internal_ip、start_object 404 自动建网与 Fail-Loud、
+    pids_limit=512、parse_worker_docker_hosts 权威去斜杠、LiteLLM 宕机不阻断开放网关模式登录。"""
+    import pytest
+
+    workers = [
+        "tcp://25.64.163.241:32376",
+        "tcp://25.64.163.242:32376",
+        "tcp://25.64.163.243:32376",
+    ]
+    cfg, ns = _load_hub_config_isolated(
+        monkeypatch,
+        {
+            "DSH_DOCKER_HOSTS": ",".join(w + "/" for w in workers),
+            "DSH_DOCKER_HOST": "tcp://25.64.163.240:2375",
+            "DSH_USER_DATA_ROOT": "/data/users",
+            "DSH_WORKER_CONNECT_IP": "25.64.163.241",
+            "DSH_INSTANCE_EGRESS_PROXY_URL": "http://25.64.163.240:32103",
+            "DSH_INSTANCE_PLATFORM_URL": "http://25.64.163.240:32102",
+            "DSH_INSTANCE_HUB_API_URL": "http://25.64.163.240:32101/hub/api",
+        },
+    )
+
+    # 1) parse_worker_docker_hosts 去除尾斜杠且 DSH_DOCKER_HOSTS 非空时为权威源（不混入 DSH_DOCKER_HOST）
+    assert ns["WORKER_DOCKER_HOSTS"] == workers
+    assert ns["parse_worker_docker_hosts"]("tcp://10.0.0.1:32376/, tcp://10.0.0.1:32376", "tcp://10.0.0.9:2375") == [
+        "tcp://10.0.0.1:32376"
+    ]
+    assert ns["parse_worker_docker_hosts"]("", "tcp://10.0.0.9:2375/") == ["tcp://10.0.0.9:2375"]
+
+    # 2) 默认 pids_limit=512 与 dsh-guardian 继承跨机地址及 DSH_APP_MEM_LIMIT=1536m
+    assert cfg.DockerSpawner.extra_host_config["pids_limit"] == 512
+    guardian_svc = next(s for s in cfg.JupyterHub.services if s["name"] == "dsh-guardian")
+    assert guardian_svc["environment"]["DSH_APP_MEM_LIMIT"] == "1536m"
+    assert guardian_svc["environment"]["DSH_INSTANCE_EGRESS_PROXY_URL"] == "http://25.64.163.240:32103"
+    assert guardian_svc["environment"]["DSH_INSTANCE_PLATFORM_URL"] == "http://25.64.163.240:32102"
+    assert guardian_svc["environment"]["DSH_INSTANCE_HUB_API_URL"] == "http://25.64.163.240:32101"
+
+    # 3) 3 个不同 Worker 的 Spawner 实例共享同一个类级 cls._client，但 .client 必须严格隔离为各自 Worker 的池化客户端
+    gw_by_worker = {
+        workers[0]: "172.21.0.1",
+        workers[1]: "172.22.0.1",
+        workers[2]: "172.23.0.1",
+    }
+    removed_on_worker: list[tuple[str, str]] = []
+    created_networks: list[tuple[str, str]] = []
+    connect_calls: list[tuple[str, str]] = []
+
+    worker_ctrs = {
+        workers[0]: [{"Id": "old-exited-u2", "Names": ["/dsh-web-u2"], "State": "exited", "Labels": {}}],
+        workers[1]: [],
+        workers[2]: [{"Id": "run-u3", "Names": ["/dsh-web-u3"], "State": "running", "Labels": {}}],
+    }
+
+    class _WorkerApiClient:
+        def __init__(self, base_url: str, timeout=30):
+            self.base_url = base_url
+            self.timeout = timeout
+            self.missing_egress = False
+            self.always_fail_connect = False
+
+        def containers(self, all=False, **_kw):
+            return list(worker_ctrs.get(self.base_url, []))
+
+        def volumes(self, **_kw):
+            return {"Volumes": []}
+
+        def version(self):
+            return {"Version": "24.0.9"}
+
+        def inspect_network(self, net_name):
+            return {"IPAM": {"Config": [{"Gateway": gw_by_worker[self.base_url]}]}}
+
+        def remove_container(self, cid, force=False):
+            removed_on_worker.append((self.base_url, cid))
+
+        def create_network(self, name, driver="bridge"):
+            created_networks.append((self.base_url, name))
+            self.missing_egress = False
+
+        def connect_container_to_network(self, cid, net_name):
+            connect_calls.append((self.base_url, net_name))
+            if self.always_fail_connect:
+                raise RuntimeError("network subsystem broken")
+            if self.missing_egress:
+                err = RuntimeError("404 Client Error: network not found")
+                err.status_code = 404
+                raise err
+
+        def close(self):
+            pass
+
+    ns["_WORKER_CLIENT_POOL"].clear()
+    ns["_WORKER_INFLIGHT_ASSIGNMENTS"].clear()
+    monkeypatch.setattr(ns["_docker_sdk"], "APIClient", _WorkerApiClient)
+
+    spawner_cls = ns["IntranetSpawner"]
+    # 故意在类级缓存一个指向 Worker0 的 _client 单例，复刻 dockerspawner==14.0.0 致命缺陷
+    spawner_cls._client = _WorkerApiClient(workers[0])
+
+    sps = []
+    for idx, w_url in enumerate(workers):
+        sp = spawner_cls()
+        sp.user = types.SimpleNamespace(name=f"u{idx + 1}")
+        sp.container_name = f"dsh-web-u{idx + 1}"
+        sp._bind_worker_url(w_url)
+        sps.append(sp)
+
+    # 3 个 Spawner 各自返回对应 Worker 的池化客户端，绝不互相覆盖或回落到类级 cls._client
+    assert [sp.client.base_url for sp in sps] == workers
+    assert sps[0].client is not sps[1].client
+    assert sps[1].client is not sps[2].client
+    # 多 Worker 模式下严禁套用 DSH_WORKER_CONNECT_IP 导致跨机串台
+    assert all(sp.use_internal_ip is False and sp.host_ip == "0.0.0.0" for sp in sps)
+
+    # 4) create_object() 必须在目标 Worker 绑定后计算 DSH_EGRESS_GATEWAY，并清理其他 Worker 上同用户的非运行态残留容器
+    asyncio.run(sps[1].create_object())
+    assert sps[1].environment["DSH_EGRESS_GATEWAY"] == "172.22.0.1"
+    assert (workers[0], "old-exited-u2") in removed_on_worker
+
+    # 5) get_object() / stop() 只读定位既有容器，绝不写入 _WORKER_INFLIGHT_ASSIGNMENTS
+    ns["_WORKER_INFLIGHT_ASSIGNMENTS"].clear()
+    sp_poll = spawner_cls()
+    sp_poll.user = types.SimpleNamespace(name="ghost_user")
+    assert asyncio.run(sp_poll.get_object()) is None
+    assert "ghost_user" not in ns["_WORKER_INFLIGHT_ASSIGNMENTS"]
+
+    sp_stop = spawner_cls()
+    sp_stop.user = types.SimpleNamespace(name="u3")
+    asyncio.run(sp_stop.stop())
+    assert sp_stop._selected_worker_url == workers[2]
+    assert "u3" not in ns["_WORKER_INFLIGHT_ASSIGNMENTS"]
+
+    # 6) start_object()：404 自动创建 dsh-web-egress 并重连；持久错误 Fail-Loud 抛出
+    sps[1].client.missing_egress = True
+    asyncio.run(sps[1].start_object())
+    assert (workers[1], "dsh-web-egress") in created_networks
+
+    sps[1].client.always_fail_connect = True
+    with pytest.raises(RuntimeError, match="network subsystem broken"):
+        asyncio.run(sps[1].start_object())
+    sps[1].client.always_fail_connect = False
+
+    # 7) 单台远程 TCP Worker（len == 1）同样自动关闭 use_internal_ip 并置 host_ip="0.0.0.0"
+    cfg_single, ns_single = _load_hub_config_isolated(
+        monkeypatch,
+        {
+            "DSH_DOCKER_HOSTS": "tcp://25.64.163.241:32376",
+            "DSH_DOCKER_HOST": "",
+            "DSH_WORKER_CONNECT_IP": "",
+        },
+    )
+    assert cfg_single.DockerSpawner.use_internal_ip is False
+    assert cfg_single.DockerSpawner.host_ip == "0.0.0.0"
+    sp_single = ns_single["IntranetSpawner"]()
+    sp_single._bind_worker_url("tcp://25.64.163.241:32376")
+    assert sp_single.use_internal_ip is False and sp_single.host_ip == "0.0.0.0"
+
+    # 8) _issue_llm_key 发起 30s HTTP 时绝不持有 _KEYS_LOCK；_llm_pre_spawn_hook 在开放网关模式下 LiteLLM 宕机降级占位密钥不阻断登录
+    ns["_KEYS_PATH"] = str(tmp_path / "llm-keys.json")
+    lock_held_during_http = []
+
+    class _FakeKeyResp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            return b'{"key":"sk-virtual-alice"}'
+
+    def _check_unlock_urlopen(req, timeout=30):
+        lock_held_during_http.append(ns["_KEYS_LOCK"].locked())
+        return _FakeKeyResp()
+
+    monkeypatch.setattr("urllib.request.urlopen", _check_unlock_urlopen)
+    assert ns["_issue_llm_key"]("alice_lock_test") == "sk-virtual-alice"
+    assert lock_held_during_http == [False]
+
+    monkeypatch.setattr(
+        "urllib.request.urlopen",
+        lambda *a, **kw: (_ for _ in ()).throw(OSError("litellm-down")),
+    )
+    sp_hook = spawner_cls()
+    sp_hook.user = types.SimpleNamespace(name="hook_user")
+    sp_hook.environment = {}
+    asyncio.run(ns["_llm_pre_spawn_hook"](sp_hook))
+    assert sp_hook.environment["DSH_MODEL_API_KEY"] == "dsh-open-gateway-managed"
+    assert "DSH_EGRESS_GATEWAY" not in sp_hook.environment
+
+
+def test_p0_2_egress_proxy_unconditional_ssrf_denylist(monkeypatch):
+    """P0-2 回归：即使处于 open 模式，egress-proxy 仍无条件拦截集群控制端口 (:32376 / 32101-32499)、
+    核心内部服务名 (hub/platform/mock-isc 等) 及集群节点 IP/CIDR，同时保留合法业务服务与公网放行。"""
+    monkeypatch.setenv("DSH_DOCKER_HOSTS", "tcp://25.64.163.241:32376,tcp://25.64.163.242:32376")
+    monkeypatch.setenv("DSH_DOC_SERVICE_URLS", "http://25.64.163.244:32110")
+    monkeypatch.setenv("DSH_INSTANCE_HUB_API_URL", "http://25.64.163.240:32101")
+    monkeypatch.setenv("DSH_INSTANCE_PLATFORM_URL", "http://25.64.163.240:32102")
+    monkeypatch.setenv("DSH_EGRESS_DENY_HOSTS", "10.99.0.0/24")
+
+    spec = importlib.util.spec_from_file_location("egress_proxy_ssrf_test", DEPLOY_DIR / "egress-proxy" / "proxy.py")
+    assert spec and spec.loader
+    proxy_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(proxy_mod)
+
+    proxy_mod._policy_cache["fetched_at"] = 1e18
+    proxy_mod._policy_cache["mode"] = "open"
+    proxy_mod._policy_cache["rules"] = []
+    proxy_mod._policy_cache["public_hosts"] = set()
+
+    dns_map = {
+        "25.64.163.241": "25.64.163.241",
+        "25.64.163.240": "25.64.163.240",
+        "25.64.163.244": "25.64.163.244",
+        "rebind-worker.evil": "25.64.163.241",
+        "cidr-hit.evil": "10.99.0.42",
+        "hub": "172.18.0.5",
+        "platform": "172.18.0.6",
+        "mock-isc": "172.18.0.7",
+        "supervision": "172.18.0.99",
+        "www.example.com": "93.184.216.34",
+    }
+
+    async def _fake_getaddrinfo(host, port, **_kw):
+        ip = dns_map.get(host, "93.184.216.34")
+        return [(2, 1, 6, "", (ip, port))]
+
+    async def _run():
+        loop = asyncio.get_running_loop()
+        orig = loop.getaddrinfo
+        loop.getaddrinfo = _fake_getaddrinfo
+        try:
+            checks = {
+                "worker_docker_rce": await proxy_mod.check_destination("25.64.163.241", 32376),
+                "worker_any_port": await proxy_mod.check_destination("25.64.163.241", 80),
+                "doc_node": await proxy_mod.check_destination("25.64.163.244", 80),
+                "core_hub_port": await proxy_mod.check_destination("25.64.163.240", 32101),
+                "hub_guardian": await proxy_mod.check_destination("hub", 8091),
+                "platform_svc": await proxy_mod.check_destination("platform", 8000),
+                "mock_isc_svc": await proxy_mod.check_destination("mock-isc", 9100),
+                "dns_rebind_worker": await proxy_mod.check_destination("rebind-worker.evil", 443),
+                "cidr_deny": await proxy_mod.check_destination("cidr-hit.evil", 443),
+                "port_range_block": await proxy_mod.check_destination("www.example.com", 32305),
+                "docker_2375": await proxy_mod.check_destination("www.example.com", 2375),
+                "biz_scenario_svc": await proxy_mod.check_destination("supervision", 8000),
+                "public_https": await proxy_mod.check_destination("www.example.com", 443),
+            }
+            return checks
+        finally:
+            loop.getaddrinfo = orig
+
+    res = asyncio.run(_run())
+    for blocked_k in (
+        "worker_docker_rce",
+        "worker_any_port",
+        "doc_node",
+        "core_hub_port",
+        "hub_guardian",
+        "platform_svc",
+        "mock_isc_svc",
+        "dns_rebind_worker",
+        "cidr_deny",
+        "port_range_block",
+        "docker_2375",
+    ):
+        assert res[blocked_k][0] is False, f"{blocked_k} 必须被硬拦截，实际: {res[blocked_k]}"
+    assert res["biz_scenario_svc"][0] is True
+    assert res["public_https"][0] is True
+
+
+def test_p0_3_p0_7_p2_7_instance_runtime_supervision_iptables_probe_and_nfs_cursor(tmp_path):
+    """P0-3/P1-3/P0-7/P0-8/P2-7 回归：front-proxy 子进程监护与 WS 错误防崩溃、audit-watch NFS 游标路径、start.sh DSH_IPT_PROBE 探测。"""
+    # 1) audit-watch.mjs 默认游标随 DSH_PERSIST_STATE_DIR 落入共享状态目录
+    audit_src = (DEPLOY_DIR / "instance" / "audit-watch.mjs").read_text(encoding="utf-8")
+    assert "process.env.DSH_PERSIST_STATE_DIR || '/home/dsh/.dsh'" in audit_src
+    assert "'.audit-cursor.json'" in audit_src
+
+    # 2) front-proxy.cjs 监护 DSH_SUPERVISE_PIDS 并在 ESRCH 时触发自愈退出 + WS upgrade 容错
+    fp_path = DEPLOY_DIR / "instance" / "front-proxy.cjs"
+    fp_src = fp_path.read_text(encoding="utf-8")
+    assert 'socket.on("error"' in fp_src
+    assert "socket.destroyed || !socket.writable" in fp_src
+    assert 'typeof res.destroy === "function"' in fp_src
+
+    node_check = subprocess.run(
+        [
+            "node",
+            "-e",
+            f"""
+const assert = require('node:assert/strict');
+const fp = require({json.dumps(str(fp_path))});
+assert.deepEqual(fp.parseSupervisedPids('123, 456, bad, 1'), [123, 456]);
+let deadPid = null;
+const timer = fp.startSupervisedPidMonitor('1001,1002', {{
+  intervalMs: 200,
+  checkPid(pid) {{
+    if (pid === 1002) {{
+      const err = new Error('ESRCH');
+      err.code = 'ESRCH';
+      throw err;
+    }}
+  }},
+  onDead(pid) {{ deadPid = pid; }},
+}});
+setTimeout(() => {{
+  clearInterval(timer);
+  assert.equal(deadPid, 1002);
+  console.log('OK');
+}}, 350);
+""",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert node_check.returncode == 0, f"STDOUT:{node_check.stdout}\nSTDERR:{node_check.stderr}"
+    assert "OK" in node_check.stdout
+
+    # 3) start.sh 真实执行 DSH_IPT_PROBE 候选探测片段：当 iptables(nft) 缺 conntrack/state 而 iptables-legacy 支持时，
+    #    必须回退到 iptables-legacy 且在回退前绝不触碰 OUTPUT 链策略！
+    start_sh = (DEPLOY_DIR / "instance" / "start.sh").read_text(encoding="utf-8")
+    assert 'export DSH_SUPERVISE_PIDS="${DSH_PID},${SP_PID}"' in start_sh
+    assert 'setpriv --reuid=dsh --regid=dsh test -w "$_top_dir"' in start_sh
+    assert "no_root_squash" in start_sh
+    assert "curl -fsS -m 5" in start_sh
+    assert "for _wl_try in 1 2 3;" in start_sh
+
+    probe_start = start_sh.index('\n    _IPT_BIN=""')
+    probe_end = start_sh.index('\n    if [ -n "$_IPT_BIN" ]; then', probe_start)
+    probe_snippet = start_sh[probe_start:probe_end]
+
+    fake_bin = tmp_path / "ipt_bin"
+    fake_bin.mkdir()
+    ipt_log = tmp_path / "ipt.log"
+    (fake_bin / "iptables").write_text(
+        f"#!/usr/bin/env bash\n"
+        f'echo "iptables $*" >> "{ipt_log}"\n'
+        f'case "$*" in\n'
+        f'  *"-m conntrack"*|*"-m state"*) exit 1 ;;\n'
+        f'  *) exit 0 ;;\n'
+        f'esac\n',
+        encoding="utf-8",
+    )
+    (fake_bin / "iptables-legacy").write_text(
+        f"#!/usr/bin/env bash\n"
+        f'echo "iptables-legacy $*" >> "{ipt_log}"\n'
+        f'exit 0\n',
+        encoding="utf-8",
+    )
+    for b in fake_bin.iterdir():
+        b.chmod(0o755)
+
+    r_ipt = subprocess.run(
+        [
+            "bash",
+            "-c",
+            f"set -euo pipefail\n_ALLOW_NO_IPTABLES=0\n{probe_snippet}\necho SELECTED=$_IPT_BIN MODE=$_IPT_CONNTRACK_MODE\n",
+        ],
+        env={**os.environ, "PATH": f"{fake_bin}:{os.environ.get('PATH', '')}"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert r_ipt.returncode == 0, f"STDOUT:{r_ipt.stdout}\nSTDERR:{r_ipt.stderr}"
+    assert "SELECTED=iptables-legacy MODE=conntrack" in r_ipt.stdout
+    log_lines = ipt_log.read_text(encoding="utf-8").splitlines()
+    assert not any(ln.startswith("iptables ") and "-P OUTPUT DROP" in ln for ln in log_lines)
+    assert any(ln.startswith("iptables-legacy ") and "-P OUTPUT DROP" in ln for ln in log_lines)
+
+
+def test_p0_6_p1_1_guardian_running_preference_run_task_env_stats_cache_and_reconfigure_rollback(monkeypatch):
+    """P0-6/P1-1/P1-5/P2-4 回归：guardian 优先定位运行态容器、run-task 继承目标容器跨机代理与 NO_PROXY、
+    /stats 单飞缓存与远程 Worker 内存聚合、_reconfigure_app_with_client 改名 _bak 与失败自动回滚、DSH_EXTRA_FONTS_DIR 挂载。"""
+    g_mod = _load_guardian_isolated(monkeypatch, "_test_guardian_audit_fixes")
+    monkeypatch.setenv("DSH_DOCKER_HOSTS", "tcp://10.185.1.21:32376,tcp://10.185.1.22:32376")
+    monkeypatch.setenv("DSH_EXTRA_FONTS_DIR", "/nonexistent/host/data/fonts")
+
+    # 1) _find_instance_container 跨 Worker 优先返回 Running=True 容器，跳过旧 Exited 容器
+    closed = []
+
+    class _FindCli:
+        def __init__(self, label, running):
+            self.label = label
+            self._running = running
+            self.containers = types.SimpleNamespace(get=self._get)
+
+        def _get(self, cname):
+            return types.SimpleNamespace(
+                name=cname,
+                status="running" if self._running else "exited",
+                client=self,
+                attrs={
+                    "State": {"Running": self._running},
+                    "Config": {
+                        "Env": [
+                            "DSH_EGRESS_PROXY_URL=http://10.185.1.10:32103",
+                            "DSH_PLATFORM_URL=http://10.185.1.10:32102",
+                            "JUPYTERHUB_API_URL=http://10.185.1.10:32101/hub/api",
+                        ]
+                    },
+                },
+                exec_run=lambda cmd, **kw: types.SimpleNamespace(exit_code=0, output=b"ok"),
+            )
+
+        def close(self):
+            closed.append(self.label)
+
+    monkeypatch.setattr(
+        g_mod,
+        "_worker_docker_clients",
+        lambda **_kw: [("w1-stale", _FindCli("w1-stale", False)), ("w2-live", _FindCli("w2-live", True))],
+    )
+    node, ctr = g_mod._find_instance_container("dsh-web-alice")
+    assert node == "w2-live" and ctr.status == "running"
+    assert closed == ["w1-stale"]
+
+    # 2) /instances/run-task 继承目标容器自身的跨机 DSH_EGRESS_PROXY_URL / DSH_PLATFORM_URL 并将核心 IP 写入 NO_PROXY
+    captured_exec = []
+
+    class _ExecCtr:
+        name = "dsh-web-alice"
+        status = "running"
+        client = None
+        attrs = {
+            "State": {"Running": True},
+            "Config": {
+                "Env": [
+                    "DSH_EGRESS_PROXY_URL=http://10.185.1.10:32103",
+                    "DSH_PLATFORM_URL=http://10.185.1.10:32102",
+                    "JUPYTERHUB_API_URL=http://10.185.1.10:32101/hub/api",
+                ]
+            },
+        }
+
+        def exec_run(self, cmd, **kw):
+            captured_exec.append(kw)
+            return types.SimpleNamespace(exit_code=0, output=b"done")
+
+    monkeypatch.setattr(g_mod, "_find_instance_container", lambda _cname: ("w2-live", _ExecCtr()))
+    h = g_mod.Handler.__new__(g_mod.Handler)
+    st_code, _ = h._run_instance_task({"username": "alice", "prompt": "巡检", "wait": False})
+    assert st_code == 200
+    env_sent = captured_exec[-1]["environment"]
+    assert env_sent["HTTP_PROXY"] == "http://10.185.1.10:32103"
+    assert env_sent["DSH_PLATFORM_URL"] == "http://10.185.1.10:32102"
+    assert "10.185.1.10" in env_sent["NO_PROXY"]
+
+    # 3) /stats 单飞 8s TTL 缓存 + 远程 Worker 内存总量聚合（不报 CCE01 /proc/meminfo）
+    g_mod._STATS_CACHE_STATE.update({"ts": 0.0, "data": None, "inflight": None})
+    stats_calls = {"n": 0}
+
+    class _StatsCli:
+        def __init__(self, label, mem_gb):
+            self.label = label
+            self._mem = mem_gb * (1024**3)
+            self.containers = types.SimpleNamespace(list=lambda: [])
+
+        def info(self):
+            return {"MemTotal": self._mem}
+
+        def close(self):
+            pass
+
+    def _stats_clients(**_kw):
+        stats_calls["n"] += 1
+        return [("w1", _StatsCli("w1", 32)), ("w2", _StatsCli("w2", 32))]
+
+    monkeypatch.setattr(g_mod, "_worker_docker_clients", _stats_clients)
+    monkeypatch.setenv("DSH_STATS_CACHE_TTL_SEC", "8")
+    s1 = h._stats()
+    s2 = h._stats()
+    assert stats_calls["n"] == 1
+    assert s1["host_memory"]["scope"] == "workers"
+    assert s1["host_memory"]["total_mb"] == 65536.0
+    assert s2["host_memory"]["total_mb"] == 65536.0
+
+    # 4) _reconfigure_app_with_client：创建前 rename 旧容器为 _bak，失败自动回滚旧容器名并重新拉起，且挂载 DSH_EXTRA_FONTS_DIR
+    actions = []
+    seen_volumes = []
+
+    class _OldAppCtr:
+        name = "dsh-app-demo"
+        labels = {"dsh.managed_app": "demo", "dsh.version": "1.0.0", "dsh.host_port": "32210"}
+        attrs = {"Config": {"Image": "dsh-app-demo:1.0.0", "Env": []}, "HostConfig": {"PortBindings": {"8000/tcp": [{"HostPort": "32210"}]}}}
+        image = types.SimpleNamespace(tags=["dsh-app-demo:1.0.0"])
+
+        def stop(self, timeout=10):
+            actions.append("stop")
+
+        def rename(self, new_name):
+            actions.append(f"rename:{new_name}")
+
+        def start(self):
+            actions.append("start")
+
+        def remove(self, force=False):
+            actions.append("remove")
+
+    old_ctr = _OldAppCtr()
+
+    class _FailRunContainers:
+        def get(self, name):
+            if name == "dsh-app-demo":
+                return old_ctr
+            raise KeyError(name)
+
+        def run(self, image, **kw):
+            seen_volumes.append(kw.get("volumes") or {})
+            raise RuntimeError("boom on new container")
+
+    fake_cli = types.SimpleNamespace(containers=_FailRunContainers())
+    rc_code, rc_body = h._reconfigure_app_with_client(fake_cli, "demo", {"env": {"FOO": "bar"}})
+    assert rc_code == 500 and "回滚" in rc_body["error"]
+    assert actions == ["stop", "rename:dsh-app-demo_bak", "rename:dsh-app-demo", "start"]
+    assert "/nonexistent/host/data/fonts" in seen_volumes[-1]
+
+
+def test_p1_4_p2_3_p1_15_isc_auth_xff_cookie_path_and_spawn_pending_stop_loop(monkeypatch):
+    """P1-4/P2-3/P1-15 回归：isc_auth 剥离最左 X-Forwarded-For 且单 IP 阈值 >= 60、OAuth state Cookie 按 hub.base_url 清理、spawn_pending 遇到 401/403/404 停止死循环。"""
+    spec = importlib.util.spec_from_file_location("_isc_auth_audit_fix", HUB_DIR / "isc_auth.py")
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    # 1) _extract_client_ip 优先取 X-Forwarded-For 最左 IP
+    h_xff = types.SimpleNamespace(
+        request=types.SimpleNamespace(
+            remote_ip="10.0.0.1",
+            headers={"X-Forwarded-For": "25.64.10.88, 10.0.0.1"},
+        )
+    )
+    assert mod._extract_client_ip(h_xff) == "25.64.10.88"
+
+    # 2) 单 IP 限流阈值提升至 max(60, max_failures * 12)：同一 ELB IP 下 15 名不同员工输错密码绝不触发全员 429
+    limiter = mod._DirectLoginRateLimiter(max_failures=5, window_seconds=300)
+    for i in range(15):
+        limiter.record_failure(f"user_{i}", "10.0.0.1")
+    assert limiter.is_blocked("fresh_user", "10.0.0.1") is False
+    for i in range(45):
+        limiter.record_failure(f"more_user_{i}", "10.0.0.1")
+    assert limiter.is_blocked("fresh_user", "10.0.0.1") is True
+
+    # 3) check_state 清空最后一个 state 时携带 path=self.hub.base_url
+    cleared_calls = []
+
+    class _Cb(mod.IscCallbackHandler):
+        def __init__(self):
+            self.hub = types.SimpleNamespace(base_url="/hub/")
+            self.log = logging.getLogger("test")
+            self._cookie = mod._serialize_state({"state_id": "s1", "states": {"s1": {"state_id": "s1", "next_url": "/"}}})
+
+        def get_secure_cookie(self, name):
+            return self._cookie.encode("utf-8")
+
+        def get_argument(self, name, default=""):
+            return "s1" if name == "state" else default
+
+        def clear_cookie(self, name, **kw):
+            cleared_calls.append((name, kw))
+
+    cb = _Cb()
+    cb.check_state()
+    assert cleared_calls == [(mod.STATE_COOKIE_NAME, {"path": "/hub/"})]
+
+    # 4) spawn_pending.html 在 401/403 跳转 /hub/login、404 跳转 /hub/home 并限制最大连续重试次数
+    sp_html = (HUB_DIR / "templates" / "spawn_pending.html").read_text(encoding="utf-8")
+    assert "maxConsecutiveRetries" in sp_html
+    assert "r.status === 401 || r.status === 403" in sp_html
+    assert "window.location.replace('/hub/login')" in sp_html
+    assert "r.status === 404" in sp_html
+    assert "window.location.replace('/hub/home')" in sp_html
+
+
+def test_p0_4_p0_5_p0_9_packaging_installers_dshctl_and_ci_workflow(tmp_path):
+    """P0-4/P0-5/P0-8/P0-9/P1-9/P2-1/P2-5 回归：build-offline 跳过 build.mjs/剔除 doc-service 依赖与 dev-mock profile、
+    dshctl doctor 端口 32104 与无 build 自动省 --build、install* 无 1.1.1.1 与 ENVIRON awk、install-worker 保留 ExecStart 与 NFS root_squash 强检、CI fetch-depth: 0。"""
+    import tarfile
+    import yaml
+
+    # 1) dshctl.sh doctor 使用正确变量名 DSH_PUBLIC_PORT / DSH_PLATFORM_PORT / DSH_LLM_GATEWAY_PORT=32104，且无 build: 自动省 --build
+    dshctl_src = (DEPLOY_DIR / "dshctl.sh").read_text(encoding="utf-8")
+    assert 'cfg("DSH_PUBLIC_PORT"' in dshctl_src
+    assert 'cfg("DSH_PLATFORM_PORT"' in dshctl_src
+    assert 'cfg("DSH_LLM_GATEWAY_PORT"' in dshctl_src and '"32104"' in dshctl_src
+    assert 'cfg("DSH_PLATFORM_BIND"' in dshctl_src
+    assert 'cfg("DSH_LLM_GATEWAY_BIND"' in dshctl_src
+    assert "grep -qE '^[[:space:]]+build:'" in dshctl_src
+
+    # 2) build-offline.sh：SKIP_BUILD=1 跳过 node build.mjs；control/core 剥离 single-host-deps.yml 中 doc-service 并给 mock-isc 加 dev-mock profile
+    fake_bin = tmp_path / "pack_bin"
+    fake_bin.mkdir()
+    node_called = tmp_path / "node-called"
+    (fake_bin / "node").write_text(f"#!/usr/bin/env bash\necho called > '{node_called}'\nexit 99\n", encoding="utf-8")
+    (fake_bin / "docker").write_text(
+        "#!/usr/bin/env bash\n"
+        'if [ "${1:-}" = "save" ]; then printf "FAKE_TAR"; exit 0; fi\n'
+        "exit 0\n",
+        encoding="utf-8",
+    )
+    for b in fake_bin.iterdir():
+        b.chmod(0o755)
+
+    out_dir = tmp_path / "dist"
+    r_pack = subprocess.run(
+        ["bash", str(DEPLOY_DIR / "build-offline.sh"), "--role=core", "--skip-build", "--version=9.9.9", f"--out-dir={out_dir}"],
+        env={**os.environ, "PATH": f"{fake_bin}:{os.environ.get('PATH', '')}", "PY_BIN": sys.executable},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert r_pack.returncode == 0, f"STDOUT:{r_pack.stdout}\nSTDERR:{r_pack.stderr}"
+    assert not node_called.exists(), "SKIP_BUILD=1 时不得调用 node build.mjs"
+    core_tar = out_dir / "dsh-web-offline-core-9.9.9-amd64.tar"
+    with tarfile.open(core_tar, "r") as tf:
+        core_comp = yaml.safe_load(tf.extractfile("dsh-web-offline-core-9.9.9-amd64/deploy/stacks/04-core/compose.yml").read().decode("utf-8"))
+        deps_comp = yaml.safe_load(tf.extractfile("dsh-web-offline-core-9.9.9-amd64/deploy/stacks/single-host-deps.yml").read().decode("utf-8"))
+    assert core_comp["services"]["mock-isc"]["profiles"] == ["dev-mock"]
+    assert core_comp["services"]["doc-service"]["profiles"] == ["local-doc"]
+    assert "doc-service" not in (deps_comp["services"]["platform"].get("depends_on") or {})
+
+    # 3) install.sh / install-doc.sh / install-worker.sh 零 1.1.1.1 公网探测，使用 ENVIRON awk 与 mkdir -m 0755
+    for rel in ("offline/install.sh", "offline/install-doc.sh", "offline/install-worker.sh"):
+        src = (DEPLOY_DIR / rel).read_text(encoding="utf-8")
+        assert "1.1.1.1" not in src, f"{rel} 仍残留 1.1.1.1 探测"
+        assert "ip -4 -o addr" in src
+    assert 'mkdir -m 0755 -p "${FINAL_FONTS}"' in (DEPLOY_DIR / "offline/install-doc.sh").read_text(encoding="utf-8")
+    assert 'ENVIRON["_DSH_KV_V"]' in (DEPLOY_DIR / "offline/install.sh").read_text(encoding="utf-8")
+    assert 'ENVIRON["_DSH_KV_V"]' in (DEPLOY_DIR / "offline/install-doc.sh").read_text(encoding="utf-8")
+
+    # 4) install-worker.sh：保留 docker.service 既有 ExecStart 参数、daemon.json 已有 hosts 时无 -H 冲突、NFS root_squash 失败硬终止
+    wk_bin = tmp_path / "wk_bin"
+    wk_bin.mkdir()
+    (wk_bin / "docker").write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+    (wk_bin / "chown").write_text("#!/usr/bin/env bash\nexit 1\n", encoding="utf-8")
+    for b in wk_bin.iterdir():
+        b.chmod(0o755)
+
+    fake_users = tmp_path / "nfs_users"
+    fake_users.mkdir()
+    r_squash = subprocess.run(
+        ["bash", str(DEPLOY_DIR / "offline/install-worker.sh")],
+        env={
+            **os.environ,
+            "PATH": f"{wk_bin}:{os.environ.get('PATH', '')}",
+            "SKIP_LOAD": "1",
+            "USERS_DIR": str(fake_users),
+            "FORCE_NFS_CHOWN_PROBE": "1",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert r_squash.returncode != 0
+    assert "no_root_squash" in r_squash.stderr
+
+    # 保留 docker.service --containerd 参数 & daemon.json 已含 hosts 时写入 daemon.json 且 drop-in 不含 -H
+    unit_file = tmp_path / "docker.service"
+    unit_file.write_text("[Service]\nExecStart=/usr/bin/dockerd -H fd:// --containerd=/run/containerd/containerd.sock\n", encoding="utf-8")
+    djson = tmp_path / "daemon.json"
+    djson.write_text('{"hosts": ["unix:///var/run/docker.sock"]}\n', encoding="utf-8")
+    dropin = tmp_path / "dropin"
+    r_dh = subprocess.run(
+        ["bash", str(DEPLOY_DIR / "offline/install-worker.sh")],
+        env={
+            **os.environ,
+            "PATH": f"{wk_bin}:{os.environ.get('PATH', '')}",
+            "SKIP_LOAD": "1",
+            "SKIP_SYSTEMCTL": "1",
+            "USERS_DIR": str(tmp_path / "absent_users"),
+            "CONFIGURE_DAEMON": "1",
+            "NODE_IP": "25.64.163.241",
+            "DOCKER_DAEMON_JSON": str(djson),
+            "DOCKER_SYSTEMD_DROPIN_DIR": str(dropin),
+            "DOCKER_SERVICE_UNIT_FILE": str(unit_file),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert r_dh.returncode == 0, f"STDOUT:{r_dh.stdout}\nSTDERR:{r_dh.stderr}"
+    merged = json.loads(djson.read_text(encoding="utf-8"))
+    assert "tcp://25.64.163.241:32376" in merged["hosts"]
+    dropin_txt = (dropin / "dsh-worker.conf").read_text(encoding="utf-8")
+    assert "--containerd=/run/containerd/containerd.sock" in dropin_txt
+    assert "-H" not in dropin_txt
+
+    # 5) offline-packages.yml：fetch-depth: 0、deploy/fonts/ 触发 doc+worker+core、plugins/ui-kit/non-04-core 触发 need_control
+    wf_raw = (REPO_ROOT / ".github/workflows/offline-packages.yml").read_text(encoding="utf-8")
+    wf = yaml.safe_load(wf_raw)
+    checkout_step = wf["jobs"]["build-offline-bundles"]["steps"][0]
+    assert checkout_step["with"]["fetch-depth"] == 0
+    assert 'f.startswith("deploy/fonts/")' in wf_raw
+    assert 'deploy/instance/community-bundles.py' in wf_raw
+    assert 'deploy/stacks/04-core/' in wf_raw

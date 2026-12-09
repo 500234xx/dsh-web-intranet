@@ -386,23 +386,28 @@ def register_foundation(
     def _json_error(status, message):
         return JSONResponse({"error": message}, status_code=status)
 
+    def _extract_service_token(request) -> str:
+        auth = str(request.headers.get("authorization") or "").strip()
+        low = auth.lower()
+        if low.startswith("token "):
+            return auth.split(None, 1)[1].strip()
+        if low.startswith("bearer "):
+            return auth.split(None, 1)[1].strip()
+        return ""
+
     def _service(request) -> bool:
-        auth = request.headers.get("authorization", "")
-        if not auth.lower().startswith("token "):
-            return False
-        token = auth.split(None, 1)[1].strip()
+        token = _extract_service_token(request)
         if not token or not service_token:
             return False
         return secrets.compare_digest(token, service_token)
 
     def _any_service(request) -> bool:
-        """平台自身令牌或已注册场景服务令牌（platform_services）均放行。"""
+        """平台自身令牌或已注册场景服务令牌（platform_services）均放行，兼容 token 与 Bearer 两种标准头。"""
         if _service(request):
             return True
-        auth = request.headers.get("authorization", "")
-        if not auth.lower().startswith("token "):
+        token = _extract_service_token(request)
+        if not token:
             return False
-        token = auth.split(None, 1)[1].strip()
         return bool(services.verify_token(token))
 
     def foundation_me(request: Request):
@@ -2025,28 +2030,33 @@ def register_foundation(
             for u in target_users:
                 catalog.set_user_grants(actor, u, clean_grant_items, mode=grant_mode)
 
-        stopped_users: list[str] = []
-        ensured_users: list[str] = []
-        warnings: list[str] = []
-        for u in target_users:
-            _evict(u, warnings=warnings)
-            is_dis = UserStatusStore(engine).is_disabled(u)
-            is_ok = (not is_dis) and access_policy.is_platform_access_allowed(u)
-            if not is_ok:
-                kick_res = stop_and_kick_hub_user(u, service_token=service_token)
-                warnings.extend(kick_res["warnings"])
-                if kick_res["kicked"]:
-                    stopped_users.append(u)
-            else:
-                ensured_users.append(u)
-        if ensured_users:
-            unreach = _ensure_hub_users(ensured_users)
-            if unreach > 0:
-                msg = f"Hub 用户建档通信失败（{unreach} 名用户未就位）"
-                logger.warning(msg)
-                warnings.append(msg)
+        def _sync_batch_hub_state() -> tuple[list[str], list[str], list[str]]:
+            _stopped: list[str] = []
+            _ensured: list[str] = []
+            _warns: list[str] = []
+            for u in target_users:
+                _evict(u, warnings=_warns)
+                is_dis = UserStatusStore(engine).is_disabled(u)
+                is_ok = (not is_dis) and access_policy.is_platform_access_allowed(u)
+                if not is_ok:
+                    kick_res = stop_and_kick_hub_user(u, service_token=service_token)
+                    _warns.extend(kick_res["warnings"])
+                    if kick_res["kicked"]:
+                        _stopped.append(u)
+                else:
+                    _ensured.append(u)
+            if _ensured:
+                unreach = _ensure_hub_users(_ensured)
+                if unreach > 0:
+                    msg = f"Hub 用户建档通信失败（{unreach} 名用户未就位）"
+                    logger.warning(msg)
+                    _warns.append(msg)
+            if has_policy_change:
+                _evict(warnings=_warns)
+            return _stopped, _ensured, _warns
+
+        stopped_users, ensured_users, warnings = await asyncio.to_thread(_sync_batch_hub_state)
         if has_policy_change:
-            _evict(warnings=warnings)
             if callable(on_access_policy_change):
                 try:
                     extra_stopped = await asyncio.to_thread(on_access_policy_change)
@@ -2267,25 +2277,29 @@ def register_foundation(
                 "preview": preview_rows,
             }
 
-        for uname, eff_allowed in access_ops:
-            access_policy.set_user_access_batch(actor, [uname], eff_allowed, note="excel_import")
-        if catalog is not None:
-            for uname, g_action, next_grants in grant_ops:
-                catalog.set_user_grants(actor, uname, [] if g_action == "clear" else next_grants, mode="replace")
-        if sync_batch:
-            idp_sync.apply("syncUser", sync_batch)
+        def _persist_and_sync_excel() -> list[str]:
+            for uname, eff_allowed in access_ops:
+                access_policy.set_user_access_batch(actor, [uname], eff_allowed, note="excel_import")
+            if catalog is not None:
+                for uname, g_action, next_grants in grant_ops:
+                    catalog.set_user_grants(actor, uname, [] if g_action == "clear" else next_grants, mode="replace")
+            if sync_batch:
+                idp_sync.apply("syncUser", sync_batch)
 
-        warnings: list[str] = []
-        if allowed_to_ensure:
-            unreach = _ensure_hub_users(allowed_to_ensure)
-            if unreach > 0:
-                msg = f"Hub 用户建档通信失败（{unreach} 名用户未就位）"
-                logger.warning(msg)
-                warnings.append(msg)
-        for ku in revoked_to_kick:
-            kick_res = stop_and_kick_hub_user(ku, service_token=service_token)
-            warnings.extend(kick_res["warnings"])
-        _evict(warnings=warnings)
+            _warns: list[str] = []
+            if allowed_to_ensure:
+                unreach = _ensure_hub_users(allowed_to_ensure)
+                if unreach > 0:
+                    msg = f"Hub 用户建档通信失败（{unreach} 名用户未就位）"
+                    logger.warning(msg)
+                    _warns.append(msg)
+            for ku in revoked_to_kick:
+                kick_res = stop_and_kick_hub_user(ku, service_token=service_token)
+                _warns.extend(kick_res["warnings"])
+            _evict(warnings=_warns)
+            return _warns
+
+        warnings = await asyncio.to_thread(_persist_and_sync_excel)
 
         audit.record(
             actor,

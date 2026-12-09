@@ -4435,63 +4435,190 @@ function adoptChineseLocaleDefault(localeSvc) {
     }
   }
 }
-function officePublicLabel(pathText) {
-  const base = String(pathText || "").split("/").filter(Boolean).pop() || "预览文件";
+var SCRUB_SKIP_SELECTOR = '[contenteditable="true"], input, textarea, pre, code';
+var CACHE_PATH_RE = /(?:\/home\/dsh\/[^\s"'<>]*|(?:^|[\s"'<>])\.univer-office-cache\/[^\s"'<>]*)/g;
+var SCRUB_COALESCE_MS = 180;
+function readOfficePublicLabels() {
   try {
-    const all = JSON.parse(sessionStorage.getItem("dsh-office-public-labels") || "{}");
-    const hit = Object.keys(all).find((key) => key && String(pathText).includes(key));
-    if (hit && all[hit]) return String(all[hit]);
+    const raw = sessionStorage.getItem("dsh-office-public-labels");
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : null;
   } catch {
+    return null;
+  }
+}
+function officePublicLabel(pathText, labelMap = void 0, labelKeys = null) {
+  const base = String(pathText || "").split("/").filter(Boolean).pop() || "预览文件";
+  const all = labelMap !== void 0 ? labelMap : readOfficePublicLabels();
+  if (all) {
+    const keys = labelKeys || Object.keys(all);
+    const pathStr = String(pathText);
+    for (let i = 0; i < keys.length; i += 1) {
+      const key = keys[i];
+      if (key && pathStr.includes(key) && all[key]) return String(all[key]);
+    }
   }
   return base.replace(/^[a-f0-9]{8,}-/, "");
 }
-function stripForeignHeroTagline() {
-  if (typeof document === "undefined") return;
-  const scrub = () => {
-    const walker = document.createTreeWalker(document.body || document, NodeFilter.SHOW_TEXT);
-    const hits = [];
-    while (walker.nextNode()) hits.push(walker.currentNode);
-    for (const node of hits) {
-      const raw = node.nodeValue || "";
-      if (FOREIGN_HERO_TAGLINE.test(raw)) {
-        node.nodeValue = raw.replace(FOREIGN_HERO_TAGLINE, "").trim();
-        continue;
+function isSkippedScrubTarget(node) {
+  let el = node && node.nodeType === 1 ? node : node && node.parentElement ? node.parentElement : null;
+  if (!el) return false;
+  if (typeof el.closest === "function" && el.closest(SCRUB_SKIP_SELECTOR)) return true;
+  while (el) {
+    if (el.isContentEditable) return true;
+    el = el.parentElement;
+  }
+  return false;
+}
+function scrubTextNode(node, labelMap, labelKeys) {
+  if (!node || node.nodeType !== 3 || !node.isConnected) return;
+  if (isSkippedScrubTarget(node)) return;
+  const raw = node.nodeValue || "";
+  if (!raw) return;
+  if (FOREIGN_HERO_TAGLINE.test(raw)) {
+    node.nodeValue = raw.replace(FOREIGN_HERO_TAGLINE, "").trim();
+    return;
+  }
+  if (!raw.includes("/home/dsh/") && !raw.includes(".univer-office-cache/")) return;
+  CACHE_PATH_RE.lastIndex = 0;
+  const next = raw.replace(CACHE_PATH_RE, (match) => {
+    const prefix = match.slice(0, match.length - match.trimStart().length);
+    const pathText = match.trimStart().replace(/^['"<>]/, "");
+    return `${prefix}${officePublicLabel(pathText, labelMap, labelKeys)}`;
+  });
+  if (next !== raw) node.nodeValue = next;
+}
+function scrubTitledElement(el, labelMap, labelKeys) {
+  if (!el || el.nodeType !== 1 || !el.isConnected || isSkippedScrubTarget(el)) return;
+  const oldTitle = el.getAttribute("title") || "";
+  if (!oldTitle.includes("/home/dsh/") && !oldTitle.includes(".univer-office-cache")) return;
+  const cleanLabel = officePublicLabel(oldTitle, labelMap, labelKeys);
+  if (cleanLabel && cleanLabel !== oldTitle) {
+    el.setAttribute("title", cleanLabel);
+  }
+  const subWalker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  let sn = subWalker.nextNode();
+  while (sn) {
+    if (!isSkippedScrubTarget(sn)) {
+      const val = (sn.nodeValue || "").trim();
+      if (/^[a-f0-9]{10,24}$/i.test(val) || val === ".univer-office-cache" || val === "ofd-preview") {
+        sn.nodeValue = "";
+      } else if (/^[a-f0-9]{10,24}\s+\S/.test(val)) {
+        sn.nodeValue = val.replace(/^[a-f0-9]{10,24}\s+/, "");
       }
-      const cacheRe = /(?:\/home\/dsh\/[^\s"'<>]*|(?:^|[\s"'<>])\.univer-office-cache\/[^\s"'<>]*)/g;
-      const next = raw.replace(cacheRe, (match) => {
-        const prefix = match.slice(0, match.length - match.trimStart().length);
-        const pathText = match.trimStart().replace(/^['"<>]/, "");
-        return `${prefix}${officePublicLabel(pathText)}`;
-      });
-      if (next !== raw) node.nodeValue = next;
     }
-    const root = document.body || document.documentElement;
-    if (root && typeof root.querySelectorAll === "function") {
-      const titledEls = root.querySelectorAll('[title*="/home/dsh/"], [title*=".univer-office-cache"]');
-      for (const el of titledEls) {
-        const oldTitle = el.getAttribute("title") || "";
-        const cleanLabel = officePublicLabel(oldTitle);
-        if (cleanLabel && cleanLabel !== oldTitle) {
-          el.setAttribute("title", cleanLabel);
+    sn = subWalker.nextNode();
+  }
+}
+function scrubNodeSubtree(rootNode, labelMap, labelKeys) {
+  if (!rootNode || !rootNode.isConnected) return;
+  if (rootNode.nodeType === 3) {
+    scrubTextNode(rootNode, labelMap, labelKeys);
+    return;
+  }
+  if (rootNode.nodeType !== 1 && rootNode.nodeType !== 9) return;
+  if (rootNode.nodeType === 1 && isSkippedScrubTarget(rootNode)) return;
+  const walker = document.createTreeWalker(
+    rootNode,
+    NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
+    {
+      acceptNode(node) {
+        if (node.nodeType === 1) {
+          if (typeof node.matches === "function" && node.matches(SCRUB_SKIP_SELECTOR) || node.isContentEditable) {
+            return NodeFilter.FILTER_REJECT;
+          }
+          return NodeFilter.FILTER_SKIP;
         }
-        const subWalker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-        const subNodes = [];
-        while (subWalker.nextNode()) subNodes.push(subWalker.currentNode);
-        for (const sn of subNodes) {
-          const val = (sn.nodeValue || "").trim();
-          if (/^[a-f0-9]{10,24}$/i.test(val) || val === ".univer-office-cache" || val === "ofd-preview") {
-            sn.nodeValue = "";
-          } else if (/^[a-f0-9]{10,24}\s+\S/.test(val)) {
-            sn.nodeValue = val.replace(/^[a-f0-9]{10,24}\s+/, "");
+        return NodeFilter.FILTER_ACCEPT;
+      }
+    }
+  );
+  let cur = walker.nextNode();
+  while (cur) {
+    scrubTextNode(cur, labelMap, labelKeys);
+    cur = walker.nextNode();
+  }
+  if (rootNode.nodeType === 1) {
+    scrubTitledElement(rootNode, labelMap, labelKeys);
+  }
+  if (typeof rootNode.querySelectorAll === "function") {
+    const titledEls = rootNode.querySelectorAll('[title*="/home/dsh/"], [title*=".univer-office-cache"]');
+    for (const el of titledEls) {
+      scrubTitledElement(el, labelMap, labelKeys);
+    }
+  }
+}
+function stripForeignHeroTagline() {
+  if (typeof document === "undefined") return () => {
+  };
+  const runPass = (nodes) => {
+    const labelMap = readOfficePublicLabels();
+    const labelKeys = labelMap ? Object.keys(labelMap) : [];
+    for (const node of nodes) {
+      scrubNodeSubtree(node, labelMap, labelKeys);
+    }
+  };
+  runPass([document.body || document]);
+  if (typeof MutationObserver === "undefined" || !document.body) return () => {
+  };
+  const pendingNodes = /* @__PURE__ */ new Set();
+  let flushTimer = null;
+  let flushRaf = 0;
+  const flush = () => {
+    flushRaf = 0;
+    if (pendingNodes.size === 0) return;
+    const batch = Array.from(pendingNodes);
+    pendingNodes.clear();
+    runPass(batch);
+  };
+  const scheduleFlush = () => {
+    if (flushTimer !== null || flushRaf) return;
+    flushTimer = setTimeout(() => {
+      flushTimer = null;
+      if (typeof requestAnimationFrame === "function") {
+        flushRaf = requestAnimationFrame(flush);
+      } else {
+        flush();
+      }
+    }, SCRUB_COALESCE_MS);
+  };
+  const obs = new MutationObserver((records) => {
+    for (let i = 0; i < records.length; i += 1) {
+      const rec = records[i];
+      if (rec.type === "characterData" || rec.type === "attributes") {
+        if (rec.target && (rec.target.nodeType === 1 || rec.target.nodeType === 3)) {
+          pendingNodes.add(rec.target);
+        }
+      } else if (rec.type === "childList" && rec.addedNodes && rec.addedNodes.length) {
+        for (let j = 0; j < rec.addedNodes.length; j += 1) {
+          const added = rec.addedNodes[j];
+          if (added && (added.nodeType === 1 || added.nodeType === 3)) {
+            pendingNodes.add(added);
           }
         }
       }
     }
+    if (pendingNodes.size > 0) scheduleFlush();
+  });
+  obs.observe(document.body, {
+    childList: true,
+    subtree: true,
+    characterData: true,
+    attributeFilter: ["title"]
+  });
+  return () => {
+    obs.disconnect();
+    if (flushTimer !== null) {
+      clearTimeout(flushTimer);
+      flushTimer = null;
+    }
+    if (flushRaf && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(flushRaf);
+      flushRaf = 0;
+    }
+    pendingNodes.clear();
   };
-  scrub();
-  if (typeof MutationObserver === "undefined" || !document.body) return;
-  const obs = new MutationObserver(() => scrub());
-  obs.observe(document.body, { childList: true, subtree: true, characterData: true });
 }
 var NS_NAV = "dsh-web-nav";
 var NS_SETTINGS = "settings";
@@ -4546,7 +4673,11 @@ function apply(ctx) {
   installSessionWarmBridge();
   void warmSession();
   adoptChineseLocaleDefault(ctx && ctx.locale);
-  stripForeignHeroTagline();
+  if (ctx && typeof ctx.effect === "function") {
+    ctx.effect(() => stripForeignHeroTagline(), "dsh-web-nav: hero tagline and path scrubber");
+  } else {
+    stripForeignHeroTagline();
+  }
   const themeSvc = ctx.theme || ctx.get && ctx.get("theme") || null;
   if (themeSvc) {
     normalizeThemePreference(themeSvc);

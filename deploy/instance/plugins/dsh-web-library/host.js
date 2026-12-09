@@ -1795,6 +1795,45 @@ export function extractIndexableText(fullPath, ext, sizeBytes, textCache = null,
   return extracted
 }
 
+async function extractTextViaOpenDocService(
+  fullPath,
+  { platformUrl = PLATFORM, token = TOKEN, fetchImpl = globalThis.fetch } = {},
+) {
+  if (typeof fetchImpl !== 'function') return { ok: false, text: '' }
+  const openBase = String(
+    process.env.DSH_OPEN_API_URL || `${String(platformUrl || PLATFORM).replace(/\/+$/, '')}/api/open/v1`,
+  ).replace(/\/+$/, '')
+  const headers = { 'content-type': 'application/json' }
+  if (!openBase.includes('127.0.0.1:18935') && token) {
+    headers.authorization = `token ${token}`
+  }
+  try {
+    const srcBuf = fs.readFileSync(fullPath)
+    const resp = await fetchImpl(`${openBase}/doc/extract`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        filename: path.basename(fullPath),
+        content_base64: srcBuf.toString('base64'),
+        include_chunks: false,
+      }),
+      signal: AbortSignal.timeout(30_000),
+    })
+    if (!resp || !resp.ok) return { ok: false, text: '' }
+    const data = await resp.json().catch(() => ({}))
+    if (!data || data.ok === false) return { ok: false, text: '' }
+    const rawText =
+      typeof data.markdown === 'string'
+        ? data.markdown
+        : typeof data.text === 'string'
+          ? data.text
+          : ''
+    return { ok: true, text: rawText.trim().slice(0, 48_000) }
+  } catch {
+    return { ok: false, text: '' }
+  }
+}
+
 export function createPersonalIndexSyncer({
   platformUrl = PLATFORM,
   token = TOKEN,
@@ -1831,24 +1870,52 @@ export function createPersonalIndexSyncer({
       const nextCache = {}
       const { fullPath: realRoot } = resolveSafeWorkspacePath(wsRoot, '', { allowRoot: true })
 
-      const items = indexableFiles.map((f) => {
+      const items = []
+      for (const f of indexableFiles) {
         const full = path.join(realRoot, ...f.relPath.split('/'))
-        const contentText = extractIndexableText(
-          full,
-          f.ext,
-          f.size_bytes,
-          nextCache,
-          f.relPath,
-        )
-        return {
+        const sig = (() => {
+          try {
+            const st = fs.statSync(full)
+            return `${Math.floor(st.mtimeMs)}:${st.size}`
+          } catch {
+            return ''
+          }
+        })()
+        let contentText = ''
+        if (sig && textCache[f.relPath]?.sig === sig) {
+          contentText = String(textCache[f.relPath].text || '')
+          nextCache[f.relPath] = textCache[f.relPath]
+        } else if (f.ext === '.ofd' && f.size_bytes > 0 && f.size_bytes <= MAX_INDEX_FILE_BYTES) {
+          const ofdRes = await extractTextViaOpenDocService(full, {
+            platformUrl: cleanPlatform,
+            token,
+            fetchImpl,
+          })
+          contentText = ofdRes.text
+          if (sig && ofdRes.ok) {
+            nextCache[f.relPath] = { sig, text: contentText }
+          }
+        } else {
+          contentText = extractIndexableText(
+            full,
+            f.ext,
+            f.size_bytes,
+            textCache,
+            f.relPath,
+          )
+          if (sig && textCache[f.relPath]) {
+            nextCache[f.relPath] = textCache[f.relPath]
+          }
+        }
+        items.push({
           rel_path: f.relPath,
           title: f.title,
           ext: f.ext,
           size_bytes: f.size_bytes,
           updated_at: f.updated_at,
           content_text: contentText || f.title,
-        }
-      })
+        })
+      }
 
       saveJsonFileAtomic(cacheFile, nextCache)
 

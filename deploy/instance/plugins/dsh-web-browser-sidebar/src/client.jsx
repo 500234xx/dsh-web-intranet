@@ -75,9 +75,12 @@ export function apply(ctx) {
   // 轮询状态：当命中 login_pause.active === true 或产生新网页操作步骤时，自动唤起右侧「网页操作」面板
   if (typeof window !== 'undefined' && typeof fetch === 'function') {
     ctx.effect(() => {
+      const IDLE_PAUSE_MS = 5 * 60 * 1000;
       let initialized = false;
       let lastMaxStep = 0;
       let inflight = false;
+      let lastActiveAt = Date.now();
+      let pausedForIdle = false;
 
       const checkAutoOpen = async () => {
         if (inflight || (typeof document !== 'undefined' && document.hidden)) return;
@@ -118,11 +121,60 @@ export function apply(ctx) {
         }
       };
 
+      const markActive = () => {
+        const wasPaused = pausedForIdle;
+        lastActiveAt = Date.now();
+        if (wasPaused && (typeof document === 'undefined' || !document.hidden)) {
+          pausedForIdle = false;
+          void checkAutoOpen();
+        }
+      };
+      const onFocus = () => {
+        lastActiveAt = Date.now();
+        if (typeof document === 'undefined' || !document.hidden) {
+          pausedForIdle = false;
+          void checkAutoOpen();
+        }
+      };
+      const onVisibility = () => {
+        if (typeof document !== 'undefined' && !document.hidden) {
+          lastActiveAt = Date.now();
+          pausedForIdle = false;
+          void checkAutoOpen();
+        }
+      };
+
+      const activityEvents = ['pointerdown', 'keydown', 'wheel', 'touchstart'];
+      for (const ev of activityEvents) {
+        window.addEventListener(ev, markActive, { passive: true, capture: true });
+      }
+      window.addEventListener('focus', onFocus);
+      if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', onVisibility);
+      }
+
       void checkAutoOpen();
       const timer = setInterval(() => {
+        if (typeof document !== 'undefined' && document.hidden) {
+          pausedForIdle = true;
+          return;
+        }
+        if (Date.now() - lastActiveAt >= IDLE_PAUSE_MS) {
+          pausedForIdle = true;
+          return;
+        }
         void checkAutoOpen();
       }, 2000);
-      return () => clearInterval(timer);
+      return () => {
+        clearInterval(timer);
+        for (const ev of activityEvents) {
+          window.removeEventListener(ev, markActive, true);
+        }
+        window.removeEventListener('focus', onFocus);
+        if (typeof document !== 'undefined') {
+          document.removeEventListener('visibilitychange', onVisibility);
+        }
+      };
     }, 'dsh-web-browser-sidebar: auto-open watcher');
   }
 

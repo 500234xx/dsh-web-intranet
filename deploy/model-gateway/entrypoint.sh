@@ -6,7 +6,10 @@ set -euo pipefail
 
 : "${LITELLM_MASTER_KEY:?LITELLM_MASTER_KEY 未配置（见 deploy/.env.example）}"
 : "${LLM_UPSTREAM_BASE_URL:?LLM_UPSTREAM_BASE_URL 未配置}"
-: "${LLM_UPSTREAM_API_KEY:?LLM_UPSTREAM_API_KEY 未配置}"
+# 允许纯自定义 Header / Query 鉴权场景留空 LLM_UPSTREAM_API_KEY，缺省回退无 Bearer 哨兵
+if [ -z "${LLM_UPSTREAM_API_KEY:-}" ]; then
+    export LLM_UPSTREAM_API_KEY="__dsh_no_bearer__"
+fi
 : "${LLM_MODELS:?LLM_MODELS 未配置（JSON 数组）}"
 : "${LITELLM_DB_PASSWORD:?LITELLM_DB_PASSWORD 未配置}"
 : "${LITELLM_DB_DSN:?LITELLM_DB_DSN 未配置}"
@@ -113,10 +116,14 @@ def _build_node_entries(item: dict) -> list[dict]:
     out = []
     for ep_url, ep_w, ep_key in ep_rows:
         api_base = normalize_api_base(ep_url) if ep_url else "os.environ/LLM_UPSTREAM_BASE_URL"
-        if query_params and api_base and not api_base.startswith("os.environ/"):
+        merged_query = dict(query_params)
+        if api_base and not api_base.startswith("os.environ/") and "?" in api_base:
             import urllib.parse as _up
-            sep = "&" if "?" in api_base else "?"
-            api_base = f"{api_base}{sep}{_up.urlencode(query_params)}"
+            _base_part, _q_part = api_base.split("?", 1)
+            _inline_q = dict(_up.parse_qsl(_q_part, keep_blank_values=True))
+            # 统一将 query 参数收口至 extra_query，避免 api_base 与 extra_query 重复拼接同一键
+            merged_query = {**_inline_q, **merged_query}
+            api_base = _base_part
         eff_api_key = ep_key if ep_key and auth_mode not in ("none", "custom_headers", "query") else api_key
         p = {
             "model": model_str,
@@ -125,8 +132,8 @@ def _build_node_entries(item: dict) -> list[dict]:
         }
         if merged_headers:
             p["extra_headers"] = merged_headers
-        if query_params:
-            p["extra_query"] = query_params
+        if merged_query:
+            p["extra_query"] = merged_query
         default_body = item.get("default_body") if isinstance(item.get("default_body"), dict) else {}
         if default_body:
             p["extra_body"] = dict(default_body)
@@ -203,8 +210,9 @@ def _patch_openai_client():
 
     def _split_base_query(kwargs):
         bu = kwargs.get("base_url")
-        if isinstance(bu, str) and "?" in bu:
-            base_part, q_part = bu.split("?", 1)
+        bu_str = str(bu) if bu is not None else ""
+        if bu_str and "?" in bu_str:
+            base_part, q_part = bu_str.split("?", 1)
             q_dict = dict(_up.parse_qsl(q_part, keep_blank_values=True))
             if q_dict:
                 existing_q = kwargs.get("default_query") or {}
@@ -222,6 +230,25 @@ def _patch_openai_client():
 
     _openai.OpenAI.__init__ = _wrapped_sync_init
     _openai.AsyncOpenAI.__init__ = _wrapped_async_init
+
+    # 兼容 anthropic 协议节点：同样剥离 base_url query 至 default_query 并禁用哨兵 Bearer
+    try:
+        import anthropic as _anthropic
+        for _cls in (_anthropic.Anthropic, _anthropic.AsyncAnthropic):
+            _orig_init = _cls.__init__
+            def _make_init(orig):
+                def _wrapped(self, *args, **kwargs):
+                    _split_base_query(kwargs)
+                    return orig(self, *args, **kwargs)
+                return _wrapped
+            _cls.__init__ = _make_init(_orig_init)
+            if hasattr(_cls, "auth_headers") and hasattr(_cls.auth_headers, "fget"):
+                _orig_ah = _cls.auth_headers.fget
+                _cls.auth_headers = property(
+                    lambda self, _f=_orig_ah: {} if getattr(self, "api_key", None) == _SENTINEL else _f(self)
+                )
+    except Exception:
+        pass
 
 try:
     _patch_openai_client()

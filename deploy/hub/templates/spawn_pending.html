@@ -91,6 +91,7 @@
   var log = document.getElementById('progress-log');
   var progressUrl = "{{ progress_url }}";
   var backoffScheduleMs = [1500, 3000, 6000, 10000];
+  var maxConsecutiveRetries = 12;
   var retryAttempt = 0;
   var settled = false;
   var evtSource = null;
@@ -119,6 +120,15 @@
     if (evtSource) {
       try { evtSource.close(); } catch (e0) {}
       evtSource = null;
+    }
+    if (retryAttempt >= maxConsecutiveRetries) {
+      settled = true;
+      bar.className = 'bar failed';
+      msg.textContent = '工作台唤醒进度连接已超时，请点击下方按钮重试。';
+      appendLog('连续重试达到上限（' + maxConsecutiveRetries + ' 次），已停止自动重连');
+      document.getElementById('retry').style.display = 'inline-flex';
+      document.getElementById('progress-details').open = true;
+      return;
     }
     var idx = retryAttempt < backoffScheduleMs.length ? retryAttempt : backoffScheduleMs.length - 1;
     var baseDelay = backoffScheduleMs[idx];
@@ -174,7 +184,23 @@
         evtSource = null;
       }
       fetch(progressUrl, { method: 'HEAD', credentials: 'same-origin', cache: 'no-store' }).then(function(r) {
-        if (r && r.status === 429) {
+        if (!r) {
+          scheduleReconnect('正在同步工作台唤醒进度，请稍候…');
+          return;
+        }
+        if (r.status === 401 || r.status === 403 || (r.redirected && r.url && r.url.indexOf('/hub/login') !== -1)) {
+          settled = true;
+          msg.textContent = '登录状态已失效，正在跳转重新登录…';
+          window.location.replace('/hub/login');
+          return;
+        }
+        if (r.status === 404) {
+          settled = true;
+          msg.textContent = '当前唤醒任务已结束，正在返回平台主页…';
+          window.location.replace('/hub/home');
+          return;
+        }
+        if (r.status === 429) {
           scheduleReconnect('当前并发唤醒人数较多（429），正在平滑排队重试…');
         } else {
           scheduleReconnect('正在同步工作台唤醒进度，请稍候…');
