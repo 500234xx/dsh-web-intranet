@@ -885,7 +885,7 @@ def test_v44_ops_ui_convergence_and_audit_invariant():
 
     arch_md = (REPO_ROOT / "docs" / "architecture.md").read_text(encoding="utf-8")
 
-    assert "20261208f" in index_html and "20261208e" not in index_html
+    assert "20261209a" in index_html and "20261208e" not in index_html and "20261208f" not in index_html
     assert "ops-api-client-iframe" not in core_js and "/api/admin/api-client/frame" not in core_js
     assert "openModelDebugDrawer" in core_js and "openJevDebugDrawer" in core_js and "openHttpDebugDrawer" in core_js
 

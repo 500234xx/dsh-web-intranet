@@ -1372,6 +1372,27 @@ def _render_forbidden_html(username: str, display_name: str = "") -> str:
 
 
 _OPS_UI_DIR = os.path.realpath(os.path.join(os.path.dirname(__file__), "ops_ui"))
+_OPS_ASSET_VER_RE = re.compile(r"\?v=[A-Za-z0-9._-]+")
+
+
+def _compute_ops_ui_asset_hash() -> str:
+    """按 ops_ui 静态资源真实文件内容计算 12 位 SHA-256 指纹，升级即自动破除浏览器 max-age 缓存。"""
+    h = hashlib.sha256()
+    if os.path.isdir(_OPS_UI_DIR):
+        rel_files: list[str] = []
+        for root, _, files in os.walk(_OPS_UI_DIR):
+            for fname in files:
+                if fname.endswith((".js", ".css", ".png")):
+                    full = os.path.join(root, fname)
+                    rel_files.append(os.path.relpath(full, _OPS_UI_DIR))
+        for rel in sorted(rel_files):
+            h.update(rel.encode("utf-8"))
+            with open(os.path.join(_OPS_UI_DIR, rel), "rb") as fh:
+                h.update(fh.read())
+    return h.hexdigest()[:12]
+
+
+_OPS_UI_ASSET_HASH = _compute_ops_ui_asset_hash()
 
 
 def ops_page(request: Request):
@@ -1399,6 +1420,7 @@ def ops_page(request: Request):
     index_path = os.path.join(_OPS_UI_DIR, "index.html")
     with open(index_path, encoding="utf-8") as f:
         html = f.read()
+    html = _OPS_ASSET_VER_RE.sub(f"?v={_OPS_UI_ASSET_HASH}", html)
     return HTMLResponse(html, headers={"Cache-Control": "no-store"})
 
 

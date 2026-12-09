@@ -3445,9 +3445,9 @@ def test_frontend_table_cell_alignment_and_zero_flex_on_table_cells():
 
     # 3. /ops 管理台缓存指纹、暗色粘性列背景同步、Excel 预检、Cherry/Dify 模型接入与关键列对齐门禁
     ops_html = (REPO_ROOT / "deploy/platform/app/ops_ui/index.html").read_text("utf-8")
-    assert re.search(r"ops-assets/qingheng\.css\?v=2026120(?:7[d-z]|8[a-z])", ops_html)
-    assert re.search(r"ops-assets/ops\.css\?v=2026120(?:7[d-z]|8[a-z])", ops_html)
-    assert re.search(r"ops-assets/core\.js\?v=2026120(?:7[d-z]|8[a-z])", ops_html)
+    assert re.search(r"ops-assets/qingheng\.css\?v=2026120(?:7[d-z]|8[a-z]|9[a-z])", ops_html)
+    assert re.search(r"ops-assets/ops\.css\?v=2026120(?:7[d-z]|8[a-z]|9[a-z])", ops_html)
+    assert re.search(r"ops-assets/core\.js\?v=2026120(?:7[d-z]|8[a-z]|9[a-z])", ops_html)
 
     ops_css = (REPO_ROOT / "deploy/platform/app/ops_ui/ops.css").read_text("utf-8")
     assert (
