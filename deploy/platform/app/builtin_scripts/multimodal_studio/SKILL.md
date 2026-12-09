@@ -22,8 +22,9 @@ dsh-open diarize "<会议录音.mp3>" --out /tmp/diarized.json
 # 4) 简报与培训旁白语音合成（流式输出音频文件）
 dsh-open tts --text "各位同事，现播报今日迎峰度冬保供运行简报。" --out "<资料库目录/运行简报播报.mp3>"
 
-# 5) 宣传海报与汇报插图生成
-dsh-open image --prompt "清爽扁平工程风信息安全宣传插画，国网青绿主色调，无文字水印" --out "<资料库目录/宣传配图.png>"
+# 5) 宣传海报与汇报插图生成（文生图 / 传入 --input 启用图生图编辑）
+dsh-open image --prompt "清爽扁平工程风信息安全宣传插画，国网青绿主色调，无文字水印" --width 1024 --height 1024 --out "<资料库目录/宣传配图.png>"
+dsh-open image --input "<原图.jpg>" --prompt "把图里的背景替换为现代电网调度大厅，保持主体不变" --width 1024 --height 1024 --out "<资料库目录/改图成品.png>"
 
 # 6) System-One 毫秒级分类、打分与路由判断（Jev 同构契约）
 dsh-open decide --state '{"ticket":"主变冷却器风扇异响告警"}' \

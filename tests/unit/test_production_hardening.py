@@ -2154,3 +2154,373 @@ def test_p0_p1_hardening_gateway_oauth_non_admin_llm_and_sqlite_path(tmp_path, m
         assert "Secure" in r_evil_host.headers.get("set-cookie", "")
     finally:
         main_mod.engine.dispose()
+
+
+def test_flexible_services_removable_presets_and_three_way_speech_full_urls(monkeypatch):
+    """验证非核心预置服务可改可删不复活、doc 禁止删除，以及语音 3 能力拆开绑定全量完整 URL 零拼接。"""
+    from app.foundation import AuditLog, AutomationKeyStore, ConfigStore, RoleStore, ServiceStore
+    import app.open_gateway as og_mod
+
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    try:
+        AuditLog(engine).ensure()
+        RoleStore(engine).ensure()
+        ServiceStore(engine).ensure()
+        ak_store = AutomationKeyStore(engine)
+        ak_store.ensure()
+        ConfigStore(engine).ensure()
+
+        registry = og_mod.OpenCapabilityRegistry(engine)
+        registry.ensure()
+        _, raw_key = ak_store.create_key("admin", "speech-split-tester", scopes=["speech", "vision", "image"])
+
+        gw_app = FastAPI()
+        og_mod.register_open_gateway_routes(
+            gw_app,
+            "",
+            engine=engine,
+            registry=registry,
+            automation_keys=ak_store,
+            services=ServiceStore(engine),
+            audit=AuditLog(engine),
+            identify=lambda _req: ("admin", "browser"),
+            require_admin=lambda _req: ("admin", None),
+            roles_of=lambda _u: ["platform-admin"],
+            service_token="svc-tok",
+            public_origin="https://dsh.intranet.test",
+            llm_gateway_url_fn=lambda: "http://model-gateway:4000/v1",
+            model_tiers_snapshot_fn=lambda: {"default_model": "dsh-fast", "tiers": [], "pool": [], "system_one_router": {"enabled": False}},
+            automation_trigger_fn=lambda *_a, **_kw: JSONResponse({"ok": True}),
+        )
+
+        # 屏蔽后台健康探测实际联网
+        async def _fake_probe(url, hp, tok="", hdrs=None):
+            return {"url": url, "ok": True, "status_code": 200, "ms": 5, "detail": 200, "diagnosis_zh": "ok"}
+
+        monkeypatch.setattr(og_mod, "_probe_node_async", _fake_probe)
+        tc = TestClient(gw_app)
+
+        # 1) 初始列表：仅 doc 不可移除，其余 5 项预置 removable=True 且 preset_templates 返回 5 项
+        r_list = tc.get("/api/admin/open-services")
+        assert r_list.status_code == 200, r_list.text
+        data0 = r_list.json()
+        svc_map = {s["id"]: s for s in data0["services"]}
+        assert svc_map["doc"]["removable"] is False
+        assert svc_map["doc"]["core_required"] is True
+        for opt_sid in ("speech", "vision", "image", "embedding", "decision"):
+            assert svc_map[opt_sid]["removable"] is True
+            assert svc_map[opt_sid]["core_required"] is False
+        assert len(data0["preset_templates"]) == 5
+        assert all(t["installed"] is True for t in data0["preset_templates"])
+
+        # 2) doc 无覆盖时禁止删除（400）
+        r_del_doc = tc.delete("/api/admin/open-services/doc")
+        assert r_del_doc.status_code == 400
+
+        # 3) 可选预置服务支持在线改名、改说明与彻底移除（墓碑持久化，重新实例化 Registry 也不复活）
+        r_edit_vis = tc.post(
+            "/api/admin/open-services",
+            json={"id": "vision", "title": "票据视觉识别", "description": "自定义说明", "urls": []},
+        )
+        assert r_edit_vis.status_code == 200, r_edit_vis.text
+        assert r_edit_vis.json()["service"]["title"] == "票据视觉识别"
+
+        for opt_sid in ("speech", "embedding", "decision", "vision", "image"):
+            r_del = tc.delete(f"/api/admin/open-services/{opt_sid}")
+            assert r_del.status_code == 200, f"delete {opt_sid} failed: {r_del.text}"
+
+        # 模拟重启：新建 Registry 读取同一数据库，5 项均不得复活
+        fresh_reg = og_mod.OpenCapabilityRegistry(engine)
+        fresh_ids = {d["id"] for d in fresh_reg.list_definitions()}
+        assert "doc" in fresh_ids
+        for opt_sid in ("speech", "embedding", "decision", "vision", "image"):
+            assert opt_sid not in fresh_ids
+        assert all(t["installed"] is False for t in fresh_reg.list_preset_templates())
+
+        # 验证可通过 POST 一键重新接入已移除预置模板，随后再次移除
+        r_readd = tc.post("/api/admin/open-services", json={"id": "decision", "urls": []})
+        assert r_readd.status_code == 200
+        assert any(t["id"] == "decision" and t["installed"] is True for t in registry.list_preset_templates())
+        assert tc.delete("/api/admin/open-services/decision").status_code == 200
+
+        # 4) 在 speech 预置已被移除的前提下，拆开接入 3 个全量 URL 独立自定义语音服务并分别绑定
+        for cid, title, full_url in (
+            ("voice-asr", "短语音识别服务", "http://10.185.4.240:8020/v1/audio/transcriptions"),
+            ("voice-diarize", "会议声纹分离服务", "http://10.185.4.241:8021/custom/diarize"),
+            ("cosyvoice-tts", "CosyVoice 合成服务", "http://10.185.4.242:8022/api/v2/tts"),
+        ):
+            r_up = tc.post(
+                "/api/admin/open-services",
+                json={"id": cid, "title": title, "category_id": "multimodal", "urls": [full_url], "auth_mode": "none"},
+            )
+            assert r_up.status_code == 200, r_up.text
+
+        r_bind = tc.put(
+            "/api/admin/open-capability-bindings",
+            json={
+                "bindings": {
+                    "speech_asr": {"target_type": "service", "service_id": "voice-asr", "path": ""},
+                    "speech_diarize": {"target_type": "service", "service_id": "voice-diarize", "path": ""},
+                    "speech_tts": {"target_type": "service", "service_id": "cosyvoice-tts", "path": ""},
+                }
+            },
+        )
+        assert r_bind.status_code == 200, r_bind.text
+
+        # 被 speech_tts 绑定中的自定义服务受 409 删除保护
+        assert tc.delete("/api/admin/open-services/cosyvoice-tts").status_code == 409
+
+        captured_urls: list[tuple[str, str]] = []
+
+        class _FakeForwardResp:
+            def __init__(self, status_code: int, payload: bytes, ctype: str = "application/json"):
+                self.status_code = status_code
+                self._payload = payload
+                self.headers = {"content-type": ctype}
+
+            async def aiter_bytes(self):
+                yield self._payload
+
+            async def aclose(self):
+                return None
+
+        class _MockPoolClient:
+            def build_request(self, method, url, **kw):
+                captured_urls.append((method, str(url)))
+                return types.SimpleNamespace(method=method, url=str(url))
+
+            async def send(self, req, stream=False):
+                if "tts" in req.url:
+                    return _FakeForwardResp(200, b"FAKE_MP3_BYTES", "audio/mpeg")
+                return _FakeForwardResp(200, json.dumps({"ok": True, "hit": req.url}).encode("utf-8"))
+
+        monkeypatch.setattr(og_mod, "get_shared_async_client", lambda: _MockPoolClient())
+        ak_hdr = {"Authorization": f"Bearer {raw_key}"}
+
+        # 短语音听写 -> 命中 voice-asr 全量 URL，零额外路径拼接
+        r_asr = tc.post(
+            "/api/open/v1/speech/v1/audio/transcriptions",
+            headers=ak_hdr,
+            files={"file": ("clip.wav", b"RIFFDATA", "audio/wav")},
+        )
+        assert r_asr.status_code == 200, r_asr.text
+        assert captured_urls[-1] == ("POST", "http://10.185.4.240:8020/v1/audio/transcriptions")
+
+        # 会议声纹分离 -> 命中 voice-diarize 全量 URL，零额外路径拼接
+        r_diar = tc.post(
+            "/api/open/v1/speech/diarize",
+            headers=ak_hdr,
+            files={"file": ("meeting.wav", b"RIFFMEET", "audio/wav")},
+        )
+        assert r_diar.status_code == 200, r_diar.text
+        assert captured_urls[-1] == ("POST", "http://10.185.4.241:8021/custom/diarize")
+
+        # 语音合成 TTS -> 命中 cosyvoice-tts 全量 URL，零额外路径拼接
+        r_tts = tc.post(
+            "/api/open/v1/speech/tts",
+            headers=ak_hdr,
+            json={"input": "你好重庆电网", "voice": "zh-female"},
+        )
+        assert r_tts.status_code == 200, r_tts.text
+        assert r_tts.content == b"FAKE_MP3_BYTES"
+        assert captured_urls[-1] == ("POST", "http://10.185.4.242:8022/api/v2/tts")
+    finally:
+        engine.dispose()
+
+
+def test_paddleocr_vl_and_qwen_image_model_node_reuse_e2e(monkeypatch):
+    """验证 PaddleOCR-VL-0.9B（视觉 OCR）与 qwen-image（文生图/图生图）复用模型池节点直连全链路，含 TSAK-Authorization、extra_body 与图片提取。"""
+    import base64
+
+    from app.foundation import AuditLog, AutomationKeyStore, ConfigStore, RoleStore, ServiceStore
+    from app.model_orchestrator import NO_BEARER_SENTINEL
+    import app.open_gateway as og_mod
+
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    try:
+        AuditLog(engine).ensure()
+        RoleStore(engine).ensure()
+        ServiceStore(engine).ensure()
+        ak_store = AutomationKeyStore(engine)
+        ak_store.ensure()
+        ConfigStore(engine).ensure()
+
+        registry = og_mod.OpenCapabilityRegistry(engine)
+        registry.ensure()
+        _, raw_key = ak_store.create_key("admin", "mm-tester", scopes=["vision", "image"])
+
+        pool_nodes = {
+            "paddleocr-vl": {
+                "id": "paddleocr-vl",
+                "name": "PaddleOCR-VL-0.9B",
+                "upstream": "PaddleOCR-VL-0.9B",
+                "protocol": "openai",
+                "auth_mode": "custom_headers",
+                "api_key": NO_BEARER_SENTINEL,
+                "headers": {"TSAK-Authorization": "ocr-app-key-999"},
+                "query_params": {},
+                "endpoints": [{"url": "http://25.64.116.194:18064/llm/paddleocr", "weight": 1}],
+                "default_body": {},
+            },
+            "qwen-image": {
+                "id": "qwen-image",
+                "name": "Qwen-Image",
+                "upstream": "qwen-image",
+                "protocol": "openai",
+                "auth_mode": "custom_headers",
+                "api_key": NO_BEARER_SENTINEL,
+                "headers": {"TSAK-Authorization": "img-app-key-777"},
+                "query_params": {},
+                "endpoints": [{"url": "http://25.64.72.153:18064/llm/image", "weight": 1}],
+                "default_body": {},
+            },
+        }
+
+        gw_app = FastAPI()
+        og_mod.register_open_gateway_routes(
+            gw_app,
+            "",
+            engine=engine,
+            registry=registry,
+            automation_keys=ak_store,
+            services=ServiceStore(engine),
+            audit=AuditLog(engine),
+            identify=lambda _req: ("admin", "browser"),
+            require_admin=lambda _req: ("admin", None),
+            roles_of=lambda _u: ["platform-admin"],
+            service_token="svc-tok",
+            public_origin="https://dsh.intranet.test",
+            llm_gateway_url_fn=lambda: "http://model-gateway:4000/v1",
+            resolve_exact_model_node_fn=lambda nid: pool_nodes.get(nid),
+            model_tiers_snapshot_fn=lambda: {"default_model": "dsh-fast", "tiers": [], "pool": list(pool_nodes.values()), "system_one_router": {"enabled": False}},
+            automation_trigger_fn=lambda *_a, **_kw: JSONResponse({"ok": True}),
+        )
+
+        tc = TestClient(gw_app)
+        # 故意先移除 vision 和 image 预置卡片，验证直接通过模型池节点复用依然照常工作
+        assert tc.delete("/api/admin/open-services/vision").status_code == 200
+        assert tc.delete("/api/admin/open-services/image").status_code == 200
+
+        r_bind = tc.put(
+            "/api/admin/open-capability-bindings",
+            json={
+                "bindings": {
+                    "vision_ocr": {"target_type": "model_node", "model_node_id": "paddleocr-vl", "prompt": "提取发票全部文字"},
+                    "image_gen": {
+                        "target_type": "model_node",
+                        "model_node_id": "qwen-image",
+                        "default_body": {"width": 512, "height": 512, "num_inference_steps": 28, "guidance_scale": 4.0},
+                    },
+                }
+            },
+        )
+        assert r_bind.status_code == 200, r_bind.text
+
+        fake_png = b"\x89PNG\r\n\x1a\nFAKEPNGDATA123456"
+        fake_png_b64 = base64.b64encode(fake_png).decode("ascii")
+        recorded_calls: list[dict] = []
+
+        class _MockMMClient:
+            async def post(self, url, content=None, headers=None, timeout=None, **kw):
+                body = json.loads(content.decode("utf-8"))
+                recorded_calls.append({"method": "POST", "url": str(url), "headers": dict(headers or {}), "body": body})
+                if "paddleocr" in str(url):
+                    resp_obj = {"choices": [{"message": {"content": "发票号码：CQ-2026-001\n金额：100.00"}}]}
+                else:
+                    # 文生图返回 data URI，图生图返回 Markdown URL 测试服务端代拉
+                    user_content = body["messages"][0]["content"]
+                    if isinstance(user_content, list):
+                        resp_obj = {"choices": [{"message": {"content": "![result](http://25.64.72.153:19000/generated/ragdoll.png)"}}]}
+                    else:
+                        resp_obj = {"choices": [{"message": {"content": f"data:image/png;base64,{fake_png_b64}"}}]}
+                raw = json.dumps(resp_obj, ensure_ascii=False).encode("utf-8")
+                return types.SimpleNamespace(
+                    status_code=200,
+                    content=raw,
+                    text=raw.decode("utf-8"),
+                    headers={"content-type": "application/json"},
+                    json=lambda _o=resp_obj: _o,
+                )
+
+            async def get(self, url, timeout=None, follow_redirects=False, **kw):
+                recorded_calls.append({"method": "GET", "url": str(url)})
+                return types.SimpleNamespace(
+                    status_code=200,
+                    content=fake_png,
+                    headers={"content-type": "image/png"},
+                )
+
+        monkeypatch.setattr(og_mod, "get_shared_async_client", lambda: _MockMMClient())
+        ak_hdr = {"Authorization": f"Bearer {raw_key}"}
+
+        # 1) PaddleOCR-VL-0.9B OCR
+        r_ocr = tc.post(
+            "/api/open/v1/vision/ocr",
+            headers=ak_hdr,
+            files={"file": ("invoice.png", fake_png, "image/png")},
+        )
+        assert r_ocr.status_code == 200, r_ocr.text
+        ocr_out = r_ocr.json()
+        assert ocr_out["ok"] is True
+        assert "CQ-2026-001" in ocr_out["text"]
+        assert ocr_out["provider"] == "model_node:paddleocr-vl"
+        c_ocr = recorded_calls[-1]
+        assert c_ocr["url"] == "http://25.64.116.194:18064/llm/paddleocr"
+        assert c_ocr["headers"]["TSAK-Authorization"] == "ocr-app-key-999"
+        assert not any(k.lower() == "authorization" for k in c_ocr["headers"])
+        assert c_ocr["body"]["model"] == "PaddleOCR-VL-0.9B"
+        assert c_ocr["body"]["stream"] is False
+        assert c_ocr["body"]["messages"][0]["content"][1]["type"] == "image_url"
+
+        # 2) qwen-image 文生图（data URI 返回 -> 标准 data[0].b64_json）
+        r_t2i = tc.post(
+            "/api/open/v1/image/v1/images/generations",
+            headers=ak_hdr,
+            json={"prompt": "一只可爱的柯基在草地上奔跑，写实照片，自然光"},
+        )
+        assert r_t2i.status_code == 200, r_t2i.text
+        t2i_out = r_t2i.json()
+        assert t2i_out["ok"] is True
+        assert t2i_out["data"][0]["b64_json"] == fake_png_b64
+        c_t2i = recorded_calls[-1]
+        assert c_t2i["url"] == "http://25.64.72.153:18064/llm/image"
+        assert c_t2i["headers"]["TSAK-Authorization"] == "img-app-key-777"
+        assert not any(k.lower() == "authorization" for k in c_t2i["headers"])
+        assert c_t2i["body"]["model"] == "qwen-image"
+        assert c_t2i["body"]["messages"] == [{"role": "user", "content": "一只可爱的柯基在草地上奔跑，写实照片，自然光"}]
+        assert c_t2i["body"]["extra_body"] == {
+            "width": 512,
+            "height": 512,
+            "num_inference_steps": 28,
+            "guidance_scale": 4.0,
+        }
+
+        # 3) qwen-image 图生图（传入原图 + 1024x1024 -> 返回 Markdown URL -> 服务端自动代拉转 b64_json）
+        r_i2i = tc.post(
+            "/api/open/v1/image/v1/images/edits",
+            headers=ak_hdr,
+            json={
+                "prompt": "把图里的猫换成白色布偶猫，保持背景不变",
+                "image_base64": fake_png_b64,
+                "image_mime": "image/jpeg",
+                "width": 1024,
+                "height": 1024,
+            },
+        )
+        assert r_i2i.status_code == 200, r_i2i.text
+        i2i_out = r_i2i.json()
+        assert i2i_out["ok"] is True
+        assert i2i_out["mode"] == "image_to_image"
+        assert i2i_out["data"][0]["b64_json"] == fake_png_b64
+        c_i2i_post = recorded_calls[-2]
+        c_i2i_get = recorded_calls[-1]
+        assert c_i2i_post["url"] == "http://25.64.72.153:18064/llm/image"
+        assert isinstance(c_i2i_post["body"]["messages"][0]["content"], list)
+        assert c_i2i_post["body"]["messages"][0]["content"][0]["type"] == "image_url"
+        assert c_i2i_post["body"]["messages"][0]["content"][0]["image_url"]["url"].startswith("data:image/jpeg;base64,")
+        assert c_i2i_post["body"]["messages"][0]["content"][1] == {"type": "text", "text": "把图里的猫换成白色布偶猫，保持背景不变"}
+        assert c_i2i_post["body"]["extra_body"]["width"] == 1024
+        assert c_i2i_post["body"]["extra_body"]["height"] == 1024
+        assert c_i2i_get == {"method": "GET", "url": "http://25.64.72.153:19000/generated/ragdoll.png"}
+    finally:
+        engine.dispose()

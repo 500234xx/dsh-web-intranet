@@ -35,9 +35,10 @@ _SENSITIVE_REQ_HEADERS = frozenset(
 CAPABILITY_SLOT_SPECS: tuple[dict[str, Any], ...] = (
     {
         "slot_id": "speech_asr",
-        "title": "对话短语音听写（ASR）",
-        "description": "驱动工作台对话框右下角原生麦克风短语音转文字（/api/open/v1/speech/v1/audio/transcriptions）。",
+        "title": "工作台短语音输入（ASR）",
+        "description": "驱动工作台对话框右下角原生麦克风短语音转文字（/api/open/v1/speech/v1/audio/transcriptions）；可指向独立 ASR 服务或与会议转写共用服务。",
         "supports_model_tier": False,
+        "supports_model_node": False,
         "default_target_type": "service",
         "default_service_id": "speech",
         "default_path": "/v1/audio/transcriptions",
@@ -45,19 +46,32 @@ CAPABILITY_SLOT_SPECS: tuple[dict[str, Any], ...] = (
     },
     {
         "slot_id": "speech_diarize",
-        "title": "会议录音多人声纹分离转写",
-        "description": "驱动工作台「记录会议」长音频分片说话人分离与纪要转写（/api/open/v1/speech/diarize）。",
+        "title": "会议录音与纪要（说话人分离 Diarize）",
+        "description": "驱动工作台「记录会议」与会议纪要技能的长音频分人转写（/api/open/v1/speech/diarize）；可绑定独立声纹分离服务或共用 voice-desk。",
         "supports_model_tier": False,
+        "supports_model_node": False,
         "default_target_type": "service",
         "default_service_id": "speech",
         "default_path": "/v1/audio/transcriptions",
         "default_method": "POST",
     },
     {
+        "slot_id": "speech_tts",
+        "title": "语音合成播报（TTS）",
+        "description": "驱动文本转语音与智能体语音输出（/api/open/v1/speech/tts、/v1/audio/speech）；可独立绑定 CosyVoice / Kokoro 等任意 TTS 服务。",
+        "supports_model_tier": False,
+        "supports_model_node": False,
+        "default_target_type": "service",
+        "default_service_id": "speech",
+        "default_path": "/v1/audio/speech",
+        "default_method": "POST",
+    },
+    {
         "slot_id": "vision_ocr",
         "title": "票据扫描件与图片 OCR 识别",
-        "description": "驱动 /api/open/v1/vision/ocr 与内置 vision_ocr 工具；可绑定外部 OCR 服务池，或直接绑定支持多模态输入的逻辑模型档位（如 dsh-fast）。",
+        "description": "驱动 /api/open/v1/vision/ocr 与内置 vision_ocr 工具；可绑定外部 OCR 服务池，或直接绑定模型池节点（如 PaddleOCR-VL-0.9B）及多模态逻辑档位。",
         "supports_model_tier": True,
+        "supports_model_node": True,
         "default_target_type": "service",
         "default_service_id": "vision",
         "default_model_tier": "dsh-fast",
@@ -70,6 +84,7 @@ CAPABILITY_SLOT_SPECS: tuple[dict[str, Any], ...] = (
         "title": "公共离线文档与版式转换引擎",
         "description": "驱动 Office / PDF / OFD 版式转换、高清页图渲染与正文结构化抽取（默认对接内置 doc-service）。",
         "supports_model_tier": False,
+        "supports_model_node": False,
         "default_target_type": "service",
         "default_service_id": "doc",
         "default_path": "/v1/convert",
@@ -77,19 +92,23 @@ CAPABILITY_SLOT_SPECS: tuple[dict[str, Any], ...] = (
     },
     {
         "slot_id": "image_gen",
-        "title": "文生图与图表视觉生成",
-        "description": "驱动 /api/open/v1/image/* 文生图接口（兼容 OpenAI Images 或自定义 JSON 生图接口）。",
-        "supports_model_tier": False,
+        "title": "文生图与图生图视觉生成",
+        "description": "驱动 /api/open/v1/image/* 文生图与图生图接口；支持绑定 OpenAI Images 服务或直接绑定模型池节点（如 qwen-image Chat 协议生图）。",
+        "supports_model_tier": True,
+        "supports_model_node": True,
         "default_target_type": "service",
         "default_service_id": "image",
+        "default_model_tier": "",
         "default_path": "/v1/images/generations",
         "default_method": "POST",
+        "default_body": {"width": 1024, "height": 1024, "num_inference_steps": 28, "guidance_scale": 4.0},
     },
     {
         "slot_id": "embedding",
         "title": "文本向量化与重排（Embedding）",
-        "description": "驱动 /api/open/v1/embedding/* 向量化接口（兼容 OpenAI Embeddings 协议）。",
+        "description": "驱动 /api/open/v1/embedding/* 向量化接口（兼容 OpenAI Embeddings 与自定义路径协议）。",
         "supports_model_tier": False,
+        "supports_model_node": False,
         "default_target_type": "service",
         "default_service_id": "embedding",
         "default_path": "/v1/embeddings",
@@ -843,23 +862,41 @@ class CapabilityBindingStore:
             slot_id = spec["slot_id"]
             ov = saved.get(slot_id) if isinstance(saved.get(slot_id), dict) else {}
             ttype = str(ov.get("target_type") or spec["default_target_type"]).strip().lower()
-            if ttype not in ("service", "model_tier") or (ttype == "model_tier" and not spec["supports_model_tier"]):
+            supports_tier = bool(spec.get("supports_model_tier"))
+            supports_node = bool(spec.get("supports_model_node", supports_tier))
+            if (
+                ttype not in ("service", "model_tier", "model_node")
+                or (ttype == "model_tier" and not supports_tier)
+                or (ttype == "model_node" and not supports_node)
+            ):
                 ttype = spec["default_target_type"]
             raw_mtier = str(ov.get("model_tier") or "").strip()
             if not raw_mtier or raw_mtier == "dsh-vl":
-                raw_mtier = str(spec.get("default_model_tier") or "dsh-fast")
+                raw_mtier = str(spec.get("default_model_tier") or ("dsh-fast" if slot_id == "vision_ocr" else ""))
+            raw_def_body = ov.get("default_body") if isinstance(ov.get("default_body"), dict) else spec.get("default_body")
             out.append(
                 {
                     "slot_id": slot_id,
                     "title": spec["title"],
                     "description": spec["description"],
-                    "supports_model_tier": bool(spec["supports_model_tier"]),
+                    "supports_model_tier": supports_tier,
+                    "supports_model_node": supports_node,
                     "target_type": ttype,
-                    "service_id": str(ov.get("service_id") or spec["default_service_id"]).strip().lower(),
+                    "service_id": (
+                        str(ov.get("service_id") or "").strip().lower()
+                        if "service_id" in ov
+                        else spec["default_service_id"]
+                    ),
                     "model_tier": raw_mtier,
-                    "path": str(ov.get("path") or spec["default_path"]).strip(),
+                    "model_node_id": str(ov.get("model_node_id") or "").strip()[:80],
+                    "path": (
+                        str(ov.get("path") or "").strip()
+                        if "path" in ov
+                        else spec["default_path"]
+                    ),
                     "method": str(ov.get("method") or spec["default_method"]).strip().upper(),
                     "prompt": str(ov.get("prompt") or spec.get("default_prompt") or "").strip()[:1000],
+                    "default_body": dict(raw_def_body) if isinstance(raw_def_body, dict) else {},
                     "response_text_field": str(ov.get("response_text_field") or "").strip()[:120],
                     "customized": bool(ov),
                 }
@@ -886,23 +923,41 @@ class CapabilityBindingStore:
                 raise ValueError(f"能力槽 {sid} 配置格式错误")
             spec = spec_map[sid]
             ttype = str(raw_cfg.get("target_type") or spec["default_target_type"]).strip().lower()
-            if ttype == "model_tier" and not spec["supports_model_tier"]:
+            supports_tier = bool(spec.get("supports_model_tier"))
+            supports_node = bool(spec.get("supports_model_node", supports_tier))
+            if ttype == "model_tier" and not supports_tier:
                 raise ValueError(f"能力槽「{spec['title']}」不支持直接绑定语言/视觉大模型档位")
-            if ttype not in ("service", "model_tier"):
-                raise ValueError("target_type 仅支持 service 或 model_tier")
-            path_val = str(raw_cfg.get("path") or spec["default_path"]).strip()
-            if not path_val.startswith("/"):
-                path_val = "/" + path_val
+            if ttype == "model_node" and not supports_node:
+                raise ValueError(f"能力槽「{spec['title']}」不支持直接绑定模型接口池节点")
+            if ttype not in ("service", "model_tier", "model_node"):
+                raise ValueError("target_type 仅支持 service、model_tier 或 model_node")
+            model_node_id = str(raw_cfg.get("model_node_id") or "").strip()[:80]
+            if ttype == "model_node" and not model_node_id:
+                raise ValueError(f"能力槽「{spec['title']}」选择复用模型池节点时必须指定 model_node_id")
+            if "service_id" in raw_cfg:
+                svc_id_val = str(raw_cfg.get("service_id") or "").strip().lower()[:32]
+            else:
+                svc_id_val = spec["default_service_id"]
+            if "path" in raw_cfg:
+                raw_p = str(raw_cfg.get("path") or "").strip()
+                path_val = raw_p if (not raw_p or raw_p.startswith("/")) else ("/" + raw_p)
+            else:
+                # 绑定到自定义独立服务时默认空子路径（直接原样请求服务实例的全量 URL，不做强行拼接）
+                path_val = "" if (ttype == "service" and svc_id_val and svc_id_val != spec["default_service_id"]) else spec["default_path"]
             method_val = str(raw_cfg.get("method") or spec["default_method"]).strip().upper()
             if method_val not in {"GET", "POST", "PUT"}:
                 method_val = "POST"
+            raw_db = raw_cfg.get("default_body")
+            def_body = dict(raw_db) if isinstance(raw_db, dict) else (dict(spec.get("default_body") or {}) if isinstance(spec.get("default_body"), dict) else {})
             cur[sid] = {
                 "target_type": ttype,
-                "service_id": str(raw_cfg.get("service_id") or spec["default_service_id"]).strip().lower()[:32],
-                "model_tier": str(raw_cfg.get("model_tier") or spec.get("default_model_tier") or "dsh-fast").strip()[:64],
+                "service_id": svc_id_val,
+                "model_tier": str(raw_cfg.get("model_tier") or spec.get("default_model_tier") or ("dsh-fast" if sid == "vision_ocr" else "")).strip()[:64],
+                "model_node_id": model_node_id,
                 "path": path_val[:240],
                 "method": method_val,
                 "prompt": str(raw_cfg.get("prompt") or spec.get("default_prompt") or "").strip()[:1000],
+                "default_body": def_body,
                 "response_text_field": str(raw_cfg.get("response_text_field") or "").strip()[:120],
             }
         self.conf.set(
@@ -924,8 +979,9 @@ async def execute_vision_ocr_via_model_tier(
     mime_type: str,
     prompt: str = "",
     exact_dispatch_fn: Any = None,
+    provider_label: str = "",
 ) -> tuple[int, dict[str, Any]]:
-    """当 vision_ocr 能力槽绑定至多模态视觉模型档位（如 dsh-vl）时，通过标准 OpenAI Vision image_url 完成图片 OCR。"""
+    """当 vision_ocr 绑定至多模态视觉模型节点（如 PaddleOCR-VL-0.9B）或逻辑档位时，通过标准 OpenAI Vision image_url 完成图片 OCR。"""
     if not file_bytes:
         return 400, {"ok": False, "error": "待识别图片字节内容为空"}
     b64_img = base64.b64encode(file_bytes).decode("ascii")
@@ -945,13 +1001,14 @@ async def execute_vision_ocr_via_model_tier(
                 ],
             }
         ],
+        "stream": False,
         "temperature": 0.0,
     }
     if exact_dispatch_fn is not None:
         exact_res = await exact_dispatch_fn(payload)
         resp = exact_res.get("response")
         if resp is None:
-            err_msg = str(exact_res.get("error") or f"调用多模态视觉模型档位 {model_tier} 失败")
+            err_msg = str(exact_res.get("error") or f"调用多模态视觉模型 {model_tier} 失败")
             return 502, {"ok": False, "error": scrub_secrets(err_msg)}
     else:
         gw_base = str(llm_gateway_url or "http://model-gateway:4000/v1").rstrip("/")
@@ -963,25 +1020,304 @@ async def execute_vision_ocr_via_model_tier(
         try:
             resp = await client.post(f"{gw_base}/chat/completions", json=payload, headers=hdrs, timeout=90.0)
         except httpx.HTTPError as exc:
-            return 502, {"ok": False, "error": f"调用多模态视觉模型档位 {model_tier} 失败：{scrub_secrets(str(exc))}"}
+            return 502, {"ok": False, "error": f"调用多模态视觉模型 {model_tier} 失败：{scrub_secrets(str(exc))}"}
     if resp.status_code >= 400:
         return resp.status_code, {
             "ok": False,
-            "error": f"多模态视觉模型档位 {model_tier} 返回 HTTP {resp.status_code}: {scrub_secrets(resp.text[:300])}",
+            "error": f"多模态视觉模型 {model_tier} 返回 HTTP {resp.status_code}: {scrub_secrets(resp.text[:300])}",
         }
     try:
         data = resp.json()
         msg = ((data.get("choices") or [{}])[0].get("message") or {})
-        text_out = str(msg.get("content") or "").strip()
+        content = msg.get("content")
+        if isinstance(content, list):
+            parts = [
+                str(p.get("text") or "")
+                for p in content
+                if isinstance(p, dict) and p.get("type") in ("text", "output_text", None)
+            ]
+            text_out = "\n".join(x for x in parts if x).strip()
+        else:
+            text_out = str(content or "").strip()
     except Exception:
         text_out = resp.text.strip()
     return 200, {
         "ok": True,
         "filename": filename,
-        "provider": f"model_tier:{model_tier}",
+        "provider": provider_label or f"model_tier:{model_tier}",
         "model": model_tier,
         "text": text_out,
         "markdown": text_out,
+    }
+
+
+_DATA_URI_IMG_RE = re.compile(r"data:image/[a-zA-Z0-9.+-]+;base64,([A-Za-z0-9+/=\s]+)")
+_MD_IMG_URL_RE = re.compile(r"!\[[^\]]*\]\((https?://[^\s)]+|data:image/[^\s)]+)\)")
+_RAW_HTTP_URL_RE = re.compile(r"https?://[^\s\"'<>)\]]+")
+_RAW_IMG_B64_PREFIXES = ("iVBORw0KGgo", "/9j/", "UklGR", "R0lGOD")
+
+
+def _extract_generated_image_from_payload(data: Any, raw_text: str = "") -> tuple[str, str]:
+    """从标准 OpenAI Images 或 Chat Completions 响应（如 qwen-image）中提取 (b64_json, image_url)。"""
+
+    def _inspect_str(val: str) -> tuple[str, str]:
+        s = str(val or "").strip()
+        if not s:
+            return "", ""
+        m_data = _DATA_URI_IMG_RE.search(s)
+        if m_data:
+            return re.sub(r"\s+", "", m_data.group(1)), ""
+        m_md = _MD_IMG_URL_RE.search(s)
+        if m_md:
+            link = m_md.group(1).strip()
+            if link.startswith("data:image/"):
+                m2 = _DATA_URI_IMG_RE.search(link)
+                return (re.sub(r"\s+", "", m2.group(1)) if m2 else ""), ""
+            return "", link
+        if s.startswith("{") or s.startswith("["):
+            try:
+                nested = json.loads(s)
+                nb, nu = _extract_generated_image_from_payload(nested, "")
+                if nb or nu:
+                    return nb, nu
+            except Exception:
+                pass
+        m_url = _RAW_HTTP_URL_RE.search(s)
+        if m_url:
+            return "", m_url.group(0).rstrip(".,;)")
+        compact = re.sub(r"\s+", "", s)
+        if len(compact) >= 64 and compact.startswith(_RAW_IMG_B64_PREFIXES):
+            return compact, ""
+        return "", ""
+
+    if isinstance(data, dict):
+        # 1) OpenAI Images 标准结构: {"data": [{"b64_json": ..., "url": ...}]}
+        items = data.get("data")
+        if isinstance(items, list):
+            for it in items:
+                if isinstance(it, dict):
+                    b64 = str(it.get("b64_json") or it.get("base64") or it.get("image_base64") or "").strip()
+                    url = str(it.get("url") or it.get("image_url") or "").strip()
+                    if b64 or url:
+                        if b64.startswith("data:image/"):
+                            b64, _ = _inspect_str(b64)
+                        return b64, url
+        # 2) 顶层直接字段
+        for k in ("b64_json", "image_base64", "base64", "image"):
+            v = data.get(k)
+            if isinstance(v, str) and v.strip():
+                b64, url = _inspect_str(v)
+                if b64 or url:
+                    return b64, url
+        for k in ("url", "image_url"):
+            v = data.get(k)
+            if isinstance(v, str) and v.strip().startswith(("http://", "https://", "data:image/")):
+                return _inspect_str(v)
+        # 3) Chat Completions 结构: choices[0].message.{images, content}
+        choices = data.get("choices")
+        if isinstance(choices, list):
+            for ch in choices:
+                if not isinstance(ch, dict):
+                    continue
+                msg = ch.get("message") or ch.get("delta") or {}
+                if not isinstance(msg, dict):
+                    continue
+                imgs = msg.get("images")
+                if isinstance(imgs, list):
+                    for im in imgs:
+                        if isinstance(im, str):
+                            b64, url = _inspect_str(im)
+                            if b64 or url:
+                                return b64, url
+                        elif isinstance(im, dict):
+                            iu = im.get("image_url")
+                            if isinstance(iu, dict) and iu.get("url"):
+                                b64, url = _inspect_str(str(iu["url"]))
+                                if b64 or url:
+                                    return b64, url
+                            b64, url = _extract_generated_image_from_payload(im, "")
+                            if b64 or url:
+                                return b64, url
+                content = msg.get("content")
+                if isinstance(content, list):
+                    for part in content:
+                        if isinstance(part, dict):
+                            iu = part.get("image_url")
+                            if isinstance(iu, dict) and iu.get("url"):
+                                b64, url = _inspect_str(str(iu["url"]))
+                                if b64 or url:
+                                    return b64, url
+                            for pk in ("b64_json", "data", "image", "url", "text"):
+                                pv = part.get(pk)
+                                if isinstance(pv, str) and pv.strip():
+                                    b64, url = _inspect_str(pv)
+                                    if b64 or url:
+                                        return b64, url
+                elif isinstance(content, str) and content.strip():
+                    b64, url = _inspect_str(content)
+                    if b64 or url:
+                        return b64, url
+    elif isinstance(data, list):
+        for item in data:
+            b64, url = _extract_generated_image_from_payload(item, "")
+            if b64 or url:
+                return b64, url
+    if raw_text:
+        return _inspect_str(raw_text)
+    return "", ""
+
+
+async def execute_image_gen_via_chat_model(
+    *,
+    client: httpx.AsyncClient,
+    llm_gateway_url: str,
+    llm_gateway_key: str,
+    model_name: str,
+    prompt: str,
+    size: str = "",
+    width: int | None = None,
+    height: int | None = None,
+    num_inference_steps: int | None = None,
+    guidance_scale: float | None = None,
+    input_image_bytes: bytes | None = None,
+    input_image_mime: str = "image/png",
+    input_image_url: str = "",
+    extra_body_defaults: dict[str, Any] | None = None,
+    extra_body_overrides: dict[str, Any] | None = None,
+    response_format: str = "b64_json",
+    exact_dispatch_fn: Any = None,
+    provider_label: str = "",
+) -> tuple[int, dict[str, Any]]:
+    """通过 OpenAI Chat 协议（如 qwen-image）统一执行文生图与图生图，并归一化返回 OpenAI Images 结构。"""
+    clean_prompt = str(prompt or "").strip()
+    if not clean_prompt:
+        return 400, {"ok": False, "error": "图像生成提示词 prompt 不能为空"}
+
+    # 解析宽高：显式 width/height > size ("512x512") > extra_body_defaults > 1024x1024
+    eff_extra: dict[str, Any] = {}
+    if isinstance(extra_body_defaults, dict):
+        eff_extra.update(extra_body_defaults)
+    if isinstance(extra_body_overrides, dict):
+        eff_extra.update({k: v for k, v in extra_body_overrides.items() if v is not None})
+
+    size_m = re.match(r"^\s*(\d{2,4})\s*[xX×]\s*(\d{2,4})\s*$", str(size or ""))
+    if width is None and size_m:
+        width = int(size_m.group(1))
+    if height is None and size_m:
+        height = int(size_m.group(2))
+    if width is not None:
+        eff_extra["width"] = max(64, min(4096, int(width)))
+    else:
+        eff_extra.setdefault("width", 1024)
+    if height is not None:
+        eff_extra["height"] = max(64, min(4096, int(height)))
+    else:
+        eff_extra.setdefault("height", 1024)
+    if num_inference_steps is not None:
+        eff_extra["num_inference_steps"] = max(1, min(200, int(num_inference_steps)))
+    else:
+        eff_extra.setdefault("num_inference_steps", 28)
+    if guidance_scale is not None:
+        eff_extra["guidance_scale"] = float(guidance_scale)
+    else:
+        eff_extra.setdefault("guidance_scale", 4.0)
+
+    # 组装文生图 / 图生图 messages
+    img_ref = str(input_image_url or "").strip()
+    if input_image_bytes:
+        eff_mime = input_image_mime if input_image_mime.startswith("image/") else "image/png"
+        b64_in = base64.b64encode(input_image_bytes).decode("ascii")
+        img_ref = f"data:{eff_mime};base64,{b64_in}"
+
+    if img_ref:
+        msg_content: Any = [
+            {"type": "image_url", "image_url": {"url": img_ref}},
+            {"type": "text", "text": clean_prompt},
+        ]
+    else:
+        msg_content = clean_prompt
+
+    payload: dict[str, Any] = {
+        "model": model_name or "qwen-image",
+        "messages": [{"role": "user", "content": msg_content}],
+        "extra_body": eff_extra,
+        "stream": False,
+    }
+    if exact_dispatch_fn is not None:
+        exact_res = await exact_dispatch_fn(payload)
+        resp = exact_res.get("response")
+        if resp is None:
+            err_msg = str(exact_res.get("error") or f"调用生图模型 {model_name} 失败")
+            return 502, {"ok": False, "error": scrub_secrets(err_msg)}
+    else:
+        gw_base = str(llm_gateway_url or "http://model-gateway:4000/v1").rstrip("/")
+        if not gw_base.endswith("/v1"):
+            gw_base = f"{gw_base}/v1"
+        hdrs = {"Content-Type": "application/json"}
+        if llm_gateway_key:
+            hdrs["Authorization"] = f"Bearer {llm_gateway_key}"
+        try:
+            resp = await client.post(f"{gw_base}/chat/completions", json=payload, headers=hdrs, timeout=180.0)
+        except httpx.HTTPError as exc:
+            return 502, {"ok": False, "error": f"调用生图模型 {model_name} 失败：{scrub_secrets(str(exc))}"}
+
+    if resp.status_code >= 400:
+        return resp.status_code, {
+            "ok": False,
+            "error": f"生图模型 {model_name} 返回 HTTP {resp.status_code}: {scrub_secrets(resp.text[:300])}",
+        }
+
+    # 若上游直接返回二进制图片字节
+    resp_ct = str(resp.headers.get("content-type") or "").lower()
+    if resp_ct.startswith("image/"):
+        b64_out = base64.b64encode(resp.content).decode("ascii")
+        return 200, {
+            "ok": True,
+            "created": int(time.time()),
+            "model": model_name,
+            "provider": provider_label or f"chat_image:{model_name}",
+            "mode": "image_to_image" if img_ref else "text_to_image",
+            "data": [{"b64_json": b64_out}],
+        }
+
+    raw_text = resp.text
+    try:
+        parsed = resp.json()
+    except Exception:
+        parsed = None
+
+    b64_out, img_url_out = _extract_generated_image_from_payload(parsed, raw_text)
+    if not b64_out and img_url_out and str(response_format or "b64_json").lower() != "url":
+        # 控制面代拉内网图床 URL 转 b64_json（规避员工浏览器/容器直连不到上游图床），拒拉环回地址防 SSRF
+        parsed_u = urllib.parse.urlsplit(img_url_out)
+        host_low = (parsed_u.hostname or "").lower()
+        if parsed_u.scheme in ("http", "https") and host_low not in ("", "127.0.0.1", "localhost", "::1", "0.0.0.0"):
+            try:
+                img_r = await client.get(img_url_out, timeout=30.0)
+                if 200 <= img_r.status_code < 300 and img_r.content:
+                    b64_out = base64.b64encode(img_r.content).decode("ascii")
+            except Exception:
+                pass
+
+    if not b64_out and not img_url_out:
+        return 502, {
+            "ok": False,
+            "error": f"生图模型 {model_name} 返回成功但未解析到图片 URL 或 Base64 内容",
+            "raw_preview": scrub_secrets(raw_text[:300]),
+        }
+
+    item_out: dict[str, Any] = {}
+    if b64_out:
+        item_out["b64_json"] = b64_out
+    if img_url_out:
+        item_out["url"] = img_url_out
+    return 200, {
+        "ok": True,
+        "created": int(time.time()),
+        "model": model_name,
+        "provider": provider_label or f"chat_image:{model_name}",
+        "mode": "image_to_image" if img_ref else "text_to_image",
+        "data": [item_out],
     }
 
 

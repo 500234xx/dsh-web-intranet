@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import base64
 import json
+import mimetypes
 import os
 from pathlib import Path
 import sys
@@ -285,10 +286,15 @@ def main(argv: list[str] | None = None) -> int:
     p_tts.add_argument("--format", default="mp3", choices=["mp3", "wav", "opus", "aac", "flac"], help="音频编码格式")
     _add_out_and_json_args(p_tts, out_required=True, out_help="输出音频文件路径（如 speech.mp3）")
 
-    p_img = sub.add_parser("image", help="调用内网文生图能力生成配图或插画")
-    p_img.add_argument("prompt_pos", nargs="?", default="", help="图像画面描述词")
-    p_img.add_argument("--prompt", dest="prompt_opt", default="", help="图像画面描述词（等价于位置参数）")
-    p_img.add_argument("--size", default="1024x1024", help="图像尺寸，如 1024x1024")
+    p_img = sub.add_parser("image", help="调用内网文生图或图生图能力生成/编辑配图")
+    p_img.add_argument("prompt_pos", nargs="?", default="", help="图像画面或改图描述词")
+    p_img.add_argument("--prompt", dest="prompt_opt", default="", help="图像画面或改图描述词（等价于位置参数）")
+    p_img.add_argument("-i", "--input", dest="input_image", default="", help="可选原图路径（传入即启用图生图 / 图像编辑模式）")
+    p_img.add_argument("--size", default="", help="图像尺寸，如 1024x1024 或 512x512")
+    p_img.add_argument("--width", type=int, default=0, help="可选输出宽度像素（如 512 / 1024）")
+    p_img.add_argument("--height", type=int, default=0, help="可选输出高度像素（如 512 / 1024）")
+    p_img.add_argument("--steps", type=int, default=0, help="可选采样步数 num_inference_steps（如 28）")
+    p_img.add_argument("--guidance", type=float, default=0.0, help="可选引导系数 guidance_scale（如 4.0）")
     p_img.add_argument("-m", "--model", default="image-default", help="生图模型标识")
     _add_out_and_json_args(p_img, out_help="可选 PNG 输出路径（自动解码 b64_json 落盘）")
 
@@ -694,10 +700,27 @@ def main(argv: list[str] | None = None) -> int:
             req_body = {
                 "model": args.model,
                 "prompt": img_prompt,
-                "size": args.size,
                 "response_format": "b64_json",
             }
-            r = cli.post(f"{base}/image/v1/images/generations", headers=headers, json=req_body)
+            if args.size:
+                req_body["size"] = args.size
+            if args.width > 0:
+                req_body["width"] = args.width
+            if args.height > 0:
+                req_body["height"] = args.height
+            if args.steps > 0:
+                req_body["num_inference_steps"] = args.steps
+            if args.guidance > 0:
+                req_body["guidance_scale"] = args.guidance
+            endpoint_path = "/image/v1/images/generations"
+            if args.input_image:
+                src_p = Path(args.input_image)
+                if not src_p.is_file():
+                    _fail(f"找不到输入原图文件：{src_p}", as_json=want_json)
+                req_body["image_base64"] = base64.b64encode(src_p.read_bytes()).decode("ascii")
+                req_body["image_mime"] = mimetypes.guess_type(src_p.name)[0] or "image/png"
+                endpoint_path = "/image/v1/images/edits"
+            r = cli.post(f"{base}{endpoint_path}", headers=headers, json=req_body)
             if r.status_code == 404:
                 r = cli.post(f"{base}/images/v1/images/generations", headers=headers, json=req_body)
             if r.status_code != 200:
@@ -705,7 +728,8 @@ def main(argv: list[str] | None = None) -> int:
             payload = r.json()
             if args.output:
                 items = payload.get("data") or []
-                b64_val = (items[0].get("b64_json") if items and isinstance(items[0], dict) else None) or payload.get("b64_json")
+                first_item = items[0] if items and isinstance(items[0], dict) else {}
+                b64_val = first_item.get("b64_json") or payload.get("b64_json")
                 if not b64_val:
                     _fail("图像生成响应未包含 b64_json 数据", as_json=want_json)
                 img_bytes = base64.b64decode(b64_val)

@@ -6,6 +6,25 @@
 
 ---
 
+## [1.1.0] - 2026-12-09
+
+**五节点生产拉网加固、HTTP 服务彻底解耦与 `PaddleOCR-VL` / `qwen-image` / 语音三能力独立路由**
+
+### 新增 (Added)
+- **HTTP 服务去硬编码与非核心预置真移除**：`/ops → 服务与模型 → HTTP 服务与基础引擎` 仅保留核心底座 `doc`（公共文档与 OFD 引擎）为不可移除项；`speech / vision / image / embedding / decision` 5 项可选预置服务全面支持在线改名、改说明、改适配器及永久移除（落库 `_removed: true` 重启不复活），需回挂时随时通过「+ 接入 HTTP 服务」快捷模板一键恢复。
+- **工作台 7 项内置能力独立映射与全量 URL 零拼接直发**：新增 **`speech_tts`** 独立路由槽位，在 `/ops` 新增「工作台能力映射」配置弹窗，将 **工作台语音输入（`speech_asr`）**、**会议录音说话人分离（`speech_diarize`）**、**语音合成（`speech_tts`）**、**票据与图片识别（`vision_ocr`）**、**文生图/图生图（`image_gen`）**、**文本向量化（`embedding`）** 与 **公共文档引擎（`doc_engine`）** 彻底解耦——既可拆开指向各自独立服务器，也可按需共用同一服务；服务实例填全量完整接口 URL 时，网关原样直发、严禁擅自拼接路径。
+- **`PaddleOCR-VL-0.9B` 与 `qwen-image` 模型池节点直连复用及图生图闭环**：`vision_ocr` 与 `image_gen` 均支持直接绑定模型池具体节点（`target_type="model_node"`，免重复填写 URL 与 `TSAK-Authorization` 等自定义请求头）以及独立 HTTP 服务 Chat 协议适配器（`openai_chat_vision` / `openai_chat_image`）；原生支持 `qwen-image` 文生图与图生图（`messages` + `extra_body` 宽高/步数/引导系数 + data URI/Markdown/URL 通用图像提取与服务端代拉），容器内 `dsh-open image` 同步支持 `--input / --width / --height / --steps / --guidance`。
+
+### 变更与优化 (Changed)
+- **三 Worker 跨节点真均衡调度与大集群分页扩容**：重构 `DockerSpawner.client` 为按节点 URL 隔离的线程安全连接池并引入 90 秒在途并发预留，根治多 Worker 集群下全部实例粘滞至首台节点与瞬时并发堆叠的问题；NFS 共享存储跨机调度自动按实时低负载重均衡；JupyterHub API 默认分页上限提升至 `2000`（`max=5000`），彻底消除 200+ 员工场景的用户列表截断。
+- **非标精确路径模型直连均衡与多鉴权全兼容**：支持 `http://ip:port/llm/...` 等非标准精确路径大模型多实例加权均衡、真流式 SSE 透传、自定义请求头（零伪造 `Authorization: Bearer`）、`reasoning_effort` 智能归一化与 `model-gateway` 自定义头免阻断冷启。
+- **32 位国网安全浏览器（Chrome 109）与纯 HTTP 局域网全栈兼容**：补齐 `Array.prototype.toSpliced / with` 与纯 HTTP 剪贴板垫片、Scalar 零外网代理、`DocumentSurface / Univer` 图片懒加载与 `dsh-web-nav` 高频 DOM 观察节流、后台标签页空闲轮询暂停与 `dsh-web-browser-sidebar` ELB 源地址修复。
+
+### 修复 (Fixed)
+- **容器 502 僵尸自愈与 EulerOS 5.10 / NFSv4 硬防线**：`front-proxy.cjs` 增加 `dsh web` 与 `standaloneproxy` 双子进程异常退出监控，避免进程挂死但容器常绿导致的持久 `502`；`start.sh` 增加 `iptables-legacy` 临时链 `conntrack` 实测回退与 NFS `root_squash` 显式报错；`egress-proxy` 封堵内网管控网段与 `:32376` Docker API SSRF 路径；`isc_auth.py` 适配 ELB `X-Forwarded-For` 防全员共享限流桶；修复 `library.py` 文档服务鉴权透传与 `doc-service` FD 泄漏及高页数上限护栏；修复离线打包与安装脚本（`build-offline.sh` / `install*.sh` / `dshctl.sh`）多处跨节点变量与离线包加载边界问题。
+
+---
+
 ## [1.0.2] - 2026-12-09
 
 **跨节点生产集群稳态加固、EulerOS 5.10 / 信创旧浏览器兼容与全链路高并发调优**

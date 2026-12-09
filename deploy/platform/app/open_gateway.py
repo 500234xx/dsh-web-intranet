@@ -67,6 +67,7 @@ from app.open_api_bridge import (
     build_endpoint_invocation_from_args,
     compile_endpoints_to_mcp_tools,
     execute_admin_api_client_proxy,
+    execute_image_gen_via_chat_model,
     execute_vision_ocr_via_model_tier,
     extract_json_path,
     normalize_service_endpoints,
@@ -92,7 +93,11 @@ RESERVED_SERVICE_IDS = {
     "image",
     "embedding",
 }
+CORE_NON_DELETABLE_SERVICES = frozenset({"doc"})
+OPTIONAL_PRESET_SERVICE_IDS = frozenset({"speech", "vision", "image", "embedding", "decision"})
 DECISION_ADAPTERS = ("system_one", "openai_structured")
+VISION_ADAPTERS = ("", "rest", "openai_chat_vision")
+IMAGE_ADAPTERS = ("", "openai_images", "openai_chat_image")
 
 
 def _is_openai_v1_upstream(adapter: str, urls: list[str] | tuple[str, ...]) -> bool:
@@ -1102,6 +1107,27 @@ SPEECH_MCP_TOOLS: list[dict] = [
     },
 ]
 
+IMAGE_MCP_TOOLS: list[dict] = [
+    {
+        "name": "image_gen",
+        "description": "调用平台文生图与图生图公共服务（兼容 OpenAI Images 与 qwen-image Chat 协议；传 input_image_base64/input_image_url 时自动执行图生图）",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "prompt": {"type": "string", "description": "画面生成或编辑描述词"},
+                "size": {"type": "string", "description": "图像尺寸，如 512x512 或 1024x1024"},
+                "width": {"type": "integer", "description": "可选宽度（像素）"},
+                "height": {"type": "integer", "description": "可选高度（像素）"},
+                "num_inference_steps": {"type": "integer", "description": "可选推理步数（如 28）"},
+                "guidance_scale": {"type": "number", "description": "可选引导系数（如 4.0）"},
+                "input_image_base64": {"type": "string", "description": "可选原图 Base64（传入即执行图生图）"},
+                "input_image_url": {"type": "string", "description": "可选原图 URL（传入即执行图生图）"},
+            },
+            "required": ["prompt"],
+        },
+    },
+]
+
 
 def _parse_env_urls(var_name: str, default_val: str = "") -> list[str]:
     raw = os.environ.get(var_name)
@@ -1326,16 +1352,16 @@ class OpenCapabilityRegistry:
         },
         {
             "id": "image",
-            "title": "文生图与海报图表视觉生成服务",
+            "title": "文生图与图生图视觉生成服务",
             "category_id": "multimodal",
             "category": "视觉与语音多模态",
-            "description": "标准 OpenAI Images 兼容生成服务池（待接入空置，可在 /ops 挂载节点 URL）。",
+            "description": "支持 OpenAI Images 标准服务或直接复用模型池节点（如 qwen-image Chat 协议文生图/图生图），可按需编辑或移除。",
             "mode": "upstream_pool",
             "env_var": "DSH_IMAGE_SERVICE_URLS",
             "default_urls": "",
             "health_path": "/healthz",
-            "rest_examples": ["/api/open/v1/image/v1/images/generations"],
-            "mcp_tools": [],
+            "rest_examples": ["/api/open/v1/image/v1/images/generations", "/api/open/v1/image/v1/images/edits"],
+            "mcp_tools": IMAGE_MCP_TOOLS,
         },
         {
             "id": "embedding",
@@ -1517,6 +1543,29 @@ class OpenCapabilityRegistry:
         self._health_snapshot_ts = 0.0
         self.invalidate_cache()
 
+    def list_preset_templates(self) -> list[dict]:
+        """返回 5 项可选预置基础引擎模板及当前挂载状态（供「+ 接入 HTTP 服务」一键回挂）。"""
+        overrides = self._load_overrides()
+        out: list[dict] = []
+        for spec in self.BUILTIN_SPECS:
+            sid = spec["id"]
+            if sid not in OPTIONAL_PRESET_SERVICE_IDS:
+                continue
+            ov = overrides.get(sid) if isinstance(overrides.get(sid), dict) else {}
+            out.append(
+                {
+                    "id": sid,
+                    "title": spec["title"],
+                    "description": spec.get("description") or "",
+                    "category_id": spec.get("category_id") or "multimodal",
+                    "category": spec.get("category") or "视觉与语音多模态",
+                    "health_path": spec.get("health_path") or "/healthz",
+                    "default_adapter": spec.get("default_adapter") or "",
+                    "installed": not bool(ov.get("_removed")),
+                }
+            )
+        return out
+
     def _raw_definitions_without_cat_join(self) -> list[dict]:
         overrides = self._load_overrides()
         out: list[dict] = []
@@ -1525,6 +1574,8 @@ class OpenCapabilityRegistry:
             sid = spec["id"]
             builtin_ids.add(sid)
             ov = overrides.get(sid) if isinstance(overrides.get(sid), dict) else {}
+            if sid in OPTIONAL_PRESET_SERVICE_IDS and ov.get("_removed") is True:
+                continue
             if spec["mode"] == "upstream_pool":
                 # 注意：只要 overrides 中显式保存了 urls 列表（包括空数组 []），严格以 overrides 为准，绝不偷偷回退旧环境变量！
                 if "urls" in ov and isinstance(ov["urls"], list):
@@ -1537,8 +1588,23 @@ class OpenCapabilityRegistry:
                 urls = []
                 url_source = "native"
             adapter_val = str(ov.get("adapter") or spec.get("default_adapter") or "").strip().lower()
-            if sid == "decision" and adapter_val not in DECISION_ADAPTERS:
-                adapter_val = "system_one"
+            if sid == "decision":
+                if adapter_val not in DECISION_ADAPTERS:
+                    adapter_val = "system_one"
+            elif sid == "vision":
+                if adapter_val in ("openai_chat", "openai_vision"):
+                    adapter_val = "openai_chat_vision"
+                elif adapter_val == "rest_ocr":
+                    adapter_val = "rest"
+                elif adapter_val not in VISION_ADAPTERS:
+                    adapter_val = ""
+            elif sid == "image":
+                if adapter_val == "openai_chat":
+                    adapter_val = "openai_chat_image"
+                elif adapter_val == "rest":
+                    adapter_val = "openai_images"
+                elif adapter_val not in IMAGE_ADAPTERS:
+                    adapter_val = ""
             eff_hp = _effective_health_path(
                 adapter_val,
                 urls,
@@ -1549,9 +1615,11 @@ class OpenCapabilityRegistry:
             ov_expose = bool(ov.get("expose_as_plugin", False))
             ov_autobind = bool(ov.get("auto_bind_standard", True))
             ov_instances = _normalize_instances_from_record(ov, urls)
+            eff_title = str(ov.get("title") or spec["title"]).strip()[:80] or spec["title"]
+            eff_desc = str(ov.get("description") if "description" in ov else (spec.get("description") or "")).strip()[:300]
             compiled_ov_tools = (
                 strip_internal_mcp_tool_fields(
-                    compile_endpoints_to_mcp_tools(sid, spec["title"], ov_eps, always_include_generic_if_empty=ov_expose and not spec.get("mcp_tools"))
+                    compile_endpoints_to_mcp_tools(sid, eff_title, ov_eps, always_include_generic_if_empty=ov_expose and not spec.get("mcp_tools"))
                 )
                 if (ov_eps or ov_expose)
                 else []
@@ -1559,12 +1627,17 @@ class OpenCapabilityRegistry:
             base_tools = list(spec.get("mcp_tools") or [])
             existing_tnames = {t["name"] for t in base_tools}
             merged_mcp_tools = base_tools + [t for t in compiled_ov_tools if t["name"] not in existing_tnames]
+            is_core_req = spec["mode"] == "native" or sid in CORE_NON_DELETABLE_SERVICES
             out.append(
                 {
                     **spec,
+                    "title": eff_title,
+                    "description": eff_desc,
                     "category_id": str(ov.get("category_id") or spec.get("category_id") or "custom"),
                     "category": str(ov.get("category") or spec.get("category") or "自定义扩展服务"),
                     "builtin": True,
+                    "removable": not is_core_req,
+                    "core_required": is_core_req,
                     "visibility_mode": "public",
                     "allowed_users": [],
                     "urls": urls,
@@ -1627,6 +1700,8 @@ class OpenCapabilityRegistry:
                     "description": str(custom.get("description") or ""),
                     "mode": "upstream_pool",
                     "builtin": False,
+                    "removable": True,
+                    "core_required": False,
                     "visibility_mode": vmode,
                     "allowed_users": allowed_users,
                     "urls": urls,
@@ -1741,6 +1816,11 @@ class OpenCapabilityRegistry:
             if builtin_map[sid]["mode"] != "upstream_pool":
                 raise ValueError(f"内置原生服务 '{sid}' 无需配置外部节点池")
             entry = dict(overrides.get(sid) or {})
+            entry.pop("_removed", None)
+            if "title" in payload and str(payload.get("title") or "").strip():
+                entry["title"] = str(payload["title"]).strip()[:80]
+            if "description" in payload:
+                entry["description"] = str(payload.get("description") or "").strip()[:300]
             bind_node_id = (
                 str(payload.get("bind_pool_node") or payload.get("bound_pool_node") or "").strip()
                 if sid == "decision"
@@ -1788,11 +1868,31 @@ class OpenCapabilityRegistry:
                     entry["category_id"] = str(payload["category_id"]).strip().lower()[:64]
                 if "category" in payload and str(payload.get("category") or "").strip():
                     entry["category"] = str(payload["category"]).strip()[:64]
-                if sid == "decision" and "adapter" in payload:
-                    adp = str(payload.get("adapter") or "system_one").strip().lower()
-                    if adp not in DECISION_ADAPTERS:
-                        raise ValueError(f"decision 适配器仅支持 {', '.join(DECISION_ADAPTERS)}")
-                    entry["adapter"] = adp
+                if "adapter" in payload:
+                    adp = str(payload.get("adapter") or "").strip().lower()
+                    if sid == "decision":
+                        adp = adp or "system_one"
+                        if adp not in DECISION_ADAPTERS:
+                            raise ValueError(f"decision 适配器仅支持 {', '.join(DECISION_ADAPTERS)}")
+                        entry["adapter"] = adp
+                    elif sid == "vision":
+                        if adp in ("openai_chat", "openai_vision"):
+                            adp = "openai_chat_vision"
+                        elif adp == "rest_ocr":
+                            adp = "rest"
+                        if adp not in VISION_ADAPTERS:
+                            raise ValueError(f"vision 适配器仅支持 {', '.join(a or 'rest' for a in VISION_ADAPTERS)}")
+                        entry["adapter"] = adp
+                    elif sid == "image":
+                        if adp == "openai_chat":
+                            adp = "openai_chat_image"
+                        elif adp == "rest":
+                            adp = "openai_images"
+                        if adp not in IMAGE_ADAPTERS:
+                            raise ValueError(f"image 适配器仅支持 {', '.join(a or 'openai_images' for a in IMAGE_ADAPTERS)}")
+                        entry["adapter"] = adp
+                    else:
+                        entry["adapter"] = adp[:48]
                 if "upstream_model" in payload:
                     entry["upstream_model"] = str(payload.get("upstream_model") or "").strip()[:120]
                 eff_adp = str(entry.get("adapter") or builtin_map[sid].get("default_adapter") or "").strip().lower()
@@ -1936,6 +2036,8 @@ class OpenCapabilityRegistry:
                 "allowed_users": clean_allowed_users,
                 "urls": validated_urls,
                 "instances": clean_instances,
+                "adapter": str(payload.get("adapter") if "adapter" in payload else (prev.get("adapter") or "")).strip().lower()[:48],
+                "upstream_model": str(payload.get("upstream_model") if "upstream_model" in payload else (prev.get("upstream_model") or "")).strip()[:120],
                 "health_path": health_path,
                 "upstream_mcp_path": mcp_path,
                 "auth_mode": eff_auth_mode,
@@ -2009,7 +2111,29 @@ class OpenCapabilityRegistry:
 
     def delete_or_reset_service(self, actor: str, service_id: str) -> bool:
         sid = str(service_id or "").strip().lower()
+        builtin_map = {s["id"]: s for s in self.BUILTIN_SPECS}
+        if sid in CORE_NON_DELETABLE_SERVICES or (sid in builtin_map and builtin_map[sid]["mode"] == "native"):
+            if sid in CORE_NON_DELETABLE_SERVICES:
+                # 核心底座 doc 仅支持重置覆盖配置回环境变量默认，不可从列表移除
+                overrides = self._load_overrides()
+                if sid in overrides:
+                    overrides.pop(sid, None)
+                    self._save_overrides(actor, overrides)
+                    return True
+            raise ValueError(f"核心底座服务 '{sid}' 为平台运行必需项，禁止移除")
+
         overrides = self._load_overrides()
+        if sid in OPTIONAL_PRESET_SERVICE_IDS:
+            overrides[sid] = {"_removed": True}
+            self._save_overrides(actor, overrides)
+            try:
+                cat_store = CatalogStore(self.engine)
+                cat_store.ensure()
+                cat_store.remove_item(f"open-svc-{sid}")
+            except Exception:
+                pass
+            return True
+
         if sid not in overrides:
             return False
         overrides.pop(sid, None)
@@ -2308,6 +2432,8 @@ def _assemble_catalog_snapshot(
             "description": d["description"],
             "mode": d["mode"],
             "builtin": d["builtin"],
+            "removable": bool(d.get("removable", d["mode"] == "upstream_pool" and sid not in CORE_NON_DELETABLE_SERVICES)),
+            "core_required": bool(d.get("core_required", d["mode"] == "native" or sid in CORE_NON_DELETABLE_SERVICES)),
             "visibility_mode": d.get("visibility_mode") or "public",
             "status": status,
             "healthy_nodes": healthy_cnt,
@@ -2322,10 +2448,11 @@ def _assemble_catalog_snapshot(
             "plugin_item_id": f"open-svc-{sid}" if (d.get("expose_as_plugin") and d.get("urls")) else "",
             "endpoint_count": len(d.get("endpoints") or []),
         }
-        if sid == "decision":
-            entry["adapter"] = d.get("adapter") or "system_one"
+        if d["mode"] == "upstream_pool":
+            entry["adapter"] = d.get("adapter") or ("system_one" if sid == "decision" else "")
             entry["upstream_model"] = d.get("upstream_model") or ""
-            entry["bound_pool_node"] = d.get("bound_pool_node") or ""
+            if sid == "decision":
+                entry["bound_pool_node"] = d.get("bound_pool_node") or ""
         if include_node_details:
             entry["urls"] = d.get("urls") or []
             entry["instances"] = _mask_service_instances(
@@ -2358,10 +2485,19 @@ _PASSTHROUGH_RESP_HEADERS = (
 _CANONICAL_OPEN_SUBPATHS = frozenset(
     {
         "v1/embeddings",
+        "embeddings",
         "v1/images/generations",
+        "v1/images/edits",
+        "generations",
+        "edits",
         "v1/audio/transcriptions",
         "v1/audio/speech",
+        "asr",
+        "diarize",
+        "tts",
         "v1/ocr",
+        "ocr",
+        "evaluate",
         "chat/completions",
         "v1/chat/completions",
     }
@@ -2948,6 +3084,7 @@ def register_open_gateway_routes(
     primary_model_fn: Callable[[], str] = lambda: "",
     model_tiers_snapshot_fn: Callable[[], dict] = lambda: {},
     resolve_exact_tier_nodes_fn: Callable[[str], list[dict]] | None = None,
+    resolve_exact_model_node_fn: Callable[[str], dict | None] | None = None,
     automation_trigger_fn: Callable[[Request, dict, str], Any] = lambda *a: None,
     catalog=None,
     library=None,
@@ -2957,15 +3094,130 @@ def register_open_gateway_routes(
     cap_bindings = CapabilityBindingStore(engine)
     _EXACT_LLM_ROUTER.reset()
 
-    def _resolve_bound_service_target(slot_id: str, default_sid: str, default_path: str) -> tuple[dict | None, dict, str]:
+    def _resolve_bound_service_target(slot_id: str, default_sid: str, default_path: str) -> tuple[dict | None, dict | None, str]:
         b = cap_bindings.get_binding(slot_id)
-        target_sid = str((b or {}).get("service_id") or default_sid).strip().lower() or default_sid
-        target_defn = registry.get_definition(target_sid) or registry.get_definition(default_sid)
-        assert target_defn is not None
-        target_path = str((b or {}).get("path") or default_path).strip() or default_path
-        if not target_path.startswith("/"):
+        if b and b.get("customized") and str(b.get("target_type") or "service") == "service":
+            raw_sid = str(b.get("service_id") or "").strip().lower()
+            target_defn = registry.get_definition(raw_sid) if raw_sid else None
+        else:
+            raw_sid = str((b or {}).get("service_id") or default_sid).strip().lower() or default_sid
+            target_defn = registry.get_definition(raw_sid) or registry.get_definition(default_sid)
+        if b and "path" in b:
+            raw_p = str(b.get("path") or "").strip()
+            if raw_p == "" and b.get("customized"):
+                target_path = ""
+            else:
+                target_path = raw_p or default_path
+        else:
+            target_path = default_path
+        if target_path and not target_path.startswith("/"):
             target_path = "/" + target_path
         return b, target_defn, target_path
+
+    async def _build_exact_node_dispatch_fn(node_id: str) -> tuple[Any, dict | None]:
+        nid = str(node_id or "").strip()
+        if not nid:
+            return None, None
+
+        def _load_node_ctx():
+            node_obj = None
+            if resolve_exact_model_node_fn is not None:
+                try:
+                    node_obj = resolve_exact_model_node_fn(nid)
+                except Exception:
+                    node_obj = None
+            if node_obj is None:
+                raw_n = registry._lookup_model_pool_node(nid)
+                if isinstance(raw_n, dict):
+                    raw_ep = str(raw_n.get("endpoint_url") or raw_n.get("base_url") or "").strip()
+                    eps = raw_n.get("endpoints") if isinstance(raw_n.get("endpoints"), list) else ([{"url": raw_ep, "weight": int(raw_n.get("weight") or 1)}] if raw_ep else [])
+                    node_obj = {
+                        "id": nid,
+                        "name": str(raw_n.get("name") or nid),
+                        "upstream": str(raw_n.get("upstream") or nid).strip(),
+                        "protocol": str(raw_n.get("protocol") or "openai").strip().lower(),
+                        "endpoints": [e for e in eps if isinstance(e, dict) and e.get("url")],
+                        "headers": dict(raw_n.get("headers") or {}) if isinstance(raw_n.get("headers"), dict) else {},
+                        "query_params": dict(raw_n.get("query_params") or {}) if isinstance(raw_n.get("query_params"), dict) else {},
+                        "auth_mode": normalize_auth_mode(
+                            raw_n.get("auth_mode"),
+                            has_api_key=bool(raw_n.get("api_key")),
+                            has_headers=bool(raw_n.get("headers")),
+                            has_query=bool(raw_n.get("query_params")),
+                        ),
+                        "api_key": str(raw_n.get("api_key") or "").strip(),
+                        "weight": int(raw_n.get("weight") or 1),
+                        "default_body": dict(raw_n.get("default_body") or {}) if isinstance(raw_n.get("default_body"), dict) else {},
+                    }
+            if not isinstance(node_obj, dict) or not (node_obj.get("endpoints") or []):
+                return None, None
+            return node_obj, load_gateway_resilience(engine)
+
+        node_obj, resilience_cfg = await asyncio.to_thread(_load_node_ctx)
+        if not node_obj:
+            return None, None
+
+        async def _dispatch(payload_obj: dict[str, Any]) -> dict[str, Any]:
+            return await dispatch_exact_tier_sync(
+                tier_id=f"node:{nid}",
+                base_req=payload_obj,
+                tier_def=None,
+                bound_nodes=[node_obj],
+                resilience_cfg=resilience_cfg,
+                has_fallback_tier=False,
+                client=get_shared_async_client(),
+                router=_EXACT_LLM_ROUTER,
+            )
+
+        return _dispatch, node_obj
+
+    async def _build_direct_service_chat_dispatch_fn(defn: dict) -> tuple[Any, str]:
+        """将配置了 openai_chat_vision / openai_chat_image 适配器的独立 HTTP 服务池封装为统一 Chat 精确直连调度器。"""
+        instances = defn.get("instances") or [{"url": u, "weight": 1} for u in (defn.get("urls") or [])]
+        eps = [
+            {
+                "url": str(inst.get("url") or "").strip(),
+                "weight": max(1, int(inst.get("weight") or 1)),
+                "api_key": str(inst.get("api_key") or "").strip(),
+            }
+            for inst in instances
+            if isinstance(inst, dict) and str(inst.get("url") or "").strip()
+        ]
+        if not eps:
+            return None, ""
+        up_model = str(defn.get("upstream_model") or defn.get("id") or "default").strip()
+        svc_node = {
+            "id": f"svc:{defn['id']}",
+            "upstream": up_model,
+            "protocol": "openai",
+            "endpoints": eps,
+            "headers": dict(defn.get("headers") or {}) if isinstance(defn.get("headers"), dict) else {},
+            "query_params": dict(defn.get("query_params") or {}) if isinstance(defn.get("query_params"), dict) else {},
+            "auth_mode": normalize_auth_mode(
+                defn.get("auth_mode"),
+                has_api_key=bool(defn.get("auth_token") or any(e.get("api_key") for e in eps)),
+                has_headers=bool(defn.get("headers")),
+                has_query=bool(defn.get("query_params")),
+            ),
+            "api_key": str(defn.get("auth_token") or "").strip(),
+            "weight": 1,
+            "default_body": dict(defn.get("default_body") or {}) if isinstance(defn.get("default_body"), dict) else {},
+        }
+        resilience_cfg = await asyncio.to_thread(load_gateway_resilience, engine)
+
+        async def _dispatch(payload_obj: dict[str, Any]) -> dict[str, Any]:
+            return await dispatch_exact_tier_sync(
+                tier_id=f"svc:{defn['id']}",
+                base_req=payload_obj,
+                tier_def=None,
+                bound_nodes=[svc_node],
+                resilience_cfg=resilience_cfg,
+                has_fallback_tier=False,
+                client=get_shared_async_client(),
+                router=_EXACT_LLM_ROUTER,
+            )
+
+        return _dispatch, up_model
 
     async def _build_exact_vision_dispatch_fn(tier_id: str):
         if resolve_exact_tier_nodes_fn is None:
@@ -3025,7 +3277,7 @@ def register_open_gateway_routes(
             svc_name = services.verify_token(tok_val)
             if svc_name:
                 dynamic_ids = {d["id"] for d in registry.list_definitions() if d["id"] != "automation"}
-                allowed = {"agent", "idp", "doc", "vision", "speech", "llm", "decision", "directory", "library"} | dynamic_ids
+                allowed = {"agent", "idp", "doc", "vision", "speech", "image", "embedding", "llm", "decision", "directory", "library"} | dynamic_ids
                 if required_scope and required_scope not in allowed:
                     return None, JSONResponse(
                         {"error": f"场景服务令牌未授权访问 '{required_scope}' 能力域", "code": "scope_denied"},
@@ -3074,7 +3326,7 @@ def register_open_gateway_routes(
         if user:
             is_adm = "platform-admin" in roles_of(user)
             dynamic_ids = {d["id"] for d in registry.list_definitions() if d["id"] != "automation"}
-            allowed_user_scopes = {"agent", "doc", "vision", "speech", "llm", "idp", "decision", "directory", "library"} | dynamic_ids
+            allowed_user_scopes = {"agent", "doc", "vision", "speech", "image", "embedding", "llm", "idp", "decision", "directory", "library"} | dynamic_ids
             if required_scope and required_scope not in allowed_user_scopes:
                 return None, JSONResponse(
                     {"error": f"个人工作台会话不允许跨账号调用 '{required_scope}' 服务", "code": "scope_denied"},
@@ -3498,12 +3750,39 @@ def register_open_gateway_routes(
                 file_bytes = await asyncio.to_thread(base64.b64decode, str(args.get("content_base64") or ""), validate=False)
             except Exception as exc:
                 return {"content": [{"type": "text", "text": f"content_base64 解码失败: {exc}"}], "isError": True}
-            mime = mimetypes.guess_type(fname)[0] or "application/octet-stream"
+            mime = mimetypes.guess_type(fname)[0] or "image/png"
             b, eff_defn, up_path = await asyncio.to_thread(
                 _resolve_bound_service_target, "vision_ocr", "vision", "/v1/ocr"
             )
-            if b and b.get("target_type") == "model_tier":
-                vision_tier_id = str(b.get("model_tier") or "dsh-fast")
+            ttype = str((b or {}).get("target_type") or "service").strip().lower()
+            if ttype == "model_node":
+                node_id = str((b or {}).get("model_node_id") or "").strip()
+                node_dispatch_fn, node_obj = await _build_exact_node_dispatch_fn(node_id)
+                if node_dispatch_fn is None or node_obj is None:
+                    return {
+                        "content": [{"type": "text", "text": json.dumps({"ok": False, "error": f"视觉 OCR 绑定的模型池节点 '{node_id}' 不存在或未配置地址"}, ensure_ascii=False)}],
+                        "isError": True,
+                    }
+                up_model = str(node_obj.get("upstream") or node_id)
+                code, res_payload = await execute_vision_ocr_via_model_tier(
+                    client=get_shared_async_client(),
+                    llm_gateway_url=llm_gateway_url_fn(),
+                    llm_gateway_key=llm_gateway_key_fn(),
+                    model_tier=up_model,
+                    filename=fname,
+                    file_bytes=file_bytes,
+                    mime_type=mime,
+                    prompt=str(args.get("prompt") or (b or {}).get("prompt") or ""),
+                    exact_dispatch_fn=node_dispatch_fn,
+                    provider_label=f"model_node:{node_id}",
+                )
+                _schedule_open_audit(caller, "vision", f"mcp:vision_ocr:model_node:{node_id}", ok=code < 400)
+                return {
+                    "content": [{"type": "text", "text": json.dumps(res_payload, ensure_ascii=False)}],
+                    "isError": code >= 400,
+                }
+            if ttype == "model_tier":
+                vision_tier_id = str((b or {}).get("model_tier") or "dsh-fast")
                 exact_vis_fn = await _build_exact_vision_dispatch_fn(vision_tier_id)
                 code, res_payload = await execute_vision_ocr_via_model_tier(
                     client=get_shared_async_client(),
@@ -3513,10 +3792,39 @@ def register_open_gateway_routes(
                     filename=fname,
                     file_bytes=file_bytes,
                     mime_type=mime,
-                    prompt=str(args.get("prompt") or b.get("prompt") or ""),
+                    prompt=str(args.get("prompt") or (b or {}).get("prompt") or ""),
                     exact_dispatch_fn=exact_vis_fn,
                 )
                 _schedule_open_audit(caller, "vision", "mcp:vision_ocr:model_tier", ok=code < 400)
+                return {
+                    "content": [{"type": "text", "text": json.dumps(res_payload, ensure_ascii=False)}],
+                    "isError": code >= 400,
+                }
+            if eff_defn is None:
+                return {
+                    "content": [{"type": "text", "text": json.dumps({"ok": False, "error": "视觉 OCR 服务尚未配置或未绑定", "code": "service_unconfigured"}, ensure_ascii=False)}],
+                    "isError": True,
+                }
+            if str(eff_defn.get("adapter") or "").strip().lower() == "openai_chat_vision":
+                svc_dispatch_fn, up_model = await _build_direct_service_chat_dispatch_fn(eff_defn)
+                if svc_dispatch_fn is None:
+                    return {
+                        "content": [{"type": "text", "text": json.dumps({"ok": False, "error": f"视觉 OCR 服务「{eff_defn['title']}」未配置实例地址"}, ensure_ascii=False)}],
+                        "isError": True,
+                    }
+                code, res_payload = await execute_vision_ocr_via_model_tier(
+                    client=get_shared_async_client(),
+                    llm_gateway_url=llm_gateway_url_fn(),
+                    llm_gateway_key=llm_gateway_key_fn(),
+                    model_tier=up_model,
+                    filename=fname,
+                    file_bytes=file_bytes,
+                    mime_type=mime,
+                    prompt=str(args.get("prompt") or (b or {}).get("prompt") or ""),
+                    exact_dispatch_fn=svc_dispatch_fn,
+                    provider_label=f"service:{eff_defn['id']}",
+                )
+                _schedule_open_audit(caller, eff_defn["id"], "mcp:vision_ocr:chat_adapter", ok=code < 400)
                 return {
                     "content": [{"type": "text", "text": json.dumps(res_payload, ensure_ascii=False)}],
                     "isError": code >= 400,
@@ -3544,6 +3852,92 @@ def register_open_gateway_routes(
                     pass
             return {"content": [{"type": "text", "text": body_txt}], "isError": resp.status_code >= 400}
 
+        if tool_name == "image_gen":
+            prompt_str = str(args.get("prompt") or "").strip()
+            if not prompt_str:
+                return {"content": [{"type": "text", "text": json.dumps({"ok": False, "error": "缺少绘图提示词 prompt"}, ensure_ascii=False)}], "isError": True}
+            img_b64 = str(args.get("image_base64") or "").strip()
+            img_bytes = b""
+            if img_b64:
+                try:
+                    img_bytes = await asyncio.to_thread(base64.b64decode, img_b64, validate=False)
+                except Exception as exc:
+                    return {"content": [{"type": "text", "text": f"image_base64 解码失败: {exc}"}], "isError": True}
+            img_url = str(args.get("image_url") or "").strip()
+            img_mime = str(args.get("image_mime") or "image/png").strip() or "image/png"
+            b_img, eff_img_defn, up_img_path = await asyncio.to_thread(
+                _resolve_bound_service_target, "image_gen", "image", "/v1/images/generations"
+            )
+            img_ttype = str((b_img or {}).get("target_type") or "service").strip().lower()
+            extra_opts = {
+                k: args[k]
+                for k in ("width", "height", "num_inference_steps", "guidance_scale")
+                if args.get(k) is not None
+            }
+            if img_ttype in ("model_node", "model_tier") or (
+                eff_img_defn is not None and str(eff_img_defn.get("adapter") or "").strip().lower() == "openai_chat_image"
+            ):
+                if img_ttype == "model_node":
+                    nid = str((b_img or {}).get("model_node_id") or "").strip()
+                    disp_fn, node_obj = await _build_exact_node_dispatch_fn(nid)
+                    if disp_fn is None or node_obj is None:
+                        return {
+                            "content": [{"type": "text", "text": json.dumps({"ok": False, "error": f"生图绑定的模型池节点 '{nid}' 不存在或未配置地址"}, ensure_ascii=False)}],
+                            "isError": True,
+                        }
+                    model_id = str(node_obj.get("upstream") or nid)
+                    prov_lbl = f"model_node:{nid}"
+                    merged_def_body = {**(node_obj.get("default_body") or {}), **((b_img or {}).get("default_body") or {})}
+                elif img_ttype == "model_tier":
+                    tid = str((b_img or {}).get("model_tier") or "dsh-fast")
+                    disp_fn = await _build_exact_vision_dispatch_fn(tid)
+                    model_id = tid
+                    prov_lbl = f"model_tier:{tid}"
+                    merged_def_body = dict((b_img or {}).get("default_body") or {})
+                else:
+                    assert eff_img_defn is not None
+                    disp_fn, model_id = await _build_direct_service_chat_dispatch_fn(eff_img_defn)
+                    if disp_fn is None:
+                        return {
+                            "content": [{"type": "text", "text": json.dumps({"ok": False, "error": f"生图服务「{eff_img_defn['title']}」未配置实例地址"}, ensure_ascii=False)}],
+                            "isError": True,
+                        }
+                    prov_lbl = f"service:{eff_img_defn['id']}"
+                    merged_def_body = {**(eff_img_defn.get("default_body") or {}), **((b_img or {}).get("default_body") or {})}
+                code_i, payload_i = await execute_image_gen_via_chat_model(
+                    client=get_shared_async_client(),
+                    llm_gateway_url=llm_gateway_url_fn(),
+                    llm_gateway_key=llm_gateway_key_fn(),
+                    model_name=model_id,
+                    prompt=prompt_str,
+                    input_image_bytes=img_bytes or None,
+                    input_image_mime=img_mime,
+                    input_image_url=img_url,
+                    extra_body_defaults=merged_def_body,
+                    extra_body_overrides=extra_opts,
+                    exact_dispatch_fn=disp_fn,
+                    provider_label=prov_lbl,
+                )
+                _schedule_open_audit(caller, "image", f"mcp:image_gen:{prov_lbl}", ok=code_i < 400)
+                return {"content": [{"type": "text", "text": json.dumps(payload_i, ensure_ascii=False)}], "isError": code_i >= 400}
+            if eff_img_defn is None:
+                return {
+                    "content": [{"type": "text", "text": json.dumps({"ok": False, "error": "文生图/图生图服务尚未配置或未绑定", "code": "service_unconfigured"}, ensure_ascii=False)}],
+                    "isError": True,
+                }
+            resp = await _forward_to_pool(
+                registry,
+                eff_img_defn,
+                up_img_path,
+                request=None,
+                caller=caller,
+                override_json=args,
+                override_method="POST",
+                buffer_response=True,
+            )
+            _schedule_open_audit(caller, eff_img_defn["id"], "mcp:image_gen", ok=resp.status_code < 400)
+            return {"content": [{"type": "text", "text": resp.body.decode("utf-8", errors="replace")}], "isError": resp.status_code >= 400}
+
         if tool_name == "speech_asr":
             fname = str(args.get("filename") or "audio.wav").strip() or "audio.wav"
             try:
@@ -3556,6 +3950,11 @@ def register_open_gateway_routes(
             b, eff_defn, up_path = await asyncio.to_thread(
                 _resolve_bound_service_target, slot_key, "speech", "/v1/audio/transcriptions"
             )
+            if eff_defn is None:
+                return {
+                    "content": [{"type": "text", "text": json.dumps({"ok": False, "error": "语音转写服务尚未配置或未绑定", "code": "service_unconfigured"}, ensure_ascii=False)}],
+                    "isError": True,
+                }
             form_data: dict[str, str] = {}
             if args.get("language"):
                 form_data["language"] = str(args["language"])
@@ -3578,19 +3977,25 @@ def register_open_gateway_routes(
             return {"content": [{"type": "text", "text": resp.body.decode("utf-8", errors="replace")}], "isError": resp.status_code >= 400}
 
         if tool_name == "speech_tts":
-            defn = await asyncio.to_thread(registry.get_definition, "speech")
-            assert defn is not None
+            b_tts, eff_tts_defn, up_tts_path = await asyncio.to_thread(
+                _resolve_bound_service_target, "speech_tts", "speech", "/v1/audio/speech"
+            )
+            if eff_tts_defn is None:
+                return {
+                    "content": [{"type": "text", "text": json.dumps({"ok": False, "error": "语音合成（TTS）服务尚未配置或未绑定", "code": "service_unconfigured"}, ensure_ascii=False)}],
+                    "isError": True,
+                }
             resp = await _forward_to_pool(
                 registry,
-                defn,
-                "/v1/audio/speech",
+                eff_tts_defn,
+                up_tts_path,
                 request=None,
                 caller=caller,
                 override_json=args,
-                override_method="POST",
+                override_method=str((b_tts or {}).get("method") or "POST"),
                 buffer_response=True,
             )
-            _schedule_open_audit(caller, "speech", "mcp:speech_tts", ok=resp.status_code < 400)
+            _schedule_open_audit(caller, eff_tts_defn["id"], "mcp:speech_tts", ok=resp.status_code < 400)
             if resp.status_code < 400 and not (resp.headers.get("content-type") or "").startswith("application/json"):
                 b64_audio = base64.b64encode(resp.body).decode("ascii")
                 return {
@@ -4189,16 +4594,17 @@ def register_open_gateway_routes(
         sid = str(service_id or "").strip().lower()
         sub = str(action_path or "").strip("/")
         defn = await asyncio.to_thread(registry.get_definition, sid)
-        if defn is None:
+        if defn is None and sid not in OPTIONAL_PRESET_SERVICE_IDS:
             return JSONResponse({"error": f"未知的公共能力服务：{sid}"}, status_code=404)
         caller, err = await asyncio.to_thread(_authenticate_caller, request, sid)
         if err is not None:
             return err
         assert caller is not None
-        acl_err = await asyncio.to_thread(_check_service_user_acl, defn, caller)
-        if acl_err is not None:
-            _schedule_open_audit(caller, sid, sub or "root", ok=False)
-            return acl_err
+        if defn is not None:
+            acl_err = await asyncio.to_thread(_check_service_user_acl, defn, caller)
+            if acl_err is not None:
+                _schedule_open_audit(caller, sid, sub or "root", ok=False)
+                return acl_err
 
         if sid == "agent":
             if sub == "chat":
@@ -4362,6 +4768,8 @@ def register_open_gateway_routes(
             return JSONResponse({"error": f"未知的 agent 接口路径：{sub}"}, status_code=404)
 
         if sid == "decision":
+            if defn is None:
+                return JSONResponse({"error": "快速决策服务尚未配置或已移除", "code": "service_unconfigured"}, status_code=503)
             if request.method != "POST" or sub != "evaluate":
                 return JSONResponse({"error": f"未知的 decision 接口路径：{sub}（请调用 POST /api/open/v1/decision/evaluate）"}, status_code=404)
             try:
@@ -4890,6 +5298,8 @@ def register_open_gateway_routes(
             b_doc, eff_doc_defn, bound_doc_path = await asyncio.to_thread(
                 _resolve_bound_service_target, "doc_engine", "doc", up_path
             )
+            if eff_doc_defn is None:
+                return JSONResponse({"error": "公共文档引擎尚未配置或未绑定", "code": "service_unconfigured"}, status_code=503)
             eff_path = bound_doc_path if (sub == "convert" and b_doc and b_doc.get("customized")) else up_path
             resp = await _forward_to_pool(
                 registry,
@@ -4903,18 +5313,22 @@ def register_open_gateway_routes(
             return resp
 
         if sid == "vision":
-            if sub in ("ocr", "v1/ocr"):
+            if sub in ("", "ocr", "v1/ocr"):
                 b_vis, eff_vis_defn, bound_vis_path = await asyncio.to_thread(
                     _resolve_bound_service_target, "vision_ocr", "vision", "/v1/ocr"
                 )
-                if b_vis and b_vis.get("target_type") == "model_tier":
+                vis_ttype = str((b_vis or {}).get("target_type") or "service").strip().lower()
+                use_chat_vis = vis_ttype in ("model_node", "model_tier") or (
+                    eff_vis_defn is not None and str(eff_vis_defn.get("adapter") or "").strip().lower() == "openai_chat_vision"
+                )
+                if use_chat_vis:
                     if request.method != "POST":
                         return JSONResponse({"error": "动作 ocr 仅支持 POST"}, status_code=405)
                     ctype_v = (request.headers.get("content-type") or "").lower()
                     req_prompt = ""
                     if "multipart/form-data" in ctype_v:
                         form = await request.form()
-                        up_img = form.get("file")
+                        up_img = form.get("file") or form.get("image")
                         if up_img is None or not hasattr(up_img, "read"):
                             return JSONResponse({"error": "缺少图片文件字段 file"}, status_code=400)
                         fname_v = str(getattr(up_img, "filename", "") or "image.png")
@@ -4927,30 +5341,57 @@ def register_open_gateway_routes(
                         except Exception:
                             return JSONResponse({"error": "请上传 multipart/form-data 图片或提交 JSON Base64"}, status_code=400)
                         fname_v = str((body_v or {}).get("filename") or "image.png")
+                        b64_src = str((body_v or {}).get("content_base64") or (body_v or {}).get("image_base64") or "")
                         try:
-                            raw_img = await asyncio.to_thread(base64.b64decode, str((body_v or {}).get("content_base64") or ""), validate=False)
+                            raw_img = await asyncio.to_thread(base64.b64decode, b64_src, validate=False)
                         except Exception:
                             return JSONResponse({"error": "content_base64 解码失败"}, status_code=400)
-                        mime_v = mimetypes.guess_type(fname_v)[0] or "image/png"
+                        mime_v = str((body_v or {}).get("mime_type") or mimetypes.guess_type(fname_v)[0] or "image/png")
                         req_prompt = str((body_v or {}).get("prompt") or "")
-                    vision_tier_id = str(b_vis.get("model_tier") or "dsh-fast")
-                    exact_vis_fn = await _build_exact_vision_dispatch_fn(vision_tier_id)
+                    if vis_ttype == "model_node":
+                        nid = str((b_vis or {}).get("model_node_id") or "").strip()
+                        disp_fn, node_obj = await _build_exact_node_dispatch_fn(nid)
+                        if disp_fn is None or node_obj is None:
+                            return JSONResponse(
+                                {"ok": False, "error": f"视觉 OCR 绑定的模型池节点 '{nid}' 不存在或未配置地址", "code": "service_unconfigured"},
+                                status_code=503,
+                            )
+                        model_id_v = str(node_obj.get("upstream") or nid)
+                        prov_v = f"model_node:{nid}"
+                    elif vis_ttype == "model_tier":
+                        model_id_v = str((b_vis or {}).get("model_tier") or "dsh-fast")
+                        disp_fn = await _build_exact_vision_dispatch_fn(model_id_v)
+                        prov_v = f"model_tier:{model_id_v}"
+                    else:
+                        assert eff_vis_defn is not None
+                        disp_fn, model_id_v = await _build_direct_service_chat_dispatch_fn(eff_vis_defn)
+                        if disp_fn is None:
+                            return JSONResponse(
+                                {"ok": False, "error": f"视觉 OCR 服务「{eff_vis_defn['title']}」未配置实例地址", "code": "service_unconfigured"},
+                                status_code=503,
+                            )
+                        prov_v = f"service:{eff_vis_defn['id']}"
                     code_v, payload_v = await execute_vision_ocr_via_model_tier(
                         client=get_shared_async_client(),
                         llm_gateway_url=llm_gateway_url_fn(),
                         llm_gateway_key=llm_gateway_key_fn(),
-                        model_tier=vision_tier_id,
+                        model_tier=model_id_v,
                         filename=fname_v,
                         file_bytes=raw_img,
                         mime_type=mime_v,
-                        prompt=req_prompt or str(b_vis.get("prompt") or ""),
-                        exact_dispatch_fn=exact_vis_fn,
+                        prompt=req_prompt or str((b_vis or {}).get("prompt") or ""),
+                        exact_dispatch_fn=disp_fn,
+                        provider_label=prov_v,
                     )
-                    _schedule_open_audit(caller, "vision", "ocr:model_tier", ok=code_v < 400)
+                    _schedule_open_audit(caller, "vision", f"ocr:{prov_v}", ok=code_v < 400)
                     return JSONResponse(payload_v, status_code=code_v)
+                if eff_vis_defn is None:
+                    return JSONResponse({"error": "视觉 OCR 服务尚未配置或未绑定", "code": "service_unconfigured"}, status_code=503)
                 resp = await _forward_to_pool(registry, eff_vis_defn, bound_vis_path, request, caller=caller)
                 _schedule_open_audit(caller, eff_vis_defn["id"], sub or "ocr", ok=resp.status_code < 400)
                 return resp
+            if defn is None:
+                return JSONResponse({"error": "视觉 OCR 服务尚未配置或已移除", "code": "service_unconfigured"}, status_code=503)
             up_path = f"/{sub}"
             resp = await _forward_to_pool(registry, defn, up_path, request, caller=caller)
             _schedule_open_audit(caller, "vision", sub or "root", ok=resp.status_code < 400)
@@ -4963,6 +5404,8 @@ def register_open_gateway_routes(
                 _, eff_diar_defn, eff_diar_path = await asyncio.to_thread(
                     _resolve_bound_service_target, "speech_diarize", "speech", "/v1/audio/transcriptions"
                 )
+                if eff_diar_defn is None:
+                    return JSONResponse({"error": "会议录音说话人分离服务尚未配置或未绑定", "code": "service_unconfigured"}, status_code=503)
                 ctype = (request.headers.get("content-type") or "").lower()
                 if "multipart/form-data" in ctype:
                     form = await request.form()
@@ -5020,28 +5463,171 @@ def register_open_gateway_routes(
                 _, eff_asr_defn, eff_asr_path = await asyncio.to_thread(
                     _resolve_bound_service_target, "speech_asr", "speech", "/v1/audio/transcriptions"
                 )
+                if eff_asr_defn is None:
+                    return JSONResponse({"error": "对话语音识别（ASR）服务尚未配置或未绑定", "code": "service_unconfigured"}, status_code=503)
                 resp = await _forward_to_pool(registry, eff_asr_defn, eff_asr_path, request, caller=caller)
                 _schedule_open_audit(caller, eff_asr_defn["id"], sub, ok=resp.status_code < 400)
                 return resp
 
-            speech_map = {
-                "tts": "/v1/audio/speech",
-                "v1/audio/speech": "/v1/audio/speech",
-            }
-            up_path = speech_map.get(sub, f"/{sub}")
-            resp = await _forward_to_pool(registry, defn, up_path, request, caller=caller)
+            if sub in ("tts", "v1/audio/speech"):
+                _, eff_tts_defn, eff_tts_path = await asyncio.to_thread(
+                    _resolve_bound_service_target, "speech_tts", "speech", "/v1/audio/speech"
+                )
+                if eff_tts_defn is None:
+                    return JSONResponse({"error": "语音合成（TTS）服务尚未配置或未绑定", "code": "service_unconfigured"}, status_code=503)
+                resp = await _forward_to_pool(registry, eff_tts_defn, eff_tts_path, request, caller=caller)
+                _schedule_open_audit(caller, eff_tts_defn["id"], sub, ok=resp.status_code < 400)
+                return resp
+
+            if defn is None:
+                return JSONResponse({"error": "语音服务尚未配置或已移除", "code": "service_unconfigured"}, status_code=503)
+            resp = await _forward_to_pool(registry, defn, f"/{sub}", request, caller=caller)
             _schedule_open_audit(caller, "speech", sub or "root", ok=resp.status_code < 400)
             return resp
 
-        if sid in ("image", "embedding"):
-            slot_key = "image_gen" if sid == "image" else "embedding"
-            default_p = "/v1/images/generations" if sid == "image" else "/v1/embeddings"
-            b_ie, eff_ie_defn, bound_ie_path = await asyncio.to_thread(
-                _resolve_bound_service_target, slot_key, sid, default_p
+        if sid == "image":
+            b_img, eff_img_defn, bound_img_path = await asyncio.to_thread(
+                _resolve_bound_service_target, "image_gen", "image", "/v1/images/generations"
             )
+            img_ttype = str((b_img or {}).get("target_type") or "service").strip().lower()
+            is_std_img_action = sub in ("", "generations", "v1/images/generations", "edits", "v1/images/edits")
+            use_chat_img = is_std_img_action and (
+                img_ttype in ("model_node", "model_tier")
+                or (eff_img_defn is not None and str(eff_img_defn.get("adapter") or "").strip().lower() == "openai_chat_image")
+            )
+            if use_chat_img:
+                if request.method != "POST":
+                    return JSONResponse({"error": "文生图/图生图动作仅支持 POST"}, status_code=405)
+                ctype_i = (request.headers.get("content-type") or "").lower()
+                img_bytes = b""
+                img_mime = "image/png"
+                img_url = ""
+                prompt_i = ""
+                extra_i: dict[str, Any] = {}
+                if "multipart/form-data" in ctype_i:
+                    form_i = await request.form()
+                    prompt_i = str(form_i.get("prompt") or "").strip()
+                    up_src = form_i.get("image") or form_i.get("file")
+                    if up_src is not None and hasattr(up_src, "read"):
+                        src_name = str(getattr(up_src, "filename", "") or "input.png")
+                        img_bytes = await up_src.read()
+                        img_mime = getattr(up_src, "content_type", None) or mimetypes.guess_type(src_name)[0] or "image/png"
+                    img_url = str(form_i.get("image_url") or "").strip()
+                    for k_int in ("width", "height", "num_inference_steps"):
+                        v_raw = str(form_i.get(k_int) or "").strip()
+                        if v_raw:
+                            try:
+                                extra_i[k_int] = int(v_raw)
+                            except ValueError:
+                                pass
+                    gs_raw = str(form_i.get("guidance_scale") or "").strip()
+                    if gs_raw:
+                        try:
+                            extra_i["guidance_scale"] = float(gs_raw)
+                        except ValueError:
+                            pass
+                    size_raw = str(form_i.get("size") or "").strip().lower()
+                    if "x" in size_raw and "width" not in extra_i:
+                        parts_sz = size_raw.split("x", 1)
+                        try:
+                            extra_i["width"] = int(parts_sz[0])
+                            extra_i["height"] = int(parts_sz[1])
+                        except ValueError:
+                            pass
+                else:
+                    try:
+                        body_i = await request.json()
+                    except Exception:
+                        return JSONResponse({"error": "请求体必须是合法 JSON 或 multipart/form-data"}, status_code=400)
+                    if not isinstance(body_i, dict):
+                        return JSONResponse({"error": "请求体必须是 JSON 对象"}, status_code=400)
+                    prompt_i = str(body_i.get("prompt") or "").strip()
+                    b64_in = str(body_i.get("image_base64") or body_i.get("content_base64") or "").strip()
+                    if b64_in:
+                        try:
+                            img_bytes = await asyncio.to_thread(base64.b64decode, b64_in, validate=False)
+                        except Exception:
+                            return JSONResponse({"error": "image_base64 解码失败"}, status_code=400)
+                    img_mime = str(body_i.get("image_mime") or body_i.get("mime_type") or "image/png").strip() or "image/png"
+                    img_url = str(body_i.get("image_url") or "").strip()
+                    if isinstance(body_i.get("extra_body"), dict):
+                        extra_i.update(body_i["extra_body"])
+                    for k_opt in ("width", "height", "num_inference_steps", "guidance_scale"):
+                        if body_i.get(k_opt) is not None:
+                            extra_i[k_opt] = body_i[k_opt]
+                    size_raw = str(body_i.get("size") or "").strip().lower()
+                    if "x" in size_raw and "width" not in extra_i:
+                        parts_sz = size_raw.split("x", 1)
+                        try:
+                            extra_i["width"] = int(parts_sz[0])
+                            extra_i["height"] = int(parts_sz[1])
+                        except ValueError:
+                            pass
+                if not prompt_i:
+                    return JSONResponse({"error": "缺少绘图提示词 prompt"}, status_code=400)
+                if img_ttype == "model_node":
+                    nid = str((b_img or {}).get("model_node_id") or "").strip()
+                    disp_fn, node_obj = await _build_exact_node_dispatch_fn(nid)
+                    if disp_fn is None or node_obj is None:
+                        return JSONResponse(
+                            {"ok": False, "error": f"生图绑定的模型池节点 '{nid}' 不存在或未配置地址", "code": "service_unconfigured"},
+                            status_code=503,
+                        )
+                    model_id_i = str(node_obj.get("upstream") or nid)
+                    prov_i = f"model_node:{nid}"
+                    merged_def_body = {**(node_obj.get("default_body") or {}), **((b_img or {}).get("default_body") or {})}
+                elif img_ttype == "model_tier":
+                    model_id_i = str((b_img or {}).get("model_tier") or "dsh-fast")
+                    disp_fn = await _build_exact_vision_dispatch_fn(model_id_i)
+                    prov_i = f"model_tier:{model_id_i}"
+                    merged_def_body = dict((b_img or {}).get("default_body") or {})
+                else:
+                    assert eff_img_defn is not None
+                    disp_fn, model_id_i = await _build_direct_service_chat_dispatch_fn(eff_img_defn)
+                    if disp_fn is None:
+                        return JSONResponse(
+                            {"ok": False, "error": f"生图服务「{eff_img_defn['title']}」未配置实例地址", "code": "service_unconfigured"},
+                            status_code=503,
+                        )
+                    prov_i = f"service:{eff_img_defn['id']}"
+                    merged_def_body = {**(eff_img_defn.get("default_body") or {}), **((b_img or {}).get("default_body") or {})}
+                code_i, payload_i = await execute_image_gen_via_chat_model(
+                    client=get_shared_async_client(),
+                    llm_gateway_url=llm_gateway_url_fn(),
+                    llm_gateway_key=llm_gateway_key_fn(),
+                    model_name=model_id_i,
+                    prompt=prompt_i,
+                    input_image_bytes=img_bytes or None,
+                    input_image_mime=img_mime,
+                    input_image_url=img_url,
+                    extra_body_defaults=merged_def_body,
+                    extra_body_overrides=extra_i,
+                    exact_dispatch_fn=disp_fn,
+                    provider_label=prov_i,
+                )
+                _schedule_open_audit(caller, "image", f"{sub or 'generations'}:{prov_i}", ok=code_i < 400)
+                return JSONResponse(payload_i, status_code=code_i)
+            if eff_img_defn is None:
+                return JSONResponse({"error": "文生图/图生图服务尚未配置或未绑定", "code": "service_unconfigured"}, status_code=503)
+            if sub in ("edits", "v1/images/edits"):
+                eff_p_img = "/v1/images/edits"
+            elif sub in ("", "generations", "v1/images/generations"):
+                eff_p_img = bound_img_path if (sub == "" or (b_img and b_img.get("customized"))) else "/v1/images/generations"
+            else:
+                eff_p_img = f"/{sub}"
+            resp = await _forward_to_pool(registry, eff_img_defn, eff_p_img, request, caller=caller)
+            _schedule_open_audit(caller, eff_img_defn["id"], sub or "root", ok=resp.status_code < 400)
+            return resp
+
+        if sid == "embedding":
+            b_ie, eff_ie_defn, bound_ie_path = await asyncio.to_thread(
+                _resolve_bound_service_target, "embedding", "embedding", "/v1/embeddings"
+            )
+            if eff_ie_defn is None:
+                return JSONResponse({"error": "文本向量化服务尚未配置或未绑定", "code": "service_unconfigured"}, status_code=503)
             eff_p = (
                 bound_ie_path
-                if sub in ("", "generations", "v1/images/generations", "embeddings", "v1/embeddings")
+                if sub in ("", "embeddings", "v1/embeddings")
                 and (sub == "" or (b_ie and b_ie.get("customized")))
                 else f"/{sub}"
             )
@@ -5131,10 +5717,11 @@ def register_open_gateway_routes(
             default_internal_token=service_token,
             force_refresh=force_ref,
         )
-        cats, bindings, linked_map = await asyncio.gather(
+        cats, bindings, linked_map, preset_templates = await asyncio.gather(
             asyncio.to_thread(registry.list_categories),
             asyncio.to_thread(cap_bindings.list_bindings),
             asyncio.to_thread(_collect_linked_catalog_items),
+            asyncio.to_thread(registry.list_preset_templates),
         )
         s_refs = await asyncio.to_thread(_compute_service_refs, linked_map)
         for item in snap:
@@ -5148,6 +5735,7 @@ def register_open_gateway_routes(
             "combo_mcp_url": f"{public_origin.rstrip('/')}/services/platform/api/open/v1/mcp?services=doc,idp,decision",
             "categories": cats,
             "capability_bindings": bindings,
+            "preset_templates": preset_templates,
             "services": snap,
         }
 
@@ -5449,7 +6037,10 @@ def register_open_gateway_routes(
                 },
                 status_code=409,
             )
-        ok = await asyncio.to_thread(registry.delete_or_reset_service, actor, service_id)
+        try:
+            ok = await asyncio.to_thread(registry.delete_or_reset_service, actor, service_id)
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
         if not ok:
             return JSONResponse({"error": "未找到对应的自定义服务或节点覆盖配置"}, status_code=404)
         await asyncio.to_thread(audit.record, actor, "open_service_delete", service_id, {})

@@ -3065,6 +3065,54 @@ def _node_endpoints(m: dict, *, mask_keys: bool = False) -> list[dict]:
     return [item]
 
 
+def _build_exact_node_dict(nid: str, m: dict, *, tier_weight: int | None = None) -> dict:
+    eps = [ep for ep in _node_endpoints(m, mask_keys=False) if ep.get("url")]
+    hdrs = (
+        {str(k).strip(): str(v) for k, v in m["headers"].items() if str(k).strip()}
+        if isinstance(m.get("headers"), dict)
+        else {}
+    )
+    q_params = _normalize_kv_dict(m.get("query_params"))
+    raw_key = str(m.get("api_key") or "").strip()
+    auth_mode = normalize_auth_mode(
+        m.get("auth_mode"),
+        has_api_key=bool(raw_key or any(ep.get("api_key") for ep in eps)),
+        has_headers=bool(hdrs),
+        has_query=bool(q_params),
+    )
+    try:
+        node_w = max(1, min(100, int(m.get("weight") or 1)))
+    except (TypeError, ValueError):
+        node_w = 1
+    return {
+        "id": nid,
+        "name": str(m.get("name") or nid).strip(),
+        "upstream": str(m.get("upstream") or nid).strip(),
+        "protocol": normalize_protocol(m.get("protocol")),
+        "endpoints": eps,
+        "headers": hdrs,
+        "query_params": q_params,
+        "auth_mode": auth_mode,
+        "api_key": raw_key,
+        "weight": node_w,
+        "tier_weight": tier_weight,
+        "default_body": dict(m["default_body"]) if isinstance(m.get("default_body"), dict) else {},
+        "reasoning_effort": str(m.get("reasoning_effort") or "").strip(),
+        "thinking_mode": str(m.get("thinking_mode") or "").strip(),
+    }
+
+
+def _resolve_exact_model_node(node_id: str) -> dict | None:
+    """直接按节点 ID 解析模型接口池中的单个未脱敏物理节点（供 vision_ocr / image_gen 复用专用模型，如 PaddleOCR-VL / qwen-image）。"""
+    nid = str(node_id or "").strip()
+    if not nid:
+        return None
+    m = _pool().get(nid)
+    if not isinstance(m, dict):
+        return None
+    return _build_exact_node_dict(nid, m)
+
+
 def _resolve_exact_tier_nodes(
     tier_id: str,
     *,
@@ -3105,41 +3153,7 @@ def _resolve_exact_tier_nodes(
         m = pool_map.get(nid)
         if not isinstance(m, dict):
             continue
-        eps = [ep for ep in _node_endpoints(m, mask_keys=False) if ep.get("url")]
-        hdrs = (
-            {str(k).strip(): str(v) for k, v in m["headers"].items() if str(k).strip()}
-            if isinstance(m.get("headers"), dict)
-            else {}
-        )
-        q_params = _normalize_kv_dict(m.get("query_params"))
-        raw_key = str(m.get("api_key") or "").strip()
-        auth_mode = normalize_auth_mode(
-            m.get("auth_mode"),
-            has_api_key=bool(raw_key or any(ep.get("api_key") for ep in eps)),
-            has_headers=bool(hdrs),
-            has_query=bool(q_params),
-        )
-        try:
-            node_w = max(1, min(100, int(m.get("weight") or 1)))
-        except (TypeError, ValueError):
-            node_w = 1
-        resolved.append(
-            {
-                "id": nid,
-                "upstream": str(m.get("upstream") or nid).strip(),
-                "protocol": normalize_protocol(m.get("protocol")),
-                "endpoints": eps,
-                "headers": hdrs,
-                "query_params": q_params,
-                "auth_mode": auth_mode,
-                "api_key": raw_key,
-                "weight": node_w,
-                "tier_weight": tier_node_weights.get(nid),
-                "default_body": dict(m["default_body"]) if isinstance(m.get("default_body"), dict) else {},
-                "reasoning_effort": str(m.get("reasoning_effort") or "").strip(),
-                "thinking_mode": str(m.get("thinking_mode") or "").strip(),
-            }
-        )
+        resolved.append(_build_exact_node_dict(nid, m, tier_weight=tier_node_weights.get(nid)))
     return resolved
 
 
@@ -7038,6 +7052,7 @@ for prefix in ("", SERVICE_PATH):
         llm_gateway_key_fn=lambda: _LITELLM_KEY,
         primary_model_fn=lambda: _tier_map().get("dsh-default", ""),
         resolve_exact_tier_nodes_fn=_resolve_exact_tier_nodes,
+        resolve_exact_model_node_fn=_resolve_exact_model_node,
         model_tiers_snapshot_fn=lambda: {
             "default_model": _default_chat_model_id(),
             "fast_mode_ptc_default": str(ConfigStore(engine).get_all().get("fast_mode_ptc_default") or "1").strip().lower() not in ("0", "false", "no"),
