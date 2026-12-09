@@ -186,6 +186,8 @@ def test_normalize_hub_connect_url_and_env_example(monkeypatch):
     )
     norm = ns["normalize_hub_connect_url"]
     assert cfg.Spawner.hub_connect_url == "http://10.185.1.10:32101"
+    assert cfg.JupyterHub.api_page_default_limit >= 2000
+    assert cfg.JupyterHub.api_page_max_limit >= 5000
 
     assert norm("") == ""
     assert norm("   ") == ""

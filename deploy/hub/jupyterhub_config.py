@@ -556,6 +556,17 @@ c.JupyterHub.hub_connect_ip = "hub"
 # 登录后直接进自己的 DSH，不停留在 hub 首页
 c.JupyterHub.redirect_to_server = True
 c.Spawner.default_url = "/"
+# 抬高 /hub/api/users 分页上限，防止 200+ 员工规模时用户目录与实例状态被默认 200 截断
+try:
+    _HUB_API_PAGE_LIMIT = max(200, int(os.environ.get("DSH_HUB_API_PAGE_LIMIT", "2000") or 2000))
+except ValueError:
+    _HUB_API_PAGE_LIMIT = 2000
+try:
+    _HUB_API_PAGE_MAX = max(_HUB_API_PAGE_LIMIT, int(os.environ.get("DSH_HUB_API_PAGE_MAX_LIMIT", "5000") or 5000))
+except ValueError:
+    _HUB_API_PAGE_MAX = max(_HUB_API_PAGE_LIMIT, 5000)
+c.JupyterHub.api_page_default_limit = _HUB_API_PAGE_LIMIT
+c.JupyterHub.api_page_max_limit = _HUB_API_PAGE_MAX
 
 # ---- 实例：DockerSpawner ----
 import re as _re
