@@ -255,12 +255,12 @@ run_doctor() {
 
 执行 7 项部署前预检与运行期健康巡检，逐项输出 [PASS] / [WARN] / [FAIL]:
   1) 端口区间 31081 与 32101-32499 监听及冲突检测
-  2) 部署目录与 /var/lib/docker 磁盘容量水位（>=80% WARN, >=92% FAIL）
-  3) 宿主机内核版本与 Landlock LSM ABI 状态
-  4) TLS 证书（deploy/tls/server.crt）剩余有效天数（<30 天 WARN, 已过期 FAIL）
+  2) 部署目录与 Docker Root 目录磁盘容量水位（>=80% 或 Docker 分区剩余 <20 GiB WARN, >=92% FAIL）
+  3) 宿主机内核版本、Landlock LSM ABI 状态与 EulerOS 5.10 兼容开关提示
+  4) TLS 证书有效期、DSH_PUBLIC_ORIGIN 与 ELB 协议匹配及 DSH_INSTANCE_HUB_API_URL 规范性
   5) deploy/fonts 离线公文字体数量核验（>=49 个 .ttf/.otf/.ttc 为 PASS）
   6) platform-db 主数据库容器与 pg_isready 探活（栈运行期）
-  7) platform (/healthz) 与 model-gateway 实时连通性（栈运行期）
+  7) platform (/healthz)、model-gateway 及多节点 Worker (:32376) 连通性汇总
 EOF
     return 0
   fi
@@ -286,6 +286,7 @@ import socket
 import ssl
 import subprocess
 import sys
+import urllib.parse
 import urllib.request
 
 deploy_dir = Path(os.environ["DEPLOY_DIR_ARG"]).resolve()
@@ -367,19 +368,41 @@ elif active_own:
 else:
     emit("PASS", f"端口矩阵检查 ({hub_port} & {rng_lo}-{rng_hi})", "目标端口区间全部空闲可用，无监听冲突")
 
-# 2) Disk usage on deploy dir & /var/lib/docker (WARN >=80%, FAIL >=92%)
-disk_checks: list[tuple[str, Path]] = [("部署目录", deploy_dir)]
-docker_var = Path("/var/lib/docker")
-if docker_var.exists():
-    disk_checks.append(("/var/lib/docker", docker_var))
+# 2) Disk usage on deploy dir & Docker Root Dir (WARN >=80% or Docker Root free <20 GiB, FAIL >=92%)
+disk_checks: list[tuple[str, Path, bool]] = [("部署目录", deploy_dir, False)]
+docker_root_str = cfg("DSH_DOCTOR_DOCKER_ROOT", "")
+if not docker_root_str and docker_ok:
+    try:
+        dr_proc = subprocess.run(
+            ["docker", "info", "--format", "{{.DockerRootDir}}"],
+            capture_output=True,
+            text=True,
+            timeout=4,
+            check=False,
+        )
+        if dr_proc.returncode == 0 and dr_proc.stdout.strip():
+            docker_root_str = dr_proc.stdout.strip()
+    except Exception:
+        docker_root_str = ""
+docker_root_path = Path(docker_root_str or "/var/lib/docker")
+if docker_root_path.exists():
+    disk_checks.append((f"Docker目录({docker_root_path})", docker_root_path, True))
+elif Path("/var/lib/docker").exists():
+    disk_checks.append(("/var/lib/docker", Path("/var/lib/docker"), True))
 worst_disk_level = "PASS"
 disk_msgs: list[str] = []
-for d_name, d_path in disk_checks:
+for d_name, d_path, is_docker_root in disk_checks:
     try:
         du = shutil.disk_usage(d_path)
         pct = round((du.used / du.total) * 100.0, 1) if du.total > 0 else 0.0
         free_gb = round(du.free / (1024 ** 3), 1)
-        disk_msgs.append(f"{d_name} 已用 {pct}% (剩余 {free_gb} GB)")
+        total_gb = round(du.total / (1024 ** 3), 1)
+        msg = f"{d_name} 已用 {pct}% (剩余 {free_gb} GiB / 总 {total_gb} GiB)"
+        if is_docker_root and free_gb < 20.0:
+            msg += " [剩余 <20 GiB，建议清理镜像或迁移 Docker data-root 至 /mnt/paas/docker]"
+            if worst_disk_level != "FAIL":
+                worst_disk_level = "WARN"
+        disk_msgs.append(msg)
         if pct >= 92.0:
             worst_disk_level = "FAIL"
         elif pct >= 80.0 and worst_disk_level != "FAIL":
@@ -391,6 +414,7 @@ emit(worst_disk_level, "磁盘容量水位", "；".join(disk_msgs))
 # 3) Kernel version & Landlock LSM ABI status
 sys_name = platform.system()
 rel = platform.release()
+allow_no_ll = cfg("DSH_ALLOW_NO_LANDLOCK", "0").lower() in ("1", "true", "yes", "on")
 if sys_name == "Linux":
     lsm_path = Path("/sys/kernel/security/lsm")
     lsm_txt = lsm_path.read_text(encoding="utf-8", errors="replace").strip() if lsm_path.is_file() else ""
@@ -404,8 +428,10 @@ if sys_name == "Linux":
     if "landlock" in lsm_txt or abi_ver >= 1:
         abi_note = f"ABI v{abi_ver}" if abi_ver >= 1 else "LSM=landlock"
         emit("PASS", "内核与 Landlock 沙箱", f"Linux {rel} ({abi_note} 已就绪)")
+    elif allow_no_ll:
+        emit("WARN", "内核与 Landlock 沙箱", f"Linux {rel}（无 Landlock LSM，已开启 DSH_ALLOW_NO_LANDLOCK=1 容器隔离兼容模式）")
     else:
-        emit("WARN", "内核与 Landlock 沙箱", f"Linux {rel}（未检测到 Landlock LSM ABI，建议升级内核 >= 5.13 并开启 lsm=landlock）")
+        emit("WARN", "内核与 Landlock 沙箱", f"Linux {rel}（未检测到 Landlock LSM ABI；如为 EulerOS 5.10 请在 .env 配置 DSH_ALLOW_NO_LANDLOCK=1 或升级内核 >= 5.13）")
 else:
     vm_kernel = ""
     if docker_ok:
@@ -414,8 +440,10 @@ else:
             vm_kernel = kp.stdout.strip()
     emit("PASS" if vm_kernel else "WARN", "内核与 Landlock 沙箱", f"开发宿主 {sys_name} {rel}" + (f"（Docker VM 内核 {vm_kernel}）" if vm_kernel else "（非 Linux 宿主，容器运行期检测 Landlock）"))
 
-# 4) TLS certificate remaining validity days (WARN <30d, FAIL if expired)
+# 4) TLS certificate remaining validity days + DSH_PUBLIC_ORIGIN / ELB & DSH_INSTANCE_HUB_API_URL checks
 tls_enable = cfg("DSH_TLS_ENABLE", "0").lower() in ("1", "true", "yes", "on")
+public_origin = cfg("DSH_PUBLIC_ORIGIN", "")
+inst_hub_api_url = cfg("DSH_INSTANCE_HUB_API_URL", "")
 cert_env = cfg("DSH_TLS_CERT_FILE", "")
 cert_cands = [
     deploy_dir / "tls" / "server.crt",
@@ -424,6 +452,8 @@ cert_cands = [
 if cert_env and not cert_env.startswith("/etc/dsh-tls"):
     cert_cands.insert(0, Path(cert_env))
 cert_found = next((p for p in cert_cands if p.is_file()), None)
+tls_level = "PASS"
+tls_details: list[str] = []
 if cert_found is not None:
     exp_dt = None
     decode_fn = getattr(getattr(ssl, "_ssl", None), "_test_decode_cert", None)
@@ -439,19 +469,39 @@ if cert_found is not None:
         if op.returncode == 0 and "=" in op.stdout:
             exp_dt = dt.datetime.fromtimestamp(ssl.cert_time_to_seconds(op.stdout.split("=", 1)[1].strip()), tz=dt.timezone.utc)
     if exp_dt is None:
-        emit("WARN", "TLS 证书有效期", f"无法解析证书到期时间 ({cert_found})")
+        tls_level = "WARN"
+        tls_details.append(f"无法解析证书到期时间 ({cert_found})")
     else:
         rem_days = (exp_dt - dt.datetime.now(dt.timezone.utc)).total_seconds() / 86400.0
         if rem_days < 0:
-            emit("FAIL", "TLS 证书有效期", f"证书已过期 {abs(int(rem_days))} 天 ({cert_found})")
+            tls_level = "FAIL"
+            tls_details.append(f"证书已过期 {abs(int(rem_days))} 天 ({cert_found})")
         elif rem_days < 30:
-            emit("WARN", "TLS 证书有效期", f"证书剩余 {int(rem_days)} 天 (<30 天，请尽快续签: {cert_found})")
+            tls_level = "WARN"
+            tls_details.append(f"证书剩余 {int(rem_days)} 天 (<30 天，请尽快续签: {cert_found})")
         else:
-            emit("PASS", "TLS 证书有效期", f"证书有效，剩余 {int(rem_days)} 天 ({cert_found.relative_to(deploy_dir) if cert_found.is_relative_to(deploy_dir) else cert_found})")
+            tls_details.append(f"证书有效，剩余 {int(rem_days)} 天 ({cert_found.relative_to(deploy_dir) if cert_found.is_relative_to(deploy_dir) else cert_found})")
 elif tls_enable:
-    emit("FAIL", "TLS 证书有效期", "已开启 DSH_TLS_ENABLE=1 但未找到 deploy/tls/server.crt，请先执行 bash deploy/tls/gen-intranet-cert.sh")
+    tls_level = "FAIL"
+    tls_details.append("已开启 DSH_TLS_ENABLE=1 但未找到 deploy/tls/server.crt，请先执行 bash deploy/tls/gen-intranet-cert.sh")
 else:
-    emit("PASS", "TLS 证书有效期", "当前未启用本地 TLS 证书（HTTP 模式或外部网关卸载）")
+    tls_details.append("当前未启用本地 TLS 证书（HTTP 模式或外部 ELB 卸载）")
+
+orig_lower = public_origin.lower()
+if tls_enable and orig_lower.startswith("http://"):
+    if tls_level != "FAIL":
+        tls_level = "WARN"
+    tls_details.append(f"DSH_TLS_ENABLE=1 但 DSH_PUBLIC_ORIGIN={public_origin} 为 http://（如由 ELB 卸载 HTTPS 请设 DSH_TLS_ENABLE=0，否则请改为 https://）")
+elif (not tls_enable) and orig_lower.startswith("https://"):
+    tls_details.append("DSH_PUBLIC_ORIGIN 为 https:// 且本地 TLS 关闭（前置 ELB HTTPS 卸载模式，请确认 ELB 透传 X-Forwarded-Proto 与 WebSocket 升级）")
+
+clean_hub_api = inst_hub_api_url.rstrip("/")
+if clean_hub_api.lower().endswith(("/hub/api", "/hub")):
+    if tls_level != "FAIL":
+        tls_level = "WARN"
+    tls_details.append(f"DSH_INSTANCE_HUB_API_URL={inst_hub_api_url} 含尾部 /hub/api 或 /hub（JupyterHub 会自动追加 /hub/api，建议改为纯源地址 http://<CORE_HOST_IP>:32101）")
+
+emit(tls_level, "TLS 证书与入口协议检查", "；".join(tls_details))
 
 # 5) deploy/fonts font file count (PASS >= 49 .ttf/.otf/.ttc files)
 fonts_dir = deploy_dir / "fonts"
@@ -505,8 +555,45 @@ def probe_http(url: str) -> bool:
         return False
 
 
+worker_hosts_raw: list[str] = []
+for chunk in cfg("DSH_DOCKER_HOSTS", "").split(","):
+    val = chunk.strip()
+    if val and val not in worker_hosts_raw:
+        worker_hosts_raw.append(val)
+single_worker = cfg("DSH_DOCKER_HOST", "")
+if single_worker and single_worker not in worker_hosts_raw:
+    worker_hosts_raw.append(single_worker)
+
+worker_summary = ""
+worker_unreachable: list[str] = []
+if worker_hosts_raw:
+    worker_ok_list: list[str] = []
+    for wh in worker_hosts_raw:
+        parsed_wh = urllib.parse.urlparse(wh if "://" in wh else f"tcp://{wh}")
+        w_host = parsed_wh.hostname or ""
+        w_port = parsed_wh.port or 32376
+        if not w_host:
+            worker_unreachable.append(wh)
+            continue
+        label = f"{w_host}:{w_port}"
+        try:
+            with socket.create_connection((w_host, w_port), timeout=1.5):
+                worker_ok_list.append(label)
+        except OSError:
+            worker_unreachable.append(label)
+    parts_w = [f"Worker 池 {len(worker_ok_list)}/{len(worker_hosts_raw)} 可达"]
+    if worker_ok_list:
+        parts_w.append(f"可达: {', '.join(worker_ok_list)}")
+    if worker_unreachable:
+        parts_w.append(f"不可达: {', '.join(worker_unreachable)}")
+    worker_summary = "；".join(parts_w)
+
+conn_title = "控制面、模型网关与 Worker 池连通性" if worker_hosts_raw else "控制面与模型网关连通性"
 if not pf_ctr and not gw_ctr:
-    emit("WARN", "控制面与模型网关连通性", "核心控制面与模型网关子栈当前未运行（起栈后自动探活）")
+    detail = "核心控制面与模型网关子栈当前未运行（起栈后自动探活）"
+    if worker_summary:
+        detail = f"{detail}；{worker_summary}"
+    emit("WARN", conn_title, detail)
 else:
     pf_port = int(cfg("DSH_PLATFORM_HOST_PORT", "32102") or "32102")
     gw_port = int(cfg("DSH_GATEWAY_HOST_PORT", "32103") or "32103")
@@ -531,14 +618,19 @@ else:
         gw_ok = g_exec.returncode == 0
 
     if pf_ok and gw_ok:
-        emit("PASS", "控制面与模型网关连通性", f"platform(:{pf_port}/healthz) 与 model-gateway 均响应正常")
+        detail = f"platform(:{pf_port}/healthz) 与 model-gateway 均响应正常"
+        if worker_summary:
+            detail = f"{detail}；{worker_summary}"
+        emit("WARN" if worker_unreachable else "PASS", conn_title, detail)
     else:
         bad = []
         if not pf_ok:
             bad.append(f"platform(http://127.0.0.1:{pf_port}/healthz 不可达)")
         if not gw_ok:
             bad.append("model-gateway(/health/liveliness 不可达)")
-        emit("FAIL", "控制面与模型网关连通性", "；".join(bad))
+        if worker_summary:
+            bad.append(worker_summary)
+        emit("FAIL", conn_title, "；".join(bad))
 
 sys.exit(1 if fail_count > 0 else 0)
 PY

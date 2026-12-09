@@ -21,6 +21,7 @@ import os
 import re
 import secrets
 import ssl
+import threading
 import time
 from typing import Any
 import urllib.parse
@@ -45,12 +46,17 @@ from app.foundation import (
 )
 from app.model_orchestrator import (
     apply_tier_request_overrides,
+    build_direct_llm_headers,
     compute_resource_references,
     evaluate_system_one_route,
+    expand_exact_llm_candidates,
+    is_exact_custom_llm_endpoint,
     load_gateway_resilience,
     load_system_one_router_config,
     normalize_auth_mode,
     normalize_model_api_base,
+    parse_env_extra_headers,
+    tier_has_exact_custom_llm_endpoint,
 )
 from app.open_api_bridge import (
     CapabilityBindingStore,
@@ -363,6 +369,453 @@ class UpstreamNodePool:
 
     def inflight_of(self, url: str) -> int:
         return self._inflight.get(url.rstrip("/"), 0)
+
+
+class ExactLlmEndpointRouter:
+    """非标精确推理端点直连负载均衡器（平滑加权轮询 SWRR + 连续故障冷却 + 自动故障转移）。"""
+
+    def __init__(self, max_pools: int = 256, max_endpoints: int = 512):
+        self._lock = threading.Lock()
+        self._max_pools = max_pools
+        self._max_endpoints = max_endpoints
+        self._swrr_state: dict[tuple, dict[str, int]] = {}
+        self._fail_counts: dict[str, int] = {}
+        self._unhealthy_until: dict[str, float] = {}
+
+    def order_candidates(
+        self,
+        pool_key: str,
+        candidates: list[dict[str, Any]],
+        *,
+        strategy: str = "simple-shuffle",
+    ) -> list[dict[str, Any]]:
+        if len(candidates) <= 1:
+            return list(candidates)
+        now = time.monotonic()
+        with self._lock:
+            healthy = [c for c in candidates if self._unhealthy_until.get(c["key"], 0.0) <= now]
+            degraded = [c for c in candidates if self._unhealthy_until.get(c["key"], 0.0) > now]
+            if strategy == "priority-failover":
+                return healthy + degraded
+
+            active = healthy if healthy else degraded
+            tail = degraded if healthy else []
+            if len(active) <= 1:
+                return active + tail
+
+            sig = (str(pool_key or ""), tuple((c["key"], int(c.get("weight") or 1)) for c in active))
+            cur = self._swrr_state.get(sig)
+            if cur is None:
+                if len(self._swrr_state) >= self._max_pools:
+                    self._swrr_state.pop(next(iter(self._swrr_state)), None)
+                cur = {c["key"]: 0 for c in active}
+                self._swrr_state[sig] = cur
+
+            total_w = sum(max(1, int(c.get("weight") or 1)) for c in active)
+            best_idx = 0
+            best_val: int | None = None
+            for idx, c in enumerate(active):
+                ck = c["key"]
+                w = max(1, int(c.get("weight") or 1))
+                cur[ck] = cur.get(ck, 0) + w
+                if best_val is None or cur[ck] > best_val:
+                    best_val = cur[ck]
+                    best_idx = idx
+            chosen = active[best_idx]
+            cur[chosen["key"]] -= total_w
+
+            rest = [c for i, c in enumerate(active) if i != best_idx]
+            rest.sort(key=lambda c: -int(c.get("weight") or 1))
+            return [chosen, *rest, *tail]
+
+    def record_success(self, candidate_key: str) -> None:
+        with self._lock:
+            self._fail_counts.pop(candidate_key, None)
+            self._unhealthy_until.pop(candidate_key, None)
+
+    def record_failure(
+        self,
+        candidate_key: str,
+        *,
+        allowed_fails: int = 2,
+        cooldown_sec: float = 15.0,
+    ) -> None:
+        with self._lock:
+            if len(self._fail_counts) >= self._max_endpoints and candidate_key not in self._fail_counts:
+                self._fail_counts.pop(next(iter(self._fail_counts)), None)
+            cnt = self._fail_counts.get(candidate_key, 0) + 1
+            self._fail_counts[candidate_key] = cnt
+            if cooldown_sec > 0 and cnt >= max(1, int(allowed_fails)):
+                if len(self._unhealthy_until) >= self._max_endpoints and candidate_key not in self._unhealthy_until:
+                    self._unhealthy_until.pop(next(iter(self._unhealthy_until)), None)
+                self._unhealthy_until[candidate_key] = time.monotonic() + float(cooldown_sec)
+
+    def reset(self) -> None:
+        with self._lock:
+            self._swrr_state.clear()
+            self._fail_counts.clear()
+            self._unhealthy_until.clear()
+
+
+_EXACT_LLM_ROUTER = ExactLlmEndpointRouter()
+
+
+def _is_retryable_exact_llm_status(status_code: int) -> bool:
+    return status_code in (404, 429) or 500 <= status_code < 600
+
+
+def collect_exact_node_secrets(bound_nodes: list[dict[str, Any]] | None) -> list[str]:
+    secrets_list: list[str] = []
+    for n in bound_nodes or []:
+        if not isinstance(n, dict):
+            continue
+        for k_val in (n.get("api_key"),):
+            s = str(k_val or "").strip()
+            if s:
+                secrets_list.append(s)
+        for ep in n.get("endpoints") or []:
+            if isinstance(ep, dict) and ep.get("api_key"):
+                secrets_list.append(str(ep["api_key"]).strip())
+        for d_key in ("headers", "query_params"):
+            d_val = n.get(d_key)
+            if isinstance(d_val, dict):
+                for v in d_val.values():
+                    sv = str(v or "").strip()
+                    if sv:
+                        secrets_list.append(sv)
+    return secrets_list
+
+
+def _redact_exact_error(raw_err: str, secrets_list: list[str] | None = None) -> str:
+    cleaned = scrub_secrets(str(raw_err or ""))
+    for sec in secrets_list or []:
+        s = str(sec or "").strip()
+        if s and len(s) >= 4:
+            cleaned = cleaned.replace(s, "[REDACTED]")
+    return cleaned[:300]
+
+
+def build_exact_candidate_request(
+    base_req: dict[str, Any],
+    tier_def: dict[str, Any] | None,
+    candidate: dict[str, Any],
+    *,
+    env_extra_headers: dict[str, str] | None = None,
+) -> tuple[str, dict[str, str], dict[str, Any], bool]:
+    """为单个非标/直连模型端点构造完整目标 URL、鉴权头与上游请求体（与模型调试 100% 同源）。"""
+    req_body = dict(base_req)
+    req_body, injected_effort = apply_tier_request_overrides(req_body, tier_def, candidate.get("node"))
+    upstream_model = str(candidate.get("upstream") or "").strip()
+    if upstream_model:
+        req_body["model"] = upstream_model
+    req_headers = build_direct_llm_headers(
+        protocol=str(candidate.get("protocol") or "openai"),
+        auth_mode=str(candidate.get("auth_mode") or "bearer"),
+        node_headers=candidate.get("headers") if isinstance(candidate.get("headers"), dict) else None,
+        default_api_key=str(candidate.get("default_api_key") or ""),
+        endpoint_api_key=str(candidate.get("api_key") or ""),
+        env_extra_headers=env_extra_headers,
+        include_content_type=True,
+    )
+    return str(candidate["target_url"]), req_headers, req_body, injected_effort
+
+
+async def _read_stream_error_body(sresp: Any) -> tuple[bytes, str]:
+    raw = b""
+    try:
+        if hasattr(sresp, "aread"):
+            raw = await sresp.aread()
+        else:
+            parts: list[bytes] = []
+            async for ch in sresp.aiter_bytes():
+                parts.append(ch)
+            raw = b"".join(parts)
+    except Exception:
+        pass
+    hdrs = getattr(sresp, "headers", None) or {}
+    ctype = hdrs.get("content-type", "application/json") if hasattr(hdrs, "get") else "application/json"
+    return raw, str(ctype or "application/json")
+
+
+async def dispatch_exact_tier_sync(
+    *,
+    tier_id: str,
+    base_req: dict[str, Any],
+    tier_def: dict[str, Any] | None,
+    bound_nodes: list[dict[str, Any]],
+    resilience_cfg: dict[str, int] | None = None,
+    has_fallback_tier: bool = False,
+    client: httpx.AsyncClient | None = None,
+    router: ExactLlmEndpointRouter | None = None,
+) -> dict[str, Any]:
+    """向包含非标精确端点的逻辑档位执行同步直连分发（平滑加权轮询 + 单端点重试/故障转移 + 400 reasoning_effort 降级）。"""
+    candidates = expand_exact_llm_candidates(bound_nodes)
+    if not candidates:
+        return {
+            "ok": False,
+            "failed_retryable": True,
+            "response": None,
+            "error": f"逻辑档位 {tier_id} 未配置可用模型端点",
+            "candidate": None,
+        }
+    eff_router = router or _EXACT_LLM_ROUTER
+    strategy = str((tier_def or {}).get("routing_strategy") or "simple-shuffle")
+    ordered = eff_router.order_candidates(tier_id, candidates, strategy=strategy)
+
+    res_cfg = resilience_cfg or {}
+    timeout_sec = float(res_cfg.get("timeout_sec") or 120)
+    gw_timeout = httpx.Timeout(timeout_sec, connect=min(10.0, timeout_sec))
+    num_retries = max(0, int(res_cfg.get("num_retries", 2)))
+    allowed_fails = max(1, int(res_cfg.get("allowed_fails", 2)))
+    cooldown_sec = float(res_cfg.get("cooldown_sec", 15))
+    env_extra = parse_env_extra_headers()
+    secrets_list = collect_exact_node_secrets(bound_nodes)
+    cli = client or get_shared_async_client()
+
+    last_resp: Any = None
+    last_err = ""
+    last_cand: dict[str, Any] | None = None
+    transient_candidates: list[dict[str, Any]] = []
+
+    async def _try_one(cand: dict[str, Any]) -> tuple[str, Any, str]:
+        target_url, req_headers, req_body, injected_effort = build_exact_candidate_request(
+            base_req, tier_def, cand, env_extra_headers=env_extra
+        )
+        send_bytes = json.dumps(req_body, ensure_ascii=False).encode("utf-8")
+        try:
+            resp = await cli.post(target_url, content=send_bytes, headers=req_headers, timeout=gw_timeout)
+            if resp.status_code == 400 and injected_effort:
+                retry_body = {k: v for k, v in req_body.items() if k != "reasoning_effort"}
+                retry_bytes = json.dumps(retry_body, ensure_ascii=False).encode("utf-8")
+                resp = await cli.post(target_url, content=retry_bytes, headers=req_headers, timeout=gw_timeout)
+        except httpx.HTTPError as exc:
+            eff_router.record_failure(cand["key"], allowed_fails=allowed_fails, cooldown_sec=cooldown_sec)
+            return "transient_err", None, _redact_exact_error(str(exc), secrets_list)
+
+        if _is_retryable_exact_llm_status(resp.status_code):
+            eff_router.record_failure(cand["key"], allowed_fails=allowed_fails, cooldown_sec=cooldown_sec)
+            return ("retryable_404" if resp.status_code == 404 else "transient_status"), resp, ""
+
+        if resp.status_code < 400:
+            eff_router.record_success(cand["key"])
+        return "done", resp, ""
+
+    for cand in ordered:
+        last_cand = cand
+        outcome, resp, err_msg = await _try_one(cand)
+        if outcome == "done":
+            return {"ok": True, "failed_retryable": False, "response": resp, "error": "", "candidate": cand}
+        if resp is not None:
+            last_resp = resp
+        if err_msg:
+            last_err = err_msg
+        if outcome in ("transient_err", "transient_status"):
+            transient_candidates.append(cand)
+
+    extra_budget = max(0, (1 + num_retries) - len(ordered))
+    if extra_budget > 0 and transient_candidates and (len(ordered) == 1 or not has_fallback_tier):
+        for retry_idx in range(extra_budget):
+            cand = transient_candidates[retry_idx % len(transient_candidates)]
+            last_cand = cand
+            outcome, resp, err_msg = await _try_one(cand)
+            if outcome == "done":
+                return {"ok": True, "failed_retryable": False, "response": resp, "error": "", "candidate": cand}
+            if resp is not None:
+                last_resp = resp
+            if err_msg:
+                last_err = err_msg
+            if outcome == "retryable_404":
+                break
+
+    return {
+        "ok": False,
+        "failed_retryable": True,
+        "response": last_resp,
+        "error": last_err,
+        "candidate": last_cand,
+    }
+
+
+async def dispatch_exact_tier_stream(
+    *,
+    tier_id: str,
+    base_req: dict[str, Any],
+    tier_def: dict[str, Any] | None,
+    bound_nodes: list[dict[str, Any]],
+    resilience_cfg: dict[str, int] | None = None,
+    has_fallback_tier: bool = False,
+    client: httpx.AsyncClient | None = None,
+    router: ExactLlmEndpointRouter | None = None,
+) -> dict[str, Any]:
+    """向包含非标精确端点的逻辑档位执行真流式直连分发（首包前可无损故障转移至下一实例或备档）。"""
+    candidates = expand_exact_llm_candidates(bound_nodes)
+    if not candidates:
+        return {
+            "ok": False,
+            "failed_retryable": True,
+            "cm": None,
+            "aiter": None,
+            "first_chunk": None,
+            "status_code": 0,
+            "body": b"",
+            "media_type": "application/json",
+            "error": f"逻辑档位 {tier_id} 未配置可用模型端点",
+            "candidate": None,
+        }
+    eff_router = router or _EXACT_LLM_ROUTER
+    strategy = str((tier_def or {}).get("routing_strategy") or "simple-shuffle")
+    ordered = eff_router.order_candidates(tier_id, candidates, strategy=strategy)
+
+    res_cfg = resilience_cfg or {}
+    timeout_sec = float(res_cfg.get("timeout_sec") or 120)
+    gw_timeout = httpx.Timeout(timeout_sec, connect=min(10.0, timeout_sec))
+    num_retries = max(0, int(res_cfg.get("num_retries", 2)))
+    allowed_fails = max(1, int(res_cfg.get("allowed_fails", 2)))
+    cooldown_sec = float(res_cfg.get("cooldown_sec", 15))
+    env_extra = parse_env_extra_headers()
+    secrets_list = collect_exact_node_secrets(bound_nodes)
+    cli = client or get_shared_async_client()
+
+    last_status = 0
+    last_body = b""
+    last_media = "application/json"
+    last_err = ""
+    last_cand: dict[str, Any] | None = None
+    transient_candidates: list[dict[str, Any]] = []
+
+    async def _open_one(cand: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        target_url, req_headers, req_body, injected_effort = build_exact_candidate_request(
+            base_req, tier_def, cand, env_extra_headers=env_extra
+        )
+        send_bytes = json.dumps(req_body, ensure_ascii=False).encode("utf-8")
+
+        async def _enter_stream(payload_bytes: bytes):
+            cm = cli.stream("POST", target_url, content=payload_bytes, headers=req_headers, timeout=gw_timeout)
+            try:
+                sresp = await cm.__aenter__()
+            except httpx.HTTPError as exc:
+                return None, None, _redact_exact_error(str(exc), secrets_list)
+            return cm, sresp, ""
+
+        cm, sresp, err_s = await _enter_stream(send_bytes)
+        if err_s or cm is None or sresp is None:
+            eff_router.record_failure(cand["key"], allowed_fails=allowed_fails, cooldown_sec=cooldown_sec)
+            return "transient_err", {"error": err_s}
+
+        if sresp.status_code == 400 and injected_effort:
+            try:
+                await cm.__aexit__(None, None, None)
+            except Exception:
+                pass
+            retry_body = {k: v for k, v in req_body.items() if k != "reasoning_effort"}
+            retry_bytes = json.dumps(retry_body, ensure_ascii=False).encode("utf-8")
+            cm, sresp, err_s = await _enter_stream(retry_bytes)
+            if err_s or cm is None or sresp is None:
+                eff_router.record_failure(cand["key"], allowed_fails=allowed_fails, cooldown_sec=cooldown_sec)
+                return "transient_err", {"error": err_s}
+
+        if _is_retryable_exact_llm_status(sresp.status_code):
+            status_code = sresp.status_code
+            err_body, err_media = await _read_stream_error_body(sresp)
+            try:
+                await cm.__aexit__(None, None, None)
+            except Exception:
+                pass
+            eff_router.record_failure(cand["key"], allowed_fails=allowed_fails, cooldown_sec=cooldown_sec)
+            kind = "retryable_404" if status_code == 404 else "transient_status"
+            return kind, {"status_code": status_code, "body": err_body, "media_type": err_media}
+
+        if sresp.status_code >= 400:
+            status_code = sresp.status_code
+            err_body, err_media = await _read_stream_error_body(sresp)
+            try:
+                await cm.__aexit__(None, None, None)
+            except Exception:
+                pass
+            return "done_error", {
+                "ok": True,
+                "failed_retryable": False,
+                "cm": None,
+                "aiter": None,
+                "first_chunk": None,
+                "status_code": status_code,
+                "body": err_body,
+                "media_type": err_media,
+                "error": "",
+                "candidate": cand,
+            }
+
+        aiter = sresp.aiter_bytes()
+        first_chunk: bytes | None = None
+        try:
+            first_chunk = await aiter.__anext__()
+        except StopAsyncIteration:
+            first_chunk = None
+        except httpx.HTTPError as exc:
+            try:
+                await cm.__aexit__(None, None, None)
+            except Exception:
+                pass
+            eff_router.record_failure(cand["key"], allowed_fails=allowed_fails, cooldown_sec=cooldown_sec)
+            return "transient_err", {"error": _redact_exact_error(str(exc), secrets_list)}
+
+        eff_router.record_success(cand["key"])
+        return "done_stream", {
+            "ok": True,
+            "failed_retryable": False,
+            "cm": cm,
+            "aiter": aiter,
+            "first_chunk": first_chunk,
+            "status_code": sresp.status_code,
+            "body": b"",
+            "media_type": "text/event-stream",
+            "error": "",
+            "candidate": cand,
+        }
+
+    for cand in ordered:
+        last_cand = cand
+        outcome, info = await _open_one(cand)
+        if outcome in ("done_stream", "done_error"):
+            return info
+        if info.get("status_code"):
+            last_status = int(info["status_code"])
+            last_body = info.get("body", b"")
+            last_media = str(info.get("media_type") or "application/json")
+        if info.get("error"):
+            last_err = str(info["error"])
+        if outcome in ("transient_err", "transient_status"):
+            transient_candidates.append(cand)
+
+    extra_budget = max(0, (1 + num_retries) - len(ordered))
+    if extra_budget > 0 and transient_candidates and (len(ordered) == 1 or not has_fallback_tier):
+        for retry_idx in range(extra_budget):
+            cand = transient_candidates[retry_idx % len(transient_candidates)]
+            last_cand = cand
+            outcome, info = await _open_one(cand)
+            if outcome in ("done_stream", "done_error"):
+                return info
+            if info.get("status_code"):
+                last_status = int(info["status_code"])
+                last_body = info.get("body", b"")
+                last_media = str(info.get("media_type") or "application/json")
+            if info.get("error"):
+                last_err = str(info["error"])
+            if outcome == "retryable_404":
+                break
+
+    return {
+        "ok": False,
+        "failed_retryable": True,
+        "cm": None,
+        "aiter": None,
+        "first_chunk": None,
+        "status_code": last_status,
+        "body": last_body,
+        "media_type": last_media,
+        "error": last_err,
+        "candidate": last_cand,
+    }
 
 
 DOC_MCP_TOOLS: list[dict] = [
@@ -2128,7 +2581,7 @@ async def _evaluate_decision_pool(
                 auto_tok = _internal_model_gateway_token_for_url(node_url)
                 if auto_tok:
                     node_headers["Authorization"] = f"Bearer {auto_tok}"
-            if base.endswith("/chat/completions"):
+            if is_exact_custom_llm_endpoint(base) or base.endswith("/chat/completions"):
                 ep_urls = [base]
             elif base.endswith("/v1"):
                 ep_urls = [f"{base}/chat/completions"]
@@ -2276,6 +2729,7 @@ def register_open_gateway_routes(
     llm_gateway_key_fn: Callable[[], str] = lambda: os.environ.get("LITELLM_MASTER_KEY", ""),
     primary_model_fn: Callable[[], str] = lambda: "",
     model_tiers_snapshot_fn: Callable[[], dict] = lambda: {},
+    resolve_exact_tier_nodes_fn: Callable[[str], list[dict]] | None = None,
     automation_trigger_fn: Callable[[Request, dict, str], Any] = lambda *a: None,
     catalog=None,
     library=None,
@@ -2283,6 +2737,7 @@ def register_open_gateway_routes(
 ) -> None:
     """挂载 /api/open/v1/* 统一开放公共能力网关、分类管理与拨测路由。"""
     cap_bindings = CapabilityBindingStore(engine)
+    exact_llm_router = ExactLlmEndpointRouter()
 
     def _resolve_bound_service_target(slot_id: str, default_sid: str, default_path: str) -> tuple[dict | None, dict, str]:
         b = cap_bindings.get_binding(slot_id)
@@ -2293,6 +2748,36 @@ def register_open_gateway_routes(
         if not target_path.startswith("/"):
             target_path = "/" + target_path
         return b, target_defn, target_path
+
+    def _build_exact_vision_dispatch_fn(tier_id: str):
+        if resolve_exact_tier_nodes_fn is None:
+            return None
+        try:
+            raw_nodes = resolve_exact_tier_nodes_fn(tier_id) or []
+        except Exception:
+            return None
+        if not tier_has_exact_custom_llm_endpoint(raw_nodes):
+            return None
+        snap = model_tiers_snapshot_fn() or {}
+        tier_def = next(
+            (t for t in (snap.get("tiers") or []) if isinstance(t, dict) and str(t.get("id") or "") == tier_id),
+            None,
+        )
+        resilience_cfg = snap.get("gateway_resilience") if isinstance(snap.get("gateway_resilience"), dict) else {}
+
+        async def _dispatch(payload_obj: dict[str, Any]) -> dict[str, Any]:
+            return await dispatch_exact_tier_sync(
+                tier_id=tier_id,
+                base_req=payload_obj,
+                tier_def=tier_def,
+                bound_nodes=raw_nodes,
+                resilience_cfg=resilience_cfg,
+                has_fallback_tier=False,
+                client=get_shared_async_client(),
+                router=exact_llm_router,
+            )
+
+        return _dispatch
 
     def _authenticate_caller(request: Request, required_scope: str | None) -> tuple[dict | None, JSONResponse | None]:
         x_key = (request.headers.get("x-api-key") or "").strip()
@@ -2646,15 +3131,17 @@ def register_open_gateway_routes(
                 _resolve_bound_service_target, "vision_ocr", "vision", "/v1/ocr"
             )
             if b and b.get("target_type") == "model_tier":
+                vision_tier_id = str(b.get("model_tier") or "dsh-fast")
                 code, res_payload = await execute_vision_ocr_via_model_tier(
                     client=get_shared_async_client(),
                     llm_gateway_url=llm_gateway_url_fn(),
                     llm_gateway_key=llm_gateway_key_fn(),
-                    model_tier=str(b.get("model_tier") or "dsh-fast"),
+                    model_tier=vision_tier_id,
                     filename=fname,
                     file_bytes=file_bytes,
                     mime_type=mime,
                     prompt=str(args.get("prompt") or b.get("prompt") or ""),
+                    exact_dispatch_fn=_build_exact_vision_dispatch_fn(vision_tier_id),
                 )
                 _record_open_audit(caller, "vision", "mcp:vision_ocr:model_tier", ok=code < 400)
                 return {
@@ -3650,32 +4137,24 @@ def register_open_gateway_routes(
                             parsed_req["model"] = str(route_res["resolved_tier"])
                             upgraded_target = str(route_res["resolved_tier"])
 
-                target_tier = str(parsed_req.get("model") or "")
+                base_req = dict(parsed_req)
+                target_tier = str(base_req.get("model") or "")
                 tier_def = next((t for t in tiers_list if isinstance(t, dict) and t.get("id") == target_tier), None)
-                primary_nid = ""
-                if isinstance(tier_def, dict) and isinstance(tier_def.get("nodes"), list) and tier_def["nodes"]:
-                    n0 = tier_def["nodes"][0]
-                    primary_nid = str(n0["id"] if isinstance(n0, dict) else n0)
-                if not primary_nid:
-                    primary_nid = str(mapping.get(target_tier) or "")
-                node_info = pool_map.get(primary_nid)
-                injected_effort = False
-                if tier_def is not None:
-                    parsed_req, injected_effort = apply_tier_request_overrides(
-                        parsed_req,
-                        tier_def,
-                        node_info,
-                    )
 
                 fallback_tier_id = str((tier_def or {}).get("fallbackTier") or "").strip()
                 if fallback_tier_id == target_tier:
                     fallback_tier_id = ""
+                fallback_tier_def = (
+                    next((t for t in tiers_list if isinstance(t, dict) and t.get("id") == fallback_tier_id), None)
+                    if fallback_tier_id
+                    else None
+                )
 
                 resilience_cfg = await asyncio.to_thread(load_gateway_resilience, engine)
                 gw_timeout_sec = float(resilience_cfg.get("timeout_sec") or 180)
                 gw_timeout = httpx.Timeout(gw_timeout_sec, connect=min(10.0, gw_timeout_sec))
 
-                is_stream = bool(parsed_req.get("stream", False))
+                is_stream = bool(base_req.get("stream", False))
                 gw_base = str(llm_gateway_url_fn() or "http://model-gateway:4000/v1").rstrip("/")
                 if not gw_base.endswith("/v1"):
                     gw_base = f"{gw_base}/v1"
@@ -3684,90 +4163,263 @@ def register_open_gateway_routes(
                 up_headers = {"Content-Type": "application/json"}
                 if gw_key:
                     up_headers["Authorization"] = f"Bearer {gw_key}"
-                send_bytes = json.dumps(parsed_req, ensure_ascii=False).encode("utf-8")
                 cli = get_shared_async_client()
                 extra_resp_hdrs = {"X-DSH-Upgraded-Model": upgraded_target} if upgraded_target else {}
-                if is_stream:
-                    async def _llm_sse_stream():
-                        sent_any = False
-                        try:
-                            async with cli.stream("POST", target_url, content=send_bytes, headers=up_headers, timeout=gw_timeout) as sresp:
-                                if sresp.status_code == 400 and injected_effort:
-                                    retry_req = {k: v for k, v in parsed_req.items() if k != "reasoning_effort"}
-                                    retry_bytes = json.dumps(retry_req, ensure_ascii=False).encode("utf-8")
-                                    async with cli.stream("POST", target_url, content=retry_bytes, headers=up_headers, timeout=gw_timeout) as rresp:
-                                        async for chunk in rresp.aiter_bytes():
-                                            sent_any = True
-                                            yield chunk
-                                    return
-                                if sresp.status_code in (502, 503, 504) and fallback_tier_id:
-                                    fb_bytes = json.dumps(
-                                        {**parsed_req, "model": fallback_tier_id}, ensure_ascii=False
-                                    ).encode("utf-8")
-                                    async with cli.stream("POST", target_url, content=fb_bytes, headers=up_headers, timeout=gw_timeout) as fb_resp:
-                                        async for chunk in fb_resp.aiter_bytes():
-                                            sent_any = True
-                                            yield chunk
-                                    return
-                                async for chunk in sresp.aiter_bytes():
-                                    sent_any = True
-                                    yield chunk
-                        except httpx.HTTPError as exc:
-                            err_detail: Exception = exc
-                            if fallback_tier_id and not sent_any:
-                                fb_bytes = json.dumps(
-                                    {**parsed_req, "model": fallback_tier_id}, ensure_ascii=False
-                                ).encode("utf-8")
-                                try:
-                                    async with cli.stream("POST", target_url, content=fb_bytes, headers=up_headers, timeout=gw_timeout) as fb_resp:
-                                        async for chunk in fb_resp.aiter_bytes():
-                                            yield chunk
-                                    return
-                                except httpx.HTTPError as fb_exc:
-                                    err_detail = fb_exc
-                            err_chunk = json.dumps({"error": {"message": f"模型网关连接失败: {err_detail}"}}, ensure_ascii=False)
-                            yield f"data: {err_chunk}\n\ndata: [DONE]\n\n".encode("utf-8")
 
-                    _record_open_audit(caller, "llm", "chat/completions:stream")
-                    return StreamingResponse(
-                        _llm_sse_stream(),
-                        media_type="text/event-stream",
-                        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", **extra_resp_hdrs},
-                    )
-                try:
-                    resp = await cli.post(target_url, content=send_bytes, headers=up_headers, timeout=gw_timeout)
-                    if resp.status_code == 400 and injected_effort:
-                        retry_req = {k: v for k, v in parsed_req.items() if k != "reasoning_effort"}
-                        retry_bytes = json.dumps(retry_req, ensure_ascii=False).encode("utf-8")
-                        resp = await cli.post(target_url, content=retry_bytes, headers=up_headers, timeout=gw_timeout)
-                    if resp.status_code in (502, 503, 504) and fallback_tier_id:
-                        fb_bytes = json.dumps({**parsed_req, "model": fallback_tier_id}, ensure_ascii=False).encode(
-                            "utf-8"
+                def _resolve_tier_nodes(tid: str) -> list[dict]:
+                    if resolve_exact_tier_nodes_fn is None:
+                        return []
+                    raw_nodes = resolve_exact_tier_nodes_fn(tid)
+                    return list(raw_nodes) if isinstance(raw_nodes, list) else []
+
+                def _prepare_litellm_req(tid: str, tdef: dict | None) -> tuple[dict[str, Any], bool]:
+                    req_for_tier = {**base_req, "model": tid}
+                    primary_nid = ""
+                    if isinstance(tdef, dict) and isinstance(tdef.get("nodes"), list) and tdef["nodes"]:
+                        n0 = tdef["nodes"][0]
+                        primary_nid = str(n0["id"] if isinstance(n0, dict) else n0)
+                    if not primary_nid:
+                        primary_nid = str(mapping.get(tid) or "")
+                    node_info = pool_map.get(primary_nid)
+                    if tdef is not None:
+                        return apply_tier_request_overrides(req_for_tier, tdef, node_info)
+                    return req_for_tier, False
+
+                async def _dispatch_tier_sync(tid: str, tdef: dict | None, *, has_fb: bool) -> dict[str, Any]:
+                    bound_nodes = await asyncio.to_thread(_resolve_tier_nodes, tid)
+                    if tier_has_exact_custom_llm_endpoint(bound_nodes):
+                        return await dispatch_exact_tier_sync(
+                            tier_id=tid,
+                            base_req=base_req,
+                            tier_def=tdef,
+                            bound_nodes=bound_nodes,
+                            resilience_cfg=resilience_cfg,
+                            has_fallback_tier=has_fb,
+                            client=cli,
+                            router=exact_llm_router,
                         )
-                        fb_resp = await cli.post(target_url, content=fb_bytes, headers=up_headers, timeout=gw_timeout)
-                        if fb_resp.status_code < 500:
-                            resp = fb_resp
-                            extra_resp_hdrs["X-DSH-Fallback-Model"] = fallback_tier_id
-                except httpx.HTTPError as exc:
-                    if fallback_tier_id:
-                        fb_bytes = json.dumps({**parsed_req, "model": fallback_tier_id}, ensure_ascii=False).encode(
-                            "utf-8"
+                    req_payload, inj_eff = _prepare_litellm_req(tid, tdef)
+                    send_bytes = json.dumps(req_payload, ensure_ascii=False).encode("utf-8")
+                    try:
+                        resp = await cli.post(target_url, content=send_bytes, headers=up_headers, timeout=gw_timeout)
+                        if resp.status_code == 400 and inj_eff:
+                            retry_req = {k: v for k, v in req_payload.items() if k != "reasoning_effort"}
+                            retry_bytes = json.dumps(retry_req, ensure_ascii=False).encode("utf-8")
+                            resp = await cli.post(target_url, content=retry_bytes, headers=up_headers, timeout=gw_timeout)
+                    except httpx.HTTPError as exc:
+                        return {"ok": False, "failed_retryable": True, "response": None, "error": scrub_secrets(str(exc))}
+                    retryable = resp.status_code in (502, 503, 504)
+                    return {"ok": not retryable, "failed_retryable": retryable, "response": resp, "error": ""}
+
+                async def _dispatch_tier_stream(tid: str, tdef: dict | None, *, has_fb: bool) -> dict[str, Any]:
+                    bound_nodes = await asyncio.to_thread(_resolve_tier_nodes, tid)
+                    if tier_has_exact_custom_llm_endpoint(bound_nodes):
+                        return await dispatch_exact_tier_stream(
+                            tier_id=tid,
+                            base_req=base_req,
+                            tier_def=tdef,
+                            bound_nodes=bound_nodes,
+                            resilience_cfg=resilience_cfg,
+                            has_fallback_tier=has_fb,
+                            client=cli,
+                            router=exact_llm_router,
                         )
+                    req_payload, inj_eff = _prepare_litellm_req(tid, tdef)
+                    send_bytes = json.dumps(req_payload, ensure_ascii=False).encode("utf-8")
+
+                    async def _enter_gw_stream(payload_bytes: bytes):
+                        cm = cli.stream("POST", target_url, content=payload_bytes, headers=up_headers, timeout=gw_timeout)
                         try:
-                            fb_resp = await cli.post(target_url, content=fb_bytes, headers=up_headers, timeout=gw_timeout)
-                            resp = fb_resp
+                            sresp = await cm.__aenter__()
+                        except httpx.HTTPError as exc:
+                            return None, None, scrub_secrets(str(exc))
+                        return cm, sresp, ""
+
+                    cm, sresp, err_s = await _enter_gw_stream(send_bytes)
+                    if err_s or cm is None or sresp is None:
+                        return {
+                            "ok": False,
+                            "failed_retryable": True,
+                            "cm": None,
+                            "aiter": None,
+                            "first_chunk": None,
+                            "status_code": 0,
+                            "body": b"",
+                            "media_type": "application/json",
+                            "error": err_s,
+                        }
+                    if sresp.status_code == 400 and inj_eff:
+                        try:
+                            await cm.__aexit__(None, None, None)
+                        except Exception:
+                            pass
+                        retry_req = {k: v for k, v in req_payload.items() if k != "reasoning_effort"}
+                        retry_bytes = json.dumps(retry_req, ensure_ascii=False).encode("utf-8")
+                        cm, sresp, err_s = await _enter_gw_stream(retry_bytes)
+                        if err_s or cm is None or sresp is None:
+                            return {
+                                "ok": False,
+                                "failed_retryable": True,
+                                "cm": None,
+                                "aiter": None,
+                                "first_chunk": None,
+                                "status_code": 0,
+                                "body": b"",
+                                "media_type": "application/json",
+                                "error": err_s,
+                            }
+                    if sresp.status_code in (502, 503, 504):
+                        sc = sresp.status_code
+                        err_body, err_media = await _read_stream_error_body(sresp)
+                        try:
+                            await cm.__aexit__(None, None, None)
+                        except Exception:
+                            pass
+                        return {
+                            "ok": False,
+                            "failed_retryable": True,
+                            "cm": None,
+                            "aiter": None,
+                            "first_chunk": None,
+                            "status_code": sc,
+                            "body": err_body,
+                            "media_type": err_media,
+                            "error": "",
+                        }
+                    if sresp.status_code >= 400:
+                        sc = sresp.status_code
+                        err_body, err_media = await _read_stream_error_body(sresp)
+                        try:
+                            await cm.__aexit__(None, None, None)
+                        except Exception:
+                            pass
+                        return {
+                            "ok": True,
+                            "failed_retryable": False,
+                            "cm": None,
+                            "aiter": None,
+                            "first_chunk": None,
+                            "status_code": sc,
+                            "body": err_body,
+                            "media_type": err_media,
+                            "error": "",
+                        }
+                    aiter = sresp.aiter_bytes()
+                    first_chunk: bytes | None = None
+                    try:
+                        first_chunk = await aiter.__anext__()
+                    except StopAsyncIteration:
+                        first_chunk = None
+                    except httpx.HTTPError as exc:
+                        try:
+                            await cm.__aexit__(None, None, None)
+                        except Exception:
+                            pass
+                        return {
+                            "ok": False,
+                            "failed_retryable": True,
+                            "cm": None,
+                            "aiter": None,
+                            "first_chunk": None,
+                            "status_code": 0,
+                            "body": b"",
+                            "media_type": "application/json",
+                            "error": scrub_secrets(str(exc)),
+                        }
+                    return {
+                        "ok": True,
+                        "failed_retryable": False,
+                        "cm": cm,
+                        "aiter": aiter,
+                        "first_chunk": first_chunk,
+                        "status_code": sresp.status_code,
+                        "body": b"",
+                        "media_type": "text/event-stream",
+                        "error": "",
+                    }
+
+                if is_stream:
+                    s_res = await _dispatch_tier_stream(target_tier, tier_def, has_fb=bool(fallback_tier_id))
+                    if s_res.get("failed_retryable") and fallback_tier_id:
+                        fb_s_res = await _dispatch_tier_stream(fallback_tier_id, fallback_tier_def, has_fb=False)
+                        if fb_s_res.get("ok"):
+                            s_res = fb_s_res
                             extra_resp_hdrs["X-DSH-Fallback-Model"] = fallback_tier_id
-                        except httpx.HTTPError as fb_exc:
-                            _record_open_audit(caller, "llm", "chat/completions", ok=False)
-                            return JSONResponse({"error": f"连接逻辑模型网关失败：{fb_exc}"}, status_code=502)
-                    else:
-                        _record_open_audit(caller, "llm", "chat/completions", ok=False)
-                        return JSONResponse({"error": f"连接逻辑模型网关失败：{exc}"}, status_code=502)
+                        elif fb_s_res.get("status_code") or fb_s_res.get("error"):
+                            s_res = fb_s_res
+
+                    if s_res.get("ok") and s_res.get("cm") is not None:
+                        cm_live = s_res["cm"]
+                        aiter_live = s_res["aiter"]
+                        first_live = s_res["first_chunk"]
+
+                        async def _llm_sse_stream():
+                            try:
+                                if first_live is not None:
+                                    yield first_live
+                                async for chunk in aiter_live:
+                                    yield chunk
+                            except httpx.HTTPError as exc:
+                                err_chunk = json.dumps(
+                                    {"error": {"message": f"模型网关连接失败: {scrub_secrets(str(exc))}"}},
+                                    ensure_ascii=False,
+                                )
+                                yield f"data: {err_chunk}\n\ndata: [DONE]\n\n".encode("utf-8")
+                            finally:
+                                try:
+                                    await cm_live.__aexit__(None, None, None)
+                                except Exception:
+                                    pass
+
+                        _record_open_audit(caller, "llm", "chat/completions:stream")
+                        return StreamingResponse(
+                            _llm_sse_stream(),
+                            media_type="text/event-stream",
+                            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", **extra_resp_hdrs},
+                        )
+
+                    _record_open_audit(caller, "llm", "chat/completions:stream", ok=False)
+                    if s_res.get("status_code"):
+                        return Response(
+                            content=s_res.get("body", b""),
+                            status_code=int(s_res["status_code"]),
+                            media_type=str(s_res.get("media_type") or "application/json"),
+                            headers=extra_resp_hdrs,
+                        )
+                    return JSONResponse(
+                        {"error": {"message": f"模型网关连接失败: {s_res.get('error') or '上游不可达'}"}},
+                        status_code=502,
+                        headers=extra_resp_hdrs,
+                    )
+
+                sync_res = await _dispatch_tier_sync(target_tier, tier_def, has_fb=bool(fallback_tier_id))
+                if sync_res.get("failed_retryable") and fallback_tier_id:
+                    fb_res = await _dispatch_tier_sync(fallback_tier_id, fallback_tier_def, has_fb=False)
+                    fb_resp = fb_res.get("response")
+                    if fb_resp is not None and (sync_res.get("response") is None or fb_resp.status_code < 500):
+                        sync_res = fb_res
+                        extra_resp_hdrs["X-DSH-Fallback-Model"] = fallback_tier_id
+                    elif fb_res.get("error") and sync_res.get("response") is None:
+                        sync_res = fb_res
+
+                resp = sync_res.get("response")
+                if resp is None:
+                    _record_open_audit(caller, "llm", "chat/completions", ok=False)
+                    return JSONResponse(
+                        {"error": f"连接逻辑模型网关失败：{sync_res.get('error') or '上游不可达'}"},
+                        status_code=502,
+                        headers=extra_resp_hdrs,
+                    )
                 _record_open_audit(caller, "llm", "chat/completions", ok=resp.status_code < 400)
+                raw_content = getattr(resp, "content", None)
+                if raw_content is None:
+                    raw_content = str(getattr(resp, "text", "") or "").encode("utf-8")
+                resp_hdrs = getattr(resp, "headers", None) or {}
+                ctype = resp_hdrs.get("content-type", "application/json") if hasattr(resp_hdrs, "get") else "application/json"
                 return Response(
-                    content=resp.content,
+                    content=raw_content,
                     status_code=resp.status_code,
-                    media_type=resp.headers.get("content-type", "application/json"),
+                    media_type=ctype,
                     headers=extra_resp_hdrs,
                 )
             return JSONResponse({"error": f"未知的 llm 接口路径：{sub}"}, status_code=404)
@@ -3849,15 +4501,17 @@ def register_open_gateway_routes(
                             return JSONResponse({"error": "content_base64 解码失败"}, status_code=400)
                         mime_v = mimetypes.guess_type(fname_v)[0] or "image/png"
                         req_prompt = str((body_v or {}).get("prompt") or "")
+                    vision_tier_id = str(b_vis.get("model_tier") or "dsh-fast")
                     code_v, payload_v = await execute_vision_ocr_via_model_tier(
                         client=get_shared_async_client(),
                         llm_gateway_url=llm_gateway_url_fn(),
                         llm_gateway_key=llm_gateway_key_fn(),
-                        model_tier=str(b_vis.get("model_tier") or "dsh-fast"),
+                        model_tier=vision_tier_id,
                         filename=fname_v,
                         file_bytes=raw_img,
                         mime_type=mime_v,
                         prompt=req_prompt or str(b_vis.get("prompt") or ""),
+                        exact_dispatch_fn=_build_exact_vision_dispatch_fn(vision_tier_id),
                     )
                     _record_open_audit(caller, "vision", "ocr:model_tier", ok=code_v < 400)
                     return JSONResponse(payload_v, status_code=code_v)

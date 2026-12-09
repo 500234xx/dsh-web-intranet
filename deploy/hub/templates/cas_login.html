@@ -173,7 +173,7 @@
         var msg = document.getElementById('dsh-browser-compat-msg');
         var closeBtn = document.getElementById('dsh-browser-compat-close');
         if (bar && msg) {
-          msg.textContent = '当前识别内核：' + detected + '。检测到当前浏览器内核偏旧（如 IE/兼容模式或 Chromium < 89），建议切换极速模式或使用 Chrome / Edge 100+（Win7 推荐 Chrome 109 / Edge 109 离线版，信创推荐奇安信/360 极速内核）。';
+          msg.textContent = '当前识别内核：' + detected + '。不支持当前过旧浏览器内核（IE / 兼容模式或 Chromium < 89），请切换极速模式，推荐使用「国网安全浏览器（Chrome 109 内核）」或 Chrome / Edge ≥ 100（推荐 64 位版本）。';
           bar.hidden = false;
           bar.removeAttribute('hidden');
           bar.style.display = 'flex';

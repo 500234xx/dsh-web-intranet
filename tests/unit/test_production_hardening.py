@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+import importlib
 import importlib.util
 import json
 import os
@@ -733,3 +734,704 @@ def test_start_sh_iptables_fallback_remote_skip_and_log_guard():
     assert ">> /tmp/dsh.log 2>&1 &" in start_sh
     # 验证语法合法
     subprocess.run(["bash", "-n", str(DEPLOY_DIR / "instance/start.sh")], check=True)
+
+
+def test_exact_custom_llm_endpoint_detection_and_url_resolution():
+    """验证非标精确推理端点判定（OpenAI / Anthropic）、目标 URL 原样保留与协议前缀剥离。"""
+    from app.model_orchestrator import (
+        is_exact_custom_llm_endpoint,
+        resolve_exact_llm_target_url,
+        strip_litellm_protocol_prefix,
+    )
+
+    # 重庆国网等非标精确路径：必须判为精确自定义端点并原样直连不拼接 /chat/completions
+    sgcc_url = "http://25.64.72.153:18064/llm/qwen38/flash"
+    assert is_exact_custom_llm_endpoint(sgcc_url, "openai") is True
+    assert is_exact_custom_llm_endpoint(sgcc_url + "/", "openai") is True
+    assert is_exact_custom_llm_endpoint(sgcc_url + "?tenant=cq", "openai") is True
+    assert resolve_exact_llm_target_url(sgcc_url, "openai") == sgcc_url
+    assert resolve_exact_llm_target_url(sgcc_url + "?tenant=cq", "openai") == sgcc_url + "?tenant=cq"
+
+    # 标准 OpenAI /v1、/chat/completions、/models、裸域名与环境变量引用均不误判为非标端点
+    for std_url in (
+        "http://10.88.1.1:8000",
+        "http://10.88.1.1:8000/v1",
+        "http://10.88.1.1:8000/v1/",
+        "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        "http://10.88.1.1:8000/v1/chat/completions",
+        "http://10.88.1.1:8000/v1/models",
+        "os.environ/LLM_UPSTREAM_BASE_URL",
+        "",
+    ):
+        assert is_exact_custom_llm_endpoint(std_url, "openai") is False, std_url
+
+    # 混合池内标准 /compatible-mode/v1 与 /v1/models 亦能正确解析为 chat/completions
+    assert (
+        resolve_exact_llm_target_url("https://dashscope.aliyuncs.com/compatible-mode/v1", "openai")
+        == "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions"
+    )
+    assert (
+        resolve_exact_llm_target_url("http://10.88.1.1:8000/v1/models", "openai")
+        == "http://10.88.1.1:8000/v1/chat/completions"
+    )
+
+    # Anthropic 协议非标与标准路径判定
+    assert is_exact_custom_llm_endpoint("http://25.64.72.153:18064/claude/sonnet", "anthropic") is True
+    assert (
+        resolve_exact_llm_target_url("http://25.64.72.153:18064/claude/sonnet", "anthropic")
+        == "http://25.64.72.153:18064/claude/sonnet"
+    )
+    for std_anth in (
+        "http://10.88.1.1:8000",
+        "http://10.88.1.1:8000/v1",
+        "http://10.88.1.1:8000/v1/messages",
+        "http://10.88.1.1:8000/messages",
+    ):
+        assert is_exact_custom_llm_endpoint(std_anth, "anthropic") is False, std_anth
+
+    # LiteLLM 协议前缀剥离，保留组织/模型斜杠名
+    assert strip_litellm_protocol_prefix("openai/qwen38-flash") == "qwen38-flash"
+    assert strip_litellm_protocol_prefix("openai/Qwen/Qwen3-32B") == "Qwen/Qwen3-32B"
+    assert strip_litellm_protocol_prefix("Qwen/Qwen3-32B") == "Qwen/Qwen3-32B"
+    assert strip_litellm_protocol_prefix("deepseek/deepseek-reasoner") == "deepseek-reasoner"
+
+
+def test_open_gateway_exact_custom_llm_routing_auth_modes_weighted_lb_and_streaming(monkeypatch):
+    """验证非标精确端点直连路由：自定义鉴权头零伪造 Bearer、上游 model 重写、reasoning_effort/thinking、多实例加权轮询与 SSE 流式透传。"""
+    from app.foundation import AuditLog, AutomationKeyStore, ConfigStore, RoleStore, ServiceStore
+    from app.model_orchestrator import NO_BEARER_SENTINEL, save_gateway_resilience
+    import app.open_gateway as og_mod
+
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    try:
+        AuditLog(engine).ensure()
+        RoleStore(engine).ensure()
+        ServiceStore(engine).ensure()
+        ak_store = AutomationKeyStore(engine)
+        ak_store.ensure()
+        ConfigStore(engine).ensure()
+        save_gateway_resilience(engine, "admin", {"timeout_sec": 35, "num_retries": 2})
+
+        registry = og_mod.OpenCapabilityRegistry(engine)
+        registry.ensure()
+        _, raw_key = ak_store.create_key("admin", "exact-llm-tester", scopes=["llm"])
+
+        tier_nodes_map: dict[str, list[dict]] = {
+            "dsh-fast": [
+                {
+                    "id": "qwen38-flash-next",
+                    "upstream": "openai/qwen38-flash",
+                    "protocol": "openai",
+                    "auth_mode": "custom_headers",
+                    "api_key": NO_BEARER_SENTINEL,
+                    "headers": {"X-App-Id": "sgcc-cq", "X-App-Secret": "sec-custom-888"},
+                    "query_params": {"tenant": "cq"},
+                    "endpoints": [
+                        {"url": "http://25.64.72.153:18064/llm/qwen38/flash", "weight": 1},
+                    ],
+                }
+            ],
+            "dsh-lb": [
+                {
+                    "id": "qwen38-multi",
+                    "upstream": "openai/qwen38-flash",
+                    "protocol": "openai",
+                    "auth_mode": "bearer",
+                    "api_key": "global-node-key",
+                    "headers": {"X-Cluster": "cq-pool"},
+                    "query_params": {},
+                    "endpoints": [
+                        {"url": "http://25.64.72.153:18064/llm/qwen38/flash-a", "weight": 3, "api_key": "inst-key-a"},
+                        {"url": "http://25.64.72.154:18064/v1", "weight": 1, "api_key": "inst-key-b"},
+                    ],
+                }
+            ],
+            "dsh-query": [
+                {
+                    "id": "qwen-query-auth",
+                    "upstream": "qwen-q",
+                    "protocol": "openai",
+                    "auth_mode": "query",
+                    "api_key": "",
+                    "headers": {},
+                    "query_params": {"ak": "q-secret-77"},
+                    "endpoints": [{"url": "http://25.64.72.155:18064/llm/qwen/query", "weight": 1}],
+                }
+            ],
+            "dsh-none": [
+                {
+                    "id": "qwen-no-auth",
+                    "upstream": "qwen-open",
+                    "protocol": "openai",
+                    "auth_mode": "none",
+                    "api_key": "dsh-no-bearer",
+                    "headers": {},
+                    "query_params": {},
+                    "endpoints": [{"url": "http://25.64.72.156:18064/llm/qwen/open", "weight": 1}],
+                }
+            ],
+        }
+
+        gw_app = FastAPI()
+        og_mod.register_open_gateway_routes(
+            gw_app,
+            "",
+            engine=engine,
+            registry=registry,
+            automation_keys=ak_store,
+            services=ServiceStore(engine),
+            audit=AuditLog(engine),
+            identify=lambda _req: (None, None),
+            require_admin=lambda _req: (None, JSONResponse({"error": "forbidden"}, status_code=403)),
+            roles_of=lambda _u: [],
+            service_token="svc-tok",
+            public_origin="https://dsh.intranet.test",
+            llm_gateway_url_fn=lambda: "http://model-gateway:4000/v1",
+            primary_model_fn=lambda: "qwen38-flash-next",
+            resolve_exact_tier_nodes_fn=lambda tid: tier_nodes_map.get(tid, []),
+            model_tiers_snapshot_fn=lambda: {
+                "default_model": "dsh-fast",
+                "tiers": [
+                    {"id": "dsh-fast", "name": "极速模式", "reasoning_effort": "none", "nodes": [{"id": "qwen38-flash-next"}]},
+                    {"id": "dsh-lb", "name": "多实例均衡", "reasoning_effort": "low", "nodes": [{"id": "qwen38-multi"}]},
+                    {"id": "dsh-query", "name": "查询鉴权", "reasoning_effort": "", "nodes": [{"id": "qwen-query-auth"}]},
+                    {"id": "dsh-none", "name": "无鉴权", "reasoning_effort": "", "nodes": [{"id": "qwen-no-auth"}]},
+                ],
+                "pool": [],
+                "mapping": {},
+                "system_one_router": {"enabled": False},
+            },
+            automation_trigger_fn=lambda *_a, **_kw: JSONResponse({"ok": True}),
+        )
+
+        recorded: list[dict] = []
+        reject_effort_once = {"flag": False}
+
+        class _FakeStreamResp:
+            def __init__(self, status_code: int, chunks: list[bytes]):
+                self.status_code = status_code
+                self._chunks = chunks
+                self.headers = {"content-type": "text/event-stream"}
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def aiter_bytes(self):
+                for ch in self._chunks:
+                    yield ch
+
+        class _MockExactClient:
+            async def post(self, url, content=None, headers=None, timeout=None, **kw):
+                body = json.loads(content.decode("utf-8"))
+                recorded.append({"mode": "post", "url": url, "headers": dict(headers or {}), "body": body, "timeout": timeout})
+                if reject_effort_once["flag"] and "reasoning_effort" in body:
+                    reject_effort_once["flag"] = False
+                    return types.SimpleNamespace(
+                        status_code=400,
+                        content=b'{"error":"reasoning_effort unsupported"}',
+                        headers={"content-type": "application/json"},
+                    )
+                payload = {"model": body.get("model"), "choices": [{"message": {"content": f"ok:{url}"}}]}
+                raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                return types.SimpleNamespace(status_code=200, content=raw, headers={"content-type": "application/json"})
+
+            def stream(self, method, url, content=None, headers=None, timeout=None, **kw):
+                body = json.loads(content.decode("utf-8"))
+                recorded.append({"mode": "stream", "url": url, "headers": dict(headers or {}), "body": body, "timeout": timeout})
+                return _FakeStreamResp(
+                    200,
+                    [
+                        f'data: {{"choices":[{{"delta":{{"content":"流式:{body.get("model")}"}}}}]}}\n\n'.encode("utf-8"),
+                        b"data: [DONE]\n\n",
+                    ],
+                )
+
+        monkeypatch.setattr(og_mod, "get_shared_async_client", lambda: _MockExactClient())
+
+        tc = TestClient(gw_app)
+        hdrs = {"Authorization": f"Bearer {raw_key}"}
+
+        # 1) 重庆国网非标精确端点：原样直连 + custom_headers 鉴权（零伪造 Bearer）+ model 剥离 openai/ + reasoning_effort
+        r1 = tc.post(
+            "/api/open/v1/llm/v1/chat/completions",
+            headers=hdrs,
+            json={"model": "dsh-fast", "messages": [{"role": "user", "content": "你好"}]},
+        )
+        assert r1.status_code == 200, r1.text
+        c1 = recorded[-1]
+        assert c1["url"] == "http://25.64.72.153:18064/llm/qwen38/flash?tenant=cq"
+        assert "/chat/completions" not in c1["url"]
+        assert c1["headers"]["X-App-Id"] == "sgcc-cq"
+        assert c1["headers"]["X-App-Secret"] == "sec-custom-888"
+        assert not any(k.lower() == "authorization" for k in c1["headers"])
+        assert c1["body"]["model"] == "qwen38-flash"
+        assert c1["body"]["reasoning_effort"] == "none"
+        assert isinstance(c1["timeout"], httpx.Timeout) and c1["timeout"].read == 35.0
+
+        # 2) 尊重显式请求体中的 reasoning_effort 与 thinking 字段（不覆写、不冲突注入）
+        r_exp_eff = tc.post(
+            "/api/open/v1/llm/v1/chat/completions",
+            headers=hdrs,
+            json={"model": "dsh-fast", "reasoning_effort": "high", "messages": [{"role": "user", "content": "hi"}]},
+        )
+        assert r_exp_eff.status_code == 200
+        assert recorded[-1]["body"]["reasoning_effort"] == "high"
+
+        r_thinking = tc.post(
+            "/api/open/v1/llm/v1/chat/completions",
+            headers=hdrs,
+            json={"model": "dsh-fast", "thinking": {"type": "enabled", "budget_tokens": 512}, "messages": [{"role": "user", "content": "hi"}]},
+        )
+        assert r_thinking.status_code == 200
+        assert "reasoning_effort" not in recorded[-1]["body"]
+        assert recorded[-1]["body"]["thinking"] == {"type": "enabled", "budget_tokens": 512}
+
+        # 3) 上游不支持自动注入的 reasoning_effort 返回 400 -> 自动剥离重试成功
+        reject_effort_once["flag"] = True
+        before_n = len(recorded)
+        r_400_retry = tc.post(
+            "/api/open/v1/llm/v1/chat/completions",
+            headers=hdrs,
+            json={"model": "dsh-fast", "messages": [{"role": "user", "content": "retry"}]},
+        )
+        assert r_400_retry.status_code == 200
+        assert len(recorded) == before_n + 2
+        assert recorded[-2]["body"].get("reasoning_effort") == "none"
+        assert "reasoning_effort" not in recorded[-1]["body"]
+
+        # 4) query / none 鉴权模式零 Authorization 泄漏
+        assert tc.post("/api/open/v1/llm/v1/chat/completions", headers=hdrs, json={"model": "dsh-query", "messages": [{"role": "user", "content": "q"}]}).status_code == 200
+        assert recorded[-1]["url"] == "http://25.64.72.155:18064/llm/qwen/query?ak=q-secret-77"
+        assert not any(k.lower() == "authorization" for k in recorded[-1]["headers"])
+
+        assert tc.post("/api/open/v1/llm/v1/chat/completions", headers=hdrs, json={"model": "dsh-none", "messages": [{"role": "user", "content": "n"}]}).status_code == 200
+        assert recorded[-1]["url"] == "http://25.64.72.156:18064/llm/qwen/open"
+        assert not any(k.lower() == "authorization" for k in recorded[-1]["headers"])
+
+        # 5) SSE 流式直连（零缓冲 text/event-stream + 精确路径）
+        r_sse = tc.post(
+            "/api/open/v1/llm/v1/chat/completions",
+            headers=hdrs,
+            json={"model": "dsh-fast", "stream": True, "messages": [{"role": "user", "content": "流式测试"}]},
+        )
+        assert r_sse.status_code == 200
+        assert "text/event-stream" in (r_sse.headers.get("content-type") or "")
+        assert r_sse.headers.get("x-accel-buffering") == "no"
+        assert "流式:qwen38-flash" in r_sse.text
+        assert recorded[-1]["mode"] == "stream"
+        assert recorded[-1]["url"] == "http://25.64.72.153:18064/llm/qwen38/flash?tenant=cq"
+
+        # 6) 多实例平滑加权轮询（3:1 权重，混编非标精确端点 + 标准 /v1 端点 + 每实例独立 Key）
+        lb_start = len(recorded)
+        for _ in range(8):
+            r_lb = tc.post(
+                "/api/open/v1/llm/v1/chat/completions",
+                headers=hdrs,
+                json={"model": "dsh-lb", "messages": [{"role": "user", "content": "lb"}]},
+            )
+            assert r_lb.status_code == 200
+        lb_calls = recorded[lb_start:]
+        url_a = "http://25.64.72.153:18064/llm/qwen38/flash-a"
+        url_b = "http://25.64.72.154:18064/v1/chat/completions"
+        hits_a = [c for c in lb_calls if c["url"] == url_a]
+        hits_b = [c for c in lb_calls if c["url"] == url_b]
+        assert len(hits_a) == 6, f"3:1 权重 8 次请求应命中实例 A 6 次，实际 {len(hits_a)}"
+        assert len(hits_b) == 2, f"3:1 权重 8 次请求应命中实例 B 2 次，实际 {len(hits_b)}"
+        assert all(c["headers"].get("Authorization") == "Bearer inst-key-a" for c in hits_a)
+        assert all(c["headers"].get("Authorization") == "Bearer inst-key-b" for c in hits_b)
+        assert all(c["headers"].get("X-Cluster") == "cq-pool" for c in lb_calls)
+    finally:
+        engine.dispose()
+
+
+def test_open_gateway_exact_custom_llm_failover_per_instance_and_fallback_tier(monkeypatch):
+    """验证非标精确端点故障转移：同档次实例 404/503/ConnectError 切下一实例，全挂自动降级至 fallback_tier_id（同步与 SSE 流式均透传 X-DSH-Fallback-Model）。"""
+    from app.foundation import AuditLog, AutomationKeyStore, ConfigStore, RoleStore, ServiceStore
+    from app.model_orchestrator import save_gateway_resilience
+    import app.open_gateway as og_mod
+
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    try:
+        AuditLog(engine).ensure()
+        RoleStore(engine).ensure()
+        ServiceStore(engine).ensure()
+        ak_store = AutomationKeyStore(engine)
+        ak_store.ensure()
+        ConfigStore(engine).ensure()
+        save_gateway_resilience(engine, "admin", {"timeout_sec": 25, "num_retries": 1, "allowed_fails": 1, "cooldown_sec": 30})
+
+        registry = og_mod.OpenCapabilityRegistry(engine)
+        registry.ensure()
+        _, raw_key = ak_store.create_key("admin", "failover-tester", scopes=["llm"])
+
+        tier_nodes_map: dict[str, list[dict]] = {
+            "dsh-fast": [
+                {
+                    "id": "qwen-primary",
+                    "upstream": "qwen38-flash",
+                    "protocol": "openai",
+                    "auth_mode": "custom_headers",
+                    "headers": {"X-Auth": "pri-tok"},
+                    "endpoints": [
+                        {"url": "http://25.64.72.153:18064/llm/qwen38/node1", "weight": 10},
+                        {"url": "http://25.64.72.153:18064/llm/qwen38/node2", "weight": 1},
+                    ],
+                }
+            ],
+            "dsh-default": [
+                {
+                    "id": "qwen-fallback",
+                    "upstream": "qwen38-think",
+                    "protocol": "openai",
+                    "auth_mode": "custom_headers",
+                    "headers": {"X-Auth": "fb-tok"},
+                    "endpoints": [
+                        {"url": "http://25.64.72.159:18064/llm/qwen38/think", "weight": 1},
+                    ],
+                }
+            ],
+        }
+
+        gw_app = FastAPI()
+        og_mod.register_open_gateway_routes(
+            gw_app,
+            "",
+            engine=engine,
+            registry=registry,
+            automation_keys=ak_store,
+            services=ServiceStore(engine),
+            audit=AuditLog(engine),
+            identify=lambda _req: (None, None),
+            require_admin=lambda _req: (None, JSONResponse({"error": "forbidden"}, status_code=403)),
+            roles_of=lambda _u: [],
+            service_token="svc-tok",
+            public_origin="https://dsh.intranet.test",
+            llm_gateway_url_fn=lambda: "http://model-gateway:4000/v1",
+            primary_model_fn=lambda: "qwen-primary",
+            resolve_exact_tier_nodes_fn=lambda tid: tier_nodes_map.get(tid, []),
+            model_tiers_snapshot_fn=lambda: {
+                "default_model": "dsh-fast",
+                "tiers": [
+                    {
+                        "id": "dsh-fast",
+                        "name": "极速模式",
+                        "routing_strategy": "priority-failover",
+                        "fallbackTier": "dsh-default",
+                        "reasoning_effort": "none",
+                        "nodes": [{"id": "qwen-primary"}],
+                    },
+                    {
+                        "id": "dsh-default",
+                        "name": "思考备档",
+                        "reasoning_effort": "high",
+                        "nodes": [{"id": "qwen-fallback"}],
+                    },
+                ],
+                "pool": [],
+                "mapping": {},
+                "system_one_router": {"enabled": False},
+            },
+            automation_trigger_fn=lambda *_a, **_kw: JSONResponse({"ok": True}),
+        )
+
+        behaviors: dict[str, object] = {}
+        seen_urls: list[str] = []
+
+        class _FakeStreamResp:
+            def __init__(self, status_code: int, chunks: list[bytes], *, fail_before_first: bool = False):
+                self.status_code = status_code
+                self._chunks = chunks
+                self._fail_before_first = fail_before_first
+                self.headers = {"content-type": "text/event-stream"}
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def aread(self):
+                return b"".join(self._chunks)
+
+            async def aiter_bytes(self):
+                if self._fail_before_first:
+                    raise httpx.ReadTimeout("dropped before first SSE chunk")
+                for ch in self._chunks:
+                    yield ch
+
+        class _FakeFailStream:
+            def __init__(self, exc: Exception):
+                self._exc = exc
+
+            async def __aenter__(self):
+                raise self._exc
+
+            async def __aexit__(self, *args):
+                return False
+
+        class _FailoverClient:
+            async def post(self, url, content=None, headers=None, timeout=None, **kw):
+                seen_urls.append(url)
+                action = behaviors.get(url, 200)
+                if isinstance(action, Exception):
+                    raise action
+                status = int(action)
+                body = json.loads(content.decode("utf-8"))
+                if status != 200:
+                    return types.SimpleNamespace(status_code=status, content=f"err:{status}".encode(), headers={"content-type": "application/json"})
+                raw = json.dumps({"model": body["model"], "choices": [{"message": {"content": f"from:{url}"}}]}).encode("utf-8")
+                return types.SimpleNamespace(status_code=200, content=raw, headers={"content-type": "application/json"})
+
+            def stream(self, method, url, content=None, headers=None, timeout=None, **kw):
+                seen_urls.append(url)
+                action = behaviors.get(url, 200)
+                if isinstance(action, Exception):
+                    return _FakeFailStream(action)
+                if action == "drop_first":
+                    return _FakeStreamResp(200, [], fail_before_first=True)
+                status = int(action)
+                if status != 200:
+                    return _FakeStreamResp(status, [f"err:{status}".encode()])
+                return _FakeStreamResp(
+                    200,
+                    [f'data: {{"choices":[{{"delta":{{"content":"sse:{url}"}}}}]}}\n\n'.encode("utf-8"), b"data: [DONE]\n\n"],
+                )
+
+        monkeypatch.setattr(og_mod, "get_shared_async_client", lambda: _FailoverClient())
+        tc = TestClient(gw_app)
+        hdrs = {"Authorization": f"Bearer {raw_key}"}
+
+        u1 = "http://25.64.72.153:18064/llm/qwen38/node1"
+        u2 = "http://25.64.72.153:18064/llm/qwen38/node2"
+        ufb = "http://25.64.72.159:18064/llm/qwen38/think"
+
+        # 1) 同档位实例 1 返回 503 -> 自动故障转移到实例 2
+        behaviors.clear()
+        behaviors[u1] = 503
+        behaviors[u2] = 200
+        seen_urls.clear()
+        r_inst_fo = tc.post("/api/open/v1/llm/v1/chat/completions", headers=hdrs, json={"model": "dsh-fast", "messages": [{"role": "user", "content": "a"}]})
+        assert r_inst_fo.status_code == 200, r_inst_fo.text
+        assert r_inst_fo.json()["choices"][0]["message"]["content"] == f"from:{u2}"
+        assert r_inst_fo.headers.get("x-dsh-fallback-model") is None
+        assert seen_urls == [u1, u2]
+
+        # 2) 主档位全实例失败（404 + ConnectError）-> 自动降级到 fallback_tier_id 并设置 X-DSH-Fallback-Model
+        behaviors.clear()
+        behaviors[u1] = 404
+        behaviors[u2] = httpx.ConnectError("node2 unreachable")
+        behaviors[ufb] = 200
+        seen_urls.clear()
+        r_tier_fo = tc.post("/api/open/v1/llm/v1/chat/completions", headers=hdrs, json={"model": "dsh-fast", "messages": [{"role": "user", "content": "b"}]})
+        assert r_tier_fo.status_code == 200, r_tier_fo.text
+        assert r_tier_fo.headers.get("x-dsh-fallback-model") == "dsh-default"
+        assert r_tier_fo.json()["choices"][0]["message"]["content"] == f"from:{ufb}"
+        assert ufb in seen_urls
+
+        # 3) SSE 流式首包前连接中断 + 503 -> 无损降级到 fallback_tier_id 且 HTTP 头透传 X-DSH-Fallback-Model
+        behaviors.clear()
+        behaviors[u1] = "drop_first"
+        behaviors[u2] = 503
+        behaviors[ufb] = 200
+        seen_urls.clear()
+        r_sse_fo = tc.post("/api/open/v1/llm/v1/chat/completions", headers=hdrs, json={"model": "dsh-fast", "stream": True, "messages": [{"role": "user", "content": "c"}]})
+        assert r_sse_fo.status_code == 200, r_sse_fo.text
+        assert r_sse_fo.headers.get("x-dsh-fallback-model") == "dsh-default"
+        assert f"sse:{ufb}" in r_sse_fo.text
+    finally:
+        engine.dispose()
+
+
+def test_ops_playground_and_gateway_exact_custom_llm_end_to_end(monkeypatch, tmp_path):
+    """端到端回归：注册重庆国网非标精确端点 qwen38-flash-next 并绑定至 dsh-fast，验证 /ops 档位拨测、A/B 沙箱与 /api/open/v1/llm 100% 直连成功且脱敏。"""
+    db_file = tmp_path / "exact_e2e.db"
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db_file.as_posix()}")
+    monkeypatch.setenv("DSH_IDP", "isc")
+    monkeypatch.setenv("DSH_PLATFORM_API_TOKEN", "e2e-svc-master-token")
+    monkeypatch.setenv("DSH_PLATFORM_SECRET", "e2e-session-secret-0123456789")
+    monkeypatch.setenv("JUPYTERHUB_API_TOKEN", "e2e-hub-api-token")
+    monkeypatch.setenv("JUPYTERHUB_API_URL", "http://hub:8081/hub/api")
+    monkeypatch.setenv("JUPYTERHUB_SERVICE_PREFIX", "/services/platform/")
+    monkeypatch.setenv("JUPYTERHUB_OAUTH_CALLBACK_URL", "/services/platform/oauth_callback")
+    monkeypatch.setenv("DSH_PUBLIC_ORIGIN", "https://xiaoxin.cq.sgcc.test:31081")
+    monkeypatch.setenv("LITELLM_MASTER_KEY", "sk-e2e-litellm-key")
+    monkeypatch.setenv(
+        "LLM_MODELS",
+        json.dumps([{"id": "seed-fast", "name": "SeedFast", "upstream": "Qwen3-8B", "weight": 10}]),
+    )
+
+    import app.main as main_mod
+    import app.open_gateway as og_mod
+    from app.foundation import RoleStore
+
+    importlib.reload(main_mod)
+    try:
+        main_mod._seed_internal_roles()
+        rs = RoleStore(main_mod.engine)
+        rs.ensure()
+        rs.grant("admin", "platform-admin")
+        monkeypatch.setattr(main_mod, "_hub_user", lambda u: {"name": u} if u == "admin" else None)
+        monkeypatch.setattr(main_mod, "_is_admin", lambda u: u == "admin")
+        monkeypatch.setattr(main_mod, "_check_enabled", lambda u: None)
+        monkeypatch.setattr(
+            main_mod,
+            "_litellm",
+            lambda method, path, body=None, timeout=15: types.SimpleNamespace(
+                status_code=200,
+                text="{}",
+                json=lambda: {"data": []} if path == "/model/info" else {"ok": True},
+            ),
+        )
+
+        admin_cookie = main_mod.signer.dumps({"u": "admin"})
+        adm_hdrs = {
+            "Cookie": f"dsh-platform-session={admin_cookie}",
+            "Origin": "https://xiaoxin.cq.sgcc.test:31081",
+        }
+        tc = TestClient(main_mod.app)
+
+        sgcc_url = "http://25.64.72.153:18064/llm/qwen38/flash"
+        # 1) 通过 /ops API 纳管重庆国网非标节点并绑定至 dsh-fast 档位
+        r_add = tc.post(
+            "/services/platform/api/admin/model-pool",
+            headers=adm_hdrs,
+            json={
+                "id": "qwen38-flash-next",
+                "name": "国网 Qwen38 Flash",
+                "upstream": "qwen38-flash",
+                "protocol": "openai",
+                "auth_mode": "custom_headers",
+                "headers": {"X-SGCC-Auth": "sgcc-secret-token-999"},
+                "endpoints": [{"url": sgcc_url, "weight": 1}],
+            },
+        )
+        assert r_add.status_code == 200, r_add.text
+        r_bind = tc.post(
+            "/services/platform/api/admin/model-tiers",
+            headers=adm_hdrs,
+            json={"pool_routes": {"dsh-fast": ["qwen38-flash-next"]}},
+        )
+        assert r_bind.status_code == 200, r_bind.text
+
+        # 2) Mock 共享客户端拦截真实请求：绝不可命中 model-gateway:4000 或 .../flash/chat/completions
+        upstream_hits: list[dict] = []
+        simulate_error = {"flag": False}
+
+        class _MockSgccStream:
+            def __init__(self, url: str):
+                self.status_code = 200
+                self.headers = {"content-type": "text/event-stream"}
+                self._url = url
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def aiter_bytes(self):
+                yield b'data: {"choices":[{"delta":{"content":"\xe6\xb8\x9d\xe7\x94\xb5\xe6\xb5\x81\xe5\xbc\x8f"}}]}\n\n'
+                yield b"data: [DONE]\n\n"
+
+        class _MockSgccClient:
+            async def post(self, url, content=None, headers=None, timeout=None, **kw):
+                body = json.loads(content.decode("utf-8"))
+                upstream_hits.append({"mode": "post", "url": url, "headers": dict(headers or {}), "body": body})
+                assert url == sgcc_url, f"必须原样直连 {sgcc_url}，不应命中 {url}"
+                if simulate_error["flag"]:
+                    return types.SimpleNamespace(
+                        status_code=500,
+                        text="upstream failed with sgcc-secret-token-999",
+                        content=b"upstream failed with sgcc-secret-token-999",
+                        headers={"content-type": "text/plain"},
+                    )
+                payload = {
+                    "model": "qwen38-flash",
+                    "choices": [{"message": {"content": "服务当前在线，运行正常。", "reasoning_content": "快速校验通过"}}],
+                    "usage": {"total_tokens": 18},
+                }
+                raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                return types.SimpleNamespace(
+                    status_code=200,
+                    text=raw.decode("utf-8"),
+                    content=raw,
+                    headers={"content-type": "application/json"},
+                    json=lambda p=payload: p,
+                )
+
+            def stream(self, method, url, content=None, headers=None, timeout=None, **kw):
+                body = json.loads(content.decode("utf-8"))
+                upstream_hits.append({"mode": "stream", "url": url, "headers": dict(headers or {}), "body": body})
+                assert url == sgcc_url, f"流式亦须原样直连 {sgcc_url}，不应命中 {url}"
+                return _MockSgccStream(url)
+
+        monkeypatch.setattr(og_mod, "get_shared_async_client", lambda: _MockSgccClient())
+
+        # 3) /ops 逻辑档位一键测速 GET /api/admin/model-test/dsh-fast
+        r_tier_probe = tc.get("/services/platform/api/admin/model-test/dsh-fast", headers=adm_hdrs)
+        assert r_tier_probe.status_code == 200, r_tier_probe.text
+        tp_data = r_tier_probe.json()
+        assert tp_data["ok"] is True
+        assert tp_data["hit_url"] == sgcc_url
+        assert tp_data["reply"] == "服务当前在线，运行正常。"
+        assert upstream_hits[-1]["headers"]["X-SGCC-Auth"] == "sgcc-secret-token-999"
+        assert not any(k.lower() == "authorization" for k in upstream_hits[-1]["headers"])
+
+        # 4) /ops 在线对话与 A/B 沙箱 POST /api/admin/model-tiers/dsh-fast/test
+        r_pg = tc.post(
+            "/services/platform/api/admin/model-tiers/dsh-fast/test",
+            headers=adm_hdrs,
+            json={"prompt": "请汇报当前状态", "reasoning_effort": "none"},
+        )
+        assert r_pg.status_code == 200, r_pg.text
+        pg_data = r_pg.json()
+        assert pg_data["ok"] is True
+        assert pg_data["hit_url"] == sgcc_url
+        assert pg_data["reply"] == "服务当前在线，运行正常。"
+        assert pg_data["reasoning_content"] == "快速校验通过"
+        assert upstream_hits[-1]["body"]["model"] == "qwen38-flash"
+
+        # 5) 沙箱报错时自动脱敏自定义鉴权头密钥
+        simulate_error["flag"] = True
+        r_err = tc.post(
+            "/services/platform/api/admin/model-tiers/dsh-fast/test",
+            headers=adm_hdrs,
+            json={"prompt": "trigger error"},
+        )
+        assert r_err.status_code == 200
+        assert r_err.json()["ok"] is False
+        assert "sgcc-secret-token-999" not in r_err.json().get("error", "")
+        assert "[REDACTED]" in r_err.json().get("error", "")
+        simulate_error["flag"] = False
+
+        # 6) 开放模型网关 POST /api/open/v1/llm/v1/chat/completions（同步 + SSE 流式）
+        r_ak = tc.post(
+            "/services/platform/api/admin/automation-keys",
+            headers=adm_hdrs,
+            json={"name": "sgcc-caller", "scopes": ["llm"]},
+        )
+        assert r_ak.status_code == 200, r_ak.text
+        ak_hdrs = {"Authorization": f"Bearer {r_ak.json()['api_key']}"}
+
+        r_gw_sync = tc.post(
+            "/services/platform/api/open/v1/llm/v1/chat/completions",
+            headers=ak_hdrs,
+            json={"model": "dsh-fast", "messages": [{"role": "user", "content": "同步调用"}]},
+        )
+        assert r_gw_sync.status_code == 200, r_gw_sync.text
+        assert r_gw_sync.json()["choices"][0]["message"]["content"] == "服务当前在线，运行正常。"
+
+        r_gw_sse = tc.post(
+            "/services/platform/api/open/v1/llm/v1/chat/completions",
+            headers=ak_hdrs,
+            json={"model": "dsh-fast", "stream": True, "messages": [{"role": "user", "content": "流式调用"}]},
+        )
+        assert r_gw_sse.status_code == 200, r_gw_sse.text
+        assert "渝电流式" in r_gw_sse.text
+        assert upstream_hits[-1]["mode"] == "stream"
+        assert upstream_hits[-1]["url"] == sgcc_url
+    finally:
+        main_mod.engine.dispose()

@@ -1553,10 +1553,11 @@ class Handler(BaseHTTPRequestHandler):
                 _close_docker_client(cli)
 
     def _prewarm_instances(self, body: dict) -> tuple[int, dict]:
-        """按需将已获准入成员的个人工作台实例在后台静默预热拉起（自动遵守宿主机可用内存水位与最大预热数上限）。"""
+        """按需将已获准入成员的个人工作台实例在后台静默预热拉起（自动遵守宿主机/Worker 池可用内存水位与上限）。"""
         return _trigger_prewarm_for_users(
             body.get("usernames"),
             max_instances=body.get("max_instances"),
+            max_per_worker=body.get("max_per_worker"),
             min_free_mem_pct=body.get("min_free_mem_pct"),
             sync=False,
         )
@@ -1612,10 +1613,197 @@ def _fetch_prewarm_candidates(platform_url: str = "", token: str = "") -> list[s
     return out
 
 
+def _parse_mem_mb(spec: str, default_mb: float = 4096.0) -> float:
+    raw = str(spec or "").strip().lower().rstrip("b")
+    if not raw:
+        return default_mb
+    mult = 1.0 / (1024.0 * 1024.0)
+    if raw[-1] == "k":
+        mult, raw = 1.0 / 1024.0, raw[:-1]
+    elif raw[-1] == "m":
+        mult, raw = 1.0, raw[:-1]
+    elif raw[-1] == "g":
+        mult, raw = 1024.0, raw[:-1]
+    try:
+        val = float(raw) * mult
+        return val if val > 0 else default_mb
+    except ValueError:
+        return default_mb
+
+
+def _resolve_prewarm_max_per_worker(override=None) -> int:
+    raw = override if override is not None else os.environ.get("DSH_PREWARM_MAX_PER_WORKER", "")
+    raw_str = str(raw or "").strip()
+    if not raw_str:
+        return 0
+    try:
+        return max(0, min(int(raw_str), 200))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _worker_capacity_ok(
+    *,
+    min_free_mem_pct: float = 20.0,
+    max_per_worker: int | None = None,
+    max_total_instances: int | None = None,
+    inflight_count: int = 0,
+    worker_clients: list[tuple[str, object]] | None = None,
+) -> tuple[bool, dict]:
+    """核验 Worker 池剩余预热容量，避免远程多 Worker 部署时仅看主控节点 /proc/meminfo 导致 Worker 过载。
+
+    - 本地单机模式（未配置 DSH_DOCKER_HOSTS / DSH_DOCKER_HOST 且未传入 worker_clients）：
+      沿用 _host_memory_summary() 检查本机 /proc/meminfo 可用内存百分比。
+    - 远程 Worker 节点池模式：
+      遍历全部 Worker 统计运行中用户实例数，结合 docker info MemTotal、DSH_INSTANCE_MEM_LIMIT、
+      DSH_PREWARM_MAX_PER_WORKER 与总上限 DSH_PREWARM_MAX_INSTANCES 核算全池剩余安全预热槽位。
+    """
+    remote_hosts = parse_worker_docker_hosts()
+    if worker_clients is None and not remote_hosts:
+        host_mem = _host_memory_summary()
+        avail_pct = host_mem.get("available_pct")
+        if isinstance(avail_pct, (int, float)) and avail_pct < min_free_mem_pct:
+            return False, {
+                "mode": "local",
+                "reason": "low_memory",
+                "host_memory": host_mem,
+                "remaining_slots": 0,
+            }
+        return True, {
+            "mode": "local",
+            "reason": "ok",
+            "host_memory": host_mem,
+            "remaining_slots": None,
+        }
+
+    owned_clients = worker_clients is None
+    clients = _worker_docker_clients() if owned_clients else list(worker_clients)
+    per_worker_cap = _resolve_prewarm_max_per_worker(max_per_worker)
+    inst_mem_mb = _parse_mem_mb(os.environ.get("DSH_INSTANCE_MEM_LIMIT", "4g"), 4096.0)
+
+    workers_info: list[dict] = []
+    running_users: set[str] = set()
+    reachable_count = 0
+    mem_constrained_any = False
+
+    try:
+        for node_label, cli in clients:
+            try:
+                ctrs = cli.containers.list()
+            except Exception as exc:
+                workers_info.append({"node": node_label, "reachable": False, "error": str(exc)})
+                continue
+
+            reachable_count += 1
+            node_running = 0
+            for c in ctrs:
+                nm = c.name or ""
+                if nm.startswith("dsh-web-") and not (c.labels or {}).get("com.docker.compose.container-number"):
+                    node_running += 1
+                    running_users.add(nm.removeprefix("dsh-web-"))
+
+            mem_total_mb: float | None = None
+            mem_avail_mb: float | None = None
+            info_fn = getattr(cli, "info", None)
+            if callable(info_fn):
+                try:
+                    ninfo = info_fn() or {}
+                    if isinstance(ninfo, dict):
+                        raw_tot = ninfo.get("MemTotal") or 0
+                        if isinstance(raw_tot, (int, float)) and raw_tot > 0:
+                            mem_total_mb = round(raw_tot / (1024.0 * 1024.0), 1)
+                        raw_av = ninfo.get("MemAvailable") or ninfo.get("MemFree") or 0
+                        if isinstance(raw_av, (int, float)) and raw_av > 0:
+                            mem_avail_mb = round(raw_av / (1024.0 * 1024.0), 1)
+                except Exception:
+                    pass
+
+            caps: list[int] = []
+            mem_cap: int | None = None
+            if mem_total_mb and mem_total_mb > 0:
+                if mem_avail_mb is not None and (mem_avail_mb / mem_total_mb * 100.0) < min_free_mem_pct:
+                    mem_cap = node_running
+                    mem_constrained_any = True
+                else:
+                    usable_mb = mem_total_mb * max(0.0, (100.0 - min_free_mem_pct) / 100.0)
+                    mem_cap = max(0, int(usable_mb // inst_mem_mb))
+                    if node_running >= mem_cap:
+                        mem_constrained_any = True
+                caps.append(mem_cap)
+            if per_worker_cap > 0:
+                caps.append(per_worker_cap)
+
+            node_cap = min(caps) if caps else None
+            free_slots = max(0, node_cap - node_running) if node_cap is not None else None
+            workers_info.append(
+                {
+                    "node": node_label,
+                    "reachable": True,
+                    "running": node_running,
+                    "mem_total_mb": mem_total_mb,
+                    "mem_available_mb": mem_avail_mb,
+                    "mem_cap": mem_cap,
+                    "effective_cap": node_cap,
+                    "free_slots": free_slots,
+                }
+            )
+    finally:
+        if owned_clients:
+            for _, cli in clients:
+                _close_docker_client(cli)
+
+    if reachable_count == 0:
+        return False, {
+            "mode": "remote",
+            "reason": "no_reachable_workers",
+            "workers": workers_info,
+            "running_users": [],
+            "total_running": 0,
+            "remaining_slots": 0,
+        }
+
+    total_running = len(running_users)
+    slot_values = [
+        w["free_slots"] for w in workers_info if w.get("reachable") and w.get("free_slots") is not None
+    ]
+    remaining: int | None = (
+        max(0, sum(slot_values) - max(0, int(inflight_count or 0))) if slot_values else None
+    )
+
+    if max_total_instances is not None and max_total_instances > 0:
+        total_rem = max(0, int(max_total_instances) - total_running - max(0, int(inflight_count or 0)))
+        remaining = total_rem if remaining is None else min(remaining, total_rem)
+
+    if remaining is not None and remaining <= 0:
+        hit_mem_cap = mem_constrained_any and any(
+            w.get("reachable") and w.get("mem_cap") is not None and w["running"] >= w["mem_cap"]
+            for w in workers_info
+        )
+        reason = "low_memory" if hit_mem_cap else "worker_pool_full"
+        return False, {
+            "mode": "remote",
+            "reason": reason,
+            "workers": workers_info,
+            "running_users": sorted(running_users),
+            "total_running": total_running,
+            "remaining_slots": 0,
+        }
+
+    return True, {
+        "mode": "remote",
+        "reason": "ok",
+        "workers": workers_info,
+        "running_users": sorted(running_users),
+        "total_running": total_running,
+        "remaining_slots": remaining,
+    }
+
+
 def _trigger_prewarm_for_users(
     raw_users,
     *,
     max_instances=None,
+    max_per_worker=None,
     min_free_mem_pct=None,
     sync: bool = False,
 ) -> tuple[int, dict]:
@@ -1646,27 +1834,47 @@ def _trigger_prewarm_for_users(
     except (TypeError, ValueError):
         min_free_pct = 20.0
 
-    host_mem = _host_memory_summary()
-    avail_pct = host_mem.get("available_pct")
-    if isinstance(avail_pct, (int, float)) and avail_pct < min_free_pct:
-        return 200, {
+    remote_mode = bool(parse_worker_docker_hosts())
+    host_mem = _host_memory_summary() if not remote_mode else {}
+    with _prewarm_lock:
+        inflight_now = len(_prewarm_inflight)
+
+    cap_ok, cap_info = _worker_capacity_ok(
+        min_free_mem_pct=min_free_pct,
+        max_per_worker=max_per_worker,
+        max_total_instances=max_inst,
+        inflight_count=inflight_now,
+    )
+    if not remote_mode:
+        host_mem = cap_info.get("host_memory") or host_mem
+    if not cap_ok:
+        resp_skip = {
             "ok": True,
             "spawned": [],
-            "skipped_reason": "low_memory",
+            "skipped_reason": cap_info.get("reason") or "low_memory",
             "host_memory": host_mem,
         }
+        if remote_mode:
+            resp_skip["running_count"] = cap_info.get("total_running", 0)
+            resp_skip["worker_capacity"] = cap_info
+        return 200, resp_skip
 
-    running_users: set[str] = set()
-    for _, cli in _worker_docker_clients():
-        try:
-            for c in cli.containers.list():
-                nm = c.name or ""
-                if nm.startswith("dsh-web-") and not (c.labels or {}).get("com.docker.compose.container-number"):
-                    running_users.add(nm.removeprefix("dsh-web-"))
-        except Exception:
-            continue
-        finally:
-            _close_docker_client(cli)
+    if remote_mode:
+        running_users: set[str] = set(cap_info.get("running_users") or [])
+    else:
+        running_users = set()
+        for _, cli in _worker_docker_clients():
+            try:
+                for c in cli.containers.list():
+                    nm = c.name or ""
+                    if nm.startswith("dsh-web-") and not (c.labels or {}).get("com.docker.compose.container-number"):
+                        running_users.add(nm.removeprefix("dsh-web-"))
+            except Exception:
+                continue
+            finally:
+                _close_docker_client(cli)
+
+    remaining_cap = cap_info.get("remaining_slots") if remote_mode else None
 
     with _prewarm_lock:
         active_set = running_users | _prewarm_inflight
@@ -1684,6 +1892,8 @@ def _trigger_prewarm_for_users(
                 continue
             if max_inst > 0 and (len(active_set) + len(to_spawn)) >= max_inst:
                 break
+            if isinstance(remaining_cap, int) and len(to_spawn) >= remaining_cap:
+                break
             to_spawn.append(u)
         _prewarm_inflight.update(to_spawn)
 
@@ -1695,10 +1905,20 @@ def _trigger_prewarm_for_users(
     def _bg_warm(targets: list[str]) -> None:
         try:
             for idx, u in enumerate(targets):
-                mem_now = _host_memory_summary()
-                ap = mem_now.get("available_pct")
-                if isinstance(ap, (int, float)) and ap < min_free_pct:
-                    break
+                if remote_mode:
+                    ok_now, _ = _worker_capacity_ok(
+                        min_free_mem_pct=min_free_pct,
+                        max_per_worker=max_per_worker,
+                        max_total_instances=max_inst,
+                    )
+                    if not ok_now:
+                        print(f"[guardian] 远程 Worker 节点容量达上限，暂停后续预热（已停于 {u}）", flush=True)
+                        break
+                else:
+                    mem_now = _host_memory_summary()
+                    ap = mem_now.get("available_pct")
+                    if isinstance(ap, (int, float)) and ap < min_free_pct:
+                        break
                 q_u = urllib.parse.quote(u, safe="")
                 code = _hub_post(f"/users/{q_u}/server")
                 if code == 404:
@@ -1720,12 +1940,15 @@ def _trigger_prewarm_for_users(
         else:
             threading.Thread(target=_bg_warm, args=(to_spawn,), daemon=True).start()
 
-    return 200, {
+    result_obj: dict = {
         "ok": True,
         "queued": to_spawn,
         "running_count": len(running_users),
         "host_memory": host_mem,
     }
+    if remote_mode:
+        result_obj["worker_capacity"] = cap_info
+    return 200, result_obj
 
 
 def _auto_prewarm_once() -> dict:

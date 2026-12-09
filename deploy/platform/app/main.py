@@ -75,6 +75,7 @@ from app.model_orchestrator import (
     REASONING_EFFORTS,
     ROUTING_STRATEGIES,
     append_query_params,
+    build_direct_llm_headers,
     build_public_chat_model_tiers,
     compute_resource_references,
     evaluate_system_one_route,
@@ -86,15 +87,20 @@ from app.model_orchestrator import (
     normalize_model_api_base,
     normalize_protocol,
     normalize_reasoning_effort,
+    parse_env_extra_headers,
     resolve_exact_llm_target_url,
     save_gateway_resilience,
     save_system_one_router_config,
+    strip_litellm_protocol_prefix,
+    tier_has_exact_custom_llm_endpoint,
     validate_and_prepare_tier_defs,
 )
 from app.open_api_bridge import CapabilityBindingStore
 from app.open_gateway import (
     OpenCapabilityRegistry,
     _evaluate_decision_pool,
+    collect_exact_node_secrets,
+    dispatch_exact_tier_sync,
     dispatch_mcp_jsonrpc,
     register_open_gateway_routes,
 )
@@ -2888,6 +2894,77 @@ def _node_endpoints(m: dict, *, mask_keys: bool = False) -> list[dict]:
     return [item]
 
 
+def _resolve_exact_tier_nodes(tier_id: str) -> list[dict]:
+    """解析逻辑档位（或物理模型 ID）当前生效的完整未脱敏节点池，供非标精确端点直连网关与 /ops 沙箱共用。"""
+    tid = str(tier_id or "").strip()
+    if not tid:
+        return []
+    pool_map = _pool()
+    tdefs = _tier_defs()
+    tdef = next((t for t in tdefs if t.get("id") == tid), None)
+    eff_routes, _ = _effective_tier_routes()
+    node_ids = list(eff_routes.get(tid) or [])
+    if not node_ids and isinstance(tdef, dict):
+        node_ids = [
+            str(n.get("id") or "").strip()
+            for n in (tdef.get("nodes") or [])
+            if isinstance(n, dict) and str(n.get("id") or "").strip() in pool_map
+        ]
+    if not node_ids and tid in pool_map:
+        node_ids = [tid]
+
+    tier_node_weights: dict[str, int] = {}
+    if isinstance(tdef, dict):
+        for n in tdef.get("nodes") or []:
+            if isinstance(n, dict) and str(n.get("id") or "").strip():
+                try:
+                    tier_node_weights[str(n["id"]).strip()] = max(1, min(100, int(n.get("weight") or 1)))
+                except (TypeError, ValueError):
+                    pass
+
+    resolved: list[dict] = []
+    for nid in node_ids:
+        m = pool_map.get(nid)
+        if not isinstance(m, dict):
+            continue
+        eps = [ep for ep in _node_endpoints(m, mask_keys=False) if ep.get("url")]
+        hdrs = (
+            {str(k).strip(): str(v) for k, v in m["headers"].items() if str(k).strip()}
+            if isinstance(m.get("headers"), dict)
+            else {}
+        )
+        q_params = _normalize_kv_dict(m.get("query_params"))
+        raw_key = str(m.get("api_key") or "").strip()
+        auth_mode = normalize_auth_mode(
+            m.get("auth_mode"),
+            has_api_key=bool(raw_key or any(ep.get("api_key") for ep in eps)),
+            has_headers=bool(hdrs),
+            has_query=bool(q_params),
+        )
+        try:
+            node_w = max(1, min(100, int(m.get("weight") or 1)))
+        except (TypeError, ValueError):
+            node_w = 1
+        resolved.append(
+            {
+                "id": nid,
+                "upstream": str(m.get("upstream") or nid).strip(),
+                "protocol": normalize_protocol(m.get("protocol")),
+                "endpoints": eps,
+                "headers": hdrs,
+                "query_params": q_params,
+                "auth_mode": auth_mode,
+                "api_key": raw_key,
+                "weight": node_w,
+                "tier_weight": tier_node_weights.get(nid),
+                "default_body": dict(m["default_body"]) if isinstance(m.get("default_body"), dict) else {},
+                "reasoning_effort": str(m.get("reasoning_effort") or "").strip(),
+                "thinking_mode": str(m.get("thinking_mode") or "").strip(),
+            }
+        )
+    return resolved
+
+
 def _litellm_params_for_node(
     m: dict,
     *,
@@ -3963,24 +4040,23 @@ async def _probe_llm_instance_once(
     target_url = append_query_params(raw_target, q_params)
     norm_base = append_query_params(_normalize_model_api_base(raw_target), q_params)
 
-    req_headers: dict[str, str] = dict(base_headers or {})
-    eff_key = str(inst_key or "").strip() or (
-        str(default_key or "").strip() if auth_mode == "bearer" else ""
+    req_headers = build_direct_llm_headers(
+        protocol=proto,
+        auth_mode=auth_mode,
+        node_headers=base_headers,
+        default_api_key=default_key,
+        endpoint_api_key=inst_key,
+        include_content_type=False,
     )
     secrets = list(secret_vals or [])
-    if eff_key:
-        secrets.append(eff_key)
-        if proto == "anthropic":
-            if not any(k.lower() in ("x-api-key", "authorization") for k in req_headers):
-                req_headers["x-api-key"] = eff_key
-        elif not any(k.lower() == "authorization" for k in req_headers):
-            req_headers["Authorization"] = f"Bearer {eff_key}"
-    if proto == "anthropic":
-        req_headers.setdefault("anthropic-version", "2023-06-01")
+    for k_cand in (inst_key, default_key):
+        sk = str(k_cand or "").strip()
+        if sk:
+            secrets.append(sk)
 
     base_payload: dict = {
         **(default_body if isinstance(default_body, dict) else {}),
-        "model": upstream,
+        "model": strip_litellm_protocol_prefix(upstream),
         "max_tokens": max_toks,
         "messages": probe_messages,
     }
@@ -4134,15 +4210,7 @@ async def ops_model_test(tier_id: str, request: Request):
     cand_eps = [ep for ep in _node_endpoints(m) if ep.get("url")] if is_candidate_node else []
     if is_candidate_node and cand_eps:
         q_params = _normalize_kv_dict(m.get("query_params"))
-        env_extra: dict[str, str] = {}
-        raw_env_extra = (os.environ.get("LLM_UPSTREAM_EXTRA_HEADERS") or "").strip()
-        if raw_env_extra:
-            try:
-                parsed_extra = json.loads(raw_env_extra)
-                if isinstance(parsed_extra, dict):
-                    env_extra = {str(k): str(v) for k, v in parsed_extra.items() if str(k).strip()}
-            except ValueError:
-                pass
+        env_extra = parse_env_extra_headers()
         node_hdrs = m.get("headers") if isinstance(m.get("headers"), dict) else {}
         req_headers: dict[str, str] = {
             **env_extra,
@@ -4242,25 +4310,111 @@ async def ops_model_test(tier_id: str, request: Request):
             out.update(ok=False, error=_redact_model_probe_text(str(exc), secret_vals))
             return out
     else:
-        litellm_hdrs = {"Authorization": f"Bearer {_LITELLM_KEY}"}
-        try:
-            async with httpx.AsyncClient(timeout=max(30.0, min(gw_timeout, 120.0))) as client:
-                r = await _post_chat_with_reasoning_fallback(
-                    client, f"{_LITELLM}/chat/completions", litellm_hdrs, tier_id
+        bound_nodes = _resolve_exact_tier_nodes(tier_id)
+        if tier_has_exact_custom_llm_endpoint(bound_nodes):
+            resilience_cfg = load_gateway_resilience(engine)
+            fallback_tier_id = str((tier_def or {}).get("fallbackTier") or "").strip()
+            if fallback_tier_id == tier_id:
+                fallback_tier_id = ""
+            fb_tier_def = tdefs_by_id.get(fallback_tier_id) if fallback_tier_id else None
+            fb_nodes = _resolve_exact_tier_nodes(fallback_tier_id) if fallback_tier_id else []
+            secret_vals.extend(collect_exact_node_secrets([*bound_nodes, *fb_nodes]))
+
+            effort_to_send = tier_effort if is_playground else (tier_effort or "minimal")
+            eff_tier_def = {**(tier_def or {"id": tier_id}), "reasoning_effort": effort_to_send}
+            probe_base_req: dict = {
+                "model": tier_id,
+                "max_tokens": max_toks,
+                "messages": probe_messages,
+            }
+            if isinstance(req_body.get("thinking"), dict):
+                probe_base_req["thinking"] = req_body["thinking"]
+            dispatch_res = await dispatch_exact_tier_sync(
+                tier_id=tier_id,
+                base_req=probe_base_req,
+                tier_def=eff_tier_def,
+                bound_nodes=bound_nodes,
+                resilience_cfg=resilience_cfg,
+                has_fallback_tier=bool(fallback_tier_id),
+            )
+            r = dispatch_res.get("response")
+            matched_cand = dispatch_res.get("candidate")
+            if dispatch_res.get("failed_retryable") and fallback_tier_id:
+                if tier_has_exact_custom_llm_endpoint(fb_nodes):
+                    fb_res = await dispatch_exact_tier_sync(
+                        tier_id=fallback_tier_id,
+                        base_req={**probe_base_req, "model": fallback_tier_id},
+                        tier_def=fb_tier_def,
+                        bound_nodes=fb_nodes,
+                        resilience_cfg=resilience_cfg,
+                        has_fallback_tier=False,
+                    )
+                    fb_r = fb_res.get("response")
+                    if fb_r is not None and (r is None or fb_r.status_code < 500):
+                        r = fb_r
+                        matched_cand = fb_res.get("candidate")
+                        out["fallback_tier"] = fallback_tier_id
+                    elif fb_res.get("error") and r is None:
+                        dispatch_res = fb_res
+                else:
+                    litellm_hdrs = {"Authorization": f"Bearer {_LITELLM_KEY}"}
+                    try:
+                        async with httpx.AsyncClient(timeout=max(30.0, min(gw_timeout, 120.0))) as client:
+                            fb_r = await _post_chat_with_reasoning_fallback(
+                                client, f"{_LITELLM}/chat/completions", litellm_hdrs, fallback_tier_id
+                            )
+                        if r is None or fb_r.status_code < 500:
+                            r = fb_r
+                            matched_cand = None
+                            out["fallback_tier"] = fallback_tier_id
+                    except httpx.HTTPError as fb_exc:
+                        if r is None:
+                            out.update(
+                                ok=False,
+                                ms=int((time.time() - started) * 1000),
+                                error=_redact_model_probe_text(str(fb_exc), secret_vals),
+                            )
+                            return out
+
+            if isinstance(matched_cand, dict):
+                if matched_cand.get("target_url"):
+                    out["hit_url"] = matched_cand["target_url"]
+                if matched_cand.get("node_id"):
+                    out["pool"] = matched_cand["node_id"]
+                if matched_cand.get("upstream"):
+                    out["upstream"] = matched_cand["upstream"]
+            if r is None:
+                out.update(
+                    ok=False,
+                    ms=int((time.time() - started) * 1000),
+                    error=_redact_model_probe_text(str(dispatch_res.get("error") or "上游不可达"), secret_vals),
                 )
-        except httpx.HTTPError as exc:
-            out.update(ok=False, error=_redact_model_probe_text(str(exc), secret_vals))
-            return out
+                return out
+        else:
+            litellm_hdrs = {"Authorization": f"Bearer {_LITELLM_KEY}"}
+            try:
+                async with httpx.AsyncClient(timeout=max(30.0, min(gw_timeout, 120.0))) as client:
+                    r = await _post_chat_with_reasoning_fallback(
+                        client, f"{_LITELLM}/chat/completions", litellm_hdrs, tier_id
+                    )
+            except httpx.HTTPError as exc:
+                out.update(ok=False, error=_redact_model_probe_text(str(exc), secret_vals))
+                return out
 
     out["ms"] = int((time.time() - started) * 1000)
+    raw_resp_text = getattr(r, "text", None)
+    if not isinstance(raw_resp_text, str):
+        raw_bytes = getattr(r, "content", b"")
+        raw_resp_text = raw_bytes.decode("utf-8", errors="replace") if isinstance(raw_bytes, (bytes, bytearray)) else str(raw_bytes or "")
     if r.status_code != 200:
         out.update(
             ok=False,
-            error=f"HTTP {r.status_code}: {_redact_model_probe_text(r.text, secret_vals)}",
+            error=f"HTTP {r.status_code}: {_redact_model_probe_text(raw_resp_text, secret_vals)}",
         )
         return out
     try:
-        r_json = r.json()
+        j_fn = getattr(r, "json", None)
+        r_json = j_fn() if callable(j_fn) else json.loads(raw_resp_text)
         reply_text, reasoning_text, usage, model_used = _parse_llm_reply_payload(r_json) if isinstance(r_json, dict) else ("", "", None, "")
         snippet = str(reply_text or reasoning_text)[:120]
         if model_used:
@@ -6588,6 +6742,7 @@ for prefix in ("", SERVICE_PATH):
         ),
         llm_gateway_key_fn=lambda: _LITELLM_KEY,
         primary_model_fn=lambda: _tier_map().get("dsh-default", ""),
+        resolve_exact_tier_nodes_fn=_resolve_exact_tier_nodes,
         model_tiers_snapshot_fn=lambda: {
             "default_model": _default_chat_model_id(),
             "fast_mode_ptc_default": str(ConfigStore(engine).get_all().get("fast_mode_ptc_default") or "1").strip().lower() not in ("0", "false", "no"),

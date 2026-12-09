@@ -1,7 +1,8 @@
 // dsh-web-recover: 往 DSH 页面注入防抖无感「实例恢复看门狗」并暴露同源轻量心跳口。
 // 1. 初始化时自动通过 history.replaceState 无感剥离地址栏 ?redirects=1 等跳转参数；
 // 2. 宿主侧经 ctx.connection.fetch.register 暴露本实例 1ms JSON 心跳口 GET /api/dsh-web-recover/ping；
-// 3. 客户端每 15s 以 redirect: 'follow' 请求同源 /user/<name>/api/dsh-web-recover/ping（彻底消除 /hub/api/user 缺 _xsrf 的 403，并顺带无感续期 standaloneproxy OAuth 会话）；
+// 3. 客户端在前台活跃期间每 15s 以 redirect: 'follow' 请求同源 /user/<name>/api/dsh-web-recover/ping（彻底消除 /hub/api/user 缺 _xsrf 的 403，并顺带无感续期 standaloneproxy OAuth 会话）；
+//    当标签页处于后台隐藏（document.hidden === true / visibilityState === 'hidden'）或超过 5 分钟无任何鼠键/聚焦交互时自动暂停轮询，避免无操作页签无限刷新 JupyterHub last_activity 阻碍空闲回收；用户回到页签或再次交互时自动恢复探测与唤醒；
 // 4. 网络波动或 502/503/504 网关抖动须连续 >= 3 次才展示顶部非阻塞轻量提示条，恢复后立即自动隐藏，严禁强刷页面；
 // 5. 仅当连续 2 次（2s 快速二次确认）确认回落至 /hub/user/、/hub/spawn 或 HTTP 424（实例已停止），
 //    或连续 2 次确认落入 /hub/login、/isc_sso/ 或 401/403（会话真正失效/撤权）时，才展示恢复提示并跳转。
@@ -11,7 +12,12 @@ export const inject = {
   webServer: { required: false },
 }
 
-const WATCHDOG = `(function () {
+export const DEFAULT_IDLE_PAUSE_MS = 300000
+
+export function buildWatchdogScript(options = {}) {
+  const rawIdle = Number(options && options.idlePauseMs)
+  const idlePauseMs = Number.isFinite(rawIdle) && rawIdle > 0 ? Math.floor(rawIdle) : DEFAULT_IDLE_PAUSE_MS
+  return `(function () {
   var m = location.pathname.match(/^\\/user\\/([^/]+)\\//);
   if (!m) return;
 
@@ -63,6 +69,34 @@ const WATCHDOG = `(function () {
   var CONFIRM_RETRY_MS = 2000;
   var TIMEOUT_MS = 10000;
   var VISIBILITY_RESUME_MS = 1500;
+  var IDLE_PAUSE_MS = ${idlePauseMs};
+  if (
+    typeof globalThis !== 'undefined' &&
+    globalThis &&
+    typeof globalThis.__DSH_RECOVER_IDLE_MS === 'number' &&
+    globalThis.__DSH_RECOVER_IDLE_MS > 0
+  ) {
+    IDLE_PAUSE_MS = globalThis.__DSH_RECOVER_IDLE_MS;
+  }
+
+  function nowMs() {
+    if (
+      typeof globalThis !== 'undefined' &&
+      globalThis &&
+      typeof globalThis.__DSH_RECOVER_NOW === 'function'
+    ) {
+      return globalThis.__DSH_RECOVER_NOW();
+    }
+    return Date.now();
+  }
+
+  function isTabHidden() {
+    return (
+      typeof document !== 'undefined' &&
+      document !== null &&
+      (document.hidden === true || document.visibilityState === 'hidden')
+    );
+  }
 
   var banner = null;
   var overlay = null;
@@ -74,6 +108,12 @@ const WATCHDOG = `(function () {
   var consecutiveErrors = 0;
   var consecutiveOffline = 0;
   var consecutiveAuthFailures = 0;
+  var lastInteractionAt = nowMs();
+  var pausedForIdle = false;
+
+  function isUserIdle() {
+    return (nowMs() - lastInteractionAt) > IDLE_PAUSE_MS;
+  }
 
   function clearTimers() {
     if (loopTimer !== null) {
@@ -165,7 +205,12 @@ const WATCHDOG = `(function () {
 
   async function poll() {
     if (stopped || inflight) return;
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    if (isTabHidden()) return;
+    if (isUserIdle()) {
+      pausedForIdle = true;
+      clearTimers();
+      return;
+    }
     inflight = true;
     nextDelayMs = POLL_INTERVAL_MS;
     var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
@@ -256,7 +301,11 @@ const WATCHDOG = `(function () {
 
   function scheduleNext() {
     if (stopped) return;
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    if (isTabHidden()) return;
+    if (isUserIdle()) {
+      pausedForIdle = true;
+      return;
+    }
     if (loopTimer !== null) clearTimeout(loopTimer);
     loopTimer = setTimeout(loop, nextDelayMs);
   }
@@ -264,31 +313,77 @@ const WATCHDOG = `(function () {
   function loop() {
     loopTimer = null;
     if (stopped) return;
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    if (isTabHidden()) return;
+    if (isUserIdle()) {
+      pausedForIdle = true;
+      return;
+    }
     poll().finally(scheduleNext);
   }
 
+  function onUserActivity() {
+    if (stopped) return;
+    lastInteractionAt = nowMs();
+    if (pausedForIdle && !isTabHidden()) {
+      pausedForIdle = false;
+      if (!inflight && loopTimer === null && visTimer === null) {
+        visTimer = setTimeout(function () {
+          visTimer = null;
+          if (!stopped && !isTabHidden() && !isUserIdle()) {
+            loop();
+          }
+        }, VISIBILITY_RESUME_MS);
+      }
+    }
+  }
+
+  function safeListen(target, ev, fn, passive) {
+    if (!target || typeof target.addEventListener !== 'function') return;
+    try {
+      target.addEventListener(ev, fn, passive ? { passive: true } : false);
+    } catch (e) {
+      try {
+        target.addEventListener(ev, fn);
+      } catch (_e2) {}
+    }
+  }
+
   if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
-    document.addEventListener('visibilitychange', function () {
+    var actEvents = ['pointerdown', 'mousedown', 'mousemove', 'keydown', 'touchstart', 'wheel', 'click'];
+    for (var i = 0; i < actEvents.length; i++) {
+      safeListen(document, actEvents[i], onUserActivity, true);
+    }
+    safeListen(document, 'visibilitychange', function () {
       if (stopped) return;
-      if (document.visibilityState === 'hidden') {
+      if (isTabHidden()) {
         clearTimers();
         return;
       }
-      if (document.visibilityState === 'visible') {
-        clearTimers();
-        visTimer = setTimeout(function () {
-          visTimer = null;
-          loop();
-        }, VISIBILITY_RESUME_MS);
-      }
-    });
+      lastInteractionAt = nowMs();
+      pausedForIdle = false;
+      clearTimers();
+      visTimer = setTimeout(function () {
+        visTimer = null;
+        loop();
+      }, VISIBILITY_RESUME_MS);
+    }, false);
   }
 
-  if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
-    loop();
+  if (typeof window !== 'undefined' && window && typeof window.addEventListener === 'function') {
+    safeListen(window, 'focus', onUserActivity, false);
+  }
+
+  if (!isTabHidden()) {
+    if (isUserIdle()) {
+      pausedForIdle = true;
+    } else {
+      loop();
+    }
   }
 })();`
+}
+
+const WATCHDOG = buildWatchdogScript()
 
 export function apply(ctx) {
   const registerPing = (scope) =>

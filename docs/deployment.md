@@ -136,10 +136,10 @@ DSH_DOC_SERVICE_URLS=http://<NODE2_IP>:32110,http://<NODE2_IP>:32111
 DSH_DOCKER_HOSTS=tcp://<NODE3_IP>:32376,tcp://<NODE4_IP>:32376,tcp://<NODE5_IP>:32376
 DSH_APP_PORT_RANGE=32200-32299
 DSH_WORKER_PORT_RANGE=32300-32499
-DSH_INSTANCE_HUB_API_URL=http://<NODE1_IP>:32101/hub/api
+DSH_INSTANCE_HUB_API_URL=http://<NODE1_IP>:32101
 DSH_INSTANCE_PLATFORM_URL=http://<NODE1_IP>:32102
 DSH_INSTANCE_EGRESS_PROXY_URL=http://<NODE1_IP>:32103
-DSH_INSTANCE_LLM_GATEWAY_URL=http://<NODE1_IP>:32104/v1
+# 实例大模型请求默认经本机回环 -> DSH_INSTANCE_PLATFORM_URL 统一路由（无需直连 :32104，兼容非标准完整路径模型与前置路由）
 DSH_INSTANCE_PYPI_URL=http://<NODE1_IP>:32105
 DSH_INSTANCE_NPM_REGISTRY=http://<NODE1_IP>:32107
 ```
@@ -349,8 +349,8 @@ cd /path/to/dsh-web/deploy
 | `DSH_DOC_SERVICE_URLS` | `http://<NODE2_IP>:32110,http://<NODE2_IP>:32111` | 节点 2 无状态公共文档处理引擎双副本池 |
 | `DSH_HUB_API_BIND` / `DSH_PLATFORM_BIND` / `DSH_EGRESS_BIND` | `<NODE1_IP>` | 节点 1 向 Worker 节点开放内网回连口的绑定网卡地址 |
 | `DSH_LLM_GATEWAY_BIND` / `DSH_PYPI_BIND` / `DSH_VERDACCIO_BIND` | `<NODE1_IP>` | 节点 1 向 Worker 节点开放模型网关与离线源的绑定网卡地址 |
-| `DSH_INSTANCE_HUB_API_URL` / `DSH_INSTANCE_PLATFORM_URL` | `http://<NODE1_IP>:32101/hub/api` / `http://<NODE1_IP>:32102` | Worker 容器跨机回连节点 1 控制面内部高端口 |
-| `DSH_INSTANCE_EGRESS_PROXY_URL` / `DSH_INSTANCE_LLM_GATEWAY_URL` | `http://<NODE1_IP>:32103` / `http://<NODE1_IP>:32104/v1` | Worker 容器跨机访问出站围栏代理与透明模型路由池 |
+| `DSH_INSTANCE_HUB_API_URL` / `DSH_INSTANCE_PLATFORM_URL` | `http://<NODE1_IP>:32101` / `http://<NODE1_IP>:32102` | Worker 容器跨机回连节点 1 控制面内部高端口（`HUB_API_URL` 仅填源地址不带 `/hub/api`；大模型流量自动经平台开放能力网关统一路由） |
+| `DSH_INSTANCE_EGRESS_PROXY_URL` | `http://<NODE1_IP>:32103` | Worker 容器跨机访问出站围栏代理（`DSH_INSTANCE_LLM_GATEWAY_URL` 保持留空即可） |
 | `DSH_INSTANCE_PYPI_URL` / `DSH_INSTANCE_NPM_REGISTRY` | `http://<NODE1_IP>:32105` / `http://<NODE1_IP>:32107` | Worker 容器跨机拉取离线依赖包 |
 | `DSH_WORKER_PORT_RANGE` / `DSH_APP_PORT_RANGE` | `32300-32499` / `32200-32299` | 员工容器（节点 3~5）与托管组件服务（节点 1）确定性高端口池 |
 | `DSH_IDLE_TIMEOUT` / `DSH_INSTANCE_SECCOMP` | `86400` / `auto` | 实例 24 小时空闲回收（保活用户免回收）；Docker `< 20.10.18` 自动适配 Landlock |

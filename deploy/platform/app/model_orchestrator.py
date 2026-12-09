@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 import time
 import urllib.parse
@@ -95,6 +96,16 @@ def format_litellm_model(upstream: str, protocol: Any = "openai") -> str:
     return f"{normalize_protocol(protocol)}/{u}"
 
 
+def strip_litellm_protocol_prefix(upstream: str) -> str:
+    """剥离 LiteLLM 协议前缀（如 openai/qwen38-flash -> qwen38-flash），保留真实上游模型 ID。"""
+    u = str(upstream or "").strip()
+    if "/" in u:
+        head, tail = u.split("/", 1)
+        if head.strip().lower() in LLM_PROTOCOLS and tail.strip():
+            return tail.strip()
+    return u
+
+
 def normalize_auth_mode(raw_mode: Any, *, has_api_key: bool = False, has_headers: bool = False, has_query: bool = False) -> str:
     clean = str(raw_mode or "").strip().lower()
     if clean in AUTH_MODES:
@@ -145,6 +156,32 @@ def normalize_model_api_base(raw_url: str) -> str:
     return f"{path_part}?{q_part}" if q_part else path_part
 
 
+def is_exact_custom_llm_endpoint(raw_url: str, protocol: str = "openai") -> bool:
+    """判断是否为非标完整推理端点（例如 /llm/qwen38/flash），交由 LiteLLM SDK 追加 /chat/completions 或 /messages 会导致 404。"""
+    clean = str(raw_url or "").strip()
+    if not clean or clean.startswith("os.environ/"):
+        return False
+    parsed = urllib.parse.urlsplit(clean)
+    if not parsed.scheme or not parsed.netloc:
+        return False
+    path = parsed.path.rstrip("/")
+    if not path:
+        return False
+    path_low = path.lower()
+    proto = normalize_protocol(protocol)
+    if proto == "anthropic":
+        return not (
+            path_low.endswith("/v1")
+            or path_low.endswith("/v1/messages")
+            or path_low.endswith("/messages")
+        )
+    return not (
+        path_low.endswith("/v1")
+        or path_low.endswith("/chat/completions")
+        or path_low.endswith("/models")
+    )
+
+
 def resolve_exact_llm_target_url(raw_url: str, protocol: str = "openai") -> str:
     """解析模型探测与直接调用的目标完整 URL：已填完整接口路径时 100% 原样直连不拼接，仅对裸根域名或 /v1 兼容补全后缀。"""
     clean = str(raw_url or "").strip()
@@ -152,26 +189,29 @@ def resolve_exact_llm_target_url(raw_url: str, protocol: str = "openai") -> str:
         return ""
     parsed = urllib.parse.urlsplit(clean)
     path = parsed.path.rstrip("/")
+    path_low = path.lower()
     proto = normalize_protocol(protocol)
 
     def _rebuild(new_path: str) -> str:
         return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, new_path, parsed.query, parsed.fragment))
 
     if proto == "anthropic":
-        if path.endswith("/messages"):
+        if path_low.endswith("/messages"):
             return _rebuild(path)
         if not path:
             return _rebuild("/v1/messages")
-        if re.fullmatch(r"/(?:api/)?v\d+", path, re.IGNORECASE):
+        if re.fullmatch(r"/(?:api/)?v\d+", path, re.IGNORECASE) or path_low.endswith("/v1"):
             return _rebuild(f"{path}/messages")
         return clean
 
-    if path.endswith("/chat/completions"):
+    if path_low.endswith("/chat/completions"):
         return _rebuild(path)
     if not path:
         return _rebuild("/v1/chat/completions")
-    if re.fullmatch(r"/(?:api/)?v\d+", path, re.IGNORECASE):
+    if re.fullmatch(r"/(?:api/)?v\d+", path, re.IGNORECASE) or path_low.endswith("/v1"):
         return _rebuild(f"{path}/chat/completions")
+    if path_low.endswith("/models"):
+        return _rebuild(f"{path[: -len('/models')]}/chat/completions")
     return clean
 
 
@@ -189,6 +229,202 @@ def append_query_params(url: str, query_params: dict[str, str] | None) -> str:
     merged.update(cleaned)
     new_q = urllib.parse.urlencode(list(merged.items()))
     return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, parsed.path, new_q, parsed.fragment))
+
+
+def parse_env_extra_headers(raw_env: str | None = None) -> dict[str, str]:
+    """解析 LLM_UPSTREAM_EXTRA_HEADERS 环境变量中的 JSON 请求头字典。"""
+    src = (os.environ.get("LLM_UPSTREAM_EXTRA_HEADERS") if raw_env is None else raw_env) or ""
+    raw = str(src).strip()
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        return {}
+    if not isinstance(parsed, dict):
+        return {}
+    return {str(k).strip(): str(v) for k, v in parsed.items() if str(k).strip()}
+
+
+def build_direct_llm_headers(
+    *,
+    protocol: str = "openai",
+    auth_mode: str = "bearer",
+    node_headers: dict[str, str] | None = None,
+    default_api_key: str = "",
+    endpoint_api_key: str = "",
+    env_extra_headers: dict[str, str] | None = None,
+    include_content_type: bool = True,
+) -> dict[str, str]:
+    """构建直连上游模型端点的标准请求头（与模型接口调试 100% 同源，绝不泄漏伪造 Bearer 哨兵值）。"""
+    proto = normalize_protocol(protocol)
+    headers: dict[str, str] = {}
+    if include_content_type:
+        headers["Content-Type"] = "application/json"
+    if isinstance(env_extra_headers, dict):
+        for k, v in env_extra_headers.items():
+            ck = str(k or "").strip()
+            if ck:
+                headers[ck] = str(v)
+    if isinstance(node_headers, dict):
+        for k, v in node_headers.items():
+            ck = str(k or "").strip()
+            if ck:
+                headers[ck] = str(v)
+
+    ep_key = str(endpoint_api_key or "").strip()
+    def_key = str(default_api_key or "").strip()
+    if ep_key in (NO_BEARER_SENTINEL, "dsh-no-bearer"):
+        ep_key = ""
+    if def_key in (NO_BEARER_SENTINEL, "dsh-no-bearer"):
+        def_key = ""
+
+    mode = normalize_auth_mode(
+        auth_mode,
+        has_api_key=bool(ep_key or def_key),
+        has_headers=bool(node_headers or env_extra_headers),
+    )
+    eff_key = ep_key or (def_key if mode == "bearer" else "")
+    if eff_key:
+        if proto == "anthropic":
+            if not any(k.lower() in ("x-api-key", "authorization") for k in headers):
+                headers["x-api-key"] = eff_key
+        elif not any(k.lower() == "authorization" for k in headers):
+            headers["Authorization"] = f"Bearer {eff_key}"
+    if proto == "anthropic":
+        headers.setdefault("anthropic-version", "2023-06-01")
+    return headers
+
+
+def _extract_raw_node_endpoints(node: dict[str, Any]) -> list[dict[str, Any]]:
+    """提取模型节点的全部原始端点条目（支持 endpoints 数组与单 endpoint_url/base_url）。"""
+    raw_eps = node.get("endpoints") if isinstance(node.get("endpoints"), list) else []
+    try:
+        fallback_w = max(1, min(100, int(node.get("weight") or 1)))
+    except (TypeError, ValueError):
+        fallback_w = 1
+    out: list[dict[str, Any]] = []
+    for ep in raw_eps:
+        if isinstance(ep, dict):
+            u = str(ep.get("url") or ep.get("endpoint_url") or "").strip().rstrip("/")
+            if not u:
+                continue
+            try:
+                w = max(1, min(100, int(ep.get("weight") or fallback_w)))
+            except (TypeError, ValueError):
+                w = fallback_w
+            item: dict[str, Any] = {"url": u, "weight": w}
+            ep_key = str(ep.get("api_key") or "").strip()
+            if ep_key:
+                item["api_key"] = ep_key
+            out.append(item)
+        elif isinstance(ep, str) and ep.strip():
+            out.append({"url": ep.strip().rstrip("/"), "weight": fallback_w})
+    if out:
+        return out
+    single = str(node.get("endpoint_url") or node.get("base_url") or "").strip().rstrip("/")
+    if single:
+        return [{"url": single, "weight": fallback_w}]
+    return []
+
+
+def tier_has_exact_custom_llm_endpoint(bound_nodes: list[dict[str, Any]] | None) -> bool:
+    """检查逻辑档位绑定的任一模型节点是否包含非标精确端点 URL（如 /llm/qwen38/flash）。"""
+    if not isinstance(bound_nodes, list):
+        return False
+    for node in bound_nodes:
+        if not isinstance(node, dict):
+            continue
+        proto = normalize_protocol(node.get("protocol"))
+        for ep in _extract_raw_node_endpoints(node):
+            if is_exact_custom_llm_endpoint(str(ep.get("url") or ""), proto):
+                return True
+    return False
+
+
+def expand_exact_llm_candidates(bound_nodes: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    """将逻辑档位绑定的全部模型节点及多实例端点展开为直连负载均衡候选列表（兼容非标与标准端点混编）。"""
+    if not isinstance(bound_nodes, list):
+        return []
+    candidates: list[dict[str, Any]] = []
+    for idx, node in enumerate(bound_nodes):
+        if not isinstance(node, dict):
+            continue
+        node_id = str(node.get("id") or f"node-{idx}").strip()
+        proto = normalize_protocol(node.get("protocol"))
+        upstream = strip_litellm_protocol_prefix(str(node.get("upstream") or node_id).strip())
+        q_params = (
+            {str(k).strip(): str(v) for k, v in node["query_params"].items() if str(k).strip()}
+            if isinstance(node.get("query_params"), dict)
+            else {}
+        )
+        hdrs = (
+            {str(k).strip(): str(v) for k, v in node["headers"].items() if str(k).strip()}
+            if isinstance(node.get("headers"), dict)
+            else {}
+        )
+        def_key = str(node.get("api_key") or "").strip()
+        default_body = dict(node["default_body"]) if isinstance(node.get("default_body"), dict) else {}
+        eps = _extract_raw_node_endpoints(node)
+        if not eps:
+            continue
+        try:
+            node_w = max(1, min(100, int(node.get("weight") or 1)))
+        except (TypeError, ValueError):
+            node_w = 1
+        raw_tier_w = node.get("tier_weight")
+        tier_w: int | None = None
+        if raw_tier_w is not None:
+            try:
+                tier_w = max(1, min(100, int(raw_tier_w)))
+            except (TypeError, ValueError):
+                tier_w = None
+
+        auth_mode = normalize_auth_mode(
+            node.get("auth_mode"),
+            has_api_key=bool(def_key or any(ep.get("api_key") for ep in eps)),
+            has_headers=bool(hdrs),
+            has_query=bool(q_params),
+        )
+        for ep_idx, ep in enumerate(eps):
+            ep_url = str(ep.get("url") or "").strip()
+            if not ep_url or ep_url.startswith("os.environ/"):
+                continue
+            target_url = append_query_params(resolve_exact_llm_target_url(ep_url, proto), q_params)
+            if not target_url:
+                continue
+            try:
+                ep_w = max(1, min(100, int(ep.get("weight") or node_w)))
+            except (TypeError, ValueError):
+                ep_w = node_w
+            if len(eps) == 1:
+                eff_w = tier_w if (tier_w is not None and tier_w != node_w) else ep_w
+            elif tier_w is not None and tier_w != node_w:
+                eff_w = max(1, min(10000, ep_w * tier_w))
+            else:
+                eff_w = ep_w
+
+            candidates.append(
+                {
+                    "key": f"{node_id}|{ep_idx}|{target_url}",
+                    "node_id": node_id,
+                    "node": node,
+                    "endpoint_url": ep_url,
+                    "target_url": target_url,
+                    "protocol": proto,
+                    "upstream": upstream,
+                    "weight": max(1, int(eff_w)),
+                    "api_key": str(ep.get("api_key") or "").strip(),
+                    "default_api_key": def_key,
+                    "headers": hdrs,
+                    "query_params": q_params,
+                    "auth_mode": auth_mode,
+                    "default_body": default_body,
+                    "reasoning_effort": str(node.get("reasoning_effort") or "").strip(),
+                    "thinking_mode": str(node.get("thinking_mode") or "").strip(),
+                }
+            )
+    return candidates
 
 
 def _derive_short_name(tier_id: str, full_name: str, explicit_short: str = "") -> str:
@@ -782,20 +1018,40 @@ def apply_tier_request_overrides(
 ) -> tuple[dict[str, Any], bool]:
     """按目标逻辑档位标准 reasoning_effort、节点 default_body 与档位 extra_body 动态注入请求参数。
 
-    返回 (请求字典, 本次是否由档位自动注入了 reasoning_effort 以便上游 400 时安全降级重试)。
+    返回 (请求字典, 本次是否由档位/节点自动注入了 reasoning_effort 以便上游 400 时安全降级重试)。
     """
-    if not isinstance(tier_def, dict):
+    if not isinstance(tier_def, dict) and not isinstance(primary_node, dict):
         return parsed_req, False
 
     injected_effort = False
-    r_effort = normalize_reasoning_effort(
-        tier_def.get("reasoning_effort"),
-        tier_id=str(tier_def.get("id") or ""),
-        legacy_thinking_mode=tier_def.get("thinking_mode"),
-    )
-    if r_effort and "reasoning_effort" not in parsed_req:
+    proto = normalize_protocol((primary_node or {}).get("protocol")) if isinstance(primary_node, dict) else "openai"
+    r_effort = ""
+    if isinstance(tier_def, dict):
+        r_effort = normalize_reasoning_effort(
+            tier_def.get("reasoning_effort"),
+            tier_id=str(tier_def.get("id") or ""),
+            legacy_thinking_mode=tier_def.get("thinking_mode"),
+        )
+    if not r_effort and isinstance(primary_node, dict):
+        r_effort = normalize_reasoning_effort(
+            primary_node.get("reasoning_effort"),
+            legacy_thinking_mode=primary_node.get("thinking_mode"),
+        )
+    if (
+        r_effort
+        and proto != "anthropic"
+        and "reasoning_effort" not in parsed_req
+        and "thinking" not in parsed_req
+    ):
         parsed_req["reasoning_effort"] = r_effort
         injected_effort = True
+
+    if isinstance(tier_def, dict):
+        extra_body = tier_def.get("extra_body")
+        if isinstance(extra_body, dict):
+            for ek, ev in extra_body.items():
+                if ek not in ("model", "messages", "stream") and ek not in parsed_req:
+                    parsed_req[ek] = ev
 
     if isinstance(primary_node, dict):
         node_body = primary_node.get("default_body")
@@ -804,11 +1060,6 @@ def apply_tier_request_overrides(
                 if nk not in ("model", "messages", "stream") and nk not in parsed_req:
                     parsed_req[nk] = nv
 
-    extra_body = tier_def.get("extra_body")
-    if isinstance(extra_body, dict):
-        for ek, ev in extra_body.items():
-            if ek not in ("model", "messages", "stream") and ek not in parsed_req:
-                parsed_req[ek] = ev
     return parsed_req, injected_effort
 
 
@@ -1010,37 +1261,32 @@ async def _eval_via_pool_node(
     llm_gateway_key: str,
     timeout_sec: float,
 ) -> float:
-    raw_ep = str(node.get("endpoint_url") or node.get("base_url") or "").strip()
+    _ = normalize_api_base_fn
+    eps = _extract_raw_node_endpoints(node)
+    first_ep = eps[0] if eps else None
+    raw_ep = str((first_ep or {}).get("url") or node.get("endpoint_url") or node.get("base_url") or "").strip()
     if raw_ep:
-        api_base = normalize_api_base_fn(raw_ep)
+        proto = normalize_protocol(node.get("protocol"))
         q_params = node.get("query_params") if isinstance(node.get("query_params"), dict) else None
-        model_name = str(node.get("upstream") or node.get("id") or "")
-        hdrs: dict[str, str] = {"Content-Type": "application/json"}
-        if isinstance(node.get("headers"), dict):
-            for hk, hv in node["headers"].items():
-                if str(hk).strip():
-                    hdrs[str(hk).strip()] = str(hv)
-        if node.get("api_key") and not any(k.lower() == "authorization" for k in hdrs):
-            hdrs["Authorization"] = f"Bearer {node['api_key']}"
+        model_name = strip_litellm_protocol_prefix(str(node.get("upstream") or node.get("id") or ""))
+        chat_url = append_query_params(resolve_exact_llm_target_url(raw_ep, proto), q_params)
+        hdrs = build_direct_llm_headers(
+            protocol=proto,
+            auth_mode=str(node.get("auth_mode") or ""),
+            node_headers=node.get("headers") if isinstance(node.get("headers"), dict) else None,
+            default_api_key=str(node.get("api_key") or ""),
+            endpoint_api_key=str((first_ep or {}).get("api_key") or ""),
+            env_extra_headers=parse_env_extra_headers(),
+        )
     else:
         api_base = str(llm_gateway_url or "http://model-gateway:4000/v1").rstrip("/")
         if not api_base.endswith("/v1"):
             api_base = f"{api_base}/v1"
-        q_params = None
         model_name = str(node.get("id") or node.get("upstream") or "")
+        chat_url = f"{api_base}/chat/completions"
         hdrs = {"Content-Type": "application/json"}
         if llm_gateway_key:
             hdrs["Authorization"] = f"Bearer {llm_gateway_key}"
-
-    parsed_base = urllib.parse.urlsplit(api_base)
-    base_no_q = urllib.parse.urlunsplit((parsed_base.scheme, parsed_base.netloc, parsed_base.path.rstrip("/"), parsed_base.query, ""))
-    if "?" in base_no_q:
-        p_only, q_only = base_no_q.split("?", 1)
-        chat_url = f"{p_only.rstrip('/')}/chat/completions?{q_only}"
-    else:
-        chat_url = f"{base_no_q.rstrip('/')}/chat/completions"
-    if q_params:
-        chat_url = append_query_params(chat_url, q_params)
 
     sys_msg = (
         "你是毫秒级前置路由分类器。请根据规则对用户请求打分，严格只输出 JSON 对象 "

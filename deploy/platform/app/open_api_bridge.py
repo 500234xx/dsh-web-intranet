@@ -923,6 +923,7 @@ async def execute_vision_ocr_via_model_tier(
     file_bytes: bytes,
     mime_type: str,
     prompt: str = "",
+    exact_dispatch_fn: Any = None,
 ) -> tuple[int, dict[str, Any]]:
     """当 vision_ocr 能力槽绑定至多模态视觉模型档位（如 dsh-vl）时，通过标准 OpenAI Vision image_url 完成图片 OCR。"""
     if not file_bytes:
@@ -933,12 +934,6 @@ async def execute_vision_ocr_via_model_tier(
         prompt.strip()
         or "请精确识别并输出图片中的全部文字与表格（保持原有段落与 Markdown 表格结构，不要添加多余解释）。"
     )
-    gw_base = str(llm_gateway_url or "http://model-gateway:4000/v1").rstrip("/")
-    if not gw_base.endswith("/v1"):
-        gw_base = f"{gw_base}/v1"
-    hdrs = {"Content-Type": "application/json"}
-    if llm_gateway_key:
-        hdrs["Authorization"] = f"Bearer {llm_gateway_key}"
     payload = {
         "model": model_tier or "dsh-fast",
         "messages": [
@@ -952,10 +947,23 @@ async def execute_vision_ocr_via_model_tier(
         ],
         "temperature": 0.0,
     }
-    try:
-        resp = await client.post(f"{gw_base}/chat/completions", json=payload, headers=hdrs, timeout=90.0)
-    except httpx.HTTPError as exc:
-        return 502, {"ok": False, "error": f"调用多模态视觉模型档位 {model_tier} 失败：{scrub_secrets(str(exc))}"}
+    if exact_dispatch_fn is not None:
+        exact_res = await exact_dispatch_fn(payload)
+        resp = exact_res.get("response")
+        if resp is None:
+            err_msg = str(exact_res.get("error") or f"调用多模态视觉模型档位 {model_tier} 失败")
+            return 502, {"ok": False, "error": scrub_secrets(err_msg)}
+    else:
+        gw_base = str(llm_gateway_url or "http://model-gateway:4000/v1").rstrip("/")
+        if not gw_base.endswith("/v1"):
+            gw_base = f"{gw_base}/v1"
+        hdrs = {"Content-Type": "application/json"}
+        if llm_gateway_key:
+            hdrs["Authorization"] = f"Bearer {llm_gateway_key}"
+        try:
+            resp = await client.post(f"{gw_base}/chat/completions", json=payload, headers=hdrs, timeout=90.0)
+        except httpx.HTTPError as exc:
+            return 502, {"ok": False, "error": f"调用多模态视觉模型档位 {model_tier} 失败：{scrub_secrets(str(exc))}"}
     if resp.status_code >= 400:
         return resp.status_code, {
             "ok": False,

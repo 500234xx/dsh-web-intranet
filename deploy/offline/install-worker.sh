@@ -76,7 +76,17 @@ esac
 
 if [ "$(uname -s 2>/dev/null || echo unknown)" = "Linux" ]; then
   LANDLOCK_OK=0
-  if [ -f /sys/kernel/security/lsm ] && grep -qi 'landlock' /sys/kernel/security/lsm 2>/dev/null; then
+  KERNEL_REL="$(uname -r 2>/dev/null || echo unknown)"
+  KERNEL_LT_513=0
+  if printf '%s' "${KERNEL_REL}" | grep -qE '^[0-9]+\.[0-9]+'; then
+    K_MAJ="$(printf '%s' "${KERNEL_REL}" | awk -F. '{print $1}')"
+    K_MIN="$(printf '%s' "${KERNEL_REL}" | awk -F. '{print $2}' | sed 's/[^0-9].*$//')"
+    if [ "${K_MAJ:-0}" -lt 5 ] || { [ "${K_MAJ:-0}" -eq 5 ] && [ "${K_MIN:-0}" -lt 13 ]; }; then
+      KERNEL_LT_513=1
+    fi
+  fi
+  LSM_PATH="${LSM_FILE:-/sys/kernel/security/lsm}"
+  if [ -f "${LSM_PATH}" ] && grep -qi 'landlock' "${LSM_PATH}" 2>/dev/null; then
     LANDLOCK_OK=1
   fi
   if command -v python3 >/dev/null 2>&1; then
@@ -86,13 +96,60 @@ if [ "$(uname -s 2>/dev/null || echo unknown)" = "Linux" ]; then
       say "    内核 Landlock LSM 校验通过 (ABI v${ABI_VER})"
     fi
   fi
-  if [ "${LANDLOCK_OK}" != "1" ]; then
-    if [ "${STRICT_LANDLOCK:-0}" = "1" ]; then
-      die "当前内核未启用 Landlock LSM（需 Linux 5.13+ 且开启 lsm=landlock）"
+  if [ "${LANDLOCK_OK}" != "1" ] || [ "${KERNEL_LT_513}" = "1" ]; then
+    if [ "${STRICT_LANDLOCK:-0}" = "1" ] && [ "${LANDLOCK_OK}" != "1" ]; then
+      die "当前内核 ${KERNEL_REL} 未启用 Landlock LSM（需 Linux 5.13+ 且开启 lsm=landlock）"
     fi
-    say "    [警告] 未检测到 Landlock LSM ABI，生产 Worker 节点强烈建议升级内核 >= 5.13 并启用 Landlock"
+    say "    [警告] 当前宿主机内核 ${KERNEL_REL} 低于 5.13 或 ${LSM_PATH} 未启用 Landlock（如华为云 EulerOS 5.10）"
+    say "           请在主控节点 deploy/.env 中确认配置 DSH_ALLOW_NO_LANDLOCK=1，否则工作台实例启动将被硬门禁拦截"
   fi
 fi
+
+# 检查 Docker Root Dir 所在分区容量，防止 50G 根分区打满（推荐迁移至 /mnt/paas/docker）
+check_docker_root_partition() {
+  local docker_root="${DOCKER_ROOT_DIR_OVERRIDE:-$(docker info --format '{{.DockerRootDir}}' 2>/dev/null || true)}"
+  docker_root="${docker_root:-/var/lib/docker}"
+  local probe_dir="${docker_root}"
+  while [ ! -e "${probe_dir}" ] && [ "${probe_dir}" != "/" ]; do
+    probe_dir="$(dirname "${probe_dir}")"
+  done
+  local root_total_kb root_avail_kb root_total_gib root_avail_gib
+  root_total_kb="$(df -kP "${probe_dir}" 2>/dev/null | awk 'NR==2 {print $2}' || echo 0)"
+  root_avail_kb="$(df -kP "${probe_dir}" 2>/dev/null | awk 'NR==2 {print $4}' || echo 0)"
+  [ "${root_total_kb:-0}" -gt 0 ] 2>/dev/null || return 0
+  root_total_gib="$(( root_total_kb / 1048576 ))"
+  root_avail_gib="$(( root_avail_kb / 1048576 ))"
+  say "    Docker 数据目录: ${docker_root}（分区总容量 ${root_total_gib} GiB，可用 ${root_avail_gib} GiB）"
+
+  # 80 GiB = 83886080 KiB
+  if [ "${root_total_kb}" -lt 83886080 ]; then
+    local alt_dir="" alt_avail_gib=0 cand cand_kb
+    for cand in ${DOCKER_ALT_DATA_DIRS:-/mnt/paas /data}; do
+      [ -d "${cand}" ] || continue
+      cand_kb="$(df -kP "${cand}" 2>/dev/null | awk 'NR==2 {print $4}' || echo 0)"
+      if [ "${cand_kb:-0}" -ge 83886080 ] 2>/dev/null; then
+        alt_dir="${cand}"
+        alt_avail_gib="$(( cand_kb / 1048576 ))"
+        break
+      fi
+    done
+    if [ -n "${alt_dir}" ]; then
+      local target_data_root="/mnt/paas/docker"
+      if [ "${alt_dir}" != "/mnt/paas" ]; then
+        target_data_root="${alt_dir}/docker"
+      fi
+      say "    [警告] Docker Root Dir (${docker_root}) 所在分区总容量仅 ${root_total_gib} GiB (< 80 GiB)，加载镜像与运行多用户实例极易打满 50G 根盘！"
+      say "           检测到 ${alt_dir} 仍有 ${alt_avail_gib} GiB 可用空间，强烈建议迁移 Docker data-root 至 ${target_data_root}："
+      say "           1) systemctl stop docker"
+      say "           2) mkdir -p ${target_data_root} && rsync -aP ${docker_root}/ ${target_data_root}/"
+      say "           3) 在 /etc/docker/daemon.json 中添加 \"data-root\": \"${target_data_root}\""
+      say "           4) systemctl start docker && docker info --format '{{.DockerRootDir}}'"
+    else
+      say "    [警告] Docker Root Dir (${docker_root}) 所在分区总容量仅 ${root_total_gib} GiB (< 80 GiB)，建议迁移 Docker data-root 至大容量数据盘（如 /mnt/paas/docker）"
+    fi
+  fi
+}
+check_docker_root_partition
 
 if [ -d "${USERS_DIR}" ]; then
   say "    个人工作空间共享根已就绪: ${USERS_DIR}"
