@@ -318,20 +318,24 @@ DSH_ISC_JIT_PROVISION=1
 # 在节点 1 执行：
 cd /path/to/dsh-web/deploy
 
-# 1. 全项体检与状态查看（端口矩阵 / 磁盘水位 / Landlock / TLS / 49 字库 / 主库 / 网关）
+# 1. 全项体检与状态查看（动态跟随 .env 端口段 + K8s NodePort 撞口扫描 / 磁盘水位 / Landlock / TLS / 49+ 字库 / 主库 / 网关 / 3-Worker）
 ./dshctl.sh doctor
 ./dshctl.sh status
 
-# 2. 跨版本无损逻辑备份（导出核心表 JSONL/SQL、持久卷与 SHA256 清单；--exclude-media 跳过视频截图大文件）
+# 2. 一键导出脱敏部署实况快照（零明文密钥、零员工隐私，支持 --redact-ips 隐藏内网 IP、--format json|md）
+./dshctl.sh snapshot --output ./backups/deployment-snapshot-$(date +%Y%m%d).md
+
+# 3. 跨版本无损逻辑备份（含 26 张核心表 + 托管业务应用数据卷 dsh-app-data-* + 基础设施卷 + NFS 元数据 + SHA256 清单；--exclude-media 跳过大媒体）
 ./dshctl.sh export ./backups/dsh-backup-$(date +%Y%m%d).tar.gz
 
-# 3. 每日凌晨 02:00 定时增量备份（保留最新 7 份）
+# 4. 每日凌晨 02:00 定时增量备份（保留最新 7 份）
 ./dshctl.sh backup-auto ./backups --keep 7
 
-# 4. 按用途分包热升级（改哪更哪，无需全量重传）：
-#    - 仅改控制面 (/ops、鉴权、网关) -> 在节点 1 解压 ROLE=core 轻量包，拷入旧 deploy/.env 与 deploy/tls/* 后跑 bash install.sh
-#    - 仅改文档引擎 -> 在节点 2 解压 ROLE=doc 包，拷入旧 .env 后跑 bash install.sh
-#    - 仅改工作台镜像 -> 在节点 3~5 解压 ROLE=worker 包跑 bash install.sh（若内置插件版本变了，节点 1 同步跑 control 包升级）
+# 5. 按用途分包无损热升级（改哪更哪，内置防新密钥撞毁旧库护栏 + 升级前自动备份 .env 与逻辑表）：
+#    - 仅改控制面 (/ops、鉴权、网关) -> 在节点 1 解压 ROLE=core 轻量包，传 UPGRADE_FROM=/opt/dsh-web bash install.sh（自动承接旧 deploy/.env、deploy/tls 与 COMPOSE_PROFILES，升级前自动留底逻辑备份）
+#    - 仅改文档引擎 -> 在节点 2 解压 ROLE=doc 包，保留原 .env 跑 bash install.sh
+#    - 仅改工作台镜像 -> 在节点 3~5 解压 ROLE=worker 包跑 bash install.sh（若内置插件版本变了，节点 1 同步跑 control 包升级，传 UPGRADE_FROM=/opt/dsh-web）
+#    - 共享 K8s/CCE 集群建议全段使用 28xxx 端口（如 28081 / 28101~28109 / 28110~28111 / 28200-28299 / 28300-28499 / 28376）以彻底避开 K8s 30000~32767 NodePort 冲突
 # 若迁移全站数据：./dshctl.sh import ./backups/dsh-backup-20261208.tar.gz
 ```
 

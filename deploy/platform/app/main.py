@@ -37,6 +37,10 @@ from sqlalchemy import create_engine, inspect as sa_inspect, text
 from starlette.datastructures import Headers, MutableHeaders
 
 from app.catalog import CatalogStore, register_catalog_routes
+from app.deployment_snapshot import (
+    build_runtime_snapshot,
+    render_snapshot_markdown,
+)
 from app.foundation import (
     AuditLog,
     AutomationKeyStore,
@@ -1792,8 +1796,164 @@ async def ops_diagnostics_logs(request: Request):
     return data
 
 
+def _collect_deployment_snapshot(
+    *,
+    include_alerts: bool = True,
+    redact_ips: bool = False,
+) -> dict:
+    """采集当前平台全量脱敏运行实况快照（供 /ops 导出、诊断包与宿主机 dshctl.sh snapshot 同源复用）。"""
+    health_snap = _collect_health_snapshot()
+    quotas_snap = _runtime_quotas()
+    dir_snap = directory_snapshot(engine)
+    user_status_store.ensure()
+    access_store.ensure()
+    egress_store.ensure()
+    catalog_store.ensure()
+    audit_store.ensure()
+    disabled_set = user_status_store.disabled_usernames()
+    admin_users = [
+        str(r.get("username") or "").strip()
+        for r in RoleStore(engine).list()
+        if str(r.get("role") or "").strip() == "platform-admin"
+        and str(r.get("username") or "").strip()
+    ]
+    access_pol = access_store.get_policy()
+    egress_mode = egress_store.get_mode() if hasattr(egress_store, "get_mode") else "open"
+    egress_wl_cnt = len(egress_store.list_rules(only_enabled=True))
+    tdefs = _tier_defs()
+    troutes = _tier_routes()
+    s1_cfg = load_system_one_router_config(engine, tdefs)
+    open_svcs = open_capability_registry.list_definitions()
+    slot_bindings = CapabilityBindingStore(engine).list_bindings()
+    cat_items = catalog_store.list_all()
+
+    managed_cfgs: dict[str, dict] = {}
+    all_cfg = ConfigStore(engine).get_all()
+    for ck, cv in all_cfg.items():
+        if isinstance(ck, str) and ck.startswith("managed_app_cfg:") and cv:
+            svc_key = ck.split(":", 1)[1].strip()
+            try:
+                parsed = json.loads(cv)
+                if isinstance(parsed, dict) and svc_key:
+                    managed_cfgs[svc_key] = parsed
+            except Exception:
+                continue
+
+    guardian_payload: dict = {}
+    try:
+        r_g = httpx.get(
+            f"{GUARDIAN_URL}/stats",
+            headers={"Authorization": f"Bearer {SERVICE_TOKEN}"},
+            timeout=4.0,
+        )
+        if r_g.status_code == 200:
+            raw_g = r_g.json()
+            if isinstance(raw_g, dict):
+                guardian_payload = raw_g
+    except Exception:
+        guardian_payload = {}
+
+    recent_err_logs = (
+        [
+            r for r in audit_store.list(200)
+            if r.get("is_error") or "deny" in str(r.get("action") or "") or "block" in str(r.get("action") or "")
+        ][:100]
+        if include_alerts
+        else []
+    )
+
+    return build_runtime_snapshot(
+        platform_version=get_platform_version(),
+        product_name=get_product_name(engine),
+        public_origin=PUBLIC_ORIGIN,
+        health_snap=health_snap,
+        runtime_quotas=quotas_snap,
+        directory_snap=dir_snap,
+        disabled_usernames=disabled_set,
+        admin_usernames=admin_users,
+        access_policy=access_pol,
+        egress_mode=egress_mode,
+        egress_whitelist_count=egress_wl_cnt,
+        model_pool=_pool(),
+        tier_defs=tdefs,
+        tier_routes=troutes,
+        system_one_cfg=s1_cfg,
+        open_services=open_svcs,
+        capability_bindings=slot_bindings,
+        catalog_items=cat_items,
+        managed_app_configs=managed_cfgs,
+        guardian_stats_payload=guardian_payload,
+        recent_alerts=recent_err_logs,
+        include_alerts=include_alerts,
+        redact_ips=redact_ips,
+    )
+
+
+async def ops_deployment_snapshot(request: Request):
+    """管理员一键导出脱敏部署实况快照（支持 format=md|json 与 redact_ips=1）。仅平台管理员浏览器会话。"""
+    actor, err = await asyncio.to_thread(_require_admin, request)
+    if err:
+        return err
+    fmt = (request.query_params.get("format") or "md").strip().lower()
+    if fmt not in ("md", "markdown", "json"):
+        return JSONResponse({"error": "format 仅支持 md 或 json"}, status_code=400)
+    redact_ips = (request.query_params.get("redact_ips") or "").strip().lower() in ("1", "true", "yes", "on")
+    include_alerts = (request.query_params.get("include_alerts") or "1").strip().lower() not in ("0", "false", "no", "off")
+    snap = await asyncio.to_thread(
+        _collect_deployment_snapshot,
+        include_alerts=include_alerts,
+        redact_ips=redact_ips,
+    )
+    audit_store.record(
+        actor,
+        "deployment_snapshot_export",
+        "cluster",
+        {"format": fmt, "redact_ips": redact_ips, "include_alerts": include_alerts},
+    )
+    ts = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8))).strftime("%Y%m%d-%H%M%S")
+    if fmt == "json":
+        download = (request.query_params.get("download") or "").strip().lower() in ("1", "true", "yes", "on")
+        headers = {"Cache-Control": "no-store"}
+        if download:
+            headers["Content-Disposition"] = f'attachment; filename="dsh-deployment-snapshot-{ts}.json"'
+        return Response(
+            content=json.dumps(snap, ensure_ascii=False, indent=2) + "\n",
+            media_type="application/json; charset=utf-8",
+            headers=headers,
+        )
+    md_text = render_snapshot_markdown(snap)
+    return Response(
+        content=md_text,
+        media_type="text/markdown; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="dsh-deployment-snapshot-{ts}.md"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+async def api_internal_deployment_snapshot(request: Request):
+    """宿主机 dshctl.sh snapshot 专用内部接口（仅允许 DSH_PLATFORM_API_TOKEN 凭据访问，返回脱敏 JSON）。"""
+    auth = request.headers.get("authorization", "")
+    parts = auth.split(None, 1)
+    if (
+        len(parts) != 2
+        or parts[0].lower() not in ("token", "bearer")
+        or not secrets.compare_digest(parts[1].strip(), SERVICE_TOKEN)
+    ):
+        return JSONResponse({"error": "forbidden"}, status_code=403)
+    redact_ips = (request.query_params.get("redact_ips") or "").strip().lower() in ("1", "true", "yes", "on")
+    include_alerts = (request.query_params.get("include_alerts") or "1").strip().lower() not in ("0", "false", "no", "off")
+    snap = await asyncio.to_thread(
+        _collect_deployment_snapshot,
+        include_alerts=include_alerts,
+        redact_ips=redact_ips,
+    )
+    return JSONResponse(snap, headers={"Cache-Control": "no-store"})
+
+
 async def ops_diagnostics_bundle(request: Request):
-    """一键导出脱敏诊断包（.zip）：含链路拨测快照、配额配置、最近异常审计与核心/目标用户容器日志，全程免 SSH。"""
+    """一键导出脱敏诊断包（.zip）：含链路拨测快照、配额配置、脱敏部署快照、最近异常审计与核心/目标用户容器日志，全程免 SSH。"""
     import io as _io
     import zipfile as _zipfile
     from fastapi.responses import Response
@@ -1804,6 +1964,7 @@ async def ops_diagnostics_bundle(request: Request):
     target_user = (request.query_params.get("username") or "").strip()
     health_snap = await asyncio.to_thread(ops_health, request)
     quotas_snap = _runtime_quotas()
+    deploy_snap = await asyncio.to_thread(_collect_deployment_snapshot, include_alerts=True, redact_ips=False)
     recent_err_logs = [
         r for r in audit_store.list(200)
         if r.get("is_error") or "deny" in str(r.get("action") or "") or "block" in str(r.get("action") or "")
@@ -1811,6 +1972,8 @@ async def ops_diagnostics_bundle(request: Request):
 
     buf = _io.BytesIO()
     with _zipfile.ZipFile(buf, mode="w", compression=_zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("deployment-snapshot.md", render_snapshot_markdown(deploy_snap))
+        zf.writestr("deployment-snapshot.json", json.dumps(deploy_snap, ensure_ascii=False, indent=2) + "\n")
         zf.writestr("health.json", scrub_secrets(json.dumps(health_snap, ensure_ascii=False, indent=2)))
         zf.writestr("runtime_quotas.json", json.dumps(quotas_snap, ensure_ascii=False, indent=2))
         zf.writestr("recent_alerts.json", scrub_secrets(json.dumps(recent_err_logs, ensure_ascii=False, indent=2)))
@@ -2738,11 +2901,8 @@ def _probe(url: str, timeout: float = 3.0):
         return {"ok": False, "ms": ms, "detail": str(exc)[:80]}
 
 
-def ops_health(request: Request):
-    """集成状态健康墙：底座各服务的可达性聚合。仅平台管理员。"""
-    name, err = _require_admin(request)
-    if err:
-        return err
+def _collect_health_snapshot() -> dict:
+    """采集底座各核心服务可达性聚合（供 ops_health 与部署快照引擎同源复用）。"""
     checks: list[tuple[str, str | None, bool]] = [
         ("platform", "self", False),
         ("platform-db", None, False),
@@ -2877,6 +3037,14 @@ def ops_health(request: Request):
     for s in out_services:
         s["title"] = titles.get(s["name"], "")
     return {"services": out_services, "ops_alerts": _collect_ops_alerts()}
+
+
+def ops_health(request: Request):
+    """集成状态健康墙：底座各服务的可达性聚合。仅平台管理员。"""
+    _name, err = _require_admin(request)
+    if err:
+        return err
+    return _collect_health_snapshot()
 
 
 # ---- 模型网关运营：极速模式（dsh-fast，默认关思考+开 PTC）与思考模式（dsh-default）两档路由池 ----
@@ -7217,6 +7385,16 @@ for prefix in ("", SERVICE_PATH):
     app.add_api_route(
         prefix + "/api/admin/diagnostics/bundle",
         ops_diagnostics_bundle,
+        methods=["GET"],
+    )
+    app.add_api_route(
+        prefix + "/api/admin/deployment/snapshot",
+        ops_deployment_snapshot,
+        methods=["GET"],
+    )
+    app.add_api_route(
+        prefix + "/api/internal/deployment-snapshot",
+        api_internal_deployment_snapshot,
         methods=["GET"],
     )
     app.add_api_route(

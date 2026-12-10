@@ -339,6 +339,7 @@ const ACTION_MAP = {
   preflight_check: '执行扩展包离线兼容性预检',
   instance_reset_plugins: '重置工作台插件运行环境',
   diagnostics_export: '导出平台脱敏运维诊断包',
+  deployment_snapshot_export: '导出平台脱敏部署实况快照',
 };
 
 export function actionLabel(code) {
@@ -557,6 +558,7 @@ export const ACTION_FILTER_OPTIONS = [
   { value: 'preflight_check', label: '执行扩展包离线兼容性预检' },
   { value: 'instance_reset_plugins', label: '重置工作台插件运行环境' },
   { value: 'diagnostics_export', label: '导出平台脱敏运维诊断包' },
+  { value: 'deployment_snapshot_export', label: '导出平台脱敏部署实况快照' },
   { value: 'instance_start', label: '启动个人工作台' },
   { value: 'instance_stop', label: '停止个人工作台' },
 ];

@@ -117,11 +117,28 @@ docker version >/dev/null 2>&1 || die "docker 不可用，请确认已安装 Doc
 docker compose version >/dev/null 2>&1 || die "docker compose v2 插件不可用，请先安装 docker-compose-plugin"
 [ -d "${DEPLOY_DIR}/stacks" ] || die "缺少 deploy/stacks 目录，请确认在解压后的离线包根目录执行"
 [ -f "${ENV_EXAMPLE}" ] || die "缺少 deploy/.env.example"
+if [ -n "${UPGRADE_FROM:-}" ]; then
+  _UPG_SRC="${UPGRADE_FROM%/}"
+  if [ -f "${_UPG_SRC}/deploy/.env" ] && [ ! -f "${ENV_FILE}" ]; then
+    cp -p "${_UPG_SRC}/deploy/.env" "${ENV_FILE}"
+    chmod 600 "${ENV_FILE}" 2>/dev/null || true
+    say "    已从旧目录 ${_UPG_SRC} 继承 deploy/.env（完整保留密钥与端口配置）"
+  elif [ -f "${_UPG_SRC}/.env" ] && [ ! -f "${ENV_FILE}" ]; then
+    cp -p "${_UPG_SRC}/.env" "${ENV_FILE}"
+    chmod 600 "${ENV_FILE}" 2>/dev/null || true
+    say "    已从旧目录 ${_UPG_SRC} 继承 .env（完整保留密钥与端口配置）"
+  fi
+  if [ -d "${_UPG_SRC}/deploy/tls" ] && [ ! -f "${DEPLOY_DIR}/tls/server.crt" ] && [ ! -f "${DEPLOY_DIR}/tls/certs/server.crt" ]; then
+    mkdir -p "${DEPLOY_DIR}/tls"
+    cp -a "${_UPG_SRC}/deploy/tls/." "${DEPLOY_DIR}/tls/" 2>/dev/null || true
+    say "    已从旧目录 ${_UPG_SRC} 继承 deploy/tls 证书"
+  fi
+fi
 if [ "${PACKAGE_ROLE}" = "core" ] && [ ! -f "${ENV_FILE}" ] && [ "${ALLOW_FRESH_CORE:-0}" != "1" ]; then
-  die "当前为 core 控制面轻量热更包（不含数据库与离线软件源镜像），请先将节点 1 现有 deploy/.env（及 deploy/tls/ 证书）拷入 ./deploy/ 后再执行 bash install.sh"
+  die "当前为 core 控制面轻量热更包（不含数据库与离线软件源镜像），请先将节点 1 现有 deploy/.env（及 deploy/tls/ 证书）拷入 ./deploy/，或传 UPGRADE_FROM=/opt/dsh-web bash install.sh"
 fi
 chmod +x "${DEPLOY_DIR}/dshctl.sh" 2>/dev/null || true
-chmod a+r "${DEPLOY_DIR}/verdaccio/config.yaml" "${DEPLOY_DIR}/plugins-manifest.json" "${DEPLOY_DIR}/migration-tool.py" 2>/dev/null || true
+chmod a+r "${DEPLOY_DIR}/verdaccio/config.yaml" "${DEPLOY_DIR}/plugins-manifest.json" "${DEPLOY_DIR}/migration-tool.py" "${DEPLOY_DIR}/snapshot-tool.py" 2>/dev/null || true
 
 ARCH="$(uname -m 2>/dev/null || echo unknown)"
 case "${ARCH}" in
@@ -167,6 +184,19 @@ fi
 say "==> [3/6] 检查与初始化 deploy/.env"
 IS_FRESH=0
 if [ ! -f "${ENV_FILE}" ]; then
+  if [ "${ALLOW_FRESH_ENV:-0}" != "1" ]; then
+    _EXISTING_STATE=""
+    if docker ps -a --format '{{.Names}}' 2>/dev/null | grep -qx "${PROJECT_NAME}-platform-db-1"; then
+      _EXISTING_STATE="容器 ${PROJECT_NAME}-platform-db-1"
+    elif docker volume ls --format '{{.Name}}' 2>/dev/null | grep -qE "^(${PROJECT_NAME}_hub-data|dsh-app-data-)"; then
+      _EXISTING_STATE="存量持久卷 (${PROJECT_NAME}_hub-data / dsh-app-data-*)"
+    elif [ -f "/data/pgdata/PG_VERSION" ] && [ "${PREPARE_ONLY:-0}" != "1" ]; then
+      _EXISTING_STATE="存量主库目录 /data/pgdata"
+    fi
+    if [ -n "${_EXISTING_STATE}" ]; then
+      die "安全拦截：检测到宿主机已存在 ${_EXISTING_STATE}，但当前目录缺少 deploy/.env！为防重新生成随机密钥导致旧库密码失效或已加密模型密钥无法解密，请先拷入原 deploy/.env（或执行 UPGRADE_FROM=/opt/dsh-web bash install.sh）；如确认已清盘全新安装请显式传 ALLOW_FRESH_ENV=1"
+    fi
+  fi
   IS_FRESH=1
   cp "${ENV_EXAMPLE}" "${ENV_FILE}"
   chmod 600 "${ENV_FILE}" 2>/dev/null || true
@@ -262,9 +292,28 @@ if [ "${FINAL_TLS}" = "1" ] || [ "${FINAL_TLS}" = "true" ] || [ "${FINAL_TLS}" =
   fi
 fi
 
+FINAL_PROFILES="${COMPOSE_PROFILES:-$(get_env_val "${ENV_FILE}" "COMPOSE_PROFILES")}"
+
+# 升级前自动保护现有 .env 与平台/托管业务应用逻辑数据（零破坏护栏）
+if [ "${IS_FRESH}" = "0" ] && [ "${SKIP_PRE_BACKUP:-0}" != "1" ]; then
+  _UPG_TS="$(date +%Y%m%d-%H%M%S)"
+  mkdir -p "${DEPLOY_DIR}/backups"
+  cp -p "${ENV_FILE}" "${DEPLOY_DIR}/backups/.env.pre-upgrade-${_UPG_TS}" 2>/dev/null || true
+  chmod 600 "${DEPLOY_DIR}/backups/.env.pre-upgrade-${_UPG_TS}" 2>/dev/null || true
+  if [ -s "${DEPLOY_DIR}/migration-tool.py" ] && command -v python3 >/dev/null 2>&1 \
+     && docker ps --format '{{.Names}}' 2>/dev/null | grep -qx "${PROJECT_NAME}-platform-db-1"; then
+    _PRE_BAK="${DEPLOY_DIR}/backups/dsh-backup-pre-upgrade-${_UPG_TS}.tar.gz"
+    say "    [升级保护] 检测到存量运行库，升级前自动留底逻辑备份: ${_PRE_BAK}"
+    if ! DSH_COMPOSE_PROJECT="${PROJECT_NAME}" python3 "${DEPLOY_DIR}/migration-tool.py" export --output "${_PRE_BAK}" --exclude-media --keep 5 >/dev/null 2>&1; then
+      say "    [提示] 升级前自动逻辑备份未完成（可随时手动执行 cd deploy && ./dshctl.sh export ./backups/manual.tar.gz），继续保持现有数据盘无损升级"
+    fi
+  fi
+fi
+
 compose_stack() {
   local stack_dir="$1"
   shift
+  COMPOSE_PROFILES="${FINAL_PROFILES}" \
   DSH_COMPOSE_PROJECT="${PROJECT_NAME}" \
   DSH_INTERNAL_NETWORK="${INTERNAL_NET}" \
   DSH_EGRESS_NETWORK="${EGRESS_NET}" \

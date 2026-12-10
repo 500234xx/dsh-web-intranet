@@ -282,7 +282,7 @@ package_one_role() {
   case "${cur_role}" in
     all|control|core)
       mkdir -p "${stage}/deploy/verdaccio" "${stage}/bundles"
-      for f in .env.example dshctl.sh docker-compose.yml plugins-manifest.json migration-tool.py; do
+      for f in .env.example dshctl.sh docker-compose.yml plugins-manifest.json migration-tool.py snapshot-tool.py; do
         cp "${SCRIPT_DIR}/${f}" "${stage}/deploy/${f}"
       done
       if grep -qE '^DSH_INSTANCE_IMAGE=' "${stage}/deploy/.env.example" 2>/dev/null; then
@@ -356,7 +356,7 @@ if cur_role in ('control', 'core') and deps_yml.is_file():
         newline='\n',
     )
 
-for rel in ('deploy/dshctl.sh', 'deploy/migration-tool.py', 'deploy/.env.example', 'deploy/docker-compose.yml'):
+for rel in ('deploy/dshctl.sh', 'deploy/migration-tool.py', 'deploy/snapshot-tool.py', 'deploy/.env.example', 'deploy/docker-compose.yml'):
     p = stage / rel
     if p.is_file():
         p.write_bytes(p.read_bytes().replace(b'\r\n', b'\n'))

@@ -107,6 +107,7 @@ def assemble_deployment_delivery_folder(target_dir: Path | None = None) -> tuple
         REPO / "deploy" / ".env.example",
         REPO / "deploy" / "dshctl.sh",
         REPO / "deploy" / "migration-tool.py",
+        REPO / "deploy" / "snapshot-tool.py",
         REPO / "deploy" / "tls" / "gen-intranet-cert.sh",
         REPO / "tools" / "isc_probe.py",
         REPO / "tools" / "sync_portal_org.py",

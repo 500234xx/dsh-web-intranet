@@ -138,6 +138,7 @@ ACTIONS = {
     "preflight_check",
     "instance_reset_plugins",
     "diagnostics_export",
+    "deployment_snapshot_export",
     "model_pool_update",
     "manual_org_upsert",
     "manual_user_upsert",

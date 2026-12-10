@@ -48,3 +48,6 @@ deploy/tls/*.crt
 deploy/tls/*.key
 deploy/tls/*.csr
 deploy/tls/*.srl
+
+# Local machine-only deployment ledgers & runtime notes (never commit private IPs/topologies)
+.local/

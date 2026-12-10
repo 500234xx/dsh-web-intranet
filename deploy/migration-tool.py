@@ -75,6 +75,7 @@ MEDIA_LOGICAL_VOLUMES: frozenset[str] = frozenset({"dsh-catalog-media"})
 
 _SAFE_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _USER_VOL_RE = re.compile(r"^dsh-web-[A-Za-z0-9._-]+$")
+_APP_VOL_RE = re.compile(r"^dsh-app-data-[A-Za-z0-9._-]+$")
 _BYTES_TAG = "__bytes_b64__"
 
 
@@ -922,7 +923,9 @@ def _export_volumes(
     for vol_name in sorted(existing_vols):
         if vol_name in infra_exclude:
             continue
-        if _USER_VOL_RE.match(vol_name):
+        if _APP_VOL_RE.match(vol_name):
+            targets.append(("app", vol_name, vol_name))
+        elif _USER_VOL_RE.match(vol_name):
             targets.append(("user", vol_name, vol_name))
 
     if not targets:
@@ -1052,6 +1055,16 @@ def _build_manifest(
             "sha256": sha256_hex,
         }
 
+    user_data_root_raw = str(os.environ.get("DSH_USER_DATA_ROOT") or "").strip()
+    user_data_root_meta: dict[str, Any] | None = None
+    if user_data_root_raw:
+        udr_path = Path(user_data_root_raw)
+        if udr_path.is_dir():
+            user_dirs = sum(1 for item in udr_path.iterdir() if item.is_dir() and not item.name.startswith("."))
+            user_data_root_meta = {"path": user_data_root_raw, "exists": True, "user_dir_count": user_dirs}
+        else:
+            user_data_root_meta = {"path": user_data_root_raw, "exists": False, "user_dir_count": 0}
+
     manifest = {
         "schema_version": SCHEMA_VERSION,
         "exported_at": _utc_now_iso(),
@@ -1061,6 +1074,8 @@ def _build_manifest(
         "volumes": volumes_meta,
         "files": files_manifest,
     }
+    if user_data_root_meta is not None:
+        manifest["user_data_root"] = user_data_root_meta
     manifest_path = staging_dir / "manifest.json"
     manifest_path.write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n",

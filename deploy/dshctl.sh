@@ -15,6 +15,7 @@ usage() {
 用法:
   ./dshctl.sh <command> [target] [options...]
   ./dshctl.sh doctor
+  ./dshctl.sh snapshot [--output FILE] [--format md|json] [--redact-ips] [--no-alerts]
   ./dshctl.sh backup-auto [backup_dir] [--keep N]
   ./dshctl.sh export <archive_path> [--db-url <url>] [--skip-volumes] [--exclude-media] [--keep <N>]
   ./dshctl.sh import <archive_path> [--db-url <url>] [--skip-volumes]
@@ -26,7 +27,8 @@ usage() {
   status       查看指定子栈（默认 all）容器运行与健康状态
   logs         查看指定子栈（默认 all）日志（可附 -f --tail=100 等 compose 参数）
   build        构建指定子栈（默认 all）容器镜像
-  doctor       7 项预检与运行期巡检（端口矩阵 / 磁盘水位 / 内核 Landlock / TLS 证书 / 离线字体 / 主库 / 网关）
+  doctor       7 项预检与运行期巡检（动态端口矩阵+K8s撞口 / 磁盘水位 / 内核 Landlock / TLS 证书 / 离线字体 / 主库 / 网关）
+  snapshot     一键导出脱敏部署实况快照（零明文密钥、零员工隐私，合并宿主机与 /ops 运行态）
   backup-auto  免媒体膨胀自动轮转逻辑备份（默认输出 ./backups，保留最新 7 份）
 
 子栈目标 (target):
@@ -345,14 +347,19 @@ try:
 except Exception:
     docker_ok = False
 
-# 1) Port range 31081 & 32101-32499 listener / conflict status
+# 1) Port matrix listener / conflict status (dynamically follows .env ports + scans CCE/K8s KUBE-NODEPORTS)
 hub_port = int(cfg("DSH_PUBLIC_PORT", "") or cfg("DSH_HUB_PORT", "31081") or "31081")
-range_raw = cfg("DSH_PORT_SCAN_RANGE", "32101-32499")
-m_rng = re.match(r"^(\d+)-(\d+)$", range_raw)
-rng_lo, rng_hi = (int(m_rng.group(1)), int(m_rng.group(2))) if m_rng else (32101, 32499)
+hub_api_port = int(cfg("DSH_HUB_API_PORT", "32101") or "32101")
 pf_port = int(cfg("DSH_PLATFORM_PORT", "") or cfg("DSH_PLATFORM_HOST_PORT", "32102") or "32102")
 egress_port = int(cfg("DSH_EGRESS_PORT", "32103") or "32103")
 gw_port = int(cfg("DSH_LLM_GATEWAY_PORT", "") or cfg("DSH_GATEWAY_HOST_PORT", "32104") or "32104")
+worker_rng_raw = cfg("DSH_WORKER_PORT_RANGE", "32300-32499")
+m_wrng = re.match(r"^(\d+)-(\d+)$", worker_rng_raw)
+default_scan_lo = min(hub_api_port, pf_port, egress_port, gw_port)
+default_scan_hi = int(m_wrng.group(2)) if m_wrng else max(default_scan_lo + 398, 32499)
+range_raw = cfg("DSH_PORT_SCAN_RANGE", f"{default_scan_lo}-{default_scan_hi}")
+m_rng = re.match(r"^(\d+)-(\d+)$", range_raw)
+rng_lo, rng_hi = (int(m_rng.group(1)), int(m_rng.group(2))) if m_rng else (default_scan_lo, default_scan_hi)
 pf_bind = cfg("DSH_PLATFORM_BIND", "127.0.0.1") or "127.0.0.1"
 gw_bind = cfg("DSH_LLM_GATEWAY_BIND", "127.0.0.1") or "127.0.0.1"
 pf_probe_host = "127.0.0.1" if pf_bind in ("0.0.0.0", "::", "") else pf_bind
@@ -360,7 +367,7 @@ gw_probe_host = "127.0.0.1" if gw_bind in ("0.0.0.0", "::", "") else gw_bind
 
 port_probe_hosts: dict[int, str] = {
     hub_port: "127.0.0.1",
-    rng_lo: "127.0.0.1",
+    hub_api_port: "127.0.0.1",
     pf_port: pf_probe_host,
     egress_port: "127.0.0.1",
     gw_port: gw_probe_host,
@@ -382,12 +389,30 @@ for p in sorted(port_probe_hosts.keys()):
         else:
             conflicts.append(p)
 
-if conflicts:
+# 额外扫描共享 CCE/K8s 节点 KUBE-NODEPORTS 是否抢占本平台配置端口
+k8s_conflicts: list[int] = []
+try:
+    for ipt_bin in ("iptables-legacy", "iptables"):
+        ipt_p = subprocess.run([ipt_bin, "-t", "nat", "-S"], capture_output=True, text=True, timeout=3, check=False)
+        if ipt_p.returncode == 0 and ipt_p.stdout:
+            k8s_ports = set()
+            for raw_r in ipt_p.stdout.splitlines():
+                if "KUBE-NODEPORTS" in raw_r:
+                    for km in re.finditer(r"--dport\s+(\d+)", raw_r):
+                        k8s_ports.add(int(km.group(1)))
+            k8s_conflicts = sorted(p for p in port_probe_hosts.keys() if p in k8s_ports)
+            break
+except Exception:
+    k8s_conflicts = []
+
+if k8s_conflicts:
+    emit("FAIL", f"端口矩阵检查 ({hub_port} & {rng_lo}-{rng_hi})", f"检测到同节点 K8s KUBE-NODEPORTS 抢占本平台端口 {k8s_conflicts}（建议将全段端口迁至 28xxx 避开 K8s 30000-32767）")
+elif conflicts:
     emit("FAIL", f"端口矩阵检查 ({hub_port} & {rng_lo}-{rng_hi})", f"检测到非本集群进程占用关键端口 {conflicts}")
 elif active_own:
-    emit("PASS", f"端口矩阵检查 ({hub_port} & {rng_lo}-{rng_hi})", f"本集群服务正常监听端口 {active_own}，高端口池无外部冲突")
+    emit("PASS", f"端口矩阵检查 ({hub_port} & {rng_lo}-{rng_hi})", f"本集群服务正常监听端口 {active_own}，高端口池无外部及 K8s 冲突")
 else:
-    emit("PASS", f"端口矩阵检查 ({hub_port} & {rng_lo}-{rng_hi})", "目标端口区间全部空闲可用，无监听冲突")
+    emit("PASS", f"端口矩阵检查 ({hub_port} & {rng_lo}-{rng_hi})", "目标端口区间全部空闲可用，无监听及 K8s 冲突")
 
 # 2) Disk usage on deploy dir & Docker Root Dir (WARN >=80% or Docker Root free <20 GiB, FAIL >=92%)
 disk_checks: list[tuple[str, Path, bool]] = [("部署目录", deploy_dir, False)]
@@ -672,6 +697,21 @@ main() {
     doctor)
       run_doctor "$@"
       exit $?
+      ;;
+    snapshot)
+      local py_bin
+      py_bin="$(resolve_python)"
+      local env_arg=""
+      if [[ -n "${DSH_ENV_FILE:-}" ]]; then
+        env_arg="${DSH_ENV_FILE}"
+      elif [[ -f "${DEPLOY_DIR}/.env" ]]; then
+        env_arg="${DEPLOY_DIR}/.env"
+      fi
+      if [[ -n "${env_arg}" ]]; then
+        exec "${py_bin}" "${DEPLOY_DIR}/snapshot-tool.py" --env-file "${env_arg}" "$@"
+      else
+        exec "${py_bin}" "${DEPLOY_DIR}/snapshot-tool.py" "$@"
+      fi
       ;;
     backup-auto)
       run_backup_auto "$@"

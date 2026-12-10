@@ -294,15 +294,12 @@ async function renderDiagnosticsAndLogs(view, toolsEl) {
     logTarget = 'platform';
   }
 
-  const downloadBundle = async (btn, username = '') => {
+  const downloadAdminFile = async (btn, endpointUrl, fallbackName, loadingLabel, successLabel) => {
     if (btn) btn.disabled = true;
     const orig = btn ? btn.textContent : '';
-    if (btn) btn.textContent = '正在脱敏打包…';
+    if (btn) btn.textContent = loadingLabel;
     try {
-      const qs = username ? `?username=${encodeURIComponent(username)}` : '';
-      const resp = await fetch(`${BASE}/api/admin/diagnostics/bundle${qs}`, {
-        credentials: 'same-origin',
-      });
+      const resp = await fetch(endpointUrl, { credentials: 'same-origin' });
       if (!resp.ok) {
         const errData = await resp.json().catch(() => ({}));
         throw new Error(errData.error || `导出失败（HTTP ${resp.status}）`);
@@ -310,7 +307,7 @@ async function renderDiagnosticsAndLogs(view, toolsEl) {
       const blob = await resp.blob();
       const disp = resp.headers.get('content-disposition') || '';
       const m = disp.match(/filename="([^"]+)"/);
-      const fname = (m && m[1]) || 'dsh-diagnostics.zip';
+      const fname = (m && m[1]) || fallbackName;
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -319,9 +316,9 @@ async function renderDiagnosticsAndLogs(view, toolsEl) {
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 5000);
-      toast(`脱敏运维诊断包 ${fname} 已开始下载`);
+      toast(`${successLabel} ${fname} 已开始下载`);
     } catch (err) {
-      toast((err && err.message) || '导出诊断包失败', 'danger');
+      toast((err && err.message) || `${successLabel}导出失败`, 'danger');
     } finally {
       if (btn) {
         btn.disabled = false;
@@ -332,13 +329,30 @@ async function renderDiagnosticsAndLogs(view, toolsEl) {
 
   if (toolsEl) {
     toolsEl.innerHTML = `
-      <button type="button" class="q-btn q-btn--primary q-btn--sm" id="btn-export-diag-zip">导出脱敏诊断包 (.zip)</button>
+      <button type="button" class="q-btn q-btn--primary q-btn--sm" id="btn-export-deploy-snapshot">导出部署快照 (.md)</button>
+      <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="btn-export-diag-zip">导出脱敏诊断包 (.zip)</button>
       <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="btn-diag-refresh">刷新</button>
     `;
     toolsEl.querySelector('#btn-diag-refresh').onclick = () => renderDiagnosticsAndLogs(view, toolsEl);
+    toolsEl.querySelector('#btn-export-deploy-snapshot').onclick = (ev) => {
+      void downloadAdminFile(
+        ev.currentTarget,
+        `${BASE}/api/admin/deployment/snapshot?format=md`,
+        'dsh-deployment-snapshot.md',
+        '正在导出快照…',
+        '脱敏部署快照',
+      );
+    };
     toolsEl.querySelector('#btn-export-diag-zip').onclick = (ev) => {
       const targetUser = logScope === 'instance' ? logTarget : '';
-      void downloadBundle(ev.currentTarget, targetUser);
+      const qs = targetUser ? `?username=${encodeURIComponent(targetUser)}` : '';
+      void downloadAdminFile(
+        ev.currentTarget,
+        `${BASE}/api/admin/diagnostics/bundle${qs}`,
+        'dsh-diagnostics.zip',
+        '正在脱敏打包…',
+        '脱敏运维诊断包',
+      );
     };
   }
 
