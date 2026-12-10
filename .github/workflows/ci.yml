@@ -52,6 +52,20 @@ jobs:
           fi
           echo "ESBUILD_BIN=$HOME/.cache/dsh-esbuild/node_modules/.bin/esbuild" >> "$GITHUB_ENV"
 
+      - name: Cache global OpenSpec CLI for spec validation
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/dsh-openspec
+          key: dsh-openspec-linux-x64-2.3.0
+
+      - name: Ensure cached OpenSpec CLI binary
+        run: |
+          if [ ! -x "$HOME/.cache/dsh-openspec/node_modules/.bin/openspec" ]; then
+            mkdir -p "$HOME/.cache/dsh-openspec"
+            npm install --prefix "$HOME/.cache/dsh-openspec" --no-save --no-audit --no-fund @fission-ai/openspec@2.3.0
+          fi
+          echo "OPENSPEC_BIN=$HOME/.cache/dsh-openspec/node_modules/.bin/openspec" >> "$GITHUB_ENV"
+
       - name: Install platform and dev dependencies
         run: |
           python -m pip install --upgrade pip

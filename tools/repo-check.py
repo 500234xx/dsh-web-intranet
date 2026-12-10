@@ -9,13 +9,16 @@
   R5  deploy/plugins-manifest.json 六维防撞车规约（P-CHECK-1 ~ P-CHECK-6）及与 customization.md 第五/六节同步
   R6  手册 .md 与配套 .docx 的 git 提交时间比对（默认 Warning，--strict 升级为 Error）
   R7  跨模块七大链路不变量巡检（品牌徽标同源、退役词清零、文档能力边界、配额/三池常数与纯底座边界）
+  R8  OpenSpec 活规格与配置结构校验（openspec/config.yaml、openspec/specs/*/spec.md 索引覆盖及 openspec validate --strict）
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -124,6 +127,9 @@ def iter_markdown_files(root: Path) -> list[Path]:
     skills_dir = root / ".agents" / "skills"
     if skills_dir.is_dir():
         files.extend(sorted(p for p in skills_dir.rglob("*.md") if p.is_file()))
+    openspec_dir = root / "openspec"
+    if openspec_dir.is_dir():
+        files.extend(sorted(p for p in openspec_dir.rglob("*.md") if p.is_file()))
     return files
 
 
@@ -212,7 +218,14 @@ def _line_clause_is_retirement_statement(line: str, token: str) -> bool:
 
 def check_r3_retired_tokens(root: Path) -> list[str]:
     errors: list[str] = []
-    for rel in LIVE_DOCS:
+    targets: list[str] = list(LIVE_DOCS)
+    openspec_specs = root / "openspec" / "specs"
+    if openspec_specs.is_dir():
+        targets.extend(
+            _rel(p, root) for p in sorted(openspec_specs.glob("*/spec.md")) if p.is_file()
+        )
+
+    for rel in targets:
         doc_path = root / rel
         if not doc_path.is_file():
             errors.append(f"{rel}: 活文档缺失")
@@ -803,6 +816,109 @@ def check_r7_chain_governance(root: Path) -> list[str]:
     return list(mod.audit_chains(root))
 
 
+def _resolve_openspec_bin() -> str | None:
+    env_bin = os.environ.get("OPENSPEC_BIN", "").strip()
+    if env_bin and Path(env_bin).is_file():
+        return env_bin
+    return shutil.which("openspec")
+
+
+def check_r8_openspec_hygiene(root: Path) -> list[str]:
+    errors: list[str] = []
+    openspec_dir = root / "openspec"
+    cfg_path = openspec_dir / "config.yaml"
+    specs_dir = openspec_dir / "specs"
+    if not cfg_path.is_file():
+        return ["openspec/config.yaml: OpenSpec 配置文件缺失"]
+
+    cfg_text = cfg_path.read_text(encoding="utf-8")
+    try:
+        import yaml  # type: ignore[import-untyped]
+
+        parsed_cfg = yaml.safe_load(cfg_text)
+        if not isinstance(parsed_cfg, dict) or not str(parsed_cfg.get("schema") or "").strip():
+            errors.append("openspec/config.yaml: 缺少合法顶层 `schema` 配置")
+        rules = parsed_cfg.get("rules") if isinstance(parsed_cfg, dict) else None
+        if isinstance(rules, dict):
+            for artifact, items in rules.items():
+                if not isinstance(items, list) or any(not isinstance(it, str) for it in items):
+                    errors.append(
+                        f"openspec/config.yaml: `rules.{artifact}` 必须全部为字符串数组（含冒号项须加引号）"
+                    )
+    except ImportError:
+        if not re.search(r"^schema\s*:\s*\S+", cfg_text, re.M):
+            errors.append("openspec/config.yaml: 缺少顶层 `schema:` 声明")
+    except Exception as exc:
+        errors.append(f"openspec/config.yaml: YAML 解析失败: {exc}")
+
+    spec_files = sorted(specs_dir.glob("*/spec.md")) if specs_dir.is_dir() else []
+    if not spec_files:
+        errors.append("openspec/specs/: 未找到任何 `<domain>/spec.md` 活规格文件")
+        return errors
+
+    platform_index_path = root / "docs" / "specs" / "platform.md"
+    platform_index_text = (
+        platform_index_path.read_text(encoding="utf-8") if platform_index_path.is_file() else ""
+    )
+
+    for sp in spec_files:
+        rel = _rel(sp, root)
+        txt = sp.read_text(encoding="utf-8")
+        if not re.search(r"^##\s+Purpose\b", txt, re.M):
+            errors.append(f"{rel}: 缺少标准章节 `## Purpose`")
+        if not re.search(r"^##\s+Requirements\b", txt, re.M):
+            errors.append(f"{rel}: 缺少标准章节 `## Requirements`")
+        if not re.search(r"^###\s+Requirement:\s+\S+", txt, re.M):
+            errors.append(f"{rel}: 至少需要 1 条 `### Requirement: <name>` 条目")
+        if not re.search(r"\b(?:SHALL|MUST)\b", txt):
+            errors.append(f"{rel}: 需求正文缺少标准约束关键词 `SHALL` 或 `MUST`")
+        if not re.search(r"^####\s+Scenario:\s+\S+", txt, re.M):
+            errors.append(f"{rel}: 至少需要 1 条 `#### Scenario: <name>` 验收场景")
+        if platform_index_text and rel not in platform_index_text:
+            errors.append(f"docs/specs/platform.md: 活规格总览索引未收录 `{rel}`")
+
+    openspec_bin = _resolve_openspec_bin()
+    if openspec_bin:
+        cmd_all = [openspec_bin, "validate", "--all", "--strict", "--no-interactive"]
+        proc = subprocess.run(
+            cmd_all,
+            cwd=str(root),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=60,
+            check=False,
+        )
+        if proc.returncode != 0:
+            detail = (proc.stdout + "\n" + proc.stderr).strip()
+            tail = " | ".join(ln.strip() for ln in detail.splitlines()[-6:] if ln.strip())
+            errors.append(f"openspec validate --all --strict 失败: {tail or f'exit {proc.returncode}'}")
+
+        archive_dir = openspec_dir / "changes" / "archive"
+        has_archived = archive_dir.is_dir() and any(p.is_dir() for p in archive_dir.iterdir())
+        if has_archived:
+            cmd_arch = [openspec_bin, "validate", "--archived", "--strict", "--no-interactive"]
+            proc_arch = subprocess.run(
+                cmd_arch,
+                cwd=str(root),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=60,
+                check=False,
+            )
+            if proc_arch.returncode != 0:
+                detail = (proc_arch.stdout + "\n" + proc_arch.stderr).strip()
+                tail = " | ".join(ln.strip() for ln in detail.splitlines()[-6:] if ln.strip())
+                errors.append(
+                    f"openspec validate --archived --strict 失败: {tail or f'exit {proc_arch.returncode}'}"
+                )
+
+    return errors
+
+
 def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -831,6 +947,7 @@ def main(argv: list[str] | None = None) -> int:
         ("R4", "ADR Frontmatter 完备", check_r4_adr_frontmatter),
         ("R5", "plugins-manifest.json 跨文件同步", check_r5_plugins_manifest_sync),
         ("R7", "跨模块七大链路不变量巡检", check_r7_chain_governance),
+        ("R8", "OpenSpec 活规格与配置强校验", check_r8_openspec_hygiene),
     )
 
     total_errors = 0

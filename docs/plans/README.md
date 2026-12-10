@@ -1,37 +1,8 @@
-# 微型执行单约定（`docs/plans/`）
+# 历史微型执行单归档（已由 OpenSpec 接管）
 
-面向跨模块变更、数据库迁移、多回合会话或跨人交接任务的轻量化执行账本。**正式行为契约归 `docs/specs/platform.md`，长期架构决策归 `docs/adr/`**，本目录只跟踪一次具体任务的拆解、局部决策与完成判据。
+> **重要变更（2026-12-10）**：本仓库已全面采用成熟的 **OpenSpec（`openspec/`）** 管理需求提案、增量规格与变更归档。**今后所有新增跨模块需求、数据库迁移与多回合变更一律走 `/openspec-propose` → `openspec/changes/<name>/` → `/openspec-archive-change`（归档至 `openspec/changes/archive/`），本目录不再新建执行单。**
 
-## 使用规则
+## 历史留存说明
 
-- **何时建单**：涉及 `≥ 2` 个模块、数据库 Schema 迁移、多回合推进或需跨人交接时建单；单文件小修直接提 PR，不建计划单。
-- **生命周期**：进行中放 `docs/plans/active/<slug>.md`；任务合入后移至 `docs/plans/archive/<YYYY-MM-DD>-<slug>.md`（单文件保持 `≤ 80` 行）。
-- **稳定任务 ID**：拆分项使用 `T1`、`T2`、`T3`… 固定编号，增删或调整顺序时**永不重排已有 ID**，确保提交记录、PR 评论与会话引用始终可追溯。
-
-## 标准模板
-
-```markdown
-# <任务标题>（关联 Issue #<n>）
-
-- 状态：active | done
-- 负责人：<人或 Agent>
-- 目标：<一句话可验收目标>
-- 非目标：<明确本次不做的边界>
-
-## 任务拆解（稳定 ID，永不重排）
-
-| ID | 任务 | 状态 | 负责模块 / 交付物 |
-| --- | --- | --- | --- |
-| T1 | <具体原子步骤> | TODO / DOING / DONE / BLOCKED | <文件路径或产物> |
-| T2 | <具体原子步骤> | TODO | <文件路径或产物> |
-
-## 局部决策日志
-
-- `YYYY-MM-DD`：<决定内容> — 理由：<权衡依据>
-
-## Done Criteria（完成标准）
-
-- [ ] `python tools/verify.py fast` 0 FAILED（PR 附原始输出）
-- [ ] 相关唯一事实文档与测试同步更新
-- [ ] 已显式声明未验证边界（不以 mock 替代真环境）
-```
+- `docs/plans/archive/`：保留 OpenSpec 接入前已归档的历史执行单，供变更溯源查档（如 `2026-12-06-platform-v3-convergence.md`、`2026-12-06-post-v3-plugin-cleanup-and-stack-verify.md`）。
+- `docs/plans/active/isc-cas-real-integration.md`：保留为 OpenSpec 接入前唯一存量内网真实 ISC-SSO（Apereo CAS 3.0）协议实测情报与剩余真机核销单（`T9–T10`，为 `tools/isc_probe.py` 引用依据）；真机验收核销后一并迁入 `docs/plans/archive/`。

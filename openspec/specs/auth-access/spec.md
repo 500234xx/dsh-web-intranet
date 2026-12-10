@@ -1,0 +1,51 @@
+# Auth & Access Specification
+
+## Purpose
+
+定义「渝电小信」底座的统一身份认证（ISC 三模）、以用户为中心的人员准入与 Excel 批量授权、Golden Profile 秒级冷启与热实例预拉起池，以及内网自签 HTTPS 与国网安全浏览器兼容契约。
+
+## Requirements
+
+### Requirement: ISC Tri-Mode Authentication and Credential Zero-Retention
+The platform SHALL support `oauth2`, `cas_direct`, and `cas_sso` ISC authentication modes without coupling access control to an organization tree, SHALL anchor `username` to `iscAdCode`, and SHALL strip all password-bearing fields at entry without storing user business passwords in database tables, auth state, or logs.
+
+#### Scenario: CAS profile payload contains password digest
+- **WHEN** the Hub receives an ISC authentication callback or profile payload containing `password` or `pwd` keys (case-insensitive)
+- **THEN** the parser recursively removes those keys before persisting profile attributes or forwarding them to the platform service, and anchors the platform username to `iscAdCode`
+
+#### Scenario: Running without ISC organization tree data
+- **WHEN** the deployment operates with zero synced organization tree nodes or under `DSH_ISC_MODE=cas_direct`
+- **THEN** login, platform access authorization, and mounted business scenarios continue to function solely from user-centric permissions
+
+### Requirement: User-Centric Platform Access, Bidirectional Grants, and Excel Import
+The platform SHALL enforce three selectable admission policies (`实名登录自动准入`, `白名单审批准入`, `全员无条件放行`), SHALL enforce Fail-Closed `403` with zero container wakeup for unauthorized accounts at both Hub and Platform layers, and SHALL support bidirectional user/capability grants, `manual_override` protection on edited ISC profiles, Excel dry-run precheck import, and two-step cleanup of non-ISC local test accounts with hard protection for all `platform-admin` accounts and the acting operator.
+
+#### Scenario: Unauthorized user attempts workspace entry
+- **WHEN** a user without platform admission attempts to access `/user/<username>/` or platform APIs
+- **THEN** both Hub and Platform return HTTP `403` and no DSH instance container is spawned
+
+#### Scenario: Excel batch import leaves grant column empty
+- **WHEN** an administrator runs Excel precheck and formal import with an empty capability grant cell for an existing user
+- **THEN** the platform preserves that user's existing grants and only clears grants when explicitly marked as clear
+
+#### Scenario: Cleaning up non-ISC local test accounts
+- **WHEN** an administrator previews and executes cleanup of non-ISC local accounts
+- **THEN** every `platform-admin` account and the current operator account are unconditionally protected from deletion
+
+### Requirement: Golden Profile Fast Cold Start and Hot Instance Pre-warm Pool
+The platform SHALL pre-bake required system plugins and default-enabled general plugins into `/opt/dsh-web/golden-profile` for fast cold starts, SHALL default per-instance limits to configurable `DSH_INSTANCE_MEM_LIMIT=4g` and `DSH_IDLE_TIMEOUT=86400`, and SHALL run a `guardian` pre-warm pool that silently warms ready workspaces for admitted users when host free memory meets `DSH_PREWARM_MIN_FREE_MEM_PCT` up to `DSH_PREWARM_MAX_INSTANCES`.
+
+#### Scenario: Admitted user logs in with pre-warmed instance available
+- **WHEN** host free memory satisfies `DSH_PREWARM_MIN_FREE_MEM_PCT` and `guardian` has pre-warmed the user's instance
+- **THEN** the user lands in a ready workspace without waiting for cold plugin installation
+
+#### Scenario: Cross-filesystem workspace initialization
+- **WHEN** user persistent storage resides on a separate mount or NFS volume from `/opt/dsh-web/golden-profile`
+- **THEN** startup falls back cleanly from hardlink copy to archive copy without creating nested `golden-profile` directories and self-heals incomplete skeleton plugins
+
+### Requirement: Intranet Self-Signed HTTPS and Enterprise Browser Compatibility
+The platform SHALL provide offline self-signed root CA and multi-SAN certificate generation (`deploy/tls/gen-intranet-cert.sh`), root CA download endpoint, forced `lang="zh-CN"` / `notranslate` headers, and `polyfill.js` compatibility (`chrome>=88`) across workbench, Univer, `/ops`, and offline API docs.
+
+#### Scenario: Client uses 32-bit enterprise Chromium 109 over HTTPS
+- **WHEN** an employee accesses the portal via HTTPS with Chromium 109
+- **THEN** all workbench, Univer, `/ops`, and API documentation surfaces render without modern JS syntax errors, browser English translation popups are suppressed, and microphone/`wss://` APIs are unlocked

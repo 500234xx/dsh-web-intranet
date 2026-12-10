@@ -21,19 +21,21 @@
 
 ## 仓内验证与运维命令
 
-- 日常快检门禁（必跑）：`python tools/verify.py fast`（CI 开启 `--strict`）
+- 日常快检门禁（必跑）：`python tools/verify.py fast`（CI 开启 `--strict`，含 `R1–R8` 与 `openspec validate`）
+- OpenSpec 规格强校验：`openspec validate --all --strict --no-interactive`（归档校验证明加 `--archived`）
 - 真实 PostgreSQL 16 迁移演练：`python tools/verify.py pg`
 - 仓内文档防漂移巡检：`python tools/repo-check.py`（加 `--strict` 严检 `.docx` 同步）
 - 冒烟 / 全量 E2E：`python tools/verify.py smoke` / `python tools/verify.py e2e`
 - 起栈与无损数据迁移：`cd deploy && cp .env.example .env && ./dshctl.sh up all`；`./dshctl.sh export` / `import`
 
-## 文档唯一事实索引（各管一摊，不重复抄写）
+## 文档唯一事实索引与双层迭代体系（各管一摊，不重复抄写）
 
-- **词汇表 / 行为规格主页**：`GLOSSARY.md`、`docs/specs/platform.md`（演进规则 `docs/agents/spec.md`）
-- **不可变 ADR 基线 / 架构联动图**：`docs/adr/`（最新定版 `0009`）、`docs/architecture.md`
+- **上游规格与变更管理（OpenSpec）**：`openspec/config.yaml`、`openspec/specs/*/spec.md`（7 大底座能力域唯一活规格）、`openspec/changes/`（进行中增量变更）与 `openspec/changes/archive/`（永久归档）；总览索引与历史修订台账见 `docs/specs/platform.md`（演进规则 `docs/agents/spec.md`）
+- **下游执行与质量保障（Matt Pocock + 链路门禁）**：需求对齐 `grilling` / `domain-modeling` → 提案 `/openspec-propose` → 实现 `/openspec-apply-change` + `tdd` / `diagnosing-bugs` → 审查 `code-review` + `dsh-chain-governance` → 外网测试环境验证 → 归档 `/openspec-archive-change` → GitHub PR/CI/Release（`tools/release.py`）
+- **词汇表 / 不可变 ADR 基线 / 架构联动图**：`GLOSSARY.md`、`docs/adr/`（最新定版 `0009`）、`docs/architecture.md`
 - **上游定制与插件账本**：`docs/agents/customization.md`、`docs/plugins.md`
 - **部署与五子栈集群运维**：`docs/deployment.md`
-- **工程、审查、计划与票据**：`docs/agents/engineering.md`、`docs/agents/review.md`、`docs/plans/README.md`、`docs/agents/issue-tracker.md`、`docs/agents/triage-labels.md`
+- **工程、审查、历史计划与 GitHub 票据**：`docs/agents/engineering.md`、`docs/agents/review.md`、`docs/plans/README.md`、`docs/agents/issue-tracker.md`、`docs/agents/triage-labels.md`
 - **操作 / 快速上手 / 场景接入手册**：`docs/manual.md`、`docs/DSH平台快速上手与常见问答.md`、`docs/scenario-onboarding.md`
 - **本机现场部署实况台账（仅本机留存，`.gitignore` 已屏蔽不上库）**：`.local/deployments/README.md`（记录各实际部署环境的拓扑、端口段、版本、已接服务、已知雷区与待办；凡运维排障或现场变更，优先查阅并同步更新，**严禁记录明文密钥或提交入库**）
 

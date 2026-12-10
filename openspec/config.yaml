@@ -1,0 +1,51 @@
+schema: spec-driven
+
+context: |
+  Language: zh-CN
+  All artifacts must be written in zh-CN.
+  Keep OpenSpec structural headings and SHALL/MUST/WHEN/THEN keywords in English.
+
+  Project: dsh-web-intranet（「渝电小信」内网多用户智能体平台底座）
+  Repository boundary:
+    - 纯平台底座仓库，严禁混入任何垂直业务场景代码、测试或专属文案（督办、审计等业务归各自独立仓库，通过标准 .tgz / /api/open/v1/* / /api/idp/directory 契约挂载）。
+    - 严守 AGENTS.md「6 条底座不变式」与「ADR 0006 已退役黑名单」，重大架构取舍查阅 docs/adr/0001~0009，统一术语查阅 GLOSSARY.md。
+    - 严禁硬编码环境地址/端口/秘钥/模型 ID/组织 ID；所有外部配置与内置资产须在线可配或经环境变量注入；严禁向 Git 写入内网私有 IP、明文密钥或个人本机路径（现场拓扑仅留存 gitignored .local/deployments/）。
+    - 升级零数据破坏护栏：任何涉及 deploy/、数据库迁移、卷名、install.sh 或 migration-tool.py 的变更必须保活存量 .env 随机密钥、26 张核心表、dsh-app-data-* 业务卷及跨机 NFS /data/users。
+    - 严格遵守四级复用优先级与插件防撞车六维规约（P-CHECK-1 ~ P-CHECK-6，见 docs/agents/customization.md）；管理台表单禁止裸多行文本框，长句说明收纳至 ? 帮助气泡，搜索框守护焦点与中文 IME。
+
+  Two-layer AI workflow (OpenSpec upstream + Matt Pocock downstream + GitHub native):
+    - 上游（需求与规格演进）：OpenSpec（openspec/specs/ 为活规格真相源，openspec/changes/<name>/ 为增量变更工作包）。
+    - 下游（执行与质量保障）：按需调用已安装 Matt Pocock 技能（grilling 需求边界追问对齐、domain-modeling 词汇/ADR 校准、codebase-design 深模块设计、tdd 先测后写、diagnosing-bugs 根因排障、code-review 双轴审查、pr 生成 PR 说明）及本仓 dsh-chain-governance 链路巡检。
+    - GitHub 协作与发布闭环：
+      1. 可选以 GitHub Issue（gh issue）立项并在 proposal.md 头部标注 `GitHub Issue: #<n>`（或说明免票原因）。
+      2. 边界不清先用 grilling 对齐，再用 /openspec-propose 生成 proposal/specs/design/tasks。
+      3. 实现阶段遵循 Conventional Commits，提交前必跑 `python tools/verify.py fast --strict`（含 R1–R8 与 openspec validate）及 R7 链路巡检；PR 使用 `.github/pull_request_template.md` 关联 `Closes #<n>` 与 OpenSpec 变更目录。
+      4. 涉及前端/运行栈/网关改动须在外网测试环境实机验证；验证闭环后执行 /openspec-archive-change 合入 openspec/specs/ 并归档至 openspec/changes/archive/，同步更新 CHANGELOG.md。
+      5. 推送 main 由 `.github/workflows/ci.yml` 自动跑严格门禁与 PG16 迁移，`.github/workflows/offline-packages.yml` 按变更路径智能跳过纯文档改动或自动构建受影响离线角色包；正式发版执行 `python tools/release.py <X.Y.Z> --publish` 打 Tag 并发布 GitHub Release。
+
+rules:
+  proposal:
+    - "头部标注 GitHub Issue（如 `#123`；无关联票时写 `N/A（维护者直派）`）及涉及的 `openspec/specs/<domain>` 能力域列表。"
+    - "明确列出目标（In Scope）与非目标（Out of Scope），并确认不越过纯底座边界、不触碰 ADR 0006 已退役黑名单。"
+    - "如涉及数据模型、端口、容器卷或 install.sh/migration-tool.py，必须显式说明存量数据兼容与无损升级方案。"
+  specs:
+    - "增量规格严格使用 OpenSpec 标准结构（`## ADDED/MODIFIED/REMOVED/RENAMED Requirements`、`### Requirement:`、`SHALL`/`MUST`、`#### Scenario:` 与 `- **WHEN**` / `- **THEN**`），确保通过 `openspec validate --all --strict`。"
+    - "严禁在规格正文中写入个人本机路径、内网真实密钥或未加退役说明的已废弃旧口径。"
+    - "使用 GLOSSARY.md 标准中文业务术语，避免自造同义词。"
+  design:
+    - "优先按四级复用原则说明复用既有底座能力或成熟开源方案，避免从 0 造轮子；如涉及上游 @deepseek-ai/dsh 或插件，逐项核对 P-CHECK-1 ~ P-CHECK-6。"
+    - "明确受影响文件路径、接口/Schema 变更、Alembic 迁移回滚路径及 Fail-Loud 错误处理策略。"
+  tasks:
+    - "按垂直切片拆分为可独立测试的原子勾选任务（`- [ ]`），明确对应的单元测试/集成测试文件与需要同步的文档（如 deployment.md / manual.md / CHANGELOG.md）。"
+    - "末尾必须包含验收任务：运行 `python tools/verify.py fast --strict`、执行五维代码洁净度审查并声明未验证边界。"
+
+operations:
+  apply:
+    guidance:
+      - "实现非 trivial 逻辑时优先采用红-绿-重构（TDD）与源头直改，严禁叠加补丁或静默假兜底。"
+      - "涉及品牌/主题、认证热实例、模型三池、语音/会议/资料库/Univer、.tgz 装载、工具箱/服务中心或轨迹只读巡检时，先阅读 `.agents/skills/dsh-chain-governance/SKILL.md` 并跑 `audit_chains.py`。"
+      - "每次完成所有任务后必须运行 `python tools/verify.py fast --strict`（0 FAILED）并在汇报中贴出原始摘要与未验证边界声明。"
+  archive:
+    guidance:
+      - "归档前确认 `openspec validate --all --strict --archived --no-interactive` 与 `python tools/verify.py fast --strict` 全绿，且涉及 UI/运行栈的改动已完成测试环境实机验证（或经维护者显式豁免）。"
+      - "合入主规格后同步更新 `docs/specs/platform.md` 的修订记录行与 `CHANGELOG.md`（如属用户可见变更），并检查 `.github/pull_request_template.md` 追溯链接完整。"

@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 业务场景仓边界说明
+    url: https://github.com/500234xx/dsh-web-intranet/blob/main/AGENTS.md
+    about: 本仓仅承载「渝电小信」纯平台底座；督办、审计等垂直业务需求请提交至对应独立场景仓。

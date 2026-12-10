@@ -1,0 +1,43 @@
+name: 底座需求 / 迭代提案（OpenSpec）
+description: 提交平台底座新功能或结构演进提案，立项后进入 /openspec-propose 规格与任务拆解。
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        > **纯底座边界提醒**：本仓严禁混入垂直业务场景代码与文案（督办/审计等请提交至各自独立场景仓），且严禁复活 ADR 0006 已退役能力。
+  - type: dropdown
+    id: domain
+    attributes:
+      label: 涉及底座能力域（openspec/specs/）
+      options:
+        - auth-access（认证、准入与热实例）
+        - chat-workbench（对话工作台、通用助手与语音/会议）
+        - model-routing（大模型接入、逻辑档位与 System-One 路由）
+        - open-gateway（HTTP 服务、9 项原子能力、Skill/MCP 与 Scalar）
+        - library-office（个人资料库、字库、OFD 与 Univer）
+        - catalog-ops-audit（工具箱、14 款插件、/ops 管理台与只读巡检）
+        - cluster-deploy（端口矩阵、五子栈、部署快照与无损升级）
+        - 跨多个能力域
+    validations:
+      required: true
+  - type: textarea
+    id: goal
+    attributes:
+      label: 目标与预期行为（What & Why）
+      placeholder: 描述希望新增或调整的平台底座行为，以及解决什么问题。
+    validations:
+      required: true
+  - type: textarea
+    id: out_of_scope
+    attributes:
+      label: 明确非目标（Out of Scope）
+      placeholder: 列出本次明确不做的内容，防止范围蔓延。
+  - type: checkboxes
+    id: guardrails
+    attributes:
+      label: 底座护栏核对
+      options:
+        - label: 确认属于纯底座通用能力，不含垂直业务场景逻辑或硬编码地址/密钥
+          required: true
+        - label: 如涉及数据库/端口/卷/install.sh，需满足存量数据零破坏升级护栏

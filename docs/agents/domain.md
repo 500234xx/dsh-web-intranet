@@ -9,5 +9,5 @@
 
 ## 维护纪律
 
-- `GLOSSARY.md` 只写业务与平台概念定义，不堆代码实现细节；实现契约写 `docs/specs/platform.md`。
+- `GLOSSARY.md` 只写业务与平台概念定义，不堆代码实现细节；行为契约归 `openspec/specs/`（总览索引见 `docs/specs/platform.md`）。
 - 新需求与既有 ADR 冲突时，必须显式向维护者指出并在拍板后新增或修订 ADR，禁止在代码里静默推翻。

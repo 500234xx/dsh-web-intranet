@@ -1,0 +1,32 @@
+name: 底座缺陷反馈（Bug）
+description: 反馈平台底座代码、接口、前端交互或集群部署问题，排查后进入 diagnosing-bugs / OpenSpec 修复闭环。
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: env
+    attributes:
+      label: 复现环境
+      options:
+        - 外网测试环境
+        - 内网 5 节点生产集群
+        - 本地开发环境
+        - GitHub Actions CI
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 平台版本号 / Commit SHA
+      placeholder: 例如 v1.1.1 或 993c5a5
+  - type: textarea
+    id: repro
+    attributes:
+      label: 复现步骤与预期 vs 实际现象
+      placeholder: 1. 打开 ...\n2. 操作 ...\n3. 预期 ...\n4. 实际报错 / 现象 ...
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 脱敏日志 / 部署快照摘录（严禁粘贴明文密钥或员工隐私）
+      placeholder: 可粘贴脱敏后的日志片段或 `./dshctl.sh snapshot` 摘要。

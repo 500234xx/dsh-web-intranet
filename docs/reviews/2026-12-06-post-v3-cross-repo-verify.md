@@ -6,7 +6,7 @@
   - 督办仓 `../dsh-supervision`（基线 `origin/main = 49173c5`，`v2.2.0`）
   - 审计仓 `../dsh-audit-plugin`（基线 `origin/main = 67ab1d8`，`v0.7.0`）
 - **关联执行单**：
-  - [post-v3-plugin-cleanup-and-stack-verify.md](../plans/active/post-v3-plugin-cleanup-and-stack-verify.md)
+  - [2026-12-06-post-v3-plugin-cleanup-and-stack-verify.md](../plans/archive/2026-12-06-post-v3-plugin-cleanup-and-stack-verify.md)
   - `../dsh-supervision/docs/plans/active/v2.2.0-ci-manual-and-verify.md`
   - `../dsh-audit-plugin/docs/plans/active/v0.7.0-manual-sync-and-verify.md`
 

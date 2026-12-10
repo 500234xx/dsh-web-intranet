@@ -356,3 +356,54 @@ def test_downstream_scenario_idp_directory_and_tgz_app_contract(tmp_path: Path, 
         assert client.post("/api/admin/catalog", headers=adm_h, content=bad_tgz).status_code == 400
     finally:
         engine.dispose()
+
+
+def test_openspec_r8_hygiene_and_r3_spec_guardrails(tmp_path: Path, monkeypatch):
+    """契约 4：OpenSpec 活规格（R8）与退役词扫描（R3）正例全绿且定向变异精准拦截。"""
+    spec = importlib.util.spec_from_file_location("repo_check_openspec_mod", REPO_ROOT / "tools" / "repo-check.py")
+    assert spec and spec.loader
+    repo_check = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(repo_check)
+
+    # 1) 真实仓库正例（含 7 个底座子域活规格与 openspec/config.yaml）
+    assert repo_check.check_r8_openspec_hygiene(REPO_ROOT) == []
+    assert repo_check.check_r3_retired_tokens(REPO_ROOT) == []
+    spec_dirs = sorted(p.parent.name for p in (REPO_ROOT / "openspec" / "specs").glob("*/spec.md"))
+    assert spec_dirs == [
+        "auth-access",
+        "catalog-ops-audit",
+        "chat-workbench",
+        "cluster-deploy",
+        "library-office",
+        "model-routing",
+        "open-gateway",
+    ]
+
+    # 2) 隔离固件定向变异：不依赖外部 CLI 也能拦截缺失配置、缺结构与漏索引
+    monkeypatch.setattr(repo_check, "_resolve_openspec_bin", lambda: None)
+
+    empty_root = tmp_path / "empty"
+    empty_root.mkdir()
+    assert any("config.yaml" in e for e in repo_check.check_r8_openspec_hygiene(empty_root))
+
+    bad_root = tmp_path / "bad"
+    (bad_root / "openspec" / "specs" / "demo-cap").mkdir(parents=True)
+    (bad_root / "docs" / "specs").mkdir(parents=True)
+    (bad_root / "openspec" / "config.yaml").write_text("schema: spec-driven\n", encoding="utf-8")
+    (bad_root / "docs" / "specs" / "platform.md").write_text("# 索引\n", encoding="utf-8")
+    (bad_root / "openspec" / "specs" / "demo-cap" / "spec.md").write_text(
+        "# Demo\n\n## Purpose\nDemo.\n\n## Requirements\n\n### Requirement: Bad\nNo keyword and /api/me/vault leak.\n",
+        encoding="utf-8",
+    )
+    errs_r8 = repo_check.check_r8_openspec_hygiene(bad_root)
+    assert any("SHALL" in e for e in errs_r8), errs_r8
+    assert any("Scenario" in e for e in errs_r8), errs_r8
+    assert any("未收录" in e for e in errs_r8), errs_r8
+
+    # R3 同步拦截 openspec/specs/*/spec.md 中的退役旧口径
+    for rel in repo_check.LIVE_DOCS:
+        p = bad_root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("# Clean\n", encoding="utf-8")
+    errs_r3 = repo_check.check_r3_retired_tokens(bad_root)
+    assert any("demo-cap/spec.md" in e and "/api/me/vault" in e for e in errs_r3), errs_r3
