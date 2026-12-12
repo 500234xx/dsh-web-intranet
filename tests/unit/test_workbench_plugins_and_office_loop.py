@@ -4192,6 +4192,101 @@ console.log(JSON.stringify({{ e1, e2 }}));
     assert '["iptables", "-w", "5", "-A", "DSH_EGRESS_WL"' in start_sh
 
 
+def test_dsh_ppt_patch_allows_https_reverse_proxy_and_blocks_cross_origin(tmp_path):
+    """dsh-ppt 补丁须剥离公网更新检查并兼容 HTTPS 反向代理（TLS 终结 -> 内部 HTTP），同时保留跨源与协议降级硬拦截。"""
+    cb_mod = _load_script_module("community_bundles_ppt_test", "deploy/instance/community-bundles.py")
+    pkg_dir = tmp_path / "dsh-ppt"
+    lib_dir = pkg_dir / "lib"
+    lib_dir.mkdir(parents=True)
+    (pkg_dir / "package.json").write_text('{"name":"dsh-ppt"}', encoding="utf-8")
+    (lib_dir / "index.js").write_text(
+        "import { registerUpdates } from '@stardustlc/dsh-updates';\nregisterUpdates();\n",
+        encoding="utf-8",
+    )
+    (lib_dir / "client.js").write_text(
+        "function __stardustUpdatesJoin(host, React, require, participant) { return 1; }\n"
+        "function f(){ return React.createElement(__StardustPluginUpdatesFooter, { key: 'plugin-updates', React, name }); }\n",
+        encoding="utf-8",
+    )
+    (lib_dir / "workbench.js").write_text(
+        """function fail(status, msg) { return { status, msg }; }
+export function originVerdict(request) {
+    const site = request.headers.get('sec-fetch-site'), origin = request.headers.get('origin'), desktop = origin === 'dsh-app://app';
+    if (site && !['same-origin', 'none'].includes(site) && !desktop)
+        return fail(403, '拒绝跨站操作');
+    if (origin && !desktop) {
+        try {
+            const source = new URL(origin), target = new URL(request.url);
+            if (!['http:', 'https:'].includes(source.protocol) || source.protocol !== target.protocol || source.host !== (request.headers.get('host') || target.host)) {
+                return fail(403, '拒绝跨源操作');
+            }
+        }
+        catch {
+            return fail(403, '无效来源');
+        }
+    }
+}
+""",
+        encoding="utf-8",
+    )
+
+    cb_mod.patch_plugin_jupyterhub_subpath(pkg_dir, "dsh-ppt")
+
+    assert "@stardustlc/dsh-updates" not in (lib_dir / "index.js").read_text("utf-8")
+    assert "return null; /* intranet-offline */" in (lib_dir / "client.js").read_text("utf-8")
+
+    wb_url = (lib_dir / "workbench.js").as_uri()
+    proc = subprocess.run(
+        [
+            "node",
+            "--input-type=module",
+            "-e",
+            f"""
+import {{ originVerdict }} from {json.dumps(wb_url)};
+const mkReq = (url, hdrs) => ({{ url, headers: new Headers(hdrs) }});
+process.env.DSH_PUBLIC_ORIGIN = 'https://dsh.500234.cn';
+const r1 = originVerdict(mkReq('http://127.0.0.1:8889/api/dsh-ppt/workbench', {{
+  origin: 'https://dsh.500234.cn',
+  'sec-fetch-site': 'same-origin',
+  host: 'dsh.500234.cn',
+  'x-forwarded-proto': 'https',
+}}));
+const r2 = originVerdict(mkReq('http://127.0.0.1:8889/api/dsh-ppt/workbench', {{
+  origin: 'https://dsh.500234.cn',
+  'sec-fetch-site': 'same-origin',
+  host: '127.0.0.1:8889',
+}}));
+const r3 = originVerdict(mkReq('http://127.0.0.1:8889/api/dsh-ppt/workbench', {{
+  origin: 'http://dsh.500234.cn',
+  'sec-fetch-site': 'same-origin',
+  host: 'dsh.500234.cn',
+}}));
+const r4 = originVerdict(mkReq('http://127.0.0.1:8889/api/dsh-ppt/workbench', {{
+  origin: 'https://evil.example.com',
+  'sec-fetch-site': 'same-origin',
+  host: 'dsh.500234.cn',
+}}));
+const r5 = originVerdict(mkReq('http://127.0.0.1:8889/api/dsh-ppt/workbench', {{
+  origin: 'https://dsh.500234.cn',
+  'sec-fetch-site': 'cross-site',
+  host: 'dsh.500234.cn',
+}}));
+console.log(JSON.stringify({{ r1: r1 || null, r2: r2 || null, r3, r4, r5 }}));
+""",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    res = json.loads(proc.stdout.strip().splitlines()[-1])
+    assert res["r1"] is None, f"HTTPS proxy with x-forwarded-proto should pass: {res['r1']}"
+    assert res["r2"] is None, f"HTTPS proxy with DSH_PUBLIC_ORIGIN should pass: {res['r2']}"
+    assert res["r3"]["status"] == 403, f"HTTP downgrade must stay blocked: {res['r3']}"
+    assert res["r4"]["status"] == 403, f"Cross-origin host must stay blocked: {res['r4']}"
+    assert res["r5"]["status"] == 403, f"Cross-site sec-fetch-site must stay blocked: {res['r5']}"
+
+
+
 
 
 

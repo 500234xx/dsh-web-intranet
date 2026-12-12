@@ -4276,8 +4276,11 @@ def _patch_dsh_mask(pkg_dir: Path) -> None:
 
 
 def _patch_dsh_ppt(pkg_dir: Path) -> None:
-    """保留 dsh-ppt 完整左侧栏可视化「演示文稿」工作台与 13 个按需懒激活 ppt_* 工具，
-    仅精准剥离对 @stardustlc/dsh-updates 的公网版本巡检依赖与前端更新页脚，确保 100% 纯离线。
+    """保留 dsh-ppt 完整左侧栏可视化「演示文稿」工作台与 13 个按需懒激活 ppt_* 工具：
+    1. 精准剥离对 @stardustlc/dsh-updates 的公网版本巡检依赖与前端更新页脚，确保 100% 纯离线；
+    2. 兼容 JupyterHub / HTTPS 反向代理（TLS 终结后容器内 DSH 为 http://127.0.0.1），
+       在保留 sec-fetch-site 与跨源/协议降级硬拦截前提下，识别 X-Forwarded-Proto /
+       X-Forwarded-Host / DSH_PUBLIC_ORIGIN / DSH_TRUSTED_HOSTS，消除工作台 403「拒绝跨源操作」。
     """
 
     def _patch_ppt_host(src: str) -> str:
@@ -4286,6 +4289,34 @@ def _patch_dsh_ppt(pkg_dir: Path) -> None:
             "const registerUpdates = () => {}; /* intranet-offline: disabled public update check */",
             src,
         )
+
+    def _patch_ppt_workbench(src: str) -> str:
+        old_cond = (
+            "if (!['http:', 'https:'].includes(source.protocol) || "
+            "source.protocol !== target.protocol || "
+            "source.host !== (request.headers.get('host') || target.host)) {"
+        )
+        if old_cond not in src:
+            return src
+        new_block = (
+            "const __fwdProto = (request.headers.get('x-forwarded-proto') || '').split(',')[0].trim().toLowerCase();\n"
+            "            let __pubProto = '', __pubHost = '';\n"
+            "            const __pubOrigin = String((typeof process !== 'undefined' && process.env && process.env.DSH_PUBLIC_ORIGIN) || '').trim();\n"
+            "            if (__pubOrigin) { try { const __pu = new URL(__pubOrigin); __pubProto = __pu.protocol; __pubHost = __pu.host.toLowerCase(); } catch {} }\n"
+            "            const __outerProto = (__fwdProto ? (__fwdProto.endsWith(':') ? __fwdProto : __fwdProto + ':') : '') || __pubProto || target.protocol;\n"
+            "            const __protoOk = source.protocol === __outerProto || (site === 'same-origin' && source.protocol === 'https:' && __outerProto === 'http:');\n"
+            "            const __rawHosts = [\n"
+            "                ...(request.headers.get('x-forwarded-host') || '').split(','),\n"
+            "                ...(request.headers.get('host') || '').split(','),\n"
+            "                target.host,\n"
+            "                __pubHost,\n"
+            "                ...String((typeof process !== 'undefined' && process.env && process.env.DSH_TRUSTED_HOSTS) || '').split(','),\n"
+            "            ].map((s) => String(s || '').trim().toLowerCase()).filter(Boolean);\n"
+            "            const __hostNames = new Set(__rawHosts.map((h) => { try { return new URL('http://' + h).hostname.toLowerCase(); } catch { return h.split(':')[0]; } }).filter(Boolean));\n"
+            "            const __hostOk = __rawHosts.includes(source.host.toLowerCase()) || (!!source.hostname && __hostNames.has(source.hostname.toLowerCase()));\n"
+            "            if (!['http:', 'https:'].includes(source.protocol) || !__protoOk || !__hostOk) {"
+        )
+        return src.replace(old_cond, new_block, 1)
 
     def _patch_ppt_client(src: str) -> str:
         out = src.replace(
@@ -4299,6 +4330,7 @@ def _patch_dsh_ppt(pkg_dir: Path) -> None:
         return out
 
     _patch_text_file(pkg_dir / "lib" / "index.js", _patch_ppt_host)
+    _patch_text_file(pkg_dir / "lib" / "workbench.js", _patch_ppt_workbench)
     _patch_text_file(pkg_dir / "lib" / "client.js", _patch_ppt_client)
 
 
