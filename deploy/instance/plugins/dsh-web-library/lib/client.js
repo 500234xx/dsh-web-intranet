@@ -470,7 +470,7 @@ async function renderOfficeBufferPages(bytes, {
 
 // deploy/instance/ui-kit/src/utils.js
 var STYLE_EL_ID = "qingheng-ds-styles";
-var QINGHENG_STYLE_VERSION = "13";
+var QINGHENG_STYLE_VERSION = "14";
 var hostThemeObserverInstalled = false;
 function parseBgLuminance(rawBg) {
   const s = String(rawBg || "").trim();

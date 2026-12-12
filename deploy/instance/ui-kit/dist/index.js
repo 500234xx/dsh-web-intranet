@@ -453,7 +453,7 @@ function resolveProductName(preferred = "") {
   return DEFAULT_PRODUCT_NAME;
 }
 var STYLE_EL_ID = "qingheng-ds-styles";
-var QINGHENG_STYLE_VERSION = "13";
+var QINGHENG_STYLE_VERSION = "14";
 var hostThemeObserverInstalled = false;
 function parseBgLuminance(rawBg) {
   const s = String(rawBg || "").trim();

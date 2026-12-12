@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 import importlib.util
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import types
@@ -226,6 +227,9 @@ console.log('SORT_OK');
     uikit_css = (REPO_ROOT / "deploy/instance/ui-kit/src/components.css").read_text("utf-8")
     assert ".q-scrim--modal {\n  z-index: 1249;" in uikit_css
     assert ".q-modal-wrap {\n" in uikit_css and "z-index: 1250;" in uikit_css
+    uikit_utils = (REPO_ROOT / "deploy/instance/ui-kit/src/utils.js").read_text("utf-8")
+    ver_m = re.search(r"QINGHENG_STYLE_VERSION\s*=\s*'(\d+)'", uikit_utils)
+    assert ver_m and int(ver_m.group(1)) >= 14, "修改青衡基础弹窗层级后必须递增 QINGHENG_STYLE_VERSION 以覆盖旧版业务应用包样式"
 
 
 def test_schedule_wake_plan_store_and_activity_snapshot(tmp_path: Path):
