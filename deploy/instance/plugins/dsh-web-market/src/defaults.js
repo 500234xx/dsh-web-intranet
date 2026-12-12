@@ -34,9 +34,9 @@ export const DEFAULT_PRESETS = [
     title: '公文与材料助手',
     avatar: '文',
     avatarChar: '文',
-    roleTitle: '公文起草、汇报材料、国标排版、去 AI 味、合稿与翻译',
+    roleTitle: '公文起草、汇报材料、国标排版、去 AI 味与合稿',
     description:
-      '专注公文通知与汇报材料起草、GB/T 9704 国标排版审校与红字修订留痕、去 AI 味逻辑体检、多部门分稿一键合册及专业术语翻译。',
+      '专注公文通知与汇报材料起草、GB/T 9704 国标排版审校与红字修订留痕、去 AI 味逻辑体检及多部门分稿一键合册。',
     starterPrompts: [
       '帮我起草一份工作推进情况汇报材料，并生成标准排版 Word',
       '把下面几段零散素材整合润色成去 AI 味、条理清晰的正式通知',
@@ -52,17 +52,17 @@ export const DEFAULT_PRESETS = [
   {
     presetId: 'slides',
     item: 'preset-slides',
-    title: 'PPT 与导图助手',
+    title: 'PPT 助手',
     avatar: '演',
     avatarChar: '演',
-    roleTitle: 'PPT 汇报策划美化、离线放映、思维导图与图转台账',
+    roleTitle: 'PPT 汇报策划、导入改稿美化、离线放映与统计插图',
     description:
-      '专注工作汇报 PPT 策划生成、既有演示文稿导入改稿与美化、离线 HTML 放映、高清统计插图配图，以及思维导图编辑与一键转 Excel 推进台账。',
+      '专注工作汇报 PPT 策划生成、既有演示文稿导入改稿与美化、离线 HTML 放映及 300 DPI 高清中文统计插图配图。',
     starterPrompts: [
       '根据我提供的提纲，生成一套结构清晰、可编辑的 16:9 工作汇报 PPT',
       '帮我美化并重构这份已有 PPT，提炼每页核心结论并配统计图表',
-      '把这份方案梳理成可编辑思维导图，再一键转成 Excel 推进台账',
       '基于资料库里的总结材料，先给出一套 10 页汇报 PPT 分镜大纲',
+      '把这份数据汇报重点拆成逐页观点与配套中文统计图',
     ],
     skills: ['skill-platform-help', 'skill-sgcc-pptx', 'skill-chart-report'],
     mcps: ['platform', 'mcp-time'],
@@ -90,33 +90,6 @@ export const DEFAULT_PRESETS = [
     playwright: false,
     source: 'builtin',
     order: 30,
-  },
-  {
-    presetId: 'office-ops',
-    item: 'preset-office-ops',
-    title: '办公事务助手',
-    avatar: '办',
-    avatarChar: '办',
-    roleTitle: '会议纪要成稿、内网邮件收发归档、待办清单与跨系统查办',
-    description:
-      '专注会议录音转写清洗与国标 Word 纪要成稿、内网邮箱纯 API 收发查档、个人待办清单跟踪导出及国网统一认证免密跨系统查办。',
-    starterPrompts: [
-      '查一下我最近收到的未读内网邮件，按紧急程度汇总要点和待办',
-      '把这段会议录音转写稿清洗整理成标准 GB/T 9704 格式 Word 会议纪要',
-      '帮我把今天讨论确认的行动项记入个人待办清单并导出 Excel 跟踪表',
-      '起草一封催促各部门按期报送材料的得体工作邮件，确认后再发送',
-    ],
-    skills: [
-      'skill-platform-help',
-      'skill-audio-minutes',
-      'sgcc-intranet-mail',
-      'skill-sgcc-isc-jump',
-      'skill-sgcc-word',
-    ],
-    mcps: ['platform', 'mcp-time'],
-    playwright: false,
-    source: 'builtin',
-    order: 40,
   },
 ];
 
@@ -267,7 +240,6 @@ const PRESET_WORKBENCH_PLUGINS = {
     ['gongwen-skill', '国标纠错留痕'],
     ['@deepwhale-cn/dsh-doc-merge', '多稿合册'],
     ['dsh-kill-ai-slop', '去 AI 味质检'],
-    ['dsh-plugin-translation', '专业翻译'],
   ],
   slides: [
     ['dsh-ppt', 'PPT 演示工作台'],
@@ -275,7 +247,6 @@ const PRESET_WORKBENCH_PLUGINS = {
     ['dsh-xmind-excel', '导图转台账'],
   ],
   data: [['dsh-genui', '交互看板']],
-  'office-ops': [['dsh-todo-checklist', '待办清单']],
 };
 
 export function resolvePresetToolBadges(

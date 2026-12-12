@@ -138,6 +138,7 @@ const platformManaged = [
   "product-analytics",           // 产品埋点（真实条目 id；不要写成 client-product-analytics）
   // 固定保留的核心与原生文档预览文件树能力（严禁加入下方禁用列表）：
   //   - api-remotes / remote-access：web 客户端 remote.* 服务桥提供者，禁了整个 UI 起不来；
+  //   - ui-schedule：原生「定时任务」管理界面与工具，联动平台休眠按时唤醒、执行完成自动关闭闭环；
   //   - ui-sidebar-documentpreview + ui-sidebar-files：官方内置轻量预览（.pdf/.md/.txt/图片/代码）与右侧文件树，
   //     办公文档实时在线编辑（.xlsx/.csv/.tsv/.docx/.univer）及高保真逐页预览（.pptx/.doc/.xls/.ppt/.ofd）由 dsh-univer-office 接管。
   // 以下条目只存在于桌面 profile，web 树里没有，禁用是空操作，
@@ -159,7 +160,6 @@ const platformManaged = [
   "ui-agent-preset",             // 原生开发者预设页与芯片 → dsh-web-market 三幕式「数字员工」顶替
   "preset-ptc",                  // 隐藏上游开发者向 PTC/Minimal 技术预设；preset-cordis 保留供按需启用「DSH 扩展开发助手」
   "preset-minimal",
-  "ui-schedule",                 // 侧栏「自动化任务」入口 → 严守左侧一级导航仅保留「对话 / 资料库 / 工具箱 / 已授权业务应用」
   "ui-model-selection",          // 员工端对用户隐藏底层模型下拉菜单，由操控条「极速 | 思考」双态胶囊接管
   "ui-permission",               // 权限模式选择器（仅可查看/工作区内修改/完全权限）→ 单一受控工作空间下固定默认工作区内修改，无需向业务用户暴露底层沙箱开关
   "ui-settings-session-log",     // 公网 Session Log 上传开关 → 内网无用

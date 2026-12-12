@@ -173,6 +173,8 @@ ACTIONS = {
     "collab_kb_settings_update",
     "library_index_trigger",
     "library_index_scan",
+    "schedule_instance_wake",
+    "schedule_instance_autostop",
 }
 
 # 实例令牌只能记自己的动作。账号、权限、上下架由 hub 的服务令牌记。
@@ -211,6 +213,8 @@ SERVICE_ACTIONS = {
     "egress_blocked",
     "isc_jit_upsert",
     "admin_inspect_instance",
+    "schedule_instance_wake",
+    "schedule_instance_autostop",
 }
 
 _DENY = {

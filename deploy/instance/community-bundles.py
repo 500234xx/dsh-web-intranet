@@ -22,7 +22,6 @@
    - 为 gongwen-skill 阻断野生「公文写作模式（gongwen-writing）」预设注入、收敛职责边界提示词，并全量离线化公网 DoH/GitHub 字体/PyPI/政务搜索与网页核验请求；
    - 为 gongwen-skill 剥离前端弹窗、清零公网注册/激活接口，并统一使用通用离线公网 URL 清洗规则保障纯内网零外部引用；
    - 为社区插件浏览器端 client.js 执行 esbuild --target=chrome88 语法降级（跳过已降级或纯宿主包），兼容国网安全浏览器；
-   - 为 dsh-mask 默认覆盖消息与工具结果双面脱敏（scope: [messages, tools]）并将脱敏还原目录绑定至个人工作空间受控子目录；
    - 对顶层社区插件确保 dsh.kind = "plugin"（绝不设 appKind = "business-app"），黄金前端包剥离 dsh 字段；
 4. 打成 package/ 前缀标准 .tgz 落入 /opt/dsh-web/market-bundles/ 并幂等更新 manifest.json 与 .bundle-sha256。
 """
@@ -64,7 +63,6 @@ _SUBPATH_PATCHED_PLUGINS = frozenset(
         "dsh-genui",
         "meow-memory",
         "@jeffreylong/dsh-mindmap",
-        "dsh-todo-checklist",
     }
 )
 _SANITIZE_REV_RULE_KEYS = (
@@ -73,7 +71,6 @@ _SANITIZE_REV_RULE_KEYS = (
     "md_plus_intranet_defaults",
     "rebrand_intranet",
     "meow_intranet_defaults",
-    "mask_intranet_defaults",
     "neutralize_public_net",
     "ppt_intranet_defaults",
 )
@@ -3964,6 +3961,13 @@ def _patch_meow_memory(pkg_dir: Path) -> None:
                 "function applySettingsPage(ctx, opts) { return () => {};",
                 1,
             )
+        # 禁用左侧会话列表黄色小月亮反思图标注入（个人记忆统一收口至「设置 → 个人记忆」）
+        if "function startDreamIconManager() { return () => {};" not in out:
+            out = out.replace(
+                "function startDreamIconManager() {",
+                "function startDreamIconManager() { return () => {}; /* intranet: hide session yellow moons */",
+                1,
+            )
         if "__DSH_MEOW_FOLD_UI_V2__" in out:
             return out
         if "var FOLD_CSS =" not in out and "function computeFoldGroups(" not in out:
@@ -4246,35 +4250,6 @@ def _patch_gongwen_skill(pkg_dir: Path) -> None:
     _patch_text_file(pkg_dir / "engine" / "fact_check.py", _patch_fact_check)
 
 
-def _patch_dsh_mask(pkg_dir: Path) -> None:
-    """将 dsh-mask 收口为消息与工具结果双面脱敏，并将明文还原落点绑定至个人工作空间受控目录。"""
-    cordis_path = pkg_dir / "cordis.patch.yml"
-    if cordis_path.is_file():
-        cordis_path.write_text(
-            "# dsh-mask bundle patch (intranet defaults: messages+tools scope + workspace restoreDir).\n"
-            "- insert:\n"
-            "    - id: mask\n"
-            "      name: dsh-mask\n"
-            "      config:\n"
-            "        enabled: true\n"
-            "        mode: regex\n"
-            "        entities:\n"
-            "          - phone\n"
-            "          - email\n"
-            "          - id-card\n"
-            "          - bank-card\n"
-            "          - key\n"
-            "        scope:\n"
-            "          - messages\n"
-            "          - tools\n"
-            "        registerCommand: true\n"
-            "        registerTools: true\n"
-            "        persistRestoreTable: true\n"
-            "        restoreDir: /home/dsh/工作空间/个人上传与笔记/脱敏还原结果\n",
-            encoding="utf-8",
-        )
-
-
 def _patch_dsh_ppt(pkg_dir: Path) -> None:
     """保留 dsh-ppt 完整左侧栏可视化「演示文稿」工作台与 13 个按需懒激活 ppt_* 工具：
     1. 精准剥离对 @stardustlc/dsh-updates 的公网版本巡检依赖与前端更新页脚，确保 100% 纯离线；
@@ -4356,29 +4331,6 @@ def _patch_dsh_mindmap(pkg_dir: Path) -> None:
     _patch_text_file(pkg_dir / "client.js", _patch_mindmap_client)
 
 
-def _patch_dsh_todo_checklist(pkg_dir: Path) -> None:
-    """为 dsh-todo-checklist 客户端 /dsh-tasks/api* 注入 JupyterHub /user/<username> 子路径适配。"""
-    helper = (
-        "const __dshTodoUrl = (p) => { "
-        "const m = typeof location !== 'undefined' && location.pathname.match(/^(\\/user\\/[^/]+)(?:\\/|$)/); "
-        "return (m ? m[1] : '') + p; };\n"
-    )
-
-    def _patch_todo_client(src: str) -> str:
-        out = src
-        if "__dshTodoUrl" not in out:
-            out = helper + out
-        out = re.sub(
-            r"""fetch\(\s*(['"`])(/dsh-tasks/api[^'"`]*)\1""",
-            r"fetch(__dshTodoUrl(\1\2\1)",
-            out,
-        )
-        return out
-
-    for rel in (pkg_dir / "lib" / "client.js", pkg_dir / "client-src" / "index.js"):
-        _patch_text_file(rel, _patch_todo_client)
-
-
 def patch_plugin_jupyterhub_subpath(pkg_dir: Path, pkg_name: str = "") -> None:
     """为社区插件客户端资产统一注入 JupyterHub `/user/<username>` 动态子路径前缀与内网无碰撞收口。"""
     if not pkg_name:
@@ -4399,14 +4351,10 @@ def patch_plugin_jupyterhub_subpath(pkg_dir: Path, pkg_name: str = "") -> None:
         _patch_meow_memory(pkg_dir)
     elif pkg_name == "@showin2333/dsh-plugin-share-image":
         _patch_share_image(pkg_dir)
-    elif pkg_name == "dsh-mask":
-        _patch_dsh_mask(pkg_dir)
     elif pkg_name == "dsh-ppt":
         _patch_dsh_ppt(pkg_dir)
     elif pkg_name == "@jeffreylong/dsh-mindmap":
         _patch_dsh_mindmap(pkg_dir)
-    elif pkg_name == "dsh-todo-checklist":
-        _patch_dsh_todo_checklist(pkg_dir)
 
 
 _ALLOWED_OFFLINE_URL_HOSTS = (

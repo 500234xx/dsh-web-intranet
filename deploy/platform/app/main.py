@@ -66,6 +66,7 @@ from app.foundation_http import (
 from app.help_kb import register_help_routes
 from app.mirrors import register_mirrors_routes
 from app.collab import CollabStore, LibraryShareStore, register_collab_routes
+from app.schedule_wake import ScheduleWakeStore, compute_schedule_plan
 from app.library import (
     LIBRARY_MCP_TOOLS,
     LibraryStore,
@@ -363,6 +364,7 @@ service_store = ServiceStore(engine)
 user_status_store = UserStatusStore(engine)
 access_store = PlatformAccessStore(engine, is_admin_fn=lambda u: _is_admin(u))
 keep_alive_store = KeepAliveStore(engine)
+schedule_wake_store = ScheduleWakeStore(engine)
 automation_key_store = AutomationKeyStore(engine)
 open_capability_registry = OpenCapabilityRegistry(engine)
 catalog_store = CatalogStore(engine)
@@ -2409,12 +2411,246 @@ def _require_hub_service_token(request: Request) -> JSONResponse | None:
     return None
 
 
-def api_internal_keep_alive(request: Request):
-    """供 Hub idle-culler 内部读取当前生效的常驻保活用户名单（仅服务令牌可调）。"""
+def _build_spawn_profile_payload(username: str) -> dict:
+    """汇总工作台启动加载页所需的实时身份、组织岗位与当前生效能力列表（零硬编码）。"""
+    uname = str(username or "").strip()
+    pub = build_public_config_payload(engine)
+    prof = _user_profile(uname)
+    display_name = str(prof.get("display_name") or "").strip() or uname
+    raw_org = str(prof.get("dept") or prof.get("company_name") or "").strip()
+    org_name = re.sub(r"\s*/\s*", " / ", raw_org) if raw_org else "未配置组织"
+    pos = str(prof.get("position") or "").strip()
+    duty = str(prof.get("duty") or "").strip()
+    if pos and duty and duty not in pos:
+        role_label = f"{pos} · {duty}"
+    else:
+        role_label = pos or duty or ("平台管理员" if _is_admin(uname) else "员工账号")
+
+    presets: list[str] = []
+    apps: list[str] = []
+    skills: list[str] = []
+    plugins: list[str] = []
+    mcps: list[str] = []
+    seen_presets: set[str] = set()
+    seen_apps: set[str] = set()
+    seen_skills: set[str] = set()
+    seen_plugins: set[str] = set()
+    seen_mcps: set[str] = set()
+
+    def _add_unique(bucket: list[str], seen: set[str], raw_title: str) -> None:
+        t = str(raw_title or "").strip()
+        if t and t not in seen:
+            seen.add(t)
+            bucket.append(t)
+
+    try:
+        items = catalog_store.list_authorized_for_user(uname, include_apps=True)
+    except Exception:
+        items = []
+
+    def _preset_sort_key(row: dict):
+        spec = row.get("spec") if isinstance(row.get("spec"), dict) else {}
+        if row.get("item") == "preset-standard" or spec.get("systemAgent"):
+            tier = 0
+        elif row.get("source") == "builtin":
+            tier = 1
+        elif row.get("category") == "app":
+            tier = 2
+        else:
+            tier = 3
+        return (tier, int(spec.get("order") or 50), str(row.get("title") or row.get("item") or ""))
+
+    enabled_presets = [
+        r for r in items
+        if r and r.get("enabled") and (r.get("category") == "preset" or r.get("kind") == "preset")
+    ]
+    enabled_presets.sort(key=_preset_sort_key)
+    for r in enabled_presets:
+        _add_unique(presets, seen_presets, r.get("title") or r.get("item") or "")
+
+    for r in items:
+        if not r or not r.get("enabled"):
+            continue
+        cat = str(r.get("category") or "").strip()
+        title = str(r.get("title") or r.get("item") or "").strip()
+        if cat == "app":
+            _add_unique(apps, seen_apps, title)
+            spec = r.get("spec") if isinstance(r.get("spec"), dict) else {}
+            if isinstance(spec.get("digital_employee"), dict) and spec["digital_employee"].get("title"):
+                _add_unique(presets, seen_presets, spec["digital_employee"]["title"])
+        elif cat == "skill":
+            _add_unique(skills, seen_skills, title)
+        elif cat == "plugin":
+            _add_unique(plugins, seen_plugins, title)
+        elif cat == "mcp":
+            _add_unique(mcps, seen_mcps, title)
+
+    try:
+        for w in catalog_store.list_workshop_items(username=uname):
+            if not w or not w.get("enabled", True):
+                continue
+            wkind = str(w.get("kind") or "").strip()
+            wtitle = str(w.get("title") or w.get("slug") or "").strip()
+            if wkind == "preset":
+                _add_unique(presets, seen_presets, wtitle)
+            elif wkind == "skill":
+                _add_unique(skills, seen_skills, wtitle)
+            elif wkind == "mcp":
+                _add_unique(mcps, seen_mcps, wtitle)
+    except Exception:
+        pass
+
+    return {
+        "ok": True,
+        "product_name": pub["product_name"],
+        "login_notice": pub.get("login_notice") or "",
+        "username": uname,
+        "display_name": display_name,
+        "org_name": org_name,
+        "role_label": role_label,
+        "presets": presets,
+        "apps": apps,
+        "skills": skills,
+        "plugins": plugins,
+        "mcps": mcps,
+    }
+
+
+def api_me_spawn_profile(request: Request):
+    """认证用户本人查询实例启动页实时身份与能力清单。"""
+    name, source = _identify(request)
+    if not name or source not in ("browser", "instance"):
+        return JSONResponse({"error": "login required"}, status_code=401)
+    if _is_instance_account_disabled(name):
+        return JSONResponse({"error": "account disabled"}, status_code=401)
+    if not access_store.is_platform_access_allowed(name):
+        return JSONResponse({"error": "forbidden"}, status_code=403)
+    return _build_spawn_profile_payload(name)
+
+
+def api_internal_spawn_profile(username: str, request: Request):
+    """供 JupyterHub 在 /hub/spawn-pending 阶段代已认证登录用户拉取实时身份与能力清单（仅服务令牌可调）。"""
     err = _require_hub_service_token(request)
     if err is not None:
         return err
-    return {"ok": True, "usernames": _active_keep_alive_usernames()}
+    uname = str(username or "").strip()
+    if not uname or not _AUTOMATION_USERNAME_RE.fullmatch(uname):
+        return JSONResponse({"error": "invalid username"}, status_code=400)
+    if _is_instance_account_disabled(uname) or not access_store.is_platform_access_allowed(uname):
+        return JSONResponse({"error": "forbidden"}, status_code=403)
+    return _build_spawn_profile_payload(uname)
+
+
+async def api_instance_schedule_state(request: Request):
+    """接收用户容器内 dsh-web-activity.mjs 上报的定时任务快照与最近人工交互时间。"""
+    auth = request.headers.get("authorization", "")
+    if not auth.lower().startswith("token "):
+        return JSONResponse({"error": "instance token required"}, status_code=401)
+    name = _user_for_token(auth.split(None, 1)[1])
+    if not name:
+        return JSONResponse({"error": "invalid token"}, status_code=401)
+    if _is_instance_account_disabled(name):
+        return JSONResponse({"error": "account disabled"}, status_code=401)
+    if not access_store.is_platform_access_allowed(name):
+        return JSONResponse({"error": "forbidden"}, status_code=403)
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "bad json"}, status_code=400)
+    if not isinstance(body, dict):
+        return JSONResponse({"error": "bad json"}, status_code=400)
+    state = schedule_wake_store.upsert_instance_state(name, body)
+    return {"ok": True, "state": state}
+
+
+def _list_hub_users() -> list[dict]:
+    """查询 JupyterHub 当前用户列表；Hub 暂不可达时返回空列表。"""
+    try:
+        r = _hub_get("/users")
+        if r.status_code != 200:
+            return []
+        data = r.json() or []
+        return [u for u in data if isinstance(u, dict)]
+    except Exception:
+        return []
+
+
+def _schedule_allowed_user(uname: str) -> bool:
+    return not _is_instance_account_disabled(uname) and access_store.is_platform_access_allowed(uname)
+
+
+def api_internal_schedule_plan(request: Request):
+    """供 Hub guardian 轮询计算：待按时唤醒的休眠用户、任务完成待关闭的唤醒实例及受保护实例名单。"""
+    err = _require_hub_service_token(request)
+    if err is not None:
+        return err
+    raw_running = request.query_params.get("running")
+    raw_pending = request.query_params.get("pending")
+    running_set: set[str] = set()
+    pending_set: set[str] = set()
+    if raw_running is not None or raw_pending is not None:
+        running_set = {u.strip() for u in str(raw_running or "").split(",") if u.strip()}
+        pending_set = {u.strip() for u in str(raw_pending or "").split(",") if u.strip()}
+    else:
+        for hu in _list_hub_users():
+            uname = str(hu.get("name") or "").strip()
+            if not uname:
+                continue
+            srv = (hu.get("servers") or {}).get("") or {}
+            if srv.get("ready"):
+                running_set.add(uname)
+            if srv.get("pending"):
+                pending_set.add(uname)
+
+    plan = compute_schedule_plan(
+        schedule_wake_store.list_all(),
+        running_users=running_set,
+        pending_users=pending_set,
+        keep_alive_users=set(_active_keep_alive_usernames()),
+        allowed_fn=_schedule_allowed_user,
+    )
+    return {"ok": True, **plan, "ts": now_iso()}
+
+
+async def api_internal_schedule_wake_ack(request: Request):
+    """接收 Hub guardian 唤醒或自动关闭定时任务实例的回执并记录审计日志。"""
+    err = _require_hub_service_token(request)
+    if err is not None:
+        return err
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "bad json"}, status_code=400)
+    if not isinstance(body, dict):
+        return JSONResponse({"error": "bad json"}, status_code=400)
+    uname = str(body.get("username") or "").strip()
+    action = str(body.get("action") or "").strip().lower()
+    if not uname or not _AUTOMATION_USERNAME_RE.fullmatch(uname):
+        return JSONResponse({"error": "invalid username"}, status_code=400)
+    if action == "woke":
+        schedule_wake_store.mark_woken(uname, now_iso_str=now_iso(), reason="scheduled_task")
+        audit_store.record("system-scheduler", "schedule_instance_wake", uname, {"reason": "scheduled_task"})
+    elif action == "stopped":
+        schedule_wake_store.clear_woken(uname)
+        audit_store.record("system-scheduler", "schedule_instance_autostop", uname, {"reason": "post_schedule_idle"})
+    else:
+        return JSONResponse({"error": "invalid action"}, status_code=400)
+    return {"ok": True, "username": uname, "action": action}
+
+
+def api_internal_keep_alive(request: Request):
+    """供 Hub idle-culler 内部读取当前生效的常驻保活与定时任务保护用户名单（仅服务令牌可调）。"""
+    err = _require_hub_service_token(request)
+    if err is not None:
+        return err
+    base_users = _active_keep_alive_usernames()
+    sched_plan = compute_schedule_plan(
+        schedule_wake_store.list_all(),
+        keep_alive_users=set(base_users),
+        allowed_fn=_schedule_allowed_user,
+    )
+    merged = list(dict.fromkeys([*base_users, *sched_plan.get("protected_users", [])]))
+    return {"ok": True, "usernames": merged}
 
 
 def api_internal_prewarm_candidates(request: Request):
@@ -5998,17 +6234,11 @@ def _revoke_unauthorized_hub_instances() -> list[str]:
     """当管理员缩窄平台准入范围时，扫描当前 Hub 在线用户：
     凡不再满足 is_platform_access_allowed(u) 的用户，立即停止其运行容器并吊销 Hub 会话。"""
     stopped_users: list[str] = []
-    try:
-        r = _hub_get("/users")
-        if r.status_code != 200:
-            return []
-        hub_users = r.json() or []
-    except Exception:
+    hub_users = _list_hub_users()
+    if not hub_users:
         return []
 
     for hu in hub_users:
-        if not isinstance(hu, dict):
-            continue
         uname = str(hu.get("name") or "").strip()
         if not uname or access_store.is_platform_access_allowed(uname):
             continue
@@ -7358,6 +7588,19 @@ for prefix in ("", SERVICE_PATH):
     app.add_api_route(prefix + "/", root_page, methods=["GET"])
     app.add_api_route(prefix + "/api/whoami", whoami, methods=["GET"])
     app.add_api_route(
+        prefix + "/api/me/spawn-profile", api_me_spawn_profile, methods=["GET"]
+    )
+    app.add_api_route(
+        prefix + "/api/internal/spawn-profile/{username}",
+        api_internal_spawn_profile,
+        methods=["GET"],
+    )
+    app.add_api_route(
+        prefix + "/api/instance/schedule-state",
+        api_instance_schedule_state,
+        methods=["POST"],
+    )
+    app.add_api_route(
         prefix + "/api/instance/restart", instance_restart, methods=["POST"]
     )
     app.add_api_route(
@@ -7394,6 +7637,16 @@ for prefix in ("", SERVICE_PATH):
         prefix + "/api/internal/keep-alive",
         api_internal_keep_alive,
         methods=["GET"],
+    )
+    app.add_api_route(
+        prefix + "/api/internal/schedule-plan",
+        api_internal_schedule_plan,
+        methods=["GET"],
+    )
+    app.add_api_route(
+        prefix + "/api/internal/schedule-wake-ack",
+        api_internal_schedule_wake_ack,
+        methods=["POST"],
     )
     app.add_api_route(
         prefix + "/api/internal/prewarm-candidates",
@@ -7623,6 +7876,7 @@ def _seed_internal_roles():
     conf = ConfigStore(engine)
     conf.ensure()
     keep_alive_store.ensure()
+    schedule_wake_store.ensure()
     access_store.ensure()
     service_store.ensure()
     for seed in json.loads(os.environ.get("DSH_SEED_SERVICES") or "[]"):

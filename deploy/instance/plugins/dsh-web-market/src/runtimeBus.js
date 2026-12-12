@@ -2,32 +2,56 @@ import { useEffect, useState } from 'react';
 import { instanceApiUrl } from '@dsh-web/ui';
 import { DEFAULT_PRESETS, resolveEmployeeChar } from './defaults.js';
 
+const BUILTIN_GENERAL_PRESET_IDS = new Set(['writing', 'slides', 'data', 'cordis']);
+
+export function resolvePresetTierRank(p) {
+  if (!p) return 9;
+  if (p.presetId === 'standard' || p.source === 'system') return 0;
+  if (p.source === 'builtin' || BUILTIN_GENERAL_PRESET_IDS.has(p.presetId)) return 1;
+  if (p.source === 'app' || p.nativePreset) return 2;
+  return 3;
+}
+
 function normalizePresets(list) {
   if (!Array.isArray(list) || list.length === 0) return DEFAULT_PRESETS;
   const fallbackMap = new Map(DEFAULT_PRESETS.map((d) => [d.presetId, d]));
-  return list.map((p) => {
-    const fb = fallbackMap.get(p.presetId);
-    const starters =
-      Array.isArray(p.starterPrompts) && p.starterPrompts.length > 0
-        ? p.starterPrompts
-        : (fb && fb.starterPrompts) || [];
-    return {
-      ...p,
-      starterPrompts: starters,
-      skills:
-        Array.isArray(p.skills) && p.skills.length > 0
-          ? p.skills
-          : (fb && fb.skills) || [],
-      mcps:
-        Array.isArray(p.mcps) && p.mcps.length > 0
-          ? p.mcps
-          : (fb && fb.mcps) || [],
-      playwright:
-        typeof p.playwright === 'boolean' ? p.playwright : Boolean(fb && fb.playwright),
-      avatarChar: resolveEmployeeChar(p),
-      avatar: resolveEmployeeChar(p),
-    };
-  });
+  return list
+    .map((p) => {
+      const fb = fallbackMap.get(p.presetId);
+      const starters =
+        Array.isArray(p.starterPrompts) && p.starterPrompts.length > 0
+          ? p.starterPrompts
+          : (fb && fb.starterPrompts) || [];
+      return {
+        ...p,
+        source: p.source || (fb && fb.source) || (p.nativePreset ? 'app' : 'custom'),
+        order:
+          typeof p.order === 'number' && Number.isFinite(p.order)
+            ? p.order
+            : fb && typeof fb.order === 'number'
+              ? fb.order
+              : 100,
+        starterPrompts: starters,
+        skills:
+          Array.isArray(p.skills) && p.skills.length > 0
+            ? p.skills
+            : (fb && fb.skills) || [],
+        mcps:
+          Array.isArray(p.mcps) && p.mcps.length > 0
+            ? p.mcps
+            : (fb && fb.mcps) || [],
+        playwright:
+          typeof p.playwright === 'boolean' ? p.playwright : Boolean(fb && fb.playwright),
+        avatarChar: resolveEmployeeChar(p),
+        avatar: resolveEmployeeChar(p),
+      };
+    })
+    .sort(
+      (a, b) =>
+        resolvePresetTierRank(a) - resolvePresetTierRank(b) ||
+        (a.order ?? 100) - (b.order ?? 100) ||
+        String(a.title || '').localeCompare(String(b.title || ''), 'zh-CN'),
+    );
 }
 
 export const runtimeBus = {

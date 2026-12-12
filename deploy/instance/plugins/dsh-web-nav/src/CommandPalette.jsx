@@ -258,6 +258,26 @@ export function CommandPalette({ slots, layout, shortcuts }) {
         keywords: '资料库 文件 文档 回收站 ofd word excel ppt library',
         run: () => activatePanelById(layout, 'dsh-web-library'),
       },
+      {
+        id: 'nav:schedules',
+        group: '工作台导航',
+        icon: 'clock',
+        title: '打开定时任务',
+        subtitle: '查看、创建与管理自动化定时执行任务，支持实例休眠期按时唤醒执行',
+        keywords: '定时任务 计划任务 自动化 定时执行 schedule cron',
+        run: () => activatePanelById(layout, 'schedules'),
+      },
+      {
+        id: 'nav:memory',
+        group: '工作台导航',
+        icon: 'spark',
+        title: '管理个人记忆',
+        subtitle: '查看、新增与编辑跨会话个人长期记忆及记忆时间线',
+        keywords: '个人记忆 长期记忆 记忆时间线 偏好 memory',
+        run: () => {
+          window.dispatchEvent(new CustomEvent('dsh:open-settings', { detail: { section: 'memory' } }));
+        },
+      },
       ...(isAdmin
         ? [
             {
@@ -278,7 +298,7 @@ export function CommandPalette({ slots, layout, shortcuts }) {
         group: '工具箱',
         icon: 'toolbox',
         title: '打开工具箱 · 能力目录',
-        subtitle: '集中管理数字员工、通用技能、连接器与 25 款工作台插件开关及演示文档',
+        subtitle: '集中管理数字员工、通用技能、连接器与 17 款工作台插件开关及演示文档',
         keywords: '工具箱 能力目录 插件 技能 连接器 toolbox catalog',
         run: () => {
           activatePanelById(layout, 'dsh-web-market');
@@ -324,7 +344,7 @@ export function CommandPalette({ slots, layout, shortcuts }) {
     );
 
     // 2. 已安装业务应用（与左侧栏槽位键及标题同源去重，确保每个业务应用仅出现一次且回车精准打开真实面板）
-    const seenPanelIds = new Set(['library', 'dsh-web-library', 'dsh-web-market']);
+    const seenPanelIds = new Set(['library', 'dsh-web-library', 'dsh-web-market', 'schedules', 'ppt-studio', 'dsh-ppt']);
     const seenAppTitles = new Set();
     const runtimeApps = Array.isArray(runtimeData?.apps) ? runtimeData.apps : [];
     const runtimeAppByAlias = new Map();

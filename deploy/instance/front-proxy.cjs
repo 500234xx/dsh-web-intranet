@@ -395,12 +395,13 @@ function checkInspectGuardrail(methodRaw, rawPath, subPath) {
     };
   }
 
-  // 5) 拦截资料库、工作区、工具箱与对话状态插件一切非 GET/HEAD 写删请求
+  // 5) 拦截资料库、工作区、工具箱、个人记忆与对话状态插件一切非 GET/HEAD 写删请求
   if (!isReadMethod) {
     const protectedPrefixes = [
       "/api/dsh-web-library",
       "/api/dsh-web-workspace",
       "/api/dsh-web-market",
+      "/api/dsh-web-nav",
       "/api/dsh-genui",
       "/message-rewind",
       "/meow-memory",
@@ -573,10 +574,39 @@ const server = http.createServer(async (req, res) => {
       });
       return;
     }
+  } else if (
+    identity.authenticated &&
+    (!OWNER_USER || identity.username === OWNER_USER) &&
+    subPath !== "/healthz"
+  ) {
+    recordHumanActivity();
   }
 
   proxy.web(req, res, { target: "http://127.0.0.1:8889" });
 });
+
+const HUMAN_ACTIVITY_FILE =
+  process.env.DSH_HUMAN_ACTIVITY_FILE || "/tmp/dsh-last-human-activity";
+const HUMAN_ACTIVITY_THROTTLE_MS = Math.max(
+  1000,
+  Number(process.env.DSH_HUMAN_ACTIVITY_THROTTLE_MS || 15000) || 15000
+);
+let lastHumanActivityWrittenMs = 0;
+
+function recordHumanActivity(nowMs = Date.now(), filePath = HUMAN_ACTIVITY_FILE) {
+  if (nowMs - lastHumanActivityWrittenMs < HUMAN_ACTIVITY_THROTTLE_MS && filePath === HUMAN_ACTIVITY_FILE) {
+    return false;
+  }
+  if (filePath === HUMAN_ACTIVITY_FILE) {
+    lastHumanActivityWrittenMs = nowMs;
+  }
+  try {
+    require("node:fs").writeFileSync(filePath, `${new Date(nowMs).toISOString()}\n`, "utf8");
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function parseSupervisedPids(rawSpec) {
   return String(rawSpec || "")
@@ -671,6 +701,8 @@ server.on("upgrade", async (req, socket, head) => {
         });
         return;
       }
+    } else if (identity.authenticated && (!OWNER_USER || identity.username === OWNER_USER)) {
+      recordHumanActivity();
     }
 
     if (socket.destroyed || !socket.writable) return;
@@ -695,4 +727,5 @@ module.exports = {
   resolveVisitorIdentity,
   parseSupervisedPids,
   startSupervisedPidMonitor,
+  recordHumanActivity,
 };

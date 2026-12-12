@@ -14,6 +14,7 @@ const React = ReactModule.default || ReactModule;
 
 const BUILTIN_PANEL_IDS = new Set([
   'library',
+  'schedules',
   'dsh-web-library',
   'dsh-web-market',
   'dsh-web-nav',
@@ -566,6 +567,7 @@ function syncSidebarDataPanelAttributes(ctx, revokedStaticIds, knownStaticTitles
     }
   }
 
+  let firstVisibleAppMarked = false;
   document.querySelectorAll('aside button[aria-label], nav button[aria-label]').forEach((btn) => {
     const aria = btn.getAttribute('aria-label') || '';
     const pid = labelToId.get(aria);
@@ -581,8 +583,26 @@ function syncSidebarDataPanelAttributes(ctx, revokedStaticIds, knownStaticTitles
       if (rowWrap.getAttribute('data-dsh-hidden-nav') !== '1') {
         rowWrap.setAttribute('data-dsh-hidden-nav', '1');
       }
-    } else if (rowWrap.hasAttribute('data-dsh-hidden-nav')) {
-      rowWrap.removeAttribute('data-dsh-hidden-nav');
+      rowWrap.removeAttribute('data-nav-group-first');
+    } else {
+      if (rowWrap.hasAttribute('data-dsh-hidden-nav')) {
+        rowWrap.removeAttribute('data-dsh-hidden-nav');
+      }
+      if (pid) {
+        const isCore = isBuiltinPanelId(pid) || isWorkbenchPluginId(pid);
+        const group = isCore ? 'core' : 'app';
+        if (rowWrap.getAttribute('data-nav-group') !== group) {
+          rowWrap.setAttribute('data-nav-group', group);
+        }
+        if (group === 'app' && !firstVisibleAppMarked) {
+          firstVisibleAppMarked = true;
+          if (rowWrap.getAttribute('data-nav-group-first') !== '1') {
+            rowWrap.setAttribute('data-nav-group-first', '1');
+          }
+        } else if (rowWrap.hasAttribute('data-nav-group-first')) {
+          rowWrap.removeAttribute('data-nav-group-first');
+        }
+      }
     }
   });
 

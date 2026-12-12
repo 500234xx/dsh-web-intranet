@@ -53,11 +53,9 @@ def test_default_intranet_egress_allow_rules_seeded_idempotently():
 
 def test_builtin_mail_skill_preset_and_sso_auth_plugin_parity(tmp_path: Path):
     """验证内置邮件技能默认收口归入通用助手、虚构邮件专员已退役、国密向量、非 TTY 退出码与本地弹窗插件包同源一致。"""
-    assert all(p["item"] != "preset-intranet-mail" for p in BUILTIN_DIGITAL_EMPLOYEES)
+    assert all(p["item"] not in ("preset-intranet-mail", "preset-office-ops") for p in BUILTIN_DIGITAL_EMPLOYEES)
     defaults_js = (REPO_ROOT / "deploy" / "instance" / "plugins" / "dsh-web-market" / "src" / "defaults.js").read_text("utf-8")
-    presets_mjs = (REPO_ROOT / "deploy" / "instance" / "plugins" / "dsh-web-market" / "presets.mjs").read_text("utf-8")
     assert "'sgcc-intranet-mail'" in defaults_js
-    assert "'sgcc-intranet-mail'" in presets_mjs
 
     skill = next(s for s in BUILTIN_GENERAL_SKILLS if s["item"] == "sgcc-intranet-mail")
     assert skill["default_enabled"] is True

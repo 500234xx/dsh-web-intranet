@@ -10,8 +10,9 @@ import { ensureMarketStyles } from './marketStyles.js';
 import { runtimeBus } from './runtimeBus.js';
 import { HeaderBadge } from './session/HeaderBadge.jsx';
 import { TurnSpeaker, registerTurnSpeakerConversationNodes } from './session/TurnSpeaker.jsx';
-import { ensureBlankSessionWithPreset } from './session/startPresetSession.js';
+import { ensureBlankSessionWithPreset, focusComposerInput } from './session/startPresetSession.js';
 import { installSidebarEmployeeGrouping } from './sidebar/GroupedSessions.jsx';
+import { installNewSessionPicker } from './sidebar/NewSessionPicker.jsx';
 import { installSessionDeleteActions } from './sidebar/SessionDeleteAction.jsx';
 import { ToolboxPage } from './toolbox/ToolboxPage.jsx';
 
@@ -98,12 +99,7 @@ export function apply(ctx) {
         resolvedSessionId || 'draft',
       );
       setTimeout(() => {
-        const ce =
-          typeof document !== 'undefined' &&
-          document.querySelector(
-            '[data-composer-seat] [contenteditable="true"], [contenteditable="true"][role="textbox"], [data-composer-card] textarea',
-          );
-        if (ce && typeof ce.focus === 'function') ce.focus();
+        focusComposerInput();
       }, 90);
     };
 
@@ -227,6 +223,7 @@ export function apply(ctx) {
   );
 
   installSidebarEmployeeGrouping(ctx);
+  installNewSessionPicker(ctx);
   installSessionDeleteActions(ctx);
   installHotAppsManager(ctx);
   void runtimeBus.refresh(false);

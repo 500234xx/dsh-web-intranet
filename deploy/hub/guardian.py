@@ -259,6 +259,35 @@ def _hub_post(path, body: bytes | None = None):
         return getattr(exc, "code", -1)
 
 
+def _hub_get_json(path: str, timeout: float = 15.0):
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    req = urllib.request.Request(
+        API + path,
+        method="GET",
+        headers={"Authorization": f"token {TOKEN}", "Accept": "application/json"},
+    )
+    try:
+        with opener.open(req, timeout=timeout) as r:
+            raw = r.read().decode("utf-8", errors="replace") or "{}"
+            return int(getattr(r, "status", 200)), json.loads(raw)
+    except Exception as exc:
+        return getattr(exc, "code", -1), None
+
+
+def _hub_delete(path: str, timeout: float = 30.0) -> int:
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    req = urllib.request.Request(
+        API + path,
+        method="DELETE",
+        headers={"Authorization": f"token {TOKEN}"},
+    )
+    try:
+        with opener.open(req, timeout=timeout) as r:
+            return int(getattr(r, "status", 200))
+    except Exception as exc:
+        return getattr(exc, "code", -1)
+
+
 def _respawn(user):
     now = time.time()
     with _lock:
@@ -2238,11 +2267,200 @@ def _host_memory_summary() -> dict:
     return {}
 
 
+def _is_schedule_wake_enabled(env_map: dict | None = None) -> bool:
+    """是否启用定时任务休眠按时唤醒与任务后自动关闭循环（默认开启，可由 DSH_SCHEDULE_WAKE_ENABLED 动态开关）。"""
+    src = os.environ if env_map is None else env_map
+    raw = str(src.get("DSH_SCHEDULE_WAKE_ENABLED", "1") or "1").strip().lower()
+    return raw not in ("0", "false", "no", "off")
+
+
+def _list_hub_server_states() -> tuple[set[str], set[str]] | None:
+    """分页查询 Hub 运行中与启动中的用户实例集合，供定时任务按时唤醒与自动回收决策使用。"""
+    running_users: set[str] = set()
+    pending_users: set[str] = set()
+    limit = 500
+    offset = 0
+    for _ in range(20):
+        status, payload = _hub_get_json(f"/users?limit={limit}&offset={offset}")
+        if status != 200 or payload is None:
+            return None
+        if isinstance(payload, list):
+            items = payload
+        elif isinstance(payload, dict) and isinstance(payload.get("items"), list):
+            items = payload["items"]
+        else:
+            break
+        for u in items:
+            if not isinstance(u, dict):
+                continue
+            uname = str(u.get("name") or "").strip()
+            if not uname:
+                continue
+            srv = (u.get("servers") or {}).get("") or {}
+            if srv.get("ready"):
+                running_users.add(uname)
+            if srv.get("pending"):
+                pending_users.add(uname)
+        if len(items) < limit:
+            break
+        offset += len(items)
+    return running_users, pending_users
+
+
+def _fetch_schedule_plan(
+    running_users: set[str],
+    pending_users: set[str],
+    *,
+    platform_url: str = "",
+    token: str = "",
+) -> dict:
+    """向平台查询当前周期需要按时唤醒的休眠用户及定时任务完成后待回收的唤醒实例。"""
+    base = (
+        platform_url
+        or os.environ.get("DSH_PLATFORM_URL")
+        or os.environ.get("DSH_PLATFORM_INTERNAL_URL")
+        or PLATFORM_URL
+    ).strip().rstrip("/")
+    tok = (token or os.environ.get("DSH_PLATFORM_API_TOKEN", RUNNER_TOKEN) or "").strip()
+    if not base or not tok:
+        return {}
+    qs = urllib.parse.urlencode(
+        {
+            "running": ",".join(sorted(running_users)),
+            "pending": ",".join(sorted(pending_users)),
+        }
+    )
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    req = urllib.request.Request(
+        f"{base}/api/internal/schedule-plan?{qs}",
+        headers={"Authorization": f"token {tok}", "Accept": "application/json"},
+        method="GET",
+    )
+    try:
+        with opener.open(req, timeout=8.0) as resp:
+            if getattr(resp, "status", 200) != 200:
+                return {}
+            data = json.loads(resp.read().decode("utf-8", errors="replace") or "{}")
+            return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _ack_schedule_action(
+    username: str,
+    action: str,
+    *,
+    platform_url: str = "",
+    token: str = "",
+) -> bool:
+    """将按时唤醒（woke）或任务后自动回收（stopped）回执上报给平台记录与审计。"""
+    base = (
+        platform_url
+        or os.environ.get("DSH_PLATFORM_URL")
+        or os.environ.get("DSH_PLATFORM_INTERNAL_URL")
+        or PLATFORM_URL
+    ).strip().rstrip("/")
+    tok = (token or os.environ.get("DSH_PLATFORM_API_TOKEN", RUNNER_TOKEN) or "").strip()
+    if not base or not tok:
+        return False
+    body = json.dumps({"username": username, "action": action}, ensure_ascii=False).encode("utf-8")
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    req = urllib.request.Request(
+        f"{base}/api/internal/schedule-wake-ack",
+        data=body,
+        headers={
+            "Authorization": f"token {tok}",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with opener.open(req, timeout=6.0) as resp:
+            return 200 <= getattr(resp, "status", 500) < 300
+    except Exception:
+        return False
+
+
+def _schedule_wake_once() -> dict:
+    """单轮定时任务唤醒与任务后自动关闭巡检。"""
+    states = _list_hub_server_states()
+    if states is None:
+        return {"ok": False, "reason": "hub_unreachable", "woke": [], "stopped": []}
+    running_users, pending_users = states
+    plan = _fetch_schedule_plan(running_users, pending_users)
+    if not plan:
+        return {"ok": False, "reason": "plan_unavailable", "woke": [], "stopped": []}
+
+    woke: list[str] = []
+    stopped: list[str] = []
+
+    for raw_u in plan.get("wake_users") or []:
+        u = str(raw_u or "").strip()
+        if not u or not _USERNAME_RE.fullmatch(u) or u in running_users or u in pending_users:
+            continue
+        q_u = urllib.parse.quote(u, safe="")
+        code = _hub_post(f"/users/{q_u}/server")
+        if code == 404:
+            _hub_post(f"/users/{q_u}", b"{}")
+            code = _hub_post(f"/users/{q_u}/server")
+        if code in (200, 201, 202):
+            _ack_schedule_action(u, "woke")
+            woke.append(u)
+        print(f"[guardian] 定时任务按时唤醒 {u} -> HTTP {code}", flush=True)
+
+    for raw_u in plan.get("stop_users") or []:
+        u = str(raw_u or "").strip()
+        if not u or not _USERNAME_RE.fullmatch(u) or u not in running_users or u in pending_users:
+            continue
+        q_u = urllib.parse.quote(u, safe="")
+        code = _hub_delete(f"/users/{q_u}/server")
+        if code in (200, 202, 204, 404):
+            _ack_schedule_action(u, "stopped")
+            stopped.append(u)
+        print(f"[guardian] 定时任务完成后自动回收 {u} -> HTTP {code}", flush=True)
+
+    return {"ok": True, "woke": woke, "stopped": stopped}
+
+
+def _schedule_wake_loop(stop_event: threading.Event | None = None) -> None:
+    """后台常驻定时任务唤醒/自动回收循环：默认每 15s 轮询平台定时任务计划。"""
+    if not _is_schedule_wake_enabled():
+        return
+    try:
+        init_delay = max(0.05, float(os.environ.get("DSH_SCHEDULE_INITIAL_DELAY_SEC", "5") or 5))
+    except ValueError:
+        init_delay = 5.0
+    if stop_event is not None:
+        if stop_event.wait(init_delay):
+            return
+    else:
+        time.sleep(init_delay)
+
+    while stop_event is None or not stop_event.is_set():
+        if _is_schedule_wake_enabled():
+            try:
+                _schedule_wake_once()
+            except Exception as exc:
+                print(f"[guardian] 定时任务按时唤醒巡检异常: {exc}", flush=True)
+        try:
+            interval = max(5.0, min(120.0, float(os.environ.get("DSH_SCHEDULE_POLL_SEC", "15") or 15)))
+        except ValueError:
+            interval = 15.0
+        if stop_event is not None:
+            if stop_event.wait(interval):
+                return
+        else:
+            time.sleep(interval)
+
+
 def main():
     threading.Thread(target=_watch_events, daemon=True).start()
     if _is_auto_prewarm_enabled():
         threading.Thread(target=_auto_prewarm_loop, name="dsh-auto-prewarm", daemon=True).start()
-    print(f"[guardian] 启动：docker events + auto-prewarm + /stats + /instances/run-task :{BIND[1]}", flush=True)
+    if _is_schedule_wake_enabled():
+        threading.Thread(target=_schedule_wake_loop, name="dsh-schedule-wake", daemon=True).start()
+    print(f"[guardian] 启动：docker events + auto-prewarm + schedule-wake + /stats + /instances/run-task :{BIND[1]}", flush=True)
     ThreadingHTTPServer(BIND, Handler).serve_forever()
 
 

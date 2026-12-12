@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Avatar,
   Icon,
+  QinghengRoot,
   Skeleton,
   expectedUrlUser,
   fillComposerInput,
@@ -14,7 +15,7 @@ import {
   useHostTheme,
 } from '@dsh-web/ui';
 import { DEFAULT_PRESETS, PBASE, resolveEmployeeChar } from '../defaults.js';
-import { useRuntimeRoster } from '../runtimeBus.js';
+import { resolvePresetTierRank, useRuntimeRoster } from '../runtimeBus.js';
 import { ensureBlankSessionWithPreset } from '../session/startPresetSession.js';
 
 let cachedDisplayName = '';
@@ -79,6 +80,8 @@ export function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
   const displayName = useDisplayName();
   const [heroTarget, setHeroTarget] = useState(() => resolveHeroSessionTarget(sessions, sessionId));
   const [belowMount, setBelowMount] = useState(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const pickerRef = useRef(null);
 
   useEffect(() => {
     setHeroTarget(resolveHeroSessionTarget(sessions, sessionId));
@@ -94,6 +97,26 @@ export function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
       );
     });
   }, [sessions, sessionId]);
+
+  useEffect(() => {
+    if (!menuOpen || typeof document === 'undefined') return undefined;
+    const onPointerDown = (ev) => {
+      if (pickerRef.current && pickerRef.current.contains(ev.target)) return;
+      setMenuOpen(false);
+    };
+    const onKeyDown = (ev) => {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown, true);
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown, true);
+      document.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [menuOpen]);
 
   useEffect(() => {
     if (typeof document === 'undefined' || !heroTarget.isBlank) {
@@ -167,8 +190,9 @@ export function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
   }, [loading, activePresetId, matchedActiveMeta, presets.length, heroTarget.targetSessionId, sessionId, remote]);
 
   const onPickPreset = async (targetId) => {
-    const nextId = targetId === activePresetId && targetId !== 'standard' ? 'standard' : targetId;
-    await ensureBlankSessionWithPreset({ sessions, uiWorkspace, remote }, nextId);
+    setMenuOpen(false);
+    if (!targetId || targetId === activePresetId) return;
+    await ensureBlankSessionWithPreset({ sessions, uiWorkspace, remote }, targetId);
   };
 
   const inspectCtx = getInspectContext();
@@ -182,11 +206,19 @@ export function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
     : displayName
       ? `${greetingNow()}，${displayName}`
       : greetingNow();
-  const baseSlice = presets.slice(0, 9);
-  const visiblePresets =
-    baseSlice.some((p) => p.presetId === activePresetId) || !matchedActiveMeta
-      ? baseSlice
-      : [...baseSlice.slice(0, 8), matchedActiveMeta];
+
+  const { generalPresets, extendedPresets } = useMemo(() => {
+    const general = [];
+    const extended = [];
+    for (const p of presets || []) {
+      if (!p || !p.presetId) continue;
+      if (resolvePresetTierRank(p) <= 1) general.push(p);
+      else extended.push(p);
+    }
+    return { generalPresets: general, extendedPresets: extended };
+  }, [presets]);
+
+  const activeChar = resolveEmployeeChar(activeMeta);
 
   const startersList =
     heroTarget.isBlank && activeStarters.length > 0 ? (
@@ -209,49 +241,79 @@ export function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
       </div>
     ) : null;
 
+  const renderMenuOption = (p) => {
+    const isSel = p.presetId === activePresetId;
+    const char = resolveEmployeeChar(p);
+    return (
+      <button
+        key={p.presetId}
+        type="button"
+        role="option"
+        aria-selected={isSel ? 'true' : 'false'}
+        className={`q-hero-picker__item${isSel ? ' is-selected' : ''}`}
+        data-testid={`hero-preset-option-${p.presetId}`}
+        onClick={() => onPickPreset(p.presetId)}
+      >
+        <Avatar kind="employee" char={char} seed={p.presetId} size="sm" />
+        <span className="q-hero-picker__name">{p.title}</span>
+        {isSel ? (
+          <span className="q-hero-picker__check" aria-hidden="true">
+            <Icon name="check" size={14} />
+          </span>
+        ) : null}
+      </button>
+    );
+  };
+
   return (
     <>
       <div className="q-hero-wrap" data-theme={hostTheme} data-testid="digital-employee-hero-cards">
-        <div className="q-hero-greeting" data-testid="hero-greeting">
-          {greetingText}
-        </div>
+        <div className="q-hero-head">
+          <div className="q-hero-greeting" data-testid="hero-greeting">
+            {greetingText}
+          </div>
 
-        {showSkel && (!visiblePresets || visiblePresets.length === 0) ? (
-          <div className="q-hero-grid" data-count={visiblePresets.length}>
-            {Array.from({ length: 6 }).map((_, idx) => (
-              <div key={idx} style={{ padding: '12px 14px', display: 'grid', gap: 8 }}>
-                <Skeleton width="64%" height={15} />
-                <Skeleton width="88%" height={12} />
-              </div>
-            ))}
-          </div>
-        ) : (
-          <div className="q-hero-grid" data-count={visiblePresets.length}>
-            {visiblePresets.map((p) => {
-              const isSel = p.presetId === activePresetId;
-              const char = resolveEmployeeChar(p);
-              const desc = p.roleTitle || p.description || '';
-              const hoverTitle = [p.title, p.description || p.roleTitle].filter(Boolean).join(' — ');
-              return (
-                <button
-                  key={p.presetId}
-                  type="button"
-                  aria-pressed={isSel ? 'true' : 'false'}
-                  className="q-hero-card"
-                  data-testid={`hero-preset-card-${p.presetId}`}
-                  title={hoverTitle}
-                  onClick={() => onPickPreset(p.presetId)}
+          {showSkel && (!presets || presets.length === 0) ? (
+            <div style={{ width: 176 }}>
+              <Skeleton width="100%" height={36} />
+            </div>
+          ) : (
+            <div className="q-hero-picker" ref={pickerRef}>
+              <button
+                type="button"
+                className={`q-hero-picker__trigger${menuOpen ? ' is-open' : ''}`}
+                data-testid="hero-preset-dropdown"
+                aria-haspopup="listbox"
+                aria-expanded={menuOpen ? 'true' : 'false'}
+                disabled={isInspectMode}
+                onClick={() => {
+                  if (!isInspectMode) setMenuOpen((v) => !v);
+                }}
+              >
+                <Avatar kind="employee" char={activeChar} seed={activeMeta.presetId} size="sm" />
+                <span className="q-hero-picker__label">{activeMeta.title}</span>
+                <span className="q-hero-picker__caret" aria-hidden="true">
+                  <Icon name="chevronDown" size={14} />
+                </span>
+              </button>
+
+              {menuOpen ? (
+                <div
+                  className="q-hero-picker__menu"
+                  role="listbox"
+                  aria-label="切换数字员工"
+                  data-testid="hero-preset-menu"
                 >
-                  <Avatar kind="employee" char={char} seed={p.presetId} />
-                  <div className="q-hero-card__body">
-                    <div className="q-hero-card__title">{p.title}</div>
-                    <div className="q-hero-card__desc">{desc}</div>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        )}
+                  {generalPresets.map(renderMenuOption)}
+                  {extendedPresets.length > 0 && generalPresets.length > 0 ? (
+                    <div className="q-hero-picker__divider" role="separator" />
+                  ) : null}
+                  {extendedPresets.map(renderMenuOption)}
+                </div>
+              ) : null}
+            </div>
+          )}
+        </div>
       </div>
       {startersList ? (belowMount ? createPortal(startersList, belowMount) : startersList) : null}
     </>

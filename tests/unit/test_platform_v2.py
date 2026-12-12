@@ -904,13 +904,13 @@ def test_plugins_manifest_seed_purge_and_market_index_filtering(tmp_path, monkey
         rem_enables = [r.item for r in conn.execute(text("SELECT item FROM user_enables")).all()]
     assert not (set(rem_enables) & retired)
 
-    # 1 名全员默认「通用助手」+ 1 名按需开启「扩展开发助手」+ 12 项内置通用技能 + 4 款官方本地 MCP 连接器 + plugins-manifest.json 全部 14 款纯离线插件准确播种
+    # 4 位默认通用数字员工 + 1 位按需开启「扩展开发助手」+ 12 项内置通用技能 + 4 款官方本地 MCP 连接器 + plugins-manifest.json 全部 17 款纯离线插件准确播种
     presets = [r for r in all_items.values() if r["category"] == "preset"]
     skills = [r for r in all_items.values() if r["category"] == "skill"]
     mcps = [r for r in all_items.values() if r["category"] == "mcp"]
     plugins = [r for r in all_items.values() if r["category"] == "plugin"]
-    assert len(presets) == 6
-    for def_p in ("preset-standard", "preset-writing", "preset-slides", "preset-data", "preset-office-ops"):
+    assert len(presets) == 5
+    for def_p in ("preset-standard", "preset-writing", "preset-slides", "preset-data"):
         assert any(p["item"] == def_p and p["default_enabled"] is True for p in presets)
     assert any(p["item"] == "preset-cordis" and p["default_enabled"] is False for p in presets)
     assert {s["item"] for s in skills} == {
@@ -934,7 +934,7 @@ def test_plugins_manifest_seed_purge_and_market_index_filtering(tmp_path, monkey
     assert len(all_items["skill-sgcc-word"]["spec"]["files"]) == 6
     assert {m["item"] for m in mcps} == {"mcp-pdf", "mcp-sqlite", "mcp-fetch", "mcp-time"}
     assert all(m["default_enabled"] is True for m in mcps)
-    assert len(plugins) == len(manifest["plugins"]) == 25
+    assert len(plugins) == len(manifest["plugins"]) == 17
 
     # 3 条重庆内网核心出站白名单由 _seed_internal_roles() 幂等预设且支持管理员停用不被重启覆盖
     seeded_egress = {r["target"]: r for r in main_mod.egress_store.list_rules()}
@@ -951,19 +951,20 @@ def test_plugins_manifest_seed_purge_and_market_index_filtering(tmp_path, monkey
         ("dsh-univer-office", "0.6.2"),
         ("dsh-md-plus", "0.6.2"),
         ("dsh-genui", "0.3.4"),
-        ("dsh-message-rewind", "1.4.1"),
         ("@showin2333/dsh-plugin-share-image", "1.1.3"),
         ("meow-memory", "0.33.4"),
         ("dsh-sgcc-sso-auth", "1.0.0"),
         ("gongwen-skill", "2.17.0"),
         ("dsh-ppt", "1.2.2"),
-        ("@jeffreylong/dsh-mindmap", "0.2.1"),
-        ("dsh-todo-checklist", "1.5.12"),
+        ("dsh-kill-ai-slop", "0.8.2"),
     ):
         assert all_items[must_on]["default_enabled"] is True
         assert all_items[must_on]["version"] == ver
     for opt_market, ver in (
-        ("dsh-mask", "0.2.29"),
+        ("@jeffreylong/dsh-mindmap", "0.2.1"),
+        ("dsh-xmind-excel", "1.0.6"),
+        ("dsh-prompt-bar", "0.9.2"),
+        ("dsh-message-rewind", "1.4.1"),
     ):
         assert all_items[opt_market]["default_enabled"] is False
         assert all_items[opt_market]["version"] == ver
@@ -1829,8 +1830,8 @@ def test_builtin_presets_hygiene_and_tgz_ops_hardening(v2_env, monkeypatch):
     import httpx
     from app.catalog import BUILTIN_DIGITAL_EMPLOYEES, split_tgz_frontend_and_service
 
-    # 1. 内置 5 位默认通用数字员工与按需「扩展开发助手」严禁出现 /home/dsh 等底层容器路径或已退役能力引用
-    assert len(BUILTIN_DIGITAL_EMPLOYEES) == 6
+    # 1. 内置 4 位默认通用数字员工与按需「扩展开发助手」严禁出现 /home/dsh 等底层容器路径或已退役能力引用
+    assert len(BUILTIN_DIGITAL_EMPLOYEES) == 5
     valid_mcp_ids = {"platform", "mcp-pdf", "mcp-sqlite", "mcp-fetch", "mcp-time"}
     valid_skill_ids = {
         "skill-platform-help",

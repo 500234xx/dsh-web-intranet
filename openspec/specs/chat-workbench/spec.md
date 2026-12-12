@@ -2,19 +2,23 @@
 
 ## Purpose
 
-定义员工日常对话工作台的单一清晰功能动线、全量在线可配「通用助手」、重构后的对话底栏、原生 DSH 语音转文字与独立「记录会议」工作台、纯通用办公技能及 `dsh-open` 脚本客户端契约。
+定义员工日常对话工作台的单一清晰功能动线、全量在线可配 4 位通用数字员工（紧凑下拉切换与新会话点选）、账户级个人长期记忆可视化治理、原生定时任务及休眠定时唤醒自动回收闭环、实例启动卡片页、重构后的对话底栏、原生 DSH 语音转文字与独立「记录会议」工作台、纯通用办公技能及 `dsh-open` 脚本客户端契约。
 
 ## Requirements
 
-### Requirement: Online-Configurable General Assistant and Clean Persona Boundary
-The platform SHALL expose 5 default general-office digital employees (`preset-standard`, `preset-writing`, `preset-slides`, `preset-data`, `preset-office-ops`) editable online in `/ops` without seed overwrites, SHALL keep `preset-cordis` disabled by default, and SHALL NOT fabricate vertical business personas inside the base repository.
+### Requirement: Online-Configurable General Assistants, Compact Dropdown, and New-Session Picker
+The platform SHALL provide 4 default general digital employees (`preset-standard`, `preset-writing`, `preset-slides`, `preset-data`) plus opt-in `preset-cordis`, all editable online in `/ops` without seed overwrites. Enabled employees SHALL sort built-in general employees before business scenario and personal custom presets, render a compact name-only dropdown on blank sessions, and open a digital-employee picker on sidebar `+ 新会话`.
 
 #### Scenario: Administrator edits General Assistant starter prompts in Ops
 - **WHEN** an administrator updates starter prompts or instructions of `preset-standard` in `/ops` and restarts the platform container
 - **THEN** the customized values survive restart without seed overwrite and render starter prompts as aligned capsule chips below the new-chat composer
 
+#### Scenario: User clicks New Session in sidebar
+- **WHEN** an employee clicks the left-sidebar `+ 新会话` button
+- **THEN** a lightweight popover displays all currently enabled digital employees (avatar character + name only, built-ins before business apps) and starts a blank conversation with the selected employee
+
 #### Scenario: Opening a historical session with a retired preset ID
-- **WHEN** a user opens an older conversation referencing a retired built-in preset ID
+- **WHEN** a user opens an older conversation referencing a retired built-in preset ID (including `preset-office-ops`)
 - **THEN** the workbench folds the session cleanly into `preset-standard`（「通用助手」）
 
 ### Requirement: Deduplicated Command Palette Navigation
@@ -32,8 +36,22 @@ The chat composer bar SHALL synchronize visible logical tiers (`enabled && visib
 - **THEN** the composer collapses redundant dropdown chrome while routing chat through that tier
 
 #### Scenario: Selecting a digital employee displays its mounted tools
-- **WHEN** a user selects a digital employee card on the new-chat hero grid
+- **WHEN** a user selects a digital employee from the compact blank-session dropdown or the `+ 新会话` picker
 - **THEN** the top composer strip updates to show that employee's active plain-Chinese tools without duplicating built-in skills in temporary chips
+
+### Requirement: Account-Level Personal Memory Management and Compact Work Steps Default
+The workbench SHALL expose a `个人记忆` tab in the Settings modal backed directly by `meow-memory`'s personal SQLite store (supporting `全部记忆` CRUD/filtering and `记忆时间线`, with read-only inspect blocking writes via `front-proxy.cjs`). It SHALL suppress yellow moon badges in the session list and SHALL default `ui-chat.transcriptView`（「工作步骤展示」）to `compact`（「简洁」）once while preserving subsequent user choices.
+
+#### Scenario: Employee edits or deletes a personal memory in Settings
+- **WHEN** an employee opens `设置 → 个人记忆`, adds or edits a memory entry, and switches to `记忆时间线`
+- **THEN** changes persist directly in `/home/dsh/工作空间/.dsh-meow/memory.db` shared across all digital employees, while read-only admin inspection returns HTTP `403` on mutating requests
+
+### Requirement: Native Scheduled Tasks with Sleep/Wake/Auto-Shutdown and Live Spawn Page
+The platform SHALL enable `ui-schedule` (`定时任务`, grouped in the left-sidebar core section above business apps) and keep `tool-schedule` in presets. It SHALL persist per-user schedule state so `guardian` wakes sleeping instances before due runs, protects active runs, and stops schedule-woken instances after post-run idle. The spawn loading page SHALL render 3 QingHeng cards hydrated with live user identity, enabled capabilities, and 5-step progress.
+
+#### Scenario: Scheduled task fires while a user instance is sleeping
+- **WHEN** an employee has an active scheduled task whose `next_run_at` falls within the wake lead window while their container is stopped
+- **THEN** `guardian` spawns the container automatically, protects it until the scheduled run finishes, and stops the schedule-woken container after the post-run grace period if no human session connected
 
 ### Requirement: Responsive Office Scenario Capsules and Overflow Menu
 The composer bar SHALL render 4 orthogonal cross-employee high-frequency tools (`引用资料库`, `记录会议`, `网页操作`, `内网邮箱`) plus an upward `更多` menu (`上传大文件至资料库`, `文档解析转换`, always-visible `内网账号管理`, `技能与连接器`) with zero overlap against top digital employees, collapsing overflow pills into `更多` on narrow viewports.

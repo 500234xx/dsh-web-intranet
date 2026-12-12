@@ -13,6 +13,7 @@ import tempfile
 import threading
 import time
 from typing import Any
+import urllib.error
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -280,7 +281,8 @@ c.JupyterHub.load_roles = [
         "name": "guardian-api",
         "scopes": [
             "read:users", "list:users", "read:servers",
-            "admin:users", "servers", "users:activity",
+            "admin:users", "admin:servers", "delete:servers",
+            "servers", "users:activity",
         ],
         "services": ["dsh-guardian"],
     },
@@ -402,6 +404,9 @@ c.JupyterHub.services = [
             "DSH_PREWARM_MAX_PER_WORKER": os.environ.get("DSH_PREWARM_MAX_PER_WORKER", ""),
             "DSH_PREWARM_MIN_FREE_MEM_PCT": os.environ.get("DSH_PREWARM_MIN_FREE_MEM_PCT", "20"),
             "DSH_INSTANCE_MEM_LIMIT": os.environ.get("DSH_INSTANCE_MEM_LIMIT", "4g"),
+            "DSH_SCHEDULE_WAKE_ENABLED": os.environ.get("DSH_SCHEDULE_WAKE_ENABLED", "1"),
+            "DSH_SCHEDULE_POLL_SEC": os.environ.get("DSH_SCHEDULE_POLL_SEC", "15"),
+            "DSH_SCHEDULE_INITIAL_DELAY_SEC": os.environ.get("DSH_SCHEDULE_INITIAL_DELAY_SEC", "5"),
         },
     },
     # 平台后端。url 让 hub 把 /services/platform/*
@@ -2001,6 +2006,76 @@ c.ConfigurableHTTPProxy.extra_routes = {
     "/npm/": "http://pypi:8080",
     "/artifacts/": "http://pypi:8080",
 }
+def _fetch_spawn_profile_sync(
+    username: str,
+    *,
+    platform_url: str = "",
+    token: str = "",
+    timeout: float = 5.0,
+) -> tuple[int, dict]:
+    """向平台内部接口查询当前登录用户的实时启动画像（组织/岗位/数字员工/技能插件），供启动加载页渲染。"""
+    uname = str(username or "").strip()
+    if not uname:
+        return 401, {"error": "login required"}
+    base = (platform_url or PLATFORM_INTERNAL_URL).strip().rstrip("/")
+    tok = (token or PLATFORM_API_TOKEN).strip()
+    url = f"{base}/api/internal/spawn-profile/{urllib.parse.quote(uname, safe='')}"
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    req = urllib.request.Request(
+        url,
+        headers={"Authorization": f"token {tok}", "Accept": "application/json"},
+        method="GET",
+    )
+    try:
+        with opener.open(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            return int(getattr(resp, "status", 200)), json.loads(raw or "{}")
+    except urllib.error.HTTPError as exc:
+        try:
+            body = json.loads(exc.read().decode("utf-8", errors="replace") or "{}")
+        except Exception:
+            body = {"error": f"upstream HTTP {exc.code}"}
+        return int(exc.code), body
+    except Exception as exc:
+        return 502, {"error": f"spawn profile unreachable: {exc}"}
+
+
+def _build_spawn_profile_extra_handlers() -> list:
+    """注册 /hub/dsh-spawn-profile：仅允许已登录 Hub 用户读取本人实时能力画像（零跨用户越权）。"""
+    try:
+        from jupyterhub.handlers.base import BaseHandler
+    except Exception:
+        return []
+
+    class DshSpawnProfileHandler(BaseHandler):
+        async def get(self):
+            user = getattr(self, "current_user", None)
+            if user is None and hasattr(self, "get_current_user"):
+                try:
+                    maybe = self.get_current_user()
+                    if asyncio.iscoroutine(maybe):
+                        maybe = await maybe
+                    user = maybe
+                except Exception:
+                    user = None
+            uname = str(getattr(user, "name", "") or "").strip()
+            self.set_header("Content-Type", "application/json; charset=utf-8")
+            self.set_header("Cache-Control", "no-store")
+            if not uname:
+                self.set_status(401)
+                self.finish(json.dumps({"error": "login required"}, ensure_ascii=False))
+                return
+            status, payload = await asyncio.to_thread(_fetch_spawn_profile_sync, uname)
+            self.set_status(status if 200 <= status < 600 else 502)
+            self.finish(json.dumps(payload if isinstance(payload, dict) else {"error": "bad payload"}, ensure_ascii=False))
+
+    return [(r"/dsh-spawn-profile", DshSpawnProfileHandler)]
+
+
+_SPAWN_PROFILE_HANDLERS = _build_spawn_profile_extra_handlers()
+if _SPAWN_PROFILE_HANDLERS:
+    c.JupyterHub.extra_handlers = _SPAWN_PROFILE_HANDLERS
+
 # 登录记录和实例启停记录写在持久卷上，hub 容器重建后仍可查
 c.JupyterHub.extra_log_file = "/srv/jupyterhub/logs/hub.log"
 c.JupyterHub.log_level = "INFO"

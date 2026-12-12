@@ -149,6 +149,18 @@ export function AccountSection() {
         {!inspectActive ? (
           <Button
             variant="secondary"
+            icon="spark"
+            data-testid="open-memory-section-btn"
+            onClick={() => {
+              window.dispatchEvent(new CustomEvent('dsh:open-settings', { detail: { section: 'memory' } }));
+            }}
+          >
+            管理个人记忆
+          </Button>
+        ) : null}
+        {!inspectActive ? (
+          <Button
+            variant="secondary"
             icon="compass"
             data-testid="replay-onboarding-btn"
             onClick={handleReplayOnboarding}

@@ -1,61 +1,203 @@
-// 平台活动上报插件：实例里有智能体在跑时，向 hub 上报"还在忙"，
-// 防止 jupyterhub-idle-culler 把还有任务的实例当空闲回收。
-// 判断依据：ctx.agents 里是否有 status === 'running' 的 agent
-// （DSH 的 bash 工具在 agent 任务内执行，长命令天然算忙）。
-// 终端页里手动开的前台进程不算（terminals 服务在隔离子上下文，
-// 插件层不可达）——这个取舍写在 docs/deployment.md。
+// 平台活动与定时任务状态上报插件（dsh-web-activity.mjs）：
+// 1. 当实例内有智能体运行中（agents status==='running'）或有原生定时任务正在执行时，向 Hub 上报活跃度防止误回收；
+// 2. 定期并在 `schedule/changed` 变更时向平台控制面（POST /api/instance/schedule-state）上报下次定时任务触发时间、
+//    运行中数量、最近执行完成时间及最近人工交互时间，支撑实例休眠期按时自动唤醒、执行完成自动关闭的完整闭环。
+import fs from 'node:fs'
 import { readHostHubToken } from './host-token.mjs'
 
 export const name = 'dsh-web-activity'
-export const inject = ['agents']
+export const inject = {
+  agents: { required: true },
+  schedule: { required: false },
+}
 
-const REPORT_INTERVAL_MS = 30_000
+const REPORT_INTERVAL_MS = Math.max(
+  5_000,
+  Number(process.env.DSH_ACTIVITY_REPORT_MS || 30_000) || 30_000,
+)
+const SCHEDULE_CHANGE_DEBOUNCE_MS = 1_500
+const DEFAULT_HUMAN_ACTIVITY_FILE = '/tmp/dsh-last-human-activity'
+
+function parseIsoMs(raw) {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) return raw
+  if (typeof raw === 'string' && raw.trim()) {
+    const parsed = Date.parse(raw.trim())
+    if (Number.isFinite(parsed) && parsed > 0) return parsed
+  }
+  return null
+}
+
+function readHumanActivityIso(filePath) {
+  const target = filePath || process.env.DSH_HUMAN_ACTIVITY_FILE || DEFAULT_HUMAN_ACTIVITY_FILE
+  try {
+    if (!fs.existsSync(target)) return null
+    const raw = fs.readFileSync(target, 'utf8').trim()
+    const ms = parseIsoMs(raw)
+    return ms !== null ? new Date(ms).toISOString() : null
+  } catch {
+    return null
+  }
+}
+
+export async function collectScheduleSnapshot(scheduleSvc, agentsSvc, opts = {}) {
+  let runningAgentsCount = 0
+  try {
+    const list = agentsSvc && typeof agentsSvc.list === 'function' ? agentsSvc.list() : []
+    if (Array.isArray(list)) {
+      runningAgentsCount = list.filter((a) => a && a.status === 'running').length
+    }
+  } catch {
+    runningAgentsCount = 0
+  }
+
+  let pendingCount = 0
+  let activeRunCount = 0
+  let earliestNextMs = null
+  let latestCompletedMs = null
+
+  if (scheduleSvc && typeof scheduleSvc.catalog === 'function') {
+    try {
+      const entries = await scheduleSvc.catalog()
+      if (Array.isArray(entries)) {
+        for (const entry of entries) {
+          if (!entry || typeof entry !== 'object') continue
+          if (entry.status === 'active') {
+            pendingCount += 1
+            const nextMs = parseIsoMs(entry.scheduledAt ?? entry.nextRunAt)
+            if (nextMs !== null && (earliestNextMs === null || nextMs < earliestNextMs)) {
+              earliestNextMs = nextMs
+            }
+          }
+          if (entry.executionActive === true) {
+            activeRunCount += 1
+          }
+          const deliveredMs = parseIsoMs(
+            entry.lastDelivery?.deliveredAt ?? entry.lastDelivery?.at ?? entry.lastDelivery?.time,
+          )
+          if (deliveredMs !== null && (latestCompletedMs === null || deliveredMs > latestCompletedMs)) {
+            latestCompletedMs = deliveredMs
+          }
+        }
+      }
+    } catch {
+      // ignore schedule service transient read failure
+    }
+  }
+
+  try {
+    const rtExecSize = scheduleSvc?.runtime?.executing?.size
+    if (typeof rtExecSize === 'number' && rtExecSize > activeRunCount) {
+      activeRunCount = rtExecSize
+    }
+  } catch {
+    // ignore
+  }
+
+  return {
+    next_run_at: earliestNextMs !== null ? new Date(earliestNextMs).toISOString() : null,
+    pending_count: pendingCount,
+    active_run_count: activeRunCount,
+    running_agents_count: runningAgentsCount,
+    last_human_activity_at: readHumanActivityIso(opts.humanActivityFile),
+    last_run_completed_at: latestCompletedMs !== null ? new Date(latestCompletedMs).toISOString() : null,
+  }
+}
 
 export function apply(ctx) {
-    const url = process.env.JUPYTERHUB_ACTIVITY_URL
-    const token = readHostHubToken()
-    if (!url || !token) {
-        console.warn(
-            '[dsh-web-activity] JUPYTERHUB_ACTIVITY_URL / JUPYTERHUB_API_TOKEN 未注入，'
-            + '活动上报停用（hub 拉起的环境才有这两个变量）',
-        )
-        return
-    }
+  const hubActivityUrl = process.env.JUPYTERHUB_ACTIVITY_URL || ''
+  const platformUrl = String(process.env.DSH_PLATFORM_URL || '').trim().replace(/\/+$/, '')
+  const token = readHostHubToken()
+  if (!token || (!hubActivityUrl && !platformUrl)) {
+    console.warn(
+      '[dsh-web-activity] JUPYTERHUB_ACTIVITY_URL / DSH_PLATFORM_URL / JUPYTERHUB_API_TOKEN 未注入，'
+      + '活动与定时状态上报停用（hub 拉起的环境才有这些变量）',
+    )
+    return
+  }
 
-    let inflight = false
-    async function reportIfBusy() {
-        if (inflight) return
-        const busy = ctx.agents.list().some((a) => a.status === 'running')
-        if (!busy) return
-        inflight = true
+  let inflight = false
+  let debounceTimer = null
+
+  async function reportAll() {
+    if (inflight) return
+    inflight = true
+    try {
+      const scheduleSvc = ctx.schedule || (ctx.get && ctx.get('schedule')) || null
+      const snap = await collectScheduleSnapshot(scheduleSvc, ctx.agents)
+      const busy = snap.running_agents_count > 0 || snap.active_run_count > 0
+
+      if (hubActivityUrl && busy) {
         try {
-            const now = new Date().toISOString()
-            const resp = await fetch(url, {
-                method: 'POST',
-                headers: {
-                    Authorization: `token ${token}`,
-                    'Content-Type': 'application/json',
-                },
-                // 默认实例名是空串：同时刷新用户级和默认 server 的 last_activity
-                body: JSON.stringify({
-                    last_activity: now,
-                    servers: { '': { last_activity: now } },
-                }),
-            })
-            if (!resp.ok) {
-                console.warn(`[dsh-web-activity] 上报被拒: HTTP ${resp.status}`)
-            }
+          const now = new Date().toISOString()
+          const resp = await fetch(hubActivityUrl, {
+            method: 'POST',
+            headers: {
+              Authorization: `token ${token}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              last_activity: now,
+              servers: { '': { last_activity: now } },
+            }),
+            signal: AbortSignal.timeout(5_000),
+          })
+          if (!resp.ok) {
+            console.warn(`[dsh-web-activity] Hub 活跃上报被拒: HTTP ${resp.status}`)
+          }
         } catch (e) {
-            console.warn(`[dsh-web-activity] 上报失败: ${e.message}`)
-        } finally {
-            inflight = false
+          console.warn(`[dsh-web-activity] Hub 活跃上报失败: ${e.message}`)
         }
-    }
+      }
 
-    // 定时器托管给 cordis effect：插件卸载时自动清掉
-    ctx.effect(() => {
-        const timer = setInterval(() => void reportIfBusy(), REPORT_INTERVAL_MS)
-        void reportIfBusy() // 起跑即报一次：任务在实例刚拉起时就开始了
-        return () => clearInterval(timer)
-    })
+      if (platformUrl) {
+        try {
+          const resp = await fetch(`${platformUrl}/api/instance/schedule-state`, {
+            method: 'POST',
+            headers: {
+              Authorization: `token ${token}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify(snap),
+            signal: AbortSignal.timeout(5_000),
+          })
+          if (!resp.ok) {
+            console.warn(`[dsh-web-activity] 定时任务状态同步被拒: HTTP ${resp.status}`)
+          }
+        } catch (e) {
+          console.warn(`[dsh-web-activity] 定时任务状态同步失败: ${e.message}`)
+        }
+      }
+    } finally {
+      inflight = false
+    }
+  }
+
+  const triggerDebounced = () => {
+    if (debounceTimer !== null) clearTimeout(debounceTimer)
+    debounceTimer = setTimeout(() => {
+      debounceTimer = null
+      void reportAll()
+    }, SCHEDULE_CHANGE_DEBOUNCE_MS)
+  }
+
+  ctx.effect(() => {
+    const timer = setInterval(() => void reportAll(), REPORT_INTERVAL_MS)
+    let offSchedule = null
+    if (typeof ctx.on === 'function') {
+      try {
+        offSchedule = ctx.on('schedule/changed', triggerDebounced)
+      } catch {
+        offSchedule = null
+      }
+    }
+    void reportAll()
+    return () => {
+      clearInterval(timer)
+      if (debounceTimer !== null) {
+        clearTimeout(debounceTimer)
+        debounceTimer = null
+      }
+      if (typeof offSchedule === 'function') offSchedule()
+    }
+  })
 }

@@ -1,7 +1,7 @@
 // 数字员工（Agent Preset）动态组装与热注册模块（presets.mjs）：
 // 1. 基于 DSH 原生 standard 预设插件树（含 shell、filesystem、office、skill 等隔离组）构建数字员工 PresetDefinition，
 //    确保 100% 满足 AgentPresetRegistry 的 isolate 作用域校验且零侵入 node_modules；
-// 2. 对「通用助手（standard）」与全部数字员工统一收口内置 tool-web（{ fetch: true, search: false }）、剥离已退役 tool-office 与容器侧越权插件/计划任务工具（tool-plugin-manager / tool-plugin-market / tool-schedule），并清空上游开发者 dsh-doc 技能目录；
+// 2. 对「通用助手（standard）」与全部数字员工统一收口内置 tool-web（{ fetch: true, search: false }）、剥离已退役 tool-office 与容器侧越权插件工具（tool-plugin-manager / tool-plugin-market），保留原生定时任务工具（tool-schedule），并清空上游开发者 dsh-doc 技能目录；
 // 3. 将员工个人自建数字员工 JSON 配置持久化保存于 ~/.dsh/custom-presets/<slug>.json，并维护 unregister 句柄表实现即时热生效。
 import fs from 'node:fs'
 import path from 'node:path'
@@ -66,18 +66,11 @@ export const DEFAULT_STANDARD_SKILLS = [
   'skill-multimodal-studio',
 ]
 
-// 4 位默认通用办公专员对应的核心确定性技能集（供宿主同步与兜底校验）
+// 3 位默认通用办公专员对应的核心确定性技能集（供宿主同步与兜底校验）
 export const DEFAULT_OFFICE_SPECIALIST_SKILLS = {
   writing: ['skill-platform-help', 'skill-sgcc-writing', 'skill-sgcc-word'],
   slides: ['skill-platform-help', 'skill-sgcc-pptx', 'skill-chart-report'],
   data: ['skill-platform-help', 'skill-excel-reconcile', 'skill-pdf-toolkit', 'skill-chart-report'],
-  'office-ops': [
-    'skill-platform-help',
-    'skill-audio-minutes',
-    'sgcc-intranet-mail',
-    'skill-sgcc-isc-jump',
-    'skill-sgcc-word',
-  ],
 }
 
 export const DEFAULT_STANDARD_MCPS = [
@@ -308,8 +301,6 @@ export function clonePluginsWithPersona(basePlugins, promptPrefix, { ptcEnabled 
       row.name === '@deepseek-ai/dsh-plugin-manager/tools' ||
       row.id === 'tool-plugin-market' ||
       row.name === '@deepseek-ai/dsh-plugin-market/tools' ||
-      row.id === 'tool-schedule' ||
-      row.name === '@deepseek-ai/dsh-tool-schedule' ||
       row.id === 'tool-executor-ptc' ||
       row.name === '@deepseek-ai/dsh-tool-executor-ptc'
     ) {
@@ -385,7 +376,20 @@ export class PresetHotManager {
     for (const m of this.rosterMeta.values()) {
       if (m.presetId !== 'standard') items.push(m)
     }
-    return items.sort((a, b) => (a.order ?? 100) - (b.order ?? 100) || a.title.localeCompare(b.title, 'zh-CN'))
+    const BUILTIN_GENERAL_IDS = new Set(['writing', 'slides', 'data', 'cordis'])
+    const tierRank = (m) => {
+      if (!m) return 9
+      if (m.presetId === 'standard' || m.source === 'system') return 0
+      if (m.source === 'builtin' || BUILTIN_GENERAL_IDS.has(m.presetId)) return 1
+      if (m.source === 'app' || m.nativePreset) return 2
+      return 3
+    }
+    return items.sort(
+      (a, b) =>
+        tierRank(a) - tierRank(b) ||
+        (a.order ?? 100) - (b.order ?? 100) ||
+        String(a.title || '').localeCompare(String(b.title || ''), 'zh-CN'),
+    )
   }
 
   sync(desiredMetas, standardCapabilities = undefined) {
@@ -669,7 +673,7 @@ export function resolveAuthorizedAppDigitalEmployees(availableApps, ctx, retired
       : []
 
   const results = []
-  let orderFallback = 25
+  let orderFallback = 100
   const seenIds = new Set()
   for (const appRow of availableApps) {
     if (!appRow) continue

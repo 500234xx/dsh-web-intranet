@@ -109,8 +109,8 @@ def test_community_and_market_bundles_sanitization_and_closure(tmp_path):
         assert enriched["dsh"]["kind"] == "plugin"
         assert enriched["dsh"]["market"]["title"]
 
-    # 2. 社区/定制插件严格对齐 plugins-manifest.json 的 23 款纯离线版本（叠加 2 款官方扩展共 25 款）
-    expected_23_community = [
+    # 2. 社区/定制插件严格对齐 plugins-manifest.json 的 15 款纯离线版本（叠加 2 款官方扩展共 17 款）
+    expected_15_community = [
         ("dsh-univer-office", "0.6.2"),
         ("dsh-md-plus", "0.6.2"),
         ("dsh-genui", "0.3.4"),
@@ -119,25 +119,17 @@ def test_community_and_market_bundles_sanitization_and_closure(tmp_path):
         ("meow-memory", "0.33.4"),
         ("dsh-sgcc-sso-auth", "1.0.0"),
         ("gongwen-skill", "2.17.0"),
-        ("dsh-mask", "0.2.29"),
         ("dsh-ask-selection", "0.2.1"),
         ("@deepwhale-cn/dsh-doc-merge", "0.1.0"),
         ("dsh-xmind-excel", "1.0.6"),
         ("dsh-ppt", "1.2.2"),
         ("@jeffreylong/dsh-mindmap", "0.2.1"),
-        ("dsh-plugin-translation", "0.3.2"),
         ("dsh-kill-ai-slop", "0.8.2"),
-        ("dsh-language-guard", "0.4.0"),
         ("dsh-prompt-bar", "0.9.2"),
-        ("dsh-composer-expand", "0.1.4"),
-        ("dsh-task-anchor", "0.4.1"),
-        ("dsh-session-bell", "0.5.0"),
-        ("dsh-local-share", "0.5.0"),
-        ("dsh-todo-checklist", "1.5.12"),
     ]
-    assert cb.COMMUNITY_PLUGINS == expected_23_community
+    assert cb.COMMUNITY_PLUGINS == expected_15_community
 
-    # 2b. 验证新增 dsh-ppt / @jeffreylong/dsh-mindmap / dsh-todo-checklist 离线与子路径补丁
+    # 2b. 验证 dsh-ppt / @jeffreylong/dsh-mindmap 离线与子路径补丁
     ppt_dir = tmp_path / "sample-dsh-ppt"
     (ppt_dir / "lib").mkdir(parents=True)
     (ppt_dir / "package.json").write_text(
@@ -180,20 +172,6 @@ def test_community_and_market_bundles_sanitization_and_closure(tmp_path):
     cb.patch_plugin_jupyterhub_subpath(mm_dir, "@jeffreylong/dsh-mindmap")
     mm_out = (mm_dir / "client.js").read_text("utf-8")
     assert "__dshMindmapUrl" in mm_out and "fetch(__dshMindmapUrl('/dsh-mindmap/save')" in mm_out
-
-    td_dir = tmp_path / "sample-todo"
-    (td_dir / "lib").mkdir(parents=True)
-    (td_dir / "package.json").write_text(json.dumps({"name": "dsh-todo-checklist", "version": "1.5.12"}), encoding="utf-8")
-    (td_dir / "lib" / "client.js").write_text(
-        'fetch("/dsh-tasks/api/workspaces"); fetch(`/dsh-tasks/api/next?cron=${x}`); fetch("/dsh-tasks/api", {method:"POST"});\n',
-        encoding="utf-8",
-    )
-    cb.patch_plugin_jupyterhub_subpath(td_dir, "dsh-todo-checklist")
-    td_out = (td_dir / "lib" / "client.js").read_text("utf-8")
-    assert "__dshTodoUrl" in td_out
-    assert 'fetch(__dshTodoUrl("/dsh-tasks/api/workspaces")' in td_out
-    assert "fetch(__dshTodoUrl(`/dsh-tasks/api/next?cron=${x}`)" in td_out
-    assert 'fetch(__dshTodoUrl("/dsh-tasks/api")' in td_out
 
     # 3. 验证 community-bundles.py 元数据清洗（跨平台 optionalDependencies 裁剪 / drop_client / engines / publishConfig）与嵌套闭包
     stage_dir = tmp_path / "community-stage"
@@ -690,7 +668,8 @@ assert.equal(shOut.columnData[4].w, 150);
     )
     (mm_dir / "lib" / "client.js").write_text(
         'function poll() { fetch("/meow-memory/dreamed-sessions"); fetch("/meow-memory/skip-dreams"); new EventSource("/meow-memory/dream-events"); }\n'
-        'function applySettingsPage(ctx, opts) { return () => console.log("legacy"); }\n',
+        'function applySettingsPage(ctx, opts) { return () => console.log("legacy"); }\n'
+        'function startDreamIconManager() { return () => console.log("moon"); }\n',
         encoding="utf-8",
     )
     cb.patch_plugin_jupyterhub_subpath(mm_dir, "meow-memory")
@@ -703,14 +682,7 @@ assert.equal(shOut.columnData[4].w, 150);
     assert "if (false && resolved.promptLang === void 0 && ws)" in mm_host
     assert mm_client.count("window.location.pathname.match") == 3
     assert "function applySettingsPage(ctx, opts) { return () => {};" in mm_client
-
-    # 3d. dsh-mask: 默认 messages+tools 双面脱敏 + 个人工作空间受控还原目录
-    mk_dir = tmp_path / "dsh-mask"
-    mk_dir.mkdir(parents=True)
-    (mk_dir / "cordis.patch.yml").write_text("- insert:\n  - id: mask\n    name: dsh-mask\n", encoding="utf-8")
-    cb.patch_plugin_jupyterhub_subpath(mk_dir, "dsh-mask")
-    mk_cordis = (mk_dir / "cordis.patch.yml").read_text("utf-8")
-    assert "- tools" in mk_cordis and "/home/dsh/工作空间/个人上传与笔记/脱敏还原结果" in mk_cordis
+    assert "function startDreamIconManager() { return () => {};" in mm_client
 
     # 4. gongwen-skill: 阻断野生 gongwen-writing 预设注入 + 全量离线净化 7 个 Python/JS 模块
     gw_dir = tmp_path / "gongwen-skill"
@@ -919,13 +891,13 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
     bob_brw = {"x-test-user": "bob", "x-test-source": "browser"}
     adm_brw = {"x-test-user": "admin", "x-test-source": "browser"}
 
-    # 1. 验证内置数字员工（5 位默认通用办公数字员工 + 1 位按需「扩展开发助手」）、4 款官方开源本地 MCP、12 项内置通用技能
-    assert len(BUILTIN_DIGITAL_EMPLOYEES) == 6
-    assert sum(1 for b in BUILTIN_DIGITAL_EMPLOYEES if b.get("default_enabled", True)) == 5
-    for def_p in ("preset-standard", "preset-writing", "preset-slides", "preset-data", "preset-office-ops"):
+    # 1. 验证内置数字员工（4 位默认通用办公数字员工 + 1 位按需「扩展开发助手」）、4 款官方开源本地 MCP、12 项内置通用技能
+    assert len(BUILTIN_DIGITAL_EMPLOYEES) == 5
+    assert sum(1 for b in BUILTIN_DIGITAL_EMPLOYEES if b.get("default_enabled", True)) == 4
+    for def_p in ("preset-standard", "preset-writing", "preset-slides", "preset-data"):
         assert any(b["item"] == def_p and b.get("default_enabled") is True for b in BUILTIN_DIGITAL_EMPLOYEES)
     assert any(b["item"] == "preset-cordis" and b.get("default_enabled") is False for b in BUILTIN_DIGITAL_EMPLOYEES)
-    assert all(b["item"] != "preset-platform-guide" for b in BUILTIN_DIGITAL_EMPLOYEES)
+    assert all(b["item"] not in ("preset-platform-guide", "preset-office-ops") for b in BUILTIN_DIGITAL_EMPLOYEES)
     assert [m["item"] for m in BUILTIN_GENERAL_MCPS] == ["mcp-pdf", "mcp-sqlite", "mcp-fetch", "mcp-time"]
     assert [s["item"] for s in BUILTIN_GENERAL_SKILLS] == [
         "skill-platform-help",
@@ -989,40 +961,32 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
         "dsh-agent-compare",
     ):
         assert newly_retired in RETIRED_BUILTIN_IDS
-    assert len(BUILTIN_WORKBENCH_PLUGINS) == 25
+    assert len(BUILTIN_WORKBENCH_PLUGINS) == 17
     plugin_rows = catalog.list_all(category="plugin")
-    assert len(plugin_rows) == 25
+    assert len(plugin_rows) == 17
 
     default_on = {r["item"] for r in plugin_rows if r["default_enabled"]}
     optional_off = {r["item"] for r in plugin_rows if not r["default_enabled"]}
     assert default_on == {
         "@deepseek-ai/dsh-experimental-session-titles-bundle",
         "@deepseek-ai/dsh-experimental-session-search",
-        "dsh-univer-office",
+        "meow-memory",
         "dsh-md-plus",
         "dsh-genui",
-        "dsh-message-rewind",
-        "@showin2333/dsh-plugin-share-image",
         "dsh-ask-selection",
-        "meow-memory",
-        "dsh-sgcc-sso-auth",
+        "@showin2333/dsh-plugin-share-image",
+        "dsh-univer-office",
+        "dsh-ppt",
         "gongwen-skill",
         "@deepwhale-cn/dsh-doc-merge",
-        "dsh-xmind-excel",
-        "dsh-ppt",
-        "@jeffreylong/dsh-mindmap",
-        "dsh-plugin-translation",
         "dsh-kill-ai-slop",
-        "dsh-language-guard",
-        "dsh-prompt-bar",
-        "dsh-composer-expand",
-        "dsh-task-anchor",
-        "dsh-session-bell",
-        "dsh-local-share",
-        "dsh-todo-checklist",
+        "dsh-sgcc-sso-auth",
     }
     assert optional_off == {
-        "dsh-mask",
+        "@jeffreylong/dsh-mindmap",
+        "dsh-xmind-excel",
+        "dsh-prompt-bar",
+        "dsh-message-rewind",
     }
 
     # 验证 dsh-web-nav 偏好设置收纳「对话可视化卡片」配置行，且 start.sh 已清理旧 dsh-office-kit 预置
@@ -1068,32 +1032,32 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
     for item_name in optional_off:
         assert item_name not in inst_mkt_1
 
-    # 员工在工具箱开启按需插件 dsh-mask，关闭默认插件 dsh-message-rewind
+    # 员工在工具箱开启按需插件 dsh-message-rewind，关闭默认插件 dsh-kill-ai-slop
     r_on = client.post(
         "/api/catalog/toggle",
         headers=alice_brw,
-        json={"name": "dsh-mask", "enabled": True},
+        json={"name": "dsh-message-rewind", "enabled": True},
     )
     assert r_on.status_code == 200 and r_on.json()["category"] == "plugin"
     r_off = client.post(
         "/api/catalog/toggle",
         headers=alice_brw,
-        json={"name": "dsh-message-rewind", "enabled": False},
+        json={"name": "dsh-kill-ai-slop", "enabled": False},
     )
     assert r_off.status_code == 200
 
     inst_mkt_2 = {r["item"]: r for r in client.get("/api/instance/market", headers=alice_inst).json()["items"]}
-    assert "dsh-mask" in inst_mkt_2
-    assert inst_mkt_2["dsh-mask"]["spec"] == {
-        "version": "0.2.29",
-        "npm_name": "dsh-mask",
+    assert "dsh-message-rewind" in inst_mkt_2
+    assert inst_mkt_2["dsh-message-rewind"]["spec"] == {
+        "version": "1.4.1",
+        "npm_name": "dsh-message-rewind",
         "registry": "http://verdaccio:4873",
     }
-    assert "dsh-message-rewind" not in inst_mkt_2
+    assert "dsh-kill-ai-slop" not in inst_mkt_2
 
     # 管理员在 /ops 按类别查询并更新带 @scope 的工作台插件按用户可见范围
     adm_plugins = client.get("/api/admin/catalog?category=plugin", headers=adm_brw).json()["items"]
-    assert len(adm_plugins) == 25
+    assert len(adm_plugins) == 17
     r_patch = client.patch(
         "/api/admin/catalog/%40showin2333/dsh-plugin-share-image",
         headers=adm_brw,
@@ -2030,8 +1994,9 @@ console.log(JSON.stringify({{ captured, flatNames: tree.flatFiles.map(f => f.rel
             flat_ids.append(p.get("id"))
             if p.get("group") and isinstance(p.get("config"), list):
                 flat_ids.extend(c.get("id") for c in p["config"])
-        for stripped_id in ("tool-office", "tool-plugin-manager", "tool-plugin-market", "tool-schedule"):
+        for stripped_id in ("tool-office", "tool-plugin-manager", "tool-plugin-market"):
             assert stripped_id not in flat_ids
+        assert "tool-schedule" in flat_ids
         persona = next(p for p in preset_def["plugins"] if p.get("id") == "persona")
         assert ".univer-office-cache" in persona["config"]["prefix"]
         assert "univer_export" in persona["config"]["prefix"]

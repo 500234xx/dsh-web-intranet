@@ -13,6 +13,7 @@ import { AccountLauncher, BrandMark, BrandName } from './BrandName.jsx';
 import { CommandPalette } from './CommandPalette.jsx';
 import { FeedbackModalHost } from './FeedbackModal.jsx';
 import { GeneralSection, normalizeThemePreference } from './GeneralSection.jsx';
+import { MemorySection } from './MemorySection.jsx';
 import { OnboardingTour } from './OnboardingTour.jsx';
 import { SettingsRoot, createSettingsShellStore } from './SettingsPanel.jsx';
 import { WorkbenchTopBanners } from './WorkbenchTopBanners.jsx';
@@ -259,7 +260,8 @@ function stripForeignHeroTagline() {
 
 const NS_NAV = 'dsh-web-nav';
 const NS_SETTINGS = 'settings';
-const ALLOWED_SETTINGS_SECTION_IDS = new Set(['account', 'general']);
+const ALLOWED_SETTINGS_SECTION_IDS = new Set(['account', 'memory', 'general']);
+const TRANSCRIPT_VIEW_DEFAULT_KEY = 'dsh:pref:transcript-view-compact-v1';
 
 export const inject = {
   slots: { required: true },
@@ -336,11 +338,12 @@ export function apply(ctx) {
     }
   }
 
-  // 默认链接在新标签页打开，性能指标设为紧凑
+  // 默认链接在新标签页打开，性能指标设为紧凑，工作步骤展示首次默认保持为「简洁」
   const chatForms = ctx.configForms && ctx.configForms.get ? ctx.configForms.get('ui-chat') : null;
   if (chatForms && chatForms.getSnapshot && chatForms.set) {
     let linkSynced = false;
     let perfSynced = false;
+    let transcriptSynced = false;
     const syncChatDefaults = () => {
       try {
         const snap = chatForms.getSnapshot();
@@ -353,6 +356,35 @@ export function apply(ctx) {
         if (!perfSynced && val.performanceUsage !== 'compact') {
           perfSynced = true;
           chatForms.set('performanceUsage', 'compact').catch(() => {});
+        }
+        if (!transcriptSynced) {
+          let alreadyApplied = false;
+          try {
+            alreadyApplied =
+              typeof localStorage !== 'undefined' &&
+              localStorage.getItem(TRANSCRIPT_VIEW_DEFAULT_KEY) === '1';
+          } catch {
+            alreadyApplied = false;
+          }
+          if (alreadyApplied) {
+            transcriptSynced = true;
+          } else {
+            transcriptSynced = true;
+            const markApplied = () => {
+              try {
+                if (typeof localStorage !== 'undefined') {
+                  localStorage.setItem(TRANSCRIPT_VIEW_DEFAULT_KEY, '1');
+                }
+              } catch {
+                // ignore storage quota errors
+              }
+            };
+            if (val.transcriptView !== 'compact') {
+              chatForms.set('transcriptView', 'compact').then(markApplied, () => {});
+            } else {
+              markApplied();
+            }
+          }
         }
       } catch {
         // ignore
@@ -442,13 +474,15 @@ export function apply(ctx) {
   ctx.locale.register(NS_NAV, {
     zh: {
       account: '账户',
+      memory: '个人记忆',
     },
     en: {
       account: 'Account',
+      memory: 'Memory',
     },
   });
 
-  // 在上游 ui-deliverables、ui-chat 与 ui-conversation 完成词典注册后原地覆写中文词条（绝不抢调 register 占用命名空间）
+  // 在上游 ui-deliverables、ui-chat、ui-conversation 与 ui-schedule 完成词典注册后原地覆写中文词条（绝不抢调 register 占用命名空间）
   const INPLACE_ZH_LOCALE_OVERRIDES = {
     deliverables: {
       'presented.unavailable':
@@ -465,6 +499,7 @@ export function apply(ctx) {
       'placeholder.default': '发消息或交代任务，/ 调用指令，@ 引用资料或对话',
     },
   };
+  const SCHEDULE_ZH_NAMESPACES = ['schedule.manager', 'schedule.catalog'];
   ctx.effect(() => {
     const patchHostLocaleDicts = (bumpRevisionIfChanged = false) => {
       try {
@@ -482,6 +517,35 @@ export function apply(ctx) {
                 dict[k] = v;
                 changed = true;
               }
+            }
+          }
+        }
+        for (const nsName of SCHEDULE_ZH_NAMESPACES) {
+          const nsMap = dicts.get(nsName);
+          if (!nsMap || typeof nsMap.get !== 'function') continue;
+          const zhDict = nsMap.get('zh');
+          if (!zhDict || typeof zhDict !== 'object') continue;
+          for (const [k, rawVal] of Object.entries(zhDict)) {
+            if (typeof rawVal !== 'string' || !rawVal.includes('自动化任务')) continue;
+            const replaced = rawVal.replace(/自动化任务/g, '定时任务');
+            if (replaced !== rawVal) {
+              zhDict[k] = replaced;
+              changed = true;
+            }
+          }
+          if (nsName === 'schedule.manager') {
+            if (zhDict.panel !== '定时任务') {
+              zhDict.panel = '定时任务';
+              changed = true;
+            }
+            if (zhDict.title !== '定时任务') {
+              zhDict.title = '定时任务';
+              changed = true;
+            }
+          } else if (nsName === 'schedule.catalog') {
+            if (zhDict['trigger.label'] !== '定时任务') {
+              zhDict['trigger.label'] = '定时任务';
+              changed = true;
             }
           }
         }
@@ -633,6 +697,20 @@ export function apply(ctx) {
         inject: () => ({ t: tNav }),
       },
       AccountSection,
+    ),
+  );
+
+  ctx.slots.inject('settings.section', () =>
+    ctx.slots.register(
+      {
+        name: 'settings.section',
+        id: 'memory',
+        order: -5,
+        locale: NS_NAV,
+        label: () => tNav('memory'),
+        inject: () => ({ t: tNav }),
+      },
+      MemorySection,
     ),
   );
 

@@ -1,4 +1,4 @@
-import React, { useId, useRef } from 'react';
+import React, { useEffect, useId, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon, IconButton, QinghengRoot } from '@dsh-web/ui';
 import * as P from '@deepseek-ai/dsh-client-ui-primitives';
@@ -28,6 +28,7 @@ export function createSettingsShellStore() {
 
 function fallbackNavIcon(id) {
   if (id === 'account') return <Icon name="user" size={16} />;
+  if (id === 'memory') return <Icon name="spark" size={16} />;
   return <Icon name="sliders" size={16} />;
 }
 
@@ -101,6 +102,17 @@ export function SettingsRoot(props) {
   const activeId = useStore((s) => s.activeId);
   const rows = useSections((v) => v);
   const connectionState = useConnectionState((v) => v);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onOpenSettings = (e) => {
+      const sec = e && e.detail && typeof e.detail.section === 'string' ? e.detail.section : '';
+      if (sec) actions.openSection(sec);
+      else actions.open();
+    };
+    window.addEventListener('dsh:open-settings', onOpenSettings);
+    return () => window.removeEventListener('dsh:open-settings', onOpenSettings);
+  }, [actions]);
 
   let connectionIndicator;
   if (connectionState === 'connecting') connectionIndicator = 'connecting';

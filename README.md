@@ -37,12 +37,12 @@
 
 ### 1. 纯通用开箱即用底座能力矩阵（全量可在 `/ops` 在线治理）
 
-- **数字员工（Preset）**：`1` 个默认全能 **「通用助手（`preset-standard`）」**（支持在 `/ops` 在线修改名称、头像、简介、开场提问表、职责准则与绑定工具且重启不覆写） + `1` 个按需研发专员 **「扩展开发助手（`preset-cordis`）」**。
+- **数字员工（Preset）**：`4` 位默认开启的通用办公数字员工——**「通用助手（`preset-standard`）」「公文与材料助手（`preset-writing`）」「PPT 助手（`preset-slides`）」「表格与数据助手（`preset-data`）」**（均支持在 `/ops` 在线修改名称、头像、简介、开场提问表、职责准则与绑定工具且重启不覆写，空白页紧凑下拉切换、点击 `+ 新会话` 一键点选） + `1` 个按需研发专员 **「扩展开发助手（`preset-cordis`）」**。
 - **内置通用技能（12 项：11 默认 + 1 按需）**：涵盖平台使用帮助（与 [DSH平台快速上手与常见问答.md](docs/DSH平台快速上手与常见问答.md) 单一事实同源）、国网材料写作、GB/T 9704 Word 排版、16:9 汇报 PPT 生成、高清统计图、语音会议纪要、多模态与决策编排、Excel 双表对账、PDF 抽表拆并、内网邮箱 API、ISC 跨系统跳转（默认开启），以及 DSH 底座研发规范 `skill-dsh-intranet-spec`（按需开启）。
 - **内置本地连接器（4 款）**：官方开源纯本地工具（文件读写、Shell、Fetch 等受沙箱约束）。
-- **纯离线工作台插件（[plugins-manifest.json](deploy/plugins-manifest.json) 纳管 14 款：8 默认 + 6 按需）**：
-  - **8 款默认开启**：`dsh-univer-office@0.6.2`（在线办公编辑）、`dsh-md-plus@0.6.2`（流程图与排版）、`dsh-genui@0.3.4`（内联交互图表看板）、`dsh-ask-selection@0.2.1`（划词追问改稿）、`@showin2333/dsh-plugin-share-image@1.1.3`（分享长图）、`@deepseek-ai/dsh-experimental-session-titles-bundle`（动态标题）、`@deepseek-ai/dsh-experimental-session-search`（跨会话检索）、`dsh-message-rewind@1.4.1`（消息回滚）。
-  - **6 款按需开启**：`dsh-sgcc-sso-auth@1.0.0`（内网统一认证与邮箱弹窗）、`meow-memory@0.33.4`（跨会话长期记忆）、`gongwen-skill@2.17.0`（国标公文修复）、`dsh-mask@0.2.29`（敏感信息前置脱敏）、`@deepwhale-cn/dsh-doc-merge@0.1.0`（多部门材料合稿）、`dsh-xmind-excel@1.0.6`（导图转台账）。
+- **纯离线工作台插件（[plugins-manifest.json](deploy/plugins-manifest.json) 纳管 17 款：13 默认 + 4 按需）**：
+  - **13 款默认开启**：`dsh-univer-office@0.6.2`（在线办公编辑）、`dsh-ppt@1.2.2`（PPT 工作台与制作）、`gongwen-skill@2.17.0`（国标公文修复）、`@deepwhale-cn/dsh-doc-merge@0.1.0`（多部门材料合稿）、`dsh-kill-ai-slop@0.8.2`（文档去 AI 味三维质检）、`dsh-sgcc-sso-auth@1.0.0`（内网统一认证与邮箱弹窗）、`meow-memory@0.33.4`（跨会话长期记忆，支持在「设置 → 个人记忆」可视化管理）、`dsh-md-plus@0.6.2`（流程图与排版）、`dsh-genui@0.3.4`（内联交互图表看板）、`dsh-ask-selection@0.2.1`（划词追问改稿）、`@showin2333/dsh-plugin-share-image@1.1.3`（分享长图）、`@deepseek-ai/dsh-experimental-session-titles-bundle`（动态标题）、`@deepseek-ai/dsh-experimental-session-search`（跨会话检索）。
+  - **4 款按需开启**：`@jeffreylong/dsh-mindmap@0.2.1`（思维导图查看编辑）、`dsh-xmind-excel@1.0.6`（导图转台账）、`dsh-prompt-bar@0.9.2`（长对话提问目录条）、`dsh-message-rewind@1.4.1`（消息回滚）。
 - **双向流式开放公共能力网关（`/api/open/v1/*`）+ 容器免密工具 `dsh-open`**：向在线容器、业务应用与外部 `ak-*` 调用方统一提供 `llm`、System-One `decision`（`/v1/systemone`）、`doc`（`/v1/convert` & `/v1/extract` & 解压）、`vision`、`speech`（ASR / Diarize / TTS）、`image`、`embedding`、`library`、`catalog`、`idp` 与异步 `agent/chat` / `automation/trigger`（睡眠容器自动冷唤醒并续跑）。
 
 ### 2. 五类标准扩展能力接入速览（公网生态 100% 同构兼容）

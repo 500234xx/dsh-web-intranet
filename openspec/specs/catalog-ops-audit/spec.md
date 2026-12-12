@@ -2,7 +2,7 @@
 
 ## Purpose
 
-定义工具箱正交三栏与零推广置顶、14 款纯离线标准插件与六维防撞车门禁、`/ops` 7 大扁平治理台与三 Sheet 成效报表、企业级后台表单交互红线，以及管理员跨实例原生轨迹只读巡检契约。
+定义工具箱正交三栏与零推广置顶、17 款纯离线标准插件（13 默认开启 + 4 按需开启）与六维防撞车门禁、`/ops` 7 大扁平治理台与三 Sheet 成效报表、企业级后台表单交互红线，以及管理员跨实例原生轨迹只读巡检契约。
 
 ## Requirements
 
@@ -13,8 +13,8 @@ The toolbox SHALL organize entry points into three audience-scoped tabs (`能力
 - **WHEN** an administrator delists an optional built-in skill, connector, or plugin in `/ops → 能力目录`
 - **THEN** a tombstone is recorded so the item does not resurrect on restart and only returns if explicitly re-imported
 
-### Requirement: Twenty-Five Orthogonal Offline Plugins and Six-Dimension Collision Gate
-The platform SHALL treat `deploy/plugins-manifest.json` as the single source of truth for its 25 pure-offline plugins (24 default-enabled + 1 on-demand safety guard `dsh-mask`), SHALL enforce `P-CHECK-1` through `P-CHECK-6`, and SHALL block bundles smuggling duplicate office engines (`superdoc`, `@onlyoffice/*`, `@fortune-sheet/*`, `luckysheet`).
+### Requirement: Seventeen Orthogonal Offline Plugins and Six-Dimension Collision Gate
+The platform SHALL treat `deploy/plugins-manifest.json` as the single source of truth for its 17 pure-offline plugins (13 default-enabled + 4 on-demand in toolbox: `@jeffreylong/dsh-mindmap`, `dsh-xmind-excel`, `dsh-prompt-bar`, `dsh-message-rewind`), SHALL enforce `P-CHECK-1` through `P-CHECK-6`, and SHALL block bundles smuggling duplicate office engines (`superdoc`, `@onlyoffice/*`, `@fortune-sheet/*`, `luckysheet`).
 
 #### Scenario: Extension bundle contains a conflicting spreadsheet engine or overlapping route
 - **WHEN** an administrator runs offline preflight on a `.tgz` package bundling `@fortune-sheet/*` or claiming an occupied plugin HTTP prefix
@@ -22,7 +22,7 @@ The platform SHALL treat `deploy/plugins-manifest.json` as the single source of 
 
 #### Scenario: New user launches a fresh workspace from Golden Profile
 - **WHEN** an authorized user boots their isolated instance for the first time
-- **THEN** all 24 default-enabled orthogonal general plugins (including `dsh-ppt`, `@jeffreylong/dsh-mindmap`, `dsh-todo-checklist`, `dsh-sgcc-sso-auth`, `gongwen-skill`, and `meow-memory`) are active immediately offline while `dsh-mask` remains opt-in in the toolbox
+- **THEN** all 13 default-enabled orthogonal general plugins (including `dsh-univer-office`, `dsh-ppt`, `dsh-sgcc-sso-auth`, `gongwen-skill`, `@deepwhale-cn/dsh-doc-merge`, `dsh-kill-ai-slop`, and `meow-memory`) are active immediately offline while the 4 on-demand plugins remain opt-in in the toolbox and retired plugins are pruned automatically
 
 ### Requirement: Mode A Managed App Online Config and Hot Rebuild
 The platform SHALL allow administrators to edit default logical model tier, container resource quotas, and masked environment variables for Mode A managed `.tgz` apps (`dsh-app-*`) in `/ops → 能力目录`, applying changes via `guardian` `< 1s` hot container rebuild without repackaging or losing app databases and persistent volumes.

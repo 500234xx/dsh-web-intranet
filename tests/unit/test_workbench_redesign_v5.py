@@ -1,0 +1,496 @@
+"""工作台重塑 v5（17 插件精简、4 通用数字员工紧凑下拉与新会话点选、账户级个人记忆 UI、原生定时任务休眠按时唤醒与自动回收、3 卡片青衡启动页与工作步骤默认简洁）单元测试。"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+import importlib.util
+import json
+from pathlib import Path
+import subprocess
+import sys
+import types
+
+from fastapi.testclient import TestClient
+import pytest
+from sqlalchemy import create_engine, text
+from sqlalchemy.pool import StaticPool
+
+pytestmark = pytest.mark.unit
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+PLATFORM_DIR = REPO_ROOT / "deploy" / "platform"
+HUB_DIR = REPO_ROOT / "deploy" / "hub"
+
+if str(PLATFORM_DIR) not in sys.path:
+    sys.path.insert(0, str(PLATFORM_DIR))
+
+from app.schedule_wake import ScheduleWakeStore, compute_schedule_plan  # noqa: E402
+
+
+def _load_module(name: str, rel_path: str):
+    spec = importlib.util.spec_from_file_location(name, REPO_ROOT / rel_path)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_personal_memory_sqlite_crud_timeline_csrf_and_inspect_guard(tmp_path: Path):
+    """验证账户级个人记忆 SQLite 7 表全量 CRUD/跨分类迁移/时间线、共享 CSRF 校验与只读巡检 403 拦截。"""
+    nav_host = (REPO_ROOT / "deploy/instance/plugins/dsh-web-nav/host.js").as_uri()
+    csrf_mod = (REPO_ROOT / "deploy/instance/host-csrf.mjs").as_uri()
+    front_proxy = str(REPO_ROOT / "deploy/instance/front-proxy.cjs")
+    db_path = tmp_path / "memory.db"
+    activity_file = tmp_path / "human-activity.txt"
+
+    node_script = f"""
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {{ DatabaseSync }} from 'node:sqlite';
+import {{
+  listMemories,
+  createMemory,
+  updateMemory,
+  deleteMemory,
+  listMemoryTimeline,
+}} from {json.dumps(nav_host)};
+import {{ isCrossSiteWrite }} from {json.dumps(csrf_mod)};
+
+const dbPath = {json.dumps(str(db_path))};
+
+// 1. 未初始化时返回空列表而不报错
+const empty = listMemories({{ dbPath }});
+assert.equal(empty.ok, true);
+assert.equal(empty.db_exists, false);
+assert.equal(empty.total, 0);
+
+// 2. 创建跨数字员工共享记忆与带数字员工标签的规则记忆
+const c1 = createMemory({{
+  category: 'user',
+  title: '写作偏好',
+  content: '所有汇报材料先给三点结论再展开支撑数据',
+  importance: 3,
+  keywords: ['汇报', '结论前置'],
+}}, {{ dbPath }});
+assert.equal(c1.ok, true);
+assert.equal(c1.item.category, 'user');
+assert.equal(c1.item.importance, 3);
+assert.deepEqual(c1.item.keywords, ['汇报', '结论前置']);
+
+const c2 = createMemory({{
+  category: 'fact',
+  title: '台账口径',
+  content: '月度电量对账统一采用含税口径',
+  project: '表格与数据助手',
+  importance: 2,
+  keywords: ['电量', '含税'],
+}}, {{ dbPath }});
+assert.equal(c2.item.project, '表格与数据助手');
+
+// 3. 搜索、按分类筛选、按数字员工/全局作用域筛选
+const allList = listMemories({{ dbPath }});
+assert.equal(allList.total, 2);
+assert.equal(allList.counts.user, 1);
+assert.equal(allList.counts.fact, 1);
+assert.deepEqual(allList.projects, ['表格与数据助手']);
+
+const globalOnly = listMemories({{ dbPath, project: 'global' }});
+assert.equal(globalOnly.items.length, 1);
+assert.equal(globalOnly.items[0].id, c1.item.id);
+
+const filteredQ = listMemories({{ dbPath, q: '含税' }});
+assert.equal(filteredQ.items.length, 1);
+assert.equal(filteredQ.items[0].id, c2.item.id);
+
+// 4. 同分类修改 + 跨分类迁移（fact -> rules）
+const u1 = updateMemory({{
+  id: c2.item.id,
+  category: 'fact',
+  next_category: 'rules',
+  title: '对账硬规则',
+  content: '月度电量对账统一采用含税口径并核验公式错误',
+  project: '表格与数据助手',
+  importance: 3,
+  keywords: ['电量', '公式核验'],
+}}, {{ dbPath }});
+assert.equal(u1.ok, true);
+assert.equal(u1.item.category, 'rules');
+assert.equal(u1.item.importance, 3);
+
+const afterMove = listMemories({{ dbPath }});
+assert.equal(afterMove.counts.fact, 0);
+assert.equal(afterMove.counts.rules, 1);
+
+// 5. 写入 dream_log 并在记忆时间线中与人工变更一起按时间倒序呈现
+const rawDb = new DatabaseSync(dbPath);
+rawDb.prepare('INSERT INTO dream_log (run_at, summary, changes, note) VALUES (?, ?, ?, ?)').run(
+  Date.now() + 5000,
+  'groups=3 stamped=2',
+  JSON.stringify({{ groups: 3, stamped: 2 }}),
+  '夜间整理完成',
+);
+rawDb.close();
+
+const tl = listMemoryTimeline({{ dbPath }});
+assert.equal(tl.ok, true);
+assert.equal(tl.events[0].kind, 'dream');
+assert.ok(tl.events[0].summary.includes('3'));
+assert.ok(tl.events.some((e) => e.entry_id === c2.item.id));
+
+// 6. 删除记忆
+const del = deleteMemory({{ id: c1.item.id, category: 'user' }}, {{ dbPath }});
+assert.equal(del.deleted, true);
+assert.equal(listMemories({{ dbPath }}).total, 1);
+
+// 7. 共享 CSRF 校验（host-csrf.mjs，基于标准 Fetch Request / Headers）
+assert.equal(isCrossSiteWrite(new Request('https://dsh.500234.cn/api/dsh-web-nav/memory', {{ method: 'POST', headers: {{ 'sec-fetch-site': 'cross-site' }} }})), true);
+assert.equal(isCrossSiteWrite(new Request('https://dsh.500234.cn/api/dsh-web-nav/memory', {{ method: 'PATCH', headers: {{ origin: 'https://evil.example', host: 'dsh.500234.cn' }} }})), true);
+assert.equal(isCrossSiteWrite(new Request('https://dsh.500234.cn/api/dsh-web-nav/memory', {{ method: 'DELETE', headers: {{ 'sec-fetch-site': 'same-origin', origin: 'https://dsh.500234.cn', host: 'dsh.500234.cn' }} }})), false);
+
+console.log('MEMORY_OK');
+"""
+    res = subprocess.run(["node", "--input-type=module", "-e", node_script], capture_output=True, text=True, check=True)
+    assert "MEMORY_OK" in res.stdout
+
+    # 验证 dsh-web-browser-sidebar/host.js 已同源复用共享 host-csrf.mjs（零重复实现）
+    browser_host_src = (REPO_ROOT / "deploy/instance/plugins/dsh-web-browser-sidebar/host.js").read_text("utf-8")
+    assert "host-csrf.mjs" in browser_host_src
+    assert "function isCrossSiteWrite" not in browser_host_src
+
+    # 验证 front-proxy.cjs 只读巡检拦截 /api/dsh-web-nav/memory 写操作 + recordHumanActivity 写入人类活动时间
+    proxy_script = f"""
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const fp = require({json.dumps(front_proxy)});
+const block = fp.checkInspectGuardrail('POST', '/user/alice/api/dsh-web-nav/memory', '/api/dsh-web-nav/memory');
+assert.equal(block.blocked, true);
+assert.equal(block.reason, 'workspace_write_disabled_in_inspect_mode');
+const allowGet = fp.checkInspectGuardrail('GET', '/user/alice/api/dsh-web-nav/memory', '/api/dsh-web-nav/memory');
+assert.equal(allowGet.blocked, false);
+
+const ok = fp.recordHumanActivity(200000, {json.dumps(str(activity_file))});
+assert.equal(ok, true);
+assert.equal(fs.existsSync({json.dumps(str(activity_file))}), true);
+assert.ok(fs.readFileSync({json.dumps(str(activity_file))}, 'utf8').trim().includes('1970-01-01T00:03:20.000Z'));
+console.log('PROXY_OK');
+"""
+    res_p = subprocess.run(["node", "-e", proxy_script], capture_output=True, text=True, check=True)
+    assert "PROXY_OK" in res_p.stdout
+
+
+def test_presets_strict_sort_order_and_compact_dropdown_and_new_session_picker(tmp_path: Path):
+    """验证 4 位通用数字员工严格排在业务应用与个人自建之前、紧凑下拉无大段描述且 + 新会话弹出全部启用员工选择器。"""
+    presets_uri = (REPO_ROOT / "deploy/instance/plugins/dsh-web-market/presets.mjs").as_uri()
+    node_script = f"""
+import assert from 'node:assert/strict';
+import {{ PresetHotManager }} from {json.dumps(presets_uri)};
+
+const fakeRegistry = {{
+  definitions: new Map([['standard', {{ config: {{ plugins: [{{ id: 'persona', name: '@deepseek-ai/dsh-persona', config: {{ prefix: '' }} }}] }} }}]]),
+  register() {{ return () => {{}}; }},
+}};
+const mgr = new PresetHotManager({{ agentPresets: fakeRegistry }}, {json.dumps(str(tmp_path))});
+await mgr.sync([
+  {{ presetId: 'app-supervision', title: '智能督办专员', source: 'app', appKind: 'business-app', order: 1 }},
+  {{ presetId: 'custom-mine', title: '个人助手', source: 'custom', order: 2 }},
+  {{ presetId: 'data', title: '表格与数据助手', source: 'builtin', order: 30 }},
+  {{ presetId: 'writing', title: '公文与材料助手', source: 'builtin', order: 10 }},
+  {{ presetId: 'slides', title: 'PPT 助手', source: 'builtin', order: 20 }},
+]);
+const ids = mgr.getRoster().map((p) => p.presetId);
+assert.deepEqual(ids, ['standard', 'writing', 'slides', 'data', 'app-supervision', 'custom-mine']);
+console.log('SORT_OK');
+"""
+    res = subprocess.run(["node", "--input-type=module", "-e", node_script], capture_output=True, text=True, check=True)
+    assert "SORT_OK" in res.stdout
+
+    hero_src = (REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/hero/HeroPresetGrid.jsx").read_text("utf-8")
+    picker_src = (REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/sidebar/NewSessionPicker.jsx").read_text("utf-8")
+    market_bundle = (REPO_ROOT / "deploy/instance/plugins/dsh-web-market/lib/client.js").read_text("utf-8")
+    nav_src = (REPO_ROOT / "deploy/instance/plugins/dsh-web-nav/src/client.jsx").read_text("utf-8")
+    cmd_src = (REPO_ROOT / "deploy/instance/plugins/dsh-web-nav/src/CommandPalette.jsx").read_text("utf-8")
+    cleanup_css = (REPO_ROOT / "deploy/instance/plugins/dsh-web-nav/src/hostCleanupCss.js").read_text("utf-8")
+
+    assert "hero-preset-dropdown" in hero_src
+    assert "new-session-employee-picker" in picker_src
+    assert "new-session-employee-picker" in market_bundle
+    assert "transcriptView" in nav_src and "'compact'" in nav_src and "dsh:pref:transcript-view-compact-v1" in nav_src
+    assert "'schedules'" in cmd_src and "定时任务" in nav_src
+    assert "[data-meow-dreamed]" in cleanup_css and "[data-nav-group-first=\"1\"]" in cleanup_css
+
+
+def test_schedule_wake_plan_store_and_activity_snapshot(tmp_path: Path):
+    """验证定时任务休眠按时唤醒、运行中防回收保护、任务完成后无人工介入自动关闭、有人交互取消自动关闭及 dsh-web-activity 快照采集。"""
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    store = ScheduleWakeStore(engine)
+    store.ensure()
+
+    now = datetime(2026, 12, 13, 8, 0, 0, tzinfo=timezone.utc)
+
+    def iso(dt: datetime) -> str:
+        return dt.isoformat()
+
+    # 1. alice 休眠中，45 秒后有定时任务 -> 应按时唤醒
+    store.upsert_instance_state(
+        "alice",
+        {
+            "pending_count": 1,
+            "active_run_count": 0,
+            "running_agents_count": 0,
+            "next_run_at": iso(now + timedelta(seconds=45)),
+            "last_run_completed_at": None,
+            "last_human_activity_at": iso(now - timedelta(hours=2)),
+        },
+    )
+    # 2. bob 休眠中，30 分钟后才有任务 -> 暂不唤醒
+    store.upsert_instance_state(
+        "bob",
+        {
+            "pending_count": 1,
+            "active_run_count": 0,
+            "running_agents_count": 0,
+            "next_run_at": iso(now + timedelta(minutes=30)),
+            "last_run_completed_at": None,
+            "last_human_activity_at": iso(now - timedelta(hours=2)),
+        },
+    )
+    # 3. carol 由定时任务唤醒，任务已完成 3 分钟且唤醒后无人交互 -> 应自动关闭
+    store.upsert_instance_state(
+        "carol",
+        {
+            "pending_count": 1,
+            "active_run_count": 0,
+            "running_agents_count": 0,
+            "next_run_at": iso(now + timedelta(hours=23)),
+            "last_run_completed_at": iso(now - timedelta(seconds=180)),
+            "last_human_activity_at": iso(now - timedelta(hours=4)),
+        },
+    )
+    store.mark_woken("carol", now_iso_str=iso(now - timedelta(minutes=5)))
+
+    # 4. dave 由定时任务唤醒，但仍在执行中 -> 必须保护，不得关闭
+    store.upsert_instance_state(
+        "dave",
+        {
+            "pending_count": 1,
+            "active_run_count": 1,
+            "running_agents_count": 0,
+            "next_run_at": iso(now + timedelta(hours=23)),
+            "last_run_completed_at": None,
+            "last_human_activity_at": iso(now - timedelta(hours=4)),
+        },
+    )
+    store.mark_woken("dave", now_iso_str=iso(now - timedelta(minutes=4)))
+
+    # 5. erin 由定时任务唤醒，但唤醒后有真人登录交互 -> mark_woken 标记被自动清除，不得关闭
+    store.upsert_instance_state(
+        "erin",
+        {
+            "pending_count": 1,
+            "active_run_count": 0,
+            "running_agents_count": 0,
+            "next_run_at": iso(now + timedelta(hours=23)),
+            "last_run_completed_at": iso(now - timedelta(seconds=200)),
+            "last_human_activity_at": iso(now - timedelta(hours=4)),
+        },
+    )
+    store.mark_woken("erin", now_iso_str=iso(now - timedelta(minutes=4)))
+    store.upsert_instance_state(
+        "erin",
+        {
+            "pending_count": 1,
+            "active_run_count": 0,
+            "running_agents_count": 0,
+            "next_run_at": iso(now + timedelta(hours=23)),
+            "last_run_completed_at": iso(now - timedelta(seconds=150)),
+            "last_human_activity_at": iso(now - timedelta(seconds=30)),
+        },
+    )
+    assert store.get("erin")["woken_for_schedule_at"] is None
+
+    # 6. frank 由定时任务唤醒且任务完成，但在 keep-alive 名单内 -> 绝不关闭
+    store.upsert_instance_state(
+        "frank",
+        {
+            "pending_count": 1,
+            "active_run_count": 0,
+            "running_agents_count": 0,
+            "next_run_at": iso(now + timedelta(hours=23)),
+            "last_run_completed_at": iso(now - timedelta(seconds=240)),
+            "last_human_activity_at": iso(now - timedelta(hours=4)),
+        },
+    )
+    store.mark_woken("frank", now_iso_str=iso(now - timedelta(minutes=6)))
+
+    plan = compute_schedule_plan(
+        store.list_all(),
+        running_users={"carol", "dave", "erin", "frank"},
+        pending_users=set(),
+        keep_alive_users={"frank"},
+        allowed_fn=lambda u: u != "banned",
+        now_dt=now,
+    )
+    assert plan["wake_users"] == ["alice"]
+    assert plan["stop_users"] == ["carol"]
+    assert "dave" in plan["protected_users"]
+    assert "carol" not in plan["protected_users"]
+
+    # 验证 dsh-web-activity.mjs 的 collectScheduleSnapshot 解析原生 Cordis schedule 服务
+    activity_uri = (REPO_ROOT / "deploy/instance/dsh-web-activity.mjs").as_uri()
+    act_script = f"""
+import assert from 'node:assert/strict';
+import {{ collectScheduleSnapshot }} from {json.dumps(activity_uri)};
+
+const snap = await collectScheduleSnapshot(
+  {{
+    runtime: {{ executing: new Set(['job-1']) }},
+    async catalog() {{
+      return [
+        {{ id: 'job-1', status: 'active', executionActive: true, scheduledAt: '2026-12-13T09:00:00Z', lastDelivery: {{ deliveredAt: '2026-12-12T09:00:00Z' }} }},
+        {{ id: 'job-2', status: 'active', executionActive: false, scheduledAt: '2026-12-13T08:30:00Z', lastDelivery: {{ deliveredAt: '2026-12-13T08:00:00Z' }} }},
+        {{ id: 'job-3', status: 'paused', executionActive: false, scheduledAt: '2026-12-13T08:10:00Z' }},
+      ];
+    }},
+  }},
+  {{ list() {{ return [{{ status: 'running' }}, {{ status: 'idle' }}]; }} }},
+);
+assert.equal(snap.pending_count, 2);
+assert.equal(snap.active_run_count, 1);
+assert.equal(snap.running_agents_count, 1);
+assert.equal(snap.next_run_at, '2026-12-13T08:30:00.000Z');
+assert.equal(snap.last_run_completed_at, '2026-12-13T08:00:00.000Z');
+console.log('SNAP_OK');
+"""
+    res_a = subprocess.run(["node", "--input-type=module", "-e", act_script], capture_output=True, text=True, check=True)
+    assert "SNAP_OK" in res_a.stdout
+
+
+def test_platform_spawn_profile_and_schedule_routes_and_hub_guardian(tmp_path: Path, monkeypatch):
+    """验证平台 spawn-profile、schedule-state/plan/wake-ack、keep-alive 并集接口以及 Hub guardian 定时唤醒回收循环。"""
+    import importlib
+
+    db_file = tmp_path / "v5_routes.db"
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db_file}")
+    monkeypatch.setenv("JUPYTERHUB_API_URL", "http://hub:8081/hub/api")
+    monkeypatch.setenv("DSH_PUBLIC_ORIGIN", "http://127.0.0.1:8000")
+    monkeypatch.setenv("DSH_PLATFORM_API_TOKEN", "svc-tok-v5")
+    monkeypatch.setenv("DSH_PLATFORM_SECRET", "v5-secret-key-for-unit-tests-32b!")
+
+    import app.main as main_mod
+
+    importlib.reload(main_mod)
+    with main_mod.engine.begin() as conn:
+        conn.execute(text("CREATE TABLE IF NOT EXISTS seen_users (username TEXT PRIMARY KEY, source TEXT, last_seen TEXT)"))
+    main_mod.catalog_store.ensure()
+    main_mod.schedule_wake_store.ensure()
+    main_mod.access_store.ensure()
+    main_mod.user_status_store.ensure()
+    main_mod.audit_store.ensure()
+    main_mod._seed_internal_roles()
+    main_mod.access_store.set_user_access_batch("admin", ["alice"], True)
+
+    monkeypatch.setattr(
+        main_mod,
+        "_identify",
+        lambda req: (req.headers.get("x-test-user"), req.headers.get("x-test-source")),
+    )
+    monkeypatch.setattr(main_mod, "_is_instance_account_disabled", lambda _u: False)
+    monkeypatch.setattr(main_mod, "_user_for_token", lambda tok: "alice" if tok == "inst-alice" else None)
+    monkeypatch.setattr(
+        main_mod,
+        "_user_profile",
+        lambda u: {"display_name": "张明", "dept": "数字化部 / AI班组", "position": "专责", "duty": ""},
+    )
+
+    tc = TestClient(main_mod.app)
+    svc_h = {"Authorization": "token svc-tok-v5"}
+
+    # 1. GET /api/me/spawn-profile（未登录 401，已授权返回完整 3 卡片能力画像）
+    assert tc.get("/services/platform/api/me/spawn-profile").status_code == 401
+    r_me = tc.get(
+        "/services/platform/api/me/spawn-profile",
+        headers={"x-test-user": "alice", "x-test-source": "browser"},
+    )
+    assert r_me.status_code == 200
+    body = r_me.json()
+    assert body["ok"] is True
+    assert body["display_name"] == "张明"
+    assert body["org_name"] == "数字化部 / AI班组"
+    assert body["role_label"] == "专责"
+    assert body["presets"][:4] == ["通用助手", "公文与材料助手", "PPT 助手", "表格与数据助手"]
+    assert len(body["plugins"]) >= 13
+
+    # 2. GET /api/internal/spawn-profile/{username}（需服务令牌）
+    assert tc.get("/services/platform/api/internal/spawn-profile/alice").status_code == 403
+    r_int = tc.get("/services/platform/api/internal/spawn-profile/alice", headers=svc_h)
+    assert r_int.status_code == 200 and r_int.json()["display_name"] == "张明"
+
+    # 3. 定时任务上报 + 计划计算 + 唤醒/回收回执 + keep-alive 并集保护
+    near_due = (datetime.now(timezone.utc) + timedelta(seconds=30)).isoformat()
+    r_rep = tc.post(
+        "/services/platform/api/instance/schedule-state",
+        headers={"Authorization": "token inst-alice"},
+        json={"pending_count": 1, "active_run_count": 0, "running_agents_count": 0, "next_run_at": near_due},
+    )
+    assert r_rep.status_code == 200 and r_rep.json()["ok"] is True
+
+    r_plan = tc.get("/services/platform/api/internal/schedule-plan?running=&pending=", headers=svc_h)
+    assert r_plan.status_code == 200
+    assert "alice" in r_plan.json()["wake_users"]
+
+    r_ka = tc.get("/services/platform/api/internal/keep-alive", headers=svc_h)
+    assert r_ka.status_code == 200
+    assert "alice" in r_ka.json()["usernames"]
+
+    r_ack_w = tc.post(
+        "/services/platform/api/internal/schedule-wake-ack",
+        headers=svc_h,
+        json={"username": "alice", "action": "woke"},
+    )
+    assert r_ack_w.status_code == 200
+    assert main_mod.schedule_wake_store.get("alice")["woken_for_schedule_at"] is not None
+
+    r_ack_s = tc.post(
+        "/services/platform/api/internal/schedule-wake-ack",
+        headers=svc_h,
+        json={"username": "alice", "action": "stopped"},
+    )
+    assert r_ack_s.status_code == 200
+    assert main_mod.schedule_wake_store.get("alice")["woken_for_schedule_at"] is None
+
+    # 4. Hub guardian._schedule_wake_once 唤醒与回收闭环 + jupyterhub_config 权限与路由契约
+    monkeypatch.setenv("JUPYTERHUB_API_URL", "http://hub:8081/hub/api")
+    monkeypatch.setenv("JUPYTERHUB_API_TOKEN", "hub-tok")
+    monkeypatch.setenv("DSH_PLATFORM_API_TOKEN", "svc-tok-v5")
+    monkeypatch.setitem(sys.modules, "docker", types.SimpleNamespace(from_env=lambda: None))
+    guardian = _load_module("guardian_schedule_test", "deploy/hub/guardian.py")
+
+    posted: list[str] = []
+    deleted: list[str] = []
+    acked: list[tuple[str, str]] = []
+    monkeypatch.setattr(guardian, "_list_hub_server_states", lambda: ({"carol"}, set()))
+    monkeypatch.setattr(
+        guardian,
+        "_fetch_schedule_plan",
+        lambda _r, _p: {"wake_users": ["alice"], "stop_users": ["carol"], "protected_users": []},
+    )
+    monkeypatch.setattr(guardian, "_hub_post", lambda path, body=None: posted.append(path) or 202)
+    monkeypatch.setattr(guardian, "_hub_delete", lambda path: deleted.append(path) or 204)
+    monkeypatch.setattr(guardian, "_ack_schedule_action", lambda u, a: acked.append((u, a)) or True)
+
+    out = guardian._schedule_wake_once()
+    assert out == {"ok": True, "woke": ["alice"], "stopped": ["carol"]}
+    assert posted == ["/users/alice/server"]
+    assert deleted == ["/users/carol/server"]
+    assert acked == [("alice", "woke"), ("carol", "stopped")]
+
+    jhub_src = (HUB_DIR / "jupyterhub_config.py").read_text("utf-8")
+    assert '"delete:servers"' in jhub_src and '"admin:servers"' in jhub_src
+    assert "/dsh-spawn-profile" in jhub_src
+
+    spawn_html = (HUB_DIR / "templates" / "spawn_pending.html").read_text("utf-8")
+    assert "/hub/dsh-spawn-profile" in spawn_html
+    assert "可用能力" in spawn_html
+    assert "实时进度" in spawn_html
+    assert "第 1 / 5 步" in spawn_html
+    assert "授权并进入工作台" in spawn_html

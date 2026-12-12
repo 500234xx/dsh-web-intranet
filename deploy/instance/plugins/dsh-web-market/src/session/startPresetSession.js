@@ -249,6 +249,18 @@ function waitForMainViewBlankSession(sessions, timeoutMs = 4000) {
   });
 }
 
+export function focusComposerInput() {
+  if (typeof document === 'undefined') return false;
+  const ce = document.querySelector(
+    '[data-composer-seat] [contenteditable="true"], [contenteditable="true"][role="textbox"], [data-composer-card] textarea',
+  );
+  if (ce && typeof ce.focus === 'function') {
+    ce.focus();
+    return true;
+  }
+  return false;
+}
+
 // 确保主视图切换到空白新会话并锁定指定数字员工（自动按当前极速/思考档位同步 PTC 预设变体）
 export async function ensureBlankSessionWithPreset(
   { sessions, uiWorkspace, remote, layout },

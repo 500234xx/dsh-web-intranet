@@ -161,7 +161,7 @@
       "version": "1.4.1",
       "source": "community",
       "license": "MIT",
-      "default_enabled": true,
+      "default_enabled": false,
       "capability_domain": "message-edit-and-rollback",
       "title": "历史消息编辑与回滚",
       "description": "支持对已发送的历史提问重新编辑并将对话上下文回滚至指定节点，方便调整提问方向重新推演。",
@@ -219,7 +219,7 @@
       "default_enabled": true,
       "capability_domain": "cross-session-personal-memory",
       "title": "跨会话个人长期记忆",
-      "description": "在个人隔离空间内记录常用写作偏好、统计口径与高频专业术语，跨新开会话自动延续个人办公习惯。",
+      "description": "在个人隔离空间内记录常用写作偏好、统计口径与高频专业术语，跨新开会话自动延续个人办公习惯，可在「设置 → 个人记忆」中统一查看、编辑与回溯时间线。",
       "surfaces": {
         "ui_slots": [
           "multi:conversation.composer.dock#meow-memory",
@@ -313,33 +313,6 @@
       }
     },
     {
-      "id": "dsh-mask",
-      "npm_name": "dsh-mask",
-      "version": "0.2.29",
-      "source": "community",
-      "license": "MIT",
-      "default_enabled": false,
-      "capability_domain": "pre-llm-pii-masking",
-      "title": "敏感个人信息前置脱敏护栏",
-      "description": "在消息与工具结果进入模型前自动识别手机号、身份证号、银行卡号等个人敏感信息并完成前置掩码脱敏，还原结果落入个人工作空间受控目录。",
-      "surfaces": {
-        "ui_slots": [],
-        "http_routes": [],
-        "subpath_mode": "none",
-        "agent_tools": [
-          "mask_test"
-        ],
-        "commands": [
-          "/mask"
-        ]
-      },
-      "conflicts_resolved": [],
-      "sanitize": {
-        "strip_engines": true,
-        "mask_intranet_defaults": true
-      }
-    },
-    {
       "id": "dsh-ask-selection",
       "npm_name": "dsh-ask-selection",
       "version": "0.2.1",
@@ -394,7 +367,7 @@
       "version": "1.0.6",
       "source": "community",
       "license": "MIT",
-      "default_enabled": true,
+      "default_enabled": false,
       "capability_domain": "mindmap-xmind-to-excel-ledger",
       "title": "思维导图转 Excel 推进台账",
       "description": "在工作台内将 .xmind 思维导图纯离线无损转换为大纲表、检查清单或合并矩阵样式的 .xlsx 工作推进台账。",
@@ -467,7 +440,7 @@
       "version": "0.2.1",
       "source": "community",
       "license": "MIT",
-      "default_enabled": true,
+      "default_enabled": false,
       "capability_domain": "mindmap-sidebar-viewer-editor",
       "title": "思维导图右侧栏查看与编辑",
       "description": "在右侧栏纯离线直接预览和编辑 .mm、.opml、.km、.vym 与 .xmind 思维导图，并提供大纲读取与节点修订工具，与思维导图转 Excel 推进台账形成闭环。",
@@ -482,30 +455,6 @@
         "agent_tools": [
           "mindmap_outline",
           "mindmap_apply"
-        ],
-        "commands": []
-      },
-      "conflicts_resolved": [],
-      "sanitize": {
-        "strip_engines": true
-      }
-    },
-    {
-      "id": "dsh-plugin-translation",
-      "npm_name": "dsh-plugin-translation",
-      "version": "0.3.2",
-      "source": "community",
-      "license": "MIT",
-      "default_enabled": true,
-      "capability_domain": "structured-document-translation",
-      "title": "专业文档分块翻译与术语校对",
-      "description": "提供长文档分块翻译、专业术语表提取、数字/单位/括号一致性核查与工作空间持久化翻译记忆，纯离线运行零界面干扰。",
-      "surfaces": {
-        "ui_slots": [],
-        "http_routes": [],
-        "subpath_mode": "none",
-        "agent_tools": [
-          "translate_kit"
         ],
         "commands": []
       },
@@ -550,39 +499,12 @@
       }
     },
     {
-      "id": "dsh-language-guard",
-      "npm_name": "dsh-language-guard",
-      "version": "0.4.0",
-      "source": "community",
-      "license": "MIT",
-      "default_enabled": true,
-      "capability_domain": "response-language-enforcement",
-      "title": "规范简体中文输出锁定",
-      "description": "默认锁定模型思考过程、正式回复与工具调用说明为规范简体中文，支持 /language 命令临时切换单会话语言，避免开源模型中英混杂。",
-      "surfaces": {
-        "ui_slots": [
-          "multi:plugins.bundle.config#dsh-language-guard",
-          "multi:sidebar.footer.action#dsh-language-guard"
-        ],
-        "http_routes": [],
-        "subpath_mode": "none",
-        "agent_tools": [],
-        "commands": [
-          "/language"
-        ]
-      },
-      "conflicts_resolved": [],
-      "sanitize": {
-        "strip_engines": true
-      }
-    },
-    {
       "id": "dsh-prompt-bar",
       "npm_name": "dsh-prompt-bar",
       "version": "0.9.2",
       "source": "community",
       "license": "MIT",
-      "default_enabled": true,
+      "default_enabled": false,
       "capability_domain": "session-prompt-outline-navigation",
       "title": "长对话提问目录条",
       "description": "在对话区顶部常驻当前会话提问目录条，一键复制首问或展开全部历史提问列表并精准跳转至对应回合。",
@@ -599,134 +521,18 @@
       "sanitize": {
         "strip_engines": true
       }
-    },
-    {
-      "id": "dsh-composer-expand",
-      "npm_name": "dsh-composer-expand",
-      "version": "0.1.4",
-      "source": "community",
-      "license": "MIT",
-      "default_enabled": true,
-      "capability_domain": "composer-fullscreen-expand",
-      "title": "长文输入框一键展开",
-      "description": "在输入框右侧新增展开/收起按钮，一键将输入区扩大至 70% 屏高，便于编写大段业务背景、审批口径与复杂要求。",
-      "surfaces": {
-        "ui_slots": [
-          "multi:conversation.input.right#dsh-composer-expand"
-        ],
-        "http_routes": [],
-        "subpath_mode": "none",
-        "agent_tools": [],
-        "commands": []
-      },
-      "conflicts_resolved": [],
-      "sanitize": {
-        "strip_engines": true
-      }
-    },
-    {
-      "id": "dsh-task-anchor",
-      "npm_name": "dsh-task-anchor",
-      "version": "0.4.1",
-      "source": "community",
-      "license": "Apache-2.0",
-      "default_enabled": true,
-      "capability_domain": "mid-turn-task-interruption-anchor",
-      "title": "长任务中途插话进度锚点",
-      "description": "在复杂任务执行中途临时插话追问其他事项时自动挂起并落盘未完成待办，处理完插话后提醒模型平滑回归原任务，不丢步骤。",
-      "surfaces": {
-        "ui_slots": [],
-        "http_routes": [],
-        "subpath_mode": "none",
-        "agent_tools": [],
-        "commands": []
-      },
-      "conflicts_resolved": [],
-      "sanitize": {
-        "strip_engines": true
-      }
-    },
-    {
-      "id": "dsh-session-bell",
-      "npm_name": "dsh-session-bell",
-      "version": "0.5.0",
-      "source": "community",
-      "license": "MIT",
-      "default_enabled": true,
-      "capability_domain": "turn-completion-browser-notification",
-      "title": "长任务完成桌面提醒",
-      "description": "深度思考或长任务回合完成、等待回答或等待审批时通过浏览器原生 Notification API 弹窗提醒，点击通知直接切回对应会话。",
-      "surfaces": {
-        "ui_slots": [
-          "multi:settings.section#dsh-session-bell"
-        ],
-        "http_routes": [],
-        "subpath_mode": "none",
-        "agent_tools": [],
-        "commands": []
-      },
-      "conflicts_resolved": [],
-      "sanitize": {
-        "strip_engines": true
-      }
-    },
-    {
-      "id": "dsh-local-share",
-      "npm_name": "dsh-local-share",
-      "version": "0.5.0",
-      "source": "community",
-      "license": "MIT",
-      "default_enabled": true,
-      "capability_domain": "conversation-markdown-html-archive",
-      "title": "对话一键导出 Markdown/HTML 存档",
-      "description": "将选定或完整对话回合纯本地脱敏导出为规范 Markdown 或自包含 HTML 存档文件，便于内网留痕归档与公文拷贝。",
-      "surfaces": {
-        "ui_slots": [
-          "multi:conversation.session.header.utilities#dsh-local-share"
-        ],
-        "http_routes": [],
-        "subpath_mode": "none",
-        "agent_tools": [],
-        "commands": []
-      },
-      "conflicts_resolved": [],
-      "sanitize": {
-        "strip_engines": true
-      }
-    },
-    {
-      "id": "dsh-todo-checklist",
-      "npm_name": "dsh-todo-checklist",
-      "version": "1.5.12",
-      "source": "community",
-      "license": "MIT",
-      "default_enabled": true,
-      "capability_domain": "personal-todo-checklist-tracker",
-      "title": "个人待办清单与 Excel 导出",
-      "description": "支持将对话划选文字或智能体行动项一键记入个人待办清单，提供到期应用内弹窗提醒并可导出为 Excel/CSV/Markdown/HTML，不挤占输入框底栏。",
-      "surfaces": {
-        "ui_slots": [
-          "multi:settings.section#dsh-todo-checklist",
-          "multi:sidebar.footer.action#dsh-todo-checklist"
-        ],
-        "http_routes": [
-          "/dsh-tasks/api*"
-        ],
-        "subpath_mode": "jhub_patched",
-        "agent_tools": [
-          "todo_add",
-          "todo_export",
-          "todo_list"
-        ],
-        "commands": []
-      },
-      "conflicts_resolved": [],
-      "sanitize": {
-        "strip_engines": true
-      }
     }
   ],
   "retired_builtin_ids": [
+    "dsh-mask",
+    "dsh-plugin-translation",
+    "dsh-language-guard",
+    "dsh-composer-expand",
+    "dsh-task-anchor",
+    "dsh-session-bell",
+    "dsh-local-share",
+    "dsh-todo-checklist",
+    "preset-office-ops",
     "dsh-office-kit",
     "dsh-deepread",
     "dsh-markdown-editor-typora",
