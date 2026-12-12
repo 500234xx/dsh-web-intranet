@@ -541,7 +541,8 @@ exit 0
     ctrl_dir = ctrl_extract / "dsh-web-offline-control-1.0.0-split-amd64"
     ctrl_imgs = (ctrl_dir / "images.txt").read_text(encoding="utf-8").splitlines()
     assert (ctrl_dir / "ROLE.txt").read_text(encoding="utf-8").strip() == "control"
-    assert len(ctrl_imgs) == 9
+    assert len(ctrl_imgs) == 10
+    assert "dsh-web-univer-collab:local" in ctrl_imgs
     assert "dsh-web-doc-service:local" not in ctrl_imgs
     assert "dsh-web-instance:0.2.2-rc.2" in ctrl_imgs
     assert (ctrl_dir / "bundles" / "dsh-web-demo-portal-1.2.0.tgz").read_bytes() == sample_tgz
@@ -593,6 +594,7 @@ exit 0
     assert (core_dir / "images.txt").read_text(encoding="utf-8").splitlines() == [
         "dsh-web-hub:local",
         "dsh-web-platform:local",
+        "dsh-web-univer-collab:local",
         "dsh-web-egress-proxy:local",
     ]
 
@@ -865,11 +867,11 @@ def test_github_actions_offline_workflow_cache_scopes_and_plan_logic(tmp_path):
     out_kv = dict(ln.split("=", 1) for ln in gh_out.read_text(encoding="utf-8").splitlines() if "=" in ln)
     assert out_kv["should_build"] == "true"
     assert out_kv["roles"] == "core"
-    assert out_kv["bake_targets"] == "hub,platform,egress-proxy"
+    assert out_kv["bake_targets"] == "hub,platform,univer-collab,egress-proxy"
     assert out_kv["needs_base_pull"] == "false"
     assert out_kv["needs_ui_build"] == "false"
     bake_json = json.loads((fake_repo / "docker-bake.offline.json").read_text(encoding="utf-8"))
-    assert bake_json["group"]["default"]["targets"] == ["hub", "platform", "egress-proxy"]
+    assert bake_json["group"]["default"]["targets"] == ["hub", "platform", "univer-collab", "egress-proxy"]
     assert bake_json["target"]["hub"]["cache-from"] == ["type=gha,scope=dsh-hub"]
 
 

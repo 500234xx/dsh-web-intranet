@@ -160,6 +160,19 @@ ACTIONS = {
     "admin_gateway_resilience",
     "admin_user_delete",
     "admin_users_cleanup_non_isc",
+    "collab_doc_create",
+    "collab_acl_update",
+    "collab_snapshot_create",
+    "collab_rollback",
+    "collab_save_to_library",
+    "library_share_create",
+    "library_share_update",
+    "library_share_revoke",
+    "library_share_file_upload",
+    "library_share_file_delete",
+    "collab_kb_settings_update",
+    "library_index_trigger",
+    "library_index_scan",
 }
 
 # 实例令牌只能记自己的动作。账号、权限、上下架由 hub 的服务令牌记。
@@ -787,6 +800,14 @@ CONFIG_KEYS = {
     "catalog_deleted_builtins": (
         "[]",
         "管理员已手动下架的平台内置能力 ID 列表 JSON（重启与升级不再自动复活）",
+    ),
+    "collab_kb_settings": (
+        "{}",
+        "协同引擎、公司级知识服务底座（sgcc-bdc）与夜间分级索引运行时配置 JSON",
+    ),
+    "univer_collab_url": (
+        "",
+        "平台开源协同引擎地址覆盖（留空默认读取 DSH_UNIVER_COLLAB_URL）",
     ),
 }
 

@@ -4,6 +4,8 @@ import {
   Icon,
   QinghengRoot,
   instanceApiUrl,
+  resolveActivePresetMeta,
+  stripPtcSuffix,
   useToast,
 } from '@dsh-web/ui';
 import { useRuntimeRoster } from '../runtimeBus.js';
@@ -32,37 +34,40 @@ function isThinkingLikeTier(tier) {
   return /思考|推理|深度/.test(`${tier.name || ''} ${tier.full_name || ''}`);
 }
 
-export const OFFICE_SCENES = [
+// 底栏 4 个跨数字员工高频按需工具（与上方数字员工严格正交，零重复冲突）
+export const COMPOSER_QUICK_TOOLS = [
   {
-    id: 'writing',
-    label: '帮我写作',
-    icon: 'penLine',
-    testId: 'composer-scene-writing-btn',
-    skills: ['skill-sgcc-writing', 'skill-sgcc-word'],
-    placeholder: '输入公文、汇报、通知或总结主题，为您起草标准版式文稿…',
-  },
-  {
-    id: 'ppt',
-    label: 'PPT 生成',
-    icon: 'pptSlide',
-    testId: 'composer-scene-ppt-btn',
-    skills: ['skill-sgcc-pptx', 'skill-chart-report'],
-    placeholder: '输入汇报主题、大纲或关联参考材料，为您生成 16:9 演示文稿…',
-  },
-  {
-    id: 'data',
-    label: '数据分析',
-    icon: 'pieChart',
-    testId: 'composer-scene-data-btn',
-    skills: ['skill-excel-reconcile', 'skill-chart-report'],
-    placeholder: '上传或引用表格数据，为您执行多表比对、口径统计与图表生成…',
+    id: 'library',
+    label: '引用资料库',
+    icon: 'book',
+    testId: 'composer-cite-library-btn',
+    meta: '个人与共享知识',
+    title: '从个人、共享或公司公共知识库引用文档作为本次问答依据',
   },
   {
     id: 'minutes',
     label: '记录会议',
     icon: 'recordCircle',
     testId: 'composer-scene-minutes-btn',
-    action: 'open-minutes',
+    meta: '录音转纪要',
+    title: '打开会议录音与音频上传转写工作台，生成标准 Word 纪要',
+  },
+  {
+    id: 'browser',
+    label: '网页操作',
+    icon: 'globe',
+    testId: 'composer-browser-toggle-btn',
+    meta: '受控浏览器',
+    title: '开启受控浏览器访问内网门户与业务系统，遇登录页自动暂停由您右侧手登',
+  },
+  {
+    id: 'mail',
+    label: '内网邮箱',
+    icon: 'mail',
+    testId: 'composer-intranet-mail-btn',
+    meta: '查信发信',
+    title: '按需挂载内网邮箱收发查信能力；首次使用或未认证时自动弹出内网账号登录框',
+    placeholder: '输入要查的发件人、主题关键词，或交代要整理、起草的内网邮件…',
   },
 ];
 
@@ -71,6 +76,17 @@ export function cleanToolTitle(m, fallback = '服务连接器') {
   if (m.id === 'browser') return '网页操作';
   if (m.id === 'platform') return '个人资料库检索';
   return String(m.title || m.id).trim();
+}
+
+function readActivePresetId(sessions, sessionId) {
+  const byId =
+    (sessions && sessions.list && sessions.list.getSnapshot && sessions.list.getSnapshot().byId) || {};
+  const curSession =
+    (sessionId && byId[sessionId]) ||
+    Object.values(byId).find((s) => s && s.blank && ((s.retainedBy && s.retainedBy.mainView) || 0) > 0);
+  const rawPreset =
+    (curSession && curSession.projectionValues && curSession.projectionValues.agentPreset) || 'standard';
+  return stripPtcSuffix(rawPreset);
 }
 
 function applyComposerPlaceholder(nextPlaceholder) {
@@ -160,18 +176,17 @@ function computeUpwardPopoverPos(anchorEl, popWidth = 256) {
   };
 }
 
-export function matchSceneFromSkills(skillIds = []) {
-  const list = Array.isArray(skillIds) ? skillIds : [];
-  return (
-    OFFICE_SCENES.find(
-      (sc) => Array.isArray(sc.skills) && sc.skills.length > 0 && sc.skills.every((id) => list.includes(id)),
-    ) || null
-  );
-}
-
 function resolvePortalHost() {
   if (typeof document === 'undefined') return null;
   return document.getElementById('q-portal-host') || document.body;
+}
+
+function focusComposerEditor() {
+  if (typeof document === 'undefined') return;
+  const ce =
+    document.querySelector('[data-composer-seat] [contenteditable="true"]') ||
+    document.querySelector('[data-composer-card] [contenteditable="true"]');
+  if (ce && typeof ce.focus === 'function') ce.focus();
 }
 
 function EquipmentBarInner({
@@ -185,9 +200,10 @@ function EquipmentBarInner({
   slots,
 }) {
   const toast = useToast();
-  const { skills, mcps } = useRuntimeRoster();
+  const { presets, skills, mcps } = useRuntimeRoster();
   const sessionKey = sessionId || 'draft';
   const [equip, setEquip] = useState(() => getSessionEquipment(sessionKey));
+  const [activePresetId, setActivePresetId] = useState(() => readActivePresetId(sessions, sessionId));
 
   const inputDraft =
     typeof useInput === 'function' ? useInput((s) => (s && typeof s.draft === 'string' ? s.draft : '')) : '';
@@ -214,9 +230,7 @@ function EquipmentBarInner({
     openUp: true,
   });
 
-  // 中部高频办公场景胶囊与「更多」上拉菜单
-  const [activeScene, setActiveScene] = useState('');
-  const sceneOwnedSkillsRef = useRef([]);
+  // 「更多」上拉菜单与内网统一认证实时状态
   const [moreOpen, setMoreOpen] = useState(false);
   const [moreView, setMoreView] = useState('main'); // 'main' | 'tools'
   const [morePos, setMorePos] = useState({
@@ -241,6 +255,31 @@ function EquipmentBarInner({
   const moreBtnRef = useRef(null);
   const moreMenuRef = useRef(null);
 
+  // 订阅当前会话选中的数字员工（用于底栏内网邮箱/网页操作联动高亮）
+  useEffect(() => {
+    setActivePresetId(readActivePresetId(sessions, sessionId));
+    if (!sessions || !sessions.list || !sessions.list.subscribe) return undefined;
+    return sessions.list.subscribe(() => {
+      const next = readActivePresetId(sessions, sessionId);
+      setActivePresetId((prev) => (prev === next ? prev : next));
+    });
+  }, [sessions, sessionId]);
+
+  const activePresetMeta = useMemo(
+    () => resolveActivePresetMeta(activePresetId, presets),
+    [activePresetId, presets],
+  );
+  const presetHasMail = useMemo(
+    () =>
+      Boolean(
+        activePresetMeta &&
+          Array.isArray(activePresetMeta.skills) &&
+          activePresetMeta.skills.includes('sgcc-intranet-mail'),
+      ),
+    [activePresetMeta],
+  );
+  const presetHasBrowser = Boolean(activePresetMeta && activePresetMeta.playwright);
+
   // 将当前挂载会话的原生 Lexical inputActions 暴露至全局桥接对象，供会议实录插入与一键发起会话优先复用
   useEffect(() => {
     if (typeof window === 'undefined' || !inputActions) return undefined;
@@ -262,7 +301,50 @@ function EquipmentBarInner({
     applyComposerPlaceholder('');
   }, []);
 
-  // 标记宿主输入框底栏左侧槽位并监听可用宽度（676px 标准桌面卡片完整展示全部 4 个场景胶囊，仅右侧分屏窄栏时自动收纳）
+  // 实时同步隐藏的内网统一认证按钮状态（登录后「内网邮箱」与「更多 → 内网账号管理」立即亮绿点）
+  useEffect(() => {
+    if (typeof document === 'undefined') return undefined;
+    const syncSso = () => {
+      const next = readSgccSsoStatus();
+      setSsoStatus((prev) =>
+        prev.mounted === next.mounted && prev.loggedIn === next.loggedIn && prev.label === next.label
+          ? prev
+          : next,
+      );
+    };
+    syncSso();
+    let btnObs = null;
+    const attachBtnObserver = () => {
+      const btn =
+        document.getElementById('dsh-sgcc-sso-auth-btn') ||
+        document.querySelector('[data-testid="composer-sgcc-sso-btn"]');
+      if (btn && typeof MutationObserver !== 'undefined') {
+        if (btnObs) btnObs.disconnect();
+        btnObs = new MutationObserver(syncSso);
+        btnObs.observe(btn, { attributes: true, childList: true, subtree: true, characterData: true });
+        return true;
+      }
+      return false;
+    };
+    let timer = null;
+    if (!attachBtnObserver()) {
+      timer = window.setInterval(() => {
+        syncSso();
+        if (attachBtnObserver() && timer) {
+          window.clearInterval(timer);
+          timer = null;
+        }
+      }, 1500);
+    }
+    window.addEventListener('focus', syncSso);
+    return () => {
+      if (btnObs) btnObs.disconnect();
+      if (timer) window.clearInterval(timer);
+      window.removeEventListener('focus', syncSso);
+    };
+  }, []);
+
+  // 标记宿主输入框底栏左侧槽位并监听可用宽度（676px 标准桌面卡片完整展示全部 4 个高频工具胶囊，仅右侧分屏窄栏时自动收纳）
   useEffect(() => {
     const barEl = barRef.current;
     if (!barEl || typeof window === 'undefined') return undefined;
@@ -422,17 +504,9 @@ function EquipmentBarInner({
   useEffect(() => {
     setActiveEquipmentSession(sessionKey);
     const migrated = migrateDraftEquipmentIfNeeded(prevKeyRef.current, sessionKey);
-    const changedSession = prevKeyRef.current !== sessionKey;
     prevKeyRef.current = sessionKey;
     const nextEquip = migrated || getSessionEquipment(sessionKey);
     setEquip(nextEquip);
-    if (changedSession) {
-      // 切换会话（含切回空白 draft 新会话或历史会话）时自动按实际已配技能同步场景胶囊与占位提示
-      const matched = matchSceneFromSkills(nextEquip.skills);
-      sceneOwnedSkillsRef.current = matched ? [...(matched.skills || [])] : [];
-      setActiveScene(matched ? matched.id : '');
-      applyComposerPlaceholder(matched ? matched.placeholder || '' : '');
-    }
 
     if (sessionId && !globalThis.__dshInspectContext?.active) {
       fetch(instanceApiUrl('api/dsh-web-market/session-equip'), {
@@ -454,28 +528,13 @@ function EquipmentBarInner({
     });
   }, [sessionKey, sessionId]);
 
-  // 当用户在引用条（ComposerCitationStrip）或技能菜单中移除/清空技能时，实时对账并复位失效的活跃场景胶囊与占位提示
-  useEffect(() => {
-    sceneOwnedSkillsRef.current = (sceneOwnedSkillsRef.current || []).filter((id) =>
-      equip.skills.includes(id),
-    );
-    if (!activeScene) return;
-    const curScene = OFFICE_SCENES.find((sc) => sc.id === activeScene);
-    if (!curScene || !Array.isArray(curScene.skills) || !curScene.skills.length) return;
-    const stillActive = curScene.skills.every((id) => equip.skills.includes(id));
-    if (!stillActive) {
-      const fallbackScene = matchSceneFromSkills(equip.skills);
-      sceneOwnedSkillsRef.current = fallbackScene ? [...(fallbackScene.skills || [])] : [];
-      setActiveScene(fallbackScene ? fallbackScene.id : '');
-      applyComposerPlaceholder(fallbackScene ? fallbackScene.placeholder || '' : '');
-    }
-  }, [activeScene, equip.skills]);
+  const mailSkillArmed = equip.skills.includes('sgcc-intranet-mail');
 
-  // 当输入框内容清空重挂载原生 [data-composer-placeholder] 节点时，保持当前活跃场景占位文案同步
+  // 当通过底栏按需开启「内网邮箱」时同步输入框引导占位文案
   useEffect(() => {
-    const curScene = activeScene ? OFFICE_SCENES.find((sc) => sc.id === activeScene) : null;
-    applyComposerPlaceholder(curScene ? curScene.placeholder || '' : '');
-  }, [activeScene, inputDraft]);
+    const mailTool = COMPOSER_QUICK_TOOLS.find((t) => t.id === 'mail');
+    applyComposerPlaceholder(mailSkillArmed ? (mailTool && mailTool.placeholder) || '' : '');
+  }, [mailSkillArmed, inputDraft]);
 
   // 统一处理浮层外部点击、Esc 拦截关闭，以及视口缩放/滚动时的实时锚点重算
   useEffect(() => {
@@ -545,37 +604,6 @@ function EquipmentBarInner({
     syncEquipmentToHost(sessionKey, { ...cur, mcps: nextMcps });
   };
 
-  const handleSceneClick = (scene) => {
-    if (scene.action === 'open-minutes') {
-      setMoreOpen(false);
-      setMinutesOpen(true);
-      return;
-    }
-    const cur = getSessionEquipment(sessionKey);
-    const prevOwned = sceneOwnedSkillsRef.current || [];
-    if (activeScene === scene.id) {
-      const dropSet = new Set([...prevOwned, ...(scene.skills || [])]);
-      const nextSkills = cur.skills.filter((id) => !dropSet.has(id));
-      sceneOwnedSkillsRef.current = [];
-      setActiveScene('');
-      applyComposerPlaceholder('');
-      syncEquipmentToHost(sessionKey, { ...cur, skills: nextSkills });
-      return;
-    }
-    const baseSkills = cur.skills.filter((id) => !prevOwned.includes(id));
-    const newlyAdded = (scene.skills || []).filter((id) => !baseSkills.includes(id));
-    const mergedSkills = Array.from(new Set([...baseSkills, ...(scene.skills || [])]));
-    sceneOwnedSkillsRef.current = newlyAdded;
-    setActiveScene(scene.id);
-    applyComposerPlaceholder(scene.placeholder || '');
-    syncEquipmentToHost(sessionKey, { ...cur, skills: mergedSkills });
-    setMoreOpen(false);
-    const ce =
-      document.querySelector('[data-composer-seat] [contenteditable="true"]') ||
-      document.querySelector('[data-composer-card] [contenteditable="true"]');
-    if (ce) ce.focus();
-  };
-
   const handleUploadFiles = async (e) => {
     const files = Array.from((e.target && e.target.files) || []);
     if (e.target) e.target.value = '';
@@ -631,6 +659,81 @@ function EquipmentBarInner({
     }
   };
 
+  const triggerSgccSsoModal = () => {
+    setMoreOpen(false);
+    const hiddenBtn =
+      typeof document !== 'undefined' &&
+      (document.getElementById('dsh-sgcc-sso-auth-btn') ||
+        document.querySelector('[data-testid="composer-sgcc-sso-btn"]'));
+    if (hiddenBtn) {
+      hiddenBtn.click();
+    } else if (toast) {
+      toast('当前账号未启用内网统一认证扩展，可在「工具箱 → 工作台插件」开启后使用');
+    }
+  };
+
+  const handleBrowserQuickClick = () => {
+    setMoreOpen(false);
+    if (presetHasBrowser && !equip.mcps.includes('browser')) {
+      if (toast) toast('当前数字员工默认已启用受控网页操作能力');
+      return;
+    }
+    toggleConnector('browser');
+  };
+
+  const handleMailQuickClick = () => {
+    setMoreOpen(false);
+    const curSso = readSgccSsoStatus();
+    setSsoStatus(curSso);
+    if (presetHasMail) {
+      if (!curSso.loggedIn) {
+        triggerSgccSsoModal();
+      } else {
+        focusComposerEditor();
+        if (toast) toast('当前数字员工已自带内网邮箱且账号已认证，直接交代查信或起草邮件即可');
+      }
+      return;
+    }
+    const cur = getSessionEquipment(sessionKey);
+    if (cur.skills.includes('sgcc-intranet-mail')) {
+      syncEquipmentToHost(sessionKey, {
+        ...cur,
+        skills: cur.skills.filter((x) => x !== 'sgcc-intranet-mail'),
+      });
+      return;
+    }
+    syncEquipmentToHost(sessionKey, {
+      ...cur,
+      skills: [...cur.skills, 'sgcc-intranet-mail'],
+    });
+    if (curSso.mounted && !curSso.loggedIn) {
+      triggerSgccSsoModal();
+    } else if (!curSso.mounted && toast) {
+      toast('已挂载内网邮箱技能；请在「工具箱 → 工作台插件」开启内网统一认证扩展后完成登录');
+    } else {
+      focusComposerEditor();
+    }
+  };
+
+  const handleQuickToolClick = (toolId) => {
+    if (toolId === 'library') {
+      openLibraryPicker();
+      return;
+    }
+    if (toolId === 'minutes') {
+      setMoreOpen(false);
+      setMinutesOpen(true);
+      return;
+    }
+    if (toolId === 'browser') {
+      handleBrowserQuickClick();
+      return;
+    }
+    if (toolId === 'mail') {
+      handleMailQuickClick();
+    }
+  };
+
   const openModeMenu = () => {
     if (modeMenuOpen) {
       setModeMenuOpen(false);
@@ -653,19 +756,6 @@ function EquipmentBarInner({
     setMoreOpen(true);
   };
 
-  const triggerSgccSsoModal = () => {
-    setMoreOpen(false);
-    const hiddenBtn =
-      typeof document !== 'undefined' &&
-      (document.getElementById('dsh-sgcc-sso-auth-btn') ||
-        document.querySelector('[data-testid="composer-sgcc-sso-btn"]'));
-    if (hiddenBtn) {
-      hiddenBtn.click();
-    } else if (toast) {
-      toast('当前账号未启用内网统一认证扩展，可在工具箱开启后使用');
-    }
-  };
-
   const selectableSkills = useMemo(
     () => (skills || []).filter((s) => s && (s.enabled !== false || equip.skills.includes(s.id))),
     [skills, equip.skills],
@@ -683,33 +773,42 @@ function EquipmentBarInner({
     [mcps, equip.mcps],
   );
 
-  const visibleInlineScenes = useMemo(() => {
-    if (density === 'normal') return OFFICE_SCENES;
-    if (density === 'compact') {
-      return OFFICE_SCENES.filter(
-        (sc, idx) => idx < 2 || sc.id === activeScene,
-      );
-    }
-    return OFFICE_SCENES.filter((sc) => sc.id === activeScene);
-  }, [density, activeScene]);
-
-  const collapsedSkillScenes = useMemo(() => {
-    const inlineIds = new Set(visibleInlineScenes.map((s) => s.id));
-    return OFFICE_SCENES.filter((sc) => sc.id !== 'minutes' && !inlineIds.has(sc.id));
-  }, [visibleInlineScenes]);
-
-  const browserArmed = equip.mcps.includes('browser');
+  const browserArmed = equip.mcps.includes('browser') || presetHasBrowser;
+  const mailArmed = mailSkillArmed || presetHasMail;
   const pdfToolkitArmed = equip.skills.includes('skill-pdf-toolkit');
   const activeNonBrowserMcps = equip.mcps.filter((id) => id !== 'browser');
   const activeToolsCount = equip.skills.length + activeNonBrowserMcps.length;
   const citeCount = equip.citations.length;
   const hasAllScope = equip.citations.some((c) => c.scope === 'all' || c.id === '__library_all__');
   const hasToolsDropdown = selectableSkills.length > 0 || nonBrowserTools.length > 0;
+
+  const isQuickToolActive = useCallback(
+    (toolId) => {
+      if (toolId === 'library') return citeCount > 0;
+      if (toolId === 'minutes') return minutesOpen;
+      if (toolId === 'browser') return browserArmed;
+      if (toolId === 'mail') return mailArmed;
+      return false;
+    },
+    [citeCount, minutesOpen, browserArmed, mailArmed],
+  );
+
+  const visibleInlineTools = useMemo(() => {
+    if (density === 'normal') return COMPOSER_QUICK_TOOLS;
+    if (density === 'compact') {
+      return COMPOSER_QUICK_TOOLS.filter((tool, idx) => idx < 2 || isQuickToolActive(tool.id));
+    }
+    return COMPOSER_QUICK_TOOLS.filter((tool) => isQuickToolActive(tool.id)).slice(0, 1);
+  }, [density, isQuickToolActive]);
+
+  const collapsedQuickTools = useMemo(() => {
+    const inlineIds = new Set(visibleInlineTools.map((t) => t.id));
+    return COMPOSER_QUICK_TOOLS.filter((t) => !inlineIds.has(t.id));
+  }, [visibleInlineTools]);
+
+  const collapsedActiveCount = collapsedQuickTools.filter((t) => isQuickToolActive(t.id)).length;
   const extraActiveCount =
-    (citeCount > 0 ? 1 : 0) +
-    (browserArmed ? 1 : 0) +
-    (pdfToolkitArmed ? 1 : 0) +
-    activeNonBrowserMcps.length;
+    collapsedActiveCount + (pdfToolkitArmed ? 1 : 0) + activeNonBrowserMcps.length;
 
   const activeTier = useMemo(
     () =>
@@ -763,26 +862,39 @@ function EquipmentBarInner({
           </button>
         ) : null}
 
-        {/* 2. 中部高频真实办公场景快捷胶囊 */}
-        {visibleInlineScenes.map((scene) => {
-          const isMinutes = scene.action === 'open-minutes';
-          const isActive = isMinutes ? minutesOpen : activeScene === scene.id;
+        {/* 2. 中部 4 个跨员工高频按需工具胶囊（引用资料库 / 记录会议 / 网页操作 / 内网邮箱） */}
+        {visibleInlineTools.map((tool) => {
+          const isActive = isQuickToolActive(tool.id);
+          const isToggle = tool.id === 'browser' || tool.id === 'mail';
+          const pillTitle =
+            tool.id === 'mail'
+              ? ssoStatus.loggedIn
+                ? `${tool.title}（当前内网账号已认证）`
+                : `${tool.title}（当前未登录内网账号）`
+              : tool.title;
           return (
             <button
-              key={scene.id}
+              key={tool.id}
               type="button"
               className={`q-scene-pill${isActive ? ' is-active' : ''}`}
-              aria-pressed={!isMinutes ? (isActive ? 'true' : 'false') : undefined}
-              data-testid={scene.testId}
-              onClick={() => handleSceneClick(scene)}
+              aria-pressed={isToggle ? (isActive ? 'true' : 'false') : undefined}
+              data-testid={tool.testId}
+              title={pillTitle}
+              onClick={() => handleQuickToolClick(tool.id)}
             >
-              <Icon name={scene.icon} size={13} />
-              <span>{scene.label}</span>
+              <Icon name={tool.icon} size={13} />
+              <span>{tool.label}</span>
+              {tool.id === 'library' && citeCount > 0 ? (
+                <span className="q-equip-count">{hasAllScope ? '全库' : citeCount}</span>
+              ) : null}
+              {tool.id === 'mail' && ssoStatus.loggedIn ? (
+                <span className="q-sso-dot is-on" aria-hidden="true" />
+              ) : null}
             </button>
           );
         })}
 
-        {/* 3. 「更多」胶囊（向上弹出完整场景与底层高阶装备，首屏极简且能力零阉割） */}
+        {/* 3. 「更多」胶囊（向上弹出大文件上传、文档解析、内网账号管理与全量底层技能连接器） */}
         <button
           ref={moreBtnRef}
           type="button"
@@ -790,7 +902,7 @@ function EquipmentBarInner({
           aria-haspopup="menu"
           aria-expanded={moreOpen ? 'true' : 'false'}
           data-testid="composer-more-btn"
-          title="展开更多办公场景、个人资料库引用、网页操作与技能连接器"
+          title="展开上传大文件、文档解析转换、内网账号管理与全部技能连接器"
           onClick={openMoreMenu}
         >
           <Icon name="grid" size={13} />
@@ -886,68 +998,47 @@ function EquipmentBarInner({
             >
               {moreView === 'main' ? (
                 <>
-                  <div className="q-more-pop__sec">
-                    <button
-                      type="button"
-                      className="q-more-pop__item"
-                      data-testid="more-item-minutes"
-                      onClick={() => {
-                        setMoreOpen(false);
-                        setMinutesOpen(true);
-                      }}
-                    >
-                      <Icon name="recordCircle" size={15} />
-                      <span className="q-more-pop__label">记录会议</span>
-                      <span className="q-more-pop__meta">录音转纪要</span>
-                    </button>
-
-                    {collapsedSkillScenes.map((sc) => {
-                      const on = activeScene === sc.id;
-                      return (
-                        <button
-                          key={sc.id}
-                          type="button"
-                          className={`q-more-pop__item${on ? ' is-active' : ''}`}
-                          data-testid={`more-scene-${sc.id}`}
-                          onClick={() => handleSceneClick(sc)}
-                        >
-                          <Icon name={sc.icon} size={15} />
-                          <span className="q-more-pop__label">{sc.label}</span>
-                          {on ? <Icon name="check" size={14} /> : null}
-                        </button>
-                      );
-                    })}
-
-                    <button
-                      type="button"
-                      className={`q-more-pop__item${pdfToolkitArmed ? ' is-active' : ''}`}
-                      data-testid="more-item-pdf-toolkit"
-                      onClick={() => toggleSkill('skill-pdf-toolkit')}
-                    >
-                      <Icon name="fileText" size={15} />
-                      <span className="q-more-pop__label">文档解析转换</span>
-                      {pdfToolkitArmed ? (
-                        <Icon name="check" size={14} />
-                      ) : (
-                        <span className="q-more-pop__meta">PDF/OFD</span>
-                      )}
-                    </button>
-                  </div>
+                  {collapsedQuickTools.length > 0 ? (
+                    <div className="q-more-pop__sec">
+                      {collapsedQuickTools.map((tool) => {
+                        const on = isQuickToolActive(tool.id);
+                        return (
+                          <button
+                            key={tool.id}
+                            type="button"
+                            className={`q-more-pop__item${on ? ' is-active' : ''}`}
+                            data-testid={tool.testId}
+                            onClick={() => handleQuickToolClick(tool.id)}
+                          >
+                            <Icon name={tool.icon} size={15} />
+                            <span className="q-more-pop__label">{tool.label}</span>
+                            {tool.id === 'library' && citeCount > 0 ? (
+                              <span className="q-equip-count">
+                                {hasAllScope ? '全库' : citeCount}
+                              </span>
+                            ) : tool.id === 'mail' ? (
+                              <span className="q-more-pop__right">
+                                {ssoStatus.loggedIn ? (
+                                  <span className="q-sso-dot is-on" aria-hidden="true" />
+                                ) : null}
+                                {on ? (
+                                  <Icon name="check" size={14} />
+                                ) : (
+                                  <span className="q-more-pop__meta">{tool.meta}</span>
+                                )}
+                              </span>
+                            ) : on ? (
+                              <Icon name="check" size={14} />
+                            ) : (
+                              <span className="q-more-pop__meta">{tool.meta}</span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : null}
 
                   <div className="q-more-pop__sec">
-                    <button
-                      type="button"
-                      className={`q-more-pop__item${citeCount > 0 ? ' is-active' : ''}`}
-                      data-testid="composer-cite-library-btn"
-                      onClick={openLibraryPicker}
-                    >
-                      <Icon name="book" size={15} />
-                      <span className="q-more-pop__label">引用个人资料库</span>
-                      {citeCount > 0 ? (
-                        <span className="q-equip-count">{hasAllScope ? '全库' : citeCount}</span>
-                      ) : null}
-                    </button>
-
                     <button
                       type="button"
                       className="q-more-pop__item"
@@ -965,17 +1056,36 @@ function EquipmentBarInner({
 
                     <button
                       type="button"
-                      className={`q-more-pop__item${browserArmed ? ' is-active' : ''}`}
-                      data-testid="composer-browser-toggle-btn"
-                      onClick={() => toggleConnector('browser')}
+                      className={`q-more-pop__item${pdfToolkitArmed ? ' is-active' : ''}`}
+                      data-testid="more-item-pdf-toolkit"
+                      onClick={() => toggleSkill('skill-pdf-toolkit')}
                     >
-                      <Icon name="globe" size={15} />
-                      <span className="q-more-pop__label">网页操作</span>
-                      {browserArmed ? (
+                      <Icon name="fileText" size={15} />
+                      <span className="q-more-pop__label">文档解析转换</span>
+                      {pdfToolkitArmed ? (
                         <Icon name="check" size={14} />
                       ) : (
-                        <span className="q-more-pop__meta">受控浏览器</span>
+                        <span className="q-more-pop__meta">PDF/OFD</span>
                       )}
+                    </button>
+
+                    <button
+                      type="button"
+                      className={`q-more-pop__item${ssoStatus.loggedIn ? ' is-active' : ''}`}
+                      data-testid="more-item-sgcc-sso"
+                      onClick={triggerSgccSsoModal}
+                    >
+                      <Icon name="shield" size={15} />
+                      <span className="q-more-pop__label">内网账号管理</span>
+                      <span className="q-more-pop__right">
+                        <span
+                          className={`q-sso-dot${ssoStatus.loggedIn ? ' is-on' : ''}`}
+                          aria-hidden="true"
+                        />
+                        <span className="q-more-pop__meta">
+                          {ssoStatus.loggedIn ? '已认证' : ssoStatus.mounted ? '去登录' : '未启用'}
+                        </span>
+                      </span>
                     </button>
 
                     {hasToolsDropdown ? (
@@ -992,27 +1102,6 @@ function EquipmentBarInner({
                             <span className="q-equip-count">{activeToolsCount}</span>
                           ) : null}
                           <Icon name="chevronRight" size={13} />
-                        </span>
-                      </button>
-                    ) : null}
-
-                    {ssoStatus.mounted ? (
-                      <button
-                        type="button"
-                        className={`q-more-pop__item${ssoStatus.loggedIn ? ' is-active' : ''}`}
-                        data-testid="more-item-sgcc-sso"
-                        onClick={triggerSgccSsoModal}
-                      >
-                        <Icon name="shield" size={15} />
-                        <span className="q-more-pop__label">内网统一认证</span>
-                        <span className="q-more-pop__right">
-                          <span
-                            className={`q-sso-dot${ssoStatus.loggedIn ? ' is-on' : ''}`}
-                            aria-hidden="true"
-                          />
-                          <span className="q-more-pop__meta">
-                            {ssoStatus.loggedIn ? '已认证' : '去登录'}
-                          </span>
                         </span>
                       </button>
                     ) : null}
@@ -1088,7 +1177,7 @@ function EquipmentBarInner({
 
 export function EquipmentBar(props) {
   return (
-    <QinghengRoot className="q-equip-root">
+    <QinghengRoot>
       <EquipmentBarInner {...props} />
     </QinghengRoot>
   );

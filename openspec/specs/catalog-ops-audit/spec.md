@@ -13,12 +13,16 @@ The toolbox SHALL organize entry points into three audience-scoped tabs (`能力
 - **WHEN** an administrator delists an optional built-in skill, connector, or plugin in `/ops → 能力目录`
 - **THEN** a tombstone is recorded so the item does not resurrect on restart and only returns if explicitly re-imported
 
-### Requirement: Fourteen Orthogonal Offline Plugins and Six-Dimension Collision Gate
-The platform SHALL treat `deploy/plugins-manifest.json` as the single source of truth for its 14 pure-offline plugins (8 default-enabled + 6 on-demand), SHALL enforce `P-CHECK-1` through `P-CHECK-6` (unique capability domain, exclusive UI slots/extensions, non-overlapping HTTP routes and subpath strategy, unique tools/commands, zero CDN, and cross-doc sync), and SHALL block bundles smuggling duplicate office engines (`superdoc`, `@onlyoffice/*`, `@fortune-sheet/*`, `luckysheet`).
+### Requirement: Twenty-Five Orthogonal Offline Plugins and Six-Dimension Collision Gate
+The platform SHALL treat `deploy/plugins-manifest.json` as the single source of truth for its 25 pure-offline plugins (24 default-enabled + 1 on-demand safety guard `dsh-mask`), SHALL enforce `P-CHECK-1` through `P-CHECK-6`, and SHALL block bundles smuggling duplicate office engines (`superdoc`, `@onlyoffice/*`, `@fortune-sheet/*`, `luckysheet`).
 
 #### Scenario: Extension bundle contains a conflicting spreadsheet engine or overlapping route
 - **WHEN** an administrator runs offline preflight on a `.tgz` package bundling `@fortune-sheet/*` or claiming an occupied plugin HTTP prefix
 - **THEN** preflight fails loudly naming the violated `P-CHECK` or duplicate engine rule and blocks publication
+
+#### Scenario: New user launches a fresh workspace from Golden Profile
+- **WHEN** an authorized user boots their isolated instance for the first time
+- **THEN** all 24 default-enabled orthogonal general plugins (including `dsh-ppt`, `@jeffreylong/dsh-mindmap`, `dsh-todo-checklist`, `dsh-sgcc-sso-auth`, `gongwen-skill`, and `meow-memory`) are active immediately offline while `dsh-mask` remains opt-in in the toolbox
 
 ### Requirement: Mode A Managed App Online Config and Hot Rebuild
 The platform SHALL allow administrators to edit default logical model tier, container resource quotas, and masked environment variables for Mode A managed `.tgz` apps (`dsh-app-*`) in `/ops → 能力目录`, applying changes via `guardian` `< 1s` hot container rebuild without repackaging or losing app databases and persistent volumes.
@@ -47,3 +51,10 @@ The platform SHALL preserve audit event filtering, multi-term search, red-box ke
 #### Scenario: Administrator inspects a user's trajectory and attempts a mutating action
 - **WHEN** a `platform-admin` opens a user's workspace from `/ops → 操作审计` or `问题反馈` and a request targets a write, terminal, or controlled browser endpoint
 - **THEN** `front-proxy.cjs` rejects the request with HTTP `403`, preserves read-only trajectory viewing, and records an `admin_inspect_instance` audit event
+
+### Requirement: Dynamic Ops Configuration for Collaboration and Knowledge Retrieval
+The platform SHALL add a third sub-tab (`协同与知识检索`) under `/ops → 服务与模型` persisted in `platform_config` with immediate runtime effect, letting administrators configure SGCC KB base URL, masked Bearer token, DSH vector `knowledge_base_id`, connectivity test, enabled public company knowledge spaces (with per-user or department-expanded ACL), nighttime index window, LLM tier, concurrency, `rerank_score`, and manual incremental scan using structured tables and `?` help popovers.
+
+#### Scenario: Administrator configures SGCC KB and enables a public knowledge space
+- **WHEN** a `platform-admin` saves SGCC KB connection settings, tests connectivity, selects an online public space from `spacePage`, and triggers an incremental index scan in `/ops`
+- **THEN** settings persist masked in `platform_config`, authorized users see the public space in `@引用资料库` and `library_browse_index`, and audit logs record the change

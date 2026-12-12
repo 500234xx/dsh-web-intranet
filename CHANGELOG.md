@@ -6,6 +6,22 @@
 
 ---
 
+## [Unreleased]
+
+**平台级开源多人实时协同引擎（Plan B1 `univer-collab`）、资料库原地共享协同、L0/L1/L2 三层树状索引与公司知识底座（`sgcc-bdc v1.7.3`）桥接（ADR 0010）**
+
+### 新增 (Added)
+- **纯开源多人实时协同引擎（Plan B1 `deploy/univer-collab/`）与平台开放协同契约**：针对 `dsh-univer-office@0.6.2` 商业许可 `2027-02-03` 到期及 3 人并发编辑限制，新建 Apache-2.0 `@univerjs/core` + MIT `Yjs` + `ws` 轻量协同服务并纳入 `04-core` 与离线打包流水线，零水印、零到期锁、无并发人数上限；新增 Alembic `0034`（6 张协同与共享表）、`/api/open/v1/collab/docs` 全生命周期接口（创建、`visibility_scope="app_isolated"` 业务隔离房、动态 ACL 与一键锁房只读、带 `X-Collab-Rev`/`X-Collab-Sha256` 的实时 `.docx`/`.xlsx` 导出、快照与回滚、一键另存个人资料库）、同源浏览器反代 `/services/platform/collab/view/{collab_id}` + WSS 通道，并升级 `@dsh-web/ui` 至 `1.1.0`（`<DocumentSurface collabId onCollabPresence />`）。
+- **资料库轻量化原地「共享协同」**：`dsh-web-library` 左侧栏新增「共享协同（我共享的 / 与我共享）」，支持单文件与文件夹原地共享、按人或按 `/api/idp/directory` 部门一键展开授权、平台受控目录 `DSH_SHARED_LIBRARY_DIR` 托管（零跨人 NFS 挂载）、共享文件夹共同上传/新建/协同编辑、收回立即 `403` 及另存本人目录。
+- **L0/L1/L2 三层树状索引与夜间分级摘要**：新增 Alembic `0035`（`library_folder_index`、`library_doc_index` 与扩展 `library_doc_chunks` 章节/字符偏移列，34 张核心表同步纳入 `migration-tool.py`）；白天同步 0 大模型耗时秒级进入 `structural_ready`，夜间低峰 `APScheduler` 按 `content_hash` 增量分治生成 L1/L0 摘要（超长文档按章分治、失败 Fail-Loud 标红），支持个人资料库单文件/目录手动触发「立即更新索引」（`POST /api/library/index/trigger`）。
+- **公司级知识服务底座（`sgcc-bdc v1.7.3`）桥接与公共知识空间直连**：新增 `deploy/platform/app/kb_bridge.py` 精确对接 `batchUpdateChunks`、`chunksBatchDelete`（硬断言非空 `document_ids`/`ids` 严防清空整库）、`chunksQuery`（强制 `bool_return_document_info=false` 与实时 ACL 隔离）、`ragRecall`、`spacePage`、`getRagList` 与 `EmbeddingChunk`/`RerankChunk` 能力槽，无底座时自动降级本地 PostgreSQL FTS + RRF；新增 `/ops → 服务与模型 → 协同与知识检索` 第 3 子页签、工作台 `@引用资料库`「公司公共知识库」多选标签及 `library_browse_index` / `library_hybrid_search` / `library_read_section` MCP 三步检索。
+- **25 款纯离线通用插件黄金全开矩阵（24 默认开启 + 1 按需安全护栏 `dsh-mask`）与 1+4 通用办公数字员工分工**：将原有 5 款纯离线通用插件（`dsh-sgcc-sso-auth`、`gongwen-skill`、`@deepwhale-cn/dsh-doc-merge`、`dsh-xmind-excel`、`meow-memory`）调整为默认开启，并经 `P-CHECK-1~6` 正交筛选与真包核验新增 11 款纯离线 MIT/Apache-2.0 通用插件（`dsh-ppt`［保留左侧栏可视化「演示文稿」工作台，仅精准剥离公网查更新］、`@jeffreylong/dsh-mindmap`、`dsh-plugin-translation`、`dsh-kill-ai-slop`、`dsh-language-guard`、`dsh-prompt-bar`、`dsh-composer-expand`、`dsh-task-anchor`、`dsh-session-bell`、`dsh-local-share`、`dsh-todo-checklist`）全量预烘焙默认开启，补齐 `mindmap` / `todo-checklist` JupyterHub 子路径清洗；同时将默认数字员工收敛拆分为 **1 兜底 + 4 通用办公专员**（`通用助手`、`公文与材料助手`、`PPT 与导图助手`、`表格与数据助手`、`办公事务助手`，外加按需 `扩展开发助手`），同步重构输入框正上方**已选数字员工工具提示条**及底栏 **4 项跨员工高频按需工具**（`引用资料库`、`记录会议`、`网页操作`、`内网邮箱`［未登录点击直弹内网账号认证弹窗并实时亮绿点］+ `更多` 常驻 `内网账号管理` 与全量 `技能与连接器`），实现「上方选员工组合工具 + 下方高频工具按需开关」零冲突统一体验。
+
+### 修复 (Fixed)
+- **内网生产集群热修两项**：修复 `deploy/instance/start.sh:36` 在 EulerOS 5.10 + NFSv4 下缺少 `setpriv --init-groups` 导致附加组写权限误判的问题；修复 `deploy/mock-isc/Dockerfile` 构建上下文缺失 `hub/sm_crypto.py` 的打包故障。
+
+---
+
 ## [1.1.1] - 2026-12-09
 
 **单职责原子化 HTTP 服务体系（零多合一空壳卡）、9 项原子能力独立映射与 `/ops` 静态资源自动指纹防缓存**

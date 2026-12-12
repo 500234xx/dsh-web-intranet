@@ -7,7 +7,7 @@
 #   ROLE=control bash deploy/build-offline.sh                   # 仅打节点 1 主控与网关包（9 镜像，不含本地 doc-service）
 #   ROLE=doc bash deploy/build-offline.sh                       # 仅打节点 2 公共文档引擎包（1 镜像：dsh-web-doc-service）
 #   ROLE=worker bash deploy/build-offline.sh                    # 仅打节点 3~5 员工隔离容器计算包（1 镜像：dsh-web-instance）
-#   ROLE=core bash deploy/build-offline.sh                      # 仅打节点 1 控制面轻量热更包（3 镜像：hub + platform + egress-proxy）
+#   ROLE=core bash deploy/build-offline.sh                      # 仅打节点 1 控制面轻量热更包（4 镜像：hub + platform + univer-collab + egress-proxy）
 #   bash deploy/build-offline.sh                                # 默认 ROLE=all：打 10 镜像合一全量包（兼容单机演练与归档）
 #   SKIP_BUILD=1 ROLE=split bash deploy/build-offline.sh        # 本地镜像已就绪时跳过构建，直接按角色分包导出
 #   EXTRA_BUNDLES_DIR=/path/to/bundles ROLE=split bash deploy/build-offline.sh
@@ -106,6 +106,7 @@ ALL_IMAGES=(
   "dsh-web-model-gateway:local"
   "dsh-web-hub:local"
   "dsh-web-platform:local"
+  "dsh-web-univer-collab:local"
   "dsh-web-doc-service:local"
   "dsh-web-egress-proxy:local"
   "dsh-web-mock-isc:local"
@@ -119,6 +120,7 @@ CONTROL_IMAGES=(
   "dsh-web-model-gateway:local"
   "dsh-web-hub:local"
   "dsh-web-platform:local"
+  "dsh-web-univer-collab:local"
   "dsh-web-egress-proxy:local"
   "dsh-web-mock-isc:local"
   "${INSTANCE_IMAGE}"
@@ -135,6 +137,7 @@ WORKER_IMAGES=(
 CORE_IMAGES=(
   "dsh-web-hub:local"
   "dsh-web-platform:local"
+  "dsh-web-univer-collab:local"
   "dsh-web-egress-proxy:local"
 )
 
@@ -224,9 +227,10 @@ else
   needs_image "dsh-web-model-gateway:local" && build_amd64 "dsh-web-model-gateway:local" "${SCRIPT_DIR}/model-gateway"
   needs_image "dsh-web-hub:local"           && build_amd64 "dsh-web-hub:local"           "${SCRIPT_DIR}/hub"
   needs_image "dsh-web-platform:local"      && build_amd64 "dsh-web-platform:local"      "${SCRIPT_DIR}/platform"
+  needs_image "dsh-web-univer-collab:local" && build_amd64 "dsh-web-univer-collab:local" "${SCRIPT_DIR}/univer-collab"
   needs_image "dsh-web-doc-service:local"   && build_amd64 "dsh-web-doc-service:local"   "${SCRIPT_DIR}/doc-service" --build-context "deploy_root=${SCRIPT_DIR}"
   needs_image "dsh-web-egress-proxy:local"  && build_amd64 "dsh-web-egress-proxy:local"  "${SCRIPT_DIR}/egress-proxy"
-  needs_image "dsh-web-mock-isc:local"      && build_amd64 "dsh-web-mock-isc:local"      "${SCRIPT_DIR}/mock-isc"
+  needs_image "dsh-web-mock-isc:local"      && build_amd64 "dsh-web-mock-isc:local"      "${SCRIPT_DIR}/mock-isc" --build-context "deploy_root=${SCRIPT_DIR}"
   needs_image "${INSTANCE_IMAGE}"           && build_amd64 "${INSTANCE_IMAGE}"           "${SCRIPT_DIR}/instance"    --build-context "deploy_root=${SCRIPT_DIR}"
 fi
 

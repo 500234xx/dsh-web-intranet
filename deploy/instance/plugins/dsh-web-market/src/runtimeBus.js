@@ -14,6 +14,16 @@ function normalizePresets(list) {
     return {
       ...p,
       starterPrompts: starters,
+      skills:
+        Array.isArray(p.skills) && p.skills.length > 0
+          ? p.skills
+          : (fb && fb.skills) || [],
+      mcps:
+        Array.isArray(p.mcps) && p.mcps.length > 0
+          ? p.mcps
+          : (fb && fb.mcps) || [],
+      playwright:
+        typeof p.playwright === 'boolean' ? p.playwright : Boolean(fb && fb.playwright),
       avatarChar: resolveEmployeeChar(p),
       avatar: resolveEmployeeChar(p),
     };
@@ -54,10 +64,10 @@ export const runtimeBus = {
     if (!Array.isArray(rawPresets) || rawPresets.length === 0) return false;
     const nextPresets = normalizePresets(rawPresets);
     const prevSig = JSON.stringify(
-      this.presets.map((p) => [p.presetId, p.title, p.order, p.roleTitle, p.avatarChar]),
+      this.presets.map((p) => [p.presetId, p.title, p.order, p.roleTitle, p.avatarChar, p.skills, p.mcps, p.playwright]),
     );
     const nextSig = JSON.stringify(
-      nextPresets.map((p) => [p.presetId, p.title, p.order, p.roleTitle, p.avatarChar]),
+      nextPresets.map((p) => [p.presetId, p.title, p.order, p.roleTitle, p.avatarChar, p.skills, p.mcps, p.playwright]),
     );
     this.presets = nextPresets;
     this.loaded = true;
@@ -122,6 +132,7 @@ export function useRuntimeRoster() {
     presets: runtimeBus.presets,
     skills: runtimeBus.skills,
     mcps: runtimeBus.mcps,
+    workbenchPluginIds: runtimeBus.workbenchPluginIds,
     loading: runtimeBus.loading && !runtimeBus.loaded,
   };
 }

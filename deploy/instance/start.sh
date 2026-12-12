@@ -33,7 +33,7 @@ if [ "$(id -u)" = "0" ] && [ "${1:-}" != "--as-user" ]; then
         if [ "$(stat -c '%u' "$_top_dir" 2>/dev/null || echo 0)" != "$_DSH_UID" ]; then
             chown dsh:dsh "$_top_dir" 2>/dev/null || true
         fi
-        if [ ! -d "$_top_dir" ] || ! setpriv --reuid=dsh --regid=dsh test -w "$_top_dir" 2>/dev/null; then
+        if [ ! -d "$_top_dir" ] || ! setpriv --reuid=dsh --regid=dsh --init-groups test -w "$_top_dir" 2>/dev/null; then
             echo "[dsh-web] 错误：用户 dsh(uid=${_DSH_UID}) 对目录 ${_top_dir} 无写权限（若使用 NFS /data/users 共享挂载，请在服务端 /etc/exports 配置 no_root_squash 并确保目录属主可写）" >&2
             exit 1
         fi

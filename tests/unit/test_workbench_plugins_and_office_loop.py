@@ -109,8 +109,8 @@ def test_community_and_market_bundles_sanitization_and_closure(tmp_path):
         assert enriched["dsh"]["kind"] == "plugin"
         assert enriched["dsh"]["market"]["title"]
 
-    # 2. 社区/定制插件严格对齐 plugins-manifest.json 的 12 款纯离线版本（叠加 2 款官方扩展共 14 款）
-    expected_12_community = [
+    # 2. 社区/定制插件严格对齐 plugins-manifest.json 的 23 款纯离线版本（叠加 2 款官方扩展共 25 款）
+    expected_23_community = [
         ("dsh-univer-office", "0.6.2"),
         ("dsh-md-plus", "0.6.2"),
         ("dsh-genui", "0.3.4"),
@@ -123,8 +123,77 @@ def test_community_and_market_bundles_sanitization_and_closure(tmp_path):
         ("dsh-ask-selection", "0.2.1"),
         ("@deepwhale-cn/dsh-doc-merge", "0.1.0"),
         ("dsh-xmind-excel", "1.0.6"),
+        ("dsh-ppt", "1.2.2"),
+        ("@jeffreylong/dsh-mindmap", "0.2.1"),
+        ("dsh-plugin-translation", "0.3.2"),
+        ("dsh-kill-ai-slop", "0.8.2"),
+        ("dsh-language-guard", "0.4.0"),
+        ("dsh-prompt-bar", "0.9.2"),
+        ("dsh-composer-expand", "0.1.4"),
+        ("dsh-task-anchor", "0.4.1"),
+        ("dsh-session-bell", "0.5.0"),
+        ("dsh-local-share", "0.5.0"),
+        ("dsh-todo-checklist", "1.5.12"),
     ]
-    assert cb.COMMUNITY_PLUGINS == expected_12_community
+    assert cb.COMMUNITY_PLUGINS == expected_23_community
+
+    # 2b. 验证新增 dsh-ppt / @jeffreylong/dsh-mindmap / dsh-todo-checklist 离线与子路径补丁
+    ppt_dir = tmp_path / "sample-dsh-ppt"
+    (ppt_dir / "lib").mkdir(parents=True)
+    (ppt_dir / "package.json").write_text(
+        json.dumps(
+            {
+                "name": "dsh-ppt",
+                "version": "1.2.2",
+                "dependencies": {"@stardustlc/dsh-updates": "^0.1.0", "zod": "^3.0.0"},
+                "dsh": {"bundle": {"patch": "./cordis.patch.yml"}, "client": {"platform": "web"}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    (ppt_dir / "lib" / "index.js").write_text(
+        "import { registerUpdates } from '@stardustlc/dsh-updates';\n"
+        "export function apply(ctx) { registerUpdates(ctx, { name: 'dsh-ppt' }); installPptWorkbench(ctx, workbench); }\n",
+        encoding="utf-8",
+    )
+    (ppt_dir / "lib" / "client.js").write_text(
+        "function __stardustUpdatesJoin(host, React, require, participant) { poll(); }\n"
+        "function footer(){ return React.createElement(__StardustPluginUpdatesFooter, { key: 'plugin-updates', React, name }); }\n"
+        "export default { workbench: true };\n",
+        encoding="utf-8",
+    )
+    ppt_meta = cb.sanitize_package_meta(json.loads((ppt_dir / "package.json").read_text("utf-8")), is_seed_plugin=True)
+    assert "@stardustlc/dsh-updates" not in (ppt_meta.get("dependencies") or {})
+    assert "client" in (ppt_meta.get("dsh") or {})
+    cb.sanitize_package_files(ppt_dir, "dsh-ppt")
+    assert (ppt_dir / "lib" / "client.js").is_file()
+    ppt_host_out = (ppt_dir / "lib" / "index.js").read_text("utf-8")
+    assert "@stardustlc/dsh-updates" not in ppt_host_out
+    assert "installPptWorkbench(ctx, workbench);" in ppt_host_out
+    ppt_client_out = (ppt_dir / "lib" / "client.js").read_text("utf-8")
+    assert "return;" in ppt_client_out and "return null;" in ppt_client_out and "workbench" in ppt_client_out
+
+    mm_dir = tmp_path / "sample-mindmap"
+    mm_dir.mkdir(parents=True)
+    (mm_dir / "package.json").write_text(json.dumps({"name": "@jeffreylong/dsh-mindmap", "version": "0.2.1"}), encoding="utf-8")
+    (mm_dir / "client.js").write_text("export async function save(){ return fetch('/dsh-mindmap/save', {method:'POST'}); }\n", encoding="utf-8")
+    cb.patch_plugin_jupyterhub_subpath(mm_dir, "@jeffreylong/dsh-mindmap")
+    mm_out = (mm_dir / "client.js").read_text("utf-8")
+    assert "__dshMindmapUrl" in mm_out and "fetch(__dshMindmapUrl('/dsh-mindmap/save')" in mm_out
+
+    td_dir = tmp_path / "sample-todo"
+    (td_dir / "lib").mkdir(parents=True)
+    (td_dir / "package.json").write_text(json.dumps({"name": "dsh-todo-checklist", "version": "1.5.12"}), encoding="utf-8")
+    (td_dir / "lib" / "client.js").write_text(
+        'fetch("/dsh-tasks/api/workspaces"); fetch(`/dsh-tasks/api/next?cron=${x}`); fetch("/dsh-tasks/api", {method:"POST"});\n',
+        encoding="utf-8",
+    )
+    cb.patch_plugin_jupyterhub_subpath(td_dir, "dsh-todo-checklist")
+    td_out = (td_dir / "lib" / "client.js").read_text("utf-8")
+    assert "__dshTodoUrl" in td_out
+    assert 'fetch(__dshTodoUrl("/dsh-tasks/api/workspaces")' in td_out
+    assert "fetch(__dshTodoUrl(`/dsh-tasks/api/next?cron=${x}`)" in td_out
+    assert 'fetch(__dshTodoUrl("/dsh-tasks/api")' in td_out
 
     # 3. 验证 community-bundles.py 元数据清洗（跨平台 optionalDependencies 裁剪 / drop_client / engines / publishConfig）与嵌套闭包
     stage_dir = tmp_path / "community-stage"
@@ -850,10 +919,11 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
     bob_brw = {"x-test-user": "bob", "x-test-source": "browser"}
     adm_brw = {"x-test-user": "admin", "x-test-source": "browser"}
 
-    # 1. 验证内置数字员工（「通用助手」默认开启 + 「扩展开发助手」按需开启）、4 款官方开源本地 MCP、12 项内置通用技能
-    assert len(BUILTIN_DIGITAL_EMPLOYEES) == 2
-    assert sum(1 for b in BUILTIN_DIGITAL_EMPLOYEES if b.get("default_enabled", True)) == 1
-    assert any(b["item"] == "preset-standard" and b.get("default_enabled") is True for b in BUILTIN_DIGITAL_EMPLOYEES)
+    # 1. 验证内置数字员工（5 位默认通用办公数字员工 + 1 位按需「扩展开发助手」）、4 款官方开源本地 MCP、12 项内置通用技能
+    assert len(BUILTIN_DIGITAL_EMPLOYEES) == 6
+    assert sum(1 for b in BUILTIN_DIGITAL_EMPLOYEES if b.get("default_enabled", True)) == 5
+    for def_p in ("preset-standard", "preset-writing", "preset-slides", "preset-data", "preset-office-ops"):
+        assert any(b["item"] == def_p and b.get("default_enabled") is True for b in BUILTIN_DIGITAL_EMPLOYEES)
     assert any(b["item"] == "preset-cordis" and b.get("default_enabled") is False for b in BUILTIN_DIGITAL_EMPLOYEES)
     assert all(b["item"] != "preset-platform-guide" for b in BUILTIN_DIGITAL_EMPLOYEES)
     assert [m["item"] for m in BUILTIN_GENERAL_MCPS] == ["mcp-pdf", "mcp-sqlite", "mcp-fetch", "mcp-time"]
@@ -919,9 +989,9 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
         "dsh-agent-compare",
     ):
         assert newly_retired in RETIRED_BUILTIN_IDS
-    assert len(BUILTIN_WORKBENCH_PLUGINS) == 14
+    assert len(BUILTIN_WORKBENCH_PLUGINS) == 25
     plugin_rows = catalog.list_all(category="plugin")
-    assert len(plugin_rows) == 14
+    assert len(plugin_rows) == 25
 
     default_on = {r["item"] for r in plugin_rows if r["default_enabled"]}
     optional_off = {r["item"] for r in plugin_rows if not r["default_enabled"]}
@@ -934,14 +1004,25 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
         "dsh-message-rewind",
         "@showin2333/dsh-plugin-share-image",
         "dsh-ask-selection",
-    }
-    assert optional_off == {
         "meow-memory",
         "dsh-sgcc-sso-auth",
         "gongwen-skill",
-        "dsh-mask",
         "@deepwhale-cn/dsh-doc-merge",
         "dsh-xmind-excel",
+        "dsh-ppt",
+        "@jeffreylong/dsh-mindmap",
+        "dsh-plugin-translation",
+        "dsh-kill-ai-slop",
+        "dsh-language-guard",
+        "dsh-prompt-bar",
+        "dsh-composer-expand",
+        "dsh-task-anchor",
+        "dsh-session-bell",
+        "dsh-local-share",
+        "dsh-todo-checklist",
+    }
+    assert optional_off == {
+        "dsh-mask",
     }
 
     # 验证 dsh-web-nav 偏好设置收纳「对话可视化卡片」配置行，且 start.sh 已清理旧 dsh-office-kit 预置
@@ -987,11 +1068,11 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
     for item_name in optional_off:
         assert item_name not in inst_mkt_1
 
-    # 员工在工具箱开启按需插件 gongwen-skill，关闭默认插件 dsh-message-rewind
+    # 员工在工具箱开启按需插件 dsh-mask，关闭默认插件 dsh-message-rewind
     r_on = client.post(
         "/api/catalog/toggle",
         headers=alice_brw,
-        json={"name": "gongwen-skill", "enabled": True},
+        json={"name": "dsh-mask", "enabled": True},
     )
     assert r_on.status_code == 200 and r_on.json()["category"] == "plugin"
     r_off = client.post(
@@ -1002,17 +1083,17 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
     assert r_off.status_code == 200
 
     inst_mkt_2 = {r["item"]: r for r in client.get("/api/instance/market", headers=alice_inst).json()["items"]}
-    assert "gongwen-skill" in inst_mkt_2
-    assert inst_mkt_2["gongwen-skill"]["spec"] == {
-        "version": "2.17.0",
-        "npm_name": "gongwen-skill",
+    assert "dsh-mask" in inst_mkt_2
+    assert inst_mkt_2["dsh-mask"]["spec"] == {
+        "version": "0.2.29",
+        "npm_name": "dsh-mask",
         "registry": "http://verdaccio:4873",
     }
     assert "dsh-message-rewind" not in inst_mkt_2
 
     # 管理员在 /ops 按类别查询并更新带 @scope 的工作台插件按用户可见范围
     adm_plugins = client.get("/api/admin/catalog?category=plugin", headers=adm_brw).json()["items"]
-    assert len(adm_plugins) == 14
+    assert len(adm_plugins) == 25
     r_patch = client.patch(
         "/api/admin/catalog/%40showin2333/dsh-plugin-share-image",
         headers=adm_brw,
@@ -1553,9 +1634,9 @@ console.log(JSON.stringify({{ registered, allPrompt, folderPrompt }}));
     assert {"path": "/api/dsh-web-library/tree", "requestBody": "buffered", "methods": ["GET"]} in routes
     assert any(r["path"] == "/api/dsh-web-library/download" and "GET" in (r.get("methods") or []) for r in routes)
     assert not any(r["path"] in ("/api/dsh-web-library/read", "/api/dsh-web-library/write", "/api/dsh-web-library/create-doc") for r in routes)
-    assert "[本轮问答范围：全量个人资料库]" in res_obj["allPrompt"]
+    assert "[本轮问答范围：全量个人与共享资料库]" in res_obj["allPrompt"]
     assert "数据分析与图表专家/配网巡检统计.md" in res_obj["allPrompt"]
-    assert "[本轮限定检索的个人资料库文件夹]：「数据分析与图表专家」" in res_obj["folderPrompt"]
+    assert "[本轮限定检索的资料库文件夹]：「数据分析与图表专家」" in res_obj["folderPrompt"]
     assert 'path_prefix="数据分析与图表专家"' in res_obj["folderPrompt"]
 
     # 验证 deploy/instance/run-standaloneproxy.py 持久化 32 字节 0600 cookie_secret 跨重启不变
@@ -3389,18 +3470,23 @@ def test_frontend_table_cell_alignment_and_zero_flex_on_table_cells():
     assert 'data-testid="composer-model-mode-pill"' in equip_jsx
     assert 'data-testid="composer-model-mode-menu"' in equip_jsx
     assert "快速获取答案与日常办公" in equip_jsx and "擅长复杂推理与深度分析" in equip_jsx
-    for scene_tid in (
-        "composer-scene-writing-btn",
-        "composer-scene-ppt-btn",
-        "composer-scene-data-btn",
+    for tool_tid in (
+        "composer-cite-library-btn",
         "composer-scene-minutes-btn",
+        "composer-browser-toggle-btn",
+        "composer-intranet-mail-btn",
+        "more-item-sgcc-sso",
     ):
-        assert scene_tid in equip_jsx
+        assert tool_tid in equip_jsx
     assert 'data-testid="composer-more-btn"' in equip_jsx
     assert "composer-voice-btn" not in equip_jsx
     assert "dictation-finish-btn" not in equip_jsx
     assert "window.__dshComposerInputBridge" in equip_jsx
     assert "dsh-sgcc-sso-auth-btn" in equip_jsx
+    cite_strip_jsx = (
+        REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/composer/ComposerCitationStrip.jsx"
+    ).read_text("utf-8")
+    assert 'data-testid="composer-preset-tools"' in cite_strip_jsx
     host_cleanup = (
         REPO_ROOT / "deploy/instance/plugins/dsh-web-nav/src/hostCleanupCss.js"
     ).read_text("utf-8")
@@ -4029,7 +4115,9 @@ def test_intranet_cluster_daily_flows_and_security_hardening(tmp_path: Path, mon
     assert cat_mod._normalize_required_services(["ext_api", "openapi_svc"]) == ["ext_api", "openapi_svc"]
 
     eq_jsx = (REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/composer/EquipmentBar.jsx").read_text("utf-8")
-    assert "'skill-excel-reconcile'" in eq_jsx and "'skill-excel-diff'" not in eq_jsx
+    defaults_js = (REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/defaults.js").read_text("utf-8")
+    assert "'skill-excel-diff'" not in eq_jsx
+    assert "'skill-excel-reconcile'" in defaults_js and "'skill-excel-diff'" not in defaults_js
     assert "tier.reasoning_effort" in eq_jsx
 
     proxy_src = (REPO_ROOT / "deploy/instance/run-standaloneproxy.py").read_text("utf-8")

@@ -9,7 +9,7 @@
       pwsh -File deploy\build-offline.ps1 -Role control       # 仅打节点 1 主控与网关包（9 镜像，不含本地 doc-service）
       pwsh -File deploy\build-offline.ps1 -Role doc           # 仅打节点 2 公共文档引擎包（1 镜像：dsh-web-doc-service）
       pwsh -File deploy\build-offline.ps1 -Role worker        # 仅打节点 3~5 员工隔离容器计算包（1 镜像：dsh-web-instance）
-      pwsh -File deploy\build-offline.ps1 -Role core          # 仅打节点 1 控制面轻量热更包（3 镜像：hub + platform + egress-proxy）
+      pwsh -File deploy\build-offline.ps1 -Role core          # 仅打节点 1 控制面轻量热更包（4 镜像：hub + platform + univer-collab + egress-proxy）
       pwsh -File deploy\build-offline.ps1                     # 默认 -Role all：打 10 镜像全量包
       pwsh -File deploy\build-offline.ps1 -Role split -SkipBuild
       pwsh -File deploy\build-offline.ps1 -Role split -ExtraBundlesDir .\dist-bundles -Idp isc -IscMode cas_direct -AccessMode all -PlatformAdmins <管理员域账号>
@@ -66,6 +66,7 @@ $AllImages = @(
     "dsh-web-model-gateway:local",
     "dsh-web-hub:local",
     "dsh-web-platform:local",
+    "dsh-web-univer-collab:local",
     "dsh-web-doc-service:local",
     "dsh-web-egress-proxy:local",
     "dsh-web-mock-isc:local",
@@ -78,6 +79,7 @@ $ControlImages = @(
     "dsh-web-model-gateway:local",
     "dsh-web-hub:local",
     "dsh-web-platform:local",
+    "dsh-web-univer-collab:local",
     "dsh-web-egress-proxy:local",
     "dsh-web-mock-isc:local",
     $InstanceImage
@@ -87,6 +89,7 @@ $WorkerImages = @($InstanceImage)
 $CoreImages = @(
     "dsh-web-hub:local",
     "dsh-web-platform:local",
+    "dsh-web-univer-collab:local",
     "dsh-web-egress-proxy:local"
 )
 
@@ -172,9 +175,10 @@ if ($SkipBuild) {
     if ($RequiredImages -contains "dsh-web-model-gateway:local") { Invoke-DockerBuildAmd64 -Tag "dsh-web-model-gateway:local" -Context (Join-Path $Deploy 'model-gateway') }
     if ($RequiredImages -contains "dsh-web-hub:local")           { Invoke-DockerBuildAmd64 -Tag "dsh-web-hub:local"           -Context (Join-Path $Deploy 'hub') }
     if ($RequiredImages -contains "dsh-web-platform:local")      { Invoke-DockerBuildAmd64 -Tag "dsh-web-platform:local"      -Context (Join-Path $Deploy 'platform') }
+    if ($RequiredImages -contains "dsh-web-univer-collab:local") { Invoke-DockerBuildAmd64 -Tag "dsh-web-univer-collab:local" -Context (Join-Path $Deploy 'univer-collab') }
     if ($RequiredImages -contains "dsh-web-doc-service:local")   { Invoke-DockerBuildAmd64 -Tag "dsh-web-doc-service:local"   -Context (Join-Path $Deploy 'doc-service') -ExtraContexts @{ deploy_root = $Deploy } }
     if ($RequiredImages -contains "dsh-web-egress-proxy:local")  { Invoke-DockerBuildAmd64 -Tag "dsh-web-egress-proxy:local"  -Context (Join-Path $Deploy 'egress-proxy') }
-    if ($RequiredImages -contains "dsh-web-mock-isc:local")      { Invoke-DockerBuildAmd64 -Tag "dsh-web-mock-isc:local"      -Context (Join-Path $Deploy 'mock-isc') }
+    if ($RequiredImages -contains "dsh-web-mock-isc:local")      { Invoke-DockerBuildAmd64 -Tag "dsh-web-mock-isc:local"      -Context (Join-Path $Deploy 'mock-isc') -ExtraContexts @{ deploy_root = $Deploy } }
     if ($RequiredImages -contains $InstanceImage)                { Invoke-DockerBuildAmd64 -Tag $InstanceImage                -Context (Join-Path $Deploy 'instance')    -ExtraContexts @{ deploy_root = $Deploy } }
 }
 

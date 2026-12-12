@@ -17,6 +17,7 @@ import {
   instanceApiUrl,
   mutateSwrCache,
   peekSwrCache,
+  platformFetch,
   swrFetch,
   useConfirm,
   useToast,
@@ -32,6 +33,8 @@ import { trashMoveLabel, trashNavLabel } from './libraryCopy.js';
 import { DocTable } from './list/DocTable.jsx';
 import { FolderTreeNav } from './nav/FolderTreeNav.jsx';
 import { SearchResults } from './search/SearchResults.jsx';
+import { ShareDialog } from './share/ShareDialog.jsx';
+import { SharedPanel } from './share/SharedPanel.jsx';
 
 const SWR_TREE_KEY = 'library:tree';
 const SWR_QUOTA_KEY = 'library:quota';
@@ -100,6 +103,91 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
   const [moveDestDir, setMoveDestDir] = useState('');
   const [moveBusy, setMoveBusy] = useState(false);
   const [previewDrawer, setPreviewDrawer] = useState(null);
+
+  const [sharesData, setSharesData] = useState({ owned: [], shared_with_me: [] });
+  const [sharesLoading, setSharesLoading] = useState(false);
+  const [shareModal, setShareModal] = useState(null); // { mode: 'create'|'edit', target }
+  const [collabDrawer, setCollabDrawer] = useState(null); // { collabId, title, readOnly, shareId }
+  const [indexStatusMap, setIndexStatusMap] = useState({});
+  const [indexingBusy, setIndexingBusy] = useState(false);
+
+  const loadIndexStatus = useCallback(async () => {
+    try {
+      const res = await platformFetch('/services/platform', '/api/library/index/status');
+      const m = {};
+      for (const it of res?.items || []) {
+        if (it && it.rel_path) m[it.rel_path] = it;
+      }
+      setIndexStatusMap(m);
+    } catch {
+      // ignore initial warm error
+    }
+  }, []);
+
+  const handleTriggerIndex = useCallback(
+    async (targetRow = null) => {
+      if (indexingBusy) return;
+      setIndexingBusy(true);
+      try {
+        const body = targetRow
+          ? { folder_path: targetRow.relPath, force: true }
+          : { folder_path: selectedFolder || '', force: true };
+        const res = await platformFetch('/services/platform', '/api/library/index/trigger', {
+          method: 'POST',
+          body,
+        });
+        toast?.(
+          `索引更新完成：处理 ${res?.processed || 0} 篇（成功 ${res?.succeeded || 0}，失败 ${res?.failed || 0}）`,
+          (res?.failed || 0) > 0 ? 'warn' : undefined,
+        );
+        void loadIndexStatus();
+      } catch (err) {
+        toast?.(err?.message || '触发索引更新失败', 'danger');
+      } finally {
+        setIndexingBusy(false);
+      }
+    },
+    [indexingBusy, selectedFolder, loadIndexStatus, toast],
+  );
+
+  const loadShares = useCallback(async () => {
+    setSharesLoading(true);
+    try {
+      const res = await platformFetch('/services/platform', '/api/library/shares');
+      setSharesData({
+        owned: Array.isArray(res?.owned) ? res.owned : [],
+        shared_with_me: Array.isArray(res?.shared_with_me) ? res.shared_with_me : [],
+      });
+    } catch {
+      // ignore initial session warm failure; manual switch retries
+    } finally {
+      setSharesLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadShares();
+    void loadIndexStatus();
+  }, [loadShares, loadIndexStatus]);
+
+  const handleSelectSharedScope = (nextMode) => {
+    setViewMode(nextMode);
+    setSearchHits(null);
+    void loadShares();
+  };
+
+  const handleOpenShareCreate = (row) => {
+    if (!row) return;
+    setShareModal({
+      mode: 'create',
+      target: {
+        kind: row.is_folder ? 'folder' : 'file',
+        relPath: row.relPath,
+        title: row.title || row.name,
+        downloadUrl: row.is_folder ? '' : libraryDownloadUrl(row.relPath),
+      },
+    });
+  };
 
   const uploadInputRef = useRef(null);
   const dragDepthRef = useRef(0);
@@ -937,14 +1025,19 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
         rootNode={treeRoot}
         loading={loading}
         selectedPath={selectedFolder}
+        viewMode={viewMode}
         trashActive={viewMode === 'trash'}
         trashCount={trashItems.length}
+        sharedOwnedCount={(sharesData.owned || []).length}
+        sharedReceivedCount={(sharesData.shared_with_me || []).length}
         quota={quota}
         expandedSet={expandedFolders}
         onToggleExpand={handleToggleExpand}
         onSelectFolder={handleSelectFolder}
+        onSelectSharedScope={handleSelectSharedScope}
         onSelectTrash={handleSelectTrashView}
         onNewSubfolder={(parentRel) => openMkdirModal(parentRel)}
+        onShareFolder={handleOpenShareCreate}
         onRenameFolder={openRenameModal}
         onMoveFolder={openMoveModal}
         onDeleteFolder={handleDeleteItem}
@@ -976,6 +1069,12 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
           {viewMode === 'trash' ? (
             <nav className="q-lib-crumbs" aria-label="回收站视图" data-testid="library-trash-header">
               <span className="q-lib-crumb-btn is-current">{trashNavLabel}</span>
+            </nav>
+          ) : viewMode === 'shared-owned' || viewMode === 'shared-received' ? (
+            <nav className="q-lib-crumbs" aria-label="共享协同视图" data-testid="library-shared-header">
+              <span className="q-lib-crumb-btn is-current">
+                {viewMode === 'shared-owned' ? '共享协同 · 我共享的' : '共享协同 · 与我共享'}
+              </span>
             </nav>
           ) : (
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', minWidth: 0 }}>
@@ -1060,6 +1159,18 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
                 清空回收站
               </Button>
             </div>
+          ) : viewMode === 'shared-owned' || viewMode === 'shared-received' ? (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <Button
+                size="sm"
+                variant="secondary"
+                icon="refresh"
+                busy={sharesLoading}
+                onClick={() => void loadShares()}
+              >
+                刷新共享列表
+              </Button>
+            </div>
           ) : (
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <form onSubmit={handleRunSearch} style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
@@ -1100,6 +1211,18 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
                 onClick={() => uploadInputRef.current && uploadInputRef.current.click()}
               >
                 上传文件
+              </Button>
+
+              <Button
+                size="sm"
+                variant="ghost"
+                icon="refresh"
+                busy={indexingBusy}
+                data-testid="lib-index-trigger-btn"
+                title="立即更新当前目录文档的 L1/L0 摘要与语义索引"
+                onClick={() => void handleTriggerIndex(null)}
+              >
+                立即更新索引
               </Button>
 
               <Button
@@ -1232,6 +1355,16 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
                 ]}
               />
             </>
+          ) : viewMode === 'shared-owned' || viewMode === 'shared-received' ? (
+            <SharedPanel
+              scope={viewMode === 'shared-owned' ? 'owned' : 'shared_with_me'}
+              sharesData={sharesData}
+              loading={sharesLoading}
+              onReloadShares={loadShares}
+              onEditShareAcl={(share) => setShareModal({ mode: 'edit', target: share })}
+              onOpenCollab={(item) => setCollabDrawer(item)}
+              onSavedToPersonal={() => void loadTree(true, true)}
+            />
           ) : searchHits !== null ? (
             <SearchResults
               query={searchQ}
@@ -1257,6 +1390,9 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
               onConvertLegacyFile={handleConvertLegacyRow}
               onPreviewOfd={handlePreviewOfd}
               onNewSubfolder={(parentRel) => openMkdirModal(parentRel)}
+              onShareItem={handleOpenShareCreate}
+              onTriggerIndex={(row) => void handleTriggerIndex(row)}
+              indexStatusMap={indexStatusMap}
               onMoveItem={openMoveModal}
               onRenameItem={openRenameModal}
               onDeleteItem={handleDeleteItem}
@@ -1416,6 +1552,82 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
           })}
         </div>
       </Modal>
+
+      <ShareDialog
+        open={Boolean(shareModal)}
+        mode={shareModal?.mode || 'create'}
+        target={shareModal?.target || null}
+        onClose={() => setShareModal(null)}
+        onSaved={(createdShare) => {
+          void loadShares();
+          toast?.(
+            shareModal?.mode === 'edit'
+              ? '已更新共享成员与权限'
+              : `已发起共享「${createdShare?.title || shareModal?.target?.title || ''}」`,
+          );
+          if (shareModal?.mode === 'create') {
+            setViewMode('shared-owned');
+          }
+        }}
+      />
+
+      <Drawer
+        open={Boolean(collabDrawer)}
+        size="xl"
+        bodyFlush
+        eyebrow="共享协同 · 实时多人编辑"
+        title={collabDrawer ? collabDrawer.title : '协同文档'}
+        onClose={() => setCollabDrawer(null)}
+        testId="library-collab-drawer"
+        tools={
+          collabDrawer ? (
+            <>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={async () => {
+                  try {
+                    const res = await platformFetch(
+                      '/services/platform',
+                      `/api/open/v1/collab/docs/${encodeURIComponent(collabDrawer.collabId)}/save-to-library`,
+                      { method: 'POST', body: { filename: collabDrawer.title } },
+                    );
+                    toast?.(`已另存副本至个人资料库：${res?.rel_path || collabDrawer.title}`);
+                    void loadTree(true, true);
+                  } catch (err) {
+                    toast?.(err?.message || '另存个人资料库失败', 'danger');
+                  }
+                }}
+              >
+                另存到我的资料库
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                icon="download"
+                onClick={() => {
+                  window.open(
+                    `/services/platform/api/open/v1/collab/docs/${encodeURIComponent(collabDrawer.collabId)}/export`,
+                    '_blank',
+                    'noopener',
+                  );
+                }}
+              >
+                导出原件
+              </Button>
+            </>
+          ) : null
+        }
+      >
+        {collabDrawer ? (
+          <DocumentSurface
+            collabId={collabDrawer.collabId}
+            title={collabDrawer.title}
+            readOnly={Boolean(collabDrawer.readOnly)}
+            testId="library-collab-surface"
+          />
+        ) : null}
+      </Drawer>
 
       <Drawer
         open={Boolean(previewDrawer)}

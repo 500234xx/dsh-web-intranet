@@ -118,7 +118,8 @@ var ICONS = {
   volume: ["M11 5 6 9H2v6h4l5 4V5Z", "M15.54 8.46a5 5 0 0 1 0 7.07", "M19.07 4.93a10 10 0 0 1 0 14.14"],
   recordCircle: ["M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z", "M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z"],
   pptSlide: ["M3 4h18v12H3z", "M8 20h8", "M12 16v4", "M7 8h4", "M7 12h6", "M15 8v4h2"],
-  pieChart: ["M21.21 15.89A10 10 0 1 1 8 2.83", "M22 12A10 10 0 0 0 12 2v10z"]
+  pieChart: ["M21.21 15.89A10 10 0 1 1 8 2.83", "M22 12A10 10 0 0 0 12 2v10z"],
+  mail: ["M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z", "m22 6-10 7L2 6"]
 };
 function Icon({ name, size = 16, filled = false, className = "", title, style }) {
   const paths = ICONS[name] || ICONS.info;
@@ -1903,7 +1904,7 @@ function CommandPalette({ slots, layout, shortcuts }) {
         group: "工具箱",
         icon: "toolbox",
         title: "打开工具箱 · 能力目录",
-        subtitle: "集中管理数字员工、通用技能、连接器与 14 款工作台插件开关及演示文档",
+        subtitle: "集中管理数字员工、通用技能、连接器与 25 款工作台插件开关及演示文档",
         keywords: "工具箱 能力目录 插件 技能 连接器 toolbox catalog",
         run: () => {
           activatePanelById(layout, "dsh-web-market");

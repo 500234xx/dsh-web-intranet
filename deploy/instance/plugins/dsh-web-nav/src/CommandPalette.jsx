@@ -278,7 +278,7 @@ export function CommandPalette({ slots, layout, shortcuts }) {
         group: '工具箱',
         icon: 'toolbox',
         title: '打开工具箱 · 能力目录',
-        subtitle: '集中管理数字员工、通用技能、连接器与 14 款工作台插件开关及演示文档',
+        subtitle: '集中管理数字员工、通用技能、连接器与 25 款工作台插件开关及演示文档',
         keywords: '工具箱 能力目录 插件 技能 连接器 toolbox catalog',
         run: () => {
           activatePanelById(layout, 'dsh-web-market');

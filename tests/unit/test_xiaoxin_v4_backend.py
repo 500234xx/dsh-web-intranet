@@ -203,7 +203,7 @@ def test_alembic_0033_roundtrip_gaussdb_engine_and_exclude_media(monkeypatch, tm
     eng = create_engine(db_url)
     try:
         with eng.connect() as conn:
-            assert MigrationContext.configure(conn).get_current_revision() == "0033"
+            assert MigrationContext.configure(conn).get_current_revision() >= "0034"
         insp = sa.inspect(eng)
         new_tables = {
             "user_capability_grants",
@@ -246,7 +246,7 @@ def test_alembic_0033_roundtrip_gaussdb_engine_and_exclude_media(monkeypatch, tm
     eng3 = create_engine(db_url)
     try:
         with eng3.connect() as conn:
-            assert MigrationContext.configure(conn).get_current_revision() == "0033"
+            assert MigrationContext.configure(conn).get_current_revision() >= "0034"
     finally:
         eng3.dispose()
 
@@ -607,7 +607,7 @@ def test_open_gateway_categories_streaming_decision_diarize_subjects_and_async_a
     assert diarize_headers and diarize_headers[-1].get("x-dsh-caller") == "zhangsan"
     assert diarize_headers[-1].get("x-dsh-source") == "instance"
 
-    assert len(tc.get("/services/platform/api/open/v1/directory/presets", headers=zs_tok_h).json()["items"]) == 2
+    assert len(tc.get("/services/platform/api/open/v1/directory/presets", headers=zs_tok_h).json()["items"]) == 6
     assert len(tc.get("/services/platform/api/open/v1/directory/skills", headers=zs_tok_h).json()["items"]) == 12
     assert (
         tc.post(

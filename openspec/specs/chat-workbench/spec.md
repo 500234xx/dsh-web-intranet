@@ -7,7 +7,7 @@
 ## Requirements
 
 ### Requirement: Online-Configurable General Assistant and Clean Persona Boundary
-The platform SHALL expose a single daily-office assistant (`preset-standard` / `通用助手`) whose display name, avatar, summary, starter prompts, instructions, and default skill/MCP bindings are editable online in `/ops` without container restart or seed overwrites, SHALL keep `preset-cordis` disabled by default, and SHALL NOT fabricate virtual business personas inside the base repository.
+The platform SHALL expose 5 default general-office digital employees (`preset-standard`, `preset-writing`, `preset-slides`, `preset-data`, `preset-office-ops`) editable online in `/ops` without seed overwrites, SHALL keep `preset-cordis` disabled by default, and SHALL NOT fabricate vertical business personas inside the base repository.
 
 #### Scenario: Administrator edits General Assistant starter prompts in Ops
 - **WHEN** an administrator updates starter prompts or instructions of `preset-standard` in `/ops` and restarts the platform container
@@ -25,22 +25,26 @@ The `Ctrl/Cmd + K` global command palette SHALL normalize slot short names and p
 - **THEN** each app appears once in its own section with no duplicate slot/package entries
 
 ### Requirement: Chat Composer Tier Selector and Context Strip
-The chat composer bar SHALL synchronize visible logical tiers (`enabled && visible_in_chat`) on the left, collapsing selector chrome when only 1 tier is visible and linking `ptc_enabled` variants when multiple tiers exist, and SHALL align the top attachment/context strip with the composer width while hiding skills already active via a selected scenario capsule.
+The chat composer bar SHALL synchronize visible logical tiers (`enabled && visible_in_chat`), collapsing selector chrome when only 1 tier is visible and linking `ptc_enabled` variants when multiple tiers exist. Above the blank-session composer, the strip SHALL display the selected digital employee and its mounted plain-Chinese tool summary alongside removable ad-hoc citations/skills/connectors, while exposing the full tool summary on the active-chat header badge tooltip.
 
 #### Scenario: Single visible logical tier
 - **WHEN** only one logical model tier is marked `enabled && visible_in_chat`
 - **THEN** the composer collapses redundant dropdown chrome while routing chat through that tier
 
-### Requirement: Responsive Office Scenario Capsules and Overflow Menu
-The composer bar SHALL render real built-in office scenario capsules (`帮我写作`, `PPT 生成`, `数据分析`, `记录会议`) and an upward `更多` menu (`文档解析转换`, `引用个人资料库`, `上传大文件至资料库`, `网页操作`, `技能与连接器`, `内网统一认证`) with zero placeholder actions, collapsing overflow capsules into `更多` on narrow viewports.
+#### Scenario: Selecting a digital employee displays its mounted tools
+- **WHEN** a user selects a digital employee card on the new-chat hero grid
+- **THEN** the top composer strip updates to show that employee's active plain-Chinese tools without duplicating built-in skills in temporary chips
 
-#### Scenario: Selecting and deselecting an office scenario capsule
-- **WHEN** a user clicks `数据分析` in the composer bar
-- **THEN** the capsule highlights, mounts `skill-excel-diff` and `skill-chart-report`, updates the placeholder without duplicating those skills in the top strip, and restores general mode on a second click
+### Requirement: Responsive Office Scenario Capsules and Overflow Menu
+The composer bar SHALL render 4 orthogonal cross-employee high-frequency tools (`引用资料库`, `记录会议`, `网页操作`, `内网邮箱`) plus an upward `更多` menu (`上传大文件至资料库`, `文档解析转换`, always-visible `内网账号管理`, `技能与连接器`) with zero overlap against top digital employees, collapsing overflow pills into `更多` on narrow viewports.
+
+#### Scenario: Clicking Intranet Mail before SSO login
+- **WHEN** a user clicks `内网邮箱` in the composer bar while `dsh-sgcc-sso-auth` is mounted and unauthenticated
+- **THEN** the workbench arms `sgcc-intranet-mail` and opens the secure intranet SSO login modal, lighting the green status indicator once authenticated
 
 #### Scenario: Narrow viewport responsive layout
 - **WHEN** the workbench viewport narrows in split-screen mode
-- **THEN** overflow office scenario capsules automatically move into the upward `更多` popover menu
+- **THEN** overflow quick tool pills automatically move into the upward `更多` popover menu
 
 ### Requirement: Native DSH Voice Dictation Reuse
 The composer microphone button SHALL exclusively reuse upstream `@deepseek-ai/dsh-experimental-{speech-to-text,api-speech-to-text,client-ui-voice-input}` wired through `dsh-web-speech.mjs` to loopback `127.0.0.1:18935/api/open/v1/speech/v1/audio/transcriptions` and insert transcribed text via Lexical `inputActions.insertText()`.

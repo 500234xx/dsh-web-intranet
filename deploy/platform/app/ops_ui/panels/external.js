@@ -14,6 +14,7 @@ import {
   syncSubTabHash,
   toast,
 } from '../core.js';
+import { renderCollabKbSection } from './collab_kb.js';
 
 const MODEL_PROTOCOL_OPTIONS = [
   { value: 'openai', label: 'OpenAI Chat Completions' },
@@ -337,7 +338,7 @@ let activeCatFilter = '';
 let searchKw = '';
 
 export async function renderExternal(view, toolsEl, opts = {}) {
-  if (opts.tab && ['llm', 'api'].includes(opts.tab)) {
+  if (opts.tab && ['llm', 'api', 'collab_kb'].includes(opts.tab)) {
     activeTypeFilter = opts.tab;
   }
 
@@ -377,6 +378,9 @@ export async function renderExternal(view, toolsEl, opts = {}) {
           <button type="button" class="q-seg__item" aria-pressed="${activeTypeFilter === 'api'}" data-res-type="api">
             HTTP 服务与基础引擎 (<span id="res-count-api">0</span>)
           </button>
+          <button type="button" class="q-seg__item" aria-pressed="${activeTypeFilter === 'collab_kb'}" data-res-type="collab_kb">
+            协同与知识检索
+          </button>
         </div>
         ${helpTip('在此登记内网大模型实例（直连全量 URL 与独立 Key）以及语音、视觉 OCR、System-One (Jev) 等 HTTP 服务，随后前往「路由与编排」或「能力目录 → 工具连接器」使用。')}
       </div>
@@ -395,6 +399,7 @@ export async function renderExternal(view, toolsEl, opts = {}) {
 
     <div id="res-llm-section"></div>
     <div id="res-api-section"></div>
+    <div id="res-collab-kb-section"></div>
   `;
 
   const openCategoriesModal = () => {
@@ -1781,7 +1786,7 @@ export async function renderExternal(view, toolsEl, opts = {}) {
             paintResources();
           };
         });
-      } else if (!cachedCategories.length) {
+      } else if (activeTypeFilter === 'collab_kb' || !cachedCategories.length) {
         subPillsHost.innerHTML = '';
       } else {
         subPillsHost.innerHTML = cachedCategories
@@ -1802,7 +1807,15 @@ export async function renderExternal(view, toolsEl, opts = {}) {
 
     const llmHost = view.querySelector('#res-llm-section');
     const apiHost = view.querySelector('#res-api-section');
+    const collabKbHost = view.querySelector('#res-collab-kb-section');
     const poolMap = new Map(cachedPool.map((p) => [p.id, p]));
+
+    if (collabKbHost) {
+      collabKbHost.hidden = activeTypeFilter !== 'collab_kb';
+      if (activeTypeFilter === 'collab_kb') {
+        void renderCollabKbSection(collabKbHost, { tiers: cachedTiers });
+      }
+    }
 
     if (llmHost) {
       llmHost.hidden = activeTypeFilter !== 'llm';

@@ -1205,7 +1205,12 @@ def test_11_whoami_employ_no_automation_trigger_guardian_run_task_and_mock_isc(s
     with _tarfile.open(fileobj=_io.BytesIO(r_bak.content), mode="r:gz") as btf:
         b_manifest = json.loads(btf.extractfile("manifest.json").read().decode("utf-8"))
     assert b_manifest["schema_version"] == "2.2.0"
-    assert len(b_manifest["tables"]) == 26
+    _mig_spec = importlib.util.spec_from_file_location(
+        "dsh_mig_check", Path(__file__).resolve().parents[2] / "deploy" / "migration-tool.py"
+    )
+    _mig_mod = importlib.util.module_from_spec(_mig_spec)
+    _mig_spec.loader.exec_module(_mig_mod)
+    assert len(b_manifest["tables"]) == len(_mig_mod.CORE_TABLES)
     assert "platform_disabled_users" in b_manifest["tables"]
     assert "egress_settings" in b_manifest["tables"]
 

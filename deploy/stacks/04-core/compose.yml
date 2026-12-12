@@ -124,6 +124,10 @@ services:
       DSH_LOGIN_NOTICE: ${DSH_LOGIN_NOTICE:-}
       DSH_TLS_CA_FILE: ${DSH_TLS_CA_FILE:-/etc/dsh-tls/certs/yudian-xiaoxin-root-ca.crt}
       DSH_CATALOG_MEDIA_DIR: ${DSH_CATALOG_MEDIA_DIR:-/var/lib/dsh-catalog-media}
+      DSH_COLLAB_DATA_DIR: ${DSH_COLLAB_DATA_DIR:-/var/lib/dsh-collab-data}
+      DSH_SHARED_LIBRARY_DIR: ${DSH_SHARED_LIBRARY_DIR:-/var/lib/dsh-shared-library}
+      DSH_UNIVER_COLLAB_URL: ${DSH_UNIVER_COLLAB_URL:-http://univer-collab:8095}
+      DSH_COLLAB_INTERNAL_TOKEN: ${DSH_COLLAB_INTERNAL_TOKEN:-}
       DSH_PLATFORM_API_TOKEN: ${DSH_PLATFORM_API_TOKEN}
       DSH_PLATFORM_SECRET: ${DSH_PLATFORM_SECRET}
       DSH_DB_URL: ${DSH_DB_URL:-postgresql+psycopg2://platform@platform-db:5432/platform}
@@ -180,6 +184,8 @@ services:
       - ../../migration-tool.py:/app/migration-tool.py:ro
       - ../../tls:/etc/dsh-tls:ro
       - dsh-catalog-media:/var/lib/dsh-catalog-media
+      - univer-collab-data:/var/lib/dsh-collab-data
+      - dsh-shared-library:/var/lib/dsh-shared-library
     networks:
       - internal
       - front
@@ -188,6 +194,34 @@ services:
       interval: 2s
       timeout: 5s
       retries: 30
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
+
+  # 平台级开源多人实时协同同步引擎（Plan B1：Apache-2.0 @univerjs/core + Yjs + ws，仅内网可见，零商业授权）
+  univer-collab:
+    build: ../../univer-collab
+    image: dsh-web-univer-collab:local
+    mem_limit: ${DSH_UNIVER_COLLAB_MEM_LIMIT:-1g}
+    environment:
+      TZ: Asia/Shanghai
+      PORT: "8095"
+      DSH_PLATFORM_URL: http://platform:8000
+      DSH_PLATFORM_API_TOKEN: ${DSH_PLATFORM_API_TOKEN}
+      DSH_COLLAB_INTERNAL_TOKEN: ${DSH_COLLAB_INTERNAL_TOKEN:-}
+      UNIVER_COLLAB_DATA_DIR: /var/lib/univer-collab
+    volumes:
+      - univer-collab-data:/var/lib/univer-collab
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:8095/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 5s
+      timeout: 4s
+      retries: 20
     restart: unless-stopped
     logging:
       driver: json-file
@@ -275,7 +309,10 @@ services:
 
   # 联调模拟 ISC_SSO 服务（容器网内 :9100，宿主机回环高端口默认 32109；正式内网切换真 ISC 后不对外使用）
   mock-isc:
-    build: ../../mock-isc
+    build:
+      context: ../../mock-isc
+      additional_contexts:
+        deploy_root: ../..
     image: dsh-web-mock-isc:local
     mem_limit: ${DSH_MOCK_ISC_MEM_LIMIT:-512m}
     environment:
@@ -308,3 +345,5 @@ networks:
 volumes:
   hub-data:
   dsh-catalog-media:
+  univer-collab-data:
+  dsh-shared-library:

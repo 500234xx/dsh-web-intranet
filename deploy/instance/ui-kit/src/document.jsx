@@ -7,7 +7,7 @@ import {
   renderOfficeBufferPages,
   resolveUniverViewerUrl,
 } from './officeBuffer.js';
-import { ensureQinghengStyles, getInspectContext, instanceApiUrl } from './utils.js';
+import { ensureQinghengStyles, getInspectContext, instanceApiUrl, warmSession } from './utils.js';
 
 export { mountOfficeBuffer, openDocumentSidebar, renderOfficeBufferPages, resolveUniverViewerUrl };
 
@@ -41,16 +41,19 @@ const TEXT_EXTS = new Set([
 ]);
 
 /**
- * 全平台统一内嵌文档预览与在线编辑表面组件（支持工作空间相对路径模式与受控字节缓冲模式）。
+ * 全平台统一内嵌文档预览与在线编辑表面组件（支持工作空间相对路径模式、受控字节缓冲模式与平台级多人实时协同模式）。
  */
 export function DocumentSurface({
   path: rawPath = '',
   bytes = null,
+  collabId = '',
+  collabBaseUrl = '/services/platform',
   title = '',
   readOnly = false,
   sheet = '',
   range = '',
   initialPage = 1,
+  onCollabPresence,
   onDirty,
   onSave,
   onError,
@@ -65,6 +68,8 @@ export function DocumentSurface({
 
   const inspectActive = Boolean(getInspectContext()?.active);
   const effectiveReadOnly = Boolean(readOnly || inspectActive);
+  const cleanCollabId = String(collabId || '').trim();
+  const cleanCollabBase = String(collabBaseUrl || '/services/platform').replace(/\/+$/, '');
   const cleanPath = String(rawPath || '')
     .replace(/\\/g, '/')
     .replace(/^\/+/, '')
@@ -74,21 +79,74 @@ export function DocumentSurface({
     () => extOfPath(bytes ? displayTitle : cleanPath || displayTitle),
     [bytes, cleanPath, displayTitle],
   );
-  const isPagePreviewExt = PAGE_PREVIEW_EXTS.has(ext);
-  const isUniverBytes = Boolean(bytes && (!ext || UNIVER_EXTS.has(ext)));
+  const isPagePreviewExt = !cleanCollabId && PAGE_PREVIEW_EXTS.has(ext);
+  const isUniverBytes = !cleanCollabId && Boolean(bytes && (!ext || UNIVER_EXTS.has(ext)));
 
   const bufferHostRef = useRef(null);
   const pagesContainerRef = useRef(null);
   const univerHaltedRef = useRef(false);
+  const onCollabPresenceRef = useRef(onCollabPresence);
   const onDirtyRef = useRef(onDirty);
   const onSaveRef = useRef(onSave);
   const onErrorRef = useRef(onError);
+  onCollabPresenceRef.current = onCollabPresence;
   onDirtyRef.current = onDirty;
   onSaveRef.current = onSave;
   onErrorRef.current = onError;
   const pagePreviewSeqRef = useRef(0);
   const pagePreviewAbortRef = useRef(null);
   const [bufferErr, setBufferErr] = useState('');
+
+  const [collabSessionReady, setCollabSessionReady] = useState(false);
+  const [collabReloadKey, setCollabReloadKey] = useState(0);
+  const [collabIframeReady, setCollabIframeReady] = useState(false);
+  const [collabErr, setCollabErr] = useState('');
+  const [collabMeta, setCollabMeta] = useState({ users: [], rev: 1, locked: false });
+
+  useEffect(() => {
+    if (!cleanCollabId) {
+      setCollabSessionReady(false);
+      setCollabIframeReady(false);
+      setCollabErr('');
+      return undefined;
+    }
+    let cancelled = false;
+    setCollabErr('');
+    setCollabIframeReady(false);
+    Promise.resolve(warmSession(cleanCollabBase))
+      .then(() => {
+        if (!cancelled) setCollabSessionReady(true);
+      })
+      .catch(() => {
+        if (!cancelled) setCollabSessionReady(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [cleanCollabId, cleanCollabBase, collabReloadKey]);
+
+  useEffect(() => {
+    if (!cleanCollabId || typeof window === 'undefined') return undefined;
+    const onMsg = (ev) => {
+      const data = ev?.data;
+      if (!data || data.source !== 'dsh-univer-collab' || data.collabId !== cleanCollabId) return;
+      if (data.type === 'collab-presence') {
+        const users = Array.isArray(data.users) ? data.users : [];
+        const rev = Number(data.rev || 1);
+        const locked = Boolean(data.locked);
+        setCollabMeta({ users, rev, locked });
+        if (onCollabPresenceRef.current) onCollabPresenceRef.current(users, { rev, locked });
+      } else if (data.type === 'collab-dirty') {
+        if (onDirtyRef.current) onDirtyRef.current(Boolean(data.dirty));
+      } else if (data.type === 'collab-error') {
+        const msg = String(data.message || '协同文档同步异常');
+        setCollabErr(msg);
+        if (onErrorRef.current) onErrorRef.current(new Error(msg));
+      }
+    };
+    window.addEventListener('message', onMsg);
+    return () => window.removeEventListener('message', onMsg);
+  }, [cleanCollabId]);
 
   const [univerState, setUniverState] = useState(null);
   const [univerErr, setUniverErr] = useState('');
@@ -392,6 +450,86 @@ export function DocumentSurface({
       cancelled = true;
     };
   }, [bytes, cleanPath, ext]);
+
+  if (cleanCollabId) {
+    const collabSrc = `${cleanCollabBase}/collab/view/${encodeURIComponent(cleanCollabId)}?readOnly=${effectiveReadOnly ? '1' : '0'}`;
+    const isReadOnlyCollab = effectiveReadOnly || collabMeta.locked;
+    const collabTone = collabErr ? 'danger' : isReadOnlyCollab ? 'idle' : 'active';
+    const onlineCount = collabMeta.users.length;
+    const collabStatusText = collabErr
+      ? collabErr
+      : isReadOnlyCollab
+        ? `只读协同视图 · 版本 v${collabMeta.rev}${onlineCount > 0 ? ` · ${onlineCount} 人在线` : ''}`
+        : `多人实时协同中 · 版本 v${collabMeta.rev}${onlineCount > 0 ? ` · ${onlineCount} 人在线` : ''}`;
+
+    return (
+      <div className={`q-doc-surface ${className}`.trim()} data-testid={testId} data-collab-id={cleanCollabId}>
+        <div className="q-doc-bar" data-testid="q-doc-status-bar">
+          <StatusDot tone={collabTone} label={collabStatusText} />
+          <div className="q-doc-bar__actions">
+            {onlineCount > 0 ? (
+              <div
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginRight: 6, flexWrap: 'wrap' }}
+                data-testid="q-collab-presence-list"
+              >
+                {collabMeta.users.slice(0, 6).map((u, idx) => (
+                  <span
+                    key={`${u.username || idx}-${idx}`}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 4,
+                      fontSize: 12,
+                      padding: '1px 7px',
+                      borderRadius: 999,
+                      background: 'var(--q-surface-2)',
+                      border: '1px solid var(--q-line)',
+                    }}
+                  >
+                    <span
+                      style={{
+                        width: 7,
+                        height: 7,
+                        borderRadius: '50%',
+                        background: u.color || 'var(--q-brand)',
+                      }}
+                    />
+                    {u.realName || u.username}
+                  </span>
+                ))}
+              </div>
+            ) : null}
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => setCollabReloadKey((k) => k + 1)}
+            >
+              重新连接
+            </Button>
+          </div>
+        </div>
+        <div className="q-doc-stage">
+          {!collabSessionReady ? (
+            <div className="q-doc-skel">正在验证协同身份并连接《{displayTitle}》…</div>
+          ) : (
+            <>
+              {!collabIframeReady ? (
+                <div className="q-doc-skel">正在加载多人实时协同画布《{displayTitle}》…</div>
+              ) : null}
+              <iframe
+                key={`${collabSrc}::${collabReloadKey}`}
+                className={`q-doc-frame ${collabIframeReady ? 'q-doc-frame--ready' : 'q-doc-frame--loading'}`}
+                src={collabSrc}
+                title={displayTitle}
+                data-univer-iframe="collab"
+                onLoad={() => setCollabIframeReady(true)}
+              />
+            </>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   if (isUniverBytes) {
     return (

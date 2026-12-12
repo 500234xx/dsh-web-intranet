@@ -1124,7 +1124,12 @@ setTimeout(() => {{
     #    必须回退到 iptables-legacy 且在回退前绝不触碰 OUTPUT 链策略！
     start_sh = (DEPLOY_DIR / "instance" / "start.sh").read_text(encoding="utf-8")
     assert 'export DSH_SUPERVISE_PIDS="${DSH_PID},${SP_PID}"' in start_sh
-    assert 'setpriv --reuid=dsh --regid=dsh test -w "$_top_dir"' in start_sh
+    assert 'setpriv --reuid=dsh --regid=dsh --init-groups test -w "$_top_dir"' in start_sh
+    for _sp_line in start_sh.splitlines():
+        if "setpriv" in _sp_line and "--reuid" in _sp_line:
+            assert any(
+                flag in _sp_line for flag in ("--init-groups", "--clear-groups", "--keep-groups")
+            ), f"Debian util-linux setpriv 缺少组策略参数必报错退出: {_sp_line}"
     assert "no_root_squash" in start_sh
     assert "curl -fsS -m 5" in start_sh
     assert "for _wl_try in 1 2 3;" in start_sh

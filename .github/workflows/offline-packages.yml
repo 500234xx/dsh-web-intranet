@@ -174,6 +174,7 @@ jobs:
                       f.startswith(p)
                       for p in (
                           "deploy/platform/",
+                          "deploy/univer-collab/",
                           "deploy/hub/",
                           "deploy/egress-proxy/",
                           "deploy/offline/",
@@ -203,15 +204,16 @@ jobs:
 
           # 3) 由角色列表汇总最小必建 Bake 目标与是否需要基础镜像 / 前端编译
           role_to_targets = {
-              "core": ["hub", "platform", "egress-proxy"],
+              "core": ["hub", "platform", "univer-collab", "egress-proxy"],
               "doc": ["doc-service"],
               "worker": ["instance-image"],
-              "control": ["pypi", "model-gateway", "hub", "platform", "egress-proxy", "mock-isc", "instance-image"],
+              "control": ["pypi", "model-gateway", "hub", "platform", "univer-collab", "egress-proxy", "mock-isc", "instance-image"],
               "all": [
                   "pypi",
                   "model-gateway",
                   "hub",
                   "platform",
+                  "univer-collab",
                   "doc-service",
                   "egress-proxy",
                   "mock-isc",
@@ -234,9 +236,10 @@ jobs:
               "model-gateway": ("deploy/model-gateway", "dsh-web-model-gateway:local", "dsh-model-gateway", False),
               "hub": ("deploy/hub", "dsh-web-hub:local", "dsh-hub", False),
               "platform": ("deploy/platform", "dsh-web-platform:local", "dsh-platform", False),
+              "univer-collab": ("deploy/univer-collab", "dsh-web-univer-collab:local", "dsh-univer-collab", False),
               "doc-service": ("deploy/doc-service", "dsh-web-doc-service:local", "dsh-doc-service", True),
               "egress-proxy": ("deploy/egress-proxy", "dsh-web-egress-proxy:local", "dsh-egress-proxy", False),
-              "mock-isc": ("deploy/mock-isc", "dsh-web-mock-isc:local", "dsh-mock-isc", False),
+              "mock-isc": ("deploy/mock-isc", "dsh-web-mock-isc:local", "dsh-mock-isc", True),
               "instance-image": ("deploy/instance", instance_img, "dsh-instance-image", True),
           }
           if should_build:

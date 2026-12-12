@@ -1,4 +1,4 @@
-import { detectHostTheme, ensureQinghengStyles } from '@dsh-web/ui';
+import { detectHostTheme, ensureQinghengStyles, platformFetch } from '@dsh-web/ui';
 import { extBadgeText, libraryFetch } from '../libraryStyles.js';
 
 export function installGlobalPickerModal() {
@@ -139,6 +139,18 @@ export function installGlobalPickerModal() {
     folderChips.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;max-height:92px;overflow-y:auto;';
     folderWrap.appendChild(folderLabel);
     folderWrap.appendChild(folderChips);
+
+    // 2b. 公司既有公共知识空间（多选直连检索）
+    const pubWrap = document.createElement('div');
+    pubWrap.style.cssText = 'display:none;flex-direction:column;gap:6px;';
+    const pubLabel = document.createElement('div');
+    pubLabel.className = 'q-subtle';
+    pubLabel.style.fontWeight = '600';
+    pubLabel.textContent = '公司公共知识库（可多选，零搬迁直连制度规范检索）：';
+    const pubChips = document.createElement('div');
+    pubChips.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;max-height:92px;overflow-y:auto;';
+    pubWrap.appendChild(pubLabel);
+    pubWrap.appendChild(pubChips);
 
     // 3. 搜索并勾选单份或多份具体文件
     const fileLabel = document.createElement('div');
@@ -314,6 +326,47 @@ export function installGlobalPickerModal() {
       }
     };
 
+    const loadPublicSpaces = async () => {
+      try {
+        const data = await platformFetch('/services/platform', '/api/library/public-spaces');
+        const spaces = Array.isArray(data && data.spaces) ? data.spaces : [];
+        if (!spaces.length) return;
+        const paintPubChips = () => {
+          pubChips.replaceChildren();
+          for (const sp of spaces) {
+            const key = `__public_kb__:${sp.space_id}`;
+            const active = selectedMap.has(key);
+            const chip = document.createElement('button');
+            chip.type = 'button';
+            chip.setAttribute('data-testid', `library-pick-pubkb-${sp.space_id}`);
+            chip.style.cssText = active
+              ? 'display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:var(--q-r-pill);border:1px solid var(--q-brand);background:var(--q-brand-subtle);color:var(--q-brand-text,var(--q-brand));font-family:var(--q-font-sans);font-size:12.5px;font-weight:600;cursor:pointer;'
+              : 'display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:var(--q-r-pill);border:1px solid var(--q-line-strong);background:var(--q-surface-1);color:var(--q-text-1);font-family:var(--q-font-sans);font-size:12.5px;font-weight:500;cursor:pointer;';
+            chip.textContent = `${active ? '已选 · ' : ''}${sp.name}${sp.doc_num ? ` (${sp.doc_num})` : ''}`;
+            chip.onclick = () => {
+              if (selectedMap.has(key)) {
+                selectedMap.delete(key);
+              } else {
+                selectedMap.set(key, {
+                  id: key,
+                  scope: 'public_kb',
+                  spaceId: sp.space_id,
+                  title: `公司公共知识库：${sp.name}`,
+                });
+              }
+              syncFooter();
+              paintPubChips();
+            };
+            pubChips.appendChild(chip);
+          }
+        };
+        paintPubChips();
+        pubWrap.style.display = 'flex';
+      } catch {
+        // ignore if public KB unconfigured
+      }
+    };
+
     const queryDocs = async (q) => {
       const seq = ++querySeq;
       try {
@@ -345,6 +398,7 @@ export function installGlobalPickerModal() {
 
     body.appendChild(allLibBtn);
     body.appendChild(folderWrap);
+    body.appendChild(pubWrap);
     body.appendChild(fileLabel);
     body.appendChild(searchInput);
     body.appendChild(listEl);
@@ -358,6 +412,7 @@ export function installGlobalPickerModal() {
 
     setTimeout(() => searchInput.focus(), 30);
     void loadFolders();
+    void loadPublicSpaces();
     void queryDocs('');
   };
 }

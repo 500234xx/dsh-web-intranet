@@ -39,7 +39,7 @@ __export(client_exports, {
   inject: () => inject
 });
 module.exports = __toCommonJS(client_exports);
-var import_react9 = __toESM(require("react"), 1);
+var import_react11 = __toESM(require("react"), 1);
 
 // deploy/instance/ui-kit/src/icons.js
 var import_react = __toESM(require("react"), 1);
@@ -116,7 +116,8 @@ var ICONS = {
   volume: ["M11 5 6 9H2v6h4l5 4V5Z", "M15.54 8.46a5 5 0 0 1 0 7.07", "M19.07 4.93a10 10 0 0 1 0 14.14"],
   recordCircle: ["M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z", "M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z"],
   pptSlide: ["M3 4h18v12H3z", "M8 20h8", "M12 16v4", "M7 8h4", "M7 12h6", "M15 8v4h2"],
-  pieChart: ["M21.21 15.89A10 10 0 1 1 8 2.83", "M22 12A10 10 0 0 0 12 2v10z"]
+  pieChart: ["M21.21 15.89A10 10 0 1 1 8 2.83", "M22 12A10 10 0 0 0 12 2v10z"],
+  mail: ["M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z", "m22 6-10 7L2 6"]
 };
 function Icon({ name, size = 16, filled = false, className = "", title, style }) {
   const paths = ICONS[name] || ICONS.info;
@@ -619,10 +620,45 @@ var FALLBACK_STANDARD_PRESET = Object.freeze({
   avatarChar: "通",
   roleTitle: ""
 });
+var INSPECT_STORAGE_KEYS = [
+  "dsh.inspect.active",
+  "dsh.inspect.owner",
+  "dsh.inspect.inspector",
+  "dsh.inspect.target_session"
+];
+function syncInspectStorageAndDom(normalized) {
+  try {
+    if (typeof sessionStorage !== "undefined") {
+      if (normalized.active) {
+        sessionStorage.setItem("dsh.inspect.active", "1");
+        if (normalized.targetOwner) sessionStorage.setItem("dsh.inspect.owner", normalized.targetOwner);
+        if (normalized.inspector) sessionStorage.setItem("dsh.inspect.inspector", normalized.inspector);
+      } else {
+        for (const k of INSPECT_STORAGE_KEYS) {
+          sessionStorage.removeItem(k);
+        }
+      }
+    }
+  } catch {
+  }
+  if (typeof document !== "undefined" && document.documentElement) {
+    if (normalized.active) {
+      document.documentElement.setAttribute("data-dsh-inspect-mode", "true");
+    } else {
+      document.documentElement.removeAttribute("data-dsh-inspect-mode");
+    }
+  }
+}
 function expectedUrlUser() {
   if (typeof location === "undefined") return "";
   const m = location.pathname.match(/^\/user\/([^/]+)(?:\/|$)/);
   return m ? decodeURIComponent(m[1]) : "";
+}
+function getGlobalWarmState() {
+  if (!globalThis.__dshWarmSessionState) {
+    globalThis.__dshWarmSessionState = { inflight: null, ready: false, verifiedUser: "" };
+  }
+  return globalThis.__dshWarmSessionState;
 }
 function getInspectContext() {
   const expected = expectedUrlUser();
@@ -634,6 +670,24 @@ function getInspectContext() {
     return cur;
   }
   return { active: false, inspector: "", targetOwner: expected };
+}
+function setInspectContext(next) {
+  const prev = getInspectContext();
+  const active = Boolean(next?.active);
+  const normalized = {
+    active,
+    inspector: active ? String(next?.inspector || "") : "",
+    targetOwner: String(next?.targetOwner || expectedUrlUser() || "")
+  };
+  globalThis.__dshInspectContext = normalized;
+  syncInspectStorageAndDom(normalized);
+  if (typeof window !== "undefined" && (prev.active !== normalized.active || prev.inspector !== normalized.inspector || prev.targetOwner !== normalized.targetOwner)) {
+    try {
+      window.dispatchEvent(new CustomEvent("dsh:inspect-context", { detail: normalized }));
+    } catch {
+    }
+  }
+  return normalized;
 }
 function getSwrStore() {
   if (!globalThis.__dshSwrCache) {
@@ -718,6 +772,166 @@ function swrFetch(key, fetcher, ttlMs = 3e4, options = {}) {
     return Promise.resolve(entry.data);
   }
   return triggerFetch(false);
+}
+function warmSession(_serviceBase = "/services/platform", force = false) {
+  const state = getGlobalWarmState();
+  if (state.inflight) return state.inflight;
+  const expected = expectedUrlUser();
+  const inspectCtx = getInspectContext();
+  if (!force && state.ready && (!expected || !state.verifiedUser || state.verifiedUser === expected || inspectCtx.active && inspectCtx.targetOwner === expected && state.verifiedUser === inspectCtx.inspector)) {
+    return Promise.resolve(true);
+  }
+  state.inflight = (async () => {
+    try {
+      const probeWhoami = async () => {
+        const probe = await fetch("/services/platform/api/whoami", { credentials: "include" });
+        if (!probe.ok) return null;
+        return probe.json().catch(() => null);
+      };
+      if (!force) {
+        const me = await probeWhoami();
+        if (me && me.username) {
+          const isAdmin = Boolean(me.is_admin || Array.isArray(me.roles) && me.roles.includes("platform-admin"));
+          if (!expected || me.username === expected) {
+            setInspectContext({ active: false, inspector: "", targetOwner: expected || me.username });
+            state.ready = true;
+            state.verifiedUser = me.username;
+            return true;
+          }
+          if (isAdmin) {
+            setInspectContext({ active: true, inspector: me.username, targetOwner: expected });
+            state.ready = true;
+            state.verifiedUser = me.username;
+            return true;
+          }
+        }
+      }
+      const nextPath = encodeURIComponent("/services/platform/healthz");
+      const r = await fetch(`/services/platform/oauth_login?next=${nextPath}`, {
+        credentials: "include",
+        redirect: "follow"
+      });
+      if (!r.ok) {
+        state.ready = false;
+        return false;
+      }
+      const meAfter = await probeWhoami();
+      if (meAfter && meAfter.username) {
+        const isAdmin = Boolean(
+          meAfter.is_admin || Array.isArray(meAfter.roles) && meAfter.roles.includes("platform-admin")
+        );
+        state.verifiedUser = meAfter.username;
+        if (expected && meAfter.username !== expected && isAdmin) {
+          setInspectContext({ active: true, inspector: meAfter.username, targetOwner: expected });
+        } else {
+          setInspectContext({ active: false, inspector: "", targetOwner: expected || meAfter.username });
+        }
+      } else if (!expected) {
+        state.verifiedUser = state.verifiedUser || "";
+      }
+      state.ready = true;
+      return true;
+    } catch {
+      state.ready = false;
+      return false;
+    } finally {
+      state.inflight = null;
+    }
+  })();
+  return state.inflight;
+}
+function sanitizeServerErrorText(raw) {
+  const text = String(raw || "").trim();
+  if (!text) return "";
+  if (/^(?:<!doctype\s+html|<html[\s>]|<head[\s>]|<body[\s>]|<style[\s>]|<script[\s>]|<!--)/i.test(
+    text
+  ) || /<\/html>/i.test(text)) {
+    return "";
+  }
+  return text.length > 260 ? `${text.slice(0, 260)}…` : text;
+}
+function mapApiError(status, payload) {
+  const rawErr = payload?.error;
+  const code = typeof rawErr === "object" && rawErr?.code || payload?.code || "";
+  const serverMsg = sanitizeServerErrorText(
+    (typeof rawErr === "object" ? rawErr?.message : rawErr) || payload?.detail || payload?.message || ""
+  );
+  if (status === 401) {
+    return { code: code || "unauthorized", message: "登录状态已过期，请重新登录", status };
+  }
+  if (status === 403) {
+    if (code === "forbidden_scope" || String(serverMsg).includes("接入组织范围")) {
+      return { code: "forbidden_scope", message: serverMsg || "当前账号不在业务接入组织范围内", status };
+    }
+    return { code: code || "forbidden", message: serverMsg || "您没有权限执行此操作", status };
+  }
+  if (status === 404) {
+    return { code: code || "not_found", message: serverMsg || "请求的内容不存在或已被删除", status };
+  }
+  if (status === 409) {
+    return { code: code || "conflict", message: serverMsg || "数据已被更新或状态已变化，请刷新后再试", status };
+  }
+  if (status === 400 || status === 422) {
+    return { code: code || "invalid", message: serverMsg || "填写内容未通过校验，请核对后重试", status };
+  }
+  if (status >= 500) {
+    const clean = serverMsg && /[\u4e00-\u9fa5]/.test(String(serverMsg)) ? String(serverMsg) : "服务暂时不可用，请稍后重试";
+    return { code: code || "server_error", message: clean, status };
+  }
+  return { code: code || "network_error", message: serverMsg || "网络请求异常，请稍后重试", status };
+}
+async function platformFetch(serviceBase, path, options = {}) {
+  const method = String(options.method || "GET").toUpperCase();
+  const rejectIfInspectWrite = () => {
+    if (globalThis.__dshInspectContext?.active && method !== "GET" && method !== "HEAD") {
+      const err = new Error("管理员只读巡检模式下禁止执行写操作，已拦截对平台配置的修改");
+      err.status = 403;
+      err.code = "inspect_readonly";
+      throw err;
+    }
+  };
+  rejectIfInspectWrite();
+  const base = serviceBase.replace(/\/+$/, "");
+  await warmSession(base);
+  rejectIfInspectWrite();
+  const headers = new Headers(options.headers || {});
+  let body = options.body;
+  if (body && typeof body === "object" && !(body instanceof FormData) && !(body instanceof Blob) && !(body instanceof ArrayBuffer)) {
+    if (!headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+    body = JSON.stringify(body);
+  }
+  let res = await fetch(`${base}${path}`, {
+    credentials: "include",
+    ...options,
+    headers,
+    body
+  });
+  if (res.status === 401) {
+    await warmSession(base, true);
+    res = await fetch(`${base}${path}`, {
+      credentials: "include",
+      ...options,
+      headers,
+      body
+    });
+  }
+  const ct = (res.headers.get("content-type") || "").toLowerCase();
+  const data = ct.includes("application/json") ? await res.json().catch(() => ({})) : await res.text().catch(() => "");
+  if (!res.ok) {
+    const mapped = mapApiError(res.status, typeof data === "object" ? data : { message: data });
+    const err = new Error(mapped.message);
+    err.status = mapped.status;
+    err.code = mapped.code;
+    err.payload = data;
+    throw err;
+  }
+  if (typeof data === "string" && (!sanitizeServerErrorText(data) && data.trim().startsWith("<"))) {
+    const err = new Error("服务网关返回了非接口页面，请刷新页面后重试");
+    err.status = 502;
+    err.code = "unexpected_html";
+    throw err;
+  }
+  return data;
 }
 function fmtTime(val, { dateOnly = false } = {}) {
   if (!val) return "—";
@@ -1505,11 +1719,14 @@ var TEXT_EXTS = /* @__PURE__ */ new Set([
 function DocumentSurface({
   path: rawPath = "",
   bytes = null,
+  collabId = "",
+  collabBaseUrl = "/services/platform",
   title = "",
   readOnly = false,
   sheet = "",
   range = "",
   initialPage = 1,
+  onCollabPresence,
   onDirty,
   onSave,
   onError,
@@ -1523,26 +1740,76 @@ function DocumentSurface({
   }, []);
   const inspectActive = Boolean(getInspectContext()?.active);
   const effectiveReadOnly = Boolean(readOnly || inspectActive);
+  const cleanCollabId = String(collabId || "").trim();
+  const cleanCollabBase = String(collabBaseUrl || "/services/platform").replace(/\/+$/, "");
   const cleanPath = String(rawPath || "").replace(/\\/g, "/").replace(/^\/+/, "").trim();
   const displayTitle = String(title || cleanPath.split("/").pop() || "在线文稿").trim();
   const ext = (0, import_react4.useMemo)(
     () => extOfPath(bytes ? displayTitle : cleanPath || displayTitle),
     [bytes, cleanPath, displayTitle]
   );
-  const isPagePreviewExt = PAGE_PREVIEW_EXTS.has(ext);
-  const isUniverBytes = Boolean(bytes && (!ext || UNIVER_EXTS.has(ext)));
+  const isPagePreviewExt = !cleanCollabId && PAGE_PREVIEW_EXTS.has(ext);
+  const isUniverBytes = !cleanCollabId && Boolean(bytes && (!ext || UNIVER_EXTS.has(ext)));
   const bufferHostRef = (0, import_react4.useRef)(null);
   const pagesContainerRef = (0, import_react4.useRef)(null);
   const univerHaltedRef = (0, import_react4.useRef)(false);
+  const onCollabPresenceRef = (0, import_react4.useRef)(onCollabPresence);
   const onDirtyRef = (0, import_react4.useRef)(onDirty);
   const onSaveRef = (0, import_react4.useRef)(onSave);
   const onErrorRef = (0, import_react4.useRef)(onError);
+  onCollabPresenceRef.current = onCollabPresence;
   onDirtyRef.current = onDirty;
   onSaveRef.current = onSave;
   onErrorRef.current = onError;
   const pagePreviewSeqRef = (0, import_react4.useRef)(0);
   const pagePreviewAbortRef = (0, import_react4.useRef)(null);
   const [bufferErr, setBufferErr] = (0, import_react4.useState)("");
+  const [collabSessionReady, setCollabSessionReady] = (0, import_react4.useState)(false);
+  const [collabReloadKey, setCollabReloadKey] = (0, import_react4.useState)(0);
+  const [collabIframeReady, setCollabIframeReady] = (0, import_react4.useState)(false);
+  const [collabErr, setCollabErr] = (0, import_react4.useState)("");
+  const [collabMeta, setCollabMeta] = (0, import_react4.useState)({ users: [], rev: 1, locked: false });
+  (0, import_react4.useEffect)(() => {
+    if (!cleanCollabId) {
+      setCollabSessionReady(false);
+      setCollabIframeReady(false);
+      setCollabErr("");
+      return void 0;
+    }
+    let cancelled = false;
+    setCollabErr("");
+    setCollabIframeReady(false);
+    Promise.resolve(warmSession(cleanCollabBase)).then(() => {
+      if (!cancelled) setCollabSessionReady(true);
+    }).catch(() => {
+      if (!cancelled) setCollabSessionReady(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [cleanCollabId, cleanCollabBase, collabReloadKey]);
+  (0, import_react4.useEffect)(() => {
+    if (!cleanCollabId || typeof window === "undefined") return void 0;
+    const onMsg = (ev) => {
+      const data = ev?.data;
+      if (!data || data.source !== "dsh-univer-collab" || data.collabId !== cleanCollabId) return;
+      if (data.type === "collab-presence") {
+        const users = Array.isArray(data.users) ? data.users : [];
+        const rev = Number(data.rev || 1);
+        const locked = Boolean(data.locked);
+        setCollabMeta({ users, rev, locked });
+        if (onCollabPresenceRef.current) onCollabPresenceRef.current(users, { rev, locked });
+      } else if (data.type === "collab-dirty") {
+        if (onDirtyRef.current) onDirtyRef.current(Boolean(data.dirty));
+      } else if (data.type === "collab-error") {
+        const msg = String(data.message || "协同文档同步异常");
+        setCollabErr(msg);
+        if (onErrorRef.current) onErrorRef.current(new Error(msg));
+      }
+    };
+    window.addEventListener("message", onMsg);
+    return () => window.removeEventListener("message", onMsg);
+  }, [cleanCollabId]);
   const [univerState, setUniverState] = (0, import_react4.useState)(null);
   const [univerErr, setUniverErr] = (0, import_react4.useState)("");
   const [univerBusy, setUniverBusy] = (0, import_react4.useState)("");
@@ -1829,6 +2096,88 @@ function DocumentSurface({
       cancelled = true;
     };
   }, [bytes, cleanPath, ext]);
+  if (cleanCollabId) {
+    const collabSrc = `${cleanCollabBase}/collab/view/${encodeURIComponent(cleanCollabId)}?readOnly=${effectiveReadOnly ? "1" : "0"}`;
+    const isReadOnlyCollab = effectiveReadOnly || collabMeta.locked;
+    const collabTone = collabErr ? "danger" : isReadOnlyCollab ? "idle" : "active";
+    const onlineCount = collabMeta.users.length;
+    const collabStatusText = collabErr ? collabErr : isReadOnlyCollab ? `只读协同视图 · 版本 v${collabMeta.rev}${onlineCount > 0 ? ` · ${onlineCount} 人在线` : ""}` : `多人实时协同中 · 版本 v${collabMeta.rev}${onlineCount > 0 ? ` · ${onlineCount} 人在线` : ""}`;
+    return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: `q-doc-surface ${className}`.trim(), "data-testid": testId, "data-collab-id": cleanCollabId, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "q-doc-bar", "data-testid": "q-doc-status-bar", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(StatusDot, { tone: collabTone, label: collabStatusText }),
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "q-doc-bar__actions", children: [
+          onlineCount > 0 ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+            "div",
+            {
+              style: { display: "inline-flex", alignItems: "center", gap: 6, marginRight: 6, flexWrap: "wrap" },
+              "data-testid": "q-collab-presence-list",
+              children: collabMeta.users.slice(0, 6).map((u, idx) => /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
+                "span",
+                {
+                  style: {
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 4,
+                    fontSize: 12,
+                    padding: "1px 7px",
+                    borderRadius: 999,
+                    background: "var(--q-surface-2)",
+                    border: "1px solid var(--q-line)"
+                  },
+                  children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+                      "span",
+                      {
+                        style: {
+                          width: 7,
+                          height: 7,
+                          borderRadius: "50%",
+                          background: u.color || "var(--q-brand)"
+                        }
+                      }
+                    ),
+                    u.realName || u.username
+                  ]
+                },
+                `${u.username || idx}-${idx}`
+              ))
+            }
+          ) : null,
+          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+            Button,
+            {
+              size: "sm",
+              variant: "ghost",
+              onClick: () => setCollabReloadKey((k) => k + 1),
+              children: "重新连接"
+            }
+          )
+        ] })
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "q-doc-stage", children: !collabSessionReady ? /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "q-doc-skel", children: [
+        "正在验证协同身份并连接《",
+        displayTitle,
+        "》…"
+      ] }) : /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(import_jsx_runtime2.Fragment, { children: [
+        !collabIframeReady ? /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "q-doc-skel", children: [
+          "正在加载多人实时协同画布《",
+          displayTitle,
+          "》…"
+        ] }) : null,
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+          "iframe",
+          {
+            className: `q-doc-frame ${collabIframeReady ? "q-doc-frame--ready" : "q-doc-frame--loading"}`,
+            src: collabSrc,
+            title: displayTitle,
+            "data-univer-iframe": "collab",
+            onLoad: () => setCollabIframeReady(true)
+          },
+          `${collabSrc}::${collabReloadKey}`
+        )
+      ] }) })
+    ] });
+  }
   if (isUniverBytes) {
     return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: `q-doc-surface ${className}`.trim(), "data-testid": testId, children: [
       bufferErr ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(EmptyState, { icon: "alert", title: "在线文稿未能打开", desc: bufferErr }) : null,
@@ -2121,7 +2470,7 @@ function DocumentSurface({
 }
 
 // deploy/instance/plugins/dsh-web-library/src/LibraryPage.jsx
-var import_react8 = __toESM(require("react"), 1);
+var import_react10 = __toESM(require("react"), 1);
 
 // deploy/instance/plugins/dsh-web-library/src/libraryStyles.js
 var PANEL_ID = "dsh-web-library";
@@ -2589,6 +2938,9 @@ function DocTable({
   onConvertLegacyFile,
   onPreviewOfd,
   onNewSubfolder,
+  onShareItem,
+  onTriggerIndex,
+  indexStatusMap = null,
   onMoveItem,
   onRenameItem,
   onDeleteItem,
@@ -2618,7 +2970,20 @@ function DocTable({
               children: row.title
             }
           ),
-          row.is_folder ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Tag, { children: `${row.fileCount || 0} 项文件` }) : null
+          row.is_folder ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Tag, { children: `${row.fileCount || 0} 项文件` }) : null,
+          !row.is_folder && indexStatusMap && indexStatusMap[row.relPath] ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+            "span",
+            {
+              title: indexStatusMap[row.relPath].index_status === "ready" ? "分层语义索引已就绪" : indexStatusMap[row.relPath].index_status === "failed" ? `索引失败：${indexStatusMap[row.relPath].index_error || "请手动重试"}` : "结构目录已就绪（夜间自动补全摘要或点击立即更新索引）",
+              style: {
+                width: 8,
+                height: 8,
+                borderRadius: "50%",
+                flexShrink: 0,
+                background: indexStatusMap[row.relPath].index_status === "ready" ? "var(--q-dot-active)" : indexStatusMap[row.relPath].index_status === "failed" ? "var(--q-dot-danger)" : "var(--q-dot-idle)"
+              }
+            }
+          ) : null
         ] });
       }
     },
@@ -2713,6 +3078,22 @@ function DocTable({
                   }
                 ),
                 items: [
+                  ...onShareItem ? [
+                    {
+                      key: "share",
+                      icon: "users",
+                      label: "发起共享协同",
+                      onClick: () => onShareItem(row)
+                    }
+                  ] : [],
+                  ...onTriggerIndex ? [
+                    {
+                      key: "reindex",
+                      icon: "refresh",
+                      label: "立即更新索引",
+                      onClick: () => onTriggerIndex(row)
+                    }
+                  ] : [],
                   {
                     key: "move",
                     icon: "folder",
@@ -2786,6 +3167,22 @@ function DocTable({
                     icon: "refresh",
                     label: `转为可编辑新版（${lowerExt}x）`,
                     onClick: () => onConvertLegacyFile(row)
+                  }
+                ] : [],
+                ...onShareItem ? [
+                  {
+                    key: "share",
+                    icon: "users",
+                    label: "发起共享协同",
+                    onClick: () => onShareItem(row)
+                  }
+                ] : [],
+                ...onTriggerIndex ? [
+                  {
+                    key: "reindex",
+                    icon: "refresh",
+                    label: "立即更新索引",
+                    onClick: () => onTriggerIndex(row)
                   }
                 ] : [],
                 {
@@ -2871,6 +3268,7 @@ function FolderTreeBranch({
   onToggleExpand,
   onSelectFolder,
   onNewSubfolder,
+  onShareFolder,
   onRenameFolder,
   onMoveFolder,
   onDeleteFolder
@@ -2945,6 +3343,12 @@ function FolderTreeBranch({
                     label: "新建子文件夹",
                     onClick: () => onNewSubfolder(node.relPath)
                   } : null,
+                  onShareFolder ? {
+                    key: "share",
+                    icon: "users",
+                    label: "发起共享协同",
+                    onClick: () => onShareFolder(folderItem)
+                  } : null,
                   onRenameFolder ? {
                     key: "rename",
                     icon: "pencil",
@@ -2982,6 +3386,7 @@ function FolderTreeBranch({
           onToggleExpand,
           onSelectFolder,
           onNewSubfolder,
+          onShareFolder,
           onRenameFolder,
           onMoveFolder,
           onDeleteFolder
@@ -3000,14 +3405,19 @@ function FolderTreeNav({
   rootNode,
   loading = false,
   selectedPath = "",
+  viewMode = "files",
   trashActive = false,
   trashCount = 0,
+  sharedOwnedCount = 0,
+  sharedReceivedCount = 0,
   quota = null,
   expandedSet,
   onToggleExpand,
   onSelectFolder,
+  onSelectSharedScope,
   onSelectTrash,
   onNewSubfolder,
+  onShareFolder,
   onRenameFolder,
   onMoveFolder,
   onDeleteFolder
@@ -3025,7 +3435,7 @@ function FolderTreeNav({
     /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "q-lib-nav-head", children: [
       /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("span", { style: { display: "inline-flex", alignItems: "center", gap: 8 }, children: [
         /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Icon, { name: "book", size: 15 }),
-        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { children: "个人资料库" })
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { children: "我的资料" })
       ] }),
       /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
         IconButton,
@@ -3042,7 +3452,7 @@ function FolderTreeNav({
       /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
         "div",
         {
-          className: `q-lib-tree-row${!trashActive && selectedPath === "" ? " is-active" : ""}`,
+          className: `q-lib-tree-row${viewMode === "files" && !trashActive && selectedPath === "" ? " is-active" : ""}`,
           "data-testid": "folder-tree-root",
           children: [
             /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { style: { width: 20, flexShrink: 0 } }),
@@ -3067,17 +3477,79 @@ function FolderTreeNav({
         {
           nodes: topFolders,
           depth: 0,
-          selectedPath,
-          trashActive,
+          selectedPath: viewMode === "files" ? selectedPath : "__inactive__",
+          trashActive: trashActive || viewMode !== "files",
           expandedSet,
           onToggleExpand,
           onSelectFolder,
           onNewSubfolder,
+          onShareFolder,
           onRenameFolder,
           onMoveFolder,
           onDeleteFolder
         }
-      )
+      ),
+      onSelectSharedScope ? /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { style: { marginTop: 14, paddingTop: 10, borderTop: "1px solid var(--q-line)" }, "data-testid": "library-shared-nav", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
+          "div",
+          {
+            style: {
+              fontSize: 11.5,
+              fontWeight: 600,
+              color: "var(--q-text-3)",
+              padding: "2px 10px 6px",
+              letterSpacing: "0.02em"
+            },
+            children: "共享协同"
+          }
+        ),
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
+          "div",
+          {
+            className: `q-lib-tree-row${viewMode === "shared-owned" ? " is-active" : ""}`,
+            "data-testid": "folder-tree-shared-owned",
+            children: [
+              /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { style: { width: 20, flexShrink: 0 } }),
+              /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
+                "button",
+                {
+                  type: "button",
+                  className: "q-lib-tree-label",
+                  onClick: () => onSelectSharedScope("shared-owned"),
+                  children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Icon, { name: "users", size: 15 }),
+                    /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "q-lib-tree-name", children: "我共享的" })
+                  ]
+                }
+              ),
+              /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "q-lib-tree-count", children: sharedOwnedCount })
+            ]
+          }
+        ),
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
+          "div",
+          {
+            className: `q-lib-tree-row${viewMode === "shared-received" ? " is-active" : ""}`,
+            "data-testid": "folder-tree-shared-received",
+            children: [
+              /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { style: { width: 20, flexShrink: 0 } }),
+              /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
+                "button",
+                {
+                  type: "button",
+                  className: "q-lib-tree-label",
+                  onClick: () => onSelectSharedScope("shared-received"),
+                  children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Icon, { name: "folder", size: 15 }),
+                    /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "q-lib-tree-name", children: "与我共享" })
+                  ]
+                }
+              ),
+              /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "q-lib-tree-count", children: sharedReceivedCount })
+            ]
+          }
+        )
+      ] }) : null
     ] }),
     /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "q-lib-bottom-dock", children: [
       /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
@@ -3238,8 +3710,882 @@ function SearchResults({
   ] });
 }
 
-// deploy/instance/plugins/dsh-web-library/src/LibraryPage.jsx
+// deploy/instance/plugins/dsh-web-library/src/share/ShareDialog.jsx
+var import_react8 = __toESM(require("react"), 1);
 var import_jsx_runtime6 = require("react/jsx-runtime");
+function arrayBufferToBase64(buf) {
+  const bytes = new Uint8Array(buf);
+  let bin = "";
+  const chunk = 32768;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+function ShareDialog({
+  open = false,
+  mode = "create",
+  // 'create' | 'edit'
+  target = null,
+  // create: { kind, relPath, title, downloadUrl? } | edit: shareObj
+  onClose,
+  onSaved
+}) {
+  const [directory, setDirectory] = (0, import_react8.useState)({ users: [], orgs: [] });
+  const [dirLoading, setDirLoading] = (0, import_react8.useState)(false);
+  const [dirErr, setDirErr] = (0, import_react8.useState)("");
+  const [members, setMembers] = (0, import_react8.useState)([]);
+  const [defaultRole, setDefaultRole] = (0, import_react8.useState)("editor");
+  const [searchText, setSearchText] = (0, import_react8.useState)("");
+  const [filterQ, setFilterQ] = (0, import_react8.useState)("");
+  const [selectedDept, setSelectedDept] = (0, import_react8.useState)("");
+  const [saving, setSaving] = (0, import_react8.useState)(false);
+  const [saveErr, setSaveErr] = (0, import_react8.useState)("");
+  const composingRef = (0, import_react8.useRef)(false);
+  (0, import_react8.useEffect)(() => {
+    if (!open) return;
+    setSaveErr("");
+    setSearchText("");
+    setFilterQ("");
+    setSelectedDept("");
+    if (mode === "edit" && target && Array.isArray(target.acl)) {
+      setMembers(
+        target.acl.map((a) => ({
+          username: a.username,
+          real_name: a.real_name || a.username,
+          dept_label: a.dept_label || "",
+          role: a.role === "editor" ? "editor" : "viewer"
+        }))
+      );
+    } else {
+      setMembers([]);
+    }
+    let cancelled = false;
+    setDirLoading(true);
+    setDirErr("");
+    platformFetch("/services/platform", "/api/idp/directory").then((res) => {
+      if (cancelled) return;
+      setDirectory({
+        users: Array.isArray(res?.users) ? res.users.filter((u) => u.enabled !== false) : [],
+        orgs: Array.isArray(res?.orgs) ? res.orgs : []
+      });
+    }).catch((err) => {
+      if (!cancelled) setDirErr(err?.message || "读取组织人员名录失败");
+    }).finally(() => {
+      if (!cancelled) setDirLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, mode, target]);
+  const userNameMap = (0, import_react8.useMemo)(() => {
+    const m = /* @__PURE__ */ new Map();
+    for (const u of directory.users) {
+      if (u && u.username) m.set(u.username, u);
+    }
+    return m;
+  }, [directory.users]);
+  const deptOptions = (0, import_react8.useMemo)(() => {
+    const opts = [];
+    const seen = /* @__PURE__ */ new Set();
+    for (const o of directory.orgs) {
+      const id = String(o.bizorg_id || "").trim();
+      const name = String(o.bizorg_name || o.short_name || id).trim();
+      if (id && !seen.has(id)) {
+        seen.add(id);
+        opts.push({ id, label: name });
+      }
+    }
+    if (!opts.length) {
+      for (const u of directory.users) {
+        const d = String(u.dept || u.dept_path || "").trim();
+        if (d && !seen.has(d)) {
+          seen.add(d);
+          opts.push({ id: d, label: d });
+        }
+      }
+    }
+    return opts;
+  }, [directory]);
+  const filteredCandidates = (0, import_react8.useMemo)(() => {
+    const q = filterQ.trim().toLowerCase();
+    const existing = new Set(members.map((m) => m.username));
+    return directory.users.filter((u) => {
+      if (!u?.username || existing.has(u.username)) return false;
+      if (!q) return true;
+      return String(u.username).toLowerCase().includes(q) || String(u.real_name || "").toLowerCase().includes(q) || String(u.dept || u.dept_path || "").toLowerCase().includes(q);
+    }).slice(0, 30);
+  }, [directory.users, filterQ, members]);
+  const addUser = (u, roleOverride) => {
+    const uname = String(u.username || "").trim();
+    if (!uname) return;
+    setMembers((prev) => {
+      if (prev.some((m) => m.username === uname)) return prev;
+      return [
+        ...prev,
+        {
+          username: uname,
+          real_name: u.real_name || uname,
+          dept_label: u.dept || u.dept_path || "",
+          role: roleOverride || defaultRole
+        }
+      ];
+    });
+  };
+  const handleAddDepartment = () => {
+    if (!selectedDept) return;
+    const deptObj = deptOptions.find((d) => d.id === selectedDept);
+    const label = deptObj ? deptObj.label : selectedDept;
+    const matched = directory.users.filter((u) => {
+      const oids = Array.isArray(u.bizorg_ids) ? u.bizorg_ids.map(String) : [];
+      if (u.bizorg_id) oids.push(String(u.bizorg_id));
+      return oids.includes(selectedDept) || String(u.dept || "").trim() === selectedDept || String(u.dept_path || "").trim() === selectedDept;
+    });
+    if (!matched.length) {
+      setSaveErr(`部门「${label}」下暂无可添加的有效成员`);
+      return;
+    }
+    setSaveErr("");
+    setMembers((prev) => {
+      const next = [...prev];
+      const existing = new Set(next.map((m) => m.username));
+      for (const u of matched) {
+        if (!existing.has(u.username)) {
+          existing.add(u.username);
+          next.push({
+            username: u.username,
+            real_name: u.real_name || u.username,
+            dept_label: label,
+            role: defaultRole
+          });
+        }
+      }
+      return next;
+    });
+    setSelectedDept("");
+  };
+  const handleSubmit = async () => {
+    if (!target || saving) return;
+    if (members.length === 0) {
+      setSaveErr("请至少选择一名协作成员或按部门展开添加");
+      return;
+    }
+    setSaving(true);
+    setSaveErr("");
+    try {
+      const aclPayload = members.map((m) => ({
+        username: m.username,
+        role: m.role,
+        dept_label: m.dept_label || ""
+      }));
+      let res;
+      if (mode === "edit") {
+        res = await platformFetch(
+          "/services/platform",
+          `/api/library/shares/${encodeURIComponent(target.share_id)}/acl`,
+          {
+            method: "PUT",
+            body: { acl: aclPayload }
+          }
+        );
+      } else {
+        let contentB64 = "";
+        if (target.kind === "file" && target.downloadUrl) {
+          const fileResp = await fetch(target.downloadUrl, { credentials: "same-origin" });
+          if (!fileResp.ok) throw new Error("读取待共享文件原件失败");
+          contentB64 = arrayBufferToBase64(await fileResp.arrayBuffer());
+        }
+        res = await platformFetch("/services/platform", "/api/library/shares", {
+          method: "POST",
+          body: {
+            kind: target.kind || "file",
+            source_rel_path: target.relPath || "",
+            title: target.title || "",
+            filename: target.title || "",
+            content_b64: contentB64 || void 0,
+            acl: aclPayload
+          }
+        });
+      }
+      if (onSaved) onSaved(res?.share || null);
+      if (onClose) onClose();
+    } catch (err) {
+      setSaveErr(err?.message || "保存共享配置失败");
+    } finally {
+      setSaving(false);
+    }
+  };
+  const modalTitle = mode === "edit" ? `调整协作成员 · ${target?.title || ""}` : `发起共享协同 · ${target?.title || ""}`;
+  return /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+    Modal,
+    {
+      open,
+      size: "m",
+      title: modalTitle,
+      onClose,
+      testId: "library-share-modal",
+      footer: /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(import_jsx_runtime6.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Button, { variant: "ghost", onClick: onClose, children: "取消" }),
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+          Button,
+          {
+            variant: "primary",
+            busy: saving,
+            onClick: handleSubmit,
+            "data-testid": "library-share-submit",
+            children: mode === "edit" ? "保存成员与权限" : "确认发起共享"
+          }
+        )
+      ] }),
+      children: /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 14 }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { style: { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { style: { fontSize: 13, color: "var(--q-text-2)" }, children: "新增成员默认权限：" }),
+          /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
+            "select",
+            {
+              value: defaultRole,
+              onChange: (e) => setDefaultRole(e.target.value),
+              style: {
+                height: 32,
+                borderRadius: 6,
+                border: "1px solid var(--q-line)",
+                padding: "0 8px",
+                background: "var(--q-surface-1)",
+                color: "var(--q-text-1)",
+                fontSize: 13
+              },
+              "data-testid": "share-default-role-select",
+              children: [
+                /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("option", { value: "editor", children: "可协同编辑" }),
+                /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("option", { value: "viewer", children: "仅查看" })
+              ]
+            }
+          )
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Field, { label: "按部门一键展开添加", children: /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { style: { display: "flex", gap: 8 }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
+            "select",
+            {
+              value: selectedDept,
+              onChange: (e) => setSelectedDept(e.target.value),
+              style: {
+                flex: 1,
+                height: 34,
+                borderRadius: 6,
+                border: "1px solid var(--q-line)",
+                padding: "0 8px",
+                background: "var(--q-surface-1)",
+                color: "var(--q-text-1)",
+                fontSize: 13
+              },
+              "data-testid": "share-dept-select",
+              children: [
+                /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("option", { value: "", children: dirLoading ? "加载组织部门中…" : "选择部门一键添加全员" }),
+                deptOptions.map((d) => /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("option", { value: d.id, children: d.label }, d.id))
+              ]
+            }
+          ),
+          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+            Button,
+            {
+              size: "sm",
+              variant: "secondary",
+              disabled: !selectedDept,
+              onClick: handleAddDepartment,
+              "data-testid": "share-dept-add-btn",
+              children: "展开添加"
+            }
+          )
+        ] }) }),
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(Field, { label: "按人员检索点选", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+            Input,
+            {
+              value: searchText,
+              onCompositionStart: () => {
+                composingRef.current = true;
+              },
+              onCompositionEnd: (e) => {
+                composingRef.current = false;
+                setFilterQ(e.target.value);
+              },
+              onChange: (e) => {
+                const v = e.target.value;
+                setSearchText(v);
+                if (!composingRef.current) setFilterQ(v);
+              },
+              placeholder: "输入姓名、域账号或部门筛选…",
+              "data-testid": "share-user-search"
+            }
+          ),
+          dirErr ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("div", { style: { color: "var(--q-danger)", fontSize: 12, marginTop: 4 }, children: dirErr }) : /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
+            "div",
+            {
+              style: {
+                display: "flex",
+                flexWrap: "wrap",
+                gap: 6,
+                marginTop: 8,
+                maxHeight: 112,
+                overflowY: "auto"
+              },
+              children: [
+                filteredCandidates.map((u) => /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
+                  "button",
+                  {
+                    type: "button",
+                    onClick: () => addUser(u),
+                    "data-testid": `share-pick-user-${u.username}`,
+                    style: {
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 4,
+                      padding: "4px 10px",
+                      borderRadius: 999,
+                      border: "1px solid var(--q-line)",
+                      background: "var(--q-surface-1)",
+                      color: "var(--q-text-1)",
+                      fontSize: 12,
+                      cursor: "pointer"
+                    },
+                    children: [
+                      /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("span", { children: [
+                        "+ ",
+                        u.real_name || u.username
+                      ] }),
+                      u.dept ? /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("span", { style: { color: "var(--q-text-3)" }, children: [
+                        "(",
+                        u.dept,
+                        ")"
+                      ] }) : null
+                    ]
+                  },
+                  u.username
+                )),
+                !dirLoading && !filteredCandidates.length ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { style: { fontSize: 12, color: "var(--q-text-3)" }, children: "暂无更多匹配人员" }) : null
+              ]
+            }
+          )
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Field, { label: `已授权成员（${members.length} 人）`, children: members.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("div", { style: { fontSize: 12.5, color: "var(--q-text-3)", padding: "10px 0" }, children: "暂未添加成员，请从上方按人员或部门添加。" }) : /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("div", { style: { maxHeight: 200, overflowY: "auto", border: "1px solid var(--q-line)", borderRadius: 6 }, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("table", { style: { width: "100%", borderCollapse: "collapse", fontSize: 13 }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("thead", { children: /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("tr", { style: { background: "var(--q-surface-2)", textAlign: "left" }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("th", { style: { padding: "6px 10px" }, children: "成员" }),
+            /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("th", { style: { padding: "6px 10px" }, children: "部门" }),
+            /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("th", { style: { padding: "6px 10px", width: 132 }, children: "权限" }),
+            /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("th", { style: { padding: "6px 10px", width: 64 }, children: "操作" })
+          ] }) }),
+          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("tbody", { children: members.map((m) => {
+            const info = userNameMap.get(m.username);
+            return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("tr", { style: { borderTop: "1px solid var(--q-line)" }, children: [
+              /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("td", { style: { padding: "6px 10px", fontWeight: 500 }, children: [
+                info?.real_name || m.real_name || m.username,
+                /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("span", { style: { color: "var(--q-text-3)", marginLeft: 4, fontSize: 12 }, children: [
+                  "(",
+                  m.username,
+                  ")"
+                ] })
+              ] }),
+              /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("td", { style: { padding: "6px 10px", color: "var(--q-text-2)" }, children: m.dept_label || info?.dept || "—" }),
+              /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("td", { style: { padding: "6px 10px" }, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
+                "select",
+                {
+                  value: m.role,
+                  onChange: (e) => {
+                    const nextRole = e.target.value;
+                    setMembers(
+                      (prev) => prev.map((x) => x.username === m.username ? { ...x, role: nextRole } : x)
+                    );
+                  },
+                  style: {
+                    height: 28,
+                    borderRadius: 4,
+                    border: "1px solid var(--q-line)",
+                    background: "var(--q-surface-1)",
+                    color: "var(--q-text-1)",
+                    fontSize: 12
+                  },
+                  children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("option", { value: "editor", children: "可协同编辑" }),
+                    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("option", { value: "viewer", children: "仅查看" })
+                  ]
+                }
+              ) }),
+              /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("td", { style: { padding: "6px 10px" }, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+                Button,
+                {
+                  size: "sm",
+                  variant: "ghost",
+                  onClick: () => setMembers((prev) => prev.filter((x) => x.username !== m.username)),
+                  children: "移除"
+                }
+              ) })
+            ] }, m.username);
+          }) })
+        ] }) }) }),
+        saveErr ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Tag, { tone: "danger", children: saveErr }) : null
+      ] })
+    }
+  );
+}
+
+// deploy/instance/plugins/dsh-web-library/src/share/SharedPanel.jsx
+var import_react9 = __toESM(require("react"), 1);
+var import_jsx_runtime7 = require("react/jsx-runtime");
+function SharedPanel({
+  scope = "owned",
+  // 'owned' | 'shared_with_me'
+  sharesData = { owned: [], shared_with_me: [] },
+  loading = false,
+  onReloadShares,
+  onEditShareAcl,
+  onOpenCollab,
+  onSavedToPersonal
+}) {
+  const confirm = useConfirm();
+  const toast = useToast();
+  const [activeFolder, setActiveFolder] = (0, import_react9.useState)(null);
+  const [folderFiles, setFolderFiles] = (0, import_react9.useState)([]);
+  const [folderRole, setFolderRole] = (0, import_react9.useState)("viewer");
+  const [filesLoading, setFilesLoading] = (0, import_react9.useState)(false);
+  const [filesErr, setFilesErr] = (0, import_react9.useState)("");
+  const [newDocModal, setNewDocModal] = (0, import_react9.useState)(null);
+  const [newDocTitle, setNewDocTitle] = (0, import_react9.useState)("");
+  const [newDocBusy, setNewDocBusy] = (0, import_react9.useState)(false);
+  const [uploadBusy, setUploadBusy] = (0, import_react9.useState)(false);
+  const fileInputRef = (0, import_react9.useRef)(null);
+  (0, import_react9.useEffect)(() => {
+    setActiveFolder(null);
+    setFolderFiles([]);
+    setFilesErr("");
+  }, [scope]);
+  const loadFolderFiles = (0, import_react9.useCallback)(async (share) => {
+    if (!share?.share_id) return;
+    setFilesLoading(true);
+    setFilesErr("");
+    try {
+      const res = await platformFetch(
+        "/services/platform",
+        `/api/library/shares/${encodeURIComponent(share.share_id)}/files`
+      );
+      setFolderFiles(Array.isArray(res?.files) ? res.files : []);
+      setFolderRole(res?.my_role || share.my_role || "viewer");
+    } catch (err) {
+      setFilesErr(err?.message || "读取共享文件夹内容失败");
+    } finally {
+      setFilesLoading(false);
+    }
+  }, []);
+  const handleOpenShare = (share) => {
+    if (share.kind === "folder") {
+      setActiveFolder(share);
+      void loadFolderFiles(share);
+      return;
+    }
+    if (share.collab_id) {
+      onOpenCollab({
+        collabId: share.collab_id,
+        title: share.title,
+        readOnly: share.my_role === "viewer",
+        shareId: share.share_id
+      });
+      return;
+    }
+    void loadFolderFiles(share).then(() => setActiveFolder(share));
+  };
+  const handleRevoke = async (share) => {
+    const ok = await confirm({
+      title: `收回「${share.title}」的共享？`,
+      body: "收回后其他协作成员将立即失去访问权限，已产生的文档与编辑成果继续完整保留在您的个人资料中。",
+      confirmLabel: "确认收回",
+      tone: "danger"
+    });
+    if (!ok) return;
+    try {
+      await platformFetch(
+        "/services/platform",
+        `/api/library/shares/${encodeURIComponent(share.share_id)}`,
+        { method: "DELETE" }
+      );
+      toast?.("已收回共享权限");
+      if (activeFolder?.share_id === share.share_id) setActiveFolder(null);
+      if (onReloadShares) await onReloadShares();
+    } catch (err) {
+      toast?.(err?.message || "收回共享失败", "danger");
+    }
+  };
+  const handleSaveCollabToLibrary = async (collabId, title) => {
+    try {
+      const res = await platformFetch(
+        "/services/platform",
+        `/api/open/v1/collab/docs/${encodeURIComponent(collabId)}/save-to-library`,
+        { method: "POST", body: { filename: title } }
+      );
+      toast?.(`已另存副本至个人资料库：${res?.rel_path || title}`);
+      if (onSavedToPersonal) onSavedToPersonal();
+    } catch (err) {
+      toast?.(err?.message || "另存个人资料库失败", "danger");
+    }
+  };
+  const handleSaveShareFileToLibrary = async (shareId, fileRec) => {
+    try {
+      const res = await platformFetch(
+        "/services/platform",
+        `/api/library/shares/${encodeURIComponent(shareId)}/files/${encodeURIComponent(fileRec.file_id)}/save-to-library`,
+        { method: "POST", body: { filename: fileRec.title } }
+      );
+      toast?.(`已另存副本至个人资料库：${res?.rel_path || fileRec.title}`);
+      if (onSavedToPersonal) onSavedToPersonal();
+    } catch (err) {
+      toast?.(err?.message || "另存个人资料库失败", "danger");
+    }
+  };
+  const handleUploadToSharedFolder = async (ev) => {
+    const files = Array.from(ev?.target?.files || []);
+    if (ev?.target) ev.target.value = "";
+    if (!files.length || !activeFolder) return;
+    setUploadBusy(true);
+    try {
+      for (const f of files) {
+        const fd = new FormData();
+        fd.append("file", f);
+        fd.append("filename", f.name);
+        await platformFetch(
+          "/services/platform",
+          `/api/library/shares/${encodeURIComponent(activeFolder.share_id)}/files`,
+          { method: "POST", body: fd }
+        );
+      }
+      toast?.(`已上传 ${files.length} 个文件至共享文件夹`);
+      await loadFolderFiles(activeFolder);
+      if (onReloadShares) void onReloadShares();
+    } catch (err) {
+      toast?.(err?.message || "上传共享文件失败", "danger");
+    } finally {
+      setUploadBusy(false);
+    }
+  };
+  const handleCreateBlankDoc = async (ev) => {
+    if (ev) ev.preventDefault();
+    if (!activeFolder || !newDocModal || newDocBusy) return;
+    const clean = newDocTitle.trim();
+    if (!clean) return;
+    setNewDocBusy(true);
+    try {
+      const res = await platformFetch(
+        "/services/platform",
+        `/api/library/shares/${encodeURIComponent(activeFolder.share_id)}/files`,
+        {
+          method: "POST",
+          body: {
+            mode: "create_blank",
+            doc_type: newDocModal.docType,
+            title: clean
+          }
+        }
+      );
+      setNewDocModal(null);
+      setNewDocTitle("");
+      await loadFolderFiles(activeFolder);
+      if (res?.file?.collab_id) {
+        onOpenCollab({
+          collabId: res.file.collab_id,
+          title: res.file.title,
+          readOnly: false,
+          shareId: activeFolder.share_id
+        });
+      }
+    } catch (err) {
+      toast?.(err?.message || "新建协同文档失败", "danger");
+    } finally {
+      setNewDocBusy(false);
+    }
+  };
+  const handleDeleteSharedFile = async (fileRec) => {
+    if (!activeFolder) return;
+    const ok = await confirm({
+      title: `移除共享文件「${fileRec.title}」？`,
+      body: "移除后该文件将不再展示于共享文件夹内。",
+      confirmLabel: "确认移除",
+      tone: "danger"
+    });
+    if (!ok) return;
+    try {
+      await platformFetch(
+        "/services/platform",
+        `/api/library/shares/${encodeURIComponent(activeFolder.share_id)}/files/${encodeURIComponent(fileRec.file_id)}`,
+        { method: "DELETE" }
+      );
+      toast?.("已移除共享文件");
+      await loadFolderFiles(activeFolder);
+    } catch (err) {
+      toast?.(err?.message || "移除共享文件失败", "danger");
+    }
+  };
+  if (activeFolder) {
+    const canWrite = folderRole === "owner" || folderRole === "editor";
+    return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 12 }, "data-testid": "shared-folder-detail", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(
+        "div",
+        {
+          style: {
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 8,
+            flexWrap: "wrap"
+          },
+          children: [
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8 }, children: [
+              /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Button, { size: "sm", variant: "ghost", onClick: () => setActiveFolder(null), children: "← 返回列表" }),
+              /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Icon, { name: "folder", size: 16, style: { color: "var(--q-brand)" } }),
+              /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("strong", { children: activeFolder.title }),
+              /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Tag, { children: canWrite ? "可协同编辑" : "仅查看" })
+            ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
+              canWrite ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(import_jsx_runtime7.Fragment, { children: [
+                /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+                  "input",
+                  {
+                    ref: fileInputRef,
+                    type: "file",
+                    multiple: true,
+                    style: { display: "none" },
+                    onChange: handleUploadToSharedFolder
+                  }
+                ),
+                /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+                  Button,
+                  {
+                    size: "sm",
+                    variant: "secondary",
+                    onClick: () => {
+                      setNewDocTitle("");
+                      setNewDocModal({ docType: "docx" });
+                    },
+                    "data-testid": "shared-folder-new-docx-btn",
+                    children: "新建协同文档"
+                  }
+                ),
+                /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+                  Button,
+                  {
+                    size: "sm",
+                    variant: "secondary",
+                    onClick: () => {
+                      setNewDocTitle("");
+                      setNewDocModal({ docType: "xlsx" });
+                    },
+                    "data-testid": "shared-folder-new-xlsx-btn",
+                    children: "新建协同表格"
+                  }
+                ),
+                /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+                  Button,
+                  {
+                    size: "sm",
+                    variant: "primary",
+                    icon: "upload",
+                    busy: uploadBusy,
+                    onClick: () => fileInputRef.current?.click(),
+                    "data-testid": "shared-folder-upload-btn",
+                    children: "上传文件"
+                  }
+                )
+              ] }) : null,
+              folderRole === "owner" ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Button, { size: "sm", variant: "ghost", onClick: () => onEditShareAcl?.(activeFolder), children: "调整成员" }) : null
+            ] })
+          ]
+        }
+      ),
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+        DataTable,
+        {
+          rowKey: "file_id",
+          loading: filesLoading,
+          error: filesErr || null,
+          onRetry: () => void loadFolderFiles(activeFolder),
+          rows: folderFiles,
+          emptyTitle: "该共享文件夹暂无文件",
+          emptyDesc: canWrite ? "可点击上方「新建协同文档」「新建协同表格」或「上传文件」与大家共同沉淀。" : "当前尚无已上传文件。",
+          ariaLabel: "共享文件夹文件列表",
+          testId: "shared-folder-files-table",
+          columns: [
+            {
+              key: "title",
+              title: "名称",
+              render: (row) => {
+                const badge = extBadgeText(row);
+                return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8 }, children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "q-ext-badge", "data-ext": badge, children: badge }),
+                  /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { style: { fontWeight: 500 }, children: row.title }),
+                  row.is_collab ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Tag, { tone: "brand", children: "多人实时协同" }) : null
+                ] });
+              }
+            },
+            {
+              key: "size_bytes",
+              title: "大小",
+              width: "104px",
+              align: "right",
+              render: (row) => /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "q-subtle", children: formatBytes(row.size_bytes) })
+            },
+            {
+              key: "updated_by",
+              title: "最近修改人",
+              width: "120px",
+              render: (row) => /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "q-muted", children: row.updated_by || row.uploaded_by || "—" })
+            },
+            {
+              key: "updated_at",
+              title: "更新时间",
+              width: "148px",
+              render: (row) => /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "q-subtle", children: fmtTime(row.updated_at) })
+            },
+            {
+              key: "actions",
+              title: "操作",
+              isActions: true,
+              alwaysShowActions: true,
+              render: (row) => {
+                const dlUrl = `/services/platform/api/library/shares/${encodeURIComponent(activeFolder.share_id)}/files/${encodeURIComponent(row.file_id)}/download`;
+                return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "q-actions", children: [
+                  row.collab_id ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+                    Button,
+                    {
+                      size: "sm",
+                      variant: "secondary",
+                      onClick: () => onOpenCollab({
+                        collabId: row.collab_id,
+                        title: row.title,
+                        readOnly: !canWrite,
+                        shareId: activeFolder.share_id
+                      }),
+                      children: canWrite ? "协同编辑" : "只读查看"
+                    }
+                  ) : /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+                    Button,
+                    {
+                      size: "sm",
+                      variant: "ghost",
+                      onClick: () => window.open(`${dlUrl}?inline=1`, "_blank", "noopener"),
+                      children: "预览/下载"
+                    }
+                  ),
+                  /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+                    Button,
+                    {
+                      size: "sm",
+                      variant: "ghost",
+                      onClick: () => void handleSaveShareFileToLibrary(activeFolder.share_id, row),
+                      children: "另存个人库"
+                    }
+                  ),
+                  canWrite ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+                    Button,
+                    {
+                      size: "sm",
+                      variant: "ghost",
+                      onClick: () => void handleDeleteSharedFile(row),
+                      children: "移除"
+                    }
+                  ) : null
+                ] });
+              }
+            }
+          ]
+        }
+      ),
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+        Modal,
+        {
+          open: Boolean(newDocModal),
+          size: "s",
+          title: newDocModal?.docType === "xlsx" ? "新建多人协同表格（.xlsx）" : "新建多人协同文档（.docx）",
+          onClose: () => setNewDocModal(null),
+          footer: /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(import_jsx_runtime7.Fragment, { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Button, { variant: "ghost", onClick: () => setNewDocModal(null), children: "取消" }),
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Button, { variant: "primary", busy: newDocBusy, onClick: handleCreateBlankDoc, children: "新建并打开" })
+          ] }),
+          children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("form", { onSubmit: handleCreateBlankDoc, children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+            Input,
+            {
+              autoFocus: true,
+              value: newDocTitle,
+              onChange: (e) => setNewDocTitle(e.target.value),
+              placeholder: newDocModal?.docType === "xlsx" ? "例如：班组任务分工表" : "例如：专题汇报材料"
+            }
+          ) })
+        }
+      )
+    ] });
+  }
+  const rows = scope === "owned" ? sharesData.owned || [] : sharesData.shared_with_me || [];
+  return /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+    DataTable,
+    {
+      rowKey: "share_id",
+      loading,
+      rows,
+      onRowClick: handleOpenShare,
+      emptyTitle: scope === "owned" ? "您暂未发起任何共享" : "暂无他人与您共享的资料",
+      emptyDesc: scope === "owned" ? "可在「我的资料」中对任意办公文档（.docx/.xlsx）或文件夹点击「发起共享」，实时协同编辑。" : "同事向您或您所在部门共享文档或文件夹后，将自动出现在这里。",
+      ariaLabel: scope === "owned" ? "我共享的列表" : "与我共享的列表",
+      testId: scope === "owned" ? "library-shares-owned-table" : "library-shares-received-table",
+      columns: [
+        {
+          key: "title",
+          title: "名称",
+          render: (row) => /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8 }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Icon, { name: row.kind === "folder" ? "folder" : "file", size: 15, style: { color: "var(--q-brand)" } }),
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { style: { fontWeight: 500 }, children: row.title }),
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Tag, { children: row.kind === "folder" ? `共享文件夹 · ${row.file_count || 0} 项` : "协同文档" })
+          ] })
+        },
+        {
+          key: "owner_username",
+          title: scope === "owned" ? "已授权人数" : "属主 / 我的权限",
+          width: "180px",
+          render: (row) => scope === "owned" ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "q-muted", children: `${(row.acl || []).length} 人` }) : /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("span", { className: "q-muted", children: [
+            row.owner_username,
+            " · ",
+            row.my_role === "editor" ? "可协同编辑" : "仅查看"
+          ] })
+        },
+        {
+          key: "updated_at",
+          title: "最近更新",
+          width: "148px",
+          render: (row) => /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "q-subtle", children: fmtTime(row.updated_at) })
+        },
+        {
+          key: "actions",
+          title: "操作",
+          isActions: true,
+          alwaysShowActions: true,
+          render: (row) => /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "q-actions", onClick: (e) => e.stopPropagation(), children: [
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Button, { size: "sm", variant: "secondary", onClick: () => handleOpenShare(row), children: row.kind === "folder" ? "打开文件夹" : row.my_role === "viewer" ? "只读查看" : "协同编辑" }),
+            row.collab_id ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+              Button,
+              {
+                size: "sm",
+                variant: "ghost",
+                onClick: () => void handleSaveCollabToLibrary(row.collab_id, row.title),
+                children: "另存个人库"
+              }
+            ) : null,
+            scope === "owned" ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(import_jsx_runtime7.Fragment, { children: [
+              /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Button, { size: "sm", variant: "ghost", onClick: () => onEditShareAcl?.(row), children: "成员" }),
+              /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Button, { size: "sm", variant: "ghost", onClick: () => void handleRevoke(row), children: "收回" })
+            ] }) : null
+          ] })
+        }
+      ]
+    }
+  );
+}
+
+// deploy/instance/plugins/dsh-web-library/src/LibraryPage.jsx
+var import_jsx_runtime8 = require("react/jsx-runtime");
 var SWR_TREE_KEY = "library:tree";
 var SWR_QUOTA_KEY = "library:quota";
 var SWR_TRASH_KEY = "library:trash";
@@ -3266,41 +4612,115 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
   const confirm = useConfirm();
   const toast = useToast();
   const initialTree = peekSwrCache(SWR_TREE_KEY);
-  const [treeRoot, setTreeRoot] = (0, import_react8.useState)(() => initialTree?.root || null);
-  const [allFolders, setAllFolders] = (0, import_react8.useState)(
+  const [treeRoot, setTreeRoot] = (0, import_react10.useState)(() => initialTree?.root || null);
+  const [allFolders, setAllFolders] = (0, import_react10.useState)(
     () => Array.isArray(initialTree?.folders) ? initialTree.folders : []
   );
-  const [selectedFolder, setSelectedFolder] = (0, import_react8.useState)("");
-  const [viewMode, setViewMode] = (0, import_react8.useState)("files");
-  const [expandedFolders, setExpandedFolders] = (0, import_react8.useState)(() => /* @__PURE__ */ new Set());
-  const [trashItems, setTrashItems] = (0, import_react8.useState)(() => {
+  const [selectedFolder, setSelectedFolder] = (0, import_react10.useState)("");
+  const [viewMode, setViewMode] = (0, import_react10.useState)("files");
+  const [expandedFolders, setExpandedFolders] = (0, import_react10.useState)(() => /* @__PURE__ */ new Set());
+  const [trashItems, setTrashItems] = (0, import_react10.useState)(() => {
     const cachedTrash = peekSwrCache(SWR_TRASH_KEY);
     return Array.isArray(cachedTrash?.items) ? cachedTrash.items : [];
   });
-  const [trashLoading, setTrashLoading] = (0, import_react8.useState)(false);
-  const [quota, setQuota] = (0, import_react8.useState)(() => peekSwrCache(SWR_QUOTA_KEY) || null);
-  const [loading, setLoading] = (0, import_react8.useState)(() => !initialTree?.root);
-  const [loadErr, setLoadErr] = (0, import_react8.useState)(null);
-  const [tidying, setTidying] = (0, import_react8.useState)(false);
-  const [draggingOver, setDraggingOver] = (0, import_react8.useState)(false);
-  const [searchQ, setSearchQ] = (0, import_react8.useState)("");
-  const [searchHits, setSearchHits] = (0, import_react8.useState)(null);
-  const [mkdirModal, setMkdirModal] = (0, import_react8.useState)(null);
-  const [mkdirName, setMkdirName] = (0, import_react8.useState)("");
-  const [mkdirBusy, setMkdirBusy] = (0, import_react8.useState)(false);
-  const [renameTarget, setRenameTarget] = (0, import_react8.useState)(null);
-  const [renameTitle, setRenameTitle] = (0, import_react8.useState)("");
-  const [renameBusy, setRenameBusy] = (0, import_react8.useState)(false);
-  const [moveTarget, setMoveTarget] = (0, import_react8.useState)(null);
-  const [moveDestDir, setMoveDestDir] = (0, import_react8.useState)("");
-  const [moveBusy, setMoveBusy] = (0, import_react8.useState)(false);
-  const [previewDrawer, setPreviewDrawer] = (0, import_react8.useState)(null);
-  const uploadInputRef = (0, import_react8.useRef)(null);
-  const dragDepthRef = (0, import_react8.useRef)(0);
-  const treeSeqRef = (0, import_react8.useRef)(0);
-  const searchSeqRef = (0, import_react8.useRef)(0);
-  const searchTimerRef = (0, import_react8.useRef)(null);
-  const loadQuotaAndTrashSummary = (0, import_react8.useCallback)(async (force = false) => {
+  const [trashLoading, setTrashLoading] = (0, import_react10.useState)(false);
+  const [quota, setQuota] = (0, import_react10.useState)(() => peekSwrCache(SWR_QUOTA_KEY) || null);
+  const [loading, setLoading] = (0, import_react10.useState)(() => !initialTree?.root);
+  const [loadErr, setLoadErr] = (0, import_react10.useState)(null);
+  const [tidying, setTidying] = (0, import_react10.useState)(false);
+  const [draggingOver, setDraggingOver] = (0, import_react10.useState)(false);
+  const [searchQ, setSearchQ] = (0, import_react10.useState)("");
+  const [searchHits, setSearchHits] = (0, import_react10.useState)(null);
+  const [mkdirModal, setMkdirModal] = (0, import_react10.useState)(null);
+  const [mkdirName, setMkdirName] = (0, import_react10.useState)("");
+  const [mkdirBusy, setMkdirBusy] = (0, import_react10.useState)(false);
+  const [renameTarget, setRenameTarget] = (0, import_react10.useState)(null);
+  const [renameTitle, setRenameTitle] = (0, import_react10.useState)("");
+  const [renameBusy, setRenameBusy] = (0, import_react10.useState)(false);
+  const [moveTarget, setMoveTarget] = (0, import_react10.useState)(null);
+  const [moveDestDir, setMoveDestDir] = (0, import_react10.useState)("");
+  const [moveBusy, setMoveBusy] = (0, import_react10.useState)(false);
+  const [previewDrawer, setPreviewDrawer] = (0, import_react10.useState)(null);
+  const [sharesData, setSharesData] = (0, import_react10.useState)({ owned: [], shared_with_me: [] });
+  const [sharesLoading, setSharesLoading] = (0, import_react10.useState)(false);
+  const [shareModal, setShareModal] = (0, import_react10.useState)(null);
+  const [collabDrawer, setCollabDrawer] = (0, import_react10.useState)(null);
+  const [indexStatusMap, setIndexStatusMap] = (0, import_react10.useState)({});
+  const [indexingBusy, setIndexingBusy] = (0, import_react10.useState)(false);
+  const loadIndexStatus = (0, import_react10.useCallback)(async () => {
+    try {
+      const res = await platformFetch("/services/platform", "/api/library/index/status");
+      const m = {};
+      for (const it of res?.items || []) {
+        if (it && it.rel_path) m[it.rel_path] = it;
+      }
+      setIndexStatusMap(m);
+    } catch {
+    }
+  }, []);
+  const handleTriggerIndex = (0, import_react10.useCallback)(
+    async (targetRow = null) => {
+      if (indexingBusy) return;
+      setIndexingBusy(true);
+      try {
+        const body = targetRow ? { folder_path: targetRow.relPath, force: true } : { folder_path: selectedFolder || "", force: true };
+        const res = await platformFetch("/services/platform", "/api/library/index/trigger", {
+          method: "POST",
+          body
+        });
+        toast?.(
+          `索引更新完成：处理 ${res?.processed || 0} 篇（成功 ${res?.succeeded || 0}，失败 ${res?.failed || 0}）`,
+          (res?.failed || 0) > 0 ? "warn" : void 0
+        );
+        void loadIndexStatus();
+      } catch (err) {
+        toast?.(err?.message || "触发索引更新失败", "danger");
+      } finally {
+        setIndexingBusy(false);
+      }
+    },
+    [indexingBusy, selectedFolder, loadIndexStatus, toast]
+  );
+  const loadShares = (0, import_react10.useCallback)(async () => {
+    setSharesLoading(true);
+    try {
+      const res = await platformFetch("/services/platform", "/api/library/shares");
+      setSharesData({
+        owned: Array.isArray(res?.owned) ? res.owned : [],
+        shared_with_me: Array.isArray(res?.shared_with_me) ? res.shared_with_me : []
+      });
+    } catch {
+    } finally {
+      setSharesLoading(false);
+    }
+  }, []);
+  (0, import_react10.useEffect)(() => {
+    void loadShares();
+    void loadIndexStatus();
+  }, [loadShares, loadIndexStatus]);
+  const handleSelectSharedScope = (nextMode) => {
+    setViewMode(nextMode);
+    setSearchHits(null);
+    void loadShares();
+  };
+  const handleOpenShareCreate = (row) => {
+    if (!row) return;
+    setShareModal({
+      mode: "create",
+      target: {
+        kind: row.is_folder ? "folder" : "file",
+        relPath: row.relPath,
+        title: row.title || row.name,
+        downloadUrl: row.is_folder ? "" : libraryDownloadUrl(row.relPath)
+      }
+    });
+  };
+  const uploadInputRef = (0, import_react10.useRef)(null);
+  const dragDepthRef = (0, import_react10.useRef)(0);
+  const treeSeqRef = (0, import_react10.useRef)(0);
+  const searchSeqRef = (0, import_react10.useRef)(0);
+  const searchTimerRef = (0, import_react10.useRef)(null);
+  const loadQuotaAndTrashSummary = (0, import_react10.useCallback)(async (force = false) => {
     try {
       const [qData, tData] = await Promise.all([
         swrFetch(
@@ -3326,7 +4746,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
     } catch {
     }
   }, []);
-  const loadTree = (0, import_react8.useCallback)(
+  const loadTree = (0, import_react10.useCallback)(
     async (silent = false, forceNetwork = false) => {
       const seq = ++treeSeqRef.current;
       const hasWarm = Boolean(peekSwrCache(SWR_TREE_KEY)?.root);
@@ -3364,15 +4784,15 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
     },
     [loadQuotaAndTrashSummary]
   );
-  (0, import_react8.useEffect)(() => {
+  (0, import_react10.useEffect)(() => {
     void loadTree(false, false);
   }, [loadTree]);
-  (0, import_react8.useEffect)(() => {
+  (0, import_react10.useEffect)(() => {
     return () => {
       if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
     };
   }, []);
-  const ensureExpandedTo = (0, import_react8.useCallback)((folderRel) => {
+  const ensureExpandedTo = (0, import_react10.useCallback)((folderRel) => {
     if (!folderRel) return;
     const ancestors = ancestorPathsOf(folderRel);
     setExpandedFolders((prev) => {
@@ -3381,21 +4801,21 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
       return next;
     });
   }, []);
-  (0, import_react8.useEffect)(() => {
+  (0, import_react10.useEffect)(() => {
     if (!treeRoot || !selectedFolder) return;
     if (!findFolderNode(treeRoot, selectedFolder)) {
       setSelectedFolder("");
     }
   }, [treeRoot, selectedFolder]);
-  const activeFolderNode = (0, import_react8.useMemo)(() => {
+  const activeFolderNode = (0, import_react10.useMemo)(() => {
     if (!treeRoot) return null;
     return findFolderNode(treeRoot, selectedFolder) || treeRoot;
   }, [treeRoot, selectedFolder]);
-  const currentItems = (0, import_react8.useMemo)(
+  const currentItems = (0, import_react10.useMemo)(
     () => activeFolderNode && Array.isArray(activeFolderNode.children) ? activeFolderNode.children : [],
     [activeFolderNode]
   );
-  const breadcrumbs = (0, import_react8.useMemo)(() => {
+  const breadcrumbs = (0, import_react10.useMemo)(() => {
     if (!selectedFolder) return [];
     const parts = selectedFolder.split("/").filter(Boolean);
     return parts.map((seg, idx) => ({
@@ -3403,7 +4823,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
       relPath: parts.slice(0, idx + 1).join("/")
     }));
   }, [selectedFolder]);
-  const handleToggleExpand = (0, import_react8.useCallback)((folderRel, forceOpen) => {
+  const handleToggleExpand = (0, import_react10.useCallback)((folderRel, forceOpen) => {
     setExpandedFolders((prev) => {
       const next = new Set(prev);
       const shouldOpen = typeof forceOpen === "boolean" ? forceOpen : !next.has(folderRel);
@@ -3412,7 +4832,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
       return next;
     });
   }, []);
-  const handleSelectFolder = (0, import_react8.useCallback)(
+  const handleSelectFolder = (0, import_react10.useCallback)(
     (folderRel) => {
       setViewMode("files");
       setSearchQ("");
@@ -3422,7 +4842,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
     },
     [ensureExpandedTo]
   );
-  const handleSelectTrashView = (0, import_react8.useCallback)(async () => {
+  const handleSelectTrashView = (0, import_react10.useCallback)(async () => {
     setViewMode("trash");
     setSearchQ("");
     setSearchHits(null);
@@ -3446,7 +4866,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
       setTrashLoading(false);
     }
   }, [toast]);
-  const executeSearch = (0, import_react8.useCallback)(
+  const executeSearch = (0, import_react10.useCallback)(
     async (rawQuery) => {
       const q = String(rawQuery || "").trim();
       const seq = ++searchSeqRef.current;
@@ -3489,7 +4909,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
     setSearchQ("");
     setSearchHits(null);
   };
-  const openInPageDrawer = (0, import_react8.useCallback)((fileOrRel, { readOnly = false } = {}) => {
+  const openInPageDrawer = (0, import_react10.useCallback)((fileOrRel, { readOnly = false } = {}) => {
     const rel = typeof fileOrRel === "string" ? fileOrRel : fileOrRel && (fileOrRel.relPath || fileOrRel.rel_path || fileOrRel.id) || "";
     const cleanRel = String(rel || "").replace(/\\/g, "/").replace(/^\/+/, "").trim();
     if (!cleanRel) return false;
@@ -3503,7 +4923,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
     });
     return true;
   }, []);
-  const handleOpenNativeSidebar = (0, import_react8.useCallback)(
+  const handleOpenNativeSidebar = (0, import_react10.useCallback)(
     async (fileOrRel, options = {}) => {
       const readOnly = Boolean(options.readOnly);
       if (openInPageDrawer(fileOrRel, { readOnly })) return;
@@ -3518,7 +4938,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
     },
     [openInPageDrawer, onOpenNativePreview]
   );
-  const handleConvertLegacyRow = (0, import_react8.useCallback)(
+  const handleConvertLegacyRow = (0, import_react10.useCallback)(
     async (fileRow) => {
       if (!fileRow || !fileRow.relPath) return;
       try {
@@ -3538,7 +4958,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
     },
     [loadTree, handleOpenNativeSidebar, toast]
   );
-  const handlePreviewOfd = (0, import_react8.useCallback)(
+  const handlePreviewOfd = (0, import_react10.useCallback)(
     async (fileOrRel) => {
       if (openInPageDrawer(fileOrRel, { readOnly: true })) return;
       const rel = typeof fileOrRel === "string" ? fileOrRel : fileOrRel && (fileOrRel.relPath || fileOrRel.rel_path || fileOrRel.id) || "";
@@ -3563,7 +4983,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
     }
     void handleOpenNativeSidebar(row, { readOnly: false });
   };
-  const attachScopeOnFreshSession = (0, import_react8.useCallback)(
+  const attachScopeOnFreshSession = (0, import_react10.useCallback)(
     async (citation) => {
       let sessionId = "";
       if (typeof window !== "undefined" && typeof window.__dshStartPresetSession === "function") {
@@ -3587,7 +5007,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
     },
     [toast]
   );
-  const handleCiteScope = (0, import_react8.useCallback)(
+  const handleCiteScope = (0, import_react10.useCallback)(
     (folderRel = "") => {
       const cleanFolder = String(folderRel || "").trim();
       if (!cleanFolder && typeof window !== "undefined" && typeof window.__dshLibraryPickModal === "function") {
@@ -3612,14 +5032,14 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
     },
     [attachScopeOnFreshSession]
   );
-  const handleCiteFolderRow = (0, import_react8.useCallback)(
+  const handleCiteFolderRow = (0, import_react10.useCallback)(
     (folderRow) => {
       if (!folderRow || !folderRow.relPath) return;
       handleCiteScope(folderRow.relPath);
     },
     [handleCiteScope]
   );
-  const handleCiteFile = (0, import_react8.useCallback)(
+  const handleCiteFile = (0, import_react10.useCallback)(
     (fileRow) => {
       if (!fileRow) return;
       const rel = fileRow.relPath || fileRow.rel_path || fileRow.id;
@@ -3649,7 +5069,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
     },
     [layout, toast]
   );
-  const handleDraftWithFile = (0, import_react8.useCallback)(
+  const handleDraftWithFile = (0, import_react10.useCallback)(
     (fileRow) => {
       if (!fileRow) return;
       const rel = fileRow.relPath || fileRow.rel_path || fileRow.id;
@@ -3703,7 +5123,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
       setMkdirBusy(false);
     }
   };
-  const handleUploadFiles = (0, import_react8.useCallback)(
+  const handleUploadFiles = (0, import_react10.useCallback)(
     async (fileList) => {
       const arr = Array.from(fileList || []);
       if (!arr.length) return;
@@ -3850,7 +5270,7 @@ ${previewLines}${more}` : "",
     setMoveDestDir(item.parentPath || "");
     setMoveTarget(item);
   };
-  const validMoveDestinations = (0, import_react8.useMemo)(() => {
+  const validMoveDestinations = (0, import_react10.useMemo)(() => {
     const opts = [{ relPath: "", label: "根目录（全部资料）", depth: 0 }];
     for (const f of allFolders) {
       if (moveTarget && moveTarget.is_folder) {
@@ -4012,7 +5432,7 @@ ${previewLines}${more}` : "",
     }
   };
   const effectiveUploadFolderLabel = selectedFolder || "个人上传与笔记";
-  const currentFolderItem = (0, import_react8.useMemo)(() => {
+  const currentFolderItem = (0, import_react10.useMemo)(() => {
     if (!selectedFolder) return null;
     const found = findFolderNode(treeRoot, selectedFolder);
     const slashIdx = selectedFolder.lastIndexOf("/");
@@ -4026,27 +5446,32 @@ ${previewLines}${more}` : "",
       is_folder: true
     };
   }, [treeRoot, selectedFolder]);
-  return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "q-lib-shell", "data-testid": "dsh-library-page", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+  return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "q-lib-shell", "data-testid": "dsh-library-page", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
       FolderTreeNav,
       {
         rootNode: treeRoot,
         loading,
         selectedPath: selectedFolder,
+        viewMode,
         trashActive: viewMode === "trash",
         trashCount: trashItems.length,
+        sharedOwnedCount: (sharesData.owned || []).length,
+        sharedReceivedCount: (sharesData.shared_with_me || []).length,
         quota,
         expandedSet: expandedFolders,
         onToggleExpand: handleToggleExpand,
         onSelectFolder: handleSelectFolder,
+        onSelectSharedScope: handleSelectSharedScope,
         onSelectTrash: handleSelectTrashView,
         onNewSubfolder: (parentRel) => openMkdirModal(parentRel),
+        onShareFolder: handleOpenShareCreate,
         onRenameFolder: openRenameModal,
         onMoveFolder: openMoveModal,
         onDeleteFolder: handleDeleteItem
       }
     ),
-    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
       "input",
       {
         ref: uploadInputRef,
@@ -4056,7 +5481,7 @@ ${previewLines}${more}` : "",
         onChange: handleUploadInput
       }
     ),
-    /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
+    /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(
       "section",
       {
         className: "q-lib-main",
@@ -4065,14 +5490,14 @@ ${previewLines}${more}` : "",
         onDragLeave,
         onDrop,
         children: [
-          draggingOver ? /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "q-lib-drop-overlay", "data-testid": "library-drop-overlay", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: "upload", size: 18 }),
-            /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { children: `松开鼠标即可上传文件至「${effectiveUploadFolderLabel}」` })
+          draggingOver ? /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "q-lib-drop-overlay", "data-testid": "library-drop-overlay", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Icon, { name: "upload", size: 18 }),
+            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { children: `松开鼠标即可上传文件至「${effectiveUploadFolderLabel}」` })
           ] }) : null,
-          /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("header", { className: "q-lib-topbar", children: [
-            viewMode === "trash" ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("nav", { className: "q-lib-crumbs", "aria-label": "回收站视图", "data-testid": "library-trash-header", children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-lib-crumb-btn is-current", children: trashNavLabel }) }) : /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", minWidth: 0 }, children: [
-              /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("nav", { className: "q-lib-crumbs", "aria-label": "当前目录路径", "data-testid": "library-breadcrumbs", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("header", { className: "q-lib-topbar", children: [
+            viewMode === "trash" ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("nav", { className: "q-lib-crumbs", "aria-label": "回收站视图", "data-testid": "library-trash-header", children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "q-lib-crumb-btn is-current", children: trashNavLabel }) }) : viewMode === "shared-owned" || viewMode === "shared-received" ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("nav", { className: "q-lib-crumbs", "aria-label": "共享协同视图", "data-testid": "library-shared-header", children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "q-lib-crumb-btn is-current", children: viewMode === "shared-owned" ? "共享协同 · 我共享的" : "共享协同 · 与我共享" }) }) : /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", minWidth: 0 }, children: [
+              /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("nav", { className: "q-lib-crumbs", "aria-label": "当前目录路径", "data-testid": "library-breadcrumbs", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                   "button",
                   {
                     type: "button",
@@ -4083,9 +5508,9 @@ ${previewLines}${more}` : "",
                 ),
                 breadcrumbs.map((crumb, idx) => {
                   const isLast = idx === breadcrumbs.length - 1;
-                  return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(import_react8.default.Fragment, { children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-sep", children: "/" }),
-                    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+                  return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(import_react10.default.Fragment, { children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "q-sep", children: "/" }),
+                    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                       "button",
                       {
                         type: "button",
@@ -4097,12 +5522,12 @@ ${previewLines}${more}` : "",
                   ] }, crumb.relPath);
                 })
               ] }),
-              currentFolderItem ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+              currentFolderItem ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                 DropdownMenu,
                 {
                   label: `当前目录操作 ${currentFolderItem.title}`,
                   testId: "library-current-folder-more",
-                  trigger: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Button, { size: "sm", variant: "ghost", children: "当前目录 ⋯" }),
+                  trigger: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Button, { size: "sm", variant: "ghost", children: "当前目录 ⋯" }),
                   items: [
                     {
                       key: "rename",
@@ -4128,8 +5553,8 @@ ${previewLines}${more}` : "",
                 }
               ) : null
             ] }),
-            viewMode === "trash" ? /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
-              /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+            viewMode === "trash" ? /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
+              /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                 Button,
                 {
                   size: "sm",
@@ -4139,7 +5564,7 @@ ${previewLines}${more}` : "",
                   children: "刷新"
                 }
               ),
-              /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+              /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                 Button,
                 {
                   size: "sm",
@@ -4151,8 +5576,18 @@ ${previewLines}${more}` : "",
                   children: "清空回收站"
                 }
               )
-            ] }) : /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
-              /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("form", { onSubmit: handleRunSearch, style: { display: "flex", gap: 6, alignItems: "center" }, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+            ] }) : viewMode === "shared-owned" || viewMode === "shared-received" ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+              Button,
+              {
+                size: "sm",
+                variant: "secondary",
+                icon: "refresh",
+                busy: sharesLoading,
+                onClick: () => void loadShares(),
+                children: "刷新共享列表"
+              }
+            ) }) : /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
+              /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("form", { onSubmit: handleRunSearch, style: { display: "flex", gap: 6, alignItems: "center" }, children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                 SearchInput,
                 {
                   value: searchQ,
@@ -4162,7 +5597,7 @@ ${previewLines}${more}` : "",
                   "data-testid": "library-search-input"
                 }
               ) }),
-              /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+              /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                 Button,
                 {
                   size: "sm",
@@ -4173,7 +5608,7 @@ ${previewLines}${more}` : "",
                   children: selectedFolder ? "基于本目录提问" : "基于全库提问"
                 }
               ),
-              /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+              /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                 Button,
                 {
                   size: "sm",
@@ -4184,7 +5619,7 @@ ${previewLines}${more}` : "",
                   children: "新建文件夹"
                 }
               ),
-              /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+              /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                 Button,
                 {
                   size: "sm",
@@ -4195,7 +5630,20 @@ ${previewLines}${more}` : "",
                   children: "上传文件"
                 }
               ),
-              /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+              /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+                Button,
+                {
+                  size: "sm",
+                  variant: "ghost",
+                  icon: "refresh",
+                  busy: indexingBusy,
+                  "data-testid": "lib-index-trigger-btn",
+                  title: "立即更新当前目录文档的 L1/L0 摘要与语义索引",
+                  onClick: () => void handleTriggerIndex(null),
+                  children: "立即更新索引"
+                }
+              ),
+              /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                 Button,
                 {
                   size: "sm",
@@ -4210,9 +5658,9 @@ ${previewLines}${more}` : "",
               )
             ] })
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("div", { className: "q-lib-content", children: viewMode === "trash" ? /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(import_jsx_runtime6.Fragment, { children: [
-            /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(InlineNotice, { tone: "brand", title: "防误删保护已开启", children: "移入回收站的文件与文件夹自删除起保留 7 天，期间点击「原位恢复」即可无冲突还原至原目录（若原路径已有同名新文件将自动编号保留双份）。" }),
-            /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "q-lib-content", children: viewMode === "trash" ? /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(import_jsx_runtime8.Fragment, { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(InlineNotice, { tone: "brand", title: "防误删保护已开启", children: "移入回收站的文件与文件夹自删除起保留 7 天，期间点击「原位恢复」即可无冲突还原至原目录（若原路径已有同名新文件将自动编号保留双份）。" }),
+            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
               DataTable,
               {
                 rowKey: "id",
@@ -4228,9 +5676,9 @@ ${previewLines}${more}` : "",
                     title: "原名称",
                     render: (row) => {
                       const badge = extBadgeText(row);
-                      return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 10, minWidth: 0 }, children: [
-                        row.is_folder ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: "folder", size: 16, style: { color: "var(--q-brand)", flexShrink: 0 } }) : /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-ext-badge", "data-ext": badge, children: badge }),
-                        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+                      return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 10, minWidth: 0 }, children: [
+                        row.is_folder ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Icon, { name: "folder", size: 16, style: { color: "var(--q-brand)", flexShrink: 0 } }) : /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "q-ext-badge", "data-ext": badge, children: badge }),
+                        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                           "span",
                           {
                             style: {
@@ -4244,7 +5692,7 @@ ${previewLines}${more}` : "",
                             children: row.origName
                           }
                         ),
-                        row.is_folder ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Tag, { children: "文件夹" }) : null
+                        row.is_folder ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Tag, { children: "文件夹" }) : null
                       ] });
                     }
                   },
@@ -4254,7 +5702,7 @@ ${previewLines}${more}` : "",
                     priority: "2",
                     width: "220px",
                     maxWidth: "220px",
-                    render: (row) => /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+                    render: (row) => /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                       "span",
                       {
                         className: "q-muted q-nowrap",
@@ -4276,7 +5724,7 @@ ${previewLines}${more}` : "",
                     align: "right",
                     priority: "3",
                     width: "112px",
-                    render: (row) => /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-subtle q-nowrap", children: formatBytes(row.size_bytes) })
+                    render: (row) => /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "q-subtle q-nowrap", children: formatBytes(row.size_bytes) })
                   },
                   {
                     key: "deletedAt",
@@ -4284,7 +5732,7 @@ ${previewLines}${more}` : "",
                     className: "q-nowrap",
                     priority: "2",
                     width: "152px",
-                    render: (row) => /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-subtle q-nowrap", children: fmtTime(row.deletedAt) })
+                    render: (row) => /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "q-subtle q-nowrap", children: fmtTime(row.deletedAt) })
                   },
                   {
                     key: "actions",
@@ -4293,8 +5741,8 @@ ${previewLines}${more}` : "",
                     minWidth: "172px",
                     isActions: true,
                     alwaysShowActions: true,
-                    render: (row) => /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "q-actions", children: [
-                      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+                    render: (row) => /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "q-actions", children: [
+                      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                         Button,
                         {
                           size: "sm",
@@ -4304,7 +5752,7 @@ ${previewLines}${more}` : "",
                           children: "原位恢复"
                         }
                       ),
-                      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+                      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                         Button,
                         {
                           size: "sm",
@@ -4319,7 +5767,18 @@ ${previewLines}${more}` : "",
                 ]
               }
             )
-          ] }) : searchHits !== null ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+          ] }) : viewMode === "shared-owned" || viewMode === "shared-received" ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+            SharedPanel,
+            {
+              scope: viewMode === "shared-owned" ? "owned" : "shared_with_me",
+              sharesData,
+              loading: sharesLoading,
+              onReloadShares: loadShares,
+              onEditShareAcl: (share) => setShareModal({ mode: "edit", target: share }),
+              onOpenCollab: (item) => setCollabDrawer(item),
+              onSavedToPersonal: () => void loadTree(true, true)
+            }
+          ) : searchHits !== null ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
             SearchResults,
             {
               query: searchQ,
@@ -4328,7 +5787,7 @@ ${previewLines}${more}` : "",
               onCiteHit: handleCiteFile,
               onClear: handleClearSearch
             }
-          ) : /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+          ) : /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
             DocTable,
             {
               items: currentItems,
@@ -4342,11 +5801,14 @@ ${previewLines}${more}` : "",
               onConvertLegacyFile: handleConvertLegacyRow,
               onPreviewOfd: handlePreviewOfd,
               onNewSubfolder: (parentRel) => openMkdirModal(parentRel),
+              onShareItem: handleOpenShareCreate,
+              onTriggerIndex: (row) => void handleTriggerIndex(row),
+              indexStatusMap,
               onMoveItem: openMoveModal,
               onRenameItem: openRenameModal,
               onDeleteItem: handleDeleteItem,
-              emptyAction: /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { style: { display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }, children: [
-                /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+              emptyAction: /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }, children: [
+                /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                   Button,
                   {
                     variant: "primary",
@@ -4355,7 +5817,7 @@ ${previewLines}${more}` : "",
                     children: "上传本地文件"
                   }
                 ),
-                /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+                /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                   Button,
                   {
                     variant: "secondary",
@@ -4370,7 +5832,7 @@ ${previewLines}${more}` : "",
         ]
       }
     ),
-    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
       Modal,
       {
         open: Boolean(mkdirModal),
@@ -4378,9 +5840,9 @@ ${previewLines}${more}` : "",
         title: "新建文件夹",
         onClose: () => setMkdirModal(null),
         testId: "library-mkdir-modal",
-        footer: /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(import_jsx_runtime6.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Button, { variant: "ghost", onClick: () => setMkdirModal(null), children: "取消" }),
-          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+        footer: /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(import_jsx_runtime8.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Button, { variant: "ghost", onClick: () => setMkdirModal(null), children: "取消" }),
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
             Button,
             {
               variant: "primary",
@@ -4391,13 +5853,13 @@ ${previewLines}${more}` : "",
             }
           )
         ] }),
-        children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("form", { onSubmit: handleConfirmMkdir, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+        children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("form", { onSubmit: handleConfirmMkdir, children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
           Field,
           {
             label: "文件夹名称",
             required: true,
             hint: `所在上级位置：${mkdirModal && mkdirModal.parentPath || "根目录"}（支持输入「父目录/子目录」一次创建多级）`,
-            children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+            children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
               Input,
               {
                 autoFocus: true,
@@ -4411,7 +5873,7 @@ ${previewLines}${more}` : "",
         ) })
       }
     ),
-    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
       Modal,
       {
         open: Boolean(renameTarget),
@@ -4419,9 +5881,9 @@ ${previewLines}${more}` : "",
         title: renameTarget && renameTarget.is_folder ? "重命名文件夹" : "重命名文件",
         onClose: () => setRenameTarget(null),
         testId: "library-rename-modal",
-        footer: /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(import_jsx_runtime6.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Button, { variant: "ghost", onClick: () => setRenameTarget(null), children: "取消" }),
-          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+        footer: /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(import_jsx_runtime8.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Button, { variant: "ghost", onClick: () => setRenameTarget(null), children: "取消" }),
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
             Button,
             {
               variant: "primary",
@@ -4432,13 +5894,13 @@ ${previewLines}${more}` : "",
             }
           )
         ] }),
-        children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("form", { onSubmit: handleConfirmRename, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+        children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("form", { onSubmit: handleConfirmRename, children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
           Field,
           {
             label: "新名称",
             required: true,
             hint: renameTarget && !renameTarget.is_folder ? "若省略后缀名，将自动保留原文件扩展名" : void 0,
-            children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+            children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
               Input,
               {
                 autoFocus: true,
@@ -4451,7 +5913,7 @@ ${previewLines}${more}` : "",
         ) })
       }
     ),
-    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
       Modal,
       {
         open: Boolean(moveTarget),
@@ -4459,9 +5921,9 @@ ${previewLines}${more}` : "",
         title: moveTarget ? `移动「${moveTarget.title}」` : "移动位置",
         onClose: () => setMoveTarget(null),
         testId: "library-move-modal",
-        footer: /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(import_jsx_runtime6.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Button, { variant: "ghost", onClick: () => setMoveTarget(null), children: "取消" }),
-          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+        footer: /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(import_jsx_runtime8.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Button, { variant: "ghost", onClick: () => setMoveTarget(null), children: "取消" }),
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
             Button,
             {
               variant: "primary",
@@ -4472,9 +5934,9 @@ ${previewLines}${more}` : "",
             }
           )
         ] }),
-        children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("div", { style: { display: "flex", flexDirection: "column", gap: 6, maxHeight: 320, overflowY: "auto" }, children: validMoveDestinations.map((opt) => {
+        children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { style: { display: "flex", flexDirection: "column", gap: 6, maxHeight: 320, overflowY: "auto" }, children: validMoveDestinations.map((opt) => {
           const active = moveDestDir === opt.relPath;
-          return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
+          return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(
             "button",
             {
               type: "button",
@@ -4496,8 +5958,8 @@ ${previewLines}${more}` : "",
                 cursor: "pointer"
               },
               children: [
-                /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: opt.relPath ? "folder" : "layers", size: 15 }),
-                /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }, children: opt.label })
+                /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Icon, { name: opt.relPath ? "folder" : "layers", size: 15 }),
+                /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }, children: opt.label })
               ]
             },
             opt.relPath || "__root__"
@@ -4505,7 +5967,85 @@ ${previewLines}${more}` : "",
         }) })
       }
     ),
-    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+      ShareDialog,
+      {
+        open: Boolean(shareModal),
+        mode: shareModal?.mode || "create",
+        target: shareModal?.target || null,
+        onClose: () => setShareModal(null),
+        onSaved: (createdShare) => {
+          void loadShares();
+          toast?.(
+            shareModal?.mode === "edit" ? "已更新共享成员与权限" : `已发起共享「${createdShare?.title || shareModal?.target?.title || ""}」`
+          );
+          if (shareModal?.mode === "create") {
+            setViewMode("shared-owned");
+          }
+        }
+      }
+    ),
+    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+      Drawer,
+      {
+        open: Boolean(collabDrawer),
+        size: "xl",
+        bodyFlush: true,
+        eyebrow: "共享协同 · 实时多人编辑",
+        title: collabDrawer ? collabDrawer.title : "协同文档",
+        onClose: () => setCollabDrawer(null),
+        testId: "library-collab-drawer",
+        tools: collabDrawer ? /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(import_jsx_runtime8.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+            Button,
+            {
+              size: "sm",
+              variant: "secondary",
+              onClick: async () => {
+                try {
+                  const res = await platformFetch(
+                    "/services/platform",
+                    `/api/open/v1/collab/docs/${encodeURIComponent(collabDrawer.collabId)}/save-to-library`,
+                    { method: "POST", body: { filename: collabDrawer.title } }
+                  );
+                  toast?.(`已另存副本至个人资料库：${res?.rel_path || collabDrawer.title}`);
+                  void loadTree(true, true);
+                } catch (err) {
+                  toast?.(err?.message || "另存个人资料库失败", "danger");
+                }
+              },
+              children: "另存到我的资料库"
+            }
+          ),
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+            Button,
+            {
+              size: "sm",
+              variant: "secondary",
+              icon: "download",
+              onClick: () => {
+                window.open(
+                  `/services/platform/api/open/v1/collab/docs/${encodeURIComponent(collabDrawer.collabId)}/export`,
+                  "_blank",
+                  "noopener"
+                );
+              },
+              children: "导出原件"
+            }
+          )
+        ] }) : null,
+        children: collabDrawer ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+          DocumentSurface,
+          {
+            collabId: collabDrawer.collabId,
+            title: collabDrawer.title,
+            readOnly: Boolean(collabDrawer.readOnly),
+            testId: "library-collab-surface"
+          }
+        ) : null
+      }
+    ),
+    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
       Drawer,
       {
         open: Boolean(previewDrawer),
@@ -4515,8 +6055,8 @@ ${previewLines}${more}` : "",
         title: previewDrawer ? previewDrawer.title : "在线文档",
         onClose: () => setPreviewDrawer(null),
         testId: "library-document-drawer",
-        tools: previewDrawer ? /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(import_jsx_runtime6.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+        tools: previewDrawer ? /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(import_jsx_runtime8.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
             Button,
             {
               size: "sm",
@@ -4534,7 +6074,7 @@ ${previewLines}${more}` : "",
               children: "引用提问"
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
             Button,
             {
               size: "sm",
@@ -4547,7 +6087,7 @@ ${previewLines}${more}` : "",
             }
           )
         ] }) : null,
-        children: previewDrawer ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+        children: previewDrawer ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
           DocumentSurface,
           {
             path: previewDrawer.relPath,
@@ -4568,7 +6108,7 @@ ${previewLines}${more}` : "",
   ] });
 }
 function LibraryPage(props) {
-  return /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(QinghengRoot, { style: { height: "100%" }, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(LibraryPageInner, { ...props }) });
+  return /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(QinghengRoot, { style: { height: "100%" }, children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(LibraryPageInner, { ...props }) });
 }
 
 // deploy/instance/plugins/dsh-web-library/src/picker/LibraryPickerModal.js
@@ -4690,6 +6230,16 @@ function installGlobalPickerModal() {
     folderChips.style.cssText = "display:flex;flex-wrap:wrap;gap:6px;max-height:92px;overflow-y:auto;";
     folderWrap.appendChild(folderLabel);
     folderWrap.appendChild(folderChips);
+    const pubWrap = document.createElement("div");
+    pubWrap.style.cssText = "display:none;flex-direction:column;gap:6px;";
+    const pubLabel = document.createElement("div");
+    pubLabel.className = "q-subtle";
+    pubLabel.style.fontWeight = "600";
+    pubLabel.textContent = "公司公共知识库（可多选，零搬迁直连制度规范检索）：";
+    const pubChips = document.createElement("div");
+    pubChips.style.cssText = "display:flex;flex-wrap:wrap;gap:6px;max-height:92px;overflow-y:auto;";
+    pubWrap.appendChild(pubLabel);
+    pubWrap.appendChild(pubChips);
     const fileLabel = document.createElement("div");
     fileLabel.className = "q-subtle";
     fileLabel.style.fontWeight = "600";
@@ -4835,6 +6385,43 @@ function installGlobalPickerModal() {
       } catch {
       }
     };
+    const loadPublicSpaces = async () => {
+      try {
+        const data = await platformFetch("/services/platform", "/api/library/public-spaces");
+        const spaces = Array.isArray(data && data.spaces) ? data.spaces : [];
+        if (!spaces.length) return;
+        const paintPubChips = () => {
+          pubChips.replaceChildren();
+          for (const sp of spaces) {
+            const key = `__public_kb__:${sp.space_id}`;
+            const active = selectedMap.has(key);
+            const chip = document.createElement("button");
+            chip.type = "button";
+            chip.setAttribute("data-testid", `library-pick-pubkb-${sp.space_id}`);
+            chip.style.cssText = active ? "display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:var(--q-r-pill);border:1px solid var(--q-brand);background:var(--q-brand-subtle);color:var(--q-brand-text,var(--q-brand));font-family:var(--q-font-sans);font-size:12.5px;font-weight:600;cursor:pointer;" : "display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:var(--q-r-pill);border:1px solid var(--q-line-strong);background:var(--q-surface-1);color:var(--q-text-1);font-family:var(--q-font-sans);font-size:12.5px;font-weight:500;cursor:pointer;";
+            chip.textContent = `${active ? "已选 · " : ""}${sp.name}${sp.doc_num ? ` (${sp.doc_num})` : ""}`;
+            chip.onclick = () => {
+              if (selectedMap.has(key)) {
+                selectedMap.delete(key);
+              } else {
+                selectedMap.set(key, {
+                  id: key,
+                  scope: "public_kb",
+                  spaceId: sp.space_id,
+                  title: `公司公共知识库：${sp.name}`
+                });
+              }
+              syncFooter();
+              paintPubChips();
+            };
+            pubChips.appendChild(chip);
+          }
+        };
+        paintPubChips();
+        pubWrap.style.display = "flex";
+      } catch {
+      }
+    };
     const queryDocs = async (q) => {
       const seq = ++querySeq;
       try {
@@ -4863,6 +6450,7 @@ function installGlobalPickerModal() {
     };
     body.appendChild(allLibBtn);
     body.appendChild(folderWrap);
+    body.appendChild(pubWrap);
     body.appendChild(fileLabel);
     body.appendChild(searchInput);
     body.appendChild(listEl);
@@ -4875,14 +6463,15 @@ function installGlobalPickerModal() {
     document.body.appendChild(root);
     setTimeout(() => searchInput.focus(), 30);
     void loadFolders();
+    void loadPublicSpaces();
     void queryDocs("");
   };
 }
 
 // deploy/instance/plugins/dsh-web-library/src/client.jsx
-var import_jsx_runtime7 = require("react/jsx-runtime");
+var import_jsx_runtime9 = require("react/jsx-runtime");
 function LibraryNavIcon() {
-  return /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { style: { display: "inline-flex" }, children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Icon, { name: "book", size: 16 }) });
+  return /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { style: { display: "inline-flex" }, children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Icon, { name: "book", size: 16 }) });
 }
 var NARROW_SPLIT_VIEWPORT_MAX_W = 1366;
 function findLeftSidebarContext() {

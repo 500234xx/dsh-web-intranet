@@ -36,7 +36,7 @@ usage() {
   data      01-data        (platform-db 业务与组织审计主库)
   mirrors   02-mirrors     (pypi + verdaccio 三合一离线软件与插件源)
   llm       03-llm-gateway (litellm-db + model-gateway 唯一模型路由网关)
-  core      04-core        (hub + platform + egress-proxy + mock-isc 核心控制面)
+  core      04-core        (hub + platform + univer-collab + egress-proxy + mock-isc 核心控制面)
   worker    05-worker      (instance-image 实例镜像构建 + market-sync 能力发布)
 
 版本平滑数据迁移命令:

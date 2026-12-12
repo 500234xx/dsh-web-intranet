@@ -1,0 +1,8 @@
+# Tasks: Platform Univer Collab (Plan B1) & In-Place Library Sharing
+
+- [x] 1. **数据库迁移与迁移工具同步**：编写 `deploy/platform/alembic/versions/0034_platform_collab_and_library_shares.py`（含完整 `upgrade`/`downgrade`），同步更新 `deploy/migration-tool.py` `CORE_TABLES` / `INFRA_LOGICAL_VOLUMES` 与 `tools/verify.py` 表计数断言。
+- [x] 2. **开源 `.docx`/`.xlsx` 协同编解码器与平台协同内核**：新增 `deploy/platform/app/collab_codec.py` 与 `deploy/platform/app/collab.py`（实现 `CollabStore`、`LibraryShareStore`、`/api/open/v1/collab/*` 全套接口、`/api/library/shares/*` 原地共享与共享文件夹文件管理接口，以及 `/services/platform/collab/view/{collab_id}` HTTP + WebSocket 鉴权反代与实名头注入），在 `deploy/platform/app/main.py` 与 `foundation.py` 注册路由与审计动作。
+- [x] 3. **轻量开源多人实时协同引擎 `deploy/univer-collab/`（Plan B1）**：构建 Node 22 + `ws` + `Yjs` + 开源 `@univerjs/*` 协同服务与离线静态画布（支持 `.docx`/`.xlsx` 实时多人同步、实名彩色光标与在线人数 `postMessage` 广播、只读/锁定服务端强拦截），接入 `deploy/stacks/04-core/compose.yml`、`deploy/docker-compose.yml`、`deploy/.env.example`、`deploy/build-offline.sh`、`deploy/build-offline.ps1` 与 `.github/workflows/offline-packages.yml`。
+- [x] 4. **升级 `@dsh-web/ui` `<DocumentSurface />` 与 `dsh-web-library` 原地共享协同**：在 `deploy/instance/ui-kit/src/document.jsx` 增加 `collabId` 与 `onCollabPresence` 并升级版本号；在 `deploy/instance/plugins/dsh-web-library/` 实现「我的资料 / 共享协同（我共享的、与我共享）」、人+部门展开授权、共享文件夹上传/新建/协同编辑、收回共享与另存个人目录；重新编译 `ui-kit` 与内置插件产物。
+- [x] 5. **单元测试、PG16 迁移与真实浏览器双账号并发协同验收**：编写 `tests/unit/test_platform_collab_and_sharing.py`（覆盖 ACL/锁定/`app_isolated` 隔离/导出校验头/快照回滚/另存资料库/共享文件夹上传编辑与收回隔离/codec 表格往返），运行 `python tools/verify.py pg` 验证 PG16 升降级，启动 `univer-collab` + `platform` 完成真实双账号/5 账号浏览器并发编辑同一 `.docx` 验收并检查实时同步与彩色光标。
+- [x] 6. **门禁与收尾审查**：运行 `python tools/verify.py fast --strict`（含 R1–R8 与 `openspec validate --all --strict`）与 `audit_chains.py`，完成五维代码洁净度审查并声明未验证边界。

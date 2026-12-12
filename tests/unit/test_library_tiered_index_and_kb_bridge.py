@@ -1,0 +1,478 @@
+"""资料库三层树状索引（L0/L1/L2）、夜间分治摘要、sgcc-bdc v1.7.3 知识底座适配层与升级版 MCP 检索单测。"""
+
+from __future__ import annotations
+
+import importlib
+import json
+
+from fastapi.testclient import TestClient
+import httpx
+import pytest
+from sqlalchemy import text
+
+
+class _MockKbHttpTransport:
+    """拦截 httpx.Client 请求，精确记录并校验发往 sgcc-bdc v1.7.3 的每一笔报文。"""
+
+    def __init__(self) -> None:
+        self.calls: list[dict] = []
+        self.fail_next = False
+        self.kb_chunks_to_return: list[dict] = []
+        self.public_chunks_to_return: list[dict] = []
+        self.rag_chunks_to_return: list[dict] = []
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        body = None
+        if request.content:
+            body = json.loads(request.content.decode("utf-8"))
+        self.calls.append(
+            {
+                "method": request.method,
+                "path": request.url.path,
+                "params": dict(request.url.params),
+                "auth": request.headers.get("authorization", ""),
+                "body": body,
+            }
+        )
+        if self.fail_next:
+            self.fail_next = False
+            return httpx.Response(503, json={"code": 503, "msg": "upstream unavailable"})
+
+        if request.url.path.endswith("/doHttpService"):
+            if request.url.params.get("interface_name") == "spacePage":
+                return httpx.Response(
+                    200,
+                    json={
+                        "code": 200,
+                        "data": [
+                            {
+                                "ID": "pub_sp_rules",
+                                "NAME": "国网规章制度库",
+                                "DOC_NUM": "501",
+                                "KNOWLEDGE_BASE_NUM": "2",
+                                "SPACE_SYNOPSIS": "公司现行核心规章制度",
+                                "ONLINE_STATUS": 1,
+                            },
+                            {
+                                "ID": "pub_sp_sec",
+                                "NAME": "涉密合规专库",
+                                "DOC_NUM": "42",
+                                "KNOWLEDGE_BASE_NUM": "1",
+                                "SPACE_SYNOPSIS": "仅授权人员可见",
+                                "ONLINE_STATUS": 1,
+                            },
+                        ],
+                    },
+                )
+        iface = (body or {}).get("interface_name")
+        if iface == "getRagList":
+            return httpx.Response(
+                200,
+                json={
+                    "code": 200,
+                    "data": [{"ID": "rag_rules_01", "NAME": "制度精准问答策略", "DESCRIPTION": "含重排"}],
+                },
+            )
+        if iface == "batchUpdateChunks":
+            return httpx.Response(200, json={"code": 200, "data": True})
+        if iface == "chunksBatchDelete":
+            return httpx.Response(200, json={"code": 200, "knowledge_base_id": body.get("knowledge_base_id")})
+        if iface == "chunksQuery":
+            if body.get("knowledge_space_id_list") or body.get("knowledge_space_id"):
+                return httpx.Response(200, json={"code": 200, "data": {"chunks": self.public_chunks_to_return}})
+            return httpx.Response(200, json={"code": 200, "data": {"chunks": self.kb_chunks_to_return}})
+        if iface == "ragRecall":
+            return httpx.Response(200, json={"code": 200, "chunks": self.rag_chunks_to_return})
+        if iface == "EmbeddingChunk":
+            docs = (body or {}).get("documents") or []
+            return httpx.Response(200, json={"code": 200, "data": [[0.1, 0.2, 0.3] for _ in docs]})
+        if iface == "RerankChunk":
+            docs = (body or {}).get("documents") or []
+            return httpx.Response(
+                200,
+                json={"code": 200, "data": [{"index": i, "score": 0.9 - i * 0.1} for i in range(len(docs))]},
+            )
+        return httpx.Response(404, json={"code": 404, "msg": "unknown interface"})
+
+
+def test_sectionizer_complete_tables_and_hierarchy():
+    from app.library_indexer import extract_sections_and_chunks
+
+    md = (
+        "# 第一章 总体原则\n"
+        "坚持安全第一、预防为主。\n\n"
+        "## 1.2 巡检考核表\n"
+        "| 指标项 | 目标值 | 责任部门 |\n"
+        "| --- | --- | --- |\n"
+        "| 光缆可用率 | 99.99% | 运检部 |\n"
+        "| 倒换时延 | <4ms | 通信班 |\n\n"
+        "## 1.3 应急处置\n"
+        "发现异常 15 分钟内上报调度值班室。\n"
+    )
+    outline, chunks = extract_sections_and_chunks(md, max_chars=260)
+    assert len(outline) == 3
+    assert outline[0]["section_id"] == "sec_1"
+    assert outline[1]["section_path"] == "第一章 总体原则 > 1.2 巡检考核表"
+    assert outline[2]["section_path"] == "第一章 总体原则 > 1.3 应急处置"
+
+    # 校验完整表格块不被拦腰拆散，且字符切片可精准还原对应章节
+    table_chunks = [c for c in chunks if "光缆可用率" in c["chunk_text"]]
+    assert len(table_chunks) == 1
+    assert "倒换时延" in table_chunks[0]["chunk_text"]
+    sec2 = outline[1]
+    sliced = md[sec2["start_char"] : sec2["end_char"]]
+    assert "1.2 巡检考核表" in sliced and "通信班" in sliced
+
+
+def test_sgcc_kb_client_empty_delete_guard_and_protocol(monkeypatch):
+    from app.kb_bridge import SgccKbClient
+
+    mock = _MockKbHttpTransport()
+    orig_client = httpx.Client
+
+    def _patched_client(*args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(mock.handler)
+        kwargs.pop("trust_env", None)
+        return orig_client(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, "Client", _patched_client)
+    cli = SgccKbClient("http://kb.intranet.local:8099", "perm-bearer-tok", knowledge_base_id="sgcc_dsh_kb_01")
+
+    # 1. 安全硬防线：空 document_ids 与空 ids 必须在发包前抛异常，绝不向远端发 HTTP 请求！
+    with pytest.raises(ValueError, match="严防清空整个知识库"):
+        cli.delete_chunks(document_ids=[], ids=[])
+    with pytest.raises(ValueError, match="严防清空整个知识库"):
+        cli.delete_chunks()
+    assert len(mock.calls) == 0
+
+    # 2. 合法删除携带列表型 document_ids + Bearer Token
+    cli.delete_chunks(document_ids=["pdoc-123"])
+    assert len(mock.calls) == 1
+    assert mock.calls[-1]["auth"] == "Bearer perm-bearer-tok"
+    assert mock.calls[-1]["path"] == "/api/sgcc-bdc/service"
+    assert mock.calls[-1]["body"]["interface_name"] == "chunksBatchDelete"
+    assert mock.calls[-1]["body"]["document_ids"] == ["pdoc-123"]
+
+    # 3. 2.1.5 chunksQuery：强制 bool_return_document_info=False、document_ids 逗号拼接、rerank_flag=True
+    mock.kb_chunks_to_return = [
+        {
+            "ID": "pdoc-123_0",
+            "knowledge_base_id": "sgcc_dsh_kb_01",
+            "document_id": "pdoc-123",
+            "chunk_index": 0,
+            "text": "迎峰度冬主干光缆双路由核查",
+            "page_num": [3],
+            "NAME": "迎峰度冬方案.docx",
+            "score": 0.88,
+            "section_path": "第二章 > 2.1 巡检",
+            "ARG3": "sec_2",
+        }
+    ]
+    hits = cli.chunks_query("双路由", document_ids=["pdoc-123", "pdoc-456"], recall_num=6, rerank_score=0.4)
+    q_call = mock.calls[-1]
+    assert q_call["body"]["interface_name"] == "chunksQuery"
+    assert q_call["body"]["bool_return_document_info"] is False
+    assert q_call["body"]["rerank_flag"] is True
+    assert q_call["body"]["rerank_score"] == 0.4
+    assert q_call["body"]["document_ids"] == "pdoc-123,pdoc-456"
+    assert len(hits) == 1 and hits[0]["page_label"] == "第 3 页"
+
+    # 4. 2.3.1 spacePage 必须走 GET /api/sgcc-bdc/doHttpService
+    spaces = cli.list_spaces()
+    sp_call = mock.calls[-1]
+    assert sp_call["method"] == "GET"
+    assert sp_call["path"] == "/api/sgcc-bdc/doHttpService"
+    assert sp_call["params"]["interface_name"] == "spacePage"
+    assert len(spaces) == 2
+
+    # 5. 2.2.7 / 2.2.8 向量与重排转发
+    vecs = cli.embedding_chunks("emb_m1", ["测试文本"])
+    assert len(vecs) == 1
+    ranked = cli.rerank_chunks("rr_m1", "测试", ["文本A", "文本B"])
+    assert len(ranked) == 2
+
+
+@pytest.fixture()
+def kb_platform_env(tmp_path, monkeypatch):
+    db_file = tmp_path / "kb_tiered.db"
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db_file}")
+    monkeypatch.setenv("DSH_COLLAB_DATA_DIR", str(tmp_path / "collab"))
+    monkeypatch.setenv("DSH_SHARED_LIBRARY_DIR", str(tmp_path / "shared"))
+    monkeypatch.setenv("DSH_UNIVER_COLLAB_URL", "http://127.0.0.1:19998")
+    monkeypatch.setenv("DSH_DEFAULT_ACCESS_MODE", "all")
+    monkeypatch.setenv("DSH_IDP", "isc")
+    monkeypatch.setenv("DSH_ISC_BASE", "http://mock-isc:9100")
+    monkeypatch.setenv("DSH_ISC_PUBLIC_BASE", "http://127.0.0.1:9100")
+    monkeypatch.setenv("JUPYTERHUB_API_URL", "http://127.0.0.1:18081/hub/api")
+    monkeypatch.setenv("JUPYTERHUB_API_TOKEN", "hub-tok")
+    monkeypatch.setenv("DSH_PUBLIC_ORIGIN", "https://dsh.test.local")
+    monkeypatch.setenv("DSH_PLATFORM_API_TOKEN", "pf-master-kb-001")
+    monkeypatch.setenv("DSH_PLATFORM_SECRET", "platform-signing-secret-32bytes!!")
+    monkeypatch.setenv("LITELLM_MASTER_KEY", "sk-litellm-test")
+
+    import app.main as main_mod
+
+    importlib.reload(main_mod)
+    with main_mod.engine.begin() as conn:
+        conn.execute(
+            text(
+                "CREATE TABLE IF NOT EXISTS isc_users (user_id TEXT PRIMARY KEY,"
+                " login_name TEXT, real_name TEXT, user_status TEXT,"
+                " bizorg_id TEXT, position_name TEXT,"
+                " position_code TEXT DEFAULT '', duty TEXT DEFAULT '',"
+                " employ_no TEXT DEFAULT '', base_org_id TEXT DEFAULT '',"
+                " email TEXT DEFAULT '', mobile TEXT DEFAULT '', job TEXT DEFAULT '',"
+                " is_deleted INTEGER DEFAULT 0, update_date TEXT DEFAULT '', raw TEXT)"
+            )
+        )
+        conn.execute(
+            text(
+                "CREATE TABLE IF NOT EXISTS isc_bizorgs (bizorg_id TEXT PRIMARY KEY,"
+                " bizorg_name TEXT, parent_bizorg_id TEXT, bizorg_type TEXT,"
+                " bizorg_code TEXT DEFAULT '', short_name TEXT DEFAULT '',"
+                " bizorg_catlog TEXT DEFAULT '', sort_no TEXT DEFAULT '',"
+                " base_org_code TEXT DEFAULT '', bizorg_desc TEXT DEFAULT '',"
+                " is_deleted INTEGER DEFAULT 0, update_date TEXT DEFAULT '', raw TEXT)"
+            )
+        )
+        conn.execute(
+            text(
+                "CREATE TABLE IF NOT EXISTS isc_user_orgs (user_id TEXT, bizorg_id TEXT,"
+                " is_primary INTEGER DEFAULT 0, update_date TEXT DEFAULT '',"
+                " PRIMARY KEY (user_id, bizorg_id))"
+            )
+        )
+
+    from app.foundation import IscSyncStore, RoleStore
+
+    IscSyncStore(main_mod.engine).apply(
+        "syncUser",
+        [
+            {"USER_ID": "u_adm", "LOGIN_NAME": "admin", "REAL_NAME": "管理员", "USER_STATUS": "1", "BIZORG_ID": ""},
+            {"USER_ID": "u_a", "LOGIN_NAME": "alice", "REAL_NAME": "张爱丽", "USER_STATUS": "1", "BIZORG_ID": ""},
+            {"USER_ID": "u_b", "LOGIN_NAME": "bob", "REAL_NAME": "李伯文", "USER_STATUS": "1", "BIZORG_ID": ""},
+        ],
+    )
+    main_mod.service_store.ensure()
+    main_mod.audit_store.ensure()
+    main_mod.library_store.ensure()
+    main_mod.collab_store.ensure()
+    main_mod.share_store.ensure()
+    main_mod.automation_key_store.ensure()
+    main_mod._seed_internal_roles()
+    RoleStore(main_mod.engine).grant("admin", "platform-admin")
+
+    def _hdr(username: str) -> dict[str, str]:
+        return {"Cookie": f"{main_mod.SESSION_COOKIE}={main_mod.signer.dumps({'u': username})}"}
+
+    return {"mod": main_mod, "client": TestClient(main_mod.app), "hdr": _hdr}
+
+
+def test_tiered_index_dedupe_long_doc_fail_loud_and_mcp_workflow(kb_platform_env, monkeypatch):
+    from app.library import handle_library_mcp_call
+
+    mod = kb_platform_env["mod"]
+    tc: TestClient = kb_platform_env["client"]
+    hdr = kb_platform_env["hdr"]
+    lib = mod.library_store
+    audit = mod.audit_store
+
+    # 1. 白天同步两篇文档（含 1 篇超长三章文档 > 6000 字），0 大模型耗时立即可搜并进入 structural_ready
+    long_chapter_tail = "重要末尾指标：变电站蓄电池组年度核容放电率不低于 85%。"
+    long_doc_body = (
+        "# 第一章 运维总体要求\n"
+        + ("常规运维巡检规范描述。" * 300)
+        + "\n\n# 第二章 通信保障\n"
+        + ("通信光缆双路由监控要求。" * 300)
+        + "\n\n# 第三章 电源核容\n"
+        + long_chapter_tail
+    )
+    assert len(long_doc_body) > 6000
+
+    res_sync = lib.sync_personal_items(
+        "alice",
+        [
+            {
+                "rel_path": "电力运维/变电站运维规程.md",
+                "title": "变电站运维规程.md",
+                "content_text": long_doc_body,
+            }
+        ],
+    )
+    assert res_sync["synced"] == 1
+    st_before = lib.get_user_index_status("alice")
+    assert len(st_before) == 1
+    assert st_before[0]["index_status"] == "structural_ready"
+
+    # 无知识底座时，hybrid_search 自动平滑降级为本地 FTS
+    local_res = lib.hybrid_search("alice", "蓄电池组 85%")
+    assert local_res["mode"] == "local_fts_fallback"
+    assert len(local_res["hits"]) >= 1
+    assert "85%" in local_res["hits"][0]["snippet"]
+    target_doc_id = local_res["hits"][0]["doc_id"]
+    target_sec_id = local_res["hits"][0]["section_id"]
+
+    # 按章精准深读 library_read_section（不倒灌前两章）
+    sec_mcp = handle_library_mcp_call(
+        lib, audit, "alice", "library_read_section", {"doc_id": target_doc_id, "section_id": target_sec_id}
+    )
+    assert not sec_mcp["isError"]
+    sec_payload = json.loads(sec_mcp["content"][0]["text"])
+    assert "85%" in sec_payload["section_content"]
+    assert "第一章 运维总体要求" not in sec_payload["section_content"]
+    # bob 无权读取 alice 的章节
+    assert handle_library_mcp_call(
+        lib, audit, "bob", "library_read_section", {"doc_id": target_doc_id, "section_id": target_sec_id}
+    )["isError"]
+
+    # 2. Fail-Loud：大模型报错时必须标红 index_status='failed'，严禁写假摘要
+    def _failing_llm(prompt: str, tier: str) -> str:
+        raise RuntimeError("模型节点 503 过载")
+
+    lib.night_scheduler.set_llm_call_fn(_failing_llm)
+    scan_fail = lib.night_scheduler.run_incremental_scan(space_ids=["personal:alice"])
+    assert scan_fail["failed"] == 1
+    st_fail = lib.get_user_index_status("alice")
+    assert st_fail[0]["index_status"] == "failed"
+    assert "503" in st_fail[0]["index_error"]
+    assert st_fail[0]["has_summary"] is False
+
+    # 3. 恢复正常大模型：验证超长文档分治摘要（不丢第三章）+ 自底向上 L0 导览 + content_hash 去重跳过
+    llm_calls: list[str] = []
+
+    def _ok_llm(prompt: str, tier: str) -> str:
+        llm_calls.append(prompt)
+        if "文件夹「" in prompt:
+            return json.dumps(
+                {"summary": "本目录沉淀变电站运维与电源核容核心规程。", "keywords": ["变电站", "核容", "运维"]},
+                ensure_ascii=False,
+            )
+        if "概括该章节" in prompt:
+            return json.dumps({"brief": "章节核心指标与巡检核容要点"}, ensure_ascii=False)
+        return json.dumps(
+            {
+                "summary": "涵盖变电站运维、双路由通信与蓄电池组 85% 核容放电核心指标。",
+                "keywords": ["变电站", "蓄电池", "核容"],
+                "section_briefs": {"sec_3": "规定蓄电池组年度核容放电率不低于 85%"},
+            },
+            ensure_ascii=False,
+        )
+
+    lib.night_scheduler.set_llm_call_fn(_ok_llm)
+    scan_ok = tc.post(
+        "/services/platform/api/library/index/trigger",
+        headers=hdr("alice"),
+        json={"folder_path": "电力运维", "force": True},
+    )
+    assert scan_ok.status_code == 200
+    assert scan_ok.json()["succeeded"] == 1
+    assert scan_ok.json()["folders_updated"] >= 1
+    # 确认分治调用覆盖了最后一段（没有粗暴截断）
+    assert any("85%" in p for p in llm_calls)
+
+    # 再次非强制扫描：content_hash 未变，跳过 0 次 LLM 调用！
+    calls_before = len(llm_calls)
+    scan_skip = lib.night_scheduler.run_incremental_scan(space_ids=["personal:alice"], force=False)
+    assert scan_skip["processed"] == 0
+    assert len(llm_calls) == calls_before
+
+    # 4. 管理员在 /ops 配置公司知识底座 + 公共知识空间（pub_sp_rules 全员，pub_sp_sec 仅 alice），校验 Token 脱敏与保留
+    mock_kb = _MockKbHttpTransport()
+    orig_client = httpx.Client
+
+    def _patched_client(*args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(mock_kb.handler)
+        kwargs.pop("trust_env", None)
+        return orig_client(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, "Client", _patched_client)
+
+    r_put = tc.put(
+        "/services/platform/api/admin/collab-kb/settings",
+        headers=hdr("admin"),
+        json={
+            "kb_enabled": True,
+            "kb_base_url": "http://kb.intranet.local:8099",
+            "kb_bearer_token": "super-secret-kb-token-999",
+            "kb_knowledge_base_id": "sgcc_dsh_kb_01",
+            "kb_rerank_score": 0.4,
+            "index_night_window": "02:00-05:30",
+            "kb_public_spaces": [
+                {"space_id": "pub_sp_rules", "name": "国网规章制度库", "rag_id": "rag_rules_01", "access_mode": "all"},
+                {
+                    "space_id": "pub_sp_sec",
+                    "name": "涉密合规专库",
+                    "access_mode": "assigned",
+                    "allowed_users": ["alice"],
+                },
+            ],
+        },
+    )
+    assert r_put.status_code == 200, r_put.text
+    assert r_put.json()["settings"]["kb_bearer_token"] == "******"
+
+    # 普通员工不可改管理配置（403）
+    assert tc.put("/services/platform/api/admin/collab-kb/settings", headers=hdr("alice"), json={}).status_code == 403
+
+    # 连通性测试与在线空间拉取
+    r_test = tc.post("/services/platform/api/admin/collab-kb/test", headers=hdr("admin"), json={})
+    assert r_test.status_code == 200 and r_test.json()["ok"] is True
+    assert r_test.json()["space_count"] == 2
+
+    # 公共知识空间权限隔离：alice 可见 2 个，bob 仅见 1 个
+    assert len(tc.get("/services/platform/api/library/public-spaces", headers=hdr("alice")).json()["spaces"]) == 2
+    assert [s["space_id"] for s in tc.get("/services/platform/api/library/public-spaces", headers=hdr("bob")).json()["spaces"]] == ["pub_sp_rules"]
+
+    # 5. 共享资料库与 MCP 实时 ACL 联动 + 公司知识底座混排 + 公共空间 RAG 召回
+    r_sh = tc.post(
+        "/services/platform/api/library/shares",
+        headers=hdr("alice"),
+        json={"kind": "folder", "source_rel_path": "联调共享", "title": "联调共享", "acl": [{"username": "bob", "role": "editor"}]},
+    )
+    share_id = r_sh.json()["share"]["share_id"]
+    r_up = tc.post(
+        f"/services/platform/api/library/shares/{share_id}/files",
+        headers=hdr("alice"),
+        files={"file": ("通信规范.md", "# 规范\n双电源冗余切换规范要求。".encode("utf-8"), "text/markdown")},
+    )
+    assert r_up.status_code == 200
+
+    # bob 经 library_browse_index 看到共享目录 + 公共空间
+    b_mcp = handle_library_mcp_call(lib, audit, "bob", "library_browse_index", {})
+    assert not b_mcp["isError"]
+    b_data = json.loads(b_mcp["content"][0]["text"])
+    assert any(d["title"] == "通信规范.md" and d["scope"] == "shared" for d in b_data["documents"])
+    assert [s["space_id"] for s in b_data["public_knowledge_spaces"]] == ["pub_sp_rules"]
+
+    # 模拟上游知识底座故意混入一条 alice 私有文档 pdoc-secret -> 本地 ACL 必须将其过滤掉！
+    mock_kb.kb_chunks_to_return = [
+        {"ID": "leak_0", "document_id": target_doc_id, "text": "越权泄露内容", "score": 0.99},
+    ]
+    mock_kb.rag_chunks_to_return = [
+        {"ID": "pub_0", "document_id": "sgcc_doc_1", "text": "国网公司退库物资审批流程", "NAME": "物资管理办法.pdf", "page_num": [11], "score": 0.92}
+    ]
+    h_mcp = handle_library_mcp_call(
+        lib,
+        audit,
+        "bob",
+        "library_hybrid_search",
+        {"query": "双电源 退库物资", "public_space_ids": ["pub_sp_rules", "pub_sp_sec"]},
+    )
+    assert not h_mcp["isError"]
+    h_data = json.loads(h_mcp["content"][0]["text"])
+    assert h_data["mode"] == "sgcc_kb_hybrid"
+    assert all(hit["doc_id"] != target_doc_id for hit in h_data["hits"])  # 严防越权泄露！
+    assert any("双电源冗余切换" in hit["snippet"] for hit in h_data["hits"])
+    assert len(h_data["public_hits"]) == 1
+    assert "第 11 页" in h_data["public_hits"][0]["citation"]
+    # bob 无权查 pub_sp_sec，确认从未发过针对 pub_sp_sec 的请求
+    assert not any(
+        "pub_sp_sec" in json.dumps(c.get("body") or {}, ensure_ascii=False) for c in mock_kb.calls
+    )
+
+    # alice 取消共享 -> bob 立即搜不到共享文档，且已调用 chunksBatchDelete 清理远端切片
+    r_del = tc.delete(f"/services/platform/api/library/shares/{share_id}", headers=hdr("alice"))
+    assert r_del.status_code == 200
+    assert any((c.get("body") or {}).get("interface_name") == "chunksBatchDelete" for c in mock_kb.calls)
+    after_hits = lib.search_chunks("bob", "双电源冗余切换")
+    assert after_hits == []

@@ -1,0 +1,20 @@
+{
+  "name": "@dsh-web/univer-collab",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "DSH Platform open-source Plan B1 multi-user real-time collaborative document engine (Apache-2.0 @univerjs/core + MIT Yjs + ws, zero license expiry, zero seat cap)",
+  "license": "Apache-2.0",
+  "scripts": {
+    "build": "node build-client.mjs",
+    "start": "node server.mjs"
+  },
+  "dependencies": {
+    "@univerjs/core": "^0.5.5",
+    "ws": "^8.18.0",
+    "yjs": "^13.6.20"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}

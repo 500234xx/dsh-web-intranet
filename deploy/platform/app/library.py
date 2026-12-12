@@ -13,6 +13,7 @@ import hashlib
 import html as _html
 import io
 import json
+import logging
 import os
 import re
 import threading
@@ -23,6 +24,23 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import inspect, text
 
 from app.foundation import now_iso
+from app.kb_bridge import (
+    SgccKbClient,
+    get_enabled_public_spaces_for_user,
+    load_collab_kb_settings,
+    rrf_fuse_hits,
+    save_collab_kb_settings,
+)
+from app.library_indexer import (
+    LibraryNightScheduler,
+    compute_content_hash,
+    delete_docs_from_sgcc_kb,
+    extract_sections_and_chunks,
+    folder_path_of,
+    sync_doc_chunks_to_sgcc_kb,
+)
+
+logger = logging.getLogger("dsh.platform.library")
 
 _MD_IMAGE_RE = re.compile(r"!\[[^\]]*\]\([^)]+\)")
 _BASE64_DATA_URI_RE = re.compile(r"data:[a-zA-Z0-9.+/-]+;base64,[A-Za-z0-9+/=\s]+")
@@ -394,14 +412,52 @@ def _extract_snippet(text_val: str, terms: list[str], max_len: int = 220) -> str
 
 
 class LibraryStore:
-    """纯个人资料库检索索引存储（严格按 space_id='personal:<username>' 隔离）。"""
+    """个人与受控共享资料库三层索引与双模检索存储（personal:<username> + shared:<share_id>）。"""
 
-    def __init__(self, engine, *, doc_service_resolver=None):
+    def __init__(
+        self,
+        engine,
+        *,
+        doc_service_resolver=None,
+        shared_spaces_resolver=None,
+        night_scheduler: LibraryNightScheduler | None = None,
+    ):
         self.engine = engine
         self._ensured = False
         self._doc_service_resolver = doc_service_resolver
+        self._shared_spaces_resolver = shared_spaces_resolver
+        self.night_scheduler = night_scheduler or LibraryNightScheduler(engine)
         self._b64_hashes: dict[tuple[str, str], str] = {}
         self._b64_hashes_lock = threading.Lock()
+
+    def set_shared_spaces_resolver(self, resolver) -> None:
+        self._shared_spaces_resolver = resolver
+
+    def _accessible_spaces(self, username: str, scope: str = "all") -> tuple[list[str], dict[str, dict]]:
+        """返回调用者实时有权访问的 space_id 列表及元信息（个人 + 实时校验的共享空间）。"""
+        sc = str(scope or "all").strip().lower()
+        personal_sid = personal_space_id(username)
+        space_meta: dict[str, dict] = {}
+        space_ids: list[str] = []
+        if sc in ("all", "personal"):
+            space_ids.append(personal_sid)
+            space_meta[personal_sid] = {"scope": "personal", "title": "我的资料", "role": "owner"}
+        if sc in ("all", "shared") and callable(self._shared_spaces_resolver):
+            try:
+                for sh in self._shared_spaces_resolver(username) or []:
+                    sid = str(sh.get("space_id") or "").strip()
+                    if sid and sid not in space_meta:
+                        space_ids.append(sid)
+                        space_meta[sid] = {
+                            "scope": "shared",
+                            "share_id": sh.get("share_id", ""),
+                            "title": sh.get("title", ""),
+                            "role": sh.get("role", "viewer"),
+                            "owner_username": sh.get("owner_username", ""),
+                        }
+            except Exception:
+                pass
+        return space_ids, space_meta
 
     def _resolve_doc_service_config(self) -> tuple[list[str], str]:
         if callable(self._doc_service_resolver):
@@ -448,7 +504,42 @@ class LibraryStore:
                     " space_id TEXT NOT NULL,"
                     " chunk_index INTEGER NOT NULL DEFAULT 0,"
                     " heading TEXT NOT NULL DEFAULT '',"
-                    " chunk_text TEXT NOT NULL DEFAULT '')"
+                    " chunk_text TEXT NOT NULL DEFAULT '',"
+                    " section_id TEXT NOT NULL DEFAULT '',"
+                    " section_path TEXT NOT NULL DEFAULT '',"
+                    " start_char INTEGER NOT NULL DEFAULT 0,"
+                    " end_char INTEGER NOT NULL DEFAULT 0)"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE TABLE IF NOT EXISTS library_folder_index ("
+                    " space_id TEXT NOT NULL,"
+                    " folder_path TEXT NOT NULL,"
+                    " doc_count INTEGER NOT NULL DEFAULT 0,"
+                    " summary TEXT NOT NULL DEFAULT '',"
+                    " keywords_json TEXT NOT NULL DEFAULT '[]',"
+                    " source_hash TEXT NOT NULL DEFAULT '',"
+                    " updated_at TEXT NOT NULL DEFAULT '',"
+                    " PRIMARY KEY (space_id, folder_path))"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE TABLE IF NOT EXISTS library_doc_index ("
+                    " doc_id TEXT PRIMARY KEY,"
+                    " space_id TEXT NOT NULL DEFAULT '',"
+                    " rel_path TEXT NOT NULL DEFAULT '',"
+                    " folder_path TEXT NOT NULL DEFAULT '',"
+                    " content_hash TEXT NOT NULL DEFAULT '',"
+                    " index_status TEXT NOT NULL DEFAULT 'pending',"
+                    " index_error TEXT NOT NULL DEFAULT '',"
+                    " summary TEXT NOT NULL DEFAULT '',"
+                    " keywords_json TEXT NOT NULL DEFAULT '[]',"
+                    " outline_json TEXT NOT NULL DEFAULT '[]',"
+                    " kb_synced_hash TEXT NOT NULL DEFAULT '',"
+                    " indexed_at TEXT NOT NULL DEFAULT '',"
+                    " updated_at TEXT NOT NULL DEFAULT '')"
                 )
             )
             conn.execute(
@@ -515,28 +606,126 @@ class LibraryStore:
                 conn.execute(
                     text("ALTER TABLE library_doc_chunks ADD COLUMN chunk_text TEXT NOT NULL DEFAULT ''")
                 )
+        chunk_cols = {c["name"] for c in inspect(self.engine).get_columns("library_doc_chunks")}
+        for col_name, col_ddl in (
+            ("section_id", "TEXT NOT NULL DEFAULT ''"),
+            ("section_path", "TEXT NOT NULL DEFAULT ''"),
+            ("start_char", "INTEGER NOT NULL DEFAULT 0"),
+            ("end_char", "INTEGER NOT NULL DEFAULT 0"),
+        ):
+            if col_name not in chunk_cols:
+                with self.engine.begin() as conn:
+                    conn.execute(text(f"ALTER TABLE library_doc_chunks ADD COLUMN {col_name} {col_ddl}"))
         self._ensured = True
 
-    def _reindex_doc_conn(self, conn, doc_id: str, space_id: str, content_text: str) -> None:
+    def _reindex_doc_conn(
+        self,
+        conn,
+        doc_id: str,
+        space_id: str,
+        rel_path: str,
+        content_text: str,
+        *,
+        now_ts: str,
+    ) -> tuple[list[dict], list[dict], str]:
         conn.execute(
             text("DELETE FROM library_doc_chunks WHERE doc_id = :did AND space_id = :sid"),
             {"did": doc_id, "sid": space_id},
         )
-        chunks = split_into_chunks(content_text)
-        for idx, (heading, ctext) in enumerate(chunks):
+        outline, chunks = extract_sections_and_chunks(content_text)
+        for ch in chunks:
             conn.execute(
                 text(
                     "INSERT INTO library_doc_chunks"
-                    " (doc_id, space_id, chunk_index, heading, chunk_text)"
-                    " VALUES (:did, :sid, :idx, :hd, :txt)"
+                    " (doc_id, space_id, chunk_index, heading, chunk_text,"
+                    "  section_id, section_path, start_char, end_char)"
+                    " VALUES (:did, :sid, :idx, :hd, :txt, :secid, :secp, :sc, :ec)"
                 ),
                 {
                     "did": doc_id,
                     "sid": space_id,
-                    "idx": idx,
-                    "hd": heading[:160],
-                    "txt": ctext,
+                    "idx": ch["chunk_index"],
+                    "hd": ch["heading"][:160],
+                    "txt": ch["chunk_text"],
+                    "secid": ch["section_id"],
+                    "secp": ch["section_path"],
+                    "sc": ch["start_char"],
+                    "ec": ch["end_char"],
                 },
+            )
+        c_hash = compute_content_hash(content_text)
+        fp = folder_path_of(rel_path)
+        prev_idx = conn.execute(
+            text("SELECT content_hash, index_status FROM library_doc_index WHERE doc_id = :did"),
+            {"did": doc_id},
+        ).first()
+        outline_str = json.dumps(outline, ensure_ascii=False)
+        if prev_idx is not None and str(prev_idx.content_hash or "") == c_hash and str(prev_idx.index_status or "") == "ready":
+            conn.execute(
+                text(
+                    "UPDATE library_doc_index"
+                    " SET space_id = :sid, rel_path = :rp, folder_path = :fp, updated_at = :ts"
+                    " WHERE doc_id = :did"
+                ),
+                {"sid": space_id, "rp": rel_path, "fp": fp, "ts": now_ts, "did": doc_id},
+            )
+        else:
+            conn.execute(
+                text(
+                    "INSERT INTO library_doc_index ("
+                    " doc_id, space_id, rel_path, folder_path, content_hash, index_status,"
+                    " index_error, summary, keywords_json, outline_json, kb_synced_hash, indexed_at, updated_at"
+                    ") VALUES ("
+                    " :did, :sid, :rp, :fp, :ch, 'structural_ready', '', '', '[]', :out, '', '', :ts"
+                    ") ON CONFLICT (doc_id) DO UPDATE SET"
+                    " space_id = EXCLUDED.space_id,"
+                    " rel_path = EXCLUDED.rel_path,"
+                    " folder_path = EXCLUDED.folder_path,"
+                    " content_hash = EXCLUDED.content_hash,"
+                    " index_status = 'structural_ready',"
+                    " index_error = '',"
+                    " outline_json = EXCLUDED.outline_json,"
+                    " updated_at = EXCLUDED.updated_at"
+                ),
+                {"did": doc_id, "sid": space_id, "rp": rel_path, "fp": fp, "ch": c_hash, "out": outline_str, "ts": now_ts},
+            )
+        return outline, chunks, c_hash
+
+    def _refresh_folder_counts_conn(self, conn, space_id: str, now_ts: str) -> None:
+        rows = conn.execute(
+            text(
+                "SELECT rel_path, title FROM library_docs"
+                " WHERE space_id = :sid AND COALESCE(is_folder, 0) = 0 AND COALESCE(is_deleted, 0) = 0"
+            ),
+            {"sid": space_id},
+        ).fetchall()
+        counts: dict[str, int] = {}
+        for r in rows:
+            fp = folder_path_of(r.rel_path or r.title or "")
+            counts[fp] = counts.get(fp, 0) + 1
+            if fp:
+                counts[""] = counts.get("", 0) + 1
+        existing_fps = {
+            str(r.folder_path or "")
+            for r in conn.execute(
+                text("SELECT folder_path FROM library_folder_index WHERE space_id = :sid"),
+                {"sid": space_id},
+            ).fetchall()
+        }
+        for fp, cnt in counts.items():
+            conn.execute(
+                text(
+                    "INSERT INTO library_folder_index (space_id, folder_path, doc_count, updated_at)"
+                    " VALUES (:sid, :fp, :cnt, :ts)"
+                    " ON CONFLICT (space_id, folder_path) DO UPDATE SET"
+                    " doc_count = EXCLUDED.doc_count, updated_at = EXCLUDED.updated_at"
+                ),
+                {"sid": space_id, "fp": fp, "cnt": cnt, "ts": now_ts},
+            )
+        for stale_fp in existing_fps - set(counts.keys()):
+            conn.execute(
+                text("DELETE FROM library_folder_index WHERE space_id = :sid AND folder_path = :fp"),
+                {"sid": space_id, "fp": stale_fp},
             )
 
     def sync_personal_items(
@@ -546,14 +735,33 @@ class LibraryStore:
         *,
         prune_missing: bool = False,
     ) -> dict:
-        """批量幂等同步本人工作空间文件元数据与分块全文至 personal:<username>。"""
+        """批量幂等同步本人工作空间文件元数据与三层索引至 personal:<username>。"""
+        return self.sync_space_items(
+            personal_space_id(username),
+            items,
+            actor=username,
+            prune_missing=prune_missing,
+        )
+
+    def sync_space_items(
+        self,
+        space_id: str,
+        items: list[dict],
+        *,
+        actor: str = "",
+        prune_missing: bool = False,
+    ) -> dict:
+        """个人空间（personal:<user>）与共享空间（shared:<share_id>）同源同步流水线。"""
         self.ensure()
-        sid = personal_space_id(username)
+        sid = str(space_id or "").strip()
+        if not sid:
+            raise ValueError("space_id required")
         if not isinstance(items, list):
             raise ValueError("items 必须为数组")
         if len(items) > 5000:
             raise ValueError("单次同步文件数量超出上限（5000）")
 
+        actor_name = str(actor or (sid.split(":", 1)[1] if ":" in sid else sid))
         now = now_iso()
         existing_map: dict[str, dict] = {}
         with self.engine.connect() as conn:
@@ -579,7 +787,11 @@ class LibraryStore:
             if not isinstance(raw_item, dict):
                 raise ValueError("items 元素必须为对象")
             rel_path = normalize_personal_rel_path(str(raw_item.get("rel_path") or ""))
-            doc_id = personal_doc_id(username, rel_path)
+            if sid.startswith("personal:"):
+                doc_id = personal_doc_id(sid.split(":", 1)[1], rel_path)
+            else:
+                digest = hashlib.sha256(f"{sid}:{rel_path}".encode("utf-8")).hexdigest()[:24]
+                doc_id = f"sdoc-{digest}"
             if doc_id in seen_ids:
                 deduped_items = [pair for pair in deduped_items if pair[0] != doc_id]
             seen_ids.add(doc_id)
@@ -677,6 +889,8 @@ class LibraryStore:
             )
 
         pruned = 0
+        pruned_doc_ids: list[str] = []
+        kb_push_jobs: list[dict] = []
         with self.engine.begin() as conn:
             for row in changed_rows:
                 conn.execute(
@@ -708,20 +922,50 @@ class LibraryStore:
                         "mime": row["mime_type"],
                         "sz": row["size_bytes"],
                         "txt": row["content_text"],
-                        "u": username,
+                        "u": actor_name,
                         "cat": now,
                         "uat": row["updated_at"],
                     },
                 )
-                self._reindex_doc_conn(conn, row["doc_id"], sid, row["content_text"])
+                _, chunks, c_hash = self._reindex_doc_conn(
+                    conn,
+                    row["doc_id"],
+                    sid,
+                    row["rel_path"],
+                    row["content_text"],
+                    now_ts=now,
+                )
+                kb_push_jobs.append(
+                    {
+                        "doc_id": row["doc_id"],
+                        "space_id": sid,
+                        "rel_path": row["rel_path"],
+                        "folder_path": folder_path_of(row["rel_path"]),
+                        "title": row["title"],
+                        "ext": row["ext"],
+                        "content_hash": c_hash,
+                        "chunks": chunks,
+                    }
+                )
 
             if prune_missing:
                 if seen_ids:
                     id_list = sorted(seen_ids)
                     ph = ", ".join(f":keep_{i}" for i in range(len(id_list)))
                     params = {"sid": sid, **{f"keep_{i}": did for i, did in enumerate(id_list)}}
+                    pruned_doc_ids = [
+                        str(r.id)
+                        for r in conn.execute(
+                            text(f"SELECT id FROM library_docs WHERE space_id = :sid AND id NOT IN ({ph})"),
+                            params,
+                        ).fetchall()
+                    ]
                     conn.execute(
                         text(f"DELETE FROM library_doc_chunks WHERE space_id = :sid AND doc_id NOT IN ({ph})"),
+                        params,
+                    )
+                    conn.execute(
+                        text(f"DELETE FROM library_doc_index WHERE space_id = :sid AND doc_id NOT IN ({ph})"),
                         params,
                     )
                     del_res = conn.execute(
@@ -730,8 +974,19 @@ class LibraryStore:
                     )
                     pruned = int(del_res.rowcount or 0)
                 else:
+                    pruned_doc_ids = [
+                        str(r.id)
+                        for r in conn.execute(
+                            text("SELECT id FROM library_docs WHERE space_id = :sid"),
+                            {"sid": sid},
+                        ).fetchall()
+                    ]
                     conn.execute(
                         text("DELETE FROM library_doc_chunks WHERE space_id = :sid"),
+                        {"sid": sid},
+                    )
+                    conn.execute(
+                        text("DELETE FROM library_doc_index WHERE space_id = :sid"),
                         {"sid": sid},
                     )
                     del_res = conn.execute(
@@ -743,7 +998,51 @@ class LibraryStore:
                     for key in [k for k in list(self._b64_hashes.keys()) if k[0] == sid and k[1] not in seen_ids]:
                         self._b64_hashes.pop(key, None)
 
-        return {"ok": True, "synced": len(deduped_items), "skipped": skipped, "pruned": pruned}
+            self._refresh_folder_counts_conn(conn, sid, now)
+
+        # 若已配置公司知识底座，实时推送变更切片与删除已移除文档切片（严格非空防线）
+        kb_synced = 0
+        for job in kb_push_jobs:
+            try:
+                if sync_doc_chunks_to_sgcc_kb(self.engine, **job):
+                    kb_synced += 1
+            except Exception:
+                pass
+        if pruned_doc_ids:
+            try:
+                delete_docs_from_sgcc_kb(self.engine, pruned_doc_ids)
+            except Exception:
+                pass
+
+        return {
+            "ok": True,
+            "synced": len(deduped_items),
+            "skipped": skipped,
+            "pruned": pruned,
+            "kb_synced": kb_synced,
+        }
+
+    def purge_space(self, space_id: str) -> int:
+        """取消共享或清理空间时实时清除本地三层索引及远端知识底座切片，绝不留僵尸索引。"""
+        self.ensure()
+        sid = str(space_id or "").strip()
+        if not sid:
+            return 0
+        with self.engine.begin() as conn:
+            doc_ids = [
+                str(r.id)
+                for r in conn.execute(text("SELECT id FROM library_docs WHERE space_id = :sid"), {"sid": sid}).fetchall()
+            ]
+            conn.execute(text("DELETE FROM library_doc_chunks WHERE space_id = :sid"), {"sid": sid})
+            conn.execute(text("DELETE FROM library_doc_index WHERE space_id = :sid"), {"sid": sid})
+            conn.execute(text("DELETE FROM library_folder_index WHERE space_id = :sid"), {"sid": sid})
+            conn.execute(text("DELETE FROM library_docs WHERE space_id = :sid"), {"sid": sid})
+        if doc_ids:
+            try:
+                delete_docs_from_sgcc_kb(self.engine, doc_ids)
+            except Exception:
+                pass
+        return len(doc_ids)
 
     def search_personal(self, username: str, query: str = "", *, limit: int = 20) -> list[dict]:
         """在调用者本人的 personal:<username> 空间内检索文档标题、路径与正文分块。"""
@@ -855,10 +1154,13 @@ class LibraryStore:
         *,
         limit: int = 8,
         path_prefix: str = "",
+        scope: str = "all",
     ) -> list[dict]:
-        """MCP 分块全文检索：严格限定在调用者本人的 personal:<username> 空间内，可选限定子目录前缀。"""
+        """MCP 分块全文检索（向后兼容签名，同步覆盖本人及实时有权访问的「与我共享」文档）。"""
         self.ensure()
-        sid = personal_space_id(username)
+        space_ids, space_meta = self._accessible_spaces(username, scope=scope)
+        if not space_ids:
+            return []
         lim = max(1, min(int(limit or 8), 30))
         q = str(query or "").strip()
         if not q:
@@ -870,15 +1172,17 @@ class LibraryStore:
             except ValueError:
                 norm_prefix = ""
         terms = [t for t in re.split(r"\s+", q) if t][:6]
+        sp_ph = ", ".join(f":sp_{i}" for i in range(len(space_ids)))
+        sp_params = {f"sp_{i}": s for i, s in enumerate(space_ids)}
 
         with self.engine.connect() as conn:
             raw_docs = conn.execute(
                 text(
-                    "SELECT id, rel_path, title, ext, size_bytes, updated_at, content_text"
+                    "SELECT id, space_id, rel_path, title, ext, size_bytes, updated_at, content_text"
                     " FROM library_docs"
-                    " WHERE space_id = :sid AND COALESCE(is_folder, 0) = 0 AND COALESCE(is_deleted, 0) = 0"
+                    f" WHERE space_id IN ({sp_ph}) AND COALESCE(is_folder, 0) = 0 AND COALESCE(is_deleted, 0) = 0"
                 ),
-                {"sid": sid},
+                sp_params,
             ).all()
             docs = {
                 r.id: r
@@ -891,12 +1195,12 @@ class LibraryStore:
                 return []
             chunk_rows = conn.execute(
                 text(
-                    "SELECT doc_id, chunk_index, heading, chunk_text"
+                    "SELECT doc_id, space_id, chunk_index, heading, chunk_text, section_id, section_path"
                     " FROM library_doc_chunks"
-                    " WHERE space_id = :sid"
+                    f" WHERE space_id IN ({sp_ph})"
                     " ORDER BY doc_id ASC, chunk_index ASC"
                 ),
-                {"sid": sid},
+                sp_params,
             ).all()
 
         scored: list[tuple[int, int, dict]] = []
@@ -905,13 +1209,13 @@ class LibraryStore:
             doc = docs.get(cr.doc_id)
             if doc is None:
                 continue
-            hay = f"{doc.title}\n{doc.rel_path}\n{cr.heading}\n{cr.chunk_text}".lower()
+            hay = f"{doc.title}\n{doc.rel_path}\n{cr.section_path or cr.heading}\n{cr.chunk_text}".lower()
             score = 0
             for t in terms:
                 tl = t.lower()
                 if tl in (cr.chunk_text or "").lower():
                     score += 6
-                if tl in (cr.heading or "").lower():
+                if tl in (cr.section_path or cr.heading or "").lower():
                     score += 4
                 if tl in (doc.title or "").lower() or tl in (doc.rel_path or "").lower():
                     score += 3
@@ -921,18 +1225,24 @@ class LibraryStore:
                 continue
             matched_docs.add(doc.id)
             rel_p = doc.rel_path or doc.title
-            heading = cr.heading or "正文"
+            sec_p = cr.section_path or cr.heading or "正文"
+            s_info = space_meta.get(doc.space_id, {"scope": "personal"})
             scored.append(
                 (
                     score,
                     -idx,
                     {
                         "doc_id": doc.id,
+                        "space_id": doc.space_id,
+                        "scope": s_info.get("scope", "personal"),
                         "rel_path": rel_p,
                         "title": doc.title,
-                        "heading": heading,
+                        "section_id": cr.section_id or "",
+                        "section_path": sec_p,
+                        "heading": cr.heading or "正文",
+                        "chunk_index": int(cr.chunk_index or 0),
                         "snippet": (cr.chunk_text or "")[:800],
-                        "citation": f"[出处：《{doc.title}》（{rel_p}）· {heading}]",
+                        "citation": f"[出处：《{doc.title}》（{rel_p}）· {sec_p}]",
                     },
                 )
             )
@@ -944,15 +1254,21 @@ class LibraryStore:
             score = sum(5 for t in terms if t.lower() in hay)
             if score > 0:
                 rel_p = doc.rel_path or doc.title
+                s_info = space_meta.get(doc.space_id, {"scope": "personal"})
                 scored.append(
                     (
                         score,
                         0,
                         {
                             "doc_id": doc.id,
+                            "space_id": doc.space_id,
+                            "scope": s_info.get("scope", "personal"),
                             "rel_path": rel_p,
                             "title": doc.title,
+                            "section_id": "",
+                            "section_path": "文档摘要",
                             "heading": "文档摘要",
+                            "chunk_index": 0,
                             "snippet": _extract_snippet(doc.content_text or doc.title, terms, max_len=500),
                             "citation": f"[出处：《{doc.title}》（{rel_p}）]",
                         },
@@ -969,47 +1285,53 @@ class LibraryStore:
         doc_id: str = "",
         rel_path: str = "",
     ) -> dict | None:
-        """按 doc_id 或 rel_path 读取调用者本人个人资料库中的文档全文（严格禁止跨人读取）。"""
+        """按 doc_id 或 rel_path 读取调用者本人及实时有权共享空间中的文档全文（严禁越权读取）。"""
         self.ensure()
-        sid = personal_space_id(username)
+        space_ids, _ = self._accessible_spaces(username, scope="all")
+        if not space_ids:
+            return None
         clean_id = str(doc_id or "").strip()
         clean_rel = str(rel_path or "").strip()
 
         norm_rel = ""
         if clean_rel:
             norm_rel = normalize_personal_rel_path(clean_rel)
-        elif clean_id and not clean_id.startswith("pdoc-"):
+        elif clean_id and not clean_id.startswith(("pdoc-", "sdoc-")):
             try:
                 norm_rel = normalize_personal_rel_path(clean_id)
             except ValueError:
                 norm_rel = ""
+
+        sp_ph = ", ".join(f":sp_{i}" for i in range(len(space_ids)))
+        sp_params = {f"sp_{i}": s for i, s in enumerate(space_ids)}
 
         with self.engine.connect() as conn:
             row = None
             if clean_id:
                 row = conn.execute(
                     text(
-                        "SELECT id, rel_path, title, ext, size_bytes, updated_at, content_text"
+                        "SELECT id, space_id, rel_path, title, ext, size_bytes, updated_at, content_text"
                         " FROM library_docs"
-                        " WHERE id = :id AND space_id = :sid"
+                        f" WHERE id = :id AND space_id IN ({sp_ph})"
                         " AND COALESCE(is_folder, 0) = 0 AND COALESCE(is_deleted, 0) = 0"
                     ),
-                    {"id": clean_id, "sid": sid},
+                    {"id": clean_id, **sp_params},
                 ).first()
             if row is None and norm_rel:
                 row = conn.execute(
                     text(
-                        "SELECT id, rel_path, title, ext, size_bytes, updated_at, content_text"
+                        "SELECT id, space_id, rel_path, title, ext, size_bytes, updated_at, content_text"
                         " FROM library_docs"
-                        " WHERE space_id = :sid AND rel_path = :rp"
+                        f" WHERE space_id IN ({sp_ph}) AND rel_path = :rp"
                         " AND COALESCE(is_folder, 0) = 0 AND COALESCE(is_deleted, 0) = 0"
                     ),
-                    {"sid": sid, "rp": norm_rel},
+                    {"rp": norm_rel, **sp_params},
                 ).first()
         if not row:
             return None
         return {
             "doc_id": row.id,
+            "space_id": row.space_id,
             "rel_path": row.rel_path or row.title,
             "title": row.title,
             "ext": row.ext or "",
@@ -1018,13 +1340,509 @@ class LibraryStore:
             "content_text": row.content_text or "",
         }
 
+    def browse_index(
+        self,
+        username: str,
+        *,
+        path_prefix: str = "",
+        scope: str = "all",
+        include_outline: bool = True,
+    ) -> dict:
+        """L0 目录导览 + L1 文档大纲卡片 + 已开放公司公共知识空间清单（毫秒级「先看地图」）。"""
+        self.ensure()
+        space_ids, space_meta = self._accessible_spaces(username, scope=scope)
+        pref = str(path_prefix or "").strip().strip("/")
+        folders_out: list[dict] = []
+        docs_out: list[dict] = []
 
-# ---- 平台 MCP 个人资料库工具集定义 ----
+        if space_ids:
+            sp_ph = ", ".join(f":sp_{i}" for i in range(len(space_ids)))
+            sp_params = {f"sp_{i}": s for i, s in enumerate(space_ids)}
+            with self.engine.connect() as conn:
+                f_rows = conn.execute(
+                    text(
+                        "SELECT space_id, folder_path, doc_count, summary, keywords_json, updated_at"
+                        " FROM library_folder_index"
+                        f" WHERE space_id IN ({sp_ph})"
+                        " ORDER BY space_id ASC, folder_path ASC"
+                    ),
+                    sp_params,
+                ).fetchall()
+                d_rows = conn.execute(
+                    text(
+                        "SELECT d.id, d.space_id, d.rel_path, d.title, d.ext, d.size_bytes, d.updated_at,"
+                        " idx.index_status, idx.index_error, idx.summary, idx.keywords_json, idx.outline_json, idx.indexed_at"
+                        " FROM library_docs d"
+                        " LEFT JOIN library_doc_index idx ON idx.doc_id = d.id"
+                        f" WHERE d.space_id IN ({sp_ph})"
+                        "   AND COALESCE(d.is_folder, 0) = 0 AND COALESCE(d.is_deleted, 0) = 0"
+                        " ORDER BY d.updated_at DESC"
+                    ),
+                    sp_params,
+                ).fetchall()
+
+            for fr in f_rows:
+                fp = str(fr.folder_path or "")
+                if pref and fp and not (fp == pref or fp.startswith(pref + "/")):
+                    continue
+                kws = []
+                try:
+                    kws = json.loads(fr.keywords_json or "[]")
+                except Exception:
+                    pass
+                sm = space_meta.get(fr.space_id, {"scope": "personal", "title": ""})
+                folders_out.append(
+                    {
+                        "space_id": fr.space_id,
+                        "scope": sm.get("scope", "personal"),
+                        "space_title": sm.get("title", ""),
+                        "folder_path": fp or "根目录",
+                        "doc_count": int(fr.doc_count or 0),
+                        "summary": fr.summary or "",
+                        "keywords": kws if isinstance(kws, list) else [],
+                        "updated_at": fr.updated_at or "",
+                    }
+                )
+
+            for dr in d_rows:
+                rp = str(dr.rel_path or dr.title or "")
+                if pref and not (rp == pref or rp.startswith(pref + "/")):
+                    continue
+                kws = []
+                outline = []
+                try:
+                    kws = json.loads(dr.keywords_json or "[]")
+                except Exception:
+                    pass
+                if include_outline:
+                    try:
+                        outline = json.loads(dr.outline_json or "[]")
+                    except Exception:
+                        pass
+                sm = space_meta.get(dr.space_id, {"scope": "personal", "title": ""})
+                card = {
+                    "doc_id": dr.id,
+                    "space_id": dr.space_id,
+                    "scope": sm.get("scope", "personal"),
+                    "space_title": sm.get("title", ""),
+                    "rel_path": rp,
+                    "folder_path": folder_path_of(rp),
+                    "title": dr.title or rp,
+                    "ext": dr.ext or "",
+                    "index_status": dr.index_status or "structural_ready",
+                    "index_error": dr.index_error or "",
+                    "summary": dr.summary or "",
+                    "keywords": kws if isinstance(kws, list) else [],
+                    "indexed_at": dr.indexed_at or "",
+                    "updated_at": dr.updated_at or "",
+                }
+                if include_outline:
+                    card["outline"] = outline if isinstance(outline, list) else []
+                docs_out.append(card)
+
+        public_spaces = get_enabled_public_spaces_for_user(self.engine, username)
+        return {
+            "scope": scope,
+            "path_prefix": pref,
+            "folders": folders_out,
+            "documents": docs_out,
+            "public_knowledge_spaces": public_spaces,
+        }
+
+    def hybrid_search(
+        self,
+        username: str,
+        query: str,
+        *,
+        path_prefix: str = "",
+        doc_ids: list[str] | None = None,
+        scope: str = "all",
+        public_space_ids: list[str] | None = None,
+        top_k: int = 10,
+    ) -> dict:
+        """双路精排检索：本地词法/PG FTS + 公司知识底座 Milvus/ReRank（无底座自动平滑降级）+ 公共知识空间直连。"""
+        self.ensure()
+        q = str(query or "").strip()
+        if not q:
+            return {"query": q, "mode": "empty", "hits": [], "public_hits": []}
+        k_lim = max(1, min(int(top_k or 10), 30))
+        space_ids, space_meta = self._accessible_spaces(username, scope=scope)
+
+        # 1. 本地词法召回（带实时 ACL、path_prefix 与 doc_ids 过滤）
+        allowed_doc_filter = {str(d).strip() for d in (doc_ids or []) if str(d or "").strip()}
+        lex_raw = self.search_chunks(username, q, limit=min(30, k_lim * 2), path_prefix=path_prefix, scope=scope)
+        if allowed_doc_filter:
+            lex_raw = [h for h in lex_raw if h.get("doc_id") in allowed_doc_filter]
+
+        # 收集当前用户实时可访问的 doc_id 集合与 L1 摘要映射（用于知识底座硬 ACL 隔离与摘要补充）
+        accessible_docs: dict[str, dict] = {}
+        if space_ids:
+            sp_ph = ", ".join(f":sp_{i}" for i in range(len(space_ids)))
+            sp_params = {f"sp_{i}": s for i, s in enumerate(space_ids)}
+            pref = str(path_prefix or "").strip().strip("/")
+            with self.engine.connect() as conn:
+                rows = conn.execute(
+                    text(
+                        "SELECT d.id, d.space_id, d.rel_path, d.title, idx.summary"
+                        " FROM library_docs d"
+                        " LEFT JOIN library_doc_index idx ON idx.doc_id = d.id"
+                        f" WHERE d.space_id IN ({sp_ph})"
+                        "   AND COALESCE(d.is_folder, 0) = 0 AND COALESCE(d.is_deleted, 0) = 0"
+                    ),
+                    sp_params,
+                ).fetchall()
+            for r in rows:
+                rp = str(r.rel_path or r.title or "")
+                if pref and not (rp == pref or rp.startswith(pref + "/")):
+                    continue
+                if allowed_doc_filter and r.id not in allowed_doc_filter:
+                    continue
+                accessible_docs[r.id] = {
+                    "doc_id": r.id,
+                    "space_id": r.space_id,
+                    "scope": space_meta.get(r.space_id, {}).get("scope", "personal"),
+                    "rel_path": rp,
+                    "title": r.title or rp,
+                    "doc_summary": r.summary or "",
+                }
+
+        for h in lex_raw:
+            h["retrieval_channel"] = "lexical"
+            h["source_type"] = h.get("scope", "personal")
+            meta_d = accessible_docs.get(h.get("doc_id", ""))
+            if meta_d:
+                h["doc_summary"] = meta_d["doc_summary"]
+
+        # 2. 若已启用公司知识服务底座且配置了 DSH 专用库，执行 2.1.5 chunksQuery（强制 bool_return_document_info=False + 硬 ACL 过滤）
+        cfg = load_collab_kb_settings(self.engine, mask_secret=False)
+        kb_client = SgccKbClient.from_engine(self.engine)
+        vec_hits: list[dict] = []
+        retrieval_mode = "local_fts_fallback"
+        if kb_client is not None and kb_client.knowledge_base_id and accessible_docs:
+            try:
+                acc_ids = sorted(accessible_docs.keys())
+                raw_kb_hits: list[dict] = []
+                if len(acc_ids) <= 200:
+                    raw_kb_hits = kb_client.chunks_query(
+                        q,
+                        knowledge_base_id=kb_client.knowledge_base_id,
+                        document_ids=acc_ids,
+                        recall_num=max(k_lim, cfg["kb_recall_num"]),
+                        rerank_flag=True,
+                        rerank_score=cfg["kb_rerank_score"],
+                    )
+                else:
+                    for sp in space_ids:
+                        raw_kb_hits.extend(
+                            kb_client.chunks_query(
+                                q,
+                                knowledge_base_id=kb_client.knowledge_base_id,
+                                args={"ARG1": sp},
+                                recall_num=max(k_lim, cfg["kb_recall_num"]),
+                                rerank_flag=True,
+                                rerank_score=cfg["kb_rerank_score"],
+                            )
+                        )
+                # 本地二次硬 ACL 校验：任何不在 accessible_docs 的文档绝对丢弃
+                for kh in raw_kb_hits:
+                    did = kh.get("doc_id", "")
+                    if did not in accessible_docs:
+                        continue
+                    meta_d = accessible_docs[did]
+                    sec_p = kh.get("section_path") or "正文"
+                    vec_hits.append(
+                        {
+                            "doc_id": did,
+                            "space_id": meta_d["space_id"],
+                            "scope": meta_d["scope"],
+                            "source_type": meta_d["scope"],
+                            "rel_path": meta_d["rel_path"],
+                            "title": meta_d["title"],
+                            "doc_summary": meta_d["doc_summary"],
+                            "section_id": kh.get("section_id", ""),
+                            "section_path": sec_p,
+                            "heading": sec_p,
+                            "chunk_index": kh.get("chunk_index", 0),
+                            "snippet": (kh.get("text") or "")[:800],
+                            "score": kh.get("score", 0.0),
+                            "page_label": kh.get("page_label", ""),
+                            "citation": f"[出处：《{meta_d['title']}》（{meta_d['rel_path']}）· {sec_p}]",
+                        }
+                    )
+                retrieval_mode = "sgcc_kb_hybrid"
+            except Exception as exc:
+                logger.warning("sgcc kb chunksQuery failed, falling back to local FTS: %s", exc)
+                retrieval_mode = "local_fts_degraded"
+
+        fused = rrf_fuse_hits(lex_raw, vec_hits, top_k=k_lim)
+
+        # 3. 直连已授权的公司既有公共知识空间（2.1.6 ragRecall 优先，否则 2.1.5 chunksQuery）
+        public_hits: list[dict] = []
+        req_pub_ids = [str(x).strip() for x in (public_space_ids or []) if str(x or "").strip()]
+        if req_pub_ids and kb_client is not None:
+            allowed_pub = {sp["space_id"]: sp for sp in get_enabled_public_spaces_for_user(self.engine, username)}
+            rag_spaces = []
+            direct_space_ids = []
+            for pid in req_pub_ids:
+                sp_cfg = allowed_pub.get(pid)
+                if not sp_cfg:
+                    continue
+                if sp_cfg.get("rag_id"):
+                    rag_spaces.append(sp_cfg)
+                else:
+                    direct_space_ids.append(pid)
+
+            for sp_cfg in rag_spaces:
+                try:
+                    for ch in kb_client.rag_recall(q, sp_cfg["rag_id"]):
+                        title_p = ch.get("title") or sp_cfg["name"]
+                        pg = f" {ch['page_label']}" if ch.get("page_label") else ""
+                        public_hits.append(
+                            {
+                                "source_type": "public_kb",
+                                "public_space_id": sp_cfg["space_id"],
+                                "public_space_name": sp_cfg["name"],
+                                "doc_id": ch.get("doc_id", ""),
+                                "title": title_p,
+                                "page_label": ch.get("page_label", ""),
+                                "snippet": (ch.get("text") or "")[:800],
+                                "score": ch.get("score", 0.0),
+                                "citation": f"[公司公共知识库：{sp_cfg['name']} · 《{title_p}》{pg}]",
+                            }
+                        )
+                except Exception as exc:
+                    logger.warning("public space ragRecall failed (%s): %s", sp_cfg["space_id"], exc)
+
+            if direct_space_ids:
+                try:
+                    for ch in kb_client.chunks_query(
+                        q,
+                        knowledge_space_id_list=direct_space_ids,
+                        recall_num=max(k_lim, cfg["kb_recall_num"]),
+                        rerank_flag=True,
+                        rerank_score=cfg["kb_rerank_score"],
+                    ):
+                        title_p = ch.get("title") or "公司制度文档"
+                        pg = f" {ch['page_label']}" if ch.get("page_label") else ""
+                        public_hits.append(
+                            {
+                                "source_type": "public_kb",
+                                "public_space_id": direct_space_ids[0] if len(direct_space_ids) == 1 else "",
+                                "doc_id": ch.get("doc_id", ""),
+                                "title": title_p,
+                                "page_label": ch.get("page_label", ""),
+                                "snippet": (ch.get("text") or "")[:800],
+                                "score": ch.get("score", 0.0),
+                                "citation": f"[公司公共知识库：《{title_p}》{pg}]",
+                            }
+                        )
+                except Exception as exc:
+                    logger.warning("public space chunksQuery failed (%s): %s", direct_space_ids, exc)
+
+        return {
+            "query": q,
+            "mode": retrieval_mode,
+            "hits": fused,
+            "public_hits": public_hits[:k_lim],
+        }
+
+    def read_section(self, username: str, *, doc_id: str, section_id: str) -> dict | None:
+        """按 doc_id + section_id 精准读取命中章节完整正文（严格实时 ACL 隔离，避免整篇倒灌）。"""
+        self.ensure()
+        doc = self.read_personal_doc(username, doc_id=doc_id)
+        if not doc:
+            return None
+        sid_target = str(section_id or "").strip()
+        if not sid_target:
+            return None
+
+        with self.engine.connect() as conn:
+            idx_row = conn.execute(
+                text("SELECT summary, outline_json FROM library_doc_index WHERE doc_id = :did"),
+                {"did": doc["doc_id"]},
+            ).first()
+            ch_rows = conn.execute(
+                text(
+                    "SELECT section_path, chunk_text, start_char, end_char"
+                    " FROM library_doc_chunks"
+                    " WHERE doc_id = :did AND section_id = :secid"
+                    " ORDER BY chunk_index ASC"
+                ),
+                {"did": doc["doc_id"], "secid": sid_target},
+            ).fetchall()
+
+        outline = []
+        if idx_row and idx_row.outline_json:
+            try:
+                outline = json.loads(idx_row.outline_json)
+            except Exception:
+                outline = []
+
+        matched_sec = next((s for s in outline if isinstance(s, dict) and s.get("section_id") == sid_target), None)
+        content_full = doc["content_text"] or ""
+        section_content = ""
+        section_path = ""
+
+        if matched_sec is not None:
+            sc = max(0, int(matched_sec.get("start_char") or 0))
+            ec = min(len(content_full), int(matched_sec.get("end_char") or len(content_full)))
+            section_content = content_full[sc:ec].strip()
+            section_path = str(matched_sec.get("section_path") or matched_sec.get("title") or sid_target)
+        elif ch_rows:
+            section_content = "\n\n".join(str(r.chunk_text or "") for r in ch_rows).strip()
+            section_path = str(ch_rows[0].section_path or sid_target)
+        else:
+            return None
+
+        return {
+            "doc_id": doc["doc_id"],
+            "rel_path": doc["rel_path"],
+            "title": doc["title"],
+            "section_id": sid_target,
+            "section_path": section_path,
+            "section_content": section_content,
+            "doc_summary": (idx_row.summary if idx_row else "") or "",
+            "outline": outline,
+            "citation": f"[出处：《{doc['title']}》（{doc['rel_path']}）· {section_path}]",
+        }
+
+    def get_user_index_status(self, username: str) -> list[dict]:
+        """返回调用者个人与授权共享文档的索引状态列表（供资料库界面状态圆点与手动刷新使用）。"""
+        self.ensure()
+        space_ids, _ = self._accessible_spaces(username, scope="all")
+        if not space_ids:
+            return []
+        sp_ph = ", ".join(f":sp_{i}" for i in range(len(space_ids)))
+        sp_params = {f"sp_{i}": s for i, s in enumerate(space_ids)}
+        with self.engine.connect() as conn:
+            rows = conn.execute(
+                text(
+                    "SELECT d.id, d.space_id, d.rel_path, d.title,"
+                    " COALESCE(idx.index_status, 'structural_ready') AS index_status,"
+                    " COALESCE(idx.index_error, '') AS index_error,"
+                    " COALESCE(idx.summary, '') AS summary,"
+                    " COALESCE(idx.indexed_at, '') AS indexed_at"
+                    " FROM library_docs d"
+                    " LEFT JOIN library_doc_index idx ON idx.doc_id = d.id"
+                    f" WHERE d.space_id IN ({sp_ph})"
+                    "   AND COALESCE(d.is_folder, 0) = 0 AND COALESCE(d.is_deleted, 0) = 0"
+                ),
+                sp_params,
+            ).fetchall()
+        return [
+            {
+                "doc_id": r.id,
+                "space_id": r.space_id,
+                "rel_path": r.rel_path or r.title,
+                "title": r.title,
+                "index_status": r.index_status,
+                "index_error": r.index_error,
+                "has_summary": bool(r.summary),
+                "indexed_at": r.indexed_at,
+            }
+            for r in rows
+        ]
+
+    def get_global_index_status(self) -> dict:
+        """供 /ops 管理员观测全平台资料库分层索引队列状态与失败原因。"""
+        self.ensure()
+        with self.engine.connect() as conn:
+            total = int(
+                conn.execute(
+                    text("SELECT COUNT(*) FROM library_docs WHERE COALESCE(is_folder, 0) = 0 AND COALESCE(is_deleted, 0) = 0")
+                ).scalar()
+                or 0
+            )
+            status_rows = conn.execute(
+                text("SELECT index_status, COUNT(*) AS cnt FROM library_doc_index GROUP BY index_status")
+            ).fetchall()
+            folder_cnt = int(conn.execute(text("SELECT COUNT(*) FROM library_folder_index")).scalar() or 0)
+            failed_rows = conn.execute(
+                text(
+                    "SELECT doc_id, space_id, rel_path, index_error, updated_at"
+                    " FROM library_doc_index WHERE index_status = 'failed'"
+                    " ORDER BY updated_at DESC LIMIT 20"
+                )
+            ).fetchall()
+        counts = {"pending": 0, "structural_ready": 0, "indexing": 0, "ready": 0, "failed": 0}
+        for r in status_rows:
+            st = str(r.index_status or "pending")
+            counts[st] = int(r.cnt or 0)
+        return {
+            "total_docs": total,
+            "folder_summaries": folder_cnt,
+            "counts": counts,
+            "recent_failures": [
+                {
+                    "doc_id": r.doc_id,
+                    "space_id": r.space_id,
+                    "rel_path": r.rel_path,
+                    "error": r.index_error,
+                    "updated_at": r.updated_at,
+                }
+                for r in failed_rows
+            ],
+        }
+
+
+# ---- 平台 MCP 资料库工具集定义（先看地图 → 双路精排 → 按章深读 + 兼容旧工具） ----
 
 LIBRARY_MCP_TOOLS = [
     {
+        "name": "library_browse_index",
+        "description": "【先看地图】毫秒级读取本人与已授权「与我共享」的 L0 文件夹业务导览、L1 文档摘要与完整章节目录树，以及已开放的公司公共知识空间清单。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path_prefix": {"type": "string", "description": "可选文件夹路径前缀（不填则返回全部目录导览）"},
+                "scope": {
+                    "type": "string",
+                    "enum": ["all", "personal", "shared"],
+                    "description": "检索范围：all（个人+共享，默认）、personal（仅个人）、shared（仅共享）",
+                },
+                "include_outline": {"type": "boolean", "description": "是否返回每篇文档的章节目录树（默认 true）"},
+            },
+        },
+    },
+    {
+        "name": "library_hybrid_search",
+        "description": "【混合召回 + ReRank 精排】并行执行本地精确词法与公司知识底座向量/ReRank（无底座自动平滑降级），严格执行实时 ACL 隔离；传入 public_space_ids 可同步直连公司既有公共知识空间。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "检索问题或关键词"},
+                "path_prefix": {"type": "string", "description": "可选限定文件夹相对路径前缀"},
+                "doc_ids": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "可选限定在指定 doc_id 列表内检索",
+                },
+                "scope": {"type": "string", "enum": ["all", "personal", "shared"]},
+                "public_space_ids": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "可选直连的公司公共知识空间 ID 列表（来自 library_browse_index）",
+                },
+                "top_k": {"type": "integer", "description": "返回最大命中条数（默认 10）"},
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "library_read_section",
+        "description": "【按章精准深读】按 doc_id 与 section_id 精准读取命中章节的完整正文与所属文档摘要，避免将整篇超长文档倒灌上下文。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "doc_id": {"type": "string", "description": "文档 ID"},
+                "section_id": {"type": "string", "description": "章节 ID（如 sec_2，来自 browse_index 或 hybrid_search）"},
+            },
+            "required": ["doc_id", "section_id"],
+        },
+    },
+    {
         "name": "library_search_chunks",
-        "description": "在当前员工本人的个人资料库中按关键词执行分块全文检索，返回包含 rel_path、title 与原文 snippet 的命中段落。",
+        "description": "在本人个人资料库及已授权「与我共享」资料中按关键词执行分块全文检索，返回包含 rel_path、title、section_path 与原文 snippet 的命中段落（向后兼容）。",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1040,7 +1858,7 @@ LIBRARY_MCP_TOOLS = [
     },
     {
         "name": "library_read_document",
-        "description": "按 doc_id 或 rel_path 读取当前员工个人资料库中某篇文档的完整正文内容与元信息。",
+        "description": "按 doc_id 或 rel_path 读取本人个人资料库或已授权共享文档的完整正文内容与元信息（向后兼容）。",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1059,9 +1877,71 @@ def handle_library_mcp_call(
     tool_name: str,
     arguments: dict,
 ) -> dict:
-    """执行个人资料库 MCP 工具调用，严格按实例令牌属主本人空间隔离（即使管理员亦不跨人读取）。"""
+    """执行资料库 MCP 工具调用，严格按调用者个人空间 + 实时授权共享空间 + 开放公共空间隔离。"""
     args = arguments if isinstance(arguments, dict) else {}
     try:
+        if tool_name == "library_browse_index":
+            prefix = str(args.get("path_prefix") or "").strip()
+            scope = str(args.get("scope") or "all").strip()
+            include_outline = bool(args.get("include_outline", True))
+            res = library.browse_index(
+                username,
+                path_prefix=prefix,
+                scope=scope,
+                include_outline=include_outline,
+            )
+            audit.record(
+                username,
+                "library_search",
+                f"browse:{prefix or 'all'}",
+                {"folders": len(res["folders"]), "docs": len(res["documents"]), "public_spaces": len(res["public_knowledge_spaces"])},
+            )
+            return {
+                "content": [{"type": "text", "text": json.dumps(res, ensure_ascii=False, indent=2)}],
+                "isError": False,
+            }
+
+        if tool_name == "library_hybrid_search":
+            q = str(args.get("query") or "").strip()
+            if not q:
+                return {"content": [{"type": "text", "text": "错误：query 检索词不能为空"}], "isError": True}
+            res = library.hybrid_search(
+                username,
+                q,
+                path_prefix=str(args.get("path_prefix") or "").strip(),
+                doc_ids=args.get("doc_ids") if isinstance(args.get("doc_ids"), list) else None,
+                scope=str(args.get("scope") or "all").strip(),
+                public_space_ids=args.get("public_space_ids") if isinstance(args.get("public_space_ids"), list) else None,
+                top_k=int(args.get("top_k") or 10),
+            )
+            audit.record(
+                username,
+                "library_search",
+                q[:200],
+                {"mode": res["mode"], "hits": len(res["hits"]), "public_hits": len(res["public_hits"])},
+            )
+            return {
+                "content": [{"type": "text", "text": json.dumps(res, ensure_ascii=False, indent=2)}],
+                "isError": False,
+            }
+
+        if tool_name == "library_read_section":
+            doc_id = str(args.get("doc_id") or "").strip()
+            section_id = str(args.get("section_id") or "").strip()
+            if not doc_id or not section_id:
+                return {"content": [{"type": "text", "text": "错误：请同时提供 doc_id 与 section_id"}], "isError": True}
+            sec = library.read_section(username, doc_id=doc_id, section_id=section_id)
+            if not sec:
+                return {
+                    "content": [{"type": "text", "text": f"未找到有权访问的文档章节: {doc_id} / {section_id}"}],
+                    "isError": True,
+                }
+            audit.record(username, "library_read", f"{sec['rel_path']}#{section_id}", {"doc_id": doc_id})
+            return {
+                "content": [{"type": "text", "text": json.dumps(sec, ensure_ascii=False, indent=2)}],
+                "isError": False,
+            }
+
         if tool_name == "library_search_chunks":
             q = str(args.get("query") or "").strip()
             if not q:
@@ -1132,6 +2012,7 @@ def register_library_routes(
     library: LibraryStore,
     audit,
     identify,
+    require_admin=None,
     **_unused,
 ):
     def _err(status: int, msg: str):
@@ -1141,6 +2022,14 @@ def register_library_routes(
         name, source = identify(request)
         if not name or source not in ("instance", "browser"):
             return None, _err(401, "login required")
+        return name, None
+
+    def _admin(request: Request):
+        if callable(require_admin):
+            return require_admin(request)
+        name, err = _caller(request)
+        if err:
+            return None, err
         return name, None
 
     async def post_personal_sync(request: Request):
@@ -1194,5 +2083,184 @@ def register_library_routes(
             audit.record(name, "library_search", q[:200], {"hits": len(items)})
         return {"items": items}
 
+    def get_library_index_status(request: Request):
+        name, err = _caller(request)
+        if err:
+            return err
+        return {"ok": True, "items": library.get_user_index_status(name)}
+
+    async def post_library_index_trigger(request: Request):
+        name, err = await asyncio.to_thread(_caller, request)
+        if err:
+            return err
+        body = {}
+        try:
+            raw_b = await request.body()
+            if raw_b:
+                body = json.loads(raw_b.decode("utf-8"))
+        except Exception:
+            return _err(400, "请求体必须是合法 JSON")
+        if not isinstance(body, dict):
+            return _err(400, "请求体必须是 JSON 对象")
+
+        space_ids, _ = await asyncio.to_thread(library._accessible_spaces, name, "all")
+        req_space = str(body.get("space_id") or "").strip()
+        if req_space:
+            if req_space not in space_ids:
+                return _err(403, "您无权触发该资料空间的索引更新")
+            target_spaces = [req_space]
+        else:
+            target_spaces = space_ids
+
+        doc_ids = None
+        if body.get("doc_id"):
+            doc_ids = [str(body["doc_id"]).strip()]
+        elif isinstance(body.get("doc_ids"), list):
+            doc_ids = [str(x).strip() for x in body["doc_ids"] if str(x or "").strip()]
+        folder_prefix = str(body.get("folder_path") or body.get("rel_path") or "").strip()
+        force = bool(body.get("force", True))
+
+        res = await asyncio.to_thread(
+            library.night_scheduler.run_incremental_scan,
+            space_ids=target_spaces,
+            doc_ids=doc_ids,
+            folder_prefix=folder_prefix,
+            force=force,
+            reason=f"user:{name}",
+        )
+        await asyncio.to_thread(
+            audit.record,
+            name,
+            "library_index_trigger",
+            folder_prefix or ",".join(doc_ids or []) or "all",
+            {"processed": res.get("processed", 0), "succeeded": res.get("succeeded", 0), "failed": res.get("failed", 0)},
+        )
+        return res
+
+    def get_library_public_spaces(request: Request):
+        name, err = _caller(request)
+        if err:
+            return err
+        spaces = get_enabled_public_spaces_for_user(library.engine, name)
+        return {"ok": True, "spaces": spaces}
+
+    # ---- /ops 协同文档与知识检索策略管理接口 ----
+
+    def get_admin_collab_kb_settings(request: Request):
+        _, err = _admin(request)
+        if err:
+            return err
+        return {"ok": True, "settings": load_collab_kb_settings(library.engine, mask_secret=True)}
+
+    async def put_admin_collab_kb_settings(request: Request):
+        actor, err = await asyncio.to_thread(_admin, request)
+        if err:
+            return err
+        try:
+            body = await request.json()
+        except Exception:
+            return _err(400, "请求体必须是合法 JSON")
+        try:
+            saved = await asyncio.to_thread(save_collab_kb_settings, library.engine, body, actor=str(actor or "admin"))
+        except ValueError as exc:
+            return _err(400, str(exc))
+        await asyncio.to_thread(
+            audit.record,
+            str(actor or "admin"),
+            "collab_kb_settings_update",
+            "collab_kb_settings",
+            {
+                "kb_enabled": saved["kb_enabled"],
+                "public_spaces": len(saved["kb_public_spaces"]),
+                "night_window": saved["index_night_window"],
+                "llm_tier": saved["index_llm_tier"],
+            },
+        )
+        return {"ok": True, "settings": saved}
+
+    async def post_admin_collab_kb_test(request: Request):
+        _, err = await asyncio.to_thread(_admin, request)
+        if err:
+            return err
+        body = {}
+        try:
+            raw_b = await request.body()
+            if raw_b:
+                body = json.loads(raw_b.decode("utf-8"))
+        except Exception:
+            pass
+        cur = await asyncio.to_thread(load_collab_kb_settings, library.engine, mask_secret=False)
+        base_url = str((body or {}).get("kb_base_url") or cur["kb_base_url"] or "").strip()
+        raw_tok = str((body or {}).get("kb_bearer_token") or "").strip()
+        tok = cur["kb_bearer_token"] if (not raw_tok or raw_tok == "******") else raw_tok
+        kb_id = str((body or {}).get("kb_knowledge_base_id") or cur["kb_knowledge_base_id"] or "").strip()
+        if not base_url:
+            return _err(400, "请先填写公司知识服务底座 Base URL")
+        cli = SgccKbClient(base_url, tok, knowledge_base_id=kb_id, timeout_sec=cur["kb_timeout_sec"])
+        res = await asyncio.to_thread(cli.test_connection)
+        return res
+
+    async def get_admin_collab_kb_remote_spaces(request: Request):
+        _, err = await asyncio.to_thread(_admin, request)
+        if err:
+            return err
+        cur = await asyncio.to_thread(load_collab_kb_settings, library.engine, mask_secret=False)
+        if not cur["kb_base_url"]:
+            return _err(400, "请先配置公司知识服务底座 Base URL 与 Bearer Token")
+        cli = SgccKbClient(cur["kb_base_url"], cur["kb_bearer_token"], timeout_sec=cur["kb_timeout_sec"])
+        q_name = (request.query_params.get("name") or "").strip()
+        try:
+            spaces = await asyncio.to_thread(cli.list_spaces, q_name)
+        except Exception as exc:
+            return _err(502, f"拉取知识空间列表失败：{exc}")
+        rags = []
+        try:
+            rags = await asyncio.to_thread(cli.list_rag_strategies, 1, 50)
+        except Exception:
+            pass
+        return {"ok": True, "spaces": spaces, "rags": rags}
+
+    def get_admin_library_index_status(request: Request):
+        _, err = _admin(request)
+        if err:
+            return err
+        return {"ok": True, **library.get_global_index_status()}
+
+    async def post_admin_library_index_scan(request: Request):
+        actor, err = await asyncio.to_thread(_admin, request)
+        if err:
+            return err
+        body = {}
+        try:
+            raw_b = await request.body()
+            if raw_b:
+                body = json.loads(raw_b.decode("utf-8"))
+        except Exception:
+            pass
+        force = bool((body or {}).get("force", False))
+        res = await asyncio.to_thread(
+            library.night_scheduler.run_incremental_scan,
+            force=force,
+            reason=f"admin:{actor}",
+        )
+        await asyncio.to_thread(
+            audit.record,
+            str(actor or "admin"),
+            "library_index_scan",
+            "all",
+            {"processed": res.get("processed", 0), "succeeded": res.get("succeeded", 0), "failed": res.get("failed", 0)},
+        )
+        return res
+
     app.add_api_route(prefix + "/api/library/personal/sync", post_personal_sync, methods=["POST"])
     app.add_api_route(prefix + "/api/library/personal/search", get_personal_search, methods=["GET"])
+    app.add_api_route(prefix + "/api/library/index/status", get_library_index_status, methods=["GET"])
+    app.add_api_route(prefix + "/api/library/index/trigger", post_library_index_trigger, methods=["POST"])
+    app.add_api_route(prefix + "/api/library/public-spaces", get_library_public_spaces, methods=["GET"])
+
+    app.add_api_route(prefix + "/api/admin/collab-kb/settings", get_admin_collab_kb_settings, methods=["GET"])
+    app.add_api_route(prefix + "/api/admin/collab-kb/settings", put_admin_collab_kb_settings, methods=["PUT"])
+    app.add_api_route(prefix + "/api/admin/collab-kb/test", post_admin_collab_kb_test, methods=["POST"])
+    app.add_api_route(prefix + "/api/admin/collab-kb/remote-spaces", get_admin_collab_kb_remote_spaces, methods=["GET"])
+    app.add_api_route(prefix + "/api/admin/collab-kb/index-status", get_admin_library_index_status, methods=["GET"])
+    app.add_api_route(prefix + "/api/admin/collab-kb/index-scan", post_admin_library_index_scan, methods=["POST"])

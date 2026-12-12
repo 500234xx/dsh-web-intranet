@@ -275,6 +275,9 @@ def test_personal_library_strict_cross_user_isolation_and_mcp_tools(lib_env):
     audit: AuditLog = lib_env["audit"]
 
     assert [t["name"] for t in LIBRARY_MCP_TOOLS] == [
+        "library_browse_index",
+        "library_hybrid_search",
+        "library_read_section",
         "library_search_chunks",
         "library_read_document",
     ]
@@ -759,7 +762,8 @@ def test_library_frontend_pure_personal_tree_and_workbench_contracts():
     client_src = (lib_dir / "src/client.jsx").read_text("utf-8")
     compiled_bundle = (lib_dir / "lib/client.js").read_text("utf-8")
 
-    assert "个人资料库" in tree_nav_src
+    assert "我的资料" in tree_nav_src
+    assert "共享协同" in tree_nav_src
     assert "全部资料" in tree_nav_src
     assert "回收站" in trash_copy_src
     assert "trashNavLabel" in tree_nav_src
@@ -774,7 +778,8 @@ def test_library_frontend_pure_personal_tree_and_workbench_contracts():
     assert "sidebarRight" in client_src
 
     for expected_ui_token in (
-        "个人资料库",
+        "我的资料",
+        "共享协同",
         "全部资料",
         "回收站",
         "新建文件夹",

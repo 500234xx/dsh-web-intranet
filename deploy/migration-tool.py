@@ -34,7 +34,7 @@ from typing import Any
 SCHEMA_VERSION = "2.2.0"
 PROJECT_NAME = os.environ.get("DSH_COMPOSE_PROJECT", "dsh-web")
 
-# 按外键/业务依赖拓扑排序的 26 张平台核心逻辑表
+# 按外键/业务依赖拓扑排序的 32 张平台核心逻辑表
 CORE_TABLES: tuple[str, ...] = (
     "isc_bizorgs",
     "isc_users",
@@ -57,6 +57,14 @@ CORE_TABLES: tuple[str, ...] = (
     "egress_whitelist",
     "library_docs",
     "library_doc_chunks",
+    "collab_docs",
+    "collab_acl",
+    "collab_snapshots",
+    "library_shares",
+    "library_share_acl",
+    "library_share_files",
+    "library_folder_index",
+    "library_doc_index",
     "usage_daily",
     "feedback_tickets",
     "agent_async_jobs",
@@ -69,6 +77,8 @@ INFRA_LOGICAL_VOLUMES: tuple[str, ...] = (
     "verdaccio-data",
     "hub-data",
     "dsh-catalog-media",
+    "univer-collab-data",
+    "dsh-shared-library",
 )
 
 MEDIA_LOGICAL_VOLUMES: frozenset[str] = frozenset({"dsh-catalog-media"})

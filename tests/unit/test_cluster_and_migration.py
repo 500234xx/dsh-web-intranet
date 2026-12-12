@@ -166,7 +166,7 @@ def test_five_stacks_structure_paths_and_include_wrapper():
         "01-data": {"platform-db"},
         "02-mirrors": {"pypi", "verdaccio"},
         "03-llm-gateway": {"litellm-db", "model-gateway", "mock-llm"},
-        "04-core": {"hub", "platform", "doc-service", "egress-proxy", "mock-isc"},
+        "04-core": {"hub", "platform", "univer-collab", "doc-service", "egress-proxy", "mock-isc"},
         "05-worker": {"instance-image", "market-sync"},
     }
 
@@ -248,7 +248,7 @@ def test_five_stacks_structure_paths_and_include_wrapper():
         for vol_name in (doc.get("volumes") or {}).keys():
             all_volumes.add(vol_name)
 
-    # 持久卷集合与原线上编排完全一致（移除 onlyoffice-data，含 dsh-catalog-media 旁路媒体卷）
+    # 持久卷集合与原线上编排完全一致（移除 onlyoffice-data，含 dsh-catalog-media / univer-collab-data / dsh-shared-library）
     assert all_volumes == {
         "platform-db-data",
         "litellm-db-data",
@@ -256,6 +256,8 @@ def test_five_stacks_structure_paths_and_include_wrapper():
         "pypi-data",
         "verdaccio-data",
         "dsh-catalog-media",
+        "univer-collab-data",
+        "dsh-shared-library",
     }
 
     # 核对各子栈核心契约细节
@@ -972,6 +974,11 @@ def _create_upgraded_v21_schema(db_url: str) -> None:
             "INSERT INTO egress_whitelist (id, target, port, rule_type, enabled) "
             "VALUES (1, 'intranet.sgcc.com.cn', 80, 'allow', 0)"
         ))
+    from app.collab import CollabStore, LibraryShareStore
+    from app.library import LibraryStore
+
+    LibraryShareStore(engine, CollabStore(engine)).ensure()
+    LibraryStore(engine).ensure()
     engine.dispose()
 
 
@@ -1011,6 +1018,14 @@ def test_migration_export_wipe_schema_evolution_and_idempotent_import(tmp_path: 
         "usage_daily",
         "feedback_tickets",
         "agent_async_jobs",
+        "collab_docs",
+        "collab_acl",
+        "collab_snapshots",
+        "library_shares",
+        "library_share_acl",
+        "library_share_files",
+        "library_folder_index",
+        "library_doc_index",
     }
     assert manifest["schema_version"] == "2.2.0"
     assert set(manifest["tables"].keys()) == set(mig.CORE_TABLES)

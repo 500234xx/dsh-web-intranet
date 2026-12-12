@@ -48,7 +48,7 @@ def test_alembic_0001_to_head_matches_core_tables_and_stores(tmp_path: Path, mon
     try:
         with engine.connect() as conn:
             rev = MigrationContext.configure(conn).get_current_revision()
-        assert rev == "0033"
+        assert rev == "0035"
 
         insp = sa.inspect(engine)
         tables = set(insp.get_table_names())
@@ -93,7 +93,7 @@ def test_alembic_0001_to_head_matches_core_tables_and_stores(tmp_path: Path, mon
             ],
             prune_missing=True,
         )
-        assert sync_res == {"ok": True, "synced": 1, "skipped": 0, "pruned": 0}
+        assert sync_res == {"ok": True, "synced": 1, "skipped": 0, "pruned": 0, "kb_synced": 0}
         hits = lib.search_personal("alice", "186MW")
         assert len(hits) == 1
         assert hits[0]["rel_path"] == "表格对账与数据专员/迎峰度冬统计.md"

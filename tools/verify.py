@@ -387,8 +387,8 @@ def _verify_pg_migrations(raw_db_url: str) -> list[StepResult]:
         cfg.set_main_option("script_location", str(PLATFORM_DIR / "alembic"))
         expected_head = ScriptDirectory.from_config(cfg).get_current_head()
         core_tables = _load_core_tables()
-        if len(core_tables) != 26:
-            raise AssertionError(f"Expected 26 CORE_TABLES, got {len(core_tables)}")
+        if len(core_tables) != 34:
+            raise AssertionError(f"Expected 34 CORE_TABLES, got {len(core_tables)}")
 
         # 1. Fresh DB: 0001 -> head
         t0 = time.monotonic()
@@ -429,7 +429,7 @@ def _verify_pg_migrations(raw_db_url: str) -> list[StepResult]:
                 "pg-upgrade-head",
                 "PASS",
                 time.monotonic() - t0,
-                f"rev={expected_head}, 26 CORE_TABLES + seen_users ok, 7 retired absent, GIN FTS ok",
+                f"rev={expected_head}, {len(core_tables)} CORE_TABLES + seen_users ok, 7 retired absent, GIN FTS ok",
             )
         )
 

@@ -2054,15 +2054,34 @@ export async function apply(ctx) {
                     c &&
                     (c.scope === 'folder' || String(c.id || '').startsWith('__folder__:')),
                 )
+                const publicKbCites = eq.citations.filter(
+                  (c) =>
+                    c &&
+                    (c.scope === 'public_kb' || String(c.id || '').startsWith('__public_kb__:')),
+                )
                 const docCites = eq.citations.filter(
                   (c) =>
                     c &&
                     (c.id || c.relPath) &&
                     c.scope !== 'all' &&
                     c.scope !== 'folder' &&
+                    c.scope !== 'public_kb' &&
                     c.id !== '__library_all__' &&
-                    !String(c.id || '').startsWith('__folder__:'),
+                    !String(c.id || '').startsWith('__folder__:') &&
+                    !String(c.id || '').startsWith('__public_kb__:'),
                 )
+
+                if (publicKbCites.length) {
+                  const pubIds = publicKbCites
+                    .map((c) => String(c.spaceId || String(c.id || '').replace(/^__public_kb__:/, '')).trim())
+                    .filter(Boolean)
+                  const pubTitles = publicKbCites.map((c) => c.title || c.spaceId).join('、')
+                  if (pubIds.length) {
+                    activeLines.push(
+                      `[本轮已勾选公司公共知识库]：${pubTitles}（public_space_ids=${JSON.stringify(pubIds)}）。请直接调用 \`mcp__platform__library_hybrid_search\` 并传入 \`public_space_ids: ${JSON.stringify(pubIds)}\` 检索公司制度规范，回答时务必标注 \`[公司公共知识库：《文档名》第 X 页]\`，严禁编造未检索到的条款。`,
+                    )
+                  }
+                }
 
                 if (hasAllLib) {
                   const summaryPaths = listWorkspaceRelativeFiles(WS_ROOT, '', 30)
@@ -2070,7 +2089,7 @@ export async function apply(ctx) {
                     ? `当前个人资料库已有文件概览：${summaryPaths.join('、')}`
                     : '当前个人资料库暂无文件或正待同步'
                   activeLines.push(
-                    `[本轮问答范围：全量个人资料库]：用户已开启全库检索问答（${indexHint}）。请优先调用 \`mcp__platform__library_search_chunks\` 在本人全量个人资料库中检索相关段落，并对命中文档调用 \`mcp__platform__library_read_document\`（或直接读取工作空间对应相对路径文件）核实全文；每项关键结论须标注 \`[出处：《文档标题》（所属文件夹）]\`；若全库未检索到依据请如实告知，严禁编造或暴露 \`/home/dsh\` 等底层路径。`,
+                    `[本轮问答范围：全量个人与共享资料库]：用户已开启全库检索问答（${indexHint}）。请严格遵循「先看地图 → 双路精排 → 按章深读」三步法：先调用 \`mcp__platform__library_browse_index\` 浏览 L0 目录导览与 L1 文档大纲，再调用 \`mcp__platform__library_hybrid_search\` 混合精排召回命中段落，最后对命中的核心章节调用 \`mcp__platform__library_read_section\`（避免整篇倒灌）；亦兼容 \`mcp__platform__library_search_chunks\` / \`library_read_document\`；每项关键结论须标注 \`[出处：《文档标题》（所属路径）· 章节]\`；严禁编造或暴露 \`/home/dsh\` 等底层路径。`,
                   )
                 }
 
@@ -2084,7 +2103,7 @@ export async function apply(ctx) {
                     ? `目录下文件：${inFolder.join('、')}`
                     : '该目录当前为空'
                   activeLines.push(
-                    `[本轮限定检索的个人资料库文件夹]：「${folderRel}」（${folderFilesHint}）。请调用 \`mcp__platform__library_search_chunks\`（传入 \`path_prefix="${folderRel}"\`）及 \`mcp__platform__library_read_document\` 在该目录范围内检索作答并附上 \`[出处：《文档标题》（${folderRel}）]\`，严禁暴露 \`/home/dsh\` 等底层路径。`,
+                    `[本轮限定检索的资料库文件夹]：「${folderRel}」（${folderFilesHint}）。请优先调用 \`mcp__platform__library_browse_index\`（\`path_prefix="${folderRel}"\`）与 \`mcp__platform__library_hybrid_search\`（\`path_prefix="${folderRel}"\`）并按需 \`mcp__platform__library_read_section\` 精准深读，附上 \`[出处：《文档标题》（${folderRel}）· 章节]\`，严禁暴露 \`/home/dsh\` 等底层路径。`,
                   )
                 }
 

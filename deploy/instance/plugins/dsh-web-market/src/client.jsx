@@ -197,7 +197,10 @@ export function apply(ctx) {
         id: 'dsh-composer-citation-strip',
         order: -10,
         locale: NS,
-        inject: (slotArg) => ({ sessionId: resolveSlotSessionId(slotArg, ctx.sessions) }),
+        inject: (slotArg) => ({
+          sessionId: resolveSlotSessionId(slotArg, ctx.sessions),
+          sessions: ctx.sessions,
+        }),
       },
       ComposerCitationStrip,
     ),

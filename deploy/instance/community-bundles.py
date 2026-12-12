@@ -63,6 +63,8 @@ _SUBPATH_PATCHED_PLUGINS = frozenset(
         "dsh-md-plus",
         "dsh-genui",
         "meow-memory",
+        "@jeffreylong/dsh-mindmap",
+        "dsh-todo-checklist",
     }
 )
 _SANITIZE_REV_RULE_KEYS = (
@@ -73,8 +75,9 @@ _SANITIZE_REV_RULE_KEYS = (
     "meow_intranet_defaults",
     "mask_intranet_defaults",
     "neutralize_public_net",
+    "ppt_intranet_defaults",
 )
-_INTRANET_SANITIZE_REV = 16
+_INTRANET_SANITIZE_REV = 18
 
 # Univer Viewer（同源 iframe）按需复用实例宿主 /dsh-compat/polyfill.js 离线兼容包（纯 ES5，现代浏览器零开销直通）
 _UNIVER_VIEWER_COMPAT_TAG = (
@@ -4272,6 +4275,78 @@ def _patch_dsh_mask(pkg_dir: Path) -> None:
         )
 
 
+def _patch_dsh_ppt(pkg_dir: Path) -> None:
+    """保留 dsh-ppt 完整左侧栏可视化「演示文稿」工作台与 13 个按需懒激活 ppt_* 工具，
+    仅精准剥离对 @stardustlc/dsh-updates 的公网版本巡检依赖与前端更新页脚，确保 100% 纯离线。
+    """
+
+    def _patch_ppt_host(src: str) -> str:
+        return re.sub(
+            r"""import\s*\{\s*registerUpdates\s*\}\s*from\s*['"]@stardustlc/dsh-updates['"];?""",
+            "const registerUpdates = () => {}; /* intranet-offline: disabled public update check */",
+            src,
+        )
+
+    def _patch_ppt_client(src: str) -> str:
+        out = src.replace(
+            "function __stardustUpdatesJoin(host, React, require, participant) {",
+            "function __stardustUpdatesJoin(host, React, require, participant) { return; /* intranet-offline */",
+        )
+        out = out.replace(
+            "return React.createElement(__StardustPluginUpdatesFooter, { key: 'plugin-updates', React, name });",
+            "return null; /* intranet-offline */",
+        )
+        return out
+
+    _patch_text_file(pkg_dir / "lib" / "index.js", _patch_ppt_host)
+    _patch_text_file(pkg_dir / "lib" / "client.js", _patch_ppt_client)
+
+
+def _patch_dsh_mindmap(pkg_dir: Path) -> None:
+    """为 @jeffreylong/dsh-mindmap 客户端 /dsh-mindmap/save 注入 JupyterHub /user/<username> 子路径适配。"""
+    helper = (
+        "const __dshMindmapUrl = (p) => { "
+        "const m = typeof location !== 'undefined' && location.pathname.match(/^(\\/user\\/[^/]+)(?:\\/|$)/); "
+        "return (m ? m[1] : '') + p; };\n"
+    )
+
+    def _patch_mindmap_client(src: str) -> str:
+        out = src
+        if "__dshMindmapUrl" not in out:
+            out = helper + out
+        out = re.sub(
+            r"""fetch\(\s*(['"`])(/dsh-mindmap/[^'"`]*)\1""",
+            r"fetch(__dshMindmapUrl(\1\2\1)",
+            out,
+        )
+        return out
+
+    _patch_text_file(pkg_dir / "client.js", _patch_mindmap_client)
+
+
+def _patch_dsh_todo_checklist(pkg_dir: Path) -> None:
+    """为 dsh-todo-checklist 客户端 /dsh-tasks/api* 注入 JupyterHub /user/<username> 子路径适配。"""
+    helper = (
+        "const __dshTodoUrl = (p) => { "
+        "const m = typeof location !== 'undefined' && location.pathname.match(/^(\\/user\\/[^/]+)(?:\\/|$)/); "
+        "return (m ? m[1] : '') + p; };\n"
+    )
+
+    def _patch_todo_client(src: str) -> str:
+        out = src
+        if "__dshTodoUrl" not in out:
+            out = helper + out
+        out = re.sub(
+            r"""fetch\(\s*(['"`])(/dsh-tasks/api[^'"`]*)\1""",
+            r"fetch(__dshTodoUrl(\1\2\1)",
+            out,
+        )
+        return out
+
+    for rel in (pkg_dir / "lib" / "client.js", pkg_dir / "client-src" / "index.js"):
+        _patch_text_file(rel, _patch_todo_client)
+
+
 def patch_plugin_jupyterhub_subpath(pkg_dir: Path, pkg_name: str = "") -> None:
     """为社区插件客户端资产统一注入 JupyterHub `/user/<username>` 动态子路径前缀与内网无碰撞收口。"""
     if not pkg_name:
@@ -4294,6 +4369,12 @@ def patch_plugin_jupyterhub_subpath(pkg_dir: Path, pkg_name: str = "") -> None:
         _patch_share_image(pkg_dir)
     elif pkg_name == "dsh-mask":
         _patch_dsh_mask(pkg_dir)
+    elif pkg_name == "dsh-ppt":
+        _patch_dsh_ppt(pkg_dir)
+    elif pkg_name == "@jeffreylong/dsh-mindmap":
+        _patch_dsh_mindmap(pkg_dir)
+    elif pkg_name == "dsh-todo-checklist":
+        _patch_dsh_todo_checklist(pkg_dir)
 
 
 _ALLOWED_OFFLINE_URL_HOSTS = (

@@ -25,11 +25,11 @@ flowchart LR
         O4["能力目录<br/>应用与插件(.tgz) · 技能(.zip/.md导入导出) · MCP(HTTP/stdio/OpenAPI三模式)<br/>统一配置与展陈 · 除3项核心底座外全品类真下架"]
         O5["人员与权限<br/>三选一准入 + 人员档案授权抽屉 ↔ 按能力批量选人 + 全量ISC与非ISC测试账号清理 + Excel导入"]
         O6["操作审计（原样保留）<br/>红框关键帧分栏回放 + 新标签页原生轨迹只读巡检 + 安全流水CSV导出"]
-        O7["运维与安全<br/>用户反馈工单(直跳原生轨迹) + 容器日志 + 出站围栏 + 离线软件源与26表逻辑备份"]
+        O7["运维与安全<br/>用户反馈工单(直跳原生轨迹) + 容器日志 + 出站围栏 + 离线软件源与34表逻辑备份"]
     end
     subgraph USER["员工面 —— 渝电小信个人工作台 /user/&lt;账号&gt;/（热实例预拉起 &lt;1s 秒进 · 60fps 丝滑）"]
         W1["1. 对话（通用助手 + 折叠式极速/思考单胶囊 + 写作/PPT/数据/记录会议胶囊 + 原生 DSH 语音转文字）<br/>顶栏公告横幅 · 全局 Ctrl/Cmd+K 指令面板 · 一键问题反馈"]
-        W2["2. 资料库（1:1 映射工作空间 + 7天回收站 .trash + 200MB 流式上传）<br/>Univer 0.6.2 (.docx/.xlsx) 默认直编 · .pptx/.ofd/.pdf/旧 Office 高清页卡与全文检索"]
+        W2["2. 资料库（我的资料 + 原地共享协同 + 7天回收站 .trash + 200MB 流式上传）<br/>Univer 默认直编 + Plan B1 开源多人实时协同 · L0/L1/L2 三层索引与公司知识底座直连"]
         W3["3. 工具箱（零重点推广置顶 · 正交三栏）<br/>能力目录(开关+视频/手册) + 我的工坊(自建组装) + 开发者中心(开放接口手册/离线软件源/自测脚手架)"]
         W4["4. 已授权独立业务应用（如：重点工作督办 / 项目全过程智能审计）<br/>纯 .tgz 托管容器与前端同源挂载 + 复用 @dsh-web/ui 与开放网关"]
     end
@@ -49,7 +49,8 @@ flowchart TB
 
     subgraph CTRL1["控制与存储主节点 (CCE01 · 16C/32G · 挂载 2TB 云块盘 /data)"]
         HUB["hub :31081 对外 / :32101 内网 API<br/>ISC 三模认证 · 自签/正式 TLS · 早高峰平滑唤醒"]
-        PLAT["platform :32102<br/>/ops 七大扁平面板 · 0ms缓存驱逐 · /api/open/v1/* 双向真流式网关"]
+        PLAT["platform :32102<br/>/ops 七大扁平面板(含协同与知识检索) · 0ms缓存驱逐 · /api/open/v1/*(含collab与sgcc-bdc桥接)"]
+        COLLAB["univer-collab :8095 (仅内网)<br/>Plan B1 纯开源多人实时协同引擎 (Univer Core + Yjs + ws)"]
         MGW["model-gateway :32104<br/>极速/思考逻辑池 + 思考参数方言转换"]
         EGP["egress-proxy :32103"]
         MIR["pypi :32105/:32106 + verdaccio :32107"]
@@ -62,17 +63,17 @@ flowchart TB
     end
 
     subgraph WORKERS["员工隔离实例专职计算池 DSH_DOCKER_HOSTS (CCE03 ~ CCE05 · 3×16C/32G Docker)"]
-        WPOOL["dsh-web-&lt;user&gt; 容器池 (宿主端口池 :32300~32499 · 单实例默认 4g 限额 + 热实例预热池)<br/>本地高速盘：golden-profile (8默认+6按需插件体系) + ptc-runtime-node<br/>NFSv4 挂载：工作空间(含.trash) + 轻量会话状态 + /opt/dsh-fonts(49款字库只读)"]
+        WPOOL["dsh-web-&lt;user&gt; 容器池 (宿主端口池 :32300~32499 · 单实例默认 4g 限额 + 热实例预热池)<br/>本地高速盘：golden-profile (24默认+1按需插件体系) + ptc-runtime-node<br/>NFSv4 挂载：工作空间(含.trash) + 轻量会话状态 + /opt/dsh-fonts(49款字库只读)"]
     end
 
     subgraph EXT["外部已部署算力与企业基础设施（万物皆服务热插拔）"]
         ISC["重庆 ISC_SSO 统一认证源"]
-        AI["外部已部署模型与多模态服务池<br/>(极速/思考大模型 · System-One 快速决策 · OCR/MinerU · voice-desk 语音转写与声纹分离 · 生图)"]
+        AI["外部已部署模型、多模态与企业知识底座<br/>(极速/思考大模型 · System-One 决策 · OCR/MinerU · voice-desk · 生图 · sgcc-bdc v1.7.3 知识底座)"]
     end
 
     ELB --> HUB
     HUB --> PLAT & MIR & WPOOL
-    PLAT --> PG & MIR & MGW & DOCS & APPS & AI
+    PLAT --> PG & COLLAB & MIR & MGW & DOCS & APPS & AI
     MGW --> AI
     HUB & PLAT --> ISC
     WPOOL --> MGW & PLAT & EGP & MIR & APPS
@@ -89,10 +90,10 @@ flowchart TB
 | **链路 1：品牌视觉、主题与导航** | `/ops` 系统与公告设置（`product_name` / `announcement`）→ `/api/public/config` → Hub 门户 6 模板 / 平台 403 页 / 运营管理台 `/ops` / 服务中心 `/api-docs` / PWA Manifest / 工作台侧栏+Hero+标签页标题+分享长图水印 / 独立场景顶栏 | 单一脉冲棱镜徽标（`BRAND_LOGO_DATA_URI` 与同源 `brand-logo.png`）；修改产品名全端实时生效；浅/深双色跨工作台、`/ops`、门户与服务中心同源同步；`/ops` 全站统一命名 **「运营管理台」**；`--q-top-banner-h` 仅声明于 `:root` |
 | **链路 2：认证准入与热实例秒进** | ISC OAuth2/CAS 3.0 → Hub 准入核验 → `/ops → 人员与权限`（三选一平台准入策略、按人员与按能力批量选人双向授权［授权抽屉置顶准入与专项授权，中文字段去库表英文列名］、全量 ISC 字段与兼职多组织编辑［`manual_override` 防同步覆盖］、非 ISC 本地测试账号预览一键清理、按认证源自适应一步建号设密赋权 + 单位筛选与多词即时搜索 + Excel 预检导入 + `0ms` 缓存驱逐）→ `guardian` 后台自动预热池（`25~90ms` 命中）→ `start.sh` 单通 Golden Profile + `dsh web` 与 `standaloneproxy` 并行拉起 | 零组织树鉴权且兼容 PG 原生 `JSON` 档案标签；默认 `4g` 内存与 `24h`（`1440` 分钟）空闲保活；窄屏 `< 900px` 表格自动取消右侧操作列 `sticky` 遮挡；非 ISC 清理强制保护 `platform-admin` 与当前操作人；预热态点击即进（`< 100ms`），持久卷温启动并行压缩至 `< 10s` |
 | **链路 3：极简资源接入、3 页签编排（标准 `reasoning_effort`）与原生 Jev 快判** | `/ops → 服务与模型` & `路由与编排`（① 服务与模型采用「大模型服务 \| HTTP 服务与基础引擎」双页签：大模型 5 要素［名称/model 编码/OpenAI|Anthropic/免鉴权|Bearer|自定义头/1~N 全量实例地址含权重与可选独立 Key/可选上下文窗口］且全量地址直探不测 `/models`，初始种子全可编删［`_deleted` 墓碑 + 至少 1 节点保底］；HTTP 服务与基础引擎 4 要素［名称标识分类/1~N 实例地址含独立 Key/默认鉴权/用途备注，`vision` 支持独立 OCR 或复用对话档位］并配青衡原生单层调试抽屉［模型对话调试 / Jev `/v1/systemone` 双栏纯 JSON 调试 / HTTP 原生调试］→ ② 路由与编排收敛为「逻辑档位与前置路由 \| 在线对话与 A/B 沙箱 \| 外部调用密钥」三页签，消费原生 System-One `noul` 概率前置升档）→ 实例回环 `127.0.0.1:18935/api/open/v1/llm/v1` → `open_gateway`（含 400 自动剥离 `reasoning_effort` 重试）+ `model-gateway` → 工作台动态档位胶囊与场景模型选择 | 填入全量接口地址所填即所发不拼接后缀；实例独立 Key 与自定义头零伪造 `Bearer`；至少保留 1 个启用且绑定节点的默认对话档位与 1 个模型节点；仅 1 个可见档位时工作台自动免切换器、`>=2` 个动态渲染并联动 `ptc_enabled` |
-| **链路 4：原生语音、会议纪要、资料库与高速文档表面** | ① 对话框右下角**原生语音转文字**：复用 `@deepseek-ai/dsh-experimental-{speech-to-text,api-speech-to-text,client-ui-voice-input}`（`conversation.input.activity` 声波条 + Lexical 版本化草稿插入）+ `dsh-web-speech.mjs` 对接平台语音能力接口；② 场景胶囊 **「记录会议」**：`MeetingMinutesDrawer` 30s 分片录音/传音频 → 声纹分离 → 标准 `.docx` 纪要；③ **个人资料库与高速 `<DocumentSurface />`**：全链路 `200MB` 上限 + 7 天 `.trash/` + Univer 后台静默预热 Gateway / 常驻导入热进程 / `.gz` 强缓存 / SHA-256 缓冲快照秒开 | 对话短语音 100% 复用 DSH 原生组件零自研 DOM 轮子；`.docx/.xlsx/.csv/.tsv` 默认直进 Univer 在线编辑，`.pptx/.pdf/.ofd` 与旧版 Office 统一走 `doc-service` 高清逐页版式预览（严禁宣称 `.pptx` 在线编辑） |
+| **链路 4：原生语音、会议纪要、资料库、多人实时协同与三层知识检索** | ① 对话框右下角**原生语音转文字**：复用 `@deepseek-ai/dsh-experimental-{speech-to-text,api-speech-to-text,client-ui-voice-input}`（`conversation.input.activity` 声波条 + Lexical 版本化草稿插入）+ `dsh-web-speech.mjs` 对接平台语音能力接口；② 场景胶囊 **「记录会议」**：`MeetingMinutesDrawer` 30s 分片录音/传音频 → 声纹分离 → 标准 `.docx` 纪要；③ **资料库、Plan B1 开源多人协同与三层索引**：全链路 `200MB` 上限 + 7 天 `.trash/` + 原地「共享协同」（平台托管零跨人 NFS）+ `univer-collab`（Apache-2.0/MIT 零许可到期锁，`/api/open/v1/collab/*` 与 `@dsh-web/ui@1.1.0` `<DocumentSurface collabId />`）+ L0/L1/L2 夜间分级索引与 `sgcc-bdc v1.7.3` 桥接（无底座平滑降级本地 FTS+RRF） | 对话短语音 100% 复用 DSH 原生组件；`.docx/.xlsx` 单人直编与多人实时协同零商业到期锁；`app_isolated` 业务协同房绝不混入资料库；`chunksBatchDelete` 强制非空防清空整库；`.pptx/.pdf/.ofd` 与旧版 Office 走 `doc-service` 高清逐页版式预览 |
 | **链路 5：纯底座、独立场景 `.tgz` 热参数与开放标准 MCP / Skill 接入** | ① 独立业务仓 → `/api/admin/catalog/preflight` 七项沙箱预检 → `catalog.py` 发布 Verdaccio + 分库 `dsh_app_<id>` + `guardian` 托管容器（`:32200~32299`，单令牌 `DSH_SERVICE_TOKEN` 同时直通 `/api/open/v1` 与 `/api/open/v1/llm/v1`，支持 `proxy_timeout_sec`［默认 `300s`］`<1s` 免重打包热重载）；② `/ops → 能力目录` 统一收口行业标准接入：`Skill` 100% 兼容 `agentskills.io`（`SKILL.md` + `scripts/` `.zip/.md` 导入导出），`MCP` 支持远程 `HTTP/SSE` URL / 粘贴 `mcpServers` JSON / 本地进程 `stdio`（`command/args/env`）/ 导入 OpenAPI 转 MCP（含行内原生 `tools/list` + `tools/call` 工具试跑），除 3 项核心底座外全品类均支持真实下架且不自动复活，`/ops → 服务与模型` 仅作底层透传服务登记与「转 MCP」起点（`/api-docs` 保留全屏 Scalar 接口手册） | 底座仓零垂直业务代码、术语与种子残留；外网标准 `SKILL.md` 与 `mcpServers` JSON 零改造直接导入运行，开放服务同步合并入 `/api/open/v1/openapi.json` |
 | **链路 6：工具箱三栏、工坊、服务中心与离线源** | 工作台「工具箱」（`能力目录` \| `我的工坊` \| `开发者中心［开放接口手册 / 内网离线软件源 / 扩展包离线自测与脚手架］`）↔ 旁路视频/手册与中文技能名映射 ↔ 离线 Scalar 服务中心 ↔ `pypi + verdaccio` ↔ `/ops → 运维与安全 → 离线源与备份` | 零「能力广场 / 应用与能力中心」退役文案；工坊草稿完整保留连接器请求头；补包指引精准对应 `/ops` 真实路径 |
-| **链路 7：反馈工单、只读轨迹巡检、围栏与备份** | 工作台一键问题反馈（带 `session_id`）→ `/ops → 运维与安全`（反馈工单 / 诊断与日志 / 联网围栏 `open-whitelist` / 离线源与备份）及独立「操作审计」面板 → 新标签页 `#inspect_session` 原生轨迹只读巡检（`front-proxy.cjs` `403` 硬护栏）→ `dshctl.sh doctor / backup-auto / export / import` | 巡检态服务端硬阻断一切写删且返回本人工作台自动清锁；26 张核心逻辑表与持久卷跨环境无损迁移 |
+| **链路 7：反馈工单、只读轨迹巡检、围栏与备份** | 工作台一键问题反馈（带 `session_id`）→ `/ops → 运维与安全`（反馈工单 / 诊断与日志 / 联网围栏 `open-whitelist` / 离线源与备份）及独立「操作审计」面板 → 新标签页 `#inspect_session` 原生轨迹只读巡检（`front-proxy.cjs` `403` 硬护栏）→ `dshctl.sh doctor / backup-auto / export / import` | 巡检态服务端硬阻断一切写删且返回本人工作台自动清锁；34 张核心逻辑表（Alembic `0035`）与持久卷跨环境无损迁移 |
 
 ---
 

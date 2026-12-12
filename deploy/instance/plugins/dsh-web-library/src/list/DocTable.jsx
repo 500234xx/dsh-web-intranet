@@ -16,6 +16,9 @@ export function DocTable({
   onConvertLegacyFile,
   onPreviewOfd,
   onNewSubfolder,
+  onShareItem,
+  onTriggerIndex,
+  indexStatusMap = null,
   onMoveItem,
   onRenameItem,
   onDeleteItem,
@@ -51,6 +54,29 @@ export function DocTable({
               {row.title}
             </span>
             {row.is_folder ? <Tag>{`${row.fileCount || 0} 项文件`}</Tag> : null}
+            {!row.is_folder && indexStatusMap && indexStatusMap[row.relPath] ? (
+              <span
+                title={
+                  indexStatusMap[row.relPath].index_status === 'ready'
+                    ? '分层语义索引已就绪'
+                    : indexStatusMap[row.relPath].index_status === 'failed'
+                      ? `索引失败：${indexStatusMap[row.relPath].index_error || '请手动重试'}`
+                      : '结构目录已就绪（夜间自动补全摘要或点击立即更新索引）'
+                }
+                style={{
+                  width: 8,
+                  height: 8,
+                  borderRadius: '50%',
+                  flexShrink: 0,
+                  background:
+                    indexStatusMap[row.relPath].index_status === 'ready'
+                      ? 'var(--q-dot-active)'
+                      : indexStatusMap[row.relPath].index_status === 'failed'
+                        ? 'var(--q-dot-danger)'
+                        : 'var(--q-dot-idle)',
+                }}
+              />
+            ) : null}
           </div>
         );
       },
@@ -145,6 +171,26 @@ export function DocTable({
                   </button>
                 }
                 items={[
+                  ...(onShareItem
+                    ? [
+                        {
+                          key: 'share',
+                          icon: 'users',
+                          label: '发起共享协同',
+                          onClick: () => onShareItem(row),
+                        },
+                      ]
+                    : []),
+                  ...(onTriggerIndex
+                    ? [
+                        {
+                          key: 'reindex',
+                          icon: 'refresh',
+                          label: '立即更新索引',
+                          onClick: () => onTriggerIndex(row),
+                        },
+                      ]
+                    : []),
                   {
                     key: 'move',
                     icon: 'folder',
@@ -216,6 +262,26 @@ export function DocTable({
                         icon: 'refresh',
                         label: `转为可编辑新版（${lowerExt}x）`,
                         onClick: () => onConvertLegacyFile(row),
+                      },
+                    ]
+                  : []),
+                ...(onShareItem
+                  ? [
+                      {
+                        key: 'share',
+                        icon: 'users',
+                        label: '发起共享协同',
+                        onClick: () => onShareItem(row),
+                      },
+                    ]
+                  : []),
+                ...(onTriggerIndex
+                  ? [
+                      {
+                        key: 'reindex',
+                        icon: 'refresh',
+                        label: '立即更新索引',
+                        onClick: () => onTriggerIndex(row),
                       },
                     ]
                   : []),

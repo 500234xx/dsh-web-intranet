@@ -63,31 +63,34 @@ export function sanitizeEmployeeFolderName(rawName) {
 
 export const DEFAULT_STANDARD_SKILLS = [
   'skill-platform-help',
-  'skill-sgcc-writing',
-  'skill-sgcc-word',
-  'skill-sgcc-pptx',
-  'skill-excel-reconcile',
-  'skill-pdf-toolkit',
-  'sgcc-intranet-mail',
-  'skill-sgcc-isc-jump',
-  'skill-audio-minutes',
-  'skill-chart-report',
   'skill-multimodal-studio',
 ]
 
+// 4 位默认通用办公专员对应的核心确定性技能集（供宿主同步与兜底校验）
+export const DEFAULT_OFFICE_SPECIALIST_SKILLS = {
+  writing: ['skill-platform-help', 'skill-sgcc-writing', 'skill-sgcc-word'],
+  slides: ['skill-platform-help', 'skill-sgcc-pptx', 'skill-chart-report'],
+  data: ['skill-platform-help', 'skill-excel-reconcile', 'skill-pdf-toolkit', 'skill-chart-report'],
+  'office-ops': [
+    'skill-platform-help',
+    'skill-audio-minutes',
+    'sgcc-intranet-mail',
+    'skill-sgcc-isc-jump',
+    'skill-sgcc-word',
+  ],
+}
+
 export const DEFAULT_STANDARD_MCPS = [
   'platform',
-  'mcp-pdf',
-  'mcp-sqlite',
   'mcp-fetch',
   'mcp-time',
 ]
 
 export const DEFAULT_STANDARD_STARTERS = [
-  '写一封催进度也不显生硬的工作邮件',
-  '帮我写一份不记流水账的周报范例',
-  '帮我整理一份结构清晰的项目会议纪要',
-  '把零散资料提炼成一看就懂的要点汇报',
+  '帮我检索资料库和公司公共知识库里关于迎峰度夏的相关要求',
+  '把下面零散信息快速提炼成一看就懂的核心结论与行动要点',
+  '帮我识别这张票据/截图里的关键信息并整理成结构化清单',
+  '渝电小信的共享资料库、多人协同和工具箱怎么用？',
 ]
 
 function normalizeCapabilityIdList(list, fallbackList, mandatoryFirst = '') {
@@ -124,13 +127,13 @@ function buildStandardMeta(overrides = {}) {
       .trim()
       .slice(0, 1) || '通'
   const roleTitle =
-    String(overrides?.roleTitle || '').trim() || '日常办公问答、材料成稿、表格核验与综合协作'
+    String(overrides?.roleTitle || '').trim() || '日常综合问答、资料知识检索、多模态与跨界协作'
   const description =
     String(overrides?.description || '').trim() ||
-    '平台默认全能底座助手：内置材料写作与 Word/PPT/图表确定性生成、Excel 双表对账、PDF 抽表精读、语音纪要整理、内网邮件处理与受控网页查询。'
+    '面向日常综合问答、资料与公司知识库检索、多模态识图生图及受控网页查询的兜底全能主助手；需要专注公文、PPT、对账或邮件会议时也可随时切换对应通用专员。'
   const welcomePrompt =
     String(overrides?.welcomePrompt || overrides?.description || '').trim() ||
-    '您好，我是通用助手，可直接协助您起草通知与汇报（.docx / .pptx）、对比核验表格数据（.xlsx）、提取 PDF 表格、整理语音会议纪要、收发内网邮件、检索个人资料库或打开网页查询资料。'
+    '您好，我是通用助手，可直接协助您做日常综合问答、检索个人/共享资料库与公司公共知识库、多模态识图生图或受控网页查询；专注写公文、做 PPT、对账分析或处理会议邮件时，也可在上方切换到对应专员。'
   const customPrompt =
     typeof overrides?.systemPrompt === 'string' && overrides.systemPrompt.trim()
       ? overrides.systemPrompt.trim()
@@ -139,7 +142,7 @@ function buildStandardMeta(overrides = {}) {
         : ''
   const systemPrompt =
     customPrompt ||
-    '负责协助员工处理日常办公问答、材料与通知汇报起草（遵循 skill-sgcc-writing 反套话规范并按需联动 skill-sgcc-word / skill-sgcc-pptx / skill-chart-report 输出标准成稿）、Excel 双表对账（skill-excel-reconcile）、PDF 抽表与分页精读（skill-pdf-toolkit / mcp-pdf）、语音对话与会议纪要整理（skill-audio-minutes）、内网邮箱处理（sgcc-intranet-mail）、个人资料库知识检索、平台功能使用答疑及受控网页信息查询；回答准确务实、条理清晰，默认使用规范简体中文。'
+    '负责协助员工处理日常综合问答、跨资料库与公司公共知识库检索、多模态识图生图、平台功能答疑及受控网页查询；当用户在对话中直接发起写作、PPT、表格或纪要等具体产出任务时亦可无缝协同完成；回答准确务实、条理清晰，默认使用规范简体中文。'
   const customStarters = Array.isArray(overrides?.starterPrompts)
     ? overrides.starterPrompts.map((s) => String(s || '').trim()).filter(Boolean)
     : []
@@ -199,7 +202,7 @@ function buildEmployeePromptPrefix(meta) {
   }
   if (Array.isArray(meta.mcps) && meta.mcps.length > 0) {
     lines.push(
-      `【已绑定服务连接器】：${meta.mcps.join('、')}。当用户要求在本人资料库检索历史文档或制度依据时，直接调用个人资料库检索与读取工具（library_search_chunks / library_read_document）。`,
+      `【已绑定服务连接器】：${meta.mcps.join('、')}。当用户要求在本人资料库、共享资料或公司公共知识库检索历史文档或制度依据时，遵循「先看地图 → 双路精排 → 按章深读」，依次使用 library_browse_index / library_hybrid_search / library_read_section（亦兼容 library_search_chunks / library_read_document）。`,
     )
   }
   if (meta.playwright) {

@@ -429,6 +429,9 @@ def test_personal_library_sync_search_prune_and_mcp_strict_isolation(v2_env):
     assert client.get("/api/library/spaces", headers=alice_brw).status_code == 404
     assert client.post("/api/library/ai-polish", json={}, headers=alice_brw).status_code == 404
     assert {t["name"] for t in LIBRARY_MCP_TOOLS} == {
+        "library_browse_index",
+        "library_hybrid_search",
+        "library_read_section",
         "library_search_chunks",
         "library_read_document",
     }
@@ -707,6 +710,9 @@ def test_main_mcp_jsonrpc_and_ops_model_endpoints(tmp_path, monkeypatch):
     )
     assert {t["name"] for t in tools_r.json()["result"]["tools"]} == {
         "whoami",
+        "library_browse_index",
+        "library_hybrid_search",
+        "library_read_section",
         "library_search_chunks",
         "library_read_document",
     }
@@ -903,8 +909,9 @@ def test_plugins_manifest_seed_purge_and_market_index_filtering(tmp_path, monkey
     skills = [r for r in all_items.values() if r["category"] == "skill"]
     mcps = [r for r in all_items.values() if r["category"] == "mcp"]
     plugins = [r for r in all_items.values() if r["category"] == "plugin"]
-    assert len(presets) == 2
-    assert any(p["item"] == "preset-standard" and p["default_enabled"] is True for p in presets)
+    assert len(presets) == 6
+    for def_p in ("preset-standard", "preset-writing", "preset-slides", "preset-data", "preset-office-ops"):
+        assert any(p["item"] == def_p and p["default_enabled"] is True for p in presets)
     assert any(p["item"] == "preset-cordis" and p["default_enabled"] is False for p in presets)
     assert {s["item"] for s in skills} == {
         "skill-platform-help",
@@ -927,7 +934,7 @@ def test_plugins_manifest_seed_purge_and_market_index_filtering(tmp_path, monkey
     assert len(all_items["skill-sgcc-word"]["spec"]["files"]) == 6
     assert {m["item"] for m in mcps} == {"mcp-pdf", "mcp-sqlite", "mcp-fetch", "mcp-time"}
     assert all(m["default_enabled"] is True for m in mcps)
-    assert len(plugins) == len(manifest["plugins"]) == 14
+    assert len(plugins) == len(manifest["plugins"]) == 25
 
     # 3 条重庆内网核心出站白名单由 _seed_internal_roles() 幂等预设且支持管理员停用不被重启覆盖
     seeded_egress = {r["target"]: r for r in main_mod.egress_store.list_rules()}
@@ -946,13 +953,16 @@ def test_plugins_manifest_seed_purge_and_market_index_filtering(tmp_path, monkey
         ("dsh-genui", "0.3.4"),
         ("dsh-message-rewind", "1.4.1"),
         ("@showin2333/dsh-plugin-share-image", "1.1.3"),
+        ("meow-memory", "0.33.4"),
+        ("dsh-sgcc-sso-auth", "1.0.0"),
+        ("gongwen-skill", "2.17.0"),
+        ("dsh-ppt", "1.2.2"),
+        ("@jeffreylong/dsh-mindmap", "0.2.1"),
+        ("dsh-todo-checklist", "1.5.12"),
     ):
         assert all_items[must_on]["default_enabled"] is True
         assert all_items[must_on]["version"] == ver
     for opt_market, ver in (
-        ("meow-memory", "0.33.4"),
-        ("dsh-sgcc-sso-auth", "1.0.0"),
-        ("gongwen-skill", "2.17.0"),
         ("dsh-mask", "0.2.29"),
     ):
         assert all_items[opt_market]["default_enabled"] is False
@@ -1819,8 +1829,8 @@ def test_builtin_presets_hygiene_and_tgz_ops_hardening(v2_env, monkeypatch):
     import httpx
     from app.catalog import BUILTIN_DIGITAL_EMPLOYEES, split_tgz_frontend_and_service
 
-    # 1. 内置「通用助手」与按需「扩展开发助手」严禁出现 /home/dsh 等底层容器路径或已退役能力引用
-    assert len(BUILTIN_DIGITAL_EMPLOYEES) == 2
+    # 1. 内置 5 位默认通用数字员工与按需「扩展开发助手」严禁出现 /home/dsh 等底层容器路径或已退役能力引用
+    assert len(BUILTIN_DIGITAL_EMPLOYEES) == 6
     valid_mcp_ids = {"platform", "mcp-pdf", "mcp-sqlite", "mcp-fetch", "mcp-time"}
     valid_skill_ids = {
         "skill-platform-help",

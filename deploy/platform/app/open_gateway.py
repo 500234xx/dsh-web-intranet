@@ -89,6 +89,7 @@ RESERVED_SERVICE_IDS = {
     "mcp",
     "directory",
     "library",
+    "collab",
     "decision",
     "image",
     "embedding",
@@ -1288,6 +1289,24 @@ class OpenCapabilityRegistry:
                 "/api/open/v1/library/search",
                 "/api/open/v1/library/upload",
                 "/api/open/v1/library/download",
+            ],
+            "mcp_tools": [],
+        },
+        {
+            "id": "collab",
+            "title": "平台级多人实时协同文档服务",
+            "category_id": "doc",
+            "category": "公共文档与个人资料库",
+            "description": "面向资料库与独立业务场景的开源 Univer 多人实时协同文档引擎（.docx/.xlsx 实名光标、动态 ACL/锁房、实时导出与快照回滚）。",
+            "mode": "native",
+            "rest_examples": [
+                "/api/open/v1/collab/docs",
+                "/api/open/v1/collab/docs/{collab_id}",
+                "/api/open/v1/collab/docs/{collab_id}/acl",
+                "/api/open/v1/collab/docs/{collab_id}/export",
+                "/api/open/v1/collab/docs/{collab_id}/snapshots",
+                "/api/open/v1/collab/docs/{collab_id}/rollback",
+                "/api/open/v1/collab/docs/{collab_id}/save-to-library",
             ],
             "mcp_tools": [],
         },
@@ -3376,7 +3395,7 @@ def register_open_gateway_routes(
             svc_name = services.verify_token(tok_val)
             if svc_name:
                 dynamic_ids = {d["id"] for d in registry.list_definitions() if d["id"] != "automation"}
-                allowed = {"agent", "idp", "doc", "vision", "speech", "image", "image_edit", "embedding", "rerank", "llm", "decision", "directory", "library"} | dynamic_ids
+                allowed = {"agent", "idp", "doc", "vision", "speech", "image", "image_edit", "embedding", "rerank", "llm", "decision", "directory", "library", "collab"} | dynamic_ids
                 if required_scope and required_scope not in allowed:
                     return None, JSONResponse(
                         {"error": f"场景服务令牌未授权访问 '{required_scope}' 能力域", "code": "scope_denied"},
@@ -3425,7 +3444,7 @@ def register_open_gateway_routes(
         if user:
             is_adm = "platform-admin" in roles_of(user)
             dynamic_ids = {d["id"] for d in registry.list_definitions() if d["id"] != "automation"}
-            allowed_user_scopes = {"agent", "doc", "vision", "speech", "image", "image_edit", "embedding", "rerank", "llm", "idp", "decision", "directory", "library"} | dynamic_ids
+            allowed_user_scopes = {"agent", "doc", "vision", "speech", "image", "image_edit", "embedding", "rerank", "llm", "idp", "decision", "directory", "library", "collab"} | dynamic_ids
             if required_scope and required_scope not in allowed_user_scopes:
                 return None, JSONResponse(
                     {"error": f"个人工作台会话不允许跨账号调用 '{required_scope}' 服务", "code": "scope_denied"},
@@ -5745,6 +5764,31 @@ def register_open_gateway_routes(
             )
             if eff_ie_defn is None:
                 return JSONResponse({"error": "文本向量化服务尚未配置或未绑定", "code": "service_unconfigured"}, status_code=503)
+            if str(eff_ie_defn.get("adapter") or "").strip().lower() == "sgcc_bdc":
+                from app.kb_bridge import SgccKbClient
+
+                try:
+                    req_j = await request.json()
+                except Exception:
+                    return JSONResponse({"error": "请求体必须是合法 JSON"}, status_code=400)
+                raw_in = (req_j or {}).get("input") if isinstance(req_j, dict) else []
+                docs_in = [raw_in] if isinstance(raw_in, str) else list(raw_in or [])
+                model_id = str((req_j or {}).get("model") or eff_ie_defn.get("upstream_model") or "").strip()
+                base_u = (eff_ie_defn.get("urls") or [""])[0]
+                cli_kb = SgccKbClient(base_u, str(eff_ie_defn.get("auth_token") or ""))
+                try:
+                    vecs = await asyncio.to_thread(cli_kb.embedding_chunks, model_id, docs_in, user=str(caller.get("actor") or "dsh"))
+                except Exception as exc:
+                    _schedule_open_audit(caller, eff_ie_defn["id"], sub or "sgcc_bdc", ok=False)
+                    return JSONResponse({"error": f"知识底座 EmbeddingChunk 转发失败：{exc}"}, status_code=502)
+                _schedule_open_audit(caller, eff_ie_defn["id"], sub or "sgcc_bdc", ok=True)
+                return JSONResponse(
+                    {
+                        "object": "list",
+                        "model": model_id,
+                        "data": [{"object": "embedding", "index": i, "embedding": v} for i, v in enumerate(vecs)],
+                    }
+                )
             eff_p = (
                 bound_ie_path
                 if sub in ("", "embeddings", "v1/embeddings")
@@ -5761,6 +5805,25 @@ def register_open_gateway_routes(
             )
             if eff_rr_defn is None:
                 return JSONResponse({"error": "语义重排（Rerank）服务尚未配置或未绑定", "code": "service_unconfigured"}, status_code=503)
+            if str(eff_rr_defn.get("adapter") or "").strip().lower() == "sgcc_bdc":
+                from app.kb_bridge import SgccKbClient
+
+                try:
+                    req_j = await request.json()
+                except Exception:
+                    return JSONResponse({"error": "请求体必须是合法 JSON"}, status_code=400)
+                q_str = str((req_j or {}).get("query") or "").strip()
+                docs_in = list((req_j or {}).get("documents") or []) if isinstance(req_j, dict) else []
+                model_id = str((req_j or {}).get("model") or eff_rr_defn.get("upstream_model") or "").strip()
+                base_u = (eff_rr_defn.get("urls") or [""])[0]
+                cli_kb = SgccKbClient(base_u, str(eff_rr_defn.get("auth_token") or ""))
+                try:
+                    ranked = await asyncio.to_thread(cli_kb.rerank_chunks, model_id, q_str, docs_in, user=str(caller.get("actor") or "dsh"))
+                except Exception as exc:
+                    _schedule_open_audit(caller, eff_rr_defn["id"], sub or "sgcc_bdc", ok=False)
+                    return JSONResponse({"error": f"知识底座 RerankChunk 转发失败：{exc}"}, status_code=502)
+                _schedule_open_audit(caller, eff_rr_defn["id"], sub or "sgcc_bdc", ok=True)
+                return JSONResponse({"model": model_id, "results": ranked})
             eff_p_rr = (
                 bound_rr_path
                 if sub in ("", "rerank", "v1/rerank")

@@ -340,6 +340,19 @@ const ACTION_MAP = {
   instance_reset_plugins: '重置工作台插件运行环境',
   diagnostics_export: '导出平台脱敏运维诊断包',
   deployment_snapshot_export: '导出平台脱敏部署实况快照',
+  collab_doc_create: '创建平台协同文档房间',
+  collab_acl_update: '调整协同文档成员权限或锁定态',
+  collab_snapshot_create: '创建协同文档版本快照',
+  collab_rollback: '回滚协同文档历史版本',
+  collab_save_to_library: '另存协同文档至个人资料库',
+  library_share_create: '发起资料库原地共享协同',
+  library_share_update: '更新资料库共享协作成员',
+  library_share_revoke: '收回资料库共享协同权限',
+  library_share_file_upload: '上传或新建共享文件夹文档',
+  library_share_file_delete: '删除共享文件夹内文档',
+  collab_kb_settings_update: '更新协同文档与知识检索策略',
+  library_index_trigger: '手动触发资料库分层索引',
+  library_index_scan: '管理员执行全库增量索引扫描',
 };
 
 export function actionLabel(code) {
@@ -415,6 +428,9 @@ const TOOL_NAME_MAP = {
   web_search: '网页检索',
   run_code: '编排脚本执行',
   whoami: '身份核验',
+  library_browse_index: '浏览资料库分层索引地图',
+  library_hybrid_search: '双路混合检索与精排',
+  library_read_section: '按章节精准读取资料库正文',
   library_search_chunks: '个人资料库检索',
   library_read_document: '个人资料库读取',
 };

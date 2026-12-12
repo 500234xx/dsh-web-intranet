@@ -192,7 +192,8 @@ var ICONS = {
   volume: ["M11 5 6 9H2v6h4l5 4V5Z", "M15.54 8.46a5 5 0 0 1 0 7.07", "M19.07 4.93a10 10 0 0 1 0 14.14"],
   recordCircle: ["M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z", "M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z"],
   pptSlide: ["M3 4h18v12H3z", "M8 20h8", "M12 16v4", "M7 8h4", "M7 12h6", "M15 8v4h2"],
-  pieChart: ["M21.21 15.89A10 10 0 1 1 8 2.83", "M22 12A10 10 0 0 0 12 2v10z"]
+  pieChart: ["M21.21 15.89A10 10 0 1 1 8 2.83", "M22 12A10 10 0 0 0 12 2v10z"],
+  mail: ["M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z", "m22 6-10 7L2 6"]
 };
 function Icon({ name, size = 16, filled = false, className = "", title, style }) {
   const paths = ICONS[name] || ICONS.info;
@@ -2672,11 +2673,14 @@ var TEXT_EXTS = /* @__PURE__ */ new Set([
 function DocumentSurface({
   path: rawPath = "",
   bytes = null,
+  collabId = "",
+  collabBaseUrl = "/services/platform",
   title = "",
   readOnly = false,
   sheet = "",
   range = "",
   initialPage = 1,
+  onCollabPresence,
   onDirty,
   onSave,
   onError,
@@ -2690,26 +2694,76 @@ function DocumentSurface({
   }, []);
   const inspectActive = Boolean(getInspectContext()?.active);
   const effectiveReadOnly = Boolean(readOnly || inspectActive);
+  const cleanCollabId = String(collabId || "").trim();
+  const cleanCollabBase = String(collabBaseUrl || "/services/platform").replace(/\/+$/, "");
   const cleanPath = String(rawPath || "").replace(/\\/g, "/").replace(/^\/+/, "").trim();
   const displayTitle = String(title || cleanPath.split("/").pop() || "在线文稿").trim();
   const ext = (0, import_react4.useMemo)(
     () => extOfPath(bytes ? displayTitle : cleanPath || displayTitle),
     [bytes, cleanPath, displayTitle]
   );
-  const isPagePreviewExt = PAGE_PREVIEW_EXTS.has(ext);
-  const isUniverBytes = Boolean(bytes && (!ext || UNIVER_EXTS.has(ext)));
+  const isPagePreviewExt = !cleanCollabId && PAGE_PREVIEW_EXTS.has(ext);
+  const isUniverBytes = !cleanCollabId && Boolean(bytes && (!ext || UNIVER_EXTS.has(ext)));
   const bufferHostRef = (0, import_react4.useRef)(null);
   const pagesContainerRef = (0, import_react4.useRef)(null);
   const univerHaltedRef = (0, import_react4.useRef)(false);
+  const onCollabPresenceRef = (0, import_react4.useRef)(onCollabPresence);
   const onDirtyRef = (0, import_react4.useRef)(onDirty);
   const onSaveRef = (0, import_react4.useRef)(onSave);
   const onErrorRef = (0, import_react4.useRef)(onError);
+  onCollabPresenceRef.current = onCollabPresence;
   onDirtyRef.current = onDirty;
   onSaveRef.current = onSave;
   onErrorRef.current = onError;
   const pagePreviewSeqRef = (0, import_react4.useRef)(0);
   const pagePreviewAbortRef = (0, import_react4.useRef)(null);
   const [bufferErr, setBufferErr] = (0, import_react4.useState)("");
+  const [collabSessionReady, setCollabSessionReady] = (0, import_react4.useState)(false);
+  const [collabReloadKey, setCollabReloadKey] = (0, import_react4.useState)(0);
+  const [collabIframeReady, setCollabIframeReady] = (0, import_react4.useState)(false);
+  const [collabErr, setCollabErr] = (0, import_react4.useState)("");
+  const [collabMeta, setCollabMeta] = (0, import_react4.useState)({ users: [], rev: 1, locked: false });
+  (0, import_react4.useEffect)(() => {
+    if (!cleanCollabId) {
+      setCollabSessionReady(false);
+      setCollabIframeReady(false);
+      setCollabErr("");
+      return void 0;
+    }
+    let cancelled = false;
+    setCollabErr("");
+    setCollabIframeReady(false);
+    Promise.resolve(warmSession(cleanCollabBase)).then(() => {
+      if (!cancelled) setCollabSessionReady(true);
+    }).catch(() => {
+      if (!cancelled) setCollabSessionReady(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [cleanCollabId, cleanCollabBase, collabReloadKey]);
+  (0, import_react4.useEffect)(() => {
+    if (!cleanCollabId || typeof window === "undefined") return void 0;
+    const onMsg = (ev) => {
+      const data = ev?.data;
+      if (!data || data.source !== "dsh-univer-collab" || data.collabId !== cleanCollabId) return;
+      if (data.type === "collab-presence") {
+        const users = Array.isArray(data.users) ? data.users : [];
+        const rev = Number(data.rev || 1);
+        const locked = Boolean(data.locked);
+        setCollabMeta({ users, rev, locked });
+        if (onCollabPresenceRef.current) onCollabPresenceRef.current(users, { rev, locked });
+      } else if (data.type === "collab-dirty") {
+        if (onDirtyRef.current) onDirtyRef.current(Boolean(data.dirty));
+      } else if (data.type === "collab-error") {
+        const msg = String(data.message || "协同文档同步异常");
+        setCollabErr(msg);
+        if (onErrorRef.current) onErrorRef.current(new Error(msg));
+      }
+    };
+    window.addEventListener("message", onMsg);
+    return () => window.removeEventListener("message", onMsg);
+  }, [cleanCollabId]);
   const [univerState, setUniverState] = (0, import_react4.useState)(null);
   const [univerErr, setUniverErr] = (0, import_react4.useState)("");
   const [univerBusy, setUniverBusy] = (0, import_react4.useState)("");
@@ -2996,6 +3050,88 @@ function DocumentSurface({
       cancelled = true;
     };
   }, [bytes, cleanPath, ext]);
+  if (cleanCollabId) {
+    const collabSrc = `${cleanCollabBase}/collab/view/${encodeURIComponent(cleanCollabId)}?readOnly=${effectiveReadOnly ? "1" : "0"}`;
+    const isReadOnlyCollab = effectiveReadOnly || collabMeta.locked;
+    const collabTone = collabErr ? "danger" : isReadOnlyCollab ? "idle" : "active";
+    const onlineCount = collabMeta.users.length;
+    const collabStatusText = collabErr ? collabErr : isReadOnlyCollab ? `只读协同视图 · 版本 v${collabMeta.rev}${onlineCount > 0 ? ` · ${onlineCount} 人在线` : ""}` : `多人实时协同中 · 版本 v${collabMeta.rev}${onlineCount > 0 ? ` · ${onlineCount} 人在线` : ""}`;
+    return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: `q-doc-surface ${className}`.trim(), "data-testid": testId, "data-collab-id": cleanCollabId, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "q-doc-bar", "data-testid": "q-doc-status-bar", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(StatusDot, { tone: collabTone, label: collabStatusText }),
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "q-doc-bar__actions", children: [
+          onlineCount > 0 ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+            "div",
+            {
+              style: { display: "inline-flex", alignItems: "center", gap: 6, marginRight: 6, flexWrap: "wrap" },
+              "data-testid": "q-collab-presence-list",
+              children: collabMeta.users.slice(0, 6).map((u, idx) => /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
+                "span",
+                {
+                  style: {
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 4,
+                    fontSize: 12,
+                    padding: "1px 7px",
+                    borderRadius: 999,
+                    background: "var(--q-surface-2)",
+                    border: "1px solid var(--q-line)"
+                  },
+                  children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+                      "span",
+                      {
+                        style: {
+                          width: 7,
+                          height: 7,
+                          borderRadius: "50%",
+                          background: u.color || "var(--q-brand)"
+                        }
+                      }
+                    ),
+                    u.realName || u.username
+                  ]
+                },
+                `${u.username || idx}-${idx}`
+              ))
+            }
+          ) : null,
+          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+            Button,
+            {
+              size: "sm",
+              variant: "ghost",
+              onClick: () => setCollabReloadKey((k) => k + 1),
+              children: "重新连接"
+            }
+          )
+        ] })
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "q-doc-stage", children: !collabSessionReady ? /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "q-doc-skel", children: [
+        "正在验证协同身份并连接《",
+        displayTitle,
+        "》…"
+      ] }) : /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(import_jsx_runtime2.Fragment, { children: [
+        !collabIframeReady ? /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "q-doc-skel", children: [
+          "正在加载多人实时协同画布《",
+          displayTitle,
+          "》…"
+        ] }) : null,
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+          "iframe",
+          {
+            className: `q-doc-frame ${collabIframeReady ? "q-doc-frame--ready" : "q-doc-frame--loading"}`,
+            src: collabSrc,
+            title: displayTitle,
+            "data-univer-iframe": "collab",
+            onLoad: () => setCollabIframeReady(true)
+          },
+          `${collabSrc}::${collabReloadKey}`
+        )
+      ] }) })
+    ] });
+  }
   if (isUniverBytes) {
     return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: `q-doc-surface ${className}`.trim(), "data-testid": testId, children: [
       bufferErr ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(EmptyState, { icon: "alert", title: "在线文稿未能打开", desc: bufferErr }) : null,
@@ -3304,32 +3440,106 @@ var DEFAULT_PRESETS = [
     title: "通用助手",
     avatar: "通",
     avatarChar: "通",
-    roleTitle: "日常办公问答、材料成稿、表格核验与综合协作",
-    description: "平台默认全能底座助手：内置材料写作与 Word/PPT/图表确定性生成、Excel 双表对账、PDF 抽表精读、语音纪要整理、内网邮件处理与受控网页查询。",
+    roleTitle: "日常综合问答、资料知识检索、多模态与跨界协作",
+    description: "面向日常综合问答、资料与公司知识库检索、多模态识图生图及受控网页查询的兜底全能主助手。",
     starterPrompts: [
-      "写一封催进度也不显生硬的工作邮件",
-      "帮我写一份不记流水账的周报范例",
-      "帮我整理一份结构清晰的项目会议纪要",
-      "把零散资料提炼成一看就懂的要点汇报"
+      "帮我检索资料库和公司公共知识库里关于迎峰度夏的相关要求",
+      "把下面零散信息快速提炼成一看就懂的核心结论与行动要点",
+      "帮我识别这张票据/截图里的关键信息并整理成结构化清单",
+      "渝电小信的共享资料库、多人协同和工具箱怎么用？"
     ],
-    skills: [
-      "skill-platform-help",
-      "skill-sgcc-writing",
-      "skill-sgcc-word",
-      "skill-sgcc-pptx",
-      "skill-excel-reconcile",
-      "skill-pdf-toolkit",
-      "sgcc-intranet-mail",
-      "skill-sgcc-isc-jump",
-      "skill-audio-minutes",
-      "skill-chart-report",
-      "skill-multimodal-studio"
-    ],
-    mcps: ["platform", "mcp-pdf", "mcp-sqlite", "mcp-fetch", "mcp-time"],
+    skills: ["skill-platform-help", "skill-multimodal-studio"],
+    mcps: ["platform", "mcp-fetch", "mcp-time"],
     playwright: false,
     systemAgent: true,
     source: "system",
-    order: 1
+    order: 0
+  },
+  {
+    presetId: "writing",
+    item: "preset-writing",
+    title: "公文与材料助手",
+    avatar: "文",
+    avatarChar: "文",
+    roleTitle: "公文起草、汇报材料、国标排版、去 AI 味、合稿与翻译",
+    description: "专注公文通知与汇报材料起草、GB/T 9704 国标排版审校与红字修订留痕、去 AI 味逻辑体检、多部门分稿一键合册及专业术语翻译。",
+    starterPrompts: [
+      "帮我起草一份工作推进情况汇报材料，并生成标准排版 Word",
+      "把下面几段零散素材整合润色成去 AI 味、条理清晰的正式通知",
+      "按 GB/T 9704 国标检查这份 Word 公文版式并输出红字修订留痕稿",
+      "把多份部门分稿合并成一份带自动目录的汇编 Word 文档"
+    ],
+    skills: ["skill-platform-help", "skill-sgcc-writing", "skill-sgcc-word"],
+    mcps: ["platform", "mcp-pdf", "mcp-time"],
+    playwright: false,
+    source: "builtin",
+    order: 10
+  },
+  {
+    presetId: "slides",
+    item: "preset-slides",
+    title: "PPT 与导图助手",
+    avatar: "演",
+    avatarChar: "演",
+    roleTitle: "PPT 汇报策划美化、离线放映、思维导图与图转台账",
+    description: "专注工作汇报 PPT 策划生成、既有演示文稿导入改稿与美化、离线 HTML 放映、高清统计插图配图，以及思维导图编辑与一键转 Excel 推进台账。",
+    starterPrompts: [
+      "根据我提供的提纲，生成一套结构清晰、可编辑的 16:9 工作汇报 PPT",
+      "帮我美化并重构这份已有 PPT，提炼每页核心结论并配统计图表",
+      "把这份方案梳理成可编辑思维导图，再一键转成 Excel 推进台账",
+      "基于资料库里的总结材料，先给出一套 10 页汇报 PPT 分镜大纲"
+    ],
+    skills: ["skill-platform-help", "skill-sgcc-pptx", "skill-chart-report"],
+    mcps: ["platform", "mcp-time"],
+    playwright: false,
+    source: "builtin",
+    order: 20
+  },
+  {
+    presetId: "data",
+    item: "preset-data",
+    title: "表格与数据助手",
+    avatar: "数",
+    avatarChar: "数",
+    roleTitle: "Excel 双表对账、SQL 统计分析、PDF 抽表与高清制图",
+    description: "专注 Excel/CSV 双表主键对账稽核、异常公式与重复项核查、SQL 多维聚合统计、长篇 PDF 无损抽表与 300 DPI 高清中文统计图表及交互数据看板。",
+    starterPrompts: [
+      "帮我对比核验新旧两份 Excel 台账，输出高亮差异与异常明细工作簿",
+      "从这份 PDF 报告中无损提取所有表格数据并整理成规范 Excel",
+      "对这份统计表做多维度分组聚合，并生成 300 DPI 高清中文统计图",
+      "检查这张汇总表里的公式错误、重复主键和异常波动项"
+    ],
+    skills: ["skill-platform-help", "skill-excel-reconcile", "skill-pdf-toolkit", "skill-chart-report"],
+    mcps: ["platform", "mcp-sqlite", "mcp-pdf", "mcp-time"],
+    playwright: false,
+    source: "builtin",
+    order: 30
+  },
+  {
+    presetId: "office-ops",
+    item: "preset-office-ops",
+    title: "办公事务助手",
+    avatar: "办",
+    avatarChar: "办",
+    roleTitle: "会议纪要成稿、内网邮件收发归档、待办清单与跨系统查办",
+    description: "专注会议录音转写清洗与国标 Word 纪要成稿、内网邮箱纯 API 收发查档、个人待办清单跟踪导出及国网统一认证免密跨系统查办。",
+    starterPrompts: [
+      "查一下我最近收到的未读内网邮件，按紧急程度汇总要点和待办",
+      "把这段会议录音转写稿清洗整理成标准 GB/T 9704 格式 Word 会议纪要",
+      "帮我把今天讨论确认的行动项记入个人待办清单并导出 Excel 跟踪表",
+      "起草一封催促各部门按期报送材料的得体工作邮件，确认后再发送"
+    ],
+    skills: [
+      "skill-platform-help",
+      "skill-audio-minutes",
+      "sgcc-intranet-mail",
+      "skill-sgcc-isc-jump",
+      "skill-sgcc-word"
+    ],
+    mcps: ["platform", "mcp-time"],
+    playwright: false,
+    source: "builtin",
+    order: 40
   }
 ];
 function resolveCapabilityChar(rawTitle, fallback = "能") {
@@ -3425,6 +3635,91 @@ function withSystemAssistant(items, presets = DEFAULT_PRESETS) {
   }
   return matchedRow ? [matchedRow, ...rest] : [assistant, ...rest];
 }
+var HIDDEN_BASELINE_TOOL_IDS = /* @__PURE__ */ new Set([
+  "skill-platform-help",
+  "mcp-time",
+  "office",
+  "office-docx",
+  "office-xlsx",
+  "office-pptx",
+  "office-pdf"
+]);
+var BUILTIN_TOOL_SHORT_LABELS = {
+  "skill-multimodal-studio": "识图与生图",
+  "skill-sgcc-writing": "公文写作",
+  "skill-sgcc-word": "国标 Word",
+  "skill-sgcc-pptx": "国网 PPT",
+  "skill-chart-report": "统计图表",
+  "skill-excel-reconcile": "Excel 对账",
+  "skill-pdf-toolkit": "PDF/OFD 解析",
+  "skill-audio-minutes": "会议纪要",
+  "sgcc-intranet-mail": "内网邮箱",
+  "skill-sgcc-isc-jump": "跨系统查办",
+  "skill-dsh-intranet-spec": "内网扩展规范",
+  platform: "资料库检索",
+  "mcp-fetch": "网页读取",
+  "mcp-pdf": "PDF 读表",
+  "mcp-sqlite": "SQL 统计",
+  browser: "网页操作"
+};
+var PRESET_WORKBENCH_PLUGINS = {
+  standard: [["dsh-univer-office", "在线文档表格"]],
+  writing: [
+    ["gongwen-skill", "国标纠错留痕"],
+    ["@deepwhale-cn/dsh-doc-merge", "多稿合册"],
+    ["dsh-kill-ai-slop", "去 AI 味质检"],
+    ["dsh-plugin-translation", "专业翻译"]
+  ],
+  slides: [
+    ["dsh-ppt", "PPT 演示工作台"],
+    ["@jeffreylong/dsh-mindmap", "思维导图"],
+    ["dsh-xmind-excel", "导图转台账"]
+  ],
+  data: [["dsh-genui", "交互看板"]],
+  "office-ops": [["dsh-todo-checklist", "待办清单"]]
+};
+function resolvePresetToolBadges(presetMeta, { skills = [], mcps = [], workbenchPluginIds = [] } = {}) {
+  if (!presetMeta || typeof presetMeta !== "object") return [];
+  const pid = stripPtcSuffix(presetMeta.presetId || "standard");
+  const fallback = DEFAULT_PRESETS.find((d) => d.presetId === pid) || null;
+  const skillTitleMap = /* @__PURE__ */ new Map();
+  for (const s of skills || []) {
+    if (s && s.id) skillTitleMap.set(s.id, String(s.title || s.id).trim());
+  }
+  const mcpTitleMap = /* @__PURE__ */ new Map();
+  for (const m of mcps || []) {
+    if (m && m.id) mcpTitleMap.set(m.id, String(m.title || m.id).trim());
+  }
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  const pushLabel = (raw) => {
+    const label = String(raw || "").trim();
+    if (!label || seen.has(label)) return;
+    seen.add(label);
+    out.push(label);
+  };
+  const presetSkills = Array.isArray(presetMeta.skills) && presetMeta.skills.length > 0 ? presetMeta.skills : fallback && fallback.skills || [];
+  const presetMcps = Array.isArray(presetMeta.mcps) && presetMeta.mcps.length > 0 ? presetMeta.mcps : fallback && fallback.mcps || [];
+  const activePluginSet = Array.isArray(workbenchPluginIds) && workbenchPluginIds.length > 0 ? new Set(workbenchPluginIds) : null;
+  for (const [pluginId, label] of PRESET_WORKBENCH_PLUGINS[pid] || []) {
+    if (!activePluginSet || activePluginSet.has(pluginId)) {
+      pushLabel(label);
+    }
+  }
+  for (const sid of presetSkills) {
+    if (!sid || HIDDEN_BASELINE_TOOL_IDS.has(sid)) continue;
+    pushLabel(BUILTIN_TOOL_SHORT_LABELS[sid] || skillTitleMap.get(sid) || sid);
+  }
+  for (const mid of presetMcps) {
+    if (!mid || HIDDEN_BASELINE_TOOL_IDS.has(mid)) continue;
+    if (mid === "platform" && pid !== "standard" && out.length >= 2) continue;
+    pushLabel(BUILTIN_TOOL_SHORT_LABELS[mid] || mcpTitleMap.get(mid) || mid);
+  }
+  if (presetMeta.playwright) {
+    pushLabel("网页操作");
+  }
+  return out;
+}
 
 // deploy/instance/plugins/dsh-web-market/src/runtimeBus.js
 var import_react5 = require("react");
@@ -3437,6 +3732,9 @@ function normalizePresets(list) {
     return {
       ...p,
       starterPrompts: starters,
+      skills: Array.isArray(p.skills) && p.skills.length > 0 ? p.skills : fb && fb.skills || [],
+      mcps: Array.isArray(p.mcps) && p.mcps.length > 0 ? p.mcps : fb && fb.mcps || [],
+      playwright: typeof p.playwright === "boolean" ? p.playwright : Boolean(fb && fb.playwright),
       avatarChar: resolveEmployeeChar(p),
       avatar: resolveEmployeeChar(p)
     };
@@ -3472,10 +3770,10 @@ var runtimeBus = {
     if (!Array.isArray(rawPresets) || rawPresets.length === 0) return false;
     const nextPresets = normalizePresets(rawPresets);
     const prevSig = JSON.stringify(
-      this.presets.map((p) => [p.presetId, p.title, p.order, p.roleTitle, p.avatarChar])
+      this.presets.map((p) => [p.presetId, p.title, p.order, p.roleTitle, p.avatarChar, p.skills, p.mcps, p.playwright])
     );
     const nextSig = JSON.stringify(
-      nextPresets.map((p) => [p.presetId, p.title, p.order, p.roleTitle, p.avatarChar])
+      nextPresets.map((p) => [p.presetId, p.title, p.order, p.roleTitle, p.avatarChar, p.skills, p.mcps, p.playwright])
     );
     this.presets = nextPresets;
     this.loaded = true;
@@ -3535,6 +3833,7 @@ function useRuntimeRoster() {
     presets: runtimeBus.presets,
     skills: runtimeBus.skills,
     mcps: runtimeBus.mcps,
+    workbenchPluginIds: runtimeBus.workbenchPluginIds,
     loading: runtimeBus.loading && !runtimeBus.loaded
   };
 }
@@ -3772,7 +4071,7 @@ var plugins_manifest_default = {
       version: "0.33.4",
       source: "community",
       license: "MIT",
-      default_enabled: false,
+      default_enabled: true,
       capability_domain: "cross-session-personal-memory",
       title: "跨会话个人长期记忆",
       description: "在个人隔离空间内记录常用写作偏好、统计口径与高频专业术语，跨新开会话自动延续个人办公习惯。",
@@ -3815,7 +4114,7 @@ var plugins_manifest_default = {
       version: "1.0.0",
       source: "community",
       license: "MIT",
-      default_enabled: false,
+      default_enabled: true,
       capability_domain: "intranet-sso-mail-auth",
       local_tarball: "vendor-plugins/dsh-sgcc-sso-auth-1.0.0.tgz",
       title: "内网统一认证与邮箱账号弹窗",
@@ -3845,7 +4144,7 @@ var plugins_manifest_default = {
       version: "2.17.0",
       source: "community",
       license: "MIT",
-      default_enabled: false,
+      default_enabled: true,
       capability_domain: "gbt9704-gongwen-compliance",
       title: "国标公文格式修复与修订留痕（GB/T 9704）",
       description: "按 GB/T 9704 国标检查修复 24 类公文版式要素并生成红字修订留痕文档，纯离线运行，定稿可直接经 Univer 预览精修并沉淀至个人资料库。",
@@ -3926,7 +4225,7 @@ var plugins_manifest_default = {
       version: "0.1.0",
       source: "community",
       license: "MIT",
-      default_enabled: false,
+      default_enabled: true,
       capability_domain: "multi-document-docx-merger",
       title: "多部门材料一键合稿成册",
       description: "将多份分稿 Word、Markdown 或文本材料按指定顺序合并为一份带自动目录与统一章节标题的 .docx 汇编文档。",
@@ -3950,7 +4249,7 @@ var plugins_manifest_default = {
       version: "1.0.6",
       source: "community",
       license: "MIT",
-      default_enabled: false,
+      default_enabled: true,
       capability_domain: "mindmap-xmind-to-excel-ledger",
       title: "思维导图转 Excel 推进台账",
       description: "在工作台内将 .xmind 思维导图纯离线无损转换为大纲表、检查清单或合并矩阵样式的 .xlsx 工作推进台账。",
@@ -3961,6 +4260,318 @@ var plugins_manifest_default = {
         agent_tools: [
           "xmind_inspect",
           "xmind_to_excel"
+        ],
+        commands: []
+      },
+      conflicts_resolved: [],
+      sanitize: {
+        strip_engines: true
+      }
+    },
+    {
+      id: "dsh-ppt",
+      npm_name: "dsh-ppt",
+      version: "1.2.2",
+      source: "community",
+      license: "MIT",
+      default_enabled: true,
+      capability_domain: "presentation-pptx-authoring",
+      title: "演示文稿（PPT）工作台与制作工具集",
+      description: "纯离线提供左侧栏可视化「演示文稿」工作台与 13 个 ppt_* 工具、24 套主题、6 套母版及 20 套场景蓝图，支持从 Word/Excel/大纲生成或改稿美化可编辑 .pptx 与离线 HTML 放映（已剥离公网更新检查）。",
+      surfaces: {
+        ui_slots: [
+          "multi:sidebar.panellist#dsh-ppt.workbench",
+          "multi:settings.section#dsh-ppt"
+        ],
+        http_routes: [
+          "/api/dsh-ppt/workbench",
+          "/api/dsh-ppt/download"
+        ],
+        subpath_mode: "native_subpath",
+        agent_tools: [
+          "skill:dsh-ppt",
+          "ppt_create",
+          "ppt_edit",
+          "ppt_undo",
+          "ppt_check",
+          "ppt_render",
+          "ppt_data",
+          "ppt_themes",
+          "ppt_templates",
+          "ppt_absorb",
+          "ppt_import",
+          "ppt_from_office",
+          "ppt_cite",
+          "ppt_remotion"
+        ],
+        commands: []
+      },
+      conflicts_resolved: [],
+      sanitize: {
+        drop_dependencies: [
+          "@stardustlc/dsh-updates"
+        ],
+        strip_engines: true,
+        neutralize_public_net: true,
+        ppt_intranet_defaults: true
+      }
+    },
+    {
+      id: "@jeffreylong/dsh-mindmap",
+      npm_name: "@jeffreylong/dsh-mindmap",
+      version: "0.2.1",
+      source: "community",
+      license: "MIT",
+      default_enabled: true,
+      capability_domain: "mindmap-sidebar-viewer-editor",
+      title: "思维导图右侧栏查看与编辑",
+      description: "在右侧栏纯离线直接预览和编辑 .mm、.opml、.km、.vym 与 .xmind 思维导图，并提供大纲读取与节点修订工具，与思维导图转 Excel 推进台账形成闭环。",
+      surfaces: {
+        ui_slots: [
+          "sidebar.right.pane.tab#mindmap-exts:mm,opml,km,vym,xmind"
+        ],
+        http_routes: [
+          "/dsh-mindmap/save"
+        ],
+        subpath_mode: "jhub_patched",
+        agent_tools: [
+          "mindmap_outline",
+          "mindmap_apply"
+        ],
+        commands: []
+      },
+      conflicts_resolved: [],
+      sanitize: {
+        strip_engines: true
+      }
+    },
+    {
+      id: "dsh-plugin-translation",
+      npm_name: "dsh-plugin-translation",
+      version: "0.3.2",
+      source: "community",
+      license: "MIT",
+      default_enabled: true,
+      capability_domain: "structured-document-translation",
+      title: "专业文档分块翻译与术语校对",
+      description: "提供长文档分块翻译、专业术语表提取、数字/单位/括号一致性核查与工作空间持久化翻译记忆，纯离线运行零界面干扰。",
+      surfaces: {
+        ui_slots: [],
+        http_routes: [],
+        subpath_mode: "none",
+        agent_tools: [
+          "translate_kit"
+        ],
+        commands: []
+      },
+      conflicts_resolved: [],
+      sanitize: {
+        strip_engines: true
+      }
+    },
+    {
+      id: "dsh-kill-ai-slop",
+      npm_name: "dsh-kill-ai-slop",
+      version: "0.8.2",
+      source: "community",
+      license: "MIT",
+      default_enabled: true,
+      capability_domain: "document-quality-anti-slop-audit",
+      title: "文档去 AI 味与三维逻辑质检",
+      description: "对 Word/PPT/Excel/PDF/Markdown 材料执行表达、执行、决策三维体检打分与空转核查，逐条引文回原文复核，辅助提升汇报与公文含金量。",
+      surfaces: {
+        ui_slots: [
+          "multi:settings.section#dsh-kill-ai-slop"
+        ],
+        http_routes: [
+          "/api/dsh-kill-ai-slop"
+        ],
+        subpath_mode: "rpc_relative",
+        agent_tools: [
+          "slop_audit_file",
+          "slop_audit_text",
+          "slop_distill",
+          "slop_engine_info",
+          "slop_obligation_audit",
+          "slop_prepare",
+          "slop_verify_quotes"
+        ],
+        commands: []
+      },
+      conflicts_resolved: [],
+      sanitize: {
+        strip_engines: true,
+        neutralize_public_net: true
+      }
+    },
+    {
+      id: "dsh-language-guard",
+      npm_name: "dsh-language-guard",
+      version: "0.4.0",
+      source: "community",
+      license: "MIT",
+      default_enabled: true,
+      capability_domain: "response-language-enforcement",
+      title: "规范简体中文输出锁定",
+      description: "默认锁定模型思考过程、正式回复与工具调用说明为规范简体中文，支持 /language 命令临时切换单会话语言，避免开源模型中英混杂。",
+      surfaces: {
+        ui_slots: [
+          "multi:plugins.bundle.config#dsh-language-guard",
+          "multi:sidebar.footer.action#dsh-language-guard"
+        ],
+        http_routes: [],
+        subpath_mode: "none",
+        agent_tools: [],
+        commands: [
+          "/language"
+        ]
+      },
+      conflicts_resolved: [],
+      sanitize: {
+        strip_engines: true
+      }
+    },
+    {
+      id: "dsh-prompt-bar",
+      npm_name: "dsh-prompt-bar",
+      version: "0.9.2",
+      source: "community",
+      license: "MIT",
+      default_enabled: true,
+      capability_domain: "session-prompt-outline-navigation",
+      title: "长对话提问目录条",
+      description: "在对话区顶部常驻当前会话提问目录条，一键复制首问或展开全部历史提问列表并精准跳转至对应回合。",
+      surfaces: {
+        ui_slots: [
+          "multi:conversation.session.header.actions#dsh-prompt-bar"
+        ],
+        http_routes: [],
+        subpath_mode: "none",
+        agent_tools: [],
+        commands: []
+      },
+      conflicts_resolved: [],
+      sanitize: {
+        strip_engines: true
+      }
+    },
+    {
+      id: "dsh-composer-expand",
+      npm_name: "dsh-composer-expand",
+      version: "0.1.4",
+      source: "community",
+      license: "MIT",
+      default_enabled: true,
+      capability_domain: "composer-fullscreen-expand",
+      title: "长文输入框一键展开",
+      description: "在输入框右侧新增展开/收起按钮，一键将输入区扩大至 70% 屏高，便于编写大段业务背景、审批口径与复杂要求。",
+      surfaces: {
+        ui_slots: [
+          "multi:conversation.input.right#dsh-composer-expand"
+        ],
+        http_routes: [],
+        subpath_mode: "none",
+        agent_tools: [],
+        commands: []
+      },
+      conflicts_resolved: [],
+      sanitize: {
+        strip_engines: true
+      }
+    },
+    {
+      id: "dsh-task-anchor",
+      npm_name: "dsh-task-anchor",
+      version: "0.4.1",
+      source: "community",
+      license: "Apache-2.0",
+      default_enabled: true,
+      capability_domain: "mid-turn-task-interruption-anchor",
+      title: "长任务中途插话进度锚点",
+      description: "在复杂任务执行中途临时插话追问其他事项时自动挂起并落盘未完成待办，处理完插话后提醒模型平滑回归原任务，不丢步骤。",
+      surfaces: {
+        ui_slots: [],
+        http_routes: [],
+        subpath_mode: "none",
+        agent_tools: [],
+        commands: []
+      },
+      conflicts_resolved: [],
+      sanitize: {
+        strip_engines: true
+      }
+    },
+    {
+      id: "dsh-session-bell",
+      npm_name: "dsh-session-bell",
+      version: "0.5.0",
+      source: "community",
+      license: "MIT",
+      default_enabled: true,
+      capability_domain: "turn-completion-browser-notification",
+      title: "长任务完成桌面提醒",
+      description: "深度思考或长任务回合完成、等待回答或等待审批时通过浏览器原生 Notification API 弹窗提醒，点击通知直接切回对应会话。",
+      surfaces: {
+        ui_slots: [
+          "multi:settings.section#dsh-session-bell"
+        ],
+        http_routes: [],
+        subpath_mode: "none",
+        agent_tools: [],
+        commands: []
+      },
+      conflicts_resolved: [],
+      sanitize: {
+        strip_engines: true
+      }
+    },
+    {
+      id: "dsh-local-share",
+      npm_name: "dsh-local-share",
+      version: "0.5.0",
+      source: "community",
+      license: "MIT",
+      default_enabled: true,
+      capability_domain: "conversation-markdown-html-archive",
+      title: "对话一键导出 Markdown/HTML 存档",
+      description: "将选定或完整对话回合纯本地脱敏导出为规范 Markdown 或自包含 HTML 存档文件，便于内网留痕归档与公文拷贝。",
+      surfaces: {
+        ui_slots: [
+          "multi:conversation.session.header.utilities#dsh-local-share"
+        ],
+        http_routes: [],
+        subpath_mode: "none",
+        agent_tools: [],
+        commands: []
+      },
+      conflicts_resolved: [],
+      sanitize: {
+        strip_engines: true
+      }
+    },
+    {
+      id: "dsh-todo-checklist",
+      npm_name: "dsh-todo-checklist",
+      version: "1.5.12",
+      source: "community",
+      license: "MIT",
+      default_enabled: true,
+      capability_domain: "personal-todo-checklist-tracker",
+      title: "个人待办清单与 Excel 导出",
+      description: "支持将对话划选文字或智能体行动项一键记入个人待办清单，提供到期应用内弹窗提醒并可导出为 Excel/CSV/Markdown/HTML，不挤占输入框底栏。",
+      surfaces: {
+        ui_slots: [
+          "multi:settings.section#dsh-todo-checklist",
+          "multi:sidebar.footer.action#dsh-todo-checklist"
+        ],
+        http_routes: [
+          "/dsh-tasks/api*"
+        ],
+        subpath_mode: "jhub_patched",
+        agent_tools: [
+          "todo_add",
+          "todo_export",
+          "todo_list"
         ],
         commands: []
       },
@@ -5938,37 +6549,39 @@ function isThinkingLikeTier(tier) {
   if (tier.id === "dsh-default" || tier.thinking_mode === "enable" || effort && effort !== "none") return true;
   return /思考|推理|深度/.test(`${tier.name || ""} ${tier.full_name || ""}`);
 }
-var OFFICE_SCENES = [
+var COMPOSER_QUICK_TOOLS = [
   {
-    id: "writing",
-    label: "帮我写作",
-    icon: "penLine",
-    testId: "composer-scene-writing-btn",
-    skills: ["skill-sgcc-writing", "skill-sgcc-word"],
-    placeholder: "输入公文、汇报、通知或总结主题，为您起草标准版式文稿…"
-  },
-  {
-    id: "ppt",
-    label: "PPT 生成",
-    icon: "pptSlide",
-    testId: "composer-scene-ppt-btn",
-    skills: ["skill-sgcc-pptx", "skill-chart-report"],
-    placeholder: "输入汇报主题、大纲或关联参考材料，为您生成 16:9 演示文稿…"
-  },
-  {
-    id: "data",
-    label: "数据分析",
-    icon: "pieChart",
-    testId: "composer-scene-data-btn",
-    skills: ["skill-excel-reconcile", "skill-chart-report"],
-    placeholder: "上传或引用表格数据，为您执行多表比对、口径统计与图表生成…"
+    id: "library",
+    label: "引用资料库",
+    icon: "book",
+    testId: "composer-cite-library-btn",
+    meta: "个人与共享知识",
+    title: "从个人、共享或公司公共知识库引用文档作为本次问答依据"
   },
   {
     id: "minutes",
     label: "记录会议",
     icon: "recordCircle",
     testId: "composer-scene-minutes-btn",
-    action: "open-minutes"
+    meta: "录音转纪要",
+    title: "打开会议录音与音频上传转写工作台，生成标准 Word 纪要"
+  },
+  {
+    id: "browser",
+    label: "网页操作",
+    icon: "globe",
+    testId: "composer-browser-toggle-btn",
+    meta: "受控浏览器",
+    title: "开启受控浏览器访问内网门户与业务系统，遇登录页自动暂停由您右侧手登"
+  },
+  {
+    id: "mail",
+    label: "内网邮箱",
+    icon: "mail",
+    testId: "composer-intranet-mail-btn",
+    meta: "查信发信",
+    title: "按需挂载内网邮箱收发查信能力；首次使用或未认证时自动弹出内网账号登录框",
+    placeholder: "输入要查的发件人、主题关键词，或交代要整理、起草的内网邮件…"
   }
 ];
 function cleanToolTitle(m, fallback = "服务连接器") {
@@ -5976,6 +6589,12 @@ function cleanToolTitle(m, fallback = "服务连接器") {
   if (m.id === "browser") return "网页操作";
   if (m.id === "platform") return "个人资料库检索";
   return String(m.title || m.id).trim();
+}
+function readActivePresetId(sessions, sessionId) {
+  const byId = sessions && sessions.list && sessions.list.getSnapshot && sessions.list.getSnapshot().byId || {};
+  const curSession = sessionId && byId[sessionId] || Object.values(byId).find((s) => s && s.blank && (s.retainedBy && s.retainedBy.mainView || 0) > 0);
+  const rawPreset = curSession && curSession.projectionValues && curSession.projectionValues.agentPreset || "standard";
+  return stripPtcSuffix(rawPreset);
 }
 function applyComposerPlaceholder(nextPlaceholder) {
   if (typeof document === "undefined") return;
@@ -6049,15 +6668,14 @@ function computeUpwardPopoverPos(anchorEl, popWidth = 256) {
     openUp
   };
 }
-function matchSceneFromSkills(skillIds = []) {
-  const list = Array.isArray(skillIds) ? skillIds : [];
-  return OFFICE_SCENES.find(
-    (sc) => Array.isArray(sc.skills) && sc.skills.length > 0 && sc.skills.every((id) => list.includes(id))
-  ) || null;
-}
 function resolvePortalHost() {
   if (typeof document === "undefined") return null;
   return document.getElementById("q-portal-host") || document.body;
+}
+function focusComposerEditor() {
+  if (typeof document === "undefined") return;
+  const ce = document.querySelector('[data-composer-seat] [contenteditable="true"]') || document.querySelector('[data-composer-card] [contenteditable="true"]');
+  if (ce && typeof ce.focus === "function") ce.focus();
 }
 function EquipmentBarInner({
   sessionId,
@@ -6070,9 +6688,10 @@ function EquipmentBarInner({
   slots
 }) {
   const toast = useToast();
-  const { skills, mcps } = useRuntimeRoster();
+  const { presets, skills, mcps } = useRuntimeRoster();
   const sessionKey = sessionId || "draft";
   const [equip, setEquip] = (0, import_react7.useState)(() => getSessionEquipment(sessionKey));
+  const [activePresetId, setActivePresetId] = (0, import_react7.useState)(() => readActivePresetId(sessions, sessionId));
   const inputDraft = typeof useInput === "function" ? useInput((s) => s && typeof s.draft === "string" ? s.draft : "") : "";
   const inputPhase = typeof useInput === "function" ? useInput((s) => s && s.phase ? s.phase : "plain") : "plain";
   const inputSnapshotRef = (0, import_react7.useRef)({ draft: inputDraft, phase: inputPhase });
@@ -6091,8 +6710,6 @@ function EquipmentBarInner({
     maxHeight: 368,
     openUp: true
   });
-  const [activeScene, setActiveScene] = (0, import_react7.useState)("");
-  const sceneOwnedSkillsRef = (0, import_react7.useRef)([]);
   const [moreOpen, setMoreOpen] = (0, import_react7.useState)(false);
   const [moreView, setMoreView] = (0, import_react7.useState)("main");
   const [morePos, setMorePos] = (0, import_react7.useState)({
@@ -6114,6 +6731,25 @@ function EquipmentBarInner({
   const moreBtnRef = (0, import_react7.useRef)(null);
   const moreMenuRef = (0, import_react7.useRef)(null);
   (0, import_react7.useEffect)(() => {
+    setActivePresetId(readActivePresetId(sessions, sessionId));
+    if (!sessions || !sessions.list || !sessions.list.subscribe) return void 0;
+    return sessions.list.subscribe(() => {
+      const next = readActivePresetId(sessions, sessionId);
+      setActivePresetId((prev) => prev === next ? prev : next);
+    });
+  }, [sessions, sessionId]);
+  const activePresetMeta = (0, import_react7.useMemo)(
+    () => resolveActivePresetMeta(activePresetId, presets),
+    [activePresetId, presets]
+  );
+  const presetHasMail = (0, import_react7.useMemo)(
+    () => Boolean(
+      activePresetMeta && Array.isArray(activePresetMeta.skills) && activePresetMeta.skills.includes("sgcc-intranet-mail")
+    ),
+    [activePresetMeta]
+  );
+  const presetHasBrowser = Boolean(activePresetMeta && activePresetMeta.playwright);
+  (0, import_react7.useEffect)(() => {
     if (typeof window === "undefined" || !inputActions) return void 0;
     const bridge = {
       sessionId: sessionId || "",
@@ -6130,6 +6766,43 @@ function EquipmentBarInner({
   }, [sessionId, inputActions]);
   (0, import_react7.useEffect)(() => () => {
     applyComposerPlaceholder("");
+  }, []);
+  (0, import_react7.useEffect)(() => {
+    if (typeof document === "undefined") return void 0;
+    const syncSso = () => {
+      const next = readSgccSsoStatus();
+      setSsoStatus(
+        (prev) => prev.mounted === next.mounted && prev.loggedIn === next.loggedIn && prev.label === next.label ? prev : next
+      );
+    };
+    syncSso();
+    let btnObs = null;
+    const attachBtnObserver = () => {
+      const btn = document.getElementById("dsh-sgcc-sso-auth-btn") || document.querySelector('[data-testid="composer-sgcc-sso-btn"]');
+      if (btn && typeof MutationObserver !== "undefined") {
+        if (btnObs) btnObs.disconnect();
+        btnObs = new MutationObserver(syncSso);
+        btnObs.observe(btn, { attributes: true, childList: true, subtree: true, characterData: true });
+        return true;
+      }
+      return false;
+    };
+    let timer = null;
+    if (!attachBtnObserver()) {
+      timer = window.setInterval(() => {
+        syncSso();
+        if (attachBtnObserver() && timer) {
+          window.clearInterval(timer);
+          timer = null;
+        }
+      }, 1500);
+    }
+    window.addEventListener("focus", syncSso);
+    return () => {
+      if (btnObs) btnObs.disconnect();
+      if (timer) window.clearInterval(timer);
+      window.removeEventListener("focus", syncSso);
+    };
   }, []);
   (0, import_react7.useEffect)(() => {
     const barEl = barRef.current;
@@ -6259,16 +6932,9 @@ function EquipmentBarInner({
   (0, import_react7.useEffect)(() => {
     setActiveEquipmentSession(sessionKey);
     const migrated = migrateDraftEquipmentIfNeeded(prevKeyRef.current, sessionKey);
-    const changedSession = prevKeyRef.current !== sessionKey;
     prevKeyRef.current = sessionKey;
     const nextEquip = migrated || getSessionEquipment(sessionKey);
     setEquip(nextEquip);
-    if (changedSession) {
-      const matched = matchSceneFromSkills(nextEquip.skills);
-      sceneOwnedSkillsRef.current = matched ? [...matched.skills || []] : [];
-      setActiveScene(matched ? matched.id : "");
-      applyComposerPlaceholder(matched ? matched.placeholder || "" : "");
-    }
     if (sessionId && !globalThis.__dshInspectContext?.active) {
       fetch(instanceApiUrl("api/dsh-web-market/session-equip"), {
         method: "POST",
@@ -6289,25 +6955,11 @@ function EquipmentBarInner({
       setEquip(next);
     });
   }, [sessionKey, sessionId]);
+  const mailSkillArmed = equip.skills.includes("sgcc-intranet-mail");
   (0, import_react7.useEffect)(() => {
-    sceneOwnedSkillsRef.current = (sceneOwnedSkillsRef.current || []).filter(
-      (id) => equip.skills.includes(id)
-    );
-    if (!activeScene) return;
-    const curScene = OFFICE_SCENES.find((sc) => sc.id === activeScene);
-    if (!curScene || !Array.isArray(curScene.skills) || !curScene.skills.length) return;
-    const stillActive = curScene.skills.every((id) => equip.skills.includes(id));
-    if (!stillActive) {
-      const fallbackScene = matchSceneFromSkills(equip.skills);
-      sceneOwnedSkillsRef.current = fallbackScene ? [...fallbackScene.skills || []] : [];
-      setActiveScene(fallbackScene ? fallbackScene.id : "");
-      applyComposerPlaceholder(fallbackScene ? fallbackScene.placeholder || "" : "");
-    }
-  }, [activeScene, equip.skills]);
-  (0, import_react7.useEffect)(() => {
-    const curScene = activeScene ? OFFICE_SCENES.find((sc) => sc.id === activeScene) : null;
-    applyComposerPlaceholder(curScene ? curScene.placeholder || "" : "");
-  }, [activeScene, inputDraft]);
+    const mailTool = COMPOSER_QUICK_TOOLS.find((t) => t.id === "mail");
+    applyComposerPlaceholder(mailSkillArmed ? mailTool && mailTool.placeholder || "" : "");
+  }, [mailSkillArmed, inputDraft]);
   (0, import_react7.useEffect)(() => {
     if (!modeMenuOpen && !moreOpen) return void 0;
     const syncFloatingPos = () => {
@@ -6356,34 +7008,6 @@ function EquipmentBarInner({
     const wasArmed = cur.mcps.includes(id);
     const nextMcps = wasArmed ? cur.mcps.filter((x) => x !== id) : [...cur.mcps, id];
     syncEquipmentToHost(sessionKey, { ...cur, mcps: nextMcps });
-  };
-  const handleSceneClick = (scene) => {
-    if (scene.action === "open-minutes") {
-      setMoreOpen(false);
-      setMinutesOpen(true);
-      return;
-    }
-    const cur = getSessionEquipment(sessionKey);
-    const prevOwned = sceneOwnedSkillsRef.current || [];
-    if (activeScene === scene.id) {
-      const dropSet = /* @__PURE__ */ new Set([...prevOwned, ...scene.skills || []]);
-      const nextSkills = cur.skills.filter((id) => !dropSet.has(id));
-      sceneOwnedSkillsRef.current = [];
-      setActiveScene("");
-      applyComposerPlaceholder("");
-      syncEquipmentToHost(sessionKey, { ...cur, skills: nextSkills });
-      return;
-    }
-    const baseSkills = cur.skills.filter((id) => !prevOwned.includes(id));
-    const newlyAdded = (scene.skills || []).filter((id) => !baseSkills.includes(id));
-    const mergedSkills = Array.from(/* @__PURE__ */ new Set([...baseSkills, ...scene.skills || []]));
-    sceneOwnedSkillsRef.current = newlyAdded;
-    setActiveScene(scene.id);
-    applyComposerPlaceholder(scene.placeholder || "");
-    syncEquipmentToHost(sessionKey, { ...cur, skills: mergedSkills });
-    setMoreOpen(false);
-    const ce = document.querySelector('[data-composer-seat] [contenteditable="true"]') || document.querySelector('[data-composer-card] [contenteditable="true"]');
-    if (ce) ce.focus();
   };
   const handleUploadFiles = async (e) => {
     const files = Array.from(e.target && e.target.files || []);
@@ -6438,6 +7062,74 @@ function EquipmentBarInner({
       });
     }
   };
+  const triggerSgccSsoModal = () => {
+    setMoreOpen(false);
+    const hiddenBtn = typeof document !== "undefined" && (document.getElementById("dsh-sgcc-sso-auth-btn") || document.querySelector('[data-testid="composer-sgcc-sso-btn"]'));
+    if (hiddenBtn) {
+      hiddenBtn.click();
+    } else if (toast) {
+      toast("当前账号未启用内网统一认证扩展，可在「工具箱 → 工作台插件」开启后使用");
+    }
+  };
+  const handleBrowserQuickClick = () => {
+    setMoreOpen(false);
+    if (presetHasBrowser && !equip.mcps.includes("browser")) {
+      if (toast) toast("当前数字员工默认已启用受控网页操作能力");
+      return;
+    }
+    toggleConnector("browser");
+  };
+  const handleMailQuickClick = () => {
+    setMoreOpen(false);
+    const curSso = readSgccSsoStatus();
+    setSsoStatus(curSso);
+    if (presetHasMail) {
+      if (!curSso.loggedIn) {
+        triggerSgccSsoModal();
+      } else {
+        focusComposerEditor();
+        if (toast) toast("当前数字员工已自带内网邮箱且账号已认证，直接交代查信或起草邮件即可");
+      }
+      return;
+    }
+    const cur = getSessionEquipment(sessionKey);
+    if (cur.skills.includes("sgcc-intranet-mail")) {
+      syncEquipmentToHost(sessionKey, {
+        ...cur,
+        skills: cur.skills.filter((x) => x !== "sgcc-intranet-mail")
+      });
+      return;
+    }
+    syncEquipmentToHost(sessionKey, {
+      ...cur,
+      skills: [...cur.skills, "sgcc-intranet-mail"]
+    });
+    if (curSso.mounted && !curSso.loggedIn) {
+      triggerSgccSsoModal();
+    } else if (!curSso.mounted && toast) {
+      toast("已挂载内网邮箱技能；请在「工具箱 → 工作台插件」开启内网统一认证扩展后完成登录");
+    } else {
+      focusComposerEditor();
+    }
+  };
+  const handleQuickToolClick = (toolId) => {
+    if (toolId === "library") {
+      openLibraryPicker();
+      return;
+    }
+    if (toolId === "minutes") {
+      setMoreOpen(false);
+      setMinutesOpen(true);
+      return;
+    }
+    if (toolId === "browser") {
+      handleBrowserQuickClick();
+      return;
+    }
+    if (toolId === "mail") {
+      handleMailQuickClick();
+    }
+  };
   const openModeMenu = () => {
     if (modeMenuOpen) {
       setModeMenuOpen(false);
@@ -6458,15 +7150,6 @@ function EquipmentBarInner({
     setMorePos(computeUpwardPopoverPos(moreBtnRef.current, 264));
     setMoreOpen(true);
   };
-  const triggerSgccSsoModal = () => {
-    setMoreOpen(false);
-    const hiddenBtn = typeof document !== "undefined" && (document.getElementById("dsh-sgcc-sso-auth-btn") || document.querySelector('[data-testid="composer-sgcc-sso-btn"]'));
-    if (hiddenBtn) {
-      hiddenBtn.click();
-    } else if (toast) {
-      toast("当前账号未启用内网统一认证扩展，可在工具箱开启后使用");
-    }
-  };
   const selectableSkills = (0, import_react7.useMemo)(
     () => (skills || []).filter((s) => s && (s.enabled !== false || equip.skills.includes(s.id))),
     [skills, equip.skills]
@@ -6477,27 +7160,37 @@ function EquipmentBarInner({
     ),
     [mcps, equip.mcps]
   );
-  const visibleInlineScenes = (0, import_react7.useMemo)(() => {
-    if (density === "normal") return OFFICE_SCENES;
-    if (density === "compact") {
-      return OFFICE_SCENES.filter(
-        (sc, idx) => idx < 2 || sc.id === activeScene
-      );
-    }
-    return OFFICE_SCENES.filter((sc) => sc.id === activeScene);
-  }, [density, activeScene]);
-  const collapsedSkillScenes = (0, import_react7.useMemo)(() => {
-    const inlineIds = new Set(visibleInlineScenes.map((s) => s.id));
-    return OFFICE_SCENES.filter((sc) => sc.id !== "minutes" && !inlineIds.has(sc.id));
-  }, [visibleInlineScenes]);
-  const browserArmed = equip.mcps.includes("browser");
+  const browserArmed = equip.mcps.includes("browser") || presetHasBrowser;
+  const mailArmed = mailSkillArmed || presetHasMail;
   const pdfToolkitArmed = equip.skills.includes("skill-pdf-toolkit");
   const activeNonBrowserMcps = equip.mcps.filter((id) => id !== "browser");
   const activeToolsCount = equip.skills.length + activeNonBrowserMcps.length;
   const citeCount = equip.citations.length;
   const hasAllScope = equip.citations.some((c) => c.scope === "all" || c.id === "__library_all__");
   const hasToolsDropdown = selectableSkills.length > 0 || nonBrowserTools.length > 0;
-  const extraActiveCount = (citeCount > 0 ? 1 : 0) + (browserArmed ? 1 : 0) + (pdfToolkitArmed ? 1 : 0) + activeNonBrowserMcps.length;
+  const isQuickToolActive = (0, import_react7.useCallback)(
+    (toolId) => {
+      if (toolId === "library") return citeCount > 0;
+      if (toolId === "minutes") return minutesOpen;
+      if (toolId === "browser") return browserArmed;
+      if (toolId === "mail") return mailArmed;
+      return false;
+    },
+    [citeCount, minutesOpen, browserArmed, mailArmed]
+  );
+  const visibleInlineTools = (0, import_react7.useMemo)(() => {
+    if (density === "normal") return COMPOSER_QUICK_TOOLS;
+    if (density === "compact") {
+      return COMPOSER_QUICK_TOOLS.filter((tool, idx) => idx < 2 || isQuickToolActive(tool.id));
+    }
+    return COMPOSER_QUICK_TOOLS.filter((tool) => isQuickToolActive(tool.id)).slice(0, 1);
+  }, [density, isQuickToolActive]);
+  const collapsedQuickTools = (0, import_react7.useMemo)(() => {
+    const inlineIds = new Set(visibleInlineTools.map((t) => t.id));
+    return COMPOSER_QUICK_TOOLS.filter((t) => !inlineIds.has(t.id));
+  }, [visibleInlineTools]);
+  const collapsedActiveCount = collapsedQuickTools.filter((t) => isQuickToolActive(t.id)).length;
+  const extraActiveCount = collapsedActiveCount + (pdfToolkitArmed ? 1 : 0) + activeNonBrowserMcps.length;
   const activeTier = (0, import_react7.useMemo)(
     () => modelTiers.find((t) => t && t.id === activeTierId) || modelTiers.find((t) => t && t.is_default) || modelTiers[0] || FALLBACK_CHAT_TIERS[0],
     [modelTiers, activeTierId]
@@ -6543,23 +7236,27 @@ function EquipmentBarInner({
               ]
             }
           ) : null,
-          visibleInlineScenes.map((scene) => {
-            const isMinutes = scene.action === "open-minutes";
-            const isActive = isMinutes ? minutesOpen : activeScene === scene.id;
+          visibleInlineTools.map((tool) => {
+            const isActive = isQuickToolActive(tool.id);
+            const isToggle = tool.id === "browser" || tool.id === "mail";
+            const pillTitle = tool.id === "mail" ? ssoStatus.loggedIn ? `${tool.title}（当前内网账号已认证）` : `${tool.title}（当前未登录内网账号）` : tool.title;
             return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(
               "button",
               {
                 type: "button",
                 className: `q-scene-pill${isActive ? " is-active" : ""}`,
-                "aria-pressed": !isMinutes ? isActive ? "true" : "false" : void 0,
-                "data-testid": scene.testId,
-                onClick: () => handleSceneClick(scene),
+                "aria-pressed": isToggle ? isActive ? "true" : "false" : void 0,
+                "data-testid": tool.testId,
+                title: pillTitle,
+                onClick: () => handleQuickToolClick(tool.id),
                 children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: scene.icon, size: 13 }),
-                  /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { children: scene.label })
+                  /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: tool.icon, size: 13 }),
+                  /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { children: tool.label }),
+                  tool.id === "library" && citeCount > 0 ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-equip-count", children: hasAllScope ? "全库" : citeCount }) : null,
+                  tool.id === "mail" && ssoStatus.loggedIn ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-sso-dot is-on", "aria-hidden": "true" }) : null
                 ]
               },
-              scene.id
+              tool.id
             );
           }),
           /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(
@@ -6571,7 +7268,7 @@ function EquipmentBarInner({
               "aria-haspopup": "menu",
               "aria-expanded": moreOpen ? "true" : "false",
               "data-testid": "composer-more-btn",
-              title: "展开更多办公场景、个人资料库引用、网页操作与技能连接器",
+              title: "展开上传大文件、文档解析转换、内网账号管理与全部技能连接器",
               onClick: openMoreMenu,
               children: [
                 /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: "grid", size: 13 }),
@@ -6658,72 +7355,28 @@ function EquipmentBarInner({
             zIndex: 960
           },
           children: moreView === "main" ? /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(import_jsx_runtime5.Fragment, { children: [
+            collapsedQuickTools.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("div", { className: "q-more-pop__sec", children: collapsedQuickTools.map((tool) => {
+              const on = isQuickToolActive(tool.id);
+              return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(
+                "button",
+                {
+                  type: "button",
+                  className: `q-more-pop__item${on ? " is-active" : ""}`,
+                  "data-testid": tool.testId,
+                  onClick: () => handleQuickToolClick(tool.id),
+                  children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: tool.icon, size: 15 }),
+                    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-more-pop__label", children: tool.label }),
+                    tool.id === "library" && citeCount > 0 ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-equip-count", children: hasAllScope ? "全库" : citeCount }) : tool.id === "mail" ? /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("span", { className: "q-more-pop__right", children: [
+                      ssoStatus.loggedIn ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-sso-dot is-on", "aria-hidden": "true" }) : null,
+                      on ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: "check", size: 14 }) : /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-more-pop__meta", children: tool.meta })
+                    ] }) : on ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: "check", size: 14 }) : /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-more-pop__meta", children: tool.meta })
+                  ]
+                },
+                tool.id
+              );
+            }) }) : null,
             /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "q-more-pop__sec", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(
-                "button",
-                {
-                  type: "button",
-                  className: "q-more-pop__item",
-                  "data-testid": "more-item-minutes",
-                  onClick: () => {
-                    setMoreOpen(false);
-                    setMinutesOpen(true);
-                  },
-                  children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: "recordCircle", size: 15 }),
-                    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-more-pop__label", children: "记录会议" }),
-                    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-more-pop__meta", children: "录音转纪要" })
-                  ]
-                }
-              ),
-              collapsedSkillScenes.map((sc) => {
-                const on = activeScene === sc.id;
-                return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(
-                  "button",
-                  {
-                    type: "button",
-                    className: `q-more-pop__item${on ? " is-active" : ""}`,
-                    "data-testid": `more-scene-${sc.id}`,
-                    onClick: () => handleSceneClick(sc),
-                    children: [
-                      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: sc.icon, size: 15 }),
-                      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-more-pop__label", children: sc.label }),
-                      on ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: "check", size: 14 }) : null
-                    ]
-                  },
-                  sc.id
-                );
-              }),
-              /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(
-                "button",
-                {
-                  type: "button",
-                  className: `q-more-pop__item${pdfToolkitArmed ? " is-active" : ""}`,
-                  "data-testid": "more-item-pdf-toolkit",
-                  onClick: () => toggleSkill("skill-pdf-toolkit"),
-                  children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: "fileText", size: 15 }),
-                    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-more-pop__label", children: "文档解析转换" }),
-                    pdfToolkitArmed ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: "check", size: 14 }) : /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-more-pop__meta", children: "PDF/OFD" })
-                  ]
-                }
-              )
-            ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "q-more-pop__sec", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(
-                "button",
-                {
-                  type: "button",
-                  className: `q-more-pop__item${citeCount > 0 ? " is-active" : ""}`,
-                  "data-testid": "composer-cite-library-btn",
-                  onClick: openLibraryPicker,
-                  children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: "book", size: 15 }),
-                    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-more-pop__label", children: "引用个人资料库" }),
-                    citeCount > 0 ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-equip-count", children: hasAllScope ? "全库" : citeCount }) : null
-                  ]
-                }
-              ),
               /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(
                 "button",
                 {
@@ -6746,13 +7399,36 @@ function EquipmentBarInner({
                 "button",
                 {
                   type: "button",
-                  className: `q-more-pop__item${browserArmed ? " is-active" : ""}`,
-                  "data-testid": "composer-browser-toggle-btn",
-                  onClick: () => toggleConnector("browser"),
+                  className: `q-more-pop__item${pdfToolkitArmed ? " is-active" : ""}`,
+                  "data-testid": "more-item-pdf-toolkit",
+                  onClick: () => toggleSkill("skill-pdf-toolkit"),
                   children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: "globe", size: 15 }),
-                    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-more-pop__label", children: "网页操作" }),
-                    browserArmed ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: "check", size: 14 }) : /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-more-pop__meta", children: "受控浏览器" })
+                    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: "fileText", size: 15 }),
+                    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-more-pop__label", children: "文档解析转换" }),
+                    pdfToolkitArmed ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: "check", size: 14 }) : /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-more-pop__meta", children: "PDF/OFD" })
+                  ]
+                }
+              ),
+              /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(
+                "button",
+                {
+                  type: "button",
+                  className: `q-more-pop__item${ssoStatus.loggedIn ? " is-active" : ""}`,
+                  "data-testid": "more-item-sgcc-sso",
+                  onClick: triggerSgccSsoModal,
+                  children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: "shield", size: 15 }),
+                    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-more-pop__label", children: "内网账号管理" }),
+                    /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("span", { className: "q-more-pop__right", children: [
+                      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
+                        "span",
+                        {
+                          className: `q-sso-dot${ssoStatus.loggedIn ? " is-on" : ""}`,
+                          "aria-hidden": "true"
+                        }
+                      ),
+                      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-more-pop__meta", children: ssoStatus.loggedIn ? "已认证" : ssoStatus.mounted ? "去登录" : "未启用" })
+                    ] })
                   ]
                 }
               ),
@@ -6769,29 +7445,6 @@ function EquipmentBarInner({
                     /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("span", { className: "q-more-pop__right", children: [
                       activeToolsCount > 0 ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-equip-count", children: activeToolsCount }) : null,
                       /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: "chevronRight", size: 13 })
-                    ] })
-                  ]
-                }
-              ) : null,
-              ssoStatus.mounted ? /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(
-                "button",
-                {
-                  type: "button",
-                  className: `q-more-pop__item${ssoStatus.loggedIn ? " is-active" : ""}`,
-                  "data-testid": "more-item-sgcc-sso",
-                  onClick: triggerSgccSsoModal,
-                  children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: "shield", size: 15 }),
-                    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-more-pop__label", children: "内网统一认证" }),
-                    /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("span", { className: "q-more-pop__right", children: [
-                      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
-                        "span",
-                        {
-                          className: `q-sso-dot${ssoStatus.loggedIn ? " is-on" : ""}`,
-                          "aria-hidden": "true"
-                        }
-                      ),
-                      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-more-pop__meta", children: ssoStatus.loggedIn ? "已认证" : "去登录" })
                     ] })
                   ]
                 }
@@ -6860,7 +7513,7 @@ function EquipmentBarInner({
   ] });
 }
 function EquipmentBar(props) {
-  return /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(QinghengRoot, { className: "q-equip-root", children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(EquipmentBarInner, { ...props }) });
+  return /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(QinghengRoot, { children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(EquipmentBarInner, { ...props }) });
 }
 
 // deploy/instance/plugins/dsh-web-market/src/composer/ComposerCitationStrip.jsx
@@ -6871,16 +7524,26 @@ var HIDDEN_CORE_SKILLS2 = /* @__PURE__ */ new Set([
   "office-xlsx",
   "office-pptx",
   "office-pdf",
-  "skill-platform-help"
+  "skill-platform-help",
+  "sgcc-intranet-mail"
 ]);
+function readSessionStripContext(sessions, sessionId) {
+  const byId = sessions && sessions.list && sessions.list.getSnapshot && sessions.list.getSnapshot().byId || {};
+  const curSession = sessionId && byId[sessionId] || Object.values(byId).find((s) => s && s.blank && (s.retainedBy && s.retainedBy.mainView || 0) > 0);
+  const rawPreset = curSession && curSession.projectionValues && curSession.projectionValues.agentPreset || "standard";
+  return {
+    isBlank: curSession ? Boolean(curSession.blank) : true,
+    activePresetId: stripPtcSuffix(rawPreset)
+  };
+}
 function resolveCitationIcon(c) {
   if (!c) return "book";
   if (c.scope === "all" || c.id === "__library_all__") return "layers";
   if (c.scope === "folder" || String(c.id || "").startsWith("__folder__:")) return "folder";
   return "book";
 }
-function CitePill({ icon, kind, onRemove, children }) {
-  return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("span", { className: "q-cite-chip", "data-kind": kind, children: [
+function CitePill({ icon, kind, title, onRemove, children }) {
+  return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("span", { className: "q-cite-chip", "data-kind": kind, title: title || void 0, children: [
     icon ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: icon, size: 13 }) : null,
     /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-cite-chip__text", children }),
     onRemove ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
@@ -6898,11 +7561,22 @@ function CitePill({ icon, kind, onRemove, children }) {
     ) : null
   ] });
 }
-function ComposerCitationStrip({ sessionId }) {
-  const { skills, mcps } = useRuntimeRoster();
+function ComposerCitationStrip({ sessionId, sessions }) {
+  const { presets, skills, mcps, workbenchPluginIds } = useRuntimeRoster();
   const sessionKey = sessionId || "draft";
   const [equip, setEquip] = (0, import_react8.useState)(() => getSessionEquipment(sessionKey));
+  const [sessionCtx, setSessionCtx] = (0, import_react8.useState)(() => readSessionStripContext(sessions, sessionId));
   const prevKeyRef = (0, import_react8.useRef)(sessionKey);
+  (0, import_react8.useEffect)(() => {
+    setSessionCtx(readSessionStripContext(sessions, sessionId));
+    if (!sessions || !sessions.list || !sessions.list.subscribe) return void 0;
+    return sessions.list.subscribe(() => {
+      const next = readSessionStripContext(sessions, sessionId);
+      setSessionCtx(
+        (prev) => prev.isBlank === next.isBlank && prev.activePresetId === next.activePresetId ? prev : next
+      );
+    });
+  }, [sessions, sessionId]);
   (0, import_react8.useEffect)(() => {
     setActiveEquipmentSession(sessionKey);
     const migrated = migrateDraftEquipmentIfNeeded(prevKeyRef.current, sessionKey);
@@ -6912,6 +7586,14 @@ function ComposerCitationStrip({ sessionId }) {
       setEquip(next);
     });
   }, [sessionKey]);
+  const activePresetMeta = (0, import_react8.useMemo)(
+    () => resolveActivePresetMeta(sessionCtx.activePresetId, presets),
+    [sessionCtx.activePresetId, presets]
+  );
+  const presetToolBadges = (0, import_react8.useMemo)(
+    () => resolvePresetToolBadges(activePresetMeta, { skills, mcps, workbenchPluginIds }),
+    [activePresetMeta, skills, mcps, workbenchPluginIds]
+  );
   const nonBrowserTools = (0, import_react8.useMemo)(
     () => (mcps || []).filter((m) => m && m.id !== "platform" && m.id !== "browser"),
     [mcps]
@@ -6926,10 +7608,12 @@ function ComposerCitationStrip({ sessionId }) {
     for (const m of nonBrowserTools) map.set(m.id, cleanToolTitle(m, "扩展工具"));
     return map;
   }, [nonBrowserTools]);
-  const activeScene = (0, import_react8.useMemo)(() => matchSceneFromSkills(equip.skills), [equip.skills]);
   const hiddenSkillIds = (0, import_react8.useMemo)(
-    () => /* @__PURE__ */ new Set([...HIDDEN_CORE_SKILLS2, ...activeScene && activeScene.skills || []]),
-    [activeScene]
+    () => /* @__PURE__ */ new Set([
+      ...HIDDEN_CORE_SKILLS2,
+      ...activePresetMeta && Array.isArray(activePresetMeta.skills) && activePresetMeta.skills || []
+    ]),
+    [activePresetMeta]
   );
   const visibleSkills = (0, import_react8.useMemo)(
     () => equip.skills.filter((sid) => sid && !hiddenSkillIds.has(sid)),
@@ -6939,8 +7623,9 @@ function ComposerCitationStrip({ sessionId }) {
     () => equip.mcps.filter((id) => id && id !== "browser" && id !== "platform"),
     [equip.mcps]
   );
-  const totalCount = equip.citations.length + visibleSkills.length + activeNonBrowserMcps.length;
-  if (totalCount === 0) return null;
+  const extraCount = equip.citations.length + visibleSkills.length + activeNonBrowserMcps.length;
+  const showPresetSummary = sessionCtx.isBlank && presetToolBadges.length > 0;
+  if (!showPresetSummary && extraCount === 0) return null;
   const removeCitation = (docId) => {
     const cur = getSessionEquipment(sessionKey);
     syncEquipmentToHost(sessionKey, {
@@ -6964,72 +7649,103 @@ function ComposerCitationStrip({ sessionId }) {
   };
   const clearAll = () => {
     const cur = getSessionEquipment(sessionKey);
-    const preservedSceneSkills = activeScene && Array.isArray(activeScene.skills) ? cur.skills.filter((sid) => activeScene.skills.includes(sid)) : [];
     syncEquipmentToHost(sessionKey, {
       ...cur,
       citations: [],
-      skills: preservedSceneSkills,
+      skills: cur.skills.filter((sid) => sid === "sgcc-intranet-mail"),
       mcps: cur.mcps.filter((x) => x === "browser")
     });
   };
   const hasScopeCitation = equip.citations.some(
     (c) => c.scope === "all" || c.scope === "folder"
   );
-  const labelText = equip.citations.length > 0 ? hasScopeCitation ? "问答范围" : "引用" : "已启用";
+  const labelText = equip.citations.length > 0 ? hasScopeCitation ? "问答范围" : "引用" : "已加挂";
+  const maxInlinePresetTools = 4;
+  const visiblePresetTools = presetToolBadges.slice(0, maxInlinePresetTools);
+  const overflowPresetTools = presetToolBadges.slice(maxInlinePresetTools);
   return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
     "div",
     {
       className: "q-cite-strip",
       "data-testid": "composer-citation-strip",
       role: "region",
-      "aria-label": "当前会话问答范围与能力",
+      "aria-label": "当前数字员工工具与会话附加能力",
       children: [
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("span", { className: "q-cite-strip__label", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: equip.citations.length > 0 ? "book" : "layers", size: 13 }),
-          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { children: labelText })
-        ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "q-cite-strip__items", children: [
-          equip.citations.map((c) => /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
-            CitePill,
-            {
-              icon: resolveCitationIcon(c),
-              kind: "citation",
-              onRemove: () => removeCitation(c.id),
-              children: c.title
-            },
-            `cite-${c.id}`
-          )),
-          visibleSkills.map((sid) => /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
-            CitePill,
-            {
-              icon: "layers",
-              kind: "skill",
-              onRemove: () => removeSkill(sid),
-              children: skillTitleMap.get(sid) || sid
-            },
-            `skill-${sid}`
-          )),
-          activeNonBrowserMcps.map((mid) => /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
-            CitePill,
-            {
-              icon: "plug",
-              kind: "tool",
-              onRemove: () => removeConnector(mid),
-              children: toolTitleMap.get(mid) || mid
-            },
-            `tool-${mid}`
-          ))
-        ] }),
-        totalCount >= 2 ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
-          "button",
+        showPresetSummary ? /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
+          "div",
           {
-            type: "button",
-            className: "q-cite-strip__clear",
-            "data-testid": "composer-citation-clear-btn",
-            onClick: clearAll,
-            children: "清空"
+            className: "q-cite-strip__preset-row",
+            "data-testid": "composer-preset-tools",
+            "data-preset-id": activePresetMeta.presetId,
+            children: [
+              /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("span", { className: "q-cite-strip__preset", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: "layers", size: 12 }),
+                /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { children: activePresetMeta.title })
+              ] }),
+              visiblePresetTools.map((label) => /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(CitePill, { kind: "preset-tool", children: label }, `preset-tool-${label}`)),
+              overflowPresetTools.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
+                CitePill,
+                {
+                  kind: "preset-more",
+                  title: `全部已装配工具：${presetToolBadges.join("、")}`,
+                  children: [
+                    "+",
+                    overflowPresetTools.length
+                  ]
+                }
+              ) : null
+            ]
           }
-        ) : null
+        ) : null,
+        showPresetSummary && extraCount > 0 ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-cite-strip__sep", "aria-hidden": "true" }) : null,
+        extraCount > 0 ? /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(import_jsx_runtime6.Fragment, { children: [
+          !showPresetSummary ? /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("span", { className: "q-cite-strip__label", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: equip.citations.length > 0 ? "book" : "layers", size: 13 }),
+            /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { children: labelText })
+          ] }) : null,
+          /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "q-cite-strip__items", children: [
+            equip.citations.map((c) => /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+              CitePill,
+              {
+                icon: resolveCitationIcon(c),
+                kind: "citation",
+                onRemove: () => removeCitation(c.id),
+                children: c.title
+              },
+              `cite-${c.id}`
+            )),
+            visibleSkills.map((sid) => /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+              CitePill,
+              {
+                icon: "layers",
+                kind: "skill",
+                onRemove: () => removeSkill(sid),
+                children: skillTitleMap.get(sid) || sid
+              },
+              `skill-${sid}`
+            )),
+            activeNonBrowserMcps.map((mid) => /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+              CitePill,
+              {
+                icon: "plug",
+                kind: "tool",
+                onRemove: () => removeConnector(mid),
+                children: toolTitleMap.get(mid) || mid
+              },
+              `tool-${mid}`
+            ))
+          ] }),
+          extraCount >= 2 ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+            "button",
+            {
+              type: "button",
+              className: "q-cite-strip__clear",
+              "data-testid": "composer-citation-clear-btn",
+              onClick: clearAll,
+              children: "清空"
+            }
+          ) : null
+        ] }) : null
       ]
     }
   );
@@ -7659,6 +8375,31 @@ var MARKET_CSS = `
   white-space: nowrap;
   user-select: none;
 }
+.q-cite-strip__preset-row {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+}
+.q-cite-strip__preset {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--q-fs-caption);
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--q-text-2);
+  white-space: nowrap;
+  user-select: none;
+}
+.q-cite-strip__sep {
+  width: 1px;
+  height: 14px;
+  background: var(--q-line-strong);
+  margin: 0 2px;
+  flex-shrink: 0;
+}
 .q-cite-strip__items {
   display: flex;
   align-items: center;
@@ -7689,6 +8430,19 @@ var MARKET_CSS = `
   background: var(--q-brand-subtle);
   color: var(--q-brand-text);
   border-color: var(--q-line-strong);
+}
+.q-cite-chip[data-kind="preset-tool"],
+.q-cite-chip[data-kind="preset-more"] {
+  height: 22px;
+  padding: 0 8px;
+  background: var(--q-surface-2);
+  border-color: var(--q-line);
+  color: var(--q-text-2);
+  font-weight: 500;
+}
+.q-cite-chip[data-kind="preset-more"] {
+  color: var(--q-text-3);
+  cursor: default;
 }
 .q-cite-chip__text {
   min-width: 0;
@@ -8392,6 +9146,11 @@ var MARKET_CSS = `
 .q-sso-dot.is-on {
   background: var(--q-dot-active);
 }
+.q-scene-pill .q-sso-dot {
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+}
 .q-more-pop__back-row {
   display: flex;
   align-items: center;
@@ -8750,7 +9509,7 @@ function readHeaderSessionState(sessions, sessionId) {
   };
 }
 var HeaderBadge = (0, import_react10.memo)(function HeaderBadge2({ sessionId, sessions }) {
-  const { presets } = useRuntimeRoster();
+  const { presets, skills, mcps, workbenchPluginIds } = useRuntimeRoster();
   const [snap, setSnap] = (0, import_react10.useState)(() => readHeaderSessionState(sessions, sessionId));
   (0, import_react10.useEffect)(() => {
     setSnap(readHeaderSessionState(sessions, sessionId));
@@ -8766,7 +9525,12 @@ var HeaderBadge = (0, import_react10.memo)(function HeaderBadge2({ sessionId, se
   const meta = resolveActivePresetMeta(snap.presetId, presets);
   const char = resolveEmployeeChar(meta);
   const slot = avatarSlot(meta.presetId || meta.title || char);
-  const tip = [meta.title, meta.roleTitle].filter(Boolean).join(" · ");
+  const toolBadges = resolvePresetToolBadges(meta, { skills, mcps, workbenchPluginIds });
+  const tipParts = [meta.title, meta.roleTitle].filter(Boolean);
+  if (toolBadges.length > 0) {
+    tipParts.push(`已装配工具：${toolBadges.join("、")}`);
+  }
+  const tip = tipParts.join(" · ");
   return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(
     "span",
     {
@@ -13995,7 +14759,10 @@ function apply(ctx) {
         id: "dsh-composer-citation-strip",
         order: -10,
         locale: NS,
-        inject: (slotArg) => ({ sessionId: resolveSlotSessionId(slotArg, ctx.sessions) })
+        inject: (slotArg) => ({
+          sessionId: resolveSlotSessionId(slotArg, ctx.sessions),
+          sessions: ctx.sessions
+        })
       },
       ComposerCitationStrip
     )

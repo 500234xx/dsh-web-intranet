@@ -55,7 +55,7 @@ def test_plugins_manifest_catalog_and_tarballs_contract():
     manifest = json.loads((DEPLOY_DIR / "plugins-manifest.json").read_text(encoding="utf-8"))
     assert manifest["schema_version"] and manifest["dsh_version"]
     plugins = manifest["plugins"]
-    assert isinstance(plugins, list) and len(plugins) == 14
+    assert isinstance(plugins, list) and len(plugins) == 25
 
     seen_ids: set[str] = set()
     default_on: list[str] = []
@@ -80,7 +80,7 @@ def test_plugins_manifest_catalog_and_tarballs_contract():
             assert pkg_meta["name"] == entry["npm_name"]
             assert pkg_meta["version"] == entry["version"]
 
-    assert len(default_on) == 8 and len(default_off) == 6
+    assert len(default_on) == 24 and len(default_off) == 1
     assert len(BUILTIN_WORKBENCH_PLUGINS) == len(plugins)
     catalog_by_id = {p["item"]: p for p in BUILTIN_WORKBENCH_PLUGINS}
     for entry in plugins:

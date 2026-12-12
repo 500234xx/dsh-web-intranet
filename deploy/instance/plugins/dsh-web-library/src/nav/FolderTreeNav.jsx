@@ -24,6 +24,7 @@ function FolderTreeBranch({
   onToggleExpand,
   onSelectFolder,
   onNewSubfolder,
+  onShareFolder,
   onRenameFolder,
   onMoveFolder,
   onDeleteFolder,
@@ -101,6 +102,14 @@ function FolderTreeBranch({
                       onClick: () => onNewSubfolder(node.relPath),
                     }
                   : null,
+                onShareFolder
+                  ? {
+                      key: 'share',
+                      icon: 'users',
+                      label: '发起共享协同',
+                      onClick: () => onShareFolder(folderItem),
+                    }
+                  : null,
                 onRenameFolder
                   ? {
                       key: 'rename',
@@ -142,6 +151,7 @@ function FolderTreeBranch({
             onToggleExpand={onToggleExpand}
             onSelectFolder={onSelectFolder}
             onNewSubfolder={onNewSubfolder}
+            onShareFolder={onShareFolder}
             onRenameFolder={onRenameFolder}
             onMoveFolder={onMoveFolder}
             onDeleteFolder={onDeleteFolder}
@@ -163,14 +173,19 @@ export function FolderTreeNav({
   rootNode,
   loading = false,
   selectedPath = '',
+  viewMode = 'files',
   trashActive = false,
   trashCount = 0,
+  sharedOwnedCount = 0,
+  sharedReceivedCount = 0,
   quota = null,
   expandedSet,
   onToggleExpand,
   onSelectFolder,
+  onSelectSharedScope,
   onSelectTrash,
   onNewSubfolder,
+  onShareFolder,
   onRenameFolder,
   onMoveFolder,
   onDeleteFolder,
@@ -191,7 +206,7 @@ export function FolderTreeNav({
       <div className="q-lib-nav-head">
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
           <Icon name="book" size={15} />
-          <span>个人资料库</span>
+          <span>我的资料</span>
         </span>
         <IconButton
           size="sm"
@@ -204,7 +219,7 @@ export function FolderTreeNav({
 
       <div className="q-lib-tree-list">
         <div
-          className={`q-lib-tree-row${!trashActive && selectedPath === '' ? ' is-active' : ''}`}
+          className={`q-lib-tree-row${viewMode === 'files' && !trashActive && selectedPath === '' ? ' is-active' : ''}`}
           data-testid="folder-tree-root"
         >
           <span style={{ width: 20, flexShrink: 0 }} />
@@ -222,16 +237,63 @@ export function FolderTreeNav({
         <FolderTreeBranch
           nodes={topFolders}
           depth={0}
-          selectedPath={selectedPath}
-          trashActive={trashActive}
+          selectedPath={viewMode === 'files' ? selectedPath : '__inactive__'}
+          trashActive={trashActive || viewMode !== 'files'}
           expandedSet={expandedSet}
           onToggleExpand={onToggleExpand}
           onSelectFolder={onSelectFolder}
           onNewSubfolder={onNewSubfolder}
+          onShareFolder={onShareFolder}
           onRenameFolder={onRenameFolder}
           onMoveFolder={onMoveFolder}
           onDeleteFolder={onDeleteFolder}
         />
+
+        {onSelectSharedScope ? (
+          <div style={{ marginTop: 14, paddingTop: 10, borderTop: '1px solid var(--q-line)' }} data-testid="library-shared-nav">
+            <div
+              style={{
+                fontSize: 11.5,
+                fontWeight: 600,
+                color: 'var(--q-text-3)',
+                padding: '2px 10px 6px',
+                letterSpacing: '0.02em',
+              }}
+            >
+              共享协同
+            </div>
+            <div
+              className={`q-lib-tree-row${viewMode === 'shared-owned' ? ' is-active' : ''}`}
+              data-testid="folder-tree-shared-owned"
+            >
+              <span style={{ width: 20, flexShrink: 0 }} />
+              <button
+                type="button"
+                className="q-lib-tree-label"
+                onClick={() => onSelectSharedScope('shared-owned')}
+              >
+                <Icon name="users" size={15} />
+                <span className="q-lib-tree-name">我共享的</span>
+              </button>
+              <span className="q-lib-tree-count">{sharedOwnedCount}</span>
+            </div>
+            <div
+              className={`q-lib-tree-row${viewMode === 'shared-received' ? ' is-active' : ''}`}
+              data-testid="folder-tree-shared-received"
+            >
+              <span style={{ width: 20, flexShrink: 0 }} />
+              <button
+                type="button"
+                className="q-lib-tree-label"
+                onClick={() => onSelectSharedScope('shared-received')}
+              >
+                <Icon name="folder" size={15} />
+                <span className="q-lib-tree-name">与我共享</span>
+              </button>
+              <span className="q-lib-tree-count">{sharedReceivedCount}</span>
+            </div>
+          </div>
+        ) : null}
       </div>
 
       <div className="q-lib-bottom-dock">

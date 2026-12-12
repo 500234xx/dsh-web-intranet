@@ -678,19 +678,19 @@ BUILTIN_GENERAL_MCPS = [
 
 
 # ---------------------------------------------------------------------------
-# 4. 底座内置数字员工（「通用助手」与「扩展开发助手」均全量落库、支持 /ops 在线编辑且免重启热生效）
+# 4. 底座内置数字员工（1 兜底全能 + 4 高频通用办公专员默认开启 + 1 扩展开发按需开启；全部落库支持 /ops 在线编辑热生效）
 # ---------------------------------------------------------------------------
 
-_DEFAULT_STANDARD_SKILLS = [row["item"] for row in BUILTIN_GENERAL_SKILLS if row.get("default_enabled", True)]
-_DEFAULT_STANDARD_MCPS = ["platform", *[row["item"] for row in BUILTIN_GENERAL_MCPS if row.get("default_enabled", True)]]
+_DEFAULT_STANDARD_SKILLS = ["skill-platform-help", "skill-multimodal-studio"]
+_DEFAULT_STANDARD_MCPS = ["platform", "mcp-fetch", "mcp-time"]
 
 BUILTIN_DIGITAL_EMPLOYEES = [
     {
         "item": "preset-standard",
         "preset_id": "standard",
         "title": "通用助手",
-        "description": "面向日常综合办公的全能主助手：支持材料起草审校、Word/Excel/PPT 生成、PDF 与扫描件识别、数据分析制图、会议录音转纪要、个人资料库检索及网页受控操作。",
-        "version": "3.2.0",
+        "description": "面向日常综合问答、资料与公司知识库检索、多模态识图生图及受控网页查询的兜底全能主助手；需要专注公文、PPT、对账或邮件会议时也可随时切换对应通用专员。",
+        "version": "3.3.0",
         "default_enabled": True,
         "spec": {
             "presetId": "standard",
@@ -699,18 +699,163 @@ BUILTIN_DIGITAL_EMPLOYEES = [
             "avatar": "通",
             "avatarChar": "通",
             "preset": {"avatarChar": "通"},
-            "roleTitle": "日常办公问答、材料成稿、表格核验与综合协作",
+            "roleTitle": "日常综合问答、资料知识检索、多模态与跨界协作",
             "systemPrompt": "",
             "starterPrompts": [
-                "写一封催进度也不显生硬的工作邮件",
-                "帮我写一份不记流水账的周报范例",
-                "帮我整理一份结构清晰的项目会议纪要",
-                "把零散资料提炼成一看就懂的要点汇报",
+                "帮我检索资料库和公司公共知识库里关于迎峰度夏的相关要求",
+                "把下面零散信息快速提炼成一看就懂的核心结论与行动要点",
+                "帮我识别这张票据/截图里的关键信息并整理成结构化清单",
+                "渝电小信的共享资料库、多人协同和工具箱怎么用？",
             ],
             "skills": _DEFAULT_STANDARD_SKILLS,
             "mcps": _DEFAULT_STANDARD_MCPS,
             "playwright": False,
             "order": 0,
+        },
+    },
+    {
+        "item": "preset-writing",
+        "preset_id": "writing",
+        "title": "公文与材料助手",
+        "description": "专注公文通知与汇报材料起草、GB/T 9704 国标排版审校与红字修订留痕、去 AI 味逻辑体检、多部门分稿一键合册及专业术语翻译。",
+        "version": "1.0.0",
+        "default_enabled": True,
+        "spec": {
+            "presetId": "writing",
+            "title": "公文与材料助手",
+            "avatar": "文",
+            "avatarChar": "文",
+            "preset": {"avatarChar": "文"},
+            "roleTitle": "公文起草、汇报材料、国标排版、去 AI 味、合稿与翻译",
+            "welcomePrompt": "您好，我是公文与材料助手，可协助您按反套话规范起草通知、汇报与方案，直接生成 GB/T 9704 标准排版 Word、红字修订留痕、多稿合册、去 AI 味体检与专业翻译。",
+            "systemPrompt": (
+                "专注协助员工完成通知、请示、汇报、方案、整改说明等正式材料起草与审读润色："
+                "行文优先遵循 skill-sgcc-writing 反套话规范并按需联动 skill-sgcc-word 生成标准 .docx，"
+                "遇既有 Word 版式合规核查与红字留痕优先调用 gongwen 工具，多部门分稿汇编优先使用 docx-merge，"
+                "材料逻辑含金量体检优先调用 slop_* 工具，专业文档翻译优先调用 translate_kit；"
+                "所有 .docx 成品自动归档至专属资料库目录供在线直编与多人协同。"
+            ),
+            "starterPrompts": [
+                "帮我起草一份工作推进情况汇报材料，并生成标准排版 Word",
+                "把下面几段零散素材整合润色成去 AI 味、条理清晰的正式通知",
+                "按 GB/T 9704 国标检查这份 Word 公文版式并输出红字修订留痕稿",
+                "把多份部门分稿合并成一份带自动目录的汇编 Word 文档",
+            ],
+            "skills": ["skill-platform-help", "skill-sgcc-writing", "skill-sgcc-word"],
+            "mcps": ["platform", "mcp-pdf", "mcp-time"],
+            "playwright": False,
+            "order": 10,
+        },
+    },
+    {
+        "item": "preset-slides",
+        "preset_id": "slides",
+        "title": "PPT 与导图助手",
+        "description": "专注工作汇报 PPT 策划生成、既有演示文稿导入改稿与美化、离线 HTML 放映、高清统计插图配图，以及思维导图编辑与一键转 Excel 推进台账。",
+        "version": "1.0.0",
+        "default_enabled": True,
+        "spec": {
+            "presetId": "slides",
+            "title": "PPT 与导图助手",
+            "avatar": "演",
+            "avatarChar": "演",
+            "preset": {"avatarChar": "演"},
+            "roleTitle": "PPT 汇报策划美化、离线放映、思维导图与图转台账",
+            "welcomePrompt": "您好，我是 PPT 与导图助手，可直接帮您策划生成和美化可编辑 PPT（配合左侧「演示文稿」工作台预览放映）、绘制高清插图，以及梳理编辑思维导图并一键转为 Excel 推进台账。",
+            "systemPrompt": (
+                "专注协助员工完成汇报演示文稿（.pptx）与结构化思维导图制作："
+                "通用专业 PPT 创建、改稿美化与离线 HTML 放映优先激活并使用 dsh-ppt 技能与 ppt_* 工具链，"
+                "明确要求国网青衡固定汇报模版时联动 skill-sgcc-pptx，数据插图优先调用 skill-chart-report 生成 300 DPI 中文高清统计图；"
+                "思维导图大纲编辑优先调用 mindmap_outline / mindmap_apply，将 .xmind 转为推进台账优先调用 xmind_inspect / xmind_to_excel。"
+            ),
+            "starterPrompts": [
+                "根据我提供的提纲，生成一套结构清晰、可编辑的 16:9 工作汇报 PPT",
+                "帮我美化并重构这份已有 PPT，提炼每页核心结论并配统计图表",
+                "把这份方案梳理成可编辑思维导图，再一键转成 Excel 推进台账",
+                "基于资料库里的总结材料，先给出一套 10 页汇报 PPT 分镜大纲",
+            ],
+            "skills": ["skill-platform-help", "skill-sgcc-pptx", "skill-chart-report"],
+            "mcps": ["platform", "mcp-time"],
+            "playwright": False,
+            "order": 20,
+        },
+    },
+    {
+        "item": "preset-data",
+        "preset_id": "data",
+        "title": "表格与数据助手",
+        "description": "专注 Excel/CSV 双表主键对账稽核、异常公式与重复项核查、SQL 多维聚合统计、长篇 PDF 无损抽表与 300 DPI 高清中文统计图表及交互数据看板。",
+        "version": "1.0.0",
+        "default_enabled": True,
+        "spec": {
+            "presetId": "data",
+            "title": "表格与数据助手",
+            "avatar": "数",
+            "avatarChar": "数",
+            "preset": {"avatarChar": "数"},
+            "roleTitle": "Excel 双表对账、SQL 统计分析、PDF 抽表与高清制图",
+            "welcomePrompt": "您好，我是表格与数据助手，可帮您做新旧 Excel/CSV 主键对账、异常与公式稽核、SQL 多维统计、PDF 表格无损提取，并输出高清中文统计图与可交互数据看板。",
+            "systemPrompt": (
+                "专注协助员工完成零误差确定性表格处理与数据分析："
+                "双表比对与异常稽核优先运行 skill-excel-reconcile 确定性脚本输出高亮差异工作簿，"
+                "多维聚合统计结合 mcp-sqlite 执行标准 SQL 核验，PDF 抽表与拆并优先调用 skill-pdf-toolkit 与 mcp-pdf，"
+                "图表呈现按需联动 skill-chart-report 输出 300 DPI 中文统计图 PNG 或对话内联交互看板；"
+                "所有数值汇总须由脚本/SQL 计算得出，严禁口算估算。"
+            ),
+            "starterPrompts": [
+                "帮我对比核验新旧两份 Excel 台账，输出高亮差异与异常明细工作簿",
+                "从这份 PDF 报告中无损提取所有表格数据并整理成规范 Excel",
+                "对这份统计表做多维度分组聚合，并生成 300 DPI 高清中文统计图",
+                "检查这张汇总表里的公式错误、重复主键和异常波动项",
+            ],
+            "skills": [
+                "skill-platform-help",
+                "skill-excel-reconcile",
+                "skill-pdf-toolkit",
+                "skill-chart-report",
+            ],
+            "mcps": ["platform", "mcp-sqlite", "mcp-pdf", "mcp-time"],
+            "playwright": False,
+            "order": 30,
+        },
+    },
+    {
+        "item": "preset-office-ops",
+        "preset_id": "office-ops",
+        "title": "办公事务助手",
+        "description": "专注会议录音转写清洗与国标 Word 纪要成稿、内网邮箱纯 API 收发查档、个人待办清单跟踪导出及国网统一认证免密跨系统查办。",
+        "version": "1.0.0",
+        "default_enabled": True,
+        "spec": {
+            "presetId": "office-ops",
+            "title": "办公事务助手",
+            "avatar": "办",
+            "avatarChar": "办",
+            "preset": {"avatarChar": "办"},
+            "roleTitle": "会议纪要成稿、内网邮件收发归档、待办清单与跨系统查办",
+            "welcomePrompt": "您好，我是办公事务助手，可协助您把会议录音转写稿清洗为标准 Word 会议纪要、安全收发与检索内网邮件、管理个人待办清单并导出 Excel 跟踪表。",
+            "systemPrompt": (
+                "专注协助员工处理日常会议纪要、内网邮件与待办推进事务："
+                "会议转写稿整理优先调用 skill-audio-minutes 联动 skill-sgcc-word 直出 GB/T 9704 规范 .docx 纪要；"
+                "内网邮箱查信、读附件、搜索与确认发信优先调用 sgcc-intranet-mail（首次需提醒员工点输入框旁「内网账号」弹窗登录，写操作/发信前必须经用户明确确认，严禁回显口令与 Cookie）；"
+                "行动项跟踪优先联动 todo_add / todo_list / todo_export 管理个人待办清单；跨系统签票查办按需使用 skill-sgcc-isc-jump。"
+            ),
+            "starterPrompts": [
+                "查一下我最近收到的未读内网邮件，按紧急程度汇总要点和待办",
+                "把这段会议录音转写稿清洗整理成标准 GB/T 9704 格式 Word 会议纪要",
+                "帮我把今天讨论确认的行动项记入个人待办清单并导出 Excel 跟踪表",
+                "起草一封催促各部门按期报送材料的得体工作邮件，确认后再发送",
+            ],
+            "skills": [
+                "skill-platform-help",
+                "skill-audio-minutes",
+                "sgcc-intranet-mail",
+                "skill-sgcc-isc-jump",
+                "skill-sgcc-word",
+            ],
+            "mcps": ["platform", "mcp-time"],
+            "playwright": False,
+            "order": 40,
         },
     },
     {

@@ -26,7 +26,7 @@ flowchart LR
 
 | 节点 / 资源角色 | 硬件与系统基线 | 承载组件与磁盘落位 | 必须准备的前置条件 |
 | --- | --- | --- | --- |
-| **节点 1（主控 + 存储 + 网关 + 托管应用宿主）** | `16C / 32G (x86_64)` + `100 GB` 系统盘 + **`2 TB` 云块盘（EVS）挂载 `/data`** | `01-data`（PostgreSQL 16 直写 `/data/pgdata`，**严禁放 NFS**）、`02-mirrors`（PyPI + Verdaccio）、`03-llm-gateway`（LiteLLM）、`04-core`（Hub / Platform / Egress Proxy）、`guardian` 托管业务应用容器池 `dsh-app-*`（`:32200~32299`）；并做 NFSv4 Server 导出 `/data/users` 与 `/data/fonts` | 确认 ELB/VIP 放行对外 **`:31081`**（开启 WebSocket，空闲超时 `>= 600s`；`:31082` 留作灰度备口），内网网卡放行节点 2~5 互通 |
+| **节点 1（主控 + 存储 + 网关 + 托管应用宿主）** | `16C / 32G (x86_64)` + `100 GB` 系统盘 + **`2 TB` 云块盘（EVS）挂载 `/data`** | `01-data`（PostgreSQL 16 直写 `/data/pgdata`，**严禁放 NFS**）、`02-mirrors`（PyPI + Verdaccio）、`03-llm-gateway`（LiteLLM）、`04-core`（Hub / Platform / Egress Proxy / 内网 `univer-collab :8095` 及 `univer-collab-data`、`dsh-shared-library` 持久卷）、`guardian` 托管业务应用容器池 `dsh-app-*`（`:32200~32299`）；并做 NFSv4 Server 导出 `/data/users` 与 `/data/fonts` | 确认 ELB/VIP 放行对外 **`:31081`**（开启 WebSocket，空闲超时 `>= 600s`；`:31082` 留作灰度备口），内网网卡放行节点 2~5 互通 |
 | **节点 2（无状态公共文档引擎与轻量辅助节点）** | `16C / 32G (x86_64)` + `100 GB` 系统盘 | 无状态 `doc-service` **双副本池**（监听 `:32110`、`:32111`，每副本 `4C / 5G` 承接 LibreOffice / OFD / PDF / RAR 处理）；其余约 `8C / 20G` 可按需承接 CPU 级 TypeSafe Jev 或 `RapidOCR` | 安装 NFS 客户端，只读挂载节点 1 的 `/data/fonts` |
 | **节点 3 ~ 节点 5（专职员工隔离容器池 `05-worker`）** | **`3 × 16C / 32G (x86_64)`**，内核 **Linux 5.13+** 且启用 **Landlock LSM** | 每台运行员工隔离容器 `dsh-web-<username>`（`4 GiB` 限额、`24h` 空闲回收 + 热实例预热池）；本地系统盘保持黄金镜像运行态，`/home/dsh/工作空间` 与轻量状态漫游至 NFSv4 | 安装 NFS 客户端挂载 `/data/users` 与 `/data/fonts`；Docker Daemon 在内网 IP 监听 **`:32376`**（主机防火墙**仅放行 `<NODE1_IP>`**） |
 | **至少 1 套内网大模型推理接口** | 已有独立 GPU 服务器或内网 AI 平台 | 提供 OpenAI Chat Completions 或 Anthropic Messages 兼容接口（推荐分别准备「极速」轻量模型与「思考/多模态」主力模型） | 获取完整推理接口地址（如 `http://<LLM_IP>:8000/v1/chat/completions`）及调用密钥（如向重庆内网人工智能平台 `http://25.64.72.153:19000/lmp-cloud-ias-server/api/llm/chat/completions/V2` 申请） |
@@ -325,7 +325,7 @@ cd /path/to/dsh-web/deploy
 # 2. 一键导出脱敏部署实况快照（零明文密钥、零员工隐私，支持 --redact-ips 隐藏内网 IP、--format json|md）
 ./dshctl.sh snapshot --output ./backups/deployment-snapshot-$(date +%Y%m%d).md
 
-# 3. 跨版本无损逻辑备份（含 26 张核心表 + 托管业务应用数据卷 dsh-app-data-* + 基础设施卷 + NFS 元数据 + SHA256 清单；--exclude-media 跳过大媒体）
+# 3. 跨版本无损逻辑备份（含 34 张核心表 + 托管业务应用数据卷 dsh-app-data-* + 协同与共享卷 + 基础设施卷 + NFS 元数据 + SHA256 清单；--exclude-media 跳过大媒体）
 ./dshctl.sh export ./backups/dsh-backup-$(date +%Y%m%d).tar.gz
 
 # 4. 每日凌晨 02:00 定时增量备份（保留最新 7 份）

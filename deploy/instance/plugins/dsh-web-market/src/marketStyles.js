@@ -427,6 +427,31 @@ const MARKET_CSS = `
   white-space: nowrap;
   user-select: none;
 }
+.q-cite-strip__preset-row {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+}
+.q-cite-strip__preset {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--q-fs-caption);
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--q-text-2);
+  white-space: nowrap;
+  user-select: none;
+}
+.q-cite-strip__sep {
+  width: 1px;
+  height: 14px;
+  background: var(--q-line-strong);
+  margin: 0 2px;
+  flex-shrink: 0;
+}
 .q-cite-strip__items {
   display: flex;
   align-items: center;
@@ -457,6 +482,19 @@ const MARKET_CSS = `
   background: var(--q-brand-subtle);
   color: var(--q-brand-text);
   border-color: var(--q-line-strong);
+}
+.q-cite-chip[data-kind="preset-tool"],
+.q-cite-chip[data-kind="preset-more"] {
+  height: 22px;
+  padding: 0 8px;
+  background: var(--q-surface-2);
+  border-color: var(--q-line);
+  color: var(--q-text-2);
+  font-weight: 500;
+}
+.q-cite-chip[data-kind="preset-more"] {
+  color: var(--q-text-3);
+  cursor: default;
 }
 .q-cite-chip__text {
   min-width: 0;
@@ -1159,6 +1197,11 @@ const MARKET_CSS = `
 }
 .q-sso-dot.is-on {
   background: var(--q-dot-active);
+}
+.q-scene-pill .q-sso-dot {
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
 }
 .q-more-pop__back-row {
   display: flex;

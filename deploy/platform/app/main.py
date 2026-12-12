@@ -65,6 +65,7 @@ from app.foundation_http import (
 )
 from app.help_kb import register_help_routes
 from app.mirrors import register_mirrors_routes
+from app.collab import CollabStore, LibraryShareStore, register_collab_routes
 from app.library import (
     LIBRARY_MCP_TOOLS,
     LibraryStore,
@@ -209,9 +210,11 @@ async def _lifespan(_app: FastAPI):
     gw_health_task = None
     if hasattr(open_capability_registry, "health_probe_daemon"):
         gw_health_task = asyncio.create_task(open_capability_registry.health_probe_daemon(stop_event))
+    library_store.night_scheduler.start()
     try:
         yield
     finally:
+        library_store.night_scheduler.stop()
         stop_event.set()
         daemon_task.cancel()
         if gw_health_task is not None:
@@ -381,6 +384,63 @@ def _resolve_doc_service_for_library() -> tuple[list[str], str]:
 
 
 library_store = LibraryStore(engine, doc_service_resolver=_resolve_doc_service_for_library)
+collab_store = CollabStore(engine)
+share_store = LibraryShareStore(engine, collab_store)
+library_store.set_shared_spaces_resolver(share_store.get_accessible_shared_spaces)
+
+
+def _sync_llm_summarize_for_library(prompt: str, tier_id: str) -> str:
+    """资料库 L1/L0 摘要大模型同步调用器：优先精确直连配置模型池，否则回落内置 LiteLLM 网关。"""
+    payload = {
+        "model": str(tier_id or _default_chat_model_id() or "dsh-fast"),
+        "messages": [
+            {"role": "system", "content": "你是严谨的企业资料库索引助手，严格按照要求输出 JSON，不编造文档未提及的事实。"},
+            {"role": "user", "content": prompt},
+        ],
+        "temperature": 0.1,
+        "max_tokens": 900,
+    }
+    try:
+        nodes = _resolve_exact_tier_nodes(payload["model"])
+        if tier_has_exact_custom_llm_endpoint(nodes):
+            t_def = next((t for t in _tier_defs() if t.get("id") == payload["model"]), None)
+            r_cfg = dict(load_gateway_resilience(engine))
+            r_cfg["timeout_sec"] = max(float(r_cfg.get("timeout_sec") or 60), 60.0)
+            res = asyncio.run(
+                dispatch_exact_tier_sync(
+                    tier_id=payload["model"],
+                    base_req=payload,
+                    tier_def=t_def,
+                    bound_nodes=nodes,
+                    resilience_cfg=r_cfg,
+                    has_fallback_tier=False,
+                    router=_EXACT_LLM_ROUTER,
+                )
+            )
+            resp = res.get("response")
+            if resp is None or resp.status_code >= 400:
+                raise RuntimeError(f"模型节点调用失败：{res.get('error') or getattr(resp, 'status_code', 'unknown')}")
+            data = resp.json()
+            return str((((data.get("choices") or [{}])[0]).get("message") or {}).get("content") or "")
+    except RuntimeError:
+        raise
+    except Exception:
+        pass
+    gw_base = (
+        os.environ.get("DSH_LLM_GATEWAY_URL")
+        or f"{os.environ.get('DSH_MODEL_GATEWAY_URL', 'http://model-gateway:4000').rstrip('/').removesuffix('/v1')}/v1"
+    ).rstrip("/")
+    hdrs = {"Content-Type": "application/json"}
+    if _LITELLM_KEY:
+        hdrs["Authorization"] = f"Bearer {_LITELLM_KEY}"
+    with httpx.Client(timeout=60.0, trust_env=False) as cli:
+        r = cli.post(f"{gw_base}/chat/completions", json=payload, headers=hdrs)
+        r.raise_for_status()
+        data = r.json()
+    return str((((data.get("choices") or [{}])[0]).get("message") or {}).get("content") or "")
+
+
+library_store.night_scheduler.set_llm_call_fn(_sync_llm_summarize_for_library)
 egress_store = EgressWhitelistStore(engine)
 frame_store = BrowserFrameStore(engine)
 
@@ -7194,6 +7254,24 @@ for prefix in ("", SERVICE_PATH):
         library=library_store,
         audit=audit_store,
         identify=_identify,
+        require_admin=_require_admin,
+    )
+    register_collab_routes(
+        app,
+        prefix,
+        engine=engine,
+        collab_store=collab_store,
+        share_store=share_store,
+        library=library_store,
+        services=service_store,
+        automation_keys=automation_key_store,
+        audit=audit_store,
+        identify=_identify,
+        roles_of=_roles_of,
+        display_name_fn=_display_name,
+        service_token=SERVICE_TOKEN,
+        hub_api_url=HUB_API,
+        service_path=SERVICE_PATH,
     )
     register_security_routes(
         app,

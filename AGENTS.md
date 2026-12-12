@@ -32,7 +32,7 @@
 
 - **上游规格与变更管理（OpenSpec）**：`openspec/config.yaml`、`openspec/specs/*/spec.md`（7 大底座能力域唯一活规格）、`openspec/changes/`（进行中增量变更）与 `openspec/changes/archive/`（永久归档）；总览索引与历史修订台账见 `docs/specs/platform.md`（演进规则 `docs/agents/spec.md`）
 - **下游执行与质量保障（Matt Pocock + 链路门禁）**：需求对齐 `grilling` / `domain-modeling` → 提案 `/openspec-propose` → 实现 `/openspec-apply-change` + `tdd` / `diagnosing-bugs` → 审查 `code-review` + `dsh-chain-governance` → 外网测试环境验证 → 归档 `/openspec-archive-change` → GitHub PR/CI/Release（`tools/release.py`）
-- **词汇表 / 不可变 ADR 基线 / 架构联动图**：`GLOSSARY.md`、`docs/adr/`（最新定版 `0009`）、`docs/architecture.md`
+- **词汇表 / 不可变 ADR 基线 / 架构联动图**：`GLOSSARY.md`、`docs/adr/`（最新定版 `0010`）、`docs/architecture.md`
 - **上游定制与插件账本**：`docs/agents/customization.md`、`docs/plugins.md`
 - **部署与五子栈集群运维**：`docs/deployment.md`
 - **工程、审查、历史计划与 GitHub 票据**：`docs/agents/engineering.md`、`docs/agents/review.md`、`docs/plans/README.md`、`docs/agents/issue-tracker.md`、`docs/agents/triage-labels.md`
