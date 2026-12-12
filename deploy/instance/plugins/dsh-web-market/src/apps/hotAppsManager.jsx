@@ -31,7 +31,12 @@ const BUILTIN_WORKBENCH_PLUGIN_IDS = new Set([
 
 function matchesPkgOrPrefix(slotId, pkgId) {
   if (!slotId || !pkgId) return false;
-  return slotId === pkgId || slotId.startsWith(`${pkgId}/`) || slotId.startsWith(`${pkgId}:`);
+  return (
+    slotId === pkgId ||
+    slotId.startsWith(`${pkgId}/`) ||
+    slotId.startsWith(`${pkgId}:`) ||
+    slotId.startsWith(`${pkgId}.`)
+  );
 }
 
 function isBuiltinPanelId(slotId) {
@@ -591,6 +596,9 @@ function syncSidebarDataPanelAttributes(ctx, revokedStaticIds, knownStaticTitles
       if (pid) {
         const isCore = isBuiltinPanelId(pid) || isWorkbenchPluginId(pid);
         const group = isCore ? 'core' : 'app';
+        if (rowWrap.parentElement && rowWrap.parentElement.getAttribute('data-nav-group-container') !== '1') {
+          rowWrap.parentElement.setAttribute('data-nav-group-container', '1');
+        }
         if (rowWrap.getAttribute('data-nav-group') !== group) {
           rowWrap.setAttribute('data-nav-group', group);
         }

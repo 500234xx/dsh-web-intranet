@@ -672,7 +672,7 @@ select.q-input {
   animation: q-fade var(--q-dur-2) var(--q-ease);
 }
 .q-scrim--modal {
-  z-index: 1099;
+  z-index: 1249;
 }
 .q-drawer {
   position: fixed;
@@ -768,7 +768,7 @@ select.q-input {
   align-items: center;
   justify-content: center;
   padding: 24px;
-  z-index: 1100;
+  z-index: 1250;
 }
 .q-modal {
   position: relative;
@@ -784,7 +784,7 @@ select.q-input {
   box-shadow: var(--q-shadow-modal);
   display: flex;
   flex-direction: column;
-  z-index: 1101;
+  z-index: 1251;
   will-change: transform, opacity;
   animation: q-zoom-in var(--q-dur-2) var(--q-ease);
 }

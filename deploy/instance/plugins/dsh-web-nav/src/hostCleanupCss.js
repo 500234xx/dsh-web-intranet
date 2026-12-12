@@ -166,7 +166,17 @@ iframe[src*="legacy-preview-pdf"],
   display: none !important;
 }
 
-/* 左侧栏平台核心能力与业务应用分组极简分割线 */
+/* 左侧栏平台核心能力与业务应用分组及极简分割线（确保演示文稿等平台能力固定排在业务应用之上） */
+[data-nav-group-container="1"] {
+  display: flex;
+  flex-direction: column;
+}
+[data-nav-group="core"] {
+  order: 0;
+}
+[data-nav-group="app"] {
+  order: 10;
+}
 [data-nav-group-first="1"] {
   position: relative;
   margin-top: 8px !important;

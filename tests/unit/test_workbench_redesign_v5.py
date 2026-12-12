@@ -216,7 +216,16 @@ console.log('SORT_OK');
     assert "new-session-employee-picker" in market_bundle
     assert "transcriptView" in nav_src and "'compact'" in nav_src and "dsh:pref:transcript-view-compact-v1" in nav_src
     assert "'schedules'" in cmd_src and "定时任务" in nav_src
-    assert "[data-meow-dreamed]" in cleanup_css and "[data-nav-group-first=\"1\"]" in cleanup_css
+    assert "[data-meow-dreamed]" in cleanup_css and '[data-nav-group-first="1"]' in cleanup_css
+    assert '[data-nav-group-container="1"]' in cleanup_css and '[data-nav-group="core"]' in cleanup_css
+
+    hot_apps_src = (REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/apps/hotAppsManager.jsx").read_text("utf-8")
+    assert "slotId.startsWith(`${pkgId}.`)" in hot_apps_src
+    assert "data-nav-group-container" in hot_apps_src
+
+    uikit_css = (REPO_ROOT / "deploy/instance/ui-kit/src/components.css").read_text("utf-8")
+    assert ".q-scrim--modal {\n  z-index: 1249;" in uikit_css
+    assert ".q-modal-wrap {\n" in uikit_css and "z-index: 1250;" in uikit_css
 
 
 def test_schedule_wake_plan_store_and_activity_snapshot(tmp_path: Path):
