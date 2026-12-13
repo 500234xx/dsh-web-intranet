@@ -433,12 +433,14 @@ def _sync_llm_summarize_for_library(prompt: str, tier_id: str) -> str:
         "temperature": 0.1,
         "max_tokens": 900,
     }
+    r_cfg = dict(load_gateway_resilience(engine))
+    timeout_sec = max(float(r_cfg.get("timeout_sec") or 60), 60.0)
+    max_attempts = 1 + max(0, min(2, int(r_cfg.get("num_retries") or 1)))
     try:
         nodes = _resolve_exact_tier_nodes(payload["model"])
         if tier_has_exact_custom_llm_endpoint(nodes):
             t_def = next((t for t in _tier_defs() if t.get("id") == payload["model"]), None)
-            r_cfg = dict(load_gateway_resilience(engine))
-            r_cfg["timeout_sec"] = max(float(r_cfg.get("timeout_sec") or 60), 60.0)
+            r_cfg["timeout_sec"] = timeout_sec
             res = asyncio.run(
                 dispatch_exact_tier_sync(
                     tier_id=payload["model"],
@@ -466,11 +468,25 @@ def _sync_llm_summarize_for_library(prompt: str, tier_id: str) -> str:
     hdrs = {"Content-Type": "application/json"}
     if _LITELLM_KEY:
         hdrs["Authorization"] = f"Bearer {_LITELLM_KEY}"
-    with httpx.Client(timeout=60.0, trust_env=False) as cli:
-        r = cli.post(f"{gw_base}/chat/completions", json=payload, headers=hdrs)
-        r.raise_for_status()
-        data = r.json()
-    return str((((data.get("choices") or [{}])[0]).get("message") or {}).get("content") or "")
+    last_exc: Exception | None = None
+    for attempt in range(max_attempts):
+        try:
+            with httpx.Client(timeout=timeout_sec, trust_env=False) as cli:
+                r = cli.post(f"{gw_base}/chat/completions", json=payload, headers=hdrs)
+                if r.status_code in (429, 502, 503, 504) and attempt + 1 < max_attempts:
+                    time.sleep(1.5 * (attempt + 1))
+                    continue
+                r.raise_for_status()
+                data = r.json()
+            return str((((data.get("choices") or [{}])[0]).get("message") or {}).get("content") or "")
+        except httpx.TimeoutException as exc:
+            last_exc = exc
+            if attempt + 1 < max_attempts:
+                time.sleep(1.5 * (attempt + 1))
+                continue
+            raise
+    assert last_exc is not None
+    raise last_exc
 
 
 library_store.night_scheduler.set_llm_call_fn(_sync_llm_summarize_for_library)
@@ -1654,43 +1670,77 @@ def root_page(request: Request):
     return RedirectResponse(f"{SERVICE_PATH}/ops")
 
 
+def _trigger_hub_spawn_nonblocking(qname: str, *, fast_join_sec: float = 0.3) -> None:
+    """后台触发 Hub 实例拉起并最多等待 fast_join_sec，避免 Hub slow_spawn_timeout 阻塞 HTTP 响应。"""
+
+    def _run() -> None:
+        try:
+            sp_res = _hub_post(f"/users/{qname}/server")
+            if sp_res.status_code in (404, 405):
+                _hub_post(f"/users/{qname}/servers/")
+        except httpx.HTTPError:
+            pass
+
+    t = threading.Thread(target=_run, name=f"dsh-respawn-{qname[:24]}", daemon=True)
+    t.start()
+    if fast_join_sec > 0:
+        t.join(timeout=fast_join_sec)
+
+
+def _stop_and_trigger_respawn(
+    username: str,
+    *,
+    user: dict | None = None,
+    wait_stop_sec: float = 20.0,
+    trigger_spawn: bool = True,
+) -> list[str]:
+    """统一执行停旧实例 → 等待彻底退出 → 异步触发新拉起，供自助重启、重置插件与管理员重启同源复用。"""
+    qname = urllib.parse.quote(username, safe="")
+    cur_user = user if user is not None else _hub_user(username)
+    stopped: list[str] = []
+    if cur_user:
+        servers = cur_user.get("servers") or {}
+        for sname, srv_info in list(servers.items()):
+            pending_state = str((srv_info or {}).get("pending") or "").lower()
+            if pending_state == "stop":
+                stopped.append(sname)
+                continue
+            del_path = (
+                f"/users/{qname}/server"
+                if sname in ("", "default")
+                else f"/users/{qname}/servers/{urllib.parse.quote(sname, safe='')}"
+            )
+            try:
+                r = _hub_delete(del_path)
+            except httpx.HTTPError:
+                continue
+            if r.status_code in (200, 202, 204):
+                stopped.append(sname)
+        # 等待旧容器彻底退出后再触发新 spawn，消除 stop_pending 竞态
+        deadline = time.time() + max(1.0, float(wait_stop_sec))
+        while time.time() < deadline:
+            cur = _hub_user(username) or {}
+            if not (cur.get("servers") or {}):
+                break
+            time.sleep(0.35)
+    if trigger_spawn:
+        _trigger_hub_spawn_nonblocking(qname)
+    return stopped
+
+
 def instance_restart(request: Request):
     """用户自助重启本人实例（工具箱装卸需重启生效项或账户页调用）：
-    先完整停掉本人旧实例，再立即发起新实例拉起，前端直落 spawn 进度页。"""
+    先完整停掉本人旧实例，再异步触发新实例拉起，秒级返回 spawn_url 交由浏览器直落进度页。"""
     name, source = _identify(request)
-    if not name or source != "browser":
-        return JSONResponse({"error": "login required"}, status_code=403)
+    if not name:
+        return JSONResponse({"error": "login required"}, status_code=401)
+    if source != "browser":
+        return JSONResponse({"error": "browser session required"}, status_code=403)
     qname = urllib.parse.quote(name, safe="")
     user = _hub_user(name)
     if not user:
         return JSONResponse({"error": "no such user"}, status_code=404)
-    servers = user.get("servers") or {}
-    stopped = []
-    for sname in list(servers.keys()):
-        del_path = (
-            f"/users/{qname}/server"
-            if sname in ("", "default")
-            else f"/users/{qname}/servers/{urllib.parse.quote(sname, safe='')}"
-        )
-        try:
-            r = _hub_delete(del_path)
-        except httpx.HTTPError:
-            continue
-        if r.status_code in (200, 202, 204):
-            stopped.append(sname)
-    # 等待旧容器彻底退出后再触发新 spawn，消除 stop_pending 竞态
-    deadline = time.time() + 20
-    while time.time() < deadline:
-        cur = _hub_user(name) or {}
-        if not (cur.get("servers") or {}):
-            break
-        time.sleep(0.5)
-    try:
-        sp_res = _hub_post(f"/users/{qname}/server")
-        if sp_res.status_code in (404, 405):
-            _hub_post(f"/users/{qname}/servers/")
-    except httpx.HTTPError:
-        pass
+    stopped = _stop_and_trigger_respawn(name, user=user, wait_stop_sec=20.0, trigger_spawn=True)
     audit_store.record(
         name, "instance_stop", "self-restart", {"count": len(stopped)}
     )
@@ -1714,31 +1764,10 @@ def _perform_instance_plugin_reset(actor: str, target_user: str) -> tuple[int, d
     user = _hub_user(target_user)
     stopped: list[str] = []
     if user:
-        servers = user.get("servers") or {}
-        for sname in list(servers.keys()):
-            del_path = (
-                f"/users/{qname}/server"
-                if sname in ("", "default")
-                else f"/users/{qname}/servers/{urllib.parse.quote(sname, safe='')}"
-            )
-            try:
-                r = _hub_delete(del_path)
-                if r.status_code in (200, 202, 204):
-                    stopped.append(sname or "default")
-            except httpx.HTTPError:
-                continue
-        deadline = time.time() + 15
-        while time.time() < deadline:
-            cur = _hub_user(target_user) or {}
-            if not (cur.get("servers") or {}):
-                break
-            time.sleep(0.4)
-        try:
-            sp_res = _hub_post(f"/users/{qname}/server")
-            if sp_res.status_code in (404, 405):
-                _hub_post(f"/users/{qname}/servers/")
-        except httpx.HTTPError:
-            pass
+        raw_stopped = _stop_and_trigger_respawn(
+            target_user, user=user, wait_stop_sec=15.0, trigger_spawn=True
+        )
+        stopped = [s or "default" for s in raw_stopped]
 
     audit_store.record(
         actor,
@@ -1758,8 +1787,10 @@ def _perform_instance_plugin_reset(actor: str, target_user: str) -> tuple[int, d
 def instance_reset_plugins(request: Request):
     """员工在设置页自助重置本人工作台插件运行环境（恢复黄金 Profile，工作空间与历史对话零丢失）。"""
     name, source = _identify(request)
-    if not name or source != "browser":
-        return JSONResponse({"error": "login required"}, status_code=403)
+    if not name:
+        return JSONResponse({"error": "login required"}, status_code=401)
+    if source != "browser":
+        return JSONResponse({"error": "browser session required"}, status_code=403)
     code, payload = _perform_instance_plugin_reset(name, name)
     return JSONResponse(payload, status_code=code)
 
@@ -2197,6 +2228,28 @@ def ops_start_instance(username: str, request: Request):
         return JSONResponse({"error": f"启动工作台失败（HTTP {r.status_code}）"}, status_code=502)
     audit_store.record(name, "instance_start", username, {})
     return {"ok": True, "username": username}
+
+
+def ops_restart_instance(username: str, request: Request):
+    """管理员在 /ops 一键重启指定成员的工作台实例（先停旧容器，再异步触发新拉起）。"""
+    actor, err = _require_admin(request)
+    if err:
+        return err
+    chk = _check_selectable(username)
+    if chk is not None:
+        return chk
+    if not access_store.is_platform_access_allowed(username):
+        return JSONResponse(
+            {"error": f"账号 {username} 当前未开通平台准入权限，请先加入准入范围或个人白名单"},
+            status_code=403,
+        )
+    user = _hub_user(username)
+    if not user:
+        return JSONResponse({"error": "no such user"}, status_code=404)
+    q_user = urllib.parse.quote(username, safe="")
+    stopped = _stop_and_trigger_respawn(username, user=user, wait_stop_sec=20.0, trigger_spawn=True)
+    audit_store.record(actor, "instance_restart", username, {"stopped": len(stopped)})
+    return {"ok": True, "username": username, "stopped": stopped, "spawn_url": f"/hub/spawn/{q_user}"}
 
 
 _AUTOMATION_USERNAME_RE = re.compile(r"^[a-zA-Z0-9._-]{1,64}$")
@@ -7767,6 +7820,11 @@ for prefix in ("", SERVICE_PATH):
     app.add_api_route(
         prefix + "/api/admin/instances/{username}/start",
         ops_start_instance,
+        methods=["POST"],
+    )
+    app.add_api_route(
+        prefix + "/api/admin/instances/{username}/restart",
+        ops_restart_instance,
         methods=["POST"],
     )
     app.add_api_route(

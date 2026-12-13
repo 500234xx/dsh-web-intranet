@@ -41,6 +41,7 @@ assert.ok(!injected.includes('setInterval'), '轮询不该用 setInterval（会�
 assert.ok(!/AbortSignal\.timeout\s*\(/.test(injected), '应走 AbortController 兼容实现');
 
 function makeWorld(pathname, search, respond) {
+  const winListeners = new Map();
   const w = {
     fetchCalls: 0,
     bannerText: null,
@@ -48,6 +49,16 @@ function makeWorld(pathname, search, respond) {
     navigatedTo: null,
     replacedUrl: null,
     timers: [],
+    window: {
+      __DSH_INTENTIONAL_RESTART: false,
+      addEventListener(ev, fn) {
+        if (!winListeners.has(ev)) winListeners.set(ev, []);
+        winListeners.get(ev).push(fn);
+      },
+      dispatch(ev) {
+        for (const fn of winListeners.get(ev) || []) fn({ type: ev });
+      },
+    },
   };
   w.location = { origin: 'https://dsh.500234.cn', pathname, search: search || '', hash: '' };
   Object.defineProperty(w.location, 'href', {
@@ -103,10 +114,10 @@ function makeWorld(pathname, search, respond) {
 
 function run(w) {
   new Function(
-    'location', 'history', 'document', 'fetch', 'setTimeout', 'clearTimeout',
+    'window', 'location', 'history', 'document', 'fetch', 'setTimeout', 'clearTimeout',
     'AbortController', 'URLSearchParams', 'URL',
     injected,
-  )(w.location, w.history, w.document, w.fetch, w.setTimeout, w.clearTimeout,
+  )(w.window, w.location, w.history, w.document, w.fetch, w.setTimeout, w.clearTimeout,
     w.AbortController, URLSearchParams, URL);
 }
 
@@ -203,4 +214,58 @@ async function tick(w, n = 1) {
   assert.equal(w.fetchCalls, 0);
 }
 
-console.log('watchdog_cases: 5 个场景全部通过');
+// 场景 6：用户主动触发重启（dsh:intentional-restart / __DSH_INTENTIONAL_RESTART）——
+// 即使在途心跳返回 424 也绝不弹「实例已离线」蒙层或抢跳 /hub/user/，取消后恢复正常看门狗
+{
+  let resolveFirstPing;
+  const w = makeWorld('/user/dengjunlin/', '', (_u, _o, count) => {
+    if (count === 1) {
+      return new Promise((resolve) => { resolveFirstPing = resolve; });
+    }
+    return Promise.resolve({
+      status: 424,
+      url: 'https://dsh.500234.cn/hub/spawn/dengjunlin',
+    });
+  });
+  run(w);
+  assert.equal(w.fetchCalls, 1, '初始第 1 次心跳已在途');
+  w.window.dispatch('dsh:intentional-restart');
+  resolveFirstPing({
+    status: 424,
+    url: 'https://dsh.500234.cn/hub/spawn/dengjunlin',
+  });
+  await flushMicrotasks();
+  await tick(w, 3);
+  assert.equal(w.fetchCalls, 1, '主动重启抑制期间严禁继续发起新心跳');
+  assert.equal(w.overlayText, null, '主动重启抑制期间严禁弹实例已离线蒙层');
+  assert.equal(w.navigatedTo, null, '主动重启抑制期间严禁抢跳覆盖 spawn_url');
+
+  // 取消抑制（如重启接口失败回滚）：恢复轮询，连续 2 次 424 正常唤醒
+  w.window.dispatch('dsh:intentional-restart-cancel');
+  await tick(w, 1);
+  assert.equal(w.navigatedTo, null, '恢复后第 1 次 424 仍先做二次确认');
+  await tick(w, 1);
+  assert.equal(w.overlayText, '实例已离线，正在为您自动唤醒…');
+  assert.equal(w.navigatedTo, '/hub/user/dengjunlin/');
+}
+
+// 场景 7：仅通过 globalThis.__DSH_INTENTIONAL_RESTART 标志也可抑制 424 抢跳
+{
+  globalThis.__DSH_INTENTIONAL_RESTART = true;
+  try {
+    const w = makeWorld('/user/dengjunlin/', '', async () => ({
+      status: 424,
+      url: 'https://dsh.500234.cn/hub/spawn/dengjunlin',
+    }));
+    run(w);
+    await flushMicrotasks();
+    await tick(w, 2);
+    assert.equal(w.fetchCalls, 0);
+    assert.equal(w.overlayText, null);
+    assert.equal(w.navigatedTo, null);
+  } finally {
+    delete globalThis.__DSH_INTENTIONAL_RESTART;
+  }
+}
+
+console.log('watchdog_cases: 7 个场景全部通过');

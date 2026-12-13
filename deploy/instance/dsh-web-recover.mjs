@@ -101,6 +101,7 @@ export function buildWatchdogScript(options = {}) {
   var banner = null;
   var overlay = null;
   var stopped = false;
+  var suppressedForRestart = false;
   var inflight = false;
   var loopTimer = null;
   var visTimer = null;
@@ -110,6 +111,17 @@ export function buildWatchdogScript(options = {}) {
   var consecutiveAuthFailures = 0;
   var lastInteractionAt = nowMs();
   var pausedForIdle = false;
+
+  function isRestartSuppressed() {
+    if (suppressedForRestart) return true;
+    if (typeof globalThis !== 'undefined' && globalThis && globalThis.__DSH_INTENTIONAL_RESTART === true) {
+      return true;
+    }
+    if (typeof window !== 'undefined' && window && window.__DSH_INTENTIONAL_RESTART === true) {
+      return true;
+    }
+    return false;
+  }
 
   function isUserIdle() {
     return (nowMs() - lastInteractionAt) > IDLE_PAUSE_MS;
@@ -196,6 +208,7 @@ export function buildWatchdogScript(options = {}) {
   }
 
   function triggerRecover(targetHref) {
+    if (isRestartSuppressed()) return;
     stopped = true;
     clearTimers();
     hideBanner();
@@ -204,7 +217,7 @@ export function buildWatchdogScript(options = {}) {
   }
 
   async function poll() {
-    if (stopped || inflight) return;
+    if (stopped || inflight || isRestartSuppressed()) return;
     if (isTabHidden()) return;
     if (isUserIdle()) {
       pausedForIdle = true;
@@ -237,6 +250,7 @@ export function buildWatchdogScript(options = {}) {
 
     try {
       var r = await req;
+      if (stopped || isRestartSuppressed()) return;
       var st = r && typeof r.status === 'number' ? r.status : 0;
       var rUrl = r && typeof r.url === 'string' ? r.url : '';
       var rPath = extractResponsePath(rUrl);
@@ -292,7 +306,9 @@ export function buildWatchdogScript(options = {}) {
 
       recordNetworkError();
     } catch (e) {
-      recordNetworkError();
+      if (!stopped && !isRestartSuppressed()) {
+        recordNetworkError();
+      }
     } finally {
       if (timer !== null) clearTimeout(timer);
       inflight = false;
@@ -300,7 +316,7 @@ export function buildWatchdogScript(options = {}) {
   }
 
   function scheduleNext() {
-    if (stopped) return;
+    if (stopped || isRestartSuppressed()) return;
     if (isTabHidden()) return;
     if (isUserIdle()) {
       pausedForIdle = true;
@@ -312,7 +328,7 @@ export function buildWatchdogScript(options = {}) {
 
   function loop() {
     loopTimer = null;
-    if (stopped) return;
+    if (stopped || isRestartSuppressed()) return;
     if (isTabHidden()) return;
     if (isUserIdle()) {
       pausedForIdle = true;
@@ -322,7 +338,7 @@ export function buildWatchdogScript(options = {}) {
   }
 
   function onUserActivity() {
-    if (stopped) return;
+    if (stopped || isRestartSuppressed()) return;
     lastInteractionAt = nowMs();
     if (pausedForIdle && !isTabHidden()) {
       pausedForIdle = false;
@@ -371,6 +387,24 @@ export function buildWatchdogScript(options = {}) {
 
   if (typeof window !== 'undefined' && window && typeof window.addEventListener === 'function') {
     safeListen(window, 'focus', onUserActivity, false);
+    safeListen(window, 'dsh:intentional-restart', function () {
+      suppressedForRestart = true;
+      consecutiveErrors = 0;
+      consecutiveOffline = 0;
+      consecutiveAuthFailures = 0;
+      clearTimers();
+      hideBanner();
+      hideOverlay();
+    }, false);
+    safeListen(window, 'dsh:intentional-restart-cancel', function () {
+      suppressedForRestart = false;
+      consecutiveErrors = 0;
+      consecutiveOffline = 0;
+      consecutiveAuthFailures = 0;
+      if (!stopped && !isTabHidden()) {
+        scheduleNext();
+      }
+    }, false);
   }
 
   if (!isTabHidden()) {

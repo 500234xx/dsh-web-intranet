@@ -660,7 +660,12 @@ class LibraryStore:
             {"did": doc_id},
         ).first()
         outline_str = json.dumps(outline, ensure_ascii=False)
-        if prev_idx is not None and str(prev_idx.content_hash or "") == c_hash and str(prev_idx.index_status or "") == "ready":
+        initial_status = "structural_ready" if str(content_text or "").strip() else "skipped"
+        if (
+            prev_idx is not None
+            and str(prev_idx.content_hash or "") == c_hash
+            and str(prev_idx.index_status or "") in ("ready", "skipped")
+        ):
             conn.execute(
                 text(
                     "UPDATE library_doc_index"
@@ -676,18 +681,18 @@ class LibraryStore:
                     " doc_id, space_id, rel_path, folder_path, content_hash, index_status,"
                     " index_error, summary, keywords_json, outline_json, kb_synced_hash, indexed_at, updated_at"
                     ") VALUES ("
-                    " :did, :sid, :rp, :fp, :ch, 'structural_ready', '', '', '[]', :out, '', '', :ts"
+                    " :did, :sid, :rp, :fp, :ch, :ist, '', '', '[]', :out, '', '', :ts"
                     ") ON CONFLICT (doc_id) DO UPDATE SET"
                     " space_id = EXCLUDED.space_id,"
                     " rel_path = EXCLUDED.rel_path,"
                     " folder_path = EXCLUDED.folder_path,"
                     " content_hash = EXCLUDED.content_hash,"
-                    " index_status = 'structural_ready',"
+                    " index_status = EXCLUDED.index_status,"
                     " index_error = '',"
                     " outline_json = EXCLUDED.outline_json,"
                     " updated_at = EXCLUDED.updated_at"
                 ),
-                {"did": doc_id, "sid": space_id, "rp": rel_path, "fp": fp, "ch": c_hash, "out": outline_str, "ts": now_ts},
+                {"did": doc_id, "sid": space_id, "rp": rel_path, "fp": fp, "ch": c_hash, "ist": initial_status, "out": outline_str, "ts": now_ts},
             )
         return outline, chunks, c_hash
 
@@ -1764,7 +1769,7 @@ class LibraryStore:
                     " ORDER BY updated_at DESC LIMIT 20"
                 )
             ).fetchall()
-        counts = {"pending": 0, "structural_ready": 0, "indexing": 0, "ready": 0, "failed": 0}
+        counts = {"pending": 0, "structural_ready": 0, "indexing": 0, "ready": 0, "skipped": 0, "failed": 0}
         for r in status_rows:
             st = str(r.index_status or "pending")
             counts[st] = int(r.cnt or 0)

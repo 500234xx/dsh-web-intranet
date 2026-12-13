@@ -4,7 +4,7 @@ import * as JsxRuntimeModule from 'react/jsx-runtime';
 import * as PrimitivesModule from '@deepseek-ai/dsh-client-ui-primitives';
 import * as SlotsModule from '@deepseek-ai/dsh-client-ui-slots';
 import * as UiKitModule from '@dsh-web/ui';
-import { Button, Icon, QinghengRoot, expectedUrlUser, instanceApiUrl, platformFetch } from '@dsh-web/ui';
+import { Button, Icon, QinghengRoot, expectedUrlUser, instanceApiUrl, requestSelfInstanceRestart } from '@dsh-web/ui';
 import { PBASE } from '../defaults.js';
 import { runtimeBus } from '../runtimeBus.js';
 
@@ -130,14 +130,10 @@ function PendingRestartAppView({ appMeta, reasonText }) {
     setRestarting(true);
     setErrMsg('');
     try {
-      const res = await platformFetch(PBASE, '/api/instance/restart', {
-        method: 'POST',
-        body: {},
+      await requestSelfInstanceRestart(PBASE, {
+        endpoint: '/api/instance/restart',
+        username: expectedUrlUser(),
       });
-      const uname = expectedUrlUser();
-      const spawnUrl = res && res.spawn_url;
-      window.location.href =
-        spawnUrl || (uname ? `/hub/spawn/${encodeURIComponent(uname)}` : '/hub/home');
     } catch (err) {
       setRestarting(false);
       setErrMsg(String((err && err.message) || '重启请求失败，请稍后重试'));

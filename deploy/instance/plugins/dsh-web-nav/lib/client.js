@@ -542,11 +542,11 @@ function warmSession(_serviceBase = "/services/platform", force = false) {
         } else {
           setInspectContext({ active: false, inspector: "", targetOwner: expected || meAfter.username });
         }
-      } else if (!expected) {
-        state.verifiedUser = state.verifiedUser || "";
+        state.ready = true;
+        return true;
       }
-      state.ready = true;
-      return true;
+      state.ready = false;
+      return false;
     } catch {
       state.ready = false;
       return false;
@@ -648,6 +648,43 @@ async function platformFetch(serviceBase, path, options = {}) {
     throw err;
   }
   return data;
+}
+function setIntentionalRestartSuppressed(active) {
+  const on = Boolean(active);
+  try {
+    globalThis.__DSH_INTENTIONAL_RESTART = on;
+  } catch {
+  }
+  try {
+    if (typeof window !== "undefined") {
+      window.__DSH_INTENTIONAL_RESTART = on;
+      if (typeof window.dispatchEvent === "function" && typeof CustomEvent === "function") {
+        window.dispatchEvent(new CustomEvent(on ? "dsh:intentional-restart" : "dsh:intentional-restart-cancel"));
+      }
+    }
+  } catch {
+  }
+}
+async function requestSelfInstanceRestart(serviceBase, { endpoint = "/api/instance/restart", username = "" } = {}) {
+  setIntentionalRestartSuppressed(true);
+  try {
+    const res = await platformFetch(serviceBase, endpoint, {
+      method: "POST",
+      body: {}
+    });
+    const uname = String(username || expectedUrlUser() || "").trim();
+    const spawnUrl = res && res.spawn_url;
+    const targetUrl = spawnUrl || (uname ? `/hub/spawn/${encodeURIComponent(uname)}` : "/hub/home");
+    if (typeof window !== "undefined" && window.location) {
+      window.location.href = targetUrl;
+    } else if (typeof location !== "undefined") {
+      location.href = targetUrl;
+    }
+    return res;
+  } catch (err) {
+    setIntentionalRestartSuppressed(false);
+    throw err;
+  }
 }
 function fmtTime(val, { dateOnly = false } = {}) {
   if (!val) return "—";
@@ -1426,12 +1463,10 @@ function AccountSection() {
     if (!ok) return;
     setRestarting(true);
     try {
-      const res = await platformFetch(PBASE, "/api/instance/restart", {
-        method: "POST",
-        body: {}
+      await requestSelfInstanceRestart(PBASE, {
+        endpoint: "/api/instance/restart",
+        username: uname
       });
-      const spawnUrl = res && res.spawn_url;
-      location.href = spawnUrl || (uname ? `/hub/spawn/${encodeURIComponent(uname)}` : "/hub/home");
     } catch (err) {
       setRestarting(false);
       if (toast) toast(err.message || "重启请求失败，请稍后重试", "danger");
@@ -1449,12 +1484,10 @@ function AccountSection() {
     if (!ok) return;
     setResettingPlugins(true);
     try {
-      const res = await platformFetch(PBASE, "/api/instance/reset-plugins", {
-        method: "POST",
-        body: {}
+      await requestSelfInstanceRestart(PBASE, {
+        endpoint: "/api/instance/reset-plugins",
+        username: uname
       });
-      const spawnUrl = res && res.spawn_url;
-      location.href = spawnUrl || (uname ? `/hub/spawn/${encodeURIComponent(uname)}` : "/hub/home");
     } catch (err) {
       setResettingPlugins(false);
       if (toast) toast(err.message || "重置插件环境请求失败，请稍后重试", "danger");

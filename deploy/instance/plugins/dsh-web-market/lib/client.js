@@ -100,11 +100,13 @@ __export(src_exports, {
   peekSwrCache: () => peekSwrCache,
   platformFetch: () => platformFetch,
   renderOfficeBufferPages: () => renderOfficeBufferPages,
+  requestSelfInstanceRestart: () => requestSelfInstanceRestart,
   resolveActivePresetMeta: () => resolveActivePresetMeta,
   resolveProductName: () => resolveProductName,
   resolveUniverViewerUrl: () => resolveUniverViewerUrl,
   sanitizeServerErrorText: () => sanitizeServerErrorText,
   setInspectContext: () => setInspectContext,
+  setIntentionalRestartSuppressed: () => setIntentionalRestartSuppressed,
   stripPtcSuffix: () => stripPtcSuffix,
   submitComposerInput: () => submitComposerInput,
   swrFetch: () => swrFetch,
@@ -1025,11 +1027,11 @@ function warmSession(_serviceBase = "/services/platform", force = false) {
         } else {
           setInspectContext({ active: false, inspector: "", targetOwner: expected || meAfter.username });
         }
-      } else if (!expected) {
-        state.verifiedUser = state.verifiedUser || "";
+        state.ready = true;
+        return true;
       }
-      state.ready = true;
-      return true;
+      state.ready = false;
+      return false;
     } catch {
       state.ready = false;
       return false;
@@ -1131,6 +1133,43 @@ async function platformFetch(serviceBase, path, options = {}) {
     throw err;
   }
   return data;
+}
+function setIntentionalRestartSuppressed(active) {
+  const on = Boolean(active);
+  try {
+    globalThis.__DSH_INTENTIONAL_RESTART = on;
+  } catch {
+  }
+  try {
+    if (typeof window !== "undefined") {
+      window.__DSH_INTENTIONAL_RESTART = on;
+      if (typeof window.dispatchEvent === "function" && typeof CustomEvent === "function") {
+        window.dispatchEvent(new CustomEvent(on ? "dsh:intentional-restart" : "dsh:intentional-restart-cancel"));
+      }
+    }
+  } catch {
+  }
+}
+async function requestSelfInstanceRestart(serviceBase, { endpoint = "/api/instance/restart", username = "" } = {}) {
+  setIntentionalRestartSuppressed(true);
+  try {
+    const res = await platformFetch(serviceBase, endpoint, {
+      method: "POST",
+      body: {}
+    });
+    const uname = String(username || expectedUrlUser() || "").trim();
+    const spawnUrl = res && res.spawn_url;
+    const targetUrl = spawnUrl || (uname ? `/hub/spawn/${encodeURIComponent(uname)}` : "/hub/home");
+    if (typeof window !== "undefined" && window.location) {
+      window.location.href = targetUrl;
+    } else if (typeof location !== "undefined") {
+      location.href = targetUrl;
+    }
+    return res;
+  } catch (err) {
+    setIntentionalRestartSuppressed(false);
+    throw err;
+  }
 }
 function fmtTime(val, { dateOnly = false } = {}) {
   if (!val) return "—";
@@ -4538,13 +4577,10 @@ function PendingRestartAppView({ appMeta, reasonText }) {
     setRestarting(true);
     setErrMsg("");
     try {
-      const res = await platformFetch(PBASE, "/api/instance/restart", {
-        method: "POST",
-        body: {}
+      await requestSelfInstanceRestart(PBASE, {
+        endpoint: "/api/instance/restart",
+        username: expectedUrlUser()
       });
-      const uname = expectedUrlUser();
-      const spawnUrl = res && res.spawn_url;
-      window.location.href = spawnUrl || (uname ? `/hub/spawn/${encodeURIComponent(uname)}` : "/hub/home");
     } catch (err) {
       setRestarting(false);
       setErrMsg(String(err && err.message || "重启请求失败，请稍后重试"));
@@ -14246,13 +14282,10 @@ function ToolboxPageInner() {
     if (!ok) return;
     setRestartingInstance(true);
     try {
-      const res = await platformFetch(PBASE, "/api/instance/restart", {
-        method: "POST",
-        body: {}
+      await requestSelfInstanceRestart(PBASE, {
+        endpoint: "/api/instance/restart",
+        username: expectedUrlUser()
       });
-      const uname = expectedUrlUser();
-      const spawnUrl = res && res.spawn_url;
-      location.href = spawnUrl || (uname ? `/hub/spawn/${encodeURIComponent(uname)}` : "/hub/home");
     } catch (err) {
       setRestartingInstance(false);
       if (toast) toast(err.message || "重启请求失败，请稍后重试", "danger");

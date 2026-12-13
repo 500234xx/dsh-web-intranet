@@ -19,6 +19,8 @@ export {
   warmSession,
   installSessionWarmBridge,
   platformFetch,
+  setIntentionalRestartSuppressed,
+  requestSelfInstanceRestart,
   sanitizeServerErrorText,
   fmtTime,
   formatBytes,

@@ -826,11 +826,11 @@ function warmSession(_serviceBase = "/services/platform", force = false) {
         } else {
           setInspectContext({ active: false, inspector: "", targetOwner: expected || meAfter.username });
         }
-      } else if (!expected) {
-        state.verifiedUser = state.verifiedUser || "";
+        state.ready = true;
+        return true;
       }
-      state.ready = true;
-      return true;
+      state.ready = false;
+      return false;
     } catch {
       state.ready = false;
       return false;
@@ -2971,7 +2971,7 @@ function DocTable({
             }
           ),
           row.is_folder ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Tag, { children: `${row.fileCount || 0} 项文件` }) : null,
-          !row.is_folder && indexStatusMap && indexStatusMap[row.relPath] ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+          !row.is_folder && indexStatusMap && indexStatusMap[row.relPath] && indexStatusMap[row.relPath].index_status !== "skipped" ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
             "span",
             {
               title: indexStatusMap[row.relPath].index_status === "ready" ? "分层语义索引已就绪" : indexStatusMap[row.relPath].index_status === "failed" ? `索引失败：${indexStatusMap[row.relPath].index_error || "请手动重试"}` : "结构目录已就绪（夜间自动补全摘要或点击立即更新索引）",

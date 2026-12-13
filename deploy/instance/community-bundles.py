@@ -2291,7 +2291,7 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
                 "          window.__dshUniverAssetsPrefetched = true;\n"
                 f"          const jhp = {_JHUB_SUBPATH_EXPR};\n"
                 "          const viewerRoot = `${window.location.origin}${jhp}/univer-viewer/`;\n"
-                '          fetch(viewerRoot, { credentials: "same-origin", priority: "low" })\n'
+                '          fetch(`${viewerRoot}index.html`, { credentials: "same-origin", priority: "low" })\n'
                 '            .then((r) => (r && r.ok ? r.text() : ""))\n'
                 "            .then(async (html) => {\n"
                 "              if (cancelled || !html) return;\n"

@@ -237,33 +237,8 @@ async function resolveVisitorIdentity(req) {
         }
       }
 
-      // 2) 调用平台内部巡检核验接口 /api/internal/verify-inspector
-      if (PLATFORM_URL && cookie) {
-        const hdrs = { cookie };
-        if (HUB_TOKEN) hdrs.authorization = `token ${HUB_TOKEN}`;
-        if (OWNER_USER) hdrs["x-dsh-owner"] = OWNER_USER;
-        const q = OWNER_USER ? `?owner=${encodeURIComponent(OWNER_USER)}` : "";
-        const verified = await fetchInternalJson(
-          `${PLATFORM_URL}/api/internal/verify-inspector${q}`,
-          hdrs,
-          2500
-        );
-        const vUser = String(
-          verified?.username || verified?.inspector || verified?.visitor || ""
-        ).trim();
-        if (verified && vUser) {
-          const roles = Array.isArray(verified.roles) ? verified.roles : [];
-          const isAdmin = Boolean(
-            verified.is_admin || verified.inspect_mode || roles.includes("platform-admin")
-          );
-          const res = { authenticated: true, username: vUser, isAdmin };
-          pruneVisitorCache(Date.now());
-          visitorCache.set(cacheKey, { value: res, ts: Date.now(), ttl: VISITOR_CACHE_TTL_MS });
-          return res;
-        }
-      }
-
-      // 3) 回退探测本机 standaloneproxy 已验签的 Hub OAuth Cookie 身份（兼容平台 Cookie 仅限 /services/platform 路径）
+      // 2) 优先探测本机 1ms standaloneproxy 已验签的 Hub OAuth Cookie 身份：
+      //    属主正常访问直接命中返回，彻底消除无 dsh-platform-session 时误刷 /api/internal/verify-inspector 403
       if (cookie) {
         const probePath = `${userPrefix || ""}/__dsh_hub_visitor__`;
         const hubProbe = await fetchInternalJson(
@@ -284,6 +259,7 @@ async function resolveVisitorIdentity(req) {
               roles.includes("admin") ||
               groups.includes("platform-admin")
           );
+          // 仅当真正出现跨人访问（访客 !== 属主）且本机未判定管理员时，才向平台核验巡检授权
           if (!isAdmin && OWNER_USER && username !== OWNER_USER && PLATFORM_URL) {
             const hdrs = { cookie };
             if (HUB_TOKEN) hdrs.authorization = `token ${HUB_TOKEN}`;
@@ -296,6 +272,32 @@ async function resolveVisitorIdentity(req) {
             }
           }
           const res = { authenticated: true, username, isAdmin };
+          pruneVisitorCache(Date.now());
+          visitorCache.set(cacheKey, { value: res, ts: Date.now(), ttl: VISITOR_CACHE_TTL_MS });
+          return res;
+        }
+      }
+
+      // 3) 仅在携带平台会话 Cookie 且前述探针未命中的跨实例巡检场景，兜底调用 /api/internal/verify-inspector
+      if (PLATFORM_URL && cookie && cookie.includes("dsh-platform-session")) {
+        const hdrs = { cookie };
+        if (HUB_TOKEN) hdrs.authorization = `token ${HUB_TOKEN}`;
+        if (OWNER_USER) hdrs["x-dsh-owner"] = OWNER_USER;
+        const q = OWNER_USER ? `?owner=${encodeURIComponent(OWNER_USER)}` : "";
+        const verified = await fetchInternalJson(
+          `${PLATFORM_URL}/api/internal/verify-inspector${q}`,
+          hdrs,
+          2500
+        );
+        const vUser = String(
+          verified?.username || verified?.inspector || verified?.visitor || ""
+        ).trim();
+        if (verified && vUser) {
+          const roles = Array.isArray(verified.roles) ? verified.roles : [];
+          const isAdmin = Boolean(
+            verified.is_admin || verified.inspect_mode || roles.includes("platform-admin")
+          );
+          const res = { authenticated: true, username: vUser, isAdmin };
           pruneVisitorCache(Date.now());
           visitorCache.set(cacheKey, { value: res, ts: Date.now(), ttl: VISITOR_CACHE_TTL_MS });
           return res;

@@ -318,7 +318,7 @@ console.log(JSON.stringify({ sNav, sType, sClick, sEval, sSnap, sWait, sKey, sSe
 
 
 def test_watchdog_debounced_recover_cases():
-    """验证 dsh-web-recover.mjs 同源实例心跳端点与防抖看门狗五个核心场景（剥离 redirects、连续 3 次网络错误弱提示、恢复自隐不强刷、连续 2 次确认离线或失效才跳转）。"""
+    """验证 dsh-web-recover.mjs 同源实例心跳端点与防抖看门狗七个核心场景（剥离 redirects、连续 3 次网络错误弱提示、恢复自隐不强刷、连续 2 次确认离线或失效才跳转、主动重启抑制与取消恢复）。"""
     repo_root = Path(__file__).resolve().parents[2]
     proc = subprocess.run(
         ["node", str(repo_root / "tests/e2e/watchdog_cases.mjs")],
@@ -328,7 +328,7 @@ def test_watchdog_debounced_recover_cases():
         check=False,
     )
     assert proc.returncode == 0, f"stdout={proc.stdout}\nstderr={proc.stderr}"
-    assert "5 个场景全部通过" in proc.stdout
+    assert "7 个场景全部通过" in proc.stdout
 
 
 def test_browser_gate_timeout_no_kill_login_pause_handoff_and_pre_redbox(tmp_path: Path):

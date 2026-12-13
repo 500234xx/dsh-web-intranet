@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import * as P from '@deepseek-ai/dsh-client-ui-primitives';
-import { Avatar, Button, platformFetch, useConfirm, useToast } from '@dsh-web/ui';
+import { Avatar, Button, requestSelfInstanceRestart, useConfirm, useToast } from '@dsh-web/ui';
 import { PBASE, expectedUrlUser, useIdentity } from './identity.js';
 
 function formatRoleLine(position, duty) {
@@ -48,12 +48,10 @@ export function AccountSection() {
 
     setRestarting(true);
     try {
-      const res = await platformFetch(PBASE, '/api/instance/restart', {
-        method: 'POST',
-        body: {},
+      await requestSelfInstanceRestart(PBASE, {
+        endpoint: '/api/instance/restart',
+        username: uname,
       });
-      const spawnUrl = res && res.spawn_url;
-      location.href = spawnUrl || (uname ? `/hub/spawn/${encodeURIComponent(uname)}` : '/hub/home');
     } catch (err) {
       setRestarting(false);
       if (toast) toast(err.message || '重启请求失败，请稍后重试', 'danger');
@@ -75,12 +73,10 @@ export function AccountSection() {
 
     setResettingPlugins(true);
     try {
-      const res = await platformFetch(PBASE, '/api/instance/reset-plugins', {
-        method: 'POST',
-        body: {},
+      await requestSelfInstanceRestart(PBASE, {
+        endpoint: '/api/instance/reset-plugins',
+        username: uname,
       });
-      const spawnUrl = res && res.spawn_url;
-      location.href = spawnUrl || (uname ? `/hub/spawn/${encodeURIComponent(uname)}` : '/hub/home');
     } catch (err) {
       setResettingPlugins(false);
       if (toast) toast(err.message || '重置插件环境请求失败，请稍后重试', 'danger');

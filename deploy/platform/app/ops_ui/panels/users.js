@@ -1433,7 +1433,8 @@ export async function renderUsers(view, toolsEl, opts = {}) {
                         >${keepAlive ? '取消保活' : '常驻保活'}</button>
                         ${
                           u.running
-                            ? `<button type="button" class="q-btn q-btn--danger q-btn--sm" data-stop-inst="${esc(u.username)}">停止</button>`
+                            ? `<button type="button" class="q-btn q-btn--secondary q-btn--sm" data-restart-inst="${esc(u.username)}">重启</button>
+                               <button type="button" class="q-btn q-btn--danger q-btn--sm" data-stop-inst="${esc(u.username)}">停止</button>`
                             : u.enabled && pfAllowed
                               ? `<button type="button" class="q-btn q-btn--ghost q-btn--sm" data-start-inst="${esc(u.username)}">唤醒</button>`
                               : ''
@@ -1517,6 +1518,28 @@ export async function renderUsers(view, toolsEl, opts = {}) {
               void renderUsers(view, toolsEl, opts);
             } else {
               toast(r.error || '唤醒实例失败', 'danger');
+            }
+          };
+        });
+
+        tbody.querySelectorAll('[data-restart-inst]').forEach((btn) => {
+          btn.onclick = async () => {
+            const uname = btn.getAttribute('data-restart-inst');
+            const ok = await confirmModal({
+              title: `重启「${uname}」的工作台实例？`,
+              body: '将先停止当前运行中的容器并立即重新拉起最新环境；已保存的对话与资料库文档不受影响。',
+              confirmText: '确认重启',
+              tone: 'danger',
+            });
+            if (!ok) return;
+            btn.disabled = true;
+            const r = await api(`/admin/instances/${encodeURIComponent(uname)}/restart`, { method: 'POST', body: {} });
+            btn.disabled = false;
+            if (r.ok) {
+              toast(`已向 ${uname} 下发工作台重启指令`);
+              void renderUsers(view, toolsEl, opts);
+            } else {
+              toast(r.error || '重启实例失败', 'danger');
             }
           };
         });

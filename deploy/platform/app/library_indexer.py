@@ -529,9 +529,9 @@ class LibraryNightScheduler:
                     continue
                 c_hash = compute_content_hash(r.content_text or "")
                 status = str(r.index_status or "pending")
-                if not force and status == "ready" and str(r.idx_hash or "") == c_hash:
+                if not force and status in ("ready", "skipped") and str(r.idx_hash or "") == c_hash:
                     # 仅补齐知识底座切片同步（若之前未推）
-                    if cfg["kb_enabled"] and cfg["kb_knowledge_base_id"] and str(r.kb_synced_hash or "") != c_hash:
+                    if status == "ready" and cfg["kb_enabled"] and cfg["kb_knowledge_base_id"] and str(r.kb_synced_hash or "") != c_hash:
                         pass
                     else:
                         continue
@@ -553,14 +553,34 @@ class LibraryNightScheduler:
 
             processed = 0
             succeeded = 0
+            skipped = 0
             failed = 0
             affected_folders: set[tuple[str, str]] = set()
 
-            def _index_one(item: dict[str, Any]) -> tuple[bool, tuple[str, str]]:
+            def _index_one(item: dict[str, Any]) -> tuple[str, tuple[str, str]]:
                 did = item["doc_id"]
                 sid = item["space_id"]
                 fp = item["folder_path"]
                 ts_start = now_iso()
+                clean_text = str(item["content_text"] or "").strip()
+                if not clean_text:
+                    # 纯图片或无提取正文的非文本附件标记为 skipped，避免误报红点失败
+                    with self.engine.begin() as conn:
+                        conn.execute(
+                            text(
+                                "INSERT INTO library_doc_index ("
+                                " doc_id, space_id, rel_path, folder_path, content_hash, index_status,"
+                                " index_error, summary, keywords_json, outline_json, updated_at"
+                                ") VALUES (:did, :sid, :rp, :fp, :ch, 'skipped', '', '', '[]', '[]', :ts)"
+                                " ON CONFLICT (doc_id) DO UPDATE SET"
+                                " space_id = EXCLUDED.space_id, rel_path = EXCLUDED.rel_path,"
+                                " folder_path = EXCLUDED.folder_path, content_hash = EXCLUDED.content_hash,"
+                                " index_status = 'skipped', index_error = '', summary = '',"
+                                " keywords_json = '[]', outline_json = '[]', updated_at = EXCLUDED.updated_at"
+                            ),
+                            {"did": did, "sid": sid, "rp": item["rel_path"], "fp": fp, "ch": item["content_hash"], "ts": ts_start},
+                        )
+                    return "skipped", (sid, fp)
                 with self.engine.begin() as conn:
                     conn.execute(
                         text(
@@ -618,7 +638,7 @@ class LibraryNightScheduler:
                                 "did": did,
                             },
                         )
-                    return True, (sid, fp)
+                    return "ready", (sid, fp)
                 except Exception as exc:
                     ts_err = now_iso()
                     err_msg = str(exc)[:500]
@@ -631,17 +651,19 @@ class LibraryNightScheduler:
                             ),
                             {"err": err_msg, "ts": ts_err, "did": did},
                         )
-                    return False, (sid, fp)
+                    return "failed", (sid, fp)
 
             if targets:
                 with ThreadPoolExecutor(max_workers=concurrency) as pool:
                     futs = [pool.submit(_index_one, t) for t in targets]
                     for fut in as_completed(futs):
                         processed += 1
-                        ok, fkey = fut.result()
-                        if ok:
+                        outcome, fkey = fut.result()
+                        if outcome == "ready":
                             succeeded += 1
                             affected_folders.add(fkey)
+                        elif outcome == "skipped":
+                            skipped += 1
                         else:
                             failed += 1
 
@@ -657,6 +679,7 @@ class LibraryNightScheduler:
                 "reason": reason,
                 "processed": processed,
                 "succeeded": succeeded,
+                "skipped": skipped,
                 "failed": failed,
                 "folders_updated": folders_updated,
             }

@@ -226,6 +226,7 @@ export async function renderCollabKbSection(hostEl, { tiers = [] } = {}) {
             <span class="q-tag" style="color:var(--q-brand);">语义就绪：${esc(counts.ready ?? 0)}</span>
             <span class="q-tag">结构就绪：${esc(counts.structural_ready ?? 0)}</span>
             <span class="q-tag">索引中：${esc(counts.indexing ?? 0)}</span>
+            ${(counts.skipped || 0) > 0 ? `<span class="q-tag">非文本免索引：${esc(counts.skipped)}</span>` : ''}
             <span class="q-tag" style="${(counts.failed || 0) > 0 ? 'color:var(--q-danger);' : ''}">失败待重试：${esc(counts.failed ?? 0)}</span>
           </div>
 

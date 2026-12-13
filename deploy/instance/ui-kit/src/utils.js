@@ -543,11 +543,11 @@ export function warmSession(_serviceBase = '/services/platform', force = false) 
         } else {
           setInspectContext({ active: false, inspector: '', targetOwner: expected || meAfter.username });
         }
-      } else if (!expected) {
-        state.verifiedUser = state.verifiedUser || '';
+        state.ready = true;
+        return true;
       }
-      state.ready = true;
-      return true;
+      state.ready = false;
+      return false;
     } catch {
       state.ready = false;
       return false;
@@ -658,6 +658,50 @@ export async function platformFetch(serviceBase, path, options = {}) {
     throw err;
   }
   return data;
+}
+
+export function setIntentionalRestartSuppressed(active) {
+  const on = Boolean(active);
+  try {
+    globalThis.__DSH_INTENTIONAL_RESTART = on;
+  } catch {
+    // ignore
+  }
+  try {
+    if (typeof window !== 'undefined') {
+      window.__DSH_INTENTIONAL_RESTART = on;
+      if (typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+        window.dispatchEvent(new CustomEvent(on ? 'dsh:intentional-restart' : 'dsh:intentional-restart-cancel'));
+      }
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export async function requestSelfInstanceRestart(
+  serviceBase,
+  { endpoint = '/api/instance/restart', username = '' } = {},
+) {
+  setIntentionalRestartSuppressed(true);
+  try {
+    const res = await platformFetch(serviceBase, endpoint, {
+      method: 'POST',
+      body: {},
+    });
+    const uname = String(username || expectedUrlUser() || '').trim();
+    const spawnUrl = res && res.spawn_url;
+    const targetUrl = spawnUrl || (uname ? `/hub/spawn/${encodeURIComponent(uname)}` : '/hub/home');
+    if (typeof window !== 'undefined' && window.location) {
+      window.location.href = targetUrl;
+    } else if (typeof location !== 'undefined') {
+      location.href = targetUrl;
+    }
+    return res;
+  } catch (err) {
+    setIntentionalRestartSuppressed(false);
+    throw err;
+  }
 }
 
 // 统一东八区（Asia/Shanghai）时间格式化：本年显示 MM-DD HH:mm，跨年显示 YYYY-MM-DD

@@ -175,6 +175,8 @@ ACTIONS = {
     "library_index_scan",
     "schedule_instance_wake",
     "schedule_instance_autostop",
+    "instance_restart",
+    "session_delete",
 }
 
 # 实例令牌只能记自己的动作。账号、权限、上下架由 hub 的服务令牌记。
@@ -200,6 +202,7 @@ INSTANCE_ACTIONS = {
     "subagent",
     "instance_start",
     "instance_stop",
+    "session_delete",
 }
 SERVICE_ACTIONS = {
     "login",

@@ -54,7 +54,10 @@ export function DocTable({
               {row.title}
             </span>
             {row.is_folder ? <Tag>{`${row.fileCount || 0} 项文件`}</Tag> : null}
-            {!row.is_folder && indexStatusMap && indexStatusMap[row.relPath] ? (
+            {!row.is_folder &&
+            indexStatusMap &&
+            indexStatusMap[row.relPath] &&
+            indexStatusMap[row.relPath].index_status !== 'skipped' ? (
               <span
                 title={
                   indexStatusMap[row.relPath].index_status === 'ready'

@@ -18,6 +18,7 @@ import {
   mutateSwrCache,
   peekSwrCache,
   platformFetch,
+  requestSelfInstanceRestart,
   swrFetch,
   useConfirm,
   useHostTheme,
@@ -356,13 +357,10 @@ function ToolboxPageInner() {
 
     setRestartingInstance(true);
     try {
-      const res = await platformFetch(PBASE, '/api/instance/restart', {
-        method: 'POST',
-        body: {},
+      await requestSelfInstanceRestart(PBASE, {
+        endpoint: '/api/instance/restart',
+        username: expectedUrlUser(),
       });
-      const uname = expectedUrlUser();
-      const spawnUrl = res && res.spawn_url;
-      location.href = spawnUrl || (uname ? `/hub/spawn/${encodeURIComponent(uname)}` : '/hub/home');
     } catch (err) {
       setRestartingInstance(false);
       if (toast) toast(err.message || '重启请求失败，请稍后重试', 'danger');

@@ -2,7 +2,7 @@
 
 逐项验收：
 - /api/instance/restart：浏览器会话先停后拉本人实例并返回 spawn_url，
-  未登录一律 403；审计记 instance_stop / self-restart
+  未登录一律 401；审计记 instance_stop / self-restart
 - 工具箱整页（dsh-web-market 顶替 ui-plugin-manager）：标题固定
   「工具箱」、青衡「能力广场 / 我的工坊」双页签、分类筛选含「技能」、无「添加插件」
 - 技能卡片热启停闭环（catalog-card-* / catalog-switch-*）：未启用 → 开启 → 已开启 → 关闭
@@ -34,14 +34,14 @@ def _platform_session():
 
 
 def test_instance_restart_endpoint(stack):
-    """自助重启端点：403 拦未登录；停旧拉新返回 spawn_url；审计留痕。"""
+    """自助重启端点：401 拦未登录（供 platformFetch 自动续期）；停旧拉新返回 spawn_url；审计留痕。"""
     s = _platform_session()
     wait_spawned(s, ADMIN)
 
     bare = requests.Session()
     bare.trust_env = False
     r = bare.post(f"{ORIGIN}/services/platform/api/instance/restart", timeout=15)
-    assert r.status_code == 403, r.text
+    assert r.status_code == 401, r.text
 
     r = s.post(f"{ORIGIN}/services/platform/api/instance/restart", timeout=60)
     assert r.status_code == 200, r.text
