@@ -109,8 +109,8 @@ def test_community_and_market_bundles_sanitization_and_closure(tmp_path):
         assert enriched["dsh"]["kind"] == "plugin"
         assert enriched["dsh"]["market"]["title"]
 
-    # 2. 社区/定制插件严格对齐 plugins-manifest.json 的 15 款纯离线版本（叠加 2 款官方扩展共 17 款）
-    expected_15_community = [
+    # 2. 社区/定制插件严格对齐 plugins-manifest.json 的 14 款纯离线版本（叠加 2 款官方扩展共 16 款）
+    expected_14_community = [
         ("dsh-univer-office", "0.6.2"),
         ("dsh-md-plus", "0.6.2"),
         ("dsh-genui", "0.3.4"),
@@ -125,9 +125,8 @@ def test_community_and_market_bundles_sanitization_and_closure(tmp_path):
         ("dsh-ppt", "1.2.2"),
         ("@jeffreylong/dsh-mindmap", "0.2.1"),
         ("dsh-kill-ai-slop", "0.8.2"),
-        ("dsh-prompt-bar", "0.9.2"),
     ]
-    assert cb.COMMUNITY_PLUGINS == expected_15_community
+    assert cb.COMMUNITY_PLUGINS == expected_14_community
 
     # 2b. 验证 dsh-ppt / @jeffreylong/dsh-mindmap 离线与子路径补丁
     ppt_dir = tmp_path / "sample-dsh-ppt"
@@ -952,6 +951,7 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
     # 2. 验证 10 款纯离线工作台插件（8 款通用默认开启 + 2 款专项按需开启，清退 7 款含公网/冗余旧插件）
     assert "dsh-univer-office" not in RETIRED_BUILTIN_IDS
     for newly_retired in (
+        "dsh-prompt-bar",
         "dsh-office-kit",
         "dsh-deepread",
         "dsh-markdown-editor-typora",
@@ -961,9 +961,9 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
         "dsh-agent-compare",
     ):
         assert newly_retired in RETIRED_BUILTIN_IDS
-    assert len(BUILTIN_WORKBENCH_PLUGINS) == 17
+    assert len(BUILTIN_WORKBENCH_PLUGINS) == 16
     plugin_rows = catalog.list_all(category="plugin")
-    assert len(plugin_rows) == 17
+    assert len(plugin_rows) == 16
 
     default_on = {r["item"] for r in plugin_rows if r["default_enabled"]}
     optional_off = {r["item"] for r in plugin_rows if not r["default_enabled"]}
@@ -981,7 +981,6 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
         "@deepwhale-cn/dsh-doc-merge",
         "dsh-kill-ai-slop",
         "dsh-sgcc-sso-auth",
-        "dsh-prompt-bar",
         "dsh-message-rewind",
     }
     assert optional_off == {
@@ -1057,7 +1056,7 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
 
     # 管理员在 /ops 按类别查询并更新带 @scope 的工作台插件按用户可见范围
     adm_plugins = client.get("/api/admin/catalog?category=plugin", headers=adm_brw).json()["items"]
-    assert len(adm_plugins) == 17
+    assert len(adm_plugins) == 16
     r_patch = client.patch(
         "/api/admin/catalog/%40showin2333/dsh-plugin-share-image",
         headers=adm_brw,

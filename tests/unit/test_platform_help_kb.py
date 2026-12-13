@@ -296,7 +296,17 @@ def test_converged_help_corpus_and_quickstart_docx_zero_scene_or_legacy_pollutio
     ):
         assert required_kw in skill_md, f"missing '{required_kw}' in skill_md"
         assert required_kw in qs_md, f"missing '{required_kw}' in quickstart markdown"
-    for retired_kw in ("dsh-office-kit", "MarkPilot", "dsh-deepread", "即看即改", "14 款", "15 款工作台插件"):
+    for retired_kw in (
+        "dsh-office-kit",
+        "MarkPilot",
+        "dsh-deepread",
+        "即看即改",
+        "15 款工作台插件",
+        "17 款纯离线",
+        "17 款工作台插件",
+        "dsh-prompt-bar",
+        "提问目录条",
+    ):
         assert retired_kw not in skill_md, f"retired term '{retired_kw}' leaked into skill_md"
         assert retired_kw not in qs_md, f"retired term '{retired_kw}' leaked into quickstart markdown"
 

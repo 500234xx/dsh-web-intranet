@@ -1059,3 +1059,75 @@ console.log(JSON.stringify({{
     assert "城南站" in synced_by_path["表格对账与数据专员/迎峰度冬负荷汇总.xlsx"]
     assert "机房消防巡检" in synced_by_path["公文与汇报成稿专员/安全检查通知.docx"]
 
+
+def test_library_hides_binary_database_files_in_tree_tidy_and_platform_sync(tmp_path, lib_env):
+    """验证二进制 SQLite 数据库文件（.db/.sqlite/.sqlite3 及 -wal/-shm/-journal 伴生文件）在资料库树、一键整理与平台索引检索中默认隐藏，且底层磁盘文件原样保留。"""
+    ws_root = tmp_path / "工作空间"
+    dsh_home = tmp_path / ".dsh"
+    (ws_root / "待整理").mkdir(parents=True)
+    (ws_root / "个人上传与笔记").mkdir(parents=True)
+    (ws_root / ".dsh-meow").mkdir(parents=True)
+
+    # 仅含历史遗留 .db 的「待整理/」、根级 .db/.sqlite 及伴生文件，以及正常可读业务文档
+    (ws_root / "待整理" / "个人分析库.db").write_bytes(b"SQLite format 3\x00fake")
+    (ws_root / "待整理" / "个人分析库 (2).db").write_bytes(b"SQLite format 3\x00fake2")
+    (ws_root / "待整理" / "个人分析库.db-wal").write_bytes(b"wal")
+    (ws_root / "local.sqlite3").write_bytes(b"SQLite format 3\x00root")
+    (ws_root / "个人上传与笔记" / "分析缓存.sqlite").write_bytes(b"SQLite format 3\x00sub")
+    (ws_root / "个人上传与笔记" / "分析缓存.sqlite-shm").write_bytes(b"shm")
+    (ws_root / "个人上传与笔记" / "正常说明.md").write_text("# 迎峰度夏方案\n核心要求", encoding="utf-8")
+    (ws_root / ".dsh-meow" / "memory.db").write_bytes(b"SQLite format 3\x00meow")
+
+    host_url = (REPO_ROOT / "deploy/instance/plugins/dsh-web-library/host.js").as_uri()
+    probe = f"""
+const mod = await import({json.dumps(host_url)});
+const tidyRes = mod.runWorkspaceTidy({{ wsRoot: {json.dumps(str(ws_root))}, userHome: {json.dumps(str(tmp_path))} }});
+const tree = mod.buildWorkspaceTree({json.dumps(str(ws_root))});
+console.log(JSON.stringify({{
+  moved: tidyRes.moved,
+  folders: tree.folders.map((f) => f.relPath),
+  files: tree.flatFiles.map((f) => f.relPath),
+}}));
+"""
+    env = os.environ.copy()
+    env.update(
+        {
+            "DSH_HOME": str(dsh_home),
+            "DSH_WORKSPACE_ROOT": str(ws_root),
+            "DSH_USER_HOME": str(tmp_path),
+        }
+    )
+    proc = subprocess.run(
+        ["node", "--input-type=module", "-e", probe],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    out = json.loads(proc.stdout.strip().splitlines()[-1])
+
+    # 1. 资料库目录树与整理严格隐藏数据库文件与仅含数据库的空「待整理/」，但原磁盘文件毫发无损
+    assert out["moved"] == [], f"根级 .sqlite3 不得被搬入待整理: {out['moved']}"
+    assert out["files"] == ["个人上传与笔记/正常说明.md"]
+    assert "待整理" not in out["folders"]
+    assert (ws_root / "待整理" / "个人分析库.db").is_file()
+    assert (ws_root / "local.sqlite3").is_file()
+
+    # 2. 平台侧同步与检索同样过滤二进制数据库文件（含直接调用 sync_personal_items 与历史残留兜底）
+    library: LibraryStore = lib_env["library"]
+    sync_res = library.sync_personal_items(
+        "alice",
+        [
+            {"rel_path": "待整理/个人分析库.db", "title": "个人分析库.db", "ext": ".db", "content_text": ""},
+            {"rel_path": "个人上传与笔记/cache.sqlite3", "title": "cache.sqlite3", "ext": ".sqlite3", "content_text": ""},
+            {"rel_path": "个人上传与笔记/正常说明.md", "title": "正常说明.md", "ext": ".md", "content_text": "迎峰度夏方案"},
+        ],
+        prune_missing=True,
+    )
+    assert sync_res["synced"] == 1
+    assert [it["rel_path"] for it in library.search_personal("alice", "")] == ["个人上传与笔记/正常说明.md"]
+    assert library.search_personal("alice", "个人分析库") == []
+    browsed = library.browse_index("alice")
+    assert [d["rel_path"] for d in browsed["documents"]] == ["个人上传与笔记/正常说明.md"]
+
+

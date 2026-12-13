@@ -46,13 +46,13 @@
 
 ---
 
-## 五、能力目录中的 17 款纯离线工作台插件（单一清单源 `deploy/plugins-manifest.json`）
+## 五、能力目录中的 16 款纯离线工作台插件（单一清单源 `deploy/plugins-manifest.json`）
 
 上游官方可选 bundle（`market-bundles.py`）与精选纯离线社区/内网定制 DSH 插件（`community-bundles.py`）及平台目录种子（`catalog.py`）统一从 **`deploy/plugins-manifest.json`** 读取定义：
 
-- **默认开启（15 项纯离线通用办公与平台基础对话增强插件，随 Golden Profile 预烘焙开箱即用）**：**`dsh-univer-office@0.6.2`**（去水印同源定制包，Word/Excel 默认直编与 PPT/PDF/OFD/旧 Office 高清页卡）、**`dsh-ask-selection@0.2.1`**（划词右键追问与局部改稿）、**`dsh-md-plus@0.6.2`**（Mermaid 流程图直渲与长表折叠）、**`dsh-genui@0.3.4`**（内联交互图表看板）、`@deepseek-ai/dsh-experimental-session-titles-bundle`、`@deepseek-ai/dsh-experimental-session-search`、`@showin2333/dsh-plugin-share-image@1.1.3`（「渝电小信」青衡品牌水印）、`meow-memory@0.33.4`（跨会话个人长期记忆，已隐藏会话列表小月亮并在「设置 → 个人记忆」可视化管理）、`dsh-sgcc-sso-auth@1.0.0`（内网统一认证与邮箱账号弹窗）、`gongwen-skill@2.17.0`（GB/T 9704 国标公文修复与红字修订留痕）、`@deepwhale-cn/dsh-doc-merge@0.1.0`（多部门分稿合稿成册）、**`dsh-ppt@1.2.2`**（纯离线专业 PPT 生成与美化工具集，13 个按需懒激活 `ppt_*` 工具）、**`dsh-kill-ai-slop@0.8.2`**（文档去 AI 味与三维逻辑质检）、**`dsh-prompt-bar@0.9.2`**（长对话提问目录条）、**`dsh-message-rewind@1.4.1`**（历史消息编辑与回滚）。
+- **默认开启（14 项纯离线通用办公与平台基础对话增强插件，随 Golden Profile 预烘焙开箱即用）**：**`dsh-univer-office@0.6.2`**（去水印同源定制包，Word/Excel 默认直编与 PPT/PDF/OFD/旧 Office 高清页卡）、**`dsh-ask-selection@0.2.1`**（划词右键追问与局部改稿）、**`dsh-md-plus@0.6.2`**（Mermaid 流程图直渲与长表折叠）、**`dsh-genui@0.3.4`**（内联交互图表看板）、`@deepseek-ai/dsh-experimental-session-titles-bundle`、`@deepseek-ai/dsh-experimental-session-search`、`@showin2333/dsh-plugin-share-image@1.1.3`（「渝电小信」青衡品牌水印）、`meow-memory@0.33.4`（跨会话个人长期记忆，已隐藏会话列表小月亮并在「设置 → 个人记忆」可视化管理）、`dsh-sgcc-sso-auth@1.0.0`（内网统一认证与邮箱账号弹窗）、`gongwen-skill@2.17.0`（GB/T 9704 国标公文修复与红字修订留痕）、`@deepwhale-cn/dsh-doc-merge@0.1.0`（多部门分稿合稿成册）、**`dsh-ppt@1.2.2`**（纯离线专业 PPT 生成与美化工具集，13 个按需懒激活 `ppt_*` 工具）、**`dsh-kill-ai-slop@0.8.2`**（文档去 AI 味与三维逻辑质检）、**`dsh-message-rewind@1.4.1`**（历史消息编辑与回滚）。
 - **放能力目录按需开启（2 项思维导图按需增强插件，不默认增加界面噪音）**：**`@jeffreylong/dsh-mindmap@0.2.1`**（右侧栏思维导图查看与编辑）、`dsh-xmind-excel@1.0.6`（思维导图转 Excel 推进台账）。
-- **已退役清退项（随 `retired_builtin_ids` 自动卸载）**：`dsh-mask`、`dsh-plugin-translation`、`dsh-language-guard`、`dsh-composer-expand`、`dsh-task-anchor`、`dsh-session-bell`、`dsh-local-share`、`dsh-todo-checklist`、`preset-office-ops`、`dsh-office-kit`、`dsh-deepread`、`dsh-markdown-editor-typora`、`dsh-notify-me`、`dsh-drawai`、`dsh-file-review`、`dsh-agent-compare`、`dsh-office-tools`、`dsh-excel-chat`、`@tt-a1i/archify-dsh`、`dsh-context`、`@caoxiaoa/dsh-office-desk`、`dsh-ppt-master-wrapper`、`@deepwhale-cn/dsh-doc-qc`、`dsh-doc-share`、`mcp-office-toolkit`、`mcp-enterprise-utils` 及全部编造业务分身专员与重叠技能。
+- **已退役清退项（随 `retired_builtin_ids` 自动卸载）**：`dsh-prompt-bar`、`dsh-mask`、`dsh-plugin-translation`、`dsh-language-guard`、`dsh-composer-expand`、`dsh-task-anchor`、`dsh-session-bell`、`dsh-local-share`、`dsh-todo-checklist`、`preset-office-ops`、`dsh-office-kit`、`dsh-deepread`、`dsh-markdown-editor-typora`、`dsh-notify-me`、`dsh-drawai`、`dsh-file-review`、`dsh-agent-compare`、`dsh-office-tools`、`dsh-excel-chat`、`@tt-a1i/archify-dsh`、`dsh-context`、`@caoxiaoa/dsh-office-desk`、`dsh-ppt-master-wrapper`、`@deepwhale-cn/dsh-doc-qc`、`dsh-doc-share`、`mcp-office-toolkit`、`mcp-enterprise-utils` 及全部编造业务分身专员与重叠技能。
 
 ---
 
@@ -67,7 +67,7 @@
 5. **`P-CHECK-5` 100% 纯离线与零公网/遥测泄漏（Zero Public Net & Telemetry）**：清零遥测上报、公网 DoH、在线自检、外部字体/CDN 链接，且全部依赖在内网 `Verdaccio` 离线可解并经 `chrome88` 语法兼容处理。
 6. **`P-CHECK-6` 单点清单结构化登记与沙箱门禁校验（Manifest Ledger & Automated Gate）**：内置插件登记于 `deploy/plugins-manifest.json`，外部上传包经 `preflight` 沙箱预检通过后入库。
 
-### 现役 17 款工作台插件正交边界与联动关系总表
+### 现役 16 款工作台插件正交边界与联动关系总表
 
 | 插件 ID | 唯一能力域（`capability_domain`） | 占用槽位 / 路由 / 工具面 | 与底座及其他插件的协同 / 互斥消解 |
 | --- | --- | --- | --- |
@@ -85,6 +85,5 @@
 | `dsh-ppt@1.2.2` | `presentation-pptx-authoring` | `sidebar.panellist#dsh-ppt.workbench`、`settings.section#dsh-ppt`；`/api/dsh-ppt/workbench`、`/api/dsh-ppt/download`（`native_subpath`）；`skill:dsh-ppt` 与 13 个按需懒激活 `ppt_*` 工具 | **专业 PPT 生成、导入改稿、离线 HTML 放映与可视化「演示文稿」工作台主责**；精准剥离 `@stardustlc/dsh-updates` 公网查更新与更新页脚，与 `skill-sgcc-pptx` 分工共存 |
 | `dsh-kill-ai-slop@0.8.2` | `document-quality-anti-slop-audit` | `settings.section#dsh-kill-ai-slop`；`/api/dsh-kill-ai-slop`（`rpc_relative`）；7 个 `slop_*` 工具 | **文档去 AI 味与三维逻辑体检唯一主责**（已做 `neutralize_public_net` 净化） |
 | `dsh-message-rewind@1.4.1` | `message-edit-and-rollback` | `conversation.chat.node#user`、`shell.overlay#message-rewind.dialog`；`/message-rewind/*`（`rpc_relative`） | 专管用户消息行重新编辑与会话回滚分叉，默认开启 |
-| `dsh-prompt-bar@0.9.2` | `session-prompt-outline-navigation` | `conversation.session.header.actions#dsh-prompt-bar`（纯 RPC 零 HTTP 路由） | 顶部常驻会话历史提问目录条，长对话一键跳回任意回合，默认开启 |
 | `dsh-xmind-excel@1.0.6`（按需） | `mindmap-xmind-to-excel-ledger` | 纯宿主 `xmind_inspect`、`xmind_to_excel` 工具与技能 | 将 `.xmind` 思维导图纯离线无损转换为结构化 `.xlsx` 工作推进台账，在工具箱按需开启 |
 | `@jeffreylong/dsh-mindmap@0.2.1`（按需） | `mindmap-sidebar-viewer-editor` | 右侧栏 `exts: mm/opml/km/vym/xmind`；`/dsh-mindmap/save`（`jhub_patched`）；`mindmap_outline`、`mindmap_apply` | **思维导图右侧栏查看与编辑唯一主责**；与 `dsh-univer-office` 后缀零重叠，在工具箱按需开启 |

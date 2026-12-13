@@ -76,6 +76,30 @@ def _any_safe_ext(title_or_path: str) -> str:
     return ""
 
 
+HIDDEN_DATABASE_SUFFIXES: tuple[str, ...] = (
+    ".db",
+    ".sqlite",
+    ".sqlite3",
+    ".db-wal",
+    ".db-shm",
+    ".db-journal",
+    ".sqlite-wal",
+    ".sqlite-shm",
+    ".sqlite-journal",
+    ".sqlite3-wal",
+    ".sqlite3-shm",
+    ".sqlite3-journal",
+)
+
+
+def is_hidden_database_file(path_or_title: str) -> bool:
+    """判断是否为无法在线预览/全文检索的二进制 SQLite 数据库及 WAL 伴生文件。"""
+    low = str(path_or_title or "").strip().lower()
+    if not low:
+        return False
+    return low.endswith(HIDDEN_DATABASE_SUFFIXES)
+
+
 def _mime_of(ext: str) -> str:
     return {
         ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -792,6 +816,8 @@ class LibraryStore:
             if not isinstance(raw_item, dict):
                 raise ValueError("items 元素必须为对象")
             rel_path = normalize_personal_rel_path(str(raw_item.get("rel_path") or ""))
+            if is_hidden_database_file(rel_path):
+                continue
             if sid.startswith("personal:"):
                 doc_id = personal_doc_id(sid.split(":", 1)[1], rel_path)
             else:
@@ -1064,22 +1090,29 @@ class LibraryStore:
                         "SELECT id, rel_path, title, ext, size_bytes, updated_at, content_text"
                         " FROM library_docs"
                         " WHERE space_id = :sid AND COALESCE(is_folder, 0) = 0 AND COALESCE(is_deleted, 0) = 0"
-                        " ORDER BY updated_at DESC, id ASC LIMIT :lim"
+                        " ORDER BY updated_at DESC, id ASC"
                     ),
-                    {"sid": sid, "lim": lim},
+                    {"sid": sid},
                 ).all()
-                return [
-                    {
-                        "doc_id": r.id,
-                        "rel_path": r.rel_path or r.title,
-                        "title": r.title,
-                        "snippet": _extract_snippet(r.content_text or "", []),
-                        "ext": r.ext or "",
-                        "size_bytes": int(r.size_bytes or 0),
-                        "updated_at": r.updated_at or "",
-                    }
-                    for r in rows
-                ]
+                out_recent: list[dict] = []
+                for r in rows:
+                    rp = r.rel_path or r.title or ""
+                    if is_hidden_database_file(rp) or is_hidden_database_file(r.title or ""):
+                        continue
+                    out_recent.append(
+                        {
+                            "doc_id": r.id,
+                            "rel_path": rp,
+                            "title": r.title,
+                            "snippet": _extract_snippet(r.content_text or "", []),
+                            "ext": r.ext or "",
+                            "size_bytes": int(r.size_bytes or 0),
+                            "updated_at": r.updated_at or "",
+                        }
+                    )
+                    if len(out_recent) >= lim:
+                        break
+                return out_recent
 
             doc_rows = conn.execute(
                 text(
@@ -1105,6 +1138,8 @@ class LibraryStore:
 
         scored: list[tuple[int, str, dict]] = []
         for r in doc_rows:
+            if is_hidden_database_file(r.rel_path or "") or is_hidden_database_file(r.title or ""):
+                continue
             title_l = (r.title or "").lower()
             rel_l = (r.rel_path or "").lower()
             body_l = (r.content_text or "").lower()
@@ -1411,6 +1446,8 @@ class LibraryStore:
 
             for dr in d_rows:
                 rp = str(dr.rel_path or dr.title or "")
+                if is_hidden_database_file(rp) or is_hidden_database_file(dr.title or ""):
+                    continue
                 if pref and not (rp == pref or rp.startswith(pref + "/")):
                     continue
                 kws = []

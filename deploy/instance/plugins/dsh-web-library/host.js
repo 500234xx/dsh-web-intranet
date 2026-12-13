@@ -84,6 +84,7 @@ const HIDDEN_DIR_NAMES = new Set([
   '.git',
   '.venv',
   '.dsh',
+  '.dsh-meow',
   '.local',
   '.config',
   '.cache',
@@ -95,6 +96,29 @@ const HIDDEN_FILE_NAMES_LOWER = new Set([
   '.ds_store',
   'thumbs.db',
 ])
+
+// 二进制 SQLite 数据库文件（如历史遗留的个人分析库 .db / WAL 伴生文件）无法在线预览或全文检索，
+// 资料库展示与全文索引默认隐藏（底层文件仍保留在磁盘，不影响终端或 mcp-sqlite 访问）。
+export const HIDDEN_DATABASE_SUFFIXES = [
+  '.db',
+  '.sqlite',
+  '.sqlite3',
+  '.db-wal',
+  '.db-shm',
+  '.db-journal',
+  '.sqlite-wal',
+  '.sqlite-shm',
+  '.sqlite-journal',
+  '.sqlite3-wal',
+  '.sqlite3-shm',
+  '.sqlite3-journal',
+]
+
+export function isHiddenDatabaseFile(name) {
+  const lower = String(name || '').trim().toLowerCase()
+  if (!lower) return false
+  return HIDDEN_DATABASE_SUFFIXES.some((sfx) => lower.endsWith(sfx))
+}
 
 const INDEX_SKIPPED_ROOT_FILES_LOWER = new Set([
   'agents.md',
@@ -1452,7 +1476,7 @@ const FORMAL_OFFICE_EXTS = new Set([
   '.md',
 ])
 
-const PROCESS_META_EXTS = new Set(['.db', '.sqlite', '.sqlite3', '.json', '.jsonl', '.log'])
+const PROCESS_META_EXTS = new Set(['.json', '.jsonl', '.log'])
 
 function fileDisplayPriority(entry) {
   const nameLower = String(entry?.name || '').toLowerCase()
@@ -1482,6 +1506,7 @@ function compareEntries(a, b, depth) {
 
 export function buildWorkspaceTree(wsRoot = WS_ROOT) {
   const { fullPath: realRoot } = resolveSafeWorkspacePath(wsRoot, '', { allowRoot: true })
+  const userFolders = loadUserCreatedTopFolders(realRoot)
   const flatFiles = []
   const folders = []
 
@@ -1509,6 +1534,7 @@ export function buildWorkspaceTree(wsRoot = WS_ROOT) {
     for (const ent of dirEntries) {
       if (ent.isSymbolicLink()) continue
       if (HIDDEN_DIR_NAMES.has(ent.name) || isTempOrHiddenEntry(ent.name)) continue
+      if (ent.isFile() && isHiddenDatabaseFile(ent.name)) continue
       if (ent.isFile() && path.extname(ent.name).toLowerCase() === '.univer') {
         const stemLower = ent.name.slice(0, ent.name.length - 7).toLowerCase()
         if (officeDeliverableStems.has(stemLower)) continue
@@ -1525,6 +1551,14 @@ export function buildWorkspaceTree(wsRoot = WS_ROOT) {
 
       if (ent.isDirectory()) {
         const sub = walkDir(childAbs, childRel, depth + 1)
+        if (
+          depth === 0 &&
+          ent.name === UNTIDIED_FALLBACK_FOLDER &&
+          sub.children.length === 0 &&
+          !userFolders.has(ent.name)
+        ) {
+          continue
+        }
         const dirUpdatedMs = Math.max(st.mtimeMs || 0, sub.updatedMs || 0)
         if (dirUpdatedMs > latestMs) latestMs = dirUpdatedMs
         totalFiles += sub.fileCount
@@ -1708,6 +1742,7 @@ export function runWorkspaceTidy({
       continue
     }
     if (ent.name.startsWith('.')) continue
+    if (isHiddenDatabaseFile(ent.name)) continue
     const lower = ent.name.toLowerCase()
     if (lower === 'agents.md' || lower === 'claude.md' || lower === 'readme.md') continue
 

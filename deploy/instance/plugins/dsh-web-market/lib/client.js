@@ -4375,33 +4375,10 @@ var plugins_manifest_default = {
         strip_engines: true,
         neutralize_public_net: true
       }
-    },
-    {
-      id: "dsh-prompt-bar",
-      npm_name: "dsh-prompt-bar",
-      version: "0.9.2",
-      source: "community",
-      license: "MIT",
-      default_enabled: true,
-      capability_domain: "session-prompt-outline-navigation",
-      title: "长对话提问目录条",
-      description: "在对话区顶部常驻当前会话提问目录条，一键复制首问或展开全部历史提问列表并精准跳转至对应回合。",
-      surfaces: {
-        ui_slots: [
-          "multi:conversation.session.header.actions#dsh-prompt-bar"
-        ],
-        http_routes: [],
-        subpath_mode: "none",
-        agent_tools: [],
-        commands: []
-      },
-      conflicts_resolved: [],
-      sanitize: {
-        strip_engines: true
-      }
     }
   ],
   retired_builtin_ids: [
+    "dsh-prompt-bar",
     "dsh-mask",
     "dsh-plugin-translation",
     "dsh-language-guard",

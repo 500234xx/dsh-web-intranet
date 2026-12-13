@@ -29,8 +29,27 @@ const FORMAL_OFFICE_EXTS = new Set([
   '.txt',
   '.md',
 ]);
-const PROCESS_META_EXTS = new Set(['.db', '.sqlite', '.sqlite3', '.json', '.jsonl', '.log']);
+const PROCESS_META_EXTS = new Set(['.json', '.jsonl', '.log']);
+const HIDDEN_DATABASE_SUFFIXES = [
+  '.db',
+  '.sqlite',
+  '.sqlite3',
+  '.db-wal',
+  '.db-shm',
+  '.db-journal',
+  '.sqlite-wal',
+  '.sqlite-shm',
+  '.sqlite-journal',
+  '.sqlite3-wal',
+  '.sqlite3-shm',
+  '.sqlite3-journal',
+];
 const PROCESS_META_NAMES = new Set(['agents.md', 'claude.md']);
+
+function isHiddenDatabaseFile(file) {
+  const rel = String(file?.relPath || file?.name || file?.title || '').trim().toLowerCase();
+  return Boolean(rel && HIDDEN_DATABASE_SUFFIXES.some((sfx) => rel.endsWith(sfx)));
+}
 
 function recentFilePriorityRank(file) {
   const nameLower = String(file?.name || file?.title || '').trim().toLowerCase();
@@ -298,7 +317,7 @@ export function CommandPalette({ slots, layout, shortcuts }) {
         group: '工具箱',
         icon: 'toolbox',
         title: '打开工具箱 · 能力目录',
-        subtitle: '集中管理数字员工、通用技能、连接器与 17 款工作台插件开关及演示文档',
+        subtitle: '集中管理数字员工、通用技能、连接器与 16 款工作台插件开关及演示文档',
         keywords: '工具箱 能力目录 插件 技能 连接器 toolbox catalog',
         run: () => {
           activatePanelById(layout, 'dsh-web-market');
@@ -507,7 +526,9 @@ export function CommandPalette({ slots, layout, shortcuts }) {
 
     // 5. 个人资料库近期文件（正式办公成果排前，过程元数据文件完整保留在后，回车侧栏预览编辑）
     if (Array.isArray(recentFiles)) {
-      const orderedFiles = [...recentFiles].sort((a, b) => {
+      const orderedFiles = recentFiles
+        .filter((f) => !isHiddenDatabaseFile(f))
+        .sort((a, b) => {
         const ra = recentFilePriorityRank(a);
         const rb = recentFilePriorityRank(b);
         if (ra !== rb) return ra - rb;

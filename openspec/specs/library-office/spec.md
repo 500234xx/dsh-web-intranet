@@ -18,7 +18,14 @@ The platform SHALL create employee and system library directories lazily on firs
 
 #### Scenario: Startup and sync keep library free of empty retired system folders
 - **WHEN** an instance starts, syncs enabled presets, or runs workspace tidy with retired 0-file employee directories alongside user-created empty folders and non-empty legacy directories
-- **THEN** no new empty employee directories are pre-created, strictly 0-file empty retired/inactive system directories (and empty `待整理/`) are pruned automatically, while every directory containing files and every user-created empty folder remain untouched
+- **THEN** no new empty employee directories are pre-created, strictly 0-file empty retired/inactive system directories (and empty `待整理/`) are pruned automatically, while every directory containing visible files and every user-created empty folder remain untouched
+
+### Requirement: Hide Unpreviewable Binary SQLite Database Files in Library
+The platform SHALL exclude unpreviewable binary SQLite database files (`.db`, `.sqlite`, `.sqlite3`, and `-wal`/`-shm`/`-journal` companions) from library trees, workspace tidy moves, quick-command recent files, and platform full-text index sync without deleting underlying disk files, and SHALL omit non-user-created `待整理/` from the displayed tree if it contains only hidden database files.
+
+#### Scenario: Workspace contains legacy or local SQLite database files
+- **WHEN** a user opens the personal library, triggers workspace tidy, or syncs personal files while `.db` or `.sqlite3` files exist in the workspace or `待整理/`
+- **THEN** binary database files and DB-only `待整理/` folders are hidden from library listings, search, and index sync while the underlying files remain intact on disk
 
 ### Requirement: Seven-Day Trash Isolation and Hard Storage Quotas
 The platform SHALL move deleted files and folders into hidden `.trash/` (excluded from agent directory trees and search indexes, with 7-day retention and one-click restore or purge) and SHALL enforce configurable per-user storage quotas returning HTTP `413` before writing uploads or recording chunks when exceeded.
