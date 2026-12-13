@@ -13,81 +13,140 @@
   body {
     min-height: 100vh;
     font: 14px/1.6 var(--q-font-sans);
-    background: var(--q-surface-2);
+    background-color: var(--q-surface-2);
     background-image: var(--q-glow-ambient);
     color: var(--q-text-1);
     display: flex;
-    align-items: flex-start;
-    justify-content: center;
-    padding: 36px 16px 48px;
-  }
-  .sp-shell {
-    width: 780px;
-    max-width: 100%;
-    display: flex;
     flex-direction: column;
-    gap: 16px;
+    align-items: center;
+    padding: 28px 16px 36px;
   }
-  .sp-card {
-    background: var(--q-surface-0);
-    border: 1px solid var(--q-line);
-    border-top: 3px solid var(--q-brand);
+
+  .sp-console {
+    position: relative;
+    margin: auto 0;
+    width: 700px;
+    max-width: 100%;
+    background: var(--q-glass-bg);
+    backdrop-filter: var(--q-glass-blur);
+    -webkit-backdrop-filter: var(--q-glass-blur);
+    border: 1px solid var(--q-border-luminous);
     border-radius: var(--q-r-lg);
-    padding: 22px 26px;
-    box-shadow: var(--q-shadow-card);
+    padding: 24px 28px 20px;
+    box-shadow: var(--q-shadow-elevated), var(--q-luminous-inset);
+    overflow: hidden;
   }
-  .sp-id-head {
+  .sp-console::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 2px;
+    background: linear-gradient(90deg, transparent 0%, var(--q-brand) 32%, var(--q-brand-hover) 68%, transparent 100%);
+    opacity: 0.9;
+    pointer-events: none;
+  }
+  .sp-console.is-failed::before {
+    background: linear-gradient(90deg, transparent 0%, var(--q-danger) 50%, transparent 100%);
+  }
+
+  /* 顶部身份与遥测栏 */
+  .sp-head {
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     justify-content: space-between;
     gap: 16px;
   }
-  .sp-eyebrow {
-    display: inline-flex;
+  .sp-ident {
+    display: flex;
     align-items: center;
-    gap: 6px;
-    padding: 3px 10px;
-    border-radius: var(--q-r-pill);
-    background: var(--q-brand-subtle);
-    color: var(--q-brand-text);
-    font-size: 12px;
-    font-weight: 600;
-    letter-spacing: 0.01em;
+    gap: 12px;
+    min-width: 0;
   }
-  .sp-eyebrow img {
-    width: 15px;
-    height: 15px;
+  .sp-logo-badge {
+    flex-shrink: 0;
+    width: 38px;
+    height: 38px;
+    border-radius: var(--q-r-md);
+    background: var(--q-brand-subtle);
+    border: 1px solid var(--q-border-luminous);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: var(--q-luminous-inset);
+  }
+  .sp-logo-badge img {
+    width: 22px;
+    height: 22px;
     object-fit: contain;
     display: block;
   }
-  .sp-sep {
-    opacity: 0.55;
+  .sp-ident-body {
+    min-width: 0;
+  }
+  .sp-ident-top {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
   }
   .sp-user-name {
-    margin: 10px 0 4px;
-    font-size: 24px;
-    line-height: 32px;
+    margin: 0;
+    font-size: 19px;
+    line-height: 26px;
     font-weight: 700;
     color: var(--q-text-1);
-    letter-spacing: -0.01em;
+    letter-spacing: -0.015em;
   }
-  .sp-sub {
-    margin: 0;
-    color: var(--q-text-2);
-    font-size: 13.5px;
-    line-height: 1.6;
+  .sp-brand-tag {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 8px;
+    border-radius: var(--q-r-pill);
+    background: var(--q-brand-subtle);
+    color: var(--q-brand-text);
+    font-size: 11.5px;
+    font-weight: 600;
+    line-height: 18px;
+    white-space: nowrap;
+  }
+  .sp-ident-meta {
+    margin: 2px 0 0;
+    font-size: 12.5px;
+    line-height: 18px;
+    color: var(--q-text-3);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .sp-telemetry {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .sp-timer {
+    padding: 4px 9px;
+    border-radius: var(--q-r-pill);
+    background: var(--q-surface-1);
+    border: 1px solid var(--q-line);
+    color: var(--q-text-3);
+    font: 12px/16px var(--q-font-mono);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
   }
   .sp-status-pill {
-    flex-shrink: 0;
     display: inline-flex;
     align-items: center;
     gap: 7px;
-    padding: 5px 12px;
+    padding: 4px 11px;
     border-radius: var(--q-r-pill);
     background: var(--q-brand-subtle);
     border: 1px solid var(--q-border-luminous);
     color: var(--q-brand-text);
-    font-size: 12.5px;
+    font-size: 12px;
+    line-height: 16px;
     font-weight: 600;
     white-space: nowrap;
   }
@@ -112,11 +171,12 @@
   }
   @keyframes spPulse {
     0%, 100% { opacity: 1; transform: scale(1); }
-    50% { opacity: 0.4; transform: scale(0.82); }
+    50% { opacity: 0.38; transform: scale(0.8); }
   }
+
   .pf-notice {
     margin: 14px 0 0;
-    padding: 9px 12px;
+    padding: 8px 12px;
     border-radius: var(--q-r-md);
     border: 1px solid var(--q-line);
     background: var(--q-warn-bg);
@@ -124,142 +184,161 @@
     font-size: 12.5px;
     line-height: 1.55;
   }
-  .sp-section-title {
-    margin: 0 0 16px;
-    font-size: 14px;
-    line-height: 20px;
-    font-weight: 650;
-    color: var(--q-brand-text);
+
+  /* 核心启动进度主舞台 */
+  .sp-stage {
+    margin-top: 20px;
+    padding: 20px 22px 22px;
+    border-radius: var(--q-r-lg);
+    background: var(--q-surface-1);
+    border: 1px solid var(--q-line);
+    box-shadow: var(--q-luminous-inset);
   }
-  .sp-cap-grid {
-    display: grid;
-    grid-template-columns: 88px minmax(0, 1fr);
-    gap: 11px 16px;
-    align-items: baseline;
-  }
-  .sp-cap-row {
-    display: contents;
-  }
-  .sp-cap-row[hidden] {
-    display: none;
-  }
-  .sp-cap-label {
-    font-size: 13.5px;
-    font-weight: 600;
-    color: var(--q-text-1);
-    line-height: 1.65;
-  }
-  .sp-cap-value {
-    font-size: 13.5px;
-    color: var(--q-text-2);
-    line-height: 1.72;
-    word-break: break-word;
-  }
-  .sp-cap-value.is-muted {
-    color: var(--q-text-3);
-  }
-  .sp-prog-head {
+  .sp-stage-head {
     display: flex;
-    align-items: flex-start;
+    align-items: flex-end;
     justify-content: space-between;
     gap: 16px;
+  }
+  .sp-stage-copy {
+    min-width: 0;
   }
   .sp-step-badge {
     display: inline-flex;
     align-items: center;
-    padding: 3px 10px;
+    padding: 2px 9px;
     border-radius: var(--q-r-pill);
     background: var(--q-brand-subtle);
     color: var(--q-brand-text);
-    font-size: 12px;
+    font-size: 11.5px;
+    line-height: 18px;
     font-weight: 600;
+    letter-spacing: 0.01em;
   }
   .sp-stage-title {
-    margin: 8px 0 4px;
-    font-size: 18px;
-    line-height: 26px;
+    margin: 8px 0 3px;
+    font-size: 20px;
+    line-height: 28px;
     font-weight: 700;
     color: var(--q-text-1);
+    letter-spacing: -0.01em;
   }
   #progress-message {
     margin: 0;
     min-height: 20px;
     font-size: 13px;
+    line-height: 20px;
     color: var(--q-text-2);
   }
-  .sp-pct-box {
+  .sp-pct-readout {
     flex-shrink: 0;
-    min-width: 100px;
-    padding: 10px 16px;
-    border-radius: var(--q-r-md);
-    background: var(--q-surface-1);
-    border: 1px solid var(--q-line);
     text-align: right;
   }
   .sp-pct-val {
-    font-size: 26px;
-    line-height: 1.1;
+    font-size: 34px;
+    line-height: 1;
     font-weight: 700;
     color: var(--q-brand-text);
+    letter-spacing: -0.03em;
     font-variant-numeric: tabular-nums;
   }
   .sp-pct-val.is-failed {
     color: var(--q-danger);
   }
   .sp-pct-unit {
-    font-size: 13px;
-    font-weight: 600;
+    font-size: 14px;
+    font-weight: 650;
     margin-left: 2px;
+    opacity: 0.85;
   }
   .sp-pct-label {
-    margin-top: 3px;
+    margin-top: 5px;
     font-size: 11.5px;
+    line-height: 16px;
     color: var(--q-text-3);
+    letter-spacing: 0.03em;
   }
+
   .track {
+    position: relative;
     height: 6px;
     border-radius: var(--q-r-pill);
-    background: var(--q-surface-2);
+    background: var(--q-surface-3);
     overflow: hidden;
-    margin: 18px 0 16px;
+    margin: 18px 0 22px;
   }
   .bar {
+    position: relative;
     height: 100%;
     width: 12%;
     border-radius: var(--q-r-pill);
     background: var(--q-brand);
-    transition: width 0.35s var(--q-ease);
+    transition: width 0.45s var(--q-ease);
+    overflow: hidden;
+  }
+  .bar.is-running::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, transparent 0%, var(--q-text-on-brand) 50%, transparent 100%);
+    opacity: 0.28;
+    transform: translateX(-100%);
+    animation: spSheen 1.8s var(--q-ease) infinite;
   }
   .bar.failed {
     background: var(--q-danger);
     width: 100%;
   }
+  @keyframes spSheen {
+    0% { transform: translateX(-100%); }
+    100% { transform: translateX(180%); }
+  }
+
+  /* 5 步贯通时间线（完整展示文案，零截断） */
+  .sp-stepper {
+    position: relative;
+  }
+  .sp-stepper-rail {
+    position: absolute;
+    top: 11px;
+    left: 10%;
+    right: 10%;
+    height: 2px;
+    border-radius: var(--q-r-pill);
+    background: var(--q-line-strong);
+    overflow: hidden;
+    pointer-events: none;
+  }
+  .sp-stepper-fill {
+    height: 100%;
+    width: 0%;
+    background: var(--q-brand);
+    transition: width 0.45s var(--q-ease);
+  }
+  .sp-stepper-fill.is-failed {
+    background: var(--q-danger);
+  }
   .sp-steps {
+    position: relative;
     display: grid;
     grid-template-columns: repeat(5, minmax(0, 1fr));
-    gap: 8px;
+    gap: 4px;
   }
   .sp-step {
+    position: relative;
+    z-index: 1;
     display: flex;
+    flex-direction: column;
     align-items: center;
-    gap: 7px;
-    padding: 8px 10px;
-    border-radius: var(--q-r-md);
-    border: 1px solid var(--q-line);
-    background: var(--q-surface-1);
-    color: var(--q-text-3);
-    font-size: 12px;
-    font-weight: 500;
-    line-height: 1.35;
+    gap: 8px;
     min-width: 0;
-    transition: background var(--q-dur-2) var(--q-ease), border-color var(--q-dur-2) var(--q-ease), color var(--q-dur-2) var(--q-ease);
   }
   .sp-step-icon {
-    flex-shrink: 0;
-    width: 19px;
-    height: 19px;
+    width: 24px;
+    height: 24px;
     border-radius: var(--q-r-pill);
-    background: var(--q-surface-3);
+    background: var(--q-surface-0);
+    border: 1.5px solid var(--q-line-strong);
     color: var(--q-text-3);
     display: inline-flex;
     align-items: center;
@@ -267,62 +346,257 @@
     font-size: 11px;
     font-weight: 650;
     font-variant-numeric: tabular-nums;
+    transition: background var(--q-dur-2) var(--q-ease), border-color var(--q-dur-2) var(--q-ease), color var(--q-dur-2) var(--q-ease), box-shadow var(--q-dur-2) var(--q-ease);
   }
   .sp-step-icon svg {
     display: none;
   }
   .sp-step-text {
-    overflow: hidden;
-    text-overflow: ellipsis;
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 500;
+    color: var(--q-text-3);
+    text-align: center;
     white-space: nowrap;
-  }
-  .sp-step.is-done {
-    background: var(--q-surface-0);
-    border-color: var(--q-line);
-    color: var(--q-text-1);
+    transition: color var(--q-dur-2) var(--q-ease);
   }
   .sp-step.is-done .sp-step-icon {
     background: var(--q-brand);
+    border-color: var(--q-brand);
     color: var(--q-text-on-brand);
   }
   .sp-step.is-done .sp-step-num {
     display: none;
   }
-  .sp-step.is-done .sp-step-icon svg {
+  .sp-step.is-done .sp-step-icon .sp-ico-check {
     display: block;
   }
-  .sp-step.is-active {
+  .sp-step.is-done .sp-step-text {
+    color: var(--q-text-2);
+  }
+  .sp-step.is-active .sp-step-icon {
+    background: var(--q-brand);
+    border-color: var(--q-brand);
+    color: var(--q-text-on-brand);
+    box-shadow: var(--q-focus);
+  }
+  .sp-step.is-active .sp-step-text {
+    color: var(--q-text-1);
+    font-weight: 650;
+  }
+  .sp-step.is-failed .sp-step-icon {
+    background: var(--q-danger);
+    border-color: var(--q-danger);
+    color: var(--q-text-on-brand);
+  }
+  .sp-step.is-failed .sp-step-num {
+    display: none;
+  }
+  .sp-step.is-failed .sp-step-icon .sp-ico-fail {
+    display: block;
+  }
+  .sp-step.is-failed .sp-step-text {
+    color: var(--q-danger);
+    font-weight: 650;
+  }
+
+  /* 精简能力装配条（一目了然 + 按需展开完整清单） */
+  .sp-cap-section {
+    margin-top: 18px;
+  }
+  .sp-cap-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 10px;
+  }
+  .sp-cap-head-left {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    min-width: 0;
+    flex-wrap: wrap;
+  }
+  .sp-section-title {
+    margin: 0;
+    font-size: 12.5px;
+    line-height: 18px;
+    font-weight: 650;
+    color: var(--q-text-2);
+    white-space: nowrap;
+  }
+  .sp-cap-summary {
+    font-size: 12px;
+    line-height: 18px;
+    color: var(--q-text-3);
+    font-variant-numeric: tabular-nums;
+  }
+  .sp-cap-toggle {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 9px;
+    border-radius: var(--q-r-pill);
+    border: 1px solid var(--q-line);
+    background: var(--q-surface-0);
+    color: var(--q-text-2);
+    font: 12px/16px var(--q-font-sans);
+    font-weight: 500;
+    cursor: pointer;
+    transition: border-color var(--q-dur-1) var(--q-ease), color var(--q-dur-1) var(--q-ease), background var(--q-dur-1) var(--q-ease);
+  }
+  .sp-cap-toggle:hover {
+    border-color: var(--q-border-luminous);
+    color: var(--q-brand-text);
+    background: var(--q-brand-subtle);
+  }
+  .sp-cap-toggle:focus-visible {
+    outline: none;
+    box-shadow: var(--q-focus);
+  }
+  .sp-cap-toggle svg {
+    transition: transform var(--q-dur-2) var(--q-ease);
+  }
+  .sp-cap-toggle[aria-expanded="true"] svg {
+    transform: rotate(180deg);
+  }
+
+  .sp-chip-rail {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 7px;
+  }
+  .sp-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: var(--q-r-pill);
+    border: 1px solid var(--q-line);
+    background: var(--q-surface-0);
+    color: var(--q-text-1);
+    font: 500 12.5px/18px var(--q-font-sans);
+  }
+  .sp-chip-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: var(--q-r-pill);
+    background: var(--q-brand);
+    flex-shrink: 0;
+  }
+  .sp-chip.is-app {
     background: var(--q-brand-subtle);
     border-color: var(--q-border-luminous);
     color: var(--q-brand-text);
     font-weight: 600;
   }
-  .sp-step.is-active .sp-step-icon {
-    background: var(--q-brand);
-    color: var(--q-text-on-brand);
+  .sp-chip.is-metric {
+    background: var(--q-surface-1);
+    border-color: var(--q-line);
+    color: var(--q-text-2);
+    cursor: pointer;
+    font-variant-numeric: tabular-nums;
+    transition: border-color var(--q-dur-1) var(--q-ease), color var(--q-dur-1) var(--q-ease);
   }
-  .sp-step.is-failed {
-    background: var(--q-danger-bg);
-    border-color: var(--q-line-strong);
-    color: var(--q-danger);
+  .sp-chip.is-metric:hover {
+    border-color: var(--q-border-luminous);
+    color: var(--q-brand-text);
+  }
+  .sp-chip.is-metric:focus-visible {
+    outline: none;
+    box-shadow: var(--q-focus);
+  }
+  .sp-chip.is-skeleton {
+    color: var(--q-text-3);
+    background: var(--q-shimmer-grad);
+    background-size: 200% 100%;
+    animation: spShimmer 1.4s ease-in-out infinite;
+  }
+  @keyframes spShimmer {
+    0% { background-position: 100% 0; }
+    100% { background-position: -100% 0; }
+  }
+
+  .sp-cap-drawer {
+    margin-top: 10px;
+    padding: 12px 14px;
+    border-radius: var(--q-r-md);
+    background: var(--q-surface-1);
+    border: 1px solid var(--q-line);
+    max-height: 172px;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .sp-cap-drawer[hidden] {
+    display: none;
+  }
+  .sp-drawer-group {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .sp-drawer-group[hidden] {
+    display: none;
+  }
+  .sp-drawer-label {
+    font-size: 11.5px;
+    line-height: 16px;
     font-weight: 600;
+    color: var(--q-text-3);
   }
-  .sp-step.is-failed .sp-step-icon {
-    background: var(--q-danger);
-    color: var(--q-text-on-brand);
+  .sp-drawer-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
   }
+  .sp-mini-tag {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: var(--q-r-sm);
+    background: var(--q-surface-0);
+    border: 1px solid var(--q-line);
+    color: var(--q-text-2);
+    font-size: 12px;
+    line-height: 18px;
+  }
+
+  /* 底部日志与重试条 */
   .sp-footer {
-    margin-top: 14px;
+    position: relative;
+    margin-top: 18px;
+    padding-top: 14px;
+    border-top: 1px solid var(--q-line);
     display: flex;
     flex-direction: column;
     gap: 10px;
   }
   .sp-actions {
-    display: flex;
+    display: none;
     align-items: center;
     gap: 10px;
   }
+  .sp-actions.is-visible {
+    display: flex;
+  }
   #retry {
+    display: none;
+  }
+  .sp-footer-meta {
+    position: absolute;
+    top: 14px;
+    right: 0;
+    font-size: 11.5px;
+    line-height: 20px;
+    color: var(--q-text-3);
+    pointer-events: none;
+  }
+  .sp-console.is-failed .sp-footer-meta {
     display: none;
   }
   details {
@@ -331,18 +605,26 @@
   summary {
     color: var(--q-text-3);
     font-size: 12px;
+    line-height: 20px;
     cursor: pointer;
     user-select: none;
     list-style: none;
     display: inline-flex;
     align-items: center;
-    gap: 4px;
+    gap: 5px;
+    transition: color var(--q-dur-1) var(--q-ease);
   }
   summary::-webkit-details-marker { display: none; }
   summary:hover { color: var(--q-text-2); }
+  summary svg {
+    transition: transform var(--q-dur-2) var(--q-ease);
+  }
+  details[open] summary svg {
+    transform: rotate(90deg);
+  }
   #progress-log {
     margin-top: 8px;
-    max-height: 150px;
+    max-height: 148px;
     overflow: auto;
     font: 12px/1.55 var(--q-font-mono);
     color: var(--q-text-2);
@@ -352,13 +634,25 @@
     padding: 9px 11px;
   }
   #progress-log:empty { display: none; }
-  @media (max-width: 700px) {
-    body { padding: 18px 12px 32px; }
-    .sp-card { padding: 18px 16px; }
-    .sp-cap-grid { grid-template-columns: 76px minmax(0, 1fr); gap: 9px 12px; }
-    .sp-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .sp-prog-head { flex-direction: column; }
-    .sp-pct-box { width: 100%; text-align: left; display: flex; align-items: baseline; justify-content: space-between; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .sp-status-dot, .bar.is-running::after, .sp-chip.is-skeleton { animation: none; }
+    .bar, .sp-stepper-fill { transition: none; }
+  }
+
+  @media (max-width: 640px) {
+    body { padding: 16px 12px 24px; }
+    .sp-console { padding: 18px 16px 16px; }
+    .sp-head { flex-direction: column; align-items: flex-start; gap: 10px; }
+    .sp-telemetry { width: 100%; justify-content: space-between; }
+    .sp-stage { padding: 16px; }
+    .sp-stage-head { align-items: flex-start; }
+    .sp-pct-val { font-size: 28px; }
+    .sp-stepper-rail { display: none; }
+    .sp-steps { grid-template-columns: 1fr; gap: 8px; }
+    .sp-step { flex-direction: row; align-items: center; gap: 10px; }
+    .sp-step-text { text-align: left; }
+    .sp-footer-meta { position: static; margin-top: 2px; }
   }
 </style>
 </head>
@@ -376,109 +670,145 @@
   })();
 </script>
 
-<main class="sp-shell">
-  <section class="sp-card" aria-label="用户工作台身份状态">
-    <div class="sp-id-head">
-      <div>
-        <div class="sp-eyebrow">
-          <img id="pf-logo" src="/services/platform/ops-assets/brand-logo.png?v=20261207e" width="15" height="15" alt="渝电小信">
-          <span id="pf-name">渝电小信</span>
-          <span class="sp-sep">/</span>
-          <span>用户智能体入口</span>
-        </div>
-        <h1 class="sp-user-name" id="sp-user-name">{{ user.name if user else '专属工作台' }}</h1>
-        <p class="sp-sub" id="sp-subtitle">正在为您加载专属个人智能体运行环境，就绪后将自动进入工作台。</p>
+<main class="sp-console" id="sp-console" aria-label="专属工作台启动控制台">
+  <header class="sp-head">
+    <div class="sp-ident">
+      <div class="sp-logo-badge">
+        <img id="pf-logo" src="/services/platform/ops-assets/brand-logo.png?v=20261207e" width="22" height="22" alt="渝电小信">
       </div>
+      <div class="sp-ident-body">
+        <div class="sp-ident-top">
+          <h1 class="sp-user-name" id="sp-user-name">{{ user.name if user else '专属工作台' }}</h1>
+          <span class="sp-brand-tag" id="pf-name">渝电小信</span>
+        </div>
+        <p class="sp-ident-meta" id="sp-ident-meta">正在同步个人组织与工作台配置…</p>
+      </div>
+    </div>
+    <div class="sp-telemetry">
+      <span class="sp-timer" id="sp-elapsed" aria-label="已耗时">00:00</span>
       <div class="sp-status-pill" id="sp-status-pill">
         <span class="sp-status-dot" aria-hidden="true"></span>
         <span id="sp-status-text">启动中</span>
       </div>
     </div>
-    <p class="pf-notice" id="pf-notice" hidden></p>
-  </section>
+  </header>
 
-  <section class="sp-card" id="sp-cap-card" aria-label="当前可用能力">
-    <h2 class="sp-section-title">可用能力</h2>
-    <div class="sp-cap-grid">
-      <div class="sp-cap-row" id="sp-row-org">
-        <div class="sp-cap-label">组织</div>
-        <div class="sp-cap-value is-muted" id="sp-org">正在同步组织信息…</div>
-      </div>
-      <div class="sp-cap-row" id="sp-row-role">
-        <div class="sp-cap-label">岗位</div>
-        <div class="sp-cap-value is-muted" id="sp-role">正在同步岗位信息…</div>
-      </div>
-      <div class="sp-cap-row" id="sp-row-presets">
-        <div class="sp-cap-label">数字员工</div>
-        <div class="sp-cap-value is-muted" id="sp-presets">正在加载已启用数字员工…</div>
-      </div>
-      <div class="sp-cap-row" id="sp-row-tools">
-        <div class="sp-cap-label">技能与插件</div>
-        <div class="sp-cap-value is-muted" id="sp-tools">正在加载已启用技能与插件…</div>
-      </div>
-      <div class="sp-cap-row" id="sp-row-apps" hidden>
-        <div class="sp-cap-label">业务应用</div>
-        <div class="sp-cap-value" id="sp-apps"></div>
-      </div>
-      <div class="sp-cap-row" id="sp-row-mcps" hidden>
-        <div class="sp-cap-label">连接器</div>
-        <div class="sp-cap-value" id="sp-mcps"></div>
-      </div>
-    </div>
-  </section>
+  <p class="pf-notice" id="pf-notice" hidden></p>
 
-  <section class="sp-card" aria-label="工作台启动进度">
-    <div class="sp-prog-head">
-      <div>
-        <div class="sp-step-badge" id="sp-step-badge">第 1 / 5 步</div>
+  <section class="sp-stage" aria-label="工作台启动进度">
+    <div class="sp-stage-head">
+      <div class="sp-stage-copy">
+        <span class="sp-step-badge" id="sp-step-badge">第 1 / 5 步</span>
         <h2 class="sp-stage-title" id="sp-stage-title">初始化启动信息</h2>
-        <p id="progress-message">正在分配工作台资源…</p>
+        <p id="progress-message">正在分配专属工作台资源…</p>
       </div>
-      <div class="sp-pct-box">
+      <div class="sp-pct-readout">
         <div class="sp-pct-val" id="sp-pct-val"><span id="sp-pct-num">12</span><span class="sp-pct-unit">%</span></div>
         <div class="sp-pct-label">实时进度</div>
       </div>
     </div>
 
-    <div class="track"><div class="bar" id="progress-bar"></div></div>
-
-    <div class="sp-steps" id="sp-steps" role="list">
-      <div class="sp-step is-active" data-step="1" role="listitem">
-        <span class="sp-step-icon"><span class="sp-step-num">1</span><svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><path d="M2.5 6.2L5 8.7L9.6 3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-        <span class="sp-step-text">初始化启动信息</span>
-      </div>
-      <div class="sp-step" data-step="2" role="listitem">
-        <span class="sp-step-icon"><span class="sp-step-num">2</span><svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><path d="M2.5 6.2L5 8.7L9.6 3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-        <span class="sp-step-text">准备运行环境</span>
-      </div>
-      <div class="sp-step" data-step="3" role="listitem">
-        <span class="sp-step-icon"><span class="sp-step-num">3</span><svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><path d="M2.5 6.2L5 8.7L9.6 3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-        <span class="sp-step-text">检查已有实例</span>
-      </div>
-      <div class="sp-step" data-step="4" role="listitem">
-        <span class="sp-step-icon"><span class="sp-step-num">4</span><svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><path d="M2.5 6.2L5 8.7L9.6 3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-        <span class="sp-step-text">拉起专属容器</span>
-      </div>
-      <div class="sp-step" data-step="5" role="listitem">
-        <span class="sp-step-icon"><span class="sp-step-num">5</span><svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><path d="M2.5 6.2L5 8.7L9.6 3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-        <span class="sp-step-text">授权并进入工作台</span>
-      </div>
+    <div class="track" role="progressbar" id="sp-track" aria-valuemin="0" aria-valuemax="100" aria-valuenow="12">
+      <div class="bar is-running" id="progress-bar"></div>
     </div>
 
-    <div class="sp-footer">
-      <div class="sp-actions">
-        <button id="retry" type="button" class="q-btn q-btn--primary q-btn--md" onclick="window.location.reload()">重新启动</button>
+    <div class="sp-stepper">
+      <div class="sp-stepper-rail" aria-hidden="true">
+        <div class="sp-stepper-fill" id="sp-stepper-fill"></div>
       </div>
-      <details id="progress-details">
-        <summary>查看启动日志</summary>
-        <div id="progress-log"></div>
-      </details>
+      <div class="sp-steps" id="sp-steps" role="list">
+        <div class="sp-step is-active" data-step="1" role="listitem">
+          <span class="sp-step-icon">
+            <span class="sp-step-num">1</span>
+            <svg class="sp-ico-check" viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M2.5 6.2L5 8.7L9.6 3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <svg class="sp-ico-fail" viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><path d="M3.2 3.2L8.8 8.8M8.8 3.2L3.2 8.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          </span>
+          <span class="sp-step-text">初始化启动信息</span>
+        </div>
+        <div class="sp-step" data-step="2" role="listitem">
+          <span class="sp-step-icon">
+            <span class="sp-step-num">2</span>
+            <svg class="sp-ico-check" viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M2.5 6.2L5 8.7L9.6 3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <svg class="sp-ico-fail" viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><path d="M3.2 3.2L8.8 8.8M8.8 3.2L3.2 8.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          </span>
+          <span class="sp-step-text">准备运行环境</span>
+        </div>
+        <div class="sp-step" data-step="3" role="listitem">
+          <span class="sp-step-icon">
+            <span class="sp-step-num">3</span>
+            <svg class="sp-ico-check" viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M2.5 6.2L5 8.7L9.6 3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <svg class="sp-ico-fail" viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><path d="M3.2 3.2L8.8 8.8M8.8 3.2L3.2 8.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          </span>
+          <span class="sp-step-text">检查已有实例</span>
+        </div>
+        <div class="sp-step" data-step="4" role="listitem">
+          <span class="sp-step-icon">
+            <span class="sp-step-num">4</span>
+            <svg class="sp-ico-check" viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M2.5 6.2L5 8.7L9.6 3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <svg class="sp-ico-fail" viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><path d="M3.2 3.2L8.8 8.8M8.8 3.2L3.2 8.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          </span>
+          <span class="sp-step-text">拉起专属容器</span>
+        </div>
+        <div class="sp-step" data-step="5" role="listitem">
+          <span class="sp-step-icon">
+            <span class="sp-step-num">5</span>
+            <svg class="sp-ico-check" viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M2.5 6.2L5 8.7L9.6 3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <svg class="sp-ico-fail" viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><path d="M3.2 3.2L8.8 8.8M8.8 3.2L3.2 8.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          </span>
+          <span class="sp-step-text">授权并进入工作台</span>
+        </div>
+      </div>
     </div>
   </section>
+
+  <section class="sp-cap-section" id="sp-cap-card" aria-label="当前可用能力">
+    <div class="sp-cap-head">
+      <div class="sp-cap-head-left">
+        <h2 class="sp-section-title">可用能力</h2>
+        <span class="sp-cap-summary" id="sp-cap-summary">正在装配个人工作台能力…</span>
+      </div>
+      <button type="button" class="sp-cap-toggle" id="sp-cap-toggle" aria-expanded="false" aria-controls="sp-cap-drawer" hidden>
+        <span id="sp-cap-toggle-text">展开清单</span>
+        <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M2.8 4.4L6 7.6L9.2 4.4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+    </div>
+
+    <div class="sp-chip-rail" id="sp-chip-rail">
+      <span class="sp-chip is-skeleton">正在同步数字员工与技能…</span>
+    </div>
+
+    <div class="sp-cap-drawer" id="sp-cap-drawer" hidden>
+      <div class="sp-drawer-group" id="sp-drawer-tools" hidden>
+        <div class="sp-drawer-label" id="sp-drawer-tools-label">技能与插件</div>
+        <div class="sp-drawer-tags" id="sp-drawer-tools-tags"></div>
+      </div>
+      <div class="sp-drawer-group" id="sp-drawer-mcps" hidden>
+        <div class="sp-drawer-label" id="sp-drawer-mcps-label">连接器</div>
+        <div class="sp-drawer-tags" id="sp-drawer-mcps-tags"></div>
+      </div>
+    </div>
+  </section>
+
+  <footer class="sp-footer">
+    <div class="sp-actions" id="sp-actions">
+      <button id="retry" type="button" class="q-btn q-btn--primary q-btn--md" onclick="window.location.reload()">重新启动</button>
+    </div>
+    <details id="progress-details">
+      <summary>
+        <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M4.4 2.8L7.6 6L4.4 9.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span>查看启动日志</span>
+      </summary>
+      <div id="progress-log"></div>
+    </details>
+    <span class="sp-footer-meta">专属隔离环境 · 就绪自动进入</span>
+  </footer>
 </main>
 
 <script>
+  var consoleEl = document.getElementById('sp-console');
   var bar = document.getElementById('progress-bar');
+  var trackEl = document.getElementById('sp-track');
+  var stepperFill = document.getElementById('sp-stepper-fill');
   var msg = document.getElementById('progress-message');
   var log = document.getElementById('progress-log');
   var pctNum = document.getElementById('sp-pct-num');
@@ -487,6 +817,9 @@
   var stageTitle = document.getElementById('sp-stage-title');
   var statusPill = document.getElementById('sp-status-pill');
   var statusText = document.getElementById('sp-status-text');
+  var elapsedEl = document.getElementById('sp-elapsed');
+  var actionsEl = document.getElementById('sp-actions');
+  var retryBtn = document.getElementById('retry');
   var stepNodes = Array.prototype.slice.call(document.querySelectorAll('#sp-steps .sp-step'));
   var STAGE_TITLES = [
     '',
@@ -505,12 +838,49 @@
   var evtSource = null;
   var currentPct = 12;
   var currentStep = 1;
+  var startedAt = Date.now();
+  var elapsedTimer = null;
+
+  function formatElapsed(sec) {
+    var s = Math.max(0, Math.floor(sec));
+    var mm = Math.floor(s / 60);
+    var ss = s % 60;
+    return (mm < 10 ? '0' : '') + mm + ':' + (ss < 10 ? '0' : '') + ss;
+  }
+
+  function stopElapsedTimer() {
+    if (elapsedTimer) {
+      clearInterval(elapsedTimer);
+      elapsedTimer = null;
+    }
+  }
+
+  elapsedTimer = setInterval(function () {
+    if (settled) {
+      stopElapsedTimer();
+      return;
+    }
+    if (elapsedEl) {
+      elapsedEl.textContent = formatElapsed((Date.now() - startedAt) / 1000);
+    }
+  }, 1000);
+
+  function showRetryControls() {
+    if (actionsEl) actionsEl.classList.add('is-visible');
+    if (retryBtn) retryBtn.style.display = 'inline-flex';
+  }
 
   function renderStepState(stepIdx, failed, ready) {
     var clamped = Math.max(1, Math.min(5, stepIdx || 1));
     currentStep = Math.max(currentStep, clamped);
     stepBadge.textContent = '第 ' + currentStep + ' / 5 步';
     stageTitle.textContent = STAGE_TITLES[currentStep] || STAGE_TITLES[1];
+    if (stepperFill) {
+      var fillPct = ready ? 100 : ((currentStep - 1) / 4) * 100;
+      stepperFill.style.width = fillPct + '%';
+      if (failed) stepperFill.classList.add('is-failed');
+      else stepperFill.classList.remove('is-failed');
+    }
     stepNodes.forEach(function (node) {
       var n = Number(node.getAttribute('data-step')) || 1;
       node.classList.remove('is-done', 'is-active', 'is-failed');
@@ -533,6 +903,7 @@
     }
     if (o.ready) currentPct = 100;
     bar.style.width = currentPct + '%';
+    if (trackEl) trackEl.setAttribute('aria-valuenow', String(currentPct));
     if (pctNum) pctNum.textContent = String(currentPct);
 
     var low = String(rawText || '').toLowerCase();
@@ -549,10 +920,15 @@
     renderStepState(nextStep, Boolean(o.failed), Boolean(o.ready));
 
     if (o.ready) {
+      stopElapsedTimer();
+      bar.classList.remove('is-running');
       statusPill.classList.remove('is-failed');
       statusPill.classList.add('is-ready');
       statusText.textContent = '已就绪';
     } else if (o.failed) {
+      stopElapsedTimer();
+      bar.classList.remove('is-running');
+      if (consoleEl) consoleEl.classList.add('is-failed');
       statusPill.classList.remove('is-ready');
       statusPill.classList.add('is-failed');
       statusText.textContent = '启动异常';
@@ -591,7 +967,7 @@
       updateProgressVisual(currentPct, '', { failed: true });
       msg.textContent = '工作台唤醒进度连接已超时，请点击下方按钮重试。';
       appendLog('连续重试达到上限（' + maxConsecutiveRetries + ' 次），已停止自动重连');
-      document.getElementById('retry').style.display = 'inline-flex';
+      showRetryControls();
       document.getElementById('progress-details').open = true;
       return;
     }
@@ -639,7 +1015,7 @@
         evtSource.close();
         bar.className = 'bar failed';
         updateProgressVisual(nextPct, text || rawText, { failed: true });
-        document.getElementById('retry').style.display = 'inline-flex';
+        showRetryControls();
         document.getElementById('progress-details').open = true;
         return;
       }
@@ -658,12 +1034,14 @@
         }
         if (r.status === 401 || r.status === 403 || (r.redirected && r.url && r.url.indexOf('/hub/login') !== -1)) {
           settled = true;
+          stopElapsedTimer();
           msg.textContent = '登录状态已失效，正在跳转重新登录…';
           window.location.replace('/hub/login');
           return;
         }
         if (r.status === 404) {
           settled = true;
+          stopElapsedTimer();
           msg.textContent = '当前唤醒任务已结束，正在返回平台主页…';
           window.location.replace('/hub/home');
           return;
@@ -685,6 +1063,26 @@
   (function () {
     if (!window.fetch) return;
 
+    var drawerEl = document.getElementById('sp-cap-drawer');
+    var toggleBtn = document.getElementById('sp-cap-toggle');
+    var toggleText = document.getElementById('sp-cap-toggle-text');
+    var chipRail = document.getElementById('sp-chip-rail');
+    var summaryEl = document.getElementById('sp-cap-summary');
+    var identMetaEl = document.getElementById('sp-ident-meta');
+
+    function setDrawerOpen(open) {
+      if (!drawerEl || !toggleBtn) return;
+      drawerEl.hidden = !open;
+      toggleBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (toggleText) toggleText.textContent = open ? '收起清单' : '展开清单';
+    }
+
+    if (toggleBtn) {
+      toggleBtn.addEventListener('click', function () {
+        setDrawerOpen(Boolean(drawerEl && drawerEl.hidden));
+      });
+    }
+
     function setBrand(name, notice) {
       if (name) {
         var pf = document.getElementById('pf-name');
@@ -702,12 +1100,96 @@
       }
     }
 
-    function setText(id, text, muted) {
-      var el = document.getElementById(id);
-      if (!el) return;
-      el.textContent = text;
-      if (muted) el.classList.add('is-muted');
-      else el.classList.remove('is-muted');
+    function dedupeList(items) {
+      var out = [];
+      var seen = {};
+      (items || []).forEach(function (item) {
+        var s = String(item || '').trim();
+        if (s && !seen[s]) {
+          seen[s] = true;
+          out.push(s);
+        }
+      });
+      return out;
+    }
+
+    function createChip(text, opts) {
+      var o = opts || {};
+      var el = document.createElement(o.button ? 'button' : 'span');
+      if (o.button) el.type = 'button';
+      el.className = 'sp-chip' + (o.variant ? ' ' + o.variant : '');
+      if (o.dot) {
+        var dot = document.createElement('span');
+        dot.className = 'sp-chip-dot';
+        dot.setAttribute('aria-hidden', 'true');
+        el.appendChild(dot);
+      }
+      var label = document.createElement('span');
+      label.textContent = text;
+      el.appendChild(label);
+      if (o.onClick) el.addEventListener('click', o.onClick);
+      return el;
+    }
+
+    function fillMiniTags(containerId, items) {
+      var box = document.getElementById(containerId);
+      if (!box) return;
+      box.innerHTML = '';
+      items.forEach(function (name) {
+        var tag = document.createElement('span');
+        tag.className = 'sp-mini-tag';
+        tag.textContent = name;
+        box.appendChild(tag);
+      });
+    }
+
+    function renderCapabilities(presets, apps, tools, mcps) {
+      var displayPresets = presets.length ? presets : ['通用助手'];
+      var totalCount = displayPresets.length + apps.length + tools.length + mcps.length;
+      if (summaryEl) {
+        summaryEl.textContent = '共 ' + totalCount + ' 项已装配';
+      }
+
+      if (chipRail) {
+        chipRail.innerHTML = '';
+        displayPresets.forEach(function (name) {
+          chipRail.appendChild(createChip(name, { dot: true }));
+        });
+        apps.forEach(function (name) {
+          chipRail.appendChild(createChip(name, { variant: 'is-app' }));
+        });
+        if (tools.length) {
+          chipRail.appendChild(createChip('技能与插件 ' + tools.length, {
+            button: true,
+            variant: 'is-metric',
+            onClick: function () { setDrawerOpen(Boolean(drawerEl && drawerEl.hidden)); }
+          }));
+        }
+        if (mcps.length) {
+          chipRail.appendChild(createChip('连接器 ' + mcps.length, {
+            button: true,
+            variant: 'is-metric',
+            onClick: function () { setDrawerOpen(Boolean(drawerEl && drawerEl.hidden)); }
+          }));
+        }
+      }
+
+      var hasDrawer = tools.length > 0 || mcps.length > 0;
+      if (toggleBtn) toggleBtn.hidden = !hasDrawer;
+      var toolsGroup = document.getElementById('sp-drawer-tools');
+      var toolsLabel = document.getElementById('sp-drawer-tools-label');
+      if (toolsGroup) {
+        toolsGroup.hidden = !tools.length;
+        if (toolsLabel) toolsLabel.textContent = '技能与插件（' + tools.length + '）';
+        if (tools.length) fillMiniTags('sp-drawer-tools-tags', tools);
+      }
+      var mcpsGroup = document.getElementById('sp-drawer-mcps');
+      var mcpsLabel = document.getElementById('sp-drawer-mcps-label');
+      if (mcpsGroup) {
+        mcpsGroup.hidden = !mcps.length;
+        if (mcpsLabel) mcpsLabel.textContent = '连接器（' + mcps.length + '）';
+        if (mcps.length) fillMiniTags('sp-drawer-mcps-tags', mcps);
+      }
     }
 
     function applySpawnProfile(p) {
@@ -717,47 +1199,20 @@
         var un = document.getElementById('sp-user-name');
         if (un) un.textContent = p.display_name;
       }
-      setText('sp-org', p.org_name || '默认组织', !p.org_name);
-      setText('sp-role', p.role_label || '员工账号', !p.role_label);
-
-      var presets = Array.isArray(p.presets) ? p.presets.filter(Boolean) : [];
-      setText('sp-presets', presets.length ? presets.join('、') : '通用助手', !presets.length);
-
-      var mergedTools = [];
-      var seen = {};
-      []
-        .concat(Array.isArray(p.skills) ? p.skills : [])
-        .concat(Array.isArray(p.plugins) ? p.plugins : [])
-        .forEach(function (t) {
-          var s = String(t || '').trim();
-          if (s && !seen[s]) {
-            seen[s] = true;
-            mergedTools.push(s);
-          }
-        });
-      setText('sp-tools', mergedTools.length ? mergedTools.join('、') : '平台标准能力集', !mergedTools.length);
-
-      var apps = Array.isArray(p.apps) ? p.apps.filter(Boolean) : [];
-      var appsRow = document.getElementById('sp-row-apps');
-      if (appsRow) {
-        if (apps.length) {
-          appsRow.hidden = false;
-          setText('sp-apps', apps.join('、'), false);
-        } else {
-          appsRow.hidden = true;
-        }
+      if (identMetaEl) {
+        var metaParts = [];
+        if (p.org_name) metaParts.push(String(p.org_name).trim());
+        if (p.role_label) metaParts.push(String(p.role_label).trim());
+        identMetaEl.textContent = metaParts.length ? metaParts.join(' · ') : '专属个人智能体运行环境';
       }
 
-      var mcps = Array.isArray(p.mcps) ? p.mcps.filter(Boolean) : [];
-      var mcpsRow = document.getElementById('sp-row-mcps');
-      if (mcpsRow) {
-        if (mcps.length) {
-          mcpsRow.hidden = false;
-          setText('sp-mcps', mcps.join('、'), false);
-        } else {
-          mcpsRow.hidden = true;
-        }
-      }
+      var presets = dedupeList(Array.isArray(p.presets) ? p.presets : []);
+      var apps = dedupeList(Array.isArray(p.apps) ? p.apps : []);
+      var mergedTools = dedupeList(
+        (Array.isArray(p.skills) ? p.skills : []).concat(Array.isArray(p.plugins) ? p.plugins : [])
+      );
+      var mcps = dedupeList(Array.isArray(p.mcps) ? p.mcps : []);
+      renderCapabilities(presets, apps, mergedTools, mcps);
     }
 
     function fallbackPublicConfig() {
@@ -767,11 +1222,12 @@
         if (d && d.config) {
           setBrand(d.config.product_name, d.config.login_notice);
         }
-        setText('sp-org', '所属组织同步中', true);
-        setText('sp-role', '员工账号', false);
-        setText('sp-presets', '通用助手', false);
-        setText('sp-tools', '平台默认技能与插件', false);
-      }).catch(function () {});
+        if (identMetaEl) identMetaEl.textContent = '专属个人智能体运行环境';
+        renderCapabilities(['通用助手'], [], [], []);
+      }).catch(function () {
+        if (identMetaEl) identMetaEl.textContent = '专属个人智能体运行环境';
+        renderCapabilities(['通用助手'], [], [], []);
+      });
     }
 
     fetch('/hub/dsh-spawn-profile', { credentials: 'same-origin', cache: 'no-store' }).then(function (r) {
