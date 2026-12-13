@@ -4165,9 +4165,10 @@ html body[data-ds-dark-theme] {
 [data-dsh-composer-toolbar="true"] input[type="file"] {
   display: none !important;
 }
-/* 隐藏内网统一认证在底栏的常驻文字胶囊（保留 React 实例与登录弹窗挂载，统一由「更多 → 内网统一认证」唤起） */
+/* 隐藏内网统一认证在底栏的常驻文字胶囊及其插槽空壳（保留 React 实例与登录弹窗挂载，统一由「更多 → 内网统一认证」唤起，消除 + 号右侧空洞） */
 #dsh-sgcc-sso-auth-btn,
-[data-testid="composer-sgcc-sso-btn"] {
+[data-testid="composer-sgcc-sso-btn"],
+[data-dsh-composer-left="true"] > :has(#dsh-sgcc-sso-auth-btn):not(:has([data-testid="composer-equipment-bar"])) {
   position: absolute !important;
   width: 0 !important;
   height: 0 !important;
@@ -4178,6 +4179,25 @@ html body[data-ds-dark-theme] {
   opacity: 0 !important;
   pointer-events: none !important;
   clip: rect(0 0 0 0) !important;
+}
+[data-composer-card] [class*="_modes"]:empty {
+  display: none !important;
+}
+[data-composer-card] [class*="_tools"]:has([data-testid="composer-equipment-bar"]) {
+  gap: 6px !important;
+}
+/* 欢迎页问候行与输入框同宽左对齐（消除原生 _heroWorkspaceRow 左右不对称内边距导致的错位） */
+[class*="_heroWorkspaceRow"]:has([data-testid="digital-employee-hero-cards"]) {
+  width: 100% !important;
+  box-sizing: border-box !important;
+  padding: 0 var(--dsh-composer-side-clearance, 32px) !important;
+  margin-top: 6px !important;
+  gap: 0 !important;
+}
+[class*="_heroWorkspaceRow"] > :has([data-testid="digital-employee-hero-cards"]) {
+  flex: 1 1 100% !important;
+  width: 100% !important;
+  min-width: 0 !important;
 }
 /* 严格保留宿主原生 [hidden] 语义（例如原生 VoiceInput 展开实时声波条 [data-voice-activity] 时自动隐藏 .tools 与 .standardControls） */
 [data-composer-card] [hidden],
@@ -4195,7 +4215,7 @@ html body[data-ds-dark-theme] {
 [data-composer-card] :is(div, footer, section):not([hidden]):has([data-testid="composer-equipment-bar"]):not(:has([contenteditable="true"])):not(:has([role="textbox"])):not(:has(textarea))::-webkit-scrollbar {
   display: none;
 }
-[data-composer-card] :is(div, footer, section):not([hidden]):not(:has([data-voice-activity])):has([data-testid="composer-equipment-bar"]):not(:has([contenteditable="true"])):not(:has([role="textbox"])):not(:has(textarea)) > :not(input):not([hidden]):not([style*="display: none"]):not([style*="display:none"]):not(:has([data-testid="composer-equipment-bar"])) {
+[data-composer-card] :is(div, footer, section):not([hidden]):not(:has([data-voice-activity])):has([data-testid="composer-equipment-bar"]):not(:has([contenteditable="true"])):not(:has([role="textbox"])):not(:has(textarea)) > :not(input):not([hidden]):not(:empty):not([style*="display: none"]):not([style*="display:none"]):not(:has([data-testid="composer-equipment-bar"])):not(:has(#dsh-sgcc-sso-auth-btn)) {
   display: inline-flex !important;
   flex-wrap: nowrap !important;
   align-items: center !important;
@@ -5635,7 +5655,7 @@ function installViewportScrollClamp() {
   };
   window.addEventListener("scroll", clamp, { passive: true, capture: true });
 }
-var HOST_CLEANUP_VER = "8";
+var HOST_CLEANUP_VER = "9";
 function ensureHostCleanupStyles() {
   if (typeof document === "undefined") return;
   installWorkspaceSubtitleScrubber();

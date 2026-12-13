@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon, resolveActivePresetMeta, stripPtcSuffix } from '@dsh-web/ui';
-import { resolvePresetToolBadges } from '../defaults.js';
 import { useRuntimeRoster } from '../runtimeBus.js';
 import {
   getSessionEquipment,
@@ -21,7 +20,7 @@ const HIDDEN_CORE_SKILLS = new Set([
   'sgcc-intranet-mail',
 ]);
 
-function readSessionStripContext(sessions, sessionId) {
+function readActivePresetId(sessions, sessionId) {
   const byId =
     (sessions && sessions.list && sessions.list.getSnapshot && sessions.list.getSnapshot().byId) || {};
   const curSession =
@@ -29,10 +28,7 @@ function readSessionStripContext(sessions, sessionId) {
     Object.values(byId).find((s) => s && s.blank && ((s.retainedBy && s.retainedBy.mainView) || 0) > 0);
   const rawPreset =
     (curSession && curSession.projectionValues && curSession.projectionValues.agentPreset) || 'standard';
-  return {
-    isBlank: curSession ? Boolean(curSession.blank) : true,
-    activePresetId: stripPtcSuffix(rawPreset),
-  };
+  return stripPtcSuffix(rawPreset);
 }
 
 function resolveCitationIcon(c) {
@@ -65,20 +61,18 @@ function CitePill({ icon, kind, title, onRemove, children }) {
 }
 
 export function ComposerCitationStrip({ sessionId, sessions }) {
-  const { presets, skills, mcps, workbenchPluginIds } = useRuntimeRoster();
+  const { presets, skills, mcps } = useRuntimeRoster();
   const sessionKey = sessionId || 'draft';
   const [equip, setEquip] = useState(() => getSessionEquipment(sessionKey));
-  const [sessionCtx, setSessionCtx] = useState(() => readSessionStripContext(sessions, sessionId));
+  const [activePresetId, setActivePresetId] = useState(() => readActivePresetId(sessions, sessionId));
   const prevKeyRef = useRef(sessionKey);
 
   useEffect(() => {
-    setSessionCtx(readSessionStripContext(sessions, sessionId));
+    setActivePresetId(readActivePresetId(sessions, sessionId));
     if (!sessions || !sessions.list || !sessions.list.subscribe) return undefined;
     return sessions.list.subscribe(() => {
-      const next = readSessionStripContext(sessions, sessionId);
-      setSessionCtx((prev) =>
-        prev.isBlank === next.isBlank && prev.activePresetId === next.activePresetId ? prev : next,
-      );
+      const next = readActivePresetId(sessions, sessionId);
+      setActivePresetId((prev) => (prev === next ? prev : next));
     });
   }, [sessions, sessionId]);
 
@@ -94,13 +88,8 @@ export function ComposerCitationStrip({ sessionId, sessions }) {
   }, [sessionKey]);
 
   const activePresetMeta = useMemo(
-    () => resolveActivePresetMeta(sessionCtx.activePresetId, presets),
-    [sessionCtx.activePresetId, presets],
-  );
-
-  const presetToolBadges = useMemo(
-    () => resolvePresetToolBadges(activePresetMeta, { skills, mcps, workbenchPluginIds }),
-    [activePresetMeta, skills, mcps, workbenchPluginIds],
+    () => resolveActivePresetMeta(activePresetId, presets),
+    [activePresetId, presets],
   );
 
   const nonBrowserTools = useMemo(
@@ -141,9 +130,8 @@ export function ComposerCitationStrip({ sessionId, sessions }) {
 
   const extraCount =
     equip.citations.length + visibleSkills.length + activeNonBrowserMcps.length;
-  const showPresetSummary = sessionCtx.isBlank && presetToolBadges.length > 0;
 
-  if (!showPresetSummary && extraCount === 0) return null;
+  if (extraCount === 0) return null;
 
   const removeCitation = (docId) => {
     const cur = getSessionEquipment(sessionKey);
@@ -189,100 +177,62 @@ export function ComposerCitationStrip({ sessionId, sessions }) {
         : '引用'
       : '已加挂';
 
-  const maxInlinePresetTools = 4;
-  const visiblePresetTools = presetToolBadges.slice(0, maxInlinePresetTools);
-  const overflowPresetTools = presetToolBadges.slice(maxInlinePresetTools);
-
-  const isPresetOnlyCentered = showPresetSummary && extraCount === 0;
-
   return (
     <div
-      className={`q-cite-strip${isPresetOnlyCentered ? ' q-cite-strip--centered' : ''}`}
+      className="q-cite-strip"
       data-testid="composer-citation-strip"
       role="region"
-      aria-label="当前数字员工工具与会话附加能力"
+      aria-label="会话附加引用与扩展能力"
     >
-      {showPresetSummary ? (
-        <div
-          className="q-cite-strip__preset-row"
-          data-testid="composer-preset-tools"
-          data-preset-id={activePresetMeta.presetId}
+      <span className="q-cite-strip__label">
+        <Icon name={equip.citations.length > 0 ? 'book' : 'layers'} size={13} />
+        <span>{labelText}</span>
+      </span>
+
+      <div className="q-cite-strip__items">
+        {equip.citations.map((c) => (
+          <CitePill
+            key={`cite-${c.id}`}
+            icon={resolveCitationIcon(c)}
+            kind="citation"
+            onRemove={() => removeCitation(c.id)}
+          >
+            {c.title}
+          </CitePill>
+        ))}
+
+        {visibleSkills.map((sid) => (
+          <CitePill
+            key={`skill-${sid}`}
+            icon="layers"
+            kind="skill"
+            onRemove={() => removeSkill(sid)}
+          >
+            {skillTitleMap.get(sid) || sid}
+          </CitePill>
+        ))}
+
+        {activeNonBrowserMcps.map((mid) => (
+          <CitePill
+            key={`tool-${mid}`}
+            icon="plug"
+            kind="tool"
+            onRemove={() => removeConnector(mid)}
+          >
+            {toolTitleMap.get(mid) || mid}
+          </CitePill>
+        ))}
+      </div>
+
+      {extraCount >= 2 ? (
+        <button
+          type="button"
+          className="q-cite-strip__clear"
+          data-testid="composer-citation-clear-btn"
+          onClick={clearAll}
         >
-          {visiblePresetTools.map((label) => (
-            <CitePill key={`preset-tool-${label}`} kind="preset-tool">
-              {label}
-            </CitePill>
-          ))}
-          {overflowPresetTools.length > 0 ? (
-            <CitePill
-              kind="preset-more"
-              title={`全部已装配工具：${presetToolBadges.join('、')}`}
-            >
-              +{overflowPresetTools.length}
-            </CitePill>
-          ) : null}
-        </div>
-      ) : null}
-
-      {showPresetSummary && extraCount > 0 ? (
-        <span className="q-cite-strip__sep" aria-hidden="true" />
-      ) : null}
-
-      {extraCount > 0 ? (
-        <>
-          {!showPresetSummary ? (
-            <span className="q-cite-strip__label">
-              <Icon name={equip.citations.length > 0 ? 'book' : 'layers'} size={13} />
-              <span>{labelText}</span>
-            </span>
-          ) : null}
-
-          <div className="q-cite-strip__items">
-            {equip.citations.map((c) => (
-              <CitePill
-                key={`cite-${c.id}`}
-                icon={resolveCitationIcon(c)}
-                kind="citation"
-                onRemove={() => removeCitation(c.id)}
-              >
-                {c.title}
-              </CitePill>
-            ))}
-
-            {visibleSkills.map((sid) => (
-              <CitePill
-                key={`skill-${sid}`}
-                icon="layers"
-                kind="skill"
-                onRemove={() => removeSkill(sid)}
-              >
-                {skillTitleMap.get(sid) || sid}
-              </CitePill>
-            ))}
-
-            {activeNonBrowserMcps.map((mid) => (
-              <CitePill
-                key={`tool-${mid}`}
-                icon="plug"
-                kind="tool"
-                onRemove={() => removeConnector(mid)}
-              >
-                {toolTitleMap.get(mid) || mid}
-              </CitePill>
-            ))}
-          </div>
-
-          {extraCount >= 2 ? (
-            <button
-              type="button"
-              className="q-cite-strip__clear"
-              data-testid="composer-citation-clear-btn"
-              onClick={clearAll}
-            >
-              清空
-            </button>
-          ) : null}
-        </>
+          清空
+        </button>
       ) : null}
     </div>
   );

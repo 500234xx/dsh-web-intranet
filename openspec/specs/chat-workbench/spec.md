@@ -7,11 +7,11 @@
 ## Requirements
 
 ### Requirement: Online-Configurable General Assistants, Compact Dropdown, and New-Session Picker
-The platform SHALL provide 4 default general digital employees (`preset-standard`, `preset-writing`, `preset-slides`, `preset-data`) plus opt-in `preset-cordis`, all editable online in `/ops` without seed overwrites. Enabled employees SHALL sort built-in general employees before business scenario and personal custom presets, render a compact name-only dropdown on blank sessions, and open a digital-employee picker on sidebar `+ 新会话`.
+The platform SHALL provide 4 default general digital employees (`preset-standard`, `preset-writing`, `preset-slides`, `preset-data`) plus opt-in `preset-cordis`, editable online in `/ops` without seed overwrites. Enabled employees SHALL sort built-in general presets before business/custom ones, render a left-aligned greeting, an integrated composer header cap (`切换助手` dropdown + tool summary), and a `2 × 2` starter grid on blank chats, plus a `+ 新会话` picker.
 
 #### Scenario: Administrator edits General Assistant starter prompts in Ops
 - **WHEN** an administrator updates starter prompts or instructions of `preset-standard` in `/ops` and restarts the platform container
-- **THEN** the customized values survive restart without seed overwrite and render starter prompts as aligned capsule chips below the new-chat composer
+- **THEN** the customized values survive restart without seed overwrite and render starter prompts as a `2 × 2` equal-width card grid aligned to the composer below the new-chat input
 
 #### Scenario: User clicks New Session in sidebar
 - **WHEN** an employee clicks the left-sidebar `+ 新会话` button
@@ -36,15 +36,15 @@ The `Ctrl/Cmd + K` global command palette SHALL normalize slot short names and p
 - **THEN** each app appears once in its own section with no duplicate slot/package entries
 
 ### Requirement: Chat Composer Tier Selector and Context Strip
-The chat composer bar SHALL synchronize visible logical tiers (`enabled && visible_in_chat`), collapsing selector chrome when only 1 tier is visible and linking `ptc_enabled` variants when multiple tiers exist. Above the blank-session composer, the strip SHALL display the selected digital employee and its mounted plain-Chinese tool summary alongside removable ad-hoc citations/skills/connectors, while exposing the full tool summary on the active-chat header badge tooltip.
+The chat composer bar SHALL synchronize visible logical tiers (`enabled && visible_in_chat`), collapsing selector chrome when only 1 tier is visible and linking `ptc_enabled` variants when multiple tiers exist. On blank sessions, the integrated composer header cap SHALL show the active employee and plain-Chinese tool summary without floating external chips, while the dock strip SHALL render only when ad-hoc citations, skills, or connectors are attached.
 
 #### Scenario: Single visible logical tier
 - **WHEN** only one logical model tier is marked `enabled && visible_in_chat`
 - **THEN** the composer collapses redundant dropdown chrome while routing chat through that tier
 
 #### Scenario: Selecting a digital employee displays its mounted tools
-- **WHEN** a user selects a digital employee from the compact blank-session dropdown or the `+ 新会话` picker
-- **THEN** the top composer strip updates to show that employee's active plain-Chinese tools without duplicating built-in skills in temporary chips
+- **WHEN** a user selects a digital employee from the integrated `切换助手` dropdown or the `+ 新会话` picker
+- **THEN** the integrated composer top header cap updates to show that employee's avatar, title, and active plain-Chinese tools without floating duplicate tool tags outside the composer card
 
 ### Requirement: Account-Level Personal Memory Management and Compact Work Steps Default
 The workbench SHALL expose a `个人记忆` tab in the Settings modal backed directly by `meow-memory`'s personal SQLite store (supporting `全部记忆` CRUD/filtering and `记忆时间线`, with read-only inspect blocking writes via `front-proxy.cjs`). It SHALL suppress yellow moon badges in the session list and SHALL default `ui-chat.transcriptView`（「工作步骤展示」）to `compact`（「简洁」）once while preserving subsequent user choices.

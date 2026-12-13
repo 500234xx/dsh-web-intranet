@@ -3447,15 +3447,18 @@ def test_frontend_table_cell_alignment_and_zero_flex_on_table_cells():
     assert "dictation-finish-btn" not in equip_jsx
     assert "window.__dshComposerInputBridge" in equip_jsx
     assert "dsh-sgcc-sso-auth-btn" in equip_jsx
+    assert "q-equip-divider" not in equip_jsx
     cite_strip_jsx = (
         REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/composer/ComposerCitationStrip.jsx"
     ).read_text("utf-8")
-    assert 'data-testid="composer-preset-tools"' in cite_strip_jsx
+    assert "if (extraCount === 0) return null;" in cite_strip_jsx
+    assert 'data-testid="composer-preset-tools"' not in cite_strip_jsx
     host_cleanup = (
         REPO_ROOT / "deploy/instance/plugins/dsh-web-nav/src/hostCleanupCss.js"
     ).read_text("utf-8")
     assert '[data-chat-group-part="response"] table:not(.q-table)' in host_cleanup
     assert "#dsh-sgcc-sso-auth-btn" in host_cleanup
+    assert "_heroWorkspaceRow" in host_cleanup and ":not(:empty)" in host_cleanup
     nav_client_jsx = (
         REPO_ROOT / "deploy/instance/plugins/dsh-web-nav/src/client.jsx"
     ).read_text("utf-8")
@@ -3464,6 +3467,8 @@ def test_frontend_table_cell_alignment_and_zero_flex_on_table_cells():
         REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/hero/HeroPresetGrid.jsx"
     ).read_text("utf-8")
     assert "只读巡检视图 · 成员" in hero_jsx
+    assert 'data-testid="composer-integrated-header"' in hero_jsx
+    assert 'data-testid="composer-preset-tools"' in hero_jsx
     cat_drawer_jsx = (
         REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/toolbox/CatalogItemDrawer.jsx"
     ).read_text("utf-8")

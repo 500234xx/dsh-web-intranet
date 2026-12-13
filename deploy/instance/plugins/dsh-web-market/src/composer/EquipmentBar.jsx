@@ -838,8 +838,6 @@ function EquipmentBarInner({
         data-density={density}
         data-testid="composer-equipment-bar"
       >
-        <span className="q-equip-divider" aria-hidden="true" />
-
         {/* 1. 左侧折叠式动态模型档位单胶囊上拉触发器（仅配置 2 个及以上可见档位时展示；单档位自动极简隐藏） */}
         {showModelTierSwitcher ? (
           <button

@@ -7054,7 +7054,6 @@ function EquipmentBarInner({
         "data-density": density,
         "data-testid": "composer-equipment-bar",
         children: [
-          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-equip-divider", "aria-hidden": "true" }),
           showModelTierSwitcher ? /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(
             "button",
             {
@@ -7364,14 +7363,11 @@ var HIDDEN_CORE_SKILLS2 = /* @__PURE__ */ new Set([
   "skill-platform-help",
   "sgcc-intranet-mail"
 ]);
-function readSessionStripContext(sessions, sessionId) {
+function readActivePresetId2(sessions, sessionId) {
   const byId = sessions && sessions.list && sessions.list.getSnapshot && sessions.list.getSnapshot().byId || {};
   const curSession = sessionId && byId[sessionId] || Object.values(byId).find((s) => s && s.blank && (s.retainedBy && s.retainedBy.mainView || 0) > 0);
   const rawPreset = curSession && curSession.projectionValues && curSession.projectionValues.agentPreset || "standard";
-  return {
-    isBlank: curSession ? Boolean(curSession.blank) : true,
-    activePresetId: stripPtcSuffix(rawPreset)
-  };
+  return stripPtcSuffix(rawPreset);
 }
 function resolveCitationIcon(c) {
   if (!c) return "book";
@@ -7399,19 +7395,17 @@ function CitePill({ icon, kind, title, onRemove, children }) {
   ] });
 }
 function ComposerCitationStrip({ sessionId, sessions }) {
-  const { presets, skills, mcps, workbenchPluginIds } = useRuntimeRoster();
+  const { presets, skills, mcps } = useRuntimeRoster();
   const sessionKey = sessionId || "draft";
   const [equip, setEquip] = (0, import_react8.useState)(() => getSessionEquipment(sessionKey));
-  const [sessionCtx, setSessionCtx] = (0, import_react8.useState)(() => readSessionStripContext(sessions, sessionId));
+  const [activePresetId, setActivePresetId] = (0, import_react8.useState)(() => readActivePresetId2(sessions, sessionId));
   const prevKeyRef = (0, import_react8.useRef)(sessionKey);
   (0, import_react8.useEffect)(() => {
-    setSessionCtx(readSessionStripContext(sessions, sessionId));
+    setActivePresetId(readActivePresetId2(sessions, sessionId));
     if (!sessions || !sessions.list || !sessions.list.subscribe) return void 0;
     return sessions.list.subscribe(() => {
-      const next = readSessionStripContext(sessions, sessionId);
-      setSessionCtx(
-        (prev) => prev.isBlank === next.isBlank && prev.activePresetId === next.activePresetId ? prev : next
-      );
+      const next = readActivePresetId2(sessions, sessionId);
+      setActivePresetId((prev) => prev === next ? prev : next);
     });
   }, [sessions, sessionId]);
   (0, import_react8.useEffect)(() => {
@@ -7424,12 +7418,8 @@ function ComposerCitationStrip({ sessionId, sessions }) {
     });
   }, [sessionKey]);
   const activePresetMeta = (0, import_react8.useMemo)(
-    () => resolveActivePresetMeta(sessionCtx.activePresetId, presets),
-    [sessionCtx.activePresetId, presets]
-  );
-  const presetToolBadges = (0, import_react8.useMemo)(
-    () => resolvePresetToolBadges(activePresetMeta, { skills, mcps, workbenchPluginIds }),
-    [activePresetMeta, skills, mcps, workbenchPluginIds]
+    () => resolveActivePresetMeta(activePresetId, presets),
+    [activePresetId, presets]
   );
   const nonBrowserTools = (0, import_react8.useMemo)(
     () => (mcps || []).filter((m) => m && m.id !== "platform" && m.id !== "browser"),
@@ -7461,8 +7451,7 @@ function ComposerCitationStrip({ sessionId, sessions }) {
     [equip.mcps]
   );
   const extraCount = equip.citations.length + visibleSkills.length + activeNonBrowserMcps.length;
-  const showPresetSummary = sessionCtx.isBlank && presetToolBadges.length > 0;
-  if (!showPresetSummary && extraCount === 0) return null;
+  if (extraCount === 0) return null;
   const removeCitation = (docId) => {
     const cur = getSessionEquipment(sessionKey);
     syncEquipmentToHost(sessionKey, {
@@ -7497,89 +7486,60 @@ function ComposerCitationStrip({ sessionId, sessions }) {
     (c) => c.scope === "all" || c.scope === "folder"
   );
   const labelText = equip.citations.length > 0 ? hasScopeCitation ? "问答范围" : "引用" : "已加挂";
-  const maxInlinePresetTools = 4;
-  const visiblePresetTools = presetToolBadges.slice(0, maxInlinePresetTools);
-  const overflowPresetTools = presetToolBadges.slice(maxInlinePresetTools);
-  const isPresetOnlyCentered = showPresetSummary && extraCount === 0;
   return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
     "div",
     {
-      className: `q-cite-strip${isPresetOnlyCentered ? " q-cite-strip--centered" : ""}`,
+      className: "q-cite-strip",
       "data-testid": "composer-citation-strip",
       role: "region",
-      "aria-label": "当前数字员工工具与会话附加能力",
+      "aria-label": "会话附加引用与扩展能力",
       children: [
-        showPresetSummary ? /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
-          "div",
-          {
-            className: "q-cite-strip__preset-row",
-            "data-testid": "composer-preset-tools",
-            "data-preset-id": activePresetMeta.presetId,
-            children: [
-              visiblePresetTools.map((label) => /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(CitePill, { kind: "preset-tool", children: label }, `preset-tool-${label}`)),
-              overflowPresetTools.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
-                CitePill,
-                {
-                  kind: "preset-more",
-                  title: `全部已装配工具：${presetToolBadges.join("、")}`,
-                  children: [
-                    "+",
-                    overflowPresetTools.length
-                  ]
-                }
-              ) : null
-            ]
-          }
-        ) : null,
-        showPresetSummary && extraCount > 0 ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-cite-strip__sep", "aria-hidden": "true" }) : null,
-        extraCount > 0 ? /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(import_jsx_runtime6.Fragment, { children: [
-          !showPresetSummary ? /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("span", { className: "q-cite-strip__label", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: equip.citations.length > 0 ? "book" : "layers", size: 13 }),
-            /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { children: labelText })
-          ] }) : null,
-          /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "q-cite-strip__items", children: [
-            equip.citations.map((c) => /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
-              CitePill,
-              {
-                icon: resolveCitationIcon(c),
-                kind: "citation",
-                onRemove: () => removeCitation(c.id),
-                children: c.title
-              },
-              `cite-${c.id}`
-            )),
-            visibleSkills.map((sid) => /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
-              CitePill,
-              {
-                icon: "layers",
-                kind: "skill",
-                onRemove: () => removeSkill(sid),
-                children: skillTitleMap.get(sid) || sid
-              },
-              `skill-${sid}`
-            )),
-            activeNonBrowserMcps.map((mid) => /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
-              CitePill,
-              {
-                icon: "plug",
-                kind: "tool",
-                onRemove: () => removeConnector(mid),
-                children: toolTitleMap.get(mid) || mid
-              },
-              `tool-${mid}`
-            ))
-          ] }),
-          extraCount >= 2 ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
-            "button",
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("span", { className: "q-cite-strip__label", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: equip.citations.length > 0 ? "book" : "layers", size: 13 }),
+          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { children: labelText })
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "q-cite-strip__items", children: [
+          equip.citations.map((c) => /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+            CitePill,
             {
-              type: "button",
-              className: "q-cite-strip__clear",
-              "data-testid": "composer-citation-clear-btn",
-              onClick: clearAll,
-              children: "清空"
-            }
-          ) : null
-        ] }) : null
+              icon: resolveCitationIcon(c),
+              kind: "citation",
+              onRemove: () => removeCitation(c.id),
+              children: c.title
+            },
+            `cite-${c.id}`
+          )),
+          visibleSkills.map((sid) => /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+            CitePill,
+            {
+              icon: "layers",
+              kind: "skill",
+              onRemove: () => removeSkill(sid),
+              children: skillTitleMap.get(sid) || sid
+            },
+            `skill-${sid}`
+          )),
+          activeNonBrowserMcps.map((mid) => /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+            CitePill,
+            {
+              icon: "plug",
+              kind: "tool",
+              onRemove: () => removeConnector(mid),
+              children: toolTitleMap.get(mid) || mid
+            },
+            `tool-${mid}`
+          ))
+        ] }),
+        extraCount >= 2 ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+          "button",
+          {
+            type: "button",
+            className: "q-cite-strip__clear",
+            "data-testid": "composer-citation-clear-btn",
+            onClick: clearAll,
+            children: "清空"
+          }
+        ) : null
       ]
     }
   );
@@ -7635,11 +7595,12 @@ function resolveHeroSessionTarget(sessions, sessionId) {
   };
 }
 function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
-  const { presets, loading } = useRuntimeRoster();
+  const { presets, skills, mcps, workbenchPluginIds, loading } = useRuntimeRoster();
   const hostTheme = useHostTheme();
   const showSkel = useDelayedLoading(loading, 300);
   const displayName = useDisplayName();
   const [heroTarget, setHeroTarget] = (0, import_react9.useState)(() => resolveHeroSessionTarget(sessions, sessionId));
+  const [capMount, setCapMount] = (0, import_react9.useState)(null);
   const [belowMount, setBelowMount] = (0, import_react9.useState)(null);
   const [menuOpen, setMenuOpen] = (0, import_react9.useState)(false);
   const pickerRef = (0, import_react9.useRef)(null);
@@ -7674,53 +7635,76 @@ function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
   }, [menuOpen]);
   (0, import_react9.useEffect)(() => {
     if (typeof document === "undefined" || !heroTarget.isBlank) {
+      setCapMount(null);
       setBelowMount(null);
       return void 0;
     }
-    let mountNode = null;
-    const ensureMount = () => {
+    let capNode = null;
+    let belowNode = null;
+    const ensureMounts = () => {
       const card = document.querySelector("[data-composer-card]");
       const seat = document.querySelector("[data-composer-seat]");
-      const hostParent = card && card.parentElement || seat;
-      if (!hostParent) return false;
-      let existing = hostParent.querySelector(":scope > .q-hero-starters-mount");
-      if (!existing) {
-        existing = document.createElement("div");
-        existing.className = "q-hero-starters-mount";
-        if (card && card.parentElement) {
-          const dock = card.parentElement.querySelector(":scope > [data-composer-dock]");
-          (dock || card).insertAdjacentElement("afterend", existing);
-        } else if (seat) {
-          seat.appendChild(existing);
+      if (card) {
+        let existingCap = card.querySelector(":scope > .q-composer-cap-mount");
+        if (!existingCap) {
+          existingCap = document.createElement("div");
+          existingCap.className = "q-composer-cap-mount";
+          card.insertBefore(existingCap, card.firstChild);
+        } else if (card.firstElementChild !== existingCap) {
+          card.insertBefore(existingCap, card.firstChild);
         }
+        capNode = existingCap;
+        setCapMount((prev) => prev === existingCap ? prev : existingCap);
       }
-      mountNode = existing;
-      setBelowMount((prev) => prev === existing ? prev : existing);
-      return true;
+      const hostParent = card && card.parentElement || seat;
+      if (hostParent) {
+        let existingBelow = hostParent.querySelector(":scope > .q-hero-starters-mount");
+        if (!existingBelow) {
+          existingBelow = document.createElement("div");
+          existingBelow.className = "q-hero-starters-mount";
+          if (card && card.parentElement) {
+            const dock = card.parentElement.querySelector(":scope > [data-composer-dock]");
+            (dock || card).insertAdjacentElement("afterend", existingBelow);
+          } else if (seat) {
+            seat.appendChild(existingBelow);
+          }
+        }
+        belowNode = existingBelow;
+        setBelowMount((prev) => prev === existingBelow ? prev : existingBelow);
+      }
+      return Boolean(capNode || belowNode);
     };
-    ensureMount();
+    ensureMounts();
     let obs = null;
     if (typeof MutationObserver !== "undefined" && document.body) {
       obs = new MutationObserver(() => {
-        if (!mountNode || !mountNode.isConnected) {
-          ensureMount();
+        const card = document.querySelector("[data-composer-card]");
+        if (!belowNode || !belowNode.isConnected || card && (!capNode || !capNode.isConnected || card.firstElementChild !== capNode)) {
+          ensureMounts();
         }
       });
       obs.observe(document.body, { childList: true, subtree: true });
     }
     return () => {
       if (obs) obs.disconnect();
-      if (mountNode && mountNode.parentNode) {
-        mountNode.parentNode.removeChild(mountNode);
+      if (capNode && capNode.parentNode) {
+        capNode.parentNode.removeChild(capNode);
       }
+      if (belowNode && belowNode.parentNode) {
+        belowNode.parentNode.removeChild(belowNode);
+      }
+      setCapMount(null);
       setBelowMount(null);
     };
   }, [heroTarget.isBlank]);
   (0, import_react9.useEffect)(() => {
+    if (capMount) {
+      capMount.setAttribute("data-theme", hostTheme);
+    }
     if (belowMount) {
       belowMount.setAttribute("data-theme", hostTheme);
     }
-  }, [belowMount, hostTheme]);
+  }, [capMount, belowMount, hostTheme]);
   const activePresetId = heroTarget.activePresetId;
   const matchedActiveMeta = presets.find((p) => p.presetId === activePresetId);
   const activeMeta = matchedActiveMeta || presets[0] || DEFAULT_PRESETS[0];
@@ -7759,6 +7743,12 @@ function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
     return { generalPresets: general, extendedPresets: extended };
   }, [presets]);
   const activeChar = resolveEmployeeChar(activeMeta);
+  const presetToolBadges = (0, import_react9.useMemo)(
+    () => resolvePresetToolBadges(activeMeta, { skills, mcps, workbenchPluginIds }),
+    [activeMeta, skills, mcps, workbenchPluginIds]
+  );
+  const visiblePresetTools = presetToolBadges.slice(0, 4);
+  const overflowPresetTools = presetToolBadges.slice(4);
   const startersList = heroTarget.isBlank && activeStarters.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "q-hero-starters-below", "data-testid": "hero-starter-prompts", children: activeStarters.slice(0, 4).map((sp, i) => /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(
     "button",
     {
@@ -7795,68 +7785,87 @@ function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
       p.presetId
     );
   };
+  const composerCap = heroTarget.isBlank ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(
+    "div",
+    {
+      className: "q-composer-cap",
+      "data-testid": "composer-integrated-header",
+      onMouseDown: (e) => e.stopPropagation(),
+      children: [
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "q-composer-cap__info", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Avatar, { kind: "employee", char: activeChar, seed: activeMeta.presetId, size: "sm" }),
+          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "q-composer-cap__title", children: activeMeta.title }),
+          presetToolBadges.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(
+            "span",
+            {
+              className: "q-composer-cap__tools",
+              "data-testid": "composer-preset-tools",
+              "data-preset-id": activeMeta.presetId,
+              title: `已装配能力：${presetToolBadges.join("、")}`,
+              children: [
+                "· ",
+                visiblePresetTools.join(" · "),
+                overflowPresetTools.length > 0 ? ` +${overflowPresetTools.length}` : ""
+              ]
+            }
+          ) : null
+        ] }),
+        showSkel && (!presets || presets.length === 0) ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { style: { width: 88, flexShrink: 0 }, children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Skeleton, { width: "100%", height: 26 }) }) : /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "q-hero-picker", ref: pickerRef, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(
+            "button",
+            {
+              type: "button",
+              className: `q-composer-cap__switch${menuOpen ? " is-open" : ""}`,
+              "data-testid": "hero-preset-dropdown",
+              "aria-haspopup": "listbox",
+              "aria-expanded": menuOpen ? "true" : "false",
+              "aria-label": `当前数字员工：${activeMeta.title}，点击切换助手`,
+              disabled: isInspectMode,
+              onClick: () => {
+                if (!isInspectMode) setMenuOpen((v) => !v);
+              },
+              children: [
+                /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { children: "切换助手" }),
+                /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "q-hero-picker__caret", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Icon, { name: "chevronDown", size: 13 }) })
+              ]
+            }
+          ),
+          menuOpen ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(
+            "div",
+            {
+              className: "q-hero-picker__menu",
+              role: "listbox",
+              "aria-label": "切换数字员工",
+              "data-testid": "hero-preset-menu",
+              children: [
+                generalPresets.map(renderMenuOption),
+                extendedPresets.length > 0 && generalPresets.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "q-hero-picker__divider", role: "separator" }) : null,
+                extendedPresets.map(renderMenuOption)
+              ]
+            }
+          ) : null
+        ] })
+      ]
+    }
+  ) : null;
   return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(import_jsx_runtime7.Fragment, { children: [
-    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "q-hero-wrap", "data-theme": hostTheme, "data-testid": "digital-employee-hero-cards", children: /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "q-hero-head", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "q-hero-greeting", "data-testid": "hero-greeting", children: greetingText }),
-      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "q-hero-sep", "aria-hidden": "true" }),
-      showSkel && (!presets || presets.length === 0) ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { style: { width: 152 }, children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Skeleton, { width: "100%", height: 34 }) }) : /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "q-hero-picker", ref: pickerRef, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(
-          "button",
-          {
-            type: "button",
-            className: `q-hero-picker__trigger${menuOpen ? " is-open" : ""}`,
-            "data-testid": "hero-preset-dropdown",
-            "aria-haspopup": "listbox",
-            "aria-expanded": menuOpen ? "true" : "false",
-            disabled: isInspectMode,
-            onClick: () => {
-              if (!isInspectMode) setMenuOpen((v) => !v);
-            },
-            children: [
-              /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Avatar, { kind: "employee", char: activeChar, seed: activeMeta.presetId, size: "sm" }),
-              /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "q-hero-picker__label", children: activeMeta.title }),
-              /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "q-hero-picker__caret", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Icon, { name: "chevronDown", size: 14 }) })
-            ]
-          }
-        ),
-        menuOpen ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(
-          "div",
-          {
-            className: "q-hero-picker__menu",
-            role: "listbox",
-            "aria-label": "切换数字员工",
-            "data-testid": "hero-preset-menu",
-            children: [
-              generalPresets.map(renderMenuOption),
-              extendedPresets.length > 0 && generalPresets.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "q-hero-picker__divider", role: "separator" }) : null,
-              extendedPresets.map(renderMenuOption)
-            ]
-          }
-        ) : null
-      ] })
-    ] }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "q-hero-wrap", "data-theme": hostTheme, "data-testid": "digital-employee-hero-cards", children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "q-hero-greeting", "data-testid": "hero-greeting", children: greetingText }) }),
+    composerCap ? capMount ? (0, import_react_dom3.createPortal)(composerCap, capMount) : composerCap : null,
     startersList ? belowMount ? (0, import_react_dom3.createPortal)(startersList, belowMount) : startersList : null
   ] });
 }
 
 // deploy/instance/plugins/dsh-web-market/src/marketStyles.js
 var MARKET_CSS = `
-/* 欢迎页问候与紧凑数字员工下拉选择器（居中克制排版，零重复专员标题） */
+/* 欢迎页左对齐问候语 + 输入框一体式数字员工顶栏（C2：保留顶部居中品牌标题，消除框外悬空重复标签） */
 .q-hero-wrap {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 8px;
+  align-items: flex-start;
   width: 100%;
   max-width: var(--dsh-composer-card-max-width, 768px);
-  margin: 2px auto 10px;
-}
-.q-hero-head {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 12px;
+  margin: 2px auto 6px;
+  box-sizing: border-box;
 }
 .q-hero-greeting {
   font-size: 22px;
@@ -7864,16 +7873,62 @@ var MARKET_CSS = `
   font-weight: 600;
   letter-spacing: -0.02em;
   color: var(--q-text-1);
-  padding: 0;
+  text-align: left;
+  padding: 0 2px;
 }
-.q-hero-sep {
-  width: 1px;
-  height: 18px;
-  background: var(--q-line-strong);
+[data-composer-card]:has(> .q-composer-cap-mount) {
+  padding-top: 0 !important;
+  gap: 10px !important;
+}
+.q-composer-cap-mount {
+  width: 100%;
   flex-shrink: 0;
 }
-@media (max-width: 520px) {
-  .q-hero-sep {
+.q-composer-cap {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 9px 14px;
+  border-radius: var(--dsw-radius-panel, var(--q-r-lg)) var(--dsw-radius-panel, var(--q-r-lg)) 0 0;
+  background: var(--q-brand-subtle);
+  border-bottom: 1px solid var(--q-line);
+  font-family: var(--q-font-sans);
+}
+.q-composer-cap__info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.q-composer-cap__title {
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--q-text-1);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.q-composer-cap__tools {
+  min-width: 0;
+  font-size: 12.5px;
+  line-height: 18px;
+  font-weight: 400;
+  color: var(--q-text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 560px) {
+  .q-composer-cap__tools {
+    display: none;
+  }
+}
+@container (max-width: 480px) {
+  .q-composer-cap__tools {
     display: none;
   }
 }
@@ -7881,61 +7936,51 @@ var MARKET_CSS = `
   position: relative;
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
 }
-.q-hero-picker__trigger {
+.q-composer-cap__switch {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  height: 34px;
-  max-width: 240px;
-  padding: 0 11px 0 6px;
-  border: 1px solid var(--q-line);
-  border-radius: 999px;
+  gap: 4px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--q-border-luminous);
+  border-radius: var(--q-r-pill);
   background: var(--q-surface-0);
-  box-shadow: var(--q-shadow-seg);
-  color: var(--q-text-1);
+  color: var(--q-brand-text);
   font-family: var(--q-font-sans);
-  font-size: 13.5px;
+  font-size: 12.5px;
+  line-height: 1;
   font-weight: 500;
+  white-space: nowrap;
   cursor: pointer;
   transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
 }
-.q-hero-picker__trigger:hover:not(:disabled),
-.q-hero-picker__trigger.is-open {
-  background: var(--q-brand-subtle);
+.q-composer-cap__switch:hover:not(:disabled),
+.q-composer-cap__switch.is-open {
   border-color: var(--q-teal-300);
-  color: var(--q-brand-text);
+  box-shadow: var(--q-shadow-seg);
+  color: var(--q-brand);
 }
-.q-hero-picker__trigger:disabled {
+.q-composer-cap__switch:disabled {
   opacity: 0.72;
   cursor: default;
-}
-.q-hero-picker__label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .q-hero-picker__caret {
   display: inline-flex;
   align-items: center;
-  color: var(--q-text-3);
-  transition: transform 140ms ease, color 120ms ease;
+  color: currentColor;
+  transition: transform 140ms ease;
 }
-.q-hero-picker__trigger:hover:not(:disabled) .q-hero-picker__caret {
-  color: var(--q-brand-text);
-}
-.q-hero-picker__trigger.is-open .q-hero-picker__caret {
+.q-composer-cap__switch.is-open .q-hero-picker__caret {
   transform: rotate(180deg);
-  color: var(--q-brand);
 }
 .q-hero-picker__menu {
   position: absolute;
   top: calc(100% + 6px);
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 60;
-  min-width: 216px;
+  right: 0;
+  z-index: 80;
+  min-width: 220px;
   max-width: 280px;
   max-height: 340px;
   overflow-y: auto;
@@ -8091,39 +8136,51 @@ var MARKET_CSS = `
   width: 100%;
 }
 .q-hero-starters-below {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
   width: 100%;
   max-width: var(--dsh-composer-card-max-width, 768px);
-  margin: 14px auto 0;
+  margin: 12px auto 0;
   box-sizing: border-box;
 }
+@media (max-width: 640px) {
+  .q-hero-starters-below {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container (max-width: 540px) {
+  .q-hero-starters-below {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 .q-hero-starter {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 8px;
-  width: fit-content;
-  max-width: 100%;
-  padding: 8px 16px;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  padding: 10px 14px;
   border: 1px solid var(--q-line);
-  border-radius: 999px;
-  background: var(--q-surface-1);
+  border-radius: var(--q-r-lg);
+  background: var(--q-surface-0);
   color: var(--q-text-1);
   font-family: var(--q-font-sans);
-  font-size: 13.5px;
+  font-size: 13px;
   line-height: 20px;
   text-align: left;
   cursor: pointer;
   box-sizing: border-box;
   transition: background-color var(--q-dur-1) var(--q-ease),
               border-color var(--q-dur-1) var(--q-ease),
+              box-shadow var(--q-dur-1) var(--q-ease),
               color var(--q-dur-1) var(--q-ease);
 }
 .q-hero-starter:hover {
-  background: var(--q-surface-2);
-  border-color: var(--q-line-strong);
+  background: var(--q-surface-1);
+  border-color: var(--q-border-luminous);
+  box-shadow: var(--q-shadow-seg);
 }
 .q-hero-starter__text {
   min-width: 0;
@@ -8378,7 +8435,7 @@ var MARKET_CSS = `
   white-space: nowrap;
 }
 
-/* 输入框正上方对齐能力与引用条带（空白页居中无边框轻标签，挂载引用时左对齐） */
+/* 输入框正上方按需附加引用与扩展能力条带（仅挂载资料库引用或临时技能/连接器时展示） */
 .q-cite-strip {
   display: flex;
   align-items: center;
@@ -8393,9 +8450,6 @@ var MARKET_CSS = `
   background: transparent;
   font-family: var(--q-font-sans);
 }
-.q-cite-strip--centered {
-  justify-content: center;
-}
 .q-cite-strip__label {
   display: inline-flex;
   align-items: center;
@@ -8406,21 +8460,6 @@ var MARKET_CSS = `
   color: var(--q-text-3);
   white-space: nowrap;
   user-select: none;
-}
-.q-cite-strip__preset-row {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  min-width: 0;
-}
-.q-cite-strip__sep {
-  width: 1px;
-  height: 14px;
-  background: var(--q-line-strong);
-  margin: 0 2px;
-  flex-shrink: 0;
 }
 .q-cite-strip__items {
   display: flex;
@@ -8452,21 +8491,6 @@ var MARKET_CSS = `
   background: var(--q-brand-subtle);
   color: var(--q-brand-text);
   border-color: var(--q-line-strong);
-}
-.q-cite-chip[data-kind="preset-tool"],
-.q-cite-chip[data-kind="preset-more"] {
-  height: 22px;
-  padding: 0 10px;
-  background: var(--q-surface-2);
-  border: 1px solid transparent;
-  color: var(--q-text-3);
-  font-size: 11.5px;
-  font-weight: 500;
-  letter-spacing: 0.01em;
-}
-.q-cite-chip[data-kind="preset-more"] {
-  color: var(--q-text-3);
-  cursor: default;
 }
 .q-cite-chip__text {
   min-width: 0;
@@ -9009,13 +9033,6 @@ var MARKET_CSS = `
 .q-mode-trigger.is-open .q-mode-trigger__chev {
   transform: rotate(-90deg);
 }
-.q-equip-divider {
-  width: 1px;
-  height: 16px;
-  background: var(--q-line-strong);
-  margin: 0 3px 0 1px;
-  flex-shrink: 0;
-}
 .q-scene-pill {
   display: inline-flex;
   align-items: center;
@@ -9534,7 +9551,7 @@ var MARKET_CSS = `
   background: var(--q-surface-1);
 }
 `;
-var MARKET_CSS_VER = "7";
+var MARKET_CSS_VER = "8";
 function ensureMarketStyles() {
   if (typeof document === "undefined") return;
   let el = document.getElementById("dsh-web-market-css");

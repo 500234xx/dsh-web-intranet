@@ -3,7 +3,6 @@ import { createPortal } from 'react-dom';
 import {
   Avatar,
   Icon,
-  QinghengRoot,
   Skeleton,
   expectedUrlUser,
   fillComposerInput,
@@ -14,7 +13,7 @@ import {
   useDelayedLoading,
   useHostTheme,
 } from '@dsh-web/ui';
-import { DEFAULT_PRESETS, PBASE, resolveEmployeeChar } from '../defaults.js';
+import { DEFAULT_PRESETS, PBASE, resolveEmployeeChar, resolvePresetToolBadges } from '../defaults.js';
 import { resolvePresetTierRank, useRuntimeRoster } from '../runtimeBus.js';
 import { ensureBlankSessionWithPreset } from '../session/startPresetSession.js';
 
@@ -74,11 +73,12 @@ function resolveHeroSessionTarget(sessions, sessionId) {
 }
 
 export function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
-  const { presets, loading } = useRuntimeRoster();
+  const { presets, skills, mcps, workbenchPluginIds, loading } = useRuntimeRoster();
   const hostTheme = useHostTheme();
   const showSkel = useDelayedLoading(loading, 300);
   const displayName = useDisplayName();
   const [heroTarget, setHeroTarget] = useState(() => resolveHeroSessionTarget(sessions, sessionId));
+  const [capMount, setCapMount] = useState(null);
   const [belowMount, setBelowMount] = useState(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const pickerRef = useRef(null);
@@ -120,54 +120,81 @@ export function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
 
   useEffect(() => {
     if (typeof document === 'undefined' || !heroTarget.isBlank) {
+      setCapMount(null);
       setBelowMount(null);
       return undefined;
     }
-    let mountNode = null;
-    const ensureMount = () => {
+    let capNode = null;
+    let belowNode = null;
+    const ensureMounts = () => {
       const card = document.querySelector('[data-composer-card]');
       const seat = document.querySelector('[data-composer-seat]');
-      const hostParent = (card && card.parentElement) || seat;
-      if (!hostParent) return false;
-      let existing = hostParent.querySelector(':scope > .q-hero-starters-mount');
-      if (!existing) {
-        existing = document.createElement('div');
-        existing.className = 'q-hero-starters-mount';
-        if (card && card.parentElement) {
-          const dock = card.parentElement.querySelector(':scope > [data-composer-dock]');
-          (dock || card).insertAdjacentElement('afterend', existing);
-        } else if (seat) {
-          seat.appendChild(existing);
+      if (card) {
+        let existingCap = card.querySelector(':scope > .q-composer-cap-mount');
+        if (!existingCap) {
+          existingCap = document.createElement('div');
+          existingCap.className = 'q-composer-cap-mount';
+          card.insertBefore(existingCap, card.firstChild);
+        } else if (card.firstElementChild !== existingCap) {
+          card.insertBefore(existingCap, card.firstChild);
         }
+        capNode = existingCap;
+        setCapMount((prev) => (prev === existingCap ? prev : existingCap));
       }
-      mountNode = existing;
-      setBelowMount((prev) => (prev === existing ? prev : existing));
-      return true;
+      const hostParent = (card && card.parentElement) || seat;
+      if (hostParent) {
+        let existingBelow = hostParent.querySelector(':scope > .q-hero-starters-mount');
+        if (!existingBelow) {
+          existingBelow = document.createElement('div');
+          existingBelow.className = 'q-hero-starters-mount';
+          if (card && card.parentElement) {
+            const dock = card.parentElement.querySelector(':scope > [data-composer-dock]');
+            (dock || card).insertAdjacentElement('afterend', existingBelow);
+          } else if (seat) {
+            seat.appendChild(existingBelow);
+          }
+        }
+        belowNode = existingBelow;
+        setBelowMount((prev) => (prev === existingBelow ? prev : existingBelow));
+      }
+      return Boolean(capNode || belowNode);
     };
-    ensureMount();
+    ensureMounts();
     let obs = null;
     if (typeof MutationObserver !== 'undefined' && document.body) {
       obs = new MutationObserver(() => {
-        if (!mountNode || !mountNode.isConnected) {
-          ensureMount();
+        const card = document.querySelector('[data-composer-card]');
+        if (
+          !belowNode ||
+          !belowNode.isConnected ||
+          (card && (!capNode || !capNode.isConnected || card.firstElementChild !== capNode))
+        ) {
+          ensureMounts();
         }
       });
       obs.observe(document.body, { childList: true, subtree: true });
     }
     return () => {
       if (obs) obs.disconnect();
-      if (mountNode && mountNode.parentNode) {
-        mountNode.parentNode.removeChild(mountNode);
+      if (capNode && capNode.parentNode) {
+        capNode.parentNode.removeChild(capNode);
       }
+      if (belowNode && belowNode.parentNode) {
+        belowNode.parentNode.removeChild(belowNode);
+      }
+      setCapMount(null);
       setBelowMount(null);
     };
   }, [heroTarget.isBlank]);
 
   useEffect(() => {
+    if (capMount) {
+      capMount.setAttribute('data-theme', hostTheme);
+    }
     if (belowMount) {
       belowMount.setAttribute('data-theme', hostTheme);
     }
-  }, [belowMount, hostTheme]);
+  }, [capMount, belowMount, hostTheme]);
 
   const activePresetId = heroTarget.activePresetId;
   const matchedActiveMeta = presets.find((p) => p.presetId === activePresetId);
@@ -219,6 +246,12 @@ export function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
   }, [presets]);
 
   const activeChar = resolveEmployeeChar(activeMeta);
+  const presetToolBadges = useMemo(
+    () => resolvePresetToolBadges(activeMeta, { skills, mcps, workbenchPluginIds }),
+    [activeMeta, skills, mcps, workbenchPluginIds],
+  );
+  const visiblePresetTools = presetToolBadges.slice(0, 4);
+  const overflowPresetTools = presetToolBadges.slice(4);
 
   const startersList =
     heroTarget.isBlank && activeStarters.length > 0 ? (
@@ -265,58 +298,79 @@ export function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
     );
   };
 
+  const composerCap = heroTarget.isBlank ? (
+    <div
+      className="q-composer-cap"
+      data-testid="composer-integrated-header"
+      onMouseDown={(e) => e.stopPropagation()}
+    >
+      <div className="q-composer-cap__info">
+        <Avatar kind="employee" char={activeChar} seed={activeMeta.presetId} size="sm" />
+        <span className="q-composer-cap__title">{activeMeta.title}</span>
+        {presetToolBadges.length > 0 ? (
+          <span
+            className="q-composer-cap__tools"
+            data-testid="composer-preset-tools"
+            data-preset-id={activeMeta.presetId}
+            title={`已装配能力：${presetToolBadges.join('、')}`}
+          >
+            · {visiblePresetTools.join(' · ')}
+            {overflowPresetTools.length > 0 ? ` +${overflowPresetTools.length}` : ''}
+          </span>
+        ) : null}
+      </div>
+
+      {showSkel && (!presets || presets.length === 0) ? (
+        <div style={{ width: 88, flexShrink: 0 }}>
+          <Skeleton width="100%" height={26} />
+        </div>
+      ) : (
+        <div className="q-hero-picker" ref={pickerRef}>
+          <button
+            type="button"
+            className={`q-composer-cap__switch${menuOpen ? ' is-open' : ''}`}
+            data-testid="hero-preset-dropdown"
+            aria-haspopup="listbox"
+            aria-expanded={menuOpen ? 'true' : 'false'}
+            aria-label={`当前数字员工：${activeMeta.title}，点击切换助手`}
+            disabled={isInspectMode}
+            onClick={() => {
+              if (!isInspectMode) setMenuOpen((v) => !v);
+            }}
+          >
+            <span>切换助手</span>
+            <span className="q-hero-picker__caret" aria-hidden="true">
+              <Icon name="chevronDown" size={13} />
+            </span>
+          </button>
+
+          {menuOpen ? (
+            <div
+              className="q-hero-picker__menu"
+              role="listbox"
+              aria-label="切换数字员工"
+              data-testid="hero-preset-menu"
+            >
+              {generalPresets.map(renderMenuOption)}
+              {extendedPresets.length > 0 && generalPresets.length > 0 ? (
+                <div className="q-hero-picker__divider" role="separator" />
+              ) : null}
+              {extendedPresets.map(renderMenuOption)}
+            </div>
+          ) : null}
+        </div>
+      )}
+    </div>
+  ) : null;
+
   return (
     <>
       <div className="q-hero-wrap" data-theme={hostTheme} data-testid="digital-employee-hero-cards">
-        <div className="q-hero-head">
-          <div className="q-hero-greeting" data-testid="hero-greeting">
-            {greetingText}
-          </div>
-
-          <span className="q-hero-sep" aria-hidden="true" />
-
-          {showSkel && (!presets || presets.length === 0) ? (
-            <div style={{ width: 152 }}>
-              <Skeleton width="100%" height={34} />
-            </div>
-          ) : (
-            <div className="q-hero-picker" ref={pickerRef}>
-              <button
-                type="button"
-                className={`q-hero-picker__trigger${menuOpen ? ' is-open' : ''}`}
-                data-testid="hero-preset-dropdown"
-                aria-haspopup="listbox"
-                aria-expanded={menuOpen ? 'true' : 'false'}
-                disabled={isInspectMode}
-                onClick={() => {
-                  if (!isInspectMode) setMenuOpen((v) => !v);
-                }}
-              >
-                <Avatar kind="employee" char={activeChar} seed={activeMeta.presetId} size="sm" />
-                <span className="q-hero-picker__label">{activeMeta.title}</span>
-                <span className="q-hero-picker__caret" aria-hidden="true">
-                  <Icon name="chevronDown" size={14} />
-                </span>
-              </button>
-
-              {menuOpen ? (
-                <div
-                  className="q-hero-picker__menu"
-                  role="listbox"
-                  aria-label="切换数字员工"
-                  data-testid="hero-preset-menu"
-                >
-                  {generalPresets.map(renderMenuOption)}
-                  {extendedPresets.length > 0 && generalPresets.length > 0 ? (
-                    <div className="q-hero-picker__divider" role="separator" />
-                  ) : null}
-                  {extendedPresets.map(renderMenuOption)}
-                </div>
-              ) : null}
-            </div>
-          )}
+        <div className="q-hero-greeting" data-testid="hero-greeting">
+          {greetingText}
         </div>
       </div>
+      {composerCap ? (capMount ? createPortal(composerCap, capMount) : composerCap) : null}
       {startersList ? (belowMount ? createPortal(startersList, belowMount) : startersList) : null}
     </>
   );

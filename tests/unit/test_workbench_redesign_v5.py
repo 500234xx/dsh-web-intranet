@@ -212,11 +212,15 @@ console.log('SORT_OK');
     cmd_src = (REPO_ROOT / "deploy/instance/plugins/dsh-web-nav/src/CommandPalette.jsx").read_text("utf-8")
     cleanup_css = (REPO_ROOT / "deploy/instance/plugins/dsh-web-nav/src/hostCleanupCss.js").read_text("utf-8")
 
+    market_styles = (REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/marketStyles.js").read_text("utf-8")
     assert "hero-preset-dropdown" in hero_src
-    assert "q-hero-sep" in hero_src
+    assert "composer-integrated-header" in hero_src and "切换助手" in hero_src
+    assert "q-hero-sep" not in hero_src and "q-hero-sep" not in market_styles
+    assert "grid-template-columns: repeat(2, minmax(0, 1fr))" in market_styles
+    assert "q-equip-divider" not in market_styles
     cite_src = (REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/composer/ComposerCitationStrip.jsx").read_text("utf-8")
-    assert '"q-cite-strip__preset"' not in cite_src and "activePresetMeta.title" not in cite_src, "输入框上方能力条不得重复渲染当前数字员工标题"
-    assert "q-cite-strip--centered" in cite_src
+    assert "composer-preset-tools" not in cite_src and "activePresetMeta.title" not in cite_src, "输入框上方能力条不得悬空渲染数字员工标题或重复工具灰签"
+    assert "if (extraCount === 0) return null;" in cite_src
     assert "new-session-employee-picker" in picker_src
     assert "new-session-employee-picker" in market_bundle
     assert "transcriptView" in nav_src and "'compact'" in nav_src and "dsh:pref:transcript-view-compact-v1" in nav_src
