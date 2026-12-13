@@ -7500,10 +7500,11 @@ function ComposerCitationStrip({ sessionId, sessions }) {
   const maxInlinePresetTools = 4;
   const visiblePresetTools = presetToolBadges.slice(0, maxInlinePresetTools);
   const overflowPresetTools = presetToolBadges.slice(maxInlinePresetTools);
+  const isPresetOnlyCentered = showPresetSummary && extraCount === 0;
   return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
     "div",
     {
-      className: "q-cite-strip",
+      className: `q-cite-strip${isPresetOnlyCentered ? " q-cite-strip--centered" : ""}`,
       "data-testid": "composer-citation-strip",
       role: "region",
       "aria-label": "当前数字员工工具与会话附加能力",
@@ -7515,10 +7516,6 @@ function ComposerCitationStrip({ sessionId, sessions }) {
             "data-testid": "composer-preset-tools",
             "data-preset-id": activePresetMeta.presetId,
             children: [
-              /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("span", { className: "q-cite-strip__preset", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: "layers", size: 12 }),
-                /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { children: activePresetMeta.title })
-              ] }),
               visiblePresetTools.map((label) => /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(CitePill, { kind: "preset-tool", children: label }, `preset-tool-${label}`)),
               overflowPresetTools.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
                 CitePill,
@@ -7801,7 +7798,8 @@ function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
   return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(import_jsx_runtime7.Fragment, { children: [
     /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "q-hero-wrap", "data-theme": hostTheme, "data-testid": "digital-employee-hero-cards", children: /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "q-hero-head", children: [
       /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "q-hero-greeting", "data-testid": "hero-greeting", children: greetingText }),
-      showSkel && (!presets || presets.length === 0) ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { style: { width: 176 }, children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Skeleton, { width: "100%", height: 36 }) }) : /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "q-hero-picker", ref: pickerRef, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "q-hero-sep", "aria-hidden": "true" }),
+      showSkel && (!presets || presets.length === 0) ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { style: { width: 152 }, children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Skeleton, { width: "100%", height: 34 }) }) : /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "q-hero-picker", ref: pickerRef, children: [
         /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(
           "button",
           {
@@ -7843,29 +7841,41 @@ function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
 
 // deploy/instance/plugins/dsh-web-market/src/marketStyles.js
 var MARKET_CSS = `
-/* 欢迎页问候与紧凑数字员工下拉选择器（仅保留单字头像与名称，零冗长解释） */
+/* 欢迎页问候与紧凑数字员工下拉选择器（居中克制排版，零重复专员标题） */
 .q-hero-wrap {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  align-items: center;
+  gap: 8px;
   width: 100%;
-  max-width: var(--dsh-composer-card-max-width, 820px);
-  margin: 0 auto 12px;
+  max-width: var(--dsh-composer-card-max-width, 768px);
+  margin: 2px auto 10px;
 }
 .q-hero-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: center;
   flex-wrap: wrap;
   gap: 12px;
 }
 .q-hero-greeting {
-  font-size: 20px;
-  line-height: 28px;
+  font-size: 22px;
+  line-height: 30px;
   font-weight: 600;
-  letter-spacing: -0.015em;
+  letter-spacing: -0.02em;
   color: var(--q-text-1);
   padding: 0;
+}
+.q-hero-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--q-line-strong);
+  flex-shrink: 0;
+}
+@media (max-width: 520px) {
+  .q-hero-sep {
+    display: none;
+  }
 }
 .q-hero-picker {
   position: relative;
@@ -7875,24 +7885,26 @@ var MARKET_CSS = `
 .q-hero-picker__trigger {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  height: 36px;
-  max-width: 260px;
-  padding: 0 12px 0 8px;
+  gap: 7px;
+  height: 34px;
+  max-width: 240px;
+  padding: 0 11px 0 6px;
   border: 1px solid var(--q-line);
   border-radius: 999px;
   background: var(--q-surface-0);
+  box-shadow: var(--q-shadow-seg);
   color: var(--q-text-1);
   font-family: var(--q-font-sans);
   font-size: 13.5px;
   font-weight: 500;
   cursor: pointer;
-  transition: background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
 }
 .q-hero-picker__trigger:hover:not(:disabled),
 .q-hero-picker__trigger.is-open {
-  background: var(--q-surface-1);
+  background: var(--q-brand-subtle);
   border-color: var(--q-teal-300);
+  color: var(--q-brand-text);
 }
 .q-hero-picker__trigger:disabled {
   opacity: 0.72;
@@ -7908,7 +7920,10 @@ var MARKET_CSS = `
   display: inline-flex;
   align-items: center;
   color: var(--q-text-3);
-  transition: transform 140ms ease;
+  transition: transform 140ms ease, color 120ms ease;
+}
+.q-hero-picker__trigger:hover:not(:disabled) .q-hero-picker__caret {
+  color: var(--q-brand-text);
 }
 .q-hero-picker__trigger.is-open .q-hero-picker__caret {
   transform: rotate(180deg);
@@ -7917,7 +7932,8 @@ var MARKET_CSS = `
 .q-hero-picker__menu {
   position: absolute;
   top: calc(100% + 6px);
-  right: 0;
+  left: 50%;
+  transform: translateX(-50%);
   z-index: 60;
   min-width: 216px;
   max-width: 280px;
@@ -8362,20 +8378,23 @@ var MARKET_CSS = `
   white-space: nowrap;
 }
 
-/* 输入框正上方居中对齐胶囊条带（无底框轻胶囊） */
+/* 输入框正上方对齐能力与引用条带（空白页居中无边框轻标签，挂载引用时左对齐） */
 .q-cite-strip {
   display: flex;
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
   width: 100%;
-  max-width: 768px;
+  max-width: var(--dsh-composer-card-max-width, 768px);
   box-sizing: border-box;
-  margin: 0 auto 6px;
-  padding: 2px 4px;
+  margin: 0 auto 10px;
+  padding: 0 4px;
   border: 0;
   background: transparent;
   font-family: var(--q-font-sans);
+}
+.q-cite-strip--centered {
+  justify-content: center;
 }
 .q-cite-strip__label {
   display: inline-flex;
@@ -8391,20 +8410,10 @@ var MARKET_CSS = `
 .q-cite-strip__preset-row {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   flex-wrap: wrap;
-  gap: 5px;
+  gap: 6px;
   min-width: 0;
-}
-.q-cite-strip__preset {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: var(--q-fs-caption);
-  line-height: 20px;
-  font-weight: 600;
-  color: var(--q-text-2);
-  white-space: nowrap;
-  user-select: none;
 }
 .q-cite-strip__sep {
   width: 1px;
@@ -8447,11 +8456,13 @@ var MARKET_CSS = `
 .q-cite-chip[data-kind="preset-tool"],
 .q-cite-chip[data-kind="preset-more"] {
   height: 22px;
-  padding: 0 8px;
+  padding: 0 10px;
   background: var(--q-surface-2);
-  border-color: var(--q-line);
-  color: var(--q-text-2);
+  border: 1px solid transparent;
+  color: var(--q-text-3);
+  font-size: 11.5px;
   font-weight: 500;
+  letter-spacing: 0.01em;
 }
 .q-cite-chip[data-kind="preset-more"] {
   color: var(--q-text-3);

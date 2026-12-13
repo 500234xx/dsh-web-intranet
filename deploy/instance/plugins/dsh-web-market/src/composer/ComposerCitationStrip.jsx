@@ -193,9 +193,11 @@ export function ComposerCitationStrip({ sessionId, sessions }) {
   const visiblePresetTools = presetToolBadges.slice(0, maxInlinePresetTools);
   const overflowPresetTools = presetToolBadges.slice(maxInlinePresetTools);
 
+  const isPresetOnlyCentered = showPresetSummary && extraCount === 0;
+
   return (
     <div
-      className="q-cite-strip"
+      className={`q-cite-strip${isPresetOnlyCentered ? ' q-cite-strip--centered' : ''}`}
       data-testid="composer-citation-strip"
       role="region"
       aria-label="当前数字员工工具与会话附加能力"
@@ -206,10 +208,6 @@ export function ComposerCitationStrip({ sessionId, sessions }) {
           data-testid="composer-preset-tools"
           data-preset-id={activePresetMeta.presetId}
         >
-          <span className="q-cite-strip__preset">
-            <Icon name="layers" size={12} />
-            <span>{activePresetMeta.title}</span>
-          </span>
           {visiblePresetTools.map((label) => (
             <CitePill key={`preset-tool-${label}`} kind="preset-tool">
               {label}

@@ -273,9 +273,11 @@ export function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
             {greetingText}
           </div>
 
+          <span className="q-hero-sep" aria-hidden="true" />
+
           {showSkel && (!presets || presets.length === 0) ? (
-            <div style={{ width: 176 }}>
-              <Skeleton width="100%" height={36} />
+            <div style={{ width: 152 }}>
+              <Skeleton width="100%" height={34} />
             </div>
           ) : (
             <div className="q-hero-picker" ref={pickerRef}>
