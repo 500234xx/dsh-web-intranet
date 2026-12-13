@@ -9,8 +9,9 @@
 <link rel="stylesheet" href="/services/platform/ops-assets/qingheng.css?v=20261207e">
 <style>
   * { box-sizing: border-box; }
-  html, body { margin: 0; padding: 0; }
-  body {
+  html { margin: 0; padding: 0; min-height: 100%; }
+  body.q-root {
+    margin: 0;
     min-height: 100vh;
     font: 14px/1.6 var(--q-font-sans);
     background-color: var(--q-surface-2);
@@ -641,7 +642,7 @@
   }
 
   @media (max-width: 640px) {
-    body { padding: 16px 12px 24px; }
+    body.q-root { padding: 16px 12px 24px; }
     .sp-console { padding: 18px 16px 16px; }
     .sp-head { flex-direction: column; align-items: flex-start; gap: 10px; }
     .sp-telemetry { width: 100%; justify-content: space-between; }
