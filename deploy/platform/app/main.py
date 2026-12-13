@@ -347,6 +347,37 @@ async def _security_headers_and_csrf_guard(request: Request, call_next):
             denied.headers["X-Content-Type-Options"] = "nosniff"
             denied.headers["X-Frame-Options"] = "SAMEORIGIN"
             return denied
+    auth_hdr = (request.headers.get("authorization") or "").strip()
+    if auth_hdr.lower().startswith("token "):
+        req_path = request.url.path or ""
+        if SERVICE_PATH and req_path.startswith(SERVICE_PATH):
+            req_path = req_path[len(SERVICE_PATH) :] or "/"
+        skip_hub_pre = (
+            req_path.startswith("/api/idp/")
+            or req_path.startswith("/api/internal/")
+            or req_path in ("/healthz", "/metrics", "/login", "/logout", "/oauth_callback")
+        )
+        tok_parts = auth_hdr.split(None, 1)
+        raw_tok = tok_parts[1].strip() if len(tok_parts) == 2 else ""
+        if (
+            not skip_hub_pre
+            and raw_tok
+            and not (SERVICE_TOKEN and hmac.compare_digest(raw_tok, SERVICE_TOKEN))
+        ):
+            tok_sha = hashlib.sha256(raw_tok.encode("utf-8")).hexdigest()
+            now_mono = time.monotonic()
+            cached = None
+            if _user_for_token is _DEFAULT_USER_FOR_TOKEN:
+                with _USER_CACHE_LOCK:
+                    cached = _TOKEN_USER_CACHE.get(tok_sha)
+            if cached is not None and cached[1] > now_mono:
+                resolved_user = cached[0]
+            else:
+                # 严禁在 asyncio 事件循环线程同步调用 Hub GET /hub/api/user：
+                # Hub 在 refresh_user 时会回查本进程 /api/idp/user_groups/{user}，
+                # 同步阻塞事件循环会导致 8s 自死锁并锁死 /healthz 与登录准入。
+                resolved_user = await asyncio.to_thread(_user_for_token, raw_tok)
+            request.state._dsh_resolved_token = (tok_sha, resolved_user)
     resp = await call_next(request)
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
     resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
@@ -679,6 +710,23 @@ def _user_for_token(token: str) -> str | None:
     return resolved
 
 
+_DEFAULT_USER_FOR_TOKEN = _user_for_token
+
+
+def _resolve_request_token_user(request: Request | None, token: str) -> str | None:
+    """优先复用中间件已在线程池预解析的实例令牌属主（含无效令牌负结果），彻底杜绝事件循环重复回查 Hub。"""
+    clean_tok = str(token or "").strip()
+    if not clean_tok:
+        return None
+    if request is not None:
+        pre = getattr(request.state, "_dsh_resolved_token", None)
+        if isinstance(pre, tuple) and len(pre) == 2:
+            tok_sha = hashlib.sha256(clean_tok.encode("utf-8")).hexdigest()
+            if pre[0] == tok_sha:
+                return pre[1]
+    return _user_for_token(clean_tok)
+
+
 def _browser_user(request: Request) -> str | None:
     raw = request.cookies.get(SESSION_COOKIE)
     if not raw:
@@ -743,7 +791,7 @@ def whoami(request: Request):
     auth = request.headers.get("authorization", "")
     if auth.lower().startswith("token "):
         # 实例侧：令牌属主就是用户名，头部/参数里报谁都不算数
-        name = _user_for_token(auth.split(None, 1)[1])
+        name = _resolve_request_token_user(request, auth.split(None, 1)[1])
         if not name:
             return JSONResponse({"error": "invalid token"}, status_code=401)
         if _is_instance_account_disabled(name):
@@ -1011,7 +1059,7 @@ async def mcp(request: Request):
     if len(parts) != 2 or not parts[1].strip():
         return JSONResponse({"error": "invalid token"}, status_code=401)
     def _auth_mcp_caller(tok_str: str) -> tuple[str | None, JSONResponse | None]:
-        uname = _user_for_token(tok_str)
+        uname = _resolve_request_token_user(request, tok_str)
         if not uname or _is_instance_account_disabled(uname):
             return None, JSONResponse({"error": "invalid token"}, status_code=401)
         if not access_store.is_platform_access_allowed(uname):
@@ -1109,7 +1157,7 @@ def _identify(request: Request):
     """
     auth = request.headers.get("authorization", "")
     if auth.lower().startswith("token "):
-        name = _user_for_token(auth.split(None, 1)[1])
+        name = _resolve_request_token_user(request, auth.split(None, 1)[1])
         if (
             not name
             or _is_instance_account_disabled(name)
@@ -2546,20 +2594,30 @@ async def api_instance_schedule_state(request: Request):
     auth = request.headers.get("authorization", "")
     if not auth.lower().startswith("token "):
         return JSONResponse({"error": "instance token required"}, status_code=401)
-    name = _user_for_token(auth.split(None, 1)[1])
-    if not name:
+    parts = auth.split(None, 1)
+    raw_tok = parts[1].strip() if len(parts) == 2 else ""
+    if not raw_tok:
         return JSONResponse({"error": "invalid token"}, status_code=401)
-    if _is_instance_account_disabled(name):
-        return JSONResponse({"error": "account disabled"}, status_code=401)
-    if not access_store.is_platform_access_allowed(name):
-        return JSONResponse({"error": "forbidden"}, status_code=403)
     try:
         body = await request.json()
     except Exception:
         return JSONResponse({"error": "bad json"}, status_code=400)
     if not isinstance(body, dict):
         return JSONResponse({"error": "bad json"}, status_code=400)
-    state = schedule_wake_store.upsert_instance_state(name, body)
+
+    def _auth_and_upsert() -> tuple[dict | None, JSONResponse | None]:
+        name = _resolve_request_token_user(request, raw_tok)
+        if not name:
+            return None, JSONResponse({"error": "invalid token"}, status_code=401)
+        if _is_instance_account_disabled(name):
+            return None, JSONResponse({"error": "account disabled"}, status_code=401)
+        if not access_store.is_platform_access_allowed(name):
+            return None, JSONResponse({"error": "forbidden"}, status_code=403)
+        return schedule_wake_store.upsert_instance_state(name, body), None
+
+    state, err_resp = await asyncio.to_thread(_auth_and_upsert)
+    if err_resp is not None:
+        return err_resp
     return {"ok": True, "state": state}
 
 
@@ -2726,38 +2784,44 @@ async def ops_set_keep_alive(username: str, request: Request):
         return JSONResponse({"error": "keep_alive (bool) required"}, status_code=400)
     keep_alive = bool(body.get("keep_alive"))
 
-    directory = _users_directory()
-    from app.foundation import directory_snapshot
+    def _apply_keep_alive() -> tuple[dict | None, JSONResponse | None]:
+        directory = _users_directory()
+        from app.foundation import directory_snapshot
 
-    snap_map = {
-        u["username"]: bool(u.get("enabled", True))
-        for u in (directory_snapshot(engine).get("users") or [])
-        if u.get("username")
-    }
-    currently_listed = keep_alive_store.is_keep_alive(target)
-    known_user = (
-        currently_listed
-        or (directory is not None and target in directory)
-        or (target in snap_map)
-        or (_hub_user(target) is not None)
-    )
-    if not known_user:
-        return JSONResponse({"error": f"no such user: {target}"}, status_code=404)
+        snap_map = {
+            u["username"]: bool(u.get("enabled", True))
+            for u in (directory_snapshot(engine).get("users") or [])
+            if u.get("username")
+        }
+        currently_listed = keep_alive_store.is_keep_alive(target)
+        known_user = (
+            currently_listed
+            or (directory is not None and target in directory)
+            or (target in snap_map)
+            or (_hub_user(target) is not None)
+        )
+        if not known_user:
+            return None, JSONResponse({"error": f"no such user: {target}"}, status_code=404)
 
-    if keep_alive:
-        if (
-            _is_instance_account_disabled(target)
-            or (directory is not None and target in directory and not directory[target])
-            or (target in snap_map and not snap_map[target])
-        ):
-            return JSONResponse({"error": f"user disabled: {target}"}, status_code=409)
-        if not access_store.is_platform_access_allowed(target):
-            return JSONResponse(
-                {"error": f"账号 {target} 当前未开通平台准入权限，请先纳入准入范围后再开启常驻保活", "code": "not_authorized"},
-                status_code=403,
-            )
+        if keep_alive:
+            if (
+                _is_instance_account_disabled(target)
+                or (directory is not None and target in directory and not directory[target])
+                or (target in snap_map and not snap_map[target])
+            ):
+                return None, JSONResponse({"error": f"user disabled: {target}"}, status_code=409)
+            if not access_store.is_platform_access_allowed(target):
+                return None, JSONResponse(
+                    {"error": f"账号 {target} 当前未开通平台准入权限，请先纳入准入范围后再开启常驻保活", "code": "not_authorized"},
+                    status_code=403,
+                )
 
-    updated = keep_alive_store.set_user(actor, target, keep_alive)
+        updated = keep_alive_store.set_user(actor, target, keep_alive)
+        return updated, None
+
+    updated, ka_err = await asyncio.to_thread(_apply_keep_alive)
+    if ka_err is not None:
+        return ka_err
     audit_store.record(
         actor,
         "instance_keep_alive_update",
@@ -6363,42 +6427,49 @@ async def ops_set_user_status(username: str, request: Request):
         return JSONResponse({"error": "enabled (bool) required"}, status_code=400)
     enabled = bool(body.get("enabled"))
     reason = str(body.get("reason") or "").strip()[:200]
-    if not enabled and (target == actor or _is_admin(target)):
-        return JSONResponse({"error": "不能停用平台管理员账号，请先移除其管理员角色"}, status_code=400)
+    def _apply_user_status() -> tuple[tuple[list[str], list[str]] | None, JSONResponse | None]:
+        if not enabled and (target == actor or _is_admin(target)):
+            return None, JSONResponse({"error": "不能停用平台管理员账号，请先移除其管理员角色"}, status_code=400)
 
-    directory = _users_directory()
-    from app.foundation import directory_snapshot
+        directory = _users_directory()
+        from app.foundation import directory_snapshot
 
-    snap_users = {u["username"] for u in (directory_snapshot(engine).get("users") or []) if u.get("username")}
-    if (directory is not None and target not in directory) and target not in snap_users:
-        return JSONResponse({"error": f"未找到成员账号: {target}"}, status_code=404)
+        snap_users = {u["username"] for u in (directory_snapshot(engine).get("users") or []) if u.get("username")}
+        if (directory is not None and target not in directory) and target not in snap_users:
+            return None, JSONResponse({"error": f"未找到成员账号: {target}"}, status_code=404)
 
-    user_status_store.set_disabled(target, not enabled, actor=actor, reason=reason)
-    evict_user_caches(target)
-    q_user = urllib.parse.quote(target, safe="")
-    stopped_servers: list[str] = []
-    warnings: list[str] = []
-    if not enabled:
-        kick_res = stop_and_kick_hub_user(
-            target,
-            service_token=SERVICE_TOKEN,
-            hub_api_url=HUB_API,
-            hub_user_fn=_hub_user,
-            hub_delete_fn=_hub_delete,
-        )
-        stopped_servers = kick_res["stopped_servers"]
-        warnings.extend(kick_res["warnings"])
-    else:
-        try:
-            pr = _hub_post(f"/users/{q_user}")
-            if pr.status_code not in (200, 201, 202, 409):
-                msg = f"在 Hub 恢复建档用户 {target} 失败（HTTP {pr.status_code}）"
+        user_status_store.set_disabled(target, not enabled, actor=actor, reason=reason)
+        evict_user_caches(target)
+        q_user = urllib.parse.quote(target, safe="")
+        stopped_list: list[str] = []
+        warn_list: list[str] = []
+        if not enabled:
+            kick_res = stop_and_kick_hub_user(
+                target,
+                service_token=SERVICE_TOKEN,
+                hub_api_url=HUB_API,
+                hub_user_fn=_hub_user,
+                hub_delete_fn=_hub_delete,
+            )
+            stopped_list = kick_res["stopped_servers"]
+            warn_list.extend(kick_res["warnings"])
+        else:
+            try:
+                pr = _hub_post(f"/users/{q_user}")
+                if pr.status_code not in (200, 201, 202, 409):
+                    msg = f"在 Hub 恢复建档用户 {target} 失败（HTTP {pr.status_code}）"
+                    logger.warning(msg)
+                    warn_list.append(msg)
+            except httpx.HTTPError as exc:
+                msg = f"在 Hub 恢复建档用户 {target} 通信失败：{exc}"
                 logger.warning(msg)
-                warnings.append(msg)
-        except httpx.HTTPError as exc:
-            msg = f"在 Hub 恢复建档用户 {target} 通信失败：{exc}"
-            logger.warning(msg)
-            warnings.append(msg)
+                warn_list.append(msg)
+        return (stopped_list, warn_list), None
+
+    status_res, status_err = await asyncio.to_thread(_apply_user_status)
+    if status_err is not None:
+        return status_err
+    stopped_servers, warnings = status_res
 
     audit_store.record(
         actor,

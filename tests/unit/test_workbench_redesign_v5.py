@@ -526,3 +526,115 @@ def test_sidebar_session_folding_3_visible_and_expand_toggle_contracts():
     assert "resolveActiveSessionId" in grouped_src
     assert ".dsh-emp-group-more" in styles_src
     assert ".dsh-emp-group-more__dots" in styles_src
+
+
+def test_platform_instance_token_middleware_offloads_hub_lookup_no_event_loop_deadlock(
+    tmp_path: Path, monkeypatch
+):
+    """回归测试：异步路由（如 POST /api/instance/schedule-state）携带实例令牌回查 Hub 时，
+    必须通过 asyncio.to_thread 卸载出事件循环，避免 Hub refresh_user 反向回调 platform 时触发 8s 事件循环自死锁；
+    同时 /api/idp/* 等仅收服务令牌的路由收到无效令牌时不得触发 Hub 令牌回查。"""
+    import asyncio
+    import threading
+    import httpx
+
+    platform_dir = str(REPO_ROOT / "deploy/platform")
+    if platform_dir not in sys.path:
+        sys.path.insert(0, platform_dir)
+
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{(tmp_path / 'platform-deadlock.db').as_posix()}")
+    monkeypatch.setenv("DSH_PLATFORM_API_TOKEN", "svc-tok-deadlock")
+    monkeypatch.setenv("DSH_PLATFORM_SECRET", "session-secret-deadlock-0123456789")
+    monkeypatch.setenv("JUPYTERHUB_API_URL", "http://127.0.0.1:9999/hub/api")
+    monkeypatch.setenv("JUPYTERHUB_API_TOKEN", "hub-tok-deadlock")
+    monkeypatch.setenv("JUPYTERHUB_SERVICE_PREFIX", "/services/platform/")
+    monkeypatch.setenv("JUPYTERHUB_OAUTH_CALLBACK_URL", "/services/platform/oauth_callback")
+    monkeypatch.setenv("DSH_PLATFORM_ADMINS", "admin")
+    monkeypatch.setenv("DSH_IDP", "isc")
+    monkeypatch.setenv("DSH_PUBLIC_ORIGIN", "https://dsh.test.local")
+
+    import app.main as main_mod
+    from app.foundation import RoleStore, ServiceStore
+    from sqlalchemy import text
+
+    main_mod = importlib.reload(main_mod)
+    RoleStore(main_mod.engine).ensure()
+    ServiceStore(main_mod.engine).ensure()
+    main_mod.schedule_wake_store.ensure()
+    with main_mod.engine.begin() as conn:
+        conn.execute(
+            text(
+                "CREATE TABLE IF NOT EXISTS isc_users ("
+                "user_id TEXT PRIMARY KEY, login_name TEXT, real_name TEXT, "
+                "user_status TEXT DEFAULT '1', bizorg_id TEXT DEFAULT '', "
+                "position_name TEXT DEFAULT '', position_code TEXT DEFAULT '', "
+                "duty TEXT DEFAULT '', employ_no TEXT DEFAULT '', "
+                "base_org_id TEXT DEFAULT '', email TEXT DEFAULT '', "
+                "mobile TEXT DEFAULT '', job TEXT DEFAULT '', "
+                "is_deleted INTEGER DEFAULT 0, update_date TEXT DEFAULT '', raw TEXT)"
+            )
+        )
+    main_mod.access_store.set_policy("admin", mode="all")
+
+    event_loop_tid = None
+    lookup_tid = None
+    lookup_tokens: list[str] = []
+    healthz_inside_lookup = threading.Event()
+    lookup_entered = threading.Event()
+    allow_lookup_return = threading.Event()
+
+    def _blocking_hub_lookup(tok: str):
+        nonlocal lookup_tid
+        lookup_tokens.append(tok)
+        lookup_tid = threading.get_ident()
+        lookup_entered.set()
+        # 模拟 Hub refresh_user 阻塞等待 platform 回查；只有事件循环不被阻塞，healthz 才能立即响应并放行
+        assert allow_lookup_return.wait(timeout=3.0), "事件循环被 _user_for_token 阻塞导致自死锁"
+        return "alice" if tok == "inst-alice-deadlock" else None
+
+    monkeypatch.setattr(main_mod, "_user_for_token", _blocking_hub_lookup)
+
+    async def _run_concurrent():
+        nonlocal event_loop_tid
+        event_loop_tid = threading.get_ident()
+        transport = httpx.ASGITransport(app=main_mod.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as ac:
+            req_task = asyncio.create_task(
+                ac.post(
+                    "/services/platform/api/instance/schedule-state",
+                    headers={"Authorization": "token inst-alice-deadlock"},
+                    json={"pending_count": 1, "active_run_count": 0},
+                )
+            )
+            try:
+                # 等待中间件进入线程池中的 _blocking_hub_lookup
+                for _ in range(100):
+                    if lookup_entered.is_set():
+                        break
+                    await asyncio.sleep(0.01)
+                assert lookup_entered.is_set(), "middleware did not invoke _user_for_token"
+                # 在 _blocking_hub_lookup 阻塞期间，同一事件循环必须能即时响应 /healthz 与 /api/idp/user_groups/alice
+                r_hz = await ac.get("/healthz")
+                assert r_hz.status_code == 200 and r_hz.json()["ok"] is True
+                r_ug = await ac.get(
+                    "/api/idp/user_groups/alice",
+                    headers={"Authorization": "token svc-tok-deadlock"},
+                )
+                assert r_ug.status_code == 200 and r_ug.json()["platform_allowed"] is True
+                # /api/idp/* 收到错误 token 时直接 403，不得触发 Hub 实例令牌回查
+                r_ug_bad = await ac.get(
+                    "/api/idp/user_groups/alice",
+                    headers={"Authorization": "token wrong-svc-tok"},
+                )
+                assert r_ug_bad.status_code == 403
+                healthz_inside_lookup.set()
+            finally:
+                allow_lookup_return.set()
+            r_sched = await req_task
+            assert r_sched.status_code == 200 and r_sched.json()["ok"] is True
+
+    asyncio.run(_run_concurrent())
+    assert healthz_inside_lookup.is_set()
+    assert lookup_tokens == ["inst-alice-deadlock"]
+    assert lookup_tid is not None and event_loop_tid is not None
+    assert lookup_tid != event_loop_tid, "_user_for_token 必须在工作线程池而非 asyncio 事件循环线程执行"
