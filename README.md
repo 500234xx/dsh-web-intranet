@@ -15,8 +15,8 @@
 | 一级工作面 | 核心功能与当前落地能力 |
 | --- | --- |
 | **1. 对话工作台**<br>(`+ 新会话` / `Ctrl+K`) | - **全能通用助手 + 已授权业务专员**：默认由可在线定制配置的全能「通用助手（`standard`）」承接通用办公，同时展示随 `.tgz` 业务包或在线工坊授权挂载的专项数字员工，点选即自动武装绑定技能与 MCP 工具连接器。<br>- **极速 / 思考双档动态胶囊与快捷场景**：输入框左侧支持 `极速 ›`（默认关闭思考 + 原生 `PTC` 并发工具调用）/ `思考 ›` 动态切换（若后台仅启 1 档自动隐去切换器）；中部提供 **`帮我写作`、`PPT 生成`、`数据分析`、`记录会议`** 场景胶囊与 **`更多`** 全能力上弹菜单。<br>- **语音与受控网页操作**：右下角原生语音转文字按钮（复用宿主 `conversation.input.activity`）直填草稿；「记录会议」独立抽屉支持 30 秒分片录音/上传音频 + 多人声纹分离 + 参会人映射 + 一键生成 `.docx` 纪要；开启「网页操作」遇登录页自动暂停于右侧实时交互画布，由员工本人手登后自动续跑（零口令落盘、硬阻断反访 `/ops`）。 |
-| **2. 资料库**<br>(1:1 映射个人工作空间) | - **清晰专属目录与 7 天回收站**：自动实建 `通用助手/`、已启用数字员工目录、`个人上传与笔记/`、`待整理/`（无 `YYYY-MM` 日期层），支持任意深层子文件夹、200 MB 分块流式上传、多级全文分块检索与左下角 **7 天防误删 `.trash` 回收站**。<br>- **全平台统一文档与版式能力**：`.docx / .xlsx / .csv / .tsv / .univer` 默认由去水印定制版 `dsh-univer-office@0.6.2` 直进在线可编辑态并自动回存（配合网关 `.gz` 预压缩与后台预热守护实现秒开）；`.ofd` 电子公文/数电发票、`.pdf`、`.pptx` 及旧版 `.doc / .xls / .ppt` 由无状态 `doc-service`（`LibreOffice` + Apache-2.0 `OFDRW` + `PyMuPDF` + **内置 49 款国网与办公公文字库**）呈现高清逐页 PNG 版式卡片。 |
-| **3. 工具箱**<br>(正交三栏分工) | - **能力目录**：启停开关（含 14 款纯离线工作台插件）、旁路演示视频（`HTTP 206`）与操作手册查阅（零重点推广置顶噪音）。<br>- **我的工坊**：一句话智能生成个人数字员工、在线试跑 `.md/.zip` 技能与配置受控 MCP 连接器，按 `public` 或 `assigned` 申报上架。<br>- **开发者中心**：三子页签收口 **开放接口手册**（离线 Scalar OpenAPI 3.1）、**三合一内网离线软件源**（Python `pip` 41 款主包 / Node `npm` 16 款黄金包 + `@dsh-web/ui` / 驱动工具包及补包申请）与 **扩展包离线自测与脚手架**。 |
+| **2. 资料库**<br>(1:1 映射个人工作空间) | - **按需懒建清爽目录与 7 天回收站**：首次实际保存/上传/整理文档时再按需创建 `通用助手/`、已启用数字员工目录、`个人上传与笔记/` 或 `待整理/`（启动不预建空目录，自动清理已退役的 0 文件空系统目录，100% 保护有文件目录与用户手建空目录），支持任意深层子文件夹、200 MB 分块流式上传、多级全文分块检索与左下角 **7 天防误删 `.trash` 回收站**。<br>- **全平台统一文档与版式能力**：`.docx / .xlsx / .csv / .tsv / .univer` 默认由去水印定制版 `dsh-univer-office@0.6.2` 直进在线可编辑态并自动回存（配合网关 `.gz` 预压缩与后台预热守护实现秒开）；`.ofd` 电子公文/数电发票、`.pdf`、`.pptx` 及旧版 `.doc / .xls / .ppt` 由无状态 `doc-service`（`LibreOffice` + Apache-2.0 `OFDRW` + `PyMuPDF` + **内置 49 款国网与办公公文字库**）呈现高清逐页 PNG 版式卡片。 |
+| **3. 工具箱**<br>(正交三栏分工) | - **能力目录**：启停开关（含 17 款纯离线工作台插件：15 默认 + 2 按需）、旁路演示视频（`HTTP 206`）与操作手册查阅（零重点推广置顶噪音）。<br>- **我的工坊**：一句话智能生成个人数字员工、在线试跑 `.md/.zip` 技能与配置受控 MCP 连接器，按 `public` 或 `assigned` 申报上架。<br>- **开发者中心**：三子页签收口 **开放接口手册**（离线 Scalar OpenAPI 3.1）、**三合一内网离线软件源**（Python `pip` 41 款主包 / Node `npm` 16 款黄金包 + `@dsh-web/ui` / 驱动工具包及补包申请）与 **扩展包离线自测与脚手架**。 |
 | **4. 已授权业务应用**<br>(按人挂载左侧主导航) | - 经运营管理台导入的独立场景 All-in-One `.tgz` 包（如「重点工作督办」「项目全过程智能审计」），由主控节点自动构建隔离后端容器并分配独立 PG 分库，经人员级授权后免重启自动出现在获授权员工左侧栏。 |
 
 ### 2. 独立运营管理台（七大无编号扁平治理面板 · `/services/platform/ops`）
@@ -40,9 +40,9 @@
 - **数字员工（Preset）**：`4` 位默认开启的通用办公数字员工——**「通用助手（`preset-standard`）」「公文与材料助手（`preset-writing`）」「PPT 助手（`preset-slides`）」「表格与数据助手（`preset-data`）」**（均支持在 `/ops` 在线修改名称、头像、简介、开场提问表、职责准则与绑定工具且重启不覆写，空白页紧凑下拉切换、点击 `+ 新会话` 一键点选） + `1` 个按需研发专员 **「扩展开发助手（`preset-cordis`）」**。
 - **内置通用技能（12 项：11 默认 + 1 按需）**：涵盖平台使用帮助（与 [DSH平台快速上手与常见问答.md](docs/DSH平台快速上手与常见问答.md) 单一事实同源）、国网材料写作、GB/T 9704 Word 排版、16:9 汇报 PPT 生成、高清统计图、语音会议纪要、多模态与决策编排、Excel 双表对账、PDF 抽表拆并、内网邮箱 API、ISC 跨系统跳转（默认开启），以及 DSH 底座研发规范 `skill-dsh-intranet-spec`（按需开启）。
 - **内置本地连接器（4 款）**：官方开源纯本地工具（文件读写、Shell、Fetch 等受沙箱约束）。
-- **纯离线工作台插件（[plugins-manifest.json](deploy/plugins-manifest.json) 纳管 17 款：13 默认 + 4 按需）**：
-  - **13 款默认开启**：`dsh-univer-office@0.6.2`（在线办公编辑）、`dsh-ppt@1.2.2`（PPT 工作台与制作）、`gongwen-skill@2.17.0`（国标公文修复）、`@deepwhale-cn/dsh-doc-merge@0.1.0`（多部门材料合稿）、`dsh-kill-ai-slop@0.8.2`（文档去 AI 味三维质检）、`dsh-sgcc-sso-auth@1.0.0`（内网统一认证与邮箱弹窗）、`meow-memory@0.33.4`（跨会话长期记忆，支持在「设置 → 个人记忆」可视化管理）、`dsh-md-plus@0.6.2`（流程图与排版）、`dsh-genui@0.3.4`（内联交互图表看板）、`dsh-ask-selection@0.2.1`（划词追问改稿）、`@showin2333/dsh-plugin-share-image@1.1.3`（分享长图）、`@deepseek-ai/dsh-experimental-session-titles-bundle`（动态标题）、`@deepseek-ai/dsh-experimental-session-search`（跨会话检索）。
-  - **4 款按需开启**：`@jeffreylong/dsh-mindmap@0.2.1`（思维导图查看编辑）、`dsh-xmind-excel@1.0.6`（导图转台账）、`dsh-prompt-bar@0.9.2`（长对话提问目录条）、`dsh-message-rewind@1.4.1`（消息回滚）。
+- **纯离线工作台插件（[plugins-manifest.json](deploy/plugins-manifest.json) 纳管 17 款：15 默认 + 2 按需）**：
+  - **15 款默认开启**：`dsh-univer-office@0.6.2`（在线办公编辑）、`dsh-ppt@1.2.2`（PPT 工作台与制作）、`gongwen-skill@2.17.0`（国标公文修复）、`@deepwhale-cn/dsh-doc-merge@0.1.0`（多部门材料合稿）、`dsh-kill-ai-slop@0.8.2`（文档去 AI 味三维质检）、`dsh-sgcc-sso-auth@1.0.0`（内网统一认证与邮箱弹窗）、`meow-memory@0.33.4`（跨会话长期记忆，支持在「设置 → 个人记忆」可视化管理）、`dsh-md-plus@0.6.2`（流程图与排版）、`dsh-genui@0.3.4`（内联交互图表看板）、`dsh-ask-selection@0.2.1`（划词追问改稿）、`@showin2333/dsh-plugin-share-image@1.1.3`（分享长图）、`@deepseek-ai/dsh-experimental-session-titles-bundle`（动态标题）、`@deepseek-ai/dsh-experimental-session-search`（跨会话检索）、`dsh-prompt-bar@0.9.2`（长对话提问目录条）、`dsh-message-rewind@1.4.1`（历史消息编辑与回滚）。
+  - **2 款按需开启**：`@jeffreylong/dsh-mindmap@0.2.1`（思维导图查看编辑）、`dsh-xmind-excel@1.0.6`（导图转台账）。
 - **双向流式开放公共能力网关（`/api/open/v1/*`）+ 容器免密工具 `dsh-open`**：向在线容器、业务应用与外部 `ak-*` 调用方统一提供 `llm`、System-One `decision`（`/v1/systemone`）、`doc`（`/v1/convert` & `/v1/extract` & 解压）、`vision`、`speech`（ASR / Diarize / TTS）、`image`、`embedding`、`library`、`catalog`、`idp` 与异步 `agent/chat` / `automation/trigger`（睡眠容器自动冷唤醒并续跑）。
 
 ### 2. 五类标准扩展能力接入速览（公网生态 100% 同构兼容）
@@ -133,7 +133,7 @@
   - [deploy/offline/部署说明.md](deploy/offline/部署说明.md) — 离线镜像交付包内容清单与跨节点分栈导入说明
 - **4. 准备研发或接入独立业务场景、工作台插件、MCP 连接器与标准 Skill**：
   - [docs/scenario-onboarding.md](docs/scenario-onboarding.md) — 5 类扩展能力接入实战、开放公共能力网关、自动化唤醒与十条安全合规红线（配套 [docs/DSH平台场景接入手册.docx](docs/DSH平台场景接入手册.docx) 与开箱即用脚手架包 `docs/渝电小信底座扩展开发手册与脚手架包.zip`）
-  - [docs/plugins.md](docs/plugins.md) — Golden Profile 6 个系统必须件、14 款离线插件分层契约与 `P-CHECK-1~6` 预检门禁
+  - [docs/plugins.md](docs/plugins.md) — Golden Profile 6 个系统必须件、17 款离线插件分层契约与 `P-CHECK-1~6` 预检门禁
   - [docs/agents/customization.md](docs/agents/customization.md) — 上游 `@deepseek-ai/dsh` 零手术定制维护账本
 - **5. 底座工程规范、版本账本与验收清单**：
   - [CHANGELOG.md](CHANGELOG.md) — 平台底座语义化版本演进与发行变更账本

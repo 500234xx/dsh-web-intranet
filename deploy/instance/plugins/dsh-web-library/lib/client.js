@@ -5183,18 +5183,21 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
     const moves = Array.isArray(preview.moved) ? preview.moved : [];
     const cleanedCount = Number(preview.cleanedTempCount || 0);
     const syncedAtt = Number(preview.syncedAttachments || 0);
-    if (moves.length === 0 && cleanedCount === 0 && syncedAtt === 0) {
-      if (toast) toast("当前资料库目录整洁，无散落文件或临时残留需整理");
+    const prunedFolders = Array.isArray(preview.prunedEmptyFolders) ? preview.prunedEmptyFolders : [];
+    if (moves.length === 0 && cleanedCount === 0 && syncedAtt === 0 && prunedFolders.length === 0) {
+      if (toast) toast("当前资料库目录整洁，无散落文件、临时残留或退役空目录需整理");
       return;
     }
     const previewLines = moves.slice(0, 6).map((m) => `${m.from} → ${m.to}`).join("\n");
     const more = moves.length > 6 ? `
 等共 ${moves.length} 项` : "";
+    const prunedNote = prunedFolders.length ? `清理已退役/无用空目录 ${prunedFolders.length} 个（${prunedFolders.slice(0, 4).join("、")}${prunedFolders.length > 4 ? " 等" : ""}）。` : "";
     const body = [
       `将归整散落文件 ${moves.length} 项，同步对话附件 ${syncedAtt} 项，清理临时残留 ${cleanedCount} 项。`,
+      prunedNote,
       previewLines ? `预览：
 ${previewLines}${more}` : "",
-      "已在子文件夹中的文件不会被移动。"
+      "已在子文件夹中的文件及您手动新建的文件夹均不会被移动或删除。"
     ].filter(Boolean).join("\n");
     const ok = confirm ? await confirm({
       title: "整理资料库？",
@@ -5210,11 +5213,13 @@ ${previewLines}${more}` : "",
       const movedCount = Number(res.movedCount || 0);
       const cleanedDone = Number(res.cleanedTempCount || 0);
       const syncedDone = Number(res.syncedAttachments || 0);
-      if (movedCount === 0 && cleanedDone === 0 && syncedDone === 0) {
-        if (toast) toast("整理完成，没有需要移动的文件");
+      const prunedDone = Number(res.prunedEmptyCount || (Array.isArray(res.prunedEmptyFolders) ? res.prunedEmptyFolders.length : 0));
+      if (movedCount === 0 && cleanedDone === 0 && syncedDone === 0 && prunedDone === 0) {
+        if (toast) toast("整理完成，没有需要移动的文件或空目录");
       } else if (toast) {
+        const extraPruned = prunedDone > 0 ? `，清理退役空目录 ${prunedDone} 个` : "";
         toast(
-          `整理完成：归整散落文件 ${movedCount} 项，同步附件 ${syncedDone} 项，清理临时残留 ${cleanedDone} 项`
+          `整理完成：归整散落文件 ${movedCount} 项，同步附件 ${syncedDone} 项，清理临时残留 ${cleanedDone} 项${extraPruned}`
         );
       }
     } catch (err) {

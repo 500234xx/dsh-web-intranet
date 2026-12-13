@@ -6,12 +6,19 @@
 
 ## Requirements
 
-### Requirement: Personal Hierarchical Library and Dismissed Default Folders
+### Requirement: Personal Hierarchical Library and Dismissed Folder Persistence
 The platform SHALL provide each user a strictly personal hierarchical library (zero shared team/department spaces), SHALL expose consistent create/rename/move/trash/restore/purge actions across the tree, toolbar, and file rows, and SHALL persist deleted default folders in `dismissed-folders.json` so they never resurrect on tree refresh.
 
 #### Scenario: User deletes a default library folder
 - **WHEN** a user deletes a seeded default folder from the sidebar tree or toolbar
 - **THEN** the folder moves into `.trash/`, is recorded in `dismissed-folders.json`, and never reappears automatically on subsequent refreshes
+
+### Requirement: Lazy Employee Folder Creation and Retired Empty-Folder Pruning
+The platform SHALL create employee and system library directories lazily on first actual file save, upload, tidy, or user creation instead of pre-creating empty directories on startup, and SHALL automatically prune strictly 0-file empty retired/inactive system directories while strictly preserving any non-empty directory and any user-created empty folder.
+
+#### Scenario: Startup and sync keep library free of empty retired system folders
+- **WHEN** an instance starts, syncs enabled presets, or runs workspace tidy with retired 0-file employee directories alongside user-created empty folders and non-empty legacy directories
+- **THEN** no new empty employee directories are pre-created, strictly 0-file empty retired/inactive system directories (and empty `待整理/`) are pruned automatically, while every directory containing files and every user-created empty folder remain untouched
 
 ### Requirement: Seven-Day Trash Isolation and Hard Storage Quotas
 The platform SHALL move deleted files and folders into hidden `.trash/` (excluded from agent directory trees and search indexes, with 7-day retention and one-click restore or purge) and SHALL enforce configurable per-user storage quotas returning HTTP `413` before writing uploads or recording chunks when exceeded.

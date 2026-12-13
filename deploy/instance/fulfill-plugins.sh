@@ -175,13 +175,27 @@ try:
 except Exception:
     folders_file.write_text(folders_txt, "utf-8")
 
+# 记录历史上出现过的系统/数字员工目录名，供 dsh-web-library 按需清理已退役的 0 文件空系统目录
+seen_file = storages_dir / "seen-employee-folders.json"
+seen_set = set()
+if seen_file.is_file():
+    try:
+        prev_seen = json.loads(seen_file.read_text("utf-8") or "[]")
+        if isinstance(prev_seen, list):
+            seen_set.update(clean_folder(x) for x in prev_seen if clean_folder(x))
+    except Exception:
+        pass
+seen_set.update(folders)
+seen_txt = json.dumps(sorted(seen_set), ensure_ascii=False, indent=2) + "\n"
+try:
+    if not seen_file.is_file() or seen_file.read_text("utf-8") != seen_txt:
+        seen_file.write_text(seen_txt, "utf-8")
+except Exception:
+    seen_file.write_text(seen_txt, "utf-8")
+
+# 按需懒创建：启动阶段仅确保工作空间根目录存在，不再预建空的数字员工目录
 ws_root = pathlib.Path(os.environ.get("DSH_WORKSPACE_ROOT") or os.path.expanduser("~/工作空间"))
 ws_root.mkdir(parents=True, exist_ok=True)
-real_ws = ws_root.resolve()
-for fname in folders:
-    cand = (real_ws / fname).resolve()
-    if cand.parent == real_ws and not cand.is_symlink():
-        cand.mkdir(parents=True, exist_ok=True)
 
 remote_nonce = str(payload.get("profile_reset_nonce") or "").strip()
 local_nonce = reset_stamp.read_text("utf-8").strip() if reset_stamp.is_file() else ""

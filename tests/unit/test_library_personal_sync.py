@@ -678,8 +678,11 @@ console.log(JSON.stringify({{
     assert (ws_root / "待整理" / "外部脚本导出指标.csv").is_file()
     assert (ws_root / "待整理" / "debug_trace.log").is_file()
     assert (ws_root / "待整理" / "legacy_chart.png").is_file()
-    for emp_folder in ("表格对账与数据专员", "合同与制度审校专员", "门户采编与调研专员", "公文与汇报成稿专员", "通用助手", "个人上传与笔记"):
-        assert (ws_root / emp_folder).is_dir()
+    assert out["ensuredEmp"]["created"] == [], "员工目录改为按需懒创建，不得预建 0 文件空文件夹"
+    for lazy_emp_folder in ("表格对账与数据专员", "合同与制度审校专员", "门户采编与调研专员", "公文与汇报成稿专员"):
+        assert not (ws_root / lazy_emp_folder).exists()
+    for populated_folder in ("通用助手", "个人上传与笔记"):
+        assert (ws_root / populated_folder).is_dir()
 
     # 用户自建多级目录与家目录系统文件 100% 原位保留，临时锁文件彻底清除，AGENTS.md 与 .log 200 可下载
     assert (ws_root / "迎峰度冬专项" / "README.md").is_file()
@@ -732,6 +735,123 @@ console.log(JSON.stringify({{
     assert any(
         h["rel_path"] == "迎峰度冬专项/一处室台账/变电站巡检表.csv" for h in out["localHits"]
     )
+
+
+def test_library_lazy_folder_creation_and_retired_empty_folder_prune(tmp_path: Path):
+    """验证资料库按需懒创建、自动清理已退役/非在役 0 文件空目录，且 100% 保护含文件退役目录与用户自建空目录。"""
+    dsh_home = tmp_path / "dsh-home"
+    ws_root = tmp_path / "workspace"
+    (dsh_home / "storages").mkdir(parents=True)
+    ws_root.mkdir(parents=True)
+
+    # 模拟旧版/已退役空目录（含深层空子目录与 .DS_Store）
+    (ws_root / "公文与汇报成稿专员" / "空子目录").mkdir(parents=True)
+    (ws_root / "公文与汇报成稿专员" / ".DS_Store").write_bytes(b"junk")
+    (ws_root / "合同与制度审校专员").mkdir()
+    (ws_root / "待整理").mkdir()
+    # 模拟曾存在但当前已停用的动态专员空目录（记录在 seen-employee-folders.json）
+    (ws_root / "已下线专项专员").mkdir()
+    # 模拟含文件的退役目录（绝不可删除）
+    (ws_root / "表格对账与数据专员").mkdir()
+    (ws_root / "表格对账与数据专员" / "保留台账.csv").write_text("k,v\n1,2\n", encoding="utf-8")
+    # 模拟历史用户手建且尚未入册的非退役空目录（绝不可删除）
+    (ws_root / "我自己的空白专项").mkdir()
+
+    folders_file = dsh_home / "storages" / "enabled-employee-folders.json"
+    seen_file = dsh_home / "storages" / "seen-employee-folders.json"
+    folders_file.write_text(json.dumps(["个人上传与笔记", "通用助手", "公文与材料助手"]), encoding="utf-8")
+    seen_file.write_text(json.dumps(["通用助手", "已下线专项专员"]), encoding="utf-8")
+
+    host_uri = (REPO_ROOT / "deploy/instance/plugins/dsh-web-library/host.js").resolve().as_uri()
+    probe = f"""
+import fs from 'node:fs';
+import path from 'node:path';
+const mod = await import({json.dumps(host_uri)});
+const wsRoot = {json.dumps(str(ws_root))};
+const foldersFile = {json.dumps(str(folders_file))};
+const seenFoldersFile = {json.dumps(str(seen_file))};
+
+// 1. 注册路由，模拟用户通过 /mkdir 新建一个与退役名同名的空目录并验证删除+恢复后仍受 user-folders.json 保护
+const routes = new Map();
+await mod.apply({{
+  effect: (fn) => {{ fn(); }},
+  connection: {{
+    fetch: {{
+      register: (spec) => {{ routes.set(spec.path, spec.fetch); return () => {{}}; }},
+    }},
+  }},
+}});
+// 重新放入待测 0 文件已退役/空系统目录（apply 启动钩子已验证自动清理一次，这里再分别验证 dryRun 与正式执行）
+fs.mkdirSync(path.join(wsRoot, '公文与汇报成稿专员', '空子目录'), {{ recursive: true }});
+fs.writeFileSync(path.join(wsRoot, '公文与汇报成稿专员', '.DS_Store'), 'junk');
+fs.mkdirSync(path.join(wsRoot, '合同与制度审校专员'), {{ recursive: true }});
+fs.mkdirSync(path.join(wsRoot, '待整理'), {{ recursive: true }});
+fs.mkdirSync(path.join(wsRoot, '已下线专项专员'), {{ recursive: true }});
+
+const mkdirResp = await routes.get('/api/dsh-web-library/mkdir')(
+  new Request('http://127.0.0.1/api/dsh-web-library/mkdir', {{
+    method: 'POST',
+    headers: {{ 'content-type': 'application/json' }},
+    body: JSON.stringify({{ parent: '', name: '门户采编与调研专员' }}),
+  }})
+);
+// 删除到回收站再原位恢复，验证 user-folders.json 仍受保护
+const trashed = mod.moveToTrash(wsRoot, '门户采编与调研专员');
+const restored = mod.restoreTrashItem(wsRoot, trashed.id);
+
+// 2. dryRun 预演仅列出待清理 0 文件已退役/空系统目录，不实际删除
+const preview = mod.ensureWorkspaceEmployeeFolders({{
+  wsRoot,
+  foldersFile,
+  seenFoldersFile,
+  dryRun: true,
+}});
+const stillExistsAfterDryRun = fs.existsSync(path.join(wsRoot, '公文与汇报成稿专员'));
+
+// 3. 正式运行清理：不预建任何新空目录，只清理 0 文件退役/非在役系统目录与空 待整理
+const prunedRes = mod.ensureWorkspaceEmployeeFolders({{
+  wsRoot,
+  foldersFile,
+  seenFoldersFile,
+  dryRun: false,
+}});
+
+// 4. 验证 runWorkspaceTidy 也返回 prunedEmptyFolders / prunedEmptyCount
+fs.mkdirSync(path.join(wsRoot, '内网邮件专员'), {{ recursive: true }});
+const tidyRes = mod.runWorkspaceTidy({{
+  wsRoot,
+  userHome: {json.dumps(str(tmp_path / 'home'))},
+  dshHome: {json.dumps(str(dsh_home))},
+  attachmentsDir: {json.dumps(str(tmp_path / 'attachments'))},
+  dryRun: false,
+}});
+
+console.log(JSON.stringify({{
+  mkdirStatus: mkdirResp.status,
+  restoredPath: restored.restoredPath,
+  preview,
+  stillExistsAfterDryRun,
+  prunedRes,
+  tidyPruned: tidyRes.prunedEmptyFolders,
+  tidyPrunedCount: tidyRes.prunedEmptyCount,
+  remainingTopDirs: fs.readdirSync(wsRoot).filter((n) => !n.startsWith('.')).sort(),
+}}));
+"""
+    env = {**os.environ, "DSH_HOME": str(dsh_home), "DSH_WORKSPACE_ROOT": str(ws_root)}
+    proc = subprocess.run(["node", "--input-type=module", "-e", probe], env=env, capture_output=True, text=True, check=True)
+    out = json.loads(proc.stdout.strip().splitlines()[-1])
+
+    assert out["mkdirStatus"] == 200
+    assert out["restoredPath"] == "门户采编与调研专员"
+    assert out["stillExistsAfterDryRun"] is True
+    assert out["preview"]["created"] == []
+    assert set(out["preview"]["prunedRetiredEmpty"]) == {"公文与汇报成稿专员", "合同与制度审校专员", "待整理", "已下线专项专员"}
+    assert out["prunedRes"]["created"] == []
+    assert set(out["prunedRes"]["prunedRetiredEmpty"]) == {"公文与汇报成稿专员", "合同与制度审校专员", "待整理", "已下线专项专员"}
+    assert out["tidyPruned"] == ["内网邮件专员"] and out["tidyPrunedCount"] == 1
+    # 含文件退役目录、历史用户自建目录、恢复的用户自建目录 100% 留存，活跃未产出的 通用助手/公文与材料助手/个人上传与笔记 零预建
+    assert out["remainingTopDirs"] == ["我自己的空白专项", "表格对账与数据专员", "门户采编与调研专员"]
+    assert (ws_root / "表格对账与数据专员" / "保留台账.csv").is_file()
 
 
 def test_library_frontend_pure_personal_tree_and_workbench_contracts():

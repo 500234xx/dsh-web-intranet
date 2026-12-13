@@ -3,6 +3,8 @@ import { resolveEmployeeChar } from '../defaults.js';
 import { runtimeBus } from '../runtimeBus.js';
 import { ensureBlankSessionWithPreset } from '../session/startPresetSession.js';
 
+const DEFAULT_VISIBLE_SESSIONS = 3;
+
 export function installSidebarEmployeeGrouping(ctx) {
   if (typeof document === 'undefined' || window.__dshEmpGroupInstalled) return;
   window.__dshEmpGroupInstalled = true;
@@ -17,10 +19,66 @@ export function installSidebarEmployeeGrouping(ctx) {
   }
 
   const collapsedGroups = {};
+  const expandedGroups = {};
+  let timeExpanded = false;
   const firstSeenOrder = new Map();
   let seqCounter = 0;
   let lastAppliedSig = '';
   let isApplying = false;
+
+  const resolveActiveSessionId = () => {
+    try {
+      const conv = ctx.uiConversation;
+      if (conv) {
+        const snap = typeof conv.getSnapshot === 'function' ? conv.getSnapshot() : null;
+        const fromConv =
+          (snap && (snap.sessionId || snap.activeSessionId || snap.id)) ||
+          conv.activeSessionId ||
+          conv.currentSessionId ||
+          '';
+        if (fromConv) return String(fromConv);
+      }
+      const activeSnap =
+        (ctx.sessions && ctx.sessions.active && ctx.sessions.active.getSnapshot && ctx.sessions.active.getSnapshot()) ||
+        (ctx.sessions && ctx.sessions.list && ctx.sessions.list.getSnapshot && ctx.sessions.list.getSnapshot());
+      const fromSess =
+        (activeSnap && (activeSnap.activeId || activeSnap.currentId || activeSnap.selectedId)) || '';
+      if (fromSess) return String(fromSess);
+    } catch {
+      // ignore
+    }
+    return '';
+  };
+
+  const buildOverflowToggle = ({ testId, hiddenCount, isExpanded, onToggle }) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = isExpanded ? 'dsh-emp-group-more is-expanded' : 'dsh-emp-group-more';
+    btn.setAttribute('data-testid', testId);
+    btn.setAttribute('aria-expanded', isExpanded ? 'true' : 'false');
+    if (isExpanded) {
+      btn.title = `收起其余会话，仅保留前 ${DEFAULT_VISIBLE_SESSIONS} 条`;
+      const label = document.createElement('span');
+      label.className = 'dsh-emp-group-more__label';
+      label.textContent = '收起';
+      btn.appendChild(label);
+    } else {
+      btn.title = `展开其余 ${hiddenCount} 条会话`;
+      const dots = document.createElement('span');
+      dots.className = 'dsh-emp-group-more__dots';
+      dots.textContent = '···';
+      const count = document.createElement('span');
+      count.className = 'dsh-emp-group-more__count';
+      count.textContent = `其余 ${hiddenCount} 条`;
+      btn.appendChild(dots);
+      btn.appendChild(count);
+    }
+    btn.onclick = (ev) => {
+      ev.stopPropagation();
+      onToggle();
+    };
+    return btn;
+  };
 
   const startForEmployee = (presetId) => {
     void ensureBlankSessionWithPreset(
@@ -113,6 +171,7 @@ export function installSidebarEmployeeGrouping(ctx) {
       presetRankMap[p.presetId] = idx;
     });
 
+    const activeSid = resolveActiveSessionId();
     const rowMetas = rows.map((rowEl) => {
       const key = rowEl.getAttribute('data-row-key') || '';
       if (!firstSeenOrder.has(key)) {
@@ -125,25 +184,52 @@ export function installSidebarEmployeeGrouping(ctx) {
       const pid = resolvedMeta.presetId || 'standard';
       const ts = Number((sObj && (sObj.updatedAt || sObj.createdAt)) || 0);
       const isBlank = sObj ? Boolean(sObj.blank) : !rowEl.querySelector(':scope > span:nth-child(3)');
-      return { rowEl, key, sid, pid, ts, isBlank, origIdx: firstSeenOrder.get(key) || 0 };
+      const isActive =
+        (Boolean(activeSid) && sid === activeSid) ||
+        rowEl.getAttribute('aria-selected') === 'true' ||
+        rowEl.getAttribute('aria-current') === 'page' ||
+        rowEl.getAttribute('aria-current') === 'true' ||
+        rowEl.getAttribute('data-active') === 'true';
+      return { rowEl, key, sid, pid, ts, isBlank, isActive, origIdx: firstSeenOrder.get(key) || 0 };
     });
 
     const collapsedSig = Object.keys(collapsedGroups)
       .filter((k) => collapsedGroups[k])
       .sort()
       .join(',');
+    const expandedSig = `${timeExpanded ? 'T1' : 'T0'}:${Object.keys(expandedGroups)
+      .filter((k) => expandedGroups[k])
+      .sort()
+      .join(',')}`;
     const rosterSig = runtimeBus.presets.map((p) => `${p.presetId}:${p.title}`).join(',');
-    const rowsSig = rowMetas.map((m) => `${m.key}@${m.pid}:${m.isBlank ? 'B' : 'R'}`).join(',');
-    const nonBlankCount = rowMetas.filter((m) => !m.isBlank).length;
-    const sig = `${isNarrow ? 'N' : 'W'}|${groupMode}|${collapsedSig}|${rosterSig}|${rowsSig}`;
+    const rowsSig = rowMetas
+      .map((m) => `${m.key}@${m.pid}:${m.isBlank ? 'B' : 'R'}${m.isActive ? '*' : ''}`)
+      .join(',');
+    const nonBlankRows = rowMetas.filter((m) => !m.isBlank);
+    const nonBlankCount = nonBlankRows.length;
+    let needsOverflowBtn = false;
+    if (groupMode !== 'employee') {
+      needsOverflowBtn = nonBlankCount > DEFAULT_VISIBLE_SESSIONS;
+    } else {
+      const countsByPid = {};
+      for (const m of nonBlankRows) {
+        countsByPid[m.pid] = (countsByPid[m.pid] || 0) + 1;
+      }
+      needsOverflowBtn = Object.keys(countsByPid).some(
+        (pid) => !collapsedGroups[pid] && countsByPid[pid] > DEFAULT_VISIBLE_SESSIONS,
+      );
+    }
+    const sig = `${isNarrow ? 'N' : 'W'}|${groupMode}|${collapsedSig}|${expandedSig}|${rosterSig}|${rowsSig}`;
     const hasSwitch = Boolean(header.querySelector('[data-testid="sidebar-session-group-switch"]'));
     const existingHeaders = document.querySelectorAll('.dsh-emp-group-hd').length;
+    const existingMore = document.querySelectorAll('.dsh-emp-group-more').length;
 
     if (
       !force &&
       sig === lastAppliedSig &&
       (isNarrow || hasSwitch) &&
-      (groupMode !== 'employee' || nonBlankCount === 0 || existingHeaders > 0)
+      (groupMode !== 'employee' || nonBlankCount === 0 || existingHeaders > 0) &&
+      (!needsOverflowBtn || existingMore > 0)
     ) {
       return;
     }
@@ -154,12 +240,13 @@ export function installSidebarEmployeeGrouping(ctx) {
       if (isNarrow) {
         const ms = header.querySelector('[data-testid="sidebar-session-group-switch"]');
         if (ms) ms.style.display = 'none';
+        document.querySelectorAll('.dsh-emp-group-hd, .dsh-emp-group-more').forEach((el) => el.remove());
         return;
       }
       const modeSwitch = buildModeSwitch(header);
       modeSwitch.style.display = 'inline-flex';
 
-      document.querySelectorAll('.dsh-emp-group-hd').forEach((el) => el.remove());
+      document.querySelectorAll('.dsh-emp-group-hd, .dsh-emp-group-more').forEach((el) => el.remove());
 
       if (rows.length === 0) return;
       let listParent = null;
@@ -206,16 +293,46 @@ export function installSidebarEmployeeGrouping(ctx) {
 
       if (chronoSorted.length === 0) return;
 
-      if (groupMode !== 'employee') {
-        for (const m of chronoSorted) {
+      const appendFoldedRows = (targetRows, { isGroupCollapsed, isExpanded, moreTestId, lessTestId, onToggle }) => {
+        const hasOverflow = targetRows.length > DEFAULT_VISIBLE_SESSIONS;
+        let hiddenCount = 0;
+        targetRows.forEach((m, idx) => {
+          const visible =
+            !isGroupCollapsed &&
+            (!hasOverflow || isExpanded || idx < DEFAULT_VISIBLE_SESSIONS || m.isActive);
+          if (!isGroupCollapsed && !visible) hiddenCount += 1;
           m.rowEl.style.display = '';
+          m.rowEl.setAttribute('data-folded-session', visible ? 'false' : 'true');
           if (m.itemEl) {
-            m.itemEl.style.display = '';
+            m.itemEl.style.display = visible ? '' : 'none';
             if (m.itemEl.parentElement === listParent) {
               listParent.appendChild(m.itemEl);
             }
           }
+        });
+        if (!isGroupCollapsed && hasOverflow && (isExpanded || hiddenCount > 0)) {
+          const toggleBtn = buildOverflowToggle({
+            testId: isExpanded ? lessTestId : moreTestId,
+            hiddenCount,
+            isExpanded,
+            onToggle,
+          });
+          listParent.appendChild(toggleBtn);
         }
+      };
+
+      if (groupMode !== 'employee') {
+        appendFoldedRows(chronoSorted, {
+          isGroupCollapsed: false,
+          isExpanded: timeExpanded,
+          moreTestId: 'sidebar-time-more',
+          lessTestId: 'sidebar-time-less',
+          onToggle: () => {
+            timeExpanded = !timeExpanded;
+            lastAppliedSig = '';
+            syncGroupingDom(true);
+          },
+        });
         return;
       }
 
@@ -282,15 +399,17 @@ export function installSidebarEmployeeGrouping(ctx) {
         };
 
         listParent.appendChild(hd);
-        for (const m of groupRows) {
-          m.rowEl.style.display = '';
-          if (m.itemEl) {
-            m.itemEl.style.display = isCollapsed ? 'none' : '';
-            if (m.itemEl.parentElement === listParent) {
-              listParent.appendChild(m.itemEl);
-            }
-          }
-        }
+        appendFoldedRows(groupRows, {
+          isGroupCollapsed: isCollapsed,
+          isExpanded: Boolean(expandedGroups[pid]),
+          moreTestId: `sidebar-group-more-${pid}`,
+          lessTestId: `sidebar-group-less-${pid}`,
+          onToggle: () => {
+            expandedGroups[pid] = !expandedGroups[pid];
+            lastAppliedSig = '';
+            syncGroupingDom(true);
+          },
+        });
       }
     } finally {
       isApplying = false;
@@ -330,7 +449,12 @@ export function installSidebarEmployeeGrouping(ctx) {
       if (railRo) railRo.disconnect();
       observedRail = rail;
       railMo = new MutationObserver(scheduleSync);
-      railMo.observe(rail, { childList: true, subtree: true });
+      railMo.observe(rail, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['aria-selected', 'aria-current', 'data-active'],
+      });
       if (typeof ResizeObserver !== 'undefined') {
         railRo = new ResizeObserver(scheduleSync);
         railRo.observe(rail);

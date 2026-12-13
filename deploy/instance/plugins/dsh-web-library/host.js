@@ -1,12 +1,12 @@
 // dsh-web-library 宿主侧（ADR 0006 纯个人多级层级资料库）：
 // 1. 直接映射个人容器单一工作空间 /home/dsh/工作空间（全路径经 path.resolve + realpath 边界与防软链接逃逸锁死，AGENTS.md/.log 等正常文件全面开放）；
-// 2. 按已启用数字员工幂等实建专属目录与五源自动归整（无 YYYY-MM 日期层）：
-//    - 实例启动与目录同步时幂等实建已启用的各 <数字员工中文名称>/、通用助手/ 与 个人上传与笔记/
-//    - 点选数字员工会话产出 → <数字员工中文名称>/
-//    - 默认通用助手会话产出 → 通用助手/
-//    - 聊天框 ＋ 上传附件同步 & 资料库根级直接上传/新建 → 个人上传与笔记/
+// 2. 按需懒建目录、自动清理已退役 0 文件空系统目录与五源自动归整（无 YYYY-MM 日期层）：
+//    - 实例启动与目录同步阶段不再预建空目录；已退役/停用的 0 文件空系统目录（及空待整理/）自动清理，含文件目录与用户手建空目录 100% 保留
+//    - 点选数字员工会话产出 → 首次落盘时按需创建 <数字员工中文名称>/
+//    - 默认通用助手会话产出 → 首次落盘时按需创建 通用助手/
+//    - 聊天框 ＋ 上传附件同步 & 资料库根级直接上传/新建 → 首次落盘时按需创建 个人上传与笔记/
 //    - 无活跃会话归属的外部脚本/历史根级裸文件 → 待整理/（每 30m + 回合空闲 15s 防抖 + 手动「一键整理」，同步清理临时锁残留）
-//    - 用户手建任意多级文件夹及内部文件 → 原位保留绝不打乱；
+//    - 用户手建任意多级文件夹及内部文件 → 登记于 .univer-office-cache/user-folders.json，原位保留绝不误删；
 // 3. 防抖提取可检索正文并增量同步至平台 POST /api/library/personal/sync，支撑全文检索、@ 引用与 MCP 检索。
 import { spawnSync } from 'node:child_process'
 import crypto from 'node:crypto'
@@ -43,12 +43,35 @@ const ATTACHMENT_STATE_FILE = path.join(DSH_HOME, '.library-attachment-sync.json
 const INDEX_CACHE_FILE = path.join(DSH_HOME, '.library-personal-index-cache.json')
 const RECENT_TURNS_FILE = path.join(DSH_HOME, 'storages', 'recent-agent-turns.json')
 const ENABLED_EMPLOYEE_FOLDERS_FILE = path.join(DSH_HOME, 'storages', 'enabled-employee-folders.json')
+const SEEN_EMPLOYEE_FOLDERS_FILE = path.join(DSH_HOME, 'storages', 'seen-employee-folders.json')
 const RECENT_TURNS_SYM = Symbol.for('dsh.recentAgentTurns')
 const ENABLED_EMPLOYEE_FOLDERS_SYM = Symbol.for('dsh.enabledEmployeeFolders')
 
 export const PERSONAL_UPLOAD_FOLDER = '个人上传与笔记'
 export const UNTIDIED_FALLBACK_FOLDER = '待整理'
 export const GENERAL_ASSISTANT_FOLDER = '通用助手'
+
+// 历史版本已退役的内置数字员工目录名（仅在严格 0 文件且非用户手建时自动清理）
+export const KNOWN_RETIRED_EMPLOYEE_FOLDERS = new Set([
+  'PPT 与导图助手',
+  '办公事务助手',
+  '公文与汇报成稿专员',
+  '内网邮件专员',
+  '合同与制度审校专员',
+  '表格对账与数据专员',
+  '门户采编与调研专员',
+  '公文排版专员',
+  '合同审查专员',
+  '表格核对专员',
+  '网络调研专员',
+  '会议纪要专员',
+  '知识库顾问',
+  '制度与合规审校专员',
+  '技术方案架构师',
+  '信息门户巡检专员',
+  '平台使用助手',
+  'DSH 扩展开发助手',
+])
 
 const HIDDEN_DIR_NAMES = new Set([
   'node_modules',
@@ -744,10 +767,27 @@ function getDismissedFoldersFile(wsRoot = WS_ROOT) {
   return path.join(realRoot, '.univer-office-cache', 'dismissed-folders.json')
 }
 
+function getUserCreatedFoldersFile(wsRoot = WS_ROOT) {
+  const { fullPath: realRoot } = resolveSafeWorkspacePath(wsRoot, '', { allowRoot: true })
+  return path.join(realRoot, '.univer-office-cache', 'user-folders.json')
+}
+
 export function loadDismissedTopFolders(wsRoot = WS_ROOT) {
   try {
     const raw = loadJsonFile(getDismissedFoldersFile(wsRoot), [])
     const list = Array.isArray(raw) ? raw : Array.isArray(raw?.dismissed) ? raw.dismissed : []
+    return new Set(
+      list.map((x) => sanitizeSegmentName(x, { allowDotExt: false })).filter(Boolean),
+    )
+  } catch {
+    return new Set()
+  }
+}
+
+export function loadUserCreatedTopFolders(wsRoot = WS_ROOT) {
+  try {
+    const raw = loadJsonFile(getUserCreatedFoldersFile(wsRoot), [])
+    const list = Array.isArray(raw) ? raw : Array.isArray(raw?.folders) ? raw.folders : []
     return new Set(
       list.map((x) => sanitizeSegmentName(x, { allowDotExt: false })).filter(Boolean),
     )
@@ -770,6 +810,54 @@ function updateDismissedTopFolders(wsRoot = WS_ROOT, mutator) {
   } catch {
     return new Set()
   }
+}
+
+export function updateUserCreatedTopFolders(wsRoot = WS_ROOT, mutator) {
+  try {
+    const file = getUserCreatedFoldersFile(wsRoot)
+    const set = loadUserCreatedTopFolders(wsRoot)
+    const before = JSON.stringify([...set].sort())
+    mutator(set)
+    const sorted = [...set].sort()
+    if (JSON.stringify(sorted) !== before) {
+      saveJsonFileAtomic(file, sorted)
+    }
+    return set
+  } catch {
+    return new Set()
+  }
+}
+
+export function isDirectoryStrictlyEmpty(absDir, depth = 0) {
+  if (depth > 8) return false
+  let lst
+  try {
+    lst = fs.lstatSync(absDir)
+  } catch {
+    return false
+  }
+  if (lst.isSymbolicLink() || !lst.isDirectory()) return false
+  let entries = []
+  try {
+    entries = fs.readdirSync(absDir, { withFileTypes: true })
+  } catch {
+    return false
+  }
+  for (const ent of entries) {
+    if (ent.isSymbolicLink()) return false
+    const lower = ent.name.toLowerCase()
+    if (ent.isFile() && HIDDEN_FILE_NAMES_LOWER.has(lower)) {
+      continue
+    }
+    if (ent.isDirectory()) {
+      if (!isDirectoryStrictlyEmpty(path.join(absDir, ent.name), depth + 1)) {
+        return false
+      }
+      continue
+    }
+    return false
+  }
+  return true
 }
 
 export function moveToTrash(wsRoot = WS_ROOT, rawTarget = '', nowMs = Date.now()) {
@@ -795,6 +883,7 @@ export function moveToTrash(wsRoot = WS_ROOT, rawTarget = '', nowMs = Date.now()
   moveFileAcrossDevices(fullPath, storedFull)
   if (isFolder && !relPath.includes('/')) {
     updateDismissedTopFolders(wsRoot, (s) => s.add(origName))
+    updateUserCreatedTopFolders(wsRoot, (s) => s.delete(origName))
   }
 
   const entry = {
@@ -864,6 +953,9 @@ export function restoreTrashItem(wsRoot = WS_ROOT, trashId = '') {
   const topRestored = restoredRel.split('/')[0]
   if (topRestored && (entry.is_folder || parentRel)) {
     updateDismissedTopFolders(realRoot, (s) => s.delete(topRestored))
+    if (entry.is_folder && !parentRel) {
+      updateUserCreatedTopFolders(realRoot, (s) => s.add(topRestored))
+    }
   }
   return {
     id: cleanId,
@@ -1273,15 +1365,21 @@ const SYSTEM_TOP_ORDER = new Map([
 export function ensureWorkspaceEmployeeFolders({
   wsRoot = WS_ROOT,
   foldersFile = ENABLED_EMPLOYEE_FOLDERS_FILE,
+  seenFoldersFile = SEEN_EMPLOYEE_FOLDERS_FILE,
   folderNames = null,
+  retiredFolderNames = null,
   includeDefaults = true,
+  dryRun = false,
+  skipPruneNames = null,
 } = {}) {
   const { fullPath: realRoot } = resolveSafeWorkspacePath(wsRoot, '', { allowRoot: true })
   const dismissed = loadDismissedTopFolders(realRoot)
-  const wanted = new Set()
+  const userFolders = loadUserCreatedTopFolders(realRoot)
+  const skipSet = new Set(Array.isArray(skipPruneNames) ? skipPruneNames : [])
+  const active = new Set()
   if (includeDefaults) {
-    if (!dismissed.has(PERSONAL_UPLOAD_FOLDER)) wanted.add(PERSONAL_UPLOAD_FOLDER)
-    if (!dismissed.has(GENERAL_ASSISTANT_FOLDER)) wanted.add(GENERAL_ASSISTANT_FOLDER)
+    if (!dismissed.has(PERSONAL_UPLOAD_FOLDER)) active.add(PERSONAL_UPLOAD_FOLDER)
+    if (!dismissed.has(GENERAL_ASSISTANT_FOLDER)) active.add(GENERAL_ASSISTANT_FOLDER)
   }
   const sourceList = Array.isArray(folderNames)
     ? folderNames
@@ -1291,20 +1389,53 @@ export function ensureWorkspaceEmployeeFolders({
   if (Array.isArray(sourceList)) {
     for (const raw of sourceList) {
       const clean = sanitizeSegmentName(raw, { allowDotExt: false })
-      if (clean && !dismissed.has(clean)) wanted.add(clean)
+      if (clean && !dismissed.has(clean)) active.add(clean)
     }
   }
-  const created = []
-  for (const dirName of wanted) {
+
+  // 按需懒创建：不再在启动或刷新阶段预建空的数字员工目录；
+  // 仅自动清理已退役/停用的 0 文件空系统目录（与空「待整理/」），100% 保留含文件目录与用户手建空目录。
+  const pruneCandidates = new Set(KNOWN_RETIRED_EMPLOYEE_FOLDERS)
+  pruneCandidates.add(UNTIDIED_FALLBACK_FOLDER)
+  const seenList = loadJsonFile(seenFoldersFile, [])
+  if (Array.isArray(seenList)) {
+    for (const raw of seenList) {
+      const clean = sanitizeSegmentName(raw, { allowDotExt: false })
+      if (clean) pruneCandidates.add(clean)
+    }
+  }
+  if (Array.isArray(retiredFolderNames)) {
+    for (const raw of retiredFolderNames) {
+      const clean = sanitizeSegmentName(raw, { allowDotExt: false })
+      if (clean) pruneCandidates.add(clean)
+    }
+  }
+
+  const prunedRetiredEmpty = []
+  for (const dirName of pruneCandidates) {
+    if (!dirName) continue
+    if (skipSet.has(dirName)) continue
+    if (dirName !== UNTIDIED_FALLBACK_FOLDER && active.has(dirName)) continue
+    if (userFolders.has(dirName)) continue
     try {
       const { fullPath } = resolveSafeWorkspacePath(realRoot, dirName)
-      if (!fs.existsSync(fullPath)) {
-        fs.mkdirSync(fullPath, { recursive: true })
-        created.push(dirName)
+      if (!fs.existsSync(fullPath)) continue
+      if (!isDirectoryStrictlyEmpty(fullPath)) continue
+      if (!dryRun) {
+        fs.rmSync(fullPath, { recursive: true, force: false })
       }
+      prunedRetiredEmpty.push(dirName)
     } catch {}
   }
-  return { ensured: [...wanted], created, dismissed: [...dismissed] }
+
+  return {
+    ensured: [...active],
+    active: [...active],
+    created: [],
+    prunedRetiredEmpty,
+    dismissed: [...dismissed],
+    userFolders: [...userFolders],
+  }
 }
 
 const FORMAL_OFFICE_EXTS = new Set([
@@ -1670,11 +1801,23 @@ export function runWorkspaceTidy({
     }
   }
 
+  const movedTargetFolders = [...new Set(moved.map((m) => m.folder).filter(Boolean))]
+  const pruneRes = ensureWorkspaceEmployeeFolders({
+    wsRoot: realWs,
+    dryRun,
+    skipPruneNames: movedTargetFolders,
+  })
+  const prunedEmptyFolders = Array.isArray(pruneRes?.prunedRetiredEmpty)
+    ? pruneRes.prunedRetiredEmpty
+    : []
+
   return {
     moved,
     movedCount: moved.length,
     cleanedTempCount,
     syncedAttachments: attRes.synced,
+    prunedEmptyFolders,
+    prunedEmptyCount: prunedEmptyFolders.length,
   }
 }
 
@@ -2240,6 +2383,7 @@ export async function apply(ctx) {
       const topCreated = relPath.split('/')[0]
       if (topCreated) {
         updateDismissedTopFolders(WS_ROOT, (s) => s.delete(topCreated))
+        updateUserCreatedTopFolders(WS_ROOT, (s) => s.add(topCreated))
       }
       return jsonResp({ ok: true, relPath, name: path.basename(fullPath) })
     })
@@ -2528,6 +2672,10 @@ export async function apply(ctx) {
           if (!srcRel.includes('/')) s.add(origBase)
           if (!newRel.includes('/')) s.delete(desiredBase)
         })
+        updateUserCreatedTopFolders(WS_ROOT, (s) => {
+          if (!srcRel.includes('/') && srcRel !== newRel) s.delete(origBase)
+          if (!newRel.includes('/')) s.add(desiredBase)
+        })
       }
       scheduleIndexSync(800)
       return jsonResp({ ok: true, relPath: newRel, name: desiredBase, is_folder: isDir })
@@ -2546,6 +2694,7 @@ export async function apply(ctx) {
         fs.rmSync(fullPath, { recursive: true, force: false })
         if (isTopDir) {
           updateDismissedTopFolders(WS_ROOT, (s) => s.add(origTopName))
+          updateUserCreatedTopFolders(WS_ROOT, (s) => s.delete(origTopName))
         }
         invalidateQuotaCache()
         scheduleIndexSync(600)

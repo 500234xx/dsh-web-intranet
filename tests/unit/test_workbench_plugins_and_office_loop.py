@@ -981,12 +981,12 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
         "@deepwhale-cn/dsh-doc-merge",
         "dsh-kill-ai-slop",
         "dsh-sgcc-sso-auth",
+        "dsh-prompt-bar",
+        "dsh-message-rewind",
     }
     assert optional_off == {
         "@jeffreylong/dsh-mindmap",
         "dsh-xmind-excel",
-        "dsh-prompt-bar",
-        "dsh-message-rewind",
     }
 
     # 验证 dsh-web-nav 偏好设置收纳「对话可视化卡片」配置行，且 start.sh 已清理旧 dsh-office-kit 预置
@@ -1032,11 +1032,11 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
     for item_name in optional_off:
         assert item_name not in inst_mkt_1
 
-    # 员工在工具箱开启按需插件 dsh-message-rewind，关闭默认插件 dsh-kill-ai-slop
+    # 员工在工具箱开启按需插件 dsh-xmind-excel，关闭默认插件 dsh-kill-ai-slop
     r_on = client.post(
         "/api/catalog/toggle",
         headers=alice_brw,
-        json={"name": "dsh-message-rewind", "enabled": True},
+        json={"name": "dsh-xmind-excel", "enabled": True},
     )
     assert r_on.status_code == 200 and r_on.json()["category"] == "plugin"
     r_off = client.post(
@@ -1047,10 +1047,10 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
     assert r_off.status_code == 200
 
     inst_mkt_2 = {r["item"]: r for r in client.get("/api/instance/market", headers=alice_inst).json()["items"]}
-    assert "dsh-message-rewind" in inst_mkt_2
-    assert inst_mkt_2["dsh-message-rewind"]["spec"] == {
-        "version": "1.4.1",
-        "npm_name": "dsh-message-rewind",
+    assert "dsh-xmind-excel" in inst_mkt_2
+    assert inst_mkt_2["dsh-xmind-excel"]["spec"] == {
+        "version": "1.0.6",
+        "npm_name": "dsh-xmind-excel",
         "registry": "http://verdaccio:4873",
     }
     assert "dsh-kill-ai-slop" not in inst_mkt_2
@@ -2504,7 +2504,7 @@ console.log(JSON.stringify({{
     assert equip_entry["order"] == 25
     assert len(equip_entry["starterPrompts"]) == 3
     assert "设备巡检专员" in probe_out["foldersB"]
-    assert probe_out["diskFolderExistsB"] is True
+    assert probe_out["diskFolderExistsB"] is False, "员工专属目录按需懒创建，启动/热同步不得预建空文件夹"
     assert "equip-desktop" not in probe_out["registeredIds"]
     assert probe_out["nativePluginsSameRef"] is True
 

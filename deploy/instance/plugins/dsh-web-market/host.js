@@ -84,6 +84,7 @@ const PROFILE_PKG = join(DSH_HOME, 'profiles', 'web', 'package.json')
 const STATE_FILE = join(SKILLS_DIR, '.dsh-web-market.json')
 const RECENT_TURNS_FILE = join(DSH_HOME, 'storages', 'recent-agent-turns.json')
 const ENABLED_EMPLOYEE_FOLDERS_FILE = join(DSH_HOME, 'storages', 'enabled-employee-folders.json')
+const SEEN_EMPLOYEE_FOLDERS_FILE = join(DSH_HOME, 'storages', 'seen-employee-folders.json')
 const ENABLED_EMPLOYEE_FOLDERS_SYM = Symbol.for('dsh.enabledEmployeeFolders')
 
 export const STAGED_CITATION_EXTS = new Set([
@@ -1534,29 +1535,31 @@ export async function apply(ctx) {
         JSON.stringify(activeEmployeeFolders, null, 2) + '\n',
         'utf8',
       )
-      if (shouldEnsureDiskDirs) {
-        mkdirSync(WS_ROOT, { recursive: true })
-        const realWs = realpathSync(WS_ROOT)
-        let dismissedSet = new Set()
-        try {
-          const disFile = join(realWs, '.univer-office-cache', 'dismissed-folders.json')
-          if (existsSync(disFile)) {
-            const parsed = JSON.parse(readFileSync(disFile, 'utf8') || '[]')
-            const list = Array.isArray(parsed)
-              ? parsed
-              : Array.isArray(parsed?.dismissed)
-                ? parsed.dismissed
-                : []
-            dismissedSet = new Set(list.map((x) => String(x || '').trim()).filter(Boolean))
-          }
-        } catch {}
-        for (const folderName of activeEmployeeFolders) {
-          if (dismissedSet.has(folderName)) continue
-          const targetDir = resolve(realWs, folderName)
-          if (targetDir.startsWith(`${realWs}${sep}`) && !existsSync(targetDir)) {
-            mkdirSync(targetDir, { recursive: true })
+      // 累记历史上出现过的数字员工目录名，便于 dsh-web-library 自动清理已退役 0 文件空系统目录
+      const seenSet = new Set()
+      try {
+        if (existsSync(SEEN_EMPLOYEE_FOLDERS_FILE)) {
+          const prevSeen = JSON.parse(readFileSync(SEEN_EMPLOYEE_FOLDERS_FILE, 'utf8') || '[]')
+          if (Array.isArray(prevSeen)) {
+            for (const item of prevSeen) {
+              const s = String(item || '').trim()
+              if (s) seenSet.add(s)
+            }
           }
         }
+      } catch {}
+      for (const folderName of activeEmployeeFolders) {
+        const s = String(folderName || '').trim()
+        if (s) seenSet.add(s)
+      }
+      writeFileSync(
+        SEEN_EMPLOYEE_FOLDERS_FILE,
+        JSON.stringify([...seenSet].sort(), null, 2) + '\n',
+        'utf8',
+      )
+      // 按需懒创建：仅确保工作空间根目录存在，不再在同步阶段预建空数字员工目录
+      if (shouldEnsureDiskDirs) {
+        mkdirSync(WS_ROOT, { recursive: true })
       }
     } catch {}
     return activeEmployeeFolders

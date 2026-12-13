@@ -957,14 +957,14 @@ def test_plugins_manifest_seed_purge_and_market_index_filtering(tmp_path, monkey
         ("gongwen-skill", "2.17.0"),
         ("dsh-ppt", "1.2.2"),
         ("dsh-kill-ai-slop", "0.8.2"),
+        ("dsh-prompt-bar", "0.9.2"),
+        ("dsh-message-rewind", "1.4.1"),
     ):
         assert all_items[must_on]["default_enabled"] is True
         assert all_items[must_on]["version"] == ver
     for opt_market, ver in (
         ("@jeffreylong/dsh-mindmap", "0.2.1"),
         ("dsh-xmind-excel", "1.0.6"),
-        ("dsh-prompt-bar", "0.9.2"),
-        ("dsh-message-rewind", "1.4.1"),
     ):
         assert all_items[opt_market]["default_enabled"] is False
         assert all_items[opt_market]["version"] == ver

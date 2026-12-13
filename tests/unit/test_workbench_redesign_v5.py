@@ -431,7 +431,7 @@ def test_platform_spawn_profile_and_schedule_routes_and_hub_guardian(tmp_path: P
     assert body["org_name"] == "数字化部 / AI班组"
     assert body["role_label"] == "专责"
     assert body["presets"][:4] == ["通用助手", "公文与材料助手", "PPT 助手", "表格与数据助手"]
-    assert len(body["plugins"]) >= 13
+    assert len(body["plugins"]) >= 15
 
     # 2. GET /api/internal/spawn-profile/{username}（需服务令牌）
     assert tc.get("/services/platform/api/internal/spawn-profile/alice").status_code == 403
@@ -507,3 +507,22 @@ def test_platform_spawn_profile_and_schedule_routes_and_hub_guardian(tmp_path: P
     assert "实时进度" in spawn_html
     assert "第 1 / 5 步" in spawn_html
     assert "授权并进入工作台" in spawn_html
+
+
+def test_sidebar_session_folding_3_visible_and_expand_toggle_contracts():
+    """验证左侧会话列表在按员工与按时间两种模式下默认仅展示 3 条，超出时展示「···」展开/「收起」切换按钮且使用青衡语义变量。"""
+    grouped_src = (
+        REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/sidebar/GroupedSessions.jsx"
+    ).read_text("utf-8")
+    styles_src = (
+        REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/marketStyles.js"
+    ).read_text("utf-8")
+    assert "const DEFAULT_VISIBLE_SESSIONS = 3" in grouped_src
+    assert "sidebar-group-more-" in grouped_src
+    assert "sidebar-group-less-" in grouped_src
+    assert "sidebar-time-more" in grouped_src
+    assert "sidebar-time-less" in grouped_src
+    assert "data-folded-session" in grouped_src
+    assert "resolveActiveSessionId" in grouped_src
+    assert ".dsh-emp-group-more" in styles_src
+    assert ".dsh-emp-group-more__dots" in styles_src

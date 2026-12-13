@@ -1086,6 +1086,39 @@ const MARKET_CSS = `
   background: var(--q-brand-subtle);
   color: var(--q-brand);
 }
+.dsh-emp-group-more {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 26px;
+  padding: 0 10px 0 28px;
+  margin: 1px 0 4px;
+  border: 0;
+  border-radius: var(--q-r-sm);
+  background: transparent;
+  color: var(--q-text-3);
+  font-family: var(--q-font-sans);
+  font-size: 11.5px;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color var(--q-dur-1) var(--q-ease), color var(--q-dur-1) var(--q-ease);
+}
+.dsh-emp-group-more:hover {
+  background: var(--q-surface-2);
+  color: var(--q-brand);
+}
+.dsh-emp-group-more__dots {
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  line-height: 1;
+}
+.dsh-emp-group-more__count,
+.dsh-emp-group-more__label {
+  font-size: 11.5px;
+  font-weight: 500;
+}
 
 /* 「极速 | 思考」双态胶囊与语音录入控制条 */
 .q-mode-trigger {

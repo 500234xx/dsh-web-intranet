@@ -21,6 +21,13 @@ The platform SHALL provide 4 default general digital employees (`preset-standard
 - **WHEN** a user opens an older conversation referencing a retired built-in preset ID (including `preset-office-ops`)
 - **THEN** the workbench folds the session cleanly into `preset-standard`（「通用助手」）
 
+### Requirement: Compact Sidebar Session Folding with Expand-All Toggle
+The left-sidebar session list SHALL show at most 3 sessions by default per employee group in `按员工` mode and at most 3 sessions overall in `按时间` mode (always keeping the currently active session visible if beyond the first 3), and SHALL render a subtle `···` overflow button beneath the 3rd row that expands all remaining sessions in place and toggles back via a `收起` control.
+
+#### Scenario: User has more than three sessions in a sidebar group
+- **WHEN** a digital employee group (or the `按时间` list) contains more than 3 non-blank sessions
+- **THEN** only the top 3 sessions (plus the currently active session if lower) are visible initially with a `···` button underneath; clicking `···` reveals all sessions and offers `收起` to collapse back to 3
+
 ### Requirement: Deduplicated Command Palette Navigation
 The `Ctrl/Cmd + K` global command palette SHALL normalize slot short names and package names by stem to prevent duplicates and SHALL separate standalone business apps from conversational assistants.
 

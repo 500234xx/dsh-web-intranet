@@ -558,7 +558,9 @@ def test_start_sh_single_pass_sidecar_deferral_and_plugin_fast_scripts(tmp_path)
         assert list(tmp_only.iterdir()) == [], "稳态单趟快路径不得遗留或创建任何临时文件"
         folders = json.loads((dsh_home / "storages" / "enabled-employee-folders.json").read_text("utf-8"))
         assert folders == ["个人上传与笔记", "通用助手", "公文写作专员"]
-        assert (ws_root / "公文写作专员").is_dir()
+        seen_folders = json.loads((dsh_home / "storages" / "seen-employee-folders.json").read_text("utf-8"))
+        assert set(["个人上传与笔记", "通用助手", "公文写作专员"]).issubset(set(seen_folders))
+        assert not (ws_root / "公文写作专员").exists(), "fulfill-plugins.sh 不得在工作空间预建 0 文件空员工目录"
     finally:
         srv.shutdown()
         srv.server_close()
