@@ -92,9 +92,10 @@ let lastCapturedFrameMeta = { url: "", at: 0, actionType: "" };
 
 const DEFAULT_VIEWPORT = Object.freeze({ width: 1280, height: 800 });
 
-// 登录页暂停人工接管状态机（内存态，绝不落盘任何用户输入内容）
+// 登录页/人机验证暂停与手动接管状态机（内存态，绝不落盘任何用户输入内容）
 let loginPause = {
   active: false,
+  reason: "login",
   url: "",
   title: "",
   since: "",
@@ -117,9 +118,15 @@ const PRE_INTERACT_TOOLS = new Set([
 ]);
 
 const LOGIN_GATEWAY_RE = /(^|[\/._-])(login|signin|sso|oauth2?|authorize|cas)([\/._?-]|$)/i;
+const CHALLENGE_URL_RE = /(^|[\/._-])(ds_svcp|captcha|human[-_]?verify|sec[-_]?verify)([\/._?-]|\.html|$)/i;
+const CHALLENGE_TITLE_RE = /安全验证|安全验证码|人机验证|滑动验证|滑块验证|图形验证|访问验证|Security\s*Verification|Human\s*Verification|Verify\s+you\s+are\s+human/i;
 
 export const LOGIN_PAUSE_MESSAGE =
   "检测到目标页面需要登录认证，已自动暂停网页操作。请提示用户在右侧『网页操作』面板中亲手输入账号密码或扫码完成登录，然后点击『我已登录，继续任务』按钮。";
+export const CHALLENGE_PAUSE_MESSAGE =
+  "检测到目标页面触发安全人机验证，已自动将右侧『网页操作』面板切换为实时交互画布。请立即停止自动重试，并提示用户直接在右侧『网页操作』面板中手动完成验证后点击『已完成验证，继续任务』按钮。";
+export const MANUAL_PAUSE_MESSAGE =
+  "当前用户正在右侧『网页操作』面板中手动操作网页，已暂停自动网页操作，请等待用户完成后继续。";
 
 const TIMEOUT_ERROR_MESSAGE =
   "网页操作响应超时（目标页面加载缓慢或存在验证弹窗阻挡），浏览器连接正常，请直接读取当前页面状态或如实告知用户，切勿重复重试同一超时动作。";
@@ -153,6 +160,7 @@ function resetLoginPause() {
   closeInteractiveCdp();
   loginPause = {
     active: false,
+    reason: "login",
     url: "",
     title: "",
     since: "",
@@ -188,26 +196,55 @@ function normalizeApprovalKey(rawUrl) {
   }
 }
 
-function shouldPauseForLogin(rawUrl, hasVisiblePw) {
+export function isChallengeVerifyPage(rawUrl, pageTitle = "", domHasChallenge = false) {
+  if (domHasChallenge) return true;
+  if (pageTitle && CHALLENGE_TITLE_RE.test(String(pageTitle))) return true;
+  if (!rawUrl || typeof rawUrl !== "string") return false;
+  try {
+    const u = new URL(rawUrl.trim());
+    if (u.protocol !== "http:" && u.protocol !== "https:") return false;
+    const pathAndQuery = `${u.pathname || ""}${u.search || ""}`;
+    if (CHALLENGE_URL_RE.test(pathAndQuery)) return true;
+    if (/wappass\.baidu\.com\/static\/captcha|bioc-static\.cdn\.bcebos\.com\/pages\/ds_svcp/i.test(rawUrl)) {
+      return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+function resolveHumanPauseDecision(rawUrl, hasVisiblePw, pageTitle = "", domHasChallenge = false) {
   const s = String(rawUrl || "").trim();
-  if (!s || s === "about:blank" || s.startsWith("chrome")) return false;
-  if (isPlatformAdminUrl(s)) return false;
+  if (!s || s === "about:blank" || s.startsWith("chrome")) return null;
+  if (isPlatformAdminUrl(s)) return null;
 
   const key = normalizeApprovalKey(s);
   const approved = key ? manuallyResumedMap.get(key) : null;
 
   if (hasVisiblePw) {
     if (approved && approved.hadPw && Date.now() - approved.at < 300_000) {
-      return false;
+      return null;
     }
-    return true;
+    return "login";
   }
 
   if (isLoginGatewayUrl(s)) {
-    return !approved;
+    return approved ? null : "login";
   }
 
-  return false;
+  if (isChallengeVerifyPage(s, pageTitle, domHasChallenge)) {
+    if (approved && Date.now() - approved.at < 300_000) {
+      return null;
+    }
+    return "challenge";
+  }
+
+  return null;
+}
+
+function shouldPauseForLogin(rawUrl, hasVisiblePw, pageTitle = "", domHasChallenge = false) {
+  return Boolean(resolveHumanPauseDecision(rawUrl, hasVisiblePw, pageTitle, domHasChallenge));
 }
 
 function recordManualLoginApproval(rawUrl, hadPw = false) {
@@ -1132,11 +1169,17 @@ async function probePageStateViaCall(call, pageMeta = {}) {
         }
         return true;
       });
+      const hasChallengeDom = Boolean(
+        document.querySelector(
+          '.passMod_dialog-wrapper, .passMod_spin-box, .vcode-body, #nc_1_wrapper, .geetest_panel, .cf-turnstile, iframe[src*="captcha"], iframe[src*="ds_svcp"], iframe[src*="turnstile"], iframe[src*="recaptcha"], iframe[src*="hcaptcha"]'
+        )
+      );
       return {
         href: window.location.href || "",
         title: document.title || "",
         hasPw,
         anyPw: Boolean(document.querySelector('input[type="password"]')),
+        hasChallengeDom,
         viewport: {
           width: Math.max(320, Math.round(vw)),
           height: Math.max(240, Math.round(vh)),
@@ -1150,12 +1193,13 @@ async function probePageStateViaCall(call, pageMeta = {}) {
   const title = String(val.title || pageMeta.title || "");
   const hasPw = Boolean(val.hasPw);
   const anyPw = Boolean(val.anyPw || val.hasPw);
+  const hasChallenge = isChallengeVerifyPage(href, title, Boolean(val.hasChallengeDom));
   const vp = val.viewport && Number(val.viewport.width) > 0 && Number(val.viewport.height) > 0
     ? { width: Math.round(Number(val.viewport.width)), height: Math.round(Number(val.viewport.height)) }
     : { ...DEFAULT_VIEWPORT };
   if (href) latestPageMeta.url = href;
   if (title) latestPageMeta.title = title;
-  return { href, title, hasPw, anyPw, viewport: vp };
+  return { href, title, hasPw, anyPw, hasChallenge, viewport: vp };
 }
 
 async function renderAndUploadFrame(
@@ -1333,12 +1377,14 @@ async function inspectAndEnterLoginPauseIfNeeded(sid) {
         return { paused: false, adminBlockedUrl: st.href };
       }
 
-      if (!shouldPauseForLogin(st.href, st.hasPw)) {
+      const pauseReason = resolveHumanPauseDecision(st.href, st.hasPw, st.title, st.hasChallenge);
+      if (!pauseReason) {
         return { paused: false, currentUrl: st.href, title: st.title };
       }
 
       loginPause = {
         active: true,
+        reason: pauseReason,
         url: st.href,
         title: st.title,
         since: new Date().toISOString(),
@@ -1346,7 +1392,8 @@ async function inspectAndEnterLoginPauseIfNeeded(sid) {
       };
 
       const siteLabel = resolveSiteLabel(st.href, st.title);
-      const summaryLabel = siteLabel ? `等待人工登录 · ${siteLabel}` : "等待人工登录";
+      const baseWaitLabel = pauseReason === "challenge" ? "等待人工验证" : "等待人工登录";
+      const summaryLabel = siteLabel ? `${baseWaitLabel} · ${siteLabel}` : baseWaitLabel;
       const stepNo = ++stepCounter;
       await renderAndUploadFrame(call, {
         stepNo,
@@ -1520,7 +1567,15 @@ async function dispatchUserInteractEvent(call, payload, viewport) {
   if (kind === "mousemove") {
     const x = clampCoord(payload.x, vw);
     const y = clampCoord(payload.y, vh);
-    await call("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, modifiers });
+    const dragging = Boolean(payload.dragging);
+    await call("Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      x,
+      y,
+      button: dragging ? "left" : "none",
+      buttons: dragging ? 1 : 0,
+      modifiers,
+    });
     return;
   }
 
@@ -1528,14 +1583,24 @@ async function dispatchUserInteractEvent(call, payload, viewport) {
     const x = clampCoord(payload.x, vw);
     const y = clampCoord(payload.y, vh);
     const button = payload.button === "right" ? "right" : payload.button === "middle" ? "middle" : "left";
+    const btnBit = button === "right" ? 2 : button === "middle" ? 4 : 1;
+    const clickCount = Number(payload.clickCount) >= 2 ? 2 : 1;
     const isDown = kind === "mousedown";
+    await call("Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      x,
+      y,
+      button: isDown ? "none" : button,
+      buttons: isDown ? 0 : btnBit,
+      modifiers,
+    });
     await call("Input.dispatchMouseEvent", {
       type: isDown ? "mousePressed" : "mouseReleased",
       x,
       y,
       button,
-      buttons: isDown ? (button === "right" ? 2 : button === "middle" ? 4 : 1) : 0,
-      clickCount: 1,
+      buttons: isDown ? btnBit : 0,
+      clickCount,
       modifiers,
     });
     return;
@@ -1656,6 +1721,88 @@ async function handleLocalBrowserControlApi(req, res, parsedUrl, rawBody) {
       steps,
       login_pause: {
         active: Boolean(loginPause.active),
+        reason: loginPause.reason || "login",
+        url: loginPause.url || "",
+        title: loginPause.title || "",
+        since: loginPause.since || "",
+        viewport: loginPause.viewport || { ...DEFAULT_VIEWPORT },
+      },
+    });
+    return;
+  }
+
+  if (req.method === "POST" && pathname === "/api/dsh-web-browser/interact/takeover") {
+    lastUse = Date.now();
+    const sid = readActiveSessionId();
+    if (!(await portOpen(CDP_UPSTREAM_PORT))) {
+      const booted = await ensureBoot("all", [CDP_UPSTREAM_PORT]);
+      if (!booted) {
+        sendJson(res, 503, { error: "浏览器环境正在启动，请稍后重试" });
+        return;
+      }
+    }
+    let bodyObj = {};
+    try {
+      if (rawBody && rawBody.length > 0 && rawBody.length <= 4096) {
+        bodyObj = JSON.parse(rawBody.toString("utf8")) || {};
+      }
+    } catch {}
+    const sessionSteps = loadStepsForSession(sid);
+    let fallbackUrl = typeof bodyObj.url === "string" ? bodyObj.url.trim() : "";
+    if (!fallbackUrl) {
+      for (let i = sessionSteps.length - 1; i >= 0; i -= 1) {
+        const cand = String(sessionSteps[i]?.target_url || "").trim();
+        if (/^https?:\/\//i.test(cand) && !isPlatformAdminUrl(cand) && !isPlatformSelfUrl(cand)) {
+          fallbackUrl = cand;
+          break;
+        }
+      }
+    }
+    const entered = await withCdpPage(async (call, pageMeta) => {
+      await call("Page.enable").catch(() => {});
+      let st = await probePageStateViaCall(call, pageMeta);
+      if (isPlatformAdminUrl(st.href)) {
+        await call("Page.navigate", { url: "about:blank" }).catch(() => {});
+        return { adminBlockedUrl: st.href };
+      }
+      if ((!st.href || st.href === "about:blank") && fallbackUrl && !isPlatformAdminUrl(fallbackUrl) && !isPlatformSelfUrl(fallbackUrl)) {
+        const allowCheck = await checkUrlAllowed(fallbackUrl);
+        if (allowCheck.allowed) {
+          await call("Page.navigate", { url: fallbackUrl }).catch(() => {});
+          await sleep(450);
+          st = await probePageStateViaCall(call, pageMeta);
+        }
+      }
+      const detectedReason = resolveHumanPauseDecision(st.href, st.hasPw, st.title, st.hasChallenge) || "manual";
+      loginPause = {
+        active: true,
+        reason: detectedReason,
+        url: st.href || fallbackUrl || "",
+        title: st.title || "",
+        since: new Date().toISOString(),
+        viewport: st.viewport || { ...DEFAULT_VIEWPORT },
+      };
+      return { ok: true };
+    });
+
+    if (entered?.adminBlockedUrl) {
+      resetLoginPause();
+      sendJson(res, 403, { error: ADMIN_BLOCK_MESSAGE });
+      return;
+    }
+    if (!entered?.ok) {
+      sendJson(res, 503, { error: "当前暂无可接管的网页标签页" });
+      return;
+    }
+
+    sendJson(res, 200, {
+      ok: true,
+      status: "waiting_user_login",
+      chromiumRunning: true,
+      steps: loadStepsForSession(sid),
+      login_pause: {
+        active: true,
+        reason: loginPause.reason || "manual",
         url: loginPause.url || "",
         title: loginPause.title || "",
         since: loginPause.since || "",
@@ -1787,6 +1934,15 @@ async function handleLocalBrowserControlApi(req, res, parsedUrl, rawBody) {
     const sid = readActiveSessionId();
     closeInteractiveCdp();
 
+    let resumeOpts = {};
+    try {
+      if (rawBody && rawBody.length > 0 && rawBody.length <= 2048) {
+        resumeOpts = JSON.parse(rawBody.toString("utf8")) || {};
+      }
+    } catch {}
+    const prevReason = loginPause.reason || "login";
+    const silentExit = Boolean(resumeOpts.silent);
+
     const resumed = await withCdpPage(async (call, pageMeta) => {
       await call("Page.enable").catch(() => {});
       const st = await probePageStateViaCall(call, pageMeta);
@@ -1795,16 +1951,24 @@ async function handleLocalBrowserControlApi(req, res, parsedUrl, rawBody) {
         return { adminBlockedUrl: st.href };
       }
       recordManualLoginApproval(st.href, st.hasPw);
-      const stepNo = ++stepCounter;
-      await renderAndUploadFrame(call, {
-        stepNo,
-        sid,
-        actionType: "user_login_resumed",
-        currentUrl: st.href,
-        selectorHint: "",
-        summaryLabel: "已完成人工登录，继续任务",
-        waitingLogin: false,
-      });
+      if (!silentExit) {
+        const stepNo = ++stepCounter;
+        const doneSummary =
+          prevReason === "challenge"
+            ? "已完成人工验证，继续任务"
+            : prevReason === "manual"
+              ? "已完成手动网页操作"
+              : "已完成人工登录，继续任务";
+        await renderAndUploadFrame(call, {
+          stepNo,
+          sid,
+          actionType: "user_login_resumed",
+          currentUrl: st.href,
+          selectorHint: "",
+          summaryLabel: doneSummary,
+          waitingLogin: false,
+        });
+      }
       return { ok: true, url: st.href, title: st.title };
     });
 
@@ -1910,6 +2074,12 @@ function sendBlockedRpcResponse(res, rpcId, message, { toolName = "", targetUrl 
 }
 
 function sendLoginPauseRpcResponse(res, rpcId, incomingSid = "") {
+  const msg =
+    loginPause.reason === "challenge"
+      ? CHALLENGE_PAUSE_MESSAGE
+      : loginPause.reason === "manual"
+        ? MANUAL_PAUSE_MESSAGE
+        : LOGIN_PAUSE_MESSAGE;
   res.writeHead(200, {
     "content-type": "application/json; charset=utf-8",
     ...(incomingSid ? { "mcp-session-id": incomingSid } : {}),
@@ -1919,7 +2089,7 @@ function sendLoginPauseRpcResponse(res, rpcId, incomingSid = "") {
       jsonrpc: "2.0",
       id: rpcId ?? null,
       result: {
-        content: [{ type: "text", text: LOGIN_PAUSE_MESSAGE }],
+        content: [{ type: "text", text: msg }],
         isError: false,
       },
     })

@@ -589,6 +589,20 @@ const mockMcp = http.createServer(async (req, res) => {
       );
       return;
     }
+    if (targetUrl.startsWith("https://bioc-static.cdn.bcebos.com/pages/ds_svcp.html")) {
+      pageState.url = targetUrl;
+      pageState.title = "安全验证码-独立验证";
+      pageState.hasPw = false;
+      res.writeHead(200, { "content-type": "application/json", "mcp-session-id": "sid-1" });
+      res.end(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: rpc.id,
+          result: { content: [{ type: "text", text: `- Page URL: ${pageState.url}\n- Page Title: ${pageState.title}` }] },
+        })
+      );
+      return;
+    }
     if (targetUrl === "https://www.baidu.com/") {
       pageState.url = targetUrl;
       pageState.title = "百度一下，你就知道";
@@ -781,6 +795,59 @@ if (upstreamCalls.length - upCountBeforeSlow !== 1) {
   throw new Error(`Timeout request MUST NOT be replayed when ports are alive!`);
 }
 
+// Case 5: 普通页面主动点击「手动操作网页」 (POST /api/dsh-web-browser/interact/takeover) -> 开启实时交互并支持鼠标按下拖拽 -> 静默退出后恢复 409
+const tkResp = await (
+  await fetch(`http://127.0.0.1:${pMcpListen}/api/dsh-web-browser/interact/takeover`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ url: "https://www.baidu.com/" }),
+  })
+).json();
+if (!tkResp.ok || !tkResp.login_pause?.active || tkResp.login_pause?.reason !== "manual") {
+  throw new Error("Expected manual takeover active, got: " + JSON.stringify(tkResp));
+}
+const inputsBeforeDrag = pageState.cdpInputs.length;
+for (const evPayload of [
+  { kind: "mousedown", x: 300, y: 400, button: "left", clickCount: 1 },
+  { kind: "mousemove", x: 380, y: 400, dragging: true },
+  { kind: "mouseup", x: 460, y: 400, button: "left", clickCount: 1 },
+]) {
+  const dr = await fetch(`http://127.0.0.1:${pMcpListen}/api/dsh-web-browser/interact/event`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(evPayload),
+  });
+  if (dr.status !== 200) throw new Error("Expected drag event 200, got " + dr.status);
+}
+const dragSlice = pageState.cdpInputs.slice(inputsBeforeDrag);
+const hasPressed = dragSlice.some((m) => m.method === "Input.dispatchMouseEvent" && m.params?.type === "mousePressed" && m.params?.buttons === 1);
+const hasDragMove = dragSlice.some((m) => m.method === "Input.dispatchMouseEvent" && m.params?.type === "mouseMoved" && m.params?.buttons === 1 && m.params?.x === 380);
+const hasReleased = dragSlice.some((m) => m.method === "Input.dispatchMouseEvent" && m.params?.type === "mouseReleased" && m.params?.buttons === 0);
+if (!hasPressed || !hasDragMove || !hasReleased) {
+  throw new Error("Expected full CDP drag sequence (mousePressed -> mouseMoved(buttons:1) -> mouseReleased), got: " + JSON.stringify(dragSlice));
+}
+const exitManual = await (
+  await fetch(`http://127.0.0.1:${pMcpListen}/api/dsh-web-browser/interact/resume`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ silent: true }),
+  })
+).json();
+if (!exitManual.ok || exitManual.login_pause?.active) {
+  throw new Error("Expected manual takeover exited cleanly");
+}
+
+// Case 6: 命中安全人机验证页（如百度 ds_svcp.html） -> 自动进入 reason=challenge 实时交互画布暂停态
+const rChal = await callGate(19, "browser_navigate", { url: "https://bioc-static.cdn.bcebos.com/pages/ds_svcp.html?logid=100" });
+const chalText = JSON.parse(rChal.text).result.content[0].text;
+if (!chalText.includes("安全人机验证") || !chalText.includes("已完成验证，继续任务")) {
+  throw new Error("Expected challenge pause message, got: " + chalText);
+}
+const stChal = await (await fetch(`http://127.0.0.1:${pMcpListen}/api/dsh-web-browser/status`)).json();
+if (!stChal.login_pause?.active || stChal.login_pause?.reason !== "challenge") {
+  throw new Error("Expected login_pause.reason=challenge, got: " + JSON.stringify(stChal));
+}
+
 const stepsRaw = fs.readFileSync(path.join(stateDir, "steps.json"), "utf8");
 if (stepsRaw.includes("SECRET_PW_9876") || JSON.stringify(uploadedFrames).includes("SECRET_PW_9876")) {
   throw new Error("SECURITY VIOLATION: user interactive password leaked into steps.json or audit frames!");
@@ -818,5 +885,15 @@ process.exit(0);
     assert res["ok"] is True
     assert res["cdpInputsCount"] >= 1
     assert any("等待人工登录" in s for s in res["frameSummaries"])
+    assert any("等待人工验证" in s for s in res["frameSummaries"])
+
+    live_jsx = (repo_root / "deploy/instance/plugins/dsh-web-browser-sidebar/src/LivePanel.jsx").read_text("utf-8")
+    host_js = (repo_root / "deploy/instance/plugins/dsh-web-browser-sidebar/host.js").read_text("utf-8")
+    assert "/api/dsh-web-browser/interact/takeover" in host_js
+    assert 'data-testid="browser-manual-takeover-btn"' in live_jsx
+    assert 'data-testid="browser-preview-takeover-overlay-btn"' in live_jsx
+    assert "onPointerDown={handleCanvasPointerDown}" in live_jsx
+    assert "onPointerMove={handleCanvasPointerMove}" in live_jsx
+    assert "onPointerUp={finishCanvasPointer}" in live_jsx
     assert "已完成人工登录，继续任务" in res["frameSummaries"]
     assert all("browser_" not in s for s in res["frameSummaries"])

@@ -198,6 +198,37 @@ export function apply(ctx) {
   ctx.effect(
     () =>
       ctx.connection.fetch.register({
+        path: '/api/dsh-web-browser/interact/takeover',
+        methods: ['POST'],
+        requestBody: 'buffered',
+        fetch: async (req) => {
+          if (isCrossSiteWrite(req)) {
+            return jsonResp({ error: '禁止跨站调用手动接管接口' }, 403)
+          }
+          let bodyText = '{}'
+          try {
+            bodyText = (await req.text()) || '{}'
+          } catch {}
+          if (bodyText.length > 4096) {
+            return jsonResp({ error: '请求载荷超出限制' }, 413)
+          }
+          try {
+            return await forwardGateJson('/api/dsh-web-browser/interact/takeover', {
+              method: 'POST',
+              bodyText,
+              timeoutMs: 12000,
+            })
+          } catch {
+            return jsonResp({ error: '手动接管服务暂不可用' }, 503)
+          }
+        },
+      }),
+    'dsh-web-browser-sidebar: POST /api/dsh-web-browser/interact/takeover',
+  )
+
+  ctx.effect(
+    () =>
+      ctx.connection.fetch.register({
         path: '/api/dsh-web-browser/interact/resume',
         methods: ['POST'],
         requestBody: 'buffered',

@@ -82,6 +82,13 @@ The composer bar SHALL render 4 orthogonal cross-employee high-frequency tools (
 - **WHEN** the workbench viewport narrows in split-screen mode
 - **THEN** overflow quick tool pills automatically move into the upward `更多` popover menu
 
+### Requirement: Controlled Browser Auto-Pause on Login/Verification and Manual Live Takeover with Drag
+When `网页操作` encounters a login page, password field, or human-verification challenge, `browser-gate.mjs` SHALL enter interactive takeover pause (`login_pause.active=true`), and `dsh-web-browser-sidebar` SHALL expose one-click `手动操作网页` (`POST /api/dsh-web-browser/interact/takeover`) whenever a page is open, streaming live CDP frames and forwarding click, pointer-drag, wheel, keyboard, IME, and paste events with zero keystroke logging.
+
+#### Scenario: User manually completes a login, slider verification, or page interaction in the right panel
+- **WHEN** a target page triggers a human-verification challenge or login gate, or the user clicks `手动操作网页` on the `网页操作` panel
+- **THEN** the right panel switches to live interactive canvas mode supporting clicks, pointer drag (`mousedown`/`mousemove`/`mouseup`), keyboard/IME input, and `已完成操作，继续任务` resume while blocking `/ops` and `/hub/admin` self-access
+
 ### Requirement: Native DSH Voice Dictation Reuse
 The composer microphone button SHALL exclusively reuse upstream `@deepseek-ai/dsh-experimental-{speech-to-text,api-speech-to-text,client-ui-voice-input}` wired through `dsh-web-speech.mjs` to loopback `127.0.0.1:18935/api/open/v1/speech/v1/audio/transcriptions` and insert transcribed text via Lexical `inputActions.insertText()`.
 

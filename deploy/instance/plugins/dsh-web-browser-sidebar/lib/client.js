@@ -875,13 +875,16 @@ function InteractiveLoginView({ loginPause, onResumed }) {
     viewport: loginPause?.viewport || DEFAULT_VIEWPORT
   });
   const [canvasFocused, setCanvasFocused] = (0, import_react5.useState)(false);
+  const [isDragging, setIsDragging] = (0, import_react5.useState)(false);
   const [resuming, setResuming] = (0, import_react5.useState)(false);
   const imgRef = (0, import_react5.useRef)(null);
   const inputBridgeRef = (0, import_react5.useRef)(null);
   const frameInflightRef = (0, import_react5.useRef)(false);
   const composingRef = (0, import_react5.useRef)(false);
+  const pointerDownRef = (0, import_react5.useRef)({ active: false, pointerId: null });
   const lastMoveAtRef = (0, import_react5.useRef)(0);
   const lastWheelAtRef = (0, import_react5.useRef)(0);
+  const pauseReason = loginPause?.reason || "login";
   const pullInteractFrame = (0, import_react5.useCallback)(async () => {
     if (frameInflightRef.current) return;
     if (typeof document !== "undefined" && document.hidden) return;
@@ -909,13 +912,14 @@ function InteractiveLoginView({ loginPause, onResumed }) {
   }, []);
   (0, import_react5.useEffect)(() => {
     void pullInteractFrame();
+    const intervalMs = isDragging ? 130 : 240;
     const timer = setInterval(() => {
       void pullInteractFrame();
-    }, 250);
+    }, intervalMs);
     return () => {
       clearInterval(timer);
     };
-  }, [pullInteractFrame]);
+  }, [pullInteractFrame, isDragging]);
   const postInteractEvent = (0, import_react5.useCallback)(
     async (payload, refreshSoon = false) => {
       try {
@@ -955,16 +959,70 @@ function InteractiveLoginView({ loginPause, onResumed }) {
       inputBridgeRef.current.focus({ preventScroll: true });
     }
   };
-  const handleCanvasClick = (e) => {
+  const handleCanvasPointerDown = (e) => {
+    if (e.button !== 0) return;
     e.preventDefault();
     focusInputBridge();
+    try {
+      if (typeof e.currentTarget.setPointerCapture === "function") {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      }
+    } catch {
+    }
+    const pt = mapPointerToViewport(e.clientX, e.clientY);
+    pointerDownRef.current = { active: true, pointerId: e.pointerId };
+    setIsDragging(true);
+    void postInteractEvent({
+      kind: "mousedown",
+      x: pt.x,
+      y: pt.y,
+      button: "left",
+      clickCount: e.detail >= 2 ? 2 : 1,
+      shiftKey: e.shiftKey,
+      altKey: e.altKey,
+      ctrlKey: e.ctrlKey,
+      metaKey: e.metaKey
+    });
+  };
+  const handleCanvasPointerMove = (e) => {
+    const dragging = Boolean(pointerDownRef.current.active);
+    const now = Date.now();
+    const minGap = dragging ? 32 : 120;
+    if (now - lastMoveAtRef.current < minGap) return;
+    lastMoveAtRef.current = now;
     const pt = mapPointerToViewport(e.clientX, e.clientY);
     void postInteractEvent(
       {
-        kind: e.detail >= 2 ? "dblclick" : "click",
+        kind: "mousemove",
+        x: pt.x,
+        y: pt.y,
+        dragging,
+        shiftKey: e.shiftKey,
+        altKey: e.altKey,
+        ctrlKey: e.ctrlKey,
+        metaKey: e.metaKey
+      },
+      dragging
+    );
+  };
+  const finishCanvasPointer = (e) => {
+    if (!pointerDownRef.current.active) return;
+    try {
+      if (pointerDownRef.current.pointerId != null && typeof e.currentTarget.releasePointerCapture === "function") {
+        e.currentTarget.releasePointerCapture(pointerDownRef.current.pointerId);
+      }
+    } catch {
+    }
+    pointerDownRef.current = { active: false, pointerId: null };
+    setIsDragging(false);
+    const pt = mapPointerToViewport(e.clientX, e.clientY);
+    void postInteractEvent(
+      {
+        kind: "mouseup",
         x: pt.x,
         y: pt.y,
         button: "left",
+        clickCount: e.detail >= 2 ? 2 : 1,
         shiftKey: e.shiftKey,
         altKey: e.altKey,
         ctrlKey: e.ctrlKey,
@@ -990,17 +1048,6 @@ function InteractiveLoginView({ loginPause, onResumed }) {
       },
       true
     );
-  };
-  const handleCanvasMouseMove = (e) => {
-    const now = Date.now();
-    if (now - lastMoveAtRef.current < 120) return;
-    lastMoveAtRef.current = now;
-    const pt = mapPointerToViewport(e.clientX, e.clientY);
-    void postInteractEvent({
-      kind: "mousemove",
-      x: pt.x,
-      y: pt.y
-    });
   };
   const handleCanvasWheel = (e) => {
     const now = Date.now();
@@ -1094,14 +1141,14 @@ function InteractiveLoginView({ loginPause, onResumed }) {
       void postInteractEvent({ kind: "text", text: raw }, true);
     }
   };
-  const handleResumeClick = async () => {
+  const handleResumeClick = async ({ silent = false } = {}) => {
     setResuming(true);
     try {
       const r = await fetch(instanceApiUrl("api/dsh-web-browser/interact/resume"), {
         method: "POST",
         credentials: "same-origin",
         headers: { "content-type": "application/json" },
-        body: "{}"
+        body: JSON.stringify(silent ? { silent: true } : {})
       });
       const data = await r.json().catch(() => ({}));
       if (!r.ok) {
@@ -1111,10 +1158,11 @@ function InteractiveLoginView({ loginPause, onResumed }) {
       }
       setFrame((prev) => ({ ...prev, imageSrc: "" }));
       const turnRunning = typeof document !== "undefined" && Boolean(document.querySelector("[data-chat-running]"));
-      const autoSent = !turnRunning ? submitComposerInput("我已完成页面登录，请继续执行刚才的网页任务。", { onlyIfEmpty: true }) : false;
+      const resumePrompt = pauseReason === "challenge" ? "我已完成页面人机验证，请继续执行刚才的网页任务。" : pauseReason === "manual" ? "我已完成手动网页操作，请基于当前网页状态继续处理。" : "我已完成页面登录，请继续执行刚才的网页任务。";
+      const autoSent = !silent && !turnRunning ? submitComposerInput(resumePrompt, { onlyIfEmpty: true }) : false;
       if (toast) {
         toast(
-          autoSent ? "已完成登录接管，正在自动继续执行网页任务" : "已恢复自动操作，智能体将继续执行任务"
+          silent ? "已退出实时手动操作视图" : autoSent ? "已完成页面操作，正在自动继续执行网页任务" : "已恢复自动操作，智能体将继续执行任务"
         );
       }
       onResumed(data);
@@ -1124,6 +1172,8 @@ function InteractiveLoginView({ loginPause, onResumed }) {
     }
   };
   const displayUrl = frame.url || loginPause?.url || "";
+  const bannerTitle = pauseReason === "challenge" ? "检测到安全人机验证，请直接在下方实时画面中点击或拖动滑块完成验证" : pauseReason === "manual" ? "实时手动操作已开启，可直接在下方画面点击、拖拽滑块、滚动或输入" : "检测到登录页，请直接在下方画面点击输入账号密码或扫码登录";
+  const resumeBtnText = pauseReason === "challenge" ? "已完成验证，继续任务" : pauseReason === "manual" ? "完成并继续任务" : "我已登录，继续任务";
   return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { style: { display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }, children: [
     /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
       "div",
@@ -1148,7 +1198,7 @@ function InteractiveLoginView({ loginPause, onResumed }) {
               }
             ),
             /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { style: { minWidth: 0, flex: 1, display: "flex", flexDirection: "column", gap: 4 }, children: [
-              /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { style: { fontWeight: 600, color: "var(--q-text-1)", lineHeight: "20px" }, children: "检测到登录页，请直接在下方画面点击输入账号密码或扫码登录" }),
+              /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { style: { fontWeight: 600, color: "var(--q-text-1)", lineHeight: "20px" }, children: bannerTitle }),
               displayUrl ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
                 "div",
                 {
@@ -1166,19 +1216,32 @@ function InteractiveLoginView({ loginPause, onResumed }) {
             ] })
           ] }),
           /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "q-subtle", children: canvasFocused ? "画布已激活，支持键盘输入、中文输入法与粘贴" : "点击下方网页输入框即可直接输入" }),
-            /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
-              Button,
-              {
-                variant: "primary",
-                size: "sm",
-                icon: "check",
-                busy: resuming,
-                "data-testid": "browser-login-resume-btn",
-                onClick: handleResumeClick,
-                children: "我已登录，继续任务"
-              }
-            )
+            /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "q-subtle", children: canvasFocused ? "画布已激活，支持鼠标点击/拖拽、键盘输入、中文输入法与粘贴" : "直接在下方画面点击、按住拖动滑块或点输入框打字" }),
+            /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { style: { display: "inline-flex", alignItems: "center", gap: 6 }, children: [
+              pauseReason === "manual" ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+                Button,
+                {
+                  variant: "secondary",
+                  size: "sm",
+                  disabled: resuming,
+                  "data-testid": "browser-manual-exit-btn",
+                  onClick: () => handleResumeClick({ silent: true }),
+                  children: "退出手动"
+                }
+              ) : null,
+              /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+                Button,
+                {
+                  variant: "primary",
+                  size: "sm",
+                  icon: "check",
+                  busy: resuming,
+                  "data-testid": "browser-login-resume-btn",
+                  onClick: () => handleResumeClick({ silent: false }),
+                  children: resumeBtnText
+                }
+              )
+            ] })
           ] })
         ]
       }
@@ -1204,10 +1267,12 @@ function InteractiveLoginView({ loginPause, onResumed }) {
             {
               "data-testid": "browser-interact-canvas",
               role: "application",
-              "aria-label": "登录页实时交互画布",
-              onClick: handleCanvasClick,
+              "aria-label": "网页实时交互画布",
+              onPointerDown: handleCanvasPointerDown,
+              onPointerMove: handleCanvasPointerMove,
+              onPointerUp: finishCanvasPointer,
+              onPointerCancel: finishCanvasPointer,
               onContextMenu: handleCanvasContextMenu,
-              onMouseMove: handleCanvasMouseMove,
               onWheel: handleCanvasWheel,
               style: {
                 position: "relative",
@@ -1217,7 +1282,8 @@ function InteractiveLoginView({ loginPause, onResumed }) {
                 border: canvasFocused ? "1.5px solid var(--q-brand)" : "1px solid var(--q-line-strong)",
                 boxShadow: canvasFocused ? "var(--q-focus)" : "var(--q-shadow-pop)",
                 background: "var(--q-surface-0)",
-                cursor: "pointer"
+                cursor: isDragging ? "grabbing" : "pointer",
+                touchAction: "none"
               },
               children: [
                 /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
@@ -1289,13 +1355,16 @@ function InteractiveLoginView({ loginPause, onResumed }) {
   ] });
 }
 function LivePanel({ sessionId, useStore, actions }) {
+  const toast = useToast();
   const selectedStep = useStore((s) => s.selectedStep);
+  const [takingOver, setTakingOver] = (0, import_react5.useState)(false);
   const [live, setLive] = (0, import_react5.useState)({
     status: "idle",
     chromiumRunning: false,
     steps: [],
     loginPause: {
       active: false,
+      reason: "login",
       url: "",
       title: "",
       viewport: DEFAULT_VIEWPORT
@@ -1303,6 +1372,9 @@ function LivePanel({ sessionId, useStore, actions }) {
     loading: true
   });
   const [zoomStep, setZoomStep] = (0, import_react5.useState)(null);
+  const inspectActive = Boolean(
+    typeof globalThis !== "undefined" && globalThis.__dshInspectContext && globalThis.__dshInspectContext.active
+  );
   const applyStatusData = (0, import_react5.useCallback)((data) => {
     const lp = data && data.login_pause || {};
     setLive({
@@ -1311,6 +1383,7 @@ function LivePanel({ sessionId, useStore, actions }) {
       steps: Array.isArray(data && data.steps) ? data.steps : [],
       loginPause: {
         active: Boolean(lp.active),
+        reason: String(lp.reason || "login"),
         url: String(lp.url || ""),
         title: String(lp.title || ""),
         viewport: lp.viewport && lp.viewport.width && lp.viewport.height ? lp.viewport : DEFAULT_VIEWPORT
@@ -1386,6 +1459,31 @@ function LivePanel({ sessionId, useStore, actions }) {
   );
   const steps = live.steps;
   const isWaitingLogin = Boolean(live.loginPause && live.loginPause.active);
+  const handleStartManualTakeover = (0, import_react5.useCallback)(
+    async (targetUrlHint = "") => {
+      if (inspectActive || takingOver) return;
+      setTakingOver(true);
+      try {
+        const r = await fetch(instanceApiUrl("api/dsh-web-browser/interact/takeover"), {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(targetUrlHint ? { url: targetUrlHint } : {})
+        });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) {
+          if (toast) toast(data && data.error || "开启实时手动操作失败，请稍后重试", "danger");
+          return;
+        }
+        applyStatusData(data);
+      } catch {
+        if (toast) toast("连接受控浏览器失败，请稍后重试", "danger");
+      } finally {
+        setTakingOver(false);
+      }
+    },
+    [inspectActive, takingOver, toast, applyStatusData]
+  );
   const switchedHostByStep = (0, import_react5.useMemo)(() => {
     const map = /* @__PURE__ */ new Map();
     let prevHost = "";
@@ -1447,10 +1545,23 @@ function LivePanel({ sessionId, useStore, actions }) {
                 StatusDot,
                 {
                   tone: isWaitingLogin ? "warn" : live.chromiumRunning ? "ok" : "idle",
-                  label: isWaitingLogin ? "等待人工登录 · 实时交互已开启" : live.chromiumRunning ? steps.length > 0 ? "网页操作就绪 · 实时同步" : "网页操作环境已就绪" : "网页操作待命中"
+                  label: isWaitingLogin ? live.loginPause.reason === "challenge" ? "等待人工验证 · 实时交互已开启" : live.loginPause.reason === "manual" ? "实时手动操作中" : "等待人工登录 · 实时交互已开启" : live.chromiumRunning ? steps.length > 0 ? "网页操作就绪 · 实时同步" : "网页操作环境已就绪" : "网页操作待命中"
                 }
               ),
-              /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Button, { size: "sm", variant: "secondary", icon: "refresh", onClick: fetchStatus, children: "刷新" })
+              /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { style: { display: "inline-flex", alignItems: "center", gap: 6 }, children: [
+                !isWaitingLogin && !inspectActive && (live.chromiumRunning || steps.length > 0) ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+                  Button,
+                  {
+                    size: "sm",
+                    variant: "primary",
+                    busy: takingOver,
+                    "data-testid": "browser-manual-takeover-btn",
+                    onClick: () => handleStartManualTakeover(current && current.target_url || ""),
+                    children: "手动操作网页"
+                  }
+                ) : null,
+                /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Button, { size: "sm", variant: "secondary", icon: "refresh", onClick: fetchStatus, children: "刷新" })
+              ] })
             ]
           }
         ),
@@ -1505,20 +1616,82 @@ function LivePanel({ sessionId, useStore, actions }) {
                 maxHeight: "50%",
                 overflow: "hidden"
               },
-              children: curImg ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
-                "img",
+              children: curImg ? /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
+                "div",
                 {
-                  src: curImg,
-                  alt: currentLabel || "网页步骤画面",
-                  onClick: () => setZoomStep(current),
                   style: {
+                    position: "relative",
+                    display: "inline-flex",
                     maxWidth: "100%",
-                    maxHeight: "100%",
-                    objectFit: "contain",
-                    borderRadius: "var(--q-r-md)",
-                    border: "1px solid var(--q-line)",
-                    cursor: "zoom-in"
-                  }
+                    maxHeight: "100%"
+                  },
+                  children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+                      "img",
+                      {
+                        src: curImg,
+                        alt: currentLabel || "网页步骤画面",
+                        onClick: () => {
+                          if (!inspectActive && (live.chromiumRunning || current && current.target_url)) {
+                            void handleStartManualTakeover(current && current.target_url || "");
+                          } else {
+                            setZoomStep(current);
+                          }
+                        },
+                        title: !inspectActive ? "点击画面进入实时手动操作" : "点击放大查看步骤截图",
+                        style: {
+                          maxWidth: "100%",
+                          maxHeight: "100%",
+                          objectFit: "contain",
+                          borderRadius: "var(--q-r-md)",
+                          border: "1px solid var(--q-line)",
+                          cursor: !inspectActive ? "pointer" : "zoom-in"
+                        }
+                      }
+                    ),
+                    /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
+                      "div",
+                      {
+                        style: {
+                          position: "absolute",
+                          right: 8,
+                          bottom: 8,
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 6
+                        },
+                        children: [
+                          !inspectActive && (live.chromiumRunning || current && current.target_url) ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+                            Button,
+                            {
+                              size: "sm",
+                              variant: "primary",
+                              busy: takingOver,
+                              "data-testid": "browser-preview-takeover-overlay-btn",
+                              onClick: (e) => {
+                                e.stopPropagation();
+                                void handleStartManualTakeover(current && current.target_url || "");
+                              },
+                              children: "点击进入实时操作"
+                            }
+                          ) : null,
+                          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+                            Button,
+                            {
+                              size: "sm",
+                              variant: "secondary",
+                              "data-testid": "browser-preview-zoom-btn",
+                              onClick: (e) => {
+                                e.stopPropagation();
+                                setZoomStep(current);
+                              },
+                              children: "查看大图"
+                            }
+                          )
+                        ]
+                      }
+                    )
+                  ]
                 }
               ) : /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "q-muted", style: { textAlign: "center", padding: 16 }, children: current.blocked ? currentLabel : "当前步骤暂无截图" })
             }
