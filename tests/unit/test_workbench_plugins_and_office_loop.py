@@ -4276,10 +4276,15 @@ const declared = new Set([
   'effect', 'inject', 'on', 'dispose',
 ]);
 const routes = [];
+const handlers = new Map();
 let wrappedDelete = false;
 const cleanups = [];
 const rawCtx = {{
-  connection: {{ fetch: {{ register: (spec) => {{ routes.push(spec.path || spec); return () => {{}}; }} }} }},
+  connection: {{ fetch: {{ register: (spec) => {{
+    routes.push(spec.path || spec);
+    if (spec && spec.path && typeof spec.fetch === 'function') handlers.set(spec.path, spec.fetch);
+    return () => {{}};
+  }} }} }},
   fs: {{ deleteFile: async () => {{}} }},
   effect: (fn) => {{ const c = fn(); if (typeof c === 'function') cleanups.push(c); return () => {{}}; }},
   inject: () => {{}},
@@ -4294,7 +4299,35 @@ const strictCtx = new Proxy(rawCtx, {{
 }});
 mod.apply(strictCtx);
 wrappedDelete = Boolean(rawCtx.fs.__dshWorkspaceTrashWrapped);
-console.log(JSON.stringify({{ injectKeys: Object.keys(mod.inject || {{}}), routeCount: routes.length, wrappedDelete }}));
+
+const exportFn = handlers.get('/api/dsh-web-library/meetings/export');
+const expResp = await exportFn(new Request('http://127.0.0.1/api/dsh-web-library/meetings/export', {{
+  method: 'POST',
+  headers: {{ 'content-type': 'application/json' }},
+  body: JSON.stringify({{
+    title: '迎峰度夏通信保障会',
+    templateId: 'gbt9704',
+    exportFormat: 'both',
+    summaryData: {{
+      meeting_date: '2026-12-14',
+      host: '邓钧霖',
+      attendees: '邓钧霖、何闯',
+      overview: '部署迎峰度夏信息通信保障工作。',
+      topics: [{{ title: '骨干光缆巡检', discussion: '已完成双路由排查', conclusion: '按周复核' }}],
+      action_items: [{{ task: '输出巡检台账', owner: '何闯', dept: '信通公司', deadline: '2026-12-20' }}],
+    }},
+  }}),
+}}));
+const expJson = await expResp.json();
+console.log(JSON.stringify({{
+  injectKeys: Object.keys(mod.inject || {{}}),
+  routeCount: routes.length,
+  wrappedDelete,
+  expStatus: expResp.status,
+  expOk: expJson.ok,
+  docxRel: expJson.docxFile?.relPath || '',
+  xlsxRel: expJson.xlsxFile?.relPath || '',
+}}));
 """,
         ],
         capture_output=True,
@@ -4305,6 +4338,8 @@ console.log(JSON.stringify({{ injectKeys: Object.keys(mod.inject || {{}}), route
     assert "fs" in out["injectKeys"], f"fs must be declared in export const inject: {out}"
     assert out["wrappedDelete"] is True
     assert out["routeCount"] >= 20
+    assert out["expStatus"] == 200 and out["expOk"] is True, f"meetings/export failed: {out}"
+    assert out["docxRel"].endswith(".docx") and out["xlsxRel"].endswith(".xlsx")
 
 
 

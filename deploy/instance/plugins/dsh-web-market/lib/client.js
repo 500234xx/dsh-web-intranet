@@ -9586,8 +9586,8 @@ function ensureMarketStyles() {
 var import_react10 = __toESM(require("react"), 1);
 var import_jsx_runtime8 = require("react/jsx-runtime");
 var TEMPLATE_OPTIONS = [
-  { value: "gbt9704", label: "国标行政/专题纪要" },
-  { value: "weekly_actions", label: "部门例会与待办" },
+  { value: "gbt9704", label: "国标公文纪要" },
+  { value: "weekly_actions", label: "部门例会纪要" },
   { value: "tech_review", label: "技术评审纪要" }
 ];
 function emptySummaryData(participants = []) {
@@ -10588,7 +10588,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                         {
                           style: {
                             display: "grid",
-                            gridTemplateColumns: "88px 18px minmax(130px, 1fr) minmax(120px, 1fr)",
+                            gridTemplateColumns: "76px 14px minmax(0, 1.1fr) minmax(0, 1fr)",
                             alignItems: "center",
                             gap: 6
                           },
