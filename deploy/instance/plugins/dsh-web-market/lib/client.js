@@ -8237,14 +8237,13 @@ var MARKET_CSS = `
   white-space: nowrap;
 }
 [data-turn-tail] {
-  gap: 8px !important;
+  gap: 10px !important;
 }
-[data-turn-tail] > [data-clock="end"] {
-  order: 1;
+[data-turn-tail] [data-clock="end"] {
+  order: 1 !important;
 }
-[data-turn-tail] > :has(.q-turn-followups),
-[data-turn-tail] > .q-turn-followups {
-  order: 2;
+[data-turn-tail] .q-turn-followups {
+  order: 2 !important;
 }
 [data-turn-tail][data-dsh-latest-real-turn="true"] [data-clock="end"] {
   opacity: 1 !important;
@@ -8262,9 +8261,9 @@ var MARKET_CSS = `
   gap: 6px;
   max-width: min(560px, 100%);
   padding: 7px 14px;
-  border: 1px solid transparent;
+  border: 1px solid var(--q-line);
   border-radius: var(--q-r-pill);
-  background: var(--q-surface-2);
+  background: var(--q-av-bg-5);
   color: var(--q-text-1);
   font-family: var(--q-font-sans);
   font-size: 13px;
@@ -9548,7 +9547,7 @@ var MARKET_CSS = `
   background: var(--q-surface-1);
 }
 `;
-var MARKET_CSS_VER = "9";
+var MARKET_CSS_VER = "10";
 function ensureMarketStyles() {
   if (typeof document === "undefined") return;
   let el = document.getElementById("dsh-web-market-css");

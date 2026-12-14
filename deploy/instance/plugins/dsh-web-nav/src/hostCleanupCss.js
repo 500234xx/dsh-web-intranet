@@ -224,7 +224,7 @@ header[data-window-drag]:has([data-conversation-tabs]) > [data-conversation-head
   order: 1;
   flex: none;
 }
-header[data-window-drag]:has([data-conversation-tabs]) > [class*="_titleRow"] {
+header[data-window-drag]:has([data-conversation-tabs]) [class*="_titleRow"] {
   display: contents !important;
 }
 header[data-window-drag]:has([data-conversation-tabs]) [class*="_titleCluster"] {
@@ -232,7 +232,7 @@ header[data-window-drag]:has([data-conversation-tabs]) [class*="_titleCluster"] 
   flex: 1 1 auto !important;
   min-width: 0 !important;
 }
-header[data-window-drag]:has([data-conversation-tabs]) > [class*="_tabs"] {
+header[data-window-drag]:has([data-conversation-tabs]) [class*="_tabs"] {
   order: 3;
   flex: none !important;
   width: auto !important;
@@ -244,7 +244,7 @@ header[data-window-drag]:has([data-conversation-tabs]) > [class*="_tabs"] {
 header[data-window-drag]:has([data-conversation-tabs]) [class*="_headerUtilities"] {
   order: 4;
   flex: none !important;
-  margin-left: 4px !important;
+  margin-left: 6px !important;
 }
 header[data-window-drag]:has([data-conversation-tabs]) [data-conversation-header-corner] {
   order: 5;
@@ -260,7 +260,7 @@ header[data-window-drag] [data-conversation-tabs] {
   min-height: 28px !important;
   padding: 2px !important;
   border-radius: var(--q-r-md) !important;
-  background: var(--q-surface-2) !important;
+  background: var(--q-av-bg-5) !important;
 }
 header[data-window-drag] [data-conversation-tabs] button[role="tab"] {
   min-height: 24px !important;
@@ -287,12 +287,12 @@ header[data-window-drag] [data-conversation-tabs] button[role="tab"][aria-select
   box-shadow: var(--q-shadow-seg) !important;
 }
 
-/* 对话流用户提问气泡（去原生冷蓝底，改为参考图同款柔和中性浅灰圆角气泡）与无通栏灰横线的紧凑耗时状态行 */
+/* 对话流用户提问气泡（去原生冷蓝底，改为参考图同款清晰柔和中性浅灰圆角气泡）与无通栏灰横线的紧凑耗时状态行 */
 [data-chat-flow-kind="user"] [data-message-bubble],
 [data-chat-flow-kind="steering"] [data-message-bubble],
 [data-submission-echo] [data-message-bubble],
 [data-pending-steering] [data-message-bubble] {
-  background: var(--q-surface-2) !important;
+  background: var(--q-av-bg-5) !important;
   color: var(--q-text-1) !important;
   border-radius: 14px !important;
 }
@@ -1664,7 +1664,7 @@ function installViewportScrollClamp() {
   window.addEventListener('scroll', clamp, { passive: true, capture: true });
 }
 
-const HOST_CLEANUP_VER = '10';
+const HOST_CLEANUP_VER = '11';
 
 export function ensureHostCleanupStyles() {
   if (typeof document === 'undefined') return;
