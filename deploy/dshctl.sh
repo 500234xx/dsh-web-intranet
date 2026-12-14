@@ -349,12 +349,29 @@ try:
 except Exception:
     docker_ok = False
 
-# 1) Port matrix listener / conflict status (dynamically follows .env ports + scans CCE/K8s KUBE-NODEPORTS)
-hub_port = int(cfg("DSH_PUBLIC_PORT", "") or cfg("DSH_HUB_PORT", "31081") or "31081")
-hub_api_port = int(cfg("DSH_HUB_API_PORT", "32101") or "32101")
-pf_port = int(cfg("DSH_PLATFORM_PORT", "") or cfg("DSH_PLATFORM_HOST_PORT", "32102") or "32102")
-egress_port = int(cfg("DSH_EGRESS_PORT", "32103") or "32103")
-gw_port = int(cfg("DSH_LLM_GATEWAY_PORT", "") or cfg("DSH_GATEWAY_HOST_PORT", "32104") or "32104")
+# 1) Port matrix listener / conflict status (dynamically follows .env ports + supports IP:PORT bind syntax + scans CCE/K8s KUBE-NODEPORTS)
+def parse_bind_port(raw: str, default_port: int, default_host: str = "127.0.0.1") -> tuple[str, int]:
+    val = (raw or "").strip()
+    if not val:
+        return default_host, default_port
+    if ":" in val:
+        host_part, port_part = val.rsplit(":", 1)
+        host_clean = host_part.strip().strip("[]")
+        probe_host = "127.0.0.1" if host_clean in ("0.0.0.0", "::", "") else host_clean
+        return probe_host, int(port_part.strip() or default_port)
+    return default_host, int(val)
+
+
+pf_bind = cfg("DSH_PLATFORM_BIND", "127.0.0.1") or "127.0.0.1"
+gw_bind = cfg("DSH_LLM_GATEWAY_BIND", "127.0.0.1") or "127.0.0.1"
+pf_default_host = "127.0.0.1" if pf_bind in ("0.0.0.0", "::", "") else pf_bind
+gw_default_host = "127.0.0.1" if gw_bind in ("0.0.0.0", "::", "") else gw_bind
+
+hub_probe_host, hub_port = parse_bind_port(cfg("DSH_PUBLIC_PORT", "") or cfg("DSH_HUB_PORT", "31081"), 31081)
+hub_api_probe_host, hub_api_port = parse_bind_port(cfg("DSH_HUB_API_PORT", "32101"), 32101)
+pf_probe_host, pf_port = parse_bind_port(cfg("DSH_PLATFORM_PORT", "") or cfg("DSH_PLATFORM_HOST_PORT", "32102"), 32102, pf_default_host)
+egress_probe_host, egress_port = parse_bind_port(cfg("DSH_EGRESS_PORT", "32103"), 32103)
+gw_probe_host, gw_port = parse_bind_port(cfg("DSH_LLM_GATEWAY_PORT", "") or cfg("DSH_GATEWAY_HOST_PORT", "32104"), 32104, gw_default_host)
 worker_rng_raw = cfg("DSH_WORKER_PORT_RANGE", "32300-32499")
 m_wrng = re.match(r"^(\d+)-(\d+)$", worker_rng_raw)
 default_scan_lo = min(hub_api_port, pf_port, egress_port, gw_port)
@@ -362,16 +379,12 @@ default_scan_hi = int(m_wrng.group(2)) if m_wrng else max(default_scan_lo + 398,
 range_raw = cfg("DSH_PORT_SCAN_RANGE", f"{default_scan_lo}-{default_scan_hi}")
 m_rng = re.match(r"^(\d+)-(\d+)$", range_raw)
 rng_lo, rng_hi = (int(m_rng.group(1)), int(m_rng.group(2))) if m_rng else (default_scan_lo, default_scan_hi)
-pf_bind = cfg("DSH_PLATFORM_BIND", "127.0.0.1") or "127.0.0.1"
-gw_bind = cfg("DSH_LLM_GATEWAY_BIND", "127.0.0.1") or "127.0.0.1"
-pf_probe_host = "127.0.0.1" if pf_bind in ("0.0.0.0", "::", "") else pf_bind
-gw_probe_host = "127.0.0.1" if gw_bind in ("0.0.0.0", "::", "") else gw_bind
 
 port_probe_hosts: dict[int, str] = {
-    hub_port: "127.0.0.1",
-    hub_api_port: "127.0.0.1",
+    hub_port: hub_probe_host,
+    hub_api_port: hub_api_probe_host,
     pf_port: pf_probe_host,
-    egress_port: "127.0.0.1",
+    egress_port: egress_probe_host,
     gw_port: gw_probe_host,
 }
 conflicts: list[int] = []
