@@ -870,7 +870,13 @@ if mode != "none":
             if (ctr.labels or {}).get("com.docker.compose.container-number"):
                 continue
             user = cname.removeprefix("dsh-web-")
-            ctr_img_id = getattr(getattr(ctr, "image", None), "id", "") or ""
+            ctr_attrs = getattr(ctr, "attrs", None) or {}
+            ctr_img_id = str(ctr_attrs.get("ImageID") or ctr_attrs.get("Image") or "")
+            if not ctr_img_id.startswith("sha256:"):
+                try:
+                    ctr_img_id = getattr(ctr.image, "id", "") or ctr_img_id
+                except Exception:
+                    pass
             if mode == "all" or (expected_img_id and ctr_img_id != expected_img_id):
                 to_recycle.append((user, f"{node_label}:{ctr_img_id[:19] or 'unknown'}"))
 

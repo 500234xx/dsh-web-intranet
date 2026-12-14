@@ -117,6 +117,9 @@ def test_dshctl_rollout_help_and_options_contract():
         check=False,
     )
     assert bad.returncode == 2
+    dshctl_src = DSHCTL.read_text(encoding="utf-8")
+    assert 'getattr(ctr, "image", None)' not in dshctl_src, "禁止裸读 ctr.image 属性以免旧镜像被清理后抛 ImageNotFound"
+    assert 'ctr_attrs.get("ImageID")' in dshctl_src
 
 
 def test_univer_buffer_open_materializes_sqlite_wal_into_standalone_cache(tmp_path: Path):
