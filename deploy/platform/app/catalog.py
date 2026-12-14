@@ -305,7 +305,6 @@ CORE_FOUNDATION_CATALOG_IDS: frozenset[str] = frozenset(
 )
 DELETED_BUILTINS_CONFIG_KEY = "catalog_deleted_builtins"
 DEFAULT_BUILTIN_REQUIRED_SERVICES: dict[str, list[str]] = {
-    "skill-audio-minutes": ["speech"],
     "skill-multimodal-studio": ["speech", "vision", "decision", "image", "embedding"],
     "skill-pdf-toolkit": ["doc"],
     "dsh-univer-office": ["doc"],

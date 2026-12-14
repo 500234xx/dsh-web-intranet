@@ -1649,6 +1649,163 @@ class LibraryStore:
             for r in rows
         ]
 
+    def get_user_doc_index_detail(
+        self,
+        username: str,
+        *,
+        rel_path: str = "",
+        doc_id: str = "",
+    ) -> dict | None:
+        """读取单篇文档的 L0/L1/L2 三层树状索引完整详情（供资料库前端透明查看摘要、章节大纲树与切片正文）。"""
+        self.ensure()
+        doc = self.read_personal_doc(username, doc_id=doc_id, rel_path=rel_path)
+        if not doc:
+            return None
+
+        did = doc["doc_id"]
+        sid = doc.get("space_id") or personal_space_id(username)
+        rp = str(doc.get("rel_path") or doc.get("title") or "").strip()
+        fp = folder_path_of(rp)
+        content_full = str(doc.get("content_text") or "")
+
+        with self.engine.connect() as conn:
+            idx_row = conn.execute(
+                text(
+                    "SELECT index_status, index_error, summary, keywords_json, outline_json, indexed_at, updated_at"
+                    " FROM library_doc_index WHERE doc_id = :did"
+                ),
+                {"did": did},
+            ).first()
+            folder_row = conn.execute(
+                text(
+                    "SELECT summary, keywords_json, doc_count, updated_at"
+                    " FROM library_folder_index WHERE space_id = :sid AND folder_path = :fp"
+                ),
+                {"sid": sid, "fp": fp},
+            ).first()
+            ch_rows = conn.execute(
+                text(
+                    "SELECT chunk_index, section_id, section_path, chunk_text, start_char, end_char"
+                    " FROM library_doc_chunks WHERE doc_id = :did ORDER BY chunk_index ASC"
+                ),
+                {"did": did},
+            ).fetchall()
+
+        outline: list[dict] = []
+        keywords: list[str] = []
+        if idx_row and idx_row.outline_json:
+            try:
+                parsed_out = json.loads(idx_row.outline_json)
+                if isinstance(parsed_out, list):
+                    outline = parsed_out
+            except Exception:
+                outline = []
+        if idx_row and idx_row.keywords_json:
+            try:
+                parsed_kw = json.loads(idx_row.keywords_json)
+                if isinstance(parsed_kw, list):
+                    keywords = [str(x).strip() for x in parsed_kw if str(x or "").strip()]
+            except Exception:
+                keywords = []
+
+        live_chunks: list[dict] = []
+        if ch_rows:
+            for r in ch_rows:
+                live_chunks.append(
+                    {
+                        "chunk_index": int(r.chunk_index or 0),
+                        "section_id": str(r.section_id or ""),
+                        "section_path": str(r.section_path or "正文"),
+                        "chunk_text": str(r.chunk_text or ""),
+                        "start_char": int(r.start_char or 0),
+                        "end_char": int(r.end_char or 0),
+                    }
+                )
+
+        if (not outline or not live_chunks) and content_full.strip():
+            computed_outline, computed_chunks = extract_sections_and_chunks(content_full)
+            if not outline:
+                outline = [
+                    {
+                        "section_id": s.get("section_id", ""),
+                        "level": int(s.get("level") or 1),
+                        "title": s.get("title", ""),
+                        "section_path": s.get("section_path", ""),
+                        "start_char": int(s.get("start_char") or 0),
+                        "end_char": int(s.get("end_char") or 0),
+                        "brief": s.get("brief", ""),
+                    }
+                    for s in computed_outline
+                ]
+            if not live_chunks:
+                live_chunks = [
+                    {
+                        "chunk_index": idx,
+                        "section_id": c.get("section_id", ""),
+                        "section_path": c.get("section_path", "正文"),
+                        "chunk_text": c.get("chunk_text", c.get("text", "")),
+                        "start_char": int(c.get("start_char") or 0),
+                        "end_char": int(c.get("end_char") or 0),
+                    }
+                    for idx, c in enumerate(computed_chunks)
+                ]
+
+        clean_outline = [
+            {
+                "section_id": str(s.get("section_id") or ""),
+                "level": int(s.get("level") or 1),
+                "title": str(s.get("title") or ""),
+                "section_path": str(s.get("section_path") or s.get("title") or ""),
+                "start_char": int(s.get("start_char") or 0),
+                "end_char": int(s.get("end_char") or 0),
+                "brief": str(s.get("brief") or ""),
+            }
+            for s in outline
+            if isinstance(s, dict)
+        ]
+
+        folder_guide = None
+        if folder_row and (folder_row.summary or folder_row.doc_count):
+            topics = []
+            if folder_row.keywords_json:
+                try:
+                    t_parsed = json.loads(folder_row.keywords_json)
+                    if isinstance(t_parsed, list):
+                        topics = [str(x).strip() for x in t_parsed if str(x or "").strip()]
+                except Exception:
+                    topics = []
+            folder_guide = {
+                "folder_path": fp or "根目录",
+                "summary": str(folder_row.summary or ""),
+                "topics": topics,
+                "doc_count": int(folder_row.doc_count or 0),
+                "updated_at": str(folder_row.updated_at or ""),
+            }
+
+        status_val = str(
+            (idx_row.index_status if idx_row and idx_row.index_status else "")
+            or ("structural_ready" if content_full.strip() else "skipped")
+        )
+        return {
+            "doc_id": did,
+            "space_id": sid,
+            "rel_path": rp,
+            "folder_path": fp,
+            "title": doc.get("title") or rp,
+            "ext": doc.get("ext") or "",
+            "char_count": len(content_full),
+            "index_status": status_val,
+            "index_error": str(idx_row.index_error if idx_row else ""),
+            "indexed_at": str(idx_row.indexed_at if idx_row else ""),
+            "updated_at": str((idx_row.updated_at if idx_row and idx_row.updated_at else doc.get("updated_at")) or ""),
+            "summary": str(idx_row.summary if idx_row else ""),
+            "keywords": keywords,
+            "folder_guide": folder_guide,
+            "outline": clean_outline,
+            "total_chunks": len(live_chunks),
+            "chunks": live_chunks[:80],
+        }
+
     def get_global_index_status(self) -> dict:
         """供 /ops 管理员观测全平台资料库分层索引队列状态与失败原因。"""
         self.ensure()
@@ -1996,6 +2153,29 @@ def register_library_routes(
         if err:
             return err
         return {"ok": True, "items": library.get_user_index_status(name)}
+
+    def get_library_index_detail(request: Request):
+        name, err = _caller(request)
+        if err:
+            return err
+        rel_path = str(request.query_params.get("rel_path") or "").strip()
+        doc_id = str(request.query_params.get("doc_id") or "").strip()
+        if not rel_path and not doc_id:
+            return _err(400, "缺少 rel_path 或 doc_id 参数")
+        detail = library.get_user_doc_index_detail(name, rel_path=rel_path, doc_id=doc_id)
+        if not detail:
+            return {
+                "ok": True,
+                "synced": False,
+                "rel_path": rel_path,
+                "index_status": "pending_sync",
+                "summary": "",
+                "keywords": [],
+                "outline": [],
+                "total_chunks": 0,
+                "chunks": [],
+            }
+        return {"ok": True, "synced": True, **detail}
 
     async def post_library_index_trigger(request: Request):
         name, err = await asyncio.to_thread(_caller, request)
@@ -2345,6 +2525,7 @@ def register_library_routes(
     app.add_api_route(prefix + "/api/library/personal/sync", post_personal_sync, methods=["POST"])
     app.add_api_route(prefix + "/api/library/personal/search", get_personal_search, methods=["GET"])
     app.add_api_route(prefix + "/api/library/index/status", get_library_index_status, methods=["GET"])
+    app.add_api_route(prefix + "/api/library/index/detail", get_library_index_detail, methods=["GET"])
     app.add_api_route(prefix + "/api/library/index/trigger", post_library_index_trigger, methods=["POST"])
     app.add_api_route(prefix + "/api/library/public-spaces", get_library_public_spaces, methods=["GET"])
     app.add_api_route(prefix + "/api/library/kb/spaces", get_library_public_spaces, methods=["GET"])

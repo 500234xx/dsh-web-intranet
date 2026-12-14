@@ -11,7 +11,6 @@ import {
   Input,
   QinghengRoot,
   SearchInput,
-  Segmented,
   Tag,
   Textarea,
   activatePanelById,
@@ -29,11 +28,7 @@ import { attachCitationToSession } from '../composer/citationBus.js';
 import { MEETINGS_PANEL_ID, PBASE } from '../defaults.js';
 import { ensureBlankSessionWithPreset } from '../session/startPresetSession.js';
 
-const TEMPLATE_OPTIONS = [
-  { value: 'gbt9704', label: '国标公文纪要' },
-  { value: 'weekly_actions', label: '部门例会纪要' },
-  { value: 'tech_review', label: '技术评审纪要' },
-];
+const STANDARD_MEETING_TEMPLATE_ID = 'gbt9704';
 
 function emptySummaryData(participants = []) {
   const today = new Intl.DateTimeFormat('en-CA', {
@@ -98,8 +93,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
   const [diarizing, setDiarizing] = useState(false);
   const [savingMeta, setSavingMeta] = useState(false);
 
-  // 右侧纪要与待办结构化提炼
-  const [templateId, setTemplateId] = useState('gbt9704');
+  // 右侧纪要与待办结构化提炼（统一单一通用标准纪要格式）
   const [summaryData, setSummaryData] = useState(() => emptySummaryData([]));
   const [synthesizing, setSynthesizing] = useState(false);
   const [exportingFmt, setExportingFmt] = useState('');
@@ -178,7 +172,6 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
       setRawFullText('');
       setSpeakerMap({});
       setEditingSegIdx(-1);
-      setTemplateId('gbt9704');
       setSummaryData(emptySummaryData([]));
       setDocxRelPath('');
       setXlsxRelPath('');
@@ -195,7 +188,6 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
     setRawFullText(String(m.rawFullText || ''));
     setSpeakerMap(m.speakerMap && typeof m.speakerMap === 'object' ? m.speakerMap : {});
     setEditingSegIdx(-1);
-    setTemplateId(m.templateId || 'gbt9704');
     setSummaryData(
       m.summaryData && typeof m.summaryData === 'object'
         ? {
@@ -267,7 +259,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
           rawSegments: overrides.rawSegments !== undefined ? overrides.rawSegments : rawSegments,
           rawFullText: overrides.rawFullText !== undefined ? overrides.rawFullText : rawFullText,
           speakerMap: overrides.speakerMap !== undefined ? overrides.speakerMap : speakerMap,
-          templateId: overrides.templateId !== undefined ? overrides.templateId : templateId,
+          templateId: STANDARD_MEETING_TEMPLATE_ID,
           summaryData: overrides.summaryData !== undefined ? overrides.summaryData : summaryData,
           docxRelPath: overrides.docxRelPath !== undefined ? overrides.docxRelPath : docxRelPath,
           xlsxRelPath: overrides.xlsxRelPath !== undefined ? overrides.xlsxRelPath : xlsxRelPath,
@@ -304,7 +296,6 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
       rawSegments,
       rawFullText,
       speakerMap,
-      templateId,
       summaryData,
       docxRelPath,
       xlsxRelPath,
@@ -656,7 +647,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
         method: 'POST',
         body: {
           title: meetingTitle.trim() || '会议纪要',
-          templateId,
+          templateId: STANDARD_MEETING_TEMPLATE_ID,
           transcript,
           participants,
         },
@@ -675,8 +666,8 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
               : [{ task: '', owner: '', dept: '', deadline: '', quote: '' }],
         };
         setSummaryData(sd);
-        await persistCurrentMeeting({ templateId, summaryData: sd });
-        toast?.('已按所选模板提炼结构化纪要与行动待办台账');
+        await persistCurrentMeeting({ summaryData: sd });
+        toast?.('已提炼结构化会议纪要与行动待办台账');
       }
     } catch (err) {
       setNoticeErr(err?.message || 'AI 提炼会议纪要失败');
@@ -700,7 +691,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
         body: {
           folderRelPath: targetFolder,
           title: meetingTitle.trim() || '会议纪要',
-          templateId,
+          templateId: STANDARD_MEETING_TEMPLATE_ID,
           summaryData,
           exportFormat: fmt,
         },
@@ -1295,7 +1286,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-            <span style={{ fontSize: 14, fontWeight: 600 }}>结构化纪要与行动待办台账</span>
+            <span style={{ fontSize: 14, fontWeight: 600 }}>会议纪要与行动待办台账</span>
             <Button
               size="sm"
               variant="primary"
@@ -1308,16 +1299,6 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
               {synthesizing ? 'AI 提炼中…' : 'AI 提炼纪要与待办'}
             </Button>
           </div>
-
-          <Segmented
-            value={templateId}
-            onChange={(val) => {
-              setTemplateId(val);
-              if (folderRelPath) void persistCurrentMeeting({ templateId: val });
-            }}
-            items={TEMPLATE_OPTIONS}
-            testId="meeting-wb-template-seg"
-          />
         </div>
 
         <div style={{ flex: 1, overflowY: 'auto', padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -1370,7 +1351,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--q-text-2)' }}>
-                {templateId === 'tech_review' ? '评审议题与专家结论清单' : '会议议题与议定结论'}
+                会议议题与议定事项
               </span>
               {!inspectReadOnly ? (
                 <Button
@@ -1681,12 +1662,12 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
               size="sm"
               variant="primary"
               icon="fileText"
-              busy={exportingFmt === 'docx' || exportingFmt === 'both'}
+              busy={exportingFmt === 'docx'}
               disabled={inspectReadOnly || Boolean(exportingFmt)}
               data-testid="meeting-wb-export-docx-btn"
-              onClick={() => void handleExportDeliverables('both')}
+              onClick={() => void handleExportDeliverables('docx')}
             >
-              导出 Word 纪要
+              导出 Word 纪要 (.docx)
             </Button>
           </div>
         </div>

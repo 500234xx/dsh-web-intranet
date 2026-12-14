@@ -88,12 +88,12 @@ The `dsh-web-library` workbench SHALL render a three-group sidebar (`我的资�
 - **WHEN** an employee adds a personal Bearer token under `公司知识库` or selects a library file to extract `.zip/.rar/.7z` or apply PDF watermark / Word GB/T 9704 formatting
 - **THEN** `公司知识库` merges public and `专属` token spaces for browsing and chat retrieval without exposing plaintext tokens, and processed outputs save directly into the library within quota
 
-### Requirement: Local-Only Three-Tier Library Index (L0/L1/L2) with Daytime Structural Readiness and Nighttime Summarization
-The platform SHALL keep personal and shared file chunks strictly local in `library_folder_index` (L0), `library_doc_index` (L1), and `library_doc_chunks` (L2) without pushing personal/shared drafts to external `sgcc-bdc`, reaching `structural_ready` immediately on sync, running nighttime `APScheduler` summarization (Fail-Loud), and exposing `POST /api/library/index/trigger`.
+### Requirement: Local-Only Three-Tier Library Index (L0/L1/L2) with Transparent Index Inspection Drawer
+The platform SHALL keep personal and shared chunks strictly local in `library_folder_index` (L0), `library_doc_index` (L1), and `library_doc_chunks` (L2) without pushing drafts to `sgcc-bdc`, reaching `structural_ready` on sync, running nighttime `APScheduler` summarization (Fail-Loud), exposing `POST /api/library/index/trigger` and `GET /api/library/index/detail`, and rendering a clickable index inspection drawer in `资料库` (folding manual index/tidy into `⋯`).
 
-#### Scenario: Uploading a structured document and triggering manual or nighttime indexing
-- **WHEN** a user syncs a Markdown or Office document with headings and tables and triggers indexing
-- **THEN** `library_doc_index` enters `structural_ready` immediately locally without outbound `batchUpdateChunks`, and summarization populates L1/L0 metadata incrementally by `content_hash`
+#### Scenario: Uploading a structured document and inspecting its three-tier index in Library
+- **WHEN** a user syncs a Markdown or Office document with headings and tables and clicks its index status indicator or `⋯ → 查看索引大纲`
+- **THEN** `library_doc_index` enters `structural_ready` immediately locally without outbound `batchUpdateChunks`, and the index drawer displays the document's L1 summary, hierarchical section outline, L2 chunks, and one-click single-file refresh
 
 ### Requirement: Upgraded Library MCP Tools and Multi-Token Knowledge Space Retrieval
 The platform SHALL expose `library_browse_index`, `library_hybrid_search`, and `library_read_section` alongside `library_search_chunks` and `library_read_document` across personal, shared, and multi-token company knowledge spaces (automatically searching user-visible public + personal spaces by default, grouping concurrent queries by owning token, and honoring preset `kb_space_ids`), plus `@引用资料库` multi-space selection.

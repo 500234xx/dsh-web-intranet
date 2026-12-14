@@ -922,13 +922,13 @@ def test_v45_catalog_standards_true_unpublish_and_service_linkage(v4_platform):
         assert r_core.status_code == 400, (core_id, r_core.text)
 
     # 2) 其他内置项真下架，且 seed_builtins() 不会复活
-    for bi_id in ("mcp-fetch", "skill-audio-minutes", "gongwen-skill", "preset-cordis"):
+    for bi_id in ("mcp-fetch", "skill-chart-report", "gongwen-skill", "preset-cordis"):
         r_del = client.delete(f"/services/platform/api/admin/catalog/{bi_id}", headers=adm)
         assert r_del.status_code == 200, (bi_id, r_del.text)
 
     catalog_store.seed_builtins()
     live_ids = {it["item"] for it in client.get("/services/platform/api/admin/catalog", headers=adm).json()["items"]}
-    for bi_id in ("mcp-fetch", "skill-audio-minutes", "gongwen-skill", "preset-cordis"):
+    for bi_id in ("mcp-fetch", "skill-chart-report", "gongwen-skill", "preset-cordis"):
         assert bi_id not in live_ids
 
     # 重新上架可清除墓碑并恢复可见
@@ -1033,9 +1033,8 @@ def test_v45_catalog_standards_true_unpublish_and_service_linkage(v4_platform):
     r_svcs = client.get("/services/platform/api/admin/open-services", headers=adm)
     assert r_svcs.status_code == 200
     svcs_by_id = {s["id"]: s for s in r_svcs.json()["services"]}
-    # skill-audio-minutes 已在第 2 步下架，因此不再出现在 speech.linked_capabilities 中
     speech_linked = {c["item"] for c in svcs_by_id["speech"].get("linked_capabilities", [])}
-    assert "skill-audio-minutes" not in speech_linked
+    assert "skill-multimodal-studio" in speech_linked
     doc_linked = {c["item"] for c in svcs_by_id["doc"].get("linked_capabilities", [])}
     assert {"skill-pdf-toolkit", "dsh-univer-office"}.issubset(doc_linked)
 

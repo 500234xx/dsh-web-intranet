@@ -12,13 +12,13 @@ export function DocTable({
   onOpenRow,
   onCiteFolder,
   onCiteFile,
-  onDraftWithFile,
   onConvertLegacyFile,
   onPreviewOfd,
   onOpenToolbox,
   onNewSubfolder,
   onShareItem,
   onTriggerIndex,
+  onInspectIndex,
   indexStatusMap = null,
   onMoveItem,
   onRenameItem,
@@ -59,27 +59,48 @@ export function DocTable({
             indexStatusMap &&
             indexStatusMap[row.relPath] &&
             indexStatusMap[row.relPath].index_status !== 'skipped' ? (
-              <span
+              <button
+                type="button"
+                data-testid={`doc-index-btn-${row.relPath}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (onInspectIndex) onInspectIndex(row);
+                }}
                 title={
                   indexStatusMap[row.relPath].index_status === 'ready'
-                    ? '分层语义索引已就绪'
+                    ? '分层语义索引已就绪（点击查看摘要、章节大纲与切片）'
                     : indexStatusMap[row.relPath].index_status === 'failed'
-                      ? `索引失败：${indexStatusMap[row.relPath].index_error || '请手动重试'}`
-                      : '结构目录已就绪（夜间自动补全摘要或点击立即更新索引）'
+                      ? `索引失败：${indexStatusMap[row.relPath].index_error || '点击查看详情并重试'}`
+                      : '结构目录与检索切片已就绪（点击查看章节大纲与切片）'
                 }
                 style={{
-                  width: 8,
-                  height: 8,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  width: 18,
+                  height: 18,
+                  padding: 0,
+                  border: 'none',
                   borderRadius: '50%',
+                  background: 'transparent',
+                  cursor: 'pointer',
                   flexShrink: 0,
-                  background:
-                    indexStatusMap[row.relPath].index_status === 'ready'
-                      ? 'var(--q-dot-active)'
-                      : indexStatusMap[row.relPath].index_status === 'failed'
-                        ? 'var(--q-dot-danger)'
-                        : 'var(--q-dot-idle)',
                 }}
-              />
+              >
+                <span
+                  style={{
+                    width: 8,
+                    height: 8,
+                    borderRadius: '50%',
+                    background:
+                      indexStatusMap[row.relPath].index_status === 'ready'
+                        ? 'var(--q-dot-active)'
+                        : indexStatusMap[row.relPath].index_status === 'failed'
+                          ? 'var(--q-dot-danger)'
+                          : 'var(--q-dot-idle)',
+                  }}
+                />
+              </button>
             ) : null}
           </div>
         );
@@ -152,14 +173,6 @@ export function DocTable({
                 onClick={() => onNewSubfolder(row.relPath)}
               >
                 新建子夹
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                data-testid={`folder-del-btn-${row.relPath}`}
-                onClick={() => onDeleteItem(row)}
-              >
-                删除
               </Button>
               <DropdownMenu
                 label={`文件夹操作 ${row.title}`}
@@ -302,22 +315,26 @@ export function DocTable({
                       },
                     ]
                   : []),
+                ...(onInspectIndex
+                  ? [
+                      {
+                        key: 'inspectIndex',
+                        icon: 'book',
+                        label: '查看索引大纲',
+                        onClick: () => onInspectIndex(row),
+                      },
+                    ]
+                  : []),
                 ...(onTriggerIndex
                   ? [
                       {
                         key: 'reindex',
                         icon: 'refresh',
-                        label: '立即更新索引',
+                        label: '重新生成索引',
                         onClick: () => onTriggerIndex(row),
                       },
                     ]
                   : []),
-                {
-                  key: 'draft',
-                  icon: 'penLine',
-                  label: '带入对话起草加工',
-                  onClick: () => onDraftWithFile(row),
-                },
                 { divider: true },
                 {
                   key: 'move',

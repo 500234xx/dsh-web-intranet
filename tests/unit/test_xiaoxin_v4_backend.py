@@ -608,7 +608,7 @@ def test_open_gateway_categories_streaming_decision_diarize_subjects_and_async_a
     assert diarize_headers[-1].get("x-dsh-source") == "instance"
 
     assert len(tc.get("/services/platform/api/open/v1/directory/presets", headers=zs_tok_h).json()["items"]) == 5
-    assert len(tc.get("/services/platform/api/open/v1/directory/skills", headers=zs_tok_h).json()["items"]) == 12
+    assert len(tc.get("/services/platform/api/open/v1/directory/skills", headers=zs_tok_h).json()["items"]) == 9
     assert (
         tc.post(
             "/services/platform/api/open/v1/library/upload?path=.trash/secret.txt",
@@ -775,74 +775,8 @@ def test_doc_service_native_ofd_searchable_pdf_and_4_builtin_skills(monkeypatch,
     extracted_pdf_txt = reader.pages[0].extract_text() or ""
     assert "国网重庆电力" in extracted_pdf_txt
 
-    # 4) 真实调用新增内置技能 Python 脚本产出 .pptx / .docx / .png
+    # 4) 真实调用内置技能 Python 脚本产出 .png 统计图
     scripts_root = PLATFORM_DIR / "app" / "builtin_scripts"
-    pptx_spec = tmp_path / "slides.json"
-    pptx_out = tmp_path / "report.pptx"
-    pptx_spec.write_text(
-        json.dumps(
-            {
-                "title": "迎峰度冬保供专题汇报",
-                "subtitle": "数字化工作部 · 2026年12月",
-                "slides": [
-                    {"layout": "kpi", "title": "核心运行指标", "metrics": [{"label": "主变负载率", "value": "68.4%", "note": "平稳"}]},
-                    {"layout": "table", "title": "重点线路台账", "headers": ["线路", "状态"], "rows": [["220kV巴南线", "正常"]]},
-                ],
-            },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
-    )
-    subprocess.run(
-        [
-            sys.executable,
-            str(scripts_root / "sgcc_pptx/scripts/build_pptx.py"),
-            "--input",
-            str(pptx_spec),
-            "--output",
-            str(pptx_out),
-            "--overwrite",
-        ],
-        check=True,
-    )
-    assert pptx_out.is_file() and pptx_out.stat().st_size > 5000
-
-    min_spec = tmp_path / "minutes.json"
-    min_docx = tmp_path / "minutes.docx"
-    min_md = tmp_path / "minutes.md"
-    min_spec.write_text(
-        json.dumps(
-            {
-                "segments": [{"speaker": "SPEAKER_00", "start": 0.0, "end": 5.2, "text": "本周完成全部巡检消缺。"}],
-            },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
-    )
-    subprocess.run(
-        [
-            sys.executable,
-            str(scripts_root / "audio_minutes/scripts/format_minutes.py"),
-            "--input",
-            str(min_spec),
-            "--title",
-            "周例会录音纪要",
-            "--host",
-            "王主任",
-            "--speaker-map",
-            '{"SPEAKER_00": "王主任"}',
-            "--decisions",
-            "提交消缺闭环表;复核重点变电站红外测温记录",
-            "--out-docx",
-            str(min_docx),
-            "--out-transcript",
-            str(min_md),
-        ],
-        check=True,
-    )
-    assert min_docx.is_file() and min_md.is_file()
-    assert "完成全部巡检消缺" in min_md.read_text(encoding="utf-8")
-
     chart_spec = tmp_path / "chart.json"
     chart_png = tmp_path / "chart.png"
     chart_spec.write_text(

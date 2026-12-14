@@ -1,7 +1,7 @@
 """「渝电小信」内置真实能力矩阵（零空壳提示词、零假接口、零虚构垂直业务人设）：
 
 1. 底座仅内置统一的「通用助手」（`standard`）与按需开启的「DSH 扩展开发助手」（`preset-cordis`），不虚构或拆散垂直业务专员（真实业务场景专员如「项目审计专员」由对应独立业务包随包同源提供）
-2. 12 项内置确定性 Python 脚本包与开放网关编排的通用办公技能（Skill，11 项全员默认开启 + 1 项研发规范按需开启）
+2. 9 项内置确定性 Python 脚本包与开放网关编排的通用办公技能（Skill，8 项全员默认开启 + 1 项研发规范按需开启）
 3. 4 款官方开源 ModelContextProtocol 本地受控连接器（MCP，全员默认开启）
 """
 
@@ -438,16 +438,16 @@ BUILTIN_GENERAL_SKILLS = [
     },
     {
         "item": "skill-pdf-toolkit",
-        "title": "PDF 表格提取与拆并工具箱",
-        "description": "内置 pdfplumber 与 pypdf 确定性脚本，支持将 PDF 跨页表格无损提取为 Excel 工作簿，以及按页码拆分、合并和文字层检测。",
-        "version": "1.0.0",
+        "title": "PDF 表格提取与拆页技能",
+        "description": "内置 pdfplumber 与 pypdf 确定性脚本，供智能体在对话中将 PDF 跨页表格无损提取为 Excel 工作簿，以及按页码拆分、合并和文字层检测。",
+        "version": "1.0.1",
         "default_enabled": True,
         "skill_md": (
             "---\n"
             "name: skill-pdf-toolkit\n"
             'description: "将 PDF 中的数据表格无损提取为 Excel (.xlsx)，或按页码拆分、合并 PDF 文档。"\n'
             "---\n\n"
-            "# PDF 表格提取与拆并工具箱（确定性脚本）\n\n"
+            "# PDF 表格提取与拆页技能（确定性脚本）\n\n"
             "处理 `.pdf` 表格提取、拆页或合并任务时，直接调用本技能内置脚本：\n\n"
             "```bash\n"
             "# 1. 检查 PDF 页数与文字层情况\n"
@@ -531,58 +531,6 @@ BUILTIN_GENERAL_SKILLS = [
             {"path": "references/runtime.md", "content_b64": _b64_script_file("sgcc_word/references/runtime.md")},
             {"path": "templates/layout.json", "content_b64": _b64_script_file("sgcc_word/templates/layout.json")},
             {"path": "templates/example.json", "content_b64": _b64_script_file("sgcc_word/templates/example.json")},
-        ],
-    },
-    {
-        "item": "skill-sgcc-isc-jump",
-        "title": "国网统一认证跨系统跳转技能",
-        "description": "纯 Python 标准库复用个人工作空间 .sgcc-sso-state 统一认证会话与 TGC，免浏览器签发已注册内网业务系统服务票据（ST）或执行 CAS 校验回调跨系统跳转。",
-        "version": "1.0.0",
-        "default_enabled": True,
-        "skill_md": (
-            "---\n"
-            "name: skill-sgcc-isc-jump\n"
-            'description: "基于个人隔离工作空间 .sgcc-sso-state 统一认证会话与跨系统 TGC，纯 API 签发内网业务系统服务票据（ST）或完成 CAS 回调跳转，全程零口令回显、风控即停。"\n'
-            "---\n\n"
-            "# 国网统一认证（ISC CAS）纯 API 跨系统签票与跳转\n\n"
-            "## 执行准则\n"
-            "1. **共享登录态与凭据零回显**：与内网邮箱技能共用个人工作空间隐藏目录 `.sgcc-sso-state/`。调用前先执行 `status` 检查会话状态；若退出码为 `2`（尚未登录），提示用户通过环境变量 `SSU_USER` / `SSU_PASS` 完成登录，严禁在对话回复中回显任何密码、`TGC` 或业务会话 Cookie 值。\n"
-            "2. **风控零重试铁律**：若返回码为 `3`（命中 `L-100514`..`L-100517`、短信二次验证、网段限制或验证码），立即中止并原样告知用户原因，严禁自动重试导致锁号。\n\n"
-            "## 常用命令\n"
-            "```bash\n"
-            'python3 ~/.dsh/skills/skill-sgcc-isc-jump/scripts/isc_jump_cli.py status\n'
-            'SSU_USER="<域账号>" SSU_PASS="<密码>" python3 ~/.dsh/skills/skill-sgcc-isc-jump/scripts/isc_jump_cli.py login\n'
-            'python3 ~/.dsh/skills/skill-sgcc-isc-jump/scripts/isc_jump_cli.py ticket --service "<目标业务系统URL>" --follow\n'
-            'python3 ~/.dsh/skills/skill-sgcc-isc-jump/scripts/isc_jump_cli.py jump --service-url "<目标系统CAS校验回调URL>"\n'
-            'python3 ~/.dsh/skills/skill-sgcc-isc-jump/scripts/isc_jump_cli.py logout\n'
-            "```\n"
-        ),
-        "files": [
-            {"path": "scripts/sm_crypto.py", "content_b64": _b64_script_file("sgcc_mail/sm_crypto.py")},
-            {"path": "scripts/sgcc_auth.py", "content_b64": _b64_script_file("sgcc_mail/sgcc_auth.py")},
-            {"path": "scripts/isc_jump_cli.py", "content_b64": _b64_script_file("sgcc_mail/isc_jump_cli.py")},
-        ],
-    },
-    {
-        "item": "skill-sgcc-pptx",
-        "title": "国网青衡 16:9 汇报 PPT 生成器",
-        "description": "基于 python-pptx 的 16:9 国网青衡风格工作汇报 .pptx 确定性生成脚本（含封面、提纲、指标卡、双栏、表格、插图分栏），支持调 soffice/doc-service 导出缩略图自检排版。",
-        "version": "1.0.0",
-        "default_enabled": True,
-        "skill_md": _text_script_file("sgcc_pptx/SKILL.md"),
-        "files": [
-            {"path": "scripts/build_pptx.py", "content_b64": _b64_script_file("sgcc_pptx/scripts/build_pptx.py")},
-        ],
-    },
-    {
-        "item": "skill-audio-minutes",
-        "title": "语音对话清洗与国标会议纪要技能",
-        "description": "将说话人分离（diarized_json）对话稿清洗合并口头禅、映射参会人姓名，生成符合 GB/T 9704 的会议纪要输入结构并联动 build_docx.py 直出标准 .docx。",
-        "version": "1.0.0",
-        "default_enabled": True,
-        "skill_md": _text_script_file("audio_minutes/SKILL.md"),
-        "files": [
-            {"path": "scripts/format_minutes.py", "content_b64": _b64_script_file("audio_minutes/scripts/format_minutes.py")},
         ],
     },
     {
@@ -689,7 +637,7 @@ BUILTIN_DIGITAL_EMPLOYEES = [
         "item": "preset-standard",
         "preset_id": "standard",
         "title": "通用助手",
-        "description": "面向日常综合问答、资料与公司知识库检索、多模态识图生图及受控网页查询的兜底全能主助手；需要专注公文、PPT 或表格对账时也可随时切换对应通用专员，内网邮箱、网页操作与会议纪要可在底部按需一键启用。",
+        "description": "面向日常综合问答、资料与公司知识库检索、多模态识图生图及受控网页查询的兜底全能主助手；需要专注公文、PPT 或表格对账时也可随时切换对应通用专员，内网邮箱与网页操作可在底部按需一键启用。",
         "version": "3.3.0",
         "default_enabled": True,
         "spec": {
@@ -764,8 +712,8 @@ BUILTIN_DIGITAL_EMPLOYEES = [
             "welcomePrompt": "您好，我是 PPT 助手，可直接帮您策划生成和美化可编辑 PPT（配合左侧「演示文稿」工作台预览放映），并搭配 300 DPI 高清中文统计图表。",
             "systemPrompt": (
                 "专注协助员工完成汇报演示文稿（.pptx）制作与美化："
-                "通用专业 PPT 创建、改稿美化与离线 HTML 放映优先激活并使用 dsh-ppt 技能与 ppt_* 工具链，"
-                "明确要求国网青衡固定汇报模版时联动 skill-sgcc-pptx，数据插图优先调用 skill-chart-report 生成 300 DPI 中文高清统计图；"
+                "专业 PPT 创建、导入改稿美化与离线 HTML 放映统一使用 dsh-ppt 技能与 ppt_* 工具链，"
+                "数据插图优先调用 skill-chart-report 生成 300 DPI 中文高清统计图；"
                 "若员工在工具箱按需开启了思维导图插件，也可顺畅衔接思维导图梳理与转换。"
             ),
             "starterPrompts": [
@@ -774,7 +722,7 @@ BUILTIN_DIGITAL_EMPLOYEES = [
                 "基于资料库里的总结材料，先给出一套 10 页汇报 PPT 分镜大纲",
                 "把这份数据汇报重点拆成逐页观点与配套中文统计图",
             ],
-            "skills": ["skill-platform-help", "skill-sgcc-pptx", "skill-chart-report"],
+            "skills": ["skill-platform-help", "skill-chart-report"],
             "mcps": ["platform", "mcp-time"],
             "playwright": False,
             "order": 20,

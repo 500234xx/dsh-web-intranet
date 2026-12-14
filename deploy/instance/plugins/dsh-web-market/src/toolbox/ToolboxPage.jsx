@@ -4,6 +4,7 @@ import {
   Button,
   DropdownMenu,
   EmptyState,
+  HelpTip,
   Icon,
   InlineNotice,
   QinghengRoot,
@@ -55,6 +56,7 @@ const PREFLIGHT_CHECKS_SPEC = [
   '5. 青衡 UI 设计规范扫描',
   '6. 客户端/宿主模块沙箱预加载',
   '7. 全栈服务健康契约核验',
+  '8. Web 容器形态与统一回收站合规',
 ];
 
 function scanWorkshopLocalDrafts() {
@@ -545,9 +547,20 @@ function ToolboxPageInner() {
     <div className="q-tb-page" data-testid="dsh-toolbox-page">
         <div className="q-tb-inner">
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap' }}>
-            <h1 style={{ margin: 0, fontSize: 20, lineHeight: '28px', fontWeight: 600 }} data-testid="toolbox-page-title">
-              工具箱
-            </h1>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <h1 style={{ margin: 0, fontSize: 20, lineHeight: '28px', fontWeight: 600 }} data-testid="toolbox-page-title">
+                工具箱
+              </h1>
+              <HelpTip
+                text={
+                  tab === 'catalog'
+                    ? '开启或关闭您需要的数字员工、技能与工作台插件；点击任意卡片可查看演示视频、操作手册与归口部门。'
+                    : tab === 'workshop'
+                      ? '零代码组装个人专属数字员工、技能与工具连接器，保存即刻出现在新会话首页，并可申请共享给同事。'
+                      : '面向脚本与扩展研发人员：查阅开放接口手册、拉取内网离线依赖包或执行扩展包 8 项离线兼容性自测。'
+                }
+              />
+            </div>
             {tab === 'service-center' && devSection === 'openapi' ? (
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <Button
@@ -612,17 +625,6 @@ function ToolboxPageInner() {
               { value: 'service-center', label: '开发者中心', testId: 'tab-service-center' },
             ]}
           />
-
-          <div className="q-tb-guide-banner" data-testid="toolbox-tab-guide">
-            <Icon name="info" size={15} />
-            <span>
-              {tab === 'catalog'
-                ? '开启或关闭您需要的数字员工、技能与工作台插件；点击任意卡片可查看演示视频、操作手册与归口部门。'
-                : tab === 'workshop'
-                  ? '零代码组装个人专属数字员工、技能与工具连接器，保存即刻出现在新会话首页，并可申请共享给同事。'
-                  : '面向脚本与扩展研发人员：切换下方子页签查阅开放接口手册、拉取内网离线依赖包或执行扩展包离线兼容性自测。'}
-            </span>
-          </div>
 
           {tab === 'service-center' ? (
             <div className="q-tb-toolbar">

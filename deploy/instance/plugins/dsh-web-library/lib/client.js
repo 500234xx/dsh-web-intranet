@@ -2934,13 +2934,13 @@ function DocTable({
   onOpenRow,
   onCiteFolder,
   onCiteFile,
-  onDraftWithFile,
   onConvertLegacyFile,
   onPreviewOfd,
   onOpenToolbox,
   onNewSubfolder,
   onShareItem,
   onTriggerIndex,
+  onInspectIndex,
   indexStatusMap = null,
   onMoveItem,
   onRenameItem,
@@ -2973,16 +2973,39 @@ function DocTable({
           ),
           row.is_folder ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Tag, { children: `${row.fileCount || 0} 项文件` }) : null,
           !row.is_folder && indexStatusMap && indexStatusMap[row.relPath] && indexStatusMap[row.relPath].index_status !== "skipped" ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
-            "span",
+            "button",
             {
-              title: indexStatusMap[row.relPath].index_status === "ready" ? "分层语义索引已就绪" : indexStatusMap[row.relPath].index_status === "failed" ? `索引失败：${indexStatusMap[row.relPath].index_error || "请手动重试"}` : "结构目录已就绪（夜间自动补全摘要或点击立即更新索引）",
+              type: "button",
+              "data-testid": `doc-index-btn-${row.relPath}`,
+              onClick: (e) => {
+                e.stopPropagation();
+                if (onInspectIndex) onInspectIndex(row);
+              },
+              title: indexStatusMap[row.relPath].index_status === "ready" ? "分层语义索引已就绪（点击查看摘要、章节大纲与切片）" : indexStatusMap[row.relPath].index_status === "failed" ? `索引失败：${indexStatusMap[row.relPath].index_error || "点击查看详情并重试"}` : "结构目录与检索切片已就绪（点击查看章节大纲与切片）",
               style: {
-                width: 8,
-                height: 8,
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                width: 18,
+                height: 18,
+                padding: 0,
+                border: "none",
                 borderRadius: "50%",
-                flexShrink: 0,
-                background: indexStatusMap[row.relPath].index_status === "ready" ? "var(--q-dot-active)" : indexStatusMap[row.relPath].index_status === "failed" ? "var(--q-dot-danger)" : "var(--q-dot-idle)"
-              }
+                background: "transparent",
+                cursor: "pointer",
+                flexShrink: 0
+              },
+              children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+                "span",
+                {
+                  style: {
+                    width: 8,
+                    height: 8,
+                    borderRadius: "50%",
+                    background: indexStatusMap[row.relPath].index_status === "ready" ? "var(--q-dot-active)" : indexStatusMap[row.relPath].index_status === "failed" ? "var(--q-dot-danger)" : "var(--q-dot-idle)"
+                  }
+                }
+              )
             }
           ) : null
         ] });
@@ -3051,16 +3074,6 @@ function DocTable({
                 variant: "ghost",
                 onClick: () => onNewSubfolder(row.relPath),
                 children: "新建子夹"
-              }
-            ),
-            /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
-              Button,
-              {
-                size: "sm",
-                variant: "ghost",
-                "data-testid": `folder-del-btn-${row.relPath}`,
-                onClick: () => onDeleteItem(row),
-                children: "删除"
               }
             ),
             /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
@@ -3187,20 +3200,22 @@ function DocTable({
                     onClick: () => onShareItem(row)
                   }
                 ] : [],
+                ...onInspectIndex ? [
+                  {
+                    key: "inspectIndex",
+                    icon: "book",
+                    label: "查看索引大纲",
+                    onClick: () => onInspectIndex(row)
+                  }
+                ] : [],
                 ...onTriggerIndex ? [
                   {
                     key: "reindex",
                     icon: "refresh",
-                    label: "立即更新索引",
+                    label: "重新生成索引",
                     onClick: () => onTriggerIndex(row)
                   }
                 ] : [],
-                {
-                  key: "draft",
-                  icon: "penLine",
-                  label: "带入对话起草加工",
-                  onClick: () => onDraftWithFile(row)
-                },
                 { divider: true },
                 {
                   key: "move",
@@ -6152,6 +6167,10 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
   const [collabDrawer, setCollabDrawer] = (0, import_react12.useState)(null);
   const [indexStatusMap, setIndexStatusMap] = (0, import_react12.useState)({});
   const [indexingBusy, setIndexingBusy] = (0, import_react12.useState)(false);
+  const [indexDetailDrawer, setIndexDetailDrawer] = (0, import_react12.useState)(null);
+  const [indexDetailData, setIndexDetailData] = (0, import_react12.useState)(null);
+  const [indexDetailLoading, setIndexDetailLoading] = (0, import_react12.useState)(false);
+  const [indexDetailErr, setIndexDetailErr] = (0, import_react12.useState)("");
   const [companyKbCount, setCompanyKbCount] = (0, import_react12.useState)(0);
   const loadIndexStatus = (0, import_react12.useCallback)(async () => {
     try {
@@ -6164,6 +6183,33 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
     } catch {
     }
   }, []);
+  const loadIndexDetail = (0, import_react12.useCallback)(async (relPath) => {
+    if (!relPath) return;
+    setIndexDetailLoading(true);
+    setIndexDetailErr("");
+    try {
+      const res = await platformFetch(
+        "/services/platform",
+        `/api/library/index/detail?rel_path=${encodeURIComponent(relPath)}`
+      );
+      setIndexDetailData(res || null);
+    } catch (err) {
+      setIndexDetailErr(err?.message || "读取文档索引详情失败");
+    } finally {
+      setIndexDetailLoading(false);
+    }
+  }, []);
+  const handleInspectIndex = (0, import_react12.useCallback)(
+    (fileRow) => {
+      if (!fileRow || fileRow.is_folder) return;
+      const rel = fileRow.relPath || fileRow.rel_path || fileRow.id || "";
+      if (!rel) return;
+      setIndexDetailData(null);
+      setIndexDetailDrawer({ relPath: rel, title: fileRow.title || rel.split("/").pop() || rel });
+      void loadIndexDetail(rel);
+    },
+    [loadIndexDetail]
+  );
   const handleTriggerIndex = (0, import_react12.useCallback)(
     async (targetRow = null) => {
       if (indexingBusy) return;
@@ -6178,14 +6224,17 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
           `索引更新完成：处理 ${res?.processed || 0} 篇（成功 ${res?.succeeded || 0}，失败 ${res?.failed || 0}）`,
           (res?.failed || 0) > 0 ? "warn" : void 0
         );
-        void loadIndexStatus();
+        await loadIndexStatus();
+        if (targetRow && indexDetailDrawer && indexDetailDrawer.relPath === targetRow.relPath) {
+          await loadIndexDetail(targetRow.relPath);
+        }
       } catch (err) {
         toast?.(err?.message || "触发索引更新失败", "danger");
       } finally {
         setIndexingBusy(false);
       }
     },
-    [indexingBusy, selectedFolder, loadIndexStatus, toast]
+    [indexingBusy, selectedFolder, loadIndexStatus, loadIndexDetail, indexDetailDrawer, toast]
   );
   const loadShares = (0, import_react12.useCallback)(async () => {
     setSharesLoading(true);
@@ -6638,34 +6687,6 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
       }
     },
     [selectedFolder, loadTree, openInPageDrawer, handleCiteFile]
-  );
-  const handleDraftWithFile = (0, import_react12.useCallback)(
-    (fileRow) => {
-      if (!fileRow) return;
-      const rel = fileRow.relPath || fileRow.rel_path || fileRow.id;
-      const displayName = fileRow.title || rel && rel.split("/").pop() || "参考文档";
-      const presetId = "standard";
-      if (layout && typeof layout.closePanel === "function") {
-        layout.closePanel();
-      }
-      if (typeof window !== "undefined") {
-        window.dispatchEvent(
-          new CustomEvent("dsh:draft-with-doc", {
-            detail: {
-              presetId,
-              doc: {
-                id: rel,
-                relPath: rel,
-                title: displayName,
-                ext: fileRow.ext || ""
-              }
-            }
-          })
-        );
-      }
-      if (toast) toast(`已带入《${displayName}》，可直接输入加工要求`);
-    },
-    [layout, toast]
   );
   const openMkdirModal = (parentPath = selectedFolder) => {
     setMkdirName("");
@@ -7219,29 +7240,34 @@ ${previewLines}${more}` : "",
                 }
               ),
               /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
-                Button,
+                DropdownMenu,
                 {
-                  size: "sm",
-                  variant: "ghost",
-                  icon: "refresh",
-                  busy: indexingBusy,
-                  "data-testid": "lib-index-trigger-btn",
-                  title: "立即更新当前目录文档的 L1/L0 摘要与语义索引",
-                  onClick: () => void handleTriggerIndex(null),
-                  children: "立即更新索引"
-                }
-              ),
-              /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
-                Button,
-                {
-                  size: "sm",
-                  variant: "ghost",
-                  icon: "refresh",
-                  busy: tidying,
-                  "data-testid": "lib-tidy-btn",
-                  title: "自动清理根目录临时锁文件，并将散落裸文件归整至对应数字员工或待整理文件夹",
-                  onClick: handleTidyNow,
-                  children: "一键整理"
+                  label: "资料库维护操作",
+                  testId: "lib-maint-more-btn",
+                  trigger: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+                    Button,
+                    {
+                      size: "sm",
+                      variant: "ghost",
+                      busy: indexingBusy || tidying,
+                      title: "手动刷新语义摘要索引或一键归整根目录散落文件",
+                      children: "⋯"
+                    }
+                  ),
+                  items: [
+                    {
+                      key: "reindex",
+                      icon: "refresh",
+                      label: "立即更新语义索引",
+                      onClick: () => void handleTriggerIndex(null)
+                    },
+                    {
+                      key: "tidy",
+                      icon: "folder",
+                      label: "一键整理",
+                      onClick: () => void handleTidyNow()
+                    }
+                  ]
                 }
               )
             ] })
@@ -7393,12 +7419,12 @@ ${previewLines}${more}` : "",
               onOpenToolbox: (row, tab) => handleOpenDocToolbox(row, tab),
               onCiteFolder: handleCiteFolderRow,
               onCiteFile: handleCiteFile,
-              onDraftWithFile: handleDraftWithFile,
               onConvertLegacyFile: handleConvertLegacyRow,
               onPreviewOfd: handlePreviewOfd,
               onNewSubfolder: (parentRel) => openMkdirModal(parentRel),
               onShareItem: handleOpenShareCreate,
               onTriggerIndex: (row) => void handleTriggerIndex(row),
+              onInspectIndex: handleInspectIndex,
               indexStatusMap,
               onMoveItem: openMoveModal,
               onRenameItem: openRenameModal,
@@ -7699,6 +7725,159 @@ ${previewLines}${more}` : "",
             testId: "library-document-surface"
           }
         ) : null
+      }
+    ),
+    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+      Drawer,
+      {
+        open: Boolean(indexDetailDrawer),
+        size: "lg",
+        eyebrow: indexDetailDrawer ? `三层树状检索索引 · ${indexDetailDrawer.relPath}` : void 0,
+        title: indexDetailDrawer ? `${indexDetailDrawer.title} — 索引结构详情` : "文档索引详情",
+        onClose: () => setIndexDetailDrawer(null),
+        testId: "library-index-detail-drawer",
+        tools: indexDetailDrawer ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+          Button,
+          {
+            size: "sm",
+            variant: "secondary",
+            icon: "refresh",
+            busy: indexingBusy,
+            "data-testid": "library-index-detail-refresh-btn",
+            onClick: () => void handleTriggerIndex({
+              relPath: indexDetailDrawer.relPath,
+              title: indexDetailDrawer.title
+            }),
+            children: "重新生成摘要索引"
+          }
+        ) : null,
+        children: indexDetailLoading ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: "q-subtle", style: { padding: "24px 0" }, children: "正在读取三层树状索引结构…" }) : indexDetailErr ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(InlineNotice, { tone: "danger", title: "读取索引失败", children: indexDetailErr }) : indexDetailData ? /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 16 }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+              Tag,
+              {
+                tone: indexDetailData.index_status === "ready" ? "success" : indexDetailData.index_status === "failed" ? "danger" : "neutral",
+                children: indexDetailData.index_status === "ready" ? "L1 语义摘要与切片已就绪" : indexDetailData.index_status === "failed" ? "语义摘要生成失败" : indexDetailData.index_status === "skipped" ? "非文本附件（免全文索引）" : indexDetailData.synced === false ? "等待后台首次同步" : "标题目录与全文切片已就绪"
+              }
+            ),
+            typeof indexDetailData.char_count === "number" ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Tag, { children: `提取正文 ${indexDetailData.char_count} 字` }) : null,
+            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Tag, { children: `章节 ${(indexDetailData.outline || []).length} 节` }),
+            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Tag, { children: `检索切片 ${indexDetailData.total_chunks || 0} 段` }),
+            indexDetailData.indexed_at ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "q-subtle", style: { fontSize: 12 }, children: `最近更新：${fmtTime(indexDetailData.indexed_at)}` }) : null
+          ] }),
+          indexDetailData.index_error ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(InlineNotice, { tone: "danger", title: "索引异常原因", children: indexDetailData.index_error }) : null,
+          indexDetailData.folder_guide && indexDetailData.folder_guide.summary ? /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(
+            "div",
+            {
+              style: {
+                padding: "10px 12px",
+                borderRadius: "var(--q-r-md)",
+                border: "1px solid var(--q-line)",
+                background: "var(--q-surface-1)",
+                display: "flex",
+                flexDirection: "column",
+                gap: 6
+              },
+              children: [
+                /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { style: { fontSize: 12.5, fontWeight: 600, color: "var(--q-text-2)" }, children: `L0 所在文件夹导览（${indexDetailData.folder_guide.folder_path}）` }),
+                /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { style: { fontSize: 13, lineHeight: 1.6, color: "var(--q-text-1)" }, children: indexDetailData.folder_guide.summary })
+              ]
+            }
+          ) : null,
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(
+            "div",
+            {
+              style: {
+                padding: "12px 14px",
+                borderRadius: "var(--q-r-md)",
+                border: "1px solid var(--q-line)",
+                background: "var(--q-surface-1)",
+                display: "flex",
+                flexDirection: "column",
+                gap: 8
+              },
+              "data-testid": "library-index-l1-summary",
+              children: [
+                /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { style: { fontSize: 13, fontWeight: 600, color: "var(--q-text-1)" }, children: "L1 文档全文核心摘要" }),
+                indexDetailData.summary ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { style: { fontSize: 13.5, lineHeight: 1.65, color: "var(--q-text-1)" }, children: indexDetailData.summary }) : /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: "q-subtle", style: { fontSize: 13, lineHeight: 1.6 }, children: "当前已完成标题层级结构与全文检索切片（零延迟可检索）；夜间空闲窗口将自动补全大模型摘要，也可点击右上角「重新生成摘要索引」立即生成。" }),
+                Array.isArray(indexDetailData.keywords) && indexDetailData.keywords.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { style: { display: "flex", gap: 6, flexWrap: "wrap" }, children: indexDetailData.keywords.map((kw) => /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Tag, { children: kw }, kw)) }) : null
+              ]
+            }
+          ),
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 8 }, "data-testid": "library-index-l1-outline", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { style: { fontSize: 13, fontWeight: 600, color: "var(--q-text-1)" }, children: `L1 章节目录树（${(indexDetailData.outline || []).length} 节）` }),
+            (indexDetailData.outline || []).length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "q-subtle", style: { fontSize: 13 }, children: "暂无提取到的章节结构" }) : /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+              "div",
+              {
+                style: {
+                  border: "1px solid var(--q-line)",
+                  borderRadius: "var(--q-r-md)",
+                  overflow: "hidden"
+                },
+                children: (indexDetailData.outline || []).map((sec, idx) => /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(
+                  "div",
+                  {
+                    style: {
+                      padding: "8px 12px",
+                      paddingLeft: `${12 + Math.max(0, (Number(sec.level) || 1) - 1) * 16}px`,
+                      borderTop: idx > 0 ? "1px solid var(--q-line)" : "none",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 3
+                    },
+                    children: [
+                      /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }, children: [
+                        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { style: { fontSize: 13, fontWeight: 600, color: "var(--q-text-1)" }, children: sec.title || sec.section_path || `第 ${idx + 1} 节` }),
+                        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "q-subtle", style: { fontSize: 11.5, fontFamily: "var(--q-font-mono)" }, children: `字偏移 ${sec.start_char}–${sec.end_char}` })
+                      ] }),
+                      sec.brief ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "q-subtle", style: { fontSize: 12.5 }, children: sec.brief }) : null
+                    ]
+                  },
+                  sec.section_id || idx
+                ))
+              }
+            )
+          ] }),
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 8 }, "data-testid": "library-index-l2-chunks", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { style: { fontSize: 13, fontWeight: 600, color: "var(--q-text-1)" }, children: `L2 章节检索切片（共 ${indexDetailData.total_chunks || 0} 段）` }),
+            (indexDetailData.chunks || []).length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "q-subtle", style: { fontSize: 13 }, children: "暂无文本切片" }) : /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { style: { display: "flex", flexDirection: "column", gap: 8 }, children: (indexDetailData.chunks || []).map((ch) => /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(
+              "div",
+              {
+                style: {
+                  padding: "10px 12px",
+                  borderRadius: "var(--q-r-md)",
+                  border: "1px solid var(--q-line)",
+                  background: "var(--q-surface-0)",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 6
+                },
+                children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }, children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { style: { fontSize: 12, fontWeight: 600, color: "var(--q-brand-text)" }, children: `#${ch.chunk_index + 1} · ${ch.section_path || "正文"}` }),
+                    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "q-subtle", style: { fontSize: 11.5 }, children: `${(ch.chunk_text || "").length} 字` })
+                  ] }),
+                  /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+                    "pre",
+                    {
+                      style: {
+                        margin: 0,
+                        whiteSpace: "pre-wrap",
+                        wordBreak: "break-word",
+                        fontSize: 12.5,
+                        lineHeight: 1.6,
+                        fontFamily: "var(--q-font)",
+                        color: "var(--q-text-1)"
+                      },
+                      children: ch.chunk_text
+                    }
+                  )
+                ]
+              },
+              ch.chunk_index
+            )) })
+          ] })
+        ] }) : null
       }
     )
   ] });

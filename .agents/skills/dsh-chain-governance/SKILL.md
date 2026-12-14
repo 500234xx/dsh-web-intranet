@@ -11,7 +11,7 @@ description: "渝电小信（dsh-web-intranet）七大端到端架构与治理�
 1. 品牌标识、浅/深双色主题、产品名称或 `/ops` 导航命名；
 2. ISC / 本地认证、一步建号设密与准入、实例配额或热实例预热拉起；
 3. 模型节点库、`/v1` 探测测速、极速/思考/视觉三池分流或 System-One 快速决策绑定；
-4. 原生语音转文字（`conversation.input.activity`）、`记录会议` 纪要、个人资料库或 Univer / `doc-service` 文档表面；
+4. 原生语音转文字（`conversation.input.activity`）、左侧一级「会议纪要」工作台、个人资料库（含透明索引详情抽屉）或 Univer / `doc-service` 文档表面；
 5. 纯底座与外部独立业务场景 `.tgz` 解耦装载边界；
 6. 工具箱三栏、我的工坊、Scalar 开放接口手册或离线软件源；
 7. 问题反馈工单、跨实例原生轨迹只读巡检、安全围栏或逻辑备份迁移。
@@ -43,8 +43,8 @@ description: "渝电小信（dsh-web-intranet）七大端到端架构与治理�
 ### 链路 4：原生语音、会议纪要、资料库与文档表面
 - **端到端路径**：
   - ① **对话框右下角原生语音转文字**：直接复用 `@deepseek-ai/dsh` 原生实验包（`conversation.input.activity` 声波条 + Lexical 版本化草稿插入）与 `dsh-web-speech.mjs` 对接 `/api/open/v1/speech/v1/audio/transcriptions`；
-  - ② **场景胶囊「记录会议」**：`MeetingMinutesDrawer` 分片录音/上传长音频 → 声纹分离转写 → 标准 `.docx` 纪要；
-  - ③ **个人多级资料库与 `<DocumentSurface />`**：全链路 `DSH_DOC_MAX_FILE_MB=200`（`200MB`）流式上传 + 7 天 `.trash/` 回收站 + Univer 0.6.2 / `doc-service` 统一渲染。
+  - ② **左侧一级「会议纪要」独立工作台**：`MeetingWorkbenchPage` 30s 分片防丢录音/上传长音频 → 声纹分离转写与通讯录实名映射 → 单一通用标准纪要格式直出 `.docx` 纪要与 `.xlsx` 待办台账（底栏不设重复入口）；
+  - ③ **个人多级资料库、透明三层索引抽屉与 `<DocumentSurface />`**：全链路 `DSH_DOC_MAX_FILE_MB=200`（`200MB`）流式上传 + 7 天 `.trash/` 回收站 + 可点击查看 L1 摘要/章节树/L2 切片的透明索引详情抽屉 + Univer 0.6.2 / `doc-service` 统一渲染。
 - **硬契约与不变式**：
   - 对话短语音 100% 复用宿主原生槽位，严禁自造聊天框 DOM 注入麦克风轮子或残留“单一「语音」入口”旧文案。
   - **文档格式能力边界**：仅 `.docx / .xlsx / .csv / .tsv / .univer` 默认直进 Univer 0.6.2 在线编辑并自动回存；`.pptx / .pdf / .ofd` 及旧版 `.doc / .xls / .ppt` 统一走 `doc-service` 高清逐页版式只读预览（旧版 `.doc / .xls` 可一键转新版后编辑），**严禁在任何清单、帮助或手册中宣称 `.pptx / PPT` 支持 Univer 在线编辑**。

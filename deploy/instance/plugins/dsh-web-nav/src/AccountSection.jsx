@@ -14,12 +14,27 @@ function formatRoleLine(position, duty) {
   return pos || dt || '—';
 }
 
+function readSgccMailAuthSnapshot() {
+  if (typeof document === 'undefined') return { mounted: false, loggedIn: false };
+  const btn =
+    document.getElementById('dsh-sgcc-sso-auth-btn') ||
+    document.querySelector('[data-testid="composer-sgcc-sso-btn"]');
+  if (!btn) return { mounted: false, loggedIn: false };
+  const txt = String(btn.textContent || '').trim();
+  const titleAttr = String(btn.getAttribute('title') || '');
+  const loggedIn =
+    Boolean(btn.querySelector('.q-sgcc-dot--on, [data-status="on"]')) ||
+    /已登录|已认证/.test(`${txt} ${titleAttr}`);
+  return { mounted: true, loggedIn };
+}
+
 export function AccountSection() {
   const { me, publicConfig, inspectCtx } = useIdentity();
   const confirm = useConfirm();
   const toast = useToast();
   const [restarting, setRestarting] = useState(false);
   const [resettingPlugins, setResettingPlugins] = useState(false);
+  const mailAuth = readSgccMailAuthSnapshot();
 
   const inspectActive = Boolean(inspectCtx?.active);
   const uname = (me && me.username) || expectedUrlUser() || '';
@@ -129,6 +144,34 @@ export function AccountSection() {
           <span className="q-kv-label">岗位职务</span>
           <span className="q-kv-val">{roleLine}</span>
         </div>
+        {mailAuth.mounted && !inspectActive ? (
+          <div className="q-kv-row" data-testid="account-intranet-mail-sso-row">
+            <span className="q-kv-label">内网邮箱认证</span>
+            <span className="q-kv-val" style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+              <span>{mailAuth.loggedIn ? '已认证' : '未登录'}</span>
+              <Button
+                size="sm"
+                variant="secondary"
+                data-testid="account-manage-mail-sso-btn"
+                onClick={() => {
+                  try {
+                    if (P && typeof P.closeTopModal === 'function') P.closeTopModal(document);
+                  } catch {
+                    // ignore
+                  }
+                  setTimeout(() => {
+                    const btn =
+                      document.getElementById('dsh-sgcc-sso-auth-btn') ||
+                      document.querySelector('[data-testid="composer-sgcc-sso-btn"]');
+                    if (btn) btn.click();
+                  }, 60);
+                }}
+              >
+                {mailAuth.loggedIn ? '切换或退出' : '登录邮箱账号'}
+              </Button>
+            </span>
+          </div>
+        ) : null}
       </div>
 
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, paddingTop: 4 }}>

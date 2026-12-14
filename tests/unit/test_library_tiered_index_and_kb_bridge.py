@@ -425,6 +425,30 @@ def test_tiered_index_dedupe_long_doc_fail_loud_and_mcp_workflow(kb_platform_env
     # 确认分治调用覆盖了最后一段（没有粗暴截断）
     assert any("85%" in p for p in llm_calls)
 
+    # 透明索引详情查询接口：返回 L0 目录导览、L1 文档摘要/关键词/章节树与 L2 检索切片，且跨用户严格隔离
+    r_idx_detail = tc.get(
+        "/services/platform/api/library/index/detail",
+        params={"rel_path": "电力运维/变电站运维规程.md"},
+        headers=hdr("alice"),
+    )
+    assert r_idx_detail.status_code == 200, r_idx_detail.text
+    det = r_idx_detail.json()
+    assert det["ok"] is True and det["synced"] is True
+    assert det["index_status"] == "ready"
+    assert "85%" in det["summary"]
+    assert "蓄电池" in det["keywords"]
+    assert det["folder_guide"] and "变电站" in det["folder_guide"]["summary"]
+    assert len(det["outline"]) >= 3
+    assert det["total_chunks"] >= 3 and len(det["chunks"]) >= 3
+
+    r_bob_detail = tc.get(
+        "/services/platform/api/library/index/detail",
+        params={"rel_path": "电力运维/变电站运维规程.md"},
+        headers=hdr("bob"),
+    )
+    assert r_bob_detail.status_code == 200
+    assert r_bob_detail.json()["synced"] is False and r_bob_detail.json()["summary"] == ""
+
     # 再次非强制扫描：content_hash 未变，跳过 0 次 LLM 调用！
     calls_before = len(llm_calls)
     scan_skip = lib.night_scheduler.run_incremental_scan(space_ids=["personal:alice"], force=False)

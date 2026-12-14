@@ -486,12 +486,12 @@ def test_v3_native_bundle_preset_extraction_cordis_dev_and_preflight_7_checks(v3
 
     monkeypatch.setattr(cat_mod, "publish_tgz_to_registry", lambda data, mf, reg: (True, "published"))
 
-    # 1. 内置播种必须包含按需启用的 preset-cordis、skill-dsh-intranet-spec 与 skill-sgcc-isc-jump
+    # 1. 内置播种必须包含按需启用的 preset-cordis 与 skill-dsh-intranet-spec，且重叠旧技能已清退
     all_items = {x["item"]: x for x in main_mod.catalog_store.list_all()}
     assert "preset-cordis" in all_items
     assert all_items["preset-cordis"]["default_enabled"] is False
     assert "skill-dsh-intranet-spec" in all_items
-    assert "skill-sgcc-isc-jump" in all_items
+    assert "skill-sgcc-isc-jump" not in all_items
 
     # 2. 彻底拒绝假 dsh.kind="skill" .tgz 与已废弃的 dsh.digitalEmployee 字段
     fake_skill_tgz = _make_tgz(

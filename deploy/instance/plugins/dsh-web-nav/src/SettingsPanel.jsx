@@ -32,8 +32,17 @@ function fallbackNavIcon(id) {
   return <Icon name="sliders" size={16} />;
 }
 
+const PLATFORM_SETTINGS_SECTION_IDS = new Set(['general', 'memory', 'account']);
+
+function filterPlatformSettingsRows(rows) {
+  if (!Array.isArray(rows)) return [];
+  const filtered = rows.filter((r) => r && PLATFORM_SETTINGS_SECTION_IDS.has(r.id));
+  return filtered.length > 0 ? filtered : rows;
+}
+
 export function SettingsPanel({ rows, renderSlot, activeId, onSelect, onClose, t }) {
-  const activeRow = rows.find((r) => r.id === activeId) || rows[0];
+  const cleanRows = filterPlatformSettingsRows(rows);
+  const activeRow = cleanRows.find((r) => r.id === activeId) || cleanRows[0];
   const active = activeRow ? activeRow.id : undefined;
   const titleId = useId();
   const panelRef = useRef(null);
@@ -61,7 +70,7 @@ export function SettingsPanel({ rows, renderSlot, activeId, onSelect, onClose, t
           </div>
           <nav className="dsh-st-nav">
             <div className="dsh-st-nav-list">
-              {rows.map((row) => (
+              {cleanRows.map((row) => (
                 <button
                   key={row.id}
                   type="button"

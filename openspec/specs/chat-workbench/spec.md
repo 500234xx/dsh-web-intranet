@@ -2,7 +2,7 @@
 
 ## Purpose
 
-定义员工日常对话工作台的单一清晰功能动线、全量在线可配 4 位通用数字员工（紧凑下拉切换与新会话点选）、账户级个人长期记忆可视化治理、原生定时任务及休眠定时唤醒自动回收闭环、实例启动卡片页、重构后的对话底栏、原生 DSH 语音转文字与独立「记录会议」工作台、纯通用办公技能及 `dsh-open` 脚本客户端契约。
+定义员工日常对话工作台的单一清晰功能动线、全量在线可配 4 位通用数字员工（紧凑下拉切换与新会话点选）、账户级个人长期记忆可视化治理、原生定时任务及休眠定时唤醒自动回收闭环、实例启动卡片页、正交去重的精简对话底栏、原生 DSH 语音转文字与左侧一级「会议纪要」工作台、纯通用办公技能及 `dsh-open` 脚本客户端契约。
 
 ## Requirements
 
@@ -71,16 +71,16 @@ The platform SHALL enable `ui-schedule` (`定时任务`, grouped in the left-sid
 - **WHEN** an employee has an active scheduled task whose `next_run_at` falls within the wake lead window while their container is stopped
 - **THEN** `guardian` spawns the container automatically, protects it until the scheduled run finishes, and stops the schedule-woken container after the post-run grace period if no human session connected
 
-### Requirement: Responsive Office Scenario Capsules, Visual Document Toolbox Entry, and Container UI Hygiene
-The composer bar SHALL render 4 orthogonal tools (`引用资料库`, `记录会议`, `网页操作`, `内网邮箱`) plus an upward `更多` menu (`上传大文件至资料库`, `文档处理工具` opening the visual full-format document toolbox, always-visible `内网账号管理`, `技能与连接器`), collapsing overflow pills on narrow viewports and hiding dead desktop OS `Finder/文件夹` menu residues.
+### Requirement: Responsive Office Scenario Capsules, Single-Layer Skills & Connectors Popover, and Container UI Hygiene
+The composer bar SHALL render 3 orthogonal pills (`引用资料库`, `网页操作`, `内网邮箱`) plus a single-layer upward `技能与连接器` popover without duplicating primary sidebar workbenches (`会议纪要`), file upload (`+`), library `文档工具箱`, or SSO buttons, collapsing overflow pills on narrow viewports and hiding desktop `Finder/文件夹` residues and third-party plugin settings tabs.
 
 #### Scenario: Clicking Intranet Mail before SSO login
 - **WHEN** a user clicks `内网邮箱` in the composer bar while `dsh-sgcc-sso-auth` is mounted and unauthenticated
-- **THEN** the workbench arms `sgcc-intranet-mail` and opens the secure intranet SSO login modal, lighting the green status indicator once authenticated
+- **THEN** the workbench arms `sgcc-intranet-mail` and opens the secure intranet SSO login modal, lighting the green status indicator once authenticated (with account switch/logout also reachable in `设置 → 账户信息`)
 
-#### Scenario: Opening visual Document Toolbox from composer More menu
-- **WHEN** a user clicks `更多 → 文档处理工具` in the composer bar or `文档工具箱` in the library
-- **THEN** the workbench opens the interactive full-format document processing modal (Word, PDF/OFD, archives, OCR) instead of silently toggling a hidden skill
+#### Scenario: Selecting per-session skills or connectors from the composer bar
+- **WHEN** a user clicks `技能与连接器` on the composer bar
+- **THEN** a single-layer upward checklist opens directly to toggle session-scoped office skills and connectors without nested multi-level `更多` menus
 
 ### Requirement: Controlled Browser Auto-Pause on Login/Verification and Manual Live Takeover with Drag
 When `网页操作` encounters a login page, password field, or human-verification challenge, `browser-gate.mjs` SHALL enter interactive takeover pause (`login_pause.active=true`), and `dsh-web-browser-sidebar` SHALL expose one-click `手动操作网页` (`POST /api/dsh-web-browser/interact/takeover`) whenever a page is open, streaming live CDP frames and forwarding click, pointer-drag, wheel, keyboard, IME, and paste events with zero keystroke logging.
@@ -97,14 +97,14 @@ The composer microphone button SHALL exclusively reuse upstream `@deepseek-ai/ds
 - **THEN** the upstream `<Waveform />` control transcribes via `speech_asr` and inserts text at the active Lexical selection without custom DOM microphone widgets
 
 ### Requirement: Standalone Left-Sidebar Meeting Minutes Workbench
-The platform SHALL provide a standalone left-sidebar `会议纪要` primary workbench (also opened via the composer `记录会议` pill) persisted under `/home/dsh/工作空间/会议纪要/` with 7-day `.trash/` deletion, 30s-chunked recording/upload, `speech_diarize` with `/api/idp/directory` real-name speaker mapping, click-segment audio seek playback, and 3 templates exporting `.docx` and action-item `.xlsx` into the library for Univer editing.
+The platform SHALL provide a standalone left-sidebar `会议纪要` primary workbench (single canonical entry without duplicate composer `记录会议` drawer) persisted under `/home/dsh/工作空间/会议纪要/` with 7-day `.trash/` deletion, 30s-chunked recording/upload, `speech_diarize` with `/api/idp/directory` real-name speaker mapping, click-segment audio seek playback, and a single universal standard minutes format with independent `.docx` minutes and `.xlsx` action-item exports into the library for Univer editing.
 
 #### Scenario: Recording, mapping speakers, seeking audio, and exporting minutes and action ledger
-- **WHEN** a user records or uploads meeting audio in `会议纪要`, maps speakers to colleagues, clicks a dialogue segment, and selects a template to export
-- **THEN** audio seeks to the segment timestamp, speaker names update across segments, `.docx` minutes and `.xlsx` action items save to `/home/dsh/工作空间/会议纪要/`, and deleting a meeting moves it to 7-day `.trash/`
+- **WHEN** a user records or uploads meeting audio in `会议纪要`, maps speakers to colleagues, clicks a dialogue segment, and clicks export `.docx` or export `.xlsx`
+- **THEN** audio seeks to the segment timestamp, speaker names update across segments, standard `.docx` minutes or `.xlsx` action items save independently to `/home/dsh/工作空间/会议纪要/`, and deleting a meeting moves it to 7-day `.trash/`
 
 ### Requirement: Pure General Office Skills, dsh-open CLI, and Onboarding UX
-The base platform SHALL ship 11 pure general office skills free of vertical business wording, SHALL expose the `dsh-open` CLI with `--json` output across all open gateway subcommands, and SHALL provide a 30-second first-login tour, dismissible announcement banner, and one-click feedback carrying `session_id`.
+The base platform SHALL ship 8 default-enabled pure general office skills (plus 1 opt-in extension spec skill, retiring overlapping `skill-sgcc-pptx`, `skill-audio-minutes`, and `skill-sgcc-isc-jump`) free of vertical business wording, SHALL expose the `dsh-open` CLI with `--json` output across all open gateway subcommands, and SHALL provide a 30-second tour, dismissible banner, and feedback carrying `session_id`.
 
 #### Scenario: Skill invokes platform capability via dsh-open
 - **WHEN** an agent skill executes `dsh-open image --input <file> --json` or `dsh-open decide --json`

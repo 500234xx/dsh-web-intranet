@@ -1435,12 +1435,22 @@ function formatRoleLine(position, duty) {
   }
   return pos || dt || "—";
 }
+function readSgccMailAuthSnapshot() {
+  if (typeof document === "undefined") return { mounted: false, loggedIn: false };
+  const btn = document.getElementById("dsh-sgcc-sso-auth-btn") || document.querySelector('[data-testid="composer-sgcc-sso-btn"]');
+  if (!btn) return { mounted: false, loggedIn: false };
+  const txt = String(btn.textContent || "").trim();
+  const titleAttr = String(btn.getAttribute("title") || "");
+  const loggedIn = Boolean(btn.querySelector('.q-sgcc-dot--on, [data-status="on"]')) || /已登录|已认证/.test(`${txt} ${titleAttr}`);
+  return { mounted: true, loggedIn };
+}
 function AccountSection() {
   const { me, publicConfig, inspectCtx } = useIdentity();
   const confirm = useConfirm();
   const toast = useToast();
   const [restarting, setRestarting] = (0, import_react6.useState)(false);
   const [resettingPlugins, setResettingPlugins] = (0, import_react6.useState)(false);
+  const mailAuth = readSgccMailAuthSnapshot();
   const inspectActive = Boolean(inspectCtx?.active);
   const uname = me && me.username || expectedUrlUser() || "";
   const dname = me && me.display_name || uname || "—";
@@ -1529,7 +1539,32 @@ function AccountSection() {
       /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "q-kv-row", children: [
         /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "q-kv-label", children: "岗位职务" }),
         /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "q-kv-val", children: roleLine })
-      ] })
+      ] }),
+      mailAuth.mounted && !inspectActive ? /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "q-kv-row", "data-testid": "account-intranet-mail-sso-row", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "q-kv-label", children: "内网邮箱认证" }),
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("span", { className: "q-kv-val", style: { display: "inline-flex", alignItems: "center", gap: 10 }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { children: mailAuth.loggedIn ? "已认证" : "未登录" }),
+          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+            Button,
+            {
+              size: "sm",
+              variant: "secondary",
+              "data-testid": "account-manage-mail-sso-btn",
+              onClick: () => {
+                try {
+                  if (P && typeof P.closeTopModal === "function") P.closeTopModal(document);
+                } catch {
+                }
+                setTimeout(() => {
+                  const btn = document.getElementById("dsh-sgcc-sso-auth-btn") || document.querySelector('[data-testid="composer-sgcc-sso-btn"]');
+                  if (btn) btn.click();
+                }, 60);
+              },
+              children: mailAuth.loggedIn ? "切换或退出" : "登录邮箱账号"
+            }
+          )
+        ] })
+      ] }) : null
     ] }),
     /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { style: { display: "flex", flexWrap: "wrap", gap: 10, paddingTop: 4 }, children: [
       isAdmin ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
@@ -3705,8 +3740,15 @@ function fallbackNavIcon(id) {
   if (id === "memory") return /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Icon, { name: "spark", size: 16 });
   return /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Icon, { name: "sliders", size: 16 });
 }
+var PLATFORM_SETTINGS_SECTION_IDS = /* @__PURE__ */ new Set(["general", "memory", "account"]);
+function filterPlatformSettingsRows(rows) {
+  if (!Array.isArray(rows)) return [];
+  const filtered = rows.filter((r) => r && PLATFORM_SETTINGS_SECTION_IDS.has(r.id));
+  return filtered.length > 0 ? filtered : rows;
+}
 function SettingsPanel({ rows, renderSlot, activeId, onSelect, onClose, t }) {
-  const activeRow = rows.find((r) => r.id === activeId) || rows[0];
+  const cleanRows = filterPlatformSettingsRows(rows);
+  const activeRow = cleanRows.find((r) => r.id === activeId) || cleanRows[0];
   const active = activeRow ? activeRow.id : void 0;
   const titleId = (0, import_react13.useId)();
   const panelRef = (0, import_react13.useRef)(null);
@@ -3729,7 +3771,7 @@ function SettingsPanel({ rows, renderSlot, activeId, onSelect, onClose, t }) {
           "aria-labelledby": titleId,
           children: [
             /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: "dsh-st-nav-title", id: titleId, children: t("title") }),
-            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("nav", { className: "dsh-st-nav", children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: "dsh-st-nav-list", children: rows.map((row) => /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(
+            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("nav", { className: "dsh-st-nav", children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: "dsh-st-nav-list", children: cleanRows.map((row) => /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(
               "button",
               {
                 type: "button",

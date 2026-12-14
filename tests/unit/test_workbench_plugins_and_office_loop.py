@@ -905,13 +905,12 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
         "sgcc-intranet-mail",
         "skill-sgcc-writing",
         "skill-sgcc-word",
-        "skill-sgcc-isc-jump",
-        "skill-sgcc-pptx",
-        "skill-audio-minutes",
         "skill-chart-report",
         "skill-multimodal-studio",
         "skill-dsh-intranet-spec",
     ]
+    for ret_sk in ("skill-sgcc-pptx", "skill-audio-minutes", "skill-sgcc-isc-jump"):
+        assert ret_sk in RETIRED_BUILTIN_IDS
     assert all(s["default_enabled"] is True for s in BUILTIN_GENERAL_SKILLS if s["item"] != "skill-dsh-intranet-spec")
     assert all(m["default_enabled"] is True for m in BUILTIN_GENERAL_MCPS)
 
@@ -3418,15 +3417,16 @@ def test_frontend_table_cell_alignment_and_zero_flex_on_table_cells():
         REPO_ROOT / "deploy/instance/plugins/dsh-web-library/src/LibraryPage.jsx"
     ).read_text("utf-8")
     assert "align: 'right'" in lib_page_jsx
-    minutes_jsx = (
+    assert 'testId="library-index-detail-drawer"' in lib_page_jsx
+    assert 'testId="lib-maint-more-btn"' in lib_page_jsx
+    assert not (
         REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/composer/MeetingMinutesDrawer.jsx"
+    ).exists()
+    meetings_wb_jsx = (
+        REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/meetings/MeetingWorkbenchPage.jsx"
     ).read_text("utf-8")
-    assert "if (!props.open) return null;" not in minutes_jsx
-    assert 'data-testid="minutes-reset-btn"' in minutes_jsx
-    assert 'title="记录会议"' in minutes_jsx
-    assert "已归档音频原件" in minutes_jsx
-    assert "minutes-push-supervision-btn" not in minutes_jsx
-    assert "quickVoiceState" not in minutes_jsx
+    assert "meeting-wb-template-seg" not in meetings_wb_jsx
+    assert "STANDARD_MEETING_TEMPLATE_ID" in meetings_wb_jsx
     equip_jsx = (
         REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/composer/EquipmentBar.jsx"
     ).read_text("utf-8")
@@ -3436,12 +3436,18 @@ def test_frontend_table_cell_alignment_and_zero_flex_on_table_cells():
     assert "快速获取答案与日常办公" in equip_jsx and "擅长复杂推理与深度分析" in equip_jsx
     for tool_tid in (
         "composer-cite-library-btn",
-        "composer-scene-minutes-btn",
         "composer-browser-toggle-btn",
         "composer-intranet-mail-btn",
-        "more-item-sgcc-sso",
+        "composer-tools-menu",
     ):
         assert tool_tid in equip_jsx
+    for removed_tid in (
+        "composer-scene-minutes-btn",
+        "more-item-sgcc-sso",
+        "more-item-pdf-toolkit",
+        "composer-upload-file-btn",
+    ):
+        assert removed_tid not in equip_jsx
     assert 'data-testid="composer-more-btn"' in equip_jsx
     assert "composer-voice-btn" not in equip_jsx
     assert "dictation-finish-btn" not in equip_jsx
@@ -3476,7 +3482,7 @@ def test_frontend_table_cell_alignment_and_zero_flex_on_table_cells():
     toolbox_jsx = (
         REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/toolbox/ToolboxPage.jsx"
     ).read_text("utf-8")
-    assert "activePubRequests" in toolbox_jsx and 'data-testid="toolbox-tab-guide"' in toolbox_jsx
+    assert "activePubRequests" in toolbox_jsx and "<HelpTip" in toolbox_jsx and "toolbox-tab-guide" not in toolbox_jsx
     assert "开放接口手册" in toolbox_jsx and "内网离线软件源" in toolbox_jsx and "扩展包离线自测与脚手架" in toolbox_jsx
     fb_modal = (
         REPO_ROOT / "deploy/instance/plugins/dsh-web-nav/src/FeedbackModal.jsx"
@@ -3958,7 +3964,6 @@ console.log(JSON.stringify({{
         "deploy/instance/plugins/dsh-web-nav/src/CommandPalette.jsx",
         "deploy/instance/plugins/dsh-web-nav/src/FeedbackModal.jsx",
         "deploy/instance/plugins/dsh-web-nav/src/SettingsPanel.jsx",
-        "deploy/instance/plugins/dsh-web-market/src/composer/MeetingMinutesDrawer.jsx",
     ):
         assert "<QinghengRoot overlay>" in (REPO_ROOT / overlay_rel).read_text("utf-8"), overlay_rel
     assert "overflow: hidden !important;" in host_cleanup and "installViewportScrollClamp" in host_cleanup

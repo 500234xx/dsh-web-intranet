@@ -9,7 +9,7 @@
    - **全栈后端托管与自动分库**：若包内含 `package/service/Dockerfile`，`guardian` 在 `32200~32299` 固定端口段自动构建拉起容器 `dsh-app-<名>`，自动创建独立 PostgreSQL 数据库并注入 `DSH_APP_DB_URL`、持久目录与平台服务令牌，前端经 `/services/platform/apps/<名>/*` 同源反代（剥外部伪造头、注实名 `X-DSH-User`）访问。
 3. **对话与工作台增强能力（`preset | skill | mcp | plugin` + 开发辅助）**：
    - **数字员工（`preset`）**：支持在线可视化组装或由业务应用 `.tgz` 原生提取；同时按需开放去联网版原生 **`preset-cordis`（「DSH 扩展开发助手」）**，自带官方 `dsh-doc` 与内网规范技能 `skill-dsh-intranet-spec` 双知识库；
-   - **技能（`skill`）**：遵循 `agentskills.io` 标准 `.md` 或多文件 `.zip`（顶层含 `SKILL.md`），支持顶栏 `+ 导入技能 (.zip / .md)` 直传及每行 `导出 (.zip)`；内置通用办公技能与跨内网系统纯 API 免密跳转技能 `skill-sgcc-isc-jump`；
+   - **技能（`skill`）**：遵循 `agentskills.io` 标准 `.md` 或多文件 `.zip`（顶层含 `SKILL.md`），支持顶栏 `+ 导入技能 (.zip / .md)` 直传及每行 `导出 (.zip)`；内置 8 项默认开启的正交通用办公技能与 1 项按需扩展研发规范技能；
    - **工具连接器 (MCP)（`mcp`）**：内置 4 款本地 `stdio` 连接器，并在 `/ops → 能力目录 → 工具连接器 (MCP)` 支持标准三模式接入：**远程 `Streamable-HTTP / SSE`**、**本地进程 `stdio`（`command / args / env` + `mcpServers` JSON）** 与 **`OpenAPI / HTTP 转 MCP`**；
    - **功能插件（`plugin`）**：单一事实清单 `deploy/plugins-manifest.json` 维护 16 款正交纯离线插件（14 默认开启 + 2 思维导图按需开启）及第三方导入的原生 DSH Bundle `.tgz`（100% 保持公网原生标准包结构，展陈视频与手册由平台控制面「配置与展陈」旁路挂载，无重点推广置顶噪音）。除 `preset-standard`、`dsh-univer-office` 与 `skill-platform-help` 三项核心底座能力外，其余内置与扩展项均支持全品类真实下架且不自动复活。
 

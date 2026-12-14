@@ -19,7 +19,6 @@ import {
   setCurrentModelTierState,
   syncBlankSessionPtcForMode,
 } from '../session/startPresetSession.js';
-import { MeetingMinutesDrawer } from './MeetingMinutesDrawer.jsx';
 import {
   attachCitationToSession,
   getSessionEquipment,
@@ -36,23 +35,15 @@ function isThinkingLikeTier(tier) {
   return /思考|推理|深度/.test(`${tier.name || ''} ${tier.full_name || ''}`);
 }
 
-// 底栏 4 个跨数字员工高频按需工具（与上方数字员工严格正交，零重复冲突）
+// 底栏 3 个跨数字员工高频对话伴随工具（与左侧栏一级工作台严格正交，零双入口重叠）
 export const COMPOSER_QUICK_TOOLS = [
   {
     id: 'library',
     label: '引用资料库',
     icon: 'book',
     testId: 'composer-cite-library-btn',
-    meta: '个人与共享知识',
-    title: '从个人、共享或公司公共知识库引用文档作为本次问答依据',
-  },
-  {
-    id: 'minutes',
-    label: '记录会议',
-    icon: 'recordCircle',
-    testId: 'composer-scene-minutes-btn',
-    meta: '录音转纪要',
-    title: '打开会议录音与音频上传转写工作台，生成标准 Word 纪要',
+    meta: '个人/共享/公司库',
+    title: '从个人、共享或公司知识库引用文档作为本次问答依据',
   },
   {
     id: 'browser',
@@ -60,7 +51,7 @@ export const COMPOSER_QUICK_TOOLS = [
     icon: 'globe',
     testId: 'composer-browser-toggle-btn',
     meta: '受控浏览器',
-    title: '开启受控浏览器访问内网门户与业务系统，遇登录页自动暂停由您右侧手登',
+    title: '开启受控浏览器访问内网门户与业务系统，遇登录或验证页自动暂停由您右侧手操',
   },
   {
     id: 'mail',
@@ -68,7 +59,7 @@ export const COMPOSER_QUICK_TOOLS = [
     icon: 'mail',
     testId: 'composer-intranet-mail-btn',
     meta: '查信发信',
-    title: '按需挂载内网邮箱收发查信能力；首次使用或未认证时自动弹出内网账号登录框',
+    title: '按需挂载内网邮箱收发查信能力；首次使用或未认证时自动弹出内网账号登录框（亦可在「设置 → 账户信息」切换退出）',
     placeholder: '输入要查的发件人、主题关键词，或交代要整理、起草的内网邮件…',
   },
 ];
@@ -196,10 +187,8 @@ function EquipmentBarInner({
   inputActions,
   useInput,
   sessions,
-  uiWorkspace,
   remote,
   layout,
-  slots,
 }) {
   const toast = useToast();
   const { presets, skills, mcps } = useRuntimeRoster();
@@ -232,9 +221,8 @@ function EquipmentBarInner({
     openUp: true,
   });
 
-  // 「更多」上拉菜单与内网统一认证实时状态
+  // 单层「技能与连接器」上拉清单与内网统一认证实时状态
   const [moreOpen, setMoreOpen] = useState(false);
-  const [moreView, setMoreView] = useState('main'); // 'main' | 'tools'
   const [morePos, setMorePos] = useState({
     left: 0,
     top: undefined,
@@ -243,15 +231,10 @@ function EquipmentBarInner({
     openUp: true,
   });
   const [ssoStatus, setSsoStatus] = useState(() => readSgccSsoStatus());
-
-  // 独立「记录会议」工作台抽屉与大文件上传状态
-  const [minutesOpen, setMinutesOpen] = useState(false);
-  const [uploading, setUploading] = useState(false);
   const [density, setDensity] = useState('normal'); // 'normal' | 'compact' | 'tight'
 
   const prevKeyRef = useRef(sessionKey);
   const barRef = useRef(null);
-  const uploadInputRef = useRef(null);
   const modeBtnRef = useRef(null);
   const modeMenuRef = useRef(null);
   const moreBtnRef = useRef(null);
@@ -424,8 +407,6 @@ function EquipmentBarInner({
     const onOpenMinutes = () => {
       if (layout && (typeof layout.selectPanel === 'function' || typeof layout.openPanel === 'function')) {
         activatePanelById(layout, MEETINGS_PANEL_ID);
-      } else {
-        setMinutesOpen(true);
       }
     };
     window.addEventListener('dsh:open-meeting-minutes', onOpenMinutes);
@@ -433,7 +414,7 @@ function EquipmentBarInner({
       cancelled = true;
       window.removeEventListener('dsh:open-meeting-minutes', onOpenMinutes);
     };
-  }, [sessions, remote]);
+  }, [sessions, remote, layout]);
 
   const handleSwitchModelTier = useCallback(
     async (tierOrId) => {
@@ -612,52 +593,6 @@ function EquipmentBarInner({
     syncEquipmentToHost(sessionKey, { ...cur, mcps: nextMcps });
   };
 
-  const handleUploadFiles = async (e) => {
-    const files = Array.from((e.target && e.target.files) || []);
-    if (e.target) e.target.value = '';
-    if (!files.length || uploading) return;
-    setUploading(true);
-    try {
-      const uploadedItems = [];
-      for (const f of files) {
-        if (f.size > 200 * 1024 * 1024) {
-          if (toast) toast(`文件《${f.name}》超过 200 MB 上限`, 'danger');
-          continue;
-        }
-        const qs = new URLSearchParams({
-          parentPath: '',
-          filename: f.name,
-        });
-        const resp = await fetch(instanceApiUrl(`api/dsh-web-library/upload?${qs.toString()}`), {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: { 'content-type': f.type || 'application/octet-stream' },
-          body: f,
-        });
-        const data = await resp.json().catch(() => ({}));
-        if (resp.ok && data && data.file && data.file.relPath) {
-          uploadedItems.push({
-            id: data.file.relPath,
-            relPath: data.file.relPath,
-            scope: 'file',
-            title: data.file.title || f.name,
-            ext: data.file.ext || '',
-          });
-        } else if (!resp.ok && toast) {
-          toast((data && (data.error || data.detail)) || `上传《${f.name}》失败`, 'danger');
-        }
-      }
-      if (uploadedItems.length > 0) {
-        attachCitationToSession(uploadedItems, sessionKey);
-        if (toast) toast(`已上传 ${uploadedItems.length} 份文件至个人资料库并关联当前对话`);
-      }
-    } catch {
-      if (toast) toast('上传文件异常，请稍后重试', 'danger');
-    } finally {
-      setUploading(false);
-    }
-  };
-
   const openLibraryPicker = () => {
     setMoreOpen(false);
     if (typeof window.__dshLibraryPickModal === 'function') {
@@ -728,15 +663,6 @@ function EquipmentBarInner({
       openLibraryPicker();
       return;
     }
-    if (toolId === 'minutes') {
-      setMoreOpen(false);
-      if (layout && (typeof layout.selectPanel === 'function' || typeof layout.openPanel === 'function')) {
-        activatePanelById(layout, MEETINGS_PANEL_ID);
-      } else {
-        setMinutesOpen(true);
-      }
-      return;
-    }
     if (toolId === 'browser') {
       handleBrowserQuickClick();
       return;
@@ -762,7 +688,6 @@ function EquipmentBarInner({
       return;
     }
     setModeMenuOpen(false);
-    setMoreView('main');
     setSsoStatus(readSgccSsoStatus());
     setMorePos(computeUpwardPopoverPos(moreBtnRef.current, 264));
     setMoreOpen(true);
@@ -787,9 +712,9 @@ function EquipmentBarInner({
 
   const browserArmed = equip.mcps.includes('browser') || presetHasBrowser;
   const mailArmed = mailSkillArmed || presetHasMail;
-  const pdfToolkitArmed = equip.skills.includes('skill-pdf-toolkit');
   const activeNonBrowserMcps = equip.mcps.filter((id) => id !== 'browser');
-  const activeToolsCount = equip.skills.length + activeNonBrowserMcps.length;
+  const activeNonMailSkills = equip.skills.filter((id) => id !== 'sgcc-intranet-mail');
+  const activeToolsCount = activeNonMailSkills.length + activeNonBrowserMcps.length;
   const citeCount = equip.citations.length;
   const hasAllScope = equip.citations.some((c) => c.scope === 'all' || c.id === '__library_all__');
   const hasToolsDropdown = selectableSkills.length > 0 || nonBrowserTools.length > 0;
@@ -797,12 +722,11 @@ function EquipmentBarInner({
   const isQuickToolActive = useCallback(
     (toolId) => {
       if (toolId === 'library') return citeCount > 0;
-      if (toolId === 'minutes') return minutesOpen;
       if (toolId === 'browser') return browserArmed;
       if (toolId === 'mail') return mailArmed;
       return false;
     },
-    [citeCount, minutesOpen, browserArmed, mailArmed],
+    [citeCount, browserArmed, mailArmed],
   );
 
   const visibleInlineTools = useMemo(() => {
@@ -819,8 +743,7 @@ function EquipmentBarInner({
   }, [visibleInlineTools]);
 
   const collapsedActiveCount = collapsedQuickTools.filter((t) => isQuickToolActive(t.id)).length;
-  const extraActiveCount =
-    collapsedActiveCount + (pdfToolkitArmed ? 1 : 0) + activeNonBrowserMcps.length;
+  const extraActiveCount = collapsedActiveCount + activeToolsCount;
 
   const activeTier = useMemo(
     () =>
@@ -836,14 +759,6 @@ function EquipmentBarInner({
 
   return (
     <>
-      <input
-        ref={uploadInputRef}
-        type="file"
-        multiple
-        style={{ display: 'none' }}
-        onChange={handleUploadFiles}
-      />
-
       <div
         ref={barRef}
         className="q-equip-bar"
@@ -904,33 +819,24 @@ function EquipmentBarInner({
           );
         })}
 
-        {/* 3. 「更多」胶囊（向上弹出大文件上传、文档解析、内网账号管理与全量底层技能连接器） */}
-        <button
-          ref={moreBtnRef}
-          type="button"
-          className={`q-scene-pill q-scene-pill--more${moreOpen || extraActiveCount > 0 ? ' is-active' : ''}`}
-          aria-haspopup="menu"
-          aria-expanded={moreOpen ? 'true' : 'false'}
-          data-testid="composer-more-btn"
-          title="展开上传大文件、文档解析转换、内网账号管理与全部技能连接器"
-          onClick={openMoreMenu}
-        >
-          <Icon name="grid" size={13} />
-          <span>{uploading ? '上传中…' : '更多'}</span>
-          {extraActiveCount > 0 ? <span className="q-equip-count">{extraActiveCount}</span> : null}
-        </button>
+        {/* 3. 单层「技能与连接器」胶囊（直接勾选当前会话按需挂载的技能与连接器，窄分屏下兼顾溢出胶囊收纳） */}
+        {hasToolsDropdown || collapsedQuickTools.length > 0 ? (
+          <button
+            ref={moreBtnRef}
+            type="button"
+            className={`q-scene-pill q-scene-pill--more${moreOpen || extraActiveCount > 0 ? ' is-active' : ''}`}
+            aria-haspopup="menu"
+            aria-expanded={moreOpen ? 'true' : 'false'}
+            data-testid="composer-more-btn"
+            title="为当前会话按需勾选办公技能与服务连接器"
+            onClick={openMoreMenu}
+          >
+            <Icon name="layers" size={13} />
+            <span>技能与连接器</span>
+            {extraActiveCount > 0 ? <span className="q-equip-count">{extraActiveCount}</span> : null}
+          </button>
+        ) : null}
       </div>
-
-      {/* 纯粹版「记录会议」独立场景工作台抽屉 */}
-      <MeetingMinutesDrawer
-        open={minutesOpen}
-        onClose={() => setMinutesOpen(false)}
-        sessions={sessions}
-        uiWorkspace={uiWorkspace}
-        remote={remote}
-        layout={layout}
-        slots={slots}
-      />
 
       {/* 动态逻辑模型档位向上圆角选择卡片 */}
       {showModelTierSwitcher && modeMenuOpen && portalHost
@@ -990,196 +896,109 @@ function EquipmentBarInner({
           )
         : null}
 
-      {/* 「更多」向上弹出菜单（支持主菜单与技能连接器细粒度勾选二级视图） */}
+      {/* 单层「技能与连接器」向上弹出勾选清单 */}
       {moreOpen && portalHost
         ? createPortal(
             <div
               ref={moreMenuRef}
               className="q-composer-pop q-more-pop"
-              data-testid={moreView === 'tools' ? 'composer-tools-menu' : 'composer-more-menu'}
+              data-testid="composer-tools-menu"
               style={{
                 position: 'fixed',
                 left: morePos.left,
                 top: morePos.top,
                 bottom: morePos.bottom,
                 maxHeight: morePos.maxHeight,
+                overflowY: 'auto',
+                overscrollBehavior: 'contain',
                 zIndex: 960,
               }}
             >
-              {moreView === 'main' ? (
-                <>
-                  {collapsedQuickTools.length > 0 ? (
-                    <div className="q-more-pop__sec">
-                      {collapsedQuickTools.map((tool) => {
-                        const on = isQuickToolActive(tool.id);
-                        return (
-                          <button
-                            key={tool.id}
-                            type="button"
-                            className={`q-more-pop__item${on ? ' is-active' : ''}`}
-                            data-testid={tool.testId}
-                            onClick={() => handleQuickToolClick(tool.id)}
-                          >
-                            <Icon name={tool.icon} size={15} />
-                            <span className="q-more-pop__label">{tool.label}</span>
-                            {tool.id === 'library' && citeCount > 0 ? (
-                              <span className="q-equip-count">
-                                {hasAllScope ? '全库' : citeCount}
-                              </span>
-                            ) : tool.id === 'mail' ? (
-                              <span className="q-more-pop__right">
-                                {ssoStatus.loggedIn ? (
-                                  <span className="q-sso-dot is-on" aria-hidden="true" />
-                                ) : null}
-                                {on ? (
-                                  <Icon name="check" size={14} />
-                                ) : (
-                                  <span className="q-more-pop__meta">{tool.meta}</span>
-                                )}
-                              </span>
-                            ) : on ? (
+              {collapsedQuickTools.length > 0 ? (
+                <div className="q-more-pop__sec">
+                  {collapsedQuickTools.map((tool) => {
+                    const on = isQuickToolActive(tool.id);
+                    return (
+                      <button
+                        key={tool.id}
+                        type="button"
+                        className={`q-more-pop__item${on ? ' is-active' : ''}`}
+                        data-testid={tool.testId}
+                        onClick={() => handleQuickToolClick(tool.id)}
+                      >
+                        <Icon name={tool.icon} size={15} />
+                        <span className="q-more-pop__label">{tool.label}</span>
+                        {tool.id === 'library' && citeCount > 0 ? (
+                          <span className="q-equip-count">{hasAllScope ? '全库' : citeCount}</span>
+                        ) : tool.id === 'mail' ? (
+                          <span className="q-more-pop__right">
+                            {ssoStatus.loggedIn ? (
+                              <span className="q-sso-dot is-on" aria-hidden="true" />
+                            ) : null}
+                            {on ? (
                               <Icon name="check" size={14} />
                             ) : (
                               <span className="q-more-pop__meta">{tool.meta}</span>
                             )}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  ) : null}
-
-                  <div className="q-more-pop__sec">
-                    <button
-                      type="button"
-                      className="q-more-pop__item"
-                      disabled={uploading}
-                      data-testid="composer-upload-file-btn"
-                      onClick={() => {
-                        setMoreOpen(false);
-                        if (uploadInputRef.current) uploadInputRef.current.click();
-                      }}
-                    >
-                      <Icon name="upload" size={15} />
-                      <span className="q-more-pop__label">上传大文件至资料库</span>
-                      <span className="q-more-pop__meta">200MB</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      className={`q-more-pop__item${pdfToolkitArmed ? ' is-active' : ''}`}
-                      data-testid="more-item-pdf-toolkit"
-                      onClick={() => {
-                        setMoreOpen(false);
-                        if (typeof window !== 'undefined' && typeof window.__dshOpenDocToolboxModal === 'function') {
-                          window.__dshOpenDocToolboxModal({});
-                        } else {
-                          toggleSkill('skill-pdf-toolkit');
-                        }
-                      }}
-                    >
-                      <Icon name="fileText" size={15} />
-                      <span className="q-more-pop__label">文档处理工具</span>
-                      <span className="q-more-pop__meta">Word/PDF/解压</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      className={`q-more-pop__item${ssoStatus.loggedIn ? ' is-active' : ''}`}
-                      data-testid="more-item-sgcc-sso"
-                      onClick={triggerSgccSsoModal}
-                    >
-                      <Icon name="shield" size={15} />
-                      <span className="q-more-pop__label">内网账号管理</span>
-                      <span className="q-more-pop__right">
-                        <span
-                          className={`q-sso-dot${ssoStatus.loggedIn ? ' is-on' : ''}`}
-                          aria-hidden="true"
-                        />
-                        <span className="q-more-pop__meta">
-                          {ssoStatus.loggedIn ? '已认证' : ssoStatus.mounted ? '去登录' : '未启用'}
-                        </span>
-                      </span>
-                    </button>
-
-                    {hasToolsDropdown ? (
-                      <button
-                        type="button"
-                        className={`q-more-pop__item${activeToolsCount > 0 ? ' is-active' : ''}`}
-                        data-testid="composer-tools-btn"
-                        onClick={() => setMoreView('tools')}
-                      >
-                        <Icon name="layers" size={15} />
-                        <span className="q-more-pop__label">技能与连接器</span>
-                        <span className="q-more-pop__right">
-                          {activeToolsCount > 0 ? (
-                            <span className="q-equip-count">{activeToolsCount}</span>
-                          ) : null}
-                          <Icon name="chevronRight" size={13} />
-                        </span>
+                          </span>
+                        ) : on ? (
+                          <Icon name="check" size={14} />
+                        ) : (
+                          <span className="q-more-pop__meta">{tool.meta}</span>
+                        )}
                       </button>
-                    ) : null}
-                  </div>
-                </>
-              ) : (
-                <div className="q-equip-menu__inner">
-                  <div className="q-more-pop__back-row">
-                    <button
-                      type="button"
-                      className="q-more-pop__back"
-                      data-testid="composer-tools-back-btn"
-                      onClick={() => setMoreView('main')}
-                    >
-                      <Icon name="arrowLeft" size={13} />
-                      <span>返回</span>
-                    </button>
-                    <span className="q-more-pop__sub-title">技能与连接器</span>
-                  </div>
-
-                  {selectableSkills.length > 0 ? (
-                    <div className="q-equip-menu__sec">
-                      <div className="q-equip-menu__hd">办公技能</div>
-                      {selectableSkills.map((s) => {
-                        const checked = equip.skills.includes(s.id);
-                        return (
-                          <button
-                            key={s.id}
-                            type="button"
-                            className={`q-equip-menu__item${checked ? ' is-checked' : ''}`}
-                            onClick={() => toggleSkill(s.id)}
-                          >
-                            <span className="q-equip-menu__box">
-                              {checked ? <Icon name="check" size={12} /> : null}
-                            </span>
-                            <span className="q-equip-menu__name">{s.title || s.id}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  ) : null}
-
-                  {nonBrowserTools.length > 0 ? (
-                    <div className="q-equip-menu__sec">
-                      <div className="q-equip-menu__hd">服务连接器</div>
-                      {nonBrowserTools.map((m) => {
-                        const checked = equip.mcps.includes(m.id);
-                        return (
-                          <button
-                            key={m.id}
-                            type="button"
-                            className={`q-equip-menu__item${checked ? ' is-checked' : ''}`}
-                            onClick={() => toggleConnector(m.id)}
-                          >
-                            <span className="q-equip-menu__box">
-                              {checked ? <Icon name="check" size={12} /> : null}
-                            </span>
-                            <span className="q-equip-menu__name">{cleanToolTitle(m)}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  ) : null}
+                    );
+                  })}
                 </div>
-              )}
+              ) : null}
+
+              <div className="q-equip-menu__inner">
+                {selectableSkills.length > 0 ? (
+                  <div className="q-equip-menu__sec">
+                    <div className="q-equip-menu__hd">办公技能</div>
+                    {selectableSkills.map((s) => {
+                      const checked = equip.skills.includes(s.id);
+                      return (
+                        <button
+                          key={s.id}
+                          type="button"
+                          className={`q-equip-menu__item${checked ? ' is-checked' : ''}`}
+                          onClick={() =>
+                            s.id === 'sgcc-intranet-mail' ? handleMailQuickClick() : toggleSkill(s.id)
+                          }
+                        >
+                          <span className="q-equip-menu__box">
+                            {checked ? <Icon name="check" size={12} /> : null}
+                          </span>
+                          <span className="q-equip-menu__name">{s.title || s.id}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : null}
+
+                {nonBrowserTools.length > 0 ? (
+                  <div className="q-equip-menu__sec">
+                    <div className="q-equip-menu__hd">服务连接器</div>
+                    {nonBrowserTools.map((m) => {
+                      const checked = equip.mcps.includes(m.id);
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          className={`q-equip-menu__item${checked ? ' is-checked' : ''}`}
+                          onClick={() => toggleConnector(m.id)}
+                        >
+                          <span className="q-equip-menu__box">
+                            {checked ? <Icon name="check" size={12} /> : null}
+                          </span>
+                          <span className="q-equip-menu__name">{cleanToolTitle(m)}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : null}
+              </div>
             </div>,
             portalHost,
           )

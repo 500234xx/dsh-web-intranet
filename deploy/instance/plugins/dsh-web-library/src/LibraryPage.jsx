@@ -112,6 +112,10 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
   const [collabDrawer, setCollabDrawer] = useState(null); // { collabId, title, readOnly, shareId }
   const [indexStatusMap, setIndexStatusMap] = useState({});
   const [indexingBusy, setIndexingBusy] = useState(false);
+  const [indexDetailDrawer, setIndexDetailDrawer] = useState(null); // { relPath, title }
+  const [indexDetailData, setIndexDetailData] = useState(null);
+  const [indexDetailLoading, setIndexDetailLoading] = useState(false);
+  const [indexDetailErr, setIndexDetailErr] = useState('');
   const [companyKbCount, setCompanyKbCount] = useState(0);
 
   const loadIndexStatus = useCallback(async () => {
@@ -126,6 +130,35 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
       // ignore initial warm error
     }
   }, []);
+
+  const loadIndexDetail = useCallback(async (relPath) => {
+    if (!relPath) return;
+    setIndexDetailLoading(true);
+    setIndexDetailErr('');
+    try {
+      const res = await platformFetch(
+        '/services/platform',
+        `/api/library/index/detail?rel_path=${encodeURIComponent(relPath)}`,
+      );
+      setIndexDetailData(res || null);
+    } catch (err) {
+      setIndexDetailErr(err?.message || '读取文档索引详情失败');
+    } finally {
+      setIndexDetailLoading(false);
+    }
+  }, []);
+
+  const handleInspectIndex = useCallback(
+    (fileRow) => {
+      if (!fileRow || fileRow.is_folder) return;
+      const rel = fileRow.relPath || fileRow.rel_path || fileRow.id || '';
+      if (!rel) return;
+      setIndexDetailData(null);
+      setIndexDetailDrawer({ relPath: rel, title: fileRow.title || rel.split('/').pop() || rel });
+      void loadIndexDetail(rel);
+    },
+    [loadIndexDetail],
+  );
 
   const handleTriggerIndex = useCallback(
     async (targetRow = null) => {
@@ -143,14 +176,17 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
           `索引更新完成：处理 ${res?.processed || 0} 篇（成功 ${res?.succeeded || 0}，失败 ${res?.failed || 0}）`,
           (res?.failed || 0) > 0 ? 'warn' : undefined,
         );
-        void loadIndexStatus();
+        await loadIndexStatus();
+        if (targetRow && indexDetailDrawer && indexDetailDrawer.relPath === targetRow.relPath) {
+          await loadIndexDetail(targetRow.relPath);
+        }
       } catch (err) {
         toast?.(err?.message || '触发索引更新失败', 'danger');
       } finally {
         setIndexingBusy(false);
       }
     },
-    [indexingBusy, selectedFolder, loadIndexStatus, toast],
+    [indexingBusy, selectedFolder, loadIndexStatus, loadIndexDetail, indexDetailDrawer, toast],
   );
 
   const loadShares = useCallback(async () => {
@@ -673,35 +709,6 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
       }
     },
     [selectedFolder, loadTree, openInPageDrawer, handleCiteFile],
-  );
-
-  const handleDraftWithFile = useCallback(
-    (fileRow) => {
-      if (!fileRow) return;
-      const rel = fileRow.relPath || fileRow.rel_path || fileRow.id;
-      const displayName = fileRow.title || (rel && rel.split('/').pop()) || '参考文档';
-      const presetId = 'standard';
-      if (layout && typeof layout.closePanel === 'function') {
-        layout.closePanel();
-      }
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(
-          new CustomEvent('dsh:draft-with-doc', {
-            detail: {
-              presetId,
-              doc: {
-                id: rel,
-                relPath: rel,
-                title: displayName,
-                ext: fileRow.ext || '',
-              },
-            },
-          }),
-        );
-      }
-      if (toast) toast(`已带入《${displayName}》，可直接输入加工要求`);
-    },
-    [layout, toast],
   );
 
   const openMkdirModal = (parentPath = selectedFolder) => {
@@ -1318,29 +1325,34 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
                 上传文件
               </Button>
 
-              <Button
-                size="sm"
-                variant="ghost"
-                icon="refresh"
-                busy={indexingBusy}
-                data-testid="lib-index-trigger-btn"
-                title="立即更新当前目录文档的 L1/L0 摘要与语义索引"
-                onClick={() => void handleTriggerIndex(null)}
-              >
-                立即更新索引
-              </Button>
-
-              <Button
-                size="sm"
-                variant="ghost"
-                icon="refresh"
-                busy={tidying}
-                data-testid="lib-tidy-btn"
-                title="自动清理根目录临时锁文件，并将散落裸文件归整至对应数字员工或待整理文件夹"
-                onClick={handleTidyNow}
-              >
-                一键整理
-              </Button>
+              <DropdownMenu
+                label="资料库维护操作"
+                testId="lib-maint-more-btn"
+                trigger={
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    busy={indexingBusy || tidying}
+                    title="手动刷新语义摘要索引或一键归整根目录散落文件"
+                  >
+                    ⋯
+                  </Button>
+                }
+                items={[
+                  {
+                    key: 'reindex',
+                    icon: 'refresh',
+                    label: '立即更新语义索引',
+                    onClick: () => void handleTriggerIndex(null),
+                  },
+                  {
+                    key: 'tidy',
+                    icon: 'folder',
+                    label: '一键整理',
+                    onClick: () => void handleTidyNow(),
+                  },
+                ]}
+              />
             </div>
           )}
         </header>
@@ -1500,12 +1512,12 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
               onOpenToolbox={(row, tab) => handleOpenDocToolbox(row, tab)}
               onCiteFolder={handleCiteFolderRow}
               onCiteFile={handleCiteFile}
-              onDraftWithFile={handleDraftWithFile}
               onConvertLegacyFile={handleConvertLegacyRow}
               onPreviewOfd={handlePreviewOfd}
               onNewSubfolder={(parentRel) => openMkdirModal(parentRel)}
               onShareItem={handleOpenShareCreate}
               onTriggerIndex={(row) => void handleTriggerIndex(row)}
+              onInspectIndex={handleInspectIndex}
               indexStatusMap={indexStatusMap}
               onMoveItem={openMoveModal}
               onRenameItem={openRenameModal}
@@ -1800,6 +1812,235 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
             }}
             testId="library-document-surface"
           />
+        ) : null}
+      </Drawer>
+
+      <Drawer
+        open={Boolean(indexDetailDrawer)}
+        size="lg"
+        eyebrow={indexDetailDrawer ? `三层树状检索索引 · ${indexDetailDrawer.relPath}` : undefined}
+        title={indexDetailDrawer ? `${indexDetailDrawer.title} — 索引结构详情` : '文档索引详情'}
+        onClose={() => setIndexDetailDrawer(null)}
+        testId="library-index-detail-drawer"
+        tools={
+          indexDetailDrawer ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              icon="refresh"
+              busy={indexingBusy}
+              data-testid="library-index-detail-refresh-btn"
+              onClick={() =>
+                void handleTriggerIndex({
+                  relPath: indexDetailDrawer.relPath,
+                  title: indexDetailDrawer.title,
+                })
+              }
+            >
+              重新生成摘要索引
+            </Button>
+          ) : null
+        }
+      >
+        {indexDetailLoading ? (
+          <div className="q-subtle" style={{ padding: '24px 0' }}>
+            正在读取三层树状索引结构…
+          </div>
+        ) : indexDetailErr ? (
+          <InlineNotice tone="danger" title="读取索引失败">
+            {indexDetailErr}
+          </InlineNotice>
+        ) : indexDetailData ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <Tag
+                tone={
+                  indexDetailData.index_status === 'ready'
+                    ? 'success'
+                    : indexDetailData.index_status === 'failed'
+                      ? 'danger'
+                      : 'neutral'
+                }
+              >
+                {indexDetailData.index_status === 'ready'
+                  ? 'L1 语义摘要与切片已就绪'
+                  : indexDetailData.index_status === 'failed'
+                    ? '语义摘要生成失败'
+                    : indexDetailData.index_status === 'skipped'
+                      ? '非文本附件（免全文索引）'
+                      : indexDetailData.synced === false
+                        ? '等待后台首次同步'
+                        : '标题目录与全文切片已就绪'}
+              </Tag>
+              {typeof indexDetailData.char_count === 'number' ? (
+                <Tag>{`提取正文 ${indexDetailData.char_count} 字`}</Tag>
+              ) : null}
+              <Tag>{`章节 ${(indexDetailData.outline || []).length} 节`}</Tag>
+              <Tag>{`检索切片 ${indexDetailData.total_chunks || 0} 段`}</Tag>
+              {indexDetailData.indexed_at ? (
+                <span className="q-subtle" style={{ fontSize: 12 }}>
+                  {`最近更新：${fmtTime(indexDetailData.indexed_at)}`}
+                </span>
+              ) : null}
+            </div>
+
+            {indexDetailData.index_error ? (
+              <InlineNotice tone="danger" title="索引异常原因">
+                {indexDetailData.index_error}
+              </InlineNotice>
+            ) : null}
+
+            {indexDetailData.folder_guide && indexDetailData.folder_guide.summary ? (
+              <div
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: 'var(--q-r-md)',
+                  border: '1px solid var(--q-line)',
+                  background: 'var(--q-surface-1)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 6,
+                }}
+              >
+                <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--q-text-2)' }}>
+                  {`L0 所在文件夹导览（${indexDetailData.folder_guide.folder_path}）`}
+                </span>
+                <div style={{ fontSize: 13, lineHeight: 1.6, color: 'var(--q-text-1)' }}>
+                  {indexDetailData.folder_guide.summary}
+                </div>
+              </div>
+            ) : null}
+
+            <div
+              style={{
+                padding: '12px 14px',
+                borderRadius: 'var(--q-r-md)',
+                border: '1px solid var(--q-line)',
+                background: 'var(--q-surface-1)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+              }}
+              data-testid="library-index-l1-summary"
+            >
+              <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--q-text-1)' }}>
+                L1 文档全文核心摘要
+              </span>
+              {indexDetailData.summary ? (
+                <div style={{ fontSize: 13.5, lineHeight: 1.65, color: 'var(--q-text-1)' }}>
+                  {indexDetailData.summary}
+                </div>
+              ) : (
+                <div className="q-subtle" style={{ fontSize: 13, lineHeight: 1.6 }}>
+                  当前已完成标题层级结构与全文检索切片（零延迟可检索）；夜间空闲窗口将自动补全大模型摘要，也可点击右上角「重新生成摘要索引」立即生成。
+                </div>
+              )}
+              {Array.isArray(indexDetailData.keywords) && indexDetailData.keywords.length > 0 ? (
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {indexDetailData.keywords.map((kw) => (
+                    <Tag key={kw}>{kw}</Tag>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }} data-testid="library-index-l1-outline">
+              <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--q-text-1)' }}>
+                {`L1 章节目录树（${(indexDetailData.outline || []).length} 节）`}
+              </span>
+              {(indexDetailData.outline || []).length === 0 ? (
+                <span className="q-subtle" style={{ fontSize: 13 }}>
+                  暂无提取到的章节结构
+                </span>
+              ) : (
+                <div
+                  style={{
+                    border: '1px solid var(--q-line)',
+                    borderRadius: 'var(--q-r-md)',
+                    overflow: 'hidden',
+                  }}
+                >
+                  {(indexDetailData.outline || []).map((sec, idx) => (
+                    <div
+                      key={sec.section_id || idx}
+                      style={{
+                        padding: '8px 12px',
+                        paddingLeft: `${12 + Math.max(0, (Number(sec.level) || 1) - 1) * 16}px`,
+                        borderTop: idx > 0 ? '1px solid var(--q-line)' : 'none',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 3,
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                        <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--q-text-1)' }}>
+                          {sec.title || sec.section_path || `第 ${idx + 1} 节`}
+                        </span>
+                        <span className="q-subtle" style={{ fontSize: 11.5, fontFamily: 'var(--q-font-mono)' }}>
+                          {`字偏移 ${sec.start_char}–${sec.end_char}`}
+                        </span>
+                      </div>
+                      {sec.brief ? (
+                        <span className="q-subtle" style={{ fontSize: 12.5 }}>
+                          {sec.brief}
+                        </span>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }} data-testid="library-index-l2-chunks">
+              <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--q-text-1)' }}>
+                {`L2 章节检索切片（共 ${indexDetailData.total_chunks || 0} 段）`}
+              </span>
+              {(indexDetailData.chunks || []).length === 0 ? (
+                <span className="q-subtle" style={{ fontSize: 13 }}>
+                  暂无文本切片
+                </span>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {(indexDetailData.chunks || []).map((ch) => (
+                    <div
+                      key={ch.chunk_index}
+                      style={{
+                        padding: '10px 12px',
+                        borderRadius: 'var(--q-r-md)',
+                        border: '1px solid var(--q-line)',
+                        background: 'var(--q-surface-0)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 6,
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                        <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--q-brand-text)' }}>
+                          {`#${ch.chunk_index + 1} · ${ch.section_path || '正文'}`}
+                        </span>
+                        <span className="q-subtle" style={{ fontSize: 11.5 }}>
+                          {`${(ch.chunk_text || '').length} 字`}
+                        </span>
+                      </div>
+                      <pre
+                        style={{
+                          margin: 0,
+                          whiteSpace: 'pre-wrap',
+                          wordBreak: 'break-word',
+                          fontSize: 12.5,
+                          lineHeight: 1.6,
+                          fontFamily: 'var(--q-font)',
+                          color: 'var(--q-text-1)',
+                        }}
+                      >
+                        {ch.chunk_text}
+                      </pre>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
         ) : null}
       </Drawer>
     </div>

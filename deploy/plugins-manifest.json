@@ -500,6 +500,9 @@
     }
   ],
   "retired_builtin_ids": [
+    "skill-sgcc-pptx",
+    "skill-audio-minutes",
+    "skill-sgcc-isc-jump",
     "dsh-prompt-bar",
     "dsh-mask",
     "dsh-plugin-translation",

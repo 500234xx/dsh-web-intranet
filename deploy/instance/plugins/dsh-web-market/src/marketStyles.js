@@ -1407,21 +1407,6 @@ const MARKET_CSS = `
   pointer-events: none;
 }
 
-.q-tb-guide-banner {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 14px;
-  border-radius: var(--q-r-md);
-  background: var(--q-surface-1);
-  border: 1px solid var(--q-line);
-  color: var(--q-text-2);
-  font: 400 13px/20px var(--q-font);
-}
-.q-tb-guide-banner .q-icon {
-  color: var(--q-brand-text);
-  flex-shrink: 0;
-}
 .q-skill-md-fold {
   border: 1px solid var(--q-line);
   border-radius: var(--q-r-md);
