@@ -3211,6 +3211,104 @@ def register_catalog_routes(
         )
         return {"ok": True, "request": _mask_pub_req_for_browser(req_row)}
 
+    async def _dispatch_fast_json_completion(
+        messages: list[dict],
+        *,
+        temperature: float = 0.3,
+        max_tokens: int = 1200,
+        timeout_sec: float = 60.0,
+        fail_hint: str = "模型网关连接失败",
+        parse_hint: str = "模型网关返回的 JSON 格式无法解析",
+    ):
+        """同源调用当前默认快速对话模型池并提取 JSON 对象，网关异常严格 502 Fail-Loud。"""
+        gw = (
+            gateway_url_fn()
+            if callable(gateway_url_fn)
+            else os.environ.get("DSH_MODEL_GATEWAY_URL", "http://127.0.0.1:1")
+        ).rstrip("/")
+        mkey = master_key or os.environ.get("LITELLM_MASTER_KEY", "")
+        model_id = default_model_fn() if callable(default_model_fn) else "dsh-default"
+        req_payload = {
+            "model": model_id,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+            "messages": messages,
+        }
+        resp_json: dict | None = None
+        if callable(exact_llm_dispatch_fn):
+            try:
+                exact_res = await exact_llm_dispatch_fn(
+                    model_id,
+                    {**req_payload, "reasoning_effort": "minimal"},
+                    timeout_sec=timeout_sec,
+                )
+            except httpx.HTTPError as exc:
+                err_detail = (str(exc).strip() or exc.__class__.__name__)[:120]
+                return None, _err(502, f"{fail_hint}：{err_detail}")
+            if exact_res is not None:
+                ex_status, ex_body = exact_res
+                if ex_status != 200 or not isinstance(ex_body, dict):
+                    err_txt = (
+                        json.dumps(ex_body, ensure_ascii=False)[:160]
+                        if isinstance(ex_body, dict)
+                        else str(ex_body or "")[:160]
+                    )
+                    return None, _err(502, f"模型网关返回异常（HTTP {ex_status}）：{err_txt}")
+                resp_json = ex_body
+
+        if resp_json is None:
+            import app.open_gateway as _open_gw
+
+            client = _open_gw.get_shared_async_client()
+            post_headers = {"Authorization": f"Bearer {mkey}"}
+
+            async def _post_completion(payload_obj: dict):
+                try:
+                    return await client.post(
+                        f"{gw}/chat/completions",
+                        headers=post_headers,
+                        json=payload_obj,
+                        timeout=timeout_sec,
+                    )
+                except TypeError:
+                    return await client.post(
+                        f"{gw}/chat/completions",
+                        headers=post_headers,
+                        json=payload_obj,
+                    )
+
+            try:
+                r = await _post_completion({**req_payload, "reasoning_effort": "minimal"})
+                if r.status_code in (400, 422):
+                    r = await _post_completion(req_payload)
+            except httpx.HTTPError as exc:
+                err_detail = (str(exc).strip() or exc.__class__.__name__)[:120]
+                return None, _err(502, f"{fail_hint}：{err_detail}")
+
+            if r.status_code != 200:
+                return None, _err(502, f"模型网关返回异常（HTTP {r.status_code}）：{r.text[:160]}")
+            try:
+                resp_json = r.json()
+            except Exception:
+                return None, _err(502, parse_hint)
+
+        try:
+            raw_content = (
+                (((resp_json or {}).get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+            ).strip()
+            cleaned = re.sub(r"<think>.*?</think>", "", raw_content, flags=re.IGNORECASE | re.DOTALL).strip()
+            cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", cleaned, flags=re.IGNORECASE | re.DOTALL).strip()
+            brace_start = cleaned.find("{")
+            brace_end = cleaned.rfind("}")
+            if brace_start >= 0 and brace_end > brace_start:
+                cleaned = cleaned[brace_start : brace_end + 1]
+            parsed = json.loads(cleaned)
+            if not isinstance(parsed, dict):
+                raise ValueError("not a json object")
+            return parsed, None
+        except Exception:
+            return None, _err(502, parse_hint)
+
     async def post_workshop_ai_draft(request: Request):
         """一句话智能生成数字员工配置（POST /api/workshop/ai-draft）：网关不可达时严格 502 Fail-Loud。"""
         name, source = identify(request)
@@ -3227,14 +3325,6 @@ def register_catalog_routes(
         idea = str(body.get("idea") or "").strip()[:800]
         if not idea:
             return _err(400, "请先输入一句话需求描述")
-
-        gw = (
-            gateway_url_fn()
-            if callable(gateway_url_fn)
-            else os.environ.get("DSH_MODEL_GATEWAY_URL", "http://127.0.0.1:1")
-        ).rstrip("/")
-        mkey = master_key or os.environ.get("LITELLM_MASTER_KEY", "")
-        model_id = default_model_fn() if callable(default_model_fn) else "dsh-default"
 
         builtin_skill_catalog = [
             ("office", "Office 办公文档综合处理"),
@@ -3263,87 +3353,19 @@ def register_catalog_routes(
             "判断规则：若用户需求涉及打开网页、浏览门户网站、用百度搜索政策动态或巡检网页，将 playwright 设为 true，否则设为 false。\n"
             f"候选内置技能列表（skills 数组仅允许从以下 ID 中选择）：\n{skills_desc}"
         )
-        req_payload = {
-            "model": model_id,
-            "temperature": 0.3,
-            "max_tokens": 2400,
-            "messages": [
+        parsed, err_resp = await _dispatch_fast_json_completion(
+            [
                 {"role": "system", "content": sys_msg},
                 {"role": "user", "content": f"需求描述：{idea}"},
             ],
-        }
-        resp_json: dict | None = None
-        if callable(exact_llm_dispatch_fn):
-            try:
-                exact_res = await exact_llm_dispatch_fn(
-                    model_id,
-                    {**req_payload, "reasoning_effort": "minimal"},
-                    timeout_sec=60.0,
-                )
-            except httpx.HTTPError as exc:
-                err_detail = (str(exc).strip() or exc.__class__.__name__)[:120]
-                return _err(502, f"模型网关连接失败，无法智能生成配置：{err_detail}")
-            if exact_res is not None:
-                ex_status, ex_body = exact_res
-                if ex_status != 200 or not isinstance(ex_body, dict):
-                    err_txt = (
-                        json.dumps(ex_body, ensure_ascii=False)[:160]
-                        if isinstance(ex_body, dict)
-                        else str(ex_body or "")[:160]
-                    )
-                    return _err(502, f"模型网关返回异常（HTTP {ex_status}）：{err_txt}")
-                resp_json = ex_body
-
-        if resp_json is None:
-            import app.open_gateway as _open_gw
-
-            client = _open_gw.get_shared_async_client()
-            post_headers = {"Authorization": f"Bearer {mkey}"}
-
-            async def _post_draft(payload_obj: dict):
-                try:
-                    return await client.post(
-                        f"{gw}/chat/completions",
-                        headers=post_headers,
-                        json=payload_obj,
-                        timeout=60.0,
-                    )
-                except TypeError:
-                    return await client.post(
-                        f"{gw}/chat/completions",
-                        headers=post_headers,
-                        json=payload_obj,
-                    )
-
-            try:
-                r = await _post_draft({**req_payload, "reasoning_effort": "minimal"})
-                if r.status_code in (400, 422):
-                    r = await _post_draft(req_payload)
-            except httpx.HTTPError as exc:
-                err_detail = (str(exc).strip() or exc.__class__.__name__)[:120]
-                return _err(502, f"模型网关连接失败，无法智能生成配置：{err_detail}")
-
-            if r.status_code != 200:
-                return _err(502, f"模型网关返回异常（HTTP {r.status_code}）：{r.text[:160]}")
-            try:
-                resp_json = r.json()
-            except Exception:
-                return _err(502, "模型网关返回的配置格式无法解析，请稍后重试或调整描述")
-
-        try:
-            raw_content = (
-                (((resp_json or {}).get("choices") or [{}])[0].get("message") or {}).get("content") or ""
-            ).strip()
-            cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_content, flags=re.IGNORECASE | re.DOTALL).strip()
-            brace_start = cleaned.find("{")
-            brace_end = cleaned.rfind("}")
-            if brace_start >= 0 and brace_end > brace_start:
-                cleaned = cleaned[brace_start : brace_end + 1]
-            parsed = json.loads(cleaned)
-            if not isinstance(parsed, dict):
-                raise ValueError("not a json object")
-        except Exception:
-            return _err(502, "模型网关返回的配置格式无法解析，请稍后重试或调整描述")
+            temperature=0.3,
+            max_tokens=2400,
+            timeout_sec=60.0,
+            fail_hint="模型网关连接失败，无法智能生成配置",
+            parse_hint="模型网关返回的配置格式无法解析，请稍后重试或调整描述",
+        )
+        if err_resp is not None or parsed is None:
+            return err_resp
 
         title = str(parsed.get("title") or "").strip()[:60]
         sys_prompt = str(parsed.get("systemPrompt") or "").strip()[:8000]
@@ -3374,6 +3396,64 @@ def register_catalog_routes(
         }
         audit.record(name, "workshop_save", f"ai-draft:{title}", {"idea": idea[:120], "playwright": pw_flag})
         return {"ok": True, "draft": draft, **draft}
+
+    async def post_chat_followups(request: Request):
+        """每轮对话完成后异步生成 3 条贴合上下文的下一步追问胶囊（POST /api/chat/followups）：网关不可达时 502 Fail-Loud。"""
+        name, source = identify(request)
+        if not name:
+            return _err(401, "login required")
+        if source != "browser":
+            return _err(403, "forbidden")
+        try:
+            body = await request.json()
+        except Exception:
+            return _err(400, "bad json")
+        if not isinstance(body, dict):
+            return _err(400, "bad json")
+        user_text = str(body.get("user_text") or "").strip()[:1000]
+        assistant_text = str(body.get("assistant_text") or "").strip()[:2200]
+        employee_title = str(body.get("employee_title") or "智能助手").strip()[:48]
+        if len(assistant_text) < 4:
+            return _err(400, "assistant_text required")
+
+        sys_msg = (
+            f"你是企业办公智能体（当前角色：{employee_title}）的追问建议生成器。"
+            "请根据本轮用户提问与助手回复，站在用户第一人称视角生成 3 条自然、具体、可一键点击继续推进工作的后续追问或操作指令。\n"
+            "要求：\n"
+            "1. 每条控制在 8~24 个汉字，像真实员工对助手下达下一步指令（如“先帮我列一份年度工作复盘大纲”、“把以上要点整理成正式 Word 通知”）；\n"
+            "2. 紧扣本轮回复内容向纵深推进，3 条角度互补，不要带编号、首尾引号或多余寒暄；\n"
+            '3. 只输出合法 JSON 对象：{"suggestions": ["追问1", "追问2", "追问3"]}'
+        )
+        user_msg = (
+            f"用户提问：\n{user_text or '（继续对话）'}\n\n"
+            f"助手本轮回复：\n{assistant_text}"
+        )
+        parsed, err_resp = await _dispatch_fast_json_completion(
+            [
+                {"role": "system", "content": sys_msg},
+                {"role": "user", "content": user_msg},
+            ],
+            temperature=0.35,
+            max_tokens=240,
+            timeout_sec=18.0,
+            fail_hint="模型网关连接失败，无法生成追问建议",
+            parse_hint="模型网关返回的追问建议格式无法解析",
+        )
+        if err_resp is not None or parsed is None:
+            return err_resp
+
+        raw_list = parsed.get("suggestions") if isinstance(parsed.get("suggestions"), list) else []
+        suggestions: list[str] = []
+        for item in raw_list:
+            text = re.sub(r"^\s*(?:\d+[.、)）]\s*|[-•*]\s*)", "", str(item or "").strip())
+            text = text.strip(" \"'“”‘’")
+            if 4 <= len(text) <= 42 and text not in suggestions:
+                suggestions.append(text)
+            if len(suggestions) >= 3:
+                break
+        if not suggestions:
+            return _err(502, "模型未返回有效追问建议")
+        return {"ok": True, "suggestions": suggestions}
 
     # ---- 管理面：能力目录与组织授权 + 可视化新建编辑 + .tgz 上下架 ----
 
@@ -5529,6 +5609,7 @@ def register_catalog_routes(
     app.add_api_route(prefix + "/api/workshop/mcps", post_workshop_mcp, methods=["POST"])
     app.add_api_route(prefix + "/api/workshop/presets", post_workshop_preset, methods=["POST"])
     app.add_api_route(prefix + "/api/workshop/ai-draft", post_workshop_ai_draft, methods=["POST"])
+    app.add_api_route(prefix + "/api/chat/followups", post_chat_followups, methods=["POST"])
     app.add_api_route(prefix + "/api/workshop/items/{item_id}", delete_my_workshop_item, methods=["DELETE"])
     app.add_api_route(prefix + "/api/workshop/publish-requests", post_publish_request, methods=["POST"])
     app.add_api_route(prefix + "/api/me/workshop/preflight", post_workshop_preflight, methods=["POST"])

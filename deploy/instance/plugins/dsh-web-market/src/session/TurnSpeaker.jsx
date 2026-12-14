@@ -36,7 +36,6 @@ export const TurnSpeaker = memo(function TurnSpeaker({ sessionId, sessions }) {
     >
       <Avatar kind="employee" char={char} seed={meta.presetId} size="sm" />
       <span className="q-turn-speaker__name">{meta.title}</span>
-      {meta.roleTitle ? <span className="q-turn-speaker__role">{meta.roleTitle}</span> : null}
     </div>
   );
 });

@@ -1545,18 +1545,6 @@ function AccountSection() {
         Button,
         {
           variant: "secondary",
-          icon: "spark",
-          "data-testid": "open-memory-section-btn",
-          onClick: () => {
-            window.dispatchEvent(new CustomEvent("dsh:open-settings", { detail: { section: "memory" } }));
-          },
-          children: "管理个人记忆"
-        }
-      ) : null,
-      !inspectActive ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
-        Button,
-        {
-          variant: "secondary",
           icon: "compass",
           "data-testid": "replay-onboarding-btn",
           onClick: handleReplayOnboarding,
@@ -4301,11 +4289,131 @@ iframe[src*="legacy-preview-pdf"],
   padding: 2px 2px 2px 0;
 }
 
-/* 隐藏 meow-memory 在侧栏会话行注入的黄色月亮图标（保留底层记忆沉淀能力） */
+/* 隐藏 meow-memory 在侧栏会话行注入的黄色月亮图标，并在对话流内静默隐藏「已注入记忆」胶囊与「记忆梦境任务/反思」后台卡片（后台自动记忆照常落库，统一归口「设置 → 个人记忆」查看） */
 [data-meow-dreamed],
 [data-meow-dreaming],
-[data-meow-skip-dream] {
+[data-meow-skip-dream],
+[data-meow-memory-anchor],
+[data-meow-memory-body],
+[data-meow-injection-anchor],
+[data-meow-injection-body],
+[data-meow-injection-prompt],
+[data-meow-inj-bar],
+[data-meow-bar],
+[data-chat-flow-key]:has(> [data-meow-inj-bar]),
+[data-chat-flow-key]:has(> [data-meow-delegate-text]) {
   display: none !important;
+}
+
+/* 进行中/已完成会话单行 48px 极简顶栏：左侧仅留加粗会话标题，「对话 / 轨迹」合并至顶栏右侧紧凑胶囊切换 */
+header[data-window-drag]:not([class*="_headerBlank"]) {
+  min-height: 48px !important;
+  padding: 0 20px !important;
+  border-bottom: 0 !important;
+  align-items: center !important;
+}
+header[data-window-drag] span[class*="_crumbCurrent"] {
+  font-size: 15px !important;
+  line-height: 22px !important;
+  font-weight: 600 !important;
+  color: var(--q-text-1) !important;
+  padding-left: 2px !important;
+}
+header[data-window-drag]:has([data-conversation-tabs]) {
+  display: flex !important;
+  flex-wrap: nowrap !important;
+  align-items: center !important;
+  gap: 8px !important;
+  height: 48px !important;
+  min-height: 48px !important;
+  padding: 0 20px !important;
+  border-bottom: 0 !important;
+  container-type: inline-size;
+}
+header[data-window-drag]:has([data-conversation-tabs]) > [data-conversation-header-leading] {
+  order: 1;
+  flex: none;
+}
+header[data-window-drag]:has([data-conversation-tabs]) > [class*="_titleRow"] {
+  display: contents !important;
+}
+header[data-window-drag]:has([data-conversation-tabs]) [class*="_titleCluster"] {
+  order: 2;
+  flex: 1 1 auto !important;
+  min-width: 0 !important;
+}
+header[data-window-drag]:has([data-conversation-tabs]) > [class*="_tabs"] {
+  order: 3;
+  flex: none !important;
+  width: auto !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  align-items: center !important;
+  gap: 4px !important;
+}
+header[data-window-drag]:has([data-conversation-tabs]) [class*="_headerUtilities"] {
+  order: 4;
+  flex: none !important;
+  margin-left: 4px !important;
+}
+header[data-window-drag]:has([data-conversation-tabs]) [data-conversation-header-corner] {
+  order: 5;
+  flex: none !important;
+  margin-left: 2px !important;
+  margin-right: -8px !important;
+}
+header[data-window-drag] [data-conversation-tabs] {
+  display: inline-flex !important;
+  flex-wrap: nowrap !important;
+  align-items: center !important;
+  gap: 2px !important;
+  min-height: 28px !important;
+  padding: 2px !important;
+  border-radius: var(--q-r-md) !important;
+  background: var(--q-surface-2) !important;
+}
+header[data-window-drag] [data-conversation-tabs] button[role="tab"] {
+  min-height: 24px !important;
+  height: 24px !important;
+  margin: 0 !important;
+  padding: 0 10px !important;
+  border-radius: var(--q-r-sm) !important;
+  font-size: 12.5px !important;
+  line-height: 24px !important;
+  font-weight: 500 !important;
+  color: var(--q-text-2) !important;
+  transition: background-color 120ms ease, color 120ms ease !important;
+}
+header[data-window-drag] [data-conversation-tabs] button[role="tab"]::after {
+  display: none !important;
+}
+header[data-window-drag] [data-conversation-tabs] button[role="tab"]:hover:not([aria-selected="true"]) {
+  color: var(--q-text-1) !important;
+}
+header[data-window-drag] [data-conversation-tabs] button[role="tab"][aria-selected="true"] {
+  background: var(--q-surface-0) !important;
+  color: var(--q-text-1) !important;
+  font-weight: 600 !important;
+  box-shadow: var(--q-shadow-seg) !important;
+}
+
+/* 对话流用户提问气泡（去原生冷蓝底，改为参考图同款柔和中性浅灰圆角气泡）与无通栏灰横线的紧凑耗时状态行 */
+[data-chat-flow-kind="user"] [data-message-bubble],
+[data-chat-flow-kind="steering"] [data-message-bubble],
+[data-submission-echo] [data-message-bubble],
+[data-pending-steering] [data-message-bubble] {
+  background: var(--q-surface-2) !important;
+  color: var(--q-text-1) !important;
+  border-radius: 14px !important;
+}
+button[data-turn-process] {
+  width: fit-content !important;
+  height: 22px !important;
+  padding: 0 !important;
+  border-bottom: 0 !important;
+  font-size: 12.5px !important;
+  line-height: 20px !important;
+  color: var(--q-text-3) !important;
 }
 
 /* 左侧栏平台核心能力与业务应用分组及极简分割线（确保演示文稿等平台能力固定排在业务应用之上） */
@@ -5655,7 +5763,7 @@ function installViewportScrollClamp() {
   };
   window.addEventListener("scroll", clamp, { passive: true, capture: true });
 }
-var HOST_CLEANUP_VER = "9";
+var HOST_CLEANUP_VER = "10";
 function ensureHostCleanupStyles() {
   if (typeof document === "undefined") return;
   installWorkspaceSubtitleScrubber();
@@ -5898,7 +6006,7 @@ function stripForeignHeroTagline() {
 var NS_NAV = "dsh-web-nav";
 var NS_SETTINGS = "settings";
 var ALLOWED_SETTINGS_SECTION_IDS = /* @__PURE__ */ new Set(["account", "memory", "general"]);
-var TRANSCRIPT_VIEW_DEFAULT_KEY = "dsh:pref:transcript-view-compact-v1";
+var TRANSCRIPT_VIEW_DEFAULT_KEY = "dsh:pref:transcript-view-compact-v2";
 var inject = {
   slots: { required: true },
   locale: { required: true },
@@ -5971,20 +6079,21 @@ function apply(ctx) {
     let linkSynced = false;
     let perfSynced = false;
     let transcriptSynced = false;
+    let syncInFlight = false;
     const syncChatDefaults = () => {
+      if (syncInFlight) return;
       try {
         const snap = chatForms.getSnapshot();
         const val = snap && snap.value;
         if (!val) return;
+        const queue = [];
         if (!linkSynced && val.linkOpening !== "new-tab") {
           linkSynced = true;
-          chatForms.set("linkOpening", "new-tab").catch(() => {
-          });
+          queue.push(["linkOpening", "new-tab", null]);
         }
         if (!perfSynced && val.performanceUsage !== "compact") {
           perfSynced = true;
-          chatForms.set("performanceUsage", "compact").catch(() => {
-          });
+          queue.push(["performanceUsage", "compact", null]);
         }
         if (!transcriptSynced) {
           let alreadyApplied = false;
@@ -5993,25 +6102,39 @@ function apply(ctx) {
           } catch {
             alreadyApplied = false;
           }
-          if (alreadyApplied) {
-            transcriptSynced = true;
-          } else {
-            transcriptSynced = true;
-            const markApplied = () => {
-              try {
-                if (typeof localStorage !== "undefined") {
-                  localStorage.setItem(TRANSCRIPT_VIEW_DEFAULT_KEY, "1");
-                }
-              } catch {
+          const markApplied = () => {
+            try {
+              if (typeof localStorage !== "undefined") {
+                localStorage.setItem(TRANSCRIPT_VIEW_DEFAULT_KEY, "1");
               }
-            };
+            } catch {
+            }
+          };
+          if (!alreadyApplied || val.transcriptView == null) {
+            transcriptSynced = true;
             if (val.transcriptView !== "compact") {
-              chatForms.set("transcriptView", "compact").then(markApplied, () => {
-              });
+              queue.push(["transcriptView", "compact", markApplied]);
             } else {
               markApplied();
             }
+          } else {
+            transcriptSynced = true;
           }
+        }
+        if (queue.length > 0) {
+          syncInFlight = true;
+          (async () => {
+            for (const [field, nextVal, onDone] of queue) {
+              try {
+                await chatForms.set(field, nextVal);
+                if (typeof onDone === "function") onDone();
+              } catch {
+                if (field === "transcriptView") transcriptSynced = false;
+              }
+            }
+          })().finally(() => {
+            syncInFlight = false;
+          });
         }
       } catch {
       }

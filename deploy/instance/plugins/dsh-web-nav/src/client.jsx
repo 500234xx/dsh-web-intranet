@@ -261,7 +261,7 @@ function stripForeignHeroTagline() {
 const NS_NAV = 'dsh-web-nav';
 const NS_SETTINGS = 'settings';
 const ALLOWED_SETTINGS_SECTION_IDS = new Set(['account', 'memory', 'general']);
-const TRANSCRIPT_VIEW_DEFAULT_KEY = 'dsh:pref:transcript-view-compact-v1';
+const TRANSCRIPT_VIEW_DEFAULT_KEY = 'dsh:pref:transcript-view-compact-v2';
 
 export const inject = {
   slots: { required: true },
@@ -338,24 +338,27 @@ export function apply(ctx) {
     }
   }
 
-  // 默认链接在新标签页打开，性能指标设为紧凑，工作步骤展示首次默认保持为「简洁」
+  // 默认链接在新标签页打开，性能指标设为紧凑，工作步骤展示首次或未落盘时串行持久化为最简「简洁（compact）」
   const chatForms = ctx.configForms && ctx.configForms.get ? ctx.configForms.get('ui-chat') : null;
   if (chatForms && chatForms.getSnapshot && chatForms.set) {
     let linkSynced = false;
     let perfSynced = false;
     let transcriptSynced = false;
+    let syncInFlight = false;
     const syncChatDefaults = () => {
+      if (syncInFlight) return;
       try {
         const snap = chatForms.getSnapshot();
         const val = snap && snap.value;
         if (!val) return;
+        const queue = [];
         if (!linkSynced && val.linkOpening !== 'new-tab') {
           linkSynced = true;
-          chatForms.set('linkOpening', 'new-tab').catch(() => {});
+          queue.push(['linkOpening', 'new-tab', null]);
         }
         if (!perfSynced && val.performanceUsage !== 'compact') {
           perfSynced = true;
-          chatForms.set('performanceUsage', 'compact').catch(() => {});
+          queue.push(['performanceUsage', 'compact', null]);
         }
         if (!transcriptSynced) {
           let alreadyApplied = false;
@@ -366,25 +369,40 @@ export function apply(ctx) {
           } catch {
             alreadyApplied = false;
           }
-          if (alreadyApplied) {
-            transcriptSynced = true;
-          } else {
-            transcriptSynced = true;
-            const markApplied = () => {
-              try {
-                if (typeof localStorage !== 'undefined') {
-                  localStorage.setItem(TRANSCRIPT_VIEW_DEFAULT_KEY, '1');
-                }
-              } catch {
-                // ignore storage quota errors
+          const markApplied = () => {
+            try {
+              if (typeof localStorage !== 'undefined') {
+                localStorage.setItem(TRANSCRIPT_VIEW_DEFAULT_KEY, '1');
               }
-            };
+            } catch {
+              // ignore storage quota errors
+            }
+          };
+          if (!alreadyApplied || val.transcriptView == null) {
+            transcriptSynced = true;
             if (val.transcriptView !== 'compact') {
-              chatForms.set('transcriptView', 'compact').then(markApplied, () => {});
+              queue.push(['transcriptView', 'compact', markApplied]);
             } else {
               markApplied();
             }
+          } else {
+            transcriptSynced = true;
           }
+        }
+        if (queue.length > 0) {
+          syncInFlight = true;
+          (async () => {
+            for (const [field, nextVal, onDone] of queue) {
+              try {
+                await chatForms.set(field, nextVal);
+                if (typeof onDone === 'function') onDone();
+              } catch {
+                if (field === 'transcriptView') transcriptSynced = false;
+              }
+            }
+          })().finally(() => {
+            syncInFlight = false;
+          });
         }
       } catch {
         // ignore

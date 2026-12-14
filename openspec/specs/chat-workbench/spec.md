@@ -47,11 +47,18 @@ The chat composer bar SHALL synchronize visible logical tiers (`enabled && visib
 - **THEN** the integrated composer top header cap updates to show that employee's avatar, title, and active plain-Chinese tools without floating duplicate tool tags outside the composer card
 
 ### Requirement: Account-Level Personal Memory Management and Compact Work Steps Default
-The workbench SHALL expose a `个人记忆` tab in the Settings modal backed directly by `meow-memory`'s personal SQLite store (supporting `全部记忆` CRUD/filtering and `记忆时间线`, with read-only inspect blocking writes via `front-proxy.cjs`). It SHALL suppress yellow moon badges in the session list and SHALL default `ui-chat.transcriptView`（「工作步骤展示」）to `compact`（「简洁」）once while preserving subsequent user choices.
+The workbench SHALL expose a `个人记忆` tab in the Settings modal backed directly by `meow-memory`'s personal SQLite store (without duplicate memory jump buttons in `账号信息`, and blocking writes during read-only inspect via `front-proxy.cjs`). It SHALL suppress session-list moons and transcript memory cards, and SHALL seed and serialize `ui-chat.transcriptView` to `compact`（「简洁」）by default while preserving subsequent user edits.
 
 #### Scenario: Employee edits or deletes a personal memory in Settings
 - **WHEN** an employee opens `设置 → 个人记忆`, adds or edits a memory entry, and switches to `记忆时间线`
-- **THEN** changes persist directly in `/home/dsh/工作空间/.dsh-meow/memory.db` shared across all digital employees, while read-only admin inspection returns HTTP `403` on mutating requests
+- **THEN** changes persist directly in `/home/dsh/工作空间/.dsh-meow/memory.db` shared across all digital employees without noisy injection/dream cards in the chat transcript, while read-only admin inspection returns HTTP `403` on mutating requests
+
+### Requirement: Minimalist Active Conversation Chrome and Post-Turn Follow-Up Chips
+Active conversations SHALL render a single-row 48px header with a bold session title on the left (without duplicate employee badges) and a compact right-aligned `对话 / 轨迹` switcher, soft neutral user bubbles, avatar+name-only turn speakers, borderless turn-duration rows, and 3 asynchronous contextual follow-up chips (`↗`) below the latest completed turn's action bar while keeping bottom `tok/s` and context indicators intact.
+
+#### Scenario: Latest completed assistant turn renders contextual follow-up chips
+- **WHEN** an assistant turn completes normally in an active conversation
+- **THEN** the workbench keeps the turn's action icons visible, asynchronously fetches up to 3 contextual follow-up chips via `POST /api/chat/followups`, renders them with `↗` beneath the latest turn's action bar, and submits the chosen prompt immediately upon click
 
 ### Requirement: Native Scheduled Tasks with Sleep/Wake/Auto-Shutdown and Live Spawn Page
 The platform SHALL enable `ui-schedule` (`定时任务`, grouped in the left-sidebar core section above business apps) and keep `tool-schedule` in presets. It SHALL persist per-user schedule state so `guardian` wakes sleeping instances before due runs, protects active runs, and stops schedule-woken instances after post-run idle. The spawn loading page SHALL render 3 QingHeng cards hydrated with live user identity, enabled capabilities, and 5-step progress.

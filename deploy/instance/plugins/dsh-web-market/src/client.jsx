@@ -8,7 +8,7 @@ import { NS, PANEL_ID } from './defaults.js';
 import { HeroPresetGrid } from './hero/HeroPresetGrid.jsx';
 import { ensureMarketStyles } from './marketStyles.js';
 import { runtimeBus } from './runtimeBus.js';
-import { HeaderBadge } from './session/HeaderBadge.jsx';
+import { TurnFollowUps } from './session/TurnFollowUps.jsx';
 import { TurnSpeaker, registerTurnSpeakerConversationNodes } from './session/TurnSpeaker.jsx';
 import { ensureBlankSessionWithPreset, focusComposerInput } from './session/startPresetSession.js';
 import { installSidebarEmployeeGrouping } from './sidebar/GroupedSessions.jsx';
@@ -153,19 +153,6 @@ export function apply(ctx) {
     ),
   );
 
-  ctx.slots.inject('conversation.session.header.actions', () =>
-    ctx.slots.register(
-      {
-        name: 'conversation.session.header.actions',
-        id: 'digital-employee-badge',
-        order: -10,
-        locale: NS,
-        inject: (sessionId) => ({ sessionId, sessions: ctx.sessions }),
-      },
-      HeaderBadge,
-    ),
-  );
-
   if (ctx.uiConversation) {
     registerTurnSpeakerConversationNodes(ctx);
   } else if (typeof ctx.inject === 'function') {
@@ -183,6 +170,22 @@ export function apply(ctx) {
         inject: (sessionId) => ({ sessionId, sessions: ctx.sessions }),
       },
       TurnSpeaker,
+    ),
+  );
+
+  ctx.slots.inject('conversation.chat.turnTail', () =>
+    ctx.slots.register(
+      {
+        name: 'conversation.chat.turnTail',
+        id: 'dsh-turn-followups',
+        order: 20,
+        locale: NS,
+        inject: (slotArg) => ({
+          sessionId: resolveSlotSessionId(slotArg, ctx.sessions),
+          sessions: ctx.sessions,
+        }),
+      },
+      TurnFollowUps,
     ),
   );
 

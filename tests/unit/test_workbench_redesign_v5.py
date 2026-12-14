@@ -223,9 +223,24 @@ console.log('SORT_OK');
     assert "if (extraCount === 0) return null;" in cite_src
     assert "new-session-employee-picker" in picker_src
     assert "new-session-employee-picker" in market_bundle
-    assert "transcriptView" in nav_src and "'compact'" in nav_src and "dsh:pref:transcript-view-compact-v1" in nav_src
+    assert "transcriptView" in nav_src and "'compact'" in nav_src and "dsh:pref:transcript-view-compact-v2" in nav_src
+    assert "for (const [field, nextVal, onDone] of queue)" in nav_src
+    bake_src = (REPO_ROOT / "deploy/instance/bake-golden-profile.py").read_text("utf-8")
+    assert "transcriptView: compact" in bake_src
+    account_src = (REPO_ROOT / "deploy/instance/plugins/dsh-web-nav/src/AccountSection.jsx").read_text("utf-8")
+    assert "open-memory-section-btn" not in account_src
+    assert not (REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/session/HeaderBadge.jsx").exists()
+    assert "q-header-preset" not in market_styles and "q-turn-speaker__role" not in market_styles
+    turn_speaker_src = (REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/session/TurnSpeaker.jsx").read_text("utf-8")
+    assert "q-turn-speaker__role" not in turn_speaker_src
+    followups_src = (REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/session/TurnFollowUps.jsx").read_text("utf-8")
+    assert "/api/chat/followups" in followups_src and "turn-followup-suggestions" in followups_src
+    assert "turn-followup-suggestions" in market_bundle
     assert "'schedules'" in cmd_src and "定时任务" in nav_src
-    assert "[data-meow-dreamed]" in cleanup_css and '[data-nav-group-first="1"]' in cleanup_css
+    assert "[data-meow-dreamed]" in cleanup_css and "[data-meow-memory-anchor]" in cleanup_css
+    assert "header[data-window-drag]:has([data-conversation-tabs])" in cleanup_css
+    assert "button[data-turn-process]" in cleanup_css and '[data-chat-flow-kind="user"] [data-message-bubble]' in cleanup_css
+    assert '[data-nav-group-first="1"]' in cleanup_css
     assert '[data-nav-group-container="1"]' in cleanup_css and '[data-nav-group="core"]' in cleanup_css
 
     hot_apps_src = (REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/apps/hotAppsManager.jsx").read_text("utf-8")
@@ -646,3 +661,114 @@ def test_platform_instance_token_middleware_offloads_hub_lookup_no_event_loop_de
     assert lookup_tokens == ["inst-alice-deadlock"]
     assert lookup_tid is not None and event_loop_tid is not None
     assert lookup_tid != event_loop_tid, "_user_for_token 必须在工作线程池而非 asyncio 事件循环线程执行"
+
+
+def test_chat_followups_endpoint_parsing_auth_and_fail_loud():
+    """验证 POST /api/chat/followups 浏览器鉴权、<think>/序号清洗、3 条截断与网关故障 502 Fail-Loud。"""
+    from fastapi import FastAPI
+    from app.catalog import CatalogStore, register_catalog_routes
+
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    catalog_store = CatalogStore(engine)
+    catalog_store.ensure()
+    audit_store = types.SimpleNamespace(record=lambda *_a, **_k: None)
+
+    dispatch_mode = {"state": "ok"}
+
+    async def _fake_exact_dispatch(model_id: str, payload: dict, timeout_sec: float = 18.0):
+        assert payload.get("reasoning_effort") == "minimal"
+        if dispatch_mode["state"] == "fail":
+            return 503, {"error": "upstream unavailable"}
+        if dispatch_mode["state"] == "bad_json":
+            return 200, {"choices": [{"message": {"content": "not json"}}]}
+        return 200, {
+            "choices": [
+                {
+                    "message": {
+                        "content": (
+                            "<think>分析上下文</think>\n"
+                            "```json\n"
+                            '{"suggestions": ["1. 先帮我做一份年度工作复盘 PPT 大纲", "2、按汇报场景推荐配色与版式", "“把现有 Word 材料转成 10 页演示稿”", "多余第四条"]}\n'
+                            "```"
+                        )
+                    }
+                }
+            ]
+        }
+
+    def _identify(req):
+        auth = req.headers.get("X-Test-Auth", "")
+        if auth == "browser:alice":
+            return "alice", "browser"
+        if auth == "instance:alice":
+            return "alice", "instance"
+        return None, "none"
+
+    app = FastAPI()
+    register_catalog_routes(
+        app,
+        "",
+        catalog=catalog_store,
+        egress=types.SimpleNamespace(is_url_allowed=lambda *_a: (True, "ok")),
+        services=types.SimpleNamespace(verify_token=lambda _t: False, list=lambda: []),
+        audit=audit_store,
+        identify=_identify,
+        roles_of=lambda _u: [],
+        exact_llm_dispatch_fn=_fake_exact_dispatch,
+    )
+    client = TestClient(app)
+
+    # 1. 未登录 401 / 非浏览器来源 403 / 缺少回复内容 400
+    assert client.post("/api/chat/followups", json={"assistant_text": "你好"}).status_code == 401
+    assert (
+        client.post(
+            "/api/chat/followups",
+            headers={"X-Test-Auth": "instance:alice"},
+            json={"assistant_text": "你好，我是助手"},
+        ).status_code
+        == 403
+    )
+    assert (
+        client.post(
+            "/api/chat/followups",
+            headers={"X-Test-Auth": "browser:alice"},
+            json={"assistant_text": "短"},
+        ).status_code
+        == 400
+    )
+
+    # 2. 正常解析 <think> + 代码块 + 序号/引号清洗 + 最多 3 条
+    r_ok = client.post(
+        "/api/chat/followups",
+        headers={"X-Test-Auth": "browser:alice"},
+        json={
+            "user_text": "你好",
+            "assistant_text": "你好！我是 PPT 助手，可以帮您策划汇报结构并生成 16:9 演示文稿。",
+            "employee_title": "PPT 助手",
+        },
+    )
+    assert r_ok.status_code == 200
+    data = r_ok.json()
+    assert data["ok"] is True
+    assert data["suggestions"] == [
+        "先帮我做一份年度工作复盘 PPT 大纲",
+        "按汇报场景推荐配色与版式",
+        "把现有 Word 材料转成 10 页演示稿",
+    ]
+
+    # 3. 网关异常或非 JSON 输出严格 502 Fail-Loud（零静默假建议兜底）
+    dispatch_mode["state"] = "fail"
+    r_fail = client.post(
+        "/api/chat/followups",
+        headers={"X-Test-Auth": "browser:alice"},
+        json={"assistant_text": "你好！我是 PPT 助手，可以帮您制作汇报课件。"},
+    )
+    assert r_fail.status_code == 502
+
+    dispatch_mode["state"] = "bad_json"
+    r_bad = client.post(
+        "/api/chat/followups",
+        headers={"X-Test-Auth": "browser:alice"},
+        json={"assistant_text": "你好！我是 PPT 助手，可以帮您制作汇报课件。"},
+    )
+    assert r_bad.status_code == 502

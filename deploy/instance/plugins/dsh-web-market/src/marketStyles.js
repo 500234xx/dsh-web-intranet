@@ -343,67 +343,15 @@ const MARKET_CSS = `
   transform: translate(1px, -1px);
 }
 
-/* 会话顶栏 22px 极轻量只读专员小签（对齐上游 AgentPresetLabel，窄屏自动让位） */
-.q-header-preset {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  max-width: 180px;
-  height: 22px;
-  padding: 0 6px 0 3px;
-  border: 0;
-  border-radius: var(--q-radius-xs);
-  background: var(--dsw-alias-fill-tsp-secondary, var(--q-surface-2));
-  color: var(--q-text-3);
-  font-family: var(--q-font-sans);
-  font-size: var(--q-fs-caption);
-  line-height: 22px;
-  font-weight: 400;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  user-select: none;
-}
-.q-header-preset__dot {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  width: 16px;
-  height: 16px;
-  border-radius: var(--q-radius-xs);
-  font-size: 10.5px;
-  line-height: 1;
-  font-weight: 600;
-}
-.q-header-preset__dot[data-slot="0"] { background: var(--q-av-bg-0); color: var(--q-av-fg-0); }
-.q-header-preset__dot[data-slot="1"] { background: var(--q-av-bg-1); color: var(--q-av-fg-1); }
-.q-header-preset__dot[data-slot="2"] { background: var(--q-av-bg-2); color: var(--q-av-fg-2); }
-.q-header-preset__dot[data-slot="3"] { background: var(--q-av-bg-3); color: var(--q-av-fg-3); }
-.q-header-preset__dot[data-slot="4"] { background: var(--q-av-bg-4); color: var(--q-av-fg-4); }
-.q-header-preset__dot[data-slot="5"] { background: var(--q-av-bg-5); color: var(--q-av-fg-5); }
-.q-header-preset__name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-@media (max-width: 640px) {
-  .q-header-preset {
-    display: none;
-  }
-}
-@container (max-width: 540px) {
-  .q-header-preset {
-    display: none;
-  }
-}
-
-/* 对话流每轮 AI 回复正上方的数字员工说话人抬头（样式一：24px 头像 + 名称 + 浅灰职责短签） */
+/* 对话流每轮 AI 回复正上方的数字员工说话人抬头（24px 头像 + 加粗员工名，无冗余职责长签）与底部快捷追问胶囊 */
 [data-chat-flow-kind="dsh-turn-speaker"] {
   --dsh-chat-flow-gap: 16px;
 }
 [data-chat-flow-kind="dsh-turn-speaker"] + [data-chat-flow-kind="turn-process"] {
-  --dsh-chat-flow-gap: 4px !important;
+  --dsh-chat-flow-gap: 2px !important;
+}
+[data-chat-flow-kind="turn-process"]:not(:empty) + [data-chat-group-part="response"] {
+  --dsh-chat-flow-gap: 8px !important;
 }
 [data-chat-flow-kind="dsh-turn-speaker"] + [data-chat-flow-kind="turn-process"]:empty + * {
   --dsh-chat-flow-gap: 8px !important;
@@ -430,18 +378,67 @@ const MARKET_CSS = `
   color: var(--q-text-1);
   white-space: nowrap;
 }
-.q-turn-speaker__role {
-  font-size: var(--q-fs-caption);
+[data-turn-tail] {
+  gap: 8px !important;
+}
+[data-turn-tail] > [data-clock="end"] {
+  order: 1;
+}
+[data-turn-tail] > :has(.q-turn-followups),
+[data-turn-tail] > .q-turn-followups {
+  order: 2;
+}
+[data-turn-tail][data-dsh-latest-real-turn="true"] [data-clock="end"] {
+  opacity: 1 !important;
+}
+.q-turn-followups {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 2px;
+}
+.q-turn-followup-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(560px, 100%);
+  padding: 7px 14px;
+  border: 1px solid transparent;
+  border-radius: var(--q-r-pill);
+  background: var(--q-surface-2);
+  color: var(--q-text-1);
+  font-family: var(--q-font-sans);
+  font-size: 13px;
   line-height: 18px;
-  color: var(--q-text-3);
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--q-dur-1) var(--q-ease),
+              border-color var(--q-dur-1) var(--q-ease),
+              color var(--q-dur-1) var(--q-ease);
+}
+.q-turn-followup-chip:hover:not(:disabled) {
+  background: var(--q-brand-subtle);
+  border-color: var(--q-border-luminous);
+  color: var(--q-brand-text);
+}
+.q-turn-followup-chip__text {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-@media (max-width: 560px) {
-  .q-turn-speaker__role {
-    display: none;
-  }
+.q-turn-followup-chip__arrow {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  color: var(--q-text-3);
+  transition: transform var(--q-dur-1) var(--q-ease), color var(--q-dur-1) var(--q-ease);
+}
+.q-turn-followup-chip:hover:not(:disabled) .q-turn-followup-chip__arrow {
+  color: var(--q-brand);
+  transform: translate(1px, -1px);
 }
 
 /* 输入框底部单行紧凑装备栏（1280x800 / 1440x900 严格单行不折行，且严格保留原生 VoiceInput 展开时的 [hidden] 隐藏语义） */
@@ -1694,7 +1691,7 @@ const MARKET_CSS = `
 }
 `;
 
-const MARKET_CSS_VER = '8';
+const MARKET_CSS_VER = '9';
 
 export function ensureMarketStyles() {
   if (typeof document === 'undefined') return;

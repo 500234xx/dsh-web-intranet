@@ -8201,67 +8201,15 @@ var MARKET_CSS = `
   transform: translate(1px, -1px);
 }
 
-/* 会话顶栏 22px 极轻量只读专员小签（对齐上游 AgentPresetLabel，窄屏自动让位） */
-.q-header-preset {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  max-width: 180px;
-  height: 22px;
-  padding: 0 6px 0 3px;
-  border: 0;
-  border-radius: var(--q-radius-xs);
-  background: var(--dsw-alias-fill-tsp-secondary, var(--q-surface-2));
-  color: var(--q-text-3);
-  font-family: var(--q-font-sans);
-  font-size: var(--q-fs-caption);
-  line-height: 22px;
-  font-weight: 400;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  user-select: none;
-}
-.q-header-preset__dot {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  width: 16px;
-  height: 16px;
-  border-radius: var(--q-radius-xs);
-  font-size: 10.5px;
-  line-height: 1;
-  font-weight: 600;
-}
-.q-header-preset__dot[data-slot="0"] { background: var(--q-av-bg-0); color: var(--q-av-fg-0); }
-.q-header-preset__dot[data-slot="1"] { background: var(--q-av-bg-1); color: var(--q-av-fg-1); }
-.q-header-preset__dot[data-slot="2"] { background: var(--q-av-bg-2); color: var(--q-av-fg-2); }
-.q-header-preset__dot[data-slot="3"] { background: var(--q-av-bg-3); color: var(--q-av-fg-3); }
-.q-header-preset__dot[data-slot="4"] { background: var(--q-av-bg-4); color: var(--q-av-fg-4); }
-.q-header-preset__dot[data-slot="5"] { background: var(--q-av-bg-5); color: var(--q-av-fg-5); }
-.q-header-preset__name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-@media (max-width: 640px) {
-  .q-header-preset {
-    display: none;
-  }
-}
-@container (max-width: 540px) {
-  .q-header-preset {
-    display: none;
-  }
-}
-
-/* 对话流每轮 AI 回复正上方的数字员工说话人抬头（样式一：24px 头像 + 名称 + 浅灰职责短签） */
+/* 对话流每轮 AI 回复正上方的数字员工说话人抬头（24px 头像 + 加粗员工名，无冗余职责长签）与底部快捷追问胶囊 */
 [data-chat-flow-kind="dsh-turn-speaker"] {
   --dsh-chat-flow-gap: 16px;
 }
 [data-chat-flow-kind="dsh-turn-speaker"] + [data-chat-flow-kind="turn-process"] {
-  --dsh-chat-flow-gap: 4px !important;
+  --dsh-chat-flow-gap: 2px !important;
+}
+[data-chat-flow-kind="turn-process"]:not(:empty) + [data-chat-group-part="response"] {
+  --dsh-chat-flow-gap: 8px !important;
 }
 [data-chat-flow-kind="dsh-turn-speaker"] + [data-chat-flow-kind="turn-process"]:empty + * {
   --dsh-chat-flow-gap: 8px !important;
@@ -8288,18 +8236,67 @@ var MARKET_CSS = `
   color: var(--q-text-1);
   white-space: nowrap;
 }
-.q-turn-speaker__role {
-  font-size: var(--q-fs-caption);
+[data-turn-tail] {
+  gap: 8px !important;
+}
+[data-turn-tail] > [data-clock="end"] {
+  order: 1;
+}
+[data-turn-tail] > :has(.q-turn-followups),
+[data-turn-tail] > .q-turn-followups {
+  order: 2;
+}
+[data-turn-tail][data-dsh-latest-real-turn="true"] [data-clock="end"] {
+  opacity: 1 !important;
+}
+.q-turn-followups {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 2px;
+}
+.q-turn-followup-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(560px, 100%);
+  padding: 7px 14px;
+  border: 1px solid transparent;
+  border-radius: var(--q-r-pill);
+  background: var(--q-surface-2);
+  color: var(--q-text-1);
+  font-family: var(--q-font-sans);
+  font-size: 13px;
   line-height: 18px;
-  color: var(--q-text-3);
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--q-dur-1) var(--q-ease),
+              border-color var(--q-dur-1) var(--q-ease),
+              color var(--q-dur-1) var(--q-ease);
+}
+.q-turn-followup-chip:hover:not(:disabled) {
+  background: var(--q-brand-subtle);
+  border-color: var(--q-border-luminous);
+  color: var(--q-brand-text);
+}
+.q-turn-followup-chip__text {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-@media (max-width: 560px) {
-  .q-turn-speaker__role {
-    display: none;
-  }
+.q-turn-followup-chip__arrow {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  color: var(--q-text-3);
+  transition: transform var(--q-dur-1) var(--q-ease), color var(--q-dur-1) var(--q-ease);
+}
+.q-turn-followup-chip:hover:not(:disabled) .q-turn-followup-chip__arrow {
+  color: var(--q-brand);
+  transform: translate(1px, -1px);
 }
 
 /* 输入框底部单行紧凑装备栏（1280x800 / 1440x900 严格单行不折行，且严格保留原生 VoiceInput 展开时的 [hidden] 隐藏语义） */
@@ -9551,7 +9548,7 @@ var MARKET_CSS = `
   background: var(--q-surface-1);
 }
 `;
-var MARKET_CSS_VER = "8";
+var MARKET_CSS_VER = "9";
 function ensureMarketStyles() {
   if (typeof document === "undefined") return;
   let el = document.getElementById("dsh-web-market-css");
@@ -9567,56 +9564,262 @@ function ensureMarketStyles() {
   }
 }
 
-// deploy/instance/plugins/dsh-web-market/src/session/HeaderBadge.jsx
+// deploy/instance/plugins/dsh-web-market/src/session/TurnFollowUps.jsx
 var import_react10 = __toESM(require("react"), 1);
 var import_jsx_runtime8 = require("react/jsx-runtime");
-function readHeaderSessionState(sessions, sessionId) {
+var FOLLOWUP_MEM_CACHE = /* @__PURE__ */ new Map();
+var FOLLOWUP_INFLIGHT = /* @__PURE__ */ new Map();
+var STORAGE_PREFIX = "dsh:followups:v1:";
+function readCachedSuggestions(cacheKey) {
+  if (!cacheKey) return null;
+  if (FOLLOWUP_MEM_CACHE.has(cacheKey)) {
+    return FOLLOWUP_MEM_CACHE.get(cacheKey);
+  }
+  try {
+    if (typeof sessionStorage !== "undefined") {
+      const raw = sessionStorage.getItem(STORAGE_PREFIX + cacheKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          FOLLOWUP_MEM_CACHE.set(cacheKey, parsed);
+          return parsed;
+        }
+      }
+    }
+  } catch {
+  }
+  return null;
+}
+function writeCachedSuggestions(cacheKey, items) {
+  if (!cacheKey || !Array.isArray(items)) return;
+  FOLLOWUP_MEM_CACHE.set(cacheKey, items);
+  try {
+    if (typeof sessionStorage !== "undefined") {
+      sessionStorage.setItem(STORAGE_PREFIX + cacheKey, JSON.stringify(items));
+    }
+  } catch {
+  }
+}
+function readSessionPresetId(sessions, sessionId) {
   if (!sessionId || !sessions || !sessions.list || !sessions.list.getSnapshot) {
-    return { visible: false, presetId: "standard" };
+    return "standard";
   }
   const s = (sessions.list.getSnapshot().byId || {})[sessionId];
-  if (!s || s.blank) return { visible: false, presetId: "standard" };
-  const rawPreset = s.projectionValues && s.projectionValues.agentPreset || "standard";
-  return {
-    visible: true,
-    presetId: stripPtcSuffix(rawPreset)
-  };
+  const raw = s && s.projectionValues && s.projectionValues.agentPreset || "standard";
+  return stripPtcSuffix(raw);
 }
-var HeaderBadge = (0, import_react10.memo)(function HeaderBadge2({ sessionId, sessions }) {
-  const { presets, skills, mcps, workbenchPluginIds } = useRuntimeRoster();
-  const [snap, setSnap] = (0, import_react10.useState)(() => readHeaderSessionState(sessions, sessionId));
-  (0, import_react10.useEffect)(() => {
-    setSnap(readHeaderSessionState(sessions, sessionId));
-    if (!sessions || !sessions.list || !sessions.list.subscribe) return void 0;
-    return sessions.list.subscribe(() => {
-      const next = readHeaderSessionState(sessions, sessionId);
-      setSnap(
-        (prev) => prev.visible === next.visible && prev.presetId === next.presetId ? prev : next
-      );
-    });
-  }, [sessions, sessionId]);
-  if (!snap.visible) return null;
-  const meta = resolveActivePresetMeta(snap.presetId, presets);
-  const char = resolveEmployeeChar(meta);
-  const slot = avatarSlot(meta.presetId || meta.title || char);
-  const toolBadges = resolvePresetToolBadges(meta, { skills, mcps, workbenchPluginIds });
-  const tipParts = [meta.title, meta.roleTitle].filter(Boolean);
-  if (toolBadges.length > 0) {
-    tipParts.push(`已装配工具：${toolBadges.join("、")}`);
+function isMemoryBackgroundTurn(snapshot, turnNum) {
+  if (!snapshot || !snapshot.locations || !snapshot.nodes) return false;
+  const keys = typeof snapshot.locations.getTurn === "function" ? snapshot.locations.getTurn(turnNum) : [];
+  if (!Array.isArray(keys) || keys.length === 0) return false;
+  let hasHumanUser = false;
+  let hasMeowMarker = false;
+  for (const key of keys) {
+    const node = snapshot.nodes.get(key);
+    if (!node) continue;
+    const loc = node.location;
+    const tLoc = loc && (loc.kind === "turn" || loc.kind === "step") ? loc.turn : null;
+    const opening = tLoc && tLoc.data && typeof tLoc.data.get === "function" ? tLoc.data.get("dsh-turn-opening") : null;
+    if (opening && opening.isMemoryBgTurn) return true;
+    const src = node.data && node.data.source;
+    if (node.kind === "user" && src && src.kind === "user") {
+      hasHumanUser = true;
+    }
+    if (src && (src.plugin === "meow-memory" || String(src.kind || "").includes("meow-memory"))) {
+      hasMeowMarker = true;
+    }
+    if (node.kind === "user" || node.kind === "turn-trigger" || node.kind === "context") {
+      const blocks = Array.isArray(node.data && node.data.content) ? node.data.content : [];
+      const text = blocks.map((b) => b && typeof b.text === "string" ? b.text : "").join("\n").trimStart();
+      if (text.startsWith("[meow-memory-reflect]") || text.startsWith("[meow-memory-dream]")) {
+        hasMeowMarker = true;
+      }
+    }
   }
-  const tip = tipParts.join(" · ");
-  return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(
-    "span",
+  return hasMeowMarker && !hasHumanUser;
+}
+function selectEncodedTurnState(snapshot, turnLoc) {
+  const turnNum = turnLoc && typeof turnLoc.turn === "number" ? turnLoc.turn : -1;
+  if (turnNum < 0 || !snapshot || !snapshot.timeline || !snapshot.locations || !snapshot.nodes) {
+    return "0|0||";
+  }
+  if (isMemoryBackgroundTurn(snapshot, turnNum)) {
+    return "0|0||";
+  }
+  const order = Array.isArray(snapshot.timeline.turnOrder) ? snapshot.timeline.turnOrder : [];
+  let latestRealTurn = -1;
+  for (let i = order.length - 1; i >= 0; i -= 1) {
+    const candidate = order[i];
+    if (typeof candidate === "number" && !isMemoryBackgroundTurn(snapshot, candidate)) {
+      latestRealTurn = candidate;
+      break;
+    }
+  }
+  if (latestRealTurn !== turnNum) {
+    return "0|0||";
+  }
+  const endKind = String(
+    turnLoc.end && turnLoc.end.data && turnLoc.end.data.reason && turnLoc.end.data.reason.kind || ""
+  );
+  const closedOk = turnLoc.status === "closed" && endKind !== "aborted" && endKind !== "interrupted" && endKind !== "error";
+  if (!closedOk) {
+    return "1|0||";
+  }
+  const keys = typeof snapshot.locations.getTurn === "function" ? snapshot.locations.getTurn(turnNum) : [];
+  const userParts = [];
+  const assistantParts = [];
+  for (const key of keys || []) {
+    const node = snapshot.nodes.get(key);
+    if (!node || !node.data) continue;
+    if ((node.kind === "user" || node.kind === "steering") && node.data.source && node.data.source.kind === "user") {
+      const blocks = Array.isArray(node.data.content) ? node.data.content : [];
+      for (const b of blocks) {
+        if (b && b.type === "text" && typeof b.text === "string" && b.text.trim()) {
+          userParts.push(b.text.trim());
+        }
+      }
+    } else if (node.kind === "assistant-step") {
+      const blocks = Array.isArray(node.data.blocks) ? node.data.blocks : [];
+      for (const b of blocks) {
+        if (b && b.kind === "text" && typeof b.text === "string" && b.text.trim()) {
+          assistantParts.push(b.text.trim());
+        }
+      }
+    }
+  }
+  const userText = userParts.join("\n").slice(0, 800);
+  const assistantText = assistantParts.join("\n").slice(0, 1800);
+  return `1|1|${userText}\0${assistantText}`;
+}
+var TurnFollowUps = (0, import_react10.memo)(function TurnFollowUps2({
+  turn,
+  seq,
+  sessionId,
+  sessions,
+  useChat
+}) {
+  const { presets } = useRuntimeRoster();
+  const markerRef = (0, import_react10.useRef)(null);
+  const encoded = typeof useChat === "function" ? useChat((snapshot) => selectEncodedTurnState(snapshot, turn)) : "0|0||";
+  const parsed = (0, import_react10.useMemo)(() => {
+    const firstSep = encoded.indexOf("|");
+    const secondSep = encoded.indexOf("|", firstSep + 1);
+    const isLatestReal = encoded.slice(0, firstSep) === "1";
+    const closedOk = encoded.slice(firstSep + 1, secondSep) === "1";
+    const payload = encoded.slice(secondSep + 1);
+    const nulIdx = payload.indexOf("\0");
+    const userText = nulIdx >= 0 ? payload.slice(0, nulIdx) : "";
+    const assistantText = nulIdx >= 0 ? payload.slice(nulIdx + 1) : "";
+    return { isLatestReal, closedOk, userText, assistantText };
+  }, [encoded]);
+  const turnNum = turn && typeof turn.turn === "number" ? turn.turn : -1;
+  const endSeq = turn && turn.end && turn.end.seq || seq || 0;
+  const cacheKey = sessionId && turnNum >= 0 && endSeq ? `${sessionId}:${turnNum}:${endSeq}` : "";
+  const [suggestions, setSuggestions] = (0, import_react10.useState)(() => readCachedSuggestions(cacheKey) || []);
+  (0, import_react10.useLayoutEffect)(() => {
+    const el = markerRef.current;
+    const tailEl = el && el.closest ? el.closest("[data-turn-tail]") : null;
+    if (!tailEl) return void 0;
+    if (parsed.isLatestReal) {
+      tailEl.setAttribute("data-dsh-latest-real-turn", "true");
+    } else {
+      tailEl.removeAttribute("data-dsh-latest-real-turn");
+    }
+    return () => {
+      tailEl.removeAttribute("data-dsh-latest-real-turn");
+    };
+  }, [parsed.isLatestReal]);
+  const inspectCtx = getInspectContext();
+  const isInspectMode = Boolean(
+    inspectCtx && inspectCtx.active || typeof window !== "undefined" && /[#&?]inspect_session=/.test(String(window.location.hash || ""))
+  );
+  (0, import_react10.useEffect)(() => {
+    if (!parsed.isLatestReal || !parsed.closedOk || !cacheKey || parsed.assistantText.length < 4) {
+      setSuggestions([]);
+      return void 0;
+    }
+    const cached = readCachedSuggestions(cacheKey);
+    if (cached !== null) {
+      setSuggestions(cached);
+      return void 0;
+    }
+    if (isInspectMode) {
+      return void 0;
+    }
+    let cancelled = false;
+    const presetId = readSessionPresetId(sessions, sessionId);
+    const meta = resolveActivePresetMeta(presetId, presets);
+    let reqPromise = FOLLOWUP_INFLIGHT.get(cacheKey);
+    if (!reqPromise) {
+      reqPromise = platformFetch(PBASE, "/api/chat/followups", {
+        method: "POST",
+        body: {
+          user_text: parsed.userText,
+          assistant_text: parsed.assistantText,
+          employee_title: meta && meta.title || ""
+        }
+      }).then((res) => {
+        const list = Array.isArray(res && res.suggestions) ? res.suggestions.map((x) => String(x || "").trim()).filter((x) => x.length >= 4 && x.length <= 48).slice(0, 3) : [];
+        if (list.length > 0) {
+          writeCachedSuggestions(cacheKey, list);
+        }
+        return list;
+      }).catch(() => []).finally(() => {
+        FOLLOWUP_INFLIGHT.delete(cacheKey);
+      });
+      FOLLOWUP_INFLIGHT.set(cacheKey, reqPromise);
+    }
+    reqPromise.then((list) => {
+      if (!cancelled) {
+        setSuggestions(list);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    cacheKey,
+    isInspectMode,
+    parsed.assistantText,
+    parsed.closedOk,
+    parsed.isLatestReal,
+    parsed.userText,
+    presets,
+    sessionId,
+    sessions
+  ]);
+  if (!parsed.isLatestReal) return null;
+  if (!suggestions || suggestions.length === 0) {
+    return /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { ref: markerRef, style: { display: "none" }, "aria-hidden": "true" });
+  }
+  return /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+    "div",
     {
-      className: "q-header-preset",
-      "data-testid": "locked-digital-employee-badge",
-      "data-preset-id": meta.presetId,
-      "data-active-preset-id": meta.presetId,
-      title: tip || void 0,
-      children: [
-        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "q-header-preset__dot", "data-slot": slot, "aria-hidden": "true", children: char }),
-        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "q-header-preset__name", children: meta.title })
-      ]
+      ref: markerRef,
+      className: "q-turn-followups",
+      "data-testid": "turn-followup-suggestions",
+      role: "group",
+      "aria-label": "继续追问建议",
+      children: suggestions.map((item, idx) => /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(
+        "button",
+        {
+          type: "button",
+          className: "q-turn-followup-chip",
+          "data-testid": `turn-followup-chip-${idx}`,
+          disabled: isInspectMode,
+          title: item,
+          onClick: () => {
+            if (!isInspectMode) {
+              submitComposerInput(item, { onlyIfEmpty: false });
+            }
+          },
+          children: [
+            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "q-turn-followup-chip__text", children: item }),
+            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "q-turn-followup-chip__arrow", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Icon, { name: "arrowUpRight", size: 13 }) })
+          ]
+        },
+        `${idx}-${item}`
+      ))
     }
   );
 });
@@ -9624,7 +9827,7 @@ var HeaderBadge = (0, import_react10.memo)(function HeaderBadge2({ sessionId, se
 // deploy/instance/plugins/dsh-web-market/src/session/TurnSpeaker.jsx
 var import_react11 = __toESM(require("react"), 1);
 var import_jsx_runtime9 = require("react/jsx-runtime");
-function readSessionPresetId(sessions, sessionId) {
+function readSessionPresetId2(sessions, sessionId) {
   if (!sessionId || !sessions || !sessions.list || !sessions.list.getSnapshot) {
     return "standard";
   }
@@ -9634,12 +9837,12 @@ function readSessionPresetId(sessions, sessionId) {
 }
 var TurnSpeaker = (0, import_react11.memo)(function TurnSpeaker2({ sessionId, sessions }) {
   const { presets } = useRuntimeRoster();
-  const [presetId, setPresetId] = (0, import_react11.useState)(() => readSessionPresetId(sessions, sessionId));
+  const [presetId, setPresetId] = (0, import_react11.useState)(() => readSessionPresetId2(sessions, sessionId));
   (0, import_react11.useEffect)(() => {
-    setPresetId(readSessionPresetId(sessions, sessionId));
+    setPresetId(readSessionPresetId2(sessions, sessionId));
     if (!sessions || !sessions.list || !sessions.list.subscribe) return void 0;
     return sessions.list.subscribe(() => {
-      const next = readSessionPresetId(sessions, sessionId);
+      const next = readSessionPresetId2(sessions, sessionId);
       setPresetId((prev) => prev === next ? prev : next);
     });
   }, [sessions, sessionId]);
@@ -9653,8 +9856,7 @@ var TurnSpeaker = (0, import_react11.memo)(function TurnSpeaker2({ sessionId, se
       "data-preset-id": meta.presetId,
       children: [
         /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Avatar, { kind: "employee", char, seed: meta.presetId, size: "sm" }),
-        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { className: "q-turn-speaker__name", children: meta.title }),
-        meta.roleTitle ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { className: "q-turn-speaker__role", children: meta.roleTitle }) : null
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { className: "q-turn-speaker__name", children: meta.title })
       ]
     }
   );
@@ -15081,19 +15283,6 @@ function apply(ctx) {
       HeroPresetGrid
     )
   );
-  ctx.slots.inject(
-    "conversation.session.header.actions",
-    () => ctx.slots.register(
-      {
-        name: "conversation.session.header.actions",
-        id: "digital-employee-badge",
-        order: -10,
-        locale: NS,
-        inject: (sessionId) => ({ sessionId, sessions: ctx.sessions })
-      },
-      HeaderBadge
-    )
-  );
   if (ctx.uiConversation) {
     registerTurnSpeakerConversationNodes(ctx);
   } else if (typeof ctx.inject === "function") {
@@ -15111,6 +15300,22 @@ function apply(ctx) {
         inject: (sessionId) => ({ sessionId, sessions: ctx.sessions })
       },
       TurnSpeaker
+    )
+  );
+  ctx.slots.inject(
+    "conversation.chat.turnTail",
+    () => ctx.slots.register(
+      {
+        name: "conversation.chat.turnTail",
+        id: "dsh-turn-followups",
+        order: 20,
+        locale: NS,
+        inject: (slotArg) => ({
+          sessionId: resolveSlotSessionId(slotArg, ctx.sessions),
+          sessions: ctx.sessions
+        })
+      },
+      TurnFollowUps
     )
   );
   ctx.slots.inject(

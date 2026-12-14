@@ -194,6 +194,27 @@ def main() -> None:
         if not (built_prof / "package.json").is_file():
             raise RuntimeError("黄金 Profile 构建后缺少 package.json")
 
+        # 预置工作台默认用户偏好（浅色外观、新标签页打开链接、紧凑性能计量、工作步骤展示默认最简「简洁 compact」）
+        patch_yml = built_prof / "cordis.patch.yml"
+        existing_patch = patch_yml.read_text("utf-8") if patch_yml.is_file() else ""
+        if "id: ui-chat" not in existing_patch:
+            default_patch_block = (
+                "# Your patch layer for this dsh profile, applied after every bundle layer:\n"
+                "# a top-level YAML array of loader patch entries (id-targeted config\n"
+                "# overrides, disables, and insert lists; `!!js` expressions allowed).\n"
+                "- id: ui-theme\n"
+                '  name: "@deepseek-ai/dsh-client-ui-theme"\n'
+                "  config:\n"
+                "    preference: light\n"
+                "- id: ui-chat\n"
+                '  name: "@deepseek-ai/dsh-client-ui-chat"\n'
+                "  config:\n"
+                "    linkOpening: new-tab\n"
+                "    performanceUsage: compact\n"
+                "    transcriptView: compact\n"
+            )
+            patch_yml.write_text(default_patch_block, encoding="utf-8")
+
         # 移除包含临时回环端口的 lockfile 与构建日志，并将 .modules.yaml 默认源归一化为内网 verdaccio
         for lock_rel in ("pnpm-lock.yaml", "node_modules/.pnpm/lock.yaml"):
             lp = built_prof / lock_rel
