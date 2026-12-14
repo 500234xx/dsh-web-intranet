@@ -1215,33 +1215,47 @@ function InteractiveLoginView({ loginPause, onResumed }) {
               ) : null
             ] })
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "q-subtle", children: canvasFocused ? "画布已激活，支持鼠标点击/拖拽、键盘输入、中文输入法与粘贴" : "直接在下方画面点击、按住拖动滑块或点输入框打字" }),
-            /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { style: { display: "inline-flex", alignItems: "center", gap: 6 }, children: [
-              pauseReason === "manual" ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
-                Button,
-                {
-                  variant: "secondary",
-                  size: "sm",
-                  disabled: resuming,
-                  "data-testid": "browser-manual-exit-btn",
-                  onClick: () => handleResumeClick({ silent: true }),
-                  children: "退出手动"
-                }
-              ) : null,
-              /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
-                Button,
-                {
-                  variant: "primary",
-                  size: "sm",
-                  icon: "check",
-                  busy: resuming,
-                  "data-testid": "browser-login-resume-btn",
-                  onClick: () => handleResumeClick({ silent: false }),
-                  children: resumeBtnText
-                }
-              )
-            ] })
+          /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+              "span",
+              {
+                className: "q-subtle",
+                style: { minWidth: 0, flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
+                children: canvasFocused ? "画布已激活，支持点击/拖拽、输入法与粘贴" : "直接在下方画面点击、拖动滑块或点输入框打字"
+              }
+            ),
+            /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
+              "div",
+              {
+                style: { display: "inline-flex", alignItems: "center", gap: 6, flexShrink: 0 },
+                onMouseDown: (e) => e.preventDefault(),
+                children: [
+                  pauseReason === "manual" ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+                    Button,
+                    {
+                      variant: "secondary",
+                      size: "sm",
+                      disabled: resuming,
+                      "data-testid": "browser-manual-exit-btn",
+                      onClick: () => handleResumeClick({ silent: true }),
+                      children: "退出手动"
+                    }
+                  ) : null,
+                  /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+                    Button,
+                    {
+                      variant: "primary",
+                      size: "sm",
+                      icon: "check",
+                      busy: resuming,
+                      "data-testid": "browser-login-resume-btn",
+                      onClick: () => handleResumeClick({ silent: false }),
+                      children: resumeBtnText
+                    }
+                  )
+                ]
+              }
+            )
           ] })
         ]
       }

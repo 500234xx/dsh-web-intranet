@@ -516,13 +516,19 @@ function InteractiveLoginView({ loginPause, onResumed }) {
             ) : null}
           </div>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-          <span className="q-subtle">
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          <span
+            className="q-subtle"
+            style={{ minWidth: 0, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+          >
             {canvasFocused
-              ? '画布已激活，支持鼠标点击/拖拽、键盘输入、中文输入法与粘贴'
-              : '直接在下方画面点击、按住拖动滑块或点输入框打字'}
+              ? '画布已激活，支持点击/拖拽、输入法与粘贴'
+              : '直接在下方画面点击、拖动滑块或点输入框打字'}
           </span>
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <div
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 }}
+            onMouseDown={(e) => e.preventDefault()}
+          >
             {pauseReason === 'manual' ? (
               <Button
                 variant="secondary"

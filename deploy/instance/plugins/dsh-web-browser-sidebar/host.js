@@ -236,10 +236,17 @@ export function apply(ctx) {
           if (isCrossSiteWrite(req)) {
             return jsonResp({ error: '禁止跨站调用恢复接口' }, 403)
           }
+          let bodyText = '{}'
+          try {
+            bodyText = (await req.text()) || '{}'
+          } catch {}
+          if (bodyText.length > 2048) {
+            return jsonResp({ error: '请求载荷超出限制' }, 413)
+          }
           try {
             return await forwardGateJson('/api/dsh-web-browser/interact/resume', {
               method: 'POST',
-              bodyText: '{}',
+              bodyText,
               timeoutMs: 8000,
             })
           } catch {
