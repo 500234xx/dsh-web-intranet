@@ -185,7 +185,8 @@ export function apply(ctx) {
       }
     }
 
-    let sessionId = resolveMountedOrActiveSessionId(ctx);
+    const preferredSid = typeof options.sessionId === 'string' ? options.sessionId.trim() : '';
+    let sessionId = preferredSid || resolveMountedOrActiveSessionId(ctx);
     if (keepPanel && !sessionId) return false;
     if (!sessionId && !keepPanel) {
       if (typeof window !== 'undefined' && typeof window.__dshStartPresetSession === 'function') {
@@ -205,7 +206,7 @@ export function apply(ctx) {
       await new Promise((r) => setTimeout(r, 40));
     }
     if (!sessionId) {
-      sessionId = resolveMountedOrActiveSessionId(ctx);
+      sessionId = preferredSid || resolveMountedOrActiveSessionId(ctx);
     }
     if (!sessionId) return false;
 

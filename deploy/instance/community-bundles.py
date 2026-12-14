@@ -1739,11 +1739,23 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
       const { t, viewerLocale } = useUniverLocale(props.ctx);
       const [reloadOverrideUrl, setReloadOverrideUrl] = React.useState(null);
       const [busyAction, setBusyAction] = React.useState(null);
+      const [worktreeActionErr, setWorktreeActionErr] = React.useState("");
       const [legacyConvertErr, setLegacyConvertErr] = React.useState("");
       const [iframeLoaded, setIframeLoaded] = React.useState(false);
       const [pageBundle, setPageBundle] = React.useState(null);
       const [pageErr, setPageErr] = React.useState("");
       const [pageZoom, setPageZoom] = React.useState(100);
+      const [sidebarHint, setSidebarHint] = React.useState(() =>
+        typeof window !== "undefined" && window.__dshUniverSidebarHint ? window.__dshUniverSidebarHint : null
+      );
+      React.useEffect(() => {
+        if (typeof window === "undefined") return () => {};
+        const onHint = (ev) => {
+          if (ev && ev.detail) setSidebarHint(ev.detail);
+        };
+        window.addEventListener("dsh:univer-sidebar-target", onHint);
+        return () => window.removeEventListener("dsh:univer-sidebar-target", onHint);
+      }, []);
       const rawPathStr = String(props.path || "");
       const legacyMatch = rawPathStr.match(/\\.(doc|xls|ppt)$/i);
       const isLegacyOffice = Boolean(legacyMatch);
@@ -1753,15 +1765,45 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
       const legacyTargetExt = legacyMatch ? "." + legacyMatch[1].toLowerCase() + "x" : "";
       const effSessionId = typeof props.sessionId === "string" && props.sessionId.trim().length > 0 ? props.sessionId.trim() : "__workspace__";
       const observation = useUniverStates(isPageRenderDoc ? [] : [props.path], effSessionId)[props.path];
-      const bridge = observation?.state?.officeBridge ?? null;
+      const stateObj = observation?.state;
+      const bridge = stateObj?.officeBridge ?? null;
       const inspectActive = Boolean(typeof globalThis !== "undefined" && globalThis.__dshInspectContext && globalThis.__dshInspectContext.active);
       const readOnlyPreview = inspectActive;
-      const baseTarget = reloadOverrideUrl ?? observation?.state?.viewerUrl ?? void 0;
+      const worktrees = Array.isArray(stateObj?.worktrees) ? stateObj.worktrees : [];
+      const matchingHint = sidebarHint && sidebarHint.path === rawPathStr ? sidebarHint : null;
+      let activeWorktree = void 0;
+      if (matchingHint && matchingHint.worktreeId) {
+        const hinted = worktrees.find((w) => w && w.worktreeId === matchingHint.worktreeId);
+        if (hinted && (hinted.status === "ready" || hinted.status === "draft")) {
+          activeWorktree = hinted;
+        }
+      }
+      if (!activeWorktree) {
+        for (let i = worktrees.length - 1; i >= 0; i -= 1) {
+          const w = worktrees[i];
+          if (w && (w.status === "ready" || w.status === "draft")) {
+            activeWorktree = w;
+            break;
+          }
+        }
+      }
+      const wtUnits = Array.isArray(activeWorktree?.units) ? activeWorktree.units : [];
+      const preferredUnitId =
+        matchingHint?.unitId && wtUnits.some((u) => u.unitId === matchingHint.unitId)
+          ? matchingHint.unitId
+          : wtUnits[0]?.unitId;
+      const worktreeTarget = activeWorktree
+        ? cardTarget(stateObj, activeWorktree.worktreeId, activeWorktree, preferredUnitId)
+        : void 0;
+      const baseTarget =
+        reloadOverrideUrl ??
+        (worktreeTarget !== void 0 ? reviewPageUrl(worktreeTarget) : stateObj?.viewerUrl ?? void 0);
       const localized = baseTarget === void 0 ? void 0 : localizeViewerUrl(baseTarget, viewerLocale);
       const url = !readOnlyPreview || typeof localized !== "string" ? localized : localized.replace(/editable=true/g, "editable=false");
       React.useEffect(() => {
         setReloadOverrideUrl(null);
         setLegacyConvertErr("");
+        setWorktreeActionErr("");
       }, [props.path, props.sessionId]);
       React.useEffect(() => {
         setIframeLoaded(false);
@@ -1937,8 +1979,89 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
         if (Number.isNaN(d.getTime())) return "";
         return d.toLocaleTimeString("zh-CN", { hour12: false });
       };
+      const handleWorktreeAction = async (actionName) => {
+        if (busyAction || readOnlyPreview || !activeWorktree) return;
+        setBusyAction(actionName);
+        setWorktreeActionErr("");
+        try {
+          await request("/univer-api/worktree-action", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              action: actionName,
+              file: props.path,
+              sessionId: effSessionId,
+              worktreeId: activeWorktree.worktreeId,
+            }),
+          });
+          setReloadOverrideUrl(null);
+          if (typeof window !== "undefined") {
+            try {
+              window.dispatchEvent(new CustomEvent("dsh:univer-state-refresh"));
+            } catch {
+            }
+          }
+        } catch (err) {
+          setWorktreeActionErr((err && err.message) || "操作失败，请重试");
+        } finally {
+          setBusyAction(null);
+        }
+      };
       let statusNode = null;
-      if (bridge) {
+      if (activeWorktree) {
+        const isDraftWt = activeWorktree.status === "draft";
+        const wtTitle = activeWorktree.name || activeWorktree.worktreeId || "";
+        const wtStatusText = worktreeActionErr
+          ? "操作失败：" + worktreeActionErr
+          : isDraftWt
+            ? "智能体正在实时编辑文档" + (wtTitle ? " · " + wtTitle : "") + "…"
+            : readOnlyPreview
+              ? "待确认修改（巡检只读）" + (wtTitle ? " · " + wtTitle : "")
+              : "待确认修改" + (wtTitle ? " · " + wtTitle : "") + " · 可对比差异或一键合入在线编辑";
+        const wtDotClass = worktreeActionErr
+          ? "uvf_obDot uvf_obDot_err"
+          : isDraftWt
+            ? "uvf_obDot uvf_obDot_saving"
+            : "uvf_obDot uvf_obDot_ok";
+        statusNode = React.createElement(
+          "div",
+          { className: "uvf_officeBar", "data-testid": "univer-worktree-review-bar" },
+          React.createElement(
+            "div",
+            { className: "uvf_officeStatus" },
+            React.createElement("span", { className: wtDotClass }),
+            React.createElement("span", { className: "uvf_officeStatusText" }, wtStatusText)
+          ),
+          !isDraftWt && !readOnlyPreview
+            ? React.createElement(
+                "div",
+                { className: "uvf_officeActions" },
+                React.createElement(
+                  "button",
+                  {
+                    type: "button",
+                    className: "uvf_officeActBtn",
+                    "data-testid": "univer-worktree-discard-btn",
+                    onClick: () => handleWorktreeAction("discard"),
+                    disabled: busyAction !== null,
+                  },
+                  busyAction === "discard" ? "丢弃中..." : "丢弃修改"
+                ),
+                React.createElement(
+                  "button",
+                  {
+                    type: "button",
+                    className: "uvf_officeActBtn uvf_officeActBtn_primary",
+                    "data-testid": "univer-worktree-merge-btn",
+                    onClick: () => handleWorktreeAction("merge"),
+                    disabled: busyAction !== null,
+                  },
+                  busyAction === "merge" ? "合入中..." : "合入并编辑"
+                )
+              )
+            : null
+        );
+      } else if (bridge) {
         const st = busyAction === "save" ? "saving" : bridge.saveStatus;
         let statusText = readOnlyPreview || bridge.editable === false ? "只读预览 · 不会改写原文件" : "预览与在线编辑一体 · 修改自动保存至原文件";
         let dotClass = "uvf_obDot";
@@ -2039,6 +2162,14 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
         ".uvf_pageCard{margin:0;background:#fff;border:1px solid var(--dsw-alias-border-l2,#dfe3eb);border-radius:8px;overflow:hidden;box-shadow:0 2px 8px rgba(15,23,42,0.06)}"
         ".uvf_pageImg{display:block;width:100%;height:auto}"
         ".uvf_pageNo{padding:6px 12px;text-align:center;font-size:11px;color:var(--dsw-alias-label-secondary,#566174);background:var(--dsw-alias-bg-layer-1,#f6f8f7);border-top:1px solid var(--dsw-alias-border-l2,#dfe3eb)}"
+        ".uvf_panel:not(.uvf_panel_fullscreen){--uvf-review-accent:#006b5b;max-width:100%;margin:10px 0 4px;border-radius:12px;border:1px solid var(--q-line,#dfe5e3);background:var(--q-surface-0,#fff);box-shadow:0 1px 2px rgba(13,28,24,0.04);transition:border-color .16s ease,box-shadow .16s ease}"
+        ".uvf_panel:not(.uvf_panel_fullscreen):hover{border-color:rgba(0,107,91,0.36);box-shadow:0 3px 10px rgba(0,107,91,0.08)}"
+        ".uvf_panel:not(.uvf_panel_fullscreen) .uvf_panelHead{height:54px;min-height:54px;padding:6px 12px;border-bottom:0;cursor:pointer;background:linear-gradient(125deg,rgba(0,107,91,0.05),var(--q-surface-0,#fff) 52%)}"
+        ".uvf_panel .uvf_panelGlyph{background:linear-gradient(145deg,#0f9f88,#006b5b);box-shadow:0 3px 8px rgba(0,107,91,0.18)}"
+        ".uvf_panel[data-status=discarded] .uvf_panelGlyph{color:#697386;background:rgba(125,135,152,0.14);box-shadow:none}"
+        ".uvf_panel .uvf_panelWorktree{color:#006b5b}"
+        ".uvf_openSidebarBtn{display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 11px;border-radius:7px;border:1px solid rgba(0,107,91,0.28);background:rgba(0,107,91,0.08);color:var(--q-brand-text,#006b5b);font-size:12px;font-weight:600;line-height:1;cursor:pointer;flex:none;transition:background .15s ease,border-color .15s ease,color .15s ease}"
+        ".uvf_openSidebarBtn:hover{background:#006b5b;border-color:#006b5b;color:#fff}"
     )
 
     def _patch_univer_client(src: str) -> str:
@@ -2238,6 +2369,7 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
                 '        const actEvents = ["pointerdown", "keydown", "wheel", "touchstart"];\n'
                 "        for (const ev of actEvents) window.addEventListener(ev, markActive, { passive: true, capture: true });\n"
                 '        window.addEventListener("focus", onFocus);\n'
+                '        window.addEventListener("dsh:univer-state-refresh", onFocus);\n'
                 '        document.addEventListener("visibilitychange", onVisibility);\n'
                 "        void poll();\n"
                 "        timer = window.setInterval(() => {\n"
@@ -2252,6 +2384,7 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
                 "          if (timer) window.clearInterval(timer);\n"
                 "          for (const ev of actEvents) window.removeEventListener(ev, markActive, true);\n"
                 '          window.removeEventListener("focus", onFocus);\n'
+                '          window.removeEventListener("dsh:univer-state-refresh", onFocus);\n'
                 '          document.removeEventListener("visibilitychange", onVisibility);\n'
                 "        };\n"
                 "      }, [key, effSessionId]);\n"
@@ -2275,6 +2408,325 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
                 ".uvf_fileView .uvf_note{color:var(--dsw-alias-label-tertiary,#7d8798)}",
                 ".uvf_fileView .uvf_note{color:var(--dsw-alias-label-tertiary,#7d8798)}" + _UNIVER_OFFICE_BAR_CSS,
                 1,
+            )
+        if "__uvfOpenInRightSidebar" not in out:
+            out = out.replace(
+                "    function fileAddressBasename(address) {\n"
+                "      const parsed = parseFileAddress(address);\n"
+                '      const segments = (parsed?.path ?? address).split("/").filter((segment) => segment.length > 0);\n'
+                "      return segments[segments.length - 1] ?? address;\n"
+                "    }",
+                "    function fileAddressBasename(address) {\n"
+                "      const parsed = parseFileAddress(address);\n"
+                '      const segments = (parsed?.path ?? address).split("/").filter((segment) => segment.length > 0);\n'
+                "      const raw = segments[segments.length - 1] ?? address;\n"
+                '      return typeof raw === "string" ? (raw.replace(/\\.univer$/i, "") || raw) : raw;\n'
+                "    }",
+                1,
+            )
+            out = out.replace(
+                '"settings.autoOpenLivePreview": "\\u81EA\\u52A8\\u6253\\u5F00\\u5B9E\\u65F6\\u9884\\u89C8"',
+                '"settings.autoOpenLivePreview": "自动在右侧分屏打开实时预览"',
+            )
+            out = out.replace(
+                '"settings.autoOpenLivePreviewHint": "Agent \\u4FEE\\u6539\\u6587\\u6863\\u65F6\\u81EA\\u52A8\\u663E\\u793A\\u6D6E\\u52A8\\u9884\\u89C8\\u7A97\\u53E3\\uFF1B\\u5173\\u95ED\\u540E\\u4ECD\\u4FDD\\u7559\\u4F1A\\u8BDD\\u5BA1\\u9605\\u5361\\u7247\\u3002"',
+                '"settings.autoOpenLivePreviewHint": "智能体新建或修改文档表格时自动在右侧宽屏画布展开；关闭后仅保留会话紧凑文件卡片，点击按需打开。"',
+            )
+            out = out.replace(
+                "            preferredUnitId: outcome.preferredUnitId,\n"
+                "            historical,\n"
+                "            t: props.t,\n"
+                "            viewerLocale: props.getViewerLocale()\n",
+                "            preferredUnitId: outcome.preferredUnitId,\n"
+                "            historical,\n"
+                "            cwd: props.cwd,\n"
+                "            sessionId: props.sessionId,\n"
+                "            t: props.t,\n"
+                "            viewerLocale: props.getViewerLocale()\n",
+                1,
+            )
+            _compact_review_panel = """function __uvfToWorkspaceRelPath(rawFile, cwd) {
+      let p = String(rawFile || "").trim().replace(/\\\\/g, "/");
+      if (!p) return "";
+      const bases = [];
+      if (typeof cwd === "string" && cwd.trim()) {
+        bases.push(cwd.trim().replace(/\\\\/g, "/").replace(/\\/+$/, ""));
+      }
+      bases.push("/home/dsh/工作空间");
+      for (const base of bases) {
+        if (base && (p === base || p.startsWith(base + "/"))) {
+          p = p === base ? "" : p.slice(base.length + 1);
+          break;
+        }
+      }
+      return p.replace(/^\\.\\//, "").replace(/^\\/+/, "");
+    }
+    function __uvfFormatCardLabels(rawFile, cwd, worktreeTitle) {
+      const rel = __uvfToWorkspaceRelPath(rawFile, cwd);
+      const rawBase = basename(rel || String(rawFile || ""));
+      const cleanTitle = rawBase.replace(/\\.univer$/i, "") || rawBase;
+      const visibleRel = rel.startsWith(".univer-office-cache/")
+        ? rel.slice(".univer-office-cache/".length)
+        : rel;
+      const slashAt = visibleRel.lastIndexOf("/");
+      const folderLabel = slashAt > 0 ? visibleRel.slice(0, slashAt) : "";
+      const subMeta = folderLabel
+        ? `资料库 · ${folderLabel}`
+        : "在线办公画布 · 点击在右侧宽屏打开";
+      const showWt = Boolean(worktreeTitle && worktreeTitle !== cleanTitle);
+      return { rel, cleanTitle, subMeta, showWt };
+    }
+    async function __uvfOpenInRightSidebar(rawFile, opts) {
+      if (typeof window === "undefined") return false;
+      const options = opts && typeof opts === "object" ? opts : {};
+      const rel = __uvfToWorkspaceRelPath(rawFile, options.cwd);
+      if (!rel) return false;
+      const hint = {
+        path: rel,
+        worktreeId: options.worktreeId ?? null,
+        unitId: options.preferredUnitId ?? void 0,
+        ts: Date.now()
+      };
+      window.__dshUniverSidebarHint = hint;
+      try {
+        window.dispatchEvent(new CustomEvent("dsh:univer-sidebar-target", { detail: hint }));
+      } catch {
+      }
+      const inspectActive = Boolean(typeof globalThis !== "undefined" && globalThis.__dshInspectContext && globalThis.__dshInspectContext.active);
+      if (typeof window.__dshOpenNativeFilePreview === "function") {
+        try {
+          return Boolean(
+            await window.__dshOpenNativeFilePreview(rel, {
+              readOnly: inspectActive,
+              keepPanel: true,
+              sessionId: options.sessionId || ""
+            })
+          );
+        } catch {
+          return false;
+        }
+      }
+      return false;
+    }
+    function ReviewPanel(props) {
+      const [fullscreen, setFullscreen] = React5.useState(false);
+      const [placeholderHeight, setPlaceholderHeight] = React5.useState(0);
+      const panelRef = React5.useRef(null);
+      const [selected, setSelected] = React5.useState(
+        props.preferredUnitId ?? void 0
+      );
+      const worktree = props.worktreeId === null ? void 0 : props.state?.worktrees.find((entry) => entry.worktreeId === props.worktreeId);
+      const status = props.state === void 0 ? props.error === void 0 ? "loading" : "unavailable" : props.worktreeId === null ? "trunk" : worktree?.status ?? "unavailable";
+      const units = worktree?.units ?? [];
+      const selectedUnit = selected !== void 0 && units.some((unit) => unit.unitId === selected) ? selected : props.preferredUnitId !== null && units.some((unit) => unit.unitId === props.preferredUnitId) ? props.preferredUnitId : units[0]?.unitId;
+      const target = cardTarget(props.state, props.worktreeId, worktree, selectedUnit);
+      const url = target === void 0 ? void 0 : localizeViewerUrl(reviewPageUrl(target), props.viewerLocale);
+      const title = worktree?.name || worktree?.worktreeId || props.t("dock.currentVersion");
+      const merged = status === "merged";
+      const discarded = status === "discarded";
+      const open = fullscreen;
+      const inspectActive = Boolean(typeof globalThis !== "undefined" && globalThis.__dshInspectContext && globalThis.__dshInspectContext.active);
+      const { cleanTitle, subMeta, showWt } = __uvfFormatCardLabels(props.file, props.cwd, title);
+      const handleOpenRightSidebar = () => {
+        void __uvfOpenInRightSidebar(props.file, {
+          cwd: props.cwd,
+          sessionId: props.sessionId,
+          worktreeId: props.worktreeId,
+          preferredUnitId: selectedUnit
+        });
+      };
+      React5.useEffect(() => {
+        if (props.preferredUnitId !== null) setSelected(props.preferredUnitId);
+      }, [props.preferredUnitId]);
+      React5.useEffect(() => {
+        if (!fullscreen) return;
+        const onKeyDown = (event) => {
+          if (event.key === "Escape" && !event.defaultPrevented) setFullscreen(false);
+        };
+        const frame = panelRef.current?.querySelector("iframe");
+        let viewerWindow = null;
+        const listenToViewer = () => {
+          viewerWindow?.removeEventListener("keydown", onKeyDown);
+          viewerWindow = frame?.contentDocument?.defaultView ?? null;
+          viewerWindow?.addEventListener("keydown", onKeyDown);
+        };
+        listenToViewer();
+        frame?.addEventListener("load", listenToViewer);
+        window.addEventListener("keydown", onKeyDown);
+        return () => {
+          window.removeEventListener("keydown", onKeyDown);
+          frame?.removeEventListener("load", listenToViewer);
+          viewerWindow?.removeEventListener("keydown", onKeyDown);
+        };
+      }, [fullscreen, url]);
+      React5.useLayoutEffect(() => {
+        const panel2 = panelRef.current;
+        if (!fullscreen || panel2 === null) return;
+        panel2.close();
+        panel2.showModal();
+        const control = panel2.querySelector("[data-panel-action=fullscreen]");
+        control?.focus({ preventScroll: true });
+        return () => {
+          panel2.close();
+          panel2.show();
+          control?.focus({ preventScroll: true });
+        };
+      }, [fullscreen]);
+      const sidebarBtnText = inspectActive ? "右侧查看" : status === "ready" ? "右侧审阅" : "右侧编辑";
+      const panel = /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
+        "dialog",
+        {
+          open: true,
+          ref: panelRef,
+          role: fullscreen ? "dialog" : "region",
+          "aria-modal": fullscreen ? true : void 0,
+          onCancel: (event) => {
+            event.preventDefault();
+            setFullscreen(false);
+          },
+          className: `uvf_panel${fullscreen ? " uvf_panel_fullscreen" : ""}${props.historical ? " uvf_panel_history" : ""}`,
+          "data-status": status,
+          "data-testid": "univer-compact-review-card",
+          "aria-label": cleanTitle,
+          children: [
+            /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("header", {
+              className: "uvf_panelHead",
+              onClick: (event) => {
+                if (fullscreen) return;
+                if (event.target && typeof event.target.closest === "function" && event.target.closest("button")) return;
+                handleOpenRightSidebar();
+              },
+              children: [
+                /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "uvf_panelGlyph", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(UniverMark, { merged, discarded }) }),
+                /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("span", { className: "uvf_panelIdentity", children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("span", { className: "uvf_panelTitleRow", children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "uvf_panelTitle", children: cleanTitle }),
+                    showWt ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "uvf_panelWorktree", children: title }) : null
+                  ] }),
+                  /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "uvf_panelMeta", title: subMeta, children: subMeta })
+                ] }),
+                /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("span", { className: "uvf_panelChip", "data-status": status, children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "uvf_panelStatusDot", "aria-hidden": "true" }),
+                  statusLabel(status, props.t)
+                ] }),
+                fullscreen ? null : /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+                  "button",
+                  {
+                    type: "button",
+                    className: "uvf_openSidebarBtn",
+                    "data-panel-action": "open-sidebar",
+                    "data-testid": "univer-open-right-sidebar-btn",
+                    onClick: (event) => {
+                      event.stopPropagation();
+                      handleOpenRightSidebar();
+                    },
+                    children: sidebarBtnText
+                  }
+                ),
+                /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+                  PanelControl,
+                  {
+                    action: "fullscreen",
+                    label: props.t(fullscreen ? "dock.exitFullscreen" : "dock.fullscreen"),
+                    onClick: (event) => {
+                      if (event && typeof event.stopPropagation === "function") event.stopPropagation();
+                      if (!fullscreen)
+                        setPlaceholderHeight(panelRef.current?.getBoundingClientRect().height ?? 0);
+                      setFullscreen((value) => !value);
+                    },
+                    children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(FullscreenIcon, { restored: fullscreen })
+                  }
+                )
+              ]
+            }),
+            /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "uvf_panelContent", hidden: !open, children: /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "uvf_panelBody", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(UnitChips, { units, selected: selectedUnit, t: props.t, onSelect: setSelected }),
+              url === void 0 ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "uvf_panelUnavailable", children: open ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+                PreviewNotice,
+                {
+                  t: props.t,
+                  error: props.error,
+                  loading: status === "loading",
+                  gatewayStopped: props.state?.gatewayRunning === false
+                }
+              ) : null }) : open ? (
+                /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("iframe", { className: "uvf_panelFrame", src: url, title })
+              ) : null
+            ] }) })
+          ]
+        }
+      );
+      return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(import_jsx_runtime3.Fragment, { children: [
+        fullscreen ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+          "div",
+          {
+            className: "uvf_panelPlaceholder",
+            style: { height: placeholderHeight },
+            "aria-hidden": "true"
+          }
+        ) : null,
+        panel
+      ] });
+    }"""
+            out = re.sub(
+                r"function ReviewPanel\(props\)\s*\{.*?\n    \}\n    function cardTarget\(",
+                lambda _: _compact_review_panel + "\n    function cardTarget(",
+                out,
+                count=1,
+                flags=re.DOTALL,
+            )
+            _split_sidebar_dock = """function UniverSessionDock(props) {
+      const turnFiles = React13.useMemo(
+        () => turnFilesOfTimeline(props.timeline, props.cwd),
+        [props.timeline, props.cwd]
+      );
+      const seen = React13.useRef(/* @__PURE__ */ new Set());
+      const livePreviewEnabled = React13.useSyncExternalStore(
+        props.preferences.subscribe,
+        () => props.preferences.getSnapshot().livePreview,
+        () => props.preferences.getSnapshot().livePreview
+      );
+      const { dismissedFiles, sessionId, running, cwd } = props;
+      React13.useEffect(() => {
+        const inspectActive = Boolean(typeof globalThis !== "undefined" && globalThis.__dshInspectContext && globalThis.__dshInspectContext.active);
+        if (!running || !livePreviewEnabled || inspectActive) {
+          for (const file of turnFiles) {
+            for (const operation of file.operations) {
+              seen.current.add(operation.callId);
+            }
+          }
+          return;
+        }
+        let latestCandidate = null;
+        for (const file of turnFiles) {
+          if (dismissedFiles.get(sessionId)?.has(file.file)) continue;
+          for (const operation of file.operations) {
+            if (seen.current.has(operation.callId)) continue;
+            seen.current.add(operation.callId);
+            if (operation.phase === "failed" || !opensFloatingWindow(operation)) continue;
+            const candidate = openWindowOf(operation, file.file);
+            if (candidate !== null) {
+              latestCandidate = candidate;
+            }
+          }
+        }
+        if (latestCandidate !== null) {
+          void __uvfOpenInRightSidebar(latestCandidate.file, {
+            cwd,
+            sessionId,
+            worktreeId: latestCandidate.worktreeId,
+            preferredUnitId: latestCandidate.preferredUnitId
+          });
+        }
+      }, [turnFiles, running, livePreviewEnabled, dismissedFiles, sessionId, cwd]);
+      return /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(import_jsx_runtime10.Fragment, {});
+    }"""
+            out = re.sub(
+                r"function UniverSessionDock\(props\)\s*\{.*?\n    \}\n    function openWindowOf\(",
+                lambda _: _split_sidebar_dock + "\n    function openWindowOf(",
+                out,
+                count=1,
+                flags=re.DOTALL,
             )
         if "__dshUniverAssetsPrefetched" not in out:
             out = out.replace(

@@ -772,3 +772,60 @@ def test_chat_followups_endpoint_parsing_auth_and_fail_loud():
         json={"assistant_text": "你好！我是 PPT 助手，可以帮您制作汇报课件。"},
     )
     assert r_bad.status_code == 502
+
+
+def test_univer_compact_card_right_split_sidebar_and_queue_dock_memory_filter(tmp_path: Path):
+    """验证 Univer 对话紧凑文件卡 + 右侧分屏宽画布自动展开（禁右上角悬浮小窗）以及 QueueDock [meow-memory-*] 静默过滤。"""
+    import importlib.util
+    import subprocess
+    import tarfile
+
+    spec = importlib.util.spec_from_file_location(
+        "community_bundles_mod",
+        REPO_ROOT / "deploy/instance/community-bundles.py",
+    )
+    assert spec and spec.loader
+    cb = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cb)
+
+    vendor_tgz = REPO_ROOT / "deploy/instance/vendor-plugins/dsh-univer-office-0.6.2.tgz"
+    assert vendor_tgz.is_file()
+    with tarfile.open(vendor_tgz, "r:gz") as tf:
+        tf.extractall(tmp_path)
+    pkg_dir = tmp_path / "package"
+    cb._patch_dsh_univer_office(pkg_dir)
+
+    client_js = (pkg_dir / "lib/client.js").read_text("utf-8")
+    subprocess.run(["node", "--check", str(pkg_dir / "lib/client.js")], check=True)
+    subprocess.run(["node", "--check", str(pkg_dir / "lib/index.js")], check=True)
+
+    # 1. 对话流默认渲染青衡紧凑文件卡（不默认挂载内联大 iframe）且不暴露 /home/dsh/工作空间 或 .univer 后缀
+    assert "univer-compact-review-card" in client_js
+    assert "univer-open-right-sidebar-btn" in client_js
+    assert "const open = fullscreen;" in client_js
+    assert 'rawBase.replace(/\\.univer$/i, "")' in client_js
+    assert 'bases.push("/home/dsh/工作空间")' in client_js
+
+    # 2. UniverSessionDock 彻底移除右上角悬浮窗 Portal，运行期统一通过 __uvfOpenInRightSidebar 展开右侧分屏宽画布
+    dock_slice = client_js[client_js.index("function UniverSessionDock") : client_js.index("function openWindowOf")]
+    assert "createPortal" not in dock_slice
+    assert "WorktreeWindow" not in dock_slice
+    assert "__uvfOpenInRightSidebar" in dock_slice
+
+    # 3. 右侧分屏 UniverPreviewBody 支持待确认/修改中 worktree 对比审阅与一键合入并编辑
+    assert "univer-worktree-review-bar" in client_js
+    assert "univer-worktree-merge-btn" in client_js
+    assert '"/univer-api/worktree-action"' in client_js
+    assert "自动在右侧分屏打开实时预览" in client_js
+
+    # 4. dsh-web-nav 静默隐藏 QueueDock 中 [meow-memory-reflect] / [meow-memory-dream] 并恢复正常输入框占位语
+    cleanup_src = (REPO_ROOT / "deploy/instance/plugins/dsh-web-nav/src/hostCleanupCss.js").read_text("utf-8")
+    nav_bundle = (REPO_ROOT / "deploy/instance/plugins/dsh-web-nav/lib/client.js").read_text("utf-8")
+    lib_bundle = (REPO_ROOT / "deploy/instance/plugins/dsh-web-library/lib/client.js").read_text("utf-8")
+    assert "HOST_CLEANUP_VER = '12'" in cleanup_src
+    assert "[meow-memory-reflect]" in cleanup_src and "[meow-memory-dream]" in cleanup_src
+    assert 'data-dsh-internal-queue="1"' in cleanup_src and 'data-dsh-queue-all-internal="1"' in cleanup_src
+    assert "data-dsh-mask-internal-queue" in cleanup_src
+    assert "scrubInternalQueueDock" in nav_bundle
+    assert "options.sessionId" in lib_bundle
+

@@ -5696,13 +5696,101 @@ button[aria-disabled="true"],
   opacity: 0.5;
   filter: grayscale(0.35);
 }
+
+/* 静默隐藏插件后台内部排队消息（如 meow-memory-reflect / meow-memory-dream），100% 保留用户真实排队消息 */
+[data-queue-dock] li[data-dsh-internal-queue="1"],
+[data-queue-dock][data-dsh-queue-all-internal="1"] {
+  display: none !important;
+}
+[data-composer-placeholder][data-dsh-mask-internal-queue="1"]:not([data-scene-placeholder]) {
+  color: transparent !important;
+}
+[data-composer-placeholder][data-dsh-mask-internal-queue="1"]:not([data-scene-placeholder])::before {
+  content: attr(data-dsh-fallback-placeholder);
+  position: absolute;
+  inset: 0;
+  color: var(--q-text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
 `;
+var INTERNAL_QUEUE_MARKERS = ["[meow-memory-reflect]", "[meow-memory-dream]"];
+var DEFAULT_CLEAN_COMPOSER_PLACEHOLDER = "发消息或交代任务，/ 调用指令，@ 引用资料或对话";
+function isInternalQueueText(raw) {
+  const txt = String(raw || "");
+  for (const marker of INTERNAL_QUEUE_MARKERS) {
+    if (txt.includes(marker)) return true;
+  }
+  return false;
+}
+function scrubInternalQueueDock() {
+  const docks = document.querySelectorAll("[data-queue-dock]");
+  let pureInternalQueueActive = false;
+  for (const dock of docks) {
+    const rows = dock.querySelectorAll("li");
+    if (rows.length > 0) {
+      let internalCount = 0;
+      let userCount = 0;
+      for (const li of rows) {
+        if (isInternalQueueText(li.textContent)) {
+          internalCount += 1;
+          if (li.getAttribute("data-dsh-internal-queue") !== "1") {
+            li.setAttribute("data-dsh-internal-queue", "1");
+          }
+        } else {
+          userCount += 1;
+          if (li.hasAttribute("data-dsh-internal-queue")) {
+            li.removeAttribute("data-dsh-internal-queue");
+          }
+        }
+      }
+      if (internalCount > 0 && userCount === 0) {
+        pureInternalQueueActive = true;
+        if (dock.getAttribute("data-dsh-queue-all-internal") !== "1") {
+          dock.setAttribute("data-dsh-queue-all-internal", "1");
+        }
+      } else if (dock.hasAttribute("data-dsh-queue-all-internal")) {
+        dock.removeAttribute("data-dsh-queue-all-internal");
+      }
+    } else if (isInternalQueueText(dock.textContent)) {
+      pureInternalQueueActive = true;
+      if (dock.getAttribute("data-dsh-queue-all-internal") !== "1") {
+        dock.setAttribute("data-dsh-queue-all-internal", "1");
+      }
+    } else if (dock.hasAttribute("data-dsh-queue-all-internal")) {
+      dock.removeAttribute("data-dsh-queue-all-internal");
+    }
+  }
+  const placeholders = document.querySelectorAll("[data-composer-placeholder]");
+  for (const ph of placeholders) {
+    const txt = String(ph.textContent || "");
+    const shouldMask = pureInternalQueueActive && (txt.includes("插话") || txt.includes("排队"));
+    if (shouldMask) {
+      if (ph.getAttribute("data-dsh-mask-internal-queue") !== "1") {
+        ph.setAttribute("data-dsh-mask-internal-queue", "1");
+      }
+      if (ph.getAttribute("data-dsh-fallback-placeholder") !== DEFAULT_CLEAN_COMPOSER_PLACEHOLDER) {
+        ph.setAttribute("data-dsh-fallback-placeholder", DEFAULT_CLEAN_COMPOSER_PLACEHOLDER);
+      }
+    } else {
+      if (ph.hasAttribute("data-dsh-mask-internal-queue")) {
+        ph.removeAttribute("data-dsh-mask-internal-queue");
+      }
+      if (ph.hasAttribute("data-dsh-fallback-placeholder")) {
+        ph.removeAttribute("data-dsh-fallback-placeholder");
+      }
+    }
+  }
+}
 function installWorkspaceSubtitleScrubber() {
   if (typeof document === "undefined" || window.__dshWsSubScrubberInstalled) return;
   window.__dshWsSubScrubberInstalled = true;
   let rafId = 0;
   const scrub = () => {
     rafId = 0;
+    scrubInternalQueueDock();
     const scopes = document.querySelectorAll(
       'aside, nav, [role="dialog"]:not(.q-drawer):not(.q-modal), [role="listbox"]:not(.q-pop)'
     );
@@ -5763,7 +5851,7 @@ function installViewportScrollClamp() {
   };
   window.addEventListener("scroll", clamp, { passive: true, capture: true });
 }
-var HOST_CLEANUP_VER = "11";
+var HOST_CLEANUP_VER = "12";
 function ensureHostCleanupStyles() {
   if (typeof document === "undefined") return;
   installWorkspaceSubtitleScrubber();

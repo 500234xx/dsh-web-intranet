@@ -52,6 +52,13 @@ The platform SHALL assign `.xlsx/.csv/.tsv/.docx/.univer` exclusively to `dsh-un
 - **WHEN** a `platform-admin` views a `.docx` or `.xlsx` artifact in cross-user trajectory inspection mode
 - **THEN** Univer enforces `readOnly=true` and `front-proxy` blocks all mutating API calls with HTTP `403`
 
+### Requirement: Compact Conversation File Cards and Auto-Opened Right Split-Screen Canvas
+In chat turns, `dsh-univer-office` SHALL suppress floating top-right PIP windows and inline spreadsheet iframes by default, rendering a compact clickable file artifact card in the chat stream and opening the document (showing active worktree compare/merge views when `draft` or `ready`, or direct trunk editing otherwise) in the right split-screen sidebar automatically on live running turns and on card click.
+
+#### Scenario: Agent creates or edits a spreadsheet during a live conversation turn
+- **WHEN** an agent creates or modifies a Univer spreadsheet or document during an active turn
+- **THEN** no floating top-right PIP window appears, the chat stream renders a compact 1-line file card, and the right split-screen canvas opens automatically displaying the full-width worktree review/merge or editable view
+
 ### Requirement: Univer Acceleration, Buffer APIs, and High-DPI Layout Cards
 The platform SHALL accelerate Univer via background Gateway pre-warming, warm import workers, `.gz` strong caching, and SHA-256 buffer snapshots, SHALL support unhydrated `sessionId` fallback, `/univer-api/workspace-open`, `/univer-api/buffer-{open,state,export,close}` (with `sheet`/`range`), and `/univer-api/buffer-{pages,page-image}`, and SHALL render `.ofd`, `.pdf`, `.pptx`, and legacy Office as zoomable per-page PNG layout cards.
 
