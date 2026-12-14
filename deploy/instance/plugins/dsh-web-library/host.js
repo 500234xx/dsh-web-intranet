@@ -20,6 +20,7 @@ export const inject = {
   webServer: { required: false },
   agents: { required: false },
   agentPresets: { required: false },
+  fs: { required: false },
 }
 
 const { readHostHubToken } = await import(
@@ -4198,7 +4199,13 @@ doc.save(sys.argv[1])
     }
   }
 
-  if (ctx.fs) {
+  let hasDirectFs = false
+  try {
+    hasDirectFs = Boolean(ctx.fs)
+  } catch {
+    hasDirectFs = false
+  }
+  if (hasDirectFs) {
     wrapFsDeleteToWorkspaceTrash(ctx.fs)
   } else if (typeof ctx.inject === 'function') {
     ctx.inject(['fs'], (scope) => {

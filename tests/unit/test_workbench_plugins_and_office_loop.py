@@ -4255,6 +4255,59 @@ console.log(JSON.stringify({{ r1: r1 || null, r2: r2 || null, r3, r4, r5 }}));
     assert res["r5"]["status"] == 403, f"Cross-site sec-fetch-site must stay blocked: {res['r5']}"
 
 
+def test_library_host_declares_cordis_inject_under_strict_ctx_proxy(tmp_path):
+    """回归保护：dsh-web-library/host.js 在 Cordis 严格依赖注入 Proxy 下激活不得访问未声明 inject 属性。"""
+    host_js = (REPO_ROOT / "deploy/instance/plugins/dsh-web-library/host.js").resolve().as_uri()
+    ws_dir = tmp_path / "ws"
+    dsh_dir = tmp_path / "dsh"
+    ws_dir.mkdir()
+    dsh_dir.mkdir()
+    proc = subprocess.run(
+        [
+            "node",
+            "--input-type=module",
+            "-e",
+            f"""
+process.env.DSH_WORKSPACE_ROOT = {json.dumps(str(ws_dir))};
+process.env.DSH_HOME = {json.dumps(str(dsh_dir))};
+const mod = await import({json.dumps(host_js)});
+const declared = new Set([
+  ...Object.keys(mod.inject || {{}}),
+  'effect', 'inject', 'on', 'dispose',
+]);
+const routes = [];
+let wrappedDelete = false;
+const cleanups = [];
+const rawCtx = {{
+  connection: {{ fetch: {{ register: (spec) => {{ routes.push(spec.path || spec); return () => {{}}; }} }} }},
+  fs: {{ deleteFile: async () => {{}} }},
+  effect: (fn) => {{ const c = fn(); if (typeof c === 'function') cleanups.push(c); return () => {{}}; }},
+  inject: () => {{}},
+}};
+const strictCtx = new Proxy(rawCtx, {{
+  get(target, prop, receiver) {{
+    if (typeof prop === 'string' && !declared.has(prop)) {{
+      throw new Error(`cannot get property "${{prop}}" without inject`);
+    }}
+    return Reflect.get(target, prop, receiver);
+  }},
+}});
+mod.apply(strictCtx);
+wrappedDelete = Boolean(rawCtx.fs.__dshWorkspaceTrashWrapped);
+console.log(JSON.stringify({{ injectKeys: Object.keys(mod.inject || {{}}), routeCount: routes.length, wrappedDelete }}));
+""",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    out = json.loads(proc.stdout.strip().splitlines()[-1])
+    assert "fs" in out["injectKeys"], f"fs must be declared in export const inject: {out}"
+    assert out["wrappedDelete"] is True
+    assert out["routeCount"] >= 20
+
+
+
 
 
 

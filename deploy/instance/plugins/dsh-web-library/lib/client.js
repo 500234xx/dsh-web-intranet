@@ -6342,21 +6342,6 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
     window.addEventListener("dsh:library-files-changed", onChanged);
     return () => window.removeEventListener("dsh:library-files-changed", onChanged);
   }, [loadTree]);
-  const handleOpenDocToolbox = (0, import_react12.useCallback)(
-    (fileRow = null, initialTab = "") => {
-      if (typeof window !== "undefined" && typeof window.__dshOpenDocToolboxModal === "function") {
-        window.__dshOpenDocToolboxModal({
-          initialFile: fileRow || null,
-          initialTab,
-          defaultTargetDir: selectedFolder || "",
-          onCompleted: () => void loadTree(true, true),
-          onOpenFile: (outRow) => openInPageDrawer(outRow, { readOnly: false }),
-          onCiteFile: handleCiteFile
-        });
-      }
-    },
-    [selectedFolder, loadTree, openInPageDrawer, handleCiteFile]
-  );
   (0, import_react12.useEffect)(() => {
     return () => {
       if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
@@ -6638,6 +6623,21 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
       if (toast) toast(`已将《${displayName}》挂载至当前对话引用条带`);
     },
     [layout, toast]
+  );
+  const handleOpenDocToolbox = (0, import_react12.useCallback)(
+    (fileRow = null, initialTab = "") => {
+      if (typeof window !== "undefined" && typeof window.__dshOpenDocToolboxModal === "function") {
+        window.__dshOpenDocToolboxModal({
+          initialFile: fileRow || null,
+          initialTab,
+          defaultTargetDir: selectedFolder || "",
+          onCompleted: () => void loadTree(true, true),
+          onOpenFile: (outRow) => openInPageDrawer(outRow, { readOnly: false }),
+          onCiteFile: handleCiteFile
+        });
+      }
+    },
+    [selectedFolder, loadTree, openInPageDrawer, handleCiteFile]
   );
   const handleDraftWithFile = (0, import_react12.useCallback)(
     (fileRow) => {

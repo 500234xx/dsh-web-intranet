@@ -1012,8 +1012,9 @@ function HelpTip({ text, children, label = "查看说明", className = "", testI
     ) }) : null
   ] });
 }
-function Segmented({ items = [], value, onChange, className = "", testId }) {
-  return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: `q-seg ${className}`.trim(), role: "group", "data-testid": testId, children: items.map((it) => {
+function Segmented({ items, options, value, onChange, className = "", testId }) {
+  const resolvedItems = Array.isArray(items) ? items : Array.isArray(options) ? options : [];
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: `q-seg ${className}`.trim(), role: "group", "data-testid": testId, children: resolvedItems.map((it) => {
     const active = String(it.value) === String(value);
     return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
       "button",

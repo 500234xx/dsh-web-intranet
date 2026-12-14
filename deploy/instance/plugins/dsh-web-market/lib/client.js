@@ -2134,8 +2134,9 @@ function Tabs({ items = [], value, onChange, size = "md", className = "", testId
     );
   }) });
 }
-function Segmented({ items = [], value, onChange, className = "", testId }) {
-  return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: `q-seg ${className}`.trim(), role: "group", "data-testid": testId, children: items.map((it) => {
+function Segmented({ items, options, value, onChange, className = "", testId }) {
+  const resolvedItems = Array.isArray(items) ? items : Array.isArray(options) ? options : [];
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: `q-seg ${className}`.trim(), role: "group", "data-testid": testId, children: resolvedItems.map((it) => {
     const active = String(it.value) === String(value);
     return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
       "button",
@@ -9832,12 +9833,22 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
   );
   const distinctSpeakers = (0, import_react10.useMemo)(() => {
     const seen = [];
-    for (const seg of rawSegments) {
-      const sp = String(seg?.speaker || "发言人 1").trim();
-      if (sp && !seen.includes(sp)) seen.push(sp);
+    if (rawSegments.length > 0) {
+      for (const seg of rawSegments) {
+        const sp = String(seg?.speaker || "发言人 1").trim();
+        if (sp && !seen.includes(sp)) seen.push(sp);
+      }
+      return seen;
+    }
+    for (const line of String(rawFullText || "").split(/\r?\n/)) {
+      const m = line.trim().match(/^([^：\n:]{1,16})[：:]\s*\S/);
+      if (m) {
+        const sp = m[1].trim();
+        if (sp && !seen.includes(sp)) seen.push(sp);
+      }
     }
     return seen;
-  }, [rawSegments]);
+  }, [rawSegments, rawFullText]);
   const renamedSegments = (0, import_react10.useMemo)(
     () => rawSegments.map((seg) => {
       const orig = String(seg?.speaker || "发言人 1").trim();
@@ -10717,7 +10728,9 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                       {
                         size: "sm",
                         variant: "secondary",
-                        onClick: () => setRawFullText("主持人：请各部门汇报重点工作推进情况。\n"),
+                        onClick: () => setRawFullText(
+                          "发言人 1：请各部门汇报重点工作推进情况。\n发言人 2：目前各项任务均按计划节点推进。\n"
+                        ),
                         children: "直接录入文字速记"
                       }
                     ) : null
@@ -10773,7 +10786,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                           setTemplateId(val);
                           if (folderRelPath) void persistCurrentMeeting({ templateId: val });
                         },
-                        options: TEMPLATE_OPTIONS,
+                        items: TEMPLATE_OPTIONS,
                         testId: "meeting-wb-template-seg"
                       }
                     )
@@ -11093,10 +11106,10 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                         icon: "message",
                         onClick: () => void handleBringToChat(),
                         "data-testid": "meeting-wb-bring-chat-btn",
-                        children: "带入对话追问"
+                        children: "带入对话"
                       }
                     ),
-                    /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8 }, children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
                       /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                         Button,
                         {
@@ -11107,7 +11120,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                           disabled: inspectReadOnly || Boolean(exportingFmt),
                           "data-testid": "meeting-wb-export-xlsx-btn",
                           onClick: () => void handleExportDeliverables("xlsx"),
-                          children: "导出待办台账 (.xlsx)"
+                          children: "导出待办 (.xlsx)"
                         }
                       ),
                       /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
@@ -11120,7 +11133,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                           disabled: inspectReadOnly || Boolean(exportingFmt),
                           "data-testid": "meeting-wb-export-docx-btn",
                           onClick: () => void handleExportDeliverables("both"),
-                          children: "导出纪要与待办 (.docx + .xlsx)"
+                          children: "导出 Word 纪要"
                         }
                       )
                     ] })
@@ -12564,7 +12577,7 @@ function ConnectorForm({
         {
           value: mode,
           onChange: onModeChange,
-          options: [
+          items: [
             { value: "remote_mcp", label: "标准远程 MCP" },
             { value: "http_compile", label: "HTTP 接口转 MCP" }
           ],

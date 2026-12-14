@@ -144,7 +144,7 @@ export function ConnectorForm({
           <Segmented
             value={mode}
             onChange={onModeChange}
-            options={[
+            items={[
               { value: 'remote_mcp', label: '标准远程 MCP' },
               { value: 'http_compile', label: 'HTTP 接口转 MCP' },
             ]}

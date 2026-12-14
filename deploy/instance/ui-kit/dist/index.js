@@ -2013,8 +2013,9 @@ function Tabs({ items = [], value, onChange, size = "md", className = "", testId
     );
   }) });
 }
-function Segmented({ items = [], value, onChange, className = "", testId }) {
-  return /* @__PURE__ */ jsx("div", { className: `q-seg ${className}`.trim(), role: "group", "data-testid": testId, children: items.map((it) => {
+function Segmented({ items, options, value, onChange, className = "", testId }) {
+  const resolvedItems = Array.isArray(items) ? items : Array.isArray(options) ? options : [];
+  return /* @__PURE__ */ jsx("div", { className: `q-seg ${className}`.trim(), role: "group", "data-testid": testId, children: resolvedItems.map((it) => {
     const active = String(it.value) === String(value);
     return /* @__PURE__ */ jsxs(
       "button",

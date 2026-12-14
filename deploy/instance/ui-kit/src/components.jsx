@@ -690,10 +690,11 @@ export function Tabs({ items = [], value, onChange, size = 'md', className = '',
   );
 }
 
-export function Segmented({ items = [], value, onChange, className = '', testId }) {
+export function Segmented({ items, options, value, onChange, className = '', testId }) {
+  const resolvedItems = Array.isArray(items) ? items : Array.isArray(options) ? options : [];
   return (
     <div className={`q-seg ${className}`.trim()} role="group" data-testid={testId}>
-      {items.map((it) => {
+      {resolvedItems.map((it) => {
         const active = String(it.value) === String(value);
         return (
           <button

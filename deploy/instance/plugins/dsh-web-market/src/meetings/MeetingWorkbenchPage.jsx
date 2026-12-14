@@ -314,12 +314,22 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
 
   const distinctSpeakers = useMemo(() => {
     const seen = [];
-    for (const seg of rawSegments) {
-      const sp = String(seg?.speaker || '发言人 1').trim();
-      if (sp && !seen.includes(sp)) seen.push(sp);
+    if (rawSegments.length > 0) {
+      for (const seg of rawSegments) {
+        const sp = String(seg?.speaker || '发言人 1').trim();
+        if (sp && !seen.includes(sp)) seen.push(sp);
+      }
+      return seen;
+    }
+    for (const line of String(rawFullText || '').split(/\r?\n/)) {
+      const m = line.trim().match(/^([^：\n:]{1,16})[：:]\s*\S/);
+      if (m) {
+        const sp = m[1].trim();
+        if (sp && !seen.includes(sp)) seen.push(sp);
+      }
     }
     return seen;
-  }, [rawSegments]);
+  }, [rawSegments, rawFullText]);
 
   const renamedSegments = useMemo(
     () =>
@@ -1250,7 +1260,11 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                   <Button
                     size="sm"
                     variant="secondary"
-                    onClick={() => setRawFullText('主持人：请各部门汇报重点工作推进情况。\n')}
+                    onClick={() =>
+                      setRawFullText(
+                        '发言人 1：请各部门汇报重点工作推进情况。\n发言人 2：目前各项任务均按计划节点推进。\n',
+                      )
+                    }
                   >
                     直接录入文字速记
                   </Button>
@@ -1301,7 +1315,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
               setTemplateId(val);
               if (folderRelPath) void persistCurrentMeeting({ templateId: val });
             }}
-            options={TEMPLATE_OPTIONS}
+            items={TEMPLATE_OPTIONS}
             testId="meeting-wb-template-seg"
           />
         </div>
@@ -1649,9 +1663,9 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
             onClick={() => void handleBringToChat()}
             data-testid="meeting-wb-bring-chat-btn"
           >
-            带入对话追问
+            带入对话
           </Button>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <Button
               size="sm"
               variant="secondary"
@@ -1661,7 +1675,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
               data-testid="meeting-wb-export-xlsx-btn"
               onClick={() => void handleExportDeliverables('xlsx')}
             >
-              导出待办台账 (.xlsx)
+              导出待办 (.xlsx)
             </Button>
             <Button
               size="sm"
@@ -1672,7 +1686,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
               data-testid="meeting-wb-export-docx-btn"
               onClick={() => void handleExportDeliverables('both')}
             >
-              导出纪要与待办 (.docx + .xlsx)
+              导出 Word 纪要
             </Button>
           </div>
         </div>
