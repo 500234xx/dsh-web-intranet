@@ -480,6 +480,7 @@ const __obFsp = require("node:fs/promises");
 const __obPath = require("node:path");
 const __obCrypto = require("node:crypto");
 const __obOs = require("node:os");
+const __obChildProcess = require("node:child_process");
 const __OB_EXTS = new Set([".xlsx", ".csv", ".tsv", ".docx", ".pptx"]);
 const __OB_BRIDGE_SCHEMA_VER = 2;
 const __obImportLocks = new Map();
@@ -903,7 +904,7 @@ async function __obBufferOpen(service, rawBuf, rawName, editable, sheetHint, ran
     throw new UniverError("Office 文稿字节头校验未通过（非有效 OOXML 包）", "INVALID_REQUEST");
   }
   await __obPruneBuffers();
-  const contentHash = __obCrypto.createHash("sha256").update(ext + "\0").update(rawBuf).digest("hex").slice(0, 32);
+  const contentHash = __obCrypto.createHash("sha256").update("v2:" + ext + "\0").update(rawBuf).digest("hex").slice(0, 32);
   const cachedUniverPath = __obPath.join(__OB_IMPORT_CACHE_ROOT, `${contentHash}.univer`);
   const cachedMetaPath = __obPath.join(__OB_IMPORT_CACHE_ROOT, `${contentHash}.json`);
   const bufferId = __obCrypto.randomBytes(12).toString("hex");
@@ -928,6 +929,8 @@ async function __obBufferOpen(service, rawBuf, rawName, editable, sheetHint, ran
           await __obFsp.utimes(cachedMetaPath, nowSec, nowSec).catch(() => {});
         } else {
           await __obFsp.rm(shadowPath, { force: true }).catch(() => {});
+          await __obFsp.rm(cachedUniverPath, { force: true }).catch(() => {});
+          await __obFsp.rm(cachedMetaPath, { force: true }).catch(() => {});
         }
       }
     }
@@ -958,16 +961,23 @@ async function __obBufferOpen(service, rawBuf, rawName, editable, sheetHint, ran
       try {
         await __obFsp.mkdir(__OB_IMPORT_CACHE_ROOT, { recursive: true, mode: 0o700 });
         const tmpUniver = `${cachedUniverPath}.tmp.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 7)}`;
-        await __obFsp.copyFile(shadowPath, tmpUniver);
-        await __obFsp.rename(tmpUniver, cachedUniverPath);
-        await __obWriteJsonAtomic(cachedMetaPath, {
-          contentHash,
-          ext,
-          unitId: unit.unitId,
-          headRev: unit.headRev,
-          cachedAt: Date.now(),
-        });
-      } catch {}
+        try {
+          await __obMaterializeUniverFile(shadowPath, tmpUniver);
+          await __obFsp.rename(tmpUniver, cachedUniverPath);
+          await __obWriteJsonAtomic(cachedMetaPath, {
+            contentHash,
+            ext,
+            unitId: unit.unitId,
+            headRev: unit.headRev,
+            cachedAt: Date.now(),
+          });
+        } catch (cacheErr) {
+          await __obFsp.rm(tmpUniver, { force: true }).catch(() => {});
+          throw cacheErr;
+        }
+      } catch (matErr) {
+        console.warn("[office-buffer] univer cache materialization skipped:", matErr && matErr.message ? matErr.message : matErr);
+      }
     }
     const allowEdit = Boolean(editable);
     const entry = {
@@ -1003,6 +1013,58 @@ async function __obBufferOpen(service, rawBuf, rawName, editable, sheetHint, ran
     __obBufferShadowIndex.delete(shadowPath);
     await __obFsp.rm(dir, { recursive: true, force: true }).catch(() => {});
     throw err;
+  }
+}
+async function __obMaterializeUniverFile(srcPath, destTmpPath) {
+  const fd = await __obFsp.open(srcPath, "r");
+  const hdr = Buffer.alloc(16);
+  let bytesRead = 0;
+  try {
+    const r = await fd.read(hdr, 0, 16, 0);
+    bytesRead = r.bytesRead;
+  } finally {
+    await fd.close();
+  }
+  const isSqlite = bytesRead === 16 && hdr.toString("utf8", 0, 15) === "SQLite format 3";
+  if (!isSqlite) {
+    await __obFsp.copyFile(srcPath, destTmpPath);
+    return;
+  }
+  await __obFsp.rm(destTmpPath, { force: true }).catch(() => {});
+  let materialized = false;
+  try {
+    const sqliteMod = require("node:sqlite");
+    if (sqliteMod && typeof sqliteMod.DatabaseSync === "function") {
+      const db = new sqliteMod.DatabaseSync(srcPath);
+      try {
+        const escaped = String(destTmpPath).replace(/'/g, "''");
+        db.exec(`VACUUM INTO '${escaped}'`);
+        materialized = __obFs.existsSync(destTmpPath) && __obFs.statSync(destTmpPath).size > 0;
+      } finally {
+        db.close();
+      }
+    }
+  } catch {}
+  if (!materialized) {
+    const vacuumTimeoutMs = Math.max(1000, Number(process.env.DSH_UNIVER_VACUUM_TIMEOUT_MS) || 15000);
+    await __obFsp.rm(destTmpPath, { force: true }).catch(() => {});
+    await new Promise((resolve, reject) => {
+      __obChildProcess.execFile(
+        "python3",
+        [
+          "-c",
+          "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute('VACUUM INTO ?', (sys.argv[2],)); c.close()",
+          srcPath,
+          destTmpPath,
+        ],
+        { timeout: vacuumTimeoutMs },
+        (err) => (err ? reject(err) : resolve(null))
+      );
+    });
+    materialized = __obFs.existsSync(destTmpPath) && __obFs.statSync(destTmpPath).size > 0;
+  }
+  if (!materialized) {
+    throw new Error("未能完整快照固化 .univer SQLite 缓冲库");
   }
 }
 async function __obBufferPages(rawBuf, rawName) {

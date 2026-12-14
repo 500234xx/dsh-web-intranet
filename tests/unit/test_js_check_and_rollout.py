@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import importlib.util
 import shutil
+import sqlite3
 import subprocess
 from pathlib import Path
 
@@ -115,3 +117,90 @@ def test_dshctl_rollout_help_and_options_contract():
         check=False,
     )
     assert bad.returncode == 2
+
+
+def test_univer_buffer_open_materializes_sqlite_wal_into_standalone_cache(tmp_path: Path):
+    """回归验证：.univer 在 WAL 模式下（sheet_blocks 尚在 -wal 未 checkpoint 且连接仍由网关持有时），
+    __obMaterializeUniverFile 必须通过 VACUUM INTO 生成完整独立单文件缓存，杜绝二次打开抛出 Missing sheet block。"""
+    node_bin = shutil.which("node")
+    assert node_bin, "测试环境需安装 node"
+
+    cb_path = REPO_ROOT / "deploy" / "instance" / "community-bundles.py"
+    spec = importlib.util.spec_from_file_location("community_bundles_wal_test", cb_path)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    snippet: str = mod._UNIVER_OFFICE_HOST_BRIDGE_SNIPPET
+    assert '"v2:" + ext + "\\0"' in snippet
+    assert "__obMaterializeUniverFile(shadowPath, tmpUniver)" in snippet
+
+    start_idx = snippet.index("async function __obMaterializeUniverFile(")
+    brace_depth = 0
+    end_idx = start_idx
+    opened = False
+    for idx in range(start_idx, len(snippet)):
+        ch = snippet[idx]
+        if ch == "{":
+            brace_depth += 1
+            opened = True
+        elif ch == "}":
+            brace_depth -= 1
+            if opened and brace_depth == 0:
+                end_idx = idx + 1
+                break
+    fn_source = snippet[start_idx:end_idx]
+
+    shadow_db = tmp_path / "buffer.univer"
+    conn = sqlite3.connect(str(shadow_db))
+    try:
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA wal_autocheckpoint=0;")
+        conn.execute("CREATE TABLE units (unit_id TEXT PRIMARY KEY, head_rev INTEGER);")
+        conn.execute("INSERT INTO units VALUES ('uni1', 1);")
+        conn.commit()
+        conn.execute("PRAGMA wal_checkpoint(FULL);")
+
+        # 模拟 Univer Gateway 合并 worktree 后连接未关闭、sheet_blocks 仅驻留于 -wal 文件的真实状态
+        conn.execute("CREATE TABLE sheet_blocks (unit_id TEXT, block_id TEXT, payload TEXT);")
+        conn.execute("INSERT INTO sheet_blocks VALUES ('uni1', 'blk-0', '完整单元格数据块');")
+        conn.commit()
+        wal_file = Path(f"{shadow_db}-wal")
+        assert wal_file.is_file() and wal_file.stat().st_size > 0
+
+        cached_db = tmp_path / "cached.univer"
+        driver = tmp_path / "run-materialize.cjs"
+        driver.write_text(
+            'const __obFs = require("node:fs");\n'
+            'const __obFsp = require("node:fs/promises");\n'
+            'const __obChildProcess = require("node:child_process");\n'
+            f"{fn_source}\n"
+            "__obMaterializeUniverFile(process.argv[2], process.argv[3]).catch((e) => {\n"
+            "  console.error(e);\n"
+            "  process.exit(1);\n"
+            "});\n",
+            encoding="utf-8",
+        )
+        run_res = subprocess.run(
+            [node_bin, "--no-warnings", str(driver), str(shadow_db), str(cached_db)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert run_res.returncode == 0, run_res.stderr
+        assert cached_db.is_file() and cached_db.stat().st_size > 0
+    finally:
+        conn.close()
+
+    # 仅复制单文件 cached.univer（无 -wal 伴生文件）到新缓冲目录，验证 sheet_blocks 100% 完整可读
+    reopened_db = tmp_path / "reopened" / "buffer.univer"
+    reopened_db.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(cached_db, reopened_db)
+    check_conn = sqlite3.connect(str(reopened_db))
+    try:
+        rows = check_conn.execute(
+            "SELECT unit_id, block_id, payload FROM sheet_blocks WHERE unit_id = 'uni1'"
+        ).fetchall()
+        assert rows == [("uni1", "blk-0", "完整单元格数据块")]
+    finally:
+        check_conn.close()
+
