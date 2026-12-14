@@ -105,15 +105,16 @@ python .agents/skills/dsh-chain-governance/scripts/audit_chains.py
 # 2. 文档、清单与七大链路一致性严格门禁（R1 ~ R7）
 python tools/repo-check.py --strict
 
-# 3. 青衡 2.0 UI 静态合规扫描（禁 Emoji、禁裸色值、禁废弃标记）
+# 3. 青衡 2.0 UI 静态合规扫描 + JS/JSX 语义与 14 个 Cordis 宿主严格挂载门禁
 node tools/ui-lint.mjs deploy/platform/app/ops_ui
 node tools/ui-lint.mjs deploy/hub/templates
+node tools/js-check.mjs --strict
 
 # 4. 若修改了 help_kb.py / manual.md / scenario-onboarding.md，同步重建 .docx
 python tools/build_platform_manual.py
 python tools/build_platform_quickstart.py
 python tools/build_scenario_onboarding.py
 
-# 5. 仓内日常统一快检门禁（Ruff + 单测）
-python tools/verify.py fast
+# 5. 仓内日常统一严格快检门禁（含 ruff + ui-lint + js-check + repo-check + 单测；发版走 cd deploy && ./dshctl.sh rollout）
+python tools/verify.py fast --strict
 ```

@@ -5821,6 +5821,7 @@ function focusComposerEditor() {
   const ce = document.querySelector('[data-composer-seat] [contenteditable="true"]') || document.querySelector('[data-composer-card] [contenteditable="true"]');
   if (ce && typeof ce.focus === "function") ce.focus();
 }
+var useFallbackInput = (selector) => selector({ draft: "", phase: "plain" });
 function EquipmentBarInner({
   sessionId,
   inputActions,
@@ -5834,8 +5835,9 @@ function EquipmentBarInner({
   const sessionKey = sessionId || "draft";
   const [equip, setEquip] = (0, import_react6.useState)(() => getSessionEquipment(sessionKey));
   const [activePresetId, setActivePresetId] = (0, import_react6.useState)(() => readActivePresetId(sessions, sessionId));
-  const inputDraft = typeof useInput === "function" ? useInput((s) => s && typeof s.draft === "string" ? s.draft : "") : "";
-  const inputPhase = typeof useInput === "function" ? useInput((s) => s && s.phase ? s.phase : "plain") : "plain";
+  const useInputHook = typeof useInput === "function" ? useInput : useFallbackInput;
+  const inputDraft = useInputHook((s) => s && typeof s.draft === "string" ? s.draft : "");
+  const inputPhase = useInputHook((s) => s && s.phase ? s.phase : "plain");
   const inputSnapshotRef = (0, import_react6.useRef)({ draft: inputDraft, phase: inputPhase });
   inputSnapshotRef.current = { draft: inputDraft, phase: inputPhase };
   const [modelMode, setModelMode] = (0, import_react6.useState)(() => getCurrentModelMode());
@@ -10397,6 +10399,7 @@ function selectEncodedTurnState(snapshot, turnLoc) {
   const assistantText = assistantParts.join("\n").slice(0, 1800);
   return `1|1|${userText}\0${assistantText}`;
 }
+var useFallbackTurnChat = () => "0|0||";
 var TurnFollowUps = (0, import_react10.memo)(function TurnFollowUps2({
   turn,
   seq,
@@ -10406,7 +10409,8 @@ var TurnFollowUps = (0, import_react10.memo)(function TurnFollowUps2({
 }) {
   const { presets } = useRuntimeRoster();
   const markerRef = (0, import_react10.useRef)(null);
-  const encoded = typeof useChat === "function" ? useChat((snapshot) => selectEncodedTurnState(snapshot, turn)) : "0|0||";
+  const useChatHook = typeof useChat === "function" ? useChat : useFallbackTurnChat;
+  const encoded = useChatHook((snapshot) => selectEncodedTurnState(snapshot, turn));
   const parsed = (0, import_react10.useMemo)(() => {
     const firstSep = encoded.indexOf("|");
     const secondSep = encoded.indexOf("|", firstSep + 1);
@@ -11377,8 +11381,10 @@ function isSessionCurrentlyOpen(ctx, sessionId) {
   }
   return false;
 }
+var useFallbackMenuOpenState = () => null;
 function SessionMenuDeleteItem({ sessionId, displayTitle, useMenuOpenState }) {
-  const menuState = typeof useMenuOpenState === "function" ? useMenuOpenState() : null;
+  const useMenuOpenHook = typeof useMenuOpenState === "function" ? useMenuOpenState : useFallbackMenuOpenState;
+  const menuState = useMenuOpenHook();
   const setMenuOpen = Array.isArray(menuState) ? menuState[1] : null;
   if (!sessionId) return null;
   return /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(

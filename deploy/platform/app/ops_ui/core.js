@@ -337,7 +337,6 @@ const ACTION_MAP = {
   system_settings_update: '更新平台公告与全局参数',
   announcement_update: '更新平台品牌与公告设置',
   preflight_check: '执行扩展包离线兼容性预检',
-  instance_restart: '重启个人工作台',
   instance_reset_plugins: '重置工作台插件运行环境',
   session_delete: '删除对话会话',
   diagnostics_export: '导出平台脱敏运维诊断包',

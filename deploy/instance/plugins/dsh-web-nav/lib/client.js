@@ -3741,6 +3741,8 @@ function fallbackNavIcon(id) {
   return /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Icon, { name: "sliders", size: 16 });
 }
 var PLATFORM_SETTINGS_SECTION_IDS = /* @__PURE__ */ new Set(["general", "memory", "account"]);
+var useSafeModalLayer = P3 && typeof P3.useModalLayer === "function" ? P3.useModalLayer : () => {
+};
 function filterPlatformSettingsRows(rows) {
   if (!Array.isArray(rows)) return [];
   const filtered = rows.filter((r) => r && PLATFORM_SETTINGS_SECTION_IDS.has(r.id));
@@ -3752,9 +3754,7 @@ function SettingsPanel({ rows, renderSlot, activeId, onSelect, onClose, t }) {
   const active = activeRow ? activeRow.id : void 0;
   const titleId = (0, import_react13.useId)();
   const panelRef = (0, import_react13.useRef)(null);
-  if (P3 && P3.useModalLayer) {
-    P3.useModalLayer(panelRef, true, onClose);
-  }
+  useSafeModalLayer(panelRef, true, onClose);
   return (0, import_react_dom2.createPortal)(
     /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(QinghengRoot, { overlay: true, children: /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "dsh-st-overlay", role: "presentation", children: [
       /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: "dsh-st-mask", "aria-hidden": "true", onClick: onClose }),

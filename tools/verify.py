@@ -182,6 +182,24 @@ def _step_ui_lint(strict: bool) -> StepResult:
     return StepResult("ui-lint", "FAIL", elapsed, f"exit {proc.returncode}")
 
 
+def _step_js_check(strict: bool) -> StepResult:
+    t0 = time.monotonic()
+    node_bin = shutil.which("node")
+    if not node_bin:
+        status = "FAIL" if strict else "SKIP"
+        return StepResult("js-check", status, time.monotonic() - t0, "node not installed")
+    cmd = [node_bin, "--no-warnings", "tools/js-check.mjs"]
+    if strict:
+        cmd.append("--strict")
+    proc = _run_cmd(cmd, timeout=60)
+    elapsed = time.monotonic() - t0
+    if proc.returncode == 0:
+        detail = _last_nonempty_line(proc.stdout) or "clean"
+        return StepResult("js-check", "PASS", elapsed, detail)
+    print(_tail_output(proc, max_lines=45))
+    return StepResult("js-check", "FAIL", elapsed, f"exit {proc.returncode}")
+
+
 def _step_ui_build_freshness(strict: bool) -> StepResult:
     t0 = time.monotonic()
     node_bin = shutil.which("node")
@@ -217,7 +235,8 @@ def _step_repo_check(strict: bool) -> StepResult:
     if not script.is_file():
         status = "FAIL" if strict else "SKIP"
         return StepResult("repo-check", status, time.monotonic() - t0, "tools/repo-check.py not present")
-    proc = _run_cmd([sys.executable, str(script)])
+    cmd = [sys.executable, str(script), *(["--strict"] if strict else [])]
+    proc = _run_cmd(cmd)
     elapsed = time.monotonic() - t0
     if proc.returncode == 0:
         detail = _last_nonempty_line(proc.stdout) or "0 errors"
@@ -318,6 +337,7 @@ def run_fast(strict: bool, only: set[str] | None = None) -> int:
     steps = [
         ("ruff", _step_ruff),
         ("ui-lint", _step_ui_lint),
+        ("js-check", _step_js_check),
         ("ui-build-freshness", _step_ui_build_freshness),
         ("repo-check", _step_repo_check),
         ("shell-syntax", _step_shell_syntax),
@@ -667,7 +687,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--only",
         default="",
-        help="Comma-separated subset of fast steps (ruff,ui-lint,ui-build-freshness,repo-check,shell-syntax,compose-config,unit-tests)",
+        help="Comma-separated subset of fast steps (ruff,ui-lint,js-check,ui-build-freshness,repo-check,shell-syntax,compose-config,unit-tests)",
     )
     parser.add_argument(
         "--db-url",

@@ -780,6 +780,19 @@ def _git_last_commit_ts(root: Path, rel_path: str) -> int | None:
     return int(raw) if raw.isdigit() else None
 
 
+def _git_is_dirty(root: Path, rel_path: str) -> bool:
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(root), "status", "--porcelain", "--", rel_path],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except FileNotFoundError:
+        return False
+    return proc.returncode == 0 and bool(proc.stdout.strip())
+
+
 def check_r6_docx_freshness(root: Path) -> list[str]:
     warnings: list[str] = []
     for md_rel, docx_rel, rebuild_cmd in DOCX_PAIRS:
@@ -790,6 +803,18 @@ def check_r6_docx_freshness(root: Path) -> list[str]:
             continue
         if not docx_path.is_file():
             warnings.append(f"{docx_rel}: 配套 .docx 缺失，请运行 `{rebuild_cmd}` 生成")
+            continue
+
+        md_dirty = _git_is_dirty(root, md_rel)
+        docx_dirty = _git_is_dirty(root, docx_rel)
+        docx_newer_on_disk = docx_path.stat().st_mtime + 1.0 >= md_path.stat().st_mtime
+
+        if md_dirty and not (docx_dirty and docx_newer_on_disk):
+            warnings.append(
+                f"{md_rel} 已在工作区修改但 {docx_rel} 尚未同步更新，请提交前运行 `{rebuild_cmd}`"
+            )
+            continue
+        if docx_dirty and docx_newer_on_disk:
             continue
 
         md_ts = _git_last_commit_ts(root, md_rel)

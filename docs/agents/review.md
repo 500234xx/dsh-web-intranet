@@ -7,11 +7,14 @@
 - **常规 PR**：正文须按 `.github/pull_request_template.md` 注明 `Closes #<票>`（或维护者直派说明）及对应 OpenSpec 变更单路径（`openspec/changes/<name>/` 或归档路径）；缺需求来源列为「必须改」。
 - **文档与文案同步（必检）**：凡改动可见行为、概念术语、部署参数或架构接线，同一交付内必须经 OpenSpec 增量规格同步 `openspec/specs/`，并更新 `docs/specs/platform.md` 修订记录、`GLOSSARY.md`、`docs/architecture.md`、`docs/agents/customization.md`、`docs/deployment.md`、`docs/manual.md` 及界面提示文案，残留过期说法一律列为「必须改」。
 
-## 审查与验证方式
+## 审查与验证方式（开发完自动三步收尾硬门禁）
 
-- **统一快检门禁原输出（必附）**：每次交付与审查报告必须附带 `python tools/verify.py fast` 的**原始终端输出**（含 `ruff`、`ui-lint`、`repo-check.py`、`bash -n`、Compose 双校验与 `pytest tests/unit` 汇总行，0 FAILED）；严禁只口头宣称「测试通过」而不贴真实命令输出。
-- **未验证边界显式声明（必附）**：必须单独列出本次**尚未在真实环境实测的范围**（如真实 `ISC_SSO`、多物理机五子栈、真实 PostgreSQL 16 迁移、真实浏览器全链路等），严禁将单测或 `mock-isc` 混同为真环境通过。
-- **真实浏览器端到端走查（界面/交互改动硬门禁）**：用户或管理员可见的改动，必须启动真实应用栈，按每个角色的使用路径在真实浏览器中从入口操作到结果（含空值、错误、无权限、重启恢复等边界），核对前后端字段、按钮状态、弹窗提示与页面文案一致，并保留截图证据；受影响的 `tests/e2e` 用例须全绿。
+所有编码与交互任务在向维护者汇报完成前，无需用户手动提醒，必须按顺序自动跑完以下三步防线：
+
+- **第一步 · 统一机器硬门禁原输出（必跑必附）**：每次交付与审查报告必须附带 `python tools/verify.py fast --strict` 的**原始终端输出**（含 `ruff`、`ui-lint`、`js-check`［Oxlint `no-undef` / TDZ `no-use-before-define` / React Hooks 规则 + 14 个 Cordis 宿主插件严格 `ctx` Proxy `inject` 挂载冒烟］、`ui-build-freshness`、`repo-check.py`、`bash -n`、Compose 双校验与 `pytest tests/unit` 汇总行，0 FAILED）；严禁只口头宣称「测试通过」而不贴真实命令输出。
+- **第二步 · 独立只读子智能体双盲审查（`>=3` 文件或功能/重构改动自动触发）**：凡改动达 3 个文件及以上、新增功能或调整界面结构，主智能体在机器门禁通过后须自动调用 `code-review`（存在 OpenSpec 变更单时同步跑 `openspec-verify-change`），派发**零历史上下文的独立只读 Subagent** 对照需求规格与下方六维洁净度清单盲审 `git diff`，命中「必须改」当场修复重验。
+- **第三步 · 确定性滚动发版与动作级真实浏览器走查（界面/接口改动硬门禁）**：部署上线统一执行 `cd deploy && ./dshctl.sh rollout`（自动重编实例镜像、同步 Verdaccio 并经 Hub API 优雅回收旧镜像在线用户容器，杜绝新后端配旧用户容器）；随后必须派浏览器 Subagent 在真实应用栈上**实际点击触发核心新增/修改的增删改、导入导出与弹窗提交闭环**（严禁只打开首屏截图了事），确认浏览器控制台 `0 error`、网络请求 `0 4xx/5xx` 并保留截图证据；受影响的 `tests/e2e` 用例须全绿。
+- **未验证边界显式声明（必附）**：必须单独列出本次**尚未在真实环境实测的范围**（如真实 `ISC_SSO`、多物理机五子栈、真实内网外部算力节点等），严禁将单测或 `mock-isc` 混同为真环境通过。
 - **独立审查保持只读**：独立审查方不提交、不推送、不直接改代码。
 
 ## 六维代码与产品表面洁净度必检清单

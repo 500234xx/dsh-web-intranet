@@ -331,6 +331,9 @@ cd /path/to/dsh-web/deploy
 # 4. 每日凌晨 02:00 定时增量备份（保留最新 7 份）
 ./dshctl.sh backup-auto ./backups --keep 7
 
+# 4.5 代码/镜像更新后一键确定性滚动升级（重编实例镜像 + market-sync + 更新 core + 自动优雅回收旧镜像在线用户容器 + doctor 7 项巡检）
+./dshctl.sh rollout --prewarm user1,user2
+
 # 5. 按用途分包无损热升级（改哪更哪，内置防新密钥撞毁旧库护栏 + 升级前自动备份 .env 与逻辑表）：
 #    - 仅改控制面 (/ops、鉴权、网关) -> 在节点 1 解压 ROLE=core 轻量包，传 UPGRADE_FROM=/opt/dsh-web bash install.sh（自动承接旧 deploy/.env、deploy/tls 与 COMPOSE_PROFILES，升级前自动留底逻辑备份）
 #    - 仅改文档引擎 -> 在节点 2 解压 ROLE=doc 包，保留原 .env 跑 bash install.sh

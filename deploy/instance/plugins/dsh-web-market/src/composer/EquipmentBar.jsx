@@ -182,6 +182,8 @@ function focusComposerEditor() {
   if (ce && typeof ce.focus === 'function') ce.focus();
 }
 
+const useFallbackInput = (selector) => selector({ draft: '', phase: 'plain' });
+
 function EquipmentBarInner({
   sessionId,
   inputActions,
@@ -196,10 +198,9 @@ function EquipmentBarInner({
   const [equip, setEquip] = useState(() => getSessionEquipment(sessionKey));
   const [activePresetId, setActivePresetId] = useState(() => readActivePresetId(sessions, sessionId));
 
-  const inputDraft =
-    typeof useInput === 'function' ? useInput((s) => (s && typeof s.draft === 'string' ? s.draft : '')) : '';
-  const inputPhase =
-    typeof useInput === 'function' ? useInput((s) => (s && s.phase ? s.phase : 'plain')) : 'plain';
+  const useInputHook = typeof useInput === 'function' ? useInput : useFallbackInput;
+  const inputDraft = useInputHook((s) => (s && typeof s.draft === 'string' ? s.draft : ''));
+  const inputPhase = useInputHook((s) => (s && s.phase ? s.phase : 'plain'));
   const inputSnapshotRef = useRef({ draft: inputDraft, phase: inputPhase });
   inputSnapshotRef.current = { draft: inputDraft, phase: inputPhase };
 

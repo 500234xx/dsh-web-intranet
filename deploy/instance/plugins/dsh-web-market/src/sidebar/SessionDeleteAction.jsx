@@ -51,8 +51,12 @@ function isSessionCurrentlyOpen(ctx, sessionId) {
   return false;
 }
 
+const useFallbackMenuOpenState = () => null;
+
 function SessionMenuDeleteItem({ sessionId, displayTitle, useMenuOpenState }) {
-  const menuState = typeof useMenuOpenState === 'function' ? useMenuOpenState() : null;
+  const useMenuOpenHook =
+    typeof useMenuOpenState === 'function' ? useMenuOpenState : useFallbackMenuOpenState;
+  const menuState = useMenuOpenHook();
   const setMenuOpen = Array.isArray(menuState) ? menuState[1] : null;
   if (!sessionId) return null;
 

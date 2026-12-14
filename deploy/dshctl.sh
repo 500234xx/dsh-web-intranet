@@ -14,6 +14,7 @@ usage() {
   cat <<'EOF'
 用法:
   ./dshctl.sh <command> [target] [options...]
+  ./dshctl.sh rollout [--recycle-all|--keep-running] [--prewarm USER1,USER2] [--skip-worker] [--skip-core]
   ./dshctl.sh doctor
   ./dshctl.sh snapshot [--output FILE] [--format md|json] [--redact-ips] [--no-alerts]
   ./dshctl.sh backup-auto [backup_dir] [--keep N]
@@ -27,6 +28,7 @@ usage() {
   status       查看指定子栈（默认 all）容器运行与健康状态
   logs         查看指定子栈（默认 all）日志（可附 -f --tail=100 等 compose 参数）
   build        构建指定子栈（默认 all）容器镜像
+  rollout      一键滚动发版：重编实例镜像与 market-sync -> 更新 core 控制面 -> 自动优雅回收旧镜像在线用户容器 -> doctor 巡检
   doctor       7 项预检与运行期巡检（动态端口矩阵+K8s撞口 / 磁盘水位 / 内核 Landlock / TLS 证书 / 离线字体 / 主库 / 网关）
   snapshot     一键导出脱敏部署实况快照（零明文密钥、零员工隐私，合并宿主机与 /ops 运行态）
   backup-auto  免媒体膨胀自动轮转逻辑备份（默认输出 ./backups，保留最新 7 份）
@@ -680,6 +682,268 @@ sys.exit(1 if fail_count > 0 else 0)
 PY
 }
 
+run_rollout() {
+  local recycle_mode="stale"
+  local prewarm_users=""
+  local skip_worker=0
+  local skip_core=0
+  local skip_doctor=0
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      -h|--help)
+        cat <<'EOF'
+用法:
+  ./dshctl.sh rollout [options...]
+
+一键确定性滚动升级流程（彻底根除发版后在线用户仍停留旧镜像容器的隐患）:
+  1) 构建 worker 栈（instance-image 黄金 Profile 实例镜像 + market-sync 离线软件源同步）
+  2) 构建并滚动更新 core 核心控制面（platform / doc-service / hub / univer-collab / egress-proxy）并等待健康就绪
+  3) 经 Hub API 自动检测并优雅回收仍运行在旧实例镜像上的在线用户容器（保留全部个人数据卷零损失）
+  4) 可选按名单预热拉起高频账号热实例，并执行 7 项 doctor 运行期健康巡检
+
+选项:
+  --recycle-all          强制优雅回收全部在线用户容器（适用于插件目录或黄金配置变更但镜像 ID 未变的场景）
+  --keep-running         跳过在线用户容器回收（仅更新后台服务，不中断当前在线会话）
+  --prewarm USER1,USER2  回收完成后立即通过 Hub API 后台预热指定账号列表
+  --skip-worker          跳过 instance-image 构建与 market-sync（纯后端控制面快修时使用）
+  --skip-core            跳过 core 控制面更新（仅更新实例镜像与插件包时使用）
+  --skip-doctor          跳过末尾 doctor 7 项健康巡检
+EOF
+        return 0
+        ;;
+      --recycle-all)
+        recycle_mode="all"
+        shift
+        ;;
+      --keep-running)
+        recycle_mode="none"
+        shift
+        ;;
+      --prewarm)
+        if [[ $# -lt 2 ]]; then
+          echo "[dshctl] 错误: --prewarm 需要逗号分隔的账号列表（如 user1,user2）" >&2
+          return 2
+        fi
+        prewarm_users="$2"
+        shift 2
+        ;;
+      --prewarm=*)
+        prewarm_users="${1#--prewarm=}"
+        shift
+        ;;
+      --skip-worker)
+        skip_worker=1
+        shift
+        ;;
+      --skip-core)
+        skip_core=1
+        shift
+        ;;
+      --skip-doctor)
+        skip_doctor=1
+        shift
+        ;;
+      *)
+        echo "[dshctl] 错误: rollout 未知选项 '$1'（执行 ./dshctl.sh rollout --help 查看用法）" >&2
+        return 2
+        ;;
+    esac
+  done
+
+  local env_file
+  env_file="$(resolve_env_file "strict")"
+  ensure_networks
+
+  if [[ "${skip_worker}" -eq 0 ]]; then
+    echo "==> [rollout 1/4] 构建最新实例镜像并同步离线插件源 (worker)"
+    up_single_stack "worker" "${env_file}"
+  else
+    echo "==> [rollout 1/4] 已跳过 worker 实例镜像构建 (--skip-worker)"
+  fi
+
+  if [[ "${skip_core}" -eq 0 ]]; then
+    echo "==> [rollout 2/4] 滚动更新核心控制面并等待健康就绪 (core)"
+    up_single_stack "core" "${env_file}"
+  else
+    echo "==> [rollout 2/4] 已跳过 core 控制面更新 (--skip-core)"
+  fi
+
+  if [[ "${recycle_mode}" != "none" || -n "${prewarm_users}" ]]; then
+    echo "==> [rollout 3/4] 核对在线用户容器镜像一致性 (mode=${recycle_mode})"
+    local hub_ctr
+    hub_ctr="$(docker ps --filter "label=com.docker.compose.project=${PROJECT_NAME}" --filter "label=com.docker.compose.service=hub" --format '{{.Names}}' | head -n 1)"
+    if [[ -z "${hub_ctr}" ]]; then
+      echo "[dshctl] 错误: 未检测到运行中的 hub 容器，无法执行在线用户容器镜像核验与回收" >&2
+      return 1
+    else
+      local inst_image_tag
+      inst_image_tag="$(grep -E '^DSH_INSTANCE_IMAGE=' "${env_file}" 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d '"' | tr -d "'" || true)"
+      inst_image_tag="${inst_image_tag:-${DSH_INSTANCE_IMAGE:-dsh-web-instance:0.2.2-rc.2}}"
+      local control_img_id=""
+      control_img_id="$(docker image inspect "${inst_image_tag}" --format '{{.Id}}' 2>/dev/null || true)"
+
+      docker exec -i \
+        -e DSH_ROLLOUT_RECYCLE_MODE="${recycle_mode}" \
+        -e DSH_ROLLOUT_PREWARM="${prewarm_users}" \
+        -e DSH_ROLLOUT_CONTROL_IMG_ID="${control_img_id}" \
+        "${hub_ctr}" python3 - <<'PY'
+from __future__ import annotations
+
+import os
+import sys
+import time
+import urllib.parse
+import urllib.request
+import docker
+
+api_base = "http://127.0.0.1:8081/hub/api"
+token = (os.environ.get("DSH_PLATFORM_API_TOKEN") or "").strip()
+target_image_tag = (os.environ.get("DSH_INSTANCE_IMAGE") or "dsh-web-instance:0.2.2-rc.2").strip()
+control_img_id = (os.environ.get("DSH_ROLLOUT_CONTROL_IMG_ID") or "").strip()
+mode = (os.environ.get("DSH_ROLLOUT_RECYCLE_MODE") or "stale").strip()
+prewarm_raw = (os.environ.get("DSH_ROLLOUT_PREWARM") or "").strip()
+
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+errors: list[str] = []
+
+
+def hub_req(method: str, path: str, body: bytes | None = None) -> tuple[int, str]:
+    headers = {"Authorization": f"token {token}", "Accept": "application/json"}
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(api_base + path, data=body, method=method, headers=headers)
+    try:
+        with opener.open(req, timeout=30) as resp:
+            return int(getattr(resp, "status", 200)), resp.read().decode("utf-8", errors="replace")
+    except Exception as exc:
+        return int(getattr(exc, "code", -1)), str(exc)
+
+
+raw_hosts = [h.strip() for h in (os.environ.get("DSH_DOCKER_HOSTS") or "").split(",") if h.strip()]
+single_host = (os.environ.get("DSH_DOCKER_HOST") or "").strip()
+if single_host and single_host not in raw_hosts:
+    raw_hosts.append(single_host)
+
+clients: list[tuple[str, docker.DockerClient]] = []
+if raw_hosts:
+    for h in raw_hosts:
+        try:
+            clients.append((h, docker.DockerClient(base_url=h, timeout=10)))
+        except Exception as exc:
+            msg = f"无法连接 Worker Docker 节点 {h}: {exc}"
+            print(f"  [FAIL] {msg}", file=sys.stderr)
+            errors.append(msg)
+else:
+    clients.append(("local", docker.from_env(timeout=10)))
+
+to_recycle: list[tuple[str, str]] = []
+if mode != "none":
+    for node_label, cli in clients:
+        node_img_id = ""
+        try:
+            node_img_id = cli.images.get(target_image_tag).id or ""
+        except Exception as exc:
+            if raw_hosts:
+                msg = f"Worker 节点 {node_label} 未找到目标实例镜像 {target_image_tag}: {exc}"
+                print(f"  [FAIL] {msg}", file=sys.stderr)
+                errors.append(msg)
+        if raw_hosts and control_img_id and node_img_id and node_img_id != control_img_id:
+            msg = (
+                f"Worker 节点 {node_label} 上的 {target_image_tag} ({node_img_id[:19]}) "
+                f"与主控最新构建镜像 ({control_img_id[:19]}) 不一致，请先向该 Worker 同步最新实例镜像"
+            )
+            print(f"  [FAIL] {msg}", file=sys.stderr)
+            errors.append(msg)
+        expected_img_id = control_img_id or node_img_id
+        try:
+            ctrs = cli.containers.list()
+        except Exception as exc:
+            msg = f"枚举节点 {node_label} 运行容器失败: {exc}"
+            print(f"  [FAIL] {msg}", file=sys.stderr)
+            errors.append(msg)
+            continue
+        for ctr in ctrs:
+            cname = ctr.name or ""
+            if not cname.startswith("dsh-web-"):
+                continue
+            if (ctr.labels or {}).get("com.docker.compose.container-number"):
+                continue
+            user = cname.removeprefix("dsh-web-")
+            ctr_img_id = getattr(getattr(ctr, "image", None), "id", "") or ""
+            if mode == "all" or (expected_img_id and ctr_img_id != expected_img_id):
+                to_recycle.append((user, f"{node_label}:{ctr_img_id[:19] or 'unknown'}"))
+
+seen_users: set[str] = set()
+recycled: list[str] = []
+for user, reason in to_recycle:
+    if user in seen_users:
+        continue
+    seen_users.add(user)
+    q_u = urllib.parse.quote(user, safe="")
+    code, detail = hub_req("DELETE", f"/users/{q_u}/server")
+    print(f"  [recycle] 优雅停止旧容器 dsh-web-{user} ({reason}) -> Hub HTTP {code}")
+    if code not in (200, 202, 204, 404):
+        errors.append(f"停止 dsh-web-{user} 失败 (HTTP {code}: {detail[:160]})")
+    else:
+        recycled.append(user)
+
+if recycled:
+    deadline = time.time() + 25.0
+    still_alive_users: list[str] = []
+    while time.time() < deadline:
+        still_alive_users = []
+        for node_label, cli in clients:
+            try:
+                alive_names = {c.name for c in cli.containers.list()}
+            except Exception as exc:
+                errors.append(f"轮询节点 {node_label} 容器退出状态失败: {exc}")
+                continue
+            for u in recycled:
+                if f"dsh-web-{u}" in alive_names and u not in still_alive_users:
+                    still_alive_users.append(u)
+        if not still_alive_users:
+            break
+        time.sleep(1.0)
+    if still_alive_users:
+        msg = f"等待旧容器退出超时 (25s): {', '.join(still_alive_users)}"
+        print(f"  [FAIL] {msg}", file=sys.stderr)
+        errors.append(msg)
+    else:
+        print(f"  [recycle] 已完成 {len(recycled)} 个在线用户容器优雅回收: {', '.join(recycled)}")
+elif mode != "none" and not errors:
+    print("  [recycle] 当前所有在线用户容器均已运行在最新实例镜像上，无需回收")
+
+prewarm_list = [u.strip() for u in prewarm_raw.split(",") if u.strip()]
+for u in prewarm_list:
+    q_u = urllib.parse.quote(u, safe="")
+    code, detail = hub_req("POST", f"/users/{q_u}/server")
+    if code == 404:
+        c_create, d_create = hub_req("POST", f"/users/{q_u}", b"{}")
+        if c_create not in (200, 201, 409):
+            errors.append(f"预热创建 Hub 用户 {u} 失败 (HTTP {c_create}: {d_create[:120]})")
+            continue
+        code, detail = hub_req("POST", f"/users/{q_u}/server")
+    print(f"  [prewarm] 触发热实例预热 {u} -> Hub HTTP {code}")
+    if code not in (201, 202, 400):
+        errors.append(f"预热用户 {u} 失败 (HTTP {code}: {detail[:160]})")
+
+if errors:
+    sys.exit(1)
+PY
+    fi
+  else
+    echo "==> [rollout 3/4] 已保留现有在线用户容器 (--keep-running)"
+  fi
+
+  if [[ "${skip_doctor}" -eq 0 ]]; then
+    echo "==> [rollout 4/4] 执行 7 项运行期健康巡检 (doctor)"
+    run_doctor
+  else
+    echo "==> [rollout 4/4] 已跳过 doctor 健康巡检 (--skip-doctor)"
+  fi
+}
+
 main() {
   if [[ $# -eq 0 ]]; then
     usage
@@ -696,6 +960,10 @@ main() {
       ;;
     doctor)
       run_doctor "$@"
+      exit $?
+      ;;
+    rollout)
+      run_rollout "$@"
       exit $?
       ;;
     snapshot)

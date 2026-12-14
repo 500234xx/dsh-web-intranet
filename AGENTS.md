@@ -9,7 +9,7 @@
 3. **复用优先（禁从 0 造轮子）、上游零手术定制与插件防撞车硬门禁**：优先复用 `@deepseek-ai/dsh` 原生接缝、共享 `@dsh-web/ui`、内网软件源黄金包及 GitHub 成熟离线开源项目（如 LiteLLM、Univer、Playwright MCP、LibreOffice/7-Zip、`PyMuPDF`/`pdfplumber` 等），底座仅做鉴权、路由调度、配额与审计薄封装，严禁从 0 自研编辑器、底层解析器或协议轮子；对 `@deepseek-ai/dsh` 仅允许一对一替换 / `disabled` 减法 / `insert` 增量，严禁修改 `node_modules` 产物；凡引入、升级或调整插件必须逐条通过 **「插件准入与防撞车六维审查规约（`P-CHECK-1` ~ `P-CHECK-6`）」**（唯一能力域、槽位/浮层/品牌正交、JupyterHub 子路径与 WSS、AI 工具/技能/预设零矛盾、100% 纯离线零公网、清单结构化登记与门禁校验，见 `docs/agents/customization.md` 第六节与 `deploy/plugins-manifest.json`）。
 4. **统一语义层、零硬编码可运营化与企业级交互质感（禁阉割、禁“每行一条”文本框、禁摊开解释长句）**：不论桌面版、Web 版、独立业务应用页面还是各数字员工（Preset）对话入口，概念命名、工作空间目录结构、工具契约与交付物组织必须共享同一套平实自然的中文业务语义层（去生造词、去累赘黑话）；**包括「通用助手（`standard`）」、逻辑模型档位、前置路由、平台标准能力槽、外部服务转插件及托管应用参数在内的全部内置默认资产一律数据化落库并在 `/ops` 在线可配热生效，严禁写死在源码中**；管理台与工坊的多条目/键值对录入**一律采用结构化可编辑表格或选择器**（严禁“每行一条/逗号分隔”裸 `<textarea>`），补充解释一律收纳进标题或字段旁的 **`?` 悬浮/点击帮助气泡**（严禁在页面直接摊开长句说明），所有搜索与内联输入须守护 DOM 焦点与中文输入法 `isComposing` 零打断；底层真实文件与原生轨迹完整保留且开放可达，通过原子写入、乐观锁、结构校验、单任务故障隔离与索引自愈提升系统健壮性。
 5. **安全与隔离红线**：未获准入账号双层 `403` 零唤醒；非 `platform-admin` 调 `/api/admin/*` 或跨人访问 `/user/<other>/` 一律 `403`（`platform-admin` 跨实例仅限 `front-proxy` 服务端只读护栏下的原生轨迹巡检并记 `admin_inspect_instance` 审计）；平台数据库与 API 零业务口令留存；受控浏览器硬阻断反控 `/ops` 与 `/hub/admin`；容器 `OUTPUT DROP` 与跨用户隔离。
-6. **实测留痕，如实声明未验证边界**：提交前必跑仓内统一门禁 `python tools/verify.py fast` 并附原始输出；真环境未实测范围必须如实声明（见 `docs/agents/review.md`）。
+6. **自动三步收尾硬门禁、实测留痕与未验证边界声明**：每次交付前无需用户手动催促，自动依次完成 **① 机器硬门禁 `python tools/verify.py fast --strict`**（含 `js-check` 拦截 `no-undef`/TDZ/Hooks 违规与 14 个 Cordis 宿主严格 `inject` 挂载冒烟，附原始输出）→ **② 独立盲审**（改动 `>=3` 个文件或新增/重构功能时，自动按 `code-review` / `openspec-verify-change` 派独立只读 Subagent 审 `git diff` 与六维洁净度）→ **③ 确定性发版与动作级真机点测**（发版统一走 `./dshctl.sh rollout` 自动优雅回收旧镜像在线用户容器，界面/接口改动必派浏览器 Subagent 真点通增删改导出闭环并确认 `0 console error` + `0 4xx/5xx`）；真环境未实测范围必须如实声明（见 `docs/agents/review.md`）。
 
 ## ADR 0006 已退役黑名单（严禁复活）
 
@@ -21,12 +21,13 @@
 
 ## 仓内验证与运维命令
 
-- 日常快检门禁（必跑）：`python tools/verify.py fast`（CI 开启 `--strict`，含 `R1–R8` 与 `openspec validate`）
+- 日常快检门禁（必跑）：`python tools/verify.py fast --strict`（含 `ruff` / `ui-lint` / `js-check` 静态语义与 Cordis 宿主挂载冒烟 / `ui-build-freshness` / `repo-check R1–R8` 与 `openspec validate` / `shell-syntax` / `compose-config` / 全量单测）
+- JS/JSX 语义与 Cordis 严格宿主单跑：`node tools/js-check.mjs --strict`
 - OpenSpec 规格强校验：`openspec validate --all --strict --no-interactive`（归档校验证明加 `--archived`）
 - 真实 PostgreSQL 16 迁移演练：`python tools/verify.py pg`
 - 仓内文档防漂移巡检：`python tools/repo-check.py`（加 `--strict` 严检 `.docx` 同步）
 - 冒烟 / 全量 E2E：`python tools/verify.py smoke` / `python tools/verify.py e2e`
-- 起栈与无损数据迁移：`cd deploy && cp .env.example .env && ./dshctl.sh up all`；`./dshctl.sh export` / `import`
+- 起栈、一键滚动发版（自动优雅回收旧镜像用户容器）与无损迁移：`cd deploy && cp .env.example .env && ./dshctl.sh up all`；`./dshctl.sh rollout [--recycle-all] [--prewarm u1,u2]`；`./dshctl.sh export` / `import`
 
 ## 文档唯一事实索引与双层迭代体系（各管一摊，不重复抄写）
 

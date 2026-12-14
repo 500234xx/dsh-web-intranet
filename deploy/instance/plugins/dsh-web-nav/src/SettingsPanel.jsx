@@ -33,6 +33,8 @@ function fallbackNavIcon(id) {
 }
 
 const PLATFORM_SETTINGS_SECTION_IDS = new Set(['general', 'memory', 'account']);
+const useSafeModalLayer =
+  P && typeof P.useModalLayer === 'function' ? P.useModalLayer : () => {};
 
 function filterPlatformSettingsRows(rows) {
   if (!Array.isArray(rows)) return [];
@@ -47,9 +49,7 @@ export function SettingsPanel({ rows, renderSlot, activeId, onSelect, onClose, t
   const titleId = useId();
   const panelRef = useRef(null);
 
-  if (P && P.useModalLayer) {
-    P.useModalLayer(panelRef, true, onClose);
-  }
+  useSafeModalLayer(panelRef, true, onClose);
 
   return createPortal(
     <QinghengRoot overlay>

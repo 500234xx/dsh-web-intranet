@@ -170,6 +170,8 @@ function selectEncodedTurnState(snapshot, turnLoc) {
   return `1|1|${userText}\u0000${assistantText}`;
 }
 
+const useFallbackTurnChat = () => '0|0||';
+
 export const TurnFollowUps = memo(function TurnFollowUps({
   turn,
   seq,
@@ -179,11 +181,8 @@ export const TurnFollowUps = memo(function TurnFollowUps({
 }) {
   const { presets } = useRuntimeRoster();
   const markerRef = useRef(null);
-
-  const encoded =
-    typeof useChat === 'function'
-      ? useChat((snapshot) => selectEncodedTurnState(snapshot, turn))
-      : '0|0||';
+  const useChatHook = typeof useChat === 'function' ? useChat : useFallbackTurnChat;
+  const encoded = useChatHook((snapshot) => selectEncodedTurnState(snapshot, turn));
 
   const parsed = useMemo(() => {
     const firstSep = encoded.indexOf('|');

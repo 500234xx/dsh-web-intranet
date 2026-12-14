@@ -52,6 +52,20 @@ jobs:
           fi
           echo "ESBUILD_BIN=$HOME/.cache/dsh-esbuild/node_modules/.bin/esbuild" >> "$GITHUB_ENV"
 
+      - name: Cache global oxlint CLI for JS/JSX semantic & Cordis host check
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/dsh-oxlint
+          key: dsh-oxlint-linux-x64-1.51.0
+
+      - name: Ensure cached oxlint binary
+        run: |
+          if [ ! -x "$HOME/.cache/dsh-oxlint/node_modules/.bin/oxlint" ]; then
+            mkdir -p "$HOME/.cache/dsh-oxlint"
+            npm install --prefix "$HOME/.cache/dsh-oxlint" --no-save --no-audit --no-fund oxlint@1.51.0
+          fi
+          echo "OXLINT_BIN=$HOME/.cache/dsh-oxlint/node_modules/.bin/oxlint" >> "$GITHUB_ENV"
+
       - name: Cache global OpenSpec CLI for spec validation
         uses: actions/cache@v4
         with:
