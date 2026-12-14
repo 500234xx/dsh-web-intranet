@@ -377,7 +377,7 @@ function EquipmentBarInner({
 
     const updateDensity = () => {
       const w = (cardEl && cardEl.clientWidth) || window.innerWidth || 1440;
-      const next = w < 420 ? 'tight' : w < 560 ? 'compact' : 'normal';
+      const next = w < 500 ? 'tight' : w < 610 ? 'compact' : 'normal';
       setDensity((prev) => (prev === next ? prev : next));
     };
 

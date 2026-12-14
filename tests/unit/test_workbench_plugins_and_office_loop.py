@@ -3430,7 +3430,7 @@ def test_frontend_table_cell_alignment_and_zero_flex_on_table_cells():
     equip_jsx = (
         REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/composer/EquipmentBar.jsx"
     ).read_text("utf-8")
-    assert "w < 420 ? 'tight' : w < 560 ? 'compact'" in equip_jsx
+    assert "w < 500 ? 'tight' : w < 610 ? 'compact'" in equip_jsx
     assert 'data-testid="composer-model-mode-pill"' in equip_jsx
     assert 'data-testid="composer-model-mode-menu"' in equip_jsx
     assert "快速获取答案与日常办公" in equip_jsx and "擅长复杂推理与深度分析" in equip_jsx

@@ -812,10 +812,11 @@ def test_univer_compact_card_right_split_sidebar_and_queue_dock_memory_filter(tm
     assert "WorktreeWindow" not in dock_slice
     assert "__uvfOpenInRightSidebar" in dock_slice
 
-    # 3. 右侧分屏 UniverPreviewBody 支持待确认/修改中 worktree 对比审阅与一键合入并编辑
+    # 3. 右侧分屏 UniverPreviewBody 支持待确认/修改中 worktree 对比审阅、一键合入并编辑，且默认收起 Univer 内部冗余二级侧栏
     assert "univer-worktree-review-bar" in client_js
     assert "univer-worktree-merge-btn" in client_js
     assert '"/univer-api/worktree-action"' in client_js
+    assert 'props.surface === "sidebar-right"' in client_js
     assert "自动在右侧分屏打开实时预览" in client_js
 
     # 4. dsh-web-nav 静默隐藏 QueueDock 中 [meow-memory-reflect] / [meow-memory-dream] 并恢复正常输入框占位语

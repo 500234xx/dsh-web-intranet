@@ -1795,9 +1795,13 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
       const worktreeTarget = activeWorktree
         ? cardTarget(stateObj, activeWorktree.worktreeId, activeWorktree, preferredUnitId)
         : void 0;
+      const trunkViewerUrl =
+        stateObj?.viewerUrl && props.surface === "sidebar-right"
+          ? reviewPageUrl(stateObj.viewerUrl)
+          : stateObj?.viewerUrl;
       const baseTarget =
         reloadOverrideUrl ??
-        (worktreeTarget !== void 0 ? reviewPageUrl(worktreeTarget) : stateObj?.viewerUrl ?? void 0);
+        (worktreeTarget !== void 0 ? reviewPageUrl(worktreeTarget) : trunkViewerUrl ?? void 0);
       const localized = baseTarget === void 0 ? void 0 : localizeViewerUrl(baseTarget, viewerLocale);
       const url = !readOnlyPreview || typeof localized !== "string" ? localized : localized.replace(/editable=true/g, "editable=false");
       React.useEffect(() => {
