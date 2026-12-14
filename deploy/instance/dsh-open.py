@@ -221,6 +221,22 @@ def main(argv: list[str] | None = None) -> int:
     p_lib_dl.add_argument("--wake", action="store_true", help="若实例休眠则按需唤醒后下载")
     _add_out_and_json_args(p_lib_dl, out_required=True, out_help="本地输出保存路径")
 
+    p_kb = sub.add_parser("kb", help="查询公司公共与个人专属多令牌知识服务底座（空间发现与条文检索）")
+    kb_sub = p_kb.add_subparsers(dest="kb_cmd", required=True)
+    p_kb_sp = kb_sub.add_parser("spaces", help="列举当前有权访问的公司公共与个人专属知识空间")
+    p_kb_sp.add_argument("--refresh", action="store_true", help="强制刷新空间缓存")
+    p_kb_sp.add_argument("--token", default="", help="可选外部透传 X-KB-Token")
+    p_kb_sp.add_argument("--username", default="", help="可选目标员工账号（持 ak-* 密钥时指定）")
+    _add_out_and_json_args(p_kb_sp)
+
+    p_kb_srch = kb_sub.add_parser("search", help="跨多令牌知识空间执行条文检索与 ReRank 精排")
+    p_kb_srch.add_argument("query", help="检索问题或关键词")
+    p_kb_srch.add_argument("-s", "--space", dest="spaces", action="append", default=[], help="限定知识空间 ID（可多次传入）")
+    p_kb_srch.add_argument("-n", "--top-k", type=int, default=10, help="返回条数上限（默认 10）")
+    p_kb_srch.add_argument("--token", default="", help="可选外部透传 X-KB-Token")
+    p_kb_srch.add_argument("--username", default="", help="可选目标员工账号")
+    _add_out_and_json_args(p_kb_srch)
+
     p_ag = sub.add_parser("agent", help="调用平台智能体对话、异步任务状态轮询与历史会话查询")
     ag_sub = p_ag.add_subparsers(dest="ag_cmd", required=True)
     p_ag_run = ag_sub.add_parser("run", help="发起或续接数字员工任务（支持同步返回或 --async 异步作业）")
@@ -451,6 +467,33 @@ def main(argv: list[str] | None = None) -> int:
                             out_fp.write(chunk)
                             total_bytes += len(chunk)
                 print(json.dumps({"ok": True, "remote_path": args.remote_path, "output": str(dst), "size_bytes": total_bytes}, ensure_ascii=False))
+                return 0
+
+        if args.cmd == "kb":
+            kb_hdrs = dict(headers)
+            if getattr(args, "token", ""):
+                kb_hdrs["X-KB-Token"] = str(args.token).strip()
+            if args.kb_cmd == "spaces":
+                params = {}
+                if args.refresh:
+                    params["refresh"] = "1"
+                if args.username:
+                    params["username"] = args.username
+                r = cli.get(f"{base}/kb/spaces", params=params, headers=kb_hdrs)
+                if r.status_code != 200:
+                    _fail(f"查询知识空间失败 ({r.status_code})：{r.text}", as_json=want_json)
+                _write_or_print(json.dumps(r.json(), ensure_ascii=False, indent=2), args.output)
+                return 0
+            if args.kb_cmd == "search":
+                req_b: dict[str, Any] = {"query": args.query, "top_k": int(args.top_k)}
+                if args.spaces:
+                    req_b["space_ids"] = list(args.spaces)
+                if args.username:
+                    req_b["username"] = args.username
+                r = cli.post(f"{base}/kb/search", headers=kb_hdrs, json=req_b)
+                if r.status_code != 200:
+                    _fail(f"知识空间检索失败 ({r.status_code})：{r.text}", as_json=want_json)
+                _write_or_print(json.dumps(r.json(), ensure_ascii=False, indent=2), args.output)
                 return 0
 
         if args.cmd == "agent":

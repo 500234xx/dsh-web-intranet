@@ -152,6 +152,11 @@ function buildStandardMeta(overrides = {}) {
     starterPrompts: customStarters.length > 0 ? customStarters : [...DEFAULT_STANDARD_STARTERS],
     skills,
     mcps,
+    kbSpaceIds: Array.isArray(overrides?.kbSpaceIds)
+      ? overrides.kbSpaceIds
+      : Array.isArray(overrides?.kb_space_ids)
+        ? overrides.kb_space_ids
+        : [],
     playwright: typeof overrides?.playwright === 'boolean' ? overrides.playwright : false,
     ptcEnabled: Boolean(overrides?.ptcEnabled ?? overrides?.ptc_enabled),
     systemAgent: true,
@@ -196,6 +201,16 @@ function buildEmployeePromptPrefix(meta) {
   if (Array.isArray(meta.mcps) && meta.mcps.length > 0) {
     lines.push(
       `【已绑定服务连接器】：${meta.mcps.join('、')}。当用户要求在本人资料库、共享资料或公司公共知识库检索历史文档或制度依据时，遵循「先看地图 → 双路精排 → 按章深读」，依次使用 library_browse_index / library_hybrid_search / library_read_section（亦兼容 library_search_chunks / library_read_document）。`,
+    )
+  }
+  const boundKbIds = Array.isArray(meta.kbSpaceIds)
+    ? meta.kbSpaceIds.map((x) => String(x || '').trim()).filter(Boolean)
+    : Array.isArray(meta.kb_space_ids)
+      ? meta.kb_space_ids.map((x) => String(x || '').trim()).filter(Boolean)
+      : []
+  if (boundKbIds.length > 0) {
+    lines.push(
+      `【已绑定专属知识库空间】：当前数字员工默认关联知识服务空间 ID：${boundKbIds.join('、')}。当用户咨询规章制度、技术规范或专业知识时，请优先在 library_hybrid_search（传入 public_space_ids: ${JSON.stringify(boundKbIds)}）或 dsh-open kb search --spaces ${boundKbIds.join(',')} 中定向检索上述空间。`,
     )
   }
   if (meta.playwright) {

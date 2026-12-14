@@ -220,11 +220,12 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
   const needMirrors = catalogMode !== 'excludeMirrors';
   const emptyRes = { ok: true, data: {} };
 
-  const [catRes, reqRes, wsRes, openSvcRes, pypiRes, npmRes, artRes, mreqRes] = await Promise.all([
+  const [catRes, reqRes, wsRes, openSvcRes, kbSpacesRes, pypiRes, npmRes, artRes, mreqRes] = await Promise.all([
     needCatalog ? api('/admin/catalog') : Promise.resolve(emptyRes),
     needCatalog ? api('/admin/publish-requests') : Promise.resolve(emptyRes),
     needCatalog ? api('/admin/workshop-items') : Promise.resolve(emptyRes),
     needCatalog ? api('/admin/open-services', { noCache: true }) : Promise.resolve(emptyRes),
+    needCatalog ? api('/library/kb/spaces') : Promise.resolve(emptyRes),
     needMirrors ? api('/pypi/packages') : Promise.resolve(emptyRes),
     needMirrors ? api(mirrorIncludeDsh ? '/mirrors/npm?include_dsh=1' : '/mirrors/npm') : Promise.resolve(emptyRes),
     needMirrors ? api('/mirrors/artifacts') : Promise.resolve(emptyRes),
@@ -234,6 +235,9 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
   const requests = (reqRes.data && reqRes.data.requests) || [];
   const wsItems = (wsRes.data && wsRes.data.items) || [];
   const openServices = Array.isArray(openSvcRes.data?.services) ? openSvcRes.data.services : [];
+  const publicKbSpaces = Array.isArray(kbSpacesRes.data?.spaces)
+    ? kbSpacesRes.data.spaces.filter((sp) => sp && sp.source !== 'personal')
+    : [];
   const openBindings = Array.isArray(openSvcRes.data?.capability_bindings) ? openSvcRes.data.capability_bindings : [];
   const mountableServices = openServices.filter((s) => s && s.mode === 'upstream_pool');
   const serviceMap = new Map(openServices.map((s) => [s.id, s]));
@@ -558,6 +562,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
     let selectedMcps = new Set(
       (Array.isArray(p.mcps) ? p.mcps : []).filter((id) => id && id !== 'platform'),
     );
+    let selectedKbSpaces = new Set(Array.isArray(p.kb_space_ids) ? p.kb_space_ids : []);
     let visMode = isSystemAssistant ? 'public' : (editItem && editItem.visibility_mode !== 'public' ? 'assigned' : 'public');
     let defEnabled = isSystemAssistant ? true : (editItem ? Boolean(editItem.default_enabled) : !isMcp);
     let pwEnabled = Boolean(p.playwright);
@@ -724,6 +729,27 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                 </div>
               </div>
             </div>
+            ${
+              publicKbSpaces.length
+                ? `
+              <div class="q-field">
+                <label class="q-field__label">绑定公共知识库空间${helpTip('勾选后，该数字员工回答规章制度与专业问题时将优先定向检索所选公司公共知识空间。')}</label>
+                <div class="ops-org-list" style="max-height:130px;">
+                  ${publicKbSpaces
+                    .map(
+                      (sp) => `
+                    <label class="ops-org-item">
+                      <input type="checkbox" data-vis-kb-space="${esc(sp.space_id)}" ${selectedKbSpaces.has(sp.space_id) ? 'checked' : ''} />
+                      <span>${esc(sp.name || sp.space_id)}</span>
+                    </label>
+                  `,
+                    )
+                    .join('')}
+                </div>
+              </div>
+            `
+                : ''
+            }
             <label style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid var(--q-line);border-radius:var(--q-r-md);cursor:pointer;">
               <span style="font-size:13.5px;font-weight:500;">默认开启网页操作能力${helpTip('开启后可直接打开受控网页抓取信息，遇到登录页自动暂停由员工亲手登录。')}</span>
               <input type="checkbox" id="vis-pw-check" ${pwEnabled ? 'checked' : ''} />
@@ -963,6 +989,13 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
             else selectedMcps.delete(mid);
           };
         });
+        root.querySelectorAll('[data-vis-kb-space]').forEach((cb) => {
+          cb.onchange = () => {
+            const spId = cb.getAttribute('data-vis-kb-space');
+            if (cb.checked) selectedKbSpaces.add(spId);
+            else selectedKbSpaces.delete(spId);
+          };
+        });
         root.querySelectorAll('[data-keep-file]').forEach((cb) => {
           cb.onchange = () => {
             const fp = cb.getAttribute('data-keep-file');
@@ -1187,6 +1220,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
             payload.starterPrompts = starterEditor ? starterEditor.getValues() : [];
             payload.skills = Array.from(selectedSkills);
             payload.mcps = ['platform', ...Array.from(selectedMcps)];
+            payload.kb_space_ids = Array.from(selectedKbSpaces);
             payload.playwright = pwEnabled;
           } else if (isSkill) {
             const skillMd = String(fd.get('skill_md') || '').trim();

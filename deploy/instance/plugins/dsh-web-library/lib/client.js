@@ -39,7 +39,7 @@ __export(client_exports, {
   inject: () => inject
 });
 module.exports = __toCommonJS(client_exports);
-var import_react11 = __toESM(require("react"), 1);
+var import_react13 = __toESM(require("react"), 1);
 
 // deploy/instance/ui-kit/src/icons.js
 var import_react = __toESM(require("react"), 1);
@@ -2470,7 +2470,7 @@ function DocumentSurface({
 }
 
 // deploy/instance/plugins/dsh-web-library/src/LibraryPage.jsx
-var import_react10 = __toESM(require("react"), 1);
+var import_react12 = __toESM(require("react"), 1);
 
 // deploy/instance/plugins/dsh-web-library/src/libraryStyles.js
 var PANEL_ID = "dsh-web-library";
@@ -2937,6 +2937,7 @@ function DocTable({
   onDraftWithFile,
   onConvertLegacyFile,
   onPreviewOfd,
+  onOpenToolbox,
   onNewSubfolder,
   onShareItem,
   onTriggerIndex,
@@ -3122,6 +3123,7 @@ function DocTable({
         const downloadHref = libraryDownloadUrl(row.relPath);
         const lowerExt = String(row.ext || "").toLowerCase();
         const isOfd = lowerExt === ".ofd";
+        const isArchive = lowerExt === ".zip" || lowerExt === ".rar" || lowerExt === ".7z";
         const isLegacyOffice = lowerExt === ".doc" || lowerExt === ".xls" || lowerExt === ".ppt";
         return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "q-actions", children: [
           /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
@@ -3130,9 +3132,9 @@ function DocTable({
               size: "sm",
               variant: "ghost",
               "data-testid": `doc-open-btn-${row.relPath}`,
-              title: isOfd ? "在侧栏保真预览（电子公文/发票）" : void 0,
-              onClick: () => isOfd && onPreviewOfd ? onPreviewOfd(row) : onOpenRow(row),
-              children: isOfd ? "保真预览" : "打开"
+              title: isArchive ? "查看压缩包内部目录并一键解压到资料库" : isOfd ? "在侧栏保真预览（电子公文/发票）" : void 0,
+              onClick: () => isArchive && onOpenToolbox ? onOpenToolbox(row, "archive") : isOfd && onPreviewOfd ? onPreviewOfd(row) : onOpenRow(row),
+              children: isArchive ? "查看解压" : isOfd ? "保真预览" : "打开"
             }
           ),
           /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
@@ -3161,6 +3163,14 @@ function DocTable({
                 }
               ),
               items: [
+                ...onOpenToolbox ? [
+                  {
+                    key: "toolbox",
+                    icon: "layers",
+                    label: isArchive ? "查看包内目录并解压" : "用文档工具箱处理",
+                    onClick: () => onOpenToolbox(row, isArchive ? "archive" : "")
+                  }
+                ] : [],
                 ...isLegacyOffice && onConvertLegacyFile ? [
                   {
                     key: "convertLegacy",
@@ -3410,11 +3420,13 @@ function FolderTreeNav({
   trashCount = 0,
   sharedOwnedCount = 0,
   sharedReceivedCount = 0,
+  companyKbCount = 0,
   quota = null,
   expandedSet,
   onToggleExpand,
   onSelectFolder,
   onSelectSharedScope,
+  onSelectCompanyKb,
   onSelectTrash,
   onNewSubfolder,
   onShareFolder,
@@ -3546,6 +3558,44 @@ function FolderTreeNav({
                 }
               ),
               /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "q-lib-tree-count", children: sharedReceivedCount })
+            ]
+          }
+        )
+      ] }) : null,
+      onSelectCompanyKb ? /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { style: { marginTop: 12, paddingTop: 10, borderTop: "1px solid var(--q-line)" }, "data-testid": "library-company-kb-nav", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
+          "div",
+          {
+            style: {
+              fontSize: 11.5,
+              fontWeight: 600,
+              color: "var(--q-text-3)",
+              padding: "2px 10px 6px",
+              letterSpacing: "0.02em"
+            },
+            children: "公司知识库"
+          }
+        ),
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
+          "div",
+          {
+            className: `q-lib-tree-row${viewMode === "company-kb" ? " is-active" : ""}`,
+            "data-testid": "folder-tree-company-kb",
+            children: [
+              /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { style: { width: 20, flexShrink: 0 } }),
+              /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
+                "button",
+                {
+                  type: "button",
+                  className: "q-lib-tree-label",
+                  onClick: () => onSelectCompanyKb(),
+                  children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Icon, { name: "book", size: 15 }),
+                    /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "q-lib-tree-name", children: "制度与专属空间" })
+                  ]
+                }
+              ),
+              /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "q-lib-tree-count", children: companyKbCount })
             ]
           }
         )
@@ -4584,8 +4634,1463 @@ function SharedPanel({
   );
 }
 
-// deploy/instance/plugins/dsh-web-library/src/LibraryPage.jsx
+// deploy/instance/plugins/dsh-web-library/src/kb/CompanyKbPanel.jsx
+var import_react10 = __toESM(require("react"), 1);
 var import_jsx_runtime8 = require("react/jsx-runtime");
+function CompanyKbPanel({ onCiteSpace, onAskWithSnippet, onSpacesCountChange }) {
+  const toast = useToast();
+  const confirm = useConfirm();
+  const [spaces, setSpaces] = (0, import_react10.useState)([]);
+  const [kbMeta, setKbMeta] = (0, import_react10.useState)({ kb_configured: false, kb_base_configured: false, kb_mock_enabled: false });
+  const [loadingSpaces, setLoadingSpaces] = (0, import_react10.useState)(true);
+  const [selectedSpaceId, setSelectedSpaceId] = (0, import_react10.useState)("");
+  const [query, setQuery] = (0, import_react10.useState)("");
+  const [searching, setSearching] = (0, import_react10.useState)(false);
+  const [hits, setHits] = (0, import_react10.useState)(null);
+  const searchSeqRef = (0, import_react10.useRef)(0);
+  const [tokenModalOpen, setTokenModalOpen] = (0, import_react10.useState)(false);
+  const [tokens, setTokens] = (0, import_react10.useState)([]);
+  const [tokensLoading, setTokensLoading] = (0, import_react10.useState)(false);
+  const [newTokName, setNewTokName] = (0, import_react10.useState)("");
+  const [newTokSecret, setNewTokSecret] = (0, import_react10.useState)("");
+  const [addingTok, setAddingTok] = (0, import_react10.useState)(false);
+  const [testingId, setTestingId] = (0, import_react10.useState)("");
+  const [testBanner, setTestBanner] = (0, import_react10.useState)(null);
+  const loadSpaces = (0, import_react10.useCallback)(
+    async (forceRefresh = false) => {
+      setLoadingSpaces(true);
+      try {
+        const res = await platformFetch(
+          "/services/platform",
+          forceRefresh ? "/api/library/kb/spaces?refresh=1" : "/api/library/kb/spaces"
+        );
+        const list = Array.isArray(res?.spaces) ? res.spaces : [];
+        setSpaces(list);
+        setKbMeta({
+          kb_configured: Boolean(res?.kb_configured),
+          kb_base_configured: Boolean(res?.kb_base_configured),
+          kb_mock_enabled: Boolean(res?.kb_mock_enabled)
+        });
+        if (onSpacesCountChange) onSpacesCountChange(list.length);
+      } catch (err) {
+        toast?.(err?.message || "加载知识空间列表失败", "danger");
+      } finally {
+        setLoadingSpaces(false);
+      }
+    },
+    [onSpacesCountChange, toast]
+  );
+  const loadPersonalTokens = (0, import_react10.useCallback)(async () => {
+    setTokensLoading(true);
+    try {
+      const res = await platformFetch("/services/platform", "/api/library/kb/tokens");
+      setTokens(Array.isArray(res?.tokens) ? res.tokens : []);
+    } catch (err) {
+      toast?.(err?.message || "读取个人专属知识令牌失败", "danger");
+    } finally {
+      setTokensLoading(false);
+    }
+  }, [toast]);
+  (0, import_react10.useEffect)(() => {
+    void loadSpaces(false);
+  }, [loadSpaces]);
+  const runKbSearch = (0, import_react10.useCallback)(
+    async (rawQ, spaceFilter = selectedSpaceId) => {
+      const q = String(rawQ || "").trim();
+      const seq = ++searchSeqRef.current;
+      if (!q) {
+        setHits(null);
+        return;
+      }
+      setSearching(true);
+      try {
+        const res = await platformFetch("/services/platform", "/api/library/kb/search", {
+          method: "POST",
+          body: {
+            query: q,
+            space_ids: spaceFilter ? [spaceFilter] : void 0,
+            top_k: 12
+          }
+        });
+        if (seq !== searchSeqRef.current) return;
+        setHits(Array.isArray(res?.hits) ? res.hits : []);
+      } catch (err) {
+        if (seq !== searchSeqRef.current) return;
+        toast?.(err?.message || "知识底座检索失败", "danger");
+      } finally {
+        if (seq === searchSeqRef.current) setSearching(false);
+      }
+    },
+    [selectedSpaceId, toast]
+  );
+  const handleOpenTokenModal = () => {
+    setTestBanner(null);
+    setTokenModalOpen(true);
+    void loadPersonalTokens();
+  };
+  const handleCreateToken = async (e) => {
+    if (e) e.preventDefault();
+    if (!newTokName.trim() || !newTokSecret.trim()) {
+      toast?.("请同时填写备注名称与知识底座 Bearer Token", "warn");
+      return;
+    }
+    setAddingTok(true);
+    try {
+      await platformFetch("/services/platform", "/api/library/kb/tokens", {
+        method: "POST",
+        body: { name: newTokName.trim(), token: newTokSecret.trim(), enabled: true }
+      });
+      setNewTokName("");
+      setNewTokSecret("");
+      toast?.("个人专属知识令牌已加密保存");
+      await Promise.all([loadPersonalTokens(), loadSpaces(true)]);
+    } catch (err) {
+      toast?.(err?.message || "绑定个人知识令牌失败", "danger");
+    } finally {
+      setAddingTok(false);
+    }
+  };
+  const handleToggleToken = async (tok) => {
+    try {
+      await platformFetch("/services/platform", `/api/library/kb/tokens/${encodeURIComponent(tok.id)}`, {
+        method: "PUT",
+        body: { enabled: !tok.enabled }
+      });
+      await Promise.all([loadPersonalTokens(), loadSpaces(true)]);
+    } catch (err) {
+      toast?.(err?.message || "切换令牌状态失败", "danger");
+    }
+  };
+  const handleTestToken = async (payload, labelId) => {
+    setTestingId(labelId);
+    setTestBanner(null);
+    try {
+      const res = await platformFetch("/services/platform", "/api/library/kb/tokens/test", {
+        method: "POST",
+        body: payload
+      });
+      if (res?.ok) {
+        const names = (res.spaces || []).slice(0, 4).map((s) => s.name).filter(Boolean).join("、");
+        setTestBanner({
+          tone: "brand",
+          text: `连通成功（${res.latency_ms} ms）：该令牌有权访问 ${res.space_count || 0} 个知识空间${names ? `（${names}）` : ""}。`
+        });
+      } else {
+        setTestBanner({ tone: "danger", text: `连通失败：${res?.error || "请检查令牌是否有效"}` });
+      }
+    } catch (err) {
+      setTestBanner({ tone: "danger", text: `连通失败：${err?.message || "请求异常"}` });
+    } finally {
+      setTestingId("");
+    }
+  };
+  const handleDeleteToken = async (tok) => {
+    const ok = confirm ? await confirm({
+      title: `移除个人令牌「${tok.name}」？`,
+      body: "移除后该专属令牌关联的部门/项目知识空间将不再出现在您的知识库列表中。",
+      confirmText: "确认移除",
+      cancelText: "取消",
+      tone: "danger"
+    }) : window.confirm(`确认移除个人令牌「${tok.name}」？`);
+    if (!ok) return;
+    try {
+      await platformFetch("/services/platform", `/api/library/kb/tokens/${encodeURIComponent(tok.id)}`, {
+        method: "DELETE"
+      });
+      toast?.(`已移除令牌「${tok.name}」`);
+      await Promise.all([loadPersonalTokens(), loadSpaces(true)]);
+    } catch (err) {
+      toast?.(err?.message || "移除令牌失败", "danger");
+    }
+  };
+  return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 16 }, "data-testid": "company-kb-panel", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(
+      "div",
+      {
+        style: {
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 10,
+          flexWrap: "wrap",
+          padding: "12px 14px",
+          borderRadius: "var(--q-r-md)",
+          border: "1px solid var(--q-line)",
+          background: "var(--q-surface-1)"
+        },
+        children: [
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(
+            "form",
+            {
+              onSubmit: (e) => {
+                e.preventDefault();
+                void runKbSearch(query, selectedSpaceId);
+              },
+              style: { display: "flex", alignItems: "center", gap: 8, flex: "1 1 320px", minWidth: 0 },
+              children: [
+                /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+                  SearchInput,
+                  {
+                    value: query,
+                    onChange: (val) => {
+                      setQuery(val);
+                      if (!val.trim()) setHits(null);
+                    },
+                    placeholder: "跨公司公共与个人专属知识空间检索制度、规程条文与页码…",
+                    style: { flex: 1, maxWidth: 460 },
+                    "data-testid": "company-kb-search-input"
+                  }
+                ),
+                /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+                  Button,
+                  {
+                    type: "submit",
+                    size: "sm",
+                    variant: "primary",
+                    busy: searching,
+                    disabled: !query.trim(),
+                    "data-testid": "company-kb-search-btn",
+                    children: "检索条文"
+                  }
+                ),
+                hits !== null ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+                  Button,
+                  {
+                    type: "button",
+                    size: "sm",
+                    variant: "ghost",
+                    onClick: () => {
+                      setQuery("");
+                      setHits(null);
+                    },
+                    children: "清除结果"
+                  }
+                ) : null
+              ]
+            }
+          ),
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+              Button,
+              {
+                size: "sm",
+                variant: "secondary",
+                icon: "key",
+                "data-testid": "company-kb-manage-tokens-btn",
+                onClick: handleOpenTokenModal,
+                children: "管理个人专属 Token"
+              }
+            ),
+            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+              Button,
+              {
+                size: "sm",
+                variant: "ghost",
+                icon: "refresh",
+                busy: loadingSpaces,
+                "data-testid": "company-kb-refresh-btn",
+                onClick: () => void loadSpaces(true),
+                children: "刷新空间"
+              }
+            )
+          ] })
+        ]
+      }
+    ),
+    !loadingSpaces && !spaces.length ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(InlineNotice, { tone: "info", title: "当前暂无可见的公司或部门知识空间", children: kbMeta.kb_base_configured ? "若您拥有部门或项目专属知识库权限，可点击右上角「管理个人专属 Token」绑定您的知识底座令牌；公共知识库由管理员在运营管理台统一配置。" : "管理员尚未在「运营管理台 → 服务与模型 → 协同与知识检索」启用公司知识服务底座或演示制度库。" }) : null,
+    spaces.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 8 }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { style: { fontSize: 12.5, fontWeight: 600, color: "var(--q-text-2)" }, children: `已连接知识空间（共 ${spaces.length} 个，日常对话提问将自动跨全部可见空间并发检索）` }),
+        selectedSpaceId ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+          Button,
+          {
+            size: "sm",
+            variant: "ghost",
+            onClick: () => {
+              setSelectedSpaceId("");
+              if (query.trim()) void runKbSearch(query, "");
+            },
+            children: "查看全部空间"
+          }
+        ) : null
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+        "div",
+        {
+          style: {
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fill, minmax(270px, 1fr))",
+            gap: 10
+          },
+          children: spaces.map((sp) => {
+            const isPersonal = sp.source === "personal";
+            const isSelected = selectedSpaceId === sp.space_id;
+            return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(
+              "div",
+              {
+                "data-testid": `company-kb-space-card-${sp.space_id}`,
+                onClick: () => {
+                  const nextId = isSelected ? "" : sp.space_id;
+                  setSelectedSpaceId(nextId);
+                  if (query.trim()) void runKbSearch(query, nextId);
+                },
+                style: {
+                  display: "flex",
+                  flexDirection: "column",
+                  justifyContent: "space-between",
+                  gap: 10,
+                  padding: "13px 15px",
+                  borderRadius: "var(--q-r-md)",
+                  border: isSelected ? "1.5px solid var(--q-brand)" : "1px solid var(--q-line)",
+                  background: isSelected ? "var(--q-brand-subtle)" : "var(--q-surface-1)",
+                  cursor: "pointer",
+                  transition: "border-color 140ms ease, background 140ms ease"
+                },
+                children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 6 }, children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }, children: [
+                      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+                        "span",
+                        {
+                          style: {
+                            fontSize: 14,
+                            fontWeight: 600,
+                            color: "var(--q-text-1)",
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                            whiteSpace: "nowrap"
+                          },
+                          title: sp.name,
+                          children: sp.name
+                        }
+                      ),
+                      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Tag, { tone: isPersonal ? "brand" : void 0, children: isPersonal ? `专属 · ${sp.token_label || "个人令牌"}` : "公共" })
+                    ] }),
+                    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+                      "div",
+                      {
+                        style: {
+                          fontSize: 12.5,
+                          color: "var(--q-text-2)",
+                          lineHeight: 1.5,
+                          display: "-webkit-box",
+                          WebkitLineClamp: 2,
+                          WebkitBoxOrient: "vertical",
+                          overflow: "hidden",
+                          minHeight: 36
+                        },
+                        children: sp.synopsis || "直连知识服务底座在线检索条文原文与精确页码，零文件搬迁。"
+                      }
+                    )
+                  ] }),
+                  /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }, children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "q-subtle", style: { fontSize: 12 }, children: sp.doc_num ? `收录 ${sp.doc_num} 篇文档` : "在线同步" }),
+                    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+                      Button,
+                      {
+                        size: "sm",
+                        variant: "secondary",
+                        icon: "message",
+                        "data-testid": `company-kb-cite-btn-${sp.space_id}`,
+                        onClick: (e) => {
+                          e.stopPropagation();
+                          onCiteSpace?.(sp);
+                        },
+                        children: "带入对话问答"
+                      }
+                    )
+                  ] })
+                ]
+              },
+              sp.space_id
+            );
+          })
+        }
+      )
+    ] }) : null,
+    hits !== null ? /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 10 }, "data-testid": "company-kb-search-results", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { style: { fontSize: 13, fontWeight: 600, color: "var(--q-text-2)" }, children: hits.length ? `检索命中 ${hits.length} 条制度/规程片段${selectedSpaceId ? "（已按选中空间过滤）" : ""}` : "未在可见知识空间中检索到匹配条文" }),
+      hits.map((h, idx) => /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(
+        "div",
+        {
+          style: {
+            padding: "12px 15px",
+            borderRadius: "var(--q-r-md)",
+            border: "1px solid var(--q-line)",
+            background: "var(--q-surface-1)",
+            display: "flex",
+            flexDirection: "column",
+            gap: 8
+          },
+          children: [
+            /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }, children: [
+              /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, minWidth: 0, flexWrap: "wrap" }, children: [
+                /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Tag, { tone: h.scope === "personal" ? "brand" : void 0, children: h.scope === "personal" ? `专属 · ${h.token_label || ""}` : h.public_space_name || "公共知识库" }),
+                /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { style: { fontSize: 13.5, fontWeight: 600, color: "var(--q-text-1)" }, children: h.title }),
+                h.page_label ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "q-subtle", children: h.page_label }) : null
+              ] }),
+              /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 6 }, children: [
+                /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+                  Button,
+                  {
+                    size: "sm",
+                    variant: "ghost",
+                    onClick: () => {
+                      const textToCopy = `${h.snippet}
+${h.citation || ""}`.trim();
+                      navigator.clipboard?.writeText(textToCopy);
+                      toast?.("已复制条文与标准引文出处");
+                    },
+                    children: "复制引文"
+                  }
+                ),
+                onAskWithSnippet ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+                  Button,
+                  {
+                    size: "sm",
+                    variant: "secondary",
+                    onClick: () => onAskWithSnippet(h),
+                    children: "带入对话追问"
+                  }
+                ) : null
+              ] })
+            ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { style: { fontSize: 13, color: "var(--q-text-1)", lineHeight: 1.65, whiteSpace: "pre-wrap" }, children: h.snippet }),
+            h.citation ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "q-subtle", style: { fontSize: 12 }, children: h.citation }) : null
+          ]
+        },
+        `${h.doc_id || "hit"}-${idx}`
+      ))
+    ] }) : null,
+    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+      Modal,
+      {
+        open: tokenModalOpen,
+        size: "m",
+        title: "管理个人专属知识底座 Token（支持绑定多个）",
+        onClose: () => setTokenModalOpen(false),
+        testId: "personal-kb-tokens-modal",
+        footer: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Button, { variant: "secondary", onClick: () => setTokenModalOpen(false), children: "完成" }),
+        children: /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 14 }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(InlineNotice, { tone: "brand", title: "个人令牌加密隔离说明", children: "当部分部门或专项知识库未对全员开放时，可在此绑定您本人申请的知识服务底座 Bearer Token（支持同时绑定多个）。令牌采用服务端主密钥加密存储，仅您本人会话可见与调用。" }),
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(
+            "form",
+            {
+              onSubmit: handleCreateToken,
+              style: {
+                display: "grid",
+                gridTemplateColumns: "180px 1fr auto",
+                gap: 8,
+                alignItems: "end",
+                padding: 12,
+                borderRadius: "var(--q-r-md)",
+                border: "1px solid var(--q-line)",
+                background: "var(--q-surface-2)"
+              },
+              children: [
+                /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Field, { label: "备注名称", required: true, children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+                  Input,
+                  {
+                    value: newTokName,
+                    onChange: (e) => setNewTokName(e.target.value),
+                    placeholder: "如：运检部专库",
+                    "data-testid": "personal-kb-token-name"
+                  }
+                ) }),
+                /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Field, { label: "Bearer Token", required: true, children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+                  Input,
+                  {
+                    type: "password",
+                    value: newTokSecret,
+                    onChange: (e) => setNewTokSecret(e.target.value),
+                    placeholder: "粘贴知识底座分配的专属 Token",
+                    autoComplete: "new-password",
+                    "data-testid": "personal-kb-token-secret"
+                  }
+                ) }),
+                /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "flex", gap: 6 }, children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+                    Button,
+                    {
+                      type: "button",
+                      variant: "secondary",
+                      busy: testingId === "__new__",
+                      disabled: !newTokSecret.trim(),
+                      onClick: () => void handleTestToken({ token: newTokSecret.trim() }, "__new__"),
+                      children: "测试"
+                    }
+                  ),
+                  /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+                    Button,
+                    {
+                      type: "submit",
+                      variant: "primary",
+                      busy: addingTok,
+                      "data-testid": "personal-kb-token-add-btn",
+                      children: "添加绑定"
+                    }
+                  )
+                ] })
+              ]
+            }
+          ),
+          testBanner ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(InlineNotice, { tone: testBanner.tone === "danger" ? "danger" : "brand", children: testBanner.text }) : null,
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 8 }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { style: { fontSize: 12.5, fontWeight: 600, color: "var(--q-text-2)" }, children: `已绑定的个人专属令牌（${tokens.length}）` }),
+            tokensLoading ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "q-subtle", style: { padding: 12 }, children: "正在读取个人知识令牌…" }) : tokens.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+              "div",
+              {
+                className: "q-subtle",
+                style: {
+                  padding: "18px 12px",
+                  textAlign: "center",
+                  border: "1px solid var(--q-line)",
+                  borderRadius: "var(--q-r-md)"
+                },
+                children: "暂未绑定个人专属知识令牌"
+              }
+            ) : tokens.map((tok) => /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(
+              "div",
+              {
+                "data-testid": `personal-kb-token-row-${tok.id}`,
+                style: {
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 10,
+                  padding: "10px 12px",
+                  borderRadius: "var(--q-r-md)",
+                  border: "1px solid var(--q-line)",
+                  background: "var(--q-surface-1)"
+                },
+                children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, minWidth: 0 }, children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Icon, { name: "key", size: 15, style: { color: "var(--q-brand)", flexShrink: 0 } }),
+                    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { style: { fontWeight: 600, fontSize: 13.5 }, children: tok.name }),
+                    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Tag, { children: tok.token_preview || "******" }),
+                    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Tag, { tone: tok.enabled ? "brand" : void 0, children: tok.enabled ? "已启用" : "已停用" })
+                  ] }),
+                  /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }, children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+                      Button,
+                      {
+                        size: "sm",
+                        variant: "ghost",
+                        busy: testingId === tok.id,
+                        onClick: () => void handleTestToken({ token_id: tok.id }, tok.id),
+                        children: "测试"
+                      }
+                    ),
+                    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Button, { size: "sm", variant: "secondary", onClick: () => void handleToggleToken(tok), children: tok.enabled ? "停用" : "启用" }),
+                    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Button, { size: "sm", variant: "danger", onClick: () => void handleDeleteToken(tok), children: "移除" })
+                  ] })
+                ]
+              },
+              tok.id
+            ))
+          ] })
+        ] })
+      }
+    )
+  ] });
+}
+
+// deploy/instance/plugins/dsh-web-library/src/toolbox/DocToolboxModal.jsx
+var import_react11 = __toESM(require("react"), 1);
+var import_jsx_runtime9 = require("react/jsx-runtime");
+var ARCHIVE_EXTS = /* @__PURE__ */ new Set([".zip", ".rar", ".7z"]);
+var TOOL_CATALOG = [
+  {
+    id: "word_gbt9704",
+    tab: "word",
+    title: "公文版式规范清洗（GB/T 9704）",
+    desc: "自动套用标准 A4 公文页边距、二号小标宋标题、三号黑/楷/仿宋层级与 28.5 磅固定行距，折叠多余空行。",
+    exts: [".docx", ".doc", ".md", ".txt"],
+    multi: true
+  },
+  {
+    id: "word_merge",
+    tab: "word",
+    title: "多份 Word / Markdown 排序合册",
+    desc: "将多份分稿按自定义顺序合并为单份汇编 Word 文档，自动生成首页标题与汇编章节目录。",
+    exts: [".docx", ".doc", ".md", ".txt"],
+    multi: true,
+    minFiles: 2
+  },
+  {
+    id: "word_to_pdf",
+    tab: "word",
+    title: "Office 高保真转 PDF",
+    desc: "基于公文真字库将 Word、Excel、PPT 批量转换为版式锁定的高清 PDF 文件。",
+    exts: [".docx", ".doc", ".xlsx", ".xls", ".pptx", ".ppt", ".md"],
+    multi: true
+  },
+  {
+    id: "legacy_upgrade",
+    tab: "word",
+    title: "旧版 .doc / .xls / .ppt 升新版",
+    desc: "批量将老旧二进制 Office 文档无损升级为现代 .docx / .xlsx / .pptx，升级后可直接在 Univer 编辑。",
+    exts: [".doc", ".xls", ".ppt"],
+    multi: true
+  },
+  {
+    id: "pdf_watermark",
+    tab: "pdf",
+    title: "加盖防泄密斜向文字水印",
+    desc: "为 PDF、OFD 或 Office 文档加盖自定义斜向半透明防泄密水印，输出标准 PDF。",
+    exts: [".pdf", ".ofd", ".docx", ".doc", ".pptx", ".ppt"],
+    multi: true
+  },
+  {
+    id: "pdf_merge",
+    tab: "pdf",
+    title: "多文档混排合并转 PDF",
+    desc: "支持将 Word、PDF、OFD 与图片按自定义顺序一键合并为单份统一 PDF 汇编。",
+    exts: [".pdf", ".ofd", ".docx", ".doc", ".pptx", ".png", ".jpg", ".jpeg"],
+    multi: true,
+    minFiles: 2
+  },
+  {
+    id: "pdf_split_edit",
+    tab: "pdf",
+    title: "PDF / OFD 拆分、删页与旋转",
+    desc: "按页码范围（如 1-3,5）提取独立 PDF、剔除空白/多余页，或对扫描倒置页面执行 90/180 度旋转。",
+    exts: [".pdf", ".ofd"],
+    multi: false
+  },
+  {
+    id: "ofd_convert",
+    tab: "pdf",
+    title: "电子公文 / 发票 OFD 转 PDF 或 Word",
+    desc: "原样保留印章版式将 .ofd 转为可检索 PDF，或提取文字层生成可编辑 .docx 文稿。",
+    exts: [".ofd"],
+    multi: true
+  },
+  {
+    id: "pdf_tables_to_xlsx",
+    tab: "pdf",
+    title: "PDF / OFD 表格无损抽取转 Excel",
+    desc: "自动识别版式文档中的数据表格，按页分工作表导出带表头样式的标准 .xlsx 文件。",
+    exts: [".pdf", ".ofd"],
+    multi: true
+  },
+  {
+    id: "ocr_to_docx",
+    tab: "pdf",
+    title: "扫描件 / 图片 OCR 转可编辑 Word",
+    desc: "调用平台视觉 OCR 引擎识别扫描 PDF 或图片文字，生成结构化可编辑 .docx 文档。",
+    exts: [".pdf", ".ofd", ".png", ".jpg", ".jpeg", ".webp"],
+    multi: true
+  }
+];
+function flattenWorkspaceFiles(node, out = []) {
+  if (!node) return out;
+  for (const child of node.children || []) {
+    if (child.is_folder) {
+      flattenWorkspaceFiles(child, out);
+    } else if (child.relPath) {
+      out.push(child);
+    }
+  }
+  return out;
+}
+function inferDefaultTabAndTool(fileRow) {
+  const ext = String(fileRow?.ext || "").toLowerCase();
+  if (ARCHIVE_EXTS.has(ext)) return { tab: "archive", toolId: "archive" };
+  if ([".doc", ".xls", ".ppt"].includes(ext)) return { tab: "word", toolId: "legacy_upgrade" };
+  if ([".docx", ".md", ".txt"].includes(ext)) return { tab: "word", toolId: "word_gbt9704" };
+  if (ext === ".ofd") return { tab: "pdf", toolId: "ofd_convert" };
+  if ([".png", ".jpg", ".jpeg", ".webp"].includes(ext)) return { tab: "pdf", toolId: "ocr_to_docx" };
+  if (ext === ".pdf") return { tab: "pdf", toolId: "pdf_watermark" };
+  return { tab: "word", toolId: "word_gbt9704" };
+}
+function isArchiveFileRow(row) {
+  return ARCHIVE_EXTS.has(String(row?.ext || "").toLowerCase());
+}
+function DocToolboxModal({
+  open,
+  initialFile = null,
+  initialTab = "",
+  initialTool = "",
+  defaultTargetDir = "",
+  onClose,
+  onCompleted,
+  onOpenFile,
+  onCiteFile
+}) {
+  const toast = useToast();
+  const [activeTab, setActiveTab] = (0, import_react11.useState)("word");
+  const [activeToolId, setActiveToolId] = (0, import_react11.useState)("word_gbt9704");
+  const [allFiles, setAllFiles] = (0, import_react11.useState)([]);
+  const [folders, setFolders] = (0, import_react11.useState)([]);
+  const [loadingTree, setLoadingTree] = (0, import_react11.useState)(false);
+  const [fileFilter, setFileFilter] = (0, import_react11.useState)("");
+  const [selectedPaths, setSelectedPaths] = (0, import_react11.useState)([]);
+  const [targetDir, setTargetDir] = (0, import_react11.useState)("");
+  const [mergeTitle, setMergeTitle] = (0, import_react11.useState)("综合材料汇编");
+  const [pdfMergeName, setPdfMergeName] = (0, import_react11.useState)("合并汇编文档.pdf");
+  const [watermarkText, setWatermarkText] = (0, import_react11.useState)("内部工作材料 严禁外传");
+  const [watermarkOpacity, setWatermarkOpacity] = (0, import_react11.useState)("0.22");
+  const [pdfSubOp, setPdfSubOp] = (0, import_react11.useState)("split");
+  const [pdfPages, setPdfPages] = (0, import_react11.useState)("1-3");
+  const [pdfRotateAngle, setPdfRotateAngle] = (0, import_react11.useState)("90");
+  const [ofdTargetFmt, setOfdTargetFmt] = (0, import_react11.useState)("pdf");
+  const [archivePath, setArchivePath] = (0, import_react11.useState)("");
+  const [archiveMembers, setArchiveMembers] = (0, import_react11.useState)([]);
+  const [archiveLoading, setArchiveLoading] = (0, import_react11.useState)(false);
+  const [checkedMembers, setCheckedMembers] = (0, import_react11.useState)(() => /* @__PURE__ */ new Set());
+  const [running, setRunning] = (0, import_react11.useState)(false);
+  const [lastOutputs, setLastOutputs] = (0, import_react11.useState)([]);
+  const [runError, setRunError] = (0, import_react11.useState)("");
+  const loadWorkspaceFiles = (0, import_react11.useCallback)(async () => {
+    setLoadingTree(true);
+    try {
+      const data = await libraryFetch("tree");
+      const flat = flattenWorkspaceFiles(data?.root || null, []);
+      setAllFiles(flat);
+      setFolders(Array.isArray(data?.folders) ? data.folders : []);
+    } catch (err) {
+      toast?.(err?.message || "读取资料库文件清单失败", "danger");
+    } finally {
+      setLoadingTree(false);
+    }
+  }, [toast]);
+  const loadArchiveList = (0, import_react11.useCallback)(
+    async (relPath) => {
+      if (!relPath) {
+        setArchiveMembers([]);
+        setCheckedMembers(/* @__PURE__ */ new Set());
+        return;
+      }
+      setArchiveLoading(true);
+      setRunError("");
+      try {
+        const res = await libraryFetch("archive/list", {
+          method: "POST",
+          body: { path: relPath }
+        });
+        const list = Array.isArray(res?.members) ? res.members : [];
+        setArchiveMembers(list);
+        setCheckedMembers(new Set(list.filter((m) => !m.is_dir && m.path).map((m) => m.path)));
+      } catch (err) {
+        setArchiveMembers([]);
+        setRunError(err?.message || "读取压缩包目录失败");
+      } finally {
+        setArchiveLoading(false);
+      }
+    },
+    []
+  );
+  (0, import_react11.useEffect)(() => {
+    if (!open) return;
+    setLastOutputs([]);
+    setRunError("");
+    setFileFilter("");
+    void loadWorkspaceFiles();
+    if (initialFile && initialFile.relPath) {
+      const inferred = inferDefaultTabAndTool(initialFile);
+      const nextTab = initialTab || inferred.tab;
+      const nextTool = initialTool || inferred.toolId;
+      setActiveTab(nextTab);
+      if (nextTab === "archive") {
+        setArchivePath(initialFile.relPath);
+        void loadArchiveList(initialFile.relPath);
+      } else {
+        setActiveToolId(nextTool);
+        setSelectedPaths([initialFile.relPath]);
+      }
+      setTargetDir(initialFile.parentPath || defaultTargetDir || "");
+    } else {
+      const nextTab = initialTab || "word";
+      setActiveTab(nextTab);
+      if (initialTool) setActiveToolId(initialTool);
+      else if (nextTab === "pdf") setActiveToolId("pdf_watermark");
+      else if (nextTab === "word") setActiveToolId("word_gbt9704");
+      setSelectedPaths([]);
+      setArchivePath("");
+      setArchiveMembers([]);
+      setTargetDir(defaultTargetDir || "");
+    }
+  }, [open, initialFile, initialTab, initialTool, defaultTargetDir, loadWorkspaceFiles, loadArchiveList]);
+  const activeTool = (0, import_react11.useMemo)(
+    () => TOOL_CATALOG.find((t) => t.id === activeToolId) || TOOL_CATALOG[0],
+    [activeToolId]
+  );
+  const compatibleFiles = (0, import_react11.useMemo)(() => {
+    const kw = fileFilter.trim().toLowerCase();
+    if (activeTab === "archive") {
+      return allFiles.filter(
+        (f) => ARCHIVE_EXTS.has(String(f.ext || "").toLowerCase()) && (!kw || String(f.relPath || "").toLowerCase().includes(kw))
+      );
+    }
+    const allowed = new Set(activeTool?.exts || []);
+    return allFiles.filter(
+      (f) => allowed.has(String(f.ext || "").toLowerCase()) && (!kw || String(f.relPath || "").toLowerCase().includes(kw))
+    );
+  }, [allFiles, activeTab, activeTool, fileFilter]);
+  const toggleSelectFile = (relPath) => {
+    setLastOutputs([]);
+    setRunError("");
+    if (!activeTool.multi) {
+      setSelectedPaths([relPath]);
+      return;
+    }
+    setSelectedPaths(
+      (prev) => prev.includes(relPath) ? prev.filter((p) => p !== relPath) : [...prev, relPath]
+    );
+  };
+  const moveSelectedOrder = (idx, dir) => {
+    setSelectedPaths((prev) => {
+      const next = [...prev];
+      const targetIdx = idx + dir;
+      if (targetIdx < 0 || targetIdx >= next.length) return prev;
+      const tmp = next[idx];
+      next[idx] = next[targetIdx];
+      next[targetIdx] = tmp;
+      return next;
+    });
+  };
+  const handleRunTool = async () => {
+    setRunError("");
+    setLastOutputs([]);
+    if (activeTab === "archive") {
+      if (!archivePath) {
+        setRunError("请先选择一份待解压的 .zip / .rar / .7z 压缩包");
+        return;
+      }
+      const chosen = [...checkedMembers];
+      if (!chosen.length) {
+        setRunError("请至少勾选 1 个包内文件进行解压");
+        return;
+      }
+      setRunning(true);
+      try {
+        const res = await libraryFetch("archive/extract", {
+          method: "POST",
+          body: {
+            path: archivePath,
+            targetDir: targetDir || void 0,
+            members: chosen
+          }
+        });
+        const files = Array.isArray(res?.files) ? res.files : [];
+        setLastOutputs(files);
+        toast?.(`已安全解压 ${res?.extractedCount || files.length} 个文件至「${res?.outputDir || "资料库"}」`);
+        onCompleted?.(files);
+      } catch (err) {
+        setRunError(err?.message || "解压失败");
+      } finally {
+        setRunning(false);
+      }
+      return;
+    }
+    const minNeed = activeTool.minFiles || 1;
+    if (selectedPaths.length < minNeed) {
+      setRunError(`当前工具至少需要选择 ${minNeed} 份资料库文件`);
+      return;
+    }
+    const options = {};
+    if (activeTool.id === "word_merge") options.title = mergeTitle;
+    if (activeTool.id === "pdf_merge") options.output_filename = pdfMergeName;
+    if (activeTool.id === "pdf_watermark") {
+      options.watermark_text = watermarkText;
+      options.opacity = Number(watermarkOpacity || 0.22);
+    }
+    if (activeTool.id === "pdf_split_edit") {
+      options.sub_operation = pdfSubOp;
+      options.pages = pdfPages;
+      options.angle = Number(pdfRotateAngle || 90);
+    }
+    if (activeTool.id === "ofd_convert") {
+      options.target_format = ofdTargetFmt;
+    }
+    setRunning(true);
+    try {
+      const res = await libraryFetch("doc-toolbox/run", {
+        method: "POST",
+        body: {
+          action: activeTool.id,
+          paths: selectedPaths,
+          targetDir: targetDir || void 0,
+          options
+        }
+      });
+      const outs = Array.isArray(res?.outputs) ? res.outputs : [];
+      setLastOutputs(outs);
+      toast?.(`处理完成，已生成 ${outs.length} 份成品文件存入个人资料库`);
+      onCompleted?.(outs);
+    } catch (err) {
+      setRunError(err?.message || "文档处理执行失败");
+    } finally {
+      setRunning(false);
+    }
+  };
+  const tabTools = TOOL_CATALOG.filter((t) => t.tab === activeTab);
+  return /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+    Modal,
+    {
+      open,
+      size: "l",
+      title: "全格式办公文档处理工具箱（纯离线内网运行）",
+      onClose,
+      testId: "doc-toolbox-modal",
+      footer: /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%", gap: 10 }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, minWidth: 0 }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { className: "q-subtle", style: { fontSize: 12.5 }, children: "成品保存目录：" }),
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(
+            "select",
+            {
+              className: "q-input",
+              value: targetDir,
+              onChange: (e) => setTargetDir(e.target.value),
+              style: { width: 210 },
+              "data-testid": "doc-toolbox-target-dir",
+              children: [
+                /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("option", { value: "", children: "自动存入原文件所在目录" }),
+                /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("option", { value: "个人上传与笔记", children: "个人上传与笔记" }),
+                folders.map((f) => /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("option", { value: f.relPath, children: f.relPath }, f.relPath))
+              ]
+            }
+          )
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8 }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Button, { variant: "ghost", onClick: onClose, children: "关闭" }),
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+            Button,
+            {
+              variant: "primary",
+              busy: running,
+              "data-testid": "doc-toolbox-run-btn",
+              onClick: () => void handleRunTool(),
+              children: activeTab === "archive" ? "一键解压至资料库" : `开始执行 · ${activeTool.title}`
+            }
+          )
+        ] })
+      ] }),
+      children: /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 14 }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { style: { display: "flex", gap: 8, borderBottom: "1px solid var(--q-line)", paddingBottom: 10 }, children: [
+          { id: "word", label: "Word 公文与旧版升级" },
+          { id: "pdf", label: "PDF / OFD 与扫描 OCR" },
+          { id: "archive", label: "压缩包查看与解压 (.zip/.rar/.7z)" }
+        ].map((tab) => {
+          const isAct = activeTab === tab.id;
+          return /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+            Button,
+            {
+              size: "sm",
+              variant: isAct ? "primary" : "secondary",
+              "data-testid": `doc-toolbox-tab-${tab.id}`,
+              onClick: () => {
+                setActiveTab(tab.id);
+                setLastOutputs([]);
+                setRunError("");
+                if (tab.id !== "archive") {
+                  const first = TOOL_CATALOG.find((t) => t.tab === tab.id);
+                  if (first) setActiveToolId(first.id);
+                  setSelectedPaths([]);
+                }
+              },
+              children: tab.label
+            },
+            tab.id
+          );
+        }) }),
+        activeTab !== "archive" ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(215px, 1fr))", gap: 8 }, children: tabTools.map((tool) => {
+          const isSel = tool.id === activeTool.id;
+          return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(
+            "button",
+            {
+              type: "button",
+              "data-testid": `doc-toolbox-item-${tool.id}`,
+              onClick: () => {
+                setActiveToolId(tool.id);
+                setLastOutputs([]);
+                setRunError("");
+                const allowed = new Set(tool.exts);
+                setSelectedPaths(
+                  (prev) => prev.filter((p) => {
+                    const ext = `.${p.split(".").pop()?.toLowerCase() || ""}`;
+                    return allowed.has(ext);
+                  })
+                );
+              },
+              style: {
+                display: "flex",
+                flexDirection: "column",
+                gap: 4,
+                padding: "10px 12px",
+                borderRadius: "var(--q-r-md)",
+                border: isSel ? "1.5px solid var(--q-brand)" : "1px solid var(--q-line)",
+                background: isSel ? "var(--q-brand-subtle)" : "var(--q-surface-1)",
+                textAlign: "left",
+                cursor: "pointer",
+                fontFamily: "var(--q-font-sans)"
+              },
+              children: [
+                /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { style: { fontSize: 13.5, fontWeight: 600, color: "var(--q-text-1)" }, children: tool.title }),
+                /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { style: { fontSize: 12, color: "var(--q-text-2)", lineHeight: 1.45 }, children: tool.desc })
+              ]
+            },
+            tool.id
+          );
+        }) }) : null,
+        activeTab !== "archive" && activeTool.id === "word_merge" ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Field, { label: "合册汇编总标题", children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+          Input,
+          {
+            value: mergeTitle,
+            onChange: (e) => setMergeTitle(e.target.value),
+            placeholder: "例如：2026年迎峰度夏各部门准备情况汇编"
+          }
+        ) }) : null,
+        activeTab !== "archive" && activeTool.id === "pdf_merge" ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Field, { label: "合并输出 PDF 文件名", children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+          Input,
+          {
+            value: pdfMergeName,
+            onChange: (e) => setPdfMergeName(e.target.value),
+            placeholder: "例如：项目送审全套材料汇编.pdf"
+          }
+        ) }) : null,
+        activeTab !== "archive" && activeTool.id === "pdf_watermark" ? /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { style: { display: "grid", gridTemplateColumns: "1fr 160px", gap: 10 }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Field, { label: "斜向水印文字", required: true, children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+            Input,
+            {
+              value: watermarkText,
+              onChange: (e) => setWatermarkText(e.target.value),
+              placeholder: "例如：国网重庆信通内部材料 · 2026",
+              "data-testid": "doc-toolbox-watermark-input"
+            }
+          ) }),
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Field, { label: "水印深浅", children: /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("select", { className: "q-input", value: watermarkOpacity, onChange: (e) => setWatermarkOpacity(e.target.value), children: [
+            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("option", { value: "0.14", children: "清淡（14%）" }),
+            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("option", { value: "0.22", children: "标准（22%）" }),
+            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("option", { value: "0.35", children: "醒目（35%）" })
+          ] }) })
+        ] }) : null,
+        activeTab !== "archive" && activeTool.id === "pdf_split_edit" ? /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { style: { display: "grid", gridTemplateColumns: "180px 1fr 150px", gap: 10 }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Field, { label: "页面操作类型", children: /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("select", { className: "q-input", value: pdfSubOp, onChange: (e) => setPdfSubOp(e.target.value), children: [
+            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("option", { value: "split", children: "提取指定页码为新 PDF" }),
+            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("option", { value: "delete_pages", children: "删除指定页码" }),
+            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("option", { value: "rotate", children: "旋转页面方向" })
+          ] }) }),
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Field, { label: pdfSubOp === "rotate" ? "页码范围（留空旋转全部页）" : "页码范围（如 1-3,5）", required: pdfSubOp !== "rotate", children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+            Input,
+            {
+              value: pdfPages,
+              onChange: (e) => setPdfPages(e.target.value),
+              placeholder: "例如：1-3 或 2,4,6"
+            }
+          ) }),
+          pdfSubOp === "rotate" ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Field, { label: "顺时针旋转角度", children: /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("select", { className: "q-input", value: pdfRotateAngle, onChange: (e) => setPdfRotateAngle(e.target.value), children: [
+            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("option", { value: "90", children: "顺时针 90 度" }),
+            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("option", { value: "180", children: "旋转 180 度" }),
+            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("option", { value: "270", children: "逆时针 90 度" })
+          ] }) }) : null
+        ] }) : null,
+        activeTab !== "archive" && activeTool.id === "ofd_convert" ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Field, { label: "转换目标格式", children: /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("select", { className: "q-input", value: ofdTargetFmt, onChange: (e) => setOfdTargetFmt(e.target.value), children: [
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("option", { value: "pdf", children: "含红章高保真可检索 PDF (.pdf)" }),
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("option", { value: "docx", children: "提取正文生成可编辑 Word (.docx)" })
+        ] }) }) : null,
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(
+          "div",
+          {
+            style: {
+              display: "grid",
+              gridTemplateColumns: activeTab === "archive" ? "260px 1fr" : activeTool.minFiles >= 2 ? "1fr 260px" : "1fr",
+              gap: 12
+            },
+            children: [
+              /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 8 }, children: [
+                /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }, children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { style: { fontSize: 12.5, fontWeight: 600, color: "var(--q-text-2)" }, children: activeTab === "archive" ? "1. 选择资料库中的压缩包" : `选择待处理文件（支持 ${activeTool.exts.join(" / ")}）` }),
+                  /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+                    SearchInput,
+                    {
+                      value: fileFilter,
+                      onChange: setFileFilter,
+                      placeholder: "筛选文件名…",
+                      style: { width: 170 }
+                    }
+                  )
+                ] }),
+                /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+                  "div",
+                  {
+                    style: {
+                      maxHeight: 210,
+                      overflowY: "auto",
+                      border: "1px solid var(--q-line)",
+                      borderRadius: "var(--q-r-md)",
+                      background: "var(--q-surface-1)"
+                    },
+                    children: loadingTree ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "q-subtle", style: { padding: 16, textAlign: "center" }, children: "正在读取资料库文件…" }) : compatibleFiles.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "q-subtle", style: { padding: 20, textAlign: "center" }, children: "资料库暂无该类型文件，可先将本地文件上传至资料库。" }) : compatibleFiles.map((f) => {
+                      const checked = activeTab === "archive" ? archivePath === f.relPath : selectedPaths.includes(f.relPath);
+                      const badge = extBadgeText(f);
+                      return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(
+                        "button",
+                        {
+                          type: "button",
+                          "data-testid": `doc-toolbox-file-${f.relPath}`,
+                          onClick: () => {
+                            if (activeTab === "archive") {
+                              setArchivePath(f.relPath);
+                              void loadArchiveList(f.relPath);
+                            } else {
+                              toggleSelectFile(f.relPath);
+                            }
+                          },
+                          style: {
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: 8,
+                            width: "100%",
+                            padding: "8px 10px",
+                            border: 0,
+                            borderBottom: "1px solid var(--q-line)",
+                            background: checked ? "var(--q-brand-subtle)" : "transparent",
+                            cursor: "pointer",
+                            textAlign: "left",
+                            fontFamily: "var(--q-font-sans)"
+                          },
+                          children: [
+                            /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("span", { style: { display: "inline-flex", alignItems: "center", gap: 8, minWidth: 0, flex: 1 }, children: [
+                              /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+                                "input",
+                                {
+                                  type: activeTab === "archive" || !activeTool.multi ? "radio" : "checkbox",
+                                  checked,
+                                  readOnly: true,
+                                  style: { accentColor: "var(--q-brand)", pointerEvents: "none" }
+                                }
+                              ),
+                              /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { className: "q-ext-badge", "data-ext": badge, children: badge }),
+                              /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+                                "span",
+                                {
+                                  style: {
+                                    fontSize: 13,
+                                    fontWeight: 500,
+                                    color: "var(--q-text-1)",
+                                    overflow: "hidden",
+                                    textOverflow: "ellipsis",
+                                    whiteSpace: "nowrap"
+                                  },
+                                  title: f.relPath,
+                                  children: f.title
+                                }
+                              )
+                            ] }),
+                            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { className: "q-subtle", style: { fontSize: 12, flexShrink: 0 }, children: f.parentPath || "根目录" })
+                          ]
+                        },
+                        f.relPath
+                      );
+                    })
+                  }
+                )
+              ] }),
+              activeTab === "archive" ? /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 8 }, children: [
+                /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }, children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { style: { fontSize: 12.5, fontWeight: 600, color: "var(--q-text-2)" }, children: `2. 包内目录预览（已选 ${checkedMembers.size} 项文件）` }),
+                  archiveMembers.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { style: { display: "flex", gap: 6 }, children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+                      Button,
+                      {
+                        size: "sm",
+                        variant: "ghost",
+                        onClick: () => setCheckedMembers(
+                          new Set(archiveMembers.filter((m) => !m.is_dir && m.path).map((m) => m.path))
+                        ),
+                        children: "全选"
+                      }
+                    ),
+                    /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Button, { size: "sm", variant: "ghost", onClick: () => setCheckedMembers(/* @__PURE__ */ new Set()), children: "清空" })
+                  ] }) : null
+                ] }),
+                /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+                  "div",
+                  {
+                    style: {
+                      maxHeight: 210,
+                      overflowY: "auto",
+                      border: "1px solid var(--q-line)",
+                      borderRadius: "var(--q-r-md)",
+                      background: "var(--q-surface-1)"
+                    },
+                    children: archiveLoading ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "q-subtle", style: { padding: 20, textAlign: "center" }, children: "正在解析压缩包结构…" }) : !archivePath ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "q-subtle", style: { padding: 20, textAlign: "center" }, children: "请在左侧点选一份压缩包查看内部文件清单" }) : archiveMembers.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "q-subtle", style: { padding: 20, textAlign: "center" }, children: "压缩包为空或未读取到成员" }) : archiveMembers.filter((m) => !m.is_dir && m.path).map((m) => {
+                      const isChk = checkedMembers.has(m.path);
+                      return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(
+                        "label",
+                        {
+                          style: {
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: 8,
+                            padding: "7px 10px",
+                            borderBottom: "1px solid var(--q-line)",
+                            fontSize: 12.5,
+                            cursor: "pointer"
+                          },
+                          children: [
+                            /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("span", { style: { display: "inline-flex", alignItems: "center", gap: 8, minWidth: 0 }, children: [
+                              /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+                                "input",
+                                {
+                                  type: "checkbox",
+                                  checked: isChk,
+                                  onChange: () => {
+                                    setCheckedMembers((prev) => {
+                                      const next = new Set(prev);
+                                      if (next.has(m.path)) next.delete(m.path);
+                                      else next.add(m.path);
+                                      return next;
+                                    });
+                                  },
+                                  style: { accentColor: "var(--q-brand)" }
+                                }
+                              ),
+                              /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+                                "span",
+                                {
+                                  style: {
+                                    overflow: "hidden",
+                                    textOverflow: "ellipsis",
+                                    whiteSpace: "nowrap",
+                                    color: "var(--q-text-1)"
+                                  },
+                                  title: m.path,
+                                  children: m.path
+                                }
+                              )
+                            ] }),
+                            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { className: "q-subtle", style: { flexShrink: 0 }, children: formatBytes(m.size_bytes || m.size || 0) })
+                          ]
+                        },
+                        m.path
+                      );
+                    })
+                  }
+                )
+              ] }) : activeTool.minFiles >= 2 ? /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 8 }, children: [
+                /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { style: { fontSize: 12.5, fontWeight: 600, color: "var(--q-text-2)" }, children: `合册顺序（已选 ${selectedPaths.length} 份，可上下调序）` }),
+                /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+                  "div",
+                  {
+                    style: {
+                      maxHeight: 210,
+                      overflowY: "auto",
+                      border: "1px solid var(--q-line)",
+                      borderRadius: "var(--q-r-md)",
+                      background: "var(--q-surface-1)",
+                      padding: 6,
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 4
+                    },
+                    children: selectedPaths.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "q-subtle", style: { padding: 16, textAlign: "center", fontSize: 12.5 }, children: "在左侧勾选 2 份以上文档后可在此调整合并先后顺序" }) : selectedPaths.map((rp, idx) => /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(
+                      "div",
+                      {
+                        style: {
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: 6,
+                          padding: "5px 8px",
+                          borderRadius: "var(--q-r-sm)",
+                          background: "var(--q-surface-2)",
+                          fontSize: 12.5
+                        },
+                        children: [
+                          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+                            "span",
+                            {
+                              style: {
+                                overflow: "hidden",
+                                textOverflow: "ellipsis",
+                                whiteSpace: "nowrap",
+                                minWidth: 0,
+                                flex: 1
+                              },
+                              title: rp,
+                              children: `${idx + 1}. ${rp.split("/").pop()}`
+                            }
+                          ),
+                          /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("span", { style: { display: "inline-flex", gap: 2, flexShrink: 0 }, children: [
+                            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+                              Button,
+                              {
+                                size: "sm",
+                                variant: "ghost",
+                                disabled: idx === 0,
+                                onClick: () => moveSelectedOrder(idx, -1),
+                                children: "上移"
+                              }
+                            ),
+                            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+                              Button,
+                              {
+                                size: "sm",
+                                variant: "ghost",
+                                disabled: idx === selectedPaths.length - 1,
+                                onClick: () => moveSelectedOrder(idx, 1),
+                                children: "下移"
+                              }
+                            )
+                          ] })
+                        ]
+                      },
+                      rp
+                    ))
+                  }
+                )
+              ] }) : null
+            ]
+          }
+        ),
+        runError ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(InlineNotice, { tone: "danger", title: "处理未能完成", children: runError }) : null,
+        lastOutputs.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(
+          "div",
+          {
+            style: {
+              padding: "10px 12px",
+              borderRadius: "var(--q-r-md)",
+              border: "1px solid var(--q-brand)",
+              background: "var(--q-brand-subtle)",
+              display: "flex",
+              flexDirection: "column",
+              gap: 8
+            },
+            "data-testid": "doc-toolbox-outputs",
+            children: [
+              /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { style: { fontSize: 13, fontWeight: 600, color: "var(--q-text-1)" }, children: `已生成 ${lastOutputs.length} 份成品文件并存入资料库：` }),
+              /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { style: { display: "flex", flexDirection: "column", gap: 6, maxHeight: 130, overflowY: "auto" }, children: lastOutputs.map((out) => /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(
+                "div",
+                {
+                  style: {
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 8,
+                    padding: "6px 10px",
+                    borderRadius: "var(--q-r-sm)",
+                    background: "var(--q-surface-1)"
+                  },
+                  children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, minWidth: 0 }, children: [
+                      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Icon, { name: "fileText", size: 14, style: { color: "var(--q-brand)", flexShrink: 0 } }),
+                      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+                        "span",
+                        {
+                          style: {
+                            fontSize: 13,
+                            fontWeight: 500,
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                            whiteSpace: "nowrap"
+                          },
+                          title: out.relPath,
+                          children: out.relPath
+                        }
+                      ),
+                      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Tag, { children: formatBytes(out.size_bytes || 0) })
+                    ] }),
+                    /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }, children: [
+                      onOpenFile ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+                        Button,
+                        {
+                          size: "sm",
+                          variant: "secondary",
+                          onClick: () => {
+                            onClose?.();
+                            onOpenFile(out);
+                          },
+                          children: "打开查看/编辑"
+                        }
+                      ) : null,
+                      onCiteFile ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+                        Button,
+                        {
+                          size: "sm",
+                          variant: "ghost",
+                          onClick: () => {
+                            onClose?.();
+                            onCiteFile(out);
+                          },
+                          children: "引用到对话"
+                        }
+                      ) : null
+                    ] })
+                  ]
+                },
+                out.relPath
+              )) })
+            ]
+          }
+        ) : null
+      ] })
+    }
+  );
+}
+function GlobalDocToolboxOverlayHost({ onOpenNativePreview }) {
+  const [modalState, setModalState] = (0, import_react11.useState)({ open: false, opts: {} });
+  (0, import_react11.useEffect)(() => {
+    if (typeof window === "undefined") return void 0;
+    const openFn = (opts = {}) => {
+      setModalState({ open: true, opts: opts || {} });
+    };
+    window.__dshOpenDocToolboxModal = openFn;
+    const onEvt = (ev) => openFn(ev?.detail || {});
+    window.addEventListener("dsh:open-doc-toolbox", onEvt);
+    return () => {
+      window.removeEventListener("dsh:open-doc-toolbox", onEvt);
+      if (window.__dshOpenDocToolboxModal === openFn) {
+        delete window.__dshOpenDocToolboxModal;
+      }
+    };
+  }, []);
+  if (!modalState.open) return null;
+  return /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(QinghengRoot, { overlay: true, children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+    DocToolboxModal,
+    {
+      open: modalState.open,
+      initialFile: modalState.opts.initialFile || null,
+      initialTab: modalState.opts.initialTab || "",
+      initialTool: modalState.opts.initialTool || "",
+      defaultTargetDir: modalState.opts.defaultTargetDir || "",
+      onClose: () => setModalState({ open: false, opts: {} }),
+      onCompleted: (outs) => {
+        modalState.opts.onCompleted?.(outs);
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("dsh:library-files-changed"));
+        }
+      },
+      onOpenFile: (fileRow) => {
+        if (modalState.opts.onOpenFile) {
+          modalState.opts.onOpenFile(fileRow);
+        } else if (onOpenNativePreview && fileRow?.relPath) {
+          void onOpenNativePreview(fileRow.relPath, { readOnly: false, keepPanel: false });
+        }
+      },
+      onCiteFile: (fileRow) => {
+        if (modalState.opts.onCiteFile) {
+          modalState.opts.onCiteFile(fileRow);
+        } else if (fileRow?.relPath && typeof window !== "undefined" && typeof window.__dshInsertLibraryCitation === "function") {
+          window.__dshInsertLibraryCitation({
+            id: fileRow.relPath,
+            relPath: fileRow.relPath,
+            scope: "file",
+            title: fileRow.title || fileRow.relPath.split("/").pop(),
+            ext: fileRow.ext || ""
+          });
+        }
+      }
+    }
+  ) });
+}
+
+// deploy/instance/plugins/dsh-web-library/src/LibraryPage.jsx
+var import_jsx_runtime10 = require("react/jsx-runtime");
 var SWR_TREE_KEY = "library:tree";
 var SWR_QUOTA_KEY = "library:quota";
 var SWR_TRASH_KEY = "library:trash";
@@ -4612,42 +6117,43 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
   const confirm = useConfirm();
   const toast = useToast();
   const initialTree = peekSwrCache(SWR_TREE_KEY);
-  const [treeRoot, setTreeRoot] = (0, import_react10.useState)(() => initialTree?.root || null);
-  const [allFolders, setAllFolders] = (0, import_react10.useState)(
+  const [treeRoot, setTreeRoot] = (0, import_react12.useState)(() => initialTree?.root || null);
+  const [allFolders, setAllFolders] = (0, import_react12.useState)(
     () => Array.isArray(initialTree?.folders) ? initialTree.folders : []
   );
-  const [selectedFolder, setSelectedFolder] = (0, import_react10.useState)("");
-  const [viewMode, setViewMode] = (0, import_react10.useState)("files");
-  const [expandedFolders, setExpandedFolders] = (0, import_react10.useState)(() => /* @__PURE__ */ new Set());
-  const [trashItems, setTrashItems] = (0, import_react10.useState)(() => {
+  const [selectedFolder, setSelectedFolder] = (0, import_react12.useState)("");
+  const [viewMode, setViewMode] = (0, import_react12.useState)("files");
+  const [expandedFolders, setExpandedFolders] = (0, import_react12.useState)(() => /* @__PURE__ */ new Set());
+  const [trashItems, setTrashItems] = (0, import_react12.useState)(() => {
     const cachedTrash = peekSwrCache(SWR_TRASH_KEY);
     return Array.isArray(cachedTrash?.items) ? cachedTrash.items : [];
   });
-  const [trashLoading, setTrashLoading] = (0, import_react10.useState)(false);
-  const [quota, setQuota] = (0, import_react10.useState)(() => peekSwrCache(SWR_QUOTA_KEY) || null);
-  const [loading, setLoading] = (0, import_react10.useState)(() => !initialTree?.root);
-  const [loadErr, setLoadErr] = (0, import_react10.useState)(null);
-  const [tidying, setTidying] = (0, import_react10.useState)(false);
-  const [draggingOver, setDraggingOver] = (0, import_react10.useState)(false);
-  const [searchQ, setSearchQ] = (0, import_react10.useState)("");
-  const [searchHits, setSearchHits] = (0, import_react10.useState)(null);
-  const [mkdirModal, setMkdirModal] = (0, import_react10.useState)(null);
-  const [mkdirName, setMkdirName] = (0, import_react10.useState)("");
-  const [mkdirBusy, setMkdirBusy] = (0, import_react10.useState)(false);
-  const [renameTarget, setRenameTarget] = (0, import_react10.useState)(null);
-  const [renameTitle, setRenameTitle] = (0, import_react10.useState)("");
-  const [renameBusy, setRenameBusy] = (0, import_react10.useState)(false);
-  const [moveTarget, setMoveTarget] = (0, import_react10.useState)(null);
-  const [moveDestDir, setMoveDestDir] = (0, import_react10.useState)("");
-  const [moveBusy, setMoveBusy] = (0, import_react10.useState)(false);
-  const [previewDrawer, setPreviewDrawer] = (0, import_react10.useState)(null);
-  const [sharesData, setSharesData] = (0, import_react10.useState)({ owned: [], shared_with_me: [] });
-  const [sharesLoading, setSharesLoading] = (0, import_react10.useState)(false);
-  const [shareModal, setShareModal] = (0, import_react10.useState)(null);
-  const [collabDrawer, setCollabDrawer] = (0, import_react10.useState)(null);
-  const [indexStatusMap, setIndexStatusMap] = (0, import_react10.useState)({});
-  const [indexingBusy, setIndexingBusy] = (0, import_react10.useState)(false);
-  const loadIndexStatus = (0, import_react10.useCallback)(async () => {
+  const [trashLoading, setTrashLoading] = (0, import_react12.useState)(false);
+  const [quota, setQuota] = (0, import_react12.useState)(() => peekSwrCache(SWR_QUOTA_KEY) || null);
+  const [loading, setLoading] = (0, import_react12.useState)(() => !initialTree?.root);
+  const [loadErr, setLoadErr] = (0, import_react12.useState)(null);
+  const [tidying, setTidying] = (0, import_react12.useState)(false);
+  const [draggingOver, setDraggingOver] = (0, import_react12.useState)(false);
+  const [searchQ, setSearchQ] = (0, import_react12.useState)("");
+  const [searchHits, setSearchHits] = (0, import_react12.useState)(null);
+  const [mkdirModal, setMkdirModal] = (0, import_react12.useState)(null);
+  const [mkdirName, setMkdirName] = (0, import_react12.useState)("");
+  const [mkdirBusy, setMkdirBusy] = (0, import_react12.useState)(false);
+  const [renameTarget, setRenameTarget] = (0, import_react12.useState)(null);
+  const [renameTitle, setRenameTitle] = (0, import_react12.useState)("");
+  const [renameBusy, setRenameBusy] = (0, import_react12.useState)(false);
+  const [moveTarget, setMoveTarget] = (0, import_react12.useState)(null);
+  const [moveDestDir, setMoveDestDir] = (0, import_react12.useState)("");
+  const [moveBusy, setMoveBusy] = (0, import_react12.useState)(false);
+  const [previewDrawer, setPreviewDrawer] = (0, import_react12.useState)(null);
+  const [sharesData, setSharesData] = (0, import_react12.useState)({ owned: [], shared_with_me: [] });
+  const [sharesLoading, setSharesLoading] = (0, import_react12.useState)(false);
+  const [shareModal, setShareModal] = (0, import_react12.useState)(null);
+  const [collabDrawer, setCollabDrawer] = (0, import_react12.useState)(null);
+  const [indexStatusMap, setIndexStatusMap] = (0, import_react12.useState)({});
+  const [indexingBusy, setIndexingBusy] = (0, import_react12.useState)(false);
+  const [companyKbCount, setCompanyKbCount] = (0, import_react12.useState)(0);
+  const loadIndexStatus = (0, import_react12.useCallback)(async () => {
     try {
       const res = await platformFetch("/services/platform", "/api/library/index/status");
       const m = {};
@@ -4658,7 +6164,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
     } catch {
     }
   }, []);
-  const handleTriggerIndex = (0, import_react10.useCallback)(
+  const handleTriggerIndex = (0, import_react12.useCallback)(
     async (targetRow = null) => {
       if (indexingBusy) return;
       setIndexingBusy(true);
@@ -4681,7 +6187,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
     },
     [indexingBusy, selectedFolder, loadIndexStatus, toast]
   );
-  const loadShares = (0, import_react10.useCallback)(async () => {
+  const loadShares = (0, import_react12.useCallback)(async () => {
     setSharesLoading(true);
     try {
       const res = await platformFetch("/services/platform", "/api/library/shares");
@@ -4694,10 +6200,55 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
       setSharesLoading(false);
     }
   }, []);
-  (0, import_react10.useEffect)(() => {
+  (0, import_react12.useEffect)(() => {
     void loadShares();
     void loadIndexStatus();
+    platformFetch("/services/platform", "/api/library/kb/spaces").then((res) => {
+      if (Array.isArray(res?.spaces)) setCompanyKbCount(res.spaces.length);
+    }).catch(() => {
+    });
   }, [loadShares, loadIndexStatus]);
+  const handleSelectCompanyKb = () => {
+    setViewMode("company-kb");
+    setSearchHits(null);
+  };
+  const handleCiteKbSpace = (0, import_react12.useCallback)(
+    (sp) => {
+      if (!sp || !sp.space_id) return;
+      if (layout && typeof layout.closePanel === "function") {
+        layout.closePanel();
+      }
+      if (typeof window !== "undefined" && typeof window.__dshInsertLibraryCitation === "function") {
+        const isPersonal = sp.source === "personal";
+        window.__dshInsertLibraryCitation({
+          id: `__public_kb__:${sp.space_id}`,
+          scope: "public_kb",
+          spaceId: sp.space_id,
+          title: `${isPersonal ? "专属知识库" : "公司知识库"}：${sp.name}`
+        });
+      }
+      toast?.(`已将「${sp.name}」挂载至当前对话引用条带`);
+    },
+    [layout, toast]
+  );
+  const handleAskWithKbSnippet = (0, import_react12.useCallback)(
+    (hit) => {
+      if (!hit) return;
+      if (layout && typeof layout.closePanel === "function") {
+        layout.closePanel();
+      }
+      if (hit.public_space_id && typeof window !== "undefined" && typeof window.__dshInsertLibraryCitation === "function") {
+        window.__dshInsertLibraryCitation({
+          id: `__public_kb__:${hit.public_space_id}`,
+          scope: "public_kb",
+          spaceId: hit.public_space_id,
+          title: `${hit.scope === "personal" ? "专属知识库" : "公司知识库"}：${hit.public_space_name || hit.title}`
+        });
+      }
+      toast?.("已带入知识空间引用，可在对话框直接追问");
+    },
+    [layout, toast]
+  );
   const handleSelectSharedScope = (nextMode) => {
     setViewMode(nextMode);
     setSearchHits(null);
@@ -4715,12 +6266,12 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
       }
     });
   };
-  const uploadInputRef = (0, import_react10.useRef)(null);
-  const dragDepthRef = (0, import_react10.useRef)(0);
-  const treeSeqRef = (0, import_react10.useRef)(0);
-  const searchSeqRef = (0, import_react10.useRef)(0);
-  const searchTimerRef = (0, import_react10.useRef)(null);
-  const loadQuotaAndTrashSummary = (0, import_react10.useCallback)(async (force = false) => {
+  const uploadInputRef = (0, import_react12.useRef)(null);
+  const dragDepthRef = (0, import_react12.useRef)(0);
+  const treeSeqRef = (0, import_react12.useRef)(0);
+  const searchSeqRef = (0, import_react12.useRef)(0);
+  const searchTimerRef = (0, import_react12.useRef)(null);
+  const loadQuotaAndTrashSummary = (0, import_react12.useCallback)(async (force = false) => {
     try {
       const [qData, tData] = await Promise.all([
         swrFetch(
@@ -4746,7 +6297,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
     } catch {
     }
   }, []);
-  const loadTree = (0, import_react10.useCallback)(
+  const loadTree = (0, import_react12.useCallback)(
     async (silent = false, forceNetwork = false) => {
       const seq = ++treeSeqRef.current;
       const hasWarm = Boolean(peekSwrCache(SWR_TREE_KEY)?.root);
@@ -4784,15 +6335,34 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
     },
     [loadQuotaAndTrashSummary]
   );
-  (0, import_react10.useEffect)(() => {
+  (0, import_react12.useEffect)(() => {
     void loadTree(false, false);
+    if (typeof window === "undefined") return void 0;
+    const onChanged = () => void loadTree(true, true);
+    window.addEventListener("dsh:library-files-changed", onChanged);
+    return () => window.removeEventListener("dsh:library-files-changed", onChanged);
   }, [loadTree]);
-  (0, import_react10.useEffect)(() => {
+  const handleOpenDocToolbox = (0, import_react12.useCallback)(
+    (fileRow = null, initialTab = "") => {
+      if (typeof window !== "undefined" && typeof window.__dshOpenDocToolboxModal === "function") {
+        window.__dshOpenDocToolboxModal({
+          initialFile: fileRow || null,
+          initialTab,
+          defaultTargetDir: selectedFolder || "",
+          onCompleted: () => void loadTree(true, true),
+          onOpenFile: (outRow) => openInPageDrawer(outRow, { readOnly: false }),
+          onCiteFile: handleCiteFile
+        });
+      }
+    },
+    [selectedFolder, loadTree, openInPageDrawer, handleCiteFile]
+  );
+  (0, import_react12.useEffect)(() => {
     return () => {
       if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
     };
   }, []);
-  const ensureExpandedTo = (0, import_react10.useCallback)((folderRel) => {
+  const ensureExpandedTo = (0, import_react12.useCallback)((folderRel) => {
     if (!folderRel) return;
     const ancestors = ancestorPathsOf(folderRel);
     setExpandedFolders((prev) => {
@@ -4801,21 +6371,21 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
       return next;
     });
   }, []);
-  (0, import_react10.useEffect)(() => {
+  (0, import_react12.useEffect)(() => {
     if (!treeRoot || !selectedFolder) return;
     if (!findFolderNode(treeRoot, selectedFolder)) {
       setSelectedFolder("");
     }
   }, [treeRoot, selectedFolder]);
-  const activeFolderNode = (0, import_react10.useMemo)(() => {
+  const activeFolderNode = (0, import_react12.useMemo)(() => {
     if (!treeRoot) return null;
     return findFolderNode(treeRoot, selectedFolder) || treeRoot;
   }, [treeRoot, selectedFolder]);
-  const currentItems = (0, import_react10.useMemo)(
+  const currentItems = (0, import_react12.useMemo)(
     () => activeFolderNode && Array.isArray(activeFolderNode.children) ? activeFolderNode.children : [],
     [activeFolderNode]
   );
-  const breadcrumbs = (0, import_react10.useMemo)(() => {
+  const breadcrumbs = (0, import_react12.useMemo)(() => {
     if (!selectedFolder) return [];
     const parts = selectedFolder.split("/").filter(Boolean);
     return parts.map((seg, idx) => ({
@@ -4823,7 +6393,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
       relPath: parts.slice(0, idx + 1).join("/")
     }));
   }, [selectedFolder]);
-  const handleToggleExpand = (0, import_react10.useCallback)((folderRel, forceOpen) => {
+  const handleToggleExpand = (0, import_react12.useCallback)((folderRel, forceOpen) => {
     setExpandedFolders((prev) => {
       const next = new Set(prev);
       const shouldOpen = typeof forceOpen === "boolean" ? forceOpen : !next.has(folderRel);
@@ -4832,7 +6402,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
       return next;
     });
   }, []);
-  const handleSelectFolder = (0, import_react10.useCallback)(
+  const handleSelectFolder = (0, import_react12.useCallback)(
     (folderRel) => {
       setViewMode("files");
       setSearchQ("");
@@ -4842,7 +6412,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
     },
     [ensureExpandedTo]
   );
-  const handleSelectTrashView = (0, import_react10.useCallback)(async () => {
+  const handleSelectTrashView = (0, import_react12.useCallback)(async () => {
     setViewMode("trash");
     setSearchQ("");
     setSearchHits(null);
@@ -4866,7 +6436,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
       setTrashLoading(false);
     }
   }, [toast]);
-  const executeSearch = (0, import_react10.useCallback)(
+  const executeSearch = (0, import_react12.useCallback)(
     async (rawQuery) => {
       const q = String(rawQuery || "").trim();
       const seq = ++searchSeqRef.current;
@@ -4909,7 +6479,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
     setSearchQ("");
     setSearchHits(null);
   };
-  const openInPageDrawer = (0, import_react10.useCallback)((fileOrRel, { readOnly = false } = {}) => {
+  const openInPageDrawer = (0, import_react12.useCallback)((fileOrRel, { readOnly = false } = {}) => {
     const rel = typeof fileOrRel === "string" ? fileOrRel : fileOrRel && (fileOrRel.relPath || fileOrRel.rel_path || fileOrRel.id) || "";
     const cleanRel = String(rel || "").replace(/\\/g, "/").replace(/^\/+/, "").trim();
     if (!cleanRel) return false;
@@ -4923,7 +6493,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
     });
     return true;
   }, []);
-  const handleOpenNativeSidebar = (0, import_react10.useCallback)(
+  const handleOpenNativeSidebar = (0, import_react12.useCallback)(
     async (fileOrRel, options = {}) => {
       const readOnly = Boolean(options.readOnly);
       if (openInPageDrawer(fileOrRel, { readOnly })) return;
@@ -4938,7 +6508,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
     },
     [openInPageDrawer, onOpenNativePreview]
   );
-  const handleConvertLegacyRow = (0, import_react10.useCallback)(
+  const handleConvertLegacyRow = (0, import_react12.useCallback)(
     async (fileRow) => {
       if (!fileRow || !fileRow.relPath) return;
       try {
@@ -4958,7 +6528,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
     },
     [loadTree, handleOpenNativeSidebar, toast]
   );
-  const handlePreviewOfd = (0, import_react10.useCallback)(
+  const handlePreviewOfd = (0, import_react12.useCallback)(
     async (fileOrRel) => {
       if (openInPageDrawer(fileOrRel, { readOnly: true })) return;
       const rel = typeof fileOrRel === "string" ? fileOrRel : fileOrRel && (fileOrRel.relPath || fileOrRel.rel_path || fileOrRel.id) || "";
@@ -4983,7 +6553,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
     }
     void handleOpenNativeSidebar(row, { readOnly: false });
   };
-  const attachScopeOnFreshSession = (0, import_react10.useCallback)(
+  const attachScopeOnFreshSession = (0, import_react12.useCallback)(
     async (citation) => {
       let sessionId = "";
       if (typeof window !== "undefined" && typeof window.__dshStartPresetSession === "function") {
@@ -5007,7 +6577,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
     },
     [toast]
   );
-  const handleCiteScope = (0, import_react10.useCallback)(
+  const handleCiteScope = (0, import_react12.useCallback)(
     (folderRel = "") => {
       const cleanFolder = String(folderRel || "").trim();
       if (!cleanFolder && typeof window !== "undefined" && typeof window.__dshLibraryPickModal === "function") {
@@ -5032,14 +6602,14 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
     },
     [attachScopeOnFreshSession]
   );
-  const handleCiteFolderRow = (0, import_react10.useCallback)(
+  const handleCiteFolderRow = (0, import_react12.useCallback)(
     (folderRow) => {
       if (!folderRow || !folderRow.relPath) return;
       handleCiteScope(folderRow.relPath);
     },
     [handleCiteScope]
   );
-  const handleCiteFile = (0, import_react10.useCallback)(
+  const handleCiteFile = (0, import_react12.useCallback)(
     (fileRow) => {
       if (!fileRow) return;
       const rel = fileRow.relPath || fileRow.rel_path || fileRow.id;
@@ -5069,7 +6639,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
     },
     [layout, toast]
   );
-  const handleDraftWithFile = (0, import_react10.useCallback)(
+  const handleDraftWithFile = (0, import_react12.useCallback)(
     (fileRow) => {
       if (!fileRow) return;
       const rel = fileRow.relPath || fileRow.rel_path || fileRow.id;
@@ -5123,7 +6693,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
       setMkdirBusy(false);
     }
   };
-  const handleUploadFiles = (0, import_react10.useCallback)(
+  const handleUploadFiles = (0, import_react12.useCallback)(
     async (fileList) => {
       const arr = Array.from(fileList || []);
       if (!arr.length) return;
@@ -5275,7 +6845,7 @@ ${previewLines}${more}` : "",
     setMoveDestDir(item.parentPath || "");
     setMoveTarget(item);
   };
-  const validMoveDestinations = (0, import_react10.useMemo)(() => {
+  const validMoveDestinations = (0, import_react12.useMemo)(() => {
     const opts = [{ relPath: "", label: "根目录（全部资料）", depth: 0 }];
     for (const f of allFolders) {
       if (moveTarget && moveTarget.is_folder) {
@@ -5437,7 +7007,7 @@ ${previewLines}${more}` : "",
     }
   };
   const effectiveUploadFolderLabel = selectedFolder || "个人上传与笔记";
-  const currentFolderItem = (0, import_react10.useMemo)(() => {
+  const currentFolderItem = (0, import_react12.useMemo)(() => {
     if (!selectedFolder) return null;
     const found = findFolderNode(treeRoot, selectedFolder);
     const slashIdx = selectedFolder.lastIndexOf("/");
@@ -5451,8 +7021,8 @@ ${previewLines}${more}` : "",
       is_folder: true
     };
   }, [treeRoot, selectedFolder]);
-  return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "q-lib-shell", "data-testid": "dsh-library-page", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+  return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "q-lib-shell", "data-testid": "dsh-library-page", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
       FolderTreeNav,
       {
         rootNode: treeRoot,
@@ -5463,11 +7033,13 @@ ${previewLines}${more}` : "",
         trashCount: trashItems.length,
         sharedOwnedCount: (sharesData.owned || []).length,
         sharedReceivedCount: (sharesData.shared_with_me || []).length,
+        companyKbCount,
         quota,
         expandedSet: expandedFolders,
         onToggleExpand: handleToggleExpand,
         onSelectFolder: handleSelectFolder,
         onSelectSharedScope: handleSelectSharedScope,
+        onSelectCompanyKb: handleSelectCompanyKb,
         onSelectTrash: handleSelectTrashView,
         onNewSubfolder: (parentRel) => openMkdirModal(parentRel),
         onShareFolder: handleOpenShareCreate,
@@ -5476,7 +7048,7 @@ ${previewLines}${more}` : "",
         onDeleteFolder: handleDeleteItem
       }
     ),
-    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
       "input",
       {
         ref: uploadInputRef,
@@ -5486,7 +7058,7 @@ ${previewLines}${more}` : "",
         onChange: handleUploadInput
       }
     ),
-    /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(
+    /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(
       "section",
       {
         className: "q-lib-main",
@@ -5495,14 +7067,14 @@ ${previewLines}${more}` : "",
         onDragLeave,
         onDrop,
         children: [
-          draggingOver ? /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "q-lib-drop-overlay", "data-testid": "library-drop-overlay", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Icon, { name: "upload", size: 18 }),
-            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { children: `松开鼠标即可上传文件至「${effectiveUploadFolderLabel}」` })
+          draggingOver ? /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "q-lib-drop-overlay", "data-testid": "library-drop-overlay", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Icon, { name: "upload", size: 18 }),
+            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { children: `松开鼠标即可上传文件至「${effectiveUploadFolderLabel}」` })
           ] }) : null,
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("header", { className: "q-lib-topbar", children: [
-            viewMode === "trash" ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("nav", { className: "q-lib-crumbs", "aria-label": "回收站视图", "data-testid": "library-trash-header", children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "q-lib-crumb-btn is-current", children: trashNavLabel }) }) : viewMode === "shared-owned" || viewMode === "shared-received" ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("nav", { className: "q-lib-crumbs", "aria-label": "共享协同视图", "data-testid": "library-shared-header", children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "q-lib-crumb-btn is-current", children: viewMode === "shared-owned" ? "共享协同 · 我共享的" : "共享协同 · 与我共享" }) }) : /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", minWidth: 0 }, children: [
-              /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("nav", { className: "q-lib-crumbs", "aria-label": "当前目录路径", "data-testid": "library-breadcrumbs", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("header", { className: "q-lib-topbar", children: [
+            viewMode === "trash" ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("nav", { className: "q-lib-crumbs", "aria-label": "回收站视图", "data-testid": "library-trash-header", children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "q-lib-crumb-btn is-current", children: trashNavLabel }) }) : viewMode === "shared-owned" || viewMode === "shared-received" ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("nav", { className: "q-lib-crumbs", "aria-label": "共享协同视图", "data-testid": "library-shared-header", children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "q-lib-crumb-btn is-current", children: viewMode === "shared-owned" ? "共享协同 · 我共享的" : "共享协同 · 与我共享" }) }) : viewMode === "company-kb" ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("nav", { className: "q-lib-crumbs", "aria-label": "公司知识库视图", "data-testid": "library-company-kb-header", children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "q-lib-crumb-btn is-current", children: "公司知识库 · 制度规程与个人专属空间" }) }) : /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", minWidth: 0 }, children: [
+              /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("nav", { className: "q-lib-crumbs", "aria-label": "当前目录路径", "data-testid": "library-breadcrumbs", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
                   "button",
                   {
                     type: "button",
@@ -5513,9 +7085,9 @@ ${previewLines}${more}` : "",
                 ),
                 breadcrumbs.map((crumb, idx) => {
                   const isLast = idx === breadcrumbs.length - 1;
-                  return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(import_react10.default.Fragment, { children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "q-sep", children: "/" }),
-                    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+                  return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(import_react12.default.Fragment, { children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "q-sep", children: "/" }),
+                    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
                       "button",
                       {
                         type: "button",
@@ -5527,12 +7099,12 @@ ${previewLines}${more}` : "",
                   ] }, crumb.relPath);
                 })
               ] }),
-              currentFolderItem ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+              currentFolderItem ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
                 DropdownMenu,
                 {
                   label: `当前目录操作 ${currentFolderItem.title}`,
                   testId: "library-current-folder-more",
-                  trigger: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Button, { size: "sm", variant: "ghost", children: "当前目录 ⋯" }),
+                  trigger: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Button, { size: "sm", variant: "ghost", children: "当前目录 ⋯" }),
                   items: [
                     {
                       key: "rename",
@@ -5558,8 +7130,8 @@ ${previewLines}${more}` : "",
                 }
               ) : null
             ] }),
-            viewMode === "trash" ? /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
-              /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+            viewMode === "trash" ? /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
+              /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
                 Button,
                 {
                   size: "sm",
@@ -5569,7 +7141,7 @@ ${previewLines}${more}` : "",
                   children: "刷新"
                 }
               ),
-              /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+              /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
                 Button,
                 {
                   size: "sm",
@@ -5581,7 +7153,7 @@ ${previewLines}${more}` : "",
                   children: "清空回收站"
                 }
               )
-            ] }) : viewMode === "shared-owned" || viewMode === "shared-received" ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+            ] }) : viewMode === "shared-owned" || viewMode === "shared-received" ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
               Button,
               {
                 size: "sm",
@@ -5591,8 +7163,8 @@ ${previewLines}${more}` : "",
                 onClick: () => void loadShares(),
                 children: "刷新共享列表"
               }
-            ) }) : /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
-              /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("form", { onSubmit: handleRunSearch, style: { display: "flex", gap: 6, alignItems: "center" }, children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+            ) }) : viewMode === "company-kb" ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { style: { display: "flex", alignItems: "center", gap: 8 }, children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "q-subtle", style: { fontSize: 12.5 }, children: "只读直连公司知识服务底座（个人草稿不外推）" }) }) : /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
+              /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("form", { onSubmit: handleRunSearch, style: { display: "flex", gap: 6, alignItems: "center" }, children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
                 SearchInput,
                 {
                   value: searchQ,
@@ -5602,7 +7174,7 @@ ${previewLines}${more}` : "",
                   "data-testid": "library-search-input"
                 }
               ) }),
-              /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+              /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
                 Button,
                 {
                   size: "sm",
@@ -5613,7 +7185,7 @@ ${previewLines}${more}` : "",
                   children: selectedFolder ? "基于本目录提问" : "基于全库提问"
                 }
               ),
-              /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+              /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
                 Button,
                 {
                   size: "sm",
@@ -5624,7 +7196,18 @@ ${previewLines}${more}` : "",
                   children: "新建文件夹"
                 }
               ),
-              /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+              /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+                Button,
+                {
+                  size: "sm",
+                  variant: "secondary",
+                  icon: "layers",
+                  "data-testid": "lib-doc-toolbox-btn",
+                  onClick: () => handleOpenDocToolbox(null, ""),
+                  children: "文档工具箱"
+                }
+              ),
+              /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
                 Button,
                 {
                   size: "sm",
@@ -5635,7 +7218,7 @@ ${previewLines}${more}` : "",
                   children: "上传文件"
                 }
               ),
-              /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+              /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
                 Button,
                 {
                   size: "sm",
@@ -5648,7 +7231,7 @@ ${previewLines}${more}` : "",
                   children: "立即更新索引"
                 }
               ),
-              /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+              /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
                 Button,
                 {
                   size: "sm",
@@ -5663,9 +7246,9 @@ ${previewLines}${more}` : "",
               )
             ] })
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "q-lib-content", children: viewMode === "trash" ? /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(import_jsx_runtime8.Fragment, { children: [
-            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(InlineNotice, { tone: "brand", title: "防误删保护已开启", children: "移入回收站的文件与文件夹自删除起保留 7 天，期间点击「原位恢复」即可无冲突还原至原目录（若原路径已有同名新文件将自动编号保留双份）。" }),
-            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: "q-lib-content", children: viewMode === "trash" ? /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(import_jsx_runtime10.Fragment, { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(InlineNotice, { tone: "brand", title: "防误删保护已开启", children: "移入回收站的文件与文件夹自删除起保留 7 天，期间点击「原位恢复」即可无冲突还原至原目录（若原路径已有同名新文件将自动编号保留双份）。" }),
+            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
               DataTable,
               {
                 rowKey: "id",
@@ -5681,9 +7264,9 @@ ${previewLines}${more}` : "",
                     title: "原名称",
                     render: (row) => {
                       const badge = extBadgeText(row);
-                      return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 10, minWidth: 0 }, children: [
-                        row.is_folder ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Icon, { name: "folder", size: 16, style: { color: "var(--q-brand)", flexShrink: 0 } }) : /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "q-ext-badge", "data-ext": badge, children: badge }),
-                        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+                      return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 10, minWidth: 0 }, children: [
+                        row.is_folder ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Icon, { name: "folder", size: 16, style: { color: "var(--q-brand)", flexShrink: 0 } }) : /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "q-ext-badge", "data-ext": badge, children: badge }),
+                        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
                           "span",
                           {
                             style: {
@@ -5697,7 +7280,7 @@ ${previewLines}${more}` : "",
                             children: row.origName
                           }
                         ),
-                        row.is_folder ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Tag, { children: "文件夹" }) : null
+                        row.is_folder ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Tag, { children: "文件夹" }) : null
                       ] });
                     }
                   },
@@ -5707,7 +7290,7 @@ ${previewLines}${more}` : "",
                     priority: "2",
                     width: "220px",
                     maxWidth: "220px",
-                    render: (row) => /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+                    render: (row) => /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
                       "span",
                       {
                         className: "q-muted q-nowrap",
@@ -5729,7 +7312,7 @@ ${previewLines}${more}` : "",
                     align: "right",
                     priority: "3",
                     width: "112px",
-                    render: (row) => /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "q-subtle q-nowrap", children: formatBytes(row.size_bytes) })
+                    render: (row) => /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "q-subtle q-nowrap", children: formatBytes(row.size_bytes) })
                   },
                   {
                     key: "deletedAt",
@@ -5737,7 +7320,7 @@ ${previewLines}${more}` : "",
                     className: "q-nowrap",
                     priority: "2",
                     width: "152px",
-                    render: (row) => /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "q-subtle q-nowrap", children: fmtTime(row.deletedAt) })
+                    render: (row) => /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "q-subtle q-nowrap", children: fmtTime(row.deletedAt) })
                   },
                   {
                     key: "actions",
@@ -5746,8 +7329,8 @@ ${previewLines}${more}` : "",
                     minWidth: "172px",
                     isActions: true,
                     alwaysShowActions: true,
-                    render: (row) => /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "q-actions", children: [
-                      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+                    render: (row) => /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "q-actions", children: [
+                      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
                         Button,
                         {
                           size: "sm",
@@ -5757,7 +7340,7 @@ ${previewLines}${more}` : "",
                           children: "原位恢复"
                         }
                       ),
-                      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+                      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
                         Button,
                         {
                           size: "sm",
@@ -5772,7 +7355,7 @@ ${previewLines}${more}` : "",
                 ]
               }
             )
-          ] }) : viewMode === "shared-owned" || viewMode === "shared-received" ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+          ] }) : viewMode === "shared-owned" || viewMode === "shared-received" ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
             SharedPanel,
             {
               scope: viewMode === "shared-owned" ? "owned" : "shared_with_me",
@@ -5783,7 +7366,14 @@ ${previewLines}${more}` : "",
               onOpenCollab: (item) => setCollabDrawer(item),
               onSavedToPersonal: () => void loadTree(true, true)
             }
-          ) : searchHits !== null ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+          ) : viewMode === "company-kb" ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+            CompanyKbPanel,
+            {
+              onCiteSpace: handleCiteKbSpace,
+              onAskWithSnippet: handleAskWithKbSnippet,
+              onSpacesCountChange: setCompanyKbCount
+            }
+          ) : searchHits !== null ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
             SearchResults,
             {
               query: searchQ,
@@ -5792,14 +7382,15 @@ ${previewLines}${more}` : "",
               onCiteHit: handleCiteFile,
               onClear: handleClearSearch
             }
-          ) : /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+          ) : /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
             DocTable,
             {
               items: currentItems,
               loading,
               error: loadErr,
               onRetry: () => void loadTree(false, true),
-              onOpenRow: handleOpenRow,
+              onOpenRow: (row) => isArchiveFileRow(row) ? handleOpenDocToolbox(row, "archive") : handleOpenRow(row),
+              onOpenToolbox: (row, tab) => handleOpenDocToolbox(row, tab),
               onCiteFolder: handleCiteFolderRow,
               onCiteFile: handleCiteFile,
               onDraftWithFile: handleDraftWithFile,
@@ -5812,8 +7403,8 @@ ${previewLines}${more}` : "",
               onMoveItem: openMoveModal,
               onRenameItem: openRenameModal,
               onDeleteItem: handleDeleteItem,
-              emptyAction: /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }, children: [
-                /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+              emptyAction: /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { style: { display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }, children: [
+                /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
                   Button,
                   {
                     variant: "primary",
@@ -5822,7 +7413,7 @@ ${previewLines}${more}` : "",
                     children: "上传本地文件"
                   }
                 ),
-                /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+                /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
                   Button,
                   {
                     variant: "secondary",
@@ -5837,7 +7428,7 @@ ${previewLines}${more}` : "",
         ]
       }
     ),
-    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
       Modal,
       {
         open: Boolean(mkdirModal),
@@ -5845,9 +7436,9 @@ ${previewLines}${more}` : "",
         title: "新建文件夹",
         onClose: () => setMkdirModal(null),
         testId: "library-mkdir-modal",
-        footer: /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(import_jsx_runtime8.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Button, { variant: "ghost", onClick: () => setMkdirModal(null), children: "取消" }),
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+        footer: /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(import_jsx_runtime10.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Button, { variant: "ghost", onClick: () => setMkdirModal(null), children: "取消" }),
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
             Button,
             {
               variant: "primary",
@@ -5858,13 +7449,13 @@ ${previewLines}${more}` : "",
             }
           )
         ] }),
-        children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("form", { onSubmit: handleConfirmMkdir, children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+        children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("form", { onSubmit: handleConfirmMkdir, children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
           Field,
           {
             label: "文件夹名称",
             required: true,
             hint: `所在上级位置：${mkdirModal && mkdirModal.parentPath || "根目录"}（支持输入「父目录/子目录」一次创建多级）`,
-            children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+            children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
               Input,
               {
                 autoFocus: true,
@@ -5878,7 +7469,7 @@ ${previewLines}${more}` : "",
         ) })
       }
     ),
-    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
       Modal,
       {
         open: Boolean(renameTarget),
@@ -5886,9 +7477,9 @@ ${previewLines}${more}` : "",
         title: renameTarget && renameTarget.is_folder ? "重命名文件夹" : "重命名文件",
         onClose: () => setRenameTarget(null),
         testId: "library-rename-modal",
-        footer: /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(import_jsx_runtime8.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Button, { variant: "ghost", onClick: () => setRenameTarget(null), children: "取消" }),
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+        footer: /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(import_jsx_runtime10.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Button, { variant: "ghost", onClick: () => setRenameTarget(null), children: "取消" }),
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
             Button,
             {
               variant: "primary",
@@ -5899,13 +7490,13 @@ ${previewLines}${more}` : "",
             }
           )
         ] }),
-        children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("form", { onSubmit: handleConfirmRename, children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+        children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("form", { onSubmit: handleConfirmRename, children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
           Field,
           {
             label: "新名称",
             required: true,
             hint: renameTarget && !renameTarget.is_folder ? "若省略后缀名，将自动保留原文件扩展名" : void 0,
-            children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+            children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
               Input,
               {
                 autoFocus: true,
@@ -5918,7 +7509,7 @@ ${previewLines}${more}` : "",
         ) })
       }
     ),
-    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
       Modal,
       {
         open: Boolean(moveTarget),
@@ -5926,9 +7517,9 @@ ${previewLines}${more}` : "",
         title: moveTarget ? `移动「${moveTarget.title}」` : "移动位置",
         onClose: () => setMoveTarget(null),
         testId: "library-move-modal",
-        footer: /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(import_jsx_runtime8.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Button, { variant: "ghost", onClick: () => setMoveTarget(null), children: "取消" }),
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+        footer: /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(import_jsx_runtime10.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Button, { variant: "ghost", onClick: () => setMoveTarget(null), children: "取消" }),
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
             Button,
             {
               variant: "primary",
@@ -5939,9 +7530,9 @@ ${previewLines}${more}` : "",
             }
           )
         ] }),
-        children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { style: { display: "flex", flexDirection: "column", gap: 6, maxHeight: 320, overflowY: "auto" }, children: validMoveDestinations.map((opt) => {
+        children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { style: { display: "flex", flexDirection: "column", gap: 6, maxHeight: 320, overflowY: "auto" }, children: validMoveDestinations.map((opt) => {
           const active = moveDestDir === opt.relPath;
-          return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(
+          return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(
             "button",
             {
               type: "button",
@@ -5963,8 +7554,8 @@ ${previewLines}${more}` : "",
                 cursor: "pointer"
               },
               children: [
-                /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Icon, { name: opt.relPath ? "folder" : "layers", size: 15 }),
-                /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }, children: opt.label })
+                /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Icon, { name: opt.relPath ? "folder" : "layers", size: 15 }),
+                /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }, children: opt.label })
               ]
             },
             opt.relPath || "__root__"
@@ -5972,7 +7563,7 @@ ${previewLines}${more}` : "",
         }) })
       }
     ),
-    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
       ShareDialog,
       {
         open: Boolean(shareModal),
@@ -5990,7 +7581,7 @@ ${previewLines}${more}` : "",
         }
       }
     ),
-    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
       Drawer,
       {
         open: Boolean(collabDrawer),
@@ -6000,8 +7591,8 @@ ${previewLines}${more}` : "",
         title: collabDrawer ? collabDrawer.title : "协同文档",
         onClose: () => setCollabDrawer(null),
         testId: "library-collab-drawer",
-        tools: collabDrawer ? /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(import_jsx_runtime8.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+        tools: collabDrawer ? /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(import_jsx_runtime10.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
             Button,
             {
               size: "sm",
@@ -6022,7 +7613,7 @@ ${previewLines}${more}` : "",
               children: "另存到我的资料库"
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
             Button,
             {
               size: "sm",
@@ -6039,7 +7630,7 @@ ${previewLines}${more}` : "",
             }
           )
         ] }) : null,
-        children: collabDrawer ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+        children: collabDrawer ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
           DocumentSurface,
           {
             collabId: collabDrawer.collabId,
@@ -6050,7 +7641,7 @@ ${previewLines}${more}` : "",
         ) : null
       }
     ),
-    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
       Drawer,
       {
         open: Boolean(previewDrawer),
@@ -6060,8 +7651,8 @@ ${previewLines}${more}` : "",
         title: previewDrawer ? previewDrawer.title : "在线文档",
         onClose: () => setPreviewDrawer(null),
         testId: "library-document-drawer",
-        tools: previewDrawer ? /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(import_jsx_runtime8.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+        tools: previewDrawer ? /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(import_jsx_runtime10.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
             Button,
             {
               size: "sm",
@@ -6079,7 +7670,7 @@ ${previewLines}${more}` : "",
               children: "引用提问"
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
             Button,
             {
               size: "sm",
@@ -6092,7 +7683,7 @@ ${previewLines}${more}` : "",
             }
           )
         ] }) : null,
-        children: previewDrawer ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+        children: previewDrawer ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
           DocumentSurface,
           {
             path: previewDrawer.relPath,
@@ -6113,7 +7704,7 @@ ${previewLines}${more}` : "",
   ] });
 }
 function LibraryPage(props) {
-  return /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(QinghengRoot, { style: { height: "100%" }, children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(LibraryPageInner, { ...props }) });
+  return /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(QinghengRoot, { style: { height: "100%" }, children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(LibraryPageInner, { ...props }) });
 }
 
 // deploy/instance/plugins/dsh-web-library/src/picker/LibraryPickerModal.js
@@ -6240,7 +7831,7 @@ function installGlobalPickerModal() {
     const pubLabel = document.createElement("div");
     pubLabel.className = "q-subtle";
     pubLabel.style.fontWeight = "600";
-    pubLabel.textContent = "公司公共知识库（可多选，零搬迁直连制度规范检索）：";
+    pubLabel.textContent = "公司与专属知识库（可多选，直连制度规程检索）：";
     const pubChips = document.createElement("div");
     pubChips.style.cssText = "display:flex;flex-wrap:wrap;gap:6px;max-height:92px;overflow-y:auto;";
     pubWrap.appendChild(pubLabel);
@@ -6404,7 +7995,9 @@ function installGlobalPickerModal() {
             chip.type = "button";
             chip.setAttribute("data-testid", `library-pick-pubkb-${sp.space_id}`);
             chip.style.cssText = active ? "display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:var(--q-r-pill);border:1px solid var(--q-brand);background:var(--q-brand-subtle);color:var(--q-brand-text,var(--q-brand));font-family:var(--q-font-sans);font-size:12.5px;font-weight:600;cursor:pointer;" : "display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:var(--q-r-pill);border:1px solid var(--q-line-strong);background:var(--q-surface-1);color:var(--q-text-1);font-family:var(--q-font-sans);font-size:12.5px;font-weight:500;cursor:pointer;";
-            chip.textContent = `${active ? "已选 · " : ""}${sp.name}${sp.doc_num ? ` (${sp.doc_num})` : ""}`;
+            const isPersonal = sp.source === "personal";
+            const prefixTag = isPersonal ? `[专属·${sp.token_label || "个人"}] ` : "";
+            chip.textContent = `${active ? "已选 · " : ""}${prefixTag}${sp.name}${sp.doc_num ? ` (${sp.doc_num})` : ""}`;
             chip.onclick = () => {
               if (selectedMap.has(key)) {
                 selectedMap.delete(key);
@@ -6413,7 +8006,7 @@ function installGlobalPickerModal() {
                   id: key,
                   scope: "public_kb",
                   spaceId: sp.space_id,
-                  title: `公司公共知识库：${sp.name}`
+                  title: `${isPersonal ? "专属知识库" : "公司知识库"}：${sp.name}`
                 });
               }
               syncFooter();
@@ -6474,9 +8067,9 @@ function installGlobalPickerModal() {
 }
 
 // deploy/instance/plugins/dsh-web-library/src/client.jsx
-var import_jsx_runtime9 = require("react/jsx-runtime");
+var import_jsx_runtime11 = require("react/jsx-runtime");
 function LibraryNavIcon() {
-  return /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { style: { display: "inline-flex" }, children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Icon, { name: "book", size: 16 }) });
+  return /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { style: { display: "inline-flex" }, children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Icon, { name: "book", size: 16 }) });
 }
 var NARROW_SPLIT_VIEWPORT_MAX_W = 1366;
 function findLeftSidebarContext() {
@@ -6722,6 +8315,16 @@ function apply(ctx) {
       })
     },
     LibraryPage
+  );
+  ctx.slots.register(
+    {
+      name: "shell.overlay",
+      id: "dsh-web-library.doc-toolbox",
+      inject: () => ({
+        onOpenNativePreview: openInNativeSidebar
+      })
+    },
+    GlobalDocToolboxOverlayHost
   );
   ctx.slots.inject(
     "sidebar.panellist",

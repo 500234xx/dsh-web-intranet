@@ -409,7 +409,7 @@ def test_open_gateway_dual_protocols_scoped_keys_failover_and_dsh_open_cli(monke
     )
     assert r_inst_auto.status_code == 403
 
-    # 3) 按域独立 Streamable-HTTP MCP（/doc/mcp 仅暴露 4 个文档工具）与按需组合 MCP（?services=doc,llm）
+    # 3) 按域独立 Streamable-HTTP MCP（/doc/mcp 暴露 7 个文档转换与工具箱能力）与按需组合 MCP（?services=doc,llm）
     r_mcp_list = cli.post(
         "/services/platform/api/open/v1/doc/mcp",
         headers={"Authorization": "token inst-zhangsan"},
@@ -417,7 +417,15 @@ def test_open_gateway_dual_protocols_scoped_keys_failover_and_dsh_open_cli(monke
     )
     assert r_mcp_list.status_code == 200
     doc_tools = [t["name"] for t in r_mcp_list.json()["result"]["tools"]]
-    assert doc_tools == ["doc_convert", "doc_extract", "doc_archive_list", "doc_archive_extract"]
+    assert doc_tools == [
+        "doc_convert",
+        "doc_extract",
+        "doc_archive_list",
+        "doc_archive_extract",
+        "doc_pdf_watermark",
+        "doc_pdf_manipulate",
+        "doc_word_clean",
+    ]
 
     r_mcp_call = cli.post(
         "/services/platform/api/open/v1/doc/mcp",
@@ -605,3 +613,131 @@ def test_upstream_pool_least_inflight_and_worker_docker_hosts_affinity(monkeypat
     assert select_fn("bob", pool_with_dead, api_client_factory=FakeDockerApi) == "tcp://10.0.1.13:2375"
     # 全新员工 carol -> 跳过故障节点并自动选择在线实例最少的 .12（仅 1 个运行容器）
     assert select_fn("carol", pool_with_dead, api_client_factory=FakeDockerApi) == "tcp://10.0.1.12:2375"
+
+
+@pytest.mark.unit
+def test_doc_service_pdf_watermark_manipulate_and_word_clean(monkeypatch):
+    from pypdf import PdfReader, PdfWriter
+
+    docsvc = _load_module("dsh_doc_service_toolbox", REPO_ROOT / "deploy/doc-service/app.py")
+    monkeypatch.setenv("DSH_DOC_API_TOKEN", "internal-doc-tok")
+    cli = TestClient(docsvc.app)
+    hdrs = {"Authorization": "Bearer internal-doc-tok"}
+
+    def _make_blank_pdf(num_pages: int) -> bytes:
+        writer = PdfWriter()
+        for _ in range(num_pages):
+            writer.add_blank_page(width=595, height=842)
+        buf = io.BytesIO()
+        writer.write(buf)
+        return buf.getvalue()
+
+    pdf3 = _make_blank_pdf(3)
+    pdf2 = _make_blank_pdf(2)
+
+    # 1) PDF 斜向文字水印
+    r_wm = cli.post(
+        "/v1/pdf/watermark",
+        headers=hdrs,
+        json={
+            "filename": "plan.pdf",
+            "content_base64": base64.b64encode(pdf3).decode("ascii"),
+            "watermark_text": "内部工作材料 严禁外传",
+            "opacity": 0.22,
+            "response_mode": "json",
+        },
+    )
+    assert r_wm.status_code == 200
+    wm_body = r_wm.json()
+    assert wm_body["page_count"] == 3
+    wm_pdf_bytes = base64.b64decode(wm_body["content_base64"])
+    assert len(PdfReader(io.BytesIO(wm_pdf_bytes)).pages) == 3
+
+    # 2) PDF 多份混排合并、拆分、删页与旋转
+    r_merge = cli.post(
+        "/v1/pdf/manipulate",
+        headers=hdrs,
+        json={
+            "operation": "merge",
+            "files": [
+                {"filename": "a.pdf", "content_base64": base64.b64encode(pdf3).decode("ascii")},
+                {"filename": "b.pdf", "content_base64": base64.b64encode(pdf2).decode("ascii")},
+            ],
+            "output_filename": "merged.pdf",
+        },
+    )
+    assert r_merge.status_code == 200
+    assert r_merge.json()["page_count"] == 5
+
+    r_split = cli.post(
+        "/v1/pdf/manipulate",
+        headers=hdrs,
+        json={
+            "operation": "split",
+            "files": [{"filename": "a.pdf", "content_base64": base64.b64encode(pdf3).decode("ascii")}],
+            "pages": "1,3",
+        },
+    )
+    assert r_split.status_code == 200
+    assert r_split.json()["page_count"] == 2
+
+    r_del = cli.post(
+        "/v1/pdf/manipulate",
+        headers=hdrs,
+        json={
+            "operation": "delete_pages",
+            "files": [{"filename": "a.pdf", "content_base64": base64.b64encode(pdf3).decode("ascii")}],
+            "pages": "2",
+        },
+    )
+    assert r_del.status_code == 200
+    assert r_del.json()["page_count"] == 2
+
+    r_rot = cli.post(
+        "/v1/pdf/manipulate",
+        headers=hdrs,
+        json={
+            "operation": "rotate",
+            "files": [{"filename": "a.pdf", "content_base64": base64.b64encode(pdf3).decode("ascii")}],
+            "pages": "1-2",
+            "angle": 90,
+        },
+    )
+    assert r_rot.status_code == 200
+    assert r_rot.json()["page_count"] == 3
+
+    # 3) Word GB/T 9704 公文版式规范清洗与多份排序合册
+    doc1 = _make_docx_bytes("关于开展春季巡检的通知", [["序号", "单位"], ["1", "信通公司"]])
+    doc2 = _make_docx_bytes("附件：设备隐患核查清单", [["设备", "状态"], ["核心交换机", "正常"]])
+
+    r_clean = cli.post(
+        "/v1/word/clean",
+        headers=hdrs,
+        json={
+            "operation": "gbt9704_clean",
+            "files": [{"filename": "draft.docx", "content_base64": base64.b64encode(doc1).decode("ascii")}],
+        },
+    )
+    assert r_clean.status_code == 200
+    cleaned_doc = Document(io.BytesIO(base64.b64decode(r_clean.json()["content_base64"])))
+    assert any("春季巡检" in p.text for p in cleaned_doc.paragraphs)
+
+    r_wmerge = cli.post(
+        "/v1/word/clean",
+        headers=hdrs,
+        json={
+            "operation": "merge_docx",
+            "title": "春季巡检工作综合汇编",
+            "files": [
+                {"filename": "通知正文.docx", "content_base64": base64.b64encode(doc1).decode("ascii")},
+                {"filename": "核查附件.docx", "content_base64": base64.b64encode(doc2).decode("ascii")},
+            ],
+        },
+    )
+    assert r_wmerge.status_code == 200
+    merged_doc = Document(io.BytesIO(base64.b64decode(r_wmerge.json()["content_base64"])))
+    merged_text = "\n".join(p.text for p in merged_doc.paragraphs)
+    assert "春季巡检工作综合汇编" in merged_text
+    assert "通知正文" in merged_text
+    assert "核查附件" in merged_text
+

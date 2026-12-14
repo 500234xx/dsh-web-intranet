@@ -48,7 +48,7 @@ def test_alembic_0001_to_head_matches_core_tables_and_stores(tmp_path: Path, mon
     try:
         with engine.connect() as conn:
             rev = MigrationContext.configure(conn).get_current_revision()
-        assert rev == "0036"
+        assert rev == "0037"
 
         insp = sa.inspect(engine)
         tables = set(insp.get_table_names())
@@ -56,6 +56,7 @@ def test_alembic_0001_to_head_matches_core_tables_and_stores(tmp_path: Path, mon
         assert core_tables.issubset(tables), f"缺失核心表: {core_tables - tables}"
         assert "seen_users" in tables
         assert "user_schedule_states" in tables
+        assert "user_kb_tokens" in tables
 
         retired_tables = {
             "user_vault_credentials",

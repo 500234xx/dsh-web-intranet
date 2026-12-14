@@ -4,6 +4,7 @@ export { resolveProductName };
 
 export const PBASE = '/services/platform';
 export const PANEL_ID = 'dsh-web-market';
+export const MEETINGS_PANEL_ID = 'dsh-web-market.meetings';
 export const NS = 'dsh-web-market';
 
 export const DEFAULT_PRESETS = [

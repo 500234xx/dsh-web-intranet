@@ -74,7 +74,7 @@ _SANITIZE_REV_RULE_KEYS = (
     "neutralize_public_net",
     "ppt_intranet_defaults",
 )
-_INTRANET_SANITIZE_REV = 18
+_INTRANET_SANITIZE_REV = 19
 
 # Univer Viewer（同源 iframe）按需复用实例宿主 /dsh-compat/polyfill.js 离线兼容包（纯 ES5，现代浏览器零开销直通）
 _UNIVER_VIEWER_COMPAT_TAG = (
@@ -2925,6 +2925,9 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
     # 7. 修复 OOXML w:docGrid/@w:charSpace (1/4096 pt) 被原生导入器误按 twips (1/20 pt) 放大 204.8 倍及网格步长乘法缺陷
     _patch_univer_doc_grid_charspace(pkg_dir)
 
+    # 7b. 修复 Univer Facade transformHorizontalAlignment / transformVerticalAlignment 漏处理 "right" 与数字枚举 0/1/2/3 的缺陷
+    _patch_univer_alignment_enums(pkg_dir)
+
     # 8. 生成常驻保活 unit-content-daemon.mjs（避免每次导入/导出重复冷解析 35.9MB worker-chunks）
     _build_univer_unit_content_daemon(pkg_dir)
 
@@ -3015,6 +3018,46 @@ _UNIVER_WORKER_DAEMON_ENTRY_BLOCK = (
     "  const request = parseRequest(rawRequest);\n"
     "  await __dshEnsureExchangeConfigured();"
 )
+
+
+def _patch_univer_alignment_enums(pkg_dir: Path) -> None:
+    """修复 Univer Facade 对齐转换函数漏支持 'right' / 'general' 与数字枚举 0/1/2/3 导致 ToolCallError: Invalid horizontal alignment: 2 的缺陷。"""
+    horiz_re = re.compile(
+        r"""case\s*(["'`])normal\1\s*:\s*return\s+([A-Za-z0-9_.$]+)\.RIGHT\s*;"""
+    )
+    vert_re = re.compile(
+        r"""case\s*(["'`])bottom\1\s*:\s*return\s+([A-Za-z0-9_.$]+)\.BOTTOM\s*;"""
+    )
+
+    def _fix_src(src: str) -> str:
+        if "Invalid horizontal alignment" not in src and "Invalid vertical alignment" not in src:
+            return src
+        out = horiz_re.sub(
+            r'case "normal":case "right":case 3:case "3":return \2.RIGHT;'
+            r'case 1:case "1":return \2.LEFT;'
+            r'case 2:case "2":case "middle":return \2.CENTER;'
+            r'case 0:case "0":case "general":case "unspecified":return (\2.UNSPECIFIED??0);',
+            src,
+        )
+        out = vert_re.sub(
+            r'case "bottom":case 3:case "3":return \2.BOTTOM;'
+            r'case 1:case "1":return \2.TOP;'
+            r'case 2:case "2":case "center":return \2.MIDDLE;'
+            r'case 0:case "0":case "unspecified":return (\2.UNSPECIFIED??0);',
+            out,
+        )
+        return out
+
+    targets: list[Path] = []
+    for sub in (
+        pkg_dir / "artifacts" / "worker-chunks",
+        pkg_dir / "artifacts" / "render-machine" / "assets",
+        pkg_dir / "artifacts" / "viewer" / "assets",
+    ):
+        if sub.is_dir():
+            targets.extend(sorted(p for p in sub.iterdir() if p.is_file() and p.suffix in {".js", ".mjs"}))
+    for tp in targets:
+        _patch_text_file(tp, _fix_src)
 
 
 def _build_univer_unit_content_daemon(pkg_dir: Path) -> None:
@@ -4706,12 +4749,236 @@ def _patch_gongwen_skill(pkg_dir: Path) -> None:
     _patch_text_file(pkg_dir / "engine" / "fact_check.py", _patch_fact_check)
 
 
+_DSH_PPT_WORKSPACE_TRASH_JS = """import { randomBytes } from 'node:crypto';
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { basename, extname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
+
+const TRASH_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+
+function resolveWorkspaceRoot() {
+  const raw = String(process.env.DSH_WORKSPACE || '/home/dsh/工作空间').trim() || '/home/dsh/工作空间';
+  mkdirSync(raw, { recursive: true });
+  try {
+    return realpathSync(raw);
+  } catch {
+    return resolve(raw);
+  }
+}
+
+function calcSize(targetPath) {
+  try {
+    const st = lstatSync(targetPath);
+    if (st.isSymbolicLink()) return 0;
+    if (st.isFile()) return st.size || 0;
+    if (!st.isDirectory()) return 0;
+    let sum = 0;
+    for (const ent of readdirSync(targetPath, { withFileTypes: true })) {
+      sum += calcSize(join(targetPath, ent.name));
+    }
+    return sum;
+  } catch {
+    return 0;
+  }
+}
+
+function moveAcrossDevices(src, dest, isDir) {
+  try {
+    renameSync(src, dest);
+  } catch (err) {
+    if (err?.code !== 'EXDEV') throw err;
+    cpSync(src, dest, { recursive: isDir });
+    rmSync(src, { recursive: isDir, force: true });
+  }
+}
+
+function readTrashIndex(indexFile) {
+  if (!existsSync(indexFile)) return [];
+  try {
+    const parsed = JSON.parse(readFileSync(indexFile, 'utf8'));
+    const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.items) ? parsed.items : [];
+    return list.filter((x) => x && typeof x === 'object' && x.id && x.storedName);
+  } catch {
+    return [];
+  }
+}
+
+function writeTrashIndex(indexFile, items) {
+  mkdirSync(resolve(indexFile, '..'), { recursive: true });
+  const tmp = `${indexFile}.tmp.${process.pid}.${Date.now()}`;
+  writeFileSync(tmp, JSON.stringify({ version: 1, items }, null, 2), 'utf8');
+  renameSync(tmp, indexFile);
+}
+
+function validateTargets(targetPaths) {
+  if (!Array.isArray(targetPaths)) throw new Error('待移入回收站路径列表无效');
+  const existing = [];
+  const missing = [];
+  const seen = new Set();
+  for (const raw of targetPaths) {
+    if (typeof raw !== 'string' || !raw.trim() || !isAbsolute(raw)) {
+      throw new Error('待移入回收站路径必须是绝对路径');
+    }
+    const norm = resolve(raw);
+    if (seen.has(norm)) continue;
+    seen.add(norm);
+    if (!existsSync(norm)) {
+      missing.push(norm);
+      continue;
+    }
+    const st = lstatSync(norm);
+    if (st.isSymbolicLink()) {
+      throw new Error('拒绝将符号链接移入回收站');
+    }
+    existing.push({ path: norm, isDir: st.isDirectory() });
+  }
+  return { existing, missing };
+}
+
+export async function movePathsToTrash(targetPaths, signal) {
+  signal?.throwIfAborted();
+  const { existing, missing } = validateTargets(targetPaths);
+  if (existing.length === 0) return { moved: [], missing };
+
+  const wsRoot = resolveWorkspaceRoot();
+  const trashDir = join(wsRoot, '.trash');
+  const indexFile = join(trashDir, 'index.json');
+  mkdirSync(trashDir, { recursive: true });
+
+  const nowMs = Date.now();
+  const curItems = readTrashIndex(indexFile).filter((it) => {
+    const exp = Date.parse(it.expiresAt || '');
+    if (Number.isFinite(exp) && exp <= nowMs) {
+      try {
+        const oldStored = resolve(trashDir, String(it.storedName || ''));
+        if (oldStored.startsWith(trashDir + sep) && existsSync(oldStored)) {
+          rmSync(oldStored, { recursive: true, force: true });
+        }
+      } catch {}
+      return false;
+    }
+    return true;
+  });
+
+  const moved = [];
+  const newEntries = [];
+  for (const item of existing) {
+    signal?.throwIfAborted();
+    let realTarget = item.path;
+    try {
+      realTarget = realpathSync(item.path);
+    } catch {}
+    const origName = basename(item.path);
+    let relPosix = '';
+    if (realTarget.startsWith(wsRoot + sep)) {
+      relPosix = relative(wsRoot, realTarget).split(sep).join('/');
+    } else {
+      relPosix = `PPT 助手/${origName}`;
+    }
+    const sizeBytes = calcSize(item.path);
+    const id = `${(nowMs + newEntries.length).toString(36)}_${randomBytes(4).toString('hex')}`;
+    const safeLeaf = origName.replace(/[/\\\\:\\x00-\\x1f]/g, '_').slice(0, 100) || 'item';
+    const storedName = `${id}__${safeLeaf}`;
+    const storedFull = join(trashDir, storedName);
+    moveAcrossDevices(item.path, storedFull, item.isDir);
+    newEntries.push({
+      id,
+      storedName,
+      origName,
+      origPath: relPosix,
+      parentPath: posix.dirname(relPosix) === '.' ? '' : posix.dirname(relPosix),
+      ext: item.isDir ? '' : extname(origName).toLowerCase(),
+      is_folder: item.isDir,
+      size_bytes: sizeBytes,
+      deletedAt: new Date(nowMs).toISOString(),
+      expiresAt: new Date(nowMs + TRASH_RETENTION_MS).toISOString(),
+    });
+    moved.push(item.path);
+  }
+  writeTrashIndex(indexFile, [...newEntries, ...curItems]);
+  return { moved, missing };
+}
+
+export async function movePathToTrash(targetPath, signal) {
+  const result = await movePathsToTrash([targetPath], signal);
+  return result.moved.length > 0 ? { moved: true } : { moved: false, missing: true };
+}
+"""
+
+_DSH_PPT_DOC_SERVICE_RENDERER_FALLBACK = """function createIntranetDocServiceKit() {
+  const openBase = String(process.env.DSH_OPEN_API_URL || 'http://127.0.0.1:18935/api/open/v1').replace(/\\/+$/, '');
+  const authHdr = process.env.DSH_OPEN_API_KEY ? { Authorization: `Bearer ${process.env.DSH_OPEN_API_KEY}` } : {};
+  return {
+    ENGINE_VERSION: '0.2.3',
+    createConverter: () => ({
+      backend: 'native',
+      async convert({ inputPath, outputPath }, sig) {
+        const fileBytes = readFileSync(inputPath);
+        const fd = new FormData();
+        fd.append('target_format', 'pdf');
+        fd.append('response_mode', 'binary');
+        fd.append('file', new Blob([fileBytes]), basename(inputPath) || 'deck.pptx');
+        const resp = await fetch(`${openBase}/doc/convert`, { method: 'POST', headers: authHdr, body: fd, signal: sig });
+        if (!resp.ok) {
+          const txt = await resp.text().catch(() => '');
+          throw new Error(`公共文档服务 PDF 渲染失败 (${resp.status})：${txt.slice(0, 240)}`);
+        }
+        const pdfBuf = Buffer.from(await resp.arrayBuffer());
+        mkdirSync(dirname(outputPath), { recursive: true });
+        writeFileSync(outputPath, pdfBuf);
+        return { missingFonts: [] };
+      },
+      async renderImages({ inputPath, outputDir, dpi }, sig) {
+        const fileBytes = readFileSync(inputPath);
+        const srcHash = sha256(fileBytes);
+        const effDpi = Math.max(72, Math.min(300, Math.round(Number(dpi) || 150)));
+        const fd = new FormData();
+        fd.append('target_format', 'png_pages');
+        fd.append('dpi', String(effDpi));
+        fd.append('response_mode', 'json');
+        fd.append('file', new Blob([fileBytes]), basename(inputPath) || 'deck.pptx');
+        const resp = await fetch(`${openBase}/doc/convert`, { method: 'POST', headers: authHdr, body: fd, signal: sig });
+        if (!resp.ok) {
+          const txt = await resp.text().catch(() => '');
+          throw new Error(`公共文档服务逐页 PNG 渲染失败 (${resp.status})：${txt.slice(0, 240)}`);
+        }
+        const payload = await resp.json();
+        const pages = Array.isArray(payload?.pages) ? payload.pages : [];
+        mkdirSync(outputDir, { recursive: true });
+        const images = [];
+        for (let i = 0; i < pages.length; i += 1) {
+          const pg = pages[i];
+          const pageNo = Number(pg?.page || i + 1);
+          const pngBuf = Buffer.from(String(pg?.content_base64 || ''), 'base64');
+          if (pngBuf.length < 24 || !pngBuf.subarray(0, 8).equals(PNG_SIGNATURE)) {
+            throw new Error(`第 ${pageNo} 页 PNG 数据无效`);
+          }
+          const width = pngBuf.readUInt32BE(16);
+          const height = pngBuf.readUInt32BE(20);
+          const outFile = join(outputDir, `slide-${String(pageNo).padStart(4, '0')}.png`);
+          writeFileSync(outFile, pngBuf);
+          images.push({ page: pageNo, path: outFile, width, height });
+        }
+        return {
+          sourceSha256: srcHash,
+          pageCount: images.length,
+          missingFonts: [],
+          images,
+        };
+      },
+      async dispose() {},
+    }),
+  };
+}
+"""
+
+
 def _patch_dsh_ppt(pkg_dir: Path) -> None:
-    """保留 dsh-ppt 完整左侧栏可视化「演示文稿」工作台与 13 个按需懒激活 ppt_* 工具：
-    1. 精准剥离对 @stardustlc/dsh-updates 的公网版本巡检依赖与前端更新页脚，确保 100% 纯离线；
-    2. 兼容 JupyterHub / HTTPS 反向代理（TLS 终结后容器内 DSH 为 http://127.0.0.1），
-       在保留 sec-fetch-site 与跨源/协议降级硬拦截前提下，识别 X-Forwarded-Proto /
-       X-Forwarded-Host / DSH_PUBLIC_ORIGIN / DSH_TRUSTED_HOSTS，消除工作台 403「拒绝跨源操作」。
+    """适配 Web 容器形态下的 dsh-ppt「演示文稿」工作台：
+    1. 剥离 @stardustlc/dsh-updates 公网版本检查依赖与更新页脚；
+    2. 兼容 JupyterHub / HTTPS 反向代理同源校验；
+    3. 统一删除语义至个人资料库 7 天防误删回收站（/home/dsh/工作空间/.trash/），清零桌面系统回收站与 PowerPoint/WPS 占用误导文案；
+    4. 工作台新建/导入工程落盘至 /home/dsh/工作空间/PPT 助手（按需懒创建），与资料库 1:1 贯通；
+    5. 当容器内未装 @deepseek-ai/libreoffice-kit 时，自动桥接本机回环 doc-service 离线导出高清 PDF 与逐页 PNG。
     """
 
     def _patch_ppt_host(src: str) -> str:
@@ -4721,33 +4988,56 @@ def _patch_dsh_ppt(pkg_dir: Path) -> None:
             src,
         )
 
+    def _scrub_ppt_trash_copy(src: str) -> str:
+        out = src
+        out = out.replace(
+            "被 PowerPoint / WPS 占用，或所在磁盘（如共享盘/U 盘）不支持回收站，可先关闭软件重试，或点击下方「改用仅移出列表」。",
+            "无法移入资料库回收站，可重试或点击下方「改用仅移出列表」。",
+        )
+        out = out.replace(
+            "部分文件被占用或所在磁盘不支持回收站。可关闭占用软件后重试，或点击「改用批量仅移出列表」。",
+            "部分工程文件无法移入资料库回收站，可重试或点击「改用批量仅移出列表」。",
+        )
+        out = out.replace("误删可在系统回收站还原", "误删可在「资料库 → 回收站」7 天内原位恢复")
+        out = out.replace("可在系统回收站还原", "可在「资料库 → 回收站」7 天内原位恢复")
+        out = out.replace("移入系统回收站", "移入资料库回收站")
+        out = out.replace("系统回收站", "资料库回收站")
+        return out
+
     def _patch_ppt_workbench(src: str) -> str:
+        out = src
         old_cond = (
             "if (!['http:', 'https:'].includes(source.protocol) || "
             "source.protocol !== target.protocol || "
             "source.host !== (request.headers.get('host') || target.host)) {"
         )
-        if old_cond not in src:
-            return src
-        new_block = (
-            "const __fwdProto = (request.headers.get('x-forwarded-proto') || '').split(',')[0].trim().toLowerCase();\n"
-            "            let __pubProto = '', __pubHost = '';\n"
-            "            const __pubOrigin = String((typeof process !== 'undefined' && process.env && process.env.DSH_PUBLIC_ORIGIN) || '').trim();\n"
-            "            if (__pubOrigin) { try { const __pu = new URL(__pubOrigin); __pubProto = __pu.protocol; __pubHost = __pu.host.toLowerCase(); } catch {} }\n"
-            "            const __outerProto = (__fwdProto ? (__fwdProto.endsWith(':') ? __fwdProto : __fwdProto + ':') : '') || __pubProto || target.protocol;\n"
-            "            const __protoOk = source.protocol === __outerProto || (site === 'same-origin' && source.protocol === 'https:' && __outerProto === 'http:');\n"
-            "            const __rawHosts = [\n"
-            "                ...(request.headers.get('x-forwarded-host') || '').split(','),\n"
-            "                ...(request.headers.get('host') || '').split(','),\n"
-            "                target.host,\n"
-            "                __pubHost,\n"
-            "                ...String((typeof process !== 'undefined' && process.env && process.env.DSH_TRUSTED_HOSTS) || '').split(','),\n"
-            "            ].map((s) => String(s || '').trim().toLowerCase()).filter(Boolean);\n"
-            "            const __hostNames = new Set(__rawHosts.map((h) => { try { return new URL('http://' + h).hostname.toLowerCase(); } catch { return h.split(':')[0]; } }).filter(Boolean));\n"
-            "            const __hostOk = __rawHosts.includes(source.host.toLowerCase()) || (!!source.hostname && __hostNames.has(source.hostname.toLowerCase()));\n"
-            "            if (!['http:', 'https:'].includes(source.protocol) || !__protoOk || !__hostOk) {"
+        if old_cond in out:
+            new_block = (
+                "const __fwdProto = (request.headers.get('x-forwarded-proto') || '').split(',')[0].trim().toLowerCase();\n"
+                "            let __pubProto = '', __pubHost = '';\n"
+                "            const __pubOrigin = String((typeof process !== 'undefined' && process.env && process.env.DSH_PUBLIC_ORIGIN) || '').trim();\n"
+                "            if (__pubOrigin) { try { const __pu = new URL(__pubOrigin); __pubProto = __pu.protocol; __pubHost = __pu.host.toLowerCase(); } catch {} }\n"
+                "            const __outerProto = (__fwdProto ? (__fwdProto.endsWith(':') ? __fwdProto : __fwdProto + ':') : '') || __pubProto || target.protocol;\n"
+                "            const __protoOk = source.protocol === __outerProto || (site === 'same-origin' && source.protocol === 'https:' && __outerProto === 'http:');\n"
+                "            const __rawHosts = [\n"
+                "                ...(request.headers.get('x-forwarded-host') || '').split(','),\n"
+                "                ...(request.headers.get('host') || '').split(','),\n"
+                "                target.host,\n"
+                "                __pubHost,\n"
+                "                ...String((typeof process !== 'undefined' && process.env && process.env.DSH_TRUSTED_HOSTS) || '').split(','),\n"
+                "            ].map((s) => String(s || '').trim().toLowerCase()).filter(Boolean);\n"
+                "            const __hostNames = new Set(__rawHosts.map((h) => { try { return new URL('http://' + h).hostname.toLowerCase(); } catch { return h.split(':')[0]; } }).filter(Boolean));\n"
+                "            const __hostOk = __rawHosts.includes(source.host.toLowerCase()) || (!!source.hostname && __hostNames.has(source.hostname.toLowerCase()));\n"
+                "            if (!['http:', 'https:'].includes(source.protocol) || !__protoOk || !__hostOk) {"
+            )
+            out = out.replace(old_cond, new_block, 1)
+
+        out = out.replace(
+            "decksDir() { const dir = join(dirname(this.catalogPath), 'workbench-decks'); mkdirSync(dir, { recursive: true }); return dir; }",
+            "decksDir() { const ws = String((typeof process !== 'undefined' && process.env && process.env.DSH_WORKSPACE) || '/home/dsh/工作空间').trim() || '/home/dsh/工作空间'; const dir = join(ws, 'PPT 助手'); mkdirSync(dir, { recursive: true }); return dir; }",
         )
-        return src.replace(old_cond, new_block, 1)
+        out = _scrub_ppt_trash_copy(out)
+        return out
 
     def _patch_ppt_client(src: str) -> str:
         out = src.replace(
@@ -4758,11 +5048,36 @@ def _patch_dsh_ppt(pkg_dir: Path) -> None:
             "return React.createElement(__StardustPluginUpdatesFooter, { key: 'plugin-updates', React, name });",
             "return null; /* intranet-offline */",
         )
+        out = _scrub_ppt_trash_copy(out)
         return out
+
+    def _patch_ppt_deck_render(src: str) -> str:
+        if "createIntranetDocServiceKit" in src:
+            return src
+        target_fn = "return loadKitEntry(fallback ?? req.resolve(RENDERER_PACKAGE))"
+        if target_fn not in src:
+            return src
+        out = src.replace(
+            "async function loadRenderer() {",
+            _DSH_PPT_DOC_SERVICE_RENDERER_FALLBACK + "\nasync function loadRenderer() {",
+            1,
+        )
+        out = out.replace(
+            target_fn,
+            "try { return await loadKitEntry(fallback ?? req.resolve(RENDERER_PACKAGE)); } catch { return createIntranetDocServiceKit(); }",
+            1,
+        )
+        return out
+
+    trash_file = pkg_dir / "lib" / "trash.js"
+    if trash_file.is_file():
+        trash_file.write_text(_DSH_PPT_WORKSPACE_TRASH_JS, encoding="utf-8")
 
     _patch_text_file(pkg_dir / "lib" / "index.js", _patch_ppt_host)
     _patch_text_file(pkg_dir / "lib" / "workbench.js", _patch_ppt_workbench)
+    _patch_text_file(pkg_dir / "lib" / "workbench-language.js", _scrub_ppt_trash_copy)
     _patch_text_file(pkg_dir / "lib" / "client.js", _patch_ppt_client)
+    _patch_text_file(pkg_dir / "skills" / "dsh-ppt" / "scripts" / "deck-render.mjs", _patch_ppt_deck_render)
 
 
 def _patch_dsh_mindmap(pkg_dir: Path) -> None:

@@ -146,7 +146,7 @@ export function installGlobalPickerModal() {
     const pubLabel = document.createElement('div');
     pubLabel.className = 'q-subtle';
     pubLabel.style.fontWeight = '600';
-    pubLabel.textContent = '公司公共知识库（可多选，零搬迁直连制度规范检索）：';
+    pubLabel.textContent = '公司与专属知识库（可多选，直连制度规程检索）：';
     const pubChips = document.createElement('div');
     pubChips.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;max-height:92px;overflow-y:auto;';
     pubWrap.appendChild(pubLabel);
@@ -342,7 +342,9 @@ export function installGlobalPickerModal() {
             chip.style.cssText = active
               ? 'display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:var(--q-r-pill);border:1px solid var(--q-brand);background:var(--q-brand-subtle);color:var(--q-brand-text,var(--q-brand));font-family:var(--q-font-sans);font-size:12.5px;font-weight:600;cursor:pointer;'
               : 'display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:var(--q-r-pill);border:1px solid var(--q-line-strong);background:var(--q-surface-1);color:var(--q-text-1);font-family:var(--q-font-sans);font-size:12.5px;font-weight:500;cursor:pointer;';
-            chip.textContent = `${active ? '已选 · ' : ''}${sp.name}${sp.doc_num ? ` (${sp.doc_num})` : ''}`;
+            const isPersonal = sp.source === 'personal';
+            const prefixTag = isPersonal ? `[专属·${sp.token_label || '个人'}] ` : '';
+            chip.textContent = `${active ? '已选 · ' : ''}${prefixTag}${sp.name}${sp.doc_num ? ` (${sp.doc_num})` : ''}`;
             chip.onclick = () => {
               if (selectedMap.has(key)) {
                 selectedMap.delete(key);
@@ -351,7 +353,7 @@ export function installGlobalPickerModal() {
                   id: key,
                   scope: 'public_kb',
                   spaceId: sp.space_id,
-                  title: `公司公共知识库：${sp.name}`,
+                  title: `${isPersonal ? '专属知识库' : '公司知识库'}：${sp.name}`,
                 });
               }
               syncFooter();

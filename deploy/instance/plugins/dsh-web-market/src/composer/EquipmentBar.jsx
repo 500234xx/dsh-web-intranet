@@ -3,11 +3,13 @@ import { createPortal } from 'react-dom';
 import {
   Icon,
   QinghengRoot,
+  activatePanelById,
   instanceApiUrl,
   resolveActivePresetMeta,
   stripPtcSuffix,
   useToast,
 } from '@dsh-web/ui';
+import { MEETINGS_PANEL_ID } from '../defaults.js';
 import { useRuntimeRoster } from '../runtimeBus.js';
 import {
   FALLBACK_CHAT_TIERS,
@@ -419,7 +421,13 @@ function EquipmentBarInner({
       })
       .catch(() => {});
 
-    const onOpenMinutes = () => setMinutesOpen(true);
+    const onOpenMinutes = () => {
+      if (layout && (typeof layout.selectPanel === 'function' || typeof layout.openPanel === 'function')) {
+        activatePanelById(layout, MEETINGS_PANEL_ID);
+      } else {
+        setMinutesOpen(true);
+      }
+    };
     window.addEventListener('dsh:open-meeting-minutes', onOpenMinutes);
     return () => {
       cancelled = true;
@@ -722,7 +730,11 @@ function EquipmentBarInner({
     }
     if (toolId === 'minutes') {
       setMoreOpen(false);
-      setMinutesOpen(true);
+      if (layout && (typeof layout.selectPanel === 'function' || typeof layout.openPanel === 'function')) {
+        activatePanelById(layout, MEETINGS_PANEL_ID);
+      } else {
+        setMinutesOpen(true);
+      }
       return;
     }
     if (toolId === 'browser') {
@@ -1056,15 +1068,18 @@ function EquipmentBarInner({
                       type="button"
                       className={`q-more-pop__item${pdfToolkitArmed ? ' is-active' : ''}`}
                       data-testid="more-item-pdf-toolkit"
-                      onClick={() => toggleSkill('skill-pdf-toolkit')}
+                      onClick={() => {
+                        setMoreOpen(false);
+                        if (typeof window !== 'undefined' && typeof window.__dshOpenDocToolboxModal === 'function') {
+                          window.__dshOpenDocToolboxModal({});
+                        } else {
+                          toggleSkill('skill-pdf-toolkit');
+                        }
+                      }}
                     >
                       <Icon name="fileText" size={15} />
-                      <span className="q-more-pop__label">文档解析转换</span>
-                      {pdfToolkitArmed ? (
-                        <Icon name="check" size={14} />
-                      ) : (
-                        <span className="q-more-pop__meta">PDF/OFD</span>
-                      )}
+                      <span className="q-more-pop__label">文档处理工具</span>
+                      <span className="q-more-pop__meta">Word/PDF/解压</span>
                     </button>
 
                     <button

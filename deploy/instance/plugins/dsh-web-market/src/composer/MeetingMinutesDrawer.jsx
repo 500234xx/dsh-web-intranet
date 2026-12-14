@@ -292,7 +292,7 @@ function MeetingMinutesDrawerInner({
     // 同步流式存入个人资料库「个人上传与笔记/会议录音/」备查
     try {
       const qs = new URLSearchParams({
-        parentPath: '个人上传与笔记/会议录音',
+        parentPath: '会议纪要',
         filename: file.name,
       });
       const up = await fetch(instanceApiUrl(`api/dsh-web-library/upload?${qs.toString()}`), {
@@ -418,7 +418,7 @@ function MeetingMinutesDrawerInner({
       const mdBody = `# ${cleanTitle}（多人声纹分离转写稿）\n\n${transcript}\n`;
       const mdBlob = new Blob([mdBody], { type: 'text/markdown;charset=utf-8' });
       const qs = new URLSearchParams({
-        parentPath: '个人上传与笔记/会议录音',
+        parentPath: '会议纪要',
         filename: mdFilename,
       });
       const upResp = await fetch(instanceApiUrl(`api/dsh-web-library/upload?${qs.toString()}`), {

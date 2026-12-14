@@ -900,6 +900,8 @@ def parse_mcp_body(raw):
 def main():
     cfg = json.loads(sys.stdin.read() or "{}")
     url = str(cfg.get("url") or "").strip()
+    trusted_bridge = bool(cfg.get("trusted_platform_bridge"))
+    call_tool = cfg.get("call_tool") if isinstance(cfg.get("call_tool"), dict) else None
     extra_headers = cfg.get("headers") or {}
     base_headers = {
         "Content-Type": "application/json",
@@ -921,7 +923,8 @@ def main():
     opener = urllib.request.build_opener(_NoRedirectHandler())
     t0 = time.monotonic()
     try:
-        check_resolved_ip_safe(url)
+        if not trusted_bridge:
+            check_resolved_ip_safe(url)
         req = urllib.request.Request(url, data=init_body, headers=base_headers, method="POST")
         with opener.open(req, timeout=8) as resp:
             status = resp.status
@@ -930,6 +933,8 @@ def main():
         ms = int((time.monotonic() - t0) * 1000)
         parsed = parse_mcp_body(raw)
         tools = []
+        tool_schemas = []
+        call_output = None
         if isinstance(parsed, dict) and ("result" in parsed or "jsonrpc" in parsed):
             h2 = dict(base_headers)
             if sid:
@@ -945,14 +950,48 @@ def main():
                     p2 = parse_mcp_body(r2.read(131072).decode("utf-8", errors="replace"))
                 if isinstance(p2, dict):
                     raw_tools = (p2.get("result") or {}).get("tools") or []
-                    tools = [str(t.get("name")) for t in raw_tools if isinstance(t, dict) and t.get("name")][:12]
+                    for t in raw_tools[:20]:
+                        if isinstance(t, dict) and t.get("name"):
+                            tools.append(str(t.get("name")))
+                            tool_schemas.append({
+                                "name": str(t.get("name")),
+                                "description": str(t.get("description") or "")[:240],
+                                "inputSchema": t.get("inputSchema") if isinstance(t.get("inputSchema"), dict) else {"type": "object", "properties": {}},
+                            })
             except Exception:
                 pass
+            if call_tool and call_tool.get("name"):
+                try:
+                    c_body = json.dumps({
+                        "jsonrpc": "2.0",
+                        "id": 3,
+                        "method": "tools/call",
+                        "params": {
+                            "name": str(call_tool["name"]),
+                            "arguments": call_tool.get("arguments") if isinstance(call_tool.get("arguments"), dict) else {},
+                        },
+                    }).encode("utf-8")
+                    with opener.open(urllib.request.Request(url, data=c_body, headers=h2, method="POST"), timeout=15) as r3:
+                        p3 = parse_mcp_body(r3.read(131072).decode("utf-8", errors="replace"))
+                    if isinstance(p3, dict):
+                        if "error" in p3:
+                            call_output = {"ok": False, "text": json.dumps(p3["error"], ensure_ascii=False)}
+                        else:
+                            res_obj = p3.get("result") or {}
+                            parts = [str(c.get("text") or "") for c in (res_obj.get("content") or []) if isinstance(c, dict)]
+                            call_output = {
+                                "ok": not bool(res_obj.get("isError")),
+                                "text": "\n".join(parts) if parts else json.dumps(res_obj, ensure_ascii=False),
+                            }
+                except Exception as ce:
+                    call_output = {"ok": False, "text": f"工具试调异常：{ce}"}
             print(json.dumps({
                 "ok": True,
                 "status": status,
                 "latencyMs": ms,
-                "tools": tools,
+                "tools": tools[:16],
+                "toolSchemas": tool_schemas,
+                "callOutput": call_output,
                 "message": f"连接成功（耗时 {ms} ms" + (f"，发现 {len(tools)} 项可用工具）" if tools else "，握手响应正常）"),
             }, ensure_ascii=False))
             return
@@ -995,18 +1034,28 @@ def main():
 main()
 `
 
-async function probeRemoteConnector({ url, headers, workshopId }) {
-  const policyVerdict = await checkConnectorEgressAllowed(url)
-  if (!policyVerdict.ok) {
-    return {
-      ok: false,
-      status: policyVerdict.status || 0,
-      latencyMs: 0,
-      message: policyVerdict.message,
+async function probeRemoteConnector({ url, headers, workshopId, callTool = null }) {
+  const expandedUrl = String(url || '')
+    .trim()
+    .replaceAll('${DSH_PLATFORM_URL}', PLATFORM)
+  const isPlatformWorkshopBridge = expandedUrl.startsWith(`${PLATFORM}/api/workshop/mcp-bridge/`)
+  let cleanUrl = expandedUrl
+  if (!isPlatformWorkshopBridge) {
+    const policyVerdict = await checkConnectorEgressAllowed(expandedUrl)
+    if (!policyVerdict.ok) {
+      return {
+        ok: false,
+        status: policyVerdict.status || 0,
+        latencyMs: 0,
+        message: policyVerdict.message,
+      }
     }
+    cleanUrl = policyVerdict.cleanUrl
   }
-  const cleanUrl = policyVerdict.cleanUrl
   const mergedHeaders = {}
+  if (isPlatformWorkshopBridge && TOKEN) {
+    mergedHeaders.Authorization = `token ${TOKEN}`
+  }
   let storedHeaders = {}
   const rows = Array.isArray(headers) ? headers : []
   if (workshopId && rows.some((r) => r && r.useStoredSecret && !r.value)) {
@@ -1022,9 +1071,9 @@ async function probeRemoteConnector({ url, headers, workshopId }) {
     const k = String((r && r.key) || '').trim()
     if (!k) continue
     if (r.value) {
-      mergedHeaders[k] = String(r.value)
+      mergedHeaders[k] = String(r.value).replaceAll('${JUPYTERHUB_API_TOKEN}', TOKEN)
     } else if (r.useStoredSecret && storedHeaders[k]) {
-      mergedHeaders[k] = String(storedHeaders[k])
+      mergedHeaders[k] = String(storedHeaders[k]).replaceAll('${JUPYTERHUB_API_TOKEN}', TOKEN)
     }
   }
   const { JUPYTERHUB_API_TOKEN: _dropProbeTok, ...cleanProbeEnv } = process.env
@@ -1056,7 +1105,14 @@ async function probeRemoteConnector({ url, headers, workshopId }) {
       }
     })
     try {
-      child.stdin.write(JSON.stringify({ url: cleanUrl, headers: mergedHeaders }))
+      child.stdin.write(
+        JSON.stringify({
+          url: cleanUrl,
+          headers: mergedHeaders,
+          trusted_platform_bridge: isPlatformWorkshopBridge,
+          call_tool: callTool && typeof callTool === 'object' ? callTool : null,
+        }),
+      )
       child.stdin.end()
     } catch {
       clearTimeout(timer)
@@ -1643,7 +1699,9 @@ export async function apply(ctx) {
       const spec = typeof row.spec === 'string' ? JSON.parse(row.spec || '{}') : row.spec || {}
       if (spec.mcp) {
         const conf = JSON.parse(
-          JSON.stringify(spec.mcp).replaceAll('${JUPYTERHUB_API_TOKEN}', TOKEN),
+          JSON.stringify(spec.mcp)
+            .replaceAll('${JUPYTERHUB_API_TOKEN}', TOKEN)
+            .replaceAll('${DSH_PLATFORM_URL}', PLATFORM),
         )
         wantedMcps.set(row.item, conf)
         nextMcpsMeta.push({
@@ -1659,10 +1717,19 @@ export async function apply(ctx) {
       const key = `custom-${ws.slug}`
       const spec = ws.spec || {}
       if (spec.url) {
+        const resolvedUrl = String(spec.url).replaceAll('${DSH_PLATFORM_URL}', PLATFORM)
+        const resolvedHeaders =
+          spec.headers && Object.keys(spec.headers).length
+            ? JSON.parse(
+                JSON.stringify(spec.headers)
+                  .replaceAll('${JUPYTERHUB_API_TOKEN}', TOKEN)
+                  .replaceAll('${DSH_PLATFORM_URL}', PLATFORM),
+              )
+            : undefined
         wantedMcps.set(key, {
           transport: 'streamable-http',
-          url: spec.url,
-          ...(spec.headers && Object.keys(spec.headers).length ? { headers: spec.headers } : {}),
+          url: resolvedUrl,
+          ...(resolvedHeaders ? { headers: resolvedHeaders } : {}),
         })
         nextMcpsMeta.push({ id: key, title: ws.title, source: 'workshop', enabled: true })
       }
@@ -1738,6 +1805,7 @@ export async function apply(ctx) {
           systemPrompt: rawPrompt,
           skills: Array.isArray(p.skills) ? filterActiveCapIds(p.skills) : undefined,
           mcps: Array.isArray(p.mcps) ? filterActiveCapIds(p.mcps) : undefined,
+          kbSpaceIds: Array.isArray(p.kb_space_ids) ? p.kb_space_ids.map(String).filter(Boolean) : undefined,
           playwright: typeof p.playwright === 'boolean' ? p.playwright : undefined,
           ptcEnabled: Boolean(p.ptcEnabled ?? p.ptc_enabled ?? row.ptc_enabled),
           order: typeof p.order === 'number' && Number.isFinite(p.order) ? p.order : 1,
@@ -1767,6 +1835,7 @@ export async function apply(ctx) {
         systemPrompt: isNative ? '' : p.systemPrompt || '',
         skills: filterActiveCapIds(p.skills),
         mcps: isNative ? cleanedMcps : cleanedMcps.length > 0 ? cleanedMcps : ['platform'],
+        kbSpaceIds: Array.isArray(p.kb_space_ids) ? p.kb_space_ids.map(String).filter(Boolean) : [],
         playwright: Boolean(p.playwright),
         ptcEnabled: Boolean(p.ptcEnabled ?? p.ptc_enabled ?? row.ptc_enabled),
         source: isNative && p.sourceApp ? 'app' : 'catalog',
@@ -1800,6 +1869,7 @@ export async function apply(ctx) {
         systemPrompt: p.systemPrompt || '',
         skills: filterActiveCapIds(p.skills),
         mcps: cleanedMcps.length > 0 ? cleanedMcps : ['platform'],
+        kbSpaceIds: Array.isArray(p.kb_space_ids) ? p.kb_space_ids.map(String).filter(Boolean) : [],
         playwright: Boolean(p.playwright),
         ptcEnabled: Boolean(p.ptcEnabled ?? p.ptc_enabled ?? ws.ptc_enabled),
         source: 'workshop',
@@ -2791,6 +2861,7 @@ export async function apply(ctx) {
             url: body.url,
             headers: Array.isArray(body.headers) ? body.headers : [],
             workshopId: body.workshopId || null,
+            callTool: body.callTool || null,
           })
           return jsonResp(result)
         },

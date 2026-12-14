@@ -15,6 +15,7 @@ export function DocTable({
   onDraftWithFile,
   onConvertLegacyFile,
   onPreviewOfd,
+  onOpenToolbox,
   onNewSubfolder,
   onShareItem,
   onTriggerIndex,
@@ -223,6 +224,7 @@ export function DocTable({
         const downloadHref = libraryDownloadUrl(row.relPath);
         const lowerExt = String(row.ext || '').toLowerCase();
         const isOfd = lowerExt === '.ofd';
+        const isArchive = lowerExt === '.zip' || lowerExt === '.rar' || lowerExt === '.7z';
         const isLegacyOffice =
           lowerExt === '.doc' || lowerExt === '.xls' || lowerExt === '.ppt';
         return (
@@ -231,10 +233,22 @@ export function DocTable({
               size="sm"
               variant="ghost"
               data-testid={`doc-open-btn-${row.relPath}`}
-              title={isOfd ? '在侧栏保真预览（电子公文/发票）' : undefined}
-              onClick={() => (isOfd && onPreviewOfd ? onPreviewOfd(row) : onOpenRow(row))}
+              title={
+                isArchive
+                  ? '查看压缩包内部目录并一键解压到资料库'
+                  : isOfd
+                    ? '在侧栏保真预览（电子公文/发票）'
+                    : undefined
+              }
+              onClick={() =>
+                isArchive && onOpenToolbox
+                  ? onOpenToolbox(row, 'archive')
+                  : isOfd && onPreviewOfd
+                    ? onPreviewOfd(row)
+                    : onOpenRow(row)
+              }
             >
-              {isOfd ? '保真预览' : '打开'}
+              {isArchive ? '查看解压' : isOfd ? '保真预览' : '打开'}
             </Button>
             <Button
               size="sm"
@@ -258,6 +272,16 @@ export function DocTable({
                 </button>
               }
               items={[
+                ...(onOpenToolbox
+                  ? [
+                      {
+                        key: 'toolbox',
+                        icon: 'layers',
+                        label: isArchive ? '查看包内目录并解压' : '用文档工具箱处理',
+                        onClick: () => onOpenToolbox(row, isArchive ? 'archive' : ''),
+                      },
+                    ]
+                  : []),
                 ...(isLegacyOffice && onConvertLegacyFile
                   ? [
                       {

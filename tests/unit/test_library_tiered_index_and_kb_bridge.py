@@ -25,12 +25,13 @@ class _MockKbHttpTransport:
         body = None
         if request.content:
             body = json.loads(request.content.decode("utf-8"))
+        auth_hdr = request.headers.get("authorization", "")
         self.calls.append(
             {
                 "method": request.method,
                 "path": request.url.path,
                 "params": dict(request.url.params),
-                "auth": request.headers.get("authorization", ""),
+                "auth": auth_hdr,
                 "body": body,
             }
         )
@@ -40,6 +41,40 @@ class _MockKbHttpTransport:
 
         if request.url.path.endswith("/doHttpService"):
             if request.url.params.get("interface_name") == "spacePage":
+                if auth_hdr == "Bearer alice-dept-tok-001":
+                    return httpx.Response(
+                        200,
+                        json={
+                            "code": 200,
+                            "data": [
+                                {
+                                    "ID": "dept_sp_alice",
+                                    "NAME": "运检部专属规程库",
+                                    "DOC_NUM": "37",
+                                    "KNOWLEDGE_BASE_NUM": "1",
+                                    "SPACE_SYNOPSIS": "仅持运检部令牌可见",
+                                    "ONLINE_STATUS": 1,
+                                }
+                            ],
+                        },
+                    )
+                if auth_hdr == "Bearer pub-tok-02":
+                    return httpx.Response(
+                        200,
+                        json={
+                            "code": 200,
+                            "data": [
+                                {
+                                    "ID": "pub_sp_safety",
+                                    "NAME": "电力安规公共库",
+                                    "DOC_NUM": "120",
+                                    "KNOWLEDGE_BASE_NUM": "1",
+                                    "SPACE_SYNOPSIS": "全员安全规程",
+                                    "ONLINE_STATUS": 1,
+                                }
+                            ],
+                        },
+                    )
                 return httpx.Response(
                     200,
                     json={
@@ -78,6 +113,26 @@ class _MockKbHttpTransport:
         if iface == "chunksBatchDelete":
             return httpx.Response(200, json={"code": 200, "knowledge_base_id": body.get("knowledge_base_id")})
         if iface == "chunksQuery":
+            if auth_hdr == "Bearer alice-dept-tok-001":
+                return httpx.Response(
+                    200,
+                    json={
+                        "code": 200,
+                        "data": {
+                            "chunks": [
+                                {
+                                    "ID": "alice_dept_c1",
+                                    "knowledge_space_id": "dept_sp_alice",
+                                    "document_id": "dept_doc_9",
+                                    "text": "运检部内部电缆接头红外测温周期为每两周一次",
+                                    "NAME": "运检红外测温细则.pdf",
+                                    "page_num": [5],
+                                    "score": 0.95,
+                                }
+                            ]
+                        },
+                    },
+                )
             if body.get("knowledge_space_id_list") or body.get("knowledge_space_id"):
                 return httpx.Response(200, json={"code": 200, "data": {"chunks": self.public_chunks_to_return}})
             return httpx.Response(200, json={"code": 200, "data": {"chunks": self.kb_chunks_to_return}})
@@ -376,7 +431,7 @@ def test_tiered_index_dedupe_long_doc_fail_loud_and_mcp_workflow(kb_platform_env
     assert scan_skip["processed"] == 0
     assert len(llm_calls) == calls_before
 
-    # 4. 管理员在 /ops 配置公司知识底座 + 公共知识空间（pub_sp_rules 全员，pub_sp_sec 仅 alice），校验 Token 脱敏与保留
+    # 4. 管理员在 /ops 配置双公共 Token 池 + 个人草稿零外推校验 + 员工个人多 Token 加密隔离 + 开放网关 /api/open/v1/kb/*
     mock_kb = _MockKbHttpTransport()
     orig_client = httpx.Client
 
@@ -392,38 +447,66 @@ def test_tiered_index_dedupe_long_doc_fail_loud_and_mcp_workflow(kb_platform_env
         headers=hdr("admin"),
         json={
             "kb_enabled": True,
+            "kb_mock_enabled": False,
             "kb_base_url": "http://kb.intranet.local:8099",
-            "kb_bearer_token": "super-secret-kb-token-999",
-            "kb_knowledge_base_id": "sgcc_dsh_kb_01",
+            "kb_public_tokens": [
+                {"id": "pub-1", "name": "公司制度总库", "token": "super-secret-kb-token-999", "enabled": True},
+                {"id": "pub-2", "name": "电力安规专牌", "token": "pub-tok-02", "enabled": True},
+            ],
             "kb_rerank_score": 0.4,
             "index_night_window": "02:00-05:30",
-            "kb_public_spaces": [
-                {"space_id": "pub_sp_rules", "name": "国网规章制度库", "rag_id": "rag_rules_01", "access_mode": "all"},
-                {
-                    "space_id": "pub_sp_sec",
-                    "name": "涉密合规专库",
-                    "access_mode": "assigned",
-                    "allowed_users": ["alice"],
-                },
-            ],
         },
     )
     assert r_put.status_code == 200, r_put.text
-    assert r_put.json()["settings"]["kb_bearer_token"] == "******"
+    saved_cfg = r_put.json()["settings"]
+    assert saved_cfg["kb_bearer_token"] == "******"
+    assert len(saved_cfg["kb_public_tokens"]) == 2
+    assert all(t["token"] == "******" and t["has_token"] is True for t in saved_cfg["kb_public_tokens"])
 
     # 普通员工不可改管理配置（403）
     assert tc.put("/services/platform/api/admin/collab-kb/settings", headers=hdr("alice"), json={}).status_code == 403
 
-    # 连通性测试与在线空间拉取
-    r_test = tc.post("/services/platform/api/admin/collab-kb/test", headers=hdr("admin"), json={})
+    # 连通性测试（支持按 token_id 单测某一条公共令牌）
+    r_test = tc.post("/services/platform/api/admin/collab-kb/test", headers=hdr("admin"), json={"token_id": "pub-2"})
     assert r_test.status_code == 200 and r_test.json()["ok"] is True
-    assert r_test.json()["space_count"] == 2
+    assert r_test.json()["space_count"] == 1
 
-    # 公共知识空间权限隔离：alice 可见 2 个，bob 仅见 1 个
-    assert len(tc.get("/services/platform/api/library/public-spaces", headers=hdr("alice")).json()["spaces"]) == 2
-    assert [s["space_id"] for s in tc.get("/services/platform/api/library/public-spaces", headers=hdr("bob")).json()["spaces"]] == ["pub_sp_rules"]
+    # alice 绑定本人个人专属 Token（运检部专库），校验密文落库、脱敏返回、巡检态 403 与跨人隔离
+    assert (
+        tc.post(
+            "/services/platform/api/library/kb/tokens",
+            headers={**hdr("alice"), "X-DSH-Inspect-Readonly": "1"},
+            json={"name": "运检部专库", "token": "alice-dept-tok-001"},
+        ).status_code
+        == 403
+    )
+    r_utok = tc.post(
+        "/services/platform/api/library/kb/tokens",
+        headers=hdr("alice"),
+        json={"name": "运检部专库", "token": "alice-dept-tok-001"},
+    )
+    assert r_utok.status_code == 200, r_utok.text
+    alice_tok_id = r_utok.json()["token"]["id"]
+    assert "alice-dept-tok-001" not in json.dumps(r_utok.json(), ensure_ascii=False)
+    with mod.engine.connect() as conn:
+        raw_cipher = conn.execute(
+            text("SELECT token_cipher FROM user_kb_tokens WHERE id = :id"), {"id": alice_tok_id}
+        ).scalar()
+    assert raw_cipher and str(raw_cipher).startswith("v1$") and "alice-dept-tok-001" not in str(raw_cipher)
 
-    # 5. 共享资料库与 MCP 实时 ACL 联动 + 公司知识底座混排 + 公共空间 RAG 召回
+    # bob 查不到也删不掉 alice 的个人 Token
+    assert tc.get("/services/platform/api/library/kb/tokens", headers=hdr("bob")).json()["tokens"] == []
+    assert tc.delete(f"/services/platform/api/library/kb/tokens/{alice_tok_id}", headers=hdr("bob")).status_code == 404
+
+    # 合并空间视图：alice 看到 3 个公共空间 + 1 个本人专属空间（共 4 个），bob 仅看到 3 个公共空间
+    alice_spaces = tc.get("/services/platform/api/library/public-spaces", headers=hdr("alice")).json()["spaces"]
+    bob_spaces = tc.get("/services/platform/api/library/public-spaces", headers=hdr("bob")).json()["spaces"]
+    assert {s["space_id"] for s in alice_spaces} == {"pub_sp_rules", "pub_sp_sec", "pub_sp_safety", "dept_sp_alice"}
+    assert next(s for s in alice_spaces if s["space_id"] == "dept_sp_alice")["source"] == "personal"
+    assert {s["space_id"] for s in bob_spaces} == {"pub_sp_rules", "pub_sp_sec", "pub_sp_safety"}
+
+    # 5. 共享资料库与个人草稿同步绝不向外部知识底座发送 batchUpdateChunks！
+    calls_before_share = len(mock_kb.calls)
     r_sh = tc.post(
         "/services/platform/api/library/shares",
         headers=hdr("alice"),
@@ -436,43 +519,59 @@ def test_tiered_index_dedupe_long_doc_fail_loud_and_mcp_workflow(kb_platform_env
         files={"file": ("通信规范.md", "# 规范\n双电源冗余切换规范要求。".encode("utf-8"), "text/markdown")},
     )
     assert r_up.status_code == 200
+    assert not any(
+        (c.get("body") or {}).get("interface_name") == "batchUpdateChunks"
+        for c in mock_kb.calls[calls_before_share:]
+    )
 
-    # bob 经 library_browse_index 看到共享目录 + 公共空间
-    b_mcp = handle_library_mcp_call(lib, audit, "bob", "library_browse_index", {})
-    assert not b_mcp["isError"]
-    b_data = json.loads(b_mcp["content"][0]["text"])
-    assert any(d["title"] == "通信规范.md" and d["scope"] == "shared" for d in b_data["documents"])
-    assert [s["space_id"] for s in b_data["public_knowledge_spaces"]] == ["pub_sp_rules"]
-
-    # 模拟上游知识底座故意混入一条 alice 私有文档 pdoc-secret -> 本地 ACL 必须将其过滤掉！
-    mock_kb.kb_chunks_to_return = [
-        {"ID": "leak_0", "document_id": target_doc_id, "text": "越权泄露内容", "score": 0.99},
-    ]
-    mock_kb.rag_chunks_to_return = [
+    # 6. 默认混合检索（不传 public_space_ids！）自动按归属 Token 分组并发查询公共 + 本人专属空间
+    mock_kb.public_chunks_to_return = [
         {"ID": "pub_0", "document_id": "sgcc_doc_1", "text": "国网公司退库物资审批流程", "NAME": "物资管理办法.pdf", "page_num": [11], "score": 0.92}
     ]
-    h_mcp = handle_library_mcp_call(
+    h_alice = handle_library_mcp_call(
+        lib,
+        audit,
+        "alice",
+        "library_hybrid_search",
+        {"query": "红外测温 退库物资"},
+    )
+    assert not h_alice["isError"]
+    h_alice_data = json.loads(h_alice["content"][0]["text"])
+    assert h_alice_data["mode"] == "sgcc_kb_hybrid"
+    assert any("红外测温" in h["snippet"] and "专属知识库（运检部专库）" in h["citation"] for h in h_alice_data["public_hits"])
+    assert any("第 11 页" in h["citation"] for h in h_alice_data["public_hits"])
+
+    # bob 即使显式伪造传入 alice 的 dept_sp_alice，也绝不会触发 alice-dept-tok-001 或泄露专属条文
+    h_bob = handle_library_mcp_call(
         lib,
         audit,
         "bob",
         "library_hybrid_search",
-        {"query": "双电源 退库物资", "public_space_ids": ["pub_sp_rules", "pub_sp_sec"]},
+        {"query": "双电源 退库物资 红外测温", "public_space_ids": ["pub_sp_rules", "dept_sp_alice"]},
     )
-    assert not h_mcp["isError"]
-    h_data = json.loads(h_mcp["content"][0]["text"])
-    assert h_data["mode"] == "sgcc_kb_hybrid"
-    assert all(hit["doc_id"] != target_doc_id for hit in h_data["hits"])  # 严防越权泄露！
-    assert any("双电源冗余切换" in hit["snippet"] for hit in h_data["hits"])
-    assert len(h_data["public_hits"]) == 1
-    assert "第 11 页" in h_data["public_hits"][0]["citation"]
-    # bob 无权查 pub_sp_sec，确认从未发过针对 pub_sp_sec 的请求
-    assert not any(
-        "pub_sp_sec" in json.dumps(c.get("body") or {}, ensure_ascii=False) for c in mock_kb.calls
-    )
+    h_bob_data = json.loads(h_bob["content"][0]["text"])
+    assert any("双电源冗余切换" in hit["snippet"] for hit in h_bob_data["hits"])
+    assert all("红外测温" not in hit["snippet"] for hit in h_bob_data["public_hits"])
 
-    # alice 取消共享 -> bob 立即搜不到共享文档，且已调用 chunksBatchDelete 清理远端切片
+    # 7. 开放网关 /api/open/v1/kb/{spaces,search} 与内置演示制度库模式验证
+    r_open_sp = tc.get("/services/platform/api/open/v1/kb/spaces", headers=hdr("alice"))
+    assert r_open_sp.status_code == 200
+    assert any(s["space_id"] == "dept_sp_alice" for s in r_open_sp.json()["spaces"])
+
+    tc.put(
+        "/services/platform/api/admin/collab-kb/settings",
+        headers=hdr("admin"),
+        json={"kb_enabled": False, "kb_mock_enabled": True, "kb_base_url": ""},
+    )
+    r_demo_srch = tc.post(
+        "/services/platform/api/open/v1/kb/search",
+        headers=hdr("bob"),
+        json={"query": "迎峰度夏 OPGW 光缆倒换时延"},
+    )
+    assert r_demo_srch.status_code == 200
+    assert any("4ms" in h["snippet"] and "第 12 页" in h["citation"] for h in r_demo_srch.json()["hits"])
+
+    # alice 取消共享 -> bob 立即搜不到共享文档
     r_del = tc.delete(f"/services/platform/api/library/shares/{share_id}", headers=hdr("alice"))
     assert r_del.status_code == 200
-    assert any((c.get("body") or {}).get("interface_name") == "chunksBatchDelete" for c in mock_kb.calls)
-    after_hits = lib.search_chunks("bob", "双电源冗余切换")
-    assert after_hits == []
+    assert lib.search_chunks("bob", "双电源冗余切换") == []

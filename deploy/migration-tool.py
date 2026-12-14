@@ -65,6 +65,8 @@ CORE_TABLES: tuple[str, ...] = (
     "library_share_files",
     "library_folder_index",
     "library_doc_index",
+    "user_schedule_states",
+    "user_kb_tokens",
     "usage_daily",
     "feedback_tickets",
     "agent_async_jobs",

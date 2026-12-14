@@ -975,10 +975,14 @@ def _create_upgraded_v21_schema(db_url: str) -> None:
             "VALUES (1, 'intranet.sgcc.com.cn', 80, 'allow', 0)"
         ))
     from app.collab import CollabStore, LibraryShareStore
+    from app.kb_bridge import UserKbTokenStore
     from app.library import LibraryStore
+    from app.schedule_wake import ScheduleWakeStore
 
     LibraryShareStore(engine, CollabStore(engine)).ensure()
     LibraryStore(engine).ensure()
+    ScheduleWakeStore(engine).ensure()
+    UserKbTokenStore(engine).ensure()
     engine.dispose()
 
 
@@ -1026,6 +1030,8 @@ def test_migration_export_wipe_schema_evolution_and_idempotent_import(tmp_path: 
         "library_share_files",
         "library_folder_index",
         "library_doc_index",
+        "user_schedule_states",
+        "user_kb_tokens",
     }
     assert manifest["schema_version"] == "2.2.0"
     assert set(manifest["tables"].keys()) == set(mig.CORE_TABLES)

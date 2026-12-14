@@ -26,18 +26,19 @@ from sqlalchemy import inspect, text
 from app.foundation import now_iso
 from app.kb_bridge import (
     SgccKbClient,
+    UserKbTokenStore,
     get_enabled_public_spaces_for_user,
+    list_merged_kb_spaces_for_user,
     load_collab_kb_settings,
     rrf_fuse_hits,
     save_collab_kb_settings,
+    search_merged_kb_for_user,
 )
 from app.library_indexer import (
     LibraryNightScheduler,
     compute_content_hash,
-    delete_docs_from_sgcc_kb,
     extract_sections_and_chunks,
     folder_path_of,
-    sync_doc_chunks_to_sgcc_kb,
 )
 
 logger = logging.getLogger("dsh.platform.library")
@@ -920,8 +921,6 @@ class LibraryStore:
             )
 
         pruned = 0
-        pruned_doc_ids: list[str] = []
-        kb_push_jobs: list[dict] = []
         with self.engine.begin() as conn:
             for row in changed_rows:
                 conn.execute(
@@ -958,7 +957,7 @@ class LibraryStore:
                         "uat": row["updated_at"],
                     },
                 )
-                _, chunks, c_hash = self._reindex_doc_conn(
+                self._reindex_doc_conn(
                     conn,
                     row["doc_id"],
                     sid,
@@ -966,31 +965,12 @@ class LibraryStore:
                     row["content_text"],
                     now_ts=now,
                 )
-                kb_push_jobs.append(
-                    {
-                        "doc_id": row["doc_id"],
-                        "space_id": sid,
-                        "rel_path": row["rel_path"],
-                        "folder_path": folder_path_of(row["rel_path"]),
-                        "title": row["title"],
-                        "ext": row["ext"],
-                        "content_hash": c_hash,
-                        "chunks": chunks,
-                    }
-                )
 
             if prune_missing:
                 if seen_ids:
                     id_list = sorted(seen_ids)
                     ph = ", ".join(f":keep_{i}" for i in range(len(id_list)))
                     params = {"sid": sid, **{f"keep_{i}": did for i, did in enumerate(id_list)}}
-                    pruned_doc_ids = [
-                        str(r.id)
-                        for r in conn.execute(
-                            text(f"SELECT id FROM library_docs WHERE space_id = :sid AND id NOT IN ({ph})"),
-                            params,
-                        ).fetchall()
-                    ]
                     conn.execute(
                         text(f"DELETE FROM library_doc_chunks WHERE space_id = :sid AND doc_id NOT IN ({ph})"),
                         params,
@@ -1005,13 +985,6 @@ class LibraryStore:
                     )
                     pruned = int(del_res.rowcount or 0)
                 else:
-                    pruned_doc_ids = [
-                        str(r.id)
-                        for r in conn.execute(
-                            text("SELECT id FROM library_docs WHERE space_id = :sid"),
-                            {"sid": sid},
-                        ).fetchall()
-                    ]
                     conn.execute(
                         text("DELETE FROM library_doc_chunks WHERE space_id = :sid"),
                         {"sid": sid},
@@ -1031,30 +1004,16 @@ class LibraryStore:
 
             self._refresh_folder_counts_conn(conn, sid, now)
 
-        # 若已配置公司知识底座，实时推送变更切片与删除已移除文档切片（严格非空防线）
-        kb_synced = 0
-        for job in kb_push_jobs:
-            try:
-                if sync_doc_chunks_to_sgcc_kb(self.engine, **job):
-                    kb_synced += 1
-            except Exception:
-                pass
-        if pruned_doc_ids:
-            try:
-                delete_docs_from_sgcc_kb(self.engine, pruned_doc_ids)
-            except Exception:
-                pass
-
         return {
             "ok": True,
             "synced": len(deduped_items),
             "skipped": skipped,
             "pruned": pruned,
-            "kb_synced": kb_synced,
+            "kb_synced": 0,
         }
 
     def purge_space(self, space_id: str) -> int:
-        """取消共享或清理空间时实时清除本地三层索引及远端知识底座切片，绝不留僵尸索引。"""
+        """取消共享或清理空间时实时清除本地三层索引，绝不留僵尸索引。"""
         self.ensure()
         sid = str(space_id or "").strip()
         if not sid:
@@ -1068,11 +1027,6 @@ class LibraryStore:
             conn.execute(text("DELETE FROM library_doc_index WHERE space_id = :sid"), {"sid": sid})
             conn.execute(text("DELETE FROM library_folder_index WHERE space_id = :sid"), {"sid": sid})
             conn.execute(text("DELETE FROM library_docs WHERE space_id = :sid"), {"sid": sid})
-        if doc_ids:
-            try:
-                delete_docs_from_sgcc_kb(self.engine, doc_ids)
-            except Exception:
-                pass
         return len(doc_ids)
 
     def search_personal(self, username: str, query: str = "", *, limit: int = 20) -> list[dict]:
@@ -1500,9 +1454,10 @@ class LibraryStore:
         doc_ids: list[str] | None = None,
         scope: str = "all",
         public_space_ids: list[str] | None = None,
+        include_kb: bool = True,
         top_k: int = 10,
     ) -> dict:
-        """双路精排检索：本地词法/PG FTS + 公司知识底座 Milvus/ReRank（无底座自动平滑降级）+ 公共知识空间直连。"""
+        """双路精排检索：本地个人/共享词法召回 + 多令牌公司/个人专属知识空间（默认自动检索全部可见知识空间）。"""
         self.ensure()
         q = str(query or "").strip()
         if not q:
@@ -1510,13 +1465,12 @@ class LibraryStore:
         k_lim = max(1, min(int(top_k or 10), 30))
         space_ids, space_meta = self._accessible_spaces(username, scope=scope)
 
-        # 1. 本地词法召回（带实时 ACL、path_prefix 与 doc_ids 过滤）
+        # 1. 本地个人与共享词法召回（带实时 ACL、path_prefix 与 doc_ids 过滤，100% 留存小信本地）
         allowed_doc_filter = {str(d).strip() for d in (doc_ids or []) if str(d or "").strip()}
         lex_raw = self.search_chunks(username, q, limit=min(30, k_lim * 2), path_prefix=path_prefix, scope=scope)
         if allowed_doc_filter:
             lex_raw = [h for h in lex_raw if h.get("doc_id") in allowed_doc_filter]
 
-        # 收集当前用户实时可访问的 doc_id 集合与 L1 摘要映射（用于知识底座硬 ACL 隔离与摘要补充）
         accessible_docs: dict[str, dict] = {}
         if space_ids:
             sp_ph = ", ".join(f":sp_{i}" for i in range(len(space_ids)))
@@ -1555,131 +1509,41 @@ class LibraryStore:
             if meta_d:
                 h["doc_summary"] = meta_d["doc_summary"]
 
-        # 2. 若已启用公司知识服务底座且配置了 DSH 专用库，执行 2.1.5 chunksQuery（强制 bool_return_document_info=False + 硬 ACL 过滤）
+        fused = rrf_fuse_hits(lex_raw, [], top_k=k_lim)
+
+        # 2. 双层多令牌公司/部门知识底座只读检索（未显式限定 public_space_ids 时默认检索当前用户可见全部公共+专属空间）
         cfg = load_collab_kb_settings(self.engine, mask_secret=False)
-        kb_client = SgccKbClient.from_engine(self.engine)
-        vec_hits: list[dict] = []
-        retrieval_mode = "local_fts_fallback"
-        if kb_client is not None and kb_client.knowledge_base_id and accessible_docs:
-            try:
-                acc_ids = sorted(accessible_docs.keys())
-                raw_kb_hits: list[dict] = []
-                if len(acc_ids) <= 200:
-                    raw_kb_hits = kb_client.chunks_query(
-                        q,
-                        knowledge_base_id=kb_client.knowledge_base_id,
-                        document_ids=acc_ids,
-                        recall_num=max(k_lim, cfg["kb_recall_num"]),
-                        rerank_flag=True,
-                        rerank_score=cfg["kb_rerank_score"],
-                    )
-                else:
-                    for sp in space_ids:
-                        raw_kb_hits.extend(
-                            kb_client.chunks_query(
-                                q,
-                                knowledge_base_id=kb_client.knowledge_base_id,
-                                args={"ARG1": sp},
-                                recall_num=max(k_lim, cfg["kb_recall_num"]),
-                                rerank_flag=True,
-                                rerank_score=cfg["kb_rerank_score"],
-                            )
-                        )
-                # 本地二次硬 ACL 校验：任何不在 accessible_docs 的文档绝对丢弃
-                for kh in raw_kb_hits:
-                    did = kh.get("doc_id", "")
-                    if did not in accessible_docs:
-                        continue
-                    meta_d = accessible_docs[did]
-                    sec_p = kh.get("section_path") or "正文"
-                    vec_hits.append(
-                        {
-                            "doc_id": did,
-                            "space_id": meta_d["space_id"],
-                            "scope": meta_d["scope"],
-                            "source_type": meta_d["scope"],
-                            "rel_path": meta_d["rel_path"],
-                            "title": meta_d["title"],
-                            "doc_summary": meta_d["doc_summary"],
-                            "section_id": kh.get("section_id", ""),
-                            "section_path": sec_p,
-                            "heading": sec_p,
-                            "chunk_index": kh.get("chunk_index", 0),
-                            "snippet": (kh.get("text") or "")[:800],
-                            "score": kh.get("score", 0.0),
-                            "page_label": kh.get("page_label", ""),
-                            "citation": f"[出处：《{meta_d['title']}》（{meta_d['rel_path']}）· {sec_p}]",
-                        }
-                    )
-                retrieval_mode = "sgcc_kb_hybrid"
-            except Exception as exc:
-                logger.warning("sgcc kb chunksQuery failed, falling back to local FTS: %s", exc)
-                retrieval_mode = "local_fts_degraded"
-
-        fused = rrf_fuse_hits(lex_raw, vec_hits, top_k=k_lim)
-
-        # 3. 直连已授权的公司既有公共知识空间（2.1.6 ragRecall 优先，否则 2.1.5 chunksQuery）
         public_hits: list[dict] = []
-        req_pub_ids = [str(x).strip() for x in (public_space_ids or []) if str(x or "").strip()]
-        if req_pub_ids and kb_client is not None:
-            allowed_pub = {sp["space_id"]: sp for sp in get_enabled_public_spaces_for_user(self.engine, username)}
-            rag_spaces = []
-            direct_space_ids = []
-            for pid in req_pub_ids:
-                sp_cfg = allowed_pub.get(pid)
-                if not sp_cfg:
-                    continue
-                if sp_cfg.get("rag_id"):
-                    rag_spaces.append(sp_cfg)
-                else:
-                    direct_space_ids.append(pid)
-
-            for sp_cfg in rag_spaces:
+        kb_active = bool(cfg.get("kb_enabled") or cfg.get("kb_mock_enabled") or cfg.get("kb_base_url"))
+        retrieval_mode = "sgcc_kb_hybrid" if (include_kb and kb_active) else "local_fts_fallback"
+        if include_kb and kb_active and not allowed_doc_filter and not path_prefix:
+            req_pub_ids = [str(x).strip() for x in (public_space_ids or []) if str(x or "").strip()]
+            try:
+                public_hits = search_merged_kb_for_user(
+                    self.engine,
+                    username,
+                    q,
+                    space_ids=req_pub_ids if req_pub_ids else None,
+                    top_k=k_lim,
+                )
+            except Exception as exc:
+                logger.warning("multi-token kb search failed, falling back to local FTS: %s", exc)
+                retrieval_mode = "local_fts_degraded"
+        elif include_kb and public_space_ids:
+            req_pub_ids = [str(x).strip() for x in (public_space_ids or []) if str(x or "").strip()]
+            if req_pub_ids:
                 try:
-                    for ch in kb_client.rag_recall(q, sp_cfg["rag_id"]):
-                        title_p = ch.get("title") or sp_cfg["name"]
-                        pg = f" {ch['page_label']}" if ch.get("page_label") else ""
-                        public_hits.append(
-                            {
-                                "source_type": "public_kb",
-                                "public_space_id": sp_cfg["space_id"],
-                                "public_space_name": sp_cfg["name"],
-                                "doc_id": ch.get("doc_id", ""),
-                                "title": title_p,
-                                "page_label": ch.get("page_label", ""),
-                                "snippet": (ch.get("text") or "")[:800],
-                                "score": ch.get("score", 0.0),
-                                "citation": f"[公司公共知识库：{sp_cfg['name']} · 《{title_p}》{pg}]",
-                            }
-                        )
-                except Exception as exc:
-                    logger.warning("public space ragRecall failed (%s): %s", sp_cfg["space_id"], exc)
-
-            if direct_space_ids:
-                try:
-                    for ch in kb_client.chunks_query(
+                    public_hits = search_merged_kb_for_user(
+                        self.engine,
+                        username,
                         q,
-                        knowledge_space_id_list=direct_space_ids,
-                        recall_num=max(k_lim, cfg["kb_recall_num"]),
-                        rerank_flag=True,
-                        rerank_score=cfg["kb_rerank_score"],
-                    ):
-                        title_p = ch.get("title") or "公司制度文档"
-                        pg = f" {ch['page_label']}" if ch.get("page_label") else ""
-                        public_hits.append(
-                            {
-                                "source_type": "public_kb",
-                                "public_space_id": direct_space_ids[0] if len(direct_space_ids) == 1 else "",
-                                "doc_id": ch.get("doc_id", ""),
-                                "title": title_p,
-                                "page_label": ch.get("page_label", ""),
-                                "snippet": (ch.get("text") or "")[:800],
-                                "score": ch.get("score", 0.0),
-                                "citation": f"[公司公共知识库：《{title_p}》{pg}]",
-                            }
-                        )
+                        space_ids=req_pub_ids,
+                        top_k=k_lim,
+                    )
+                    retrieval_mode = "sgcc_kb_hybrid"
                 except Exception as exc:
-                    logger.warning("public space chunksQuery failed (%s): %s", direct_space_ids, exc)
+                    logger.warning("explicit space_ids kb search failed: %s", exc)
+                    retrieval_mode = "local_fts_degraded"
 
         return {
             "query": q,
@@ -1848,12 +1712,12 @@ LIBRARY_MCP_TOOLS = [
     },
     {
         "name": "library_hybrid_search",
-        "description": "【混合召回 + ReRank 精排】并行执行本地精确词法与公司知识底座向量/ReRank（无底座自动平滑降级），严格执行实时 ACL 隔离；传入 public_space_ids 可同步直连公司既有公共知识空间。",
+        "description": "【混合召回 + 多令牌知识库精排】并行执行本人/共享资料库精确词法检索与公司公共+员工专属知识空间 ReRank 召回（默认自动检索全部可见知识空间，传入 public_space_ids 可限定指定空间，无底座平滑降级）。",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "query": {"type": "string", "description": "检索问题或关键词"},
-                "path_prefix": {"type": "string", "description": "可选限定文件夹相对路径前缀"},
+                "path_prefix": {"type": "string", "description": "可选限定个人资料库文件夹相对路径前缀"},
                 "doc_ids": {
                     "type": "array",
                     "items": {"type": "string"},
@@ -1863,8 +1727,9 @@ LIBRARY_MCP_TOOLS = [
                 "public_space_ids": {
                     "type": "array",
                     "items": {"type": "string"},
-                    "description": "可选直连的公司公共知识空间 ID 列表（来自 library_browse_index）",
+                    "description": "可选限定检索的公司公共或个人专属知识空间 ID 列表（不传则自动检索全部有权访问的知识空间）",
                 },
+                "include_kb": {"type": "boolean", "description": "是否同时检索公司与专属知识底座（默认 true）"},
                 "top_k": {"type": "integer", "description": "返回最大命中条数（默认 10）"},
             },
             "required": ["query"],
@@ -1954,6 +1819,7 @@ def handle_library_mcp_call(
                 doc_ids=args.get("doc_ids") if isinstance(args.get("doc_ids"), list) else None,
                 scope=str(args.get("scope") or "all").strip(),
                 public_space_ids=args.get("public_space_ids") if isinstance(args.get("public_space_ids"), list) else None,
+                include_kb=bool(args.get("include_kb", True)),
                 top_k=int(args.get("top_k") or 10),
             )
             audit.record(
@@ -2179,12 +2045,175 @@ def register_library_routes(
         )
         return res
 
+    user_kb_tokens = UserKbTokenStore(library.engine)
+
+    def _reject_inspect_write(request: Request):
+        if str(request.headers.get("x-dsh-inspect-readonly") or "").strip() == "1":
+            return _err(403, "管理员只读轨迹巡检模式下禁止修改员工个人知识令牌")
+        return None
+
     def get_library_public_spaces(request: Request):
         name, err = _caller(request)
         if err:
             return err
-        spaces = get_enabled_public_spaces_for_user(library.engine, name)
-        return {"ok": True, "spaces": spaces}
+        refresh = str(request.query_params.get("refresh") or "").strip() in ("1", "true")
+        cfg = load_collab_kb_settings(library.engine, mask_secret=True)
+        spaces = list_merged_kb_spaces_for_user(library.engine, name, refresh=refresh)
+        return {
+            "ok": True,
+            "spaces": spaces,
+            "kb_configured": bool(cfg.get("kb_base_url") or cfg.get("kb_mock_enabled")),
+            "kb_base_configured": bool(cfg.get("kb_base_url")),
+            "kb_mock_enabled": bool(cfg.get("kb_mock_enabled")),
+        }
+
+    async def post_library_kb_search(request: Request):
+        name, err = await asyncio.to_thread(_caller, request)
+        if err:
+            return err
+        try:
+            body = await request.json()
+        except Exception:
+            return _err(400, "请求体必须是合法 JSON")
+        if not isinstance(body, dict):
+            return _err(400, "请求体必须是 JSON 对象")
+        q = str(body.get("query") or "").strip()
+        if not q:
+            return _err(400, "请输入检索问题或关键词")
+        sp_ids = body.get("space_ids") if isinstance(body.get("space_ids"), list) else None
+        top_k = max(1, min(30, int(body.get("top_k") or 10)))
+        hits = await asyncio.to_thread(
+            search_merged_kb_for_user,
+            library.engine,
+            name,
+            q,
+            space_ids=sp_ids,
+            top_k=top_k,
+        )
+        return {"ok": True, "query": q, "hits": hits}
+
+    async def get_user_kb_tokens(request: Request):
+        name, err = await asyncio.to_thread(_caller, request)
+        if err:
+            return err
+        items = await asyncio.to_thread(user_kb_tokens.list_tokens, name, include_secret=False)
+        cfg = await asyncio.to_thread(load_collab_kb_settings, library.engine, mask_secret=True)
+        return {
+            "ok": True,
+            "tokens": items,
+            "kb_base_configured": bool(cfg.get("kb_base_url")),
+        }
+
+    async def post_user_kb_token(request: Request):
+        ro_err = _reject_inspect_write(request)
+        if ro_err:
+            return ro_err
+        name, err = await asyncio.to_thread(_caller, request)
+        if err:
+            return err
+        try:
+            body = await request.json()
+        except Exception:
+            return _err(400, "请求体必须是合法 JSON")
+        if not isinstance(body, dict):
+            return _err(400, "请求体必须是 JSON 对象")
+        try:
+            created = await asyncio.to_thread(
+                user_kb_tokens.create_token,
+                name,
+                name=str(body.get("name") or ""),
+                raw_token=str(body.get("token") or ""),
+                enabled=bool(body.get("enabled", True)),
+            )
+        except ValueError as exc:
+            return _err(400, str(exc))
+        await asyncio.to_thread(
+            audit.record,
+            name,
+            "user_kb_token_create",
+            created["id"],
+            {"label": created["name"]},
+        )
+        return {"ok": True, "token": created}
+
+    async def put_user_kb_token(token_id: str, request: Request):
+        ro_err = _reject_inspect_write(request)
+        if ro_err:
+            return ro_err
+        name, err = await asyncio.to_thread(_caller, request)
+        if err:
+            return err
+        try:
+            body = await request.json()
+        except Exception:
+            return _err(400, "请求体必须是合法 JSON")
+        if not isinstance(body, dict):
+            return _err(400, "请求体必须是 JSON 对象")
+        try:
+            updated = await asyncio.to_thread(
+                user_kb_tokens.update_token,
+                name,
+                token_id,
+                name=body.get("name") if "name" in body else None,
+                raw_token=body.get("token") if "token" in body else None,
+                enabled=bool(body["enabled"]) if "enabled" in body else None,
+            )
+        except LookupError as exc:
+            return _err(404, str(exc))
+        except ValueError as exc:
+            return _err(400, str(exc))
+        await asyncio.to_thread(
+            audit.record,
+            name,
+            "user_kb_token_update",
+            token_id,
+            {"label": updated["name"], "enabled": updated["enabled"]},
+        )
+        return {"ok": True, "token": updated}
+
+    async def delete_user_kb_token(token_id: str, request: Request):
+        ro_err = _reject_inspect_write(request)
+        if ro_err:
+            return ro_err
+        name, err = await asyncio.to_thread(_caller, request)
+        if err:
+            return err
+        removed = await asyncio.to_thread(user_kb_tokens.delete_token, name, token_id)
+        if not removed:
+            return _err(404, "个人知识令牌不存在或无权删除")
+        await asyncio.to_thread(audit.record, name, "user_kb_token_delete", token_id, {})
+        return {"ok": True, "id": token_id}
+
+    async def post_user_kb_token_test(request: Request):
+        ro_err = _reject_inspect_write(request)
+        if ro_err:
+            return ro_err
+        name, err = await asyncio.to_thread(_caller, request)
+        if err:
+            return err
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        if not isinstance(body, dict):
+            body = {}
+        cfg = await asyncio.to_thread(load_collab_kb_settings, library.engine, mask_secret=False)
+        base_url = cfg["kb_base_url"]
+        if not base_url:
+            return _err(400, "平台管理员尚未配置公司知识服务底座 Base URL")
+        raw_tok = str(body.get("token") or "").strip()
+        tid = str(body.get("token_id") or "").strip()
+        if (not raw_tok or raw_tok == "******") and tid:
+            rows = await asyncio.to_thread(user_kb_tokens.list_tokens, name, include_secret=True)
+            found = next((x for x in rows if x["id"] == tid), None)
+            if not found:
+                return _err(404, "个人知识令牌不存在或无权测试")
+            raw_tok = str(found.get("token") or "")
+        if not raw_tok or raw_tok == "******":
+            return _err(400, "请填写待测试的 Bearer Token")
+        cli = SgccKbClient(base_url, raw_tok, timeout_sec=cfg["kb_timeout_sec"])
+        res = await asyncio.to_thread(cli.test_connection)
+        return res
 
     # ---- /ops 协同文档与知识检索策略管理接口 ----
 
@@ -2213,7 +2242,8 @@ def register_library_routes(
             "collab_kb_settings",
             {
                 "kb_enabled": saved["kb_enabled"],
-                "public_spaces": len(saved["kb_public_spaces"]),
+                "kb_mock_enabled": saved.get("kb_mock_enabled", False),
+                "public_tokens": len(saved.get("kb_public_tokens") or []),
                 "night_window": saved["index_night_window"],
                 "llm_tier": saved["index_llm_tier"],
             },
@@ -2233,10 +2263,28 @@ def register_library_routes(
             pass
         cur = await asyncio.to_thread(load_collab_kb_settings, library.engine, mask_secret=False)
         base_url = str((body or {}).get("kb_base_url") or cur["kb_base_url"] or "").strip()
-        raw_tok = str((body or {}).get("kb_bearer_token") or "").strip()
-        tok = cur["kb_bearer_token"] if (not raw_tok or raw_tok == "******") else raw_tok
+        raw_tok = str((body or {}).get("kb_bearer_token") or (body or {}).get("token") or "").strip()
+        tok_id = str((body or {}).get("token_id") or "").strip()
+        tok = ""
+        if raw_tok and raw_tok != "******":
+            tok = raw_tok
+        elif tok_id:
+            found = next((t for t in (cur.get("kb_public_tokens") or []) if t.get("id") == tok_id), None)
+            if found:
+                tok = str(found.get("token") or "")
+        if not tok:
+            tok = cur["kb_bearer_token"]
         kb_id = str((body or {}).get("kb_knowledge_base_id") or cur["kb_knowledge_base_id"] or "").strip()
         if not base_url:
+            if cur.get("kb_mock_enabled") or bool((body or {}).get("kb_mock_enabled")):
+                return {
+                    "ok": True,
+                    "latency_ms": 0.5,
+                    "space_count": 3,
+                    "rag_count": 0,
+                    "mock_only": True,
+                    "spaces": list_merged_kb_spaces_for_user(library.engine, ""),
+                }
             return _err(400, "请先填写公司知识服务底座 Base URL")
         cli = SgccKbClient(base_url, tok, knowledge_base_id=kb_id, timeout_sec=cur["kb_timeout_sec"])
         res = await asyncio.to_thread(cli.test_connection)
@@ -2299,6 +2347,13 @@ def register_library_routes(
     app.add_api_route(prefix + "/api/library/index/status", get_library_index_status, methods=["GET"])
     app.add_api_route(prefix + "/api/library/index/trigger", post_library_index_trigger, methods=["POST"])
     app.add_api_route(prefix + "/api/library/public-spaces", get_library_public_spaces, methods=["GET"])
+    app.add_api_route(prefix + "/api/library/kb/spaces", get_library_public_spaces, methods=["GET"])
+    app.add_api_route(prefix + "/api/library/kb/search", post_library_kb_search, methods=["POST"])
+    app.add_api_route(prefix + "/api/library/kb/tokens", get_user_kb_tokens, methods=["GET"])
+    app.add_api_route(prefix + "/api/library/kb/tokens", post_user_kb_token, methods=["POST"])
+    app.add_api_route(prefix + "/api/library/kb/tokens/test", post_user_kb_token_test, methods=["POST"])
+    app.add_api_route(prefix + "/api/library/kb/tokens/{token_id}", put_user_kb_token, methods=["PUT"])
+    app.add_api_route(prefix + "/api/library/kb/tokens/{token_id}", delete_user_kb_token, methods=["DELETE"])
 
     app.add_api_route(prefix + "/api/admin/collab-kb/settings", get_admin_collab_kb_settings, methods=["GET"])
     app.add_api_route(prefix + "/api/admin/collab-kb/settings", put_admin_collab_kb_settings, methods=["PUT"])

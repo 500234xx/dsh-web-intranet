@@ -774,6 +774,21 @@ def _check_internal_token(request: Request) -> JSONResponse | None:
     return None
 
 
+def _resolve_single_doc_payload(body: dict, default_name: str) -> tuple[str, str]:
+    raw_fn = body.get("filename")
+    raw_b64 = body.get("content_base64")
+    if not raw_b64 and isinstance(body.get("files"), list) and body["files"]:
+        first = body["files"][0]
+        if isinstance(first, dict):
+            raw_fn = raw_fn or first.get("filename")
+            raw_b64 = first.get("content_base64")
+    fn = _safe_filename(str(raw_fn or default_name), default_name)
+    b64 = str(raw_b64 or "").strip()
+    if not b64:
+        raise ValueError("缺少待处理文件内容 content_base64")
+    return fn, b64
+
+
 def _safe_filename(raw_name: str, default_name: str = "document.bin") -> str:
     base = os.path.basename(str(raw_name or "").replace("\\", "/")).strip()
     base = re.sub(r"[\x00-\x1f\x7f]", "", base)
@@ -1766,6 +1781,805 @@ async def v1_archive_extract(
             return JSONResponse({"error": str(exc)}, status_code=503)
         except Exception as exc:
             return JSONResponse({"error": f"归档成员提取失败：{exc}"}, status_code=422)
+        finally:
+            _INFLIGHT = max(0, _INFLIGHT - 1)
+            await asyncio.to_thread(shutil.rmtree, tmp_dir, ignore_errors=True)
+    finally:
+        _SEMAPHORE.release()
+
+
+# ---- 全格式办公文档工具箱扩展端点：PDF/OFD 斜向水印、PDF 多文档混排合并/拆分/删页/旋转、Word GB/T 9704 格式规范清洗与多材料合册 ----
+
+
+def _coerce_any_to_pdf_bytes(filename: str, raw_bytes: bytes, work_dir: Path, idx: int = 0) -> bytes:
+    """将 PDF / OFD / Office / 图片统一转换为标准 PDF 字节流，供水印、混排合并与页码编辑复用。"""
+    safe_name = _safe_filename(filename or f"input_{idx}.pdf", f"input_{idx}.pdf")
+    ext = Path(safe_name).suffix.lower()
+    if ext == ".pdf":
+        if not raw_bytes.startswith(b"%PDF"):
+            raise ValueError(f"文件 {safe_name} 不是合法的 PDF 文档")
+        return raw_bytes
+    if ext == ".ofd":
+        bundle = _render_ofd_bundle(raw_bytes, work_dir / f"ofd_{idx}")
+        return _build_searchable_ofd_pdf(bundle)
+    if ext in {".png", ".jpg", ".jpeg", ".webp", ".bmp"}:
+        try:
+            import fitz
+
+            img_doc = fitz.open(stream=raw_bytes, filetype=ext.lstrip("."))
+            try:
+                return img_doc.convert_to_pdf()
+            finally:
+                img_doc.close()
+        except ImportError:
+            from PIL import Image
+
+            with Image.open(io.BytesIO(raw_bytes)) as im:
+                rgb_im = im.convert("RGB")
+                buf = io.BytesIO()
+                rgb_im.save(buf, format="PDF", resolution=150.0)
+                return buf.getvalue()
+    if ext in DIRECT_SOFFICE_EXTS:
+        sub_dir = work_dir / f"lo_{idx}"
+        sub_dir.mkdir(parents=True, exist_ok=True)
+        src_p = sub_dir / safe_name
+        src_p.write_bytes(raw_bytes)
+        out_p = _soffice_convert(src_p, "pdf", sub_dir)
+        return out_p.read_bytes()
+    raise ValueError(f"暂不支持将格式 {ext or '未知'} 转换为 PDF 版式")
+
+
+def _apply_pdf_watermark_sync(
+    filename: str,
+    raw_bytes: bytes,
+    work_dir: Path,
+    *,
+    watermark_text: str,
+    opacity: float = 0.22,
+    angle: float = 32.0,
+    font_size: float = 20.0,
+    pages_spec: str = "",
+) -> tuple[bytes, int]:
+    import math
+
+    wm = str(watermark_text or "").strip()
+    if not wm:
+        raise ValueError("水印文字不能为空")
+    eff_opacity = max(0.05, min(0.85, float(opacity or 0.22)))
+    eff_angle = max(-85.0, min(85.0, float(angle if angle is not None else 32.0)))
+    eff_fsize = max(10.0, min(64.0, float(font_size or 20.0)))
+
+    pdf_bytes = _coerce_any_to_pdf_bytes(filename, raw_bytes, work_dir, 0)
+    try:
+        import fitz
+    except ImportError:
+        fitz = None
+
+    if fitz is not None:
+        doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+        try:
+            total = doc.page_count
+            if total < 1:
+                raise ValueError("文档不包含任何有效页面")
+            target_pages = (
+                set(_parse_page_selection(pages_spec, total))
+                if str(pages_spec or "").strip()
+                else set(range(1, total + 1))
+            )
+            for p_idx in range(total):
+                if (p_idx + 1) not in target_pages:
+                    continue
+                page = doc[p_idx]
+                rect = page.rect
+                step_x = max(180.0, min(320.0, len(wm) * eff_fsize * 1.15 + 70.0))
+                step_y = max(130.0, eff_fsize * 6.5)
+                y = 72.0
+                row_no = 0
+                while y < rect.height - 24.0:
+                    x_offset = (step_x * 0.45) if (row_no % 2 == 1) else 36.0
+                    x = x_offset
+                    while x < rect.width - 24.0:
+                        pivot = fitz.Point(x, y)
+                        page.insert_text(
+                            pivot,
+                            wm,
+                            fontname="china-s",
+                            fontsize=eff_fsize,
+                            color=(0.38, 0.42, 0.46),
+                            fill_opacity=eff_opacity,
+                            morph=(pivot, fitz.Matrix(eff_angle)),
+                            overlay=True,
+                        )
+                        x += step_x
+                    y += step_y
+                    row_no += 1
+            _retag_fitz_cjk_font(doc, wm)
+            out = doc.tobytes(garbage=3, deflate=True)
+            return out, total
+        finally:
+            doc.close()
+    else:
+        from pypdf import PdfReader, PdfWriter
+        from pypdf.generic import (
+            ArrayObject,
+            DecodedStreamObject,
+            DictionaryObject,
+            FloatObject,
+            NameObject,
+            NumberObject,
+            TextStringObject,
+        )
+
+        reader = PdfReader(io.BytesIO(pdf_bytes))
+        total = len(reader.pages)
+        if total < 1:
+            raise ValueError("文档不包含任何有效页面")
+        target_pages = (
+            set(_parse_page_selection(pages_spec, total))
+            if str(pages_spec or "").strip()
+            else set(range(1, total + 1))
+        )
+        writer = PdfWriter()
+        rad = math.radians(eff_angle)
+        cos_a, sin_a = math.cos(rad), math.sin(rad)
+        hex_wm = wm.encode("utf-16-be").hex().upper()
+        step_x = max(180.0, min(320.0, len(wm) * eff_fsize * 1.15 + 70.0))
+        step_y = max(130.0, eff_fsize * 6.5)
+
+        for idx, orig_p in enumerate(reader.pages):
+            pdf_page = writer.add_page(orig_p)
+            if (idx + 1) not in target_pages:
+                continue
+            w_pt = float(pdf_page.mediabox.width or 595.0)
+            h_pt = float(pdf_page.mediabox.height or 842.0)
+
+            font_dict = DictionaryObject(
+                {
+                    NameObject("/Type"): NameObject("/Font"),
+                    NameObject("/Subtype"): NameObject("/Type0"),
+                    NameObject("/BaseFont"): NameObject("/STSong-Light"),
+                    NameObject("/Encoding"): NameObject("/Identity-H"),
+                    NameObject("/DescendantFonts"): ArrayObject(
+                        [
+                            DictionaryObject(
+                                {
+                                    NameObject("/Type"): NameObject("/Font"),
+                                    NameObject("/Subtype"): NameObject("/CIDFontType0"),
+                                    NameObject("/BaseFont"): NameObject("/STSong-Light"),
+                                    NameObject("/CIDSystemInfo"): DictionaryObject(
+                                        {
+                                            NameObject("/Registry"): TextStringObject("Adobe"),
+                                            NameObject("/Ordering"): TextStringObject("GB1"),
+                                            NameObject("/Supplement"): NumberObject(5),
+                                        }
+                                    ),
+                                }
+                            )
+                        ]
+                    ),
+                }
+            )
+            cmap = _unicode_tounicode_cmap(wm)
+            if cmap:
+                tu_stream = DecodedStreamObject()
+                tu_stream.set_data(cmap)
+                font_dict[NameObject("/ToUnicode")] = writer._add_object(tu_stream)
+            gs_dict = DictionaryObject(
+                {
+                    NameObject("/Type"): NameObject("/ExtGState"),
+                    NameObject("/ca"): FloatObject(eff_opacity),
+                    NameObject("/CA"): FloatObject(eff_opacity),
+                }
+            )
+            res_dict = pdf_page.get("/Resources") or DictionaryObject()
+            font_map = res_dict.get("/Font") or DictionaryObject()
+            font_map[NameObject("/FDshWm")] = writer._add_object(font_dict)
+            res_dict[NameObject("/Font")] = font_map
+            gs_map = res_dict.get("/ExtGState") or DictionaryObject()
+            gs_map[NameObject("/GSDshWm")] = writer._add_object(gs_dict)
+            res_dict[NameObject("/ExtGState")] = gs_map
+            pdf_page[NameObject("/Resources")] = res_dict
+
+            ops = ["q", "/GSDshWm gs", "0.38 0.42 0.46 rg", "BT"]
+            y = 72.0
+            row_no = 0
+            while y < h_pt - 24.0:
+                x = (step_x * 0.45) if (row_no % 2 == 1) else 36.0
+                while x < w_pt - 24.0:
+                    ops.append(
+                        f"/FDshWm {eff_fsize:.2f} Tf {cos_a:.4f} {sin_a:.4f} {-sin_a:.4f} {cos_a:.4f} {x:.2f} {y:.2f} Tm <{hex_wm}> Tj"
+                    )
+                    x += step_x
+                y += step_y
+                row_no += 1
+            ops.extend(["ET", "Q"])
+            wm_stream = DecodedStreamObject()
+            wm_stream.set_data(("\n".join(ops) + "\n").encode("ascii"))
+            wm_ref = writer._add_object(wm_stream)
+            orig_contents = pdf_page.get("/Contents")
+            if isinstance(orig_contents, ArrayObject):
+                orig_contents.append(wm_ref)
+                pdf_page[NameObject("/Contents")] = orig_contents
+            elif orig_contents is not None:
+                pdf_page[NameObject("/Contents")] = ArrayObject([orig_contents, wm_ref])
+            else:
+                pdf_page[NameObject("/Contents")] = wm_ref
+
+        out_buf = io.BytesIO()
+        writer.write(out_buf)
+        return out_buf.getvalue(), total
+
+
+def _manipulate_pdf_sync(body: dict, work_dir: Path) -> tuple[bytes, int, str]:
+    op = str(body.get("operation") or "").strip().lower()
+    if op not in {"merge", "split", "delete_pages", "rotate"}:
+        raise ValueError("operation 仅支持 merge / split / delete_pages / rotate")
+
+    try:
+        import fitz
+    except ImportError:
+        fitz = None
+
+    if fitz is not None:
+        if op == "merge":
+            raw_files = body.get("files")
+            if not isinstance(raw_files, list) or len(raw_files) < 2:
+                raise ValueError("多文档合并至少需要选择 2 份文档")
+            if len(raw_files) > 40:
+                raise ValueError("单次最多合并 40 份文档")
+            merged_doc = fitz.open()
+            try:
+                for idx, item in enumerate(raw_files):
+                    if not isinstance(item, dict):
+                        continue
+                    fn = _safe_filename(str(item.get("filename") or f"doc_{idx + 1}.pdf"))
+                    b64 = str(item.get("content_base64") or "").strip()
+                    if not b64:
+                        raise ValueError(f"第 {idx + 1} 份文件缺少内容")
+                    raw_b = base64.b64decode(b64)
+                    if len(raw_b) > MAX_FILE_BYTES:
+                        raise OverflowError(f"文件 {fn} 超过最大允许大小 {MAX_FILE_MB}MB")
+                    pdf_b = _coerce_any_to_pdf_bytes(fn, raw_b, work_dir, idx)
+                    part_doc = fitz.open(stream=pdf_b, filetype="pdf")
+                    try:
+                        merged_doc.insert_pdf(part_doc)
+                    finally:
+                        part_doc.close()
+                if merged_doc.page_count < 1:
+                    raise ValueError("合并后无有效页面")
+                out_name = _safe_filename(str(body.get("output_filename") or "合并文档.pdf"), "合并文档.pdf")
+                if not out_name.lower().endswith(".pdf"):
+                    out_name += ".pdf"
+                return merged_doc.tobytes(garbage=3, deflate=True), merged_doc.page_count, out_name
+            finally:
+                merged_doc.close()
+
+        fn, b64 = _resolve_single_doc_payload(body, "document.pdf")
+        raw_b = base64.b64decode(b64)
+        if len(raw_b) > MAX_FILE_BYTES:
+            raise OverflowError(f"文件超过最大允许大小 {MAX_FILE_MB}MB")
+        pdf_b = _coerce_any_to_pdf_bytes(fn, raw_b, work_dir, 0)
+        stem = Path(fn).stem
+
+        src_doc = fitz.open(stream=pdf_b, filetype="pdf")
+        try:
+            total = src_doc.page_count
+            if total < 1:
+                raise ValueError("原文档不包含任何有效页面")
+            pages_spec = str(body.get("pages") or "").strip()
+
+            if op == "split":
+                if not pages_spec:
+                    raise ValueError("请指定要提取拆分的页码范围（例如 1-3 或 1,3,5）")
+                selected = _parse_page_selection(pages_spec, total)
+                out_doc = fitz.open()
+                try:
+                    for pno in selected:
+                        out_doc.insert_pdf(src_doc, from_page=pno - 1, to_page=pno - 1)
+                    return out_doc.tobytes(garbage=3, deflate=True), out_doc.page_count, f"{stem}-拆分提取.pdf"
+                finally:
+                    out_doc.close()
+
+            if op == "delete_pages":
+                if not pages_spec:
+                    raise ValueError("请指定要删除的页码（例如 2 或 3-5）")
+                to_del = set(_parse_page_selection(pages_spec, total))
+                keep_indices = [i for i in range(total) if (i + 1) not in to_del]
+                if not keep_indices:
+                    raise ValueError("不能删除全部页面，请至少保留 1 页")
+                src_doc.select(keep_indices)
+                return src_doc.tobytes(garbage=3, deflate=True), src_doc.page_count, f"{stem}-已删页.pdf"
+
+            angle = int(body.get("angle") or 90)
+            if angle not in {90, 180, 270, -90}:
+                raise ValueError("旋转角度仅支持 90 / 180 / 270 度")
+            norm_angle = angle % 360
+            selected = set(_parse_page_selection(pages_spec, total)) if pages_spec else set(range(1, total + 1))
+            for pno in selected:
+                pg = src_doc[pno - 1]
+                pg.set_rotation((pg.rotation + norm_angle) % 360)
+            return src_doc.tobytes(garbage=3, deflate=True), src_doc.page_count, f"{stem}-已旋转.pdf"
+        finally:
+            src_doc.close()
+    else:
+        from pypdf import PdfReader, PdfWriter
+
+        if op == "merge":
+            raw_files = body.get("files")
+            if not isinstance(raw_files, list) or len(raw_files) < 2:
+                raise ValueError("多文档合并至少需要选择 2 份文档")
+            if len(raw_files) > 40:
+                raise ValueError("单次最多合并 40 份文档")
+            writer = PdfWriter()
+            for idx, item in enumerate(raw_files):
+                if not isinstance(item, dict):
+                    continue
+                fn = _safe_filename(str(item.get("filename") or f"doc_{idx + 1}.pdf"))
+                b64 = str(item.get("content_base64") or "").strip()
+                if not b64:
+                    raise ValueError(f"第 {idx + 1} 份文件缺少内容")
+                raw_b = base64.b64decode(b64)
+                if len(raw_b) > MAX_FILE_BYTES:
+                    raise OverflowError(f"文件 {fn} 超过最大允许大小 {MAX_FILE_MB}MB")
+                pdf_b = _coerce_any_to_pdf_bytes(fn, raw_b, work_dir, idx)
+                rd = PdfReader(io.BytesIO(pdf_b))
+                for pg in rd.pages:
+                    writer.add_page(pg)
+            if len(writer.pages) < 1:
+                raise ValueError("合并后无有效页面")
+            out_name = _safe_filename(str(body.get("output_filename") or "合并文档.pdf"), "合并文档.pdf")
+            if not out_name.lower().endswith(".pdf"):
+                out_name += ".pdf"
+            buf = io.BytesIO()
+            writer.write(buf)
+            return buf.getvalue(), len(writer.pages), out_name
+
+        fn, b64 = _resolve_single_doc_payload(body, "document.pdf")
+        raw_b = base64.b64decode(b64)
+        if len(raw_b) > MAX_FILE_BYTES:
+            raise OverflowError(f"文件超过最大允许大小 {MAX_FILE_MB}MB")
+        pdf_b = _coerce_any_to_pdf_bytes(fn, raw_b, work_dir, 0)
+        stem = Path(fn).stem
+        rd = PdfReader(io.BytesIO(pdf_b))
+        total = len(rd.pages)
+        if total < 1:
+            raise ValueError("原文档不包含任何有效页面")
+        pages_spec = str(body.get("pages") or "").strip()
+        writer = PdfWriter()
+
+        if op == "split":
+            if not pages_spec:
+                raise ValueError("请指定要提取拆分的页码范围（例如 1-3 或 1,3,5）")
+            for pno in _parse_page_selection(pages_spec, total):
+                writer.add_page(rd.pages[pno - 1])
+            buf = io.BytesIO()
+            writer.write(buf)
+            return buf.getvalue(), len(writer.pages), f"{stem}-拆分提取.pdf"
+
+        if op == "delete_pages":
+            if not pages_spec:
+                raise ValueError("请指定要删除的页码（例如 2 或 3-5）")
+            to_del = set(_parse_page_selection(pages_spec, total))
+            for i in range(total):
+                if (i + 1) not in to_del:
+                    writer.add_page(rd.pages[i])
+            if len(writer.pages) < 1:
+                raise ValueError("不能删除全部页面，请至少保留 1 页")
+            buf = io.BytesIO()
+            writer.write(buf)
+            return buf.getvalue(), len(writer.pages), f"{stem}-已删页.pdf"
+
+        angle = int(body.get("angle") or 90)
+        if angle not in {90, 180, 270, -90}:
+            raise ValueError("旋转角度仅支持 90 / 180 / 270 度")
+        norm_angle = angle % 360
+        selected = set(_parse_page_selection(pages_spec, total)) if pages_spec else set(range(1, total + 1))
+        for i, pg in enumerate(rd.pages):
+            added = writer.add_page(pg)
+            if (i + 1) in selected:
+                added.rotate(norm_angle)
+        buf = io.BytesIO()
+        writer.write(buf)
+        return buf.getvalue(), len(writer.pages), f"{stem}-已旋转.pdf"
+
+
+_CN_L1_HEADING_RE = re.compile(r"^[一二三四五六七八九十百]+、\s*\S+")
+_CN_L2_HEADING_RE = re.compile(r"^[（(][一二三四五六七八九十百]+[)）]\s*\S+")
+_MD_HDR_LINE_RE = re.compile(r"^(#{1,4})\s+(.+?)\s*#*$")
+
+
+def _set_run_cjk_font(run, font_cn: str, size_pt: float, *, bold: bool = False) -> None:
+    from docx.oxml.ns import qn
+    from docx.shared import Pt, RGBColor
+
+    run.font.name = font_cn
+    run.font.size = Pt(size_pt)
+    run.font.bold = bold
+    run.font.color.rgb = RGBColor(0, 0, 0)
+    rpr = run._element.get_or_add_rPr()
+    rfonts = rpr.get_or_add_rFonts()
+    rfonts.set(qn("w:eastAsia"), font_cn)
+    rfonts.set(qn("w:ascii"), "Times New Roman")
+    rfonts.set(qn("w:hAnsi"), "Times New Roman")
+
+
+def _apply_gbt9704_page_setup(doc) -> None:
+    from docx.shared import Mm
+
+    for sec in doc.sections:
+        sec.page_width = Mm(210)
+        sec.page_height = Mm(297)
+        sec.top_margin = Mm(37)
+        sec.bottom_margin = Mm(35)
+        sec.left_margin = Mm(28)
+        sec.right_margin = Mm(26)
+
+
+def _coerce_input_to_docx_path(filename: str, raw_bytes: bytes, work_dir: Path, idx: int = 0) -> Path:
+    import docx
+
+    safe_name = _safe_filename(filename or f"doc_{idx}.docx", f"doc_{idx}.docx")
+    ext = Path(safe_name).suffix.lower()
+    sub = work_dir / f"w_{idx}"
+    sub.mkdir(parents=True, exist_ok=True)
+    if ext == ".docx":
+        p = sub / safe_name
+        p.write_bytes(raw_bytes)
+        return p
+    if ext in {".doc", ".rtf", ".odt", ".html", ".htm"}:
+        src_p = sub / safe_name
+        src_p.write_bytes(raw_bytes)
+        return _soffice_convert(src_p, "docx", sub)
+    if ext in {".md", ".txt"}:
+        text_str = raw_bytes.decode("utf-8", errors="replace")
+        d = docx.Document()
+        for raw_ln in text_str.splitlines():
+            ln = raw_ln.strip()
+            if not ln:
+                continue
+            m = _MD_HDR_LINE_RE.match(ln)
+            if m:
+                lvl = min(3, len(m.group(1)))
+                d.add_heading(m.group(2).strip(), level=lvl)
+            else:
+                clean_ln = re.sub(r"\*\*(.+?)\*\*", r"\1", ln)
+                d.add_paragraph(clean_ln)
+        out_p = sub / f"{Path(safe_name).stem}.docx"
+        d.save(str(out_p))
+        return out_p
+    raise ValueError(f"暂不支持对格式 {ext or '未知'} 执行 Word 排版处理")
+
+
+def _clean_or_merge_word_sync(body: dict, work_dir: Path) -> tuple[bytes, str]:
+    import docx
+    from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_LINE_SPACING
+    from docx.shared import Pt
+
+    op = str(body.get("operation") or "gbt9704_clean").strip().lower()
+    if op not in {"gbt9704_clean", "merge_docx"}:
+        raise ValueError("operation 仅支持 gbt9704_clean / merge_docx")
+
+    if op == "gbt9704_clean":
+        fn, b64 = _resolve_single_doc_payload(body, "公文材料.docx")
+        raw_b = base64.b64decode(b64)
+        docx_path = _coerce_input_to_docx_path(fn, raw_b, work_dir, 0)
+        doc = docx.Document(str(docx_path))
+        _apply_gbt9704_page_setup(doc)
+
+        seen_title = False
+        blank_streak = 0
+        to_remove = []
+        for p in list(doc.paragraphs):
+            raw_txt = (p.text or "").replace("\u3000", " ").strip()
+            if not raw_txt:
+                blank_streak += 1
+                if blank_streak > 1 or not seen_title:
+                    to_remove.append(p)
+                continue
+            blank_streak = 0
+            style_name = str(getattr(p.style, "name", "") or "").lower()
+            p_fmt = p.paragraph_format
+            p_fmt.space_before = Pt(0)
+            p_fmt.space_after = Pt(0)
+            p_fmt.line_spacing_rule = WD_LINE_SPACING.EXACTLY
+            p_fmt.line_spacing = Pt(28.5)
+
+            is_main_title = (
+                (not seen_title)
+                and ("title" in style_name or "heading 1" in style_name or len(raw_txt) <= 46)
+                and not _CN_L1_HEADING_RE.match(raw_txt)
+            )
+
+            p.clear()
+            run = p.add_run(raw_txt)
+            if is_main_title:
+                seen_title = True
+                p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                p_fmt.first_line_indent = Pt(0)
+                p_fmt.space_after = Pt(14)
+                p_fmt.line_spacing = Pt(31)
+                _set_run_cjk_font(run, "方正小标宋简体", 22.0, bold=False)
+            elif _CN_L1_HEADING_RE.match(raw_txt) or "heading 1" in style_name:
+                seen_title = True
+                p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+                p_fmt.first_line_indent = Pt(32)
+                _set_run_cjk_font(run, "黑体", 16.0, bold=False)
+            elif _CN_L2_HEADING_RE.match(raw_txt) or "heading 2" in style_name:
+                seen_title = True
+                p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+                p_fmt.first_line_indent = Pt(32)
+                _set_run_cjk_font(run, "楷体_GB2312", 16.0, bold=False)
+            else:
+                seen_title = True
+                p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+                p_fmt.first_line_indent = Pt(32)
+                _set_run_cjk_font(run, "仿宋_GB2312", 16.0, bold=False)
+
+        for p_rm in to_remove:
+            parent = p_rm._element.getparent()
+            if parent is not None:
+                parent.remove(p_rm._element)
+
+        for tbl in doc.tables:
+            for r_idx, row in enumerate(tbl.rows):
+                for cell in row.cells:
+                    for cp in cell.paragraphs:
+                        txt_c = (cp.text or "").strip()
+                        cp.clear()
+                        r_c = cp.add_run(txt_c)
+                        cp.paragraph_format.first_line_indent = Pt(0)
+                        cp.paragraph_format.line_spacing_rule = WD_LINE_SPACING.SINGLE
+                        if r_idx == 0:
+                            cp.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                            _set_run_cjk_font(r_c, "黑体", 12.0, bold=False)
+                        else:
+                            _set_run_cjk_font(r_c, "仿宋_GB2312", 12.0, bold=False)
+
+        buf = io.BytesIO()
+        doc.save(buf)
+        return buf.getvalue(), f"{Path(fn).stem}-国标排版.docx"
+
+    raw_files = body.get("files")
+    if not isinstance(raw_files, list) or len(raw_files) < 2:
+        raise ValueError("多材料合册至少需要选择 2 份 Word 或 Markdown 文件")
+    if len(raw_files) > 30:
+        raise ValueError("单次最多合册 30 份材料")
+    book_title = str(body.get("title") or "综合材料汇编").strip()[:120] or "综合材料汇编"
+    cn_nums = ("一", "二", "三", "四", "五", "六", "七", "八", "九", "十")
+
+    out_doc = docx.Document()
+    _apply_gbt9704_page_setup(out_doc)
+
+    p_title = out_doc.add_paragraph()
+    p_title.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p_title.paragraph_format.space_after = Pt(16)
+    _set_run_cjk_font(p_title.add_run(book_title), "方正小标宋简体", 22.0)
+
+    parsed_docs: list[tuple[str, object]] = []
+    for idx, item in enumerate(raw_files):
+        if not isinstance(item, dict):
+            continue
+        fn = _safe_filename(str(item.get("filename") or f"分稿_{idx + 1}.docx"))
+        b64 = str(item.get("content_base64") or "").strip()
+        if not b64:
+            raise ValueError(f"第 {idx + 1} 份文件缺少内容")
+        raw_b = base64.b64decode(b64)
+        p_dx = _coerce_input_to_docx_path(fn, raw_b, work_dir, idx)
+        sec_title = Path(fn).stem
+        parsed_docs.append((sec_title, docx.Document(str(p_dx))))
+
+    p_toc_hdr = out_doc.add_paragraph()
+    p_toc_hdr.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p_toc_hdr.paragraph_format.space_after = Pt(8)
+    _set_run_cjk_font(p_toc_hdr.add_run("汇编目录"), "黑体", 16.0)
+    for idx, (sec_title, _) in enumerate(parsed_docs, start=1):
+        num_lbl = cn_nums[idx - 1] if idx <= len(cn_nums) else str(idx)
+        p_item = out_doc.add_paragraph()
+        p_item.paragraph_format.first_line_indent = Pt(32)
+        p_item.paragraph_format.line_spacing_rule = WD_LINE_SPACING.EXACTLY
+        p_item.paragraph_format.line_spacing = Pt(26)
+        _set_run_cjk_font(p_item.add_run(f"{num_lbl}、{sec_title}"), "仿宋_GB2312", 15.0)
+
+    for idx, (sec_title, sub_doc) in enumerate(parsed_docs, start=1):
+        out_doc.add_page_break()
+        num_lbl = cn_nums[idx - 1] if idx <= len(cn_nums) else str(idx)
+        p_sec = out_doc.add_paragraph()
+        p_sec.paragraph_format.first_line_indent = Pt(0)
+        p_sec.paragraph_format.space_after = Pt(10)
+        _set_run_cjk_font(p_sec.add_run(f"{num_lbl}、{sec_title}"), "黑体", 16.0)
+
+        for sp in sub_doc.paragraphs:  # type: ignore[attr-defined]
+            t_s = (sp.text or "").strip()
+            if not t_s:
+                continue
+            np = out_doc.add_paragraph()
+            np.paragraph_format.first_line_indent = Pt(32)
+            np.paragraph_format.line_spacing_rule = WD_LINE_SPACING.EXACTLY
+            np.paragraph_format.line_spacing = Pt(28.5)
+            _set_run_cjk_font(np.add_run(t_s), "仿宋_GB2312", 16.0)
+
+        for stbl in sub_doc.tables:  # type: ignore[attr-defined]
+            rows_cnt = len(stbl.rows)
+            cols_cnt = len(stbl.columns) if rows_cnt > 0 else 0
+            if rows_cnt == 0 or cols_cnt == 0:
+                continue
+            ntbl = out_doc.add_table(rows=rows_cnt, cols=cols_cnt)
+            for r_i, srow in enumerate(stbl.rows):
+                for c_i, scell in enumerate(srow.cells):
+                    if c_i >= cols_cnt:
+                        continue
+                    ncell = ntbl.cell(r_i, c_i)
+                    ncell.text = ""
+                    cp = ncell.paragraphs[0]
+                    _set_run_cjk_font(
+                        cp.add_run((scell.text or "").strip()),
+                        "黑体" if r_i == 0 else "仿宋_GB2312",
+                        12.0,
+                    )
+
+    buf = io.BytesIO()
+    out_doc.save(buf)
+    return buf.getvalue(), f"{book_title}.docx"
+
+
+@app.post("/v1/pdf/watermark")
+async def v1_pdf_watermark(
+    request: Request,
+    file: UploadFile | None = _OPTIONAL_FILE,
+    watermark_text: str = Form(default=""),
+    opacity: float = Form(default=0.22),
+    angle: float = Form(default=32.0),
+    font_size: float = Form(default=20.0),
+    pages: str = Form(default=""),
+    response_mode: str = Form(default=""),
+):
+    global _INFLIGHT
+    auth_err = _check_internal_token(request)
+    if auth_err is not None:
+        return auth_err
+    try:
+        fname, raw_bytes, jbody = await _read_input_payload(request, file)
+    except OverflowError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=413)
+    except Exception as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+
+    wm_txt = str(jbody.get("watermark_text") or watermark_text or "").strip()
+    op_val = jbody.get("opacity", opacity)
+    ang_val = jbody.get("angle", angle)
+    fs_val = jbody.get("font_size", font_size)
+    pg_val = str(jbody.get("pages") or pages or "").strip()
+    mode = str(jbody.get("response_mode") or response_mode or ("json" if jbody else "binary")).strip().lower()
+
+    if not await _acquire_doc_slot():
+        return _busy_response()
+    try:
+        tmp_dir = Path(await asyncio.to_thread(tempfile.mkdtemp, prefix="dsh-docsvc-wm-"))
+        try:
+            _INFLIGHT += 1
+            out_bytes, page_cnt = await asyncio.to_thread(
+                _apply_pdf_watermark_sync,
+                fname,
+                raw_bytes,
+                tmp_dir,
+                watermark_text=wm_txt,
+                opacity=float(op_val if op_val is not None else 0.22),
+                angle=float(ang_val if ang_val is not None else 32.0),
+                font_size=float(fs_val if fs_val is not None else 20.0),
+                pages_spec=pg_val,
+            )
+            out_name = f"{Path(fname).stem}-已加水印.pdf"
+            if mode == "json":
+                return {
+                    "ok": True,
+                    "filename": out_name,
+                    "page_count": page_cnt,
+                    "size_bytes": len(out_bytes),
+                    "content_base64": base64.b64encode(out_bytes).decode("ascii"),
+                }
+            quoted = urllib.parse.quote(out_name)
+            return Response(
+                content=out_bytes,
+                media_type="application/pdf",
+                headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quoted}"},
+            )
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=422)
+        except Exception as exc:
+            return JSONResponse({"error": f"文档加水印失败：{exc}"}, status_code=422)
+        finally:
+            _INFLIGHT = max(0, _INFLIGHT - 1)
+            await asyncio.to_thread(shutil.rmtree, tmp_dir, ignore_errors=True)
+    finally:
+        _SEMAPHORE.release()
+
+
+@app.post("/v1/pdf/manipulate")
+async def v1_pdf_manipulate(request: Request):
+    global _INFLIGHT
+    auth_err = _check_internal_token(request)
+    if auth_err is not None:
+        return auth_err
+    try:
+        jbody = await request.json()
+    except Exception:
+        return JSONResponse({"error": "请求体必须是合法 JSON"}, status_code=400)
+    if not isinstance(jbody, dict):
+        return JSONResponse({"error": "请求体必须是 JSON 对象"}, status_code=400)
+
+    mode = str(jbody.get("response_mode") or "json").strip().lower()
+    if not await _acquire_doc_slot():
+        return _busy_response()
+    try:
+        tmp_dir = Path(await asyncio.to_thread(tempfile.mkdtemp, prefix="dsh-docsvc-pdfop-"))
+        try:
+            _INFLIGHT += 1
+            out_bytes, page_cnt, out_name = await asyncio.to_thread(_manipulate_pdf_sync, jbody, tmp_dir)
+            if mode == "binary":
+                quoted = urllib.parse.quote(out_name)
+                return Response(
+                    content=out_bytes,
+                    media_type="application/pdf",
+                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quoted}"},
+                )
+            return {
+                "ok": True,
+                "filename": out_name,
+                "page_count": page_cnt,
+                "size_bytes": len(out_bytes),
+                "content_base64": base64.b64encode(out_bytes).decode("ascii"),
+            }
+        except OverflowError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=413)
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=422)
+        except Exception as exc:
+            return JSONResponse({"error": f"PDF 页面处理失败：{exc}"}, status_code=422)
+        finally:
+            _INFLIGHT = max(0, _INFLIGHT - 1)
+            await asyncio.to_thread(shutil.rmtree, tmp_dir, ignore_errors=True)
+    finally:
+        _SEMAPHORE.release()
+
+
+@app.post("/v1/word/clean")
+async def v1_word_clean(request: Request):
+    global _INFLIGHT
+    auth_err = _check_internal_token(request)
+    if auth_err is not None:
+        return auth_err
+    try:
+        jbody = await request.json()
+    except Exception:
+        return JSONResponse({"error": "请求体必须是合法 JSON"}, status_code=400)
+    if not isinstance(jbody, dict):
+        return JSONResponse({"error": "请求体必须是 JSON 对象"}, status_code=400)
+
+    mode = str(jbody.get("response_mode") or "json").strip().lower()
+    if not await _acquire_doc_slot():
+        return _busy_response()
+    try:
+        tmp_dir = Path(await asyncio.to_thread(tempfile.mkdtemp, prefix="dsh-docsvc-wordop-"))
+        try:
+            _INFLIGHT += 1
+            out_bytes, out_name = await asyncio.to_thread(_clean_or_merge_word_sync, jbody, tmp_dir)
+            if mode == "binary":
+                quoted = urllib.parse.quote(out_name)
+                return Response(
+                    content=out_bytes,
+                    media_type=MIME_MAP["docx"],
+                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quoted}"},
+                )
+            return {
+                "ok": True,
+                "filename": out_name,
+                "size_bytes": len(out_bytes),
+                "content_base64": base64.b64encode(out_bytes).decode("ascii"),
+            }
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=422)
+        except Exception as exc:
+            return JSONResponse({"error": f"Word 格式处理失败：{exc}"}, status_code=422)
         finally:
             _INFLIGHT = max(0, _INFLIGHT - 1)
             await asyncio.to_thread(shutil.rmtree, tmp_dir, ignore_errors=True)

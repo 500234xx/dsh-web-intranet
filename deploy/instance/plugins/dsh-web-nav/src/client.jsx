@@ -139,6 +139,21 @@ function scrubTitledElement(el, labelMap, labelKeys) {
   }
 }
 
+const DESKTOP_FINDER_MENU_RE =
+  /^(在\s*Finder\s*(?:中)?显示|在文件夹(?:中)?显示|在资源管理器(?:中)?显示|打开所在文件夹|Show in Finder|Reveal in Finder|Reveal in File Explorer)$/i;
+
+function scrubDesktopFinderButtons(rootNode) {
+  if (!rootNode || typeof rootNode.querySelectorAll !== 'function') return;
+  const items = rootNode.querySelectorAll('[role="menuitem"], button');
+  for (const el of items) {
+    const txt = (el.textContent || '').trim();
+    if (txt && txt.length <= 28 && DESKTOP_FINDER_MENU_RE.test(txt)) {
+      el.style.display = 'none';
+      el.setAttribute('aria-hidden', 'true');
+    }
+  }
+}
+
 function scrubNodeSubtree(rootNode, labelMap, labelKeys) {
   if (!rootNode || !rootNode.isConnected) return;
   if (rootNode.nodeType === 3) {
@@ -180,6 +195,7 @@ function scrubNodeSubtree(rootNode, labelMap, labelKeys) {
     for (const el of titledEls) {
       scrubTitledElement(el, labelMap, labelKeys);
     }
+    scrubDesktopFinderButtons(rootNode);
   }
 }
 

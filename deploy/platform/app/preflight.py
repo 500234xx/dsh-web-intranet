@@ -594,6 +594,55 @@ def _scan_zero_public_urls(files_map: dict[str, bytes]) -> tuple[str, str]:
     return "pass", "未检测到硬编码公网 CDN、外部遥测或第三方公网 API 地址。"
 
 
+_DESKTOP_OS_TRASH_OR_SHELL_FAIL_RE = re.compile(
+    r"""(?:\bshell\.(?:showItemInFolder|moveItemToTrash)\s*\("""
+    r"""|\bgio\s+trash\b"""
+    r"""|\bRecycleOption\.SendToRecycleBin\b"""
+    r"""|\bexplorer\.exe\s+/select\b"""
+    r"""|\bosascript\s+-e\b.*?(?:Finder|delete))""",
+    re.I,
+)
+_DESKTOP_WORDING_WARN_RE = re.compile(
+    r"""(?:Show\s+in\s+Finder|在\s*Finder\s*中?显示|移入系统回收站|系统回收站)""",
+    re.I,
+)
+
+
+def _scan_container_form_compliance(files_map: dict[str, bytes]) -> tuple[str, str]:
+    """核验扩展包符合无桌面 Linux Web 容器运行形态（禁调宿主机桌面回收站与 Finder/资源管理器，删除文件统一接入工作空间 .trash/）。"""
+    fail_hits: list[str] = []
+    warn_hits: list[str] = []
+    scan_exts = (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".py", ".sh")
+    for rel, raw in files_map.items():
+        low_rel = rel.lower()
+        if "/node_modules/" in low_rel or not low_rel.endswith(scan_exts):
+            continue
+        is_vendor = _is_compiled_vendor_bundle(rel, raw)
+        txt = raw.decode("utf-8", errors="ignore")
+        if not is_vendor:
+            m_fail = _DESKTOP_OS_TRASH_OR_SHELL_FAIL_RE.search(txt)
+            if m_fail:
+                fail_hits.append(f"{rel} -> `{m_fail.group(0)[:48]}`")
+                if len(fail_hits) >= 4:
+                    break
+        m_warn = _DESKTOP_WORDING_WARN_RE.search(txt)
+        if m_warn and len(warn_hits) < 4:
+            warn_hits.append(f"{rel} -> `{m_warn.group(0)[:36]}`")
+    if fail_hits:
+        return (
+            "fail",
+            "检测到桌面端专属回收站或本地资源管理器调用（Web 容器内不存在桌面环境，请统一写入 `/home/dsh/工作空间/` 并接入 7 天 `.trash/` 回收站）："
+            + "；".join(fail_hits),
+        )
+    if warn_hits:
+        return (
+            "warn",
+            "检测到桌面端专属文案（建议改为「在资料库查看」或「移入资料库回收站」以适配 Web 容器形态）："
+            + "；".join(warn_hits),
+        )
+    return "pass", "未检测到桌面端专属 Finder/资源管理器或系统回收站调用，符合 Web 容器与统一 `.trash/` 回收站形态。"
+
+
 def run_preflight_check(
     *,
     filename: str,
@@ -730,6 +779,8 @@ def _preflight_skill_bundle(fname: str, raw_bytes: bytes) -> dict[str, Any]:
     checks.append({"id": "c5_uilint", "title": "5. 青衡设计系统静态合规 (ui-lint)", "status": ui_status, "detail": ui_detail})
     checks.append({"id": "c6_vm", "title": "6. 前端模块沙箱预加载", "status": "pass", "detail": "纯技能包无 client.js 前端 Bundle，免检通过。"})
     checks.append({"id": "c7_service", "title": "7. 归档安全与服务健康契约", "status": "fail" if archive_err else "pass", "detail": archive_err or "压缩包无路径穿越、无软链接且单文件体积合规。"})
+    cf_status, cf_detail = _scan_container_form_compliance(files_map)
+    checks.append({"id": "c8_container_form", "title": "8. Web 容器产品形态与统一回收站合规", "status": cf_status, "detail": cf_detail})
 
     passed = all(c["status"] != "fail" for c in checks)
     return {
@@ -1012,6 +1063,9 @@ def _preflight_tgz_bundle(fname: str, raw_bytes: bytes, *, npm_registry_url: str
             )
     else:
         checks.append({"id": "c7_service", "title": "7. 归档安全与托管后端契约", "status": "pass", "detail": "归档无越界路径与软链接；纯实例内运行包无需独立后端容器。"})
+
+    cf_status, cf_detail = _scan_container_form_compliance(entry_map)
+    checks.append({"id": "c8_container_form", "title": "8. Web 容器产品形态与统一回收站合规", "status": cf_status, "detail": cf_detail})
 
     passed = all(c["status"] != "fail" for c in checks)
     return {

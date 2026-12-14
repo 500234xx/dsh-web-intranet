@@ -71,16 +71,16 @@ The platform SHALL enable `ui-schedule` (`定时任务`, grouped in the left-sid
 - **WHEN** an employee has an active scheduled task whose `next_run_at` falls within the wake lead window while their container is stopped
 - **THEN** `guardian` spawns the container automatically, protects it until the scheduled run finishes, and stops the schedule-woken container after the post-run grace period if no human session connected
 
-### Requirement: Responsive Office Scenario Capsules and Overflow Menu
-The composer bar SHALL render 4 orthogonal cross-employee high-frequency tools (`引用资料库`, `记录会议`, `网页操作`, `内网邮箱`) plus an upward `更多` menu (`上传大文件至资料库`, `文档解析转换`, always-visible `内网账号管理`, `技能与连接器`) with zero overlap against top digital employees, collapsing overflow pills into `更多` on narrow viewports.
+### Requirement: Responsive Office Scenario Capsules, Visual Document Toolbox Entry, and Container UI Hygiene
+The composer bar SHALL render 4 orthogonal tools (`引用资料库`, `记录会议`, `网页操作`, `内网邮箱`) plus an upward `更多` menu (`上传大文件至资料库`, `文档处理工具` opening the visual full-format document toolbox, always-visible `内网账号管理`, `技能与连接器`), collapsing overflow pills on narrow viewports and hiding dead desktop OS `Finder/文件夹` menu residues.
 
 #### Scenario: Clicking Intranet Mail before SSO login
 - **WHEN** a user clicks `内网邮箱` in the composer bar while `dsh-sgcc-sso-auth` is mounted and unauthenticated
 - **THEN** the workbench arms `sgcc-intranet-mail` and opens the secure intranet SSO login modal, lighting the green status indicator once authenticated
 
-#### Scenario: Narrow viewport responsive layout
-- **WHEN** the workbench viewport narrows in split-screen mode
-- **THEN** overflow quick tool pills automatically move into the upward `更多` popover menu
+#### Scenario: Opening visual Document Toolbox from composer More menu
+- **WHEN** a user clicks `更多 → 文档处理工具` in the composer bar or `文档工具箱` in the library
+- **THEN** the workbench opens the interactive full-format document processing modal (Word, PDF/OFD, archives, OCR) instead of silently toggling a hidden skill
 
 ### Requirement: Controlled Browser Auto-Pause on Login/Verification and Manual Live Takeover with Drag
 When `网页操作` encounters a login page, password field, or human-verification challenge, `browser-gate.mjs` SHALL enter interactive takeover pause (`login_pause.active=true`), and `dsh-web-browser-sidebar` SHALL expose one-click `手动操作网页` (`POST /api/dsh-web-browser/interact/takeover`) whenever a page is open, streaming live CDP frames and forwarding click, pointer-drag, wheel, keyboard, IME, and paste events with zero keystroke logging.
@@ -96,12 +96,12 @@ The composer microphone button SHALL exclusively reuse upstream `@deepseek-ai/ds
 - **WHEN** a user clicks the native microphone button next to the send arrow and completes dictation
 - **THEN** the upstream `<Waveform />` control transcribes via `speech_asr` and inserts text at the active Lexical selection without custom DOM microphone widgets
 
-### Requirement: Decoupled Meeting Recorder Workbench
-The `记录会议` drawer SHALL operate as a business-agnostic meeting workspace supporting 30-second chunked live recording, audio file upload (`.mp3/.m4a/.wav/.webm`), speaker diarization (`diarize=true`), `.docx` minute generation into personal library for direct Univer editing, and draft insertion or reset.
+### Requirement: Standalone Left-Sidebar Meeting Minutes Workbench
+The platform SHALL provide a standalone left-sidebar `会议纪要` primary workbench (also opened via the composer `记录会议` pill) persisted under `/home/dsh/工作空间/会议纪要/` with 7-day `.trash/` deletion, 30s-chunked recording/upload, `speech_diarize` with `/api/idp/directory` real-name speaker mapping, click-segment audio seek playback, and 3 templates exporting `.docx` and action-item `.xlsx` into the library for Univer editing.
 
-#### Scenario: Recording or uploading a multi-speaker meeting
-- **WHEN** a user records live audio or uploads a meeting file in the `记录会议` drawer
-- **THEN** live chunks persist every 30 seconds against accidental loss, diarization invokes `speech_diarize`, and generating minutes writes a `.docx` file to the personal library ready for Univer editing
+#### Scenario: Recording, mapping speakers, seeking audio, and exporting minutes and action ledger
+- **WHEN** a user records or uploads meeting audio in `会议纪要`, maps speakers to colleagues, clicks a dialogue segment, and selects a template to export
+- **THEN** audio seeks to the segment timestamp, speaker names update across segments, `.docx` minutes and `.xlsx` action items save to `/home/dsh/工作空间/会议纪要/`, and deleting a meeting moves it to 7-day `.trash/`
 
 ### Requirement: Pure General Office Skills, dsh-open CLI, and Onboarding UX
 The base platform SHALL ship 11 pure general office skills free of vertical business wording, SHALL expose the `dsh-open` CLI with `--json` output across all open gateway subcommands, and SHALL provide a 30-second first-login tour, dismissible announcement banner, and one-click feedback carrying `session_id`.

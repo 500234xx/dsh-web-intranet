@@ -18,7 +18,7 @@
   - **员工自建与申请共享**：业务骨干在个人工作台 `工具箱 → 我的工坊` 在线编写自测（保存后本人 0 秒自用），验证成熟后点击右上角 **「申请上架」** 选择全员或指定人员提交审批，经管理员在 `/ops → 能力目录 → 上架审批` 一键批准即生效。
 - **通道 B：原生 DSH Bundle（`.tgz`）先跑「兼容性预检」再正式入库（仅限工作台插件与业务应用）**
   - 所有 `.tgz` 制品包 **100% 遵循原生 `@deepseek-ai/dsh@0.2.2-rc.2` Bundle 标准**（桌面端插件包零魔改通用，已废止假 `dsh.kind: "skill"|"mcp"|"preset"` `.tgz` 与私有 `dsh.digitalEmployee` 字段）；
-  - 管理员在 `/services/platform/ops → 能力目录 → 业务应用 / 工作台插件` 先点击 **`兼容性预检`**（`POST /api/admin/catalog/preflight`）在内存沙箱一键跑完 7 项离线与防撞车体检，全绿后点击 **`导入标准包 (.tgz)`**：平台自动识别是功能插件还是业务应用、静态提取包内 `cordis.patch.yml` 原生 `@deepseek-ai/dsh-agent-preset` 合入唯一【数字员工】表，并对含 `package/service/` 的全栈包自动在 `32200~32299` 端口段起容器并分配独立数据库 `DSH_APP_DB_URL`。
+  - 管理员在 `/services/platform/ops → 能力目录 → 业务应用 / 工作台插件` 先点击 **`兼容性预检`**（`POST /api/admin/catalog/preflight`）在内存沙箱一键跑完 8 项离线、防撞车与 Web 容器形态（统一 7 天 `.trash/` 回收站、禁调宿主机桌面 Finder/系统回收站）体检，全绿后点击 **`导入标准包 (.tgz)`**：平台自动识别是功能插件还是业务应用、静态提取包内 `cordis.patch.yml` 原生 `@deepseek-ai/dsh-agent-preset` 合入唯一【数字员工】表，并对含 `package/service/` 的全栈包自动在 `32200~32299` 端口段起容器并分配独立数据库 `DSH_APP_DB_URL`。
 
 | 业务用途类别 | 标准制品规范 | 什么时候选这一类？（业务选型判据） | 通道 A：在线配置 / 标准文件直传 | 通道 B：原生 DSH Bundle（`.tgz`）导入 | 默认启用与授权建议 |
 | --- | --- | --- | --- | --- | --- |

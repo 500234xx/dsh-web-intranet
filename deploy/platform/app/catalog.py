@@ -2025,6 +2025,8 @@ def _mask_workshop_item_for_browser(it: dict) -> dict:
         spec_copy = dict(out["spec"])
         if isinstance(spec_copy.get("headers"), dict):
             spec_copy["headers"] = _mask_mcp_headers(spec_copy["headers"], "******")
+        if isinstance(spec_copy.get("upstream_headers"), dict):
+            spec_copy["upstream_headers"] = _mask_mcp_headers(spec_copy["upstream_headers"], "******")
         out["spec"] = spec_copy
     return out
 
@@ -2035,6 +2037,8 @@ def _mask_pub_req_for_browser(r: dict) -> dict:
         p_copy = dict(out["payload"])
         if isinstance(p_copy.get("headers"), dict):
             p_copy["headers"] = _mask_mcp_headers(p_copy["headers"], "******")
+        if isinstance(p_copy.get("upstream_headers"), dict):
+            p_copy["upstream_headers"] = _mask_mcp_headers(p_copy["upstream_headers"], "******")
         out["payload"] = p_copy
     return out
 
@@ -3062,10 +3066,7 @@ def register_catalog_routes(
             transport = "streamable-http"
         if transport != "streamable-http":
             return _err(400, "个人工坊仅开放受控远程 HTTP 连接器，禁止登记本地常驻子进程")
-        url = str(body.get("url") or "").strip()
-        ok_url, err_code, url_reason = _validate_mcp_connector_url(url, egress, _service_hosts())
-        if not ok_url:
-            return _err(err_code, url_reason)
+        mode = str(body.get("mode") or "remote_mcp").strip().lower()
         raw_id = body.get("id") or body.get("workshop_item_id")
         item_id = int(raw_id) if str(raw_id or "").isdigit() else None
         slug_raw = str(body.get("slug") or "")
@@ -3076,8 +3077,48 @@ def register_catalog_routes(
         )
         if existing and (existing.get("username") != name or existing.get("category") != "mcp"):
             existing = None
-        prev_headers = ((existing or {}).get("spec") or {}).get("headers") or {}
-        clean_headers = _merge_mcp_headers(body.get("headers"), prev_headers)
+
+        if mode == "http_compile":
+            from app.open_api_bridge import normalize_service_endpoints
+
+            base_url = str(body.get("base_url") or body.get("url") or "").strip().rstrip("/")
+            ok_url, err_code, url_reason = _validate_mcp_connector_url(base_url, egress, _service_hosts())
+            if not ok_url:
+                return _err(err_code, url_reason)
+            norm_eps = normalize_service_endpoints(body.get("endpoints") or [])
+            if not norm_eps:
+                return _err(400, "HTTP 接口转 MCP 模式至少需要包含 1 个有效接口端点（可通过粘贴 cURL 或 OpenAPI 自动解析）")
+            prev_up_hdrs = (
+                ((existing or {}).get("spec") or {}).get("upstream_headers")
+                or ((existing or {}).get("spec") or {}).get("headers")
+                or {}
+            )
+            clean_up_hdrs = _merge_mcp_headers(body.get("upstream_headers") if "upstream_headers" in body else body.get("headers"), prev_up_hdrs)
+            spec_to_save: dict = {
+                "transport": "streamable-http",
+                "mode": "http_compile",
+                "base_url": base_url,
+                "endpoints": norm_eps,
+                "upstream_headers": clean_up_hdrs,
+                "url": f"${{DSH_PLATFORM_URL}}/api/workshop/mcp-bridge/{item_id or 0}/mcp",
+                "headers": {"Authorization": "token ${JUPYTERHUB_API_TOKEN}"},
+            }
+            audit_target_url = base_url
+        else:
+            url = str(body.get("url") or "").strip()
+            ok_url, err_code, url_reason = _validate_mcp_connector_url(url, egress, _service_hosts())
+            if not ok_url:
+                return _err(err_code, url_reason)
+            prev_headers = ((existing or {}).get("spec") or {}).get("headers") or {}
+            clean_headers = _merge_mcp_headers(body.get("headers"), prev_headers)
+            spec_to_save = {
+                "transport": "streamable-http",
+                "mode": "remote_mcp",
+                "url": url,
+                "headers": clean_headers,
+            }
+            audit_target_url = url
+
         try:
             saved = catalog.save_workshop_item(
                 name,
@@ -3085,16 +3126,260 @@ def register_catalog_routes(
                 slug=slug_raw,
                 title=str(body.get("title") or ""),
                 description=str(body.get("description") or ""),
-                spec={"transport": "streamable-http", "url": url, "headers": clean_headers},
+                spec=spec_to_save,
                 item_id=item_id,
             )
+            if mode == "http_compile":
+                bridge_url = f"${{DSH_PLATFORM_URL}}/api/workshop/mcp-bridge/{saved['id']}/mcp"
+                if saved["spec"].get("url") != bridge_url:
+                    spec_to_save = {**spec_to_save, "url": bridge_url}
+                    saved = catalog.save_workshop_item(
+                        name,
+                        category="mcp",
+                        slug=saved["slug"],
+                        title=saved["title"],
+                        description=saved["description"],
+                        spec=spec_to_save,
+                        item_id=saved["id"],
+                    )
         except PermissionError as exc:
             return _err(403, str(exc))
         except ValueError as exc:
             return _err(400, str(exc))
-        audit.record(name, "mcp_add", url, {"slug": saved["slug"], "title": saved["title"]})
+        audit.record(name, "mcp_add", audit_target_url, {"slug": saved["slug"], "title": saved["title"], "mode": mode})
         out_item = _mask_workshop_item_for_browser(saved) if source == "browser" else saved
         return {"ok": True, "item": out_item}
+
+    async def post_workshop_mcp_import_spec(request: Request):
+        """一键将 cURL 命令、OpenAPI 3.x / Swagger 2.0、Postman Collection 或 mcpServers JSON 解析为工坊连接器草稿。"""
+        name, source = identify(request)
+        if not name:
+            return _err(401, "login required")
+        if source != "browser":
+            return _err(403, "forbidden")
+        try:
+            body = await request.json()
+        except Exception:
+            return _err(400, "bad json")
+        raw_text = str((body or {}).get("raw_text") or "").strip()
+        if not raw_text:
+            return _err(400, "请粘贴 cURL 命令、OpenAPI 文档或 mcpServers JSON")
+
+        # 1. 优先识别标准 {"mcpServers": {...}} JSON
+        try:
+            maybe_json = json.loads(raw_text)
+        except Exception:
+            maybe_json = None
+        if isinstance(maybe_json, dict) and (
+            isinstance(maybe_json.get("mcpServers"), dict)
+            or ("url" in maybe_json and not maybe_json.get("openapi") and not maybe_json.get("paths"))
+        ):
+            servers_map = maybe_json.get("mcpServers") if isinstance(maybe_json.get("mcpServers"), dict) else {"connector": maybe_json}
+            if not servers_map:
+                return _err(400, "mcpServers 对象为空")
+            srv_name, srv_cfg = next(iter(servers_map.items()))
+            if not isinstance(srv_cfg, dict):
+                return _err(400, "连接器配置格式无效")
+            if srv_cfg.get("command") and not (srv_cfg.get("url") or srv_cfg.get("serverUrl")):
+                return _err(400, "个人工坊仅支持远程 Streamable-HTTP/SSE 连接器（本地 stdio 进程连接器请由管理员在运营管理台登记）")
+            srv_url = str(srv_cfg.get("url") or srv_cfg.get("serverUrl") or "").strip()
+            ok_u, err_c, reason_u = _validate_mcp_connector_url(srv_url, egress, _service_hosts())
+            if not ok_u:
+                return _err(err_c, reason_u)
+            hdrs = {
+                str(k).strip(): str(v)
+                for k, v in (srv_cfg.get("headers") or {}).items()
+                if str(k).strip()
+            }
+            return {
+                "ok": True,
+                "mode": "remote_mcp",
+                "detected_format": "mcpServers",
+                "title": str(srv_cfg.get("title") or srv_cfg.get("name") or srv_name or "远程服务连接器").strip()[:60],
+                "description": str(srv_cfg.get("description") or "由 mcpServers JSON 导入的标准远程连接器").strip()[:300],
+                "url": srv_url,
+                "headers": hdrs,
+                "endpoints": [],
+                "tools_preview": [],
+            }
+
+        # 2. 复用 open_api_bridge.parse_api_import_spec 解析 cURL / OpenAPI / Postman
+        from app.open_api_bridge import (
+            compile_endpoints_to_mcp_tools,
+            parse_api_import_spec,
+            strip_internal_mcp_tool_fields,
+        )
+
+        try:
+            parsed = parse_api_import_spec(raw_text, str((body or {}).get("format_hint") or ""))
+        except ValueError as exc:
+            return _err(400, str(exc))
+        urls = parsed.get("urls") or []
+        base_url = str(urls[0] if urls else "").strip().rstrip("/")
+        if base_url:
+            ok_u, err_c, reason_u = _validate_mcp_connector_url(base_url, egress, _service_hosts())
+            if not ok_u:
+                return _err(err_c, reason_u)
+        hdrs = dict(parsed.get("headers") or {})
+        if parsed.get("auth_token") and not any(k.lower() == "authorization" for k in hdrs):
+            hdrs["Authorization"] = f"Bearer {parsed['auth_token']}"
+        eps = parsed.get("endpoints") or []
+        tools_preview = strip_internal_mcp_tool_fields(
+            compile_endpoints_to_mcp_tools(parsed.get("suggested_id") or "ws_api", parsed.get("title") or "API", eps)
+        )
+        return {
+            "ok": True,
+            "mode": "http_compile",
+            "detected_format": parsed.get("detected_format") or "openapi",
+            "title": parsed.get("title") or "HTTP 转换连接器",
+            "description": parsed.get("description") or "",
+            "base_url": base_url,
+            "headers": hdrs,
+            "endpoints": eps,
+            "tools_preview": tools_preview,
+        }
+
+    async def post_workshop_mcp_bridge(item_id: int, request: Request):
+        """个人工坊 HTTP 转 MCP 托管桥接端点（Streamable-HTTP JSON-RPC 2.0）：严格校验属主或已上架授权 ACL 与 SSRF 白名单。"""
+        caller, _source = identify(request)
+        if not caller:
+            return _err(401, "authentication required")
+        ws_item = catalog.get_workshop_item(item_id)
+        if not ws_item or ws_item.get("category") != "mcp" or ws_item.get("status") == "banned":
+            return _err(404, "workshop mcp connector not found")
+        if ws_item.get("username") != caller:
+            # 校验该工坊连接器是否已审批上架并对当前调用人授权可见
+            auth_mcps = catalog.list_authorized_for_user(caller, include_apps=False)
+            bridge_suffix = f"/api/workshop/mcp-bridge/{item_id}/mcp"
+            has_grant = any(
+                r.get("category") == "mcp"
+                and str(((r.get("spec") or {}).get("mcp") or {}).get("url") or "").endswith(bridge_suffix)
+                for r in auth_mcps
+            )
+            if not has_grant:
+                return _err(403, "无权调用他人的未公开工坊连接器")
+
+        spec = ws_item.get("spec") or {}
+        if spec.get("mode") != "http_compile":
+            return _err(400, "该连接器非 HTTP 编译托管模式")
+        base_url = str(spec.get("base_url") or "").strip().rstrip("/")
+        ok_u, err_c, reason_u = _validate_mcp_connector_url(base_url, egress, _service_hosts())
+        if not ok_u:
+            return _err(err_c, reason_u)
+
+        try:
+            rpc = await request.json()
+        except Exception:
+            return _err(400, "invalid json-rpc body")
+        if not isinstance(rpc, dict):
+            return _err(400, "invalid json-rpc object")
+
+        rpc_id = rpc.get("id")
+        method = str(rpc.get("method") or "").strip()
+        params = rpc.get("params") if isinstance(rpc.get("params"), dict) else {}
+
+        from app.open_api_bridge import (
+            build_endpoint_invocation_from_args,
+            compile_endpoints_to_mcp_tools,
+            strip_internal_mcp_tool_fields,
+        )
+        import app.open_gateway as _open_gw
+
+        svc_slug = f"ws_{ws_item['slug']}"
+        eps = spec.get("endpoints") or []
+
+        if method == "initialize":
+            return {
+                "jsonrpc": "2.0",
+                "id": rpc_id,
+                "result": {
+                    "protocolVersion": str(params.get("protocolVersion") or "2024-11-05"),
+                    "capabilities": {"tools": {"listChanged": False}},
+                    "serverInfo": {"name": f"dsh-workshop-{ws_item['slug']}", "version": "1.0.0"},
+                },
+            }
+        if method.startswith("notifications/"):
+            return Response(status_code=202)
+        if method == "ping":
+            return {"jsonrpc": "2.0", "id": rpc_id, "result": {}}
+        if method == "tools/list":
+            tools = strip_internal_mcp_tool_fields(
+                compile_endpoints_to_mcp_tools(svc_slug, ws_item.get("title") or svc_slug, eps)
+            )
+            return {"jsonrpc": "2.0", "id": rpc_id, "result": {"tools": tools}}
+        if method == "tools/call":
+            tname = str(params.get("name") or "").strip()
+            targs = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
+            try:
+                inv_method, inv_path, inv_query, inv_hdrs, inv_json = build_endpoint_invocation_from_args(
+                    svc_slug,
+                    eps,
+                    tname,
+                    targs,
+                )
+            except LookupError as exc:
+                return {
+                    "jsonrpc": "2.0",
+                    "id": rpc_id,
+                    "error": {"code": -32602, "message": str(exc)},
+                }
+            target_full = f"{base_url}/{inv_path.lstrip('/')}"
+            ok_tu, _, reason_tu = _validate_mcp_connector_url(target_full, egress, _service_hosts())
+            if not ok_tu:
+                return {
+                    "jsonrpc": "2.0",
+                    "id": rpc_id,
+                    "result": {"isError": True, "content": [{"type": "text", "text": f"安全策略拦截：{reason_tu}"}]},
+                }
+            req_headers = {"Accept": "application/json, text/plain;q=0.9, */*;q=0.8"}
+            for hk, hv in (spec.get("upstream_headers") or {}).items():
+                if hk and hv:
+                    req_headers[str(hk)] = str(hv)
+            for hk, hv in inv_hdrs.items():
+                if hk and hv:
+                    req_headers[str(hk)] = str(hv)
+
+            client = _open_gw.get_shared_async_client()
+            try:
+                up_resp = await client.request(
+                    inv_method,
+                    target_full,
+                    params=inv_query or None,
+                    headers=req_headers,
+                    json=inv_json if inv_json is not None else None,
+                    follow_redirects=False,
+                    timeout=25.0,
+                )
+                body_txt = up_resp.text[:32000]
+                is_err = up_resp.status_code >= 400
+                return {
+                    "jsonrpc": "2.0",
+                    "id": rpc_id,
+                    "result": {
+                        "isError": is_err,
+                        "content": [
+                            {
+                                "type": "text",
+                                "text": f"[HTTP {up_resp.status_code}]\n{body_txt}" if is_err else body_txt,
+                            }
+                        ],
+                    },
+                }
+            except httpx.HTTPError as exc:
+                return {
+                    "jsonrpc": "2.0",
+                    "id": rpc_id,
+                    "result": {
+                        "isError": True,
+                        "content": [{"type": "text", "text": f"调用目标接口失败：{exc}"}],
+                    },
+                }
+
+        return {
+            "jsonrpc": "2.0",
+            "id": rpc_id,
+            "error": {"code": -32601, "message": f"Method not found: {method}"},
+        }
 
     async def post_workshop_preset(request: Request):
         name, source = identify(request)
@@ -3139,6 +3424,7 @@ def register_catalog_routes(
             "systemPrompt": prompt[:12000],
             "skills": _parse_json_list(body.get("skills")),
             "mcps": _parse_json_list(body.get("mcps")),
+            "kb_space_ids": _parse_json_list(body.get("kb_space_ids")),
             "playwright": bool(body.get("playwright")),
         }
         try:
@@ -3397,6 +3683,74 @@ def register_catalog_routes(
         audit.record(name, "workshop_save", f"ai-draft:{title}", {"idea": idea[:120], "playwright": pw_flag})
         return {"ok": True, "draft": draft, **draft}
 
+    async def post_workshop_ai_draft_skill(request: Request):
+        """一句话智能生成符合 agentskills.io 标准的 SKILL.md 与配套确定性 Python 辅助脚本（POST /api/workshop/ai-draft-skill）。"""
+        name, source = identify(request)
+        if not name:
+            return _err(401, "login required")
+        if source != "browser":
+            return _err(403, "forbidden")
+        try:
+            body = await request.json()
+        except Exception:
+            return _err(400, "bad json")
+        idea = str((body or {}).get("idea") or "").strip()[:800]
+        if not idea:
+            return _err(400, "请先输入一句话技能需求描述")
+
+        sys_msg = (
+            "你是企业内网智能体平台的标准 Agent Skill（agentskills.io）架构师。请根据用户的一句话办公或专业核查需求，"
+            "生成一份结构严谨的技能规范（SKILL.md）以及一份纯离线可执行的 Python 确定性处理脚本（scripts/process_task.py）。\n"
+            "运行环境预装库仅限：Python 标准库、openpyxl、python-docx、python-pptx、pypdf、Pillow；也可通过子进程调用 `dsh-open doc extract` 或 `dsh-open kb search`。\n"
+            "你必须且只能输出一个合法 JSON 对象（禁止输出 Markdown 代码块标记），字段严格如下：\n"
+            "{\n"
+            '  "title": "技能中文名称（4~14字，如：周度台账异常波动核查规范）",\n'
+            '  "slug": "英文短横线标识（如：weekly-ledger-audit）",\n'
+            '  "description": "一句话触发条件与职责摘要（25~60字）",\n'
+            '  "skill_md": "完整 Markdown 正文（分：## 适用时机、## 标准执行步骤、## 交付物规范；明确指示如何调用 scripts/process_task.py 并将产物存入当前工作空间目录）",\n'
+            '  "script_py": "完整可独立运行的 Python3 脚本源码（接收命令行参数或扫描 WORKSPACE_DIR，禁止访问公网域名，禁止编造假数据）"\n'
+            "}"
+        )
+        parsed, err_resp = await _dispatch_fast_json_completion(
+            [
+                {"role": "system", "content": sys_msg},
+                {"role": "user", "content": f"技能需求描述：{idea}"},
+            ],
+            temperature=0.25,
+            max_tokens=2800,
+            timeout_sec=60.0,
+            fail_hint="模型网关连接失败，无法智能生成技能草稿",
+            parse_hint="模型网关返回的技能草稿格式无法解析，请稍后重试",
+        )
+        if err_resp is not None or parsed is None:
+            return err_resp
+
+        title = str(parsed.get("title") or "").strip()[:60]
+        raw_md = str(parsed.get("skill_md") or "").strip()[:12000]
+        if not title or not raw_md:
+            return _err(502, "模型未生成完整的技能名称或 SKILL.md 正文，请重试")
+        slug = re.sub(r"[^a-z0-9-]+", "-", str(parsed.get("slug") or "custom-skill").lower()).strip("-") or "custom-skill"
+        desc = str(parsed.get("description") or "").strip()[:240] or title
+        clean_md = sanitize_skill_frontmatter(raw_md, slug, desc)
+        script_py = str(parsed.get("script_py") or "").strip()[:20000]
+        files = []
+        if script_py:
+            files.append(
+                {
+                    "path": "scripts/process_task.py",
+                    "content_b64": base64.b64encode(script_py.encode("utf-8")).decode("ascii"),
+                }
+            )
+        draft = {
+            "title": title,
+            "slug": slug,
+            "description": desc,
+            "skill_md": clean_md,
+            "files": files,
+        }
+        audit.record(name, "workshop_save", f"ai-draft-skill:{title}", {"idea": idea[:120]})
+        return {"ok": True, "draft": draft}
+
     async def post_chat_followups(request: Request):
         """每轮对话完成后异步生成 3 条贴合上下文的下一步追问胶囊（POST /api/chat/followups）：网关不可达时 502 Fail-Loud。"""
         name, source = identify(request)
@@ -3570,6 +3924,7 @@ def register_catalog_routes(
                 "systemPrompt": sys_prompt[:12000],
                 "skills": _parse_json_list(body.get("skills")) if "skills" in body else list(prev_spec.get("skills") or []),
                 "mcps": mcps_list,
+                "kb_space_ids": _parse_json_list(body.get("kb_space_ids")) if "kb_space_ids" in body else list(prev_spec.get("kb_space_ids") or []),
                 "playwright": bool(body["playwright"]) if "playwright" in body else bool(prev_spec.get("playwright", False)),
             }
         elif cat == "skill":
@@ -4874,23 +5229,11 @@ def register_catalog_routes(
         )
         return {"ok": True, "item": _mask_catalog_item_for_browser(updated)}
 
-    async def admin_export_skill_zip(item: str, request: Request):
-        """将任意在架技能按 agentskills.io 标准导出为 <slug>/SKILL.md + 附属文件 .zip 包。"""
-        actor, err = _admin(request)
-        if err:
-            return err
-        del actor
-        item = urllib.parse.unquote(item).strip()
-        row = catalog.get_item(item)
-        if not row:
-            return _err(404, "not found")
-        if row.get("category") != "skill":
-            return _err(400, "仅支持对技能（skill）条目导出标准 .zip 包")
-        spec = row.get("spec") if isinstance(row.get("spec"), dict) else {}
-        safe_slug = re.sub(r"[^a-zA-Z0-9._-]+", "-", str(row.get("item") or "skill").strip()).strip(".-") or "skill"
+    def _build_skill_zip_http_response(raw_slug: str, fallback_desc: str, spec: dict) -> Response:
+        safe_slug = re.sub(r"[^a-zA-Z0-9._-]+", "-", str(raw_slug or "skill").strip()).strip(".-") or "skill"
         skill_md = str(spec.get("skill_md") or "").strip()
         if not skill_md:
-            skill_md = sanitize_skill_frontmatter("", row["item"], row.get("description") or row.get("title") or row["item"])
+            skill_md = sanitize_skill_frontmatter("", safe_slug, fallback_desc or safe_slug)
 
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
@@ -4911,11 +5254,48 @@ def register_catalog_routes(
                 else:
                     continue
                 zf.writestr(f"{safe_slug}/{rel}", raw_bytes)
-        zip_bytes = buf.getvalue()
         return Response(
-            content=zip_bytes,
+            content=buf.getvalue(),
             media_type="application/zip",
             headers={"Content-Disposition": f'attachment; filename="{safe_slug}.zip"'},
+        )
+
+    async def export_my_workshop_skill_zip(item_id: int, request: Request):
+        """员工在个人工坊将自建技能一键导出为标准 agentskills.io `.zip` 技能包。"""
+        name, _source = identify(request)
+        if not name:
+            return _err(401, "login required")
+        ws_item = catalog.get_workshop_item(item_id)
+        if not ws_item or ws_item.get("category") != "skill":
+            return _err(404, "not found")
+        if ws_item.get("username") != name:
+            _, admin_err = _admin(request)
+            if admin_err is not None:
+                return _err(403, "forbidden")
+        spec = ws_item.get("spec") if isinstance(ws_item.get("spec"), dict) else {}
+        return _build_skill_zip_http_response(
+            str(ws_item.get("slug") or f"skill-{item_id}"),
+            str(ws_item.get("description") or ws_item.get("title") or ""),
+            spec,
+        )
+
+    async def admin_export_skill_zip(item: str, request: Request):
+        """将任意在架技能按 agentskills.io 标准导出为 <slug>/SKILL.md + 附属文件 .zip 包。"""
+        actor, err = _admin(request)
+        if err:
+            return err
+        del actor
+        item = urllib.parse.unquote(item).strip()
+        row = catalog.get_item(item)
+        if not row:
+            return _err(404, "not found")
+        if row.get("category") != "skill":
+            return _err(400, "仅支持对技能（skill）条目导出标准 .zip 包")
+        spec = row.get("spec") if isinstance(row.get("spec"), dict) else {}
+        return _build_skill_zip_http_response(
+            str(row.get("item") or "skill"),
+            str(row.get("description") or row.get("title") or row["item"]),
+            spec,
         )
 
     async def admin_unpublish_catalog(name_arg: str, request: Request):
@@ -5321,6 +5701,7 @@ def register_catalog_routes(
                 "systemPrompt": str(req_payload.get("systemPrompt") or req_payload.get("prompt") or ""),
                 "skills": _parse_json_list(req_payload.get("skills")),
                 "mcps": _parse_json_list(req_payload.get("mcps")),
+                "kb_space_ids": _parse_json_list(req_payload.get("kb_space_ids")),
                 "playwright": bool(req_payload.get("playwright")),
             }
             if req_row["category"] == "preset"
@@ -5606,9 +5987,13 @@ def register_catalog_routes(
 
     app.add_api_route(prefix + "/api/workshop/items", get_my_workshop, methods=["GET"])
     app.add_api_route(prefix + "/api/workshop/skills", post_workshop_skill, methods=["POST"])
+    app.add_api_route(prefix + "/api/workshop/skills/{item_id}/export", export_my_workshop_skill_zip, methods=["GET"])
     app.add_api_route(prefix + "/api/workshop/mcps", post_workshop_mcp, methods=["POST"])
+    app.add_api_route(prefix + "/api/workshop/mcps/import-spec", post_workshop_mcp_import_spec, methods=["POST"])
+    app.add_api_route(prefix + "/api/workshop/mcp-bridge/{item_id}/mcp", post_workshop_mcp_bridge, methods=["POST"])
     app.add_api_route(prefix + "/api/workshop/presets", post_workshop_preset, methods=["POST"])
     app.add_api_route(prefix + "/api/workshop/ai-draft", post_workshop_ai_draft, methods=["POST"])
+    app.add_api_route(prefix + "/api/workshop/ai-draft-skill", post_workshop_ai_draft_skill, methods=["POST"])
     app.add_api_route(prefix + "/api/chat/followups", post_chat_followups, methods=["POST"])
     app.add_api_route(prefix + "/api/workshop/items/{item_id}", delete_my_workshop_item, methods=["DELETE"])
     app.add_api_route(prefix + "/api/workshop/publish-requests", post_publish_request, methods=["POST"])

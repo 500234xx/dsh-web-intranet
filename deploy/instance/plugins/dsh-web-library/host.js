@@ -48,6 +48,7 @@ const RECENT_TURNS_SYM = Symbol.for('dsh.recentAgentTurns')
 const ENABLED_EMPLOYEE_FOLDERS_SYM = Symbol.for('dsh.enabledEmployeeFolders')
 
 export const PERSONAL_UPLOAD_FOLDER = '个人上传与笔记'
+export const MEETINGS_WORKBENCH_FOLDER = '会议纪要'
 export const UNTIDIED_FALLBACK_FOLDER = '待整理'
 export const GENERAL_ASSISTANT_FOLDER = '通用助手'
 
@@ -199,6 +200,7 @@ const LEGACY_OFFICE_CONVERT_MAP = new Map([
   ['.ppt', 'pptx'],
 ])
 const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg'])
+const AUDIO_EXTS = new Set(['.mp3', '.m4a', '.wav', '.webm', '.ogg'])
 export const MAX_UPLOAD_BYTES = 200 * 1024 * 1024
 const MAX_INDEX_FILE_BYTES = 50 * 1024 * 1024
 const MAX_TEXT_READ_BYTES = 5 * 1024 * 1024
@@ -208,7 +210,7 @@ const ACTIVE_TURN_MATCH_WINDOW_MS = 5 * 60 * 1000
 export const TRASH_DIR_NAME = '.trash'
 export const TRASH_RETENTION_DAYS = 7
 export const TRASH_RETENTION_MS = TRASH_RETENTION_DAYS * 24 * 60 * 60 * 1000
-export const MEETING_RECORDINGS_SUBFOLDER = `${PERSONAL_UPLOAD_FOLDER}/会议录音`
+export const MEETING_RECORDINGS_SUBFOLDER = MEETINGS_WORKBENCH_FOLDER
 const ACTIVE_RECORDINGS_FILE = path.join(DSH_HOME, 'storages', 'active-recordings.json')
 
 const MIME_BY_EXT = {
@@ -1178,6 +1180,7 @@ export function appendMeetingRecordingChunk({
   chunkBuffer,
   ext = '.webm',
   title = '',
+  targetFolder = '',
 } = {}) {
   const recId = sanitizeRecordingId(recordingId)
   if (!Buffer.isBuffer(chunkBuffer) || chunkBuffer.byteLength === 0) {
@@ -1189,9 +1192,10 @@ export function appendMeetingRecordingChunk({
     ? String(ext).toLowerCase()
     : '.webm'
 
+  const desiredFolder = String(targetFolder || '').trim() || MEETING_RECORDINGS_SUBFOLDER
   const { fullPath: recDirFull, relPath: recDirRel } = resolveSafeWorkspacePath(
     wsRoot,
-    MEETING_RECORDINGS_SUBFOLDER,
+    desiredFolder,
   )
   fs.mkdirSync(recDirFull, { recursive: true })
 
@@ -1382,6 +1386,7 @@ export function syncChatAttachmentsToPersonalFolder({
 
 const SYSTEM_TOP_ORDER = new Map([
   [PERSONAL_UPLOAD_FOLDER, 800],
+  [MEETINGS_WORKBENCH_FOLDER, 820],
   [GENERAL_ASSISTANT_FOLDER, 850],
   [UNTIDIED_FALLBACK_FOLDER, 900],
 ])
@@ -2350,6 +2355,7 @@ export async function apply(ctx) {
       let recordingId = String(u.searchParams.get('recordingId') || '').trim()
       let ext = String(u.searchParams.get('ext') || '.webm').trim()
       let title = String(u.searchParams.get('title') || '').trim()
+      let targetFolder = String(u.searchParams.get('targetFolder') || '').trim()
       let chunkBuf = null
 
       if (!recordingId && ctype.includes('application/json')) {
@@ -2357,6 +2363,7 @@ export async function apply(ctx) {
         recordingId = String(body.recordingId || '').trim()
         ext = String(body.ext || '.webm').trim()
         title = String(body.title || '').trim()
+        targetFolder = String(body.targetFolder || '').trim()
         chunkBuf = Buffer.from(String(body.chunk_b64 || ''), 'base64')
       } else {
         chunkBuf = Buffer.from(await req.arrayBuffer())
@@ -2369,6 +2376,7 @@ export async function apply(ctx) {
         chunkBuffer: chunkBuf,
         ext,
         title,
+        targetFolder,
       })
       invalidateQuotaCache()
       return jsonResp({ ok: true, ...res })
@@ -2759,16 +2767,55 @@ export async function apply(ctx) {
       }
       const filename = path.basename(fullPath)
       const ext = path.extname(filename).toLowerCase()
-      const safeInline = inline && (ext === '.pdf' || IMAGE_EXTS.has(ext)) && ext !== '.svg'
+      const safeInline =
+        inline &&
+        (ext === '.pdf' || IMAGE_EXTS.has(ext) || AUDIO_EXTS.has(ext)) &&
+        ext !== '.svg'
       const contentType = safeInline
         ? MIME_BY_EXT[ext] || 'application/octet-stream'
         : ext === '.html' || ext === '.htm' || ext === '.svg'
           ? 'application/octet-stream'
           : MIME_BY_EXT[ext] || 'application/octet-stream'
       const disposition = `${safeInline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(filename)}`
+      const rangeHeader = String(req?.headers?.get?.('range') || '').trim()
+      if (rangeHeader && /^bytes=\d*-\d*$/i.test(rangeHeader) && st.size > 0) {
+        const [, spec] = rangeHeader.split('=')
+        const [rawStart, rawEnd] = spec.split('-')
+        let start = rawStart ? Number.parseInt(rawStart, 10) : 0
+        let end = rawEnd ? Number.parseInt(rawEnd, 10) : st.size - 1
+        if (!rawStart && rawEnd) {
+          const tail = Number.parseInt(rawEnd, 10)
+          start = Math.max(0, st.size - tail)
+          end = st.size - 1
+        }
+        if (Number.isNaN(start) || Number.isNaN(end) || start < 0 || start >= st.size || end < start) {
+          return new Response(null, {
+            status: 416,
+            headers: { 'content-range': `bytes */${st.size}` },
+          })
+        }
+        end = Math.min(end, st.size - 1)
+        const chunkLen = end - start + 1
+        const partHeaders = {
+          'content-type': contentType,
+          'content-length': String(chunkLen),
+          'content-range': `bytes ${start}-${end}/${st.size}`,
+          'accept-ranges': 'bytes',
+          'content-disposition': disposition,
+          'x-content-type-options': 'nosniff',
+          'cache-control': 'no-store',
+        }
+        if (req?.method === 'HEAD') {
+          return new Response(null, { status: 206, headers: partHeaders })
+        }
+        const partStream = Readable.toWeb(fs.createReadStream(fullPath, { start, end }))
+        return new Response(partStream, { status: 206, headers: partHeaders })
+      }
+
       const headers = {
         'content-type': contentType,
         'content-length': String(st.size),
+        'accept-ranges': 'bytes',
         'content-disposition': disposition,
         'x-content-type-options': 'nosniff',
         'cache-control': 'no-store',
@@ -2884,6 +2931,1229 @@ export async function apply(ctx) {
       return jsonResp({ ok: true, ...res })
     })
 
+    const callOpenGatewayJson = async (subPath, payload, timeoutMs = 120_000) => {
+      const openBase = String(process.env.DSH_OPEN_API_URL || `${PLATFORM}/api/open/v1`).replace(/\/+$/, '')
+      const headers = { 'content-type': 'application/json' }
+      if (!openBase.includes('127.0.0.1:18935') && TOKEN) {
+        headers.authorization = `token ${TOKEN}`
+      }
+      const resp = await fetch(`${openBase}/${subPath.replace(/^\/+/, '')}`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(timeoutMs),
+      })
+      const data = await resp.json().catch(() => null)
+      if (!resp.ok || !data || data.ok === false) {
+        throw new LibraryPathError(
+          (data && (data.error || data.detail)) || `文档能力网关返回 HTTP ${resp.status}`,
+          resp.status >= 400 && resp.status < 600 ? resp.status : 502,
+        )
+      }
+      return data
+    }
+
+    const saveToolboxBufferToWorkspace = async (rawParentDir, desiredFilename, outBuf) => {
+      await assertWorkspaceQuotaAvailable(outBuf.length, { wsRoot: WS_ROOT })
+      const effParent = String(rawParentDir || '').trim() || PERSONAL_UPLOAD_FOLDER
+      const { fullPath: parentFull, relPath: parentRel } = resolveSafeWorkspacePath(
+        WS_ROOT,
+        effParent,
+        { allowRoot: true },
+      )
+      fs.mkdirSync(parentFull, { recursive: true })
+      const topSeg = parentRel.split('/')[0]
+      if (topSeg) {
+        updateDismissedTopFolders(WS_ROOT, (s) => s.delete(topSeg))
+      }
+      const cleanLeaf = sanitizeSegmentName(desiredFilename) || '处理结果.pdf'
+      const allocated = allocateNonConflictingPath(parentFull, cleanLeaf)
+      fs.writeFileSync(allocated.fullPath, outBuf)
+      const st = fs.statSync(allocated.fullPath)
+      const outRel = parentRel ? `${parentRel}/${allocated.filename}` : allocated.filename
+      return {
+        id: outRel,
+        relPath: outRel,
+        parentPath: parentRel,
+        name: allocated.filename,
+        title: allocated.filename,
+        ext: path.extname(allocated.filename).toLowerCase(),
+        size_bytes: st.size,
+        updated_at: new Date(st.mtimeMs).toISOString(),
+      }
+    }
+
+    const buildXlsxFromTablesJson = (tablesJson, outPath) => {
+      const py = resolvePythonBin()
+      const script = `
+import json, sys, openpyxl
+from openpyxl.styles import Alignment, Font, PatternFill
+
+tables = json.loads(sys.stdin.read() or "[]")
+wb = openpyxl.Workbook()
+default_ws = wb.active
+if not tables:
+    default_ws.title = "提取结果"
+    default_ws.append(["未在文档中检测到结构化表格"])
+else:
+    for idx, tbl in enumerate(tables[:30], start=1):
+        ws = default_ws if idx == 1 else wb.create_sheet()
+        pg = tbl.get("page")
+        ws.title = f"第{pg}页_表{idx}" if pg else f"表格_{idx}"
+        rows = tbl.get("rows") if isinstance(tbl, dict) else (tbl if isinstance(tbl, list) else [])
+        for r_i, row in enumerate(rows, start=1):
+            if not isinstance(row, list):
+                continue
+            vals = [("" if c is None else str(c).strip()) for c in row]
+            ws.append(vals)
+            if r_i == 1:
+                for col_i in range(1, len(vals) + 1):
+                    cell = ws.cell(row=1, column=col_i)
+                    cell.font = Font(bold=True)
+                    cell.fill = PatternFill("solid", fgColor="EDF4F2")
+                    cell.alignment = Alignment(horizontal="center", vertical="center")
+wb.save(sys.argv[1])
+`
+      const res = spawnSync(py, ['-c', script, outPath], {
+        input: JSON.stringify(tablesJson || []),
+        encoding: 'utf8',
+        timeout: 25_000,
+      })
+      if (res.status !== 0) {
+        throw new LibraryPathError(`生成 Excel 表格失败：${(res.stderr || '').slice(0, 240)}`, 500)
+      }
+    }
+
+    const buildDocxFromMarkdownPages = (docTitle, pageTexts, outPath) => {
+      const py = resolvePythonBin()
+      const script = `
+import json, sys, docx
+from docx.shared import Pt
+
+payload = json.loads(sys.stdin.read() or "{}")
+doc = docx.Document()
+doc.add_heading(payload.get("title") or "OCR 识别文稿", level=1)
+pages = payload.get("pages") or []
+for idx, txt in enumerate(pages, start=1):
+    if len(pages) > 1:
+        doc.add_heading(f"第 {idx} 页", level=2)
+    for ln in str(txt or "").splitlines():
+        s = ln.strip()
+        if s:
+            p = doc.add_paragraph(s)
+            p.paragraph_format.line_spacing = Pt(22)
+doc.save(sys.argv[1])
+`
+      const res = spawnSync(py, ['-c', script, outPath], {
+        input: JSON.stringify({ title: docTitle, pages: pageTexts }),
+        encoding: 'utf8',
+        timeout: 25_000,
+      })
+      if (res.status !== 0) {
+        throw new LibraryPathError(`生成 OCR Word 文稿失败：${(res.stderr || '').slice(0, 240)}`, 500)
+      }
+    }
+
+    reg('/api/dsh-web-library/archive/list', ['POST'], async (req) => {
+      const body = await req.json().catch(() => ({}))
+      const rawTarget = String(body.path || '').trim()
+      const relCand = normalizeClientWorkspaceInput(WS_ROOT, rawTarget)
+      const { fullPath, relPath } = resolveSafeWorkspacePath(WS_ROOT, relCand)
+      if (!fs.existsSync(fullPath) || !fs.statSync(fullPath).isFile()) {
+        throw new LibraryPathError('归档压缩包不存在', 404)
+      }
+      const srcBuf = fs.readFileSync(fullPath)
+      const filename = path.basename(fullPath)
+      const res = await callOpenGatewayJson('doc/archive/list', {
+        filename,
+        content_base64: srcBuf.toString('base64'),
+      })
+      return jsonResp({
+        ok: true,
+        relPath,
+        filename,
+        member_count: res.member_count || 0,
+        members: Array.isArray(res.members) ? res.members : [],
+      })
+    })
+
+    reg('/api/dsh-web-library/archive/extract', ['POST'], async (req) => {
+      const body = await req.json().catch(() => ({}))
+      const rawTarget = String(body.path || '').trim()
+      const relCand = normalizeClientWorkspaceInput(WS_ROOT, rawTarget)
+      const { fullPath, relPath } = resolveSafeWorkspacePath(WS_ROOT, relCand)
+      if (!fs.existsSync(fullPath) || !fs.statSync(fullPath).isFile()) {
+        throw new LibraryPathError('归档压缩包不存在', 404)
+      }
+      const srcBuf = fs.readFileSync(fullPath)
+      const filename = path.basename(fullPath)
+      const stem = path.basename(filename, path.extname(filename)) || '解压文件'
+      const defaultParent = path.posix.dirname(relPath) === '.' ? '' : path.posix.dirname(relPath)
+      const targetBaseDir =
+        String(body.targetDir || '').trim() ||
+        (defaultParent ? `${defaultParent}/${stem}` : `${PERSONAL_UPLOAD_FOLDER}/${stem}`)
+
+      let wantedMembers = Array.isArray(body.members)
+        ? body.members.map((m) => String(m || '').trim()).filter(Boolean)
+        : []
+      if (!wantedMembers.length) {
+        const listRes = await callOpenGatewayJson('doc/archive/list', {
+          filename,
+          content_base64: srcBuf.toString('base64'),
+        })
+        wantedMembers = (listRes.members || [])
+          .filter((m) => m && !m.is_dir && m.path)
+          .map((m) => String(m.path))
+      }
+      if (!wantedMembers.length) {
+        throw new LibraryPathError('压缩包内没有可解压的文件成员', 422)
+      }
+      if (wantedMembers.length > 150) {
+        throw new LibraryPathError('单次最多解压 150 个包内文件，请分批勾选提取', 400)
+      }
+
+      const b64Archive = srcBuf.toString('base64')
+      const extractedFiles = []
+      for (const memberPath of wantedMembers) {
+        const cleanParts = memberPath
+          .replace(/\\/g, '/')
+          .split('/')
+          .map((seg) => sanitizeSegmentName(seg))
+          .filter(Boolean)
+        if (!cleanParts.length) continue
+        const subDir =
+          cleanParts.length > 1
+            ? `${targetBaseDir}/${cleanParts.slice(0, -1).join('/')}`
+            : targetBaseDir
+        const leafName = cleanParts[cleanParts.length - 1]
+        const extRes = await callOpenGatewayJson('doc/archive/extract', {
+          filename,
+          content_base64: b64Archive,
+          member: memberPath,
+          response_mode: 'json',
+        })
+        const outBuf = Buffer.from(String(extRes.content_base64 || ''), 'base64')
+        const saved = await saveToolboxBufferToWorkspace(subDir, leafName, outBuf)
+        extractedFiles.push(saved)
+      }
+      invalidateQuotaCache()
+      scheduleIndexSync(800)
+      return jsonResp({
+        ok: true,
+        outputDir: targetBaseDir,
+        extractedCount: extractedFiles.length,
+        files: extractedFiles,
+      })
+    })
+
+    reg('/api/dsh-web-library/doc-toolbox/run', ['POST'], async (req) => {
+      const body = await req.json().catch(() => ({}))
+      const action = String(body.action || '').trim()
+      const rawPaths = Array.isArray(body.paths)
+        ? body.paths.map((p) => String(p || '').trim()).filter(Boolean)
+        : body.path
+          ? [String(body.path).trim()]
+          : []
+      if (!rawPaths.length) {
+        throw new LibraryPathError('请至少选择 1 份资料库待处理文件', 400)
+      }
+      const opts = body.options && typeof body.options === 'object' ? body.options : {}
+      const resolvedInputs = rawPaths.map((rp) => {
+        const cand = normalizeClientWorkspaceInput(WS_ROOT, rp)
+        const { fullPath, relPath } = resolveSafeWorkspacePath(WS_ROOT, cand)
+        if (!fs.existsSync(fullPath) || !fs.statSync(fullPath).isFile()) {
+          throw new LibraryPathError(`找不到待处理文件：${rp}`, 404)
+        }
+        return {
+          fullPath,
+          relPath,
+          filename: path.basename(fullPath),
+          stem: path.basename(fullPath, path.extname(fullPath)),
+          ext: path.extname(fullPath).toLowerCase(),
+          parentDir: path.posix.dirname(relPath) === '.' ? '' : path.posix.dirname(relPath),
+        }
+      })
+
+      const targetDir =
+        String(body.targetDir || '').trim() ||
+        resolvedInputs[0].parentDir ||
+        PERSONAL_UPLOAD_FOLDER
+      const outputs = []
+
+      if (action === 'word_gbt9704') {
+        for (const inp of resolvedInputs) {
+          const buf = fs.readFileSync(inp.fullPath)
+          const res = await callOpenGatewayJson('doc/word/clean', {
+            operation: 'gbt9704_clean',
+            filename: inp.filename,
+            content_base64: buf.toString('base64'),
+            response_mode: 'json',
+          })
+          const outBuf = Buffer.from(String(res.content_base64 || ''), 'base64')
+          outputs.push(
+            await saveToolboxBufferToWorkspace(
+              targetDir,
+              res.filename || `${inp.stem}-国标排版.docx`,
+              outBuf,
+            ),
+          )
+        }
+      } else if (action === 'word_merge') {
+        if (resolvedInputs.length < 2) {
+          throw new LibraryPathError('多材料合册请至少选择 2 份 Word 或 Markdown 文件', 400)
+        }
+        const mergeTitle = String(opts.title || '综合材料汇编').trim() || '综合材料汇编'
+        const res = await callOpenGatewayJson('doc/word/clean', {
+          operation: 'merge_docx',
+          title: mergeTitle,
+          files: resolvedInputs.map((inp) => ({
+            filename: inp.filename,
+            content_base64: fs.readFileSync(inp.fullPath).toString('base64'),
+          })),
+          response_mode: 'json',
+        })
+        const outBuf = Buffer.from(String(res.content_base64 || ''), 'base64')
+        outputs.push(
+          await saveToolboxBufferToWorkspace(
+            targetDir,
+            res.filename || `${mergeTitle}.docx`,
+            outBuf,
+          ),
+        )
+      } else if (action === 'word_to_pdf') {
+        for (const inp of resolvedInputs) {
+          const pdfBuf = await convertViaOpenDocService(
+            inp.filename,
+            fs.readFileSync(inp.fullPath),
+            'pdf',
+          )
+          outputs.push(await saveToolboxBufferToWorkspace(targetDir, `${inp.stem}.pdf`, pdfBuf))
+        }
+      } else if (action === 'legacy_upgrade') {
+        for (const inp of resolvedInputs) {
+          const conv = await convertLegacyOfficeToModern(WS_ROOT, inp.relPath)
+          if (conv && conv.file) outputs.push(conv.file)
+        }
+      } else if (action === 'pdf_watermark') {
+        const wmText = String(opts.watermark_text || '').trim()
+        if (!wmText) throw new LibraryPathError('请输入防泄密水印文字', 400)
+        for (const inp of resolvedInputs) {
+          const res = await callOpenGatewayJson('doc/pdf/watermark', {
+            filename: inp.filename,
+            content_base64: fs.readFileSync(inp.fullPath).toString('base64'),
+            watermark_text: wmText,
+            opacity: Number(opts.opacity || 0.22),
+            angle: Number(opts.angle || 32),
+            pages: String(opts.pages || '').trim(),
+            response_mode: 'json',
+          })
+          const outBuf = Buffer.from(String(res.content_base64 || ''), 'base64')
+          outputs.push(
+            await saveToolboxBufferToWorkspace(
+              targetDir,
+              res.filename || `${inp.stem}-已加水印.pdf`,
+              outBuf,
+            ),
+          )
+        }
+      } else if (action === 'pdf_merge') {
+        if (resolvedInputs.length < 2) {
+          throw new LibraryPathError('多文档混排合并请至少选择 2 份文档', 400)
+        }
+        const outName = String(opts.output_filename || '合并汇编文档.pdf').trim() || '合并汇编文档.pdf'
+        const res = await callOpenGatewayJson('doc/pdf/manipulate', {
+          operation: 'merge',
+          output_filename: outName.toLowerCase().endsWith('.pdf') ? outName : `${outName}.pdf`,
+          files: resolvedInputs.map((inp) => ({
+            filename: inp.filename,
+            content_base64: fs.readFileSync(inp.fullPath).toString('base64'),
+          })),
+          response_mode: 'json',
+        })
+        const outBuf = Buffer.from(String(res.content_base64 || ''), 'base64')
+        outputs.push(
+          await saveToolboxBufferToWorkspace(targetDir, res.filename || outName, outBuf),
+        )
+      } else if (action === 'pdf_split_edit') {
+        const subOp = String(opts.sub_operation || 'split').trim()
+        const pagesSpec = String(opts.pages || '').trim()
+        const angle = Number(opts.angle || 90)
+        const inp = resolvedInputs[0]
+        const res = await callOpenGatewayJson('doc/pdf/manipulate', {
+          operation: subOp,
+          filename: inp.filename,
+          content_base64: fs.readFileSync(inp.fullPath).toString('base64'),
+          pages: pagesSpec,
+          angle,
+          response_mode: 'json',
+        })
+        const outBuf = Buffer.from(String(res.content_base64 || ''), 'base64')
+        outputs.push(
+          await saveToolboxBufferToWorkspace(
+            targetDir,
+            res.filename || `${inp.stem}-已处理.pdf`,
+            outBuf,
+          ),
+        )
+      } else if (action === 'ofd_convert') {
+        const fmt = String(opts.target_format || 'pdf').trim().toLowerCase() === 'docx' ? 'docx' : 'pdf'
+        for (const inp of resolvedInputs) {
+          const srcBuf = fs.readFileSync(inp.fullPath)
+          if (fmt === 'pdf') {
+            const pdfBuf = await convertViaOpenDocService(inp.filename, srcBuf, 'pdf')
+            outputs.push(await saveToolboxBufferToWorkspace(targetDir, `${inp.stem}.pdf`, pdfBuf))
+          } else {
+            const extData = await callOpenGatewayJson('doc/extract', {
+              filename: inp.filename,
+              content_base64: srcBuf.toString('base64'),
+            })
+            const mdText = String(extData.markdown || '').trim()
+            if (!mdText) {
+              throw new LibraryPathError('该 OFD 文件未提取到可转换的文字层，建议转为可浏览 PDF 或使用扫描件 OCR', 422)
+            }
+            const cleanRes = await callOpenGatewayJson('doc/word/clean', {
+              operation: 'gbt9704_clean',
+              filename: `${inp.stem}.md`,
+              content_base64: Buffer.from(mdText, 'utf8').toString('base64'),
+              response_mode: 'json',
+            })
+            const dxBuf = Buffer.from(String(cleanRes.content_base64 || ''), 'base64')
+            outputs.push(await saveToolboxBufferToWorkspace(targetDir, `${inp.stem}.docx`, dxBuf))
+          }
+        }
+      } else if (action === 'pdf_tables_to_xlsx') {
+        for (const inp of resolvedInputs) {
+          const extData = await callOpenGatewayJson('doc/extract', {
+            filename: inp.filename,
+            content_base64: fs.readFileSync(inp.fullPath).toString('base64'),
+          })
+          const tables = Array.isArray(extData.tables) ? extData.tables : []
+          if (!tables.length) {
+            throw new LibraryPathError(`未在《${inp.filename}》中检测到可抽取的结构化表格`, 422)
+          }
+          const tmpXlsx = path.join(os.tmpdir(), `dsh-tbl-${Date.now()}-${Math.random().toString(36).slice(2)}.xlsx`)
+          try {
+            buildXlsxFromTablesJson(tables, tmpXlsx)
+            const xlsxBuf = fs.readFileSync(tmpXlsx)
+            outputs.push(
+              await saveToolboxBufferToWorkspace(targetDir, `${inp.stem}-提取表格.xlsx`, xlsxBuf),
+            )
+          } finally {
+            try {
+              if (fs.existsSync(tmpXlsx)) fs.unlinkSync(tmpXlsx)
+            } catch {}
+          }
+        }
+      } else if (action === 'ocr_to_docx') {
+        const openBase = String(process.env.DSH_OPEN_API_URL || `${PLATFORM}/api/open/v1`).replace(/\/+$/, '')
+        const ocrHeaders = {}
+        if (!openBase.includes('127.0.0.1:18935') && TOKEN) {
+          ocrHeaders.authorization = `token ${TOKEN}`
+        }
+        const runSingleImageOcr = async (imgName, imgBuf) => {
+          const fd = new FormData()
+          fd.append('file', new Blob([imgBuf]), imgName)
+          const r = await fetch(`${openBase}/vision/ocr`, {
+            method: 'POST',
+            headers: ocrHeaders,
+            body: fd,
+            signal: AbortSignal.timeout(90_000),
+          })
+          const d = await r.json().catch(() => ({}))
+          if (!r.ok || d.ok === false) {
+            throw new LibraryPathError(
+              d.error || '视觉 OCR 服务尚未在「运营管理台 → 服务与模型」配置或调用失败',
+              r.status >= 400 ? r.status : 503,
+            )
+          }
+          return String(d.markdown || d.text || '').trim()
+        }
+
+        for (const inp of resolvedInputs) {
+          const srcBuf = fs.readFileSync(inp.fullPath)
+          const pageTexts = []
+          if (['.png', '.jpg', '.jpeg', '.webp', '.bmp'].includes(inp.ext)) {
+            pageTexts.push(await runSingleImageOcr(inp.filename, srcBuf))
+          } else if (inp.ext === '.pdf' || inp.ext === '.ofd') {
+            const pageData = await convertPngPagesViaOpenDocService(inp.filename, srcBuf, 160)
+            const pages = (pageData.pages || []).slice(0, 20)
+            for (const pg of pages) {
+              const pgBuf = Buffer.from(String(pg.content_base64 || ''), 'base64')
+              pageTexts.push(await runSingleImageOcr(`page-${pg.page}.png`, pgBuf))
+            }
+          } else {
+            throw new LibraryPathError('扫描 OCR 仅支持 PDF / OFD 或常见图片（PNG/JPG/WEBP）', 400)
+          }
+          const tmpDocx = path.join(os.tmpdir(), `dsh-ocr-${Date.now()}-${Math.random().toString(36).slice(2)}.docx`)
+          try {
+            buildDocxFromMarkdownPages(inp.stem, pageTexts, tmpDocx)
+            const dxBuf = fs.readFileSync(tmpDocx)
+            outputs.push(
+              await saveToolboxBufferToWorkspace(targetDir, `${inp.stem}-OCR识别.docx`, dxBuf),
+            )
+          } finally {
+            try {
+              if (fs.existsSync(tmpDocx)) fs.unlinkSync(tmpDocx)
+            } catch {}
+          }
+        }
+      } else {
+        throw new LibraryPathError(`未知的文档处理工具动作：${action}`, 400)
+      }
+
+      invalidateQuotaCache()
+      scheduleIndexSync(800)
+      return jsonResp({ ok: true, action, outputs })
+    })
+
+    // -----------------------------------------------------------------------
+    // 独立「会议纪要」一级工作台接口（存储于 /home/dsh/工作空间/会议纪要/，同源接入 7 天 .trash/）
+    // -----------------------------------------------------------------------
+    const MEETING_META_FILENAME = '.meeting.json'
+
+    const fmtSecText = (rawSec) => {
+      const n = Math.max(0, Math.floor(Number(rawSec) || 0))
+      const mm = String(Math.floor(n / 60)).padStart(2, '0')
+      const ss = String(n % 60).padStart(2, '0')
+      return `${mm}:${ss}`
+    }
+
+    const buildTranscriptMarkdownFromMeta = (meta) => {
+      const title = String(meta?.title || '未命名会议').trim()
+      const segs = Array.isArray(meta?.rawSegments) ? meta.rawSegments : []
+      const spMap = meta?.speakerMap && typeof meta.speakerMap === 'object' ? meta.speakerMap : {}
+      const lines = [`# ${title}（会议声纹分离转写实录）`, '']
+      if (segs.length > 0) {
+        for (const seg of segs) {
+          const orig = String(seg?.speaker || '发言人 1').trim()
+          const speaker = String(spMap[orig] || '').trim() || orig
+          const text = String(seg?.text || '').trim()
+          if (!text) continue
+          lines.push(`- **[${fmtSecText(seg?.start)} - ${fmtSecText(seg?.end)}] ${speaker}**：${text}`)
+        }
+      } else if (String(meta?.rawFullText || '').trim()) {
+        let full = String(meta.rawFullText).trim()
+        for (const [orig, mapped] of Object.entries(spMap)) {
+          const mClean = String(mapped || '').trim()
+          if (orig && mClean && orig !== mClean) {
+            full = full.split(orig).join(mClean)
+          }
+        }
+        lines.push(full)
+      } else {
+        return ''
+      }
+      return `${lines.join('\n')}\n`
+    }
+
+    const scanSingleMeetingFolder = (wsRoot, folderFull, folderRel) => {
+      const metaPath = path.join(folderFull, MEETING_META_FILENAME)
+      let meta = loadJsonFile(metaPath, null)
+      let childEntries = []
+      try {
+        childEntries = fs.readdirSync(folderFull, { withFileTypes: true })
+      } catch {
+        return null
+      }
+      let detectedAudioRel = ''
+      let detectedAudioName = ''
+      let detectedDocxRel = ''
+      let detectedXlsxRel = ''
+      let detectedMdRel = ''
+      let latestMtime = 0
+      for (const ent of childEntries) {
+        if (!ent.isFile() || ent.name.startsWith('.') || ent.name.startsWith('~$')) continue
+        const cFull = path.join(folderFull, ent.name)
+        let st = null
+        try {
+          st = fs.statSync(cFull)
+          if (st.mtimeMs > latestMtime) latestMtime = st.mtimeMs
+        } catch {}
+        const ext = path.extname(ent.name).toLowerCase()
+        const cRel = `${folderRel}/${ent.name}`
+        if (!detectedAudioRel && AUDIO_EXTS.has(ext)) {
+          detectedAudioRel = cRel
+          detectedAudioName = ent.name
+        } else if (!detectedDocxRel && ext === '.docx') {
+          detectedDocxRel = cRel
+        } else if (!detectedXlsxRel && ext === '.xlsx') {
+          detectedXlsxRel = cRel
+        } else if (!detectedMdRel && ext === '.md') {
+          detectedMdRel = cRel
+        }
+      }
+
+      const folderName = path.posix.basename(folderRel)
+      if (!meta || typeof meta !== 'object') {
+        let recoveredText = ''
+        if (detectedMdRel) {
+          try {
+            const { fullPath: mdFull } = resolveSafeWorkspacePath(wsRoot, detectedMdRel)
+            recoveredText = fs.readFileSync(mdFull, 'utf-8').slice(0, 120_000)
+          } catch {}
+        }
+        const dirStat = fs.statSync(folderFull)
+        const nowIso = new Date(latestMtime || dirStat.mtimeMs || Date.now()).toISOString()
+        meta = {
+          id: `mtg_${crypto.createHash('sha1').update(folderRel).digest('hex').slice(0, 12)}`,
+          title: folderName,
+          folderRelPath: folderRel,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          audioRelPath: detectedAudioRel,
+          audioFilename: detectedAudioName,
+          durationSec: 0,
+          rawSegments: [],
+          rawFullText: recoveredText,
+          speakerMap: {},
+          templateId: 'gbt9704',
+          summaryData: null,
+          docxRelPath: detectedDocxRel,
+          xlsxRelPath: detectedXlsxRel,
+        }
+      } else {
+        meta.folderRelPath = folderRel
+        if (!meta.title) meta.title = folderName
+        if (meta.audioRelPath) {
+          try {
+            const { fullPath: af } = resolveSafeWorkspacePath(wsRoot, meta.audioRelPath)
+            if (!fs.existsSync(af)) meta.audioRelPath = detectedAudioRel
+          } catch {
+            meta.audioRelPath = detectedAudioRel
+          }
+        } else if (detectedAudioRel) {
+          meta.audioRelPath = detectedAudioRel
+          meta.audioFilename = meta.audioFilename || detectedAudioName
+        }
+        if (meta.docxRelPath) {
+          try {
+            const { fullPath: df } = resolveSafeWorkspacePath(wsRoot, meta.docxRelPath)
+            if (!fs.existsSync(df)) meta.docxRelPath = detectedDocxRel
+          } catch {
+            meta.docxRelPath = detectedDocxRel
+          }
+        } else if (detectedDocxRel) {
+          meta.docxRelPath = detectedDocxRel
+        }
+        if (meta.xlsxRelPath) {
+          try {
+            const { fullPath: xf } = resolveSafeWorkspacePath(wsRoot, meta.xlsxRelPath)
+            if (!fs.existsSync(xf)) meta.xlsxRelPath = detectedXlsxRel
+          } catch {
+            meta.xlsxRelPath = detectedXlsxRel
+          }
+        } else if (detectedXlsxRel) {
+          meta.xlsxRelPath = detectedXlsxRel
+        }
+      }
+      return meta
+    }
+
+    const listWorkspaceMeetings = (wsRoot = WS_ROOT) => {
+      const { fullPath: baseFull, relPath: baseRel } = resolveSafeWorkspacePath(
+        wsRoot,
+        MEETINGS_WORKBENCH_FOLDER,
+      )
+      if (!fs.existsSync(baseFull)) return []
+      let entries = []
+      try {
+        entries = fs.readdirSync(baseFull, { withFileTypes: true })
+      } catch {
+        return []
+      }
+      const items = []
+      const referencedAudios = new Set()
+      for (const ent of entries) {
+        if (ent.name.startsWith('.') || ent.name.startsWith('~$') || ent.isSymbolicLink()) continue
+        if (ent.isDirectory()) {
+          const fFull = path.join(baseFull, ent.name)
+          const fRel = `${baseRel}/${ent.name}`
+          const meta = scanSingleMeetingFolder(wsRoot, fFull, fRel)
+          if (meta) {
+            if (meta.audioRelPath) referencedAudios.add(meta.audioRelPath)
+            items.push(meta)
+          }
+        }
+      }
+      for (const ent of entries) {
+        if (!ent.isFile() || ent.name.startsWith('.') || ent.name.startsWith('~$')) continue
+        const ext = path.extname(ent.name).toLowerCase()
+        if (!AUDIO_EXTS.has(ext)) continue
+        const audioRel = `${baseRel}/${ent.name}`
+        if (referencedAudios.has(audioRel)) continue
+        let st = null
+        try {
+          st = fs.statSync(path.join(baseFull, ent.name))
+        } catch {
+          continue
+        }
+        const tsIso = new Date(st.mtimeMs).toISOString()
+        const stem = path.basename(ent.name, ext)
+        items.push({
+          id: `mtg_loose_${crypto.createHash('sha1').update(audioRel).digest('hex').slice(0, 10)}`,
+          title: stem,
+          folderRelPath: '',
+          createdAt: tsIso,
+          updatedAt: tsIso,
+          audioRelPath: audioRel,
+          audioFilename: ent.name,
+          durationSec: 0,
+          rawSegments: [],
+          rawFullText: '',
+          speakerMap: {},
+          templateId: 'gbt9704',
+          summaryData: null,
+          docxRelPath: '',
+          xlsxRelPath: '',
+        })
+      }
+      items.sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')))
+      return items
+    }
+
+    reg('/api/dsh-web-library/meetings', ['GET'], async () => {
+      const meetings = listWorkspaceMeetings(WS_ROOT)
+      return jsonResp({ ok: true, meetings })
+    })
+
+    reg('/api/dsh-web-library/meetings/save', ['POST'], async (req) => {
+      const body = await req.json().catch(() => ({}))
+      const { fullPath: baseFull, relPath: baseRel } = resolveSafeWorkspacePath(
+        WS_ROOT,
+        MEETINGS_WORKBENCH_FOLDER,
+      )
+      fs.mkdirSync(baseFull, { recursive: true })
+
+      const rawTitle = String(body.title || '').trim() || `会议纪要_${formatRecordingTimestamp().slice(0, 8)}`
+      const safeFolderStem = sanitizeSegmentName(rawTitle, { allowDotExt: false }) || '会议纪要'
+      let folderRel = String(body.folderRelPath || '').trim()
+      let folderFull = ''
+      let existingMeta = null
+
+      if (folderRel) {
+        const resolved = resolveSafeWorkspacePath(WS_ROOT, folderRel)
+        if (fs.existsSync(resolved.fullPath) && fs.statSync(resolved.fullPath).isDirectory()) {
+          folderFull = resolved.fullPath
+          folderRel = resolved.relPath
+          existingMeta = loadJsonFile(path.join(folderFull, MEETING_META_FILENAME), null)
+        } else {
+          folderRel = ''
+        }
+      }
+
+      if (!folderFull) {
+        let candidateName = safeFolderStem
+        let suffix = 2
+        while (fs.existsSync(path.join(baseFull, candidateName))) {
+          candidateName = `${safeFolderStem}_${suffix}`
+          suffix += 1
+        }
+        folderFull = path.join(baseFull, candidateName)
+        fs.mkdirSync(folderFull, { recursive: true })
+        folderRel = `${baseRel}/${candidateName}`
+      } else if (body.renameFolder === true) {
+        const curLeaf = path.posix.basename(folderRel)
+        if (safeFolderStem && safeFolderStem !== curLeaf) {
+          let candidateName = safeFolderStem
+          let suffix = 2
+          while (
+            candidateName !== curLeaf &&
+            fs.existsSync(path.join(baseFull, candidateName))
+          ) {
+            candidateName = `${safeFolderStem}_${suffix}`
+            suffix += 1
+          }
+          if (candidateName !== curLeaf) {
+            const newFull = path.join(baseFull, candidateName)
+            const oldRelPrefix = `${folderRel}/`
+            const newFolderRel = `${baseRel}/${candidateName}`
+            moveFileAcrossDevices(folderFull, newFull)
+            folderFull = newFull
+            folderRel = newFolderRel
+            const remapRel = (p) =>
+              typeof p === 'string' && p.startsWith(oldRelPrefix)
+                ? `${newFolderRel}/${p.slice(oldRelPrefix.length)}`
+                : p
+            if (existingMeta) {
+              existingMeta.audioRelPath = remapRel(existingMeta.audioRelPath)
+              existingMeta.docxRelPath = remapRel(existingMeta.docxRelPath)
+              existingMeta.xlsxRelPath = remapRel(existingMeta.xlsxRelPath)
+            }
+            if (typeof body.audioRelPath === 'string') body.audioRelPath = remapRel(body.audioRelPath)
+          }
+        }
+      }
+
+      // 若关联的是散落在根目录的录音原件，自动归入当前会议专属子文件夹
+      let audioRelPath = String(
+        body.audioRelPath !== undefined ? body.audioRelPath : existingMeta?.audioRelPath || '',
+      ).trim()
+      let audioFilename = String(
+        body.audioFilename !== undefined ? body.audioFilename : existingMeta?.audioFilename || '',
+      ).trim()
+      if (audioRelPath && !audioRelPath.startsWith(`${folderRel}/`)) {
+        try {
+          const { fullPath: srcAudioFull } = resolveSafeWorkspacePath(WS_ROOT, audioRelPath)
+          if (fs.existsSync(srcAudioFull) && fs.statSync(srcAudioFull).isFile()) {
+            const leaf = path.basename(srcAudioFull)
+            const alloc = allocateNonConflictingPath(folderFull, leaf)
+            moveFileAcrossDevices(srcAudioFull, alloc.fullPath)
+            audioRelPath = `${folderRel}/${alloc.filename}`
+            audioFilename = alloc.filename
+          }
+        } catch {}
+      }
+
+      const nowIso = new Date().toISOString()
+      const nextMeta = {
+        id: String(existingMeta?.id || body.id || `mtg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`),
+        title: rawTitle,
+        folderRelPath: folderRel,
+        createdAt: existingMeta?.createdAt || nowIso,
+        updatedAt: nowIso,
+        audioRelPath,
+        audioFilename: audioFilename || (audioRelPath ? path.posix.basename(audioRelPath) : ''),
+        durationSec: Number(body.durationSec !== undefined ? body.durationSec : existingMeta?.durationSec || 0),
+        rawSegments: Array.isArray(body.rawSegments)
+          ? body.rawSegments
+          : Array.isArray(existingMeta?.rawSegments)
+            ? existingMeta.rawSegments
+            : [],
+        rawFullText:
+          body.rawFullText !== undefined
+            ? String(body.rawFullText || '')
+            : String(existingMeta?.rawFullText || ''),
+        speakerMap:
+          body.speakerMap && typeof body.speakerMap === 'object'
+            ? body.speakerMap
+            : existingMeta?.speakerMap || {},
+        templateId: String(body.templateId || existingMeta?.templateId || 'gbt9704'),
+        summaryData:
+          body.summaryData !== undefined ? body.summaryData : existingMeta?.summaryData || null,
+        docxRelPath: String(
+          body.docxRelPath !== undefined ? body.docxRelPath : existingMeta?.docxRelPath || '',
+        ),
+        xlsxRelPath: String(
+          body.xlsxRelPath !== undefined ? body.xlsxRelPath : existingMeta?.xlsxRelPath || '',
+        ),
+      }
+
+      saveJsonFileAtomic(path.join(folderFull, MEETING_META_FILENAME), nextMeta)
+
+      const mdContent = buildTranscriptMarkdownFromMeta(nextMeta)
+      if (mdContent) {
+        fs.writeFileSync(path.join(folderFull, '转写对话实录.md'), mdContent, 'utf-8')
+      }
+
+      invalidateQuotaCache()
+      scheduleIndexSync(800)
+      return jsonResp({ ok: true, meeting: nextMeta })
+    })
+
+    reg('/api/dsh-web-library/meetings/delete', ['POST'], async (req) => {
+      const body = await req.json().catch(() => ({}))
+      const targetRel = String(body.folderRelPath || body.audioRelPath || '').trim()
+      if (!targetRel) throw new LibraryPathError('请指定要移入回收站的会议记录', 400)
+      const trashed = moveToTrash(WS_ROOT, targetRel)
+      invalidateQuotaCache()
+      scheduleIndexSync(600)
+      return jsonResp({ ok: true, ...trashed })
+    })
+
+    reg('/api/dsh-web-library/meetings/synthesize', ['POST'], async (req) => {
+      const body = await req.json().catch(() => ({}))
+      const transcript = String(body.transcript || '').trim()
+      if (!transcript) {
+        throw new LibraryPathError('请先执行多人声纹分离转写或录入会议发言内容', 400)
+      }
+      const title = String(body.title || '会议纪要').trim()
+      const templateId = String(body.templateId || 'gbt9704').trim()
+      const participants = Array.isArray(body.participants) ? body.participants.filter(Boolean) : []
+
+      const templateHintMap = {
+        gbt9704:
+          '国网标准行政/专题会议纪要（重点提炼正式议题讨论共识、明确领导部署要求与责任分工）',
+        weekly_actions:
+          '部门例会与行动待办清单（重点梳理各岗位工作进展、跨部门卡点与精确到责任人和时限的待办项）',
+        tech_review:
+          '项目/方案技术评审纪要（重点提炼评审背景、专家组核心意见、风险整改要求与最终评审结论）',
+      }
+      const tplDesc = templateHintMap[templateId] || templateHintMap.gbt9704
+      const todayStr = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Shanghai',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(new Date())
+
+      const sysPrompt = [
+        '你是企业级办公会议纪要结构化提炼引擎。请严格依据用户提供的真实会议转写实录，提炼结构化 JSON，严禁编造实录中不存在的事实。',
+        `当前纪要模板风格：${tplDesc}。`,
+        '只允许输出合法 JSON 对象（不要包含 ```json 代码块围栏），字段结构必须严格如下：',
+        JSON.stringify({
+          meeting_date: todayStr,
+          host: '主持人姓名（未提及时留空）',
+          attendees: '参会人员顿号分隔字符串',
+          overview: '120字以内的会议背景与核心结论总述',
+          topics: [
+            {
+              title: '议题名称',
+              discussion: '各方讨论重点与关键事实纪要',
+              conclusion: '议定结论或评审意见',
+            },
+          ],
+          action_items: [
+            {
+              task: '具体行动待办事项',
+              owner: '责任人姓名',
+              dept: '归口部门（未提及时留空）',
+              deadline: '完成时限（如本周五/月底/待定）',
+              quote: '对应发言原话简短摘录',
+            },
+          ],
+        }),
+      ].join('\n')
+
+      const userPrompt = [
+        `会议主题：${title}`,
+        participants.length ? `已识别参会人：${participants.join('、')}` : '',
+        '会议转写实录如下：',
+        transcript.slice(0, 24_000),
+      ]
+        .filter(Boolean)
+        .join('\n\n')
+
+      const llmRes = await callOpenGatewayJson(
+        'llm/chat/completions',
+        {
+          model: 'dsh-fast',
+          temperature: 0.2,
+          messages: [
+            { role: 'system', content: sysPrompt },
+            { role: 'user', content: userPrompt },
+          ],
+        },
+        120_000,
+      )
+
+      const rawContent = String(
+        llmRes?.choices?.[0]?.message?.content || '',
+      ).trim()
+      if (!rawContent) {
+        throw new LibraryPathError('模型返回内容为空，请重试或直接在右侧表格手工录入', 502)
+      }
+      const cleanedJson = rawContent
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim()
+      let parsed = null
+      try {
+        parsed = JSON.parse(cleanedJson)
+      } catch {
+        const firstBrace = cleanedJson.indexOf('{')
+        const lastBrace = cleanedJson.lastIndexOf('}')
+        if (firstBrace >= 0 && lastBrace > firstBrace) {
+          try {
+            parsed = JSON.parse(cleanedJson.slice(firstBrace, lastBrace + 1))
+          } catch {}
+        }
+      }
+      if (!parsed || typeof parsed !== 'object') {
+        throw new LibraryPathError('模型未返回有效结构化纪要数据，请重试', 502)
+      }
+      const summaryData = {
+        meeting_date: String(parsed.meeting_date || todayStr).trim(),
+        host: String(parsed.host || '').trim(),
+        attendees: Array.isArray(parsed.attendees)
+          ? parsed.attendees.join('、')
+          : String(parsed.attendees || participants.join('、')).trim(),
+        overview: String(parsed.overview || '').trim(),
+        topics: Array.isArray(parsed.topics)
+          ? parsed.topics.map((t) => ({
+              title: String(t?.title || '').trim(),
+              discussion: String(t?.discussion || '').trim(),
+              conclusion: String(t?.conclusion || '').trim(),
+            }))
+          : [],
+        action_items: Array.isArray(parsed.action_items)
+          ? parsed.action_items.map((a) => ({
+              task: String(a?.task || '').trim(),
+              owner: String(a?.owner || '').trim(),
+              dept: String(a?.dept || '').trim(),
+              deadline: String(a?.deadline || '').trim(),
+              quote: String(a?.quote || '').trim(),
+            }))
+          : [],
+      }
+      return jsonResp({ ok: true, summaryData })
+    })
+
+    reg('/api/dsh-web-library/meetings/export', ['POST'], async (req) => {
+      const body = await req.json().catch(() => ({}))
+      const rawTitle = String(body.title || '会议纪要').trim()
+      const safeStem = sanitizeSegmentName(rawTitle, { allowDotExt: false }) || '会议纪要'
+      const templateId = String(body.templateId || 'gbt9704').trim()
+      const exportFormat = String(body.exportFormat || 'both').trim() // 'docx' | 'xlsx' | 'both'
+      const summaryData = body.summaryData && typeof body.summaryData === 'object' ? body.summaryData : {}
+
+      let folderRel = String(body.folderRelPath || '').trim()
+      let folderFull = ''
+      if (folderRel) {
+        const resolved = resolveSafeWorkspacePath(WS_ROOT, folderRel)
+        fs.mkdirSync(resolved.fullPath, { recursive: true })
+        folderFull = resolved.fullPath
+        folderRel = resolved.relPath
+      } else {
+        const { fullPath: baseFull, relPath: baseRel } = resolveSafeWorkspacePath(
+          WS_ROOT,
+          MEETINGS_WORKBENCH_FOLDER,
+        )
+        fs.mkdirSync(baseFull, { recursive: true })
+        folderFull = path.join(baseFull, safeStem)
+        fs.mkdirSync(folderFull, { recursive: true })
+        folderRel = `${baseRel}/${safeStem}`
+      }
+
+      const pyScript = [
+        'import json, sys',
+        'payload = json.loads(sys.stdin.read())',
+        'tpl = payload.get("templateId") or "gbt9704"',
+        'title = payload.get("title") or "会议纪要"',
+        'sd = payload.get("summaryData") or {}',
+        'docx_out = payload.get("docxPath")',
+        'xlsx_out = payload.get("xlsxPath")',
+        'cn_nums = ["一","二","三","四","五","六","七","八","九","十"]',
+        'if docx_out:',
+        '    import docx',
+        '    from docx.shared import Mm, Pt, RGBColor',
+        '    from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_LINE_SPACING',
+        '    from docx.oxml.ns import qn',
+        '    def cjk(run, fn, pt, bold=False, color=(0,0,0)):',
+        '        run.font.name = fn',
+        '        run.font.size = Pt(pt)',
+        '        run.font.bold = bold',
+        '        run.font.color.rgb = RGBColor(*color)',
+        '        rpr = run._element.get_or_add_rPr()',
+        '        rf = rpr.get_or_add_rFonts()',
+        '        rf.set(qn("w:eastAsia"), fn)',
+        '        rf.set(qn("w:ascii"), "Times New Roman")',
+        '        rf.set(qn("w:hAnsi"), "Times New Roman")',
+        '    d = docx.Document()',
+        '    for s in d.sections:',
+        '        s.page_width, s.page_height = Mm(210), Mm(297)',
+        '        s.top_margin, s.bottom_margin, s.left_margin, s.right_margin = Mm(37), Mm(35), Mm(28), Mm(26)',
+        '    p_hdr = d.add_paragraph()',
+        '    p_hdr.alignment = WD_ALIGN_PARAGRAPH.CENTER',
+        '    p_hdr.paragraph_format.space_after = Pt(12)',
+        '    hdr_suffix = "技术评审会议纪要" if tpl == "tech_review" else ("例会行动纪要" if tpl == "weekly_actions" else "会议纪要")',
+        '    full_t = title if title.endswith("纪要") else f"{title}{hdr_suffix}"',
+        '    cjk(p_hdr.add_run(full_t), "方正小标宋简体", 22, False, (192, 0, 0) if tpl == "gbt9704" else (0, 0, 0))',
+        '    meta_lines = []',
+        '    if sd.get("meeting_date"): meta_lines.append(f"会议时间：{sd[\'meeting_date\']}")',
+        '    if sd.get("host"): meta_lines.append(f"主 持 人：{sd[\'host\']}")',
+        '    if sd.get("attendees"): meta_lines.append(f"参会人员：{sd[\'attendees\']}")',
+        '    for ml in meta_lines:',
+        '        pm = d.add_paragraph()',
+        '        pm.paragraph_format.line_spacing_rule = WD_LINE_SPACING.EXACTLY',
+        '        pm.paragraph_format.line_spacing = Pt(26)',
+        '        cjk(pm.add_run(ml), "楷体_GB2312", 15)',
+        '    if sd.get("overview"):',
+        '        po = d.add_paragraph()',
+        '        po.paragraph_format.first_line_indent = Pt(32)',
+        '        po.paragraph_format.space_before = Pt(6)',
+        '        po.paragraph_format.line_spacing_rule = WD_LINE_SPACING.EXACTLY',
+        '        po.paragraph_format.line_spacing = Pt(28.5)',
+        '        cjk(po.add_run(str(sd["overview"])), "仿宋_GB2312", 16)',
+        '    topics = [t for t in (sd.get("topics") or []) if (t.get("title") or t.get("discussion") or t.get("conclusion"))]',
+        '    sec_idx = 0',
+        '    for idx, tp in enumerate(topics):',
+        '        num = cn_nums[sec_idx] if sec_idx < len(cn_nums) else str(sec_idx + 1)',
+        '        sec_idx += 1',
+        '        ph = d.add_paragraph()',
+        '        ph.paragraph_format.space_before = Pt(8)',
+        '        ph.paragraph_format.line_spacing_rule = WD_LINE_SPACING.EXACTLY',
+        '        ph.paragraph_format.line_spacing = Pt(28.5)',
+        '        cjk(ph.add_run(f"{num}、{tp.get(\'title\') or f\'议题{idx+1}\'}"), "黑体", 16)',
+        '        if tp.get("discussion"):',
+        '            pd = d.add_paragraph()',
+        '            pd.paragraph_format.first_line_indent = Pt(32)',
+        '            pd.paragraph_format.line_spacing_rule = WD_LINE_SPACING.EXACTLY',
+        '            pd.paragraph_format.line_spacing = Pt(28.5)',
+        '            lbl = "评审讨论：" if tpl == "tech_review" else "进展与讨论："',
+        '            cjk(pd.add_run(lbl if tpl != "gbt9704" else ""), "楷体_GB2312", 16, True)',
+        '            cjk(pd.add_run(str(tp["discussion"])), "仿宋_GB2312", 16)',
+        '        if tp.get("conclusion"):',
+        '            pc = d.add_paragraph()',
+        '            pc.paragraph_format.first_line_indent = Pt(32)',
+        '            pc.paragraph_format.line_spacing_rule = WD_LINE_SPACING.EXACTLY',
+        '            pc.paragraph_format.line_spacing = Pt(28.5)',
+        '            clbl = "评审结论：" if tpl == "tech_review" else "议定结论："',
+        '            cjk(pc.add_run(clbl), "楷体_GB2312", 16, True)',
+        '            cjk(pc.add_run(str(tp["conclusion"])), "仿宋_GB2312", 16)',
+        '    actions = [a for a in (sd.get("action_items") or []) if a.get("task")]',
+        '    if actions:',
+        '        num = cn_nums[sec_idx] if sec_idx < len(cn_nums) else str(sec_idx + 1)',
+        '        pa_h = d.add_paragraph()',
+        '        pa_h.paragraph_format.space_before = Pt(10)',
+        '        cjk(pa_h.add_run(f"{num}、{\'整改与行动责任清单\' if tpl == \'tech_review\' else \'行动待办与责任分工\'}"), "黑体", 16)',
+        '        tbl = d.add_table(rows=len(actions) + 1, cols=5)',
+        '        hdrs = ["序号", "待办事项", "责任人", "归口部门", "完成时限"]',
+        '        for ci, hv in enumerate(hdrs):',
+        '            cp = tbl.cell(0, ci).paragraphs[0]',
+        '            cp.alignment = WD_ALIGN_PARAGRAPH.CENTER',
+        '            cjk(cp.add_run(hv), "黑体", 12)',
+        '        for ri, act in enumerate(actions, start=1):',
+        '            vals = [str(ri), str(act.get("task") or ""), str(act.get("owner") or "待定"), str(act.get("dept") or "-"), str(act.get("deadline") or "待定")]',
+        '            for ci, vv in enumerate(vals):',
+        '                cp = tbl.cell(ri, ci).paragraphs[0]',
+        '                if ci in (0, 2, 4): cp.alignment = WD_ALIGN_PARAGRAPH.CENTER',
+        '                cjk(cp.add_run(vv), "仿宋_GB2312", 12)',
+        '    if tpl == "tech_review":',
+        '        ps = d.add_paragraph()',
+        '        ps.paragraph_format.space_before = Pt(20)',
+        '        cjk(ps.add_run("专家组组长签字：__________________        日期：__________________"), "仿宋_GB2312", 14)',
+        '    d.save(docx_out)',
+        'if xlsx_out:',
+        '    import openpyxl',
+        '    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side',
+        '    from openpyxl.utils import get_column_letter',
+        '    wb = openpyxl.Workbook()',
+        '    ws = wb.active',
+        '    ws.title = "会议行动待办台账"',
+        '    headers = ["序号", "待办事项", "责任人", "归口部门", "计划完成时间", "来源发言摘录", "当前状态"]',
+        '    ws.append(headers)',
+        '    ws.freeze_panes = "A2"',
+        '    hfill = PatternFill("solid", fgColor="1E6F5C")',
+        '    hfont = Font(name="Microsoft YaHei", size=11, bold=True, color="FFFFFF")',
+        '    bfont = Font(name="Microsoft YaHei", size=10.5, color="1F2937")',
+        '    thin = Side(border_style="thin", color="D1D5DB")',
+        '    bdr = Border(left=thin, right=thin, top=thin, bottom=thin)',
+        '    for ci in range(1, len(headers) + 1):',
+        '        c = ws.cell(row=1, column=ci)',
+        '        c.fill, c.font, c.border = hfill, hfont, bdr',
+        '        c.alignment = Alignment(horizontal="center", vertical="center")',
+        '    actions = [a for a in (sd.get("action_items") or []) if a.get("task")]',
+        '    for idx, act in enumerate(actions, start=1):',
+        '        row_vals = [idx, str(act.get("task") or ""), str(act.get("owner") or "待定"), str(act.get("dept") or ""), str(act.get("deadline") or "待定"), str(act.get("quote") or ""), "待推进"]',
+        '        ws.append(row_vals)',
+        '        for ci in range(1, len(headers) + 1):',
+        '            cell = ws.cell(row=idx + 1, column=ci)',
+        '            cell.font, cell.border = bfont, bdr',
+        '            cell.alignment = Alignment(horizontal="center" if ci in (1,3,5,7) else "left", vertical="center", wrap_text=True)',
+        '    widths = [8, 42, 14, 18, 16, 36, 12]',
+        '    for ci, w in enumerate(widths, start=1):',
+        '        ws.column_dimensions[get_column_letter(ci)].width = w',
+        '    wb.save(xlsx_out)',
+      ].join('\n')
+
+      const wantDocx = exportFormat === 'docx' || exportFormat === 'both'
+      const wantXlsx = exportFormat === 'xlsx' || exportFormat === 'both'
+      const tmpDocx = wantDocx
+        ? path.join(os.tmpdir(), `dsh-mtg-${Date.now()}-${Math.random().toString(36).slice(2)}.docx`)
+        : ''
+      const tmpXlsx = wantXlsx
+        ? path.join(os.tmpdir(), `dsh-mtg-${Date.now()}-${Math.random().toString(36).slice(2)}.xlsx`)
+        : ''
+
+      try {
+        const proc = spawnSync(resolvePythonBin(), ['-c', pyScript], {
+          input: JSON.stringify({
+            templateId,
+            title: rawTitle,
+            summaryData,
+            docxPath: tmpDocx,
+            xlsxPath: tmpXlsx,
+          }),
+          encoding: 'utf-8',
+          timeout: 30_000,
+        })
+        if (proc.status !== 0) {
+          throw new LibraryPathError(
+            `导出会议成品失败：${String(proc.stderr || proc.stdout || '').slice(-300)}`,
+            500,
+          )
+        }
+
+        let docxFile = null
+        let xlsxFile = null
+        const tplSuffixMap = {
+          gbt9704: '会议纪要',
+          weekly_actions: '例会行动纪要',
+          tech_review: '技术评审纪要',
+        }
+        const docSuffix = tplSuffixMap[templateId] || '会议纪要'
+
+        if (tmpDocx && fs.existsSync(tmpDocx)) {
+          const buf = fs.readFileSync(tmpDocx)
+          await assertWorkspaceQuotaAvailable(buf.byteLength, { wsRoot: WS_ROOT })
+          const outName = `${safeStem}-${docSuffix}.docx`
+          const destFull = path.join(folderFull, outName)
+          fs.writeFileSync(destFull, buf)
+          const st = fs.statSync(destFull)
+          docxFile = {
+            id: `${folderRel}/${outName}`,
+            relPath: `${folderRel}/${outName}`,
+            parentPath: folderRel,
+            name: outName,
+            title: outName,
+            ext: '.docx',
+            size_bytes: st.size,
+            updated_at: new Date(st.mtimeMs).toISOString(),
+          }
+        }
+
+        if (tmpXlsx && fs.existsSync(tmpXlsx)) {
+          const buf = fs.readFileSync(tmpXlsx)
+          await assertWorkspaceQuotaAvailable(buf.byteLength, { wsRoot: WS_ROOT })
+          const outName = `${safeStem}-行动待办台账.xlsx`
+          const destFull = path.join(folderFull, outName)
+          fs.writeFileSync(destFull, buf)
+          const st = fs.statSync(destFull)
+          xlsxFile = {
+            id: `${folderRel}/${outName}`,
+            relPath: `${folderRel}/${outName}`,
+            parentPath: folderRel,
+            name: outName,
+            title: outName,
+            ext: '.xlsx',
+            size_bytes: st.size,
+            updated_at: new Date(st.mtimeMs).toISOString(),
+          }
+        }
+
+        const metaPath = path.join(folderFull, MEETING_META_FILENAME)
+        const prevMeta = loadJsonFile(metaPath, {}) || {}
+        const nowIso = new Date().toISOString()
+        const updatedMeta = {
+          ...prevMeta,
+          id: prevMeta.id || `mtg_${Date.now().toString(36)}`,
+          title: rawTitle,
+          folderRelPath: folderRel,
+          createdAt: prevMeta.createdAt || nowIso,
+          updatedAt: nowIso,
+          templateId,
+          summaryData,
+          docxRelPath: docxFile ? docxFile.relPath : prevMeta.docxRelPath || '',
+          xlsxRelPath: xlsxFile ? xlsxFile.relPath : prevMeta.xlsxRelPath || '',
+        }
+        saveJsonFileAtomic(metaPath, updatedMeta)
+
+        invalidateQuotaCache()
+        scheduleIndexSync(600)
+        return jsonResp({
+          ok: true,
+          docxFile,
+          xlsxFile,
+          meeting: updatedMeta,
+        })
+      } finally {
+        try {
+          if (tmpDocx && fs.existsSync(tmpDocx)) fs.unlinkSync(tmpDocx)
+          if (tmpXlsx && fs.existsSync(tmpXlsx)) fs.unlinkSync(tmpXlsx)
+        } catch {}
+      }
+    })
+
     reg('/api/dsh-web-library/tidy', ['POST'], async (req) => {
       const body = await req.json().catch(() => ({}))
       if (body && body.dryRun) {
@@ -2892,6 +4162,47 @@ export async function apply(ctx) {
       }
       const res = await runTidyAndSync()
       return jsonResp({ ok: true, dryRun: false, ...res })
+    })
+  }
+
+  const wrapFsDeleteToWorkspaceTrash = (fsSvc) => {
+    if (!fsSvc || typeof fsSvc.deleteFile !== 'function' || fsSvc.__dshWorkspaceTrashWrapped) return
+    const origDelete = fsSvc.deleteFile.bind(fsSvc)
+    fsSvc.__dshWorkspaceTrashWrapped = true
+    fsSvc.deleteFile = async (targetPath, options) => {
+      try {
+        const rawStr = typeof targetPath === 'string' ? targetPath : String(targetPath?.path || targetPath || '')
+        if (rawStr && path.isAbsolute(rawStr)) {
+          const { fullPath: realWs } = resolveSafeWorkspacePath(WS_ROOT, '', { allowRoot: true })
+          const absCandidate = path.resolve(rawStr)
+          if (absCandidate.startsWith(`${realWs}${path.sep}`) && fs.existsSync(absCandidate)) {
+            const relPosix = path.relative(realWs, absCandidate).split(path.sep).join('/')
+            const parts = relPosix.split('/').filter(Boolean)
+            const leaf = parts[parts.length - 1] || ''
+            const isInternalDot = parts.some((seg) => seg.startsWith('.'))
+            const isTempLock = isCleanableTempFile(leaf, { includeLog: false })
+            if (!isInternalDot && !isTempLock) {
+              const lst = fs.lstatSync(absCandidate)
+              if (!lst.isSymbolicLink()) {
+                moveToTrash(realWs, relPosix)
+                scheduleIndexSync(800)
+                return
+              }
+            }
+          }
+        }
+      } catch {
+        // 非工作空间用户普通文件或校验未命中时回退宿主原始删除行为
+      }
+      return origDelete(targetPath, options)
+    }
+  }
+
+  if (ctx.fs) {
+    wrapFsDeleteToWorkspaceTrash(ctx.fs)
+  } else if (typeof ctx.inject === 'function') {
+    ctx.inject(['fs'], (scope) => {
+      if (scope.fs) wrapFsDeleteToWorkspaceTrash(scope.fs)
     })
   }
 

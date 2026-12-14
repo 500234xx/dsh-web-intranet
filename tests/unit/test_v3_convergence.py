@@ -576,10 +576,10 @@ def test_v3_native_bundle_preset_extraction_cordis_dev_and_preflight_7_checks(v3
     assert r_pf_ws.status_code == 200, r_pf_ws.text
     pf_data = r_pf_ws.json()
     assert pf_data["passed"] is True
-    assert len(pf_data["checks"]) == 7
+    assert len(pf_data["checks"]) == 8
     assert any(p["presetId"] == "audit-copilot" for p in pf_data["native_presets"])
 
-    # 构造违规包（含公网 CDN、硬编码根路径 /api/、未知 npm 依赖），验证预检精准阻断
+    # 构造违规包（含公网 CDN、硬编码根路径 /api/、未知 npm 依赖、桌面端专属回收站调用），验证预检精准阻断
     bad_tgz = _make_tgz(
         {
             "package/package.json": json.dumps(
@@ -593,6 +593,7 @@ def test_v3_native_bundle_preset_extraction_cordis_dev_and_preflight_7_checks(v3
             "package/lib/client.js": (
                 "window.__ModuleLoader__.load({ id: 'dsh-bad-plugin', factory: () => {\n"
                 "  fetch('/api/root-leak');\n"
+                "  shell.showItemInFolder('/tmp/a');\n"
                 "  const cdn = 'https://cdn.jsdelivr.net/npm/vue';\n"
                 "  return { apply: () => cdn };\n"
                 "}});\n"
@@ -607,7 +608,7 @@ def test_v3_native_bundle_preset_extraction_cordis_dev_and_preflight_7_checks(v3
     bad_report = r_pf_bad.json()
     assert bad_report["passed"] is False
     failed_ids = {c["id"] for c in bad_report["checks"] if c["status"] == "fail"}
-    assert {"c2_deps", "c3_offline", "c4_pcheck"}.issubset(failed_ids)
+    assert {"c2_deps", "c3_offline", "c4_pcheck", "c8_container_form"}.issubset(failed_ids)
 
     # 管理员正式导入 native_app_tgz，自动生成随包数字员工目录项并随父应用联动 ACL 与下架清理
     tc.cookies.set("dsh-platform-session", v3_app["admin_cookie"])
@@ -631,3 +632,140 @@ def test_v3_native_bundle_preset_extraction_cordis_dev_and_preflight_7_checks(v3
     r_del = tc.delete("/api/admin/catalog/dsh-web-audit-workbench")
     assert r_del.status_code == 200
     assert main_mod.catalog_store.get_item(child_key) is None
+
+
+def test_workshop_http_to_mcp_bridge_skill_zip_export_and_kb_space_binding(v3_app, monkeypatch):
+    """验证个人工坊 cURL/OpenAPI 转托管 MCP 桥接、属主隔离 ACL、技能 .zip 导出及数字员工绑定知识空间。"""
+    import httpx
+    import app.open_gateway as open_gw
+
+    tc: TestClient = v3_app["client"]
+
+    # 管理员放行测试业务域名白名单
+    tc.cookies.set("dsh-platform-session", v3_app["admin_cookie"])
+    assert (
+        tc.post(
+            "/api/admin/egress-whitelist",
+            json={"target": "oa-api.cq.sgcc.com.cn", "port": 80, "rule_type": "allow"},
+        ).status_code
+        == 200
+    )
+
+    # 员工 alice 在工坊粘贴 cURL 一键解析为 HTTP 转 MCP 草稿并保存
+    tc.cookies.set("dsh-platform-session", v3_app["alice_cookie"])
+    r_imp = tc.post(
+        "/api/workshop/mcps/import-spec",
+        json={
+            "raw_text": 'curl -X GET "http://oa-api.cq.sgcc.com.cn/v1/rooms?floor=3" -H "Authorization: Bearer secret-oa-tok"',
+        },
+    )
+    assert r_imp.status_code == 200, r_imp.text
+    imp_data = r_imp.json()
+    assert imp_data["mode"] == "http_compile"
+    assert imp_data["base_url"] == "http://oa-api.cq.sgcc.com.cn"
+    assert len(imp_data["endpoints"]) == 1
+
+    r_save_mcp = tc.post(
+        "/api/workshop/mcps",
+        json={
+            "title": "会议室空闲查询连接器",
+            "description": "查询信通大楼会议室占用状态",
+            "mode": "http_compile",
+            "base_url": imp_data["base_url"],
+            "endpoints": imp_data["endpoints"],
+            "upstream_headers": imp_data["headers"],
+        },
+    )
+    assert r_save_mcp.status_code == 200, r_save_mcp.text
+    saved_mcp = r_save_mcp.json()["item"]
+    mcp_id = saved_mcp["id"]
+    assert f"/api/workshop/mcp-bridge/{mcp_id}/mcp" in saved_mcp["spec"]["url"]
+    assert saved_mcp["spec"]["upstream_headers"]["Authorization"] == "******"
+
+    # 校验托管 MCP 桥接 tools/list 与 tools/call
+    r_list = tc.post(
+        f"/api/workshop/mcp-bridge/{mcp_id}/mcp",
+        json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+    )
+    assert r_list.status_code == 200
+    tools = r_list.json()["result"]["tools"]
+    assert len(tools) == 1
+    tool_name = tools[0]["name"]
+
+    captured_req = {}
+
+    class FakeOaTransport(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            captured_req["url"] = str(request.url)
+            captured_req["auth"] = request.headers.get("authorization")
+            return httpx.Response(200, json={"rooms": ["301会议室", "305会议室"]})
+
+    fake_client = httpx.AsyncClient(transport=FakeOaTransport())
+    monkeypatch.setattr(open_gw, "get_shared_async_client", lambda: fake_client)
+
+    r_call = tc.post(
+        f"/api/workshop/mcp-bridge/{mcp_id}/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {"name": tool_name, "arguments": {"floor": "5"}},
+        },
+    )
+    assert r_call.status_code == 200
+    assert r_call.json()["result"]["isError"] is False
+    assert "301会议室" in r_call.json()["result"]["content"][0]["text"]
+    assert "floor=5" in captured_req["url"]
+    assert captured_req["auth"] == "Bearer secret-oa-tok"
+
+    # 其他未获授权员工（bob）越权调用 alice 未公开的工坊连接器 -> 403
+    tc.cookies.set("dsh-platform-session", v3_app["bob_cookie"])
+    r_bob_forbid = tc.post(
+        f"/api/workshop/mcp-bridge/{mcp_id}/mcp",
+        json={"jsonrpc": "2.0", "id": 3, "method": "tools/list"},
+    )
+    assert r_bob_forbid.status_code == 403
+
+    # alice 保存带 Python 脚本的自建技能并一键导出标准 .zip 包
+    tc.cookies.set("dsh-platform-session", v3_app["alice_cookie"])
+    import base64
+    import io
+    import zipfile
+
+    r_sk = tc.post(
+        "/api/workshop/skills",
+        json={
+            "title": "月度台账自动核验技能",
+            "description": "核对台账差异",
+            "skill_md": "# 台账核验步骤\n\n运行 `scripts/check.py`。",
+            "files": [
+                {
+                    "path": "scripts/check.py",
+                    "content_b64": base64.b64encode(b"print('ok')\n").decode("ascii"),
+                }
+            ],
+        },
+    )
+    assert r_sk.status_code == 200
+    sk_id = r_sk.json()["item"]["id"]
+    r_zip = tc.get(f"/api/workshop/skills/{sk_id}/export")
+    assert r_zip.status_code == 200
+    assert r_zip.headers["content-type"] == "application/zip"
+    with zipfile.ZipFile(io.BytesIO(r_zip.content), "r") as zf:
+        znames = zf.namelist()
+        assert any(n.endswith("/SKILL.md") for n in znames)
+        assert any(n.endswith("/scripts/check.py") for n in znames)
+
+    # alice 保存绑定了专属知识空间 kb_space_ids 的数字员工
+    r_pr = tc.post(
+        "/api/workshop/presets",
+        json={
+            "title": "安规制度问答专员",
+            "description": "定向检索安规知识空间",
+            "systemPrompt": "严格依据绑定知识空间回答。",
+            "kb_space_ids": ["demo-safety-2026", "dept-private-01"],
+        },
+    )
+    assert r_pr.status_code == 200
+    assert r_pr.json()["item"]["spec"]["kb_space_ids"] == ["demo-safety-2026", "dept-private-01"]
+

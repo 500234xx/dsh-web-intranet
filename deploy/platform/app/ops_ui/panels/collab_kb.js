@@ -2,36 +2,68 @@ import { api, esc, helpTip, toast } from '../core.js';
 
 /**
  * /ops → 服务与模型 → 协同与知识检索（子页签）
- * - 全部参数落库 platform_config 即时生效，零硬编码；
- * - 严禁裸多行文本框，使用结构化表格与 ? 帮助气泡。
+ * - 双层多令牌机制：平台配置 1..N 个公共知识底座 Bearer Token（+ 可选演示模拟制度库），员工在资料库自助绑定个人/部门专属 Token；
+ * - 个人与共享草稿 100% 留存小信本地（L0/L1/L2 三层索引），不再向知识底座外推个人草稿切片；
+ * - 全部参数落库 platform_config 即时生效，结构化可编辑表 + ? 帮助气泡，零裸多行文本框。
  */
 export async function renderCollabKbSection(hostEl, { tiers = [] } = {}) {
   if (!hostEl) return;
-  hostEl.innerHTML = '<div class="q-subtle" style="padding:18px 0;">正在加载协同文档与知识检索配置…</div>';
+  hostEl.innerHTML = '<div class="q-subtle" style="padding:18px 0;">正在加载协同文档与多令牌知识检索配置…</div>';
 
   let settings = null;
   let indexStatus = null;
-  let remoteSpaces = [];
-  let remoteRags = [];
-  let directoryUsers = [];
+
+  const ensurePublicTokensArray = (s) => {
+    if (!s) return [];
+    if (Array.isArray(s.kb_public_tokens) && s.kb_public_tokens.length) {
+      return s.kb_public_tokens.map((t, idx) => ({
+        id: String(t.id || `pub-${idx + 1}`),
+        name: String(t.name || `公共令牌 ${idx + 1}`),
+        token: String(t.token || ''),
+        token_preview: String(t.token_preview || ''),
+        has_token: Boolean(t.has_token || (t.token && t.token !== '')),
+        enabled: t.enabled !== false,
+      }));
+    }
+    if (s.kb_has_token || s.kb_bearer_token) {
+      return [
+        {
+          id: 'pub-default',
+          name: '默认公共令牌',
+          token: String(s.kb_bearer_token || '******'),
+          token_preview: '',
+          has_token: true,
+          enabled: true,
+        },
+      ];
+    }
+    return [];
+  };
 
   const loadData = async () => {
-    const [cfgRes, idxRes, dirRes] = await Promise.all([
+    const [cfgRes, idxRes] = await Promise.all([
       api('/admin/collab-kb/settings', { noCache: true }),
       api('/admin/collab-kb/index-status', { noCache: true }),
-      api('/idp/directory', { noCache: true }).catch(() => ({ ok: false, data: {} })),
     ]);
-    settings = cfgRes.data?.settings || {};
+    const rawSettings = cfgRes.data?.settings || {};
+    rawSettings.kb_public_tokens = ensurePublicTokensArray(rawSettings);
+    settings = rawSettings;
     indexStatus = idxRes.data || {};
-    directoryUsers = Array.isArray(dirRes.data?.users) ? dirRes.data.users.filter((u) => u.enabled !== false) : [];
   };
 
   const paint = () => {
     if (!hostEl.isConnected) return;
     const s = settings || {};
     const counts = indexStatus?.counts || {};
-    const pubSpaces = Array.isArray(s.kb_public_spaces) ? s.kb_public_spaces : [];
-    const tierOpts = (Array.isArray(tiers) && tiers.length ? tiers : [{ id: 'dsh-fast', name: '极速模型' }, { id: 'dsh-default', name: '思考模型' }])
+    const pubTokens = Array.isArray(s.kb_public_tokens) ? s.kb_public_tokens : [];
+    const tierOpts = (
+      Array.isArray(tiers) && tiers.length
+        ? tiers
+        : [
+            { id: 'dsh-fast', name: '极速模型' },
+            { id: 'dsh-default', name: '思考模型' },
+          ]
+    )
       .map(
         (t) =>
           `<option value="${esc(t.id)}" ${t.id === (s.index_llm_tier || 'dsh-fast') ? 'selected' : ''}>${esc(t.name || t.id)} (${esc(t.id)})</option>`,
@@ -40,12 +72,12 @@ export async function renderCollabKbSection(hostEl, { tiers = [] } = {}) {
 
     hostEl.innerHTML = `
       <div style="display:flex;flex-direction:column;gap:16px;margin-top:14px;" data-testid="ops-collab-kb-panel">
-        <!-- 卡片 1：公司级知识服务底座（sgcc-bdc v1.7.3）连接与精排 -->
+        <!-- 卡片 1：公司级知识服务底座（sgcc-bdc v1.7.3）连接与双层多令牌策略 -->
         <section class="q-card" style="padding:16px 18px;">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
             <div style="display:flex;align-items:center;gap:8px;">
               <h3 style="margin:0;font-size:15px;">公司级知识服务底座（sgcc-bdc v1.7.3）与协同引擎</h3>
-              ${helpTip('统一采用单一永久 Authorization: Bearer Token，支持批量写切片（2.4.5）、非空保护删切片（2.4.7）、ReRank 混合召回（2.1.5，强制关闭文档详情）与公共知识空间直连（2.3.1 / 2.1.6）。未启用时自动降级本地 PostgreSQL 全文检索。')}
+              ${helpTip('采用「平台公共多 Token + 员工个人多 Token」双层只读机制：此处配置的公共令牌自动探测全公司共享知识空间向全员开放；部门或项目受限空间由员工在「资料库 → 公司知识库」中绑定本人专属 Token 隔离访问。员工个人草稿 100% 留存小信本地，绝不外推。')}
             </div>
             <div style="display:flex;align-items:center;gap:8px;">
               <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="ckb-test-btn">一键连通性测试</button>
@@ -56,22 +88,18 @@ export async function renderCollabKbSection(hostEl, { tiers = [] } = {}) {
           <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;">
             <label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:500;">
               <input type="checkbox" id="ckb-enabled" ${s.kb_enabled ? 'checked' : ''} />
-              <span>启用公司知识服务底座向量检索与 ReRank</span>
+              <span>启用公司知识服务底座在线检索</span>
+            </label>
+            <label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:500;">
+              <input type="checkbox" id="ckb-mock-enabled" ${s.kb_mock_enabled ? 'checked' : ''} />
+              <span>启用内置演示电力制度库 ${helpTip('供无内网底座的测试或演示环境开箱体验 3 套典型电力通信、基建物资与公文规范制度库；正式内网投产关闭即可。')}</span>
             </label>
             <label style="display:flex;flex-direction:column;gap:4px;font-size:12.5px;">
-              <span>知识底座 Base URL ${helpTip('例如 http://<内网IP>:<端口>，系统自动拼接 /api/sgcc-bdc/service 与 /api/sgcc-bdc/doHttpService')}</span>
+              <span>知识底座 Base URL ${helpTip('例如 http://<内网IP>:<端口>，系统自动对接 /api/sgcc-bdc/service 与 /api/sgcc-bdc/doHttpService')}</span>
               <input class="q-input q-input--sm" id="ckb-base-url" value="${esc(s.kb_base_url || '')}" placeholder="http://10.x.x.x:8099" />
             </label>
             <label style="display:flex;flex-direction:column;gap:4px;font-size:12.5px;">
-              <span>永久 Bearer Token（脱敏存储）${helpTip('留空或保持 ****** 不覆盖已保存令牌')}</span>
-              <input type="password" class="q-input q-input--sm" id="ckb-token" value="${esc(s.kb_bearer_token || '')}" placeholder="${s.kb_has_token ? '已配置（留空保持不变）' : '输入永久 Bearer Token'}" autocomplete="new-password" />
-            </label>
-            <label style="display:flex;flex-direction:column;gap:4px;font-size:12.5px;">
-              <span>DSH 专用向量知识库 ID ${helpTip('供个人/共享资料库 L2 语义切片落库的 knowledge_base_id（2.4.5 / 2.4.7）')}</span>
-              <input class="q-input q-input--sm" id="ckb-kb-id" value="${esc(s.kb_knowledge_base_id || '')}" placeholder="sgcc_xxxxxxxxxxxx" />
-            </label>
-            <label style="display:flex;flex-direction:column;gap:4px;font-size:12.5px;">
-              <span>默认召回条数 (recall_num)</span>
+              <span>默认单空间召回条数 (recall_num)</span>
               <input type="number" min="1" max="50" class="q-input q-input--sm" id="ckb-recall-num" value="${esc(s.kb_recall_num ?? 10)}" />
             </label>
             <label style="display:flex;flex-direction:column;gap:4px;font-size:12.5px;">
@@ -86,114 +114,80 @@ export async function renderCollabKbSection(hostEl, { tiers = [] } = {}) {
           <div id="ckb-test-result" style="margin-top:10px;font-size:12.5px;"></div>
         </section>
 
-        <!-- 卡片 2：公司既有公共知识空间开放配置（结构化可编辑表） -->
+        <!-- 卡片 2：平台公共知识底座 Token 池（1..N 结构化可编辑表） -->
         <section class="q-card" style="padding:16px 18px;">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
             <div style="display:flex;align-items:center;gap:8px;">
-              <h3 style="margin:0;font-size:15px;">开放的公司公共知识空间</h3>
-              ${helpTip('从公司知识底座在线拉取既有知识空间（2.3.1）及可选 RAG 策略（2.3.8），勾选开放后员工可在对话 @引用资料库 中直接引用问答，无需搬迁原文件。')}
+              <h3 style="margin:0;font-size:15px;">平台公共知识底座 Token 池（全员共享）</h3>
+              ${helpTip('支持配置多个公共 Bearer Token（如：公司规章制度总库、电力安规公共库）。系统自动按各令牌探测在线知识空间并在问答时按归属令牌分组并发召回。非全员开放的部门专库无需在此配置，由员工在个人资料库绑定本人 Token 即可。')}
             </div>
             <div style="display:flex;align-items:center;gap:8px;">
-              <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="ckb-fetch-spaces-btn">拉取在线知识空间</button>
-              <button type="button" class="q-btn q-btn--ghost q-btn--sm" id="ckb-add-manual-space-btn">+ 手工登记空间</button>
+              <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="ckb-add-pub-token-btn">+ 新增公共 Token</button>
             </div>
           </div>
 
-          ${
-            remoteSpaces.length
-              ? `
-            <div style="margin-bottom:12px;padding:10px;border:1px solid var(--q-line);border-radius:8px;background:var(--q-surface-2);">
-              <div style="font-size:12.5px;font-weight:600;margin-bottom:6px;">在线知识空间（点击勾选加入开放列表）：</div>
-              <div style="display:flex;flex-wrap:wrap;gap:6px;">
-                ${remoteSpaces
-                  .map((sp) => {
-                    const exists = pubSpaces.some((x) => x.space_id === sp.space_id);
-                    return `<button type="button" class="q-btn q-btn--sm ${exists ? 'q-btn--primary' : 'q-btn--secondary'}" data-toggle-remote-space="${esc(sp.space_id)}">${exists ? '已加入 · ' : '+ '}${esc(sp.name)} (${esc(sp.doc_num || 0)}篇)</button>`;
-                  })
-                  .join('')}
-              </div>
-            </div>
-          `
-              : ''
-          }
-
           <div class="q-table-wrap">
-            <table class="q-table q-table--compact">
+            <table class="q-table q-table--compact" data-testid="ops-kb-public-tokens-table">
               <thead>
                 <tr>
-                  <th>空间名称</th>
-                  <th style="width:180px;">空间 ID</th>
-                  <th style="width:180px;">RAG 策略 ID（可选）</th>
-                  <th style="width:130px;">可见范围</th>
-                  <th>授权人员（指定范围时生效）</th>
-                  <th style="width:72px;">操作</th>
+                  <th style="width:220px;">备注名称</th>
+                  <th>Bearer Token（脱敏保护）</th>
+                  <th style="width:110px;">启用状态</th>
+                  <th style="width:150px;">操作</th>
                 </tr>
               </thead>
               <tbody>
                 ${
-                  pubSpaces.length
-                    ? pubSpaces
+                  pubTokens.length
+                    ? pubTokens
                         .map(
-                          (sp, idx) => `
-                      <tr class="q-row" data-pub-idx="${idx}">
-                        <td><input class="q-input q-input--sm" data-ps-field="name" value="${esc(sp.name)}" /></td>
-                        <td><input class="q-input q-input--sm" data-ps-field="space_id" value="${esc(sp.space_id)}" /></td>
+                          (tok, idx) => `
+                      <tr class="q-row" data-ptok-idx="${idx}">
                         <td>
-                          ${
-                            remoteRags.length
-                              ? `<select class="q-input q-input--sm" data-ps-field="rag_id">
-                                   <option value="">直连 chunksQuery (2.1.5)</option>
-                                   ${remoteRags.map((rg) => `<option value="${esc(rg.rag_id)}" ${rg.rag_id === (sp.rag_id || '') ? 'selected' : ''}>${esc(rg.name)}</option>`).join('')}
-                                 </select>`
-                              : `<input class="q-input q-input--sm" data-ps-field="rag_id" value="${esc(sp.rag_id || '')}" placeholder="留空直连 2.1.5" />`
-                          }
+                          <input class="q-input q-input--sm" data-ptok-field="name" value="${esc(tok.name || '')}" placeholder="如：公司公共规章库" />
                         </td>
                         <td>
-                          <select class="q-input q-input--sm" data-ps-field="access_mode">
-                            <option value="all" ${sp.access_mode !== 'assigned' ? 'selected' : ''}>全员可见</option>
-                            <option value="assigned" ${sp.access_mode === 'assigned' ? 'selected' : ''}>指定人员</option>
-                          </select>
+                          <div style="display:flex;align-items:center;gap:8px;">
+                            <input
+                              type="password"
+                              class="q-input q-input--sm"
+                              data-ptok-field="token"
+                              value="${esc(tok.token || '')}"
+                              placeholder="${tok.has_token ? `已保存（${esc(tok.token_preview || '******')}，留空不覆盖）` : '粘贴永久 Bearer Token'}"
+                              autocomplete="new-password"
+                            />
+                            ${tok.token_preview ? `<span class="q-tag">${esc(tok.token_preview)}</span>` : ''}
+                          </div>
                         </td>
                         <td>
-                          ${
-                            sp.access_mode === 'assigned'
-                              ? `<div style="display:flex;flex-wrap:wrap;gap:4px;align-items:center;">
-                                   ${(sp.allowed_users || [])
-                                     .map(
-                                       (u) =>
-                                         `<span class="q-tag" style="display:inline-flex;align-items:center;gap:4px;">${esc(u)} <button type="button" style="border:0;background:none;cursor:pointer;padding:0;" data-rm-ps-user="${idx}:${esc(u)}">×</button></span>`,
-                                     )
-                                     .join('')}
-                                   <select class="q-input q-input--sm" style="width:130px;" data-add-ps-user="${idx}">
-                                     <option value="">+ 添加成员</option>
-                                     ${directoryUsers
-                                       .filter((u) => !(sp.allowed_users || []).includes(u.username))
-                                       .slice(0, 80)
-                                       .map((u) => `<option value="${esc(u.username)}">${esc(u.real_name || u.username)} (${esc(u.username)})</option>`)
-                                       .join('')}
-                                   </select>
-                                 </div>`
-                              : '<span class="q-subtle">全员自动可见</span>'
-                          }
+                          <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;cursor:pointer;">
+                            <input type="checkbox" data-ptok-field="enabled" ${tok.enabled !== false ? 'checked' : ''} />
+                            <span>${tok.enabled !== false ? '已启用' : '已停用'}</span>
+                          </label>
                         </td>
-                        <td><button type="button" class="q-btn q-btn--danger q-btn--sm" data-del-ps="${idx}">移除</button></td>
+                        <td>
+                          <div style="display:flex;align-items:center;gap:6px;">
+                            <button type="button" class="q-btn q-btn--secondary q-btn--sm" data-test-ptok="${idx}">测试</button>
+                            <button type="button" class="q-btn q-btn--danger q-btn--sm" data-del-ptok="${idx}">移除</button>
+                          </div>
+                        </td>
                       </tr>
                     `,
                         )
                         .join('')
-                    : '<tr><td colspan="6" class="q-subtle" style="text-align:center;padding:16px;">暂未开放公司公共知识空间，可点击右上角「拉取在线知识空间」勾选添加。</td></tr>'
+                    : '<tr><td colspan="4" class="q-subtle" style="text-align:center;padding:16px;">暂未配置平台公共知识令牌，点击右上角「+ 新增公共 Token」添加，或勾选上方「内置演示电力制度库」体验。</td></tr>'
                 }
               </tbody>
             </table>
           </div>
         </section>
 
-        <!-- 卡片 3：资料库三层索引与夜间空闲调度 -->
+        <!-- 卡片 3：个人与共享资料库本地三层索引（L0/L1/L2）与夜间低峰调度 -->
         <section class="q-card" style="padding:16px 18px;">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
             <div style="display:flex;align-items:center;gap:8px;">
-              <h3 style="margin:0;font-size:15px;">资料库三层索引（L0/L1/L2）与夜间低峰调度</h3>
-              ${helpTip('白天上传/改稿 0 大模型耗时秒级进入结构就绪（可搜索、可按章节精读）；夜间低峰时段自动按 content_hash 增量生成 L1 文档摘要与 L0 文件夹导览，失败严格标红不写假摘要。')}
+              <h3 style="margin:0;font-size:15px;">本地资料库三层索引（L0/L1/L2）与夜间低峰调度</h3>
+              ${helpTip('白天上传/改稿 0 大模型耗时秒级进入结构就绪（纯本地存储，不外推个人草稿）；夜间低峰时段自动按 content_hash 增量生成 L1 文档摘要与 L0 文件夹导览，失败严格标红不写假摘要。')}
             </div>
             <div style="display:flex;align-items:center;gap:8px;">
               <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="ckb-refresh-idx-btn">刷新队列状态</button>
@@ -241,7 +235,8 @@ export async function renderCollabKbSection(hostEl, { tiers = [] } = {}) {
                 <tbody>
                   ${indexStatus.recent_failures
                     .map(
-                      (f) => `<tr><td>${esc(f.rel_path)}</td><td><code>${esc(f.space_id)}</code></td><td style="color:var(--q-danger);">${esc(f.error)}</td><td>${esc(f.updated_at)}</td></tr>`,
+                      (f) =>
+                        `<tr><td>${esc(f.rel_path)}</td><td><code>${esc(f.space_id)}</code></td><td style="color:var(--q-danger);">${esc(f.error)}</td><td>${esc(f.updated_at)}</td></tr>`,
                     )
                     .join('')}
                 </tbody>
@@ -254,14 +249,26 @@ export async function renderCollabKbSection(hostEl, { tiers = [] } = {}) {
       </div>
     `;
 
-    // 同步当前表单值至 settings 内存快照
     const syncFormToState = () => {
+      const nextTokens = (settings.kb_public_tokens || []).map((orig, idx) => {
+        const tr = hostEl.querySelector(`tr[data-ptok-idx="${idx}"]`);
+        if (!tr) return orig;
+        const nm = String(tr.querySelector('[data-ptok-field="name"]')?.value || '').trim();
+        const tk = String(tr.querySelector('[data-ptok-field="token"]')?.value || '').trim();
+        const en = Boolean(tr.querySelector('[data-ptok-field="enabled"]')?.checked);
+        return {
+          ...orig,
+          name: nm || `公共令牌 ${idx + 1}`,
+          token: tk || (orig.has_token ? '******' : ''),
+          enabled: en,
+        };
+      });
       settings = {
         ...settings,
         kb_enabled: Boolean(hostEl.querySelector('#ckb-enabled')?.checked),
+        kb_mock_enabled: Boolean(hostEl.querySelector('#ckb-mock-enabled')?.checked),
         kb_base_url: String(hostEl.querySelector('#ckb-base-url')?.value || '').trim(),
-        kb_bearer_token: String(hostEl.querySelector('#ckb-token')?.value || '').trim(),
-        kb_knowledge_base_id: String(hostEl.querySelector('#ckb-kb-id')?.value || '').trim(),
+        kb_public_tokens: nextTokens,
         kb_recall_num: Number(hostEl.querySelector('#ckb-recall-num')?.value || 10),
         kb_rerank_score: Number(hostEl.querySelector('#ckb-rerank-score')?.value || 0.35),
         univer_collab_url: String(hostEl.querySelector('#ckb-collab-url')?.value || '').trim(),
@@ -272,134 +279,107 @@ export async function renderCollabKbSection(hostEl, { tiers = [] } = {}) {
       };
     };
 
-    hostEl.querySelectorAll('tr[data-pub-idx]').forEach((tr) => {
-      const idx = Number(tr.getAttribute('data-pub-idx'));
-      tr.querySelectorAll('[data-ps-field]').forEach((el) => {
-        el.onchange = () => {
-          syncFormToState();
-          const field = el.getAttribute('data-ps-field');
-          if (!settings.kb_public_spaces[idx]) return;
-          settings.kb_public_spaces[idx][field] = el.value;
-          if (field === 'access_mode') paint();
-        };
-      });
-    });
-
-    hostEl.querySelectorAll('[data-del-ps]').forEach((btn) => {
-      btn.onclick = () => {
-        syncFormToState();
-        const idx = Number(btn.getAttribute('data-del-ps'));
-        settings.kb_public_spaces.splice(idx, 1);
-        paint();
-      };
-    });
-
-    hostEl.querySelectorAll('[data-add-ps-user]').forEach((sel) => {
-      sel.onchange = () => {
-        if (!sel.value) return;
-        syncFormToState();
-        const idx = Number(sel.getAttribute('data-add-ps-user'));
-        const row = settings.kb_public_spaces[idx];
-        if (row) {
-          row.allowed_users = Array.from(new Set([...(row.allowed_users || []), sel.value]));
-          paint();
-        }
-      };
-    });
-
-    hostEl.querySelectorAll('[data-rm-ps-user]').forEach((btn) => {
-      btn.onclick = () => {
-        syncFormToState();
-        const [idxStr, uname] = String(btn.getAttribute('data-rm-ps-user') || '').split(':');
-        const row = settings.kb_public_spaces[Number(idxStr)];
-        if (row) {
-          row.allowed_users = (row.allowed_users || []).filter((u) => u !== uname);
-          paint();
-        }
-      };
-    });
-
-    hostEl.querySelectorAll('[data-toggle-remote-space]').forEach((btn) => {
-      btn.onclick = () => {
-        syncFormToState();
-        const sid = btn.getAttribute('data-toggle-remote-space');
-        const existsIdx = settings.kb_public_spaces.findIndex((x) => x.space_id === sid);
-        if (existsIdx >= 0) {
-          settings.kb_public_spaces.splice(existsIdx, 1);
-        } else {
-          const found = remoteSpaces.find((x) => x.space_id === sid);
-          if (found) {
-            settings.kb_public_spaces.push({
-              space_id: found.space_id,
-              name: found.name,
-              rag_id: '',
-              synopsis: found.synopsis || '',
-              doc_num: found.doc_num || '',
-              access_mode: 'all',
-              allowed_users: [],
-            });
-          }
-        }
-        paint();
-      };
-    });
-
-    hostEl.querySelector('#ckb-add-manual-space-btn')?.addEventListener('click', () => {
+    hostEl.querySelector('#ckb-add-pub-token-btn')?.addEventListener('click', () => {
       syncFormToState();
-      settings.kb_public_spaces = [
-        ...(settings.kb_public_spaces || []),
-        { space_id: '', name: '新建公共知识空间', rag_id: '', access_mode: 'all', allowed_users: [] },
+      const seq = (settings.kb_public_tokens?.length || 0) + 1;
+      settings.kb_public_tokens = [
+        ...(settings.kb_public_tokens || []),
+        {
+          id: `pub-${Date.now().toString(36)}-${seq}`,
+          name: seq === 1 ? '公司公共规章库' : `公共令牌 ${seq}`,
+          token: '',
+          token_preview: '',
+          has_token: false,
+          enabled: true,
+        },
       ];
       paint();
     });
 
-    hostEl.querySelector('#ckb-save-btn')?.addEventListener('click', async () => {
-      syncFormToState();
-      const r = await api('/admin/collab-kb/settings', { method: 'PUT', body: settings });
-      if (!r.ok) {
-        toast(r.error || '保存配置失败', 'danger');
-        return;
-      }
-      settings = r.data?.settings || settings;
-      toast('协同与知识检索策略已即时生效');
-      paint();
+    hostEl.querySelectorAll('[data-del-ptok]').forEach((btn) => {
+      btn.onclick = () => {
+        syncFormToState();
+        const idx = Number(btn.getAttribute('data-del-ptok'));
+        settings.kb_public_tokens.splice(idx, 1);
+        paint();
+      };
     });
 
-    hostEl.querySelector('#ckb-test-btn')?.addEventListener('click', async () => {
+    const runTestToken = async (tokRow = null) => {
       syncFormToState();
       const outEl = hostEl.querySelector('#ckb-test-result');
-      if (outEl) outEl.textContent = '正在探测公司知识服务底座…';
+      if (outEl) {
+        outEl.style.color = 'var(--q-text-2)';
+        outEl.textContent = tokRow ? `正在测试「${tokRow.name}」连通性…` : '正在探测公司知识服务底座…';
+      }
       const r = await api('/admin/collab-kb/test', {
         method: 'POST',
         body: {
           kb_base_url: settings.kb_base_url,
-          kb_bearer_token: settings.kb_bearer_token,
-          kb_knowledge_base_id: settings.kb_knowledge_base_id,
+          kb_mock_enabled: settings.kb_mock_enabled,
+          token_id: tokRow?.id || '',
+          token: tokRow?.token || '',
         },
       });
       const res = r.data || {};
       if (res.ok) {
-        remoteSpaces = Array.isArray(res.spaces) ? res.spaces : remoteSpaces;
-        remoteRags = Array.isArray(res.rags) ? res.rags : remoteRags;
         if (outEl) {
           outEl.style.color = 'var(--q-brand)';
-          outEl.textContent = `连通成功（${res.latency_ms} ms）：在线知识空间 ${res.space_count} 个，RAG 策略 ${res.rag_count} 个。`;
+          const spaceNames = (res.spaces || [])
+            .slice(0, 5)
+            .map((x) => x.name)
+            .filter(Boolean)
+            .join('、');
+          outEl.textContent = res.mock_only
+            ? `内置演示制度库已就绪（共 ${res.space_count} 个演示知识空间：${spaceNames}）。`
+            : `连通成功（${res.latency_ms} ms）：发现知识空间 ${res.space_count} 个${spaceNames ? `（${spaceNames}）` : ''}，RAG 策略 ${res.rag_count} 个。`;
         }
       } else if (outEl) {
         outEl.style.color = 'var(--q-danger)';
         outEl.textContent = `连通失败：${res.error || r.error || '未知错误'}`;
       }
+    };
+
+    hostEl.querySelectorAll('[data-test-ptok]').forEach((btn) => {
+      btn.onclick = () => {
+        syncFormToState();
+        const idx = Number(btn.getAttribute('data-test-ptok'));
+        const row = settings.kb_public_tokens[idx];
+        void runTestToken(row || null);
+      };
     });
 
-    hostEl.querySelector('#ckb-fetch-spaces-btn')?.addEventListener('click', async () => {
-      const r = await api('/admin/collab-kb/remote-spaces', { noCache: true });
+    hostEl.querySelector('#ckb-test-btn')?.addEventListener('click', () => {
+      void runTestToken(null);
+    });
+
+    hostEl.querySelector('#ckb-save-btn')?.addEventListener('click', async () => {
+      syncFormToState();
+      const r = await api('/admin/collab-kb/settings', {
+        method: 'PUT',
+        body: {
+          kb_enabled: settings.kb_enabled,
+          kb_mock_enabled: settings.kb_mock_enabled,
+          kb_base_url: settings.kb_base_url,
+          kb_public_tokens: settings.kb_public_tokens,
+          clear_kb_token: (settings.kb_public_tokens || []).length === 0,
+          kb_recall_num: settings.kb_recall_num,
+          kb_rerank_score: settings.kb_rerank_score,
+          univer_collab_url: settings.univer_collab_url,
+          index_night_enabled: settings.index_night_enabled,
+          index_night_window: settings.index_night_window,
+          index_llm_tier: settings.index_llm_tier,
+          index_max_concurrency: settings.index_max_concurrency,
+        },
+      });
       if (!r.ok) {
-        toast(r.error || '拉取在线知识空间失败（请先保存 Base URL 与 Token）', 'danger');
+        toast(r.error || '保存配置失败', 'danger');
         return;
       }
-      remoteSpaces = Array.isArray(r.data?.spaces) ? r.data.spaces : [];
-      remoteRags = Array.isArray(r.data?.rags) ? r.data.rags : [];
-      toast(`已拉取 ${remoteSpaces.length} 个在线知识空间`);
+      const next = r.data?.settings || settings;
+      next.kb_public_tokens = ensurePublicTokensArray(next);
+      settings = next;
+      toast('多令牌知识检索与协同策略已即时生效');
       paint();
     });
 
@@ -409,7 +389,7 @@ export async function renderCollabKbSection(hostEl, { tiers = [] } = {}) {
     });
 
     hostEl.querySelector('#ckb-scan-btn')?.addEventListener('click', async () => {
-      toast('正在执行全库增量索引扫描…');
+      toast('正在执行本地资料库全量增量索引扫描…');
       const r = await api('/admin/collab-kb/index-scan', { method: 'POST', body: { force: false } });
       if (!r.ok) {
         toast(r.error || '增量扫描失败', 'danger');

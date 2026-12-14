@@ -27,8 +27,12 @@ The platform SHALL exclude unpreviewable binary SQLite database files (`.db`, `.
 - **WHEN** a user opens the personal library, triggers workspace tidy, or syncs personal files while `.db` or `.sqlite3` files exist in the workspace or `待整理/`
 - **THEN** binary database files and DB-only `待整理/` folders are hidden from library listings, search, and index sync while the underlying files remain intact on disk
 
-### Requirement: Seven-Day Trash Isolation and Hard Storage Quotas
-The platform SHALL move deleted files and folders into hidden `.trash/` (excluded from agent directory trees and search indexes, with 7-day retention and one-click restore or purge) and SHALL enforce configurable per-user storage quotas returning HTTP `413` before writing uploads or recording chunks when exceeded.
+### Requirement: Seven-Day Trash Isolation, Universal Workspace Trash, and Hard Storage Quotas
+The platform SHALL route all user and agent file deletions across the library, `dsh-ppt` workbench, meeting minutes workbench, and `ctx.fs.deleteFile` workspace guard into `/home/dsh/工作空间/.trash/` (7-day retention, restore/purge, hidden from agent trees and search), and SHALL enforce storage quotas returning HTTP `413` before writing uploads or chunks when exceeded.
+
+#### Scenario: Deleting a PPT deck or agent-deleted workspace file enters seven-day trash
+- **WHEN** a user deletes a presentation in `演示文稿` or an agent invokes `deleteFile` on a non-hidden file under `/home/dsh/工作空间`
+- **THEN** the target moves into `/home/dsh/工作空间/.trash/` and appears in the library recycle bin for 7-day restore without invoking desktop OS trash
 
 #### Scenario: Upload or recording chunk exceeds storage quota
 - **WHEN** a user uploads a file or appends a meeting recording chunk that would exceed their remaining personal quota
@@ -73,23 +77,27 @@ The platform SHALL drive multi-user real-time collaborative editing of `.docx` a
 - **WHEN** 5 distinct authenticated users open the same `collabId` simultaneously and perform concurrent edits
 - **THEN** all 5 edits synchronize in real time with visible online presence and colored cursors, and exporting `.docx` preserves every editor's changes without a 3-user cap
 
-### Requirement: Lightweight In-Place Library Sharing and Collaborative Folders
-The `dsh-web-library` workbench SHALL keep a two-group sidebar (`我的资料` and `共享协同`), SHALL let owners share an office document or folder in place with user-level `editor`/`viewer` ACLs (with one-click department member expansion via `/api/idp/directory`), SHALL store shared folder files in platform-controlled storage without cross-user NFS mounts, and SHALL enforce immediate `403` revocation on unshare while keeping owner files intact.
+### Requirement: Three-Group Library Navigation, Multi-Token Company Knowledge Spaces, and Archive/Document Toolbox
+The `dsh-web-library` workbench SHALL render a three-group sidebar (`我的资料`, `共享协同`, `公司知识库` with employee personal multi-token binding and browse/citation), SHALL support in-place `editor`/`viewer` sharing with immediate `403` revocation, and SHALL expose `.zip/.rar/.7z` archive preview/extraction plus a full-format offline `文档工具箱` (Word GB/T 9704 clean/merge/legacy upgrade, PDF/OFD watermark/merge/split/convert/table-extract/OCR).
 
 #### Scenario: Owner shares a folder with edit access and later revokes a member
 - **WHEN** user A shares a folder with user B as `editor`, user B uploads a file and edits a `.docx`, and user A subsequently removes user B from the share ACL
 - **THEN** user B's uploaded file and edits remain safely persisted for user A while user B immediately receives `403` on subsequent read/write requests to that share
 
-### Requirement: Three-Tier Library Index (L0/L1/L2) with Daytime Structural Readiness and Nighttime Summarization
-The platform SHALL maintain `library_folder_index` (L0), `library_doc_index` (L1), and section-aware `library_doc_chunks` (L2 with `section_id`, `section_path`, `start_char`, `end_char`) for personal and shared spaces, reaching `structural_ready` immediately on sync, running configurable nighttime `APScheduler` summarization (divide-and-conquer, Fail-Loud), and exposing `POST /api/library/index/trigger`.
+#### Scenario: Employee binds a personal knowledge token and runs document or archive tools
+- **WHEN** an employee adds a personal Bearer token under `公司知识库` or selects a library file to extract `.zip/.rar/.7z` or apply PDF watermark / Word GB/T 9704 formatting
+- **THEN** `公司知识库` merges public and `专属` token spaces for browsing and chat retrieval without exposing plaintext tokens, and processed outputs save directly into the library within quota
+
+### Requirement: Local-Only Three-Tier Library Index (L0/L1/L2) with Daytime Structural Readiness and Nighttime Summarization
+The platform SHALL keep personal and shared file chunks strictly local in `library_folder_index` (L0), `library_doc_index` (L1), and `library_doc_chunks` (L2) without pushing personal/shared drafts to external `sgcc-bdc`, reaching `structural_ready` immediately on sync, running nighttime `APScheduler` summarization (Fail-Loud), and exposing `POST /api/library/index/trigger`.
 
 #### Scenario: Uploading a structured document and triggering manual or nighttime indexing
 - **WHEN** a user syncs a Markdown or Office document with headings and tables and triggers indexing
-- **THEN** `library_doc_index` enters `structural_ready` immediately with section outline and L2 `section_path` chunks, and summarization populates L1 summary/keywords and refreshes L0 folder guidance without regenerating unchanged `content_hash` documents
+- **THEN** `library_doc_index` enters `structural_ready` immediately locally without outbound `batchUpdateChunks`, and summarization populates L1/L0 metadata incrementally by `content_hash`
 
-### Requirement: Upgraded Library MCP Tools and Public Knowledge Space Citation Picker
-The platform SHALL expose `library_browse_index`, `library_hybrid_search`, and `library_read_section` MCP tools alongside ACL-aware backward-compatible `library_search_chunks` and `library_read_document` covering personal, authorized shared, and enabled public company knowledge spaces, and SHALL add a multi-select public knowledge space section to the `@引用资料库` picker.
+### Requirement: Upgraded Library MCP Tools and Multi-Token Knowledge Space Retrieval
+The platform SHALL expose `library_browse_index`, `library_hybrid_search`, and `library_read_section` alongside `library_search_chunks` and `library_read_document` across personal, shared, and multi-token company knowledge spaces (automatically searching user-visible public + personal spaces by default, grouping concurrent queries by owning token, and honoring preset `kb_space_ids`), plus `@引用资料库` multi-space selection.
 
-#### Scenario: Agent follows browse-search-read workflow across personal, shared, and public spaces
-- **WHEN** an agent invokes `library_browse_index`, `library_hybrid_search` (with optional `public_space_ids`), and `library_read_section`
-- **THEN** it receives L0/L1 maps, hybrid-ranked hits scoped strictly to live user ACLs plus authorized public spaces, and exact full-section content by `doc_id` and `section_id`
+#### Scenario: Agent queries hybrid search across personal files and multi-token knowledge spaces
+- **WHEN** an agent invokes `library_hybrid_search` during general chat or with explicit/preset-bound `public_space_ids`
+- **THEN** it retrieves local personal/shared hits plus token-routed `chunksQuery`/`ragRecall` hits across active public and personal tokens with document and page citations

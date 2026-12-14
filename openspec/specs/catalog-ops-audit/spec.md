@@ -6,12 +6,16 @@
 
 ## Requirements
 
-### Requirement: Orthogonal Three-Tab Toolbox and Zero Promotional Pinning
-The toolbox SHALL organize entry points into three audience-scoped tabs (`能力目录`, `我的工坊`, `开发者中心` with three sub-tabs), SHALL eliminate all promotional pinning/featured badges in favor of enabled-first listing, and SHALL allow true tombstone removal of all catalog items except the 3 core base components (`preset-standard`, `dsh-univer-office`, `skill-platform-help`).
+### Requirement: Orthogonal Three-Tab Toolbox, Enhanced Personal Workshop, and Container-Form Preflight
+The toolbox SHALL provide `能力目录`, `我的工坊`, and `开发者中心` with tombstone removal of non-core items; `我的工坊` SHALL support personal MCP creation from URL, `mcpServers` JSON, or `cURL`/OpenAPI HTTP compilation plus live `tools/call` testing, AI one-sentence Skill (`SKILL.md` + script) generation and `.zip` export, and preset `kb_space_ids` binding; and `preflight.py` SHALL enforce Web-container form checks against desktop OS trash/Finder/hidden output paths.
 
 #### Scenario: Administrator delists a non-core built-in catalog item
 - **WHEN** an administrator delists an optional built-in skill, connector, or plugin in `/ops → 能力目录`
 - **THEN** a tombstone is recorded so the item does not resurrect on restart and only returns if explicitly re-imported
+
+#### Scenario: User compiles an HTTP endpoint into a personal MCP tool and tests tools/call
+- **WHEN** a user pastes a `cURL` or OpenAPI spec in `我的工坊` to create a personal MCP connector and invokes `试跑工具`
+- **THEN** the platform compiles a hosted MCP endpoint with server-side masked headers and returns live `tools/call` output, while `preflight` flags any `.tgz` invoking desktop OS trash or Finder
 
 ### Requirement: Sixteen Orthogonal Offline Plugins and Six-Dimension Collision Gate
 The platform SHALL treat `deploy/plugins-manifest.json` as the single source of truth for its 16 pure-offline plugins (14 default-enabled + 2 on-demand mindmap plugins in toolbox: `@jeffreylong/dsh-mindmap`, `dsh-xmind-excel`), SHALL enforce `P-CHECK-1` through `P-CHECK-6`, and SHALL block bundles smuggling duplicate office engines (`superdoc`, `@onlyoffice/*`, `@fortune-sheet/*`, `luckysheet`).
@@ -52,9 +56,9 @@ The platform SHALL preserve audit event filtering, multi-term search, red-box ke
 - **WHEN** a `platform-admin` opens a user's workspace from `/ops → 操作审计` or `问题反馈` and a request targets a write, terminal, or controlled browser endpoint
 - **THEN** `front-proxy.cjs` rejects the request with HTTP `403`, preserves read-only trajectory viewing, and records an `admin_inspect_instance` audit event
 
-### Requirement: Dynamic Ops Configuration for Collaboration and Knowledge Retrieval
-The platform SHALL add a third sub-tab (`协同与知识检索`) under `/ops → 服务与模型` persisted in `platform_config` with immediate runtime effect, letting administrators configure SGCC KB base URL, masked Bearer token, DSH vector `knowledge_base_id`, connectivity test, enabled public company knowledge spaces (with per-user or department-expanded ACL), nighttime index window, LLM tier, concurrency, `rerank_score`, and manual incremental scan using structured tables and `?` help popovers.
+### Requirement: Dynamic Ops Configuration for Collaboration and Multi-Token Knowledge Retrieval
+The platform SHALL provide `协同与知识检索` under `/ops → 服务与模型` persisted in `platform_config` with immediate runtime effect, letting administrators manage 1..N structured public SGCC KB Bearer tokens (remark name, masked token, enabled toggle, connectivity test), optional built-in demo regulations mode, nighttime L0/L1/L2 index window, LLM tier, concurrency, `rerank_score`, and manual scan using structured tables and `?` help popovers without redundant per-user public space ACL tables.
 
-#### Scenario: Administrator configures SGCC KB and enables a public knowledge space
-- **WHEN** a `platform-admin` saves SGCC KB connection settings, tests connectivity, selects an online public space from `spacePage`, and triggers an incremental index scan in `/ops`
-- **THEN** settings persist masked in `platform_config`, authorized users see the public space in `@引用资料库` and `library_browse_index`, and audit logs record the change
+#### Scenario: Administrator configures multiple public KB tokens and tests connectivity
+- **WHEN** a `platform-admin` saves 1..N public SGCC KB tokens (or enables demo regulations mode), tests connectivity, and triggers an incremental local index scan in `/ops`
+- **THEN** tokens persist masked in `platform_config`, auto-discovered public spaces become immediately searchable alongside employee personal tokens, and audit logs record the change

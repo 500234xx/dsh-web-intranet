@@ -90,6 +90,7 @@ RESERVED_SERVICE_IDS = {
     "directory",
     "library",
     "collab",
+    "kb",
     "decision",
     "image",
     "embedding",
@@ -946,6 +947,52 @@ DOC_MCP_TOOLS: list[dict] = [
             "required": ["filename", "content_base64", "member"],
         },
     },
+    {
+        "name": "doc_pdf_watermark",
+        "description": "为 PDF / OFD / Office 文档批量加盖斜向半透明防泄密文字水印，输出标准 PDF（Base64）",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "filename": {"type": "string", "description": "源文件名"},
+                "content_base64": {"type": "string", "description": "源文件 Base64"},
+                "watermark_text": {"type": "string", "description": "水印文本（如 内部材料·严禁外传）"},
+                "opacity": {"type": "number", "description": "透明度 0.05~0.85（默认 0.22）"},
+                "angle": {"type": "number", "description": "倾斜角度（默认 32）"},
+            },
+            "required": ["filename", "content_base64", "watermark_text"],
+        },
+    },
+    {
+        "name": "doc_pdf_manipulate",
+        "description": "对 PDF / OFD / Word 执行多文档混排合并（merge）、按页提取拆分（split）、删除指定页（delete_pages）或旋转（rotate）",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "operation": {"type": "string", "enum": ["merge", "split", "delete_pages", "rotate"]},
+                "filename": {"type": "string"},
+                "content_base64": {"type": "string"},
+                "pages": {"type": "string", "description": "页码范围，如 1-3,5"},
+                "angle": {"type": "integer", "enum": [90, 180, 270]},
+                "files": {"type": "array", "items": {"type": "object"}},
+            },
+            "required": ["operation"],
+        },
+    },
+    {
+        "name": "doc_word_clean",
+        "description": "按国标 GB/T 9704 规范清洗 Word 公文版式与字号行距（gbt9704_clean），或将多份 Word/Markdown 合册并生成目录（merge_docx）",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "operation": {"type": "string", "enum": ["gbt9704_clean", "merge_docx"]},
+                "filename": {"type": "string"},
+                "content_base64": {"type": "string"},
+                "title": {"type": "string", "description": "多材料合册总标题"},
+                "files": {"type": "array", "items": {"type": "object"}},
+            },
+            "required": ["operation"],
+        },
+    },
 ]
 
 IDP_MCP_TOOLS: list[dict] = [
@@ -977,6 +1024,36 @@ LLM_MCP_TOOLS: list[dict] = [
         "name": "llm_list_models",
         "description": "查询平台逻辑模型路由池（默认 dsh-fast 极速模式 / dsh-default 思考模式及自定义逻辑档位）当前生效节点与接入端点",
         "inputSchema": {"type": "object", "properties": {}},
+    },
+]
+
+KB_MCP_TOOLS: list[dict] = [
+    {
+        "name": "kb_list_spaces",
+        "description": "查询当前调用方有权访问的公司公共知识空间与个人专属 Token 知识空间清单",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "refresh": {"type": "boolean", "description": "是否强制刷新在线空间缓存"},
+            },
+        },
+    },
+    {
+        "name": "kb_search",
+        "description": "跨公司公共知识空间与个人专属 Token 知识空间执行按令牌自动分组并发检索与 ReRank 精排",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "检索问题或条文关键词"},
+                "space_ids": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "可选限定检索的知识空间 ID 列表",
+                },
+                "top_k": {"type": "integer", "description": "返回最大条数（默认 10）"},
+            },
+            "required": ["query"],
+        },
     },
 ]
 
@@ -1309,6 +1386,19 @@ class OpenCapabilityRegistry:
                 "/api/open/v1/collab/docs/{collab_id}/save-to-library",
             ],
             "mcp_tools": [],
+        },
+        {
+            "id": "kb",
+            "title": "公司与专属多令牌知识服务底座网关",
+            "category_id": "doc",
+            "category": "公共文档与个人资料库",
+            "description": "基于平台公共多 Token 池与员工个人专属多 Token 池（支持外部应用透传 X-KB-Token），统一提供知识空间发现与分组并发 ReRank 检索接口。",
+            "mode": "native",
+            "rest_examples": [
+                "/api/open/v1/kb/spaces",
+                "/api/open/v1/kb/search",
+            ],
+            "mcp_tools": KB_MCP_TOOLS,
         },
         {
             "id": "idp",
@@ -3749,7 +3839,15 @@ def register_open_gateway_routes(
         return req_u, None
 
     async def _call_domain_mcp_tool(caller: dict, tool_name: str, args: dict) -> dict:
-        if tool_name in {"doc_convert", "doc_extract", "doc_archive_list", "doc_archive_extract"}:
+        if tool_name in {
+            "doc_convert",
+            "doc_extract",
+            "doc_archive_list",
+            "doc_archive_extract",
+            "doc_pdf_watermark",
+            "doc_pdf_manipulate",
+            "doc_word_clean",
+        }:
             defn = await asyncio.to_thread(registry.get_definition, "doc")
             assert defn is not None
             route_map = {
@@ -3757,6 +3855,9 @@ def register_open_gateway_routes(
                 "doc_extract": "/v1/extract",
                 "doc_archive_list": "/v1/archive/list",
                 "doc_archive_extract": "/v1/archive/extract",
+                "doc_pdf_watermark": "/v1/pdf/watermark",
+                "doc_pdf_manipulate": "/v1/pdf/manipulate",
+                "doc_word_clean": "/v1/word/clean",
             }
             payload = {**args, "response_mode": "json"}
             resp = await _forward_to_pool(
@@ -3810,6 +3911,40 @@ def register_open_gateway_routes(
             pub_info = _public_llm_models_payload(info, is_admin=is_adm_llm)
             _schedule_open_audit(caller, "llm", "mcp:llm_list_models")
             return {"content": [{"type": "text", "text": json.dumps(pub_info, ensure_ascii=False)}], "isError": False}
+
+        if tool_name in {"kb_list_spaces", "kb_search"}:
+            from app.kb_bridge import list_merged_kb_spaces_for_user, search_merged_kb_for_user
+
+            src = str(caller.get("source") or "")
+            target_u = ""
+            if src in ("browser", "instance") or args.get("username"):
+                resolved_u, u_err = _resolve_target_user_with_subjects(caller, args.get("username"))
+                if u_err is not None:
+                    return {"content": [{"type": "text", "text": u_err.body.decode("utf-8", errors="replace")}], "isError": True}
+                target_u = resolved_u
+            if tool_name == "kb_list_spaces":
+                sps = await asyncio.to_thread(
+                    list_merged_kb_spaces_for_user,
+                    engine,
+                    target_u,
+                    refresh=bool(args.get("refresh", False)),
+                )
+                _schedule_open_audit(caller, "kb", "mcp:kb_list_spaces", target_user=target_u)
+                return {"content": [{"type": "text", "text": json.dumps({"ok": True, "spaces": sps}, ensure_ascii=False)}], "isError": False}
+            q_kb = str(args.get("query") or "").strip()
+            if not q_kb:
+                return {"content": [{"type": "text", "text": json.dumps({"error": "query 不能为空"}, ensure_ascii=False)}], "isError": True}
+            sp_ids = args.get("space_ids") if isinstance(args.get("space_ids"), list) else None
+            hits_kb = await asyncio.to_thread(
+                search_merged_kb_for_user,
+                engine,
+                target_u,
+                q_kb,
+                space_ids=sp_ids,
+                top_k=int(args.get("top_k") or 10),
+            )
+            _schedule_open_audit(caller, "kb", "mcp:kb_search", target_user=target_u)
+            return {"content": [{"type": "text", "text": json.dumps({"ok": True, "query": q_kb, "hits": hits_kb}, ensure_ascii=False)}], "isError": False}
 
         if tool_name == "agent_chat":
             res = await _execute_agent_chat(None, args, caller)
@@ -4905,6 +5040,71 @@ def register_open_gateway_routes(
             )
             return _json_with_audit(res_obj, caller, "decision", "evaluate", status_code=code, ok=code < 400)
 
+        if sid == "kb":
+            from app.kb_bridge import list_merged_kb_spaces_for_user, search_merged_kb_for_user
+
+            ov_tok = str(request.headers.get("x-kb-token") or "").strip()
+            src = str(caller.get("source") or "")
+            if sub == "spaces" and request.method == "GET":
+                req_u = request.query_params.get("username")
+                target_u = ""
+                if src in ("browser", "instance") or req_u:
+                    resolved_u, u_err = _resolve_target_user_with_subjects(caller, req_u)
+                    if u_err is not None:
+                        return u_err
+                    target_u = resolved_u
+                refresh = str(request.query_params.get("refresh") or "").strip() in ("1", "true")
+                spaces = await asyncio.to_thread(
+                    list_merged_kb_spaces_for_user,
+                    engine,
+                    target_u,
+                    refresh=refresh,
+                    override_token=ov_tok,
+                )
+                return _json_with_audit(
+                    {"ok": True, "spaces": spaces},
+                    caller,
+                    "kb",
+                    "spaces",
+                    target_user=target_u,
+                )
+            if sub == "search" and request.method == "POST":
+                try:
+                    body = await request.json()
+                except Exception:
+                    return JSONResponse({"error": "请求体必须是合法 JSON"}, status_code=400)
+                if not isinstance(body, dict):
+                    return JSONResponse({"error": "请求体必须是 JSON 对象"}, status_code=400)
+                req_u = body.get("username") or request.query_params.get("username")
+                target_u = ""
+                if src in ("browser", "instance") or req_u:
+                    resolved_u, u_err = _resolve_target_user_with_subjects(caller, req_u)
+                    if u_err is not None:
+                        return u_err
+                    target_u = resolved_u
+                q_str = str(body.get("query") or "").strip()
+                if not q_str:
+                    return JSONResponse({"error": "请提供检索词 query"}, status_code=400)
+                sp_ids = body.get("space_ids") if isinstance(body.get("space_ids"), list) else None
+                top_k = max(1, min(30, int(body.get("top_k") or 10)))
+                hits = await asyncio.to_thread(
+                    search_merged_kb_for_user,
+                    engine,
+                    target_u,
+                    q_str,
+                    space_ids=sp_ids,
+                    top_k=top_k,
+                    override_token=ov_tok,
+                )
+                return _json_with_audit(
+                    {"ok": True, "query": q_str, "hits": hits},
+                    caller,
+                    "kb",
+                    "search",
+                    target_user=target_u,
+                )
+            return JSONResponse({"error": f"未知的 kb 接口路径：{sub}（支持 GET spaces / POST search）"}, status_code=404)
+
         if sid == "directory":
             if request.method != "GET" or sub not in ("presets", "skills"):
                 return JSONResponse({"error": f"未知的 directory 接口路径：{sub}（支持 GET presets / skills）"}, status_code=404)
@@ -5406,6 +5606,9 @@ def register_open_gateway_routes(
                 "extract": ("POST", "/v1/extract"),
                 "archive/list": ("POST", "/v1/archive/list"),
                 "archive/extract": ("POST", "/v1/archive/extract"),
+                "pdf/watermark": ("POST", "/v1/pdf/watermark"),
+                "pdf/manipulate": ("POST", "/v1/pdf/manipulate"),
+                "word/clean": ("POST", "/v1/word/clean"),
                 "healthz": ("GET", "/healthz"),
             }
             if sub not in doc_routes:

@@ -228,6 +228,14 @@ export function WorkshopEditorPage({
         ? editSpec.mcps
         : ['platform'],
   );
+  const [selectedKbSpaces, setSelectedKbSpaces] = useState(() =>
+    Array.isArray(savedDraft && savedDraft.selectedKbSpaces)
+      ? savedDraft.selectedKbSpaces
+      : Array.isArray(editSpec.kb_space_ids)
+        ? editSpec.kb_space_ids
+        : [],
+  );
+  const [availableKbSpaces, setAvailableKbSpaces] = useState([]);
   const [playwright, setPlaywright] = useState(() =>
     savedDraft && typeof savedDraft.playwright === 'boolean'
       ? savedDraft.playwright
@@ -254,8 +262,21 @@ export function WorkshopEditorPage({
   const [runResult, setRunResult] = useState(null);
   const [archiveB64, setArchiveB64] = useState('');
   const [archiveName, setArchiveName] = useState('');
+  const [mcpMode, setMcpMode] = useState(
+    () => (savedDraft && savedDraft.mcpMode) ?? (editSpec.mode || 'remote_mcp'),
+  );
   const [mcpUrl, setMcpUrl] = useState(
     () => (savedDraft && savedDraft.mcpUrl) ?? (editSpec.url || ''),
+  );
+  const [mcpBaseUrl, setMcpBaseUrl] = useState(
+    () => (savedDraft && savedDraft.mcpBaseUrl) ?? (editSpec.base_url || ''),
+  );
+  const [mcpEndpoints, setMcpEndpoints] = useState(() =>
+    Array.isArray(savedDraft && savedDraft.mcpEndpoints)
+      ? savedDraft.mcpEndpoints
+      : Array.isArray(editSpec.endpoints)
+        ? editSpec.endpoints
+        : [],
   );
   const [mcpHeaders, setMcpHeaders] = useState(() => {
     if (Array.isArray(savedDraft && savedDraft.mcpHeaders) && savedDraft.mcpHeaders.length > 0) {
@@ -266,7 +287,9 @@ export function WorkshopEditorPage({
         hasStoredSecret: Boolean(h && h.hasStoredSecret),
       }));
     }
-    const raw = editSpec && editSpec.headers && typeof editSpec.headers === 'object' ? editSpec.headers : {};
+    const rawHdrSource =
+      (editSpec && editSpec.mode === 'http_compile' ? editSpec.upstream_headers : editSpec?.headers) || {};
+    const raw = typeof rawHdrSource === 'object' ? rawHdrSource : {};
     return Object.entries(raw).map(([k, v], idx) => ({
       id: `hdr-${idx}-${k}`,
       key: String(k),
@@ -279,6 +302,8 @@ export function WorkshopEditorPage({
   const [aiDrafting, setAiDrafting] = useState(false);
 
   const [testingMcp, setTestingMcp] = useState(false);
+  const [callingMcpTool, setCallingMcpTool] = useState(false);
+  const [importingMcpSpec, setImportingMcpSpec] = useState(false);
   const [mcpTestResult, setMcpTestResult] = useState(null);
 
   const [dirty, setDirty] = useState(Boolean(savedDraft || isCloneSeed));
@@ -292,6 +317,31 @@ export function WorkshopEditorPage({
   const [publishing, setPublishing] = useState(false);
 
   useDirtyGuard(dirty);
+
+  useEffect(() => {
+    if (category !== 'preset') return undefined;
+    let cancelled = false;
+    platformFetch(PBASE, '/api/library/kb/spaces')
+      .then((res) => {
+        if (cancelled) return;
+        const spaces = Array.isArray(res?.spaces) ? res.spaces : [];
+        setAvailableKbSpaces(spaces);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [category]);
+
+  const kbSpaceOptions = useMemo(
+    () =>
+      availableKbSpaces.map((sp) => ({
+        value: String(sp.space_id),
+        label: String(sp.name || sp.space_id),
+        sub: sp.source === 'personal' ? '个人专属令牌空间' : '公司公共知识库',
+      })),
+    [availableKbSpaces],
+  );
 
   const persistDraftSnapshot = useCallback(() => {
     if (getInspectContext().active || typeof localStorage === 'undefined') return;
@@ -322,11 +372,15 @@ export function WorkshopEditorPage({
           starterPrompts,
           selectedSkills,
           selectedMcps,
+          selectedKbSpaces,
           playwright,
           ptcEnabled,
           skillMd,
           skillFiles,
+          mcpMode,
           mcpUrl,
+          mcpBaseUrl,
+          mcpEndpoints,
           mcpHeaders: draftHeaders,
           updatedAt: new Date().toISOString(),
         }),
@@ -345,11 +399,15 @@ export function WorkshopEditorPage({
     starterPrompts,
     selectedSkills,
     selectedMcps,
+    selectedKbSpaces,
     playwright,
     ptcEnabled,
     skillMd,
     skillFiles,
+    mcpMode,
     mcpUrl,
+    mcpBaseUrl,
+    mcpEndpoints,
     mcpHeaders,
   ]);
 
@@ -459,12 +517,33 @@ export function WorkshopEditorPage({
     if (e && e.preventDefault) e.preventDefault();
     const idea = aiIdea.trim();
     if (!idea) {
-      setErrText('请先输入一句话办公需求描述，例如：帮我做一个每周核对机房巡检表并生成隐患通报的助手');
+      setErrText(
+        category === 'skill'
+          ? '请先输入一句话技能需求描述，例如：读取工作空间两张 Excel 台账对比差异并输出异常明细表'
+          : '请先输入一句话办公需求描述，例如：帮我做一个每周核对机房巡检表并生成隐患通报的助手',
+      );
       return;
     }
     setErrText('');
     setAiDrafting(true);
     try {
+      if (category === 'skill') {
+        const res = await platformFetch(PBASE, '/api/workshop/ai-draft-skill', {
+          method: 'POST',
+          body: { idea },
+        });
+        const d = (res && res.draft) || res || {};
+        if (d.title) setTitle(d.title);
+        if (d.description) setDesc(d.description);
+        if (d.skill_md) setSkillMd(d.skill_md);
+        if (Array.isArray(d.files) && d.files.length > 0) {
+          setSkillFiles(d.files);
+        }
+        setActiveFileTab('SKILL.md');
+        setDirty(true);
+        if (toast) toast('已智能生成标准 SKILL.md 与配套脚本，可在下方沙箱试运行或点击「保存」立即启用');
+        return;
+      }
       const res = await platformFetch(PBASE, '/api/workshop/ai-draft', {
         method: 'POST',
         body: { idea },
@@ -557,14 +636,17 @@ export function WorkshopEditorPage({
     }
   };
 
-  const handleTestConnector = async () => {
+  const runConnectorProbe = async (callToolPayload = null) => {
     const cleanUrl = mcpUrl.trim();
     if (!cleanUrl) {
-      setMcpTestResult({ ok: false, message: '请先填写服务接口地址' });
+      setMcpTestResult({ ok: false, message: '请先填写或保存生成服务连接地址' });
       return;
     }
-    setTestingMcp(true);
-    setMcpTestResult(null);
+    if (callToolPayload) setCallingMcpTool(true);
+    else {
+      setTestingMcp(true);
+      setMcpTestResult(null);
+    }
     try {
       const resp = await fetch(instanceApiUrl('api/dsh-web-market/test-connector'), {
         method: 'POST',
@@ -573,13 +655,17 @@ export function WorkshopEditorPage({
         body: JSON.stringify({
           url: cleanUrl,
           workshopId: (savedItem && savedItem.id) || null,
-          headers: mcpHeaders
-            .filter((r) => String(r.key || '').trim())
-            .map((r) => ({
-              key: String(r.key).trim(),
-              value: r.value || '',
-              useStoredSecret: Boolean(r.hasStoredSecret && !r.value),
-            })),
+          callTool: callToolPayload,
+          headers:
+            mcpMode === 'http_compile'
+              ? []
+              : mcpHeaders
+                  .filter((r) => String(r.key || '').trim())
+                  .map((r) => ({
+                    key: String(r.key).trim(),
+                    value: r.value || '',
+                    useStoredSecret: Boolean(r.hasStoredSecret && !r.value),
+                  })),
         }),
       });
       const data = await resp.json();
@@ -591,6 +677,51 @@ export function WorkshopEditorPage({
       });
     } finally {
       setTestingMcp(false);
+      setCallingMcpTool(false);
+    }
+  };
+
+  const handleTestConnector = async () => {
+    await runConnectorProbe(null);
+  };
+
+  const handleImportMcpSpec = async (rawText) => {
+    setErrText('');
+    setImportingMcpSpec(true);
+    try {
+      const res = await platformFetch(PBASE, '/api/workshop/mcps/import-spec', {
+        method: 'POST',
+        body: { raw_text: rawText },
+      });
+      if (res.title && !title.trim()) setTitle(res.title);
+      if (res.description && !desc.trim()) setDesc(res.description);
+      if (res.mode === 'http_compile') {
+        setMcpMode('http_compile');
+        setMcpBaseUrl(res.base_url || '');
+        setMcpEndpoints(Array.isArray(res.endpoints) ? res.endpoints : []);
+      } else {
+        setMcpMode('remote_mcp');
+        if (res.url) setMcpUrl(res.url);
+      }
+      if (res.headers && typeof res.headers === 'object') {
+        setMcpHeaders(
+          Object.entries(res.headers).map(([k, v], idx) => ({
+            id: `hdr-imp-${Date.now()}-${idx}`,
+            key: String(k),
+            value: String(v || ''),
+            hasStoredSecret: false,
+          })),
+        );
+      }
+      setMcpTestResult(null);
+      setDirty(true);
+      toast?.(`已成功识别并导入 ${res.detected_format || '接口'} 配置`);
+      return true;
+    } catch (err) {
+      setErrText(err.message || '解析接口规范失败，请检查 cURL / OpenAPI / JSON 格式');
+      return false;
+    } finally {
+      setImportingMcpSpec(false);
     }
   };
 
@@ -624,9 +755,20 @@ export function WorkshopEditorPage({
       setErrText('请编写技能说明文档（SKILL.md）或上传技能压缩包');
       return null;
     }
-    if (category === 'mcp' && !mcpUrl.trim()) {
-      setErrText('请填写服务连接器的接口地址');
-      return null;
+    if (category === 'mcp') {
+      if (mcpMode === 'http_compile') {
+        if (!mcpBaseUrl.trim()) {
+          setErrText('请填写业务系统基础地址（Base URL）');
+          return null;
+        }
+        if (!Array.isArray(mcpEndpoints) || mcpEndpoints.length === 0) {
+          setErrText('请至少添加或通过 cURL / OpenAPI 导入 1 个 HTTP 接口端点');
+          return null;
+        }
+      } else if (!mcpUrl.trim()) {
+        setErrText('请填写服务连接器的接口地址');
+        return null;
+      }
     }
     setSaving(true);
     try {
@@ -647,6 +789,7 @@ export function WorkshopEditorPage({
           starterPrompts: cleanedStarters,
           skills: selectedSkills,
           mcps: selectedMcps,
+          kb_space_ids: selectedKbSpaces,
           playwright,
           ptcEnabled,
           ptc_enabled: ptcEnabled,
@@ -669,13 +812,25 @@ export function WorkshopEditorPage({
           if (!k) continue;
           headersObj[k] = row.value !== '' ? String(row.value) : row.hasStoredSecret ? '' : '';
         }
-        payload = {
-          ...(savedItem && savedItem.id ? { id: savedItem.id, slug: savedItem.slug } : {}),
-          title: title.trim(),
-          description: desc.trim(),
-          url: mcpUrl.trim(),
-          headers: headersObj,
-        };
+        payload =
+          mcpMode === 'http_compile'
+            ? {
+                ...(savedItem && savedItem.id ? { id: savedItem.id, slug: savedItem.slug } : {}),
+                title: title.trim(),
+                description: desc.trim(),
+                mode: 'http_compile',
+                base_url: mcpBaseUrl.trim(),
+                endpoints: mcpEndpoints,
+                upstream_headers: headersObj,
+              }
+            : {
+                ...(savedItem && savedItem.id ? { id: savedItem.id, slug: savedItem.slug } : {}),
+                title: title.trim(),
+                description: desc.trim(),
+                mode: 'remote_mcp',
+                url: mcpUrl.trim(),
+                headers: headersObj,
+              };
       }
 
       const res = await platformFetch(PBASE, path, {
@@ -699,15 +854,20 @@ export function WorkshopEditorPage({
       } catch {
         // ignore
       }
-      if (category === 'mcp' && item && item.spec && item.spec.headers) {
-        setMcpHeaders(
-          Object.entries(item.spec.headers).map(([k, v], idx) => ({
-            id: `hdr-${idx}-${k}`,
-            key: String(k),
-            value: '',
-            hasStoredSecret: Boolean(v),
-          })),
-        );
+      if (category === 'mcp' && item && item.spec) {
+        if (item.spec.url) setMcpUrl(item.spec.url);
+        const savedHdrMap =
+          item.spec.mode === 'http_compile' ? item.spec.upstream_headers : item.spec.headers;
+        if (savedHdrMap && typeof savedHdrMap === 'object') {
+          setMcpHeaders(
+            Object.entries(savedHdrMap).map(([k, v], idx) => ({
+              id: `hdr-${idx}-${k}`,
+              key: String(k),
+              value: '',
+              hasStoredSecret: Boolean(v),
+            })),
+          );
+        }
       }
       if (toast) toast(`${categoryTitle(category)}「${item.title}」已保存并立即可用`);
       if (onSaved) await onSaved(item);
@@ -767,6 +927,19 @@ export function WorkshopEditorPage({
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
           {autoSaveAt ? <span className="q-subtle">{`已自动保存 ${autoSaveAt}`}</span> : null}
+          {category === 'skill' && savedItem && savedItem.id ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              icon="download"
+              data-testid="ws-export-skill-zip-btn"
+              onClick={() => {
+                window.open(`${PBASE}/api/workshop/skills/${savedItem.id}/export`, '_blank', 'noopener');
+              }}
+            >
+              导出 .zip 技能包
+            </Button>
+          ) : null}
           <Button
             variant="secondary"
             size="sm"
@@ -788,16 +961,22 @@ export function WorkshopEditorPage({
         </div>
       </header>
 
-      {category === 'preset' ? (
+      {category === 'preset' || category === 'skill' ? (
         <form className="q-ws-ai-bar" onSubmit={handleAiDraft} data-testid="ws-ai-draft-bar">
           <div className="q-ws-ai-bar__inner">
-            <span className="q-ws-ai-bar__label">一句话智能生成配置</span>
+            <span className="q-ws-ai-bar__label">
+              {category === 'skill' ? '一句话智能生成技能与脚本' : '一句话智能生成配置'}
+            </span>
             <div style={{ flex: 1, minWidth: 240 }}>
               <Input
                 value={aiIdea}
                 onChange={(e) => setAiIdea(e.target.value)}
                 data-testid="ws-ai-draft-input"
-                placeholder="例如：帮我做一个每周核对机房巡检表并生成隐患通报的助手"
+                placeholder={
+                  category === 'skill'
+                    ? '例如：核对两份 Excel 台账金额差异并输出高亮异常清单工作簿'
+                    : '例如：帮我做一个每周核对机房巡检表并生成隐患通报的助手'
+                }
               />
             </div>
             <Button
@@ -899,6 +1078,23 @@ export function WorkshopEditorPage({
                 />
               </Field>
 
+              {kbSpaceOptions.length > 0 ? (
+                <Field
+                  label="绑定知识库空间"
+                  helpTip="绑定后，该数字员工回答制度或专业问题时将优先定向检索所选的公司公共或个人授权知识库空间。"
+                >
+                  <Combobox
+                    multiple
+                    searchable
+                    value={selectedKbSpaces}
+                    onChange={setSelectedKbSpaces}
+                    options={kbSpaceOptions}
+                    placeholder="可选：绑定定向检索的知识库空间"
+                    testId="ws-kb-spaces-combobox"
+                  />
+                </Field>
+              ) : null}
+
               <div
                 style={{
                   display: 'flex',
@@ -962,12 +1158,32 @@ export function WorkshopEditorPage({
 
           {category === 'mcp' ? (
             <ConnectorForm
+              mode={mcpMode}
+              onModeChange={(nextM) => {
+                setMcpMode(nextM);
+                setMcpTestResult(null);
+                setDirty(true);
+              }}
               url={mcpUrl}
               onUrlChange={(v) => {
                 setMcpUrl(v);
                 setMcpTestResult(null);
                 setDirty(true);
               }}
+              baseUrl={mcpBaseUrl}
+              onBaseUrlChange={(v) => {
+                setMcpBaseUrl(v);
+                setMcpTestResult(null);
+                setDirty(true);
+              }}
+              endpoints={mcpEndpoints}
+              onEndpointsChange={(eps) => {
+                setMcpEndpoints(eps);
+                setMcpTestResult(null);
+                setDirty(true);
+              }}
+              onImportSpec={handleImportMcpSpec}
+              importingSpec={importingMcpSpec}
               headers={mcpHeaders}
               onHeadersChange={(rows) => {
                 setMcpHeaders(rows);
@@ -975,8 +1191,13 @@ export function WorkshopEditorPage({
                 setDirty(true);
               }}
               onTestConnection={handleTestConnector}
+              onCallTool={(toolName, argsObj) =>
+                void runConnectorProbe({ name: toolName, arguments: argsObj })
+              }
               testing={testingMcp}
+              callingTool={callingMcpTool}
               testResult={mcpTestResult}
+              connectorTitle={title || 'custom-connector'}
             />
           ) : null}
         </aside>

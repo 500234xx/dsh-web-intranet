@@ -10,6 +10,7 @@ import {
   libraryFetch,
 } from './libraryStyles.js';
 import { installGlobalPickerModal } from './picker/LibraryPickerModal.js';
+import { GlobalDocToolboxOverlayHost } from './toolbox/DocToolboxModal.jsx';
 
 function LibraryNavIcon() {
   return (
@@ -311,6 +312,17 @@ export function apply(ctx) {
       }),
     },
     LibraryPage,
+  );
+
+  ctx.slots.register(
+    {
+      name: 'shell.overlay',
+      id: 'dsh-web-library.doc-toolbox',
+      inject: () => ({
+        onOpenNativePreview: openInNativeSidebar,
+      }),
+    },
+    GlobalDocToolboxOverlayHost,
   );
 
   ctx.slots.inject('sidebar.panellist', () =>

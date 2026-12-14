@@ -24,7 +24,7 @@ from typing import Any
 from sqlalchemy import text
 
 from app.foundation import now_iso
-from app.kb_bridge import SgccKbClient, is_within_night_window, load_collab_kb_settings
+from app.kb_bridge import is_within_night_window, load_collab_kb_settings
 
 logger = logging.getLogger("dsh.platform.library_indexer")
 
@@ -365,73 +365,6 @@ def summarize_folder_l0(
     return {"summary": summary[:800], "keywords": keywords}
 
 
-def sync_doc_chunks_to_sgcc_kb(
-    engine,
-    *,
-    doc_id: str,
-    space_id: str,
-    rel_path: str,
-    folder_path: str,
-    title: str,
-    ext: str,
-    content_hash: str,
-    chunks: list[dict[str, Any]],
-) -> bool:
-    """增量推送单个文档的结构化切片至公司知识底座（2.4.5 batchUpdateChunks），按 content_hash 去重。"""
-    client = SgccKbClient.from_engine(engine)
-    if client is None or not client.knowledge_base_id:
-        return False
-    # 先清理该 doc_id 的旧切片（带非空硬保护），避免编辑变短后残留尾部幽灵切片
-    try:
-        client.delete_chunks(document_ids=[doc_id])
-    except Exception as exc:
-        logger.debug("sgcc kb pre-delete for %s skipped/warn: %s", doc_id, exc)
-
-    if not chunks:
-        return True
-    kb_chunks = []
-    for ch in chunks:
-        cidx = int(ch.get("chunk_index") or 0)
-        spath = str(ch.get("section_path") or ch.get("heading") or "正文")
-        sid = str(ch.get("section_id") or "")
-        text_body = f"《{title}》[{spath}]\n{ch.get('chunk_text') or ''}"
-        kb_chunks.append(
-            {
-                "ID": f"{doc_id}_{cidx}",
-                "text": text_body,
-                "document_id": doc_id,
-                "chunk_index": cidx,
-                "ARG1": space_id,
-                "ARG2": folder_path,
-                "ARG3": sid,
-                "ARG4": ext,
-                "rel_path": rel_path,
-                "title": title,
-                "section_path": spath,
-            }
-        )
-    client.batch_update_chunks(kb_chunks)
-    ts = now_iso()
-    with engine.begin() as conn:
-        conn.execute(
-            text("UPDATE library_doc_index SET kb_synced_hash = :h, updated_at = :ts WHERE doc_id = :did"),
-            {"h": content_hash, "ts": ts, "did": doc_id},
-        )
-    return True
-
-
-def delete_docs_from_sgcc_kb(engine, document_ids: list[str]) -> bool:
-    """文档删除、移入回收站或取消共享时，实时删除公司知识底座远端切片（严格非空防线）。"""
-    clean_ids = [str(d).strip() for d in (document_ids or []) if str(d or "").strip()]
-    if not clean_ids:
-        return False
-    client = SgccKbClient.from_engine(engine)
-    if client is None or not client.knowledge_base_id:
-        return False
-    client.delete_chunks(document_ids=clean_ids)
-    return True
-
-
 class LibraryNightScheduler:
     """资料库夜间低峰 / 手动触发三层语义索引调度器（基于 APScheduler）。"""
 
@@ -530,11 +463,7 @@ class LibraryNightScheduler:
                 c_hash = compute_content_hash(r.content_text or "")
                 status = str(r.index_status or "pending")
                 if not force and status in ("ready", "skipped") and str(r.idx_hash or "") == c_hash:
-                    # 仅补齐知识底座切片同步（若之前未推）
-                    if status == "ready" and cfg["kb_enabled"] and cfg["kb_knowledge_base_id"] and str(r.kb_synced_hash or "") != c_hash:
-                        pass
-                    else:
-                        continue
+                    continue
                 targets.append(
                     {
                         "doc_id": r.id,
@@ -593,19 +522,7 @@ class LibraryNightScheduler:
                         {"did": did, "sid": sid, "rp": item["rel_path"], "fp": fp, "ch": item["content_hash"], "ts": ts_start},
                     )
                 try:
-                    outline, chunks = extract_sections_and_chunks(item["content_text"])
-                    if cfg["kb_enabled"] and cfg["kb_knowledge_base_id"] and item["kb_synced_hash"] != item["content_hash"]:
-                        sync_doc_chunks_to_sgcc_kb(
-                            self.engine,
-                            doc_id=did,
-                            space_id=sid,
-                            rel_path=item["rel_path"],
-                            folder_path=fp,
-                            title=item["title"],
-                            ext=item["ext"],
-                            content_hash=item["content_hash"],
-                            chunks=chunks,
-                        )
+                    outline, _ = extract_sections_and_chunks(item["content_text"])
                     if fn is None:
                         raise RuntimeError("未配置索引摘要大模型调用器，请先在 /ops 配置推理模型档位")
                     l1 = summarize_document_l1(

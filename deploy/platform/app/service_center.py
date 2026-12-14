@@ -201,8 +201,9 @@ def build_extension_starter_kit_zip_bytes(product_name: str = "渝电小信") ->
             "3. `plugin-demo/`：标准 DSH `.tgz` 工作台插件骨架（含 `package.json`、`cordis.patch.yml`、`host.js`、`lib/client.js`）；\n"
             "4. `7项离线兼容性自检清单.md`：上架前必检的离线自包含与防撞车核对表。\n\n"
             "## 环境变量与接口调用约定（严禁硬编码 IP / 端口 / 密钥）\n\n"
-            "- 在个人工作台或托管应用容器内调用底座开放能力网关时，统一读取环境变量 `DSH_OPEN_API_URL`（如 `${DSH_OPEN_API_URL}/doc/extract`）；\n"
+            "- 在个人工作台或托管应用容器内调用底座开放能力网关时，统一读取环境变量 `DSH_OPEN_API_URL`（如 `${DSH_OPEN_API_URL}/doc/extract`、`${DSH_OPEN_API_URL}/kb/search`）；\n"
             "- 在浏览器前端插件中请求同源网关接口时，统一使用相对路径（如 `/services/platform/api/open/v1/...`）；\n"
+            "- 产出文档统一落入用户工作空间 `/home/dsh/工作空间/` 对应可见子目录，删除操作统一移入 `/home/dsh/工作空间/.trash/` 7 天回收站（严禁调用桌面端 `gio trash` 或 `Show in Finder`）；\n"
             "- 插件打包命令：`cd plugin-demo && npm pack`，随后在运营管理台「运营管控 → 能力目录与上架审批」执行兼容性预检并上架。\n"
         ),
         "skill-demo/SKILL.md": (
@@ -288,6 +289,7 @@ def build_extension_starter_kit_zip_bytes(product_name: str = "渝电小信") ->
             "5. **100% 纯内网断网自包含（P-CHECK-5）**：零公网 CDN 脚本、零 Google Fonts 外链、零外部遥测上报。\n"
             "6. **零硬编码地址、端口与凭据**：所有上游服务地址与鉴权信息均经环境变量（如 `DSH_OPEN_API_URL`）或后台配置注入。\n"
             "7. **标准包结构无私有篡改（P-CHECK-6）**：保持标准 `package.json` / `cordis.patch.yml` / `SKILL.md` 结构，运营展陈属性在管理台侧挂配置。\n"
+            "8. **Web 容器产品形态与统一回收站适配**：禁止调用宿主机桌面 `Finder / 资源管理器 / 系统回收站`，交付物统一归档至工作空间可见目录并接入 7 天 `.trash/` 回收站。\n"
         ),
     }
 
@@ -518,6 +520,30 @@ def build_open_gateway_openapi_spec(
     async def _doc_archive_extract(body: Annotated[DocArchiveExtractRequest, Body()]):
         return None
 
+    @ref_router.post(
+        "/api/open/v1/doc/pdf/watermark",
+        tags=[_tag_for_service("doc", "doc")],
+        summary="PDF / OFD / Office 斜向防泄密文字水印",
+    )
+    async def _doc_pdf_watermark():
+        return None
+
+    @ref_router.post(
+        "/api/open/v1/doc/pdf/manipulate",
+        tags=[_tag_for_service("doc", "doc")],
+        summary="多文档混排合并、PDF 按页拆分提取、删页与旋转",
+    )
+    async def _doc_pdf_manipulate():
+        return None
+
+    @ref_router.post(
+        "/api/open/v1/doc/word/clean",
+        tags=[_tag_for_service("doc", "doc")],
+        summary="Word 国标 GB/T 9704 格式规范清洗与多份材料合册成稿",
+    )
+    async def _doc_word_clean():
+        return None
+
     @ref_router.get(
         "/api/open/v1/library/list",
         tags=[_tag_for_service("library", "doc")],
@@ -561,6 +587,25 @@ def build_open_gateway_openapi_spec(
         path: str = Query(..., description="文件相对路径"),
         username: str | None = Query(default=None),
     ):
+        return None
+
+    @ref_router.get(
+        "/api/open/v1/kb/spaces",
+        tags=[_tag_for_service("kb", "doc")],
+        summary="查询当前可见的公司公共知识空间与员工个人专属知识空间",
+    )
+    async def _doc_kb_spaces(
+        refresh: bool = Query(default=False, description="是否强制刷新在线空间列表"),
+        username: str | None = Query(default=None),
+    ):
+        return None
+
+    @ref_router.post(
+        "/api/open/v1/kb/search",
+        tags=[_tag_for_service("kb", "doc")],
+        summary="跨公司公共与员工专属知识空间执行多令牌并发 ReRank 检索",
+    )
+    async def _doc_kb_search():
         return None
 
     @ref_router.post(

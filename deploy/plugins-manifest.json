@@ -395,7 +395,7 @@
       "default_enabled": true,
       "capability_domain": "presentation-pptx-authoring",
       "title": "演示文稿（PPT）工作台与制作工具集",
-      "description": "纯离线提供左侧栏可视化「演示文稿」工作台与 13 个 ppt_* 工具、24 套主题、6 套母版及 20 套场景蓝图，支持从 Word/Excel/大纲生成或改稿美化可编辑 .pptx 与离线 HTML 放映（已剥离公网更新检查）。",
+      "description": "纯离线提供左侧栏可视化「演示文稿」工作台与 13 个 ppt_* 工具、24 套主题、6 套母版及 20 套场景蓝图，工程直存个人资料库并接入 7 天防误删回收站，支持离线导出可编辑 .pptx、高清 PDF/PNG 与 HTML 放映。",
       "surfaces": {
         "ui_slots": [
           "multi:sidebar.panellist#dsh-ppt.workbench",

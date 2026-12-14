@@ -35,6 +35,8 @@ import { FolderTreeNav } from './nav/FolderTreeNav.jsx';
 import { SearchResults } from './search/SearchResults.jsx';
 import { ShareDialog } from './share/ShareDialog.jsx';
 import { SharedPanel } from './share/SharedPanel.jsx';
+import { CompanyKbPanel } from './kb/CompanyKbPanel.jsx';
+import { isArchiveFileRow } from './toolbox/DocToolboxModal.jsx';
 
 const SWR_TREE_KEY = 'library:tree';
 const SWR_QUOTA_KEY = 'library:quota';
@@ -110,6 +112,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
   const [collabDrawer, setCollabDrawer] = useState(null); // { collabId, title, readOnly, shareId }
   const [indexStatusMap, setIndexStatusMap] = useState({});
   const [indexingBusy, setIndexingBusy] = useState(false);
+  const [companyKbCount, setCompanyKbCount] = useState(0);
 
   const loadIndexStatus = useCallback(async () => {
     try {
@@ -168,7 +171,60 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
   useEffect(() => {
     void loadShares();
     void loadIndexStatus();
+    platformFetch('/services/platform', '/api/library/kb/spaces')
+      .then((res) => {
+        if (Array.isArray(res?.spaces)) setCompanyKbCount(res.spaces.length);
+      })
+      .catch(() => {});
   }, [loadShares, loadIndexStatus]);
+
+  const handleSelectCompanyKb = () => {
+    setViewMode('company-kb');
+    setSearchHits(null);
+  };
+
+  const handleCiteKbSpace = useCallback(
+    (sp) => {
+      if (!sp || !sp.space_id) return;
+      if (layout && typeof layout.closePanel === 'function') {
+        layout.closePanel();
+      }
+      if (typeof window !== 'undefined' && typeof window.__dshInsertLibraryCitation === 'function') {
+        const isPersonal = sp.source === 'personal';
+        window.__dshInsertLibraryCitation({
+          id: `__public_kb__:${sp.space_id}`,
+          scope: 'public_kb',
+          spaceId: sp.space_id,
+          title: `${isPersonal ? '专属知识库' : '公司知识库'}：${sp.name}`,
+        });
+      }
+      toast?.(`已将「${sp.name}」挂载至当前对话引用条带`);
+    },
+    [layout, toast],
+  );
+
+  const handleAskWithKbSnippet = useCallback(
+    (hit) => {
+      if (!hit) return;
+      if (layout && typeof layout.closePanel === 'function') {
+        layout.closePanel();
+      }
+      if (
+        hit.public_space_id &&
+        typeof window !== 'undefined' &&
+        typeof window.__dshInsertLibraryCitation === 'function'
+      ) {
+        window.__dshInsertLibraryCitation({
+          id: `__public_kb__:${hit.public_space_id}`,
+          scope: 'public_kb',
+          spaceId: hit.public_space_id,
+          title: `${hit.scope === 'personal' ? '专属知识库' : '公司知识库'}：${hit.public_space_name || hit.title}`,
+        });
+      }
+      toast?.('已带入知识空间引用，可在对话框直接追问');
+    },
+    [layout, toast],
+  );
 
   const handleSelectSharedScope = (nextMode) => {
     setViewMode(nextMode);
@@ -264,7 +320,27 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
 
   useEffect(() => {
     void loadTree(false, false);
+    if (typeof window === 'undefined') return undefined;
+    const onChanged = () => void loadTree(true, true);
+    window.addEventListener('dsh:library-files-changed', onChanged);
+    return () => window.removeEventListener('dsh:library-files-changed', onChanged);
   }, [loadTree]);
+
+  const handleOpenDocToolbox = useCallback(
+    (fileRow = null, initialTab = '') => {
+      if (typeof window !== 'undefined' && typeof window.__dshOpenDocToolboxModal === 'function') {
+        window.__dshOpenDocToolboxModal({
+          initialFile: fileRow || null,
+          initialTab,
+          defaultTargetDir: selectedFolder || '',
+          onCompleted: () => void loadTree(true, true),
+          onOpenFile: (outRow) => openInPageDrawer(outRow, { readOnly: false }),
+          onCiteFile: handleCiteFile,
+        });
+      }
+    },
+    [selectedFolder, loadTree, openInPageDrawer, handleCiteFile],
+  );
 
   useEffect(() => {
     return () => {
@@ -1037,11 +1113,13 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
         trashCount={trashItems.length}
         sharedOwnedCount={(sharesData.owned || []).length}
         sharedReceivedCount={(sharesData.shared_with_me || []).length}
+        companyKbCount={companyKbCount}
         quota={quota}
         expandedSet={expandedFolders}
         onToggleExpand={handleToggleExpand}
         onSelectFolder={handleSelectFolder}
         onSelectSharedScope={handleSelectSharedScope}
+        onSelectCompanyKb={handleSelectCompanyKb}
         onSelectTrash={handleSelectTrashView}
         onNewSubfolder={(parentRel) => openMkdirModal(parentRel)}
         onShareFolder={handleOpenShareCreate}
@@ -1082,6 +1160,10 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
               <span className="q-lib-crumb-btn is-current">
                 {viewMode === 'shared-owned' ? '共享协同 · 我共享的' : '共享协同 · 与我共享'}
               </span>
+            </nav>
+          ) : viewMode === 'company-kb' ? (
+            <nav className="q-lib-crumbs" aria-label="公司知识库视图" data-testid="library-company-kb-header">
+              <span className="q-lib-crumb-btn is-current">公司知识库 · 制度规程与个人专属空间</span>
             </nav>
           ) : (
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', minWidth: 0 }}>
@@ -1178,6 +1260,12 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
                 刷新共享列表
               </Button>
             </div>
+          ) : viewMode === 'company-kb' ? (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span className="q-subtle" style={{ fontSize: 12.5 }}>
+                只读直连公司知识服务底座（个人草稿不外推）
+              </span>
+            </div>
           ) : (
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <form onSubmit={handleRunSearch} style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
@@ -1208,6 +1296,16 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
                 onClick={() => openMkdirModal(selectedFolder)}
               >
                 新建文件夹
+              </Button>
+
+              <Button
+                size="sm"
+                variant="secondary"
+                icon="layers"
+                data-testid="lib-doc-toolbox-btn"
+                onClick={() => handleOpenDocToolbox(null, '')}
+              >
+                文档工具箱
               </Button>
 
               <Button
@@ -1372,6 +1470,12 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
               onOpenCollab={(item) => setCollabDrawer(item)}
               onSavedToPersonal={() => void loadTree(true, true)}
             />
+          ) : viewMode === 'company-kb' ? (
+            <CompanyKbPanel
+              onCiteSpace={handleCiteKbSpace}
+              onAskWithSnippet={handleAskWithKbSnippet}
+              onSpacesCountChange={setCompanyKbCount}
+            />
           ) : searchHits !== null ? (
             <SearchResults
               query={searchQ}
@@ -1390,7 +1494,10 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
               loading={loading}
               error={loadErr}
               onRetry={() => void loadTree(false, true)}
-              onOpenRow={handleOpenRow}
+              onOpenRow={(row) =>
+                isArchiveFileRow(row) ? handleOpenDocToolbox(row, 'archive') : handleOpenRow(row)
+              }
+              onOpenToolbox={(row, tab) => handleOpenDocToolbox(row, tab)}
               onCiteFolder={handleCiteFolderRow}
               onCiteFile={handleCiteFile}
               onDraftWithFile={handleDraftWithFile}
