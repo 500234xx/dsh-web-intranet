@@ -121,6 +121,8 @@ def test_dshctl_rollout_help_and_options_contract():
     assert 'getattr(ctr, "image", None)' not in dshctl_src, "禁止裸读 ctr.image 属性以免旧镜像被清理后抛 ImageNotFound"
     assert 'ctr_attrs.get("ImageID")' in dshctl_src
     assert "def parse_bind_port(" in dshctl_src, "doctor 须兼容 127.0.0.1:8000 形式的 Docker Compose 端口绑定语法"
+    lib_client_src = (REPO_ROOT / "deploy" / "instance" / "plugins" / "dsh-web-library" / "src" / "client.jsx").read_text(encoding="utf-8")
+    assert ".q-doc-surface" in lib_client_src and ".q-doc-buffer" in lib_client_src, "弹窗与页面内嵌 Univer 缓冲/文档表面不得被误判为右侧分屏而折叠全局左侧栏"
 
 
 def test_univer_buffer_open_materializes_sqlite_wal_into_standalone_cache(tmp_path: Path):

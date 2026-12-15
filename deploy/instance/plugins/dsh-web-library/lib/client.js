@@ -8330,12 +8330,19 @@ function collapseLeftSidebarOnNarrowViewport(ctx) {
 }
 function isRightPreviewPaneOpen() {
   if (typeof document === "undefined") return false;
-  const previewEl = document.querySelector(
+  const candidates = document.querySelectorAll(
     '.uvf_fileView, iframe.uvf_frame, [data-univer-iframe], iframe[src*="/univer-viewer"], iframe[src*="ofd-preview-pdf"], iframe[src*="legacy-preview-pdf"], [data-sidebar-right]'
   );
-  if (!previewEl) return false;
-  const rect = previewEl.getBoundingClientRect();
-  return rect.width > 80 && rect.height > 80;
+  for (const previewEl of candidates) {
+    if (previewEl.closest?.(
+      'dialog, [role="dialog"], .q-modal, .q-drawer, .q-doc-surface, .q-doc-buffer'
+    )) {
+      continue;
+    }
+    const rect = previewEl.getBoundingClientRect();
+    if (rect.width > 80 && rect.height > 80) return true;
+  }
+  return false;
 }
 function resolveMountedOrActiveSessionId(ctx) {
   const mounted = ctx.sidebarRight?.mounted?.getSnapshot?.();
