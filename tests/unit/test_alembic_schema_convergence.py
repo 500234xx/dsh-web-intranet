@@ -48,7 +48,7 @@ def test_alembic_0001_to_head_matches_core_tables_and_stores(tmp_path: Path, mon
     try:
         with engine.connect() as conn:
             rev = MigrationContext.configure(conn).get_current_revision()
-        assert rev == "0037"
+        assert rev == "0038"
 
         insp = sa.inspect(engine)
         tables = set(insp.get_table_names())

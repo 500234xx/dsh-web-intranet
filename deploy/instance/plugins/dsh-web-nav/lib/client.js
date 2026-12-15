@@ -1233,7 +1233,7 @@ function mergePublicConfig(me, pubCfg) {
     ),
     announcement: me && me.announcement || pubCfg && pubCfg.announcement || null,
     library_quota_mb: Number((me && me.library_quota_mb) ?? (pubCfg && pubCfg.library_quota_mb) ?? 2048) || 2048,
-    fast_mode_ptc_default: me && me.fast_mode_ptc_default !== void 0 ? Boolean(me.fast_mode_ptc_default) : pubCfg && pubCfg.fast_mode_ptc_default !== void 0 ? Boolean(pubCfg.fast_mode_ptc_default) : true,
+    fast_mode_ptc_default: me && me.fast_mode_ptc_default !== void 0 ? Boolean(me.fast_mode_ptc_default) : pubCfg && pubCfg.fast_mode_ptc_default !== void 0 ? Boolean(pubCfg.fast_mode_ptc_default) : false,
     tls_ca_available: Boolean(
       (me && me.tls_ca_available) ?? (pubCfg && pubCfg.tls_ca_available)
     )

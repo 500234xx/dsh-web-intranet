@@ -5449,7 +5449,7 @@ var FALLBACK_CHAT_TIERS = [
     id: "dsh-fast",
     name: "极速",
     description: "快速获取答案与日常办公",
-    ptc_enabled: true,
+    ptc_enabled: false,
     is_default: true
   },
   {
@@ -5508,7 +5508,7 @@ function setCurrentModelTierState(input) {
   const tierId = rawTarget && !tiers.some((t) => t && t.id === targetTier?.id) ? rawTarget : targetTier.id;
   const mode = tierIdToMode(tierId);
   const pubCfg = typeof globalThis !== "undefined" ? globalThis.__dshPublicConfig : null;
-  const fallbackPtc = tierId === "dsh-default" ? false : tierId === "dsh-fast" ? pubCfg?.fast_mode_ptc_default !== false && targetTier.ptc_enabled !== false : Boolean(targetTier?.ptc_enabled);
+  const fallbackPtc = tierId === "dsh-default" ? false : tierId === "dsh-fast" ? Boolean(targetTier?.ptc_enabled ?? pubCfg?.fast_mode_ptc_default) : Boolean(targetTier?.ptc_enabled);
   const ptcEnabled = explicitPtc !== void 0 ? explicitPtc : fallbackPtc;
   if (typeof globalThis !== "undefined") {
     globalThis.__dshModelTierId = tierId;

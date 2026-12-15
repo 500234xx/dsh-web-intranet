@@ -19,9 +19,14 @@ from sqlalchemy import inspect, text
 _SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
 
 
-PLATFORM_VERSION = "1.2.0"
+PLATFORM_VERSION = "1.2.1"
 DEFAULT_LIBRARY_QUOTA_MB = 2048
 DEFAULT_PLATFORM_INTERNAL_URL = "http://platform:8000"
+
+
+def parse_fast_mode_ptc_default(raw_val: object) -> bool:
+    """解析极速档默认开启 PTC 布尔开关（默认关闭以兼容通用内网模型）。"""
+    return str(raw_val or "0").strip().lower() in ("1", "true", "yes")
 
 
 def get_platform_version() -> str:
@@ -784,8 +789,8 @@ CONFIG_KEYS = {
         "个人资料库单用户容量配额上限（MB）",
     ),
     "fast_mode_ptc_default": (
-        "1",
-        "极速模式（dsh-fast）默认开启并发工具加速开关（1/0）",
+        "0",
+        "极速模式（dsh-fast）默认开启并发工具加速开关（1/0，默认关闭以兼容通用内网模型，可在 /ops 按档位开启）",
     ),
     "auto_thinking_upgrade": (
         "0",

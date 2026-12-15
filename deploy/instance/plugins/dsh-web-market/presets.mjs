@@ -6,6 +6,12 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
+const { resolvePercentageCompactionConfig, mergeCompactionBasicConfig } = await import(
+  fs.existsSync('/opt/dsh-web/compaction-policy.mjs')
+    ? '/opt/dsh-web/compaction-policy.mjs'
+    : new URL('../../compaction-policy.mjs', import.meta.url).href
+)
+
 function ensureCustomPresetsDir(dshHome) {
   const dir = path.join(dshHome, 'custom-presets')
   fs.mkdirSync(dir, { recursive: true })
@@ -228,6 +234,21 @@ function buildEmployeePromptPrefix(meta) {
   return lines.join('\n\n')
 }
 
+export { resolvePercentageCompactionConfig, mergeCompactionBasicConfig }
+
+export function patchPresetPluginsCompactionInPlace(rows) {
+  if (!Array.isArray(rows)) return rows
+  for (const r of rows) {
+    if (!r || typeof r !== 'object') continue
+    if (r.id === 'compaction-basic' || r.name === '@deepseek-ai/dsh-compaction-basic') {
+      r.config = mergeCompactionBasicConfig(r.config)
+    } else if (r.group && Array.isArray(r.config)) {
+      patchPresetPluginsCompactionInPlace(r.config)
+    }
+  }
+  return rows
+}
+
 const FALLBACK_STANDARD_PLUGINS = [
   { id: 'persona', name: '@deepseek-ai/dsh-persona', config: { prefix: '' } },
   { id: 'agent-instructions', name: '@deepseek-ai/dsh-agent-instructions', config: { maxBytes: 65536 } },
@@ -295,6 +316,12 @@ export function clonePluginsWithPersona(basePlugins, promptPrefix, { ptcEnabled 
       return {
         ...row,
         config: { ...(row.config || {}), prefix: promptPrefix },
+      }
+    }
+    if (row.id === 'compaction-basic' || row.name === '@deepseek-ai/dsh-compaction-basic') {
+      return {
+        ...row,
+        config: mergeCompactionBasicConfig(row.config),
       }
     }
     if (row.id === 'tool-web' || row.name === '@deepseek-ai/dsh-tool-web') {
@@ -577,25 +604,46 @@ export class PresetHotManager {
       }
     }
 
-    // 2b. 对保留的上游原生 preset-cordis（DSH 扩展开发助手）原地收敛 tool-web（禁公网 search，完整保留原生 dsh-doc 与 tool-cordis）
-    if (!this._cordisSanitized) {
-      const cordisRec = registry.definitions?.get?.('cordis')
-      if (cordisRec && Array.isArray(cordisRec.config?.plugins)) {
-        const scrubCordisWeb = (rows) =>
-          rows.map((r) => {
-            if (!r || typeof r !== 'object') return r
-            if (r.id === 'tool-web' || r.name === '@deepseek-ai/dsh-tool-web') {
-              return { ...r, config: { ...(r.config || {}), fetch: true, search: false } }
-            }
-            if (r.group && Array.isArray(r.config)) {
-              return { ...r, config: scrubCordisWeb(r.config) }
-            }
-            return r
-          })
-        cordisRec.config.plugins = scrubCordisWeb(cordisRec.config.plugins)
-        cordisRec.config.name = 'DSH 扩展开发助手'
-        this._cordisSanitized = true
+    // 2b. 对保留的上游原生 preset-cordis（DSH 扩展开发助手）收敛 tool-web 与纯比例 compaction-basic（通过重注册刷新已挂载 generation，保留原生 dsh-doc 与 tool-cordis）
+    const cordisRec = registry.definitions?.get?.('cordis')
+    if (cordisRec && Array.isArray(cordisRec.config?.plugins) && !this._cordisSanitized) {
+      const scrubCordisWeb = (rows) =>
+        rows.map((r) => {
+          if (!r || typeof r !== 'object') return r
+          if (r.id === 'tool-web' || r.name === '@deepseek-ai/dsh-tool-web') {
+            return { ...r, config: { ...(r.config || {}), fetch: true, search: false } }
+          }
+          if (r.id === 'compaction-basic' || r.name === '@deepseek-ai/dsh-compaction-basic') {
+            return { ...r, config: mergeCompactionBasicConfig(r.config) }
+          }
+          if (r.group && Array.isArray(r.config)) {
+            return { ...r, config: scrubCordisWeb(r.config) }
+          }
+          return r
+        })
+      const nextCordisDef = {
+        ...(cordisRec.config || {}),
+        id: 'cordis',
+        name: 'DSH 扩展开发助手',
+        plugins: scrubCordisWeb(cordisRec.config.plugins),
       }
+      const cordisRegCtx = cordisRec.context?.baseUrl
+        ? this.ctx.extend({ baseUrl: cordisRec.context.baseUrl })
+        : regCtx
+      const cordisTargetRegistry = cordisRegCtx.agentPresets || targetRegistry
+      try {
+        if (registry.definitions && typeof registry.definitions.delete === 'function') {
+          registry.definitions.delete('cordis')
+        }
+        await cordisTargetRegistry.register(nextCordisDef)
+      } catch {
+        cordisRec.config.plugins = nextCordisDef.plugins
+        cordisRec.config.name = 'DSH 扩展开发助手'
+        if (registry.definitions && typeof registry.definitions.set === 'function' && !registry.definitions.has('cordis')) {
+          registry.definitions.set('cordis', cordisRec)
+        }
+      }
+      this._cordisSanitized = true
     }
 
     // 3. 注册或热更新新增/变更的数字员工
@@ -603,7 +651,11 @@ export class PresetHotManager {
     for (const [pid, meta] of nextMap.entries()) {
       idx += 1
       if (meta.nativePreset === true) {
-        // 业务应用自带原生 Preset：仅登记 UI 名录元数据，绝不调用 clonePluginsWithPersona 覆盖其专属 Cordis 工具树
+        // 业务应用自带原生 Preset：仅登记 UI 名录元数据并同步纯比例 compaction-basic 配置，绝不替换其专属 Cordis 工具树引用
+        const nativeRec = registry.definitions?.get?.(pid)
+        if (nativeRec && Array.isArray(nativeRec.config?.plugins)) {
+          patchPresetPluginsCompactionInPlace(nativeRec.config.plugins)
+        }
         if (this.handles.has(pid)) {
           const oldUnreg = this.handles.get(pid)
           this.handles.delete(pid)

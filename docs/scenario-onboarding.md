@@ -1,7 +1,7 @@
 # 「渝电小信」（DSH 平台）扩展能力与业务场景接入手册
 
 > **正式交付套件**：同目录 [DSH平台场景接入手册.docx](DSH平台场景接入手册.docx) 与工程脚手架压缩包 `docs/渝电小信底座扩展开发手册与脚手架包.zip`（内含《`场景接入安全合规准入评审表.xlsx`》、前端合规门禁脚本 `ui-lint.mjs`、青衡设计令牌 `tokens.css` 及覆盖全部 **5 大扩展类别** 的可运行脚手架源码与成品包，均由 [build_scenario_onboarding.py](../tools/build_scenario_onboarding.py) 同源构建生成）。
-> **纯底座边界铁律**：「渝电小信」（`dsh-web-intranet`）严守企业内网多用户智能体平台底座边界——统一收口统一身份认证（ISC_SSO）、零组织树强耦合按人员精准授权（`public / assigned`）、一人一隔离容器与单用户常驻保活、外部自动化唤醒、后台配置「极速（无思考 + PTC）/ 思考」双档逻辑模型池与非生成式快速判断服务、纯个人多级层级资料库、通用工作台插件市场与控制面侧挂展陈、受控浏览器（登录页暂停实时手登）、三合一离线内网软件源与原生轨迹只读巡检审计，**底座仓库绝不耦合任何垂直业务场景代码与测试**。各业务部门及外部承建团队新增技能、扩展工具连接器、岗位数字员工、工作台插件或独立全栈业务系统，一律遵循本手册 **「先轻后重 · 5 类业务用途 × 2 种装载通道」** 标准机制挂载，**无需修改平台底座一行源码**。
+> **纯底座边界铁律**：「渝电小信」（`dsh-web-intranet`）严守企业内网多用户智能体平台底座边界——统一收口统一身份认证（ISC_SSO）、零组织树强耦合按人员精准授权（`public / assigned`）、一人一隔离容器与单用户常驻保活、外部自动化唤醒、后台配置「极速 / 思考（支持按档位选配 PTC 并发）」双档逻辑模型池与非生成式快速判断服务、纯个人多级层级资料库、通用工作台插件市场与控制面侧挂展陈、受控浏览器（登录页暂停实时手登）、三合一离线内网软件源与原生轨迹只读巡检审计，**底座仓库绝不耦合任何垂直业务场景代码与测试**。各业务部门及外部承建团队新增技能、扩展工具连接器、岗位数字员工、工作台插件或独立全栈业务系统，一律遵循本手册 **「先轻后重 · 5 类业务用途 × 2 种装载通道」** 标准机制挂载，**无需修改平台底座一行源码**。
 
 ---
 
@@ -672,7 +672,7 @@ async def create_borrow_record(request: Request):
 
 | 能力域标识 | REST 路由前缀 | 独立 MCP 连接地址 | 核心能力与复用底座 |
 | --- | --- | --- | --- |
-| **`agent`** | `/api/open/v1/agent/{chat,jobs/{id},sessions,sessions/{id}/messages}` | `/services/platform/api/open/v1/agent/mcp` | **平台智能体标准对话接口族**：复用 `dsh headless --json` 无损提取回复与 `present` 交付物，支持 `mode`（`fast` 极速默认启用 PTC / `think` 思考）、`async: true` 异步任务轮询、指定 `preset_id` 与多轮续聊 |
+| **`agent`** | `/api/open/v1/agent/{chat,jobs/{id},sessions,sessions/{id}/messages}` | `/services/platform/api/open/v1/agent/mcp` | **平台智能体标准对话接口族**：复用 `dsh headless --json` 无损提取回复与 `present` 交付物，支持 `mode`（`fast` 极速 / `think` 思考，PTC 并发按档位配置生效）、`async: true` 异步任务轮询、指定 `preset_id` 与多轮续聊 |
 | **`llm`** | `/api/open/v1/llm/v1/{chat/completions,models}` | `/services/platform/api/open/v1/llm/mcp` | **OpenAI 100% 兼容双向流式模型池**：按权重负载均衡调用 `dsh-fast`（极速池）与 `dsh-default`（思考池）（对话模型原生多模态并在 `vision` 内联切换复用模型或独立 OCR），底层自动注入鉴权头 |
 | **`decision`** | `/api/open/v1/decision/evaluate` | `/services/platform/api/open/v1/decision/mcp` | **System-One 非生成式快速判断服务**：原生适配 **TypeSafe Jev**（`/v1/systemone`）与开源 `Strands Decider / Von`（`noul / choice / score`），未配地址时优雅待命 |
 | **`doc`** | `/api/open/v1/doc/{convert,extract,archive/list,archive/extract}` | `/services/platform/api/open/v1/doc/mcp` | 无状态公共文档服务（`doc-service`，复用 LibreOffice Headless、OpenJDK 17 + `ofdrw-renderer` 原生 `.ofd` 转双层 PDF/带印章 PNG 与提取、7-Zip RAR、PyMuPDF 与 49 套公文字库，转换即焚零留存） |

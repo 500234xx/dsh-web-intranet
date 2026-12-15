@@ -40,6 +40,7 @@ from app.foundation import (
     get_product_name,
     get_user_brief,
     parse_announcement_config,
+    parse_fast_mode_ptc_default,
     parse_raw_json_col,
 )
 from app.isc_soap import MAX_SOAP_BODY_BYTES, build_soap_response, parse_soap_request
@@ -253,12 +254,22 @@ def build_public_config_payload(engine) -> dict:
         pool_map=pool_map,
     )
     default_model_id, chat_model_tiers, all_enabled_tier_ids = build_public_chat_model_tiers(dyn_tiers)
+    all_enabled_model_tiers = [
+        {
+            "id": t["id"],
+            "name": t.get("name") or t["id"],
+            "contextWindow": int(t.get("contextWindow") or 128000),
+            "ptc_enabled": bool(t.get("ptc_enabled", False)),
+        }
+        for t in dyn_tiers
+        if t.get("enabled", True)
+    ]
     s1_router = load_system_one_router_config(engine, dyn_tiers)
     fast_tier = next((t for t in dyn_tiers if t.get("id") == "dsh-fast"), None)
     if fast_tier is not None and "fast_mode_ptc_default" not in conf:
-        ptc_default = bool(fast_tier.get("ptc_enabled", True))
+        ptc_default = bool(fast_tier.get("ptc_enabled", False))
     else:
-        ptc_default = str(conf.get("fast_mode_ptc_default") or "1").strip().lower() not in ("0", "false", "no")
+        ptc_default = parse_fast_mode_ptc_default(conf.get("fast_mode_ptc_default"))
     auto_upgrade = bool(s1_router.get("enabled"))
     tls_ca_available = _find_tls_ca_file() is not None
     data = {
@@ -271,6 +282,7 @@ def build_public_config_payload(engine) -> dict:
         "system_one_enabled": auto_upgrade,
         "default_model": default_model_id,
         "chat_model_tiers": chat_model_tiers,
+        "all_enabled_model_tiers": all_enabled_model_tiers,
         "all_enabled_model_tier_ids": all_enabled_tier_ids,
         "tls_ca_available": tls_ca_available,
         "root_ca_url": "/services/platform/api/public/root-ca.crt" if tls_ca_available else "",
@@ -1747,7 +1759,7 @@ def register_foundation(
             "announcement": parse_announcement_config(conf.get("announcement")),
             "raw_announcement": str(conf.get("announcement") or ""),
             "library_quota_mb": int(conf.get("library_quota_mb") or DEFAULT_LIBRARY_QUOTA_MB),
-            "fast_mode_ptc_default": str(conf.get("fast_mode_ptc_default") or "1").strip().lower() not in ("0", "false", "no"),
+            "fast_mode_ptc_default": parse_fast_mode_ptc_default(conf.get("fast_mode_ptc_default")),
             "auto_thinking_upgrade": str(conf.get("auto_thinking_upgrade") or "0").strip().lower() in ("1", "true", "yes"),
             "tls_ca_available": _find_tls_ca_file() is not None,
         }

@@ -23,7 +23,12 @@ from typing import Any
 
 import httpx
 
-from app.foundation import ConfigStore, get_product_name, scrub_secrets
+from app.foundation import (
+    ConfigStore,
+    get_product_name,
+    parse_fast_mode_ptc_default,
+    scrub_secrets,
+)
 
 MODEL_TIER_DEFS_KEY = "model_tier_defs"
 SYSTEM_ONE_ROUTER_KEY = "system_one_router"
@@ -476,7 +481,7 @@ def _seed_tier_metadata(tier_id: str, fast_ptc_default: bool, default_env_model:
             "visible_in_chat": True,
             "is_default": default_env_model == "dsh-default",
             "reasoning_effort": "high",
-            "ptc_enabled": bool(fast_ptc_default),
+            "ptc_enabled": False,
             "routing_strategy": "simple-shuffle",
         }
     return {
@@ -575,6 +580,17 @@ def normalize_tier_def_entry(
         ctx_win = int(raw.get("contextWindow") or 128000)
     except (TypeError, ValueError):
         ctx_win = 128000
+    node_windows: list[int] = []
+    for n in norm_nodes:
+        p_entry = (pool_map or {}).get(n["id"]) or {}
+        try:
+            nw = int(p_entry.get("contextWindow") or 0)
+            if nw >= 4096:
+                node_windows.append(nw)
+        except (TypeError, ValueError):
+            pass
+    if node_windows:
+        ctx_win = min(node_windows)
 
     return {
         "id": tid,
@@ -590,10 +606,45 @@ def normalize_tier_def_entry(
         "fallbackTier": fb_tier,
         "reasoning_effort": r_effort,
         "extra_body": extra_body,
-        "ptc_enabled": bool(raw.get("ptc_enabled", tid == "dsh-fast")),
+        "ptc_enabled": bool(raw.get("ptc_enabled", False)),
         "contextWindow": ctx_win,
         **({"default": raw["default"]} if raw.get("default") else {}),
     }
+
+
+def _inherit_fallback_context_windows(tiers: list[dict[str, Any]]) -> None:
+    """未直绑算力节点的逻辑档位沿 fallbackTier 多跳无环回溯（或主默认有节点档位）对齐真实上下文窗口。"""
+    by_id = {t["id"]: t for t in tiers if isinstance(t, dict) and t.get("id")}
+    primary_bound_win = 0
+    for cand in tiers:
+        if cand.get("is_default") and cand.get("nodes") and int(cand.get("contextWindow") or 0) >= 4096:
+            primary_bound_win = int(cand["contextWindow"])
+            break
+    if not primary_bound_win:
+        for cand in tiers:
+            if cand.get("enabled", True) and cand.get("nodes") and int(cand.get("contextWindow") or 0) >= 4096:
+                primary_bound_win = int(cand["contextWindow"])
+                break
+
+    for t in tiers:
+        if t.get("nodes"):
+            continue
+        visited = {t["id"]}
+        cur_fb_id = str(t.get("fallbackTier") or "").strip()
+        resolved_win = 0
+        while cur_fb_id and cur_fb_id not in visited:
+            visited.add(cur_fb_id)
+            fb = by_id.get(cur_fb_id)
+            if not fb:
+                break
+            if fb.get("nodes") and int(fb.get("contextWindow") or 0) >= 4096:
+                resolved_win = int(fb["contextWindow"])
+                break
+            cur_fb_id = str(fb.get("fallbackTier") or "").strip()
+        if not resolved_win and primary_bound_win >= 4096:
+            resolved_win = primary_bound_win
+        if resolved_win >= 4096:
+            t["contextWindow"] = resolved_win
 
 
 def load_dynamic_tier_defs(
@@ -607,7 +658,7 @@ def load_dynamic_tier_defs(
     """加载完整逻辑模型档位定义列表（若尚未保存自定义列表则从种子与存量路由平滑水合）。"""
     prod = get_product_name(engine)
     conf_all = ConfigStore(engine).get_all()
-    fast_ptc_default = str(conf_all.get("fast_mode_ptc_default") or "1").strip().lower() not in ("0", "false", "no")
+    fast_ptc_default = parse_fast_mode_ptc_default(conf_all.get("fast_mode_ptc_default"))
 
     raw_saved = conf_all.get(MODEL_TIER_DEFS_KEY)
     if raw_saved:
@@ -627,6 +678,7 @@ def load_dynamic_tier_defs(
                         out.append(norm)
                 if out:
                     out.sort(key=lambda x: (x["sort_order"], x["id"]))
+                    _inherit_fallback_context_windows(out)
                     _ensure_single_default_chat_tier(out, default_env_model)
                     return out
         except Exception:
@@ -685,6 +737,7 @@ def load_dynamic_tier_defs(
         )
 
     hydrated.sort(key=lambda x: (x["sort_order"], x["id"]))
+    _inherit_fallback_context_windows(hydrated)
     _ensure_single_default_chat_tier(hydrated, default_env_model)
     return hydrated
 
@@ -755,11 +808,20 @@ def validate_and_prepare_tier_defs(
         fb = t.get("fallbackTier") or ""
         if fb and fb not in by_id:
             t["fallbackTier"] = ""
+    _inherit_fallback_context_windows(normalized)
 
     if pool_map:
         default_tier = next((t for t in normalized if t.get("is_default")), enabled_chat[0])
-        fb_tier = by_id.get(default_tier.get("fallbackTier") or "")
-        has_bound = bool(default_tier["nodes"]) or bool(fb_tier and fb_tier["nodes"])
+        visited_chain: set[str] = set()
+        cur_check: dict[str, Any] | None = default_tier
+        has_bound = False
+        while cur_check and cur_check["id"] not in visited_chain:
+            visited_chain.add(cur_check["id"])
+            if cur_check.get("nodes"):
+                has_bound = True
+                break
+            nxt_id = str(cur_check.get("fallbackTier") or "").strip()
+            cur_check = by_id.get(nxt_id) if nxt_id else None
         if not has_bound:
             raise ValueError(f"默认对话档位「{default_tier['name']}」（{default_tier['id']}）至少需要绑定 1 个模型节点")
 

@@ -6,6 +6,22 @@
 
 ---
 
+## [1.2.1] - 2026-12-15
+
+**纯百分比零硬编码上下文压缩（根治 128K 内网模型每步双压缩死循环）、全档位上下文窗口无环热同步与存量升级自动默认关闭 PTC（Alembic `0038`）**
+
+### 优化与修复 (Changed & Fixed)
+- **纯百分比零硬编码上下文压缩（`compaction-policy.mjs`）**：
+  - 提取单一共享策略模块 `deploy/instance/compaction-policy.mjs`（由 `admin-patch.mjs` 与 `dsh-web-market/presets.mjs` 同源复用，并通过重注册刷新 `cordis` 已挂载 generation），将 `@deepseek-ai/dsh-compaction-basic` 收敛为**零硬编码余量的纯比例模式**（默认 `headroomTokens: 0, thresholdRatio: 0.72, retainRatio: 0.12, maxTokens: 8192`，全量支持 `DSH_COMPACT_*` 环境变量覆盖）；
+  - 彻底消除上游面向 `1M` 模型的 `65,536` 固定余量在 `128K` 内网模型上将触发阈值压低至 `48.8%`（对应 Qwen 中文分词约 `64%`）并紧贴不可压缩系统底盘导致每步连跑两次摘要的死循环，同时对 `8K ~ 1M` 任意上下文窗口及高 `maxOutputTokens` 模型 100% 按实际比例动态适配、零固定 Token 写死。
+- **全逻辑档位 `contextWindow` 无环多跳联动与隐藏档位热同步**：
+  - `model_orchestrator.py` 自动从逻辑档位绑定的物理算力节点推导真实 `contextWindow`，对未直绑节点的档位支持沿 `fallbackTier` 多跳无环回溯（或对齐主默认有节点档位）；
+  - `/api/public/config` 新增 `all_enabled_model_tiers` 下发全部已启用档位（含 `visible_in_chat=false` 后台档位）的真实 `contextWindow`，由 `admin-patch.mjs`、`dsh-web-market` 与 `dsh-web-default-model` 免重启热同步至 `llm-pi-ai`。
+- **默认关闭 PTC（`fast_mode_ptc_default = false`）与 Alembic `0038` 存量库无感迁移**：
+  - 将新建与升级环境的 `fast_mode_ptc_default` 及内置 `dsh-fast` / `dsh-default` 档位 `ptc_enabled` 默认置为 `false`（新增 Alembic `0038` 自动复位 `v1.1.x / v1.2.0` 存量库的历史默认开关），彻底消除 `qwen38-flash-next` 等通用内网模型在 TypeScript `run_code` 沙箱写出 Python `:` 语法触发 `Expected ',', got ':'` 的报错重试与大段 SDK 提示词开销；管理员仍可在 `/ops → 路由与编排` 按档位随时开启。
+
+---
+
 ## [1.2.0] - 2026-12-15
 
 **通用办公与专业扩展底座全量升级：开源多人实时协同引擎（Plan B1 `univer-collab`）、双层多令牌公司知识底座桥接、全容器 7 天 `.trash/` 回收站、文档工具箱、一级会议纪要工作台、工作台 `C2` 极简交互正交收敛与自动三步收尾硬门禁（ADR 0010）**

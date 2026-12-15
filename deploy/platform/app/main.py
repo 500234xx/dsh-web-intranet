@@ -56,6 +56,7 @@ from app.foundation import (
     get_user_brief,
     is_managed_app_url,
     now_iso,
+    parse_fast_mode_ptc_default,
     scrub_secrets,
 )
 from app.foundation_http import (
@@ -3460,7 +3461,7 @@ def ops_health(request: Request):
     return _collect_health_snapshot()
 
 
-# ---- 模型网关运营：极速模式（dsh-fast，默认关思考+开 PTC）与思考模式（dsh-default）两档路由池 ----
+# ---- 模型网关运营：极速模式（dsh-fast，默认关思考、PTC 按需开启）与思考模式（dsh-default）两档路由池 ----
 
 _LITELLM = os.environ.get(
     "DSH_MODEL_GATEWAY_URL", "http://model-gateway:4000").rstrip("/")
@@ -4005,9 +4006,9 @@ def ops_model_tiers(request: Request):
     conf_all = ConfigStore(engine).get_all()
     fast_tier = next((t for t in tdefs if t["id"] == "dsh-fast"), None)
     if fast_tier is not None and "fast_mode_ptc_default" not in conf_all:
-        fast_ptc_default = bool(fast_tier.get("ptc_enabled", True))
+        fast_ptc_default = bool(fast_tier.get("ptc_enabled", False))
     else:
-        fast_ptc_default = str(conf_all.get("fast_mode_ptc_default") or "1").strip().lower() not in ("0", "false", "no")
+        fast_ptc_default = parse_fast_mode_ptc_default(conf_all.get("fast_mode_ptc_default"))
     s1_router = load_system_one_router_config(engine, tdefs)
     auto_upgrade = bool(s1_router.get("enabled"))
     dec_defn = open_capability_registry.get_definition("decision") or {}
@@ -5463,8 +5464,8 @@ async def ops_set_tier(request: Request):
                 "pool_routes": _tier_routes(),
                 "effective_routes": eff_routes,
                 "backup_pool": _backup_pool_id(),
-                "fast_mode_ptc_default": str(all_cfg.get("fast_mode_ptc_default") or "1") not in ("0", "false"),
-                "auto_thinking_upgrade": str(all_cfg.get("auto_thinking_upgrade") or "0") in ("1", "true"),
+                "fast_mode_ptc_default": parse_fast_mode_ptc_default(all_cfg.get("fast_mode_ptc_default")),
+                "auto_thinking_upgrade": str(all_cfg.get("auto_thinking_upgrade") or "0").strip().lower() in ("1", "true", "yes"),
             }
         return JSONResponse(
             {"error": "mapping 或 pool_routes 不能为空", "code": "invalid_mapping"}, 400)
@@ -7677,7 +7678,9 @@ for prefix in ("", SERVICE_PATH):
         resolve_exact_model_node_fn=_resolve_exact_model_node,
         model_tiers_snapshot_fn=lambda: {
             "default_model": _default_chat_model_id(),
-            "fast_mode_ptc_default": str(ConfigStore(engine).get_all().get("fast_mode_ptc_default") or "1").strip().lower() not in ("0", "false", "no"),
+            "fast_mode_ptc_default": parse_fast_mode_ptc_default(
+                ConfigStore(engine).get_all().get("fast_mode_ptc_default")
+            ),
             "auto_thinking_upgrade": bool(load_system_one_router_config(engine, _tier_defs()).get("enabled")),
             "system_one_router": load_system_one_router_config(engine, _tier_defs()),
             "tiers": _tier_defs(),

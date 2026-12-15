@@ -21,11 +21,18 @@ The platform SHALL probe LLM endpoint health via direct `max_tokens=1` requests 
 - **THEN** a `_deleted` tombstone persists in storage so the deleted seed does not resurrect on restart
 
 ### Requirement: Dynamic Logical Model Tiers and Loopback Isolation
-The platform SHALL manage configurable logical tiers (seeded with `dsh-fast` and `dsh-default`) supporting weighted routing, cross-tier fallback, `reasoning_effort`, `extra_body` JSON, `ptc_enabled`, and `visible_in_chat`, SHALL hot-sync changes to LiteLLM and the Open Gateway in zero seconds, and SHALL route workspaces through `127.0.0.1:18935/api/open/v1/llm/v1` while hiding physical model IDs.
+The platform SHALL manage configurable logical tiers (seeded with `dsh-fast` and `dsh-default`, defaulting `ptc_enabled` to `false` while allowing online per-tier toggle) supporting weighted routing, cross-tier fallback, `reasoning_effort`, `extra_body` JSON, and `visible_in_chat`, hot-syncing edits to LiteLLM, Open Gateway, and workspaces via `127.0.0.1:18935/api/open/v1/llm/v1` while hiding physical model IDs.
 
 #### Scenario: Editing a logical tier weight or reasoning parameter
 - **WHEN** an administrator updates tier weights, `reasoning_effort`, or `ptc_enabled` in `/ops → 路由与编排`
-- **THEN** LiteLLM and the Open Gateway reload immediately without container restart and chat pills reflect visible tiers
+- **THEN** LiteLLM and the Open Gateway reload immediately without restarting containers and chat pills reflect visible tiers
+
+### Requirement: Pure-Percentage Context Compaction and Window Propagation
+The platform SHALL derive each logical tier's `contextWindow` from its bound physical pool nodes (or inherit via cycle-safe `fallbackTier` chains when unbound), hot-sync updated `contextWindow` values for all enabled tiers to running workspaces, and configure `compaction-basic` in pure-percentage mode (`headroomTokens: 0`, explicit `maxTokens`, configurable `thresholdRatio` and `retainRatio`) without hardcoded token headroom.
+
+#### Scenario: Running an agent loop across small or 128K intranet models
+- **WHEN** a logical tier routes to any `8K–1M` model node (such as a `131072`-token `128K` intranet model)
+- **THEN** the workspace receives the derived `contextWindow` and `compaction-basic` scales trigger and retention purely by window percentage (`headroomTokens: 0`), preventing premature `48.8%` double-compaction loops
 
 ### Requirement: Native System-One Jev Pre-Routing
 The platform SHALL support optional millisecond pre-routing escalation by invoking the native Jev `System-One` `/v1/systemone` engine under configurable gateway timeouts and circuit breakers.

@@ -203,7 +203,7 @@ export async function renderModels(view, toolsEl, opts = {}) {
   const md = mRes.data || {};
   const primaryId = md.primary_id || 'dsh-default';
   const defaultChatModel = md.default_model || 'dsh-fast';
-  const fastPtcDefault = md.fast_mode_ptc_default !== false;
+  const fastPtcDefault = Boolean(md.fast_mode_ptc_default);
   const s1Router = md.system_one_router || {};
   const autoThinkingUpgrade = Boolean(s1Router.enabled ?? md.auto_thinking_upgrade);
   const gwRes = md.gateway_resilience || { timeout_sec: 120, num_retries: 2, allowed_fails: 3, cooldown_sec: 30 };

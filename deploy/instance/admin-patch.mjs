@@ -1,5 +1,6 @@
 // 生成实例启动时的管理员补丁。只关闭必须使用互联网的能力。
 import fs from "node:fs";
+import { resolvePercentageCompactionConfig } from "./compaction-policy.mjs";
 
 const die = (msg) => {
   console.error(`[dsh-web] ${msg}`);
@@ -61,31 +62,47 @@ if (rawPlatformUrl && typeof globalThis.fetch === "function") {
       if (typeof pubCfg.fast_mode_ptc_default === "boolean") {
         instanceConfig.fast_mode_ptc_default = pubCfg.fast_mode_ptc_default;
       }
-      const knownIds = new Set(models.map((m) => m.id));
+      const knownById = new Map(models.map((m) => [m.id, m]));
+      const upsertTierModel = (tier) => {
+        const tid = tier && typeof tier.id === "string" ? tier.id.trim() : "";
+        if (!tid) return;
+        const nextWindow = Number(tier.contextWindow || tier.context_window) || 128000;
+        const existing = knownById.get(tid);
+        if (existing) {
+          existing.contextWindow = nextWindow;
+          if (tier.full_name || tier.name) {
+            existing.name = String(tier.full_name || tier.name);
+          }
+          return;
+        }
+        const created = {
+          id: tid,
+          name: String(tier.full_name || tier.name || tid),
+          contextWindow: nextWindow,
+        };
+        models.push(created);
+        knownById.set(tid, created);
+      };
       if (Array.isArray(pubCfg.chat_model_tiers)) {
         instanceConfig.chat_model_tiers = pubCfg.chat_model_tiers;
-        for (const tier of pubCfg.chat_model_tiers) {
-          const tid = tier && typeof tier.id === "string" ? tier.id.trim() : "";
-          if (!tid || knownIds.has(tid)) continue;
-          models.push({
-            id: tid,
-            name: String(tier.full_name || tier.name || tid),
-            contextWindow: Number(tier.contextWindow || tier.context_window) || 128000,
-          });
-          knownIds.add(tid);
-        }
+        for (const tier of pubCfg.chat_model_tiers) upsertTierModel(tier);
+      }
+      if (Array.isArray(pubCfg.all_enabled_model_tiers)) {
+        instanceConfig.all_enabled_model_tiers = pubCfg.all_enabled_model_tiers;
+        for (const tier of pubCfg.all_enabled_model_tiers) upsertTierModel(tier);
       }
       if (Array.isArray(pubCfg.all_enabled_model_tier_ids)) {
         instanceConfig.all_enabled_model_tier_ids = pubCfg.all_enabled_model_tier_ids;
         for (const rawTid of pubCfg.all_enabled_model_tier_ids) {
           const tid = typeof rawTid === "string" ? rawTid.trim() : "";
-          if (!tid || knownIds.has(tid)) continue;
-          models.push({
+          if (!tid || knownById.has(tid)) continue;
+          const created = {
             id: tid,
             name: tid,
             contextWindow: 128000,
-          });
-          knownIds.add(tid);
+          };
+          models.push(created);
+          knownById.set(tid, created);
         }
       }
     }
@@ -291,6 +308,10 @@ function buildBasePatch(inserts) {
 const adminPatch = buildBasePatch([...commonInserts, ...webOnlyInserts]);
 
 const headlessPatch = buildBasePatch(commonInserts).concat([
+  {
+    id: "compaction-basic",
+    config: resolvePercentageCompactionConfig(),
+  },
   {
     insert: [{ id: "mcp-manager", name: "@deepseek-ai/dsh-mcp-manager" }],
   },

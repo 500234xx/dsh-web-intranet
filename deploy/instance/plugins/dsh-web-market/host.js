@@ -2243,16 +2243,17 @@ export async function apply(ctx) {
     } catch {}
   }
 
-  function buildDefaultChatTiers(ptcDefault = true) {
+  function buildDefaultChatTiers(ptcDefault = false) {
     return [
       {
         id: 'dsh-fast',
         name: '极速',
         short_name: '极速',
         description: '快速获取答案与日常办公',
-        ptc_enabled: ptcDefault !== false,
+        ptc_enabled: Boolean(ptcDefault),
         is_default: true,
         thinking_mode: 'passthrough',
+        contextWindow: 128000,
       },
       {
         id: 'dsh-default',
@@ -2262,11 +2263,12 @@ export async function apply(ctx) {
         ptc_enabled: false,
         is_default: false,
         thinking_mode: 'passthrough',
+        contextWindow: 200000,
       },
     ]
   }
 
-  function normalizeChatTierList(rawTiers, rawDefaultId = '', ptcDefault = true) {
+  function normalizeChatTierList(rawTiers, rawDefaultId = '', ptcDefault = false) {
     const cleaned = []
     const seen = new Set()
     if (Array.isArray(rawTiers)) {
@@ -2284,6 +2286,7 @@ export async function apply(ctx) {
           is_default: Boolean(item.is_default),
           reasoning_effort: String(item.reasoning_effort || ''),
           thinking_mode: String(item.thinking_mode || 'passthrough'),
+          contextWindow: Number(item.contextWindow || item.context_window) || 128000,
         })
       }
     }
@@ -2301,7 +2304,11 @@ export async function apply(ctx) {
     return { chatTiers: normalizedTiers, defaultTierId }
   }
 
-  async function ensureDynamicTiersRegisteredInLlmAdapter(chatTiers, allEnabledTierIds = []) {
+  async function ensureDynamicTiersRegisteredInLlmAdapter(
+    chatTiers,
+    allEnabledTierIds = [],
+    allEnabledTiers = [],
+  ) {
     const wantMap = new Map()
     try {
       for (const m of JSON.parse(process.env.DSH_MODEL_LIST || '[]')) {
@@ -2314,12 +2321,13 @@ export async function apply(ctx) {
         }
       }
     } catch {}
-    for (const t of chatTiers || []) {
-      if (t && t.id && !wantMap.has(t.id)) {
+    for (const t of [...(chatTiers || []), ...(allEnabledTiers || [])]) {
+      if (t && t.id) {
+        const prev = wantMap.get(t.id)
         wantMap.set(t.id, {
           id: t.id,
-          name: String(t.full_name || t.name || t.id),
-          contextWindow: 128000,
+          name: String(t.full_name || t.name || prev?.name || t.id),
+          contextWindow: Number(t.contextWindow || t.context_window) || prev?.contextWindow || 128000,
         })
       }
     }
@@ -2331,7 +2339,7 @@ export async function apply(ctx) {
     }
     const desiredModels = [...wantMap.values()]
     if (desiredModels.length === 0) return
-    const nextSig = JSON.stringify(desiredModels.map((m) => m.id))
+    const nextSig = JSON.stringify(desiredModels.map((m) => `${m.id}:${m.contextWindow}`))
     if (nextSig === syncedLlmPiAiSig) return
 
     const baseLlmUrl =
@@ -2359,21 +2367,27 @@ export async function apply(ctx) {
             }
           }
         }
-        const prevIds = new Set(
-          Array.isArray(baseIntranet.models)
-            ? baseIntranet.models.map((m) => m && m.id).filter(Boolean)
-            : [],
-        )
-        const mergedList = Array.isArray(baseIntranet.models) ? [...baseIntranet.models] : []
-        let added = false
+        const idxById = new Map()
+        const mergedList = Array.isArray(baseIntranet.models) ? baseIntranet.models.map((m) => ({ ...m })) : []
+        mergedList.forEach((m, i) => {
+          if (m && m.id) idxById.set(m.id, i)
+        })
+        let changed = false
         for (const dm of desiredModels) {
-          if (!prevIds.has(dm.id)) {
+          const hitIdx = idxById.get(dm.id)
+          if (hitIdx === undefined) {
             mergedList.push(dm)
-            prevIds.add(dm.id)
-            added = true
+            idxById.set(dm.id, mergedList.length - 1)
+            changed = true
+          } else if (
+            Number(mergedList[hitIdx].contextWindow) !== Number(dm.contextWindow) ||
+            String(mergedList[hitIdx].name || '') !== String(dm.name || '')
+          ) {
+            mergedList[hitIdx] = { ...mergedList[hitIdx], name: dm.name, contextWindow: dm.contextWindow }
+            changed = true
           }
         }
-        if (added || mergedList.length === 0) {
+        if (changed || mergedList.length === 0) {
           await settingsSvc.update(
             'llm-pi-ai',
             {
@@ -2469,7 +2483,7 @@ export async function apply(ctx) {
     }
 
     const effectiveCfg = pubCfg || readDiskPlatformConfig()
-    const ptcDefault = effectiveCfg?.fast_mode_ptc_default !== false
+    const ptcDefault = Boolean(effectiveCfg?.fast_mode_ptc_default)
     const { chatTiers, defaultTierId } = normalizeChatTierList(
       effectiveCfg?.chat_model_tiers,
       effectiveCfg?.default_model || process.env.DSH_DEFAULT_MODEL || '',
@@ -2478,8 +2492,11 @@ export async function apply(ctx) {
     const allEnabledIds = Array.isArray(effectiveCfg?.all_enabled_model_tier_ids)
       ? effectiveCfg.all_enabled_model_tier_ids
       : chatTiers.map((t) => t.id)
+    const allEnabledTiers = Array.isArray(effectiveCfg?.all_enabled_model_tiers)
+      ? effectiveCfg.all_enabled_model_tiers
+      : []
 
-    await ensureDynamicTiersRegisteredInLlmAdapter(chatTiers, allEnabledIds)
+    await ensureDynamicTiersRegisteredInLlmAdapter(chatTiers, allEnabledIds, allEnabledTiers)
 
     const snap = { chatTiers, defaultTierId, allEnabledIds }
     cachedModelTiersSnap = snap

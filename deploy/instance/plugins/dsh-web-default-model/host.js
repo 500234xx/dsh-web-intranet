@@ -34,13 +34,6 @@ function tiers() {
         seen.add(cleanId)
         merged.push({ id: cleanId, name: String(name || cleanId), contextWindow })
     }
-    try {
-        for (const m of JSON.parse(process.env.DSH_MODEL_LIST || '[]')) {
-            if (m && typeof m.id === 'string') {
-                pushTier(m.id, m.name || m.id, Number(m.contextWindow) || 128000)
-            }
-        }
-    } catch {}
     const conf = readPlatformConfig()
     if (Array.isArray(conf.chat_model_tiers)) {
         for (const t of conf.chat_model_tiers) {
@@ -49,6 +42,20 @@ function tiers() {
             }
         }
     }
+    if (Array.isArray(conf.all_enabled_model_tiers)) {
+        for (const t of conf.all_enabled_model_tiers) {
+            if (t && typeof t.id === 'string') {
+                pushTier(t.id, t.full_name || t.name || t.id, Number(t.contextWindow || t.context_window) || 128000)
+            }
+        }
+    }
+    try {
+        for (const m of JSON.parse(process.env.DSH_MODEL_LIST || '[]')) {
+            if (m && typeof m.id === 'string') {
+                pushTier(m.id, m.name || m.id, Number(m.contextWindow) || 128000)
+            }
+        }
+    } catch {}
     if (Array.isArray(conf.all_enabled_model_tier_ids)) {
         for (const tid of conf.all_enabled_model_tier_ids) {
             if (typeof tid === 'string') pushTier(tid, tid, 128000)

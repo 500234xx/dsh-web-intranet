@@ -156,3 +156,107 @@ def test_patch_still_points_at_intranet_model_and_replaces_general_settings(tmp_
     ]
     assert inserted.count("mcp-manager") == 1
     assert "dsh-web-compat" not in inserted
+
+
+def test_adaptive_compaction_headroom_and_tier_window_propagation(tmp_path):
+    """回归验证：纯百分比零硬编码 compaction-basic（headroomTokens=0 + thresholdRatio=0.72 + retainRatio=0.12）、无环多跳窗口推导与默认关闭 PTC。"""
+    from app.model_orchestrator import load_dynamic_tier_defs, validate_and_prepare_tier_defs
+
+    headless_compaction_entries = [
+        item for item in _patch(tmp_path)[1] if item.get("id") == "compaction-basic"
+    ]
+    assert len(headless_compaction_entries) == 1
+    c_cfg = headless_compaction_entries[0]["config"]
+    assert c_cfg == {
+        "thresholdRatio": 0.72,
+        "headroomTokens": 0,
+        "retainRatio": 0.12,
+        "maxTokens": 8192,
+    }
+    # 纯比例零硬编码余量：对 8K / 32K / 128K / 256K / 1M 任意窗口均严格按 floor(min(W * 0.72, W - O)) 计算
+    for win in (8192, 32768, 128000, 131072, 262144, 1048576):
+        assert min(int(win * c_cfg["thresholdRatio"]), win - c_cfg["headroomTokens"]) == int(win * 0.72)
+
+    check_js = """
+import assert from 'node:assert/strict';
+import {
+  clonePluginsWithPersona,
+  patchPresetPluginsCompactionInPlace,
+  resolvePercentageCompactionConfig,
+} from './deploy/instance/plugins/dsh-web-market/presets.mjs';
+
+assert.deepEqual(resolvePercentageCompactionConfig(), {
+  thresholdRatio: 0.72,
+  headroomTokens: 0,
+  retainRatio: 0.12,
+  maxTokens: 8192,
+});
+
+const cloned = clonePluginsWithPersona(undefined, '你是助手', { ptcEnabled: false });
+const compGroup = cloned.find((r) => r.id === 'compaction');
+const compBasic = compGroup.config.find((r) => r.id === 'compaction-basic');
+assert.deepEqual(compBasic.config, {
+  thresholdRatio: 0.72,
+  headroomTokens: 0,
+  retainRatio: 0.12,
+  maxTokens: 8192,
+});
+
+const nativeTree = [
+  { id: 'compaction', group: true, config: [{ id: 'compaction-basic', name: '@deepseek-ai/dsh-compaction-basic' }] }
+];
+const nativeNorm = patchPresetPluginsCompactionInPlace(nativeTree);
+assert.equal(nativeNorm, nativeTree);
+assert.deepEqual(nativeNorm[0].config[0].config, {
+  thresholdRatio: 0.72,
+  headroomTokens: 0,
+  retainRatio: 0.12,
+  maxTokens: 8192,
+});
+"""
+    proc = subprocess.run(
+        ["node", "--input-type=module", "-e", check_js],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+
+    # 验证逻辑档位自动从绑定节点、多跳 fallbackTier 及无环保护推导真实 contextWindow，且默认关闭 PTC
+    import sqlalchemy as sa
+    eng = sa.create_engine(f"sqlite:///{tmp_path / 'pf.db'}")
+    pool_map = {
+        "qwen38-flash-next": {
+            "id": "qwen38-flash-next",
+            "name": "Qwen38 Flash",
+            "upstream": "qwen38-flash-next",
+            "contextWindow": 131072,
+            "weight": 1,
+        }
+    }
+    seeds = [
+        {"id": "dsh-fast", "name": "极速", "fallbackTier": "dsh-mid", "contextWindow": 128000},
+        {"id": "dsh-mid", "name": "中继", "fallbackTier": "dsh-default", "visible_in_chat": False, "contextWindow": 64000},
+        {"id": "dsh-default", "name": "思考", "default": "qwen38-flash-next", "contextWindow": 200000},
+        {"id": "dsh-cyc-a", "name": "环A", "fallbackTier": "dsh-cyc-b", "visible_in_chat": False, "contextWindow": 32000},
+        {"id": "dsh-cyc-b", "name": "环B", "fallbackTier": "dsh-cyc-a", "visible_in_chat": False, "contextWindow": 32000},
+    ]
+    tiers = load_dynamic_tier_defs(
+        eng,
+        default_seed_tiers=seeds,
+        env_tiers_json="[]",
+        default_env_model="dsh-fast",
+        pool_map=pool_map,
+    )
+    by_id = {t["id"]: t for t in tiers}
+    assert by_id["dsh-default"]["contextWindow"] == 131072
+    assert by_id["dsh-mid"]["contextWindow"] == 131072
+    assert by_id["dsh-fast"]["contextWindow"] == 131072
+    assert by_id["dsh-cyc-a"]["contextWindow"] == 131072
+    assert by_id["dsh-cyc-b"]["contextWindow"] == 131072
+    assert by_id["dsh-fast"]["ptc_enabled"] is False
+    assert by_id["dsh-default"]["ptc_enabled"] is False
+    validated = validate_and_prepare_tier_defs(tiers, prod_name="渝电小信", pool_map=pool_map)
+    assert all(t["contextWindow"] == 131072 for t in validated)
+
