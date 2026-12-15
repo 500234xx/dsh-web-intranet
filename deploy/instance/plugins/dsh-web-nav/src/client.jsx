@@ -784,7 +784,13 @@ export function apply(ctx) {
   );
 
   ctx.slots.inject('sidebar.brand.name', () =>
-    ctx.slots.register({ name: 'sidebar.brand.name' }, BrandName),
+    ctx.slots.register(
+      {
+        name: 'sidebar.brand.name',
+        inject: () => ({ slots: ctx.slots, layout: ctx.layout, locale: ctx.locale }),
+      },
+      BrandName,
+    ),
   );
 
   ctx.slots.inject('settings.launcher', () =>

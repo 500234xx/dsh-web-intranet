@@ -178,7 +178,7 @@ export function apply(ctx) {
       {
         name: 'sidebar.panellist',
         id: PANEL_ID,
-        order: 200,
+        order: 10,
         label: () => t('navPanel'),
         locale: NS,
       },

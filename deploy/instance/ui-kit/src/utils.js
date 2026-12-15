@@ -806,7 +806,9 @@ export function deriveShortSlotKeys(pkgKey) {
   if (!pkgKey) return [];
   const raw = String(pkgKey).trim();
   if (!raw) return [];
-  const withoutSubpath = raw.replace(/\/.*$/, '');
+  const withoutSubpath = raw.startsWith('@')
+    ? raw.replace(/^(@[^/]+\/[^/]+)\/.*$/, '$1')
+    : raw.replace(/\/.*$/, '');
   const out = new Set();
   for (const seed of [raw, withoutSubpath]) {
     if (!seed) continue;
@@ -817,7 +819,9 @@ export function deriveShortSlotKeys(pkgKey) {
       if (!cand) continue;
       out.add(cand);
       const strippedSuffix = cand.replace(/-(?:desktop|panel|app|workbench)$/i, '');
-      if (strippedSuffix) out.add(strippedSuffix);
+      if (strippedSuffix && strippedSuffix !== 'dsh' && strippedSuffix !== 'dsh-web') {
+        out.add(strippedSuffix);
+      }
     }
   }
   return [...out];
@@ -849,6 +853,165 @@ export function activatePanelById(layout, panelId) {
   } catch {
     return false;
   }
+}
+
+export const SIDEBAR_PINNED_APPS_KEY = 'dsh.sidebar.pinnedApps.v1';
+export const SIDEBAR_PINS_CHANGED_EVENT = 'dsh:sidebar-pins-changed';
+
+export function matchesPanelIdPrefix(slotId, prefix) {
+  if (!slotId || !prefix) return false;
+  return (
+    slotId === prefix ||
+    slotId.startsWith(`${prefix}/`) ||
+    slotId.startsWith(`${prefix}:`) ||
+    slotId.startsWith(`${prefix}.`)
+  );
+}
+
+export function readSidebarPanelEntries(slots) {
+  if (!slots) return [];
+  try {
+    if (typeof slots.entriesOfSlot === 'function') {
+      return Array.from(slots.entriesOfSlot('sidebar.panellist') || []);
+    }
+    if (typeof slots.entries === 'function') {
+      return Array.from(slots.entries('sidebar.panellist') || []);
+    }
+  } catch {
+    // ignore slot query error
+  }
+  return [];
+}
+
+export function isRevokedSidebarPanel(panelId) {
+  const pid = String(panelId || '').trim();
+  if (!pid || typeof window === 'undefined') return false;
+  const revoked = window.__dshRevokedPanelIds;
+  if (!(revoked instanceof Set) || revoked.size === 0) return false;
+  if (revoked.has(pid)) return true;
+  const pidAliases = deriveShortSlotKeys(pid);
+  for (const rev of revoked) {
+    const revStr = String(rev || '').trim();
+    if (!revStr) continue;
+    if (matchesPanelIdPrefix(pid, revStr) || matchesPanelIdPrefix(revStr, pid)) return true;
+    const revAliases = deriveShortSlotKeys(revStr);
+    if (
+      revAliases.some((ra) => matchesPanelIdPrefix(pid, ra) || pidAliases.includes(ra)) ||
+      pidAliases.some((pa) => matchesPanelIdPrefix(revStr, pa))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function navigateToolbox(layout, detail = {}) {
+  const safeDetail = detail && typeof detail === 'object' ? { ...detail } : {};
+  if (typeof window !== 'undefined') {
+    window.__dshPendingToolboxNav = { detail: safeDetail, ts: Date.now() };
+  }
+  activatePanelById(layout, 'dsh-web-market');
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('dsh:navigate-toolbox', { detail: safeDetail }));
+  }
+}
+
+export function consumePendingToolboxNav(maxAgeMs = 5000) {
+  if (typeof window === 'undefined') return null;
+  const pending = window.__dshPendingToolboxNav;
+  delete window.__dshPendingToolboxNav;
+  if (!pending || typeof pending !== 'object') return null;
+  if (Date.now() - Number(pending.ts || 0) > maxAgeMs) return null;
+  return pending.detail && typeof pending.detail === 'object' ? pending.detail : null;
+}
+
+export function resolveBaseSidebarNavRank(panelId) {
+  const id = String(panelId || '').trim();
+  if (!id) return null;
+  if (matchesPanelIdPrefix(id, 'dsh-web-library') || matchesPanelIdPrefix(id, 'library')) {
+    return '1';
+  }
+  if (matchesPanelIdPrefix(id, 'schedules')) {
+    return '2';
+  }
+  if (id === 'dsh-web-market') {
+    return '3';
+  }
+  return null;
+}
+
+export function isOfficeWorkbenchPanelId(panelId) {
+  const id = String(panelId || '').trim();
+  if (!id) return false;
+  return (
+    id === 'dsh-web-market.meetings' ||
+    matchesPanelIdPrefix(id, 'dsh-web-market.meetings') ||
+    matchesPanelIdPrefix(id, 'dsh-ppt') ||
+    matchesPanelIdPrefix(id, 'ppt-studio')
+  );
+}
+
+export function readPinnedSidebarApps() {
+  if (typeof localStorage === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(SIDEBAR_PINNED_APPS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const out = [];
+    const seen = new Set();
+    for (const item of parsed) {
+      const clean = String(item || '').trim();
+      if (clean && !seen.has(clean)) {
+        seen.add(clean);
+        out.push(clean);
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+export function isSidebarAppPinned(panelId, pinnedList = readPinnedSidebarApps()) {
+  const id = String(panelId || '').trim();
+  if (!id || !Array.isArray(pinnedList) || pinnedList.length === 0) return false;
+  const targetAliases = new Set([id, ...deriveShortSlotKeys(id)]);
+  return pinnedList.some((entry) => {
+    const clean = String(entry || '').trim();
+    if (!clean) return false;
+    if (targetAliases.has(clean)) return true;
+    return deriveShortSlotKeys(clean).some((k) => targetAliases.has(k));
+  });
+}
+
+export function togglePinnedSidebarApp(panelId) {
+  const id = String(panelId || '').trim();
+  const current = readPinnedSidebarApps();
+  if (!id) return { pinned: current, isPinned: false };
+  const already = isSidebarAppPinned(id, current);
+  const targetAliases = new Set([id, ...deriveShortSlotKeys(id)]);
+  let next;
+  if (already) {
+    next = current.filter((entry) => {
+      const clean = String(entry || '').trim();
+      if (!clean || targetAliases.has(clean)) return false;
+      return !deriveShortSlotKeys(clean).some((k) => targetAliases.has(k));
+    });
+  } else {
+    next = [...current, id];
+  }
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(SIDEBAR_PINNED_APPS_KEY, JSON.stringify(next));
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(SIDEBAR_PINS_CHANGED_EVENT, { detail: { pinned: next } }));
+  }
+  return { pinned: next, isPinned: !already };
 }
 
 function findScopedComposerRoot() {

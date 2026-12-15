@@ -1322,10 +1322,16 @@ exit 0
     assert "folder-tree-doc-batch-btn" in library_bundle
     assert "文档批处理" in library_bundle
     assert "文档工具箱" not in library_bundle
-    assert 'data-nav-group="toolbox"' in nav_bundle
-    assert 'data-nav-rank="2"' in nav_bundle
+    assert 'data-nav-group="base"' in nav_bundle
+    assert 'data-nav-group="app-shelf"' in nav_bundle
+    assert 'data-nav-pinned="0"' in nav_bundle
+    assert 'data-nav-pinned-first="1"' in nav_bundle
+    assert "sidebar-apps-launcher-btn" in nav_bundle
+    assert "sidebar-apps-popover" in nav_bundle
+    assert "dsh.sidebar.pinnedApps.v1" in nav_bundle
     assert "isWorkbenchPluginId" in hot_apps_src
-    assert "resolveCoreNavRank" in hot_apps_src
+    assert "resolveBaseSidebarNavRank" in hot_apps_src
+    assert "SIDEBAR_PINS_CHANGED_EVENT" in hot_apps_src
     assert "raw.category === 'app' || spec.appKind === 'business-app'" in hot_apps_src
     assert 'data-cat-tab="plugins"' in ops_cat_src
     assert "工作台插件" in ops_cat_src

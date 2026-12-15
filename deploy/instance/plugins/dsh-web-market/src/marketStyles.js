@@ -1073,9 +1073,9 @@ const MARKET_CSS = `
   display: flex;
   align-items: center;
   justify-content: space-between;
-  height: 28px;
-  padding: 0 8px 0 10px;
-  margin: 6px 0 2px;
+  height: 26px;
+  padding: 0 6px 0 10px;
+  margin: 4px 0 2px;
   border-radius: var(--q-r-sm);
   font-size: 12px;
   font-weight: 500;
@@ -1109,7 +1109,7 @@ const MARKET_CSS = `
   gap: 6px;
   width: 100%;
   height: 26px;
-  padding: 0 10px 0 28px;
+  padding: 0 10px;
   margin: 1px 0 4px;
   border: 0;
   border-radius: var(--q-r-sm);
@@ -1755,7 +1755,7 @@ const MARKET_CSS = `
 }
 `;
 
-const MARKET_CSS_VER = '11';
+const MARKET_CSS_VER = '12';
 
 export function ensureMarketStyles() {
   if (typeof document === 'undefined') return;

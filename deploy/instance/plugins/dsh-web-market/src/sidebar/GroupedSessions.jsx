@@ -145,7 +145,7 @@ export function installSidebarEmployeeGrouping(ctx) {
 
     modeSwitch.querySelectorAll('button[data-m]').forEach((b) => {
       const active = b.getAttribute('data-m') === groupMode;
-      b.style.cssText = `border:0;background:transparent;cursor:pointer;padding:2px 4px;font-size:12px;font-family:var(--q-font-sans);font-weight:${
+      b.style.cssText = `border:0;background:transparent;cursor:pointer;padding:2px 2px;font-size:11.5px;font-family:var(--q-font-sans);font-weight:${
         active ? '600' : '400'
       };color:${active ? 'var(--q-brand)' : 'var(--q-text-3)'}`;
     });

@@ -102,7 +102,7 @@ function collapseLeftSidebarOnNarrowViewport(ctx) {
   // 回退定位左侧栏顶部品牌栏右侧的原生折叠按钮（[渝电小信   ◧]），点击触发原生状态切换
   if (brandEl) {
     let topBar = brandEl.parentElement;
-    for (let depth = 0; depth < 3 && topBar && topBar !== sidebarEl; depth += 1) {
+    for (let depth = 0; depth < 4 && topBar && topBar !== sidebarEl; depth += 1) {
       const topBarBtns = Array.from(topBar.querySelectorAll('button:not([disabled])')).filter(
         (btn) =>
           !brandEl.contains(btn) &&

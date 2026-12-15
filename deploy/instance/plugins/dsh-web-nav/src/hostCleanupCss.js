@@ -137,12 +137,13 @@ iframe[src*="legacy-preview-pdf"],
   }
 }
 
-/* 侧栏顶部静态品牌标识：纯排版锚点，挂载渝电小信徽标与品牌字标，不与「+ 新会话」按钮重复竞争 */
+/* 侧栏顶部静态品牌标识与品牌行「应用 ⌄」轻胶囊入口 */
 [class*="_brandIdentity"] {
   display: inline-flex !important;
   align-items: center !important;
   gap: 8px !important;
   padding-left: 2px;
+  min-width: 0;
 }
 [class*="_brandMark"] {
   display: inline-flex !important;
@@ -166,17 +167,261 @@ iframe[src*="legacy-preview-pdf"],
   animation: none !important;
   transform: none !important;
 }
+.q-nav-brand-cluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
 .q-nav-brand {
   display: inline-flex;
   align-items: center;
-  font-size: 16.5px;
-  line-height: 24px;
+  font-size: 15.5px;
+  line-height: 22px;
   font-weight: 650;
-  letter-spacing: 0.015em;
+  letter-spacing: 0.01em;
   color: var(--dsw-alias-label-primary, var(--q-text-1));
   cursor: default;
   user-select: none;
-  padding: 2px 2px 2px 0;
+  white-space: nowrap;
+  padding: 2px 0;
+}
+.q-nav-apps-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 24px;
+  padding: 0 7px 0 9px;
+  border-radius: var(--q-r-pill);
+  border: 1px solid var(--q-line);
+  background: var(--q-surface-1);
+  color: var(--q-text-2);
+  font-family: var(--q-font-sans);
+  font-size: 12px;
+  line-height: 1;
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+.q-nav-apps-pill:hover,
+.q-nav-apps-pill.is-open {
+  background: var(--q-surface-2);
+  border-color: var(--q-line-strong);
+  color: var(--q-text-1);
+}
+.q-nav-apps-pill.is-active {
+  background: var(--q-brand-subtle);
+  border-color: var(--q-border-luminous);
+  color: var(--q-brand-text);
+  font-weight: 600;
+}
+.q-nav-apps-pill__chev {
+  display: inline-flex;
+  align-items: center;
+  color: currentColor;
+  opacity: 0.8;
+  transition: transform 140ms ease;
+}
+.q-nav-apps-pill.is-open .q-nav-apps-pill__chev {
+  transform: rotate(180deg);
+}
+[data-sidebar-rail="1"] .q-nav-apps-pill {
+  display: none !important;
+}
+
+/* 顶部品牌行「应用 ⌄」悬浮卡片浮层 */
+.q-apps-pop {
+  position: fixed;
+  z-index: 1200;
+  width: 296px;
+  max-width: calc(100vw - 24px);
+  max-height: min(480px, calc(100vh - 80px));
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--q-r-lg);
+  border: 1px solid var(--q-line);
+  background: var(--q-surface-0);
+  box-shadow: var(--q-shadow-elevated);
+  overflow: hidden;
+  font-family: var(--q-font-sans);
+  color: var(--q-text-1);
+}
+.q-apps-pop__scroll {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.q-apps-pop__section {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.q-apps-pop__sec-hd {
+  padding: 4px 10px 3px;
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--q-text-3);
+  user-select: none;
+}
+.q-apps-pop__row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px 2px 2px;
+  border-radius: var(--q-r-md);
+  transition: background-color 110ms ease;
+}
+.q-apps-pop__row:hover {
+  background: var(--q-surface-2);
+}
+.q-apps-pop__row.is-active {
+  background: var(--q-brand-subtle);
+}
+.q-apps-pop__main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 6px 6px 8px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-family: var(--q-font-sans);
+  text-align: left;
+  cursor: pointer;
+}
+.q-apps-pop__icon {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--q-r-sm);
+  background: var(--q-surface-2);
+  color: var(--q-text-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+.q-apps-pop__row:hover .q-apps-pop__icon {
+  background: var(--q-surface-3);
+  color: var(--q-text-1);
+}
+.q-apps-pop__row.is-active .q-apps-pop__icon {
+  background: var(--q-surface-0);
+  color: var(--q-brand);
+}
+.q-apps-pop__meta {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.q-apps-pop__title-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.q-apps-pop__name {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 550;
+  color: var(--q-text-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.q-apps-pop__row.is-active .q-apps-pop__name {
+  color: var(--q-brand);
+}
+.q-apps-pop__active-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--q-dot-active);
+  flex-shrink: 0;
+}
+.q-apps-pop__desc {
+  font-size: 11.5px;
+  line-height: 16px;
+  color: var(--q-text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.q-apps-pop__pin {
+  flex-shrink: 0;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--q-r-sm);
+  background: transparent;
+  color: var(--q-text-3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0.45;
+  transition: opacity 110ms ease, background-color 110ms ease, color 110ms ease;
+}
+.q-apps-pop__row:hover .q-apps-pop__pin,
+.q-apps-pop__pin:focus-visible,
+.q-apps-pop__pin.is-pinned {
+  opacity: 1;
+}
+.q-apps-pop__pin:hover {
+  background: var(--q-surface-3);
+  color: var(--q-text-1);
+}
+.q-apps-pop__pin.is-pinned {
+  color: var(--q-brand);
+}
+.q-apps-pop__pin.is-pinned:hover {
+  background: var(--q-brand-subtle);
+  color: var(--q-brand-hover);
+}
+.q-apps-pop__empty {
+  padding: 18px 12px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--q-text-3);
+}
+.q-apps-pop__foot {
+  border-top: 1px solid var(--q-line);
+  padding: 6px;
+  background: var(--q-surface-1);
+}
+.q-apps-pop__manage {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--q-r-sm);
+  background: transparent;
+  color: var(--q-text-2);
+  font-family: var(--q-font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+.q-apps-pop__manage:hover {
+  background: var(--q-surface-2);
+  color: var(--q-brand-text);
 }
 
 /* 隐藏 meow-memory 在侧栏会话行注入的黄色月亮图标，并在对话流内静默隐藏「已注入记忆」胶囊与「记忆梦境任务/反思」后台卡片（后台自动记忆照常落库，统一归口「设置 → 个人记忆」查看） */
@@ -306,49 +551,139 @@ button[data-turn-process] {
   color: var(--q-text-3) !important;
 }
 
-/* 左侧栏三区固定顺序：通用办公区（资料库/演示文稿/会议纪要/定时任务）→ 业务应用区 → 底部工具箱 */
+/* 极简 4 项零横线左侧主导航（左对齐轻量「新会话」→ 资料库 → 定时任务 → 工具箱 + 可选「已钉选」区）与柔和图标/青衡选中态 */
+button[class*="_newSession"] {
+  justify-content: flex-start !important;
+  height: 34px !important;
+  min-height: 34px !important;
+  padding: 0 9px !important;
+  gap: 9px !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  border-radius: var(--q-r-md) !important;
+  background: var(--q-brand-subtle) !important;
+  color: var(--q-brand) !important;
+  font-size: 13.5px !important;
+  font-weight: 550 !important;
+  transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease !important;
+}
+button[class*="_newSession"]:hover {
+  box-shadow: inset 0 0 0 1px var(--q-border-luminous) !important;
+  color: var(--q-brand-hover) !important;
+}
+button[class*="_newSession"] [class*="_newSessionContent"] {
+  justify-content: flex-start !important;
+  gap: 9px !important;
+}
+button[class*="_newSession"] svg {
+  width: 16px !important;
+  height: 16px !important;
+  color: currentColor !important;
+  flex-shrink: 0 !important;
+}
+[data-sidebar-rail="1"] button[class*="_newSession"],
+[class*="_collapsed"] button[class*="_newSession"] {
+  justify-content: center !important;
+  padding: 0 !important;
+  gap: 0 !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  border-radius: var(--q-r-md) !important;
+  background: var(--q-brand-subtle) !important;
+  color: var(--q-brand) !important;
+}
+[data-sidebar-rail="1"] button[class*="_newSession"] [class*="_newSessionContent"],
+[class*="_collapsed"] button[class*="_newSession"] [class*="_newSessionContent"] {
+  justify-content: center !important;
+  gap: 0 !important;
+}
 [data-nav-group-container="1"] {
   display: flex;
   flex-direction: column;
+  gap: 2px;
 }
-[data-nav-group="core"] {
-  order: 5;
-}
-[data-nav-group="core"][data-nav-rank="1"] {
+[data-nav-group="base"][data-nav-rank="1"] {
   order: 1;
 }
-[data-nav-group="core"][data-nav-rank="2"] {
+[data-nav-group="base"][data-nav-rank="2"] {
   order: 2;
 }
-[data-nav-group="core"][data-nav-rank="3"] {
+[data-nav-group="base"][data-nav-rank="3"] {
   order: 3;
 }
-[data-nav-group="core"][data-nav-rank="4"] {
-  order: 4;
+[data-nav-group="app-shelf"][data-nav-pinned="0"] {
+  display: none !important;
 }
-[data-nav-group="core"][data-nav-rank="5"] {
-  order: 5;
-}
-[data-nav-group="app"] {
+[data-nav-group="app-shelf"][data-nav-pinned="1"] {
   order: 10;
 }
-[data-nav-group="toolbox"] {
-  order: 20;
-}
-[data-nav-group-first="1"] {
+[data-nav-pinned-first="1"] {
   position: relative;
-  margin-top: 8px !important;
-  padding-top: 8px !important;
+  margin-top: 26px !important;
 }
-[data-nav-group-first="1"]::before {
-  content: '';
+[data-nav-pinned-first="1"]::before {
+  content: '已钉选';
   position: absolute;
-  top: 0;
+  top: -20px;
   left: 10px;
-  right: 10px;
-  height: 1px;
-  background: var(--q-line);
+  font-size: 11.5px;
+  line-height: 16px;
+  font-weight: 500;
+  color: var(--q-text-3);
   pointer-events: none;
+  user-select: none;
+}
+[data-sidebar-rail="1"] [data-nav-pinned-first="1"] {
+  margin-top: 6px !important;
+}
+[data-sidebar-rail="1"] [data-nav-pinned-first="1"]::before {
+  display: none !important;
+}
+[data-nav-group-container="1"] button {
+  height: 34px !important;
+  min-height: 34px !important;
+  padding: 0 10px !important;
+  gap: 9px !important;
+  border-radius: var(--q-r-md) !important;
+  font-size: 13.5px !important;
+  font-weight: 450 !important;
+  color: var(--q-text-2) !important;
+  transition: background-color 120ms ease, color 120ms ease !important;
+}
+[data-nav-group-container="1"] button svg {
+  width: 16px !important;
+  height: 16px !important;
+  color: var(--q-text-3) !important;
+  opacity: 0.9;
+  transition: color 120ms ease, opacity 120ms ease;
+}
+[data-nav-group-container="1"] button:hover {
+  background: var(--q-surface-2) !important;
+  color: var(--q-text-1) !important;
+}
+[data-nav-group-container="1"] button:hover svg {
+  color: var(--q-text-2) !important;
+  opacity: 1;
+}
+[data-nav-group-container="1"] button[aria-current="page"],
+[data-nav-group-container="1"] button[aria-selected="true"],
+[data-nav-group-container="1"] button[data-active="true"],
+[data-nav-group-container="1"] button[class*="_active"] {
+  background: var(--q-brand-subtle) !important;
+  color: var(--q-brand) !important;
+  font-weight: 550 !important;
+}
+[data-nav-group-container="1"] button[aria-current="page"] svg,
+[data-nav-group-container="1"] button[aria-selected="true"] svg,
+[data-nav-group-container="1"] button[data-active="true"] svg,
+[data-nav-group-container="1"] button[class*="_active"] svg {
+  color: var(--q-brand) !important;
+  opacity: 1;
+}
+[data-sidebar-rail="1"] [data-nav-group-container="1"] button {
+  justify-content: center !important;
+  padding: 0 !important;
+  gap: 0 !important;
 }
 
 /* 单一事实源清零开发态角标与宿主备用静态水印（严禁触碰 .widthHandle 与「对话 | 轨迹」栏） */
@@ -370,23 +705,36 @@ nav [class*="_workspaceName"],
   display: none !important;
 }
 
+/* 历史会话区零横线留白呼吸感与紧凑左对齐排版 */
+[data-sidebar-workspace-header] {
+  margin-top: 14px !important;
+  padding-inline: 10px 6px !important;
+}
 [data-row-key^="session:"] {
-  height: 34px !important;
-  padding-inline: 10px !important;
+  height: 31px !important;
+  padding-inline: 10px 8px !important;
+  gap: 6px !important;
   border-radius: var(--q-r-md) !important;
-  font-size: 13.5px !important;
+  font-size: 13px !important;
+  color: var(--q-text-2) !important;
   transition: background-color 120ms ease, color 120ms ease;
 }
-[data-row-key^="session:"] > span:first-child:empty {
+[data-row-key^="session:"]:hover:not([aria-selected="true"]) {
+  background: var(--q-surface-2) !important;
+  color: var(--q-text-1) !important;
+}
+[data-row-key^="session:"] > span:first-child:empty,
+[data-row-key^="session:"] > span:first-child:not(:has(svg, [role="status"], [aria-label], [class*="spin" i], [class*="dot" i], [class*="badge" i], [class*="indicator" i])):has(> :only-child:empty) {
   display: none !important;
 }
-[data-row-key^="session:"] > span:first-child:empty + span {
+[data-row-key^="session:"] > span:first-child:empty + span,
+[data-row-key^="session:"] > span:first-child:not(:has(svg, [role="status"], [aria-label], [class*="spin" i], [class*="dot" i], [class*="badge" i], [class*="indicator" i])):has(> :only-child:empty) + span {
   margin-left: 0 !important;
 }
 [data-row-key^="session:"][aria-selected="true"] {
   background-color: var(--q-brand-subtle) !important;
   color: var(--q-brand) !important;
-  font-weight: 500;
+  font-weight: 550 !important;
 }
 /* 未发出首条消息的空白会话不在左侧列表重复展示（上方已有唯一「+ 新会话」按钮） */
 [data-blank-session="true"] {
@@ -1056,7 +1404,7 @@ html[data-dsh-inspect-mode="true"] button[aria-label*="Terminal" i] {
   right: 0;
   bottom: 0;
   left: 0;
-  z-index: 1200;
+  z-index: 1230;
   background: var(--q-scrim);
   display: flex;
   align-items: flex-start;
@@ -1873,7 +2221,7 @@ function installViewportScrollClamp() {
   window.addEventListener('scroll', clamp, { passive: true, capture: true });
 }
 
-const HOST_CLEANUP_VER = '13';
+const HOST_CLEANUP_VER = '17';
 
 export function ensureHostCleanupStyles() {
   if (typeof document === 'undefined') return;

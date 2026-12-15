@@ -926,7 +926,7 @@ def test_market_plugin_cold_restart_zero_verdaccio_repull(tmp_path):
     bus_src = bus_js.read_text(encoding="utf-8")
     assert "profilePluginVersions" in hot_src
     assert "staticBootVersion" in hot_src
-    assert "matchesPkgOrPrefix" in hot_src
+    assert "matchesPanelIdPrefix" in hot_src
     assert "isAuthorizedStaticSlot" in hot_src
     assert "profilePluginVersions" in bus_src
 

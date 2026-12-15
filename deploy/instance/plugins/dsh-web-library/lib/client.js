@@ -8346,7 +8346,7 @@ function collapseLeftSidebarOnNarrowViewport(ctx) {
   }
   if (brandEl) {
     let topBar = brandEl.parentElement;
-    for (let depth = 0; depth < 3 && topBar && topBar !== sidebarEl; depth += 1) {
+    for (let depth = 0; depth < 4 && topBar && topBar !== sidebarEl; depth += 1) {
       const topBarBtns = Array.from(topBar.querySelectorAll("button:not([disabled])")).filter(
         (btn) => !brandEl.contains(btn) && !btn.hasAttribute("data-testid") && !String(btn.className || "").includes("_fishHitbox")
       );

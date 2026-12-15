@@ -8,10 +8,17 @@ import {
   Button,
   Icon,
   QinghengRoot,
+  SIDEBAR_PINNED_APPS_KEY,
+  SIDEBAR_PINS_CHANGED_EVENT,
   deriveShortSlotKeys,
   expectedUrlUser,
   instanceApiUrl,
+  isSidebarAppPinned,
+  matchesPanelIdPrefix,
+  readPinnedSidebarApps,
+  readSidebarPanelEntries,
   requestSelfInstanceRestart,
+  resolveBaseSidebarNavRank,
 } from '@dsh-web/ui';
 import { PBASE } from '../defaults.js';
 import { runtimeBus } from '../runtimeBus.js';
@@ -37,20 +44,10 @@ const BUILTIN_WORKBENCH_PLUGIN_IDS = new Set([
   ...(Array.isArray(pluginsManifest?.retired_builtin_ids) ? pluginsManifest.retired_builtin_ids : []),
 ]);
 
-function matchesPkgOrPrefix(slotId, pkgId) {
-  if (!slotId || !pkgId) return false;
-  return (
-    slotId === pkgId ||
-    slotId.startsWith(`${pkgId}/`) ||
-    slotId.startsWith(`${pkgId}:`) ||
-    slotId.startsWith(`${pkgId}.`)
-  );
-}
-
 function isBuiltinPanelId(slotId) {
   if (!slotId) return false;
   for (const b of BUILTIN_PANEL_IDS) {
-    if (matchesPkgOrPrefix(slotId, b)) return true;
+    if (matchesPanelIdPrefix(slotId, b)) return true;
   }
   return false;
 }
@@ -58,13 +55,13 @@ function isBuiltinPanelId(slotId) {
 function isWorkbenchPluginId(slotOrPkgId) {
   if (!slotOrPkgId) return false;
   for (const p of BUILTIN_WORKBENCH_PLUGIN_IDS) {
-    if (matchesPkgOrPrefix(slotOrPkgId, p)) return true;
+    if (matchesPanelIdPrefix(slotOrPkgId, p)) return true;
   }
   const dynamicPlugins = Array.isArray(runtimeBus.workbenchPluginIds)
     ? runtimeBus.workbenchPluginIds
     : [];
   for (const p of dynamicPlugins) {
-    if (matchesPkgOrPrefix(slotOrPkgId, p)) return true;
+    if (matchesPanelIdPrefix(slotOrPkgId, p)) return true;
   }
   return false;
 }
@@ -81,9 +78,9 @@ function isAuthorizedStaticSlot(slotId, desiredMap) {
   if (!slotId || !desiredMap) return false;
   if (desiredMap.has(slotId)) return true;
   for (const pkgKey of desiredMap.keys()) {
-    if (matchesPkgOrPrefix(slotId, pkgKey)) return true;
+    if (matchesPanelIdPrefix(slotId, pkgKey)) return true;
     for (const shortKey of deriveShortSlotKeys(pkgKey)) {
-      if (matchesPkgOrPrefix(slotId, shortKey)) return true;
+      if (matchesPanelIdPrefix(slotId, shortKey)) return true;
     }
   }
   return false;
@@ -508,20 +505,6 @@ async function fetchAppClientPayload(item) {
   return text && text.trim() ? { code: text, requiresHostBoot: false } : null;
 }
 
-function readSlotPanelEntries(ctx) {
-  try {
-    if (ctx.slots && typeof ctx.slots.entriesOfSlot === 'function') {
-      return ctx.slots.entriesOfSlot('sidebar.panellist') || [];
-    }
-    if (ctx.slots && typeof ctx.slots.entries === 'function') {
-      return ctx.slots.entries('sidebar.panellist') || [];
-    }
-  } catch {
-    // ignore
-  }
-  return [];
-}
-
 function closePanelIfActive(ctx, panelIds) {
   try {
     const activeId =
@@ -538,27 +521,50 @@ function closePanelIfActive(ctx, panelIds) {
   }
 }
 
-function resolveCoreNavRank(slotId) {
-  if (!slotId) return '5';
-  const id = String(slotId);
-  if (matchesPkgOrPrefix(id, 'dsh-web-library') || matchesPkgOrPrefix(id, 'library')) {
-    return '1';
+function findSidebarRootElements() {
+  if (typeof document === 'undefined') return [];
+  const roots = new Set();
+  const minHeight = typeof window !== 'undefined' ? Math.max(360, window.innerHeight * 0.55) : 360;
+  const anchors = document.querySelectorAll(
+    '[data-nav-group-container="1"], button[class*="_newSession"], [data-sidebar-workspace-header]',
+  );
+  anchors.forEach((anchor) => {
+    let cur = anchor.parentElement;
+    let matchedRoot = null;
+    while (cur && cur !== document.body && cur !== document.documentElement) {
+      const tag = cur.tagName;
+      const cls = typeof cur.className === 'string' ? cur.className : '';
+      if (tag === 'ASIDE' || tag === 'NAV' || cls.includes('_root')) {
+        const rect = cur.getBoundingClientRect();
+        if (rect.height >= minHeight && rect.width > 0 && rect.width < 520) {
+          matchedRoot = cur;
+        }
+      }
+      cur = cur.parentElement;
+    }
+    if (matchedRoot) roots.add(matchedRoot);
+  });
+  return [...roots];
+}
+
+function syncSidebarRailFlags() {
+  if (typeof document === 'undefined') return;
+  for (const el of findSidebarRootElements()) {
+    const width = el.getBoundingClientRect().width;
+    if (width <= 0) continue;
+    const next = width < 120 ? '1' : '0';
+    if (el.getAttribute('data-sidebar-rail') !== next) {
+      el.setAttribute('data-sidebar-rail', next);
+    }
   }
-  if (matchesPkgOrPrefix(id, 'dsh-ppt') || matchesPkgOrPrefix(id, 'ppt-studio')) {
-    return '2';
-  }
-  if (id === 'dsh-web-market.meetings' || matchesPkgOrPrefix(id, 'dsh-web-market.meetings')) {
-    return '3';
-  }
-  if (matchesPkgOrPrefix(id, 'schedules')) {
-    return '4';
-  }
-  return '5';
 }
 
 function syncSidebarDataPanelAttributes(ctx, revokedStaticIds, knownStaticTitles) {
   if (typeof document === 'undefined') return;
-  const entries = readSlotPanelEntries(ctx);
+  if (typeof window !== 'undefined') {
+    window.__dshRevokedPanelIds = new Set(revokedStaticIds);
+  }
+  const entries = readSidebarPanelEntries(ctx.slots);
   const labelToId = new Map();
   if (knownStaticTitles) {
     for (const [sid, title] of knownStaticTitles.entries()) {
@@ -586,7 +592,8 @@ function syncSidebarDataPanelAttributes(ctx, revokedStaticIds, knownStaticTitles
     }
   }
 
-  const markedAppContainers = new Set();
+  const pinnedApps = readPinnedSidebarApps();
+  const markedPinnedContainers = new Set();
   document.querySelectorAll('aside button[aria-label], nav button[aria-label]').forEach((btn) => {
     const aria = btn.getAttribute('aria-label') || '';
     const pid = labelToId.get(aria);
@@ -602,45 +609,54 @@ function syncSidebarDataPanelAttributes(ctx, revokedStaticIds, knownStaticTitles
       if (rowWrap.getAttribute('data-dsh-hidden-nav') !== '1') {
         rowWrap.setAttribute('data-dsh-hidden-nav', '1');
       }
-      rowWrap.removeAttribute('data-nav-group-first');
+      rowWrap.removeAttribute('data-nav-group');
+      rowWrap.removeAttribute('data-nav-rank');
+      rowWrap.removeAttribute('data-nav-pinned');
+      rowWrap.removeAttribute('data-nav-pinned-first');
     } else {
       if (rowWrap.hasAttribute('data-dsh-hidden-nav')) {
         rowWrap.removeAttribute('data-dsh-hidden-nav');
       }
       if (pid) {
-        const isToolbox = pid === 'dsh-web-market';
-        const isCore = !isToolbox && (isBuiltinPanelId(pid) || isWorkbenchPluginId(pid));
-        const group = isToolbox ? 'toolbox' : isCore ? 'core' : 'app';
         const navContainer = rowWrap.parentElement;
         if (navContainer && navContainer.getAttribute('data-nav-group-container') !== '1') {
           navContainer.setAttribute('data-nav-group-container', '1');
         }
-        if (rowWrap.getAttribute('data-nav-group') !== group) {
-          rowWrap.setAttribute('data-nav-group', group);
-        }
-        if (group === 'core') {
-          const rank = resolveCoreNavRank(pid);
-          if (rowWrap.getAttribute('data-nav-rank') !== rank) {
-            rowWrap.setAttribute('data-nav-rank', rank);
+        const baseRank = resolveBaseSidebarNavRank(pid);
+        if (baseRank) {
+          if (rowWrap.getAttribute('data-nav-group') !== 'base') {
+            rowWrap.setAttribute('data-nav-group', 'base');
           }
-        } else if (rowWrap.hasAttribute('data-nav-rank')) {
-          rowWrap.removeAttribute('data-nav-rank');
-        }
-        if (group === 'toolbox') {
-          if (rowWrap.getAttribute('data-nav-group-first') !== '1') {
-            rowWrap.setAttribute('data-nav-group-first', '1');
+          if (rowWrap.getAttribute('data-nav-rank') !== baseRank) {
+            rowWrap.setAttribute('data-nav-rank', baseRank);
           }
-        } else if (group === 'app' && !markedAppContainers.has(navContainer)) {
-          markedAppContainers.add(navContainer);
-          if (rowWrap.getAttribute('data-nav-group-first') !== '1') {
-            rowWrap.setAttribute('data-nav-group-first', '1');
+          rowWrap.removeAttribute('data-nav-pinned');
+          rowWrap.removeAttribute('data-nav-pinned-first');
+        } else {
+          if (rowWrap.getAttribute('data-nav-group') !== 'app-shelf') {
+            rowWrap.setAttribute('data-nav-group', 'app-shelf');
           }
-        } else if (rowWrap.hasAttribute('data-nav-group-first')) {
-          rowWrap.removeAttribute('data-nav-group-first');
+          if (rowWrap.hasAttribute('data-nav-rank')) {
+            rowWrap.removeAttribute('data-nav-rank');
+          }
+          const pinned = isSidebarAppPinned(pid, pinnedApps);
+          const pinnedAttr = pinned ? '1' : '0';
+          if (rowWrap.getAttribute('data-nav-pinned') !== pinnedAttr) {
+            rowWrap.setAttribute('data-nav-pinned', pinnedAttr);
+          }
+          if (pinned && navContainer && !markedPinnedContainers.has(navContainer)) {
+            markedPinnedContainers.add(navContainer);
+            if (rowWrap.getAttribute('data-nav-pinned-first') !== '1') {
+              rowWrap.setAttribute('data-nav-pinned-first', '1');
+            }
+          } else if (rowWrap.hasAttribute('data-nav-pinned-first')) {
+            rowWrap.removeAttribute('data-nav-pinned-first');
+          }
         }
       }
     }
   });
+  syncSidebarRailFlags();
 
   if (revokedStaticIds.size === 0) {
     document
@@ -728,15 +744,15 @@ export function installHotAppsManager(ctx) {
       }
     }
     if (bootAppPkgs.size > 0) {
-      for (const ent of readSlotPanelEntries(ctx)) {
+      for (const ent of readSidebarPanelEntries(ctx.slots)) {
         const opts = (ent && ent.options) || {};
         const pid = opts.id ? String(opts.id) : '';
         if (!pid || isBuiltinPanelId(pid) || isWorkbenchPluginId(pid) || dynamicPanelIds.has(pid)) {
           continue;
         }
         const belongsToBootApp = [...bootAppPkgs].some((pkg) => {
-          if (matchesPkgOrPrefix(pid, pkg) || opts.locale === pkg) return true;
-          return deriveShortSlotKeys(pkg).some((sk) => matchesPkgOrPrefix(pid, sk));
+          if (matchesPanelIdPrefix(pid, pkg) || opts.locale === pkg) return true;
+          return deriveShortSlotKeys(pkg).some((sk) => matchesPanelIdPrefix(pid, sk));
         });
         if (belongsToBootApp) {
           staticIds.add(pid);
@@ -837,6 +853,9 @@ export function installHotAppsManager(ctx) {
     }
 
     syncSidebarDataPanelAttributes(ctx, revokedStaticIds, knownStaticTitles);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('dsh:sidebar-shelf-updated'));
+    }
   };
 
   const pollCatalogApps = async () => {
@@ -933,12 +952,34 @@ export function installHotAppsManager(ctx) {
       }
     });
     let sidebarSyncRaf = 0;
+    let railResizeObserver = null;
+    const observedRails = new WeakSet();
+    const bindRailResizeObservers = () => {
+      if (typeof ResizeObserver === 'undefined' || typeof document === 'undefined') return;
+      if (!railResizeObserver) {
+        railResizeObserver = new ResizeObserver(() => {
+          syncSidebarRailFlags();
+        });
+      }
+      for (const el of findSidebarRootElements()) {
+        if (observedRails.has(el)) continue;
+        observedRails.add(el);
+        railResizeObserver.observe(el);
+      }
+    };
     const scheduleSidebarSync = () => {
       if (sidebarSyncRaf) return;
       sidebarSyncRaf = requestAnimationFrame(() => {
         sidebarSyncRaf = 0;
         syncSidebarDataPanelAttributes(ctx, revokedStaticIds, knownStaticTitles);
+        bindRailResizeObservers();
       });
+    };
+    const onPinsChanged = () => scheduleSidebarSync();
+    const onStoragePins = (ev) => {
+      if (!ev || ev.key === null || ev.key === SIDEBAR_PINNED_APPS_KEY) {
+        scheduleSidebarSync();
+      }
     };
     const offSlots = ctx.slots.subscribe('sidebar.panellist', scheduleSidebarSync);
     let sidebarObserver = null;
@@ -976,6 +1017,8 @@ export function installHotAppsManager(ctx) {
     }
     window.addEventListener('focus', onFocus);
     window.addEventListener('dsh:apps-updated', onFocus);
+    window.addEventListener(SIDEBAR_PINS_CHANGED_EVENT, onPinsChanged);
+    window.addEventListener('storage', onStoragePins);
     document.addEventListener('visibilitychange', onVis);
 
     const timer = setInterval(() => {
@@ -990,12 +1033,14 @@ export function installHotAppsManager(ctx) {
       void pollCatalogApps();
     }, 15000);
 
+    scheduleSidebarSync();
     void pollCatalogApps();
 
     return () => {
       clearInterval(timer);
       if (sidebarSyncRaf) cancelAnimationFrame(sidebarSyncRaf);
       if (sidebarObserver) sidebarObserver.disconnect();
+      if (railResizeObserver) railResizeObserver.disconnect();
       offBus();
       if (typeof offSlots === 'function') offSlots();
       for (const ev of activityEvents) {
@@ -1003,6 +1048,8 @@ export function installHotAppsManager(ctx) {
       }
       window.removeEventListener('focus', onFocus);
       window.removeEventListener('dsh:apps-updated', onFocus);
+      window.removeEventListener(SIDEBAR_PINS_CHANGED_EVENT, onPinsChanged);
+      window.removeEventListener('storage', onStoragePins);
       document.removeEventListener('visibilitychange', onVis);
       for (const handle of mountedDynamic.values()) {
         handle.dispose();

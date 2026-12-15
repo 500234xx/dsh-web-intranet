@@ -2,6 +2,7 @@ import React from 'react';
 import { Avatar, BRAND_LOGO_DATA_URI, Icon, resolveProductName } from '@dsh-web/ui';
 import * as P from '@deepseek-ai/dsh-client-ui-primitives';
 import { expectedUrlUser, useIdentity } from './identity.js';
+import { AppsLauncherPill } from './AppsLauncher.jsx';
 
 export function BrandMark({ size = 24, className = '' }) {
   const src =
@@ -28,21 +29,29 @@ export function BrandMark({ size = 24, className = '' }) {
   );
 }
 
-export function BrandName() {
+export function BrandName({ slots, layout, locale }) {
   const { me, publicConfig } = useIdentity();
   const title = resolveProductName(
     (me && me.product_name) || (publicConfig && publicConfig.product_name),
   );
   return (
     <span
-      className="q-nav-brand"
-      data-testid="sidebar-brand-name"
+      className="q-nav-brand-cluster"
       onClick={(e) => {
-        e.preventDefault();
         e.stopPropagation();
       }}
     >
-      {title}
+      <span
+        className="q-nav-brand"
+        data-testid="sidebar-brand-name"
+        onClick={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+        }}
+      >
+        {title}
+      </span>
+      <AppsLauncherPill slots={slots} layout={layout} locale={locale} />
     </span>
   );
 }

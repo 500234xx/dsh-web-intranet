@@ -2,7 +2,7 @@
 
 ## Purpose
 
-定义员工日常对话工作台的单一清晰功能动线、全量在线可配唯一默认全能「通用助手」（紧凑下拉切换与新会话点选）、左侧三段式主导航（通用办公 → 业务应用 → 工具箱）、账户级个人长期记忆可视化治理、原生定时任务及休眠定时唤醒自动回收闭环、实例启动卡片页、正交去重的精简对话底栏、原生 DSH 语音转文字与左侧一级「会议纪要」工作台、纯通用办公技能及 `dsh-open` 脚本客户端契约。
+定义员工日常对话工作台的单一清晰功能动线、全量在线可配唯一默认全能「通用助手」（紧凑下拉切换与新会话点选）、极简 4 项零横线左侧导航与品牌行「应用 ⌄」浮层启动器（支持星标钉选）、账户级个人长期记忆可视化治理、原生定时任务及休眠定时唤醒自动回收闭环、实例启动卡片页、正交去重的精简对话底栏、原生 DSH 语音转文字与「会议纪要」工作台、纯通用办公技能及 `dsh-open` 脚本客户端契约。
 
 ## Requirements
 
@@ -21,12 +21,12 @@ The platform SHALL provide 1 default all-in-one general digital employee (`prese
 - **WHEN** a user opens an older conversation referencing a retired built-in preset ID (including `preset-office-ops`, `writing`, `slides`, or `data`)
 - **THEN** the workbench folds the session cleanly into `preset-standard`（「通用助手」）
 
-### Requirement: Three-Zone Left Sidebar Ordering
-The left-sidebar navigation panel list SHALL group entries into three ordered zones: (1) core universal office workbenches (`资料库` → `演示文稿` → `会议纪要` → `定时任务`), (2) authorized standalone business apps (`业务应用`, separated by a hairline divider when present), and (3) `工具箱` anchored at the bottom after a divider so configuration never splits universal office workbenches.
+### Requirement: Minimalist Four-Row Left Sidebar, Brand Apps Popover Launcher, and Star Pinning
+The left sidebar SHALL display 4 clean left-aligned base rows (`新会话`, `资料库`, `定时任务`, `工具箱`) with zero horizontal divider lines, softer iconography, Qingheng active highlight, and compact sessions. A top brand-row `应用 ⌄` pill SHALL open a floating popover grouping `办公工作台` (`演示文稿`, `会议纪要`) and authorized non-revoked `业务应用` for 1-click launch or star-pinning to the sidebar under `已钉选`.
 
-#### Scenario: Viewing left sidebar with authorized business apps
-- **WHEN** an employee with authorized `.tgz` business apps opens the workbench
-- **THEN** the left sidebar renders `资料库`, `演示文稿`, `会议纪要`, `定时任务` together at the top, authorized business apps in the middle section, and `工具箱` cleanly at the bottom
+#### Scenario: Launching or star-pinning apps from the brand-row Apps popover
+- **WHEN** an employee opens the workbench and clicks the `应用 ⌄` pill beside the brand title
+- **THEN** the left sidebar shows only 4 base rows (`新会话`, `资料库`, `定时任务`, `工具箱`) with zero divider lines by default, the floating popover lists `办公工作台` (`演示文稿`, `会议纪要`) and authorized `业务应用` (excluding revoked apps), clicking an item opens its workbench directly, and toggling its star icon pins or unpins it beneath `工具箱` under `已钉选` across reloads
 
 ### Requirement: Compact Sidebar Session Folding with Expand-All Toggle
 The left-sidebar session list SHALL show at most 3 sessions by default per employee group in `按员工` mode and at most 3 sessions overall in `按时间` mode (always keeping the currently active session visible if beyond the first 3), and SHALL render a subtle `···` overflow button beneath the 3rd row that expands all remaining sessions in place and toggles back via a `收起` control.
@@ -72,14 +72,14 @@ Active conversations SHALL render a single-row 48px header with a bold session t
 - **THEN** the workbench keeps the turn's action icons visible, asynchronously fetches up to 3 contextual follow-up chips via `POST /api/chat/followups`, renders them with `↗` beneath the latest turn's action bar, and submits the chosen prompt immediately upon click
 
 ### Requirement: Native Scheduled Tasks with Sleep/Wake/Auto-Shutdown and Live Spawn Page
-The platform SHALL enable `ui-schedule` (`定时任务`, grouped in the left-sidebar core section above business apps) and keep `tool-schedule` in presets. It SHALL persist per-user schedule state so `guardian` wakes sleeping instances before due runs, protects active runs, and stops schedule-woken instances after post-run idle. The spawn loading page SHALL render 3 QingHeng cards hydrated with live user identity, enabled capabilities, and 5-step progress.
+The platform SHALL enable `ui-schedule` (`定时任务`, grouped as a base left-sidebar entry) and keep `tool-schedule` in presets. It SHALL persist per-user schedule state so `guardian` wakes sleeping instances before due runs, protects active runs, and stops schedule-woken instances after post-run idle. The spawn loading page SHALL render 3 QingHeng cards hydrated with live user identity, enabled capabilities, and 5-step progress.
 
 #### Scenario: Scheduled task fires while a user instance is sleeping
 - **WHEN** an employee has an active scheduled task whose `next_run_at` falls within the wake lead window while their container is stopped
 - **THEN** `guardian` spawns the container automatically, protects it until the scheduled run finishes, and stops the schedule-woken container after the post-run grace period if no human session connected
 
 ### Requirement: Responsive Office Scenario Capsules, Single-Layer Skills & Connectors Popover, and Container UI Hygiene
-The composer bar SHALL render 3 orthogonal pills (`引用资料库`, `网页操作`, `内网邮箱`) plus a single-layer upward `技能与连接器` popover without duplicating primary sidebar workbenches (`会议纪要`), file upload (`+`), library `文档批处理`, or SSO buttons, collapsing overflow pills on narrow viewports and hiding desktop `Finder/文件夹` residues and third-party plugin settings tabs.
+The composer bar SHALL render 3 orthogonal pills (`引用资料库`, `网页操作`, `内网邮箱`) plus a single-layer upward `技能与连接器` popover without duplicating office workbenches (`会议纪要`), file upload (`+`), library `文档批处理`, or SSO buttons, collapsing overflow pills on narrow viewports and hiding desktop `Finder/文件夹` residues and third-party plugin settings tabs.
 
 #### Scenario: Clicking Intranet Mail before SSO login
 - **WHEN** a user clicks `内网邮箱` in the composer bar while `dsh-sgcc-sso-auth` is mounted and unauthenticated
@@ -103,8 +103,8 @@ The composer microphone button SHALL exclusively reuse upstream `@deepseek-ai/ds
 - **WHEN** a user clicks the native microphone button next to the send arrow and completes dictation
 - **THEN** the upstream `<Waveform />` control transcribes via `speech_asr` and inserts text at the active Lexical selection without custom DOM microphone widgets
 
-### Requirement: Standalone Left-Sidebar Meeting Minutes Workbench
-The platform SHALL provide a standalone left-sidebar `会议纪要` primary workbench (single canonical entry without duplicate composer `记录会议` drawer) persisted under `/home/dsh/工作空间/会议纪要/` with 7-day `.trash/` deletion, 30s-chunked recording/upload, `speech_diarize` with `/api/idp/directory` real-name speaker mapping, click-segment audio seek playback, and a single universal standard minutes format with independent `.docx` minutes and `.xlsx` action-item exports into the library for Univer editing.
+### Requirement: Standalone Meeting Minutes Workbench
+The platform SHALL provide a standalone `会议纪要` workbench launched from the brand-row `应用 ⌄` popover (optionally star-pinned under `已钉选`, without a duplicate composer `记录会议` drawer), persisted in `/home/dsh/工作空间/会议纪要/` with 7-day `.trash/`, 30s-chunked recording/upload, `speech_diarize` with `/api/idp/directory` speaker mapping, click-segment audio seek, and universal `.docx` minutes plus `.xlsx` action-item exports.
 
 #### Scenario: Recording, mapping speakers, seeking audio, and exporting minutes and action ledger
 - **WHEN** a user records or uploads meeting audio in `会议纪要`, maps speakers to colleagues, clicks a dialogue segment, and clicks export `.docx` or export `.xlsx`

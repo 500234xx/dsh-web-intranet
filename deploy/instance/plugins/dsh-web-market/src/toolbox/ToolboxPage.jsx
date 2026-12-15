@@ -12,13 +12,16 @@ import {
   Tabs,
   Tag,
   activatePanelById,
+  consumePendingToolboxNav,
   deriveShortSlotKeys,
   expectedUrlUser,
   fmtTime,
   getInspectContext,
+  matchesPanelIdPrefix,
   mutateSwrCache,
   peekSwrCache,
   platformFetch,
+  readSidebarPanelEntries,
   requestSelfInstanceRestart,
   swrFetch,
   useConfirm,
@@ -78,41 +81,20 @@ const PREFLIGHT_CHECKS_SPEC = [
   '8. Web 容器形态与统一回收站合规',
 ];
 
-function readSidebarPanelEntries(slots) {
-  if (!slots) return null;
-  try {
-    if (typeof slots.entriesOfSlot === 'function') {
-      return Array.from(slots.entriesOfSlot('sidebar.panellist') || []);
-    }
-    if (typeof slots.entries === 'function') {
-      return Array.from(slots.entries('sidebar.panellist') || []);
-    }
-  } catch {
-    return null;
-  }
-  return null;
-}
-
 function resolveMountedAppPanelId(slots, appItem) {
   if (!appItem || !appItem.item) return '';
   const itemKey = String(appItem.item).trim();
   const normTitle = String(appItem.title || '').trim().toLowerCase();
   const aliases = deriveShortSlotKeys(itemKey);
+  if (!slots) return itemKey;
   const entries = readSidebarPanelEntries(slots);
-  if (!entries) return itemKey;
   for (const ent of entries) {
     const pid = String((ent && ent.options && ent.options.id) || '').trim();
     if (!pid) continue;
     if (pid === itemKey) return pid;
     const pidAliases = deriveShortSlotKeys(pid);
     for (const alias of aliases) {
-      if (
-        pid === alias ||
-        pid.startsWith(`${alias}.`) ||
-        pid.startsWith(`${alias}/`) ||
-        pid.startsWith(`${alias}:`) ||
-        pidAliases.includes(alias)
-      ) {
+      if (matchesPanelIdPrefix(pid, alias) || pidAliases.includes(alias)) {
         return pid;
       }
     }
@@ -406,8 +388,8 @@ function ToolboxPageInner({ layout, slots }) {
       void loadAll(true);
       void runtimeBus.refresh(true);
     };
-    const onNavigateToolbox = (ev) => {
-      const detail = (ev && ev.detail) || {};
+    const applyNavigateDetail = (detail) => {
+      if (!detail || typeof detail !== 'object') return;
       setEditorState(null);
       if (detail.category === 'mirrors' || detail.devSection === 'mirrors') {
         openDevCenter('mirrors');
@@ -438,6 +420,14 @@ function ToolboxPageInner({ layout, slots }) {
       }
       if (detail.itemId) setDrawerItemId(detail.itemId);
     };
+    const onNavigateToolbox = (ev) => {
+      consumePendingToolboxNav();
+      applyNavigateDetail((ev && ev.detail) || {});
+    };
+    const pendingNav = consumePendingToolboxNav();
+    if (pendingNav) {
+      applyNavigateDetail(pendingNav);
+    }
     window.addEventListener('focus', onFocusSync);
     window.addEventListener('dsh:navigate-toolbox', onNavigateToolbox);
     if (typeof document !== 'undefined') {
@@ -1175,7 +1165,7 @@ function ToolboxPageInner({ layout, slots }) {
               }
               emptyDesc={
                 catTab === 'app'
-                  ? '管理员为您开通独立业务应用权限后，将自动挂载至左侧栏并展示在此处。'
+                  ? '管理员为您开通独立业务应用权限后，将自动展示在左上角「应用 ⌄」浮层及此处。'
                   : sourceFilter === 'mine'
                     ? '点击右上角按钮创建个人专属能力，保存后在本人对话中立即可用；试用成熟后可申报共享给同事。'
                     : '您可以调整搜索关键字或切换来源筛选。'

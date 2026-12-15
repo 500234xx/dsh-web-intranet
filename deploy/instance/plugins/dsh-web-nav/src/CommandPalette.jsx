@@ -6,14 +6,23 @@ import {
   activatePanelById,
   deriveShortSlotKeys,
   instanceApiUrl,
+  isOfficeWorkbenchPanelId,
+  isRevokedSidebarPanel,
+  navigateToolbox,
   peekSwrCache,
   platformFetch,
+  readSidebarPanelEntries,
   stripPtcSuffix,
   swrFetch,
 } from '@dsh-web/ui';
 import { PBASE, useIdentity } from './identity.js';
+import {
+  buildRuntimeAppLookup,
+  fetchRuntimeState,
+  matchRuntimeApp,
+  peekRuntimeState,
+} from './runtimeApps.js';
 
-const SWR_RUNTIME_KEY = 'cmdk:runtime-state';
 const SWR_CATALOG_KEY = 'toolbox:catalog';
 const SWR_RECENT_FILES_KEY = 'cmdk:recent-files';
 
@@ -88,25 +97,14 @@ export function CommandPalette({ slots, layout, shortcuts }) {
   const openRef = useRef(false);
   openRef.current = open;
 
-  const [runtimeData, setRuntimeData] = useState(() => peekSwrCache(SWR_RUNTIME_KEY) || null);
-  const [runtimeLoading, setRuntimeLoading] = useState(() => !peekSwrCache(SWR_RUNTIME_KEY));
+  const [runtimeData, setRuntimeData] = useState(() => peekRuntimeState());
+  const [runtimeLoading, setRuntimeLoading] = useState(() => !peekRuntimeState());
   const [catalogData, setCatalogData] = useState(() => peekSwrCache(SWR_CATALOG_KEY) || null);
   const [recentFiles, setRecentFiles] = useState(() => peekSwrCache(SWR_RECENT_FILES_KEY) || []);
 
   const refreshData = useCallback(() => {
-    if (!peekSwrCache(SWR_RUNTIME_KEY)) setRuntimeLoading(true);
-    void swrFetch(
-      SWR_RUNTIME_KEY,
-      async () => {
-        const r = await fetch(instanceApiUrl('api/dsh-web-market/runtime-state'), {
-          credentials: 'same-origin',
-        });
-        if (!r.ok) throw new Error('runtime-state failed');
-        return r.json();
-      },
-      20000,
-      { onRevalidate: setRuntimeData },
-    )
+    if (!peekRuntimeState()) setRuntimeLoading(true);
+    void fetchRuntimeState(setRuntimeData)
       .then((d) => {
         if (d) setRuntimeData(d);
       })
@@ -269,6 +267,22 @@ export function CommandPalette({ slots, layout, shortcuts }) {
         run: () => activatePanelById(layout, 'dsh-web-library'),
       },
       {
+        id: 'nav:ppt-workbench',
+        group: '工作台导航',
+        icon: 'pptSlide',
+        title: '打开演示文稿（PPT）工作台',
+        subtitle: '可视化 PPT 制作、导入改稿、离线放映与可编辑 .pptx / PDF 导出',
+        keywords: '演示文稿 ppt 幻灯片 汇报 放映 slides presentation',
+        run: () => {
+          const slotList = readSidebarPanelEntries(slots);
+          const pptSlot = slotList.find((s) => {
+            const pid = String((s && s.options && s.options.id) || '').trim();
+            return isOfficeWorkbenchPanelId(pid) && !pid.startsWith('dsh-web-market.meetings');
+          });
+          activatePanelById(layout, (pptSlot && pptSlot.options && pptSlot.options.id) || 'dsh-ppt.workbench');
+        },
+      },
+      {
         id: 'nav:schedules',
         group: '工作台导航',
         icon: 'clock',
@@ -310,14 +324,7 @@ export function CommandPalette({ slots, layout, shortcuts }) {
         title: '打开工具箱 · 业务应用 / 数字员工 / 办公技能 / 连接器 / 插件',
         subtitle: '单层五类用建合一：统一管理已授权业务应用、数字员工、办公技能、服务连接器与 16 款工作台插件',
         keywords: '工具箱 业务应用 数字员工 办公技能 服务连接器 工作台插件 我的工坊 toolbox catalog workshop',
-        run: () => {
-          activatePanelById(layout, 'dsh-web-market');
-          setTimeout(() => {
-            window.dispatchEvent(
-              new CustomEvent('dsh:navigate-toolbox', { detail: { category: 'preset' } }),
-            );
-          }, 40);
-        },
+        run: () => navigateToolbox(layout, { category: 'preset' }),
       },
       {
         id: 'nav:workshop',
@@ -326,14 +333,7 @@ export function CommandPalette({ slots, layout, shortcuts }) {
         title: '打开工具箱 · 我创建的数字员工与技能',
         subtitle: '零代码组装个人专属数字员工、编写技能、配置连接器并申报共享上架',
         keywords: '我的工坊 我创建的 自建数字员工 新建技能 新建连接器 workshop',
-        run: () => {
-          activatePanelById(layout, 'dsh-web-market');
-          setTimeout(() => {
-            window.dispatchEvent(
-              new CustomEvent('dsh:navigate-toolbox', { detail: { tab: 'workshop' } }),
-            );
-          }, 40);
-        },
+        run: () => navigateToolbox(layout, { tab: 'workshop' }),
       },
       {
         id: 'nav:service-center',
@@ -342,18 +342,11 @@ export function CommandPalette({ slots, layout, shortcuts }) {
         title: '打开工具箱 · 开发者中心（开放接口 / 软件源 / 扩展自测）',
         subtitle: '查看 OpenAPI 3.1 开放接口、离线 pip/npm 软件源与扩展包 8 项离线兼容性自测',
         keywords: '开发者中心 服务中心 开放接口 api 内网软件源 脚手架 preflight developer center',
-        run: () => {
-          activatePanelById(layout, 'dsh-web-market');
-          setTimeout(() => {
-            window.dispatchEvent(
-              new CustomEvent('dsh:navigate-toolbox', { detail: { tab: 'service-center' } }),
-            );
-          }, 40);
-        },
+        run: () => navigateToolbox(layout, { tab: 'service-center' }),
       },
     );
 
-    // 2. 已安装业务应用（与左侧栏槽位键及标题同源去重，确保每个业务应用仅出现一次且回车精准打开真实面板）
+    // 2. 已安装业务应用（与左侧栏槽位键及标题同源去重，严格过滤已撤权项，确保每个业务应用仅出现一次且回车精准打开真实面板）
     const seenPanelIds = new Set([
       'library',
       'dsh-web-library',
@@ -366,38 +359,22 @@ export function CommandPalette({ slots, layout, shortcuts }) {
     ]);
     const seenAppTitles = new Set();
     const runtimeApps = Array.isArray(runtimeData?.apps) ? runtimeData.apps : [];
-    const runtimeAppByAlias = new Map();
-    const runtimeAppByTitle = new Map();
-    for (const app of runtimeApps) {
-      const itemKey = String(app?.item || '').trim();
-      if (!itemKey) continue;
-      for (const alias of deriveShortSlotKeys(itemKey)) {
-        if (!runtimeAppByAlias.has(alias)) {
-          runtimeAppByAlias.set(alias, app);
-        }
-      }
-      const normAppTitle = String(app?.title || '').trim().toLowerCase();
-      if (normAppTitle && !runtimeAppByTitle.has(normAppTitle)) {
-        runtimeAppByTitle.set(normAppTitle, app);
-      }
-    }
+    const runtimeLookup = buildRuntimeAppLookup(runtimeApps);
 
     const matchedAppItems = new Set();
     try {
-      const slotEntries = (slots && typeof slots.entries === 'function' && slots.entries('sidebar.panellist')) || [];
+      const slotEntries = readSidebarPanelEntries(slots);
       for (const s of slotEntries) {
         const pid = String((s.options && s.options.id) || '').trim();
-        if (!pid || seenPanelIds.has(pid)) continue;
+        if (!pid || seenPanelIds.has(pid) || isOfficeWorkbenchPanelId(pid) || isRevokedSidebarPanel(pid)) {
+          continue;
+        }
         seenPanelIds.add(pid);
         for (const alias of deriveShortSlotKeys(pid)) {
           seenPanelIds.add(alias);
         }
         const rawLabel = String(Slots.resolveSlotLabel(s.options && s.options.label) || pid).trim();
-        const matchedApp =
-          runtimeAppByAlias.get(pid) ||
-          deriveShortSlotKeys(pid).map((k) => runtimeAppByAlias.get(k)).find(Boolean) ||
-          runtimeAppByTitle.get(rawLabel.toLowerCase()) ||
-          null;
+        const matchedApp = matchRuntimeApp(runtimeLookup, pid, rawLabel);
         if (matchedApp?.item) {
           matchedAppItems.add(String(matchedApp.item));
           for (const alias of deriveShortSlotKeys(matchedApp.item)) {
@@ -511,16 +488,7 @@ export function CommandPalette({ slots, layout, shortcuts }) {
         title,
         subtitle: `${c.enabled ? '已启用' : '可启用'}${dept} · ${String(c.description || '').slice(0, 64)}`,
         keywords: `${title} ${cid} ${c.description || ''} ${c.owner_dept || ''}`,
-        run: () => {
-          activatePanelById(layout, 'dsh-web-market');
-          setTimeout(() => {
-            window.dispatchEvent(
-              new CustomEvent('dsh:navigate-toolbox', {
-                detail: { category: c.category, itemId: cid },
-              }),
-            );
-          }, 50);
-        },
+        run: () => navigateToolbox(layout, { category: c.category, itemId: cid }),
       });
     }
 

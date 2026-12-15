@@ -240,17 +240,28 @@ console.log('SORT_OK');
     assert "[data-meow-dreamed]" in cleanup_css and "[data-meow-memory-anchor]" in cleanup_css
     assert "header[data-window-drag]:has([data-conversation-tabs])" in cleanup_css
     assert "button[data-turn-process]" in cleanup_css and '[data-chat-flow-kind="user"] [data-message-bubble]' in cleanup_css
-    assert '[data-nav-group-first="1"]' in cleanup_css
-    assert '[data-nav-group-container="1"]' in cleanup_css and '[data-nav-group="core"]' in cleanup_css
+    assert '[data-nav-group-first="1"]' not in cleanup_css
+    assert '[data-nav-group-container="1"]' in cleanup_css and '[data-nav-group="base"]' in cleanup_css
+    assert '[data-nav-group="app-shelf"][data-nav-pinned="0"]' in cleanup_css
+    assert '[data-nav-pinned-first="1"]::before' in cleanup_css
+    assert 'button[class*="_newSession"]' in cleanup_css
+    assert '.q-nav-apps-pill' in cleanup_css and '.q-apps-pop' in cleanup_css
+    assert ".q-apps-pop {\n  position: fixed;\n  z-index: 1200;" in cleanup_css
+    assert ".q-cmdk-scrim {" in cleanup_css and "z-index: 1230;" in cleanup_css
 
     hot_apps_src = (REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/apps/hotAppsManager.jsx").read_text("utf-8")
-    assert "slotId.startsWith(`${pkgId}.`)" in hot_apps_src
+    assert "matchesPanelIdPrefix" in hot_apps_src
     assert "data-nav-group-container" in hot_apps_src
+    assert "data-nav-pinned" in hot_apps_src
+    assert "data-sidebar-rail" in hot_apps_src
 
     uikit_css = (REPO_ROOT / "deploy/instance/ui-kit/src/components.css").read_text("utf-8")
     assert ".q-scrim--modal {\n  z-index: 1249;" in uikit_css
     assert ".q-modal-wrap {\n" in uikit_css and "z-index: 1250;" in uikit_css
     uikit_utils = (REPO_ROOT / "deploy/instance/ui-kit/src/utils.js").read_text("utf-8")
+    assert "slotId.startsWith(`${prefix}.`)" in uikit_utils
+    assert "raw.replace(/^(@[^/]+\\/[^/]+)\\/.*$/, '$1')" in uikit_utils
+    assert "navigateToolbox" in uikit_utils and "isRevokedSidebarPanel" in uikit_utils
     ver_m = re.search(r"QINGHENG_STYLE_VERSION\s*=\s*'(\d+)'", uikit_utils)
     assert ver_m and int(ver_m.group(1)) >= 14, "修改青衡基础弹窗层级后必须递增 QINGHENG_STYLE_VERSION 以覆盖旧版业务应用包样式"
 
@@ -826,7 +837,7 @@ def test_univer_compact_card_right_split_sidebar_and_queue_dock_memory_filter(tm
     nav_bundle = (REPO_ROOT / "deploy/instance/plugins/dsh-web-nav/lib/client.js").read_text("utf-8")
     lib_bundle = (REPO_ROOT / "deploy/instance/plugins/dsh-web-library/lib/client.js").read_text("utf-8")
     _hc_m = re.search(r"HOST_CLEANUP_VER = '(\d+)'", cleanup_src)
-    assert _hc_m and int(_hc_m.group(1)) >= 13
+    assert _hc_m and int(_hc_m.group(1)) >= 14
     assert "[meow-memory-reflect]" in cleanup_src and "[meow-memory-dream]" in cleanup_src
     assert 'data-dsh-internal-queue="1"' in cleanup_src and 'data-dsh-queue-all-internal="1"' in cleanup_src
     assert "data-dsh-mask-internal-queue" in cleanup_src
