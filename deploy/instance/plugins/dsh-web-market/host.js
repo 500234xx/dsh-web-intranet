@@ -1783,7 +1783,14 @@ export async function apply(ctx) {
       const spec = typeof row.spec === 'string' ? JSON.parse(row.spec || '{}') : row.spec || {}
       const p = spec && spec.preset && typeof spec.preset === 'object' ? { ...spec, ...spec.preset } : spec
       const pid = p.presetId || row.item
-      if (pid === 'platform-guide' || RETIRED_BUILTIN_IDS.has(pid)) continue
+      if (
+        pid === 'platform-guide' ||
+        RETIRED_BUILTIN_IDS.has(pid) ||
+        RETIRED_BUILTIN_IDS.has(row.item) ||
+        RETIRED_BUILTIN_IDS.has(`preset-${pid}`)
+      ) {
+        continue
+      }
       if (row.item === 'preset-standard' || pid === 'standard') {
         const rawPrompt =
           typeof p.systemPrompt === 'string' && p.systemPrompt.trim()

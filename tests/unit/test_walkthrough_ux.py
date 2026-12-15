@@ -315,7 +315,7 @@ def test_unified_flows_voice_toolbox_palette_and_prewarm(monkeypatch, tmp_path):
     slot_dedup_js = r"""
 const fs = require("node:fs");
 const assert = require("node:assert");
-const src = fs.readFileSync("deploy/instance/plugins/dsh-web-nav/src/CommandPalette.jsx", "utf8");
+const src = fs.readFileSync("deploy/instance/ui-kit/src/utils.js", "utf8");
 const m = src.match(/export function deriveShortSlotKeys[\s\S]*?\n\}/);
 if (!m) process.exit(2);
 const fnBody = m[0].replace(/^export\s+/, "");
@@ -330,11 +330,12 @@ assert.ok(audSlotKeys.some((k) => audAppKeys.has(k)), "audit-desktop must match 
     proc_dedup = subprocess.run(["node", "-e", slot_dedup_js], cwd=REPO, capture_output=True, text=True, check=False)
     assert proc_dedup.returncode == 0, proc_dedup.stderr or proc_dedup.stdout
 
-    # 2. 工具箱收敛为三栏且零「重点推广/重点推荐」置顶噪音，对话底栏短语音复用原生 DSH ui-voice-input
+    # 2. 工具箱收敛为单层五类用建合一 + 右上角开发者中心且零「重点推广/重点推荐」置顶噪音，对话底栏短语音复用原生 DSH ui-voice-input
     toolbox_src = (REPO / "deploy/instance/plugins/dsh-web-market/src/toolbox/ToolboxPage.jsx").read_text("utf-8")
     equip_src = (REPO / "deploy/instance/plugins/dsh-web-market/src/composer/EquipmentBar.jsx").read_text("utf-8")
     admin_patch_src = (REPO / "deploy/instance/admin-patch.mjs").read_text("utf-8")
-    assert "能力目录" in toolbox_src and "我的工坊" in toolbox_src and "开发者中心" in toolbox_src
+    for label in ("业务应用", "数字员工", "办公技能", "服务连接器", "工作台插件", "开发者中心"):
+        assert label in toolbox_src
     assert "重点推广" not in toolbox_src and "重点推荐" not in toolbox_src
     assert 'data-testid="composer-voice-btn"' not in equip_src
     assert "ui-voice-input" in admin_patch_src

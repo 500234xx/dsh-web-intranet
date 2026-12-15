@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { instanceApiUrl } from '@dsh-web/ui';
 import { DEFAULT_PRESETS, resolveEmployeeChar } from './defaults.js';
 
-const BUILTIN_GENERAL_PRESET_IDS = new Set(['writing', 'slides', 'data', 'cordis']);
+const BUILTIN_GENERAL_PRESET_IDS = new Set(['cordis']);
 
 export function resolvePresetTierRank(p) {
   if (!p) return 9;

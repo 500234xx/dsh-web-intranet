@@ -50,12 +50,16 @@ const RECENT_TURNS_SYM = Symbol.for('dsh.recentAgentTurns')
 const ENABLED_EMPLOYEE_FOLDERS_SYM = Symbol.for('dsh.enabledEmployeeFolders')
 
 export const PERSONAL_UPLOAD_FOLDER = '个人上传与笔记'
+export const PRESENTATIONS_WORKBENCH_FOLDER = '演示文稿'
 export const MEETINGS_WORKBENCH_FOLDER = '会议纪要'
 export const UNTIDIED_FALLBACK_FOLDER = '待整理'
 export const GENERAL_ASSISTANT_FOLDER = '通用助手'
 
 // 历史版本已退役的内置数字员工目录名（仅在严格 0 文件且非用户手建时自动清理）
 export const KNOWN_RETIRED_EMPLOYEE_FOLDERS = new Set([
+  '公文与材料助手',
+  'PPT 助手',
+  '表格与数据助手',
   'PPT 与导图助手',
   '办公事务助手',
   '公文与汇报成稿专员',
@@ -1388,6 +1392,7 @@ export function syncChatAttachmentsToPersonalFolder({
 
 const SYSTEM_TOP_ORDER = new Map([
   [PERSONAL_UPLOAD_FOLDER, 800],
+  [PRESENTATIONS_WORKBENCH_FOLDER, 815],
   [MEETINGS_WORKBENCH_FOLDER, 820],
   [GENERAL_ASSISTANT_FOLDER, 850],
   [UNTIDIED_FALLBACK_FOLDER, 900],

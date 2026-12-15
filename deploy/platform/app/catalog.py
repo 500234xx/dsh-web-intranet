@@ -301,7 +301,7 @@ def sanitize_skill_frontmatter(skill_md: str, item_id: str, description: str = "
 BUILTIN_WORKBENCH_PLUGINS = load_workbench_plugins_from_manifest()
 RETIRED_BUILTIN_IDS = retired_builtin_ids()
 CORE_FOUNDATION_CATALOG_IDS: frozenset[str] = frozenset(
-    {"preset-standard", "dsh-univer-office", "skill-platform-help"}
+    {"preset-standard", "dsh-univer-office", "dsh-ppt", "skill-platform-help"}
 )
 DELETED_BUILTINS_CONFIG_KEY = "catalog_deleted_builtins"
 DEFAULT_BUILTIN_REQUIRED_SERVICES: dict[str, list[str]] = {
@@ -771,6 +771,13 @@ class CatalogStore:
                     text(f"DELETE FROM user_enables WHERE state = 'disabled' AND item IN ({p_ph})"),
                     p_params,
                 )
+            core_list = sorted(CORE_FOUNDATION_CATALOG_IDS)
+            c_ph = ", ".join(f":core_{i}" for i in range(len(core_list)))
+            c_params = {f"core_{i}": cid for i, cid in enumerate(core_list)}
+            conn.execute(
+                text(f"DELETE FROM user_enables WHERE state = 'disabled' AND item IN ({c_ph})"),
+                c_params,
+            )
 
     @staticmethod
     def _hydrate_row(r, granted_users: list[str] | None = None) -> dict:
@@ -1365,12 +1372,16 @@ class CatalogStore:
         prefs = self.user_prefs(uname)
         out = []
         for row in self.list_all():
-            if not include_apps and row["category"] == "app":
-                continue
+            if row["category"] == "app":
+                if not include_apps or not row["default_enabled"]:
+                    continue
             if not self.is_authorized(row, uname, grants, is_admin=is_adm):
                 continue
             pref = prefs.get(row["item"])
-            effective = (row["default_enabled"] and pref != "disabled") or (pref == "enabled")
+            if row["category"] == "app" or row["item"] in CORE_FOUNDATION_CATALOG_IDS:
+                effective = True
+            else:
+                effective = (row["default_enabled"] and pref != "disabled") or (pref == "enabled")
             out.append(
                 {
                     **row,
@@ -1404,8 +1415,8 @@ class CatalogStore:
         items = []
         for row in authorized:
             if row["category"] == "app":
-                # 业务应用由管理员授权与开关决定，无需员工去工具箱手动安装
-                if row["default_enabled"] and row.get("user_pref") != "disabled":
+                # 业务应用由管理员授权与默认启用状态决定，无需员工去工具箱手动安装
+                if row["default_enabled"]:
                     items.append(
                         {
                             "item": row["item"],
@@ -2904,12 +2915,12 @@ def register_catalog_routes(
             return _err(403, "instance token required")
         return catalog.list_instance_fulfillment(name)
 
-    # ---- 员工端：能力目录（数字员工 / 技能 / MCP） ----
+    # ---- 员工端：能力目录（业务应用 / 数字员工 / 办公技能 / 服务连接器 / 工作台插件） ----
     def user_catalog(request: Request):
         name, source = identify(request)
         if not name or source not in ("browser", "instance"):
             return _err(401, "login required")
-        items = catalog.list_authorized_for_user(name, include_apps=False)
+        items = catalog.list_authorized_for_user(name, include_apps=True)
         if source == "browser":
             items = [_mask_catalog_item_for_browser(x) for x in items]
         return {"items": items}
@@ -2932,9 +2943,14 @@ def register_catalog_routes(
             return _err(404, "not in catalog")
         if not catalog.is_user_authorized(row, name):
             return _err(403, "当前账号无权启用该能力，请联系管理员授权")
+        if row.get("category") == "app":
+            return _err(400, "业务应用由平台管理员按人员统一授权挂载，无需在此手动开关")
         enable_val = bool(body.get("enabled", True)) if forced_enable is None else forced_enable
-        if not enable_val and (item_name == "preset-standard" or bool((row.get("spec") or {}).get("systemAgent"))):
-            return _err(400, "默认主助手常驻开启，不可关闭")
+        if not enable_val and (
+            item_name in CORE_FOUNDATION_CATALOG_IDS
+            or bool((row.get("spec") or {}).get("systemAgent"))
+        ):
+            return _err(400, "系统核心底座能力常驻开启，不可关闭")
         catalog.set_user_enable(name, item_name, enable_val)
         audit.record(
             name,
@@ -5179,11 +5195,11 @@ def register_catalog_routes(
             return _err(400, "bad json")
         if not isinstance(body, dict):
             return _err(400, "bad json")
-        if item == "preset-standard":
+        if item in CORE_FOUNDATION_CATALOG_IDS:
             if "default_enabled" in body and not bool(body.get("default_enabled")):
-                return _err(400, "默认主助手常驻开启，不可取消默认启用")
+                return _err(400, "系统核心底座能力常驻开启，不可取消默认启用")
             if "visibility_mode" in body and str(body.get("visibility_mode")).strip().lower() not in ("public", "all"):
-                return _err(400, "默认主助手须保持全员公开可见")
+                return _err(400, "系统核心底座能力须保持全员公开可见")
         try:
             updated = catalog.update_acl(
                 item,
@@ -5306,7 +5322,7 @@ def register_catalog_routes(
             return _err(400, "bad name")
         cur = catalog.get_item(name_arg)
         if name_arg in CORE_FOUNDATION_CATALOG_IDS:
-            return _err(400, "系统核心底座组件（通用助手 / Univer 套件 / 平台使用帮助）不可下架")
+            return _err(400, "系统核心底座组件（通用助手 / Univer 套件 / 演示文稿工作台 / 平台使用帮助）不可下架")
         is_builtin_row = bool(cur and cur.get("source") == "builtin")
         reg = _registry()
         quoted = urllib.parse.quote(name_arg, safe="@/")

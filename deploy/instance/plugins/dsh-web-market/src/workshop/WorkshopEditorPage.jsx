@@ -916,7 +916,7 @@ export function WorkshopEditorPage({
       <header className="q-ws-topbar">
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
           <Button variant="ghost" size="sm" icon="chevronLeft" onClick={handleBack} data-testid="ws-back-btn">
-            我的工坊
+            返回工具箱
           </Button>
           <span className="q-sep">·</span>
           <span style={{ fontWeight: 600, fontSize: 15 }} className="q-nowrap">
@@ -1044,7 +1044,7 @@ export function WorkshopEditorPage({
             </Field>
           ) : null}
 
-          <Field label="职责简介" helpTip="用日常话语简要说明能帮大家处理什么工作，展示在能力目录卡片摘要处。">
+          <Field label="职责简介" helpTip="用日常话语简要说明能帮大家处理什么工作，展示在工具箱卡片摘要处。">
             <Textarea
               rows={2}
               value={desc}
@@ -1596,7 +1596,7 @@ export function WorkshopEditorPage({
       <Modal
         open={publishOpen}
         size="s"
-        title="申请上架至能力目录"
+        title="申请上架至平台工具箱"
         onClose={() => setPublishOpen(false)}
         testId="ws-publish-modal"
         footer={
@@ -1616,7 +1616,7 @@ export function WorkshopEditorPage({
         }
       >
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <Field label="拟发布可见范围" required helpTip="管理员审批通过后，将按所选可见范围发布至能力目录。">
+          <Field label="拟发布可见范围" required helpTip="管理员审批通过后，将按所选可见范围发布至平台工具箱。">
             <Combobox
               value={publishScope}
               onChange={(v) => setPublishScope(v || 'public')}

@@ -1138,17 +1138,51 @@ function instanceApiUrl(apiPath) {
   const prefix = m ? m[1] : "";
   return `${prefix}/${clean}`;
 }
+function deriveShortSlotKeys(pkgKey) {
+  if (!pkgKey) return [];
+  const raw = String(pkgKey).trim();
+  if (!raw) return [];
+  const withoutSubpath = raw.replace(/\/.*$/, "");
+  const out = /* @__PURE__ */ new Set();
+  for (const seed of [raw, withoutSubpath]) {
+    if (!seed) continue;
+    const unscoped = seed.replace(/^@[^/]+\//, "");
+    const noWeb = unscoped.replace(/^dsh-web-/, "");
+    const noDsh = noWeb.replace(/^dsh-/, "");
+    for (const cand of [seed, unscoped, noWeb, noDsh]) {
+      if (!cand) continue;
+      out.add(cand);
+      const strippedSuffix = cand.replace(/-(?:desktop|panel|app|workbench)$/i, "");
+      if (strippedSuffix) out.add(strippedSuffix);
+    }
+  }
+  return [...out];
+}
 function activatePanelById(layout, panelId) {
-  if (!layout) return;
+  if (!layout) return false;
   try {
     if (panelId === null) {
-      if (typeof layout.closePanel === "function") layout.closePanel();
-      else if (typeof layout.selectPanel === "function") layout.selectPanel(null);
-      return;
+      if (typeof layout.closePanel === "function") {
+        layout.closePanel();
+        return true;
+      }
+      if (typeof layout.selectPanel === "function") {
+        layout.selectPanel(null);
+        return true;
+      }
+      return false;
     }
-    if (typeof layout.selectPanel === "function") layout.selectPanel(panelId);
-    else if (typeof layout.openPanel === "function") layout.openPanel(panelId);
+    if (typeof layout.selectPanel === "function") {
+      layout.selectPanel(panelId);
+      return true;
+    }
+    if (typeof layout.openPanel === "function") {
+      layout.openPanel(panelId);
+      return true;
+    }
+    return false;
   } catch {
+    return false;
   }
 }
 function findScopedComposerRoot() {
@@ -3380,6 +3414,7 @@ export {
   appendComposerInput,
   avatarSlot,
   copyToClipboard,
+  deriveShortSlotKeys,
   detectHostTheme,
   ensureQinghengStyles,
   expectedUrlUser,

@@ -3,6 +3,7 @@ import { Avatar, Button, Drawer, Icon, Switch, Tag } from '@dsh-web/ui';
 import { resolveCapabilityChar, resolveEmployeeChar, resolveProductName } from '../defaults.js';
 
 function categoryLabel(cat) {
+  if (cat === 'app') return '业务应用';
   if (cat === 'preset') return '数字员工';
   if (cat === 'skill') return '办公技能';
   if (cat === 'mcp') return '服务连接器';
@@ -56,6 +57,7 @@ export function CatalogItemDrawer({
   pluginPendingRestart = false,
   restartingInstance = false,
   onRestartInstance,
+  onOpenApp,
   onClose,
   onToggle,
 }) {
@@ -82,6 +84,9 @@ export function CatalogItemDrawer({
 
   const skills = Array.isArray(p.skills) ? p.skills : [];
   const mcps = Array.isArray(p.mcps) ? p.mcps : [];
+  const nativePresets = Array.isArray(spec.nativePresets) ? spec.nativePresets : [];
+  const isApp = item.category === 'app';
+  const isLockedCore = Boolean(item.systemAgent || item.core_protected);
 
   const demoVideoUrl = String(item.demo_video_url || '').trim();
   const manualUrl = String(item.manual_url || '').trim();
@@ -103,6 +108,19 @@ export function CatalogItemDrawer({
       testId="catalog-item-drawer"
       footer={
         <>
+          {isApp && onOpenApp ? (
+            <Button
+              variant="primary"
+              icon="external"
+              data-testid="drawer-open-app-btn"
+              onClick={() => {
+                onOpenApp(item);
+                if (onClose) onClose();
+              }}
+            >
+              打开工作台
+            </Button>
+          ) : null}
           {item.category === 'plugin' && pluginPendingRestart && onRestartInstance ? (
             <Button
               variant="primary"
@@ -145,30 +163,42 @@ export function CatalogItemDrawer({
                 {item.ptc_enabled || p.ptcEnabled ? <Tag>多工具并行加速</Tag> : null}
               </div>
               <div className="q-subtle">
-                {item.systemAgent
-                  ? '系统常驻助手'
-                  : item.source === 'builtin'
-                    ? '平台预置'
-                    : item.source === 'workshop'
-                      ? '工坊共享'
-                      : '组织分发'}
-                {item.default_enabled || item.systemAgent ? ' · 默认开启' : ''}
-                {hasEnabledCount ? ` · ${enabledCount} 人已启用` : ''}
+                {isApp
+                  ? '独立业务应用 · 按授权自动挂载左侧栏'
+                  : isLockedCore
+                    ? '核心底座能力 · 常驻开启'
+                    : item.source === 'builtin'
+                      ? '平台预置'
+                      : item.source === 'workshop'
+                        ? '个人共享'
+                        : '组织分发'}
+                {!isApp && !isLockedCore && item.default_enabled ? ' · 默认开启' : ''}
+                {!isApp && hasEnabledCount ? ` · ${enabledCount} 人已启用` : ''}
               </div>
             </div>
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-            <span className="q-subtle">{item.enabled ? '已开启' : '已关闭'}</span>
-            <Switch
-              checked={Boolean(item.enabled)}
-              disabled={Boolean(item.systemAgent) || toggling}
-              label={item.systemAgent ? `${item.title} 为系统助手，始终可用` : `启用 ${item.title}`}
-              onChange={(next) => {
-                if (item.systemAgent) return;
-                onToggle(item, next);
-              }}
-            />
+            {isApp ? (
+              <Tag>已授权挂载</Tag>
+            ) : (
+              <>
+                <span className="q-subtle">{item.enabled ? '已开启' : '已关闭'}</span>
+                <Switch
+                  checked={Boolean(item.enabled)}
+                  disabled={isLockedCore || toggling}
+                  label={
+                    isLockedCore
+                      ? `${item.title} 为平台核心底座能力，始终开启`
+                      : `启用 ${item.title}`
+                  }
+                  onChange={(next) => {
+                    if (isLockedCore || !onToggle) return;
+                    onToggle(item, next);
+                  }}
+                />
+              </>
+            )}
           </div>
         </div>
 
@@ -302,6 +332,21 @@ export function CatalogItemDrawer({
                 >
                   {sp}
                 </div>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
+        {isApp && nativePresets.length > 0 ? (
+          <div>
+            <div className="q-section-title" style={{ marginBottom: 8 }}>
+              随包数字员工
+            </div>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {nativePresets.map((np, idx) => (
+                <Tag key={np.id || np.title || idx} icon="spark">
+                  {np.title || np.name || np.id}
+                </Tag>
               ))}
             </div>
           </div>

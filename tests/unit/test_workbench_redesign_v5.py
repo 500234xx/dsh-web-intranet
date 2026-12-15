@@ -453,7 +453,9 @@ def test_platform_spawn_profile_and_schedule_routes_and_hub_guardian(tmp_path: P
     assert body["display_name"] == "张明"
     assert body["org_name"] == "数字化部 / AI班组"
     assert body["role_label"] == "专责"
-    assert body["presets"][:4] == ["通用助手", "公文与材料助手", "PPT 助手", "表格与数据助手"]
+    assert body["presets"][:1] == ["通用助手"]
+    for retired_name in ("公文与材料助手", "PPT 助手", "表格与数据助手"):
+        assert retired_name not in body["presets"]
     assert len(body["plugins"]) >= 14
 
     # 2. GET /api/internal/spawn-profile/{username}（需服务令牌）
@@ -823,7 +825,8 @@ def test_univer_compact_card_right_split_sidebar_and_queue_dock_memory_filter(tm
     cleanup_src = (REPO_ROOT / "deploy/instance/plugins/dsh-web-nav/src/hostCleanupCss.js").read_text("utf-8")
     nav_bundle = (REPO_ROOT / "deploy/instance/plugins/dsh-web-nav/lib/client.js").read_text("utf-8")
     lib_bundle = (REPO_ROOT / "deploy/instance/plugins/dsh-web-library/lib/client.js").read_text("utf-8")
-    assert "HOST_CLEANUP_VER = '12'" in cleanup_src
+    _hc_m = re.search(r"HOST_CLEANUP_VER = '(\d+)'", cleanup_src)
+    assert _hc_m and int(_hc_m.group(1)) >= 13
     assert "[meow-memory-reflect]" in cleanup_src and "[meow-memory-dream]" in cleanup_src
     assert 'data-dsh-internal-queue="1"' in cleanup_src and 'data-dsh-queue-all-internal="1"' in cleanup_src
     assert "data-dsh-mask-internal-queue" in cleanup_src

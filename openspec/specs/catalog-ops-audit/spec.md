@@ -2,20 +2,27 @@
 
 ## Purpose
 
-定义工具箱正交三栏与零推广置顶、16 款纯离线标准插件（14 默认开启 + 2 按需开启）与六维防撞车门禁、`/ops` 7 大扁平治理台与三 Sheet 成效报表、企业级后台表单交互红线，以及管理员跨实例原生轨迹只读巡检契约。
+定义工具箱单层五分类（用造合一、与 `/ops` 100% 同构、右上角收纳「开发者中心」及折叠平台默认基础组件）、16 款纯离线标准插件（14 默认开启 + 2 按需开启）与六维防撞车门禁、`/ops` 7 大扁平治理台与三 Sheet 成效报表、企业级后台表单交互红线，以及管理员跨实例原生轨迹只读巡检契约。
 
 ## Requirements
 
-### Requirement: Orthogonal Three-Tab Toolbox, Enhanced Personal Workshop, and Container-Form Preflight
-The toolbox SHALL provide `能力目录`, `我的工坊`, and `开发者中心` with tombstone removal of non-core items; `我的工坊` SHALL support personal MCP creation from URL, `mcpServers` JSON, or `cURL`/OpenAPI HTTP compilation plus live `tools/call` testing, AI one-sentence Skill (`SKILL.md` + script) generation and `.zip` export, and preset `kb_space_ids` binding; and `preflight.py` SHALL enforce Web-container form checks against desktop OS trash/Finder/hidden output paths.
+### Requirement: Single-Layer Five-Category Toolbox, Unified Workshop Creation, and Foundation Folding
+The `工具箱` page SHALL render a single top-level five-category bar (`业务应用`, `数字员工`, `办公技能`, `服务连接器`, `工作台插件`) isomorphic with `/ops → 能力目录`, plus a top-right `开发者中心` view (`开放接口手册`, `内网离线软件源`, `扩展包离线自测与脚手架`). `GET /api/catalog` SHALL return authorized `app` items for non-toggleable display and one-click launch, while `数字员工`, `办公技能`, and `服务连接器` unify platform and personal workshop items via `全部 / 平台提供 / 我创建的` plus contextual create buttons.
 
 #### Scenario: Administrator delists a non-core built-in catalog item
 - **WHEN** an administrator delists an optional built-in skill, connector, or plugin in `/ops → 能力目录`
 - **THEN** a tombstone is recorded so the item does not resurrect on restart and only returns if explicitly re-imported
 
-#### Scenario: User compiles an HTTP endpoint into a personal MCP tool and tests tools/call
-- **WHEN** a user pastes a `cURL` or OpenAPI spec in `我的工坊` to create a personal MCP connector and invokes `试跑工具`
-- **THEN** the platform compiles a hosted MCP endpoint with server-side masked headers and returns live `tools/call` output, while `preflight` flags any `.tgz` invoking desktop OS trash or Finder
+#### Scenario: Employee browses Toolbox five categories and creates a personal MCP tool
+- **WHEN** an employee opens `工具箱`, views authorized `.tgz` apps under `业务应用`, switches to `服务连接器`, pastes a `cURL` or OpenAPI spec via `+ 接入连接器`, and invokes `试跑工具`
+- **THEN** `业务应用` lists authorized apps with manual/video drawer and one-click workspace launch, `服务连接器` shows platform connectors (`本地引擎` / `远程接口`) alongside personal connectors, `tools/call` returns live output with server-side masked headers, and `preflight` flags any `.tgz` invoking desktop OS trash or Finder
+
+### Requirement: Collapsible Foundation Assets, Core Protection, and Container-Form Preflight
+The `工具箱` page SHALL fold platform-default foundation skills and workbench plugins into collapsible bottom sections that auto-expand on search, SHALL include `dsh-ppt` in the 4 core-protected foundation items alongside `dsh-univer-office`, `preset-standard`, and `skill-platform-help` (non-delistable and non-disableable), and SHALL enforce 8-check Web-container form compliance in `preflight.py`.
+
+#### Scenario: Searching for a folded foundation plugin in Toolbox
+- **WHEN** an employee opens `工具箱 → 工作台插件` and searches for a platform-default foundation component such as `Univer` or `PPT`
+- **THEN** the bottom `平台默认基础组件` fold auto-expands to reveal the matching card while keeping core-protected switches locked ON
 
 ### Requirement: Sixteen Orthogonal Offline Plugins and Six-Dimension Collision Gate
 The platform SHALL treat `deploy/plugins-manifest.json` as the single source of truth for its 16 pure-offline plugins (14 default-enabled + 2 on-demand mindmap plugins in toolbox: `@jeffreylong/dsh-mindmap`, `dsh-xmind-excel`), SHALL enforce `P-CHECK-1` through `P-CHECK-6`, and SHALL block bundles smuggling duplicate office engines (`superdoc`, `@onlyoffice/*`, `@fortune-sheet/*`, `luckysheet`).

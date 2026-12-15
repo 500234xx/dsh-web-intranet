@@ -290,7 +290,7 @@ export function DocTable({
                       {
                         key: 'toolbox',
                         icon: 'layers',
-                        label: isArchive ? '查看包内目录并解压' : '用文档工具箱处理',
+                        label: isArchive ? '查看包内目录并解压' : '用文档批处理打开',
                         onClick: () => onOpenToolbox(row, isArchive ? 'archive' : ''),
                       },
                     ]

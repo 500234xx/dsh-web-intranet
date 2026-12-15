@@ -375,7 +375,7 @@ export function DocToolboxModal({
     <Modal
       open={open}
       size="l"
-      title="全格式办公文档处理工具箱（纯离线内网运行）"
+      title="全格式办公文档批处理（纯离线内网运行）"
       onClose={onClose}
       testId="doc-toolbox-modal"
       footer={

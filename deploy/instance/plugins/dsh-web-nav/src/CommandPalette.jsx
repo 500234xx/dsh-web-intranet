@@ -4,6 +4,7 @@ import {
   Icon,
   QinghengRoot,
   activatePanelById,
+  deriveShortSlotKeys,
   instanceApiUrl,
   peekSwrCache,
   platformFetch,
@@ -59,26 +60,7 @@ function recentFilePriorityRank(file) {
   return 1;
 }
 
-export function deriveShortSlotKeys(pkgKey) {
-  if (!pkgKey) return [];
-  const raw = String(pkgKey).trim();
-  if (!raw) return [];
-  const withoutSubpath = raw.replace(/\/.*$/, '');
-  const out = new Set();
-  for (const seed of [raw, withoutSubpath]) {
-    if (!seed) continue;
-    const unscoped = seed.replace(/^@[^/]+\//, '');
-    const noWeb = unscoped.replace(/^dsh-web-/, '');
-    const noDsh = noWeb.replace(/^dsh-/, '');
-    for (const cand of [seed, unscoped, noWeb, noDsh]) {
-      if (!cand) continue;
-      out.add(cand);
-      const strippedSuffix = cand.replace(/-(?:desktop|panel|app|workbench)$/i, '');
-      if (strippedSuffix) out.add(strippedSuffix);
-    }
-  }
-  return [...out];
-}
+export { deriveShortSlotKeys };
 
 function findNextEnabledIndex(items, fromIdx, step) {
   const n = items.length;
@@ -241,17 +223,26 @@ export function CommandPalette({ slots, layout, shortcuts }) {
         id: 'act:meeting-minutes',
         group: '快捷动作',
         icon: 'recordCircle',
-        title: '记录会议（实时防丢录音 / 上传音频 / 声纹分离转纪要）',
-        subtitle: '现场分片防丢录音或上传会议音频，多人声纹分离并一键生成可编辑 .docx 正式会议纪要',
+        title: '打开会议纪要工作台（实时防丢录音 / 上传音频 / 声纹分离转纪要）',
+        subtitle: '现场分片防丢录音或上传会议音频，多人声纹分离并一键导出 .docx 正式会议纪要与 .xlsx 待办',
         keywords: '记录会议 会议纪要 录音 转写 声纹 音频 minutes audio',
-        run: async () => {
-          activatePanelById(layout, null);
-          if (typeof window.__dshStartPresetSession === 'function') {
-            await window.__dshStartPresetSession('standard').catch(() => {});
+        run: () => {
+          if (typeof window.__dshOpenMeetingWorkbench === 'function') {
+            window.__dshOpenMeetingWorkbench();
+          } else {
+            activatePanelById(layout, 'dsh-web-market.meetings');
           }
-          setTimeout(() => {
-            window.dispatchEvent(new CustomEvent('dsh:open-meeting-minutes'));
-          }, 80);
+        },
+      });
+      entries.push({
+        id: 'act:doc-batch',
+        group: '快捷动作',
+        icon: 'layers',
+        title: '打开文档批处理（Word / PDF / OFD / 压缩包离线工具）',
+        subtitle: '国标 Word 版式清洗与合册、PDF/OFD 加水印拆并抽表 OCR 及压缩包在线解压',
+        keywords: '文档批处理 批量处理 word pdf ofd 水印 合册 拆分 解压 压缩包',
+        run: () => {
+          window.dispatchEvent(new CustomEvent('dsh:open-doc-toolbox', { detail: {} }));
         },
       });
       entries.push({
@@ -316,14 +307,14 @@ export function CommandPalette({ slots, layout, shortcuts }) {
         id: 'nav:toolbox-catalog',
         group: '工具箱',
         icon: 'toolbox',
-        title: '打开工具箱 · 能力目录',
-        subtitle: '集中管理数字员工、通用技能、连接器与 16 款工作台插件开关及演示文档',
-        keywords: '工具箱 能力目录 插件 技能 连接器 toolbox catalog',
+        title: '打开工具箱 · 业务应用 / 数字员工 / 办公技能 / 连接器 / 插件',
+        subtitle: '单层五类用建合一：统一管理已授权业务应用、数字员工、办公技能、服务连接器与 16 款工作台插件',
+        keywords: '工具箱 业务应用 数字员工 办公技能 服务连接器 工作台插件 我的工坊 toolbox catalog workshop',
         run: () => {
           activatePanelById(layout, 'dsh-web-market');
           setTimeout(() => {
             window.dispatchEvent(
-              new CustomEvent('dsh:navigate-toolbox', { detail: { tab: 'catalog' } }),
+              new CustomEvent('dsh:navigate-toolbox', { detail: { category: 'preset' } }),
             );
           }, 40);
         },
@@ -332,9 +323,9 @@ export function CommandPalette({ slots, layout, shortcuts }) {
         id: 'nav:workshop',
         group: '工具箱',
         icon: 'spark',
-        title: '打开工具箱 · 我的工坊',
-        subtitle: '零代码组装个人专属数字员工、编写技能与申报共享',
-        keywords: '我的工坊 自建数字员工 技能 workshop',
+        title: '打开工具箱 · 我创建的数字员工与技能',
+        subtitle: '零代码组装个人专属数字员工、编写技能、配置连接器并申报共享上架',
+        keywords: '我的工坊 我创建的 自建数字员工 新建技能 新建连接器 workshop',
         run: () => {
           activatePanelById(layout, 'dsh-web-market');
           setTimeout(() => {
@@ -349,7 +340,7 @@ export function CommandPalette({ slots, layout, shortcuts }) {
         group: '工具箱',
         icon: 'code',
         title: '打开工具箱 · 开发者中心（开放接口 / 软件源 / 扩展自测）',
-        subtitle: '查看 OpenAPI 3.1 开放接口、离线 pip/npm 软件源与扩展包 7 项离线兼容性自测',
+        subtitle: '查看 OpenAPI 3.1 开放接口、离线 pip/npm 软件源与扩展包 8 项离线兼容性自测',
         keywords: '开发者中心 服务中心 开放接口 api 内网软件源 脚手架 preflight developer center',
         run: () => {
           activatePanelById(layout, 'dsh-web-market');
@@ -363,7 +354,16 @@ export function CommandPalette({ slots, layout, shortcuts }) {
     );
 
     // 2. 已安装业务应用（与左侧栏槽位键及标题同源去重，确保每个业务应用仅出现一次且回车精准打开真实面板）
-    const seenPanelIds = new Set(['library', 'dsh-web-library', 'dsh-web-market', 'schedules', 'ppt-studio', 'dsh-ppt']);
+    const seenPanelIds = new Set([
+      'library',
+      'dsh-web-library',
+      'dsh-web-market',
+      'dsh-web-market.meetings',
+      'schedules',
+      'ppt-studio',
+      'dsh-ppt',
+      'dsh-ppt.workbench',
+    ]);
     const seenAppTitles = new Set();
     const runtimeApps = Array.isArray(runtimeData?.apps) ? runtimeData.apps : [];
     const runtimeAppByAlias = new Map();
@@ -516,7 +516,7 @@ export function CommandPalette({ slots, layout, shortcuts }) {
           setTimeout(() => {
             window.dispatchEvent(
               new CustomEvent('dsh:navigate-toolbox', {
-                detail: { tab: 'catalog', category: c.category, itemId: cid },
+                detail: { category: c.category, itemId: cid },
               }),
             );
           }, 50);

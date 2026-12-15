@@ -841,7 +841,7 @@ export function IntranetMirrorsPanel() {
                 tone="ok"
                 label={
                   subTab === 'pypi'
-                    ? '对话工作空间、我的工坊与全栈应用构建已预置绑定内网 pip 源（含 Python 3.11 / 3.12 双版本轮子），无需附带 -i 参数，直接运行 pip install <包名> 即可秒装。'
+                    ? '对话工作空间、个人自建技能与全栈应用构建已预置绑定内网 pip 源（含 Python 3.11 / 3.12 双版本轮子），无需附带 -i 参数，直接运行 pip install <包名> 即可秒装。'
                     : subTab === 'npm'
                       ? '工作台实例与独立业务应用构建环境已默认指向本内网源，直接执行 npm install <包名> 或 pnpm add <包名> 即可离线解析完整依赖树。'
                       : '在平台应用容器与构建脚本中可直接拉取下方数据库客户端驱动（如达梦 DM8）及命令行工具，全程纯内网零公网依赖。'

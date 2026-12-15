@@ -4,7 +4,7 @@
 - /api/instance/restart：浏览器会话先停后拉本人实例并返回 spawn_url，
   未登录一律 401；审计记 instance_stop / self-restart
 - 工具箱整页（dsh-web-market 顶替 ui-plugin-manager）：标题固定
-  「工具箱」、青衡「能力广场 / 我的工坊」双页签、分类筛选含「技能」、无「添加插件」
+  「工具箱」、单层五类用建合一页签（业务应用 / 数字员工 / 办公技能 / 服务连接器 / 工作台插件）与右上角「开发者中心」、无「添加插件」
 - 技能卡片热启停闭环（catalog-card-* / catalog-switch-*）：未启用 → 开启 → 已开启 → 关闭
 """
 import uuid
@@ -87,12 +87,16 @@ def test_toolbox_full_page(stack):
             page.locator(TOOLBOX_CLICK).first.click()
             page.wait_for_selector(
                 "[data-testid='toolbox-page-title']", timeout=30_000)
-            # 标题固定「工具箱」，包含青衡「能力广场」与「我的工坊」双页签，分段筛选切换至「技能」
+            # 标题固定「工具箱」，采用单层五类用建合一页签 + 右上角「开发者中心」，切换至「办公技能」
             title = page.locator("[data-testid='toolbox-page-title']")
             assert title.inner_text().strip() == "工具箱"
-            assert page.locator("[data-testid='tab-catalog']").is_visible()
-            assert page.locator("[data-testid='tab-workshop']").is_visible()
-            page.locator("[data-testid='seg-skill']").click()
+            assert page.locator("[data-testid='tab-app']").is_visible()
+            assert page.locator("[data-testid='tab-preset']").is_visible()
+            assert page.locator("[data-testid='tab-skill']").is_visible()
+            assert page.locator("[data-testid='tab-mcp']").is_visible()
+            assert page.locator("[data-testid='tab-plugin']").is_visible()
+            assert page.locator("[data-testid='toolbox-developer-center-btn']").is_visible()
+            page.locator("[data-testid='tab-skill']").click()
             assert page.locator('button:has-text("添加插件")').count() == 0
 
             # 技能卡片热启停闭环：catalog-card-* / catalog-switch-* 开关切换

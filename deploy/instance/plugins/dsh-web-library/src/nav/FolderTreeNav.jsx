@@ -185,6 +185,7 @@ export function FolderTreeNav({
   onSelectFolder,
   onSelectSharedScope,
   onSelectCompanyKb,
+  onOpenDocBatch,
   onSelectTrash,
   onNewSubfolder,
   onShareFolder,
@@ -324,6 +325,34 @@ export function FolderTreeNav({
                 <span className="q-lib-tree-name">制度与专属空间</span>
               </button>
               <span className="q-lib-tree-count">{companyKbCount}</span>
+            </div>
+          </div>
+        ) : null}
+        {onOpenDocBatch ? (
+          <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid var(--q-line)' }} data-testid="library-utilities-nav">
+            <div
+              style={{
+                fontSize: 11.5,
+                fontWeight: 600,
+                color: 'var(--q-text-3)',
+                padding: '2px 10px 6px',
+                letterSpacing: '0.02em',
+              }}
+            >
+              实用工具
+            </div>
+            <div className="q-lib-tree-row">
+              <span style={{ width: 20, flexShrink: 0 }} />
+              <button
+                type="button"
+                className="q-lib-tree-label"
+                data-testid="folder-tree-doc-batch-btn"
+                title="纯离线 Word/PDF/OFD/压缩包批量处理（清洗、合册、水印、抽表、解压）"
+                onClick={() => onOpenDocBatch()}
+              >
+                <Icon name="layers" size={15} />
+                <span className="q-lib-tree-name">文档批处理</span>
+              </button>
             </div>
           </div>
         ) : null}

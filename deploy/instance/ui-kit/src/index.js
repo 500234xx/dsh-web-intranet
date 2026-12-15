@@ -30,6 +30,7 @@ export {
   useDelayedLoading,
   useResizeObserver,
   activatePanelById,
+  deriveShortSlotKeys,
   fillComposerInput,
   appendComposerInput,
   submitComposerInput,

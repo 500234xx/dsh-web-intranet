@@ -75,26 +75,26 @@ export function sanitizeEmployeeFolderName(rawName) {
 export const DEFAULT_STANDARD_SKILLS = [
   'skill-platform-help',
   'skill-multimodal-studio',
+  'skill-sgcc-writing',
+  'skill-sgcc-word',
+  'skill-excel-reconcile',
+  'skill-pdf-toolkit',
+  'skill-chart-report',
 ]
-
-// 3 位默认通用办公专员对应的核心确定性技能集（供宿主同步与兜底校验）
-export const DEFAULT_OFFICE_SPECIALIST_SKILLS = {
-  writing: ['skill-platform-help', 'skill-sgcc-writing', 'skill-sgcc-word'],
-  slides: ['skill-platform-help', 'skill-chart-report'],
-  data: ['skill-platform-help', 'skill-excel-reconcile', 'skill-pdf-toolkit', 'skill-chart-report'],
-}
 
 export const DEFAULT_STANDARD_MCPS = [
   'platform',
+  'mcp-pdf',
+  'mcp-sqlite',
   'mcp-fetch',
   'mcp-time',
 ]
 
 export const DEFAULT_STANDARD_STARTERS = [
+  '帮我起草一份工作推进情况汇报材料，并生成 GB/T 9704 标准排版 Word',
+  '根据资料库里的总结材料，生成一套结构清晰、可编辑的 16:9 汇报 PPT',
+  '帮我对比核验新旧两份 Excel 台账，输出高亮差异与异常明细工作簿',
   '帮我检索资料库和公司公共知识库里关于迎峰度夏的相关要求',
-  '把下面零散信息快速提炼成一看就懂的核心结论与行动要点',
-  '帮我识别这张票据/截图里的关键信息并整理成结构化清单',
-  '渝电小信的共享资料库、多人协同和工具箱怎么用？',
 ]
 
 function normalizeCapabilityIdList(list, fallbackList, mandatoryFirst = '') {
@@ -131,13 +131,13 @@ function buildStandardMeta(overrides = {}) {
       .trim()
       .slice(0, 1) || '通'
   const roleTitle =
-    String(overrides?.roleTitle || '').trim() || '日常综合问答、资料知识检索、多模态与跨界协作'
+    String(overrides?.roleTitle || '').trim() || '综合问答、资料检索、公文排版、PPT 与数据分析'
   const description =
     String(overrides?.description || '').trim() ||
-    '面向日常综合问答、资料与公司知识库检索、多模态识图生图及受控网页查询的兜底全能主助手；需要专注公文、PPT、对账或邮件会议时也可随时切换对应通用专员。'
+    '面向日常综合办公的全能默认主助手：一站承接知识库与资料检索、公文起草与 GB/T 9704 国标排版、去 AI 味质检与多稿合册、PPT 策划美化、Excel/CSV 主键对账与 SQL 统计、PDF 抽表拆并、300 DPI 中文统计图及多模态识图生图。'
   const welcomePrompt =
     String(overrides?.welcomePrompt || overrides?.description || '').trim() ||
-    '您好，我是通用助手，可直接协助您做日常综合问答、检索个人/共享资料库与公司公共知识库、多模态识图生图或受控网页查询；专注写公文、做 PPT、对账分析或处理会议邮件时，也可在上方切换到对应专员。'
+    '您好，我是通用助手，已默认装配知识库检索、公文写作与 GB/T 9704 国标排版、PPT 制作、Excel 对账分析、PDF 抽表、高清统计图与多模态识图生图能力，直接交代任务即可开始。'
   const customPrompt =
     typeof overrides?.systemPrompt === 'string' && overrides.systemPrompt.trim()
       ? overrides.systemPrompt.trim()
@@ -146,7 +146,7 @@ function buildStandardMeta(overrides = {}) {
         : ''
   const systemPrompt =
     customPrompt ||
-    '负责协助员工处理日常综合问答、跨资料库与公司公共知识库检索、多模态识图生图、平台功能答疑及受控网页查询；当用户在对话中直接发起写作、PPT、表格或纪要等具体产出任务时亦可无缝协同完成；回答准确务实、条理清晰，默认使用规范简体中文。'
+    '面向日常综合办公的全能主助手，按用户真实任务意图直接选用对应确定性工具链：查资料或制度优先走资料库与公司知识库检索；起草通知、汇报与方案优先遵循 skill-sgcc-writing 反套话规范并按需联动 skill-sgcc-word、gongwen 国标核查留痕、docx-merge 多稿合册与 slop_* 去 AI 味质检；制作或改稿美化演示文稿优先使用 dsh-ppt（ppt_*）工具链并搭配 skill-chart-report 中文统计图；双表对账、异常公式排查、SQL 统计与 PDF 抽表优先运行 skill-excel-reconcile、mcp-sqlite、skill-pdf-toolkit 与 mcp-pdf（严禁口算估算）；多模态识图生图与快判联动 skill-multimodal-studio。回答准确务实、条理清晰，默认使用规范简体中文。'
   const customStarters = Array.isArray(overrides?.starterPrompts)
     ? overrides.starterPrompts.map((s) => String(s || '').trim()).filter(Boolean)
     : []
@@ -424,7 +424,7 @@ export class PresetHotManager {
     for (const m of this.rosterMeta.values()) {
       if (m.presetId !== 'standard') items.push(m)
     }
-    const BUILTIN_GENERAL_IDS = new Set(['writing', 'slides', 'data', 'cordis'])
+    const BUILTIN_GENERAL_IDS = new Set(['cordis'])
     const tierRank = (m) => {
       if (!m) return 9
       if (m.presetId === 'standard' || m.source === 'system') return 0

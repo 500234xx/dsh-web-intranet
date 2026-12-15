@@ -904,15 +904,17 @@ def test_plugins_manifest_seed_purge_and_market_index_filtering(tmp_path, monkey
         rem_enables = [r.item for r in conn.execute(text("SELECT item FROM user_enables")).all()]
     assert not (set(rem_enables) & retired)
 
-    # 4 位默认通用数字员工 + 1 位按需开启「扩展开发助手」+ 12 项内置通用技能 + 4 款官方本地 MCP 连接器 + plugins-manifest.json 全部 16 款纯离线插件准确播种
+    # 1 位全能默认主助手（通用助手）+ 1 位按需开启「扩展开发助手」+ 9 项内置通用技能 + 4 款官方本地 MCP 连接器 + plugins-manifest.json 全部 16 款纯离线插件准确播种
     presets = [r for r in all_items.values() if r["category"] == "preset"]
     skills = [r for r in all_items.values() if r["category"] == "skill"]
     mcps = [r for r in all_items.values() if r["category"] == "mcp"]
     plugins = [r for r in all_items.values() if r["category"] == "plugin"]
-    assert len(presets) == 5
-    for def_p in ("preset-standard", "preset-writing", "preset-slides", "preset-data"):
-        assert any(p["item"] == def_p and p["default_enabled"] is True for p in presets)
+    assert len(presets) == 2
+    assert any(p["item"] == "preset-standard" and p["default_enabled"] is True for p in presets)
     assert any(p["item"] == "preset-cordis" and p["default_enabled"] is False for p in presets)
+    for ret_p in ("preset-writing", "preset-slides", "preset-data"):
+        assert ret_p not in all_items
+        assert ret_p in retired
     assert {s["item"] for s in skills} == {
         "skill-platform-help",
         "skill-excel-reconcile",
@@ -1826,8 +1828,8 @@ def test_builtin_presets_hygiene_and_tgz_ops_hardening(v2_env, monkeypatch):
     import httpx
     from app.catalog import BUILTIN_DIGITAL_EMPLOYEES, split_tgz_frontend_and_service
 
-    # 1. 内置 4 位默认通用数字员工与按需「扩展开发助手」严禁出现 /home/dsh 等底层容器路径或已退役能力引用
-    assert len(BUILTIN_DIGITAL_EMPLOYEES) == 5
+    # 1. 内置 1 位全能默认主助手与 1 位按需「扩展开发助手」严禁出现 /home/dsh 等底层容器路径或已退役能力引用
+    assert len(BUILTIN_DIGITAL_EMPLOYEES) == 2
     valid_mcp_ids = {"platform", "mcp-pdf", "mcp-sqlite", "mcp-fetch", "mcp-time"}
     valid_skill_ids = {
         "skill-platform-help",

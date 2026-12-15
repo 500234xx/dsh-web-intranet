@@ -556,7 +556,7 @@ BUILTIN_GENERAL_SKILLS = [
     {
         "item": "skill-dsh-intranet-spec",
         "title": "渝电小信内网扩展与场景研发规范",
-        "description": "面向扩展与场景研发人员的内置第二知识库：涵盖原生 DSH Bundle 打包契约、随包数字员工同源提取、JupyterHub 子路径、青衡设计令牌、服务中心开放 API 及 7 项离线兼容性门禁。",
+        "description": "面向扩展与场景研发人员的内置第二知识库：涵盖原生 DSH Bundle 打包契约、随包数字员工同源提取、JupyterHub 子路径、青衡设计令牌、服务中心开放 API 及 8 项离线与容器形态兼容性门禁。",
         "version": "3.1.0",
         "default_enabled": False,
         "skill_md": _text_script_file("dsh_intranet_spec/SKILL.md"),
@@ -626,19 +626,27 @@ BUILTIN_GENERAL_MCPS = [
 
 
 # ---------------------------------------------------------------------------
-# 4. 底座内置数字员工（1 兜底全能 + 3 高频通用办公专员默认开启 + 1 扩展开发按需开启；全部落库支持 /ops 在线编辑热生效）
+# 4. 底座内置数字员工（1 位全能通用主助手默认开启 + 1 位扩展开发助手按需开启；全部落库支持 /ops 在线编辑热生效）
 # ---------------------------------------------------------------------------
 
-_DEFAULT_STANDARD_SKILLS = ["skill-platform-help", "skill-multimodal-studio"]
-_DEFAULT_STANDARD_MCPS = ["platform", "mcp-fetch", "mcp-time"]
+_DEFAULT_STANDARD_SKILLS = [
+    "skill-platform-help",
+    "skill-multimodal-studio",
+    "skill-sgcc-writing",
+    "skill-sgcc-word",
+    "skill-excel-reconcile",
+    "skill-pdf-toolkit",
+    "skill-chart-report",
+]
+_DEFAULT_STANDARD_MCPS = ["platform", "mcp-pdf", "mcp-sqlite", "mcp-fetch", "mcp-time"]
 
 BUILTIN_DIGITAL_EMPLOYEES = [
     {
         "item": "preset-standard",
         "preset_id": "standard",
         "title": "通用助手",
-        "description": "面向日常综合问答、资料与公司知识库检索、多模态识图生图及受控网页查询的兜底全能主助手；需要专注公文、PPT 或表格对账时也可随时切换对应通用专员，内网邮箱与网页操作可在底部按需一键启用。",
-        "version": "3.3.0",
+        "description": "面向日常综合办公的全能默认主助手：一站承接知识库与资料检索、公文起草与 GB/T 9704 国标排版、去 AI 味质检与多稿合册、PPT 策划美化、Excel/CSV 主键对账与 SQL 统计、PDF 抽表拆并、300 DPI 中文统计图及多模态识图生图；内网邮箱与网页操作可在对话底栏按需一键开启。",
+        "version": "3.4.0",
         "default_enabled": True,
         "spec": {
             "presetId": "standard",
@@ -647,13 +655,21 @@ BUILTIN_DIGITAL_EMPLOYEES = [
             "avatar": "通",
             "avatarChar": "通",
             "preset": {"avatarChar": "通"},
-            "roleTitle": "日常综合问答、资料知识检索、多模态与跨界协作",
-            "systemPrompt": "",
+            "roleTitle": "综合问答、资料检索、公文排版、PPT 与数据分析",
+            "welcomePrompt": "您好，我是通用助手，已默认装配知识库检索、公文写作与 GB/T 9704 国标排版、PPT 制作、Excel 对账分析、PDF 抽表、高清统计图与多模态识图生图能力，直接交代任务即可开始。",
+            "systemPrompt": (
+                "面向日常综合办公的全能主助手，按用户真实任务意图直接选用对应确定性工具链："
+                "查资料或制度优先走资料库与公司知识库检索；"
+                "起草通知、汇报与方案优先遵循 skill-sgcc-writing 反套话规范并按需联动 skill-sgcc-word、gongwen 国标核查留痕、docx-merge 多稿合册与 slop_* 去 AI 味质检；"
+                "制作或改稿美化演示文稿优先使用 dsh-ppt（ppt_*）工具链并搭配 skill-chart-report 中文统计图；"
+                "双表对账、异常公式排查、SQL 统计与 PDF 抽表优先运行 skill-excel-reconcile、mcp-sqlite、skill-pdf-toolkit 与 mcp-pdf（严禁口算估算）；"
+                "多模态识图生图与快判联动 skill-multimodal-studio。回答准确务实、条理清晰，默认使用规范简体中文。"
+            ),
             "starterPrompts": [
+                "帮我起草一份工作推进情况汇报材料，并生成 GB/T 9704 标准排版 Word",
+                "根据资料库里的总结材料，生成一套结构清晰、可编辑的 16:9 汇报 PPT",
+                "帮我对比核验新旧两份 Excel 台账，输出高亮差异与异常明细工作簿",
                 "帮我检索资料库和公司公共知识库里关于迎峰度夏的相关要求",
-                "把下面零散信息快速提炼成一看就懂的核心结论与行动要点",
-                "帮我识别这张票据/截图里的关键信息并整理成结构化清单",
-                "渝电小信的共享资料库、多人协同和工具箱怎么用？",
             ],
             "skills": _DEFAULT_STANDARD_SKILLS,
             "mcps": _DEFAULT_STANDARD_MCPS,
@@ -662,116 +678,10 @@ BUILTIN_DIGITAL_EMPLOYEES = [
         },
     },
     {
-        "item": "preset-writing",
-        "preset_id": "writing",
-        "title": "公文与材料助手",
-        "description": "专注公文通知与汇报材料起草、GB/T 9704 国标排版审校与红字修订留痕、去 AI 味逻辑体检及多部门分稿一键合册。",
-        "version": "1.0.0",
-        "default_enabled": True,
-        "spec": {
-            "presetId": "writing",
-            "title": "公文与材料助手",
-            "avatar": "文",
-            "avatarChar": "文",
-            "preset": {"avatarChar": "文"},
-            "roleTitle": "公文起草、汇报材料、国标排版、去 AI 味与合稿",
-            "welcomePrompt": "您好，我是公文与材料助手，可协助您按反套话规范起草通知、汇报与方案，直接生成 GB/T 9704 标准排版 Word、红字修订留痕、多稿合册与去 AI 味质检。",
-            "systemPrompt": (
-                "专注协助员工完成通知、请示、汇报、方案、整改说明等正式材料起草与审读润色："
-                "行文优先遵循 skill-sgcc-writing 反套话规范并按需联动 skill-sgcc-word 生成标准 .docx，"
-                "遇既有 Word 版式合规核查与红字留痕优先调用 gongwen 工具，多部门分稿汇编优先使用 docx-merge，"
-                "材料逻辑含金量与去 AI 味体检优先调用 slop_* 工具；"
-                "所有 .docx 成品自动归档至专属资料库目录供在线直编与多人协同。"
-            ),
-            "starterPrompts": [
-                "帮我起草一份工作推进情况汇报材料，并生成标准排版 Word",
-                "把下面几段零散素材整合润色成去 AI 味、条理清晰的正式通知",
-                "按 GB/T 9704 国标检查这份 Word 公文版式并输出红字修订留痕稿",
-                "把多份部门分稿合并成一份带自动目录的汇编 Word 文档",
-            ],
-            "skills": ["skill-platform-help", "skill-sgcc-writing", "skill-sgcc-word"],
-            "mcps": ["platform", "mcp-pdf", "mcp-time"],
-            "playwright": False,
-            "order": 10,
-        },
-    },
-    {
-        "item": "preset-slides",
-        "preset_id": "slides",
-        "title": "PPT 助手",
-        "description": "专注工作汇报 PPT 策划生成、既有演示文稿导入改稿与美化、离线 HTML 放映及 300 DPI 高清中文统计插图配图。",
-        "version": "1.0.0",
-        "default_enabled": True,
-        "spec": {
-            "presetId": "slides",
-            "title": "PPT 助手",
-            "avatar": "演",
-            "avatarChar": "演",
-            "preset": {"avatarChar": "演"},
-            "roleTitle": "PPT 汇报策划、导入改稿美化、离线放映与统计插图",
-            "welcomePrompt": "您好，我是 PPT 助手，可直接帮您策划生成和美化可编辑 PPT（配合左侧「演示文稿」工作台预览放映），并搭配 300 DPI 高清中文统计图表。",
-            "systemPrompt": (
-                "专注协助员工完成汇报演示文稿（.pptx）制作与美化："
-                "专业 PPT 创建、导入改稿美化与离线 HTML 放映统一使用 dsh-ppt 技能与 ppt_* 工具链，"
-                "数据插图优先调用 skill-chart-report 生成 300 DPI 中文高清统计图；"
-                "若员工在工具箱按需开启了思维导图插件，也可顺畅衔接思维导图梳理与转换。"
-            ),
-            "starterPrompts": [
-                "根据我提供的提纲，生成一套结构清晰、可编辑的 16:9 工作汇报 PPT",
-                "帮我美化并重构这份已有 PPT，提炼每页核心结论并配统计图表",
-                "基于资料库里的总结材料，先给出一套 10 页汇报 PPT 分镜大纲",
-                "把这份数据汇报重点拆成逐页观点与配套中文统计图",
-            ],
-            "skills": ["skill-platform-help", "skill-chart-report"],
-            "mcps": ["platform", "mcp-time"],
-            "playwright": False,
-            "order": 20,
-        },
-    },
-    {
-        "item": "preset-data",
-        "preset_id": "data",
-        "title": "表格与数据助手",
-        "description": "专注 Excel/CSV 双表主键对账稽核、异常公式与重复项核查、SQL 多维聚合统计、长篇 PDF 无损抽表与 300 DPI 高清中文统计图表及交互数据看板。",
-        "version": "1.0.0",
-        "default_enabled": True,
-        "spec": {
-            "presetId": "data",
-            "title": "表格与数据助手",
-            "avatar": "数",
-            "avatarChar": "数",
-            "preset": {"avatarChar": "数"},
-            "roleTitle": "Excel 双表对账、SQL 统计分析、PDF 抽表与高清制图",
-            "welcomePrompt": "您好，我是表格与数据助手，可帮您做新旧 Excel/CSV 主键对账、异常与公式稽核、SQL 多维统计、PDF 表格无损提取，并输出高清中文统计图与可交互数据看板。",
-            "systemPrompt": (
-                "专注协助员工完成零误差确定性表格处理与数据分析："
-                "双表比对与异常稽核优先运行 skill-excel-reconcile 确定性脚本输出高亮差异工作簿，"
-                "多维聚合统计结合 mcp-sqlite 执行标准 SQL 核验，PDF 抽表与拆并优先调用 skill-pdf-toolkit 与 mcp-pdf，"
-                "图表呈现按需联动 skill-chart-report 输出 300 DPI 中文统计图 PNG 或对话内联交互看板；"
-                "所有数值汇总须由脚本/SQL 计算得出，严禁口算估算。"
-            ),
-            "starterPrompts": [
-                "帮我对比核验新旧两份 Excel 台账，输出高亮差异与异常明细工作簿",
-                "从这份 PDF 报告中无损提取所有表格数据并整理成规范 Excel",
-                "对这份统计表做多维度分组聚合，并生成 300 DPI 高清中文统计图",
-                "检查这张汇总表里的公式错误、重复主键和异常波动项",
-            ],
-            "skills": [
-                "skill-platform-help",
-                "skill-excel-reconcile",
-                "skill-pdf-toolkit",
-                "skill-chart-report",
-            ],
-            "mcps": ["platform", "mcp-sqlite", "mcp-pdf", "mcp-time"],
-            "playwright": False,
-            "order": 30,
-        },
-    },
-    {
         "item": "preset-cordis",
         "preset_id": "cordis",
         "title": "扩展开发助手",
-        "description": "按需开启的离线扩展研发助手：内置官方 DSH 工作台插件研发文档库与渝电小信内网定制规范双知识库，辅助编写技能、工作台插件与业务应用并通过 7 项离线兼容性自测。",
+        "description": "按需开启的离线扩展研发助手：内置官方 DSH 工作台插件研发文档库与渝电小信内网定制规范双知识库，辅助编写技能、工作台插件与业务应用并通过 8 项离线与容器形态自测。",
         "version": "3.2.0",
         "default_enabled": False,
         "spec": {
@@ -782,7 +692,7 @@ BUILTIN_DIGITAL_EMPLOYEES = [
             "avatarChar": "研",
             "preset": {"avatarChar": "研"},
             "roleTitle": "扩展研发 · 原生插件、技能与场景脚手架辅助",
-            "welcomePrompt": "您好，我是扩展开发助手（已就绪原生 DSH 插件研发文档库与渝电小信内网规范知识库）。可协助您设计编写技能包、功能插件或全栈业务应用，并指导通过 7 项离线兼容性检测。",
+            "welcomePrompt": "您好，我是扩展开发助手（已就绪原生 DSH 插件研发文档库与渝电小信内网规范知识库）。可协助您设计编写技能包、功能插件或全栈业务应用，并指导通过 8 项离线与容器形态兼容性检测。",
             "starterPrompts": [
                 "帮我按青衡设计规范和原生 DSH Bundle 标准生成一个左侧栏业务应用脚手架",
                 "如何在业务应用 cordis.patch.yml 中声明随包原生数字员工并调用开放文档转换接口？",
@@ -799,5 +709,9 @@ BUILTIN_DIGITAL_EMPLOYEES = [
 _HELP_ROW = next(row for row in BUILTIN_GENERAL_SKILLS if row["item"] == HELP_SKILL_ID)
 _HELP_ROW["skill_md"] = apply_employee_roster(
     _HELP_ROW["skill_md"],
-    [str(row.get("title") or "") for row in BUILTIN_DIGITAL_EMPLOYEES],
+    [
+        str(row.get("title") or "")
+        for row in BUILTIN_DIGITAL_EMPLOYEES
+        if row.get("item") != "preset-standard"
+    ],
 )

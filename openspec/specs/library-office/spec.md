@@ -77,8 +77,8 @@ The platform SHALL drive multi-user real-time collaborative editing of `.docx` a
 - **WHEN** 5 distinct authenticated users open the same `collabId` simultaneously and perform concurrent edits
 - **THEN** all 5 edits synchronize in real time with visible online presence and colored cursors, and exporting `.docx` preserves every editor's changes without a 3-user cap
 
-### Requirement: Three-Group Library Navigation, Multi-Token Company Knowledge Spaces, and Archive/Document Toolbox
-The `dsh-web-library` workbench SHALL render a three-group sidebar (`我的资料`, `共享协同`, `公司知识库` with employee personal multi-token binding and browse/citation), SHALL support in-place `editor`/`viewer` sharing with immediate `403` revocation, and SHALL expose `.zip/.rar/.7z` archive preview/extraction plus a full-format offline `文档工具箱` (Word GB/T 9704 clean/merge/legacy upgrade, PDF/OFD watermark/merge/split/convert/table-extract/OCR).
+### Requirement: Three-Group Library Navigation, Multi-Token Knowledge Spaces, and Fixed Document Batch Entry
+The `dsh-web-library` left rail SHALL organize `我的资料`, `共享协同` (with `editor`/`viewer` sharing and instant `403` revocation), `公司知识库` (merging public and employee personal tokens), and a fixed `文档批处理` entry (renamed from `文档工具箱` to prevent collision with main sidebar `工具箱`) covering offline Word/PDF/OFD/archive batch operations. Presentations created by `演示文稿` (`dsh-ppt`) SHALL archive under `/home/dsh/工作空间/演示文稿/` alongside `/home/dsh/工作空间/会议纪要/`.
 
 #### Scenario: Owner shares a folder with edit access and later revokes a member
 - **WHEN** user A shares a folder with user B as `editor`, user B uploads a file and edits a `.docx`, and user A subsequently removes user B from the share ACL

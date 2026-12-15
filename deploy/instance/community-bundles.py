@@ -74,7 +74,7 @@ _SANITIZE_REV_RULE_KEYS = (
     "neutralize_public_net",
     "ppt_intranet_defaults",
 )
-_INTRANET_SANITIZE_REV = 19
+_INTRANET_SANITIZE_REV = 20
 
 # Univer Viewer（同源 iframe）按需复用实例宿主 /dsh-compat/polyfill.js 离线兼容包（纯 ES5，现代浏览器零开销直通）
 _UNIVER_VIEWER_COMPAT_TAG = (
@@ -4926,7 +4926,7 @@ export async function movePathsToTrash(targetPaths, signal) {
     if (realTarget.startsWith(wsRoot + sep)) {
       relPosix = relative(wsRoot, realTarget).split(sep).join('/');
     } else {
-      relPosix = `PPT 助手/${origName}`;
+      relPosix = `演示文稿/${origName}`;
     }
     const sizeBytes = calcSize(item.path);
     const id = `${(nowMs + newEntries.length).toString(36)}_${randomBytes(4).toString('hex')}`;
@@ -5031,7 +5031,7 @@ def _patch_dsh_ppt(pkg_dir: Path) -> None:
     1. 剥离 @stardustlc/dsh-updates 公网版本检查依赖与更新页脚；
     2. 兼容 JupyterHub / HTTPS 反向代理同源校验；
     3. 统一删除语义至个人资料库 7 天防误删回收站（/home/dsh/工作空间/.trash/），清零桌面系统回收站与 PowerPoint/WPS 占用误导文案；
-    4. 工作台新建/导入工程落盘至 /home/dsh/工作空间/PPT 助手（按需懒创建），与资料库 1:1 贯通；
+    4. 工作台新建/导入工程落盘至 /home/dsh/工作空间/演示文稿（按需懒创建），与资料库 1:1 贯通；
     5. 当容器内未装 @deepseek-ai/libreoffice-kit 时，自动桥接本机回环 doc-service 离线导出高清 PDF 与逐页 PNG。
     """
 
@@ -5088,7 +5088,7 @@ def _patch_dsh_ppt(pkg_dir: Path) -> None:
 
         out = out.replace(
             "decksDir() { const dir = join(dirname(this.catalogPath), 'workbench-decks'); mkdirSync(dir, { recursive: true }); return dir; }",
-            "decksDir() { const ws = String((typeof process !== 'undefined' && process.env && process.env.DSH_WORKSPACE) || '/home/dsh/工作空间').trim() || '/home/dsh/工作空间'; const dir = join(ws, 'PPT 助手'); mkdirSync(dir, { recursive: true }); return dir; }",
+            "decksDir() { const ws = String((typeof process !== 'undefined' && process.env && (process.env.DSH_WORKSPACE_ROOT || process.env.DSH_WORKSPACE)) || '/home/dsh/工作空间').trim() || '/home/dsh/工作空间'; const dir = join(ws, '演示文稿'); mkdirSync(dir, { recursive: true }); return dir; }",
         )
         out = _scrub_ppt_trash_copy(out)
         return out

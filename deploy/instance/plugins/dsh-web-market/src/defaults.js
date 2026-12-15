@@ -13,84 +13,29 @@ export const DEFAULT_PRESETS = [
     title: '通用助手',
     avatar: '通',
     avatarChar: '通',
-    roleTitle: '日常综合问答、资料知识检索、多模态与跨界协作',
+    roleTitle: '综合问答、资料检索、公文排版、PPT 与数据分析',
     description:
-      '面向日常综合问答、资料与公司知识库检索、多模态识图生图及受控网页查询的兜底全能主助手。',
+      '面向日常综合办公的全能默认主助手：一站承接知识库检索、公文写作与国标排版、PPT 制作美化、Excel 对账与 SQL 统计、PDF 抽表与多模态识图生图。',
     starterPrompts: [
+      '帮我起草一份工作推进情况汇报材料，并生成 GB/T 9704 标准排版 Word',
+      '根据资料库里的总结材料，生成一套结构清晰、可编辑的 16:9 汇报 PPT',
+      '帮我对比核验新旧两份 Excel 台账，输出高亮差异与异常明细工作簿',
       '帮我检索资料库和公司公共知识库里关于迎峰度夏的相关要求',
-      '把下面零散信息快速提炼成一看就懂的核心结论与行动要点',
-      '帮我识别这张票据/截图里的关键信息并整理成结构化清单',
-      '渝电小信的共享资料库、多人协同和工具箱怎么用？',
     ],
-    skills: ['skill-platform-help', 'skill-multimodal-studio'],
-    mcps: ['platform', 'mcp-fetch', 'mcp-time'],
+    skills: [
+      'skill-platform-help',
+      'skill-multimodal-studio',
+      'skill-sgcc-writing',
+      'skill-sgcc-word',
+      'skill-excel-reconcile',
+      'skill-pdf-toolkit',
+      'skill-chart-report',
+    ],
+    mcps: ['platform', 'mcp-pdf', 'mcp-sqlite', 'mcp-fetch', 'mcp-time'],
     playwright: false,
     systemAgent: true,
     source: 'system',
     order: 0,
-  },
-  {
-    presetId: 'writing',
-    item: 'preset-writing',
-    title: '公文与材料助手',
-    avatar: '文',
-    avatarChar: '文',
-    roleTitle: '公文起草、汇报材料、国标排版、去 AI 味与合稿',
-    description:
-      '专注公文通知与汇报材料起草、GB/T 9704 国标排版审校与红字修订留痕、去 AI 味逻辑体检及多部门分稿一键合册。',
-    starterPrompts: [
-      '帮我起草一份工作推进情况汇报材料，并生成标准排版 Word',
-      '把下面几段零散素材整合润色成去 AI 味、条理清晰的正式通知',
-      '按 GB/T 9704 国标检查这份 Word 公文版式并输出红字修订留痕稿',
-      '把多份部门分稿合并成一份带自动目录的汇编 Word 文档',
-    ],
-    skills: ['skill-platform-help', 'skill-sgcc-writing', 'skill-sgcc-word'],
-    mcps: ['platform', 'mcp-pdf', 'mcp-time'],
-    playwright: false,
-    source: 'builtin',
-    order: 10,
-  },
-  {
-    presetId: 'slides',
-    item: 'preset-slides',
-    title: 'PPT 助手',
-    avatar: '演',
-    avatarChar: '演',
-    roleTitle: 'PPT 汇报策划、导入改稿美化、离线放映与统计插图',
-    description:
-      '专注工作汇报 PPT 策划生成、既有演示文稿导入改稿与美化、离线 HTML 放映及 300 DPI 高清中文统计插图配图。',
-    starterPrompts: [
-      '根据我提供的提纲，生成一套结构清晰、可编辑的 16:9 工作汇报 PPT',
-      '帮我美化并重构这份已有 PPT，提炼每页核心结论并配统计图表',
-      '基于资料库里的总结材料，先给出一套 10 页汇报 PPT 分镜大纲',
-      '把这份数据汇报重点拆成逐页观点与配套中文统计图',
-    ],
-    skills: ['skill-platform-help', 'skill-chart-report'],
-    mcps: ['platform', 'mcp-time'],
-    playwright: false,
-    source: 'builtin',
-    order: 20,
-  },
-  {
-    presetId: 'data',
-    item: 'preset-data',
-    title: '表格与数据助手',
-    avatar: '数',
-    avatarChar: '数',
-    roleTitle: 'Excel 双表对账、SQL 统计分析、PDF 抽表与高清制图',
-    description:
-      '专注 Excel/CSV 双表主键对账稽核、异常公式与重复项核查、SQL 多维聚合统计、长篇 PDF 无损抽表与 300 DPI 高清中文统计图表及交互数据看板。',
-    starterPrompts: [
-      '帮我对比核验新旧两份 Excel 台账，输出高亮差异与异常明细工作簿',
-      '从这份 PDF 报告中无损提取所有表格数据并整理成规范 Excel',
-      '对这份统计表做多维度分组聚合，并生成 300 DPI 高清中文统计图',
-      '检查这张汇总表里的公式错误、重复主键和异常波动项',
-    ],
-    skills: ['skill-platform-help', 'skill-excel-reconcile', 'skill-pdf-toolkit', 'skill-chart-report'],
-    mcps: ['platform', 'mcp-sqlite', 'mcp-pdf', 'mcp-time'],
-    playwright: false,
-    source: 'builtin',
-    order: 30,
   },
 ];
 
@@ -233,18 +178,10 @@ const BUILTIN_TOOL_SHORT_LABELS = {
 };
 
 const PRESET_WORKBENCH_PLUGINS = {
-  standard: [['dsh-univer-office', '在线文档表格']],
-  writing: [
-    ['gongwen-skill', '国标纠错留痕'],
-    ['@deepwhale-cn/dsh-doc-merge', '多稿合册'],
-    ['dsh-kill-ai-slop', '去 AI 味质检'],
-  ],
-  slides: [
+  standard: [
+    ['dsh-univer-office', '在线文档表格'],
     ['dsh-ppt', 'PPT 演示工作台'],
-    ['@jeffreylong/dsh-mindmap', '思维导图'],
-    ['dsh-xmind-excel', '导图转台账'],
   ],
-  data: [['dsh-genui', '交互看板']],
 };
 
 export function resolvePresetToolBadges(

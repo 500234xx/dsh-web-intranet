@@ -890,12 +890,14 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
     bob_brw = {"x-test-user": "bob", "x-test-source": "browser"}
     adm_brw = {"x-test-user": "admin", "x-test-source": "browser"}
 
-    # 1. 验证内置数字员工（4 位默认通用办公数字员工 + 1 位按需「扩展开发助手」）、4 款官方开源本地 MCP、12 项内置通用技能
-    assert len(BUILTIN_DIGITAL_EMPLOYEES) == 5
-    assert sum(1 for b in BUILTIN_DIGITAL_EMPLOYEES if b.get("default_enabled", True)) == 4
-    for def_p in ("preset-standard", "preset-writing", "preset-slides", "preset-data"):
-        assert any(b["item"] == def_p and b.get("default_enabled") is True for b in BUILTIN_DIGITAL_EMPLOYEES)
+    # 1. 验证内置数字员工（1 位全能默认主助手「通用助手」+ 1 位按需「扩展开发助手」）、4 款官方开源本地 MCP、9 项内置通用技能
+    assert len(BUILTIN_DIGITAL_EMPLOYEES) == 2
+    assert sum(1 for b in BUILTIN_DIGITAL_EMPLOYEES if b.get("default_enabled", True)) == 1
+    assert any(b["item"] == "preset-standard" and b.get("default_enabled") is True for b in BUILTIN_DIGITAL_EMPLOYEES)
     assert any(b["item"] == "preset-cordis" and b.get("default_enabled") is False for b in BUILTIN_DIGITAL_EMPLOYEES)
+    for ret_p in ("preset-writing", "preset-slides", "preset-data"):
+        assert ret_p in RETIRED_BUILTIN_IDS
+        assert all(b["item"] != ret_p for b in BUILTIN_DIGITAL_EMPLOYEES)
     assert all(b["item"] not in ("preset-platform-guide", "preset-office-ops") for b in BUILTIN_DIGITAL_EMPLOYEES)
     assert [m["item"] for m in BUILTIN_GENERAL_MCPS] == ["mcp-pdf", "mcp-sqlite", "mcp-fetch", "mcp-time"]
     assert [s["item"] for s in BUILTIN_GENERAL_SKILLS] == [
@@ -996,7 +998,7 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
     assert "office/runtime/venv" not in start_sh_src
     assert "dsh-office-kit" not in start_sh_src
 
-    # 上架一个业务应用（category='app'），确认业务应用绝不混入 GET /api/catalog，而 15 款工作台插件与 skill-platform-help 全部在列
+    # 上架一个业务应用（category='app'），确认已授权业务应用返回在 GET /api/catalog 供工具箱「业务应用」页签展示与一键打开（不可被员工开关），同时 16 款工作台插件与 4 项核心底座均在列
     catalog.upsert_item(
         "admin",
         item="dsh-web-supervision",
@@ -1010,12 +1012,54 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
     )
     user_cat = client.get("/api/catalog", headers=alice_brw).json()["items"]
     user_cat_by_item = {r["item"]: r for r in user_cat}
-    assert "dsh-web-supervision" not in user_cat_by_item
+    assert "dsh-web-supervision" in user_cat_by_item
+    assert user_cat_by_item["dsh-web-supervision"]["category"] == "app"
     assert user_cat_by_item["skill-platform-help"]["enabled"] is True
+    assert user_cat_by_item["dsh-ppt"]["core_protected"] is True
+    assert user_cat_by_item["dsh-univer-office"]["core_protected"] is True
     for p in BUILTIN_WORKBENCH_PLUGINS:
         assert p["item"] in user_cat_by_item
         assert user_cat_by_item[p["item"]]["category"] == "plugin"
         assert user_cat_by_item[p["item"]]["enabled"] is p["default_enabled"]
+
+    # 业务应用与核心底座（含 dsh-ppt）均禁止被员工在工具箱关闭
+    r_app_toggle = client.post(
+        "/api/catalog/toggle",
+        headers=alice_brw,
+        json={"name": "dsh-web-supervision", "enabled": False},
+    )
+    assert r_app_toggle.status_code == 400
+    for core_id in ("preset-standard", "dsh-univer-office", "dsh-ppt", "skill-platform-help"):
+        r_core_off = client.post(
+            "/api/catalog/toggle",
+            headers=alice_brw,
+            json={"name": core_id, "enabled": False},
+        )
+        assert r_core_off.status_code == 400, f"核心底座 {core_id} 不应允许关闭"
+        r_core_patch_off = client.patch(
+            f"/api/admin/catalog/{core_id}",
+            headers=adm_brw,
+            json={"default_enabled": False},
+        )
+        assert r_core_patch_off.status_code == 400, f"核心底座 {core_id} 不应允许管理员关闭默认启用"
+        r_core_del = client.delete(f"/api/admin/catalog/{core_id}", headers=adm_brw)
+        assert r_core_del.status_code == 400, f"核心底座 {core_id} 不应允许下架"
+
+    # 管理员停用（default_enabled=False）的业务应用不得出现在员工 GET /api/catalog 中
+    catalog.upsert_item(
+        "admin",
+        item="dsh-web-disabled-app",
+        category="app",
+        kind="plugin",
+        title="已停用测试应用",
+        version="1.0.0",
+        visibility_mode="public",
+        default_enabled=False,
+        spec={"version": "1.0.0", "appKind": "business-app"},
+    )
+    user_cat_after_disabled_app = {r["item"] for r in client.get("/api/catalog", headers=alice_brw).json()["items"]}
+    assert "dsh-web-disabled-app" not in user_cat_after_disabled_app
+    catalog.remove_item("dsh-web-disabled-app")
 
     # 实例履约接口 GET /api/instance/market：初始包含 8 个默认开启插件 + 8 名数字员工 + skill-platform-help + 1 个业务应用，不含 7 个按需插件
     inst_mkt_1 = {r["item"]: r for r in client.get("/api/instance/market", headers=alice_inst).json()["items"]}
@@ -1253,16 +1297,35 @@ exit 0
     assert "dsh-office-kit" not in updated_deps
     assert updated_deps["dsh-web-market"] == "file:/opt/dsh-plugins/dsh-web-market/"
 
-    # 3. 校验前端与 /ops 源码及编译包契约
+    # 3. 校验前端与 /ops 源码及编译包契约（单层五类工具箱、左侧三区定序与资料库「文档批处理」）
     market_bundle = (REPO_ROOT / "deploy/instance/plugins/dsh-web-market/lib/client.js").read_text("utf-8")
+    library_bundle = (REPO_ROOT / "deploy/instance/plugins/dsh-web-library/lib/client.js").read_text("utf-8")
+    nav_bundle = (REPO_ROOT / "deploy/instance/plugins/dsh-web-nav/lib/client.js").read_text("utf-8")
     hot_apps_src = (REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/apps/hotAppsManager.jsx").read_text("utf-8")
     ops_cat_src = (REPO_ROOT / "deploy/platform/app/ops_ui/panels/catalog.js").read_text("utf-8")
 
-    assert "工作台插件" in market_bundle
-    assert "seg-plugin" in market_bundle
-    assert "立即重启工作台生效" in market_bundle
-    assert "plugin-restart-notice" in market_bundle
+    for tok in (
+        "工作台插件",
+        "tab-app",
+        "tab-preset",
+        "tab-skill",
+        "tab-mcp",
+        "tab-plugin",
+        "toolbox-developer-center-btn",
+        "toolbox-source-filter",
+        "toolbox-foundation-fold-",
+        "catalog-open-app-",
+        "立即重启工作台生效",
+        "plugin-restart-notice",
+    ):
+        assert tok in market_bundle, f"market bundle missing {tok}"
+    assert "folder-tree-doc-batch-btn" in library_bundle
+    assert "文档批处理" in library_bundle
+    assert "文档工具箱" not in library_bundle
+    assert 'data-nav-group="toolbox"' in nav_bundle
+    assert 'data-nav-rank="2"' in nav_bundle
     assert "isWorkbenchPluginId" in hot_apps_src
+    assert "resolveCoreNavRank" in hot_apps_src
     assert "raw.category === 'app' || spec.appKind === 'business-app'" in hot_apps_src
     assert 'data-cat-tab="plugins"' in ops_cat_src
     assert "工作台插件" in ops_cat_src
@@ -3903,7 +3966,7 @@ console.log(JSON.stringify({{
     tour_jsx = (REPO_ROOT / "deploy/instance/plugins/dsh-web-nav/src/OnboardingTour.jsx").read_text("utf-8")
     for retired_phrase in ("公文成稿", "表格对账", "合同审校", "在线预览与编辑 Word、Excel、PPT"):
         assert retired_phrase not in tour_jsx
-    assert "通用助手" in tour_jsx and "极速 › / 思考 ›" in tour_jsx and "记录会议" in tour_jsx
+    assert "通用助手" in tour_jsx and "极速 › / 思考 ›" in tour_jsx and "会议纪要" in tour_jsx
 
     host_cleanup = (REPO_ROOT / "deploy/instance/plugins/dsh-web-nav/src/hostCleanupCss.js").read_text("utf-8")
     assert "[data-composer-card] [hidden]" in host_cleanup
@@ -3932,7 +3995,7 @@ console.log(JSON.stringify({{
     ws_editor = (
         REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/workshop/WorkshopEditorPage.jsx"
     ).read_text("utf-8")
-    assert "能力广场" not in ws_editor and "申请上架至能力目录" in ws_editor
+    assert "能力广场" not in ws_editor and "申请上架至平台工具箱" in ws_editor
     assert "mcpHeaders: draftHeaders" in ws_editor
 
     mirrors_jsx = (

@@ -1541,6 +1541,86 @@ const MARKET_CSS = `
   color: var(--q-text-2);
   font: 500 11.5px/17px var(--q-font);
 }
+.q-tb-mine-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--q-r-sm);
+  background: var(--q-brand-subtle);
+  color: var(--q-brand-text);
+  font: 500 11px/16px var(--q-font);
+  flex-shrink: 0;
+}
+.q-tb-origin-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--q-r-sm);
+  background: var(--q-surface-2);
+  color: var(--q-text-2);
+  font: 500 11px/16px var(--q-font);
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.q-tb-core-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--q-r-sm);
+  background: var(--q-surface-1);
+  border: 1px solid var(--q-line);
+  color: var(--q-text-3);
+  font: 500 11px/16px var(--q-font);
+  flex-shrink: 0;
+}
+.q-tb-form-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--q-r-sm);
+  background: var(--q-surface-1);
+  border: 1px solid var(--q-line);
+  color: var(--q-text-2);
+  font: 500 11.5px/17px var(--q-font);
+}
+.q-tb-fold {
+  margin-top: 8px;
+  border-top: 1px solid var(--q-line);
+  padding-top: 12px;
+}
+.q-tb-fold__sum {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  user-select: none;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--q-text-2);
+  padding: 6px 8px;
+  border-radius: var(--q-r-sm);
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.q-tb-fold__sum:hover {
+  background: var(--q-surface-1);
+  color: var(--q-text-1);
+}
+.q-tb-fold__chev {
+  display: inline-flex;
+  transition: transform 150ms ease;
+  color: var(--q-text-3);
+}
+.q-tb-fold[data-open="true"] .q-tb-fold__chev {
+  transform: rotate(90deg);
+}
+.q-tb-fold__body {
+  margin-top: 8px;
+}
 .q-tb-count-text {
   font: 400 11.5px/17px var(--q-font);
   color: var(--q-text-3);
@@ -1589,7 +1669,7 @@ const MARKET_CSS = `
   display: block;
 }
 
-/* 我的工坊：未提交本地草稿恢复横幅与兼容性自测 7 项准入清单 */
+/* 个人创作：未提交本地草稿恢复横幅与兼容性自测 8 项准入清单 */
 .q-ws-drafts-card {
   display: flex;
   flex-direction: column;
@@ -1675,7 +1755,7 @@ const MARKET_CSS = `
 }
 `;
 
-const MARKET_CSS_VER = '10';
+const MARKET_CSS_VER = '11';
 
 export function ensureMarketStyles() {
   if (typeof document === 'undefined') return;

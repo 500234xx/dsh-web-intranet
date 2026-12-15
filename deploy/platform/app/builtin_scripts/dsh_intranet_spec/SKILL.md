@@ -1,6 +1,6 @@
 ---
 name: skill-dsh-intranet-spec
-description: "「渝电小信」内网多用户平台定制与扩展开发规范手册（第二知识库）：涵盖原生 DSH Bundle 打包契约、随包 @deepseek-ai/dsh-agent-preset 数字员工同源提取、JupyterHub 子路径规则、青衡 @dsh-web/ui 设计令牌、/api/open/v1/* 服务中心开放接口及 7 项离线兼容性测试门禁。"
+description: "「渝电小信」内网多用户平台定制与扩展开发规范手册（第二知识库）：涵盖原生 DSH Bundle 打包契约、随包 @deepseek-ai/dsh-agent-preset 数字员工同源提取、JupyterHub 子路径规则、青衡 @dsh-web/ui 设计令牌、/api/open/v1/* 服务中心开放接口及 8 项离线与容器形态兼容性测试门禁。"
 ---
 
 # 渝电小信（dsh-web-intranet）内网扩展与业务应用研发规范
@@ -34,6 +34,6 @@ description: "「渝电小信」内网多用户平台定制与扩展开发规范
 - **四级组织与人员名录**：`GET /api/open/v1/idp/directory`；
 - **纯透传组件算力池**：`/api/open/v1/<service_id>/*`（如 `vision/ocr`、`speech/asr` 等，网关自动注入上游自定义鉴权 Header 并按 `least-inflight` 负载均衡原样透传）。
 
-## 5. 交付前必过 7 项离线兼容性测试
+## 5. 交付前必过 8 项离线与容器形态兼容性测试
 
-打包完成后，引导用户在「工具箱 → 开发者中心 → 扩展脚手架与自测」或管理员在 `/ops → 运营管控 → 兼容性测试` 上传制品包，一次性核验结构契约、离线依赖闭包、零公网链接、`P-CHECK-1~4` 防撞车、`ui-lint`、前端 `vm` 预加载及 `service/` 健康探针 7 项门禁全绿后再正式导入。
+打包完成后，引导用户在「工具箱 → 右上角开发者中心 → 扩展包离线自测与脚手架」或管理员在 `/ops → 能力目录 → 兼容性测试` 上传制品包，一次性核验结构契约、离线依赖闭包、零公网链接、`P-CHECK-1~4` 防撞车、`ui-lint`、前端 `vm` 预加载、`service/` 健康探针及 Web 容器形态与统一回收站合规 8 项门禁全绿后再正式导入。

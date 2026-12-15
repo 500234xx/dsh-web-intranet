@@ -730,17 +730,51 @@ function instanceApiUrl(apiPath) {
   const prefix = m ? m[1] : "";
   return `${prefix}/${clean}`;
 }
+function deriveShortSlotKeys(pkgKey) {
+  if (!pkgKey) return [];
+  const raw = String(pkgKey).trim();
+  if (!raw) return [];
+  const withoutSubpath = raw.replace(/\/.*$/, "");
+  const out = /* @__PURE__ */ new Set();
+  for (const seed of [raw, withoutSubpath]) {
+    if (!seed) continue;
+    const unscoped = seed.replace(/^@[^/]+\//, "");
+    const noWeb = unscoped.replace(/^dsh-web-/, "");
+    const noDsh = noWeb.replace(/^dsh-/, "");
+    for (const cand of [seed, unscoped, noWeb, noDsh]) {
+      if (!cand) continue;
+      out.add(cand);
+      const strippedSuffix = cand.replace(/-(?:desktop|panel|app|workbench)$/i, "");
+      if (strippedSuffix) out.add(strippedSuffix);
+    }
+  }
+  return [...out];
+}
 function activatePanelById(layout, panelId) {
-  if (!layout) return;
+  if (!layout) return false;
   try {
     if (panelId === null) {
-      if (typeof layout.closePanel === "function") layout.closePanel();
-      else if (typeof layout.selectPanel === "function") layout.selectPanel(null);
-      return;
+      if (typeof layout.closePanel === "function") {
+        layout.closePanel();
+        return true;
+      }
+      if (typeof layout.selectPanel === "function") {
+        layout.selectPanel(null);
+        return true;
+      }
+      return false;
     }
-    if (typeof layout.selectPanel === "function") layout.selectPanel(panelId);
-    else if (typeof layout.openPanel === "function") layout.openPanel(panelId);
+    if (typeof layout.selectPanel === "function") {
+      layout.selectPanel(panelId);
+      return true;
+    }
+    if (typeof layout.openPanel === "function") {
+      layout.openPanel(panelId);
+      return true;
+    }
+    return false;
   } catch {
+    return false;
   }
 }
 
@@ -1812,26 +1846,6 @@ function recentFilePriorityRank(file) {
   if (FORMAL_OFFICE_EXTS.has(ext)) return 0;
   return 1;
 }
-function deriveShortSlotKeys(pkgKey) {
-  if (!pkgKey) return [];
-  const raw = String(pkgKey).trim();
-  if (!raw) return [];
-  const withoutSubpath = raw.replace(/\/.*$/, "");
-  const out = /* @__PURE__ */ new Set();
-  for (const seed of [raw, withoutSubpath]) {
-    if (!seed) continue;
-    const unscoped = seed.replace(/^@[^/]+\//, "");
-    const noWeb = unscoped.replace(/^dsh-web-/, "");
-    const noDsh = noWeb.replace(/^dsh-/, "");
-    for (const cand of [seed, unscoped, noWeb, noDsh]) {
-      if (!cand) continue;
-      out.add(cand);
-      const strippedSuffix = cand.replace(/-(?:desktop|panel|app|workbench)$/i, "");
-      if (strippedSuffix) out.add(strippedSuffix);
-    }
-  }
-  return [...out];
-}
 function findNextEnabledIndex(items, fromIdx, step) {
   const n = items.length;
   if (!n) return 0;
@@ -1968,18 +1982,26 @@ function CommandPalette({ slots, layout, shortcuts }) {
         id: "act:meeting-minutes",
         group: "快捷动作",
         icon: "recordCircle",
-        title: "记录会议（实时防丢录音 / 上传音频 / 声纹分离转纪要）",
-        subtitle: "现场分片防丢录音或上传会议音频，多人声纹分离并一键生成可编辑 .docx 正式会议纪要",
+        title: "打开会议纪要工作台（实时防丢录音 / 上传音频 / 声纹分离转纪要）",
+        subtitle: "现场分片防丢录音或上传会议音频，多人声纹分离并一键导出 .docx 正式会议纪要与 .xlsx 待办",
         keywords: "记录会议 会议纪要 录音 转写 声纹 音频 minutes audio",
-        run: async () => {
-          activatePanelById(layout, null);
-          if (typeof window.__dshStartPresetSession === "function") {
-            await window.__dshStartPresetSession("standard").catch(() => {
-            });
+        run: () => {
+          if (typeof window.__dshOpenMeetingWorkbench === "function") {
+            window.__dshOpenMeetingWorkbench();
+          } else {
+            activatePanelById(layout, "dsh-web-market.meetings");
           }
-          setTimeout(() => {
-            window.dispatchEvent(new CustomEvent("dsh:open-meeting-minutes"));
-          }, 80);
+        }
+      });
+      entries.push({
+        id: "act:doc-batch",
+        group: "快捷动作",
+        icon: "layers",
+        title: "打开文档批处理（Word / PDF / OFD / 压缩包离线工具）",
+        subtitle: "国标 Word 版式清洗与合册、PDF/OFD 加水印拆并抽表 OCR 及压缩包在线解压",
+        keywords: "文档批处理 批量处理 word pdf ofd 水印 合册 拆分 解压 压缩包",
+        run: () => {
+          window.dispatchEvent(new CustomEvent("dsh:open-doc-toolbox", { detail: {} }));
         }
       });
       entries.push({
@@ -2041,14 +2063,14 @@ function CommandPalette({ slots, layout, shortcuts }) {
         id: "nav:toolbox-catalog",
         group: "工具箱",
         icon: "toolbox",
-        title: "打开工具箱 · 能力目录",
-        subtitle: "集中管理数字员工、通用技能、连接器与 16 款工作台插件开关及演示文档",
-        keywords: "工具箱 能力目录 插件 技能 连接器 toolbox catalog",
+        title: "打开工具箱 · 业务应用 / 数字员工 / 办公技能 / 连接器 / 插件",
+        subtitle: "单层五类用建合一：统一管理已授权业务应用、数字员工、办公技能、服务连接器与 16 款工作台插件",
+        keywords: "工具箱 业务应用 数字员工 办公技能 服务连接器 工作台插件 我的工坊 toolbox catalog workshop",
         run: () => {
           activatePanelById(layout, "dsh-web-market");
           setTimeout(() => {
             window.dispatchEvent(
-              new CustomEvent("dsh:navigate-toolbox", { detail: { tab: "catalog" } })
+              new CustomEvent("dsh:navigate-toolbox", { detail: { category: "preset" } })
             );
           }, 40);
         }
@@ -2057,9 +2079,9 @@ function CommandPalette({ slots, layout, shortcuts }) {
         id: "nav:workshop",
         group: "工具箱",
         icon: "spark",
-        title: "打开工具箱 · 我的工坊",
-        subtitle: "零代码组装个人专属数字员工、编写技能与申报共享",
-        keywords: "我的工坊 自建数字员工 技能 workshop",
+        title: "打开工具箱 · 我创建的数字员工与技能",
+        subtitle: "零代码组装个人专属数字员工、编写技能、配置连接器并申报共享上架",
+        keywords: "我的工坊 我创建的 自建数字员工 新建技能 新建连接器 workshop",
         run: () => {
           activatePanelById(layout, "dsh-web-market");
           setTimeout(() => {
@@ -2074,7 +2096,7 @@ function CommandPalette({ slots, layout, shortcuts }) {
         group: "工具箱",
         icon: "code",
         title: "打开工具箱 · 开发者中心（开放接口 / 软件源 / 扩展自测）",
-        subtitle: "查看 OpenAPI 3.1 开放接口、离线 pip/npm 软件源与扩展包 7 项离线兼容性自测",
+        subtitle: "查看 OpenAPI 3.1 开放接口、离线 pip/npm 软件源与扩展包 8 项离线兼容性自测",
         keywords: "开发者中心 服务中心 开放接口 api 内网软件源 脚手架 preflight developer center",
         run: () => {
           activatePanelById(layout, "dsh-web-market");
@@ -2086,7 +2108,16 @@ function CommandPalette({ slots, layout, shortcuts }) {
         }
       }
     );
-    const seenPanelIds = /* @__PURE__ */ new Set(["library", "dsh-web-library", "dsh-web-market", "schedules", "ppt-studio", "dsh-ppt"]);
+    const seenPanelIds = /* @__PURE__ */ new Set([
+      "library",
+      "dsh-web-library",
+      "dsh-web-market",
+      "dsh-web-market.meetings",
+      "schedules",
+      "ppt-studio",
+      "dsh-ppt",
+      "dsh-ppt.workbench"
+    ]);
     const seenAppTitles = /* @__PURE__ */ new Set();
     const runtimeApps = Array.isArray(runtimeData?.apps) ? runtimeData.apps : [];
     const runtimeAppByAlias = /* @__PURE__ */ new Map();
@@ -2225,7 +2256,7 @@ function CommandPalette({ slots, layout, shortcuts }) {
           setTimeout(() => {
             window.dispatchEvent(
               new CustomEvent("dsh:navigate-toolbox", {
-                detail: { tab: "catalog", category: c.category, itemId: cid }
+                detail: { category: c.category, itemId: cid }
               })
             );
           }, 50);
@@ -3558,8 +3589,8 @@ var TOUR_STEPS = [
   {
     key: "employee-and-mode",
     stepLabel: "第 1 / 3 步",
-    title: "「通用助手」、推理档位与办公场景胶囊",
-    desc: "对话首页默认接入全能「通用助手」及已授权业务数字员工；输入框左下角点击「极速 › / 思考 ›」切换推理档位，中部点选「帮我写作 / PPT 生成 / 数据分析 / 记录会议」快捷胶囊，右下角支持原生语音转文字直接口述填入草稿。",
+    title: "全能「通用助手」、推理档位与底栏高频工具",
+    desc: "对话首页默认接入全能「通用助手」（一站承接公文排版、PPT、Excel 对账与知识检索）及已授权业务专员；输入框左下角切换「极速 › / 思考 ›」，中部按需点亮「引用资料库 / 网页操作 / 内网邮箱」与「技能与连接器」，右下角支持原生语音转文字，长时会议与 PPT 可直达左侧「会议纪要」「演示文稿」工作台。",
     icon: "bolt",
     actionLabel: "回到对话首页",
     actionKind: "home"
@@ -3576,8 +3607,8 @@ var TOUR_STEPS = [
   {
     key: "toolbox-and-cmdk",
     stepLabel: "第 3 / 3 步",
-    title: "工具箱启用办公能力与 Ctrl+K 全局直达",
-    desc: "在左侧「工具箱」按需启用办公技能、工作台插件与业务应用，也可在「我的工坊」组装个人数字员工；随时按下 Ctrl + K（或 Cmd + K）即可毫秒级搜索直达任意功能。",
+    title: "工具箱五类用建合一与 Ctrl+K 全局直达",
+    desc: "在左侧底部「工具箱」单层五类管理业务应用、数字员工、办公技能、服务连接器与工作台插件，同页支持自建个人数字员工与技能并可点击右上角进入开发者中心；随时按下 Ctrl + K（或 Cmd + K）即可毫秒级搜索直达任意功能。",
     icon: "toolbox",
     actionLabel: "查看工具箱",
     actionKind: "toolbox"
@@ -4517,16 +4548,34 @@ button[data-turn-process] {
   color: var(--q-text-3) !important;
 }
 
-/* 左侧栏平台核心能力与业务应用分组及极简分割线（确保演示文稿等平台能力固定排在业务应用之上） */
+/* 左侧栏三区固定顺序：通用办公区（资料库/演示文稿/会议纪要/定时任务）→ 业务应用区 → 底部工具箱 */
 [data-nav-group-container="1"] {
   display: flex;
   flex-direction: column;
 }
 [data-nav-group="core"] {
-  order: 0;
+  order: 5;
+}
+[data-nav-group="core"][data-nav-rank="1"] {
+  order: 1;
+}
+[data-nav-group="core"][data-nav-rank="2"] {
+  order: 2;
+}
+[data-nav-group="core"][data-nav-rank="3"] {
+  order: 3;
+}
+[data-nav-group="core"][data-nav-rank="4"] {
+  order: 4;
+}
+[data-nav-group="core"][data-nav-rank="5"] {
+  order: 5;
 }
 [data-nav-group="app"] {
   order: 10;
+}
+[data-nav-group="toolbox"] {
+  order: 20;
 }
 [data-nav-group-first="1"] {
   position: relative;
@@ -6051,7 +6100,7 @@ function installViewportScrollClamp() {
   };
   window.addEventListener("scroll", clamp, { passive: true, capture: true });
 }
-var HOST_CLEANUP_VER = "12";
+var HOST_CLEANUP_VER = "13";
 function ensureHostCleanupStyles() {
   if (typeof document === "undefined") return;
   installWorkspaceSubtitleScrubber();

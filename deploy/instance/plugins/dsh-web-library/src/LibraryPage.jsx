@@ -1127,6 +1127,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
         onSelectFolder={handleSelectFolder}
         onSelectSharedScope={handleSelectSharedScope}
         onSelectCompanyKb={handleSelectCompanyKb}
+        onOpenDocBatch={() => handleOpenDocToolbox(null, '')}
         onSelectTrash={handleSelectTrashView}
         onNewSubfolder={(parentRel) => openMkdirModal(parentRel)}
         onShareFolder={handleOpenShareCreate}
@@ -1312,7 +1313,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
                 data-testid="lib-doc-toolbox-btn"
                 onClick={() => handleOpenDocToolbox(null, '')}
               >
-                文档工具箱
+                文档批处理
               </Button>
 
               <Button

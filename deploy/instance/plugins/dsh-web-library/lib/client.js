@@ -3180,7 +3180,7 @@ function DocTable({
                   {
                     key: "toolbox",
                     icon: "layers",
-                    label: isArchive ? "查看包内目录并解压" : "用文档工具箱处理",
+                    label: isArchive ? "查看包内目录并解压" : "用文档批处理打开",
                     onClick: () => onOpenToolbox(row, isArchive ? "archive" : "")
                   }
                 ] : [],
@@ -3442,6 +3442,7 @@ function FolderTreeNav({
   onSelectFolder,
   onSelectSharedScope,
   onSelectCompanyKb,
+  onOpenDocBatch,
   onSelectTrash,
   onNewSubfolder,
   onShareFolder,
@@ -3614,6 +3615,38 @@ function FolderTreeNav({
             ]
           }
         )
+      ] }) : null,
+      onOpenDocBatch ? /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { style: { marginTop: 12, paddingTop: 10, borderTop: "1px solid var(--q-line)" }, "data-testid": "library-utilities-nav", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
+          "div",
+          {
+            style: {
+              fontSize: 11.5,
+              fontWeight: 600,
+              color: "var(--q-text-3)",
+              padding: "2px 10px 6px",
+              letterSpacing: "0.02em"
+            },
+            children: "实用工具"
+          }
+        ),
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "q-lib-tree-row", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { style: { width: 20, flexShrink: 0 } }),
+          /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
+            "button",
+            {
+              type: "button",
+              className: "q-lib-tree-label",
+              "data-testid": "folder-tree-doc-batch-btn",
+              title: "纯离线 Word/PDF/OFD/压缩包批量处理（清洗、合册、水印、抽表、解压）",
+              onClick: () => onOpenDocBatch(),
+              children: [
+                /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Icon, { name: "layers", size: 15 }),
+                /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "q-lib-tree-name", children: "文档批处理" })
+              ]
+            }
+          )
+        ] })
       ] }) : null
     ] }),
     /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "q-lib-bottom-dock", children: [
@@ -5546,7 +5579,7 @@ function DocToolboxModal({
     {
       open,
       size: "l",
-      title: "全格式办公文档处理工具箱（纯离线内网运行）",
+      title: "全格式办公文档批处理（纯离线内网运行）",
       onClose,
       testId: "doc-toolbox-modal",
       footer: /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%", gap: 10 }, children: [
@@ -7061,6 +7094,7 @@ ${previewLines}${more}` : "",
         onSelectFolder: handleSelectFolder,
         onSelectSharedScope: handleSelectSharedScope,
         onSelectCompanyKb: handleSelectCompanyKb,
+        onOpenDocBatch: () => handleOpenDocToolbox(null, ""),
         onSelectTrash: handleSelectTrashView,
         onNewSubfolder: (parentRel) => openMkdirModal(parentRel),
         onShareFolder: handleOpenShareCreate,
@@ -7225,7 +7259,7 @@ ${previewLines}${more}` : "",
                   icon: "layers",
                   "data-testid": "lib-doc-toolbox-btn",
                   onClick: () => handleOpenDocToolbox(null, ""),
-                  children: "文档工具箱"
+                  children: "文档批处理"
                 }
               ),
               /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
@@ -8518,7 +8552,7 @@ function apply(ctx) {
       {
         name: "sidebar.panellist",
         id: PANEL_ID,
-        order: -20,
+        order: -30,
         label: () => t("navPanel"),
         locale: NS
       },

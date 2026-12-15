@@ -306,16 +306,34 @@ button[data-turn-process] {
   color: var(--q-text-3) !important;
 }
 
-/* 左侧栏平台核心能力与业务应用分组及极简分割线（确保演示文稿等平台能力固定排在业务应用之上） */
+/* 左侧栏三区固定顺序：通用办公区（资料库/演示文稿/会议纪要/定时任务）→ 业务应用区 → 底部工具箱 */
 [data-nav-group-container="1"] {
   display: flex;
   flex-direction: column;
 }
 [data-nav-group="core"] {
-  order: 0;
+  order: 5;
+}
+[data-nav-group="core"][data-nav-rank="1"] {
+  order: 1;
+}
+[data-nav-group="core"][data-nav-rank="2"] {
+  order: 2;
+}
+[data-nav-group="core"][data-nav-rank="3"] {
+  order: 3;
+}
+[data-nav-group="core"][data-nav-rank="4"] {
+  order: 4;
+}
+[data-nav-group="core"][data-nav-rank="5"] {
+  order: 5;
 }
 [data-nav-group="app"] {
   order: 10;
+}
+[data-nav-group="toolbox"] {
+  order: 20;
 }
 [data-nav-group-first="1"] {
   position: relative;
@@ -1855,7 +1873,7 @@ function installViewportScrollClamp() {
   window.addEventListener('scroll', clamp, { passive: true, capture: true });
 }
 
-const HOST_CLEANUP_VER = '12';
+const HOST_CLEANUP_VER = '13';
 
 export function ensureHostCleanupStyles() {
   if (typeof document === 'undefined') return;

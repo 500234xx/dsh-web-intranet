@@ -2650,6 +2650,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                   it.core_protected ||
                     isSystemAssistant ||
                     it.item === 'dsh-univer-office' ||
+                    it.item === 'dsh-ppt' ||
                     it.item === 'skill-platform-help',
                 );
                 const canUnpublish = !isCoreProtected;
@@ -2700,10 +2701,10 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                     type="button"
                     class="q-btn q-btn--ghost q-btn--sm"
                     style="padding:0 8px;margin-left:-8px;"
-                    title="${isSystemAssistant ? '默认主助手固定开启' : '点击切换授权范围内默认开启或按需开启'}"
+                    title="${isCoreProtected ? '系统核心底座能力固定开启' : '点击切换授权范围内默认开启或按需开启'}"
                     data-toggle-def="${esc(it.item)}"
                     data-cur-def="${it.default_enabled ? '1' : '0'}"
-                    ${isSystemAssistant ? 'disabled' : ''}
+                    ${isCoreProtected ? 'disabled' : ''}
                   >
                     <span class="q-status" data-tone="${it.default_enabled ? 'ok' : 'idle'}">
                       <i class="q-status__dot"></i>

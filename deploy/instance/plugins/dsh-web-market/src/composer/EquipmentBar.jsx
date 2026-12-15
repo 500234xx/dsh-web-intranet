@@ -3,13 +3,11 @@ import { createPortal } from 'react-dom';
 import {
   Icon,
   QinghengRoot,
-  activatePanelById,
   instanceApiUrl,
   resolveActivePresetMeta,
   stripPtcSuffix,
   useToast,
 } from '@dsh-web/ui';
-import { MEETINGS_PANEL_ID } from '../defaults.js';
 import { useRuntimeRoster } from '../runtimeBus.js';
 import {
   FALLBACK_CHAT_TIERS,
@@ -190,7 +188,6 @@ function EquipmentBarInner({
   useInput,
   sessions,
   remote,
-  layout,
 }) {
   const toast = useToast();
   const { presets, skills, mcps } = useRuntimeRoster();
@@ -405,17 +402,10 @@ function EquipmentBarInner({
       })
       .catch(() => {});
 
-    const onOpenMinutes = () => {
-      if (layout && (typeof layout.selectPanel === 'function' || typeof layout.openPanel === 'function')) {
-        activatePanelById(layout, MEETINGS_PANEL_ID);
-      }
-    };
-    window.addEventListener('dsh:open-meeting-minutes', onOpenMinutes);
     return () => {
       cancelled = true;
-      window.removeEventListener('dsh:open-meeting-minutes', onOpenMinutes);
     };
-  }, [sessions, remote, layout]);
+  }, [sessions, remote]);
 
   const handleSwitchModelTier = useCallback(
     async (tierOrId) => {

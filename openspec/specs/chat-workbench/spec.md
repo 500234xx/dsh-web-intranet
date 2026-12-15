@@ -2,12 +2,12 @@
 
 ## Purpose
 
-定义员工日常对话工作台的单一清晰功能动线、全量在线可配 4 位通用数字员工（紧凑下拉切换与新会话点选）、账户级个人长期记忆可视化治理、原生定时任务及休眠定时唤醒自动回收闭环、实例启动卡片页、正交去重的精简对话底栏、原生 DSH 语音转文字与左侧一级「会议纪要」工作台、纯通用办公技能及 `dsh-open` 脚本客户端契约。
+定义员工日常对话工作台的单一清晰功能动线、全量在线可配唯一默认全能「通用助手」（紧凑下拉切换与新会话点选）、左侧三段式主导航（通用办公 → 业务应用 → 工具箱）、账户级个人长期记忆可视化治理、原生定时任务及休眠定时唤醒自动回收闭环、实例启动卡片页、正交去重的精简对话底栏、原生 DSH 语音转文字与左侧一级「会议纪要」工作台、纯通用办公技能及 `dsh-open` 脚本客户端契约。
 
 ## Requirements
 
-### Requirement: Online-Configurable General Assistants, Compact Dropdown, and New-Session Picker
-The platform SHALL provide 4 default general digital employees (`preset-standard`, `preset-writing`, `preset-slides`, `preset-data`) plus opt-in `preset-cordis`, editable online in `/ops` without seed overwrites. Enabled employees SHALL sort built-in general presets before business/custom ones, render a left-aligned greeting, an integrated composer header cap (`切换助手` dropdown + tool summary), and a `2 × 2` starter grid on blank chats, plus a `+ 新会话` picker.
+### Requirement: Single All-In-One General Assistant, Compact Dropdown, and New-Session Picker
+The platform SHALL provide 1 default all-in-one general digital employee (`preset-standard`「通用助手」, consolidating all default office skills and local connectors while retiring `preset-writing`, `preset-slides`, and `preset-data`), plus opt-in `preset-cordis`, authorized business-app specialists, and personal workshop specialists editable online in `/ops`. Blank chats SHALL preserve the left-aligned greeting, integrated `切换助手` header cap, `2 × 2` starter grid, and `+ 新会话` picker.
 
 #### Scenario: Administrator edits General Assistant starter prompts in Ops
 - **WHEN** an administrator updates starter prompts or instructions of `preset-standard` in `/ops` and restarts the platform container
@@ -18,8 +18,15 @@ The platform SHALL provide 4 default general digital employees (`preset-standard
 - **THEN** a lightweight popover displays all currently enabled digital employees (avatar character + name only, built-ins before business apps) and starts a blank conversation with the selected employee
 
 #### Scenario: Opening a historical session with a retired preset ID
-- **WHEN** a user opens an older conversation referencing a retired built-in preset ID (including `preset-office-ops`)
+- **WHEN** a user opens an older conversation referencing a retired built-in preset ID (including `preset-office-ops`, `writing`, `slides`, or `data`)
 - **THEN** the workbench folds the session cleanly into `preset-standard`（「通用助手」）
+
+### Requirement: Three-Zone Left Sidebar Ordering
+The left-sidebar navigation panel list SHALL group entries into three ordered zones: (1) core universal office workbenches (`资料库` → `演示文稿` → `会议纪要` → `定时任务`), (2) authorized standalone business apps (`业务应用`, separated by a hairline divider when present), and (3) `工具箱` anchored at the bottom after a divider so configuration never splits universal office workbenches.
+
+#### Scenario: Viewing left sidebar with authorized business apps
+- **WHEN** an employee with authorized `.tgz` business apps opens the workbench
+- **THEN** the left sidebar renders `资料库`, `演示文稿`, `会议纪要`, `定时任务` together at the top, authorized business apps in the middle section, and `工具箱` cleanly at the bottom
 
 ### Requirement: Compact Sidebar Session Folding with Expand-All Toggle
 The left-sidebar session list SHALL show at most 3 sessions by default per employee group in `按员工` mode and at most 3 sessions overall in `按时间` mode (always keeping the currently active session visible if beyond the first 3), and SHALL render a subtle `···` overflow button beneath the 3rd row that expands all remaining sessions in place and toggles back via a `收起` control.
@@ -72,7 +79,7 @@ The platform SHALL enable `ui-schedule` (`定时任务`, grouped in the left-sid
 - **THEN** `guardian` spawns the container automatically, protects it until the scheduled run finishes, and stops the schedule-woken container after the post-run grace period if no human session connected
 
 ### Requirement: Responsive Office Scenario Capsules, Single-Layer Skills & Connectors Popover, and Container UI Hygiene
-The composer bar SHALL render 3 orthogonal pills (`引用资料库`, `网页操作`, `内网邮箱`) plus a single-layer upward `技能与连接器` popover without duplicating primary sidebar workbenches (`会议纪要`), file upload (`+`), library `文档工具箱`, or SSO buttons, collapsing overflow pills on narrow viewports and hiding desktop `Finder/文件夹` residues and third-party plugin settings tabs.
+The composer bar SHALL render 3 orthogonal pills (`引用资料库`, `网页操作`, `内网邮箱`) plus a single-layer upward `技能与连接器` popover without duplicating primary sidebar workbenches (`会议纪要`), file upload (`+`), library `文档批处理`, or SSO buttons, collapsing overflow pills on narrow viewports and hiding desktop `Finder/文件夹` residues and third-party plugin settings tabs.
 
 #### Scenario: Clicking Intranet Mail before SSO login
 - **WHEN** a user clicks `内网邮箱` in the composer bar while `dsh-sgcc-sso-auth` is mounted and unauthenticated

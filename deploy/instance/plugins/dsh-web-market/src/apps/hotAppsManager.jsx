@@ -4,7 +4,15 @@ import * as JsxRuntimeModule from 'react/jsx-runtime';
 import * as PrimitivesModule from '@deepseek-ai/dsh-client-ui-primitives';
 import * as SlotsModule from '@deepseek-ai/dsh-client-ui-slots';
 import * as UiKitModule from '@dsh-web/ui';
-import { Button, Icon, QinghengRoot, expectedUrlUser, instanceApiUrl, requestSelfInstanceRestart } from '@dsh-web/ui';
+import {
+  Button,
+  Icon,
+  QinghengRoot,
+  deriveShortSlotKeys,
+  expectedUrlUser,
+  instanceApiUrl,
+  requestSelfInstanceRestart,
+} from '@dsh-web/ui';
 import { PBASE } from '../defaults.js';
 import { runtimeBus } from '../runtimeBus.js';
 
@@ -67,14 +75,6 @@ function isBusinessAppEntry(raw) {
   if (isWorkbenchPluginId(item) || raw.category === 'plugin') return false;
   const spec = raw.spec && typeof raw.spec === 'object' ? raw.spec : {};
   return raw.category === 'app' || spec.appKind === 'business-app';
-}
-
-function deriveShortSlotKeys(pkgKey) {
-  if (!pkgKey) return [];
-  const unscoped = String(pkgKey).replace(/^@[^/]+\//, '');
-  const noWeb = unscoped.replace(/^dsh-web-/, '');
-  const noDsh = noWeb.replace(/^dsh-/, '');
-  return [...new Set([unscoped, noWeb, noDsh].filter(Boolean))];
 }
 
 function isAuthorizedStaticSlot(slotId, desiredMap) {
@@ -538,6 +538,24 @@ function closePanelIfActive(ctx, panelIds) {
   }
 }
 
+function resolveCoreNavRank(slotId) {
+  if (!slotId) return '5';
+  const id = String(slotId);
+  if (matchesPkgOrPrefix(id, 'dsh-web-library') || matchesPkgOrPrefix(id, 'library')) {
+    return '1';
+  }
+  if (matchesPkgOrPrefix(id, 'dsh-ppt') || matchesPkgOrPrefix(id, 'ppt-studio')) {
+    return '2';
+  }
+  if (id === 'dsh-web-market.meetings' || matchesPkgOrPrefix(id, 'dsh-web-market.meetings')) {
+    return '3';
+  }
+  if (matchesPkgOrPrefix(id, 'schedules')) {
+    return '4';
+  }
+  return '5';
+}
+
 function syncSidebarDataPanelAttributes(ctx, revokedStaticIds, knownStaticTitles) {
   if (typeof document === 'undefined') return;
   const entries = readSlotPanelEntries(ctx);
@@ -568,7 +586,7 @@ function syncSidebarDataPanelAttributes(ctx, revokedStaticIds, knownStaticTitles
     }
   }
 
-  let firstVisibleAppMarked = false;
+  const markedAppContainers = new Set();
   document.querySelectorAll('aside button[aria-label], nav button[aria-label]').forEach((btn) => {
     const aria = btn.getAttribute('aria-label') || '';
     const pid = labelToId.get(aria);
@@ -590,16 +608,30 @@ function syncSidebarDataPanelAttributes(ctx, revokedStaticIds, knownStaticTitles
         rowWrap.removeAttribute('data-dsh-hidden-nav');
       }
       if (pid) {
-        const isCore = isBuiltinPanelId(pid) || isWorkbenchPluginId(pid);
-        const group = isCore ? 'core' : 'app';
-        if (rowWrap.parentElement && rowWrap.parentElement.getAttribute('data-nav-group-container') !== '1') {
-          rowWrap.parentElement.setAttribute('data-nav-group-container', '1');
+        const isToolbox = pid === 'dsh-web-market';
+        const isCore = !isToolbox && (isBuiltinPanelId(pid) || isWorkbenchPluginId(pid));
+        const group = isToolbox ? 'toolbox' : isCore ? 'core' : 'app';
+        const navContainer = rowWrap.parentElement;
+        if (navContainer && navContainer.getAttribute('data-nav-group-container') !== '1') {
+          navContainer.setAttribute('data-nav-group-container', '1');
         }
         if (rowWrap.getAttribute('data-nav-group') !== group) {
           rowWrap.setAttribute('data-nav-group', group);
         }
-        if (group === 'app' && !firstVisibleAppMarked) {
-          firstVisibleAppMarked = true;
+        if (group === 'core') {
+          const rank = resolveCoreNavRank(pid);
+          if (rowWrap.getAttribute('data-nav-rank') !== rank) {
+            rowWrap.setAttribute('data-nav-rank', rank);
+          }
+        } else if (rowWrap.hasAttribute('data-nav-rank')) {
+          rowWrap.removeAttribute('data-nav-rank');
+        }
+        if (group === 'toolbox') {
+          if (rowWrap.getAttribute('data-nav-group-first') !== '1') {
+            rowWrap.setAttribute('data-nav-group-first', '1');
+          }
+        } else if (group === 'app' && !markedAppContainers.has(navContainer)) {
+          markedAppContainers.add(navContainer);
           if (rowWrap.getAttribute('data-nav-group-first') !== '1') {
             rowWrap.setAttribute('data-nav-group-first', '1');
           }
@@ -911,8 +943,29 @@ export function installHotAppsManager(ctx) {
     const offSlots = ctx.slots.subscribe('sidebar.panellist', scheduleSidebarSync);
     let sidebarObserver = null;
     if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined' && document.body) {
-      sidebarObserver = new MutationObserver(() => {
-        if (revokedStaticIds.size > 0) scheduleSidebarSync();
+      sidebarObserver = new MutationObserver((mutations) => {
+        if (revokedStaticIds.size > 0) {
+          scheduleSidebarSync();
+          return;
+        }
+        for (const m of mutations) {
+          const tgt = m.target;
+          if (tgt && tgt.nodeType === 1 && tgt.closest && tgt.closest('aside, nav')) {
+            scheduleSidebarSync();
+            return;
+          }
+          for (const n of m.addedNodes || []) {
+            if (
+              n &&
+              n.nodeType === 1 &&
+              ((n.matches && n.matches('aside, nav')) ||
+                (n.querySelector && n.querySelector('aside button[aria-label], nav button[aria-label]')))
+            ) {
+              scheduleSidebarSync();
+              return;
+            }
+          }
+        }
       });
       sidebarObserver.observe(document.body, { childList: true, subtree: true });
     }

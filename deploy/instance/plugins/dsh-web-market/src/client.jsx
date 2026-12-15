@@ -164,6 +164,7 @@ export function apply(ctx) {
       locale: NS,
       inject: () => ({
         layout: ctx.layout,
+        slots: ctx.slots,
         uiWorkspace: ctx.uiWorkspace,
         sessions: ctx.sessions,
         remote: ctx.remote,
@@ -177,7 +178,7 @@ export function apply(ctx) {
       {
         name: 'sidebar.panellist',
         id: PANEL_ID,
-        order: -10,
+        order: 200,
         label: () => t('navPanel'),
         locale: NS,
       },
