@@ -16,7 +16,7 @@
    - 为 dsh-univer-office / dsh-md-plus / dsh-genui / meow-memory 注入 JupyterHub `/user/<username>` 子路径适配；
    - 为 dsh-univer-office 禁用公网遥测、绑定容器内置 `/usr/bin/chromium`，并注入 Word/Excel 实时可视化预览即编辑与 1.2s 自动回存，以及 PPT、PDF、OFD 与旧版 .doc/.xls/.ppt 高保真逐页版式预览桥接；
    - 为 dsh-md-plus 移除右下角脱离壳层的悬浮齿轮按钮（防遮挡右侧 Univer / 网页操作面板）；
-   - 为 dsh-genui 设置默认全量模式（plus）、隐藏输入框底栏费解的 `✨` 档位按钮并替换物料元数据中的公网示例图 URL；
+   - 为 dsh-genui 设置默认标准模式（standard，完整覆盖全部 12 类统计图表与交互看板）、隐藏输入框底栏费解的 `✨` 档位按钮并替换物料元数据中的公网示例图 URL；
    - 为 @showin2333/dsh-plugin-share-image 移除官方鲸鱼与 HARNESS 字标，统一替换为「渝电小信」青衡品牌印记（#006b5b）；
    - 为 meow-memory 预置中文提示包（promptLang: 'zh'）与敏感凭据拒记红线（privacy.enabled: true），屏蔽暴露容器路径与引导手改配置的首次通知及无效设置轮询；
    - 为 gongwen-skill 阻断野生「公文写作模式（gongwen-writing）」预设注入、收敛职责边界提示词，并全量离线化公网 DoH/GitHub 字体/PyPI/政务搜索与网页核验请求；
@@ -3501,28 +3501,24 @@ def _strip_genui_external_assets(src: str) -> str:
 
 
 def _patch_dsh_genui(pkg_dir: Path) -> None:
-    """将 dsh-genui 收口为内网默认全量模式（plus）、隐藏输入框费解 `✨` 按钮、清理公网物料示例图并适配 JupyterHub 子路径。"""
+    """将 dsh-genui 收口为内网默认标准模式（standard，保留全部 12 类统计图表与交互看板并剔除后台低代码控件冗余）、隐藏输入框费解 `✨` 按钮、清理公网物料示例图并适配 JupyterHub 子路径。"""
     cordis_path = pkg_dir / "cordis.patch.yml"
     if cordis_path.is_file():
         cordis_path.write_text(
-            "# GenUI prompt + card rendering for intranet DSH Web (default plus, hidden composer toggle).\n"
+            "# GenUI prompt + card rendering for intranet DSH Web (default standard, hidden composer toggle).\n"
             "- insert:\n"
             "    - id: genui\n"
             "      name: dsh-genui\n"
             "      config:\n"
             "        sectionOrder: 80\n"
             "        sectionName: genui:cards\n"
-            "        promptMode: plus\n"
+            "        promptMode: standard\n"
             "        showPromptToggle: false\n",
             encoding="utf-8",
         )
 
     def _patch_genui_host(src: str) -> str:
         out = src.replace(
-            'const DEFAULT_PROMPT_MODE = "standard";',
-            'const DEFAULT_PROMPT_MODE = "plus";',
-        )
-        out = out.replace(
             "showPromptToggle: z.boolean().default(true)",
             "showPromptToggle: z.boolean().default(false)",
         )
@@ -3540,10 +3536,6 @@ def _patch_dsh_genui(pkg_dir: Path) -> None:
         out = out.replace(
             'const GENUI_PROMPT_CONTROL_URL = "/api/dsh-genui/prompt";',
             f'const GENUI_PROMPT_CONTROL_URL = ({_JHUB_SUBPATH_EXPR} + "/api/dsh-genui/prompt");',
-        )
-        out = out.replace(
-            'const DEFAULT_PROMPT_MODE = "standard";',
-            'const DEFAULT_PROMPT_MODE = "plus";',
         )
         out = out.replace("showPromptToggle: true", "showPromptToggle: false")
         out = out.replace("sync(true);", "sync(false);")

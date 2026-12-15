@@ -4011,7 +4011,7 @@ var plugins_manifest_default = {
       default_enabled: true,
       capability_domain: "inline-interactive-data-cards",
       title: "对话内联交互图表看板",
-      description: "在对话回复中直接渲染可交互的数据统计图表、指标看板、结构化对比卡与测算视图，默认全量开启并可在「设置 → 偏好设置」中按需调整档位。",
+      description: "在对话回复中直接渲染可交互的数据统计图表、指标看板、结构化对比卡与测算视图，默认开启标准档（完整覆盖全部 12 类统计图表与交互看板）并可在「设置 → 偏好设置」中按需切换档位。",
       surfaces: {
         ui_slots: [
           "conversation.chat.node#assistant-step",
@@ -5449,7 +5449,7 @@ var FALLBACK_CHAT_TIERS = [
     id: "dsh-fast",
     name: "极速",
     description: "快速获取答案与日常办公",
-    ptc_enabled: false,
+    ptc_enabled: true,
     is_default: true
   },
   {
@@ -5508,7 +5508,9 @@ function setCurrentModelTierState(input) {
   const tierId = rawTarget && !tiers.some((t) => t && t.id === targetTier?.id) ? rawTarget : targetTier.id;
   const mode = tierIdToMode(tierId);
   const pubCfg = typeof globalThis !== "undefined" ? globalThis.__dshPublicConfig : null;
-  const fallbackPtc = tierId === "dsh-default" ? false : tierId === "dsh-fast" ? Boolean(targetTier?.ptc_enabled ?? pubCfg?.fast_mode_ptc_default) : Boolean(targetTier?.ptc_enabled);
+  const fallbackPtc = tierId === "dsh-default" ? false : tierId === "dsh-fast" ? Boolean(
+    targetTier?.ptc_enabled ?? (pubCfg?.fast_mode_ptc_default !== void 0 ? pubCfg.fast_mode_ptc_default : true)
+  ) : Boolean(targetTier?.ptc_enabled);
   const ptcEnabled = explicitPtc !== void 0 ? explicitPtc : fallbackPtc;
   if (typeof globalThis !== "undefined") {
     globalThis.__dshModelTierId = tierId;

@@ -255,8 +255,209 @@ assert.deepEqual(nativeNorm[0].config[0].config, {
     assert by_id["dsh-fast"]["contextWindow"] == 131072
     assert by_id["dsh-cyc-a"]["contextWindow"] == 131072
     assert by_id["dsh-cyc-b"]["contextWindow"] == 131072
-    assert by_id["dsh-fast"]["ptc_enabled"] is False
+    assert by_id["dsh-fast"]["ptc_enabled"] is True
     assert by_id["dsh-default"]["ptc_enabled"] is False
     validated = validate_and_prepare_tier_defs(tiers, prod_name="渝电小信", pool_map=pool_map)
     assert all(t["contextWindow"] == 131072 for t in validated)
+
+
+def test_ptc_syntax_guard_self_healing_and_prompt_injection():
+    """PTC 语法纪律仅注入 --ptc 预设，且 ptcRuntime 对 Expected ',', got ':' 等手滑自动追加中文修正指引。"""
+    guard_mod = (ROOT / "deploy" / "instance" / "ptc-syntax-guard.mjs").as_uri()
+    presets_mod = (ROOT / "deploy" / "instance" / "plugins" / "dsh-web-market" / "presets.mjs").as_uri()
+    script = f"""
+import assert from 'node:assert/strict';
+import {{
+  appendPtcPromptGuardrail,
+  enrichPtcSyntaxErrorMessage,
+  installPtcRuntimeSyntaxGuard,
+  patchPtcProviderRun,
+}} from {json.dumps(guard_mod)};
+import {{ clonePluginsWithPersona }} from {json.dumps(presets_mod)};
+
+// 1) 非 PTC 预设不注入 run_code 纪律，PTC 预设幂等注入一次
+const nativeRows = clonePluginsWithPersona(null, '基础人设', {{ ptcEnabled: false }});
+const nativePersona = nativeRows.find((r) => r.id === 'persona');
+assert.equal(nativePersona.config.prefix, '基础人设');
+
+const ptcRows = clonePluginsWithPersona(null, '基础人设', {{ ptcEnabled: true }});
+const ptcPersona = ptcRows.find((r) => r.id === 'persona');
+assert.ok(ptcPersona.config.prefix.includes('【代码编排（run_code）语法纪律】'));
+assert.equal(appendPtcPromptGuardrail(ptcPersona.config.prefix), ptcPersona.config.prefix);
+
+// 2) 精确匹配三类非 DeepSeek 模型常见 TS/Python 语法手滑且不污染普通业务报错
+const e1 = enrichPtcSyntaxErrorMessage("Expected ',', got ':'");
+assert.ok(e1.includes('[语法修正提示]') && e1.includes('单个对象花括号'));
+assert.equal(enrichPtcSyntaxErrorMessage(e1), e1);
+
+const e2 = enrichPtcSyntaxErrorMessage("Expected ']', got ':'");
+assert.ok(e2.includes('.slice(a, b)'));
+
+const e3 = enrichPtcSyntaxErrorMessage('ReferenceError: True is not defined');
+assert.ok(e3.includes('true/false/null'));
+
+assert.equal(enrichPtcSyntaxErrorMessage('ENOENT: no such file'), 'ENOENT: no such file');
+
+// 3) Cordis 虚拟 get-trap Proxy 解包、#private 私有字段实例绑定与原型方法无残留恢复
+const cordisOrigSym = Symbol.for('cordis.original');
+class NodeLikePtcRuntime {{
+  #secret = 'private-ok';
+  constructor() {{
+    this.language = 'typescript';
+  }}
+  async run(spec) {{
+    if (this.#secret !== 'private-ok') throw new Error('broken receiver');
+    if (spec.program.includes('bad')) {{
+      return {{ logs: ['step1'], error: {{ kind: 'exception', message: "Expected ',', got ':'" }} }};
+    }}
+    return {{ logs: ['ok'], value: 42 }};
+  }}
+}}
+const provider = new NodeLikePtcRuntime();
+assert.equal(Object.prototype.hasOwnProperty.call(provider, 'run'), false);
+const proxyRuntime = new Proxy({{}}, {{
+  get(_t, prop) {{
+    if (prop === cordisOrigSym) return provider;
+    const v = provider[prop];
+    return typeof v === 'function' ? v.bind(provider) : v;
+  }},
+}});
+const cleanups = [];
+installPtcRuntimeSyntaxGuard({{
+  inject(_deps, cb) {{
+    cb({{
+      ptcRuntime: proxyRuntime,
+      effect(fn) {{
+        cleanups.push(fn());
+      }},
+    }});
+  }},
+}});
+const noopRestore = patchPtcProviderRun(provider);
+assert.equal(typeof noopRestore, 'function');
+
+const badOut = await proxyRuntime.run({{ program: 'bad' }});
+assert.ok(badOut.error.message.includes('单个对象花括号'));
+const okOut = await proxyRuntime.run({{ program: 'good' }});
+assert.equal(okOut.value, 42);
+
+for (const fn of cleanups) fn();
+assert.equal(Object.prototype.hasOwnProperty.call(provider, 'run'), false, '卸载后不得在实例上残留遮蔽自有属性');
+const rawOut = await proxyRuntime.run({{ program: 'bad' }});
+assert.equal(rawOut.error.message, "Expected ',', got ':'");
+"""
+    res = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True, check=False)
+    assert res.returncode == 0, f"stdout={res.stdout}\\nstderr={res.stderr}"
+
+
+def test_prefix_affinity_routing_and_fast_tier_no_thinking_injection():
+    """多步会话默认按前缀粘滞至同一健康算力实例（故障自动漂移），且极速档自动注入关思考与流式 usage 并支持 400 无损剥离。"""
+    import sys
+
+    plat_dir = str(ROOT / "deploy" / "platform")
+    if plat_dir not in sys.path:
+        sys.path.insert(0, plat_dir)
+
+    from app.model_orchestrator import apply_tier_request_overrides, strip_injected_request_overrides
+    from app.open_gateway import ExactLlmEndpointRouter, compute_llm_session_affinity_key
+
+    # 1) Qwen 系列模型在极速档 reasoning_effort=none -> 注入 chat_template_kwargs.enable_thinking=False 与流式 include_usage；
+    #    非 Qwen 严格 Schema 模型（如 gpt-4o）不盲目塞入 vLLM 专有 chat_template_kwargs
+    req, injected = apply_tier_request_overrides(
+        {"model": "dsh-fast", "stream": True, "messages": [{"role": "user", "content": "你好"}]},
+        {"id": "dsh-fast", "reasoning_effort": "none"},
+        {"id": "qwen38", "upstream": "qwen38-flash-next", "protocol": "openai"},
+    )
+    assert req["reasoning_effort"] == "none"
+    assert req["chat_template_kwargs"] == {"enable_thinking": False}
+    assert req["stream_options"] == {"include_usage": True}
+    assert injected == frozenset({"reasoning_effort", "chat_template_kwargs", "stream_options"})
+
+    non_qwen_req, non_qwen_inj = apply_tier_request_overrides(
+        {"model": "dsh-fast", "stream": True, "messages": [{"role": "user", "content": "你好"}]},
+        {"id": "dsh-fast", "reasoning_effort": "none"},
+        {"id": "gpt4o", "upstream": "gpt-4o-mini", "protocol": "openai"},
+    )
+    assert non_qwen_req["reasoning_effort"] == "none"
+    assert "chat_template_kwargs" not in non_qwen_req
+    assert non_qwen_inj == frozenset({"reasoning_effort", "stream_options"})
+
+    # 上游 400 错误指明某单一字段不支持时，仅精准剥离该字段并保留其余加速/计量参数
+    only_effort_stripped = strip_injected_request_overrides(
+        req, injected, '{"error": "Unknown parameter: reasoning_effort"}'
+    )
+    assert "reasoning_effort" not in only_effort_stripped
+    assert only_effort_stripped["chat_template_kwargs"] == {"enable_thinking": False}
+    assert only_effort_stripped["stream_options"] == {"include_usage": True}
+
+    stripped = strip_injected_request_overrides(req, injected)
+    assert "reasoning_effort" not in stripped
+    assert "chat_template_kwargs" not in stripped
+    assert "stream_options" not in stripped
+
+    # 调用方显式传入 chat_template_kwargs 时绝不误删
+    explicit_req, explicit_inj = apply_tier_request_overrides(
+        {
+            "model": "dsh-fast",
+            "chat_template_kwargs": {"enable_thinking": True},
+            "messages": [{"role": "user", "content": "深思"}],
+        },
+        {"id": "dsh-fast", "reasoning_effort": "none"},
+        {"id": "qwen38", "upstream": "qwen38-flash", "protocol": "openai"},
+    )
+    assert explicit_req["chat_template_kwargs"] == {"enable_thinking": True}
+    assert "chat_template_kwargs" not in explicit_inj
+    assert strip_injected_request_overrides(explicit_req, explicit_inj)["chat_template_kwargs"] == {
+        "enable_thinking": True
+    }
+
+    # 2) prefix-affinity 策略在同一实例池连续 6 步 100% 粘滞命中同一健康节点，故障后立即切备机；
+    #    而显式选择 simple-shuffle / least-busy / latency-based-routing 时严格按所选策略执行
+    router = ExactLlmEndpointRouter()
+    cands = [
+        {"key": "gpu-a", "weight": 3, "target_url": "http://10.0.0.1:8000/v1/chat/completions"},
+        {"key": "gpu-b", "weight": 2, "target_url": "http://10.0.0.2:8000/v1/chat/completions"},
+        {"key": "gpu-c", "weight": 2, "target_url": "http://10.0.0.3:8000/v1/chat/completions"},
+    ]
+    base_msgs = [
+        {"role": "system", "content": "你是渝电小信通用助手"},
+        {"role": "user", "content": "对比这两份迎峰度夏汇报 PPT 的全部章节差异"},
+    ]
+    picks = []
+    for step in range(6):
+        step_req = {
+            "model": "dsh-fast",
+            "messages": [*base_msgs, *([{"role": "assistant", "content": f"step-{i}"} for i in range(step)])],
+        }
+        aff = compute_llm_session_affinity_key(
+            step_req, caller={"actor": "dengjunlin"}, strategy="prefix-affinity"
+        )
+        assert aff, "prefix-affinity 策略应生成稳定前缀粘滞键"
+        ordered = router.order_candidates("dsh-fast", cands, strategy="prefix-affinity", affinity_key=aff)
+        picks.append(ordered[0]["key"])
+    assert len(set(picks)) == 1, f"同一会话多步调用必须粘滞至同一实例以命中 KV Cache，实际: {picks}"
+
+    assert compute_llm_session_affinity_key(
+        {"model": "dsh-fast", "messages": base_msgs},
+        caller={"actor": "dengjunlin"},
+        strategy="simple-shuffle",
+    ) == ""
+
+    sticky_primary = picks[0]
+    router.record_failure(sticky_primary, allowed_fails=1, cooldown_sec=30.0)
+    failover_order = router.order_candidates("dsh-fast", cands, strategy="prefix-affinity", affinity_key=aff)
+    assert failover_order[0]["key"] != sticky_primary, "主粘滞实例熔断冷却期应毫秒级漂移至健康备机"
+    assert failover_order[-1]["key"] == sticky_primary
+
+    # least-busy 与 latency-based-routing 策略核验
+    router.reset()
+    router.acquire("gpu-a")
+    router.acquire("gpu-b")
+    assert router.order_candidates("dsh-fast", cands, strategy="least-busy")[0]["key"] == "gpu-c"
+    router.release("gpu-a", latency_ms=220.0)
+    router.release("gpu-b", latency_ms=45.0)
+    router.acquire("gpu-c")
+    router.release("gpu-c", latency_ms=130.0)
+    assert router.order_candidates("dsh-fast", cands, strategy="latency-based-routing")[0]["key"] == "gpu-b"
+
 

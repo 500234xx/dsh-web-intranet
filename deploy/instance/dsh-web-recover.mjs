@@ -3,7 +3,8 @@
 // 2. 宿主侧经 ctx.connection.fetch.register 暴露本实例 1ms JSON 心跳口 GET /api/dsh-web-recover/ping；
 // 3. 客户端在前台活跃期间每 15s 以 redirect: 'follow' 请求同源 /user/<name>/api/dsh-web-recover/ping（彻底消除 /hub/api/user 缺 _xsrf 的 403，并顺带无感续期 standaloneproxy OAuth 会话）；
 //    当标签页处于后台隐藏（document.hidden === true / visibilityState === 'hidden'）或超过 5 分钟无任何鼠键/聚焦交互时自动暂停轮询，避免无操作页签无限刷新 JupyterHub last_activity 阻碍空闲回收；用户回到页签或再次交互时自动恢复探测与唤醒；
-// 4. 网络波动或 502/503/504 网关抖动须连续 >= 3 次才展示顶部非阻塞轻量提示条，恢复后立即自动隐藏，严禁强刷页面；
+// 4. 网络波动或 502/503/504 网关抖动须连续 >= 3 次才通过 window.__DSH_RECOVER_DEGRADED 与 dsh:recover-network-state
+//    同步至左栏底部统一连接状态卡（不再渲染遮挡顶栏按钮的重复浮动黄条），恢复后立即自动清除，严禁强刷页面；
 // 5. 仅当连续 2 次（2s 快速二次确认）确认回落至 /hub/user/、/hub/spawn 或 HTTP 424（实例已停止），
 //    或连续 2 次确认落入 /hub/login、/isc_sso/ 或 401/403（会话真正失效/撤权）时，才展示恢复提示并跳转。
 export const name = 'dsh-web-recover'
@@ -98,7 +99,7 @@ export function buildWatchdogScript(options = {}) {
     );
   }
 
-  var banner = null;
+  var networkDegraded = false;
   var overlay = null;
   var stopped = false;
   var suppressedForRestart = false;
@@ -138,31 +139,22 @@ export function buildWatchdogScript(options = {}) {
     }
   }
 
-  function showBanner() {
-    if (stopped || banner || !document || !document.body) return;
-    banner = document.createElement('div');
-    banner.id = 'dsh-recover-banner';
-    banner.setAttribute('role', 'status');
-    banner.setAttribute('aria-live', 'polite');
-    banner.style.cssText =
-      'position:fixed;top:10px;left:50%;transform:translateX(-50%);pointer-events:none;' +
-      'z-index:2147483646;padding:6px 14px;border-radius:999px;' +
-      'background:var(--q-warning-subtle,#FDF6EA);color:var(--q-warning,#A8650A);' +
-      'border:1px solid var(--q-line-strong,rgba(168,101,10,.22));' +
-      'box-shadow:var(--q-shadow-pop,0 4px 12px rgba(20,26,25,.08));' +
-      'display:inline-flex;align-items:center;gap:8px;' +
-      'font:500 12.5px/18px var(--q-font,-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif);';
-    banner.textContent = '网络连接波动，正在自动重连…';
-    banner.innerHTML =
-      '<span style="width:6px;height:6px;border-radius:50%;background:var(--q-dot-warn,#C98A1A);display:inline-block;flex-shrink:0"></span>' +
-      '<span>网络连接波动，正在自动重连…</span>';
-    document.body.appendChild(banner);
-  }
-
-  function hideBanner() {
-    if (!banner) return;
-    banner.remove();
-    banner = null;
+  function setNetworkDegraded(nextVal) {
+    var val = Boolean(nextVal);
+    if (networkDegraded === val) return;
+    networkDegraded = val;
+    if (typeof window !== 'undefined' && window) {
+      window.__DSH_RECOVER_DEGRADED = val;
+      if (typeof window.dispatchEvent === 'function') {
+        try {
+          var evt =
+            typeof CustomEvent === 'function'
+              ? new CustomEvent('dsh:recover-network-state', { detail: { degraded: val } })
+              : { type: 'dsh:recover-network-state', detail: { degraded: val } };
+          window.dispatchEvent(evt);
+        } catch (e) {}
+      }
+    }
   }
 
   function showOverlay() {
@@ -192,7 +184,7 @@ export function buildWatchdogScript(options = {}) {
     consecutiveOffline = 0;
     consecutiveErrors += 1;
     if (consecutiveErrors >= 3) {
-      showBanner();
+      setNetworkDegraded(true);
     }
   }
 
@@ -211,7 +203,7 @@ export function buildWatchdogScript(options = {}) {
     if (isRestartSuppressed()) return;
     stopped = true;
     clearTimers();
-    hideBanner();
+    setNetworkDegraded(false);
     showOverlay();
     location.href = targetHref;
   }
@@ -298,7 +290,7 @@ export function buildWatchdogScript(options = {}) {
           consecutiveErrors = 0;
           consecutiveOffline = 0;
           consecutiveAuthFailures = 0;
-          hideBanner();
+          setNetworkDegraded(false);
           hideOverlay();
           return;
         }
@@ -393,8 +385,14 @@ export function buildWatchdogScript(options = {}) {
       consecutiveOffline = 0;
       consecutiveAuthFailures = 0;
       clearTimers();
-      hideBanner();
+      setNetworkDegraded(false);
       hideOverlay();
+    }, false);
+    safeListen(window, 'dsh:recover-probe-now', function () {
+      if (!stopped && !isRestartSuppressed() && !inflight) {
+        clearTimers();
+        loop();
+      }
     }, false);
     safeListen(window, 'dsh:intentional-restart-cancel', function () {
       suppressedForRestart = false;

@@ -2243,7 +2243,7 @@ export async function apply(ctx) {
     } catch {}
   }
 
-  function buildDefaultChatTiers(ptcDefault = false) {
+  function buildDefaultChatTiers(ptcDefault = true) {
     return [
       {
         id: 'dsh-fast',
@@ -2268,7 +2268,7 @@ export async function apply(ctx) {
     ]
   }
 
-  function normalizeChatTierList(rawTiers, rawDefaultId = '', ptcDefault = false) {
+  function normalizeChatTierList(rawTiers, rawDefaultId = '', ptcDefault = true) {
     const cleaned = []
     const seen = new Set()
     if (Array.isArray(rawTiers)) {
@@ -2483,7 +2483,10 @@ export async function apply(ctx) {
     }
 
     const effectiveCfg = pubCfg || readDiskPlatformConfig()
-    const ptcDefault = Boolean(effectiveCfg?.fast_mode_ptc_default)
+    const ptcDefault =
+      effectiveCfg?.fast_mode_ptc_default !== undefined
+        ? Boolean(effectiveCfg.fast_mode_ptc_default)
+        : true
     const { chatTiers, defaultTierId } = normalizeChatTierList(
       effectiveCfg?.chat_model_tiers,
       effectiveCfg?.default_model || process.env.DSH_DEFAULT_MODEL || '',

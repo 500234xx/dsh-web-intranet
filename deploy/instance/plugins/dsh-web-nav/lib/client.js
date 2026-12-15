@@ -1233,7 +1233,7 @@ function mergePublicConfig(me, pubCfg) {
     ),
     announcement: me && me.announcement || pubCfg && pubCfg.announcement || null,
     library_quota_mb: Number((me && me.library_quota_mb) ?? (pubCfg && pubCfg.library_quota_mb) ?? 2048) || 2048,
-    fast_mode_ptc_default: me && me.fast_mode_ptc_default !== void 0 ? Boolean(me.fast_mode_ptc_default) : pubCfg && pubCfg.fast_mode_ptc_default !== void 0 ? Boolean(pubCfg.fast_mode_ptc_default) : false,
+    fast_mode_ptc_default: me && me.fast_mode_ptc_default !== void 0 ? Boolean(me.fast_mode_ptc_default) : pubCfg && pubCfg.fast_mode_ptc_default !== void 0 ? Boolean(pubCfg.fast_mode_ptc_default) : true,
     tls_ca_available: Boolean(
       (me && me.tls_ca_available) ?? (pubCfg && pubCfg.tls_ca_available)
     )
@@ -2715,9 +2715,9 @@ var GENUI_MODE_ITEMS = [
   { value: "off", label: "关闭", testId: "genui-opt-off" }
 ];
 var GENUI_MODE_HINTS = {
-  plus: "支持完整交互图表、数据看板、对比卡与测算组件（默认）",
-  standard: "按需生成常见统计图表与结构化摘要卡片",
-  mini: "仅在必要时生成轻量数据概览卡，保持回答简洁",
+  plus: "包含全部交互图表、数据看板与低代码扩展表单控件",
+  standard: "完整支持 12 类统计图表、数据看板、对比卡与筛选测算组件（默认）",
+  mini: "仅启用基础表格、表单与轻量数据概览卡，保持回答紧凑",
   off: "仅输出纯文本与标准 Markdown 排版，不生成交互卡片"
 };
 function readRawThemePreference(themeSvc, snapOverride) {
@@ -2784,7 +2784,7 @@ function AppearancePreferenceRow({ themeService, subscribeTheme }) {
 }
 function GenuiCardsPreferenceRow() {
   const [available, setAvailable] = (0, import_react10.useState)(false);
-  const [mode, setMode] = (0, import_react10.useState)("plus");
+  const [mode, setMode] = (0, import_react10.useState)("standard");
   const [saving, setSaving] = (0, import_react10.useState)(false);
   const [errorMsg, setErrorMsg] = (0, import_react10.useState)("");
   (0, import_react10.useEffect)(() => {
@@ -2798,7 +2798,7 @@ function GenuiCardsPreferenceRow() {
       return resp.json();
     }).then((data) => {
       if (!alive || !data || typeof data !== "object") return;
-      const m = typeof data.mode === "string" && GENUI_MODE_HINTS[data.mode] ? data.mode : "plus";
+      const m = typeof data.mode === "string" && GENUI_MODE_HINTS[data.mode] ? data.mode : "standard";
       setMode(m);
       setAvailable(true);
     }).catch(() => {
@@ -2810,7 +2810,7 @@ function GenuiCardsPreferenceRow() {
   }, []);
   if (!available) return null;
   const handleChange = async (nextVal) => {
-    const target = GENUI_MODE_HINTS[nextVal] ? nextVal : "plus";
+    const target = GENUI_MODE_HINTS[nextVal] ? nextVal : "standard";
     const prev = mode;
     setMode(target);
     setSaving(true);
@@ -3808,6 +3808,9 @@ function SettingsRoot(props) {
   const activeId = useStore((s) => s.activeId);
   const rows = useSections((v) => v);
   const connectionState = useConnectionState((v) => v);
+  const [recoverDegraded, setRecoverDegraded] = (0, import_react13.useState)(
+    () => Boolean(typeof window !== "undefined" && window.__DSH_RECOVER_DEGRADED)
+  );
   (0, import_react13.useEffect)(() => {
     if (typeof window === "undefined") return void 0;
     const onOpenSettings = (e) => {
@@ -3815,15 +3818,82 @@ function SettingsRoot(props) {
       if (sec) actions.openSection(sec);
       else actions.open();
     };
+    const onRecoverState = (e) => {
+      const degraded = e && e.detail && typeof e.detail.degraded === "boolean" ? e.detail.degraded : Boolean(window.__DSH_RECOVER_DEGRADED);
+      setRecoverDegraded(degraded);
+    };
     window.addEventListener("dsh:open-settings", onOpenSettings);
-    return () => window.removeEventListener("dsh:open-settings", onOpenSettings);
+    window.addEventListener("dsh:recover-network-state", onRecoverState);
+    return () => {
+      window.removeEventListener("dsh:open-settings", onOpenSettings);
+      window.removeEventListener("dsh:recover-network-state", onRecoverState);
+    };
   }, [actions]);
   let connectionIndicator;
-  if (connectionState === "connecting") connectionIndicator = "connecting";
-  else if (connectionState === "disconnected") connectionIndicator = "disconnected";
+  if (connectionState === "disconnected") connectionIndicator = "disconnected";
+  else if (connectionState === "connecting" || recoverDegraded) connectionIndicator = "connecting";
+  const handleReconnect = () => {
+    if (typeof reconnect === "function") {
+      try {
+        reconnect();
+      } catch {
+      }
+    }
+    if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+      try {
+        window.dispatchEvent(new CustomEvent("dsh:recover-probe-now"));
+      } catch {
+      }
+    }
+  };
+  const isDisconnected = connectionIndicator === "disconnected";
+  const statusLabel = isDisconnected ? t("connection.error") : t("connection.connecting");
+  const actionTip = isDisconnected ? t("connection.reconnect") : t("connection.restart");
+  const actionShortLabel = isDisconnected ? t("connection.reconnectShort") : t("connection.retryShort");
+  const railConnBtn = connectionIndicator ? /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(
+    "button",
+    {
+      type: "button",
+      className: `dsh-conn-rail-btn${isDisconnected ? " is-disconnected" : ""}`,
+      "data-testid": "sidebar-connection-rail-btn",
+      "data-state": connectionIndicator,
+      "aria-label": actionTip,
+      title: P3 && P3.Tooltip ? void 0 : actionTip,
+      onClick: handleReconnect,
+      children: [
+        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Icon, { name: "refresh", size: 14 }),
+        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "dsh-conn-rail-btn__dot", "aria-hidden": "true" })
+      ]
+    }
+  ) : null;
   return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(import_jsx_runtime10.Fragment, { children: [
-    /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: `dsh-st-trigger-row${wide ? "" : " rail"}`, children: [
-      renderSlot("settings.launcher", {
+    /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: `dsh-st-footer-stack${wide ? "" : " rail"}`, children: [
+      connectionIndicator ? wide ? /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(
+        "div",
+        {
+          className: `dsh-conn-bar${isDisconnected ? " is-disconnected" : ""}`,
+          "data-testid": "sidebar-connection-bar",
+          "data-state": connectionIndicator,
+          role: "status",
+          "aria-live": "polite",
+          children: [
+            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "dsh-conn-bar__dot", "aria-hidden": "true" }),
+            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "dsh-conn-bar__text", title: statusLabel, children: statusLabel }),
+            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+              "button",
+              {
+                type: "button",
+                className: "dsh-conn-bar__btn",
+                "data-testid": "sidebar-connection-retry-btn",
+                title: actionTip,
+                onClick: handleReconnect,
+                children: actionShortLabel
+              }
+            )
+          ]
+        }
+      ) : P3 && P3.Tooltip ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(P3.Tooltip, { label: actionTip, side: "right", children: railConnBtn }) : railConnBtn : null,
+      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: `dsh-st-trigger-row${wide ? "" : " rail"}`, children: renderSlot("settings.launcher", {
         wide,
         settingsOpen: open,
         openSettings: (sectionId) => {
@@ -3832,19 +3902,7 @@ function SettingsRoot(props) {
         },
         openOnboarding: () => {
         }
-      }),
-      wide && connectionIndicator && P3 && P3.ConnectionIndicator ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
-        P3.ConnectionIndicator,
-        {
-          state: connectionIndicator,
-          disconnectedLabel: t("connection.error"),
-          connectingLabel: t("connection.connecting"),
-          recoveredLabel: t("connection.connected"),
-          reconnectActionLabel: t("connection.reconnect"),
-          restartActionLabel: t("connection.restart"),
-          onReconnect: reconnect
-        }
-      ) : null
+      }) })
     ] }),
     open ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
       SettingsPanel,
@@ -4538,7 +4596,106 @@ span[class*="_hostStatus"]:has(+ [data-presented-files-row]) {
   line-height: 18px !important;
 }
 
-/* 底部个人身份入口 */
+/* 底部连接状态与个人身份双层布局（消除顶栏重复黄条遮挡与单行双向挤压截断） */
+.dsh-st-footer-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  flex: none;
+}
+.dsh-st-footer-stack.rail {
+  align-items: center;
+  gap: 4px;
+}
+.dsh-conn-bar {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-height: 30px;
+  padding: 5px 8px 5px 10px;
+  border-radius: var(--q-r-md);
+  border: 1px solid var(--q-line-strong);
+  background: var(--q-warning-subtle);
+  color: var(--q-warning);
+  font-family: var(--q-font-sans);
+  font-size: 12px;
+  line-height: 18px;
+}
+.dsh-conn-bar.is-disconnected {
+  background: var(--q-danger-subtle);
+  color: var(--q-danger);
+}
+.dsh-conn-bar__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: var(--q-dot-warn);
+}
+.dsh-conn-bar.is-disconnected .dsh-conn-bar__dot {
+  background: var(--q-dot-danger);
+}
+.dsh-conn-bar__text {
+  flex: 1;
+  min-width: 0;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dsh-conn-bar__btn {
+  flex-shrink: 0;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--q-r-sm);
+  border: 1px solid var(--q-line-strong);
+  background: var(--q-bg);
+  color: inherit;
+  font-family: var(--q-font-sans);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 20px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color var(--q-dur-1) var(--q-ease);
+}
+.dsh-conn-bar__btn:hover {
+  background: var(--q-surface-2);
+}
+.dsh-conn-rail-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 30px;
+  padding: 0;
+  border-radius: var(--q-r-md);
+  border: 1px solid var(--q-line-strong);
+  background: var(--q-warning-subtle);
+  color: var(--q-warning);
+  cursor: pointer;
+}
+.dsh-conn-rail-btn.is-disconnected {
+  background: var(--q-danger-subtle);
+  color: var(--q-danger);
+}
+.dsh-conn-rail-btn__dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--q-dot-warn);
+}
+.dsh-conn-rail-btn.is-disconnected .dsh-conn-rail-btn__dot {
+  background: var(--q-dot-danger);
+}
+
 .dsh-st-trigger-row {
   position: relative;
   flex: none;
@@ -6338,11 +6495,13 @@ function apply(ctx) {
       title: "设置",
       close: "关闭",
       "general.nav": "偏好设置",
-      "connection.error": "连接异常，刷新重试",
-      "connection.connecting": "重新连接中",
+      "connection.error": "连接已断开",
+      "connection.connecting": "网络波动，正在重连…",
       "connection.connected": "连接正常",
-      "connection.reconnect": "连接中断，点击重连",
-      "connection.restart": "正在重连，点击立即重试"
+      "connection.reconnect": "连接已断开，点击立即重连",
+      "connection.restart": "网络波动，点击立即重试",
+      "connection.reconnectShort": "重连",
+      "connection.retryShort": "重试"
     },
     en: {
       trigger: "Settings",
@@ -6350,11 +6509,13 @@ function apply(ctx) {
       title: "Settings",
       close: "Close",
       "general.nav": "Preferences",
-      "connection.error": "Connection error, reload to retry",
-      "connection.connecting": "Reconnecting",
+      "connection.error": "Connection lost",
+      "connection.connecting": "Reconnecting…",
       "connection.connected": "Connected",
-      "connection.reconnect": "Disconnected, click to reconnect",
-      "connection.restart": "Disconnected, retrying"
+      "connection.reconnect": "Connection lost, click to reconnect",
+      "connection.restart": "Network unstable, click to retry",
+      "connection.reconnectShort": "Reconnect",
+      "connection.retryShort": "Retry"
     }
   });
   ctx.locale.register(NS_NAV, {

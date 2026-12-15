@@ -11,6 +11,11 @@ const { resolvePercentageCompactionConfig, mergeCompactionBasicConfig } = await 
     ? '/opt/dsh-web/compaction-policy.mjs'
     : new URL('../../compaction-policy.mjs', import.meta.url).href
 )
+const { appendPtcPromptGuardrail } = await import(
+  fs.existsSync('/opt/dsh-web/ptc-syntax-guard.mjs')
+    ? '/opt/dsh-web/ptc-syntax-guard.mjs'
+    : new URL('../../ptc-syntax-guard.mjs', import.meta.url).href
+)
 
 function ensureCustomPresetsDir(dshHome) {
   const dir = path.join(dshHome, 'custom-presets')
@@ -307,6 +312,7 @@ function sanitizeSkillFilesystemConfig(rawConfig) {
 export function clonePluginsWithPersona(basePlugins, promptPrefix, { ptcEnabled = false } = {}) {
   // 必须保持浅克隆以保留上游 standard.patch.yml 中的 Cordis !!js Expr 对象与 Symbol 元数据
   const src = Array.isArray(basePlugins) && basePlugins.length > 0 ? basePlugins : FALLBACK_STANDARD_PLUGINS
+  const effectivePrefix = ptcEnabled ? appendPtcPromptGuardrail(promptPrefix) : promptPrefix
   let foundPersona = false
 
   const mapRow = (row) => {
@@ -315,7 +321,7 @@ export function clonePluginsWithPersona(basePlugins, promptPrefix, { ptcEnabled 
       foundPersona = true
       return {
         ...row,
-        config: { ...(row.config || {}), prefix: promptPrefix },
+        config: { ...(row.config || {}), prefix: effectivePrefix },
       }
     }
     if (row.id === 'compaction-basic' || row.name === '@deepseek-ai/dsh-compaction-basic') {
@@ -370,7 +376,7 @@ export function clonePluginsWithPersona(basePlugins, promptPrefix, { ptcEnabled 
     cloned.unshift({
       id: 'persona',
       name: '@deepseek-ai/dsh-persona',
-      config: { prefix: promptPrefix },
+      config: { prefix: effectivePrefix },
     })
   }
   if (ptcEnabled) {

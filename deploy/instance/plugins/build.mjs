@@ -75,7 +75,6 @@ function smokeVerifyBundle(pluginName, code, outFile) {
     closeTopModal: noop,
     useModalLayer: noop,
     Tooltip: noop,
-    ConnectionIndicator: noop,
     GuideArtworkBrowser: noop,
   };
   const fakeRequire = (id) => {

@@ -10,7 +10,7 @@ export const FALLBACK_CHAT_TIERS = [
     id: 'dsh-fast',
     name: '极速',
     description: '快速获取答案与日常办公',
-    ptc_enabled: false,
+    ptc_enabled: true,
     is_default: true,
   },
   {
@@ -103,7 +103,10 @@ export function setCurrentModelTierState(input) {
     tierId === 'dsh-default'
       ? false
       : tierId === 'dsh-fast'
-        ? Boolean(targetTier?.ptc_enabled ?? pubCfg?.fast_mode_ptc_default)
+        ? Boolean(
+            targetTier?.ptc_enabled ??
+              (pubCfg?.fast_mode_ptc_default !== undefined ? pubCfg.fast_mode_ptc_default : true),
+          )
         : Boolean(targetTier?.ptc_enabled);
   const ptcEnabled = explicitPtc !== undefined ? explicitPtc : fallbackPtc;
 

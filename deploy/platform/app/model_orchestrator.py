@@ -35,7 +35,13 @@ SYSTEM_ONE_ROUTER_KEY = "system_one_router"
 GATEWAY_RESILIENCE_KEY = "gateway_resilience"
 
 TIER_ID_RE = re.compile(r"^[a-z][a-z0-9_-]{1,47}$")
-ROUTING_STRATEGIES = ("simple-shuffle", "least-busy", "latency-based-routing", "priority-failover")
+ROUTING_STRATEGIES = (
+    "prefix-affinity",
+    "simple-shuffle",
+    "least-busy",
+    "latency-based-routing",
+    "priority-failover",
+)
 REASONING_EFFORTS = ("", "none", "minimal", "low", "medium", "high", "xhigh")
 LLM_PROTOCOLS = ("openai", "anthropic", "deepseek", "dashscope", "volcengine", "ollama_chat")
 AUTH_MODES = ("bearer", "custom_headers", "query", "none")
@@ -470,7 +476,7 @@ def _seed_tier_metadata(tier_id: str, fast_ptc_default: bool, default_env_model:
             "is_default": default_env_model == "dsh-fast",
             "reasoning_effort": "none",
             "ptc_enabled": bool(fast_ptc_default),
-            "routing_strategy": "simple-shuffle",
+            "routing_strategy": "prefix-affinity",
         }
     if tier_id == "dsh-default":
         return {
@@ -482,7 +488,7 @@ def _seed_tier_metadata(tier_id: str, fast_ptc_default: bool, default_env_model:
             "is_default": default_env_model == "dsh-default",
             "reasoning_effort": "high",
             "ptc_enabled": False,
-            "routing_strategy": "simple-shuffle",
+            "routing_strategy": "prefix-affinity",
         }
     return {
         "short_name": "",
@@ -1090,15 +1096,15 @@ def apply_tier_request_overrides(
     parsed_req: dict[str, Any],
     tier_def: dict[str, Any] | None,
     primary_node: dict[str, Any] | None = None,
-) -> tuple[dict[str, Any], bool]:
+) -> tuple[dict[str, Any], frozenset[str]]:
     """按目标逻辑档位标准 reasoning_effort、节点 default_body 与档位 extra_body 动态注入请求参数。
 
-    返回 (请求字典, 本次是否由档位/节点自动注入了 reasoning_effort 以便上游 400 时安全降级重试)。
+    返回 (请求字典, 本次自动注入的可剥离扩展字段集合 frozenset[str]，非空即真值，供上游 400/422 时无损剥离重试)。
     """
     if not isinstance(tier_def, dict) and not isinstance(primary_node, dict):
-        return parsed_req, False
+        return parsed_req, frozenset()
 
-    injected_effort = False
+    injected_fields: set[str] = set()
     proto = normalize_protocol((primary_node or {}).get("protocol")) if isinstance(primary_node, dict) else "openai"
     r_effort = ""
     if isinstance(tier_def, dict):
@@ -1119,7 +1125,7 @@ def apply_tier_request_overrides(
         and "thinking" not in parsed_req
     ):
         parsed_req["reasoning_effort"] = r_effort
-        injected_effort = True
+        injected_fields.add("reasoning_effort")
 
     if isinstance(tier_def, dict):
         extra_body = tier_def.get("extra_body")
@@ -1135,7 +1141,50 @@ def apply_tier_request_overrides(
                 if nk not in ("model", "messages", "stream") and nk not in parsed_req:
                     parsed_req[nk] = nv
 
-    return parsed_req, injected_effort
+    eff_effort = (
+        normalize_reasoning_effort(parsed_req.get("reasoning_effort"))
+        if "reasoning_effort" in parsed_req
+        else r_effort
+    )
+    upstream_hint = " ".join(
+        str((primary_node or {}).get(k) or "")
+        for k in ("upstream", "id", "name")
+    ).lower()
+    is_qwen_family = any(tok in upstream_hint for tok in ("qwen", "qwq"))
+    if (
+        eff_effort == "none"
+        and proto != "anthropic"
+        and is_qwen_family
+        and "thinking" not in parsed_req
+        and "chat_template_kwargs" not in parsed_req
+        and "enable_thinking" not in parsed_req
+    ):
+        parsed_req["chat_template_kwargs"] = {"enable_thinking": False}
+        injected_fields.add("chat_template_kwargs")
+
+    if (
+        bool(parsed_req.get("stream"))
+        and proto != "anthropic"
+        and "stream_options" not in parsed_req
+    ):
+        parsed_req["stream_options"] = {"include_usage": True}
+        injected_fields.add("stream_options")
+
+    return parsed_req, frozenset(injected_fields)
+
+
+def strip_injected_request_overrides(
+    req_body: dict[str, Any],
+    injected_fields: frozenset[str] | set[str],
+    error_text: str = "",
+) -> dict[str, Any]:
+    """按上游 400/422 错误详情精准剥离被拒绝的自动附加扩展参数（若错误未指明字段则回退全量剥离，绝不误删调用方显式传参）。"""
+    if not injected_fields:
+        return dict(req_body)
+    err_low = str(error_text or "").lower()
+    named_rejections = frozenset(f for f in injected_fields if f.lower() in err_low) if err_low else frozenset()
+    drop = named_rejections if named_rejections else frozenset(injected_fields)
+    return {k: v for k, v in req_body.items() if k not in drop}
 
 
 async def evaluate_system_one_route(

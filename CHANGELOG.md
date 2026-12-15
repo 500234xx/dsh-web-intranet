@@ -6,6 +6,26 @@
 
 ---
 
+## [1.2.2] - 2026-12-15
+
+**零功能阉割无损提速、恢复 `极速` 默认 PTC 并补齐 TypeScript 语法自愈双保险、多实例会话前缀粘滞缓存路由与断网单源双层提示**
+
+### 新增与优化 (Added & Changed)
+- **保留 `极速` 默认开启 PTC 并新增 TypeScript 语法自愈双保险（`ptc-syntax-guard.mjs` + Alembic `0039`）**：
+  - 恢复 `fast_mode_ptc_default = true` 与内置 `dsh-fast` 档位默认 `ptc_enabled = true`（新增 Alembic `0039` 平滑恢复，`dsh-default` 思考档保持 `false`，`/ops` 仍可按档位在线切换），完整保留内网慢模型单轮并发调用工具与中间结果沙箱过滤的速度优势；
+  - 新增 `deploy/instance/ptc-syntax-guard.mjs`：在 `*--ptc` 预设人设中注入单对象花括号传参纪律，并通过标准 `ptcRuntime` 服务接缝（零侵入 `node_modules`）对 `Expected ',', got ':'`（漏写 `{}` 对象花括号）、`Expected ']', got ':'`（误写 Python 切片）及推导式等语法异常追加精准中文修正指引，实现下一轮一步自愈。
+- **零体验阉割上下文精炼与极速档零隐藏思考开销**：
+  - 保留全套办公工具常驻与自然语言直呼体验，将 `dsh-genui` 默认档位从超载 `plus` 回调至官方标准档 `standard`（100% 保留全部 12 类统计图表、交互表格、页签与筛选测算器，剔除拾色器/IP 框/穿梭框等低代码表单冗余约 `6,500` Tokens，设置页仍支持 4 档自由切换）；
+  - 当档位思考强度为 `reasoning_effort="none"`（`极速` 默认值）时，`apply_tier_request_overrides` 自动注入 `chat_template_kwargs: {"enable_thinking": false}` 关停 Qwen/vLLM 隐式长思考空转，流式请求默认补齐 `stream_options: {"include_usage": true}` 回传真实 `cached_tokens` 命中率（遇旧版网关 `400/422` 自动剥离全部附加扩展字段无损重试）。
+- **多实例模型网关「会话前缀粘滞路由（Prefix Affinity）」**：
+  - `ExactLlmEndpointRouter` 与 `ROUTING_STRATEGIES` 新增 `prefix-affinity`（会话前缀粘滞 · 缓存优先），并对多消息有状态对话自动按调用方与会话首消息指纹一致性哈希粘滞至同一健康算力实例（实例故障/429 时毫秒级自动漂移至备机），同步覆盖多实例标准 `/v1` 与非标精确路径模型池，最大化显卡 Prefix KV Cache 命中率。
+
+### 修复 (Fixed)
+- **断网双提示重叠遮挡与左栏底栏挤压截断收敛**：
+  - 移除 `dsh-web-recover.mjs` 浮在工作台顶栏正中遮挡工具按钮的重复 `#dsh-recover-banner` 黄条，将连续心跳波动与 WebSocket `connecting / disconnected` 状态统一收口至左栏底部身份行**正上方**的独占整行状态卡（窄栏 `rail` 模式退化为带悬浮提示的状态图标按钮），彻底消除顶栏遮挡及左下角姓名与重连提示的双向挤压截断。
+
+---
+
 ## [1.2.1] - 2026-12-15
 
 **纯百分比零硬编码上下文压缩（根治 128K 内网模型每步双压缩死循环）、全档位上下文窗口无环热同步与存量升级自动默认关闭 PTC（Alembic `0038`）**

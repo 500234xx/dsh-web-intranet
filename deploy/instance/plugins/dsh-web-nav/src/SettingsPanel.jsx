@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useRef } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon, IconButton, QinghengRoot } from '@dsh-web/ui';
 import * as P from '@deepseek-ai/dsh-client-ui-primitives';
@@ -111,6 +111,9 @@ export function SettingsRoot(props) {
   const activeId = useStore((s) => s.activeId);
   const rows = useSections((v) => v);
   const connectionState = useConnectionState((v) => v);
+  const [recoverDegraded, setRecoverDegraded] = useState(() =>
+    Boolean(typeof window !== 'undefined' && window.__DSH_RECOVER_DEGRADED),
+  );
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
@@ -119,37 +122,107 @@ export function SettingsRoot(props) {
       if (sec) actions.openSection(sec);
       else actions.open();
     };
+    const onRecoverState = (e) => {
+      const degraded =
+        e && e.detail && typeof e.detail.degraded === 'boolean'
+          ? e.detail.degraded
+          : Boolean(window.__DSH_RECOVER_DEGRADED);
+      setRecoverDegraded(degraded);
+    };
     window.addEventListener('dsh:open-settings', onOpenSettings);
-    return () => window.removeEventListener('dsh:open-settings', onOpenSettings);
+    window.addEventListener('dsh:recover-network-state', onRecoverState);
+    return () => {
+      window.removeEventListener('dsh:open-settings', onOpenSettings);
+      window.removeEventListener('dsh:recover-network-state', onRecoverState);
+    };
   }, [actions]);
 
   let connectionIndicator;
-  if (connectionState === 'connecting') connectionIndicator = 'connecting';
-  else if (connectionState === 'disconnected') connectionIndicator = 'disconnected';
+  if (connectionState === 'disconnected') connectionIndicator = 'disconnected';
+  else if (connectionState === 'connecting' || recoverDegraded) connectionIndicator = 'connecting';
+
+  const handleReconnect = () => {
+    if (typeof reconnect === 'function') {
+      try {
+        reconnect();
+      } catch {
+        // ignore reconnect errors
+      }
+    }
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      try {
+        window.dispatchEvent(new CustomEvent('dsh:recover-probe-now'));
+      } catch {
+        // ignore custom event errors
+      }
+    }
+  };
+
+  const isDisconnected = connectionIndicator === 'disconnected';
+  const statusLabel = isDisconnected ? t('connection.error') : t('connection.connecting');
+  const actionTip = isDisconnected ? t('connection.reconnect') : t('connection.restart');
+  const actionShortLabel = isDisconnected ? t('connection.reconnectShort') : t('connection.retryShort');
+
+  const railConnBtn = connectionIndicator ? (
+    <button
+      type="button"
+      className={`dsh-conn-rail-btn${isDisconnected ? ' is-disconnected' : ''}`}
+      data-testid="sidebar-connection-rail-btn"
+      data-state={connectionIndicator}
+      aria-label={actionTip}
+      title={P && P.Tooltip ? undefined : actionTip}
+      onClick={handleReconnect}
+    >
+      <Icon name="refresh" size={14} />
+      <span className="dsh-conn-rail-btn__dot" aria-hidden="true" />
+    </button>
+  ) : null;
 
   return (
     <>
-      <div className={`dsh-st-trigger-row${wide ? '' : ' rail'}`}>
-        {renderSlot('settings.launcher', {
-          wide,
-          settingsOpen: open,
-          openSettings: (sectionId) => {
-            if (sectionId === undefined) actions.open();
-            else actions.openSection(sectionId);
-          },
-          openOnboarding: () => {},
-        })}
-        {wide && connectionIndicator && P && P.ConnectionIndicator ? (
-          <P.ConnectionIndicator
-            state={connectionIndicator}
-            disconnectedLabel={t('connection.error')}
-            connectingLabel={t('connection.connecting')}
-            recoveredLabel={t('connection.connected')}
-            reconnectActionLabel={t('connection.reconnect')}
-            restartActionLabel={t('connection.restart')}
-            onReconnect={reconnect}
-          />
+      <div className={`dsh-st-footer-stack${wide ? '' : ' rail'}`}>
+        {connectionIndicator ? (
+          wide ? (
+            <div
+              className={`dsh-conn-bar${isDisconnected ? ' is-disconnected' : ''}`}
+              data-testid="sidebar-connection-bar"
+              data-state={connectionIndicator}
+              role="status"
+              aria-live="polite"
+            >
+              <span className="dsh-conn-bar__dot" aria-hidden="true" />
+              <span className="dsh-conn-bar__text" title={statusLabel}>
+                {statusLabel}
+              </span>
+              <button
+                type="button"
+                className="dsh-conn-bar__btn"
+                data-testid="sidebar-connection-retry-btn"
+                title={actionTip}
+                onClick={handleReconnect}
+              >
+                {actionShortLabel}
+              </button>
+            </div>
+          ) : P && P.Tooltip ? (
+            <P.Tooltip label={actionTip} side="right">
+              {railConnBtn}
+            </P.Tooltip>
+          ) : (
+            railConnBtn
+          )
         ) : null}
+        <div className={`dsh-st-trigger-row${wide ? '' : ' rail'}`}>
+          {renderSlot('settings.launcher', {
+            wide,
+            settingsOpen: open,
+            openSettings: (sectionId) => {
+              if (sectionId === undefined) actions.open();
+              else actions.openSection(sectionId);
+            },
+            openOnboarding: () => {},
+          })}
+        </div>
       </div>
       {open ? (
         <SettingsPanel

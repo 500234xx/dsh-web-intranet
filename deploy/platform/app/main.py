@@ -4006,7 +4006,7 @@ def ops_model_tiers(request: Request):
     conf_all = ConfigStore(engine).get_all()
     fast_tier = next((t for t in tdefs if t["id"] == "dsh-fast"), None)
     if fast_tier is not None and "fast_mode_ptc_default" not in conf_all:
-        fast_ptc_default = bool(fast_tier.get("ptc_enabled", False))
+        fast_ptc_default = bool(fast_tier.get("ptc_enabled", True))
     else:
         fast_ptc_default = parse_fast_mode_ptc_default(conf_all.get("fast_mode_ptc_default"))
     s1_router = load_system_one_router_config(engine, tdefs)
@@ -5029,10 +5029,13 @@ async def ops_model_test(tier_id: str, request: Request):
         }
         effort_to_send = tier_effort if is_playground else (tier_effort or "minimal")
         if effort_to_send:
+            probe_ext: dict = {**base_payload, "reasoning_effort": effort_to_send}
+            if effort_to_send == "none":
+                probe_ext["chat_template_kwargs"] = {"enable_thinking": False}
             resp = await client.post(
                 target_url,
                 headers=req_headers,
-                json={**base_payload, "reasoning_effort": effort_to_send},
+                json=probe_ext,
             )
             if resp.status_code in (400, 422):
                 resp = await client.post(

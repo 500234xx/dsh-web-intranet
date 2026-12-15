@@ -592,7 +592,7 @@ assert.equal(shOut.columnData[4].w, 150);
     assert mdp_js.count("window.location.pathname.match") == 2
     assert "function ensureSettingsButton() { return;" in mdp_js
 
-    # 3. dsh-genui: 默认全量 (plus)、showPromptToggle: false、隐藏底栏按钮、公网示例图离线替换 + 子路径适配
+    # 3. dsh-genui: 默认标准模式 (standard，完整保留 12 类统计图表与交互看板)、showPromptToggle: false、隐藏底栏按钮、公网示例图离线替换 + 子路径适配
     gen_dir = tmp_path / "dsh-genui"
     (gen_dir / "lib").mkdir(parents=True)
     (gen_dir / "cordis.patch.yml").write_text("- insert:\n  - id: genui\n    name: dsh-genui\n", encoding="utf-8")
@@ -620,12 +620,12 @@ assert.equal(shOut.columnData[4].w, 150);
     gen_client = (gen_dir / "lib" / "client.js").read_text("utf-8")
     gen_host = (gen_dir / "lib" / "index.js").read_text("utf-8")
     gen_runtime = (gen_dir / "lib" / "genui-runtime.js").read_text("utf-8")
-    assert "promptMode: plus" in gen_cordis and "showPromptToggle: false" in gen_cordis
+    assert "promptMode: standard" in gen_cordis and "showPromptToggle: false" in gen_cordis
     assert "window.location.pathname.match" in gen_client
-    assert 'DEFAULT_PROMPT_MODE = "plus"' in gen_client
+    assert 'DEFAULT_PROMPT_MODE = "standard"' in gen_client
     assert "showPromptToggle: false" in gen_client
     assert "sync(true)" not in gen_client and "sync(state.showPromptToggle)" not in gen_client
-    assert 'DEFAULT_PROMPT_MODE = "plus"' in gen_host
+    assert 'DEFAULT_PROMPT_MODE = "standard"' in gen_host
     assert "showPromptToggle: z.boolean().default(false)" in gen_host
     assert "res.hc-cdn.com" not in gen_host and "registry.npmmirror.com" not in gen_host
     assert "myhuaweicloud.com" not in gen_runtime and "data:image/svg+xml" in gen_runtime

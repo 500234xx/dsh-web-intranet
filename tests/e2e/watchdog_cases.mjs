@@ -49,11 +49,20 @@ function makeWorld(pathname, search, respond) {
     navigatedTo: null,
     replacedUrl: null,
     timers: [],
+    events: [],
     window: {
       __DSH_INTENTIONAL_RESTART: false,
+      __DSH_RECOVER_DEGRADED: false,
       addEventListener(ev, fn) {
         if (!winListeners.has(ev)) winListeners.set(ev, []);
         winListeners.get(ev).push(fn);
+      },
+      dispatchEvent(evt) {
+        if (evt && evt.type) {
+          w.events.push(evt);
+          for (const fn of winListeners.get(evt.type) || []) fn(evt);
+        }
+        return true;
       },
       dispatch(ev) {
         for (const fn of winListeners.get(ev) || []) fn({ type: ev });
@@ -152,7 +161,8 @@ async function tick(w, n = 1) {
   assert.equal(w.navigatedTo, null);
 }
 
-// 场景 2：1~2 次瞬时网络抖动或 502 不误报，第 3 次连续失败显示顶部非阻塞弱提示，第 4 次恢复自动隐藏且不强刷
+// 场景 2：1~2 次瞬时网络抖动或 502 不误报，第 3 次连续失败通过 __DSH_RECOVER_DEGRADED / dsh:recover-network-state
+// 同步至左栏统一连接状态条（绝不在顶部额外弹遮挡工具栏的重复黄条），第 4 次恢复自动清除且不强刷
 {
   const w = makeWorld('/user/dengjunlin/', '', async (_u, _o, count) => {
     if (count === 1) throw new Error('network blip');
@@ -165,15 +175,25 @@ async function tick(w, n = 1) {
   });
   run(w);
   await flushMicrotasks();
-  assert.equal(w.bannerText, null, '第 1 次失败严禁弹任何提示');
+  assert.equal(w.bannerText, null, '严禁再渲染遮挡顶栏按钮的独立浮动黄条');
+  assert.equal(w.window.__DSH_RECOVER_DEGRADED, false, '第 1 次失败严禁置为网络波动');
   assert.equal(w.overlayText, null, '网络抖动严禁弹全屏停止蒙层');
   await tick(w, 1);
-  assert.equal(w.bannerText, null, '第 2 次失败仍不弹提示');
+  assert.equal(w.window.__DSH_RECOVER_DEGRADED, false, '第 2 次失败仍不误报');
   await tick(w, 1);
-  assert.equal(w.bannerText, '网络连接波动，正在自动重连…', '连续 3 次失败应显示顶部轻量提示');
+  assert.equal(w.bannerText, null, '连续 3 次失败也不得弹重复顶部黄条');
+  assert.equal(w.window.__DSH_RECOVER_DEGRADED, true, '连续 3 次失败应置为网络波动并通知左栏状态条');
+  assert.equal(
+    w.events.filter((e) => e.type === 'dsh:recover-network-state').pop()?.detail?.degraded,
+    true,
+  );
   assert.equal(w.navigatedTo, null, '网络波动期间严禁强刷跳转');
   await tick(w, 1);
-  assert.equal(w.bannerText, null, '网络恢复后弱提示应自动消失');
+  assert.equal(w.window.__DSH_RECOVER_DEGRADED, false, '网络恢复后状态应自动清除');
+  assert.equal(
+    w.events.filter((e) => e.type === 'dsh:recover-network-state').pop()?.detail?.degraded,
+    false,
+  );
   assert.equal(w.navigatedTo, null, '恢复后绝不刷新页面');
 }
 

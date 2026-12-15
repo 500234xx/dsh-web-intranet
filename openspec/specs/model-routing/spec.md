@@ -21,11 +21,18 @@ The platform SHALL probe LLM endpoint health via direct `max_tokens=1` requests 
 - **THEN** a `_deleted` tombstone persists in storage so the deleted seed does not resurrect on restart
 
 ### Requirement: Dynamic Logical Model Tiers and Loopback Isolation
-The platform SHALL manage configurable logical tiers (seeded with `dsh-fast` and `dsh-default`, defaulting `ptc_enabled` to `false` while allowing online per-tier toggle) supporting weighted routing, cross-tier fallback, `reasoning_effort`, `extra_body` JSON, and `visible_in_chat`, hot-syncing edits to LiteLLM, Open Gateway, and workspaces via `127.0.0.1:18935/api/open/v1/llm/v1` while hiding physical model IDs.
+The platform SHALL manage configurable logical tiers (seeding `dsh-fast` with `ptc_enabled=true` and `reasoning_effort="none"`, and `dsh-default` with `ptc_enabled=false` and `reasoning_effort="high"`) supporting weighted/prefix-sticky routing, fallback, `extra_body` JSON, and `visible_in_chat`, hot-syncing edits via `127.0.0.1:18935/api/open/v1/llm/v1`. When `reasoning_effort` is `"none"`, it SHALL inject `chat_template_kwargs.enable_thinking=false` with `400/422` strip-retry.
 
 #### Scenario: Editing a logical tier weight or reasoning parameter
 - **WHEN** an administrator updates tier weights, `reasoning_effort`, or `ptc_enabled` in `/ops → 路由与编排`
 - **THEN** LiteLLM and the Open Gateway reload immediately without restarting containers and chat pills reflect visible tiers
+
+### Requirement: Session-Prefix Sticky Load Balancing and Cache Usage Telemetry
+When a logical tier or model node binds multiple upstream endpoints, the Open Gateway SHALL hash the caller and session prefix onto healthy weighted instances by default (failing over across healthy peers on transient errors) to preserve GPU Prefix KV Cache, and SHALL default `stream_options.include_usage=true` on OpenAI streams so `cached_tokens` hit rates report back to workspaces.
+
+#### Scenario: Multi-step conversation hits multi-instance intranet model pool
+- **WHEN** a multi-step agent session sends consecutive requests to a tier backed by 2 or more healthy upstream endpoints
+- **THEN** requests from the same session stick to the same healthy upstream instance for Prefix KV Cache reuse and fail over automatically if that instance errors or throttles
 
 ### Requirement: Pure-Percentage Context Compaction and Window Propagation
 The platform SHALL derive each logical tier's `contextWindow` from its bound physical pool nodes (or inherit via cycle-safe `fallbackTier` chains when unbound), hot-sync updated `contextWindow` values for all enabled tiers to running workspaces, and configure `compaction-basic` in pure-percentage mode (`headroomTokens: 0`, explicit `maxTokens`, configurable `thresholdRatio` and `retainRatio`) without hardcoded token headroom.

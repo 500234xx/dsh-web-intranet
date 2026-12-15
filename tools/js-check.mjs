@@ -149,7 +149,7 @@ function collectCordisHostPlugins() {
   const instRoot = path.join(REPO_ROOT, 'deploy', 'instance');
   if (fs.existsSync(instRoot)) {
     for (const ent of fs.readdirSync(instRoot, { withFileTypes: true })) {
-      if (ent.isFile() && /^dsh-web-.*\.mjs$/.test(ent.name)) {
+      if (ent.isFile() && (/^dsh-web-.*\.mjs$/.test(ent.name) || ent.name === 'ptc-syntax-guard.mjs')) {
         list.push(path.join(instRoot, ent.name));
       }
     }

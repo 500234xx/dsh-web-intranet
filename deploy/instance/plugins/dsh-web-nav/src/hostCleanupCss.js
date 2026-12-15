@@ -385,7 +385,106 @@ span[class*="_hostStatus"]:has(+ [data-presented-files-row]) {
   line-height: 18px !important;
 }
 
-/* 底部个人身份入口 */
+/* 底部连接状态与个人身份双层布局（消除顶栏重复黄条遮挡与单行双向挤压截断） */
+.dsh-st-footer-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  flex: none;
+}
+.dsh-st-footer-stack.rail {
+  align-items: center;
+  gap: 4px;
+}
+.dsh-conn-bar {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-height: 30px;
+  padding: 5px 8px 5px 10px;
+  border-radius: var(--q-r-md);
+  border: 1px solid var(--q-line-strong);
+  background: var(--q-warning-subtle);
+  color: var(--q-warning);
+  font-family: var(--q-font-sans);
+  font-size: 12px;
+  line-height: 18px;
+}
+.dsh-conn-bar.is-disconnected {
+  background: var(--q-danger-subtle);
+  color: var(--q-danger);
+}
+.dsh-conn-bar__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: var(--q-dot-warn);
+}
+.dsh-conn-bar.is-disconnected .dsh-conn-bar__dot {
+  background: var(--q-dot-danger);
+}
+.dsh-conn-bar__text {
+  flex: 1;
+  min-width: 0;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dsh-conn-bar__btn {
+  flex-shrink: 0;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--q-r-sm);
+  border: 1px solid var(--q-line-strong);
+  background: var(--q-bg);
+  color: inherit;
+  font-family: var(--q-font-sans);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 20px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color var(--q-dur-1) var(--q-ease);
+}
+.dsh-conn-bar__btn:hover {
+  background: var(--q-surface-2);
+}
+.dsh-conn-rail-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 30px;
+  padding: 0;
+  border-radius: var(--q-r-md);
+  border: 1px solid var(--q-line-strong);
+  background: var(--q-warning-subtle);
+  color: var(--q-warning);
+  cursor: pointer;
+}
+.dsh-conn-rail-btn.is-disconnected {
+  background: var(--q-danger-subtle);
+  color: var(--q-danger);
+}
+.dsh-conn-rail-btn__dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--q-dot-warn);
+}
+.dsh-conn-rail-btn.is-disconnected .dsh-conn-rail-btn__dot {
+  background: var(--q-dot-danger);
+}
+
 .dsh-st-trigger-row {
   position: relative;
   flex: none;

@@ -165,7 +165,7 @@ RUN mkdir -p /tmp/dsh-compat-build \
     && rm -rf /tmp/dsh-compat-build
 
 # 运行期宿主脚本、开放公共服务 CLI、内置帮助静态配图、参考模板与平台骨架插件
-COPY start.sh run-standaloneproxy.py preinstall-plugins.sh fulfill-plugins.sh bake-golden-profile.py admin-patch.mjs compaction-policy.mjs host-token.mjs host-csrf.mjs browser-start.sh browser-stop.sh browser-gate.mjs front-proxy.cjs playwright-mcp.json market-publish.py dsh-web-compat.mjs dsh-web-activity.mjs dsh-web-recover.mjs dsh-web-branding.mjs dsh-web-workspace.mjs dsh-web-mcp.mjs dsh-web-speech.mjs audit-watch.mjs /opt/dsh-web/
+COPY start.sh run-standaloneproxy.py preinstall-plugins.sh fulfill-plugins.sh bake-golden-profile.py admin-patch.mjs compaction-policy.mjs ptc-syntax-guard.mjs host-token.mjs host-csrf.mjs browser-start.sh browser-stop.sh browser-gate.mjs front-proxy.cjs playwright-mcp.json market-publish.py dsh-web-compat.mjs dsh-web-activity.mjs dsh-web-recover.mjs dsh-web-branding.mjs dsh-web-workspace.mjs dsh-web-mcp.mjs dsh-web-speech.mjs audit-watch.mjs /opt/dsh-web/
 COPY dsh-open.py /usr/local/bin/dsh-open
 COPY --from=deploy_root platform/assets/help/ /opt/dsh-web/help-assets/
 RUN mkdir -p /services/platform/api/help && ln -sfn /opt/dsh-web/help-assets /services/platform/api/help/assets

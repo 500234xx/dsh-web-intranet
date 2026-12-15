@@ -39,7 +39,9 @@ const EFFORT_LABELS = {
 };
 
 const ROUTING_STRATEGY_LABELS = {
+  'prefix-affinity': '会话前缀粘滞（缓存优先）',
   'simple-shuffle': '加权随机分流',
+  'priority-failover': '主备故障转移',
   'least-busy': '最少在途优先',
   'latency-based-routing': '低延迟优先',
 };
@@ -203,7 +205,7 @@ export async function renderModels(view, toolsEl, opts = {}) {
   const md = mRes.data || {};
   const primaryId = md.primary_id || 'dsh-default';
   const defaultChatModel = md.default_model || 'dsh-fast';
-  const fastPtcDefault = Boolean(md.fast_mode_ptc_default);
+  const fastPtcDefault = md.fast_mode_ptc_default !== false;
   const s1Router = md.system_one_router || {};
   const autoThinkingUpgrade = Boolean(s1Router.enabled ?? md.auto_thinking_upgrade);
   const gwRes = md.gateway_resilience || { timeout_sec: 120, num_retries: 2, allowed_fails: 3, cooldown_sec: 30 };
@@ -285,7 +287,9 @@ export async function renderModels(view, toolsEl, opts = {}) {
             <div class="q-field">
               <label class="q-field__label">负载策略</label>
               <select class="q-input q-input--sm" name="routing_strategy">
+                <option value="prefix-affinity" ${editTier?.routing_strategy === 'prefix-affinity' ? 'selected' : ''}>会话前缀粘滞（缓存优先）</option>
                 <option value="simple-shuffle" ${(editTier?.routing_strategy || 'simple-shuffle') === 'simple-shuffle' ? 'selected' : ''}>加权随机分流</option>
+                <option value="priority-failover" ${editTier?.routing_strategy === 'priority-failover' ? 'selected' : ''}>主备故障转移</option>
                 <option value="least-busy" ${editTier?.routing_strategy === 'least-busy' ? 'selected' : ''}>最少在途优先</option>
                 <option value="latency-based-routing" ${editTier?.routing_strategy === 'latency-based-routing' ? 'selected' : ''}>低延迟优先</option>
               </select>

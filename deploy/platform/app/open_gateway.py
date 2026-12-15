@@ -13,6 +13,7 @@ import asyncio
 import base64
 from collections.abc import Callable
 import copy
+import hashlib
 import hmac
 import ipaddress
 import json
@@ -60,6 +61,7 @@ from app.model_orchestrator import (
     normalize_auth_mode,
     normalize_model_api_base,
     parse_env_extra_headers,
+    strip_injected_request_overrides,
     tier_has_exact_custom_llm_endpoint,
 )
 from app.open_api_bridge import (
@@ -422,14 +424,79 @@ class UpstreamNodePool:
             return self._inflight.get(url.rstrip("/"), 0)
 
 
+def _extract_msg_text_head(msg: Any, limit: int = 512) -> str:
+    if not isinstance(msg, dict):
+        return ""
+    val = msg.get("content")
+    if isinstance(val, str):
+        return val[:limit]
+    if isinstance(val, list):
+        parts: list[str] = []
+        total = 0
+        for blk in val:
+            if isinstance(blk, dict) and isinstance(blk.get("text"), str):
+                seg = blk["text"][: max(0, limit - total)]
+                if seg:
+                    parts.append(seg)
+                    total += len(seg)
+                    if total >= limit:
+                        break
+        return "".join(parts)[:limit]
+    return ""
+
+
+def compute_llm_session_affinity_key(
+    base_req: dict[str, Any] | None,
+    *,
+    caller: dict[str, Any] | None = None,
+    headers: Any = None,
+    strategy: str = "simple-shuffle",
+) -> str:
+    """提取会话前缀粘滞指纹（仅在 `prefix-affinity` 策略下启用，严格尊重管理员显式选择的随机/最少在途/低延迟/主备策略）。"""
+    if strategy != "prefix-affinity" or not isinstance(base_req, dict):
+        return ""
+    sess_hdr = ""
+    if headers is not None and hasattr(headers, "get"):
+        sess_hdr = str(
+            headers.get("x-dsh-session-id")
+            or headers.get("x-session-id")
+            or headers.get("x-conversation-id")
+            or ""
+        ).strip()
+    explicit_user = str(base_req.get("user") or "").strip()
+    actor = str((caller or {}).get("actor") or "").strip()
+    if sess_hdr:
+        return f"sid:{actor}|{sess_hdr}"
+
+    msgs = base_req.get("messages") if isinstance(base_req.get("messages"), list) else []
+    sys_head = ""
+    first_user_head = ""
+    for m in msgs:
+        if not isinstance(m, dict):
+            continue
+        role = str(m.get("role") or "")
+        if role == "system" and not sys_head:
+            sys_head = _extract_msg_text_head(m, 384)
+        elif role == "user" and not first_user_head:
+            first_user_head = _extract_msg_text_head(m, 512)
+        if sys_head and first_user_head:
+            break
+    seed = f"{actor}|{explicit_user}|{sys_head}|{first_user_head}"
+    if not seed.replace("|", "").strip():
+        return ""
+    return hashlib.blake2b(seed.encode("utf-8", errors="ignore"), digest_size=12).hexdigest()
+
+
 class ExactLlmEndpointRouter:
-    """非标精确推理端点直连负载均衡器（平滑加权轮询 SWRR + 连续故障冷却 + 自动故障转移）。"""
+    """模型多实例端点直连负载均衡器（完整支持 prefix-affinity / simple-shuffle / least-busy / latency-based-routing / priority-failover）。"""
 
     def __init__(self, max_pools: int = 256, max_endpoints: int = 512):
         self._lock = threading.Lock()
         self._max_pools = max_pools
         self._max_endpoints = max_endpoints
         self._swrr_state: dict[tuple, dict[str, int]] = {}
+        self._inflight: dict[str, int] = {}
+        self._ewma_ms: dict[str, float] = {}
         self._fail_counts: dict[str, int] = {}
         self._unhealthy_until: dict[str, float] = {}
 
@@ -439,6 +506,7 @@ class ExactLlmEndpointRouter:
         candidates: list[dict[str, Any]],
         *,
         strategy: str = "simple-shuffle",
+        affinity_key: str = "",
     ) -> list[dict[str, Any]]:
         if len(candidates) <= 1:
             return list(candidates)
@@ -454,6 +522,39 @@ class ExactLlmEndpointRouter:
             if len(active) <= 1:
                 return active + tail
 
+            if strategy == "least-busy":
+                ordered_busy = sorted(
+                    active,
+                    key=lambda c: (self._inflight.get(c["key"], 0), -int(c.get("weight") or 1)),
+                )
+                return [*ordered_busy, *tail]
+
+            if strategy == "latency-based-routing":
+                ordered_lat = sorted(
+                    active,
+                    key=lambda c: (self._ewma_ms.get(c["key"], 0.0), -int(c.get("weight") or 1)),
+                )
+                return [*ordered_lat, *tail]
+
+            total_w = sum(max(1, int(c.get("weight") or 1)) for c in active)
+            if strategy == "prefix-affinity" and affinity_key:
+                digest = hashlib.blake2b(
+                    f"{pool_key}|{affinity_key}".encode("utf-8", errors="ignore"),
+                    digest_size=8,
+                ).digest()
+                slot = int.from_bytes(digest, "big") % total_w
+                acc = 0
+                sticky_idx = 0
+                for idx, c in enumerate(active):
+                    acc += max(1, int(c.get("weight") or 1))
+                    if slot < acc:
+                        sticky_idx = idx
+                        break
+                chosen = active[sticky_idx]
+                rest = [c for i, c in enumerate(active) if i != sticky_idx]
+                rest.sort(key=lambda c: -int(c.get("weight") or 1))
+                return [chosen, *rest, *tail]
+
             sig = (str(pool_key or ""), tuple((c["key"], int(c.get("weight") or 1)) for c in active))
             cur = self._swrr_state.get(sig)
             if cur is None:
@@ -462,7 +563,6 @@ class ExactLlmEndpointRouter:
                 cur = {c["key"]: 0 for c in active}
                 self._swrr_state[sig] = cur
 
-            total_w = sum(max(1, int(c.get("weight") or 1)) for c in active)
             best_idx = 0
             best_val: int | None = None
             for idx, c in enumerate(active):
@@ -478,6 +578,21 @@ class ExactLlmEndpointRouter:
             rest = [c for i, c in enumerate(active) if i != best_idx]
             rest.sort(key=lambda c: -int(c.get("weight") or 1))
             return [chosen, *rest, *tail]
+
+    def acquire(self, candidate_key: str) -> None:
+        with self._lock:
+            self._inflight[candidate_key] = self._inflight.get(candidate_key, 0) + 1
+
+    def release(self, candidate_key: str, *, latency_ms: float | None = None) -> None:
+        with self._lock:
+            cur = self._inflight.get(candidate_key, 0)
+            if cur <= 1:
+                self._inflight.pop(candidate_key, None)
+            else:
+                self._inflight[candidate_key] = cur - 1
+            if latency_ms is not None and latency_ms >= 0:
+                prev = self._ewma_ms.get(candidate_key)
+                self._ewma_ms[candidate_key] = latency_ms if prev is None else (prev * 0.7 + latency_ms * 0.3)
 
     def record_success(self, candidate_key: str) -> None:
         with self._lock:
@@ -504,6 +619,8 @@ class ExactLlmEndpointRouter:
     def reset(self) -> None:
         with self._lock:
             self._swrr_state.clear()
+            self._inflight.clear()
+            self._ewma_ms.clear()
             self._fail_counts.clear()
             self._unhealthy_until.clear()
 
@@ -552,7 +669,7 @@ def build_exact_candidate_request(
     candidate: dict[str, Any],
     *,
     env_extra_headers: dict[str, str] | None = None,
-) -> tuple[str, dict[str, str], dict[str, Any], bool]:
+) -> tuple[str, dict[str, str], dict[str, Any], frozenset[str]]:
     """为单个非标/直连模型端点构造完整目标 URL、鉴权头与上游请求体（与模型调试 100% 同源）。"""
     req_body = dict(base_req)
     req_body, injected_effort = apply_tier_request_overrides(req_body, tier_def, candidate.get("node"))
@@ -596,10 +713,11 @@ async def dispatch_exact_tier_sync(
     bound_nodes: list[dict[str, Any]],
     resilience_cfg: dict[str, int] | None = None,
     has_fallback_tier: bool = False,
+    affinity_key: str = "",
     client: httpx.AsyncClient | None = None,
     router: ExactLlmEndpointRouter | None = None,
 ) -> dict[str, Any]:
-    """向包含非标精确端点的逻辑档位执行同步直连分发（平滑加权轮询 + 单端点重试/故障转移 + 400 reasoning_effort 降级）。"""
+    """向包含非标精确或多实例端点的逻辑档位执行同步直连分发（会话前缀粘滞 / 平滑加权轮询 + 单端点重试/故障转移 + 400 扩展参数无损降级）。"""
     candidates = expand_exact_llm_candidates(bound_nodes)
     if not candidates:
         return {
@@ -611,7 +729,8 @@ async def dispatch_exact_tier_sync(
         }
     eff_router = router or _EXACT_LLM_ROUTER
     strategy = str((tier_def or {}).get("routing_strategy") or "simple-shuffle")
-    ordered = eff_router.order_candidates(tier_id, candidates, strategy=strategy)
+    eff_affinity = affinity_key or compute_llm_session_affinity_key(base_req, strategy=strategy)
+    ordered = eff_router.order_candidates(tier_id, candidates, strategy=strategy, affinity_key=eff_affinity)
 
     res_cfg = resilience_cfg or {}
     timeout_sec = float(res_cfg.get("timeout_sec") or 120)
@@ -633,20 +752,30 @@ async def dispatch_exact_tier_sync(
             base_req, tier_def, cand, env_extra_headers=env_extra
         )
         send_bytes = json.dumps(req_body, ensure_ascii=False).encode("utf-8")
+        t_call = time.monotonic()
+        eff_router.acquire(cand["key"])
         try:
             resp = await cli.post(target_url, content=send_bytes, headers=req_headers, timeout=gw_timeout)
             if resp.status_code in (400, 422) and injected_effort:
-                retry_body = {k: v for k, v in req_body.items() if k != "reasoning_effort"}
+                err_txt = (getattr(resp, "content", b"") or b"").decode("utf-8", errors="ignore")
+                retry_body = strip_injected_request_overrides(req_body, injected_effort, err_txt)
                 retry_bytes = json.dumps(retry_body, ensure_ascii=False).encode("utf-8")
                 resp = await cli.post(target_url, content=retry_bytes, headers=req_headers, timeout=gw_timeout)
         except httpx.HTTPError as exc:
+            eff_router.release(cand["key"])
             eff_router.record_failure(cand["key"], allowed_fails=allowed_fails, cooldown_sec=cooldown_sec)
             return "transient_err", None, _redact_exact_error(str(exc), secrets_list)
+        except BaseException:
+            eff_router.release(cand["key"])
+            raise
 
+        elapsed_ms = (time.monotonic() - t_call) * 1000.0
         if _is_retryable_exact_llm_status(resp.status_code):
+            eff_router.release(cand["key"])
             eff_router.record_failure(cand["key"], allowed_fails=allowed_fails, cooldown_sec=cooldown_sec)
             return ("retryable_404" if resp.status_code == 404 else "transient_status"), resp, ""
 
+        eff_router.release(cand["key"], latency_ms=elapsed_ms if resp.status_code < 400 else None)
         if resp.status_code < 400:
             eff_router.record_success(cand["key"])
         return "done", resp, ""
@@ -695,10 +824,11 @@ async def dispatch_exact_tier_stream(
     bound_nodes: list[dict[str, Any]],
     resilience_cfg: dict[str, int] | None = None,
     has_fallback_tier: bool = False,
+    affinity_key: str = "",
     client: httpx.AsyncClient | None = None,
     router: ExactLlmEndpointRouter | None = None,
 ) -> dict[str, Any]:
-    """向包含非标精确端点的逻辑档位执行真流式直连分发（首包前可无损故障转移至下一实例或备档）。"""
+    """向包含非标精确或多实例端点的逻辑档位执行真流式直连分发（会话前缀粘滞 + 首包前无损故障转移至下一实例或备档）。"""
     candidates = expand_exact_llm_candidates(bound_nodes)
     if not candidates:
         return {
@@ -715,7 +845,8 @@ async def dispatch_exact_tier_stream(
         }
     eff_router = router or _EXACT_LLM_ROUTER
     strategy = str((tier_def or {}).get("routing_strategy") or "simple-shuffle")
-    ordered = eff_router.order_candidates(tier_id, candidates, strategy=strategy)
+    eff_affinity = affinity_key or compute_llm_session_affinity_key(base_req, strategy=strategy)
+    ordered = eff_router.order_candidates(tier_id, candidates, strategy=strategy, affinity_key=eff_affinity)
 
     res_cfg = resilience_cfg or {}
     timeout_sec = float(res_cfg.get("timeout_sec") or 120)
@@ -756,13 +887,16 @@ async def dispatch_exact_tier_stream(
         active_cm = cm
         try:
             if sresp.status_code in (400, 422) and injected_effort:
+                raw_err_b, _ = await _read_stream_error_body(sresp)
                 cm_to_close = active_cm
                 active_cm = None
                 try:
                     await cm_to_close.__aexit__(None, None, None)
                 except Exception:
                     pass
-                retry_body = {k: v for k, v in req_body.items() if k != "reasoning_effort"}
+                retry_body = strip_injected_request_overrides(
+                    req_body, injected_effort, raw_err_b.decode("utf-8", errors="ignore")
+                )
                 retry_bytes = json.dumps(retry_body, ensure_ascii=False).encode("utf-8")
                 cm, sresp, err_s = await _enter_stream(retry_bytes)
                 if err_s or cm is None or sresp is None:
@@ -5310,7 +5444,46 @@ def register_open_gateway_routes(
                     raw_nodes = resolve_exact_tier_nodes_fn(tid)
                     return list(raw_nodes) if isinstance(raw_nodes, list) else []
 
-                def _prepare_litellm_req(tid: str, tdef: dict | None) -> tuple[dict[str, Any], bool]:
+                def _should_use_direct_router(bound_nodes: list[dict], tdef: dict | None) -> bool:
+                    if tier_has_exact_custom_llm_endpoint(bound_nodes):
+                        return True
+                    # 标准 /v1 端点默认继续经 03-llm-gateway (LiteLLM) 转发以严守五子栈网络边界与 LLM_UPSTREAM_API_KEY 隔离；
+                    # 仅当显式采用 prefix-affinity 且所有端点与鉴权凭据均为非 os.environ/ 的自包含完整配置时，才启用直连前缀粘滞路由。
+                    strat = str((tdef or {}).get("routing_strategy") or "simple-shuffle")
+                    if strat != "prefix-affinity" or not bound_nodes:
+                        return False
+                    cands = expand_exact_llm_candidates(bound_nodes)
+                    if len(cands) < 2:
+                        return False
+                    total_raw_eps = 0
+                    for n in bound_nodes:
+                        if not isinstance(n, dict):
+                            return False
+                        raw_eps = n.get("endpoints") if isinstance(n.get("endpoints"), list) and n.get("endpoints") else None
+                        if raw_eps:
+                            total_raw_eps += len(raw_eps)
+                        else:
+                            single_u = str(n.get("endpoint_url") or n.get("base_url") or "").strip()
+                            total_raw_eps += 1 if single_u else 0
+                    if len(cands) != total_raw_eps:
+                        return False
+                    for c in cands:
+                        if c.get("protocol") == "anthropic":
+                            return False
+                        eff_k = str(c.get("api_key") or c.get("default_api_key") or "").strip()
+                        if eff_k.startswith("os.environ/"):
+                            return False
+                        if c.get("auth_mode") == "bearer" and not eff_k and not c.get("headers"):
+                            return False
+                    return True
+
+                def _affinity_for_tier(tdef: dict | None) -> str:
+                    strat = str((tdef or {}).get("routing_strategy") or "simple-shuffle")
+                    return compute_llm_session_affinity_key(
+                        base_req, caller=caller, headers=request.headers, strategy=strat
+                    )
+
+                def _prepare_litellm_req(tid: str, tdef: dict | None) -> tuple[dict[str, Any], frozenset[str]]:
                     req_for_tier = {**base_req, "model": tid}
                     primary_nid = ""
                     if isinstance(tdef, dict) and isinstance(tdef.get("nodes"), list) and tdef["nodes"]:
@@ -5321,11 +5494,11 @@ def register_open_gateway_routes(
                     node_info = pool_map.get(primary_nid)
                     if tdef is not None:
                         return apply_tier_request_overrides(req_for_tier, tdef, node_info)
-                    return req_for_tier, False
+                    return req_for_tier, frozenset()
 
                 async def _dispatch_tier_sync(tid: str, tdef: dict | None, *, has_fb: bool) -> dict[str, Any]:
                     bound_nodes = await asyncio.to_thread(_resolve_tier_nodes, tid)
-                    if tier_has_exact_custom_llm_endpoint(bound_nodes):
+                    if _should_use_direct_router(bound_nodes, tdef):
                         return await dispatch_exact_tier_sync(
                             tier_id=tid,
                             base_req=base_req,
@@ -5333,6 +5506,7 @@ def register_open_gateway_routes(
                             bound_nodes=bound_nodes,
                             resilience_cfg=resilience_cfg,
                             has_fallback_tier=has_fb,
+                            affinity_key=_affinity_for_tier(tdef),
                             client=cli,
                             router=_EXACT_LLM_ROUTER,
                         )
@@ -5341,7 +5515,8 @@ def register_open_gateway_routes(
                     try:
                         resp = await cli.post(target_url, content=send_bytes, headers=up_headers, timeout=gw_timeout)
                         if resp.status_code in (400, 422) and inj_eff:
-                            retry_req = {k: v for k, v in req_payload.items() if k != "reasoning_effort"}
+                            err_txt = (getattr(resp, "content", b"") or b"").decode("utf-8", errors="ignore")
+                            retry_req = strip_injected_request_overrides(req_payload, inj_eff, err_txt)
                             retry_bytes = json.dumps(retry_req, ensure_ascii=False).encode("utf-8")
                             resp = await cli.post(target_url, content=retry_bytes, headers=up_headers, timeout=gw_timeout)
                     except httpx.HTTPError as exc:
@@ -5351,7 +5526,7 @@ def register_open_gateway_routes(
 
                 async def _dispatch_tier_stream(tid: str, tdef: dict | None, *, has_fb: bool) -> dict[str, Any]:
                     bound_nodes = await asyncio.to_thread(_resolve_tier_nodes, tid)
-                    if tier_has_exact_custom_llm_endpoint(bound_nodes):
+                    if _should_use_direct_router(bound_nodes, tdef):
                         return await dispatch_exact_tier_stream(
                             tier_id=tid,
                             base_req=base_req,
@@ -5359,6 +5534,7 @@ def register_open_gateway_routes(
                             bound_nodes=bound_nodes,
                             resilience_cfg=resilience_cfg,
                             has_fallback_tier=has_fb,
+                            affinity_key=_affinity_for_tier(tdef),
                             client=cli,
                             router=_EXACT_LLM_ROUTER,
                         )
@@ -5389,13 +5565,16 @@ def register_open_gateway_routes(
                     active_cm = cm
                     try:
                         if sresp.status_code in (400, 422) and inj_eff:
+                            raw_gw_err, _ = await _read_stream_error_body(sresp)
                             cm_to_close = active_cm
                             active_cm = None
                             try:
                                 await cm_to_close.__aexit__(None, None, None)
                             except Exception:
                                 pass
-                            retry_req = {k: v for k, v in req_payload.items() if k != "reasoning_effort"}
+                            retry_req = strip_injected_request_overrides(
+                                req_payload, inj_eff, raw_gw_err.decode("utf-8", errors="ignore")
+                            )
                             retry_bytes = json.dumps(retry_req, ensure_ascii=False).encode("utf-8")
                             cm, sresp, err_s = await _enter_gw_stream(retry_bytes)
                             if err_s or cm is None or sresp is None:

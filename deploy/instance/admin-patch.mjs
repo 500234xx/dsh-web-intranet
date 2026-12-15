@@ -192,6 +192,7 @@ const platformManaged = [
 const commonInserts = [
   { id: "dsh-web-activity", name: "/opt/dsh-web/dsh-web-activity.mjs" },
   { id: "dsh-web-mcp", name: "/opt/dsh-web/dsh-web-mcp.mjs" },
+  { id: "dsh-web-ptc-guard", name: "/opt/dsh-web/ptc-syntax-guard.mjs" },
   // 默认模型服务的顶替件。web 模式经 DSH_PLUGINS 预装进用户
   // profile；headless 走空 profile + patch 组装，替补件必须显式
   // insert，漏了就是 headless-runner 等不到 agentDefaultModel。

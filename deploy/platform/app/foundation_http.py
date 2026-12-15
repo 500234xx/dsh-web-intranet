@@ -267,7 +267,7 @@ def build_public_config_payload(engine) -> dict:
     s1_router = load_system_one_router_config(engine, dyn_tiers)
     fast_tier = next((t for t in dyn_tiers if t.get("id") == "dsh-fast"), None)
     if fast_tier is not None and "fast_mode_ptc_default" not in conf:
-        ptc_default = bool(fast_tier.get("ptc_enabled", False))
+        ptc_default = bool(fast_tier.get("ptc_enabled", True))
     else:
         ptc_default = parse_fast_mode_ptc_default(conf.get("fast_mode_ptc_default"))
     auto_upgrade = bool(s1_router.get("enabled"))

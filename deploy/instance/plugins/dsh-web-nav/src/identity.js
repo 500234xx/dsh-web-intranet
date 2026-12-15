@@ -45,7 +45,7 @@ function mergePublicConfig(me, pubCfg) {
         ? Boolean(me.fast_mode_ptc_default)
         : pubCfg && pubCfg.fast_mode_ptc_default !== undefined
           ? Boolean(pubCfg.fast_mode_ptc_default)
-          : false,
+          : true,
     tls_ca_available: Boolean(
       (me && me.tls_ca_available) ?? (pubCfg && pubCfg.tls_ca_available),
     ),

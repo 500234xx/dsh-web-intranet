@@ -134,7 +134,7 @@
       "default_enabled": true,
       "capability_domain": "inline-interactive-data-cards",
       "title": "对话内联交互图表看板",
-      "description": "在对话回复中直接渲染可交互的数据统计图表、指标看板、结构化对比卡与测算视图，默认全量开启并可在「设置 → 偏好设置」中按需调整档位。",
+      "description": "在对话回复中直接渲染可交互的数据统计图表、指标看板、结构化对比卡与测算视图，默认开启标准档（完整覆盖全部 12 类统计图表与交互看板）并可在「设置 → 偏好设置」中按需切换档位。",
       "surfaces": {
         "ui_slots": [
           "conversation.chat.node#assistant-step",

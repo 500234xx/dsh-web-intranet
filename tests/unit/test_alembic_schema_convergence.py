@@ -48,7 +48,13 @@ def test_alembic_0001_to_head_matches_core_tables_and_stores(tmp_path: Path, mon
     try:
         with engine.connect() as conn:
             rev = MigrationContext.configure(conn).get_current_revision()
-        assert rev == "0038"
+        assert rev == "0039"
+
+        with engine.connect() as conn:
+            fast_ptc_val = conn.execute(
+                sa.text("SELECT value FROM platform_config WHERE key = 'fast_mode_ptc_default'")
+            ).scalar()
+        assert fast_ptc_val in (None, "1")
 
         insp = sa.inspect(engine)
         tables = set(insp.get_table_names())
