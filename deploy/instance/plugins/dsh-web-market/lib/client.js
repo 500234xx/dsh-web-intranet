@@ -4405,7 +4405,7 @@ var plugins_manifest_default = {
       foundation: true,
       capability_domain: "presentation-pptx-authoring",
       title: "演示文稿（PPT）工作台与制作工具集",
-      description: "纯离线提供可视化「演示文稿」工作台（左上角「应用 ⌄」直达并支持星标钉选至左侧栏）与 13 个 ppt_* 工具、24 套主题、6 套母版及 20 套场景蓝图，工程直存个人资料库「演示文稿/」并接入 7 天防误删回收站，支持离线导出可编辑 .pptx、高清 PDF/PNG 与 HTML 放映。",
+      description: "纯离线提供可视化「演示文稿」工作台（左侧「工具箱 ›」右缘浮层直达并支持星标钉选至左侧栏）与 13 个 ppt_* 工具、24 套主题、6 套母版及 20 套场景蓝图，工程直存个人资料库「演示文稿/」并接入 7 天防误删回收站，支持离线导出可编辑 .pptx、高清 PDF/PNG 与 HTML 放映。",
       surfaces: {
         ui_slots: [
           "multi:sidebar.panellist#dsh-ppt.workbench",
@@ -8321,8 +8321,8 @@ var MARKET_CSS = `
   cursor: pointer;
 }
 .dsh-emp-group-add:hover {
-  background: var(--q-brand-subtle);
-  color: var(--q-brand);
+  background: var(--q-surface-3);
+  color: var(--q-text-1);
 }
 .dsh-emp-group-more {
   display: flex;
@@ -8342,9 +8342,12 @@ var MARKET_CSS = `
   text-align: left;
   transition: background-color var(--q-dur-1) var(--q-ease), color var(--q-dur-1) var(--q-ease);
 }
+[data-session-group-mode="employee"] .dsh-emp-group-more {
+  padding-left: 30px;
+}
 .dsh-emp-group-more:hover {
   background: var(--q-surface-2);
-  color: var(--q-brand);
+  color: var(--q-text-1);
 }
 .dsh-emp-group-more__dots {
   font-size: 14px;
@@ -8975,7 +8978,7 @@ var MARKET_CSS = `
   background: var(--q-surface-1);
 }
 `;
-var MARKET_CSS_VER = "12";
+var MARKET_CSS_VER = "14";
 function ensureMarketStyles() {
   if (typeof document === "undefined") return;
   let el = document.getElementById("dsh-web-market-css");
@@ -11160,7 +11163,7 @@ function installSidebarEmployeeGrouping(ctx) {
     }
     modeSwitch.querySelectorAll("button[data-m]").forEach((b) => {
       const active = b.getAttribute("data-m") === groupMode;
-      b.style.cssText = `border:0;background:transparent;cursor:pointer;padding:2px 2px;font-size:11.5px;font-family:var(--q-font-sans);font-weight:${active ? "600" : "400"};color:${active ? "var(--q-brand)" : "var(--q-text-3)"}`;
+      b.style.cssText = `border:0;background:transparent;cursor:pointer;padding:2px 2px;font-size:11.5px;font-family:var(--q-font-sans);font-weight:${active ? "600" : "400"};color:${active ? "var(--q-text-1)" : "var(--q-text-3)"}`;
     });
     return modeSwitch;
   };
@@ -11253,6 +11256,7 @@ function installSidebarEmployeeGrouping(ctx) {
         listParent = p0 && p0.tagName === "SPAN" && p0.parentElement ? p0.parentElement : p0;
       }
       if (!listParent) return;
+      listParent.setAttribute("data-session-group-mode", groupMode === "employee" ? "employee" : "time");
       for (const m of rowMetas) {
         let itemEl = m.rowEl;
         while (itemEl && itemEl.parentElement && itemEl.parentElement !== listParent) {
@@ -11335,7 +11339,7 @@ function installSidebarEmployeeGrouping(ctx) {
         arrow.style.cssText = "font-size:10px;color:var(--q-text-3)";
         arrow.textContent = isCollapsed ? "▸" : "▾";
         const badge = document.createElement("span");
-        badge.style.cssText = "width:18px;height:18px;border-radius:4px;background:var(--q-brand-subtle);color:var(--q-brand);font-size:10.5px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0";
+        badge.style.cssText = "width:18px;height:18px;border-radius:4px;background:var(--q-surface-3);color:var(--q-text-2);font-size:10.5px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0";
         badge.textContent = glyph;
         const titleSpan = document.createElement("span");
         titleSpan.style.cssText = "overflow:hidden;text-overflow:ellipsis;white-space:nowrap";
@@ -16949,7 +16953,7 @@ function ToolboxPageInner({ layout, slots }) {
           inspectActive,
           showEmpty: foldedFoundationItems.length === 0,
           emptyTitle: catTab === "app" ? "暂未授权独立业务应用" : sourceFilter === "mine" ? `暂无自建${WORKSHOP_CAT_LABELS[catTab] || "能力"}` : "暂无匹配能力",
-          emptyDesc: catTab === "app" ? "管理员为您开通独立业务应用权限后，将自动展示在左上角「应用 ⌄」浮层及此处。" : sourceFilter === "mine" ? "点击右上角按钮创建个人专属能力，保存后在本人对话中立即可用；试用成熟后可申报共享给同事。" : "您可以调整搜索关键字或切换来源筛选。",
+          emptyDesc: catTab === "app" ? "管理员为您开通独立业务应用权限后，将自动展示在左侧「工具箱 ›」浮层及此处。" : sourceFilter === "mine" ? "点击右上角按钮创建个人专属能力，保存后在本人对话中立即可用；试用成熟后可申报共享给同事。" : "您可以调整搜索关键字或切换来源筛选。",
           emptyAction: createAction && sourceFilter === "mine" && !inspectActive ? /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
             Button,
             {

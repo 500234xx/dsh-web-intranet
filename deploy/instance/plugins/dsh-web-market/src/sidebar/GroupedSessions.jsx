@@ -147,7 +147,7 @@ export function installSidebarEmployeeGrouping(ctx) {
       const active = b.getAttribute('data-m') === groupMode;
       b.style.cssText = `border:0;background:transparent;cursor:pointer;padding:2px 2px;font-size:11.5px;font-family:var(--q-font-sans);font-weight:${
         active ? '600' : '400'
-      };color:${active ? 'var(--q-brand)' : 'var(--q-text-3)'}`;
+      };color:${active ? 'var(--q-text-1)' : 'var(--q-text-3)'}`;
     });
     return modeSwitch;
   };
@@ -270,6 +270,7 @@ export function installSidebarEmployeeGrouping(ctx) {
         listParent = p0 && p0.tagName === 'SPAN' && p0.parentElement ? p0.parentElement : p0;
       }
       if (!listParent) return;
+      listParent.setAttribute('data-session-group-mode', groupMode === 'employee' ? 'employee' : 'time');
 
       for (const m of rowMetas) {
         let itemEl = m.rowEl;
@@ -368,7 +369,7 @@ export function installSidebarEmployeeGrouping(ctx) {
 
         const badge = document.createElement('span');
         badge.style.cssText =
-          'width:18px;height:18px;border-radius:4px;background:var(--q-brand-subtle);color:var(--q-brand);font-size:10.5px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0';
+          'width:18px;height:18px;border-radius:4px;background:var(--q-surface-3);color:var(--q-text-2);font-size:10.5px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0';
         badge.textContent = glyph;
 
         const titleSpan = document.createElement('span');

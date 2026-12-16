@@ -86,6 +86,9 @@ def test_toolbox_full_page(stack):
             d.dismiss_first_run_dialogs()
             page.locator(TOOLBOX_CLICK).first.click()
             page.wait_for_selector(
+                "[data-testid='sidebar-toolbox-flyout']", timeout=15_000)
+            page.locator("[data-testid='sidebar-toolbox-more-btn']").click()
+            page.wait_for_selector(
                 "[data-testid='toolbox-page-title']", timeout=30_000)
             # 标题固定「工具箱」，采用单层五类用建合一页签 + 右上角「开发者中心」，切换至「办公技能」
             title = page.locator("[data-testid='toolbox-page-title']")

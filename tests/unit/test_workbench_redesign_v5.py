@@ -245,9 +245,10 @@ console.log('SORT_OK');
     assert '[data-nav-group="app-shelf"][data-nav-pinned="0"]' in cleanup_css
     assert '[data-nav-pinned-first="1"]::before' in cleanup_css
     assert 'button[class*="_newSession"]' in cleanup_css
-    assert '.q-nav-apps-pill' in cleanup_css and '.q-apps-pop' in cleanup_css
-    assert ".q-apps-pop {\n  position: fixed;\n  z-index: 1200;" in cleanup_css
+    assert '.q-nav-apps-pill' not in cleanup_css and '.q-tb-flyout' in cleanup_css
+    assert ".q-tb-flyout {\n  position: fixed;\n  z-index: 1200;" in cleanup_css
     assert ".q-cmdk-scrim {" in cleanup_css and "z-index: 1230;" in cleanup_css
+    assert '[data-session-group-mode="employee"] [data-row-key^="session:"]' in cleanup_css
 
     hot_apps_src = (REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/apps/hotAppsManager.jsx").read_text("utf-8")
     assert "matchesPanelIdPrefix" in hot_apps_src
@@ -837,7 +838,7 @@ def test_univer_compact_card_right_split_sidebar_and_queue_dock_memory_filter(tm
     nav_bundle = (REPO_ROOT / "deploy/instance/plugins/dsh-web-nav/lib/client.js").read_text("utf-8")
     lib_bundle = (REPO_ROOT / "deploy/instance/plugins/dsh-web-library/lib/client.js").read_text("utf-8")
     _hc_m = re.search(r"HOST_CLEANUP_VER = '(\d+)'", cleanup_src)
-    assert _hc_m and int(_hc_m.group(1)) >= 14
+    assert _hc_m and int(_hc_m.group(1)) >= 18
     assert "[meow-memory-reflect]" in cleanup_src and "[meow-memory-dream]" in cleanup_src
     assert 'data-dsh-internal-queue="1"' in cleanup_src and 'data-dsh-queue-all-internal="1"' in cleanup_src
     assert "data-dsh-mask-internal-queue" in cleanup_src

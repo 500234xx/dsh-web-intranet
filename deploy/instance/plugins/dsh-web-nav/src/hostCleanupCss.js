@@ -24,7 +24,7 @@ html body[data-ds-dark-theme] {
   --dsw-alias-link: var(--q-brand-text);
   --dsw-alias-toast-action: var(--q-brand-text);
   --dsw-alias-brand-primary-new-colorprimary-new-color: var(--q-brand);
-  --dsw-specific-sidebar-nav-item-active-accent: var(--q-brand-subtle);
+  --dsw-specific-sidebar-nav-item-active-accent: var(--q-surface-3);
 }
 [data-composer-card] button[class*="_primary"] {
   background: var(--q-brand) !important;
@@ -137,7 +137,7 @@ iframe[src*="legacy-preview-pdf"],
   }
 }
 
-/* 侧栏顶部静态品牌标识与品牌行「应用 ⌄」轻胶囊入口 */
+/* 侧栏顶部纯净品牌标识：仅保留徽标与品牌字标，零多余胶囊占位 */
 [class*="_brandIdentity"] {
   display: inline-flex !important;
   align-items: center !important;
@@ -167,16 +167,10 @@ iframe[src*="legacy-preview-pdf"],
   animation: none !important;
   transform: none !important;
 }
-.q-nav-brand-cluster {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  min-width: 0;
-}
 .q-nav-brand {
   display: inline-flex;
   align-items: center;
-  font-size: 15.5px;
+  font-size: 16px;
   line-height: 22px;
   font-weight: 650;
   letter-spacing: 0.01em;
@@ -186,58 +180,13 @@ iframe[src*="legacy-preview-pdf"],
   white-space: nowrap;
   padding: 2px 0;
 }
-.q-nav-apps-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  height: 24px;
-  padding: 0 7px 0 9px;
-  border-radius: var(--q-r-pill);
-  border: 1px solid var(--q-line);
-  background: var(--q-surface-1);
-  color: var(--q-text-2);
-  font-family: var(--q-font-sans);
-  font-size: 12px;
-  line-height: 1;
-  font-weight: 500;
-  white-space: nowrap;
-  flex-shrink: 0;
-  cursor: pointer;
-  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
-}
-.q-nav-apps-pill:hover,
-.q-nav-apps-pill.is-open {
-  background: var(--q-surface-2);
-  border-color: var(--q-line-strong);
-  color: var(--q-text-1);
-}
-.q-nav-apps-pill.is-active {
-  background: var(--q-brand-subtle);
-  border-color: var(--q-border-luminous);
-  color: var(--q-brand-text);
-  font-weight: 600;
-}
-.q-nav-apps-pill__chev {
-  display: inline-flex;
-  align-items: center;
-  color: currentColor;
-  opacity: 0.8;
-  transition: transform 140ms ease;
-}
-.q-nav-apps-pill.is-open .q-nav-apps-pill__chev {
-  transform: rotate(180deg);
-}
-[data-sidebar-rail="1"] .q-nav-apps-pill {
-  display: none !important;
-}
 
-/* 顶部品牌行「应用 ⌄」悬浮卡片浮层 */
-.q-apps-pop {
+/* 左侧「工具箱 ›」贴边右缘外弹平铺应用浮层（零遮挡左侧栏文字、紧凑单行） */
+.q-tb-flyout {
   position: fixed;
   z-index: 1200;
-  width: 296px;
+  width: 248px;
   max-width: calc(100vw - 24px);
-  max-height: min(480px, calc(100vh - 80px));
   display: flex;
   flex-direction: column;
   border-radius: var(--q-r-lg);
@@ -248,49 +197,37 @@ iframe[src*="legacy-preview-pdf"],
   font-family: var(--q-font-sans);
   color: var(--q-text-1);
 }
-.q-apps-pop__scroll {
+.q-tb-flyout__list {
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 6px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-}
-.q-apps-pop__section {
-  display: flex;
-  flex-direction: column;
   gap: 2px;
 }
-.q-apps-pop__sec-hd {
-  padding: 4px 10px 3px;
-  font-size: 11px;
-  line-height: 16px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  color: var(--q-text-3);
-  user-select: none;
-}
-.q-apps-pop__row {
+.q-tb-flyout__row {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 2px 4px 2px 2px;
+  gap: 2px;
+  height: 36px;
+  padding: 0 4px 0 2px;
   border-radius: var(--q-r-md);
   transition: background-color 110ms ease;
 }
-.q-apps-pop__row:hover {
+.q-tb-flyout__row:hover {
   background: var(--q-surface-2);
 }
-.q-apps-pop__row.is-active {
-  background: var(--q-brand-subtle);
+.q-tb-flyout__row.is-active {
+  background: var(--q-surface-3);
 }
-.q-apps-pop__main {
+.q-tb-flyout__main {
   flex: 1 1 auto;
   min-width: 0;
+  height: 100%;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 6px 6px 6px 8px;
+  gap: 9px;
+  padding: 0 6px 0 8px;
   border: 0;
   background: transparent;
   color: inherit;
@@ -298,9 +235,9 @@ iframe[src*="legacy-preview-pdf"],
   text-align: left;
   cursor: pointer;
 }
-.q-apps-pop__icon {
-  width: 28px;
-  height: 28px;
+.q-tb-flyout__icon {
+  width: 22px;
+  height: 22px;
   border-radius: var(--q-r-sm);
   background: var(--q-surface-2);
   color: var(--q-text-2);
@@ -308,57 +245,43 @@ iframe[src*="legacy-preview-pdf"],
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  transition: background-color 110ms ease, color 110ms ease;
 }
-.q-apps-pop__row:hover .q-apps-pop__icon {
-  background: var(--q-surface-3);
+.q-tb-flyout__row.is-active .q-tb-flyout__icon {
+  background: var(--q-surface-0);
   color: var(--q-text-1);
 }
-.q-apps-pop__row.is-active .q-apps-pop__icon {
-  background: var(--q-surface-0);
-  color: var(--q-brand);
+.q-tb-flyout__badge {
+  width: 22px;
+  height: 22px;
+  border-radius: var(--q-r-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11.5px;
+  line-height: 1;
+  font-weight: 600;
+  flex-shrink: 0;
+  user-select: none;
 }
-.q-apps-pop__meta {
+.q-tb-flyout__name {
   flex: 1 1 auto;
   min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-.q-apps-pop__title-line {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-.q-apps-pop__name {
-  font-size: 13px;
-  line-height: 18px;
-  font-weight: 550;
+  font-size: 13.5px;
+  line-height: 20px;
+  font-weight: 500;
   color: var(--q-text-1);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.q-apps-pop__row.is-active .q-apps-pop__name {
-  color: var(--q-brand);
-}
-.q-apps-pop__active-dot {
+.q-tb-flyout__dot {
   width: 6px;
   height: 6px;
   border-radius: 999px;
   background: var(--q-dot-active);
   flex-shrink: 0;
 }
-.q-apps-pop__desc {
-  font-size: 11.5px;
-  line-height: 16px;
-  color: var(--q-text-3);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.q-apps-pop__pin {
+.q-tb-flyout__pin {
   flex-shrink: 0;
   width: 26px;
   height: 26px;
@@ -371,57 +294,62 @@ iframe[src*="legacy-preview-pdf"],
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  opacity: 0.45;
+  opacity: 0.35;
   transition: opacity 110ms ease, background-color 110ms ease, color 110ms ease;
 }
-.q-apps-pop__row:hover .q-apps-pop__pin,
-.q-apps-pop__pin:focus-visible,
-.q-apps-pop__pin.is-pinned {
+.q-tb-flyout__row:hover .q-tb-flyout__pin,
+.q-tb-flyout__pin:focus-visible,
+.q-tb-flyout__pin.is-pinned {
   opacity: 1;
 }
-.q-apps-pop__pin:hover {
+.q-tb-flyout__pin:hover {
   background: var(--q-surface-3);
   color: var(--q-text-1);
 }
-.q-apps-pop__pin.is-pinned {
+.q-tb-flyout__pin.is-pinned {
   color: var(--q-brand);
 }
-.q-apps-pop__pin.is-pinned:hover {
+.q-tb-flyout__pin.is-pinned:hover {
   background: var(--q-brand-subtle);
   color: var(--q-brand-hover);
 }
-.q-apps-pop__empty {
-  padding: 18px 12px;
+.q-tb-flyout__empty {
+  padding: 16px 12px;
   text-align: center;
   font-size: 12.5px;
   color: var(--q-text-3);
 }
-.q-apps-pop__foot {
+.q-tb-flyout__foot {
   border-top: 1px solid var(--q-line);
   padding: 6px;
   background: var(--q-surface-1);
 }
-.q-apps-pop__manage {
+.q-tb-flyout__more {
   width: 100%;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  height: 30px;
+  height: 32px;
   padding: 0 10px;
   border: 0;
-  border-radius: var(--q-r-sm);
+  border-radius: var(--q-r-md);
   background: transparent;
   color: var(--q-text-2);
   font-family: var(--q-font-sans);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
   cursor: pointer;
   transition: background-color 110ms ease, color 110ms ease;
 }
-.q-apps-pop__manage:hover {
+.q-tb-flyout__more:hover {
   background: var(--q-surface-2);
-  color: var(--q-brand-text);
+  color: var(--q-text-1);
+}
+.q-tb-flyout__more-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 
 /* 隐藏 meow-memory 在侧栏会话行注入的黄色月亮图标，并在对话流内静默隐藏「已注入记忆」胶囊与「记忆梦境任务/反思」后台卡片（后台自动记忆照常落库，统一归口「设置 → 个人记忆」查看） */
@@ -551,25 +479,26 @@ button[data-turn-process] {
   color: var(--q-text-3) !important;
 }
 
-/* 极简 4 项零横线左侧主导航（左对齐轻量「新会话」→ 资料库 → 定时任务 → 工具箱 + 可选「已钉选」区）与柔和图标/青衡选中态 */
+/* 极简 4 项零横线中性左侧主导航（新会话 → 资料库 → 定时任务 → 工具箱 › + 可选「已钉选」区，全栏克制单一焦点） */
 button[class*="_newSession"] {
   justify-content: flex-start !important;
   height: 34px !important;
   min-height: 34px !important;
   padding: 0 9px !important;
   gap: 9px !important;
+  margin-bottom: 2px !important;
   border: 0 !important;
   box-shadow: none !important;
   border-radius: var(--q-r-md) !important;
-  background: var(--q-brand-subtle) !important;
-  color: var(--q-brand) !important;
+  background: transparent !important;
+  color: var(--q-text-1) !important;
   font-size: 13.5px !important;
-  font-weight: 550 !important;
-  transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease !important;
+  font-weight: 500 !important;
+  transition: background-color 120ms ease, color 120ms ease !important;
 }
 button[class*="_newSession"]:hover {
-  box-shadow: inset 0 0 0 1px var(--q-border-luminous) !important;
-  color: var(--q-brand-hover) !important;
+  background: var(--q-surface-2) !important;
+  color: var(--q-text-1) !important;
 }
 button[class*="_newSession"] [class*="_newSessionContent"] {
   justify-content: flex-start !important;
@@ -578,8 +507,11 @@ button[class*="_newSession"] [class*="_newSessionContent"] {
 button[class*="_newSession"] svg {
   width: 16px !important;
   height: 16px !important;
-  color: currentColor !important;
+  color: var(--q-text-2) !important;
   flex-shrink: 0 !important;
+}
+button[class*="_newSession"]:hover svg {
+  color: var(--q-text-1) !important;
 }
 [data-sidebar-rail="1"] button[class*="_newSession"],
 [class*="_collapsed"] button[class*="_newSession"] {
@@ -589,8 +521,13 @@ button[class*="_newSession"] svg {
   border: 0 !important;
   box-shadow: none !important;
   border-radius: var(--q-r-md) !important;
-  background: var(--q-brand-subtle) !important;
-  color: var(--q-brand) !important;
+  background: transparent !important;
+  color: var(--q-text-2) !important;
+}
+[data-sidebar-rail="1"] button[class*="_newSession"]:hover,
+[class*="_collapsed"] button[class*="_newSession"]:hover {
+  background: var(--q-surface-2) !important;
+  color: var(--q-text-1) !important;
 }
 [data-sidebar-rail="1"] button[class*="_newSession"] [class*="_newSessionContent"],
 [class*="_collapsed"] button[class*="_newSession"] [class*="_newSessionContent"] {
@@ -619,12 +556,12 @@ button[class*="_newSession"] svg {
 }
 [data-nav-pinned-first="1"] {
   position: relative;
-  margin-top: 26px !important;
+  margin-top: 24px !important;
 }
 [data-nav-pinned-first="1"]::before {
   content: '已钉选';
   position: absolute;
-  top: -20px;
+  top: -19px;
   left: 10px;
   font-size: 11.5px;
   line-height: 16px;
@@ -633,10 +570,12 @@ button[class*="_newSession"] svg {
   pointer-events: none;
   user-select: none;
 }
-[data-sidebar-rail="1"] [data-nav-pinned-first="1"] {
+[data-sidebar-rail="1"] [data-nav-pinned-first="1"],
+[class*="_collapsed"] [data-nav-pinned-first="1"] {
   margin-top: 6px !important;
 }
-[data-sidebar-rail="1"] [data-nav-pinned-first="1"]::before {
+[data-sidebar-rail="1"] [data-nav-pinned-first="1"]::before,
+[class*="_collapsed"] [data-nav-pinned-first="1"]::before {
   display: none !important;
 }
 [data-nav-group-container="1"] button {
@@ -647,13 +586,13 @@ button[class*="_newSession"] svg {
   border-radius: var(--q-r-md) !important;
   font-size: 13.5px !important;
   font-weight: 450 !important;
-  color: var(--q-text-2) !important;
+  color: var(--q-text-1) !important;
   transition: background-color 120ms ease, color 120ms ease !important;
 }
 [data-nav-group-container="1"] button svg {
   width: 16px !important;
   height: 16px !important;
-  color: var(--q-text-3) !important;
+  color: var(--q-text-2) !important;
   opacity: 0.9;
   transition: color 120ms ease, opacity 120ms ease;
 }
@@ -662,28 +601,54 @@ button[class*="_newSession"] svg {
   color: var(--q-text-1) !important;
 }
 [data-nav-group-container="1"] button:hover svg {
-  color: var(--q-text-2) !important;
+  color: var(--q-text-1) !important;
   opacity: 1;
 }
 [data-nav-group-container="1"] button[aria-current="page"],
 [data-nav-group-container="1"] button[aria-selected="true"],
 [data-nav-group-container="1"] button[data-active="true"],
-[data-nav-group-container="1"] button[class*="_active"] {
-  background: var(--q-brand-subtle) !important;
-  color: var(--q-brand) !important;
+[data-nav-group-container="1"] button[class*="_active"],
+[data-panel-id="dsh-web-market"][data-toolbox-flyout-open="1"] > button,
+[data-panel-id="dsh-web-market"][data-toolbox-shelf-active="1"] > button {
+  background: var(--q-surface-3) !important;
+  color: var(--q-text-1) !important;
   font-weight: 550 !important;
 }
 [data-nav-group-container="1"] button[aria-current="page"] svg,
 [data-nav-group-container="1"] button[aria-selected="true"] svg,
 [data-nav-group-container="1"] button[data-active="true"] svg,
-[data-nav-group-container="1"] button[class*="_active"] svg {
-  color: var(--q-brand) !important;
+[data-nav-group-container="1"] button[class*="_active"] svg,
+[data-panel-id="dsh-web-market"][data-toolbox-flyout-open="1"] > button svg,
+[data-panel-id="dsh-web-market"][data-toolbox-shelf-active="1"] > button svg {
+  color: var(--q-text-1) !important;
   opacity: 1;
 }
-[data-sidebar-rail="1"] [data-nav-group-container="1"] button {
+[data-panel-id="dsh-web-market"] > button::after {
+  content: '';
+  margin-left: auto;
+  width: 5px;
+  height: 5px;
+  border-right: 1.4px solid var(--q-text-3);
+  border-bottom: 1.4px solid var(--q-text-3);
+  transform: rotate(-45deg);
+  flex-shrink: 0;
+  opacity: 0.72;
+  transition: opacity 120ms ease, border-color 120ms ease;
+}
+[data-panel-id="dsh-web-market"] > button:hover::after,
+[data-panel-id="dsh-web-market"][data-toolbox-flyout-open="1"] > button::after {
+  opacity: 1;
+  border-color: var(--q-text-1);
+}
+[data-sidebar-rail="1"] [data-nav-group-container="1"] button,
+[class*="_collapsed"] [data-nav-group-container="1"] button {
   justify-content: center !important;
   padding: 0 !important;
   gap: 0 !important;
+}
+[data-sidebar-rail="1"] [data-panel-id="dsh-web-market"] > button::after,
+[class*="_collapsed"] [data-panel-id="dsh-web-market"] > button::after {
+  display: none !important;
 }
 
 /* 单一事实源清零开发态角标与宿主备用静态水印（严禁触碰 .widthHandle 与「对话 | 轨迹」栏） */
@@ -705,7 +670,7 @@ nav [class*="_workspaceName"],
   display: none !important;
 }
 
-/* 历史会话区零横线留白呼吸感与紧凑左对齐排版 */
+/* 历史会话区零横线留白呼吸感与清晰嵌套缩进 */
 [data-sidebar-workspace-header] {
   margin-top: 14px !important;
   padding-inline: 10px 6px !important;
@@ -718,6 +683,9 @@ nav [class*="_workspaceName"],
   font-size: 13px !important;
   color: var(--q-text-2) !important;
   transition: background-color 120ms ease, color 120ms ease;
+}
+[data-session-group-mode="employee"] [data-row-key^="session:"] {
+  padding-left: 30px !important;
 }
 [data-row-key^="session:"]:hover:not([aria-selected="true"]) {
   background: var(--q-surface-2) !important;
@@ -732,8 +700,8 @@ nav [class*="_workspaceName"],
   margin-left: 0 !important;
 }
 [data-row-key^="session:"][aria-selected="true"] {
-  background-color: var(--q-brand-subtle) !important;
-  color: var(--q-brand) !important;
+  background-color: var(--q-surface-3) !important;
+  color: var(--q-text-1) !important;
   font-weight: 550 !important;
 }
 /* 未发出首条消息的空白会话不在左侧列表重复展示（上方已有唯一「+ 新会话」按钮） */
@@ -2221,7 +2189,7 @@ function installViewportScrollClamp() {
   window.addEventListener('scroll', clamp, { passive: true, capture: true });
 }
 
-const HOST_CLEANUP_VER = '17';
+const HOST_CLEANUP_VER = '19';
 
 export function ensureHostCleanupStyles() {
   if (typeof document === 'undefined') return;

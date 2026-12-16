@@ -406,7 +406,7 @@
       "foundation": true,
       "capability_domain": "presentation-pptx-authoring",
       "title": "演示文稿（PPT）工作台与制作工具集",
-      "description": "纯离线提供可视化「演示文稿」工作台（左上角「应用 ⌄」直达并支持星标钉选至左侧栏）与 13 个 ppt_* 工具、24 套主题、6 套母版及 20 套场景蓝图，工程直存个人资料库「演示文稿/」并接入 7 天防误删回收站，支持离线导出可编辑 .pptx、高清 PDF/PNG 与 HTML 放映。",
+      "description": "纯离线提供可视化「演示文稿」工作台（左侧「工具箱 ›」右缘浮层直达并支持星标钉选至左侧栏）与 13 个 ppt_* 工具、24 套主题、6 套母版及 20 套场景蓝图，工程直存个人资料库「演示文稿/」并接入 7 天防误删回收站，支持离线导出可编辑 .pptx、高清 PDF/PNG 与 HTML 放映。",
       "surfaces": {
         "ui_slots": [
           "multi:sidebar.panellist#dsh-ppt.workbench",

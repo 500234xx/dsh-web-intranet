@@ -2,7 +2,7 @@
 
 ## Purpose
 
-定义员工日常对话工作台的单一清晰功能动线、全量在线可配唯一默认全能「通用助手」（紧凑下拉切换与新会话点选）、极简 4 项零横线左侧导航与品牌行「应用 ⌄」浮层启动器（支持星标钉选）、账户级个人长期记忆可视化治理、原生定时任务及休眠定时唤醒自动回收闭环、实例启动卡片页、正交去重的精简对话底栏、原生 DSH 语音转文字与「会议纪要」工作台、纯通用办公技能及 `dsh-open` 脚本客户端契约。
+定义员工日常对话工作台的单一清晰功能动线、全量在线可配唯一默认全能「通用助手」（紧凑下拉切换与新会话点选）、极简 4 项零横线中性左侧导航与统一「工具箱 ›」右缘外弹浮层（平铺直达工作台与业务应用、星标钉选及底部「更多…」进完整工具箱）、账户级个人长期记忆可视化治理、原生定时任务及休眠定时唤醒自动回收闭环、实例启动卡片页、正交去重的精简对话底栏、原生 DSH 语音转文字与「会议纪要」工作台、纯通用办公技能及 `dsh-open` 脚本客户端契约。
 
 ## Requirements
 
@@ -21,12 +21,12 @@ The platform SHALL provide 1 default all-in-one general digital employee (`prese
 - **WHEN** a user opens an older conversation referencing a retired built-in preset ID (including `preset-office-ops`, `writing`, `slides`, or `data`)
 - **THEN** the workbench folds the session cleanly into `preset-standard`（「通用助手」）
 
-### Requirement: Minimalist Four-Row Left Sidebar, Brand Apps Popover Launcher, and Star Pinning
-The left sidebar SHALL display 4 clean left-aligned base rows (`新会话`, `资料库`, `定时任务`, `工具箱`) with zero horizontal divider lines, softer iconography, Qingheng active highlight, and compact sessions. A top brand-row `应用 ⌄` pill SHALL open a floating popover grouping `办公工作台` (`演示文稿`, `会议纪要`) and authorized non-revoked `业务应用` for 1-click launch or star-pinning to the sidebar under `已钉选`.
+### Requirement: Minimalist Four-Row Left Sidebar, Unified Toolbox Flyout, and Star Pinning
+The left sidebar SHALL render a clean brand header without extra pills and 4 calm neutral base rows (`新会话`, `资料库`, `定时任务`, `工具箱 ›`) with zero horizontal dividers and properly nested session indentation. Clicking `工具箱 ›` SHALL open a compact flat flyout flush to the sidebar right edge listing all available workbenches and authorized non-revoked apps for 1-click launch or star-pinning under `已钉选`, with a footer `更多…` entry opening the full Toolbox page.
 
-#### Scenario: Launching or star-pinning apps from the brand-row Apps popover
-- **WHEN** an employee opens the workbench and clicks the `应用 ⌄` pill beside the brand title
-- **THEN** the left sidebar shows only 4 base rows (`新会话`, `资料库`, `定时任务`, `工具箱`) with zero divider lines by default, the floating popover lists `办公工作台` (`演示文稿`, `会议纪要`) and authorized `业务应用` (excluding revoked apps), clicking an item opens its workbench directly, and toggling its star icon pins or unpins it beneath `工具箱` under `已钉选` across reloads
+#### Scenario: Launching apps, star-pinning, or opening full Toolbox from the unified Toolbox flyout
+- **WHEN** an employee clicks `工具箱 ›` in the expanded or collapsed left sidebar
+- **THEN** a flat single-line flyout opens outside the sidebar right edge (zero sidebar overlap) listing `演示文稿`, `会议纪要`, and authorized non-revoked business apps without redundant group headers, clicking any app opens it directly, toggling its star icon pins or unpins it beneath `工具箱 ›` under `已钉选` across reloads, and clicking `更多…` opens the full 5-category Toolbox page
 
 ### Requirement: Compact Sidebar Session Folding with Expand-All Toggle
 The left-sidebar session list SHALL show at most 3 sessions by default per employee group in `按员工` mode and at most 3 sessions overall in `按时间` mode (always keeping the currently active session visible if beyond the first 3), and SHALL render a subtle `···` overflow button beneath the 3rd row that expands all remaining sessions in place and toggles back via a `收起` control.
@@ -104,7 +104,7 @@ The composer microphone button SHALL exclusively reuse upstream `@deepseek-ai/ds
 - **THEN** the upstream `<Waveform />` control transcribes via `speech_asr` and inserts text at the active Lexical selection without custom DOM microphone widgets
 
 ### Requirement: Standalone Meeting Minutes Workbench
-The platform SHALL provide a standalone `会议纪要` workbench launched from the brand-row `应用 ⌄` popover (optionally star-pinned under `已钉选`, without a duplicate composer `记录会议` drawer), persisted in `/home/dsh/工作空间/会议纪要/` with 7-day `.trash/`, 30s-chunked recording/upload, `speech_diarize` with `/api/idp/directory` speaker mapping, click-segment audio seek, and universal `.docx` minutes plus `.xlsx` action-item exports.
+The platform SHALL provide a standalone `会议纪要` workbench launched from the unified `工具箱 ›` flyout (optionally star-pinned under `已钉选`, without a duplicate composer `记录会议` drawer), persisted in `/home/dsh/工作空间/会议纪要/` with 7-day `.trash/`, 30s-chunked recording/upload, `speech_diarize` with `/api/idp/directory` speaker mapping, click-segment audio seek, and universal `.docx` minutes plus `.xlsx` action-item exports.
 
 #### Scenario: Recording, mapping speakers, seeking audio, and exporting minutes and action ledger
 - **WHEN** a user records or uploads meeting audio in `会议纪要`, maps speakers to colleagues, clicks a dialogue segment, and clicks export `.docx` or export `.xlsx`

@@ -16,6 +16,7 @@ import { GeneralSection, normalizeThemePreference } from './GeneralSection.jsx';
 import { MemorySection } from './MemorySection.jsx';
 import { OnboardingTour } from './OnboardingTour.jsx';
 import { SettingsRoot, createSettingsShellStore } from './SettingsPanel.jsx';
+import { ToolboxFlyout } from './ToolboxFlyout.jsx';
 import { WorkbenchTopBanners } from './WorkbenchTopBanners.jsx';
 import { ensureHostCleanupStyles } from './hostCleanupCss.js';
 
@@ -784,13 +785,7 @@ export function apply(ctx) {
   );
 
   ctx.slots.inject('sidebar.brand.name', () =>
-    ctx.slots.register(
-      {
-        name: 'sidebar.brand.name',
-        inject: () => ({ slots: ctx.slots, layout: ctx.layout, locale: ctx.locale }),
-      },
-      BrandName,
-    ),
+    ctx.slots.register({ name: 'sidebar.brand.name' }, BrandName),
   );
 
   ctx.slots.inject('settings.launcher', () =>
@@ -815,6 +810,7 @@ export function apply(ctx) {
           sessions={ctx.sessions}
         />
         <OnboardingTour layout={ctx.layout} />
+        <ToolboxFlyout slots={ctx.slots} layout={ctx.layout} locale={ctx.locale} />
         <CommandPalette slots={ctx.slots} layout={ctx.layout} shortcuts={ctx.shortcuts} />
         <FeedbackModalHost sessions={ctx.sessions} />
       </>,

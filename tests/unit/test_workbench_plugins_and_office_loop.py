@@ -1326,8 +1326,9 @@ exit 0
     assert 'data-nav-group="app-shelf"' in nav_bundle
     assert 'data-nav-pinned="0"' in nav_bundle
     assert 'data-nav-pinned-first="1"' in nav_bundle
-    assert "sidebar-apps-launcher-btn" in nav_bundle
-    assert "sidebar-apps-popover" in nav_bundle
+    assert "sidebar-toolbox-flyout" in nav_bundle
+    assert "sidebar-toolbox-more-btn" in nav_bundle
+    assert "sidebar-apps-launcher-btn" not in nav_bundle
     assert "dsh.sidebar.pinnedApps.v1" in nav_bundle
     assert "isWorkbenchPluginId" in hot_apps_src
     assert "resolveBaseSidebarNavRank" in hot_apps_src

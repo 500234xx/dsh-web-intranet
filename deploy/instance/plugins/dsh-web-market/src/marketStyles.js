@@ -1100,8 +1100,8 @@ const MARKET_CSS = `
   cursor: pointer;
 }
 .dsh-emp-group-add:hover {
-  background: var(--q-brand-subtle);
-  color: var(--q-brand);
+  background: var(--q-surface-3);
+  color: var(--q-text-1);
 }
 .dsh-emp-group-more {
   display: flex;
@@ -1121,9 +1121,12 @@ const MARKET_CSS = `
   text-align: left;
   transition: background-color var(--q-dur-1) var(--q-ease), color var(--q-dur-1) var(--q-ease);
 }
+[data-session-group-mode="employee"] .dsh-emp-group-more {
+  padding-left: 30px;
+}
 .dsh-emp-group-more:hover {
   background: var(--q-surface-2);
-  color: var(--q-brand);
+  color: var(--q-text-1);
 }
 .dsh-emp-group-more__dots {
   font-size: 14px;
@@ -1755,7 +1758,7 @@ const MARKET_CSS = `
 }
 `;
 
-const MARKET_CSS_VER = '12';
+const MARKET_CSS_VER = '14';
 
 export function ensureMarketStyles() {
   if (typeof document === 'undefined') return;
