@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 import gzip
 import hashlib
 import io
+import ipaddress
 import json
 import logging
 import mimetypes
@@ -21,6 +22,7 @@ import urllib.parse
 import zipfile
 
 import httpx
+import yaml
 from fastapi import Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from sqlalchemy import inspect as sa_inspect, text
@@ -47,6 +49,12 @@ from app.market_index import (
     build_market_index,
     load_workbench_plugins_from_manifest,
     retired_builtin_ids,
+)
+from app.mcp_probe import (
+    MCP_PROTOCOL_VERSION,
+    parse_mcp_servers_json,
+    probe_mcp_http,
+    probe_mcp_stdio,
 )
 from app.preflight import extract_native_presets_from_entries, run_preflight_check
 from app.security import verify_same_origin_write
@@ -79,7 +87,7 @@ KINDS = ("plugin", "preset", "skill", "mcp")
 VISIBILITY_MODES = ("public", "assigned")
 VALID_GRANT_MODES = ("replace", "add", "remove")
 _LEGACY_VISIBILITY_ALIASES = {"all": "public", "public": "public", "assigned": "assigned", "orgs": "assigned", "users": "assigned"}
-WORKSHOP_CATEGORIES = ("preset", "skill", "mcp")
+WORKSHOP_CATEGORIES = ("app", "preset", "skill", "mcp", "plugin")
 
 
 def normalize_visibility_mode(raw_mode: str | None) -> str:
@@ -158,7 +166,11 @@ def record_usage_daily(
 _TGZ_MAX = 50 * 1024 * 1024
 _WORKSHOP_ZIP_MAX = 8 * 1024 * 1024
 _PKG_NAME_RE = re.compile(r"^(@[a-z0-9-][a-z0-9._~-]*/)?[a-z0-9][a-z0-9._~/-]{0,200}$")
-_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,48}$")
+_SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$")
+_SKILL_NAME_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+_SKILL_MAX_FILES = 60
+_SKILL_DESC_MAX = 1024
+_SKILL_COMPAT_MAX = 500
 
 
 def _mcp_urls(spec, found=None) -> list[str]:
@@ -229,27 +241,39 @@ def org_subtree_usernames(engine, root_org_id: str, *, include_disabled: bool = 
 
 
 def sanitize_skill_name(raw_id: str) -> str:
-    """生成符合 YAML 1.2 与 DSH 技能引擎规范的无作用域小写标识符（绝不以 @ 开头或含 /）。"""
+    """生成严格符合 agentskills.io 规范的 kebab-case 小写技能标识（1~64 字符，^[a-z0-9]+(-[a-z0-9]+)*$）。"""
     no_scope = re.sub(r"^@[^/]+/", "", str(raw_id or "").strip())
-    cleaned = re.sub(r"[^a-zA-Z0-9._-]+", "-", no_scope).strip("-._").lower()
-    return cleaned[:64] or "custom-skill"
+    cleaned = re.sub(r"[^a-z0-9]+", "-", no_scope.lower())
+    cleaned = re.sub(r"-+", "-", cleaned).strip("-")[:64].strip("-")
+    return cleaned or "custom-skill"
+
+
+def parse_skill_frontmatter(skill_md: str) -> tuple[dict, str]:
+    """用 PyYAML 无损解析 SKILL.md 的 YAML frontmatter 与正文（保留 license/compatibility/metadata/allowed-tools 及多行 description）。"""
+    text_md = str(skill_md or "")
+    stripped = text_md.lstrip("\ufeff")
+    m = re.match(r"^[ \t]*---[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*---[ \t]*(?:\r?\n|$)", stripped)
+    if not m:
+        return {}, stripped.strip()
+    raw_yaml = m.group(1)
+    body = stripped[m.end() :].lstrip("\r\n")
+    try:
+        parsed = yaml.safe_load(raw_yaml)
+    except Exception:
+        parsed = None
+    if not isinstance(parsed, dict):
+        return {}, body
+    return dict(parsed), body
 
 
 def extract_skill_name(skill_md: str, fallback: str = "") -> str:
-    """从 SKILL.md 的 YAML frontmatter (name/title) 或一级标题提取展示名称。"""
-    text_md = str(skill_md or "").strip()
-    if text_md.startswith("---"):
-        end_idx = text_md.find("\n---", 3)
-        if end_idx > 0:
-            fm = text_md[3:end_idx]
-            for pat in (r"(?m)^title\s*:\s*(.+)$", r"(?m)^name\s*:\s*(.+)$"):
-                m = re.search(pat, fm)
-                if m:
-                    val = m.group(1).strip().strip("\"'")
-                    if val:
-                        return val[:120]
-            text_md = text_md[end_idx + 4 :].strip()
-    for ln in text_md.splitlines():
+    """从 SKILL.md 的 YAML frontmatter (title/name) 或一级标题提取展示名称。"""
+    fm, body = parse_skill_frontmatter(skill_md)
+    for key in ("title", "name"):
+        val = fm.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()[:120]
+    for ln in body.splitlines():
         s = ln.strip()
         if s.startswith("#"):
             heading = re.sub(r"^#+\s*", "", s).strip()
@@ -259,19 +283,14 @@ def extract_skill_name(skill_md: str, fallback: str = "") -> str:
 
 
 def extract_skill_summary(skill_md: str, fallback: str = "") -> str:
-    """当未手动填写技能简介时，自动从 SKILL.md 的 description 字段或首段正文提取干净摘要。"""
-    text_md = str(skill_md or "").strip()
-    if text_md.startswith("---"):
-        end_idx = text_md.find("\n---", 3)
-        if end_idx > 0:
-            fm = text_md[3:end_idx]
-            m = re.search(r"(?m)^description\s*:\s*(.+)$", fm)
-            if m:
-                val = m.group(1).strip().strip("\"'")
-                if val:
-                    return val[:200]
-            text_md = text_md[end_idx + 4 :].strip()
-    for ln in text_md.splitlines():
+    """从 SKILL.md 的 YAML description（完整支持多行与最高 1024 字符）或首段正文提取干净摘要。"""
+    fm, body = parse_skill_frontmatter(skill_md)
+    raw_desc = fm.get("description")
+    if isinstance(raw_desc, str) and raw_desc.strip():
+        collapsed = re.sub(r"\s+", " ", raw_desc).strip()
+        if collapsed:
+            return collapsed[:_SKILL_DESC_MAX]
+    for ln in body.splitlines():
         s = ln.strip()
         if not s or s.startswith("#") or s.startswith("```") or s.startswith(">") or s.startswith("|"):
             continue
@@ -279,23 +298,94 @@ def extract_skill_summary(skill_md: str, fallback: str = "") -> str:
         s = re.sub(r"`([^`]+)`", r"\1", s)
         s = re.sub(r"\*\*([^*]+)\*\*", r"\1", s).strip()
         if len(s) >= 4:
-            return s[:200]
-    return str(fallback or "").strip()[:200]
+            return s[:_SKILL_DESC_MAX]
+    return str(fallback or "").strip()[:_SKILL_DESC_MAX]
 
 
-def sanitize_skill_frontmatter(skill_md: str, item_id: str, description: str = "") -> str:
-    """确保 SKILL.md 顶部的 YAML frontmatter 语法严格合法，修复非法未加引号 @ 作用域头。"""
+def sanitize_skill_frontmatter(
+    skill_md: str,
+    item_id: str,
+    description: str = "",
+    *,
+    extra_meta: dict | None = None,
+    force_name: bool = True,
+) -> str:
+    """基于 PyYAML 规范化 SKILL.md YAML frontmatter，100% 保留 agentskills.io 全部标准扩展字段（绝不破坏性剥离）。"""
     trimmed = str(skill_md or "").strip()
-    if not trimmed:
-        return ""
     safe_name = sanitize_skill_name(item_id)
-    safe_desc = (description or extract_skill_summary(trimmed, safe_name) or safe_name).replace("\r", " ").replace("\n", " ").strip()
-    if trimmed.startswith("---"):
-        end_idx = trimmed.find("\n---", 3)
-        if end_idx > 0:
-            body = trimmed[end_idx + 4 :].lstrip("\r\n")
-            return f"---\nname: {safe_name}\ndescription: {json.dumps(safe_desc, ensure_ascii=False)}\n---\n\n{body}\n"
-    return f"---\nname: {safe_name}\ndescription: {json.dumps(safe_desc, ensure_ascii=False)}\n---\n\n{trimmed}\n"
+    fm, body = parse_skill_frontmatter(trimmed)
+    existing_desc = str(fm.get("description") or "").strip() if isinstance(fm.get("description"), str) else ""
+    explicit_desc = str(description or "").strip()
+    safe_desc = (
+        explicit_desc
+        or existing_desc
+        or extract_skill_summary(trimmed, safe_name)
+        or safe_name
+    )[:_SKILL_DESC_MAX]
+
+    existing_name = str(fm.get("name") or "").strip().lower()
+    final_name = safe_name if (force_name or not _SKILL_NAME_RE.match(existing_name)) else existing_name
+
+    merged = dict(fm)
+    merged["name"] = final_name
+    merged["description"] = safe_desc
+
+    if isinstance(extra_meta, dict):
+        if "license" in extra_meta:
+            lic = str(extra_meta.get("license") or "").strip()[:200]
+            if lic:
+                merged["license"] = lic
+            else:
+                merged.pop("license", None)
+        if "compatibility" in extra_meta:
+            compat = str(extra_meta.get("compatibility") or "").strip()[:_SKILL_COMPAT_MAX]
+            if compat:
+                merged["compatibility"] = compat
+            else:
+                merged.pop("compatibility", None)
+        if "allowed-tools" in extra_meta or "allowed_tools" in extra_meta:
+            at_val = extra_meta.get("allowed-tools") if "allowed-tools" in extra_meta else extra_meta.get("allowed_tools")
+            if isinstance(at_val, list):
+                at_str = " ".join(str(x).strip() for x in at_val if str(x or "").strip())
+            else:
+                at_str = str(at_val or "").strip()
+            if at_str:
+                merged["allowed-tools"] = at_str[:500]
+            else:
+                merged.pop("allowed-tools", None)
+        if "metadata" in extra_meta:
+            md_val = extra_meta.get("metadata")
+            if isinstance(md_val, dict):
+                clean_md = {
+                    str(k).strip()[:80]: str(v).strip()[:400]
+                    for k, v in md_val.items()
+                    if str(k or "").strip()
+                }
+                if clean_md:
+                    merged["metadata"] = clean_md
+                else:
+                    merged.pop("metadata", None)
+            elif md_val is None:
+                merged.pop("metadata", None)
+
+    ordered: dict = {}
+    for k in ("name", "description", "license", "compatibility", "allowed-tools", "metadata"):
+        if k in merged and merged[k] not in (None, ""):
+            ordered[k] = merged[k]
+    for k, v in merged.items():
+        if k not in ordered and v not in (None, ""):
+            ordered[k] = v
+
+    yaml_text = yaml.safe_dump(
+        ordered,
+        allow_unicode=True,
+        sort_keys=False,
+        default_flow_style=False,
+        width=120,
+    ).strip()
+    if body:
+        return f"---\n{yaml_text}\n---\n\n{body.rstrip()}\n"
+    return f"---\n{yaml_text}\n---\n"
 
 
 BUILTIN_WORKBENCH_PLUGINS = load_workbench_plugins_from_manifest()
@@ -319,6 +409,12 @@ _DANGEROUS_STDIO_ENV_KEYS: frozenset[str] = frozenset(
         "PYTHONSTARTUP",
         "BASH_ENV",
         "ENV",
+        "JUPYTERHUB_API_TOKEN",
+        "DSH_PLATFORM_API_TOKEN",
+        "DSH_SERVICE_TOKEN",
+        "DSH_PLATFORM_SECRET",
+        "LITELLM_MASTER_KEY",
+        "DATABASE_URL",
     }
 )
 
@@ -1205,7 +1301,12 @@ class CatalogStore:
         next_feat = bool(featured) if featured is not None else cur["featured"]
         next_ptc = bool(ptc_enabled) if ptc_enabled is not None else cur["ptc_enabled"]
         next_spec = dict(cur.get("spec") or {})
-        if cur["category"] == "preset" and ptc_enabled is not None:
+        is_native_preset = cur["category"] == "preset" and (
+            cur.get("source") == "app_bundle" or bool(next_spec.get("nativePreset"))
+        )
+        if is_native_preset:
+            next_ptc = cur["ptc_enabled"]
+        elif cur["category"] == "preset" and ptc_enabled is not None:
             next_spec["ptc_enabled"] = next_ptc
         if required_services is not None:
             next_spec["required_services"] = _normalize_required_services(required_services)
@@ -1265,11 +1366,7 @@ class CatalogStore:
         row: dict,
         username: str,
         user_grants: set[str] | None = None,
-        *,
-        is_admin: bool = False,
     ) -> bool:
-        if is_admin:
-            return True
         mode = row.get("visibility_mode") or "public"
         if mode in ("public", "all"):
             return True
@@ -1286,9 +1383,8 @@ class CatalogStore:
         uname = str(username or "").strip()
         if not uname:
             return False
-        is_adm = PlatformAccessStore(self.engine)._is_admin(uname)
-        grants = self.list_user_grants(uname) if not is_adm else set()
-        return self.is_authorized(row, uname, grants, is_admin=is_adm)
+        grants = self.list_user_grants(uname)
+        return self.is_authorized(row, uname, grants)
 
     def user_prefs(self, username: str) -> dict[str, str]:
         if not username:
@@ -1367,15 +1463,14 @@ class CatalogStore:
         self, username: str, *, include_apps: bool = False
     ) -> list[dict]:
         uname = str(username or "").strip()
-        is_adm = PlatformAccessStore(self.engine)._is_admin(uname)
-        grants = self.list_user_grants(uname) if (uname and not is_adm) else set()
+        grants = self.list_user_grants(uname) if uname else set()
         prefs = self.user_prefs(uname)
         out = []
         for row in self.list_all():
             if row["category"] == "app":
                 if not include_apps or not row["default_enabled"]:
                     continue
-            if not self.is_authorized(row, uname, grants, is_admin=is_adm):
+            if not self.is_authorized(row, uname, grants):
                 continue
             pref = prefs.get(row["item"])
             if row["category"] == "app" or row["item"] in CORE_FOUNDATION_CATALOG_IDS:
@@ -1467,7 +1562,17 @@ class CatalogStore:
                 )
 
         ws_all = self.list_workshop_items(username=username)
-        workshop_active = [w for w in ws_all if w["status"] == "active"]
+        workshop_active = []
+        for w in ws_all:
+            if w["status"] != "active":
+                continue
+            if w.get("category") in ("app", "plugin") and isinstance(w.get("spec"), dict):
+                w_sp = dict(w["spec"])
+                if not w_sp.get("has_service") and w_sp.get("tarball_rel"):
+                    w_sp["tarball_url"] = f"/api/instance/workshop-bundles/{w['id']}/tarball"
+                workshop_active.append({**w, "spec": w_sp})
+            else:
+                workshop_active.append(w)
         banned_slugs = [w["slug"] for w in ws_all if w["status"] == "banned"]
         reset_nonce = self.get_user_profile_reset_nonce(username)
         return {
@@ -1533,7 +1638,7 @@ class CatalogStore:
             cur = self.get_workshop_item(int(item_id))
             if cur and cur["username"] == username and cur["category"] == category:
                 return cur["slug"]
-        prefix = {"preset": "emp", "skill": "sk", "mcp": "conn"}.get(category, "ws")
+        prefix = {"preset": "emp", "skill": "sk", "mcp": "conn", "app": "app", "plugin": "plg"}.get(category, "ws")
         ascii_stem = re.sub(r"[^a-z0-9]+", "-", str(title or "").lower()).strip("-")[:24]
         base = f"{prefix}-{ascii_stem}" if len(ascii_stem) >= 2 else f"{prefix}-{secrets.token_hex(3)}"
         base = re.sub(r"-+", "-", base).strip("-")[:40]
@@ -1554,7 +1659,7 @@ class CatalogStore:
         item_id: int | None = None,
     ) -> dict:
         if category not in WORKSHOP_CATEGORIES:
-            raise ValueError("我的工坊仅支持个人技能（skill）、远程连接器（mcp）与数字员工（preset）")
+            raise ValueError("工坊仅支持业务应用（app）、数字员工（preset）、技能（skill）、MCP 连接器（mcp）与工作台插件（plugin）")
         clean_title = str(title or "").strip()[:120]
         if not clean_title:
             raise ValueError("名称不能为空")
@@ -1581,7 +1686,7 @@ class CatalogStore:
                     "cat": category,
                     "slug": clean_slug,
                     "title": clean_title,
-                    "desc": str(description or "").strip()[:600],
+                    "desc": str(description or "").strip()[:_SKILL_DESC_MAX],
                     "spec": payload,
                     "at": now,
                 },
@@ -2013,6 +2118,8 @@ def _mask_catalog_item_for_browser(row: dict) -> dict:
             mcp_copy = dict(sp_copy["mcp"])
             if isinstance(mcp_copy.get("headers"), dict):
                 mcp_copy["headers"] = _mask_catalog_mcp_headers(mcp_copy["headers"])
+            if isinstance(mcp_copy.get("upstream_headers"), dict):
+                mcp_copy["upstream_headers"] = _mask_catalog_mcp_headers(mcp_copy["upstream_headers"])
             if isinstance(mcp_copy.get("env"), dict):
                 mcp_copy["env"] = {
                     str(ek): ("******" if (str(ev or "") and _is_secret_env_key(str(ek))) else str(ev or ""))
@@ -2037,6 +2144,12 @@ def _mask_workshop_item_for_browser(it: dict) -> dict:
             spec_copy["headers"] = _mask_mcp_headers(spec_copy["headers"], "******")
         if isinstance(spec_copy.get("upstream_headers"), dict):
             spec_copy["upstream_headers"] = _mask_mcp_headers(spec_copy["upstream_headers"], "******")
+        if isinstance(spec_copy.get("env"), dict):
+            spec_copy["env"] = {
+                str(ek): ("******" if (str(ev or "") and _is_secret_env_key(str(ek))) else str(ev or ""))
+                for ek, ev in spec_copy["env"].items()
+                if str(ek or "").strip()
+            }
         out["spec"] = spec_copy
     return out
 
@@ -2049,6 +2162,12 @@ def _mask_pub_req_for_browser(r: dict) -> dict:
             p_copy["headers"] = _mask_mcp_headers(p_copy["headers"], "******")
         if isinstance(p_copy.get("upstream_headers"), dict):
             p_copy["upstream_headers"] = _mask_mcp_headers(p_copy["upstream_headers"], "******")
+        if isinstance(p_copy.get("env"), dict):
+            p_copy["env"] = {
+                str(ek): ("******" if (str(ev or "") and _is_secret_env_key(str(ek))) else str(ev or ""))
+                for ek, ev in p_copy["env"].items()
+                if str(ek or "").strip()
+            }
         out["payload"] = p_copy
     return out
 
@@ -2629,27 +2748,40 @@ def unpublish_from_registry(pkg_name: str, registry_url: str, *, version: str = 
 def _normalize_inline_skill_files(raw_files) -> list[dict]:
     if not isinstance(raw_files, list):
         return []
+    if len(raw_files) > _SKILL_MAX_FILES:
+        raise ValueError(f"技能附属文件数量超过上限（最多 {_SKILL_MAX_FILES} 个，当前 {len(raw_files)} 个）")
     cleaned: list[dict] = []
+    seen_paths: set[str] = set()
     total_bytes = 0
-    for item in raw_files[:40]:
+    for item in raw_files:
         if not isinstance(item, dict):
             continue
         rel = str(item.get("path") or "").strip().replace("\\", "/").lstrip("/")
+        segs = rel.split("/") if rel else []
         if (
             not rel
+            or rel.endswith("/")
             or "\x00" in rel
-            or ":" in rel.split("/")[0]
-            or ".." in rel.split("/")
+            or ":" in segs[0]
+            or any(s in ("", ".", "..") for s in segs)
             or rel.lower() in ("skill.md", "package.json")
         ):
             raise ValueError(f"脚本或资源文件路径非法: {item.get('path')}")
-        b64 = str(item.get("content_b64") or "").strip()
-        try:
-            raw = base64.b64decode(b64) if b64 else b""
-        except Exception as exc:
-            raise ValueError(f"脚本或资源文件编码非法: {rel}") from exc
+        if rel in seen_paths:
+            raise ValueError(f"技能附属文件路径重复: {rel}")
+        seen_paths.add(rel)
+        if "content_b64" in item and item.get("content_b64") is not None:
+            b64 = str(item.get("content_b64") or "").strip()
+            try:
+                raw = base64.b64decode(b64) if b64 else b""
+            except Exception as exc:
+                raise ValueError(f"脚本或资源文件编码非法: {rel}") from exc
+        elif "content" in item and item.get("content") is not None:
+            raw = str(item.get("content") or "").encode("utf-8")
+        else:
+            raw = b""
         if len(raw) > _ZIP_SINGLE_FILE_MAX:
-            raise ValueError(f"单文件体积超限: {rel}")
+            raise ValueError(f"单文件体积超限（最大 2MB）: {rel}")
         total_bytes += len(raw)
         if total_bytes > _ZIP_UNCOMPRESSED_MAX:
             raise ValueError("技能附属文件总大小不能超过 12MB")
@@ -2658,7 +2790,7 @@ def _normalize_inline_skill_files(raw_files) -> list[dict]:
 
 
 def parse_uploaded_skill_archive(raw_bytes: bytes, filename: str = "") -> tuple[str, list[dict]]:
-    """解析三态技能文件（兼容纯规范 .md、含 references/templates/assets/scripts 的 .zip 或标准 .tgz/.tar.gz）。"""
+    """解析严格符合 agentskills.io 标准的技能文件（仅接受单文件 .md 或含 SKILL.md 与 scripts/references/assets 的 .zip，拒绝 .tgz）。"""
     if not raw_bytes:
         raise ValueError("技能文件内容为空")
     if len(raw_bytes) > _WORKSHOP_ZIP_MAX:
@@ -2666,57 +2798,9 @@ def parse_uploaded_skill_archive(raw_bytes: bytes, filename: str = "") -> tuple[
 
     fname = str(filename or "").lower()
     if fname.endswith((".tgz", ".tar.gz")) or raw_bytes[:2] == b"\x1f\x8b":
-        try:
-            tf = tarfile.open(fileobj=io.BytesIO(raw_bytes), mode="r:gz")
-        except Exception as exc:
-            raise ValueError("TGZ 压缩包损坏或格式非法") from exc
-        skill_md = ""
-        files: list[dict] = []
-        members = tf.getmembers()
-        if len(members) > 80:
-            raise ValueError("技能压缩包内文件数量超过上限（最多 80 个条目）")
-        valid_tar_entries: list[tuple[str, tarfile.TarInfo]] = []
-        for m in members:
-            norm_name = m.name.replace("\\", "/").lstrip("./")
-            if "\x00" in norm_name or norm_name.startswith("/"):
-                raise ValueError(f"压缩包内存在非法绝对路径: {m.name}")
-            parts = [p for p in norm_name.split("/") if p]
-            if ".." in parts or (parts and ":" in parts[0]):
-                raise ValueError(f"压缩包内存在非法越界路径: {m.name}")
-            if m.issym() or m.islnk() or m.isdev() or m.isfifo():
-                raise ValueError(f"压缩包内禁止包含符号链接或特殊设备文件: {m.name}")
-            if not m.isfile() or norm_name.startswith("__MACOSX"):
-                continue
-            valid_tar_entries.append((norm_name, m))
-
-        t_names = [n for n, _ in valid_tar_entries]
-        common_prefix = ""
-        top_dirs = {n.split("/", 1)[0] for n in t_names if "/" in n}
-        if len(top_dirs) == 1 and all("/" in n for n in t_names):
-            common_prefix = next(iter(top_dirs)) + "/"
-
-        total_uncompressed = 0
-        for norm_name, m in valid_tar_entries[:40]:
-            rel = norm_name[len(common_prefix):] if common_prefix and norm_name.startswith(common_prefix) else norm_name
-            rel = rel.strip().lstrip("/")
-            if not rel or ".." in rel.split("/"):
-                raise ValueError(f"压缩包内存在非法路径: {m.name}")
-            if m.size > _ZIP_SINGLE_FILE_MAX:
-                raise ValueError(f"单文件体积超限: {rel}")
-            fp = tf.extractfile(m)
-            data = fp.read(_ZIP_SINGLE_FILE_MAX + 1) if fp is not None else b""
-            if len(data) > _ZIP_SINGLE_FILE_MAX:
-                raise ValueError(f"单文件解压体积超限（防压缩炸弹）: {rel}")
-            total_uncompressed += len(data)
-            if total_uncompressed > _ZIP_UNCOMPRESSED_MAX:
-                raise ValueError("技能压缩包解压后总体积超过 12MB 安全上限")
-            if rel.lower() == "skill.md":
-                skill_md = data.decode("utf-8", errors="replace")
-            elif rel.lower() not in ("package.json", "cordis.patch.yml"):
-                files.append({"path": rel, "content_b64": base64.b64encode(data).decode("ascii")})
-        if not skill_md.strip():
-            raise ValueError("TGZ 技能包内必须包含 SKILL.md 说明文件")
-        return skill_md, files
+        raise ValueError(
+            "技能仅支持 agentskills.io 标准的单文件 .md 或 .zip 压缩包；.tgz 为 DSH 业务应用/工作台插件包，请前往「业务应用」或「工作台插件」上传"
+        )
 
     if fname.endswith(".zip") or raw_bytes[:4] == b"PK\x03\x04":
         try:
@@ -2726,8 +2810,6 @@ def parse_uploaded_skill_archive(raw_bytes: bytes, filename: str = "") -> tuple[
         skill_md = ""
         files = []
         all_infos = zf.infolist()
-        if len(all_infos) > 60:
-            raise ValueError("技能压缩包内文件数量超过上限（最多 60 个条目）")
         valid_entries: list[tuple[str, zipfile.ZipInfo]] = []
         for info in all_infos:
             norm_name = info.filename.replace("\\", "/")
@@ -2740,9 +2822,14 @@ def parse_uploaded_skill_archive(raw_bytes: bytes, filename: str = "") -> tuple[
             unix_ftype = (info.external_attr >> 16) & 0o170000
             if unix_ftype == 0o120000 or unix_ftype in (0o020000, 0o060000, 0o010000):
                 raise ValueError(f"压缩包内禁止包含符号链接或特殊设备文件: {info.filename}")
-            if norm_name.endswith("/") or norm_name.startswith("__MACOSX"):
+            if norm_name.endswith("/") or norm_name.startswith("__MACOSX") or "/__MACOSX/" in norm_name:
                 continue
             valid_entries.append((norm_name, info))
+
+        if len(valid_entries) > _SKILL_MAX_FILES + 1:
+            raise ValueError(
+                f"技能压缩包内文件数量超过上限（最多 {_SKILL_MAX_FILES} 个附属文件 + SKILL.md，当前共 {len(valid_entries)} 个文件）"
+            )
 
         names = [n for n, _ in valid_entries]
         # 剥离可能存在的单层顶层目录
@@ -2753,13 +2840,19 @@ def parse_uploaded_skill_archive(raw_bytes: bytes, filename: str = "") -> tuple[
             common_prefix = only
 
         total_uncompressed = 0
-        for norm_name, info in valid_entries[:40]:
+        seen_rel_paths: set[str] = set()
+        for norm_name, info in valid_entries:
             rel = norm_name[len(common_prefix):] if common_prefix and norm_name.startswith(common_prefix) else norm_name
             rel = rel.strip().lstrip("/")
-            if not rel or ".." in rel.split("/"):
+            rel_segs = rel.split("/") if rel else []
+            if not rel or rel.endswith("/") or any(s in ("", ".", "..") for s in rel_segs):
                 raise ValueError(f"压缩包内存在非法路径: {info.filename}")
+            rel_key = rel.lower() if rel.lower() == "skill.md" else rel
+            if rel_key in seen_rel_paths:
+                raise ValueError(f"压缩包内存在重复文件路径: {rel}")
+            seen_rel_paths.add(rel_key)
             if info.file_size > _ZIP_SINGLE_FILE_MAX:
-                raise ValueError(f"单文件体积超限: {rel}")
+                raise ValueError(f"单文件体积超限（最大 2MB）: {rel}")
             with zf.open(info, "r") as fp:
                 data = fp.read(_ZIP_SINGLE_FILE_MAX + 1)
             if len(data) > _ZIP_SINGLE_FILE_MAX:
@@ -2775,7 +2868,10 @@ def parse_uploaded_skill_archive(raw_bytes: bytes, filename: str = "") -> tuple[
             raise ValueError("ZIP 技能包根目录必须包含 SKILL.md 说明文件")
         return skill_md, files
 
-    text_md = raw_bytes.decode("utf-8")
+    try:
+        text_md = raw_bytes.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError("技能文件必须是 UTF-8 编码的 .md 或标准 .zip 压缩包") from exc
     if not text_md.strip():
         raise ValueError("SKILL.md 内容不能为空")
     return text_md, []
@@ -2815,46 +2911,63 @@ def _merge_mcp_headers(raw_headers, prev_headers: dict | None = None) -> dict[st
     return clean
 
 
-def _validate_mcp_connector_url(url: str, egress, service_hosts: set[str]) -> tuple[bool, int, str]:
-    """统一校验远程连接器 URL：拦截核心基础设施反控/SSRF，并复核平台联网出站白名单策略。"""
+_RESERVED_SYSTEM_PLUGIN_NAMES: frozenset[str] = frozenset(
+    {
+        "@deepseek-ai/dsh-base",
+        "@deepseek-ai/dsh-web-app",
+        "dsh-web-nav",
+        "dsh-web-library",
+        "dsh-web-market",
+        "dsh-web-browser-sidebar",
+        "dsh-web-entry-menu",
+        "dsh-web-default-model",
+    }
+)
+
+
+def _strip_internal_identity_headers(headers: dict | None) -> dict[str, str]:
+    """剥离所有内部身份透传头（X-DSH-*），防止经由用户自定义连接器伪造身份。"""
+    if not isinstance(headers, dict):
+        return {}
+    out: dict[str, str] = {}
+    for k, v in headers.items():
+        sk = str(k or "").strip()
+        if not sk or sk.lower().startswith("x-dsh-"):
+            continue
+        if v is None or str(v) == "":
+            continue
+        out[sk] = str(v)
+    return out
+
+
+def _validate_mcp_connector_url(url: str, egress, service_hosts: set[str] | None = None) -> tuple[bool, int, str]:
+    """统一校验远程连接器 URL：拦截核心基础设施/托管应用容器反控、IPv4 映射回环与 SSRF，并复核平台联网出站白名单策略。"""
     clean_url = str(url or "").strip()
     parsed = urllib.parse.urlparse(clean_url)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         return False, 400, "请填写合法的 http:// 或 https:// 远程连接地址"
-    host = parsed.hostname.lower()
-    if host in _FORBIDDEN_MCP_INFRA_HOSTS:
-        return False, 403, f"安全策略禁止将平台内部核心组件（{host}）登记为连接器目标"
-    allowed, reason = egress.is_url_allowed(clean_url, service_hosts)
+    host = parsed.hostname.strip().lower().rstrip(".")
+    if (
+        not host
+        or host in _FORBIDDEN_MCP_INFRA_HOSTS
+        or host == "localhost"
+        or host.endswith(".localhost")
+        or re.match(r"^dsh-(?:web|app)-", host)
+    ):
+        return False, 403, f"安全策略禁止将平台内部核心组件或托管应用容器（{host}）登记为连接器目标"
+    try:
+        ip_obj = ipaddress.ip_address(host)
+        if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
+            ip_obj = ip_obj.ipv4_mapped
+        if ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_multicast or ip_obj.is_unspecified:
+            return False, 403, f"安全策略禁止指向本地回环、未指定或元数据地址（{host}）"
+    except ValueError:
+        pass
+    allowed, reason = egress.is_url_allowed(clean_url, set())
     if not allowed:
         msg = str(reason or "")
         return False, 403, msg if "白名单" in msg else f"未列入出站允许白名单：{msg}"
     return True, 200, "ok"
-
-
-def _parse_mcp_rpc_body(resp: httpx.Response) -> dict | None:
-    """兼容解析 Streamable-HTTP MCP 返回的 application/json 或 text/event-stream (SSE) JSON-RPC 报文。"""
-    ctype = (resp.headers.get("content-type") or "").lower()
-    text_body = resp.text or ""
-    if "event-stream" in ctype or text_body.lstrip().startswith(("event:", "data:")):
-        last_obj = None
-        for line in text_body.splitlines():
-            s = line.strip()
-            if s.startswith("data:"):
-                raw_json = s[5:].strip()
-                if not raw_json or raw_json == "[DONE]":
-                    continue
-                try:
-                    parsed = json.loads(raw_json)
-                    if isinstance(parsed, dict):
-                        last_obj = parsed
-                except Exception:
-                    continue
-        return last_obj
-    try:
-        parsed = resp.json()
-        return parsed if isinstance(parsed, dict) else None
-    except Exception:
-        return None
 
 
 def register_catalog_routes(
@@ -2900,14 +3013,6 @@ def register_catalog_routes(
     def _registry() -> str:
         return os.environ.get("DSH_NPM_REGISTRY", "http://verdaccio:4873").rstrip("/")
 
-    def _service_hosts() -> set[str]:
-        out = set()
-        for s in services.list():
-            h = urllib.parse.urlparse(s.get("url") or "").hostname
-            if h:
-                out.add(h.lower())
-        return out
-
     # ---- 实例启动履约入口 ----
     def instance_market(request: Request):
         name, source = identify(request)
@@ -2915,7 +3020,7 @@ def register_catalog_routes(
             return _err(403, "instance token required")
         return catalog.list_instance_fulfillment(name)
 
-    # ---- 员工端：能力目录（业务应用 / 数字员工 / 办公技能 / 服务连接器 / 工作台插件） ----
+    # ---- 员工端：能力目录（业务应用 / 数字员工 / 技能 / MCP 连接器 / 工作台插件） ----
     def user_catalog(request: Request):
         name, source = identify(request)
         if not name or source not in ("browser", "instance"):
@@ -3007,9 +3112,11 @@ def register_catalog_routes(
             if body.get("archive_b64"):
                 try:
                     raw = base64.b64decode(body["archive_b64"])
-                    parsed_md, files = parse_uploaded_skill_archive(raw, str(body.get("filename") or ""))
+                    up_fname = str(body.get("filename") or "")
+                    parsed_md, files = parse_uploaded_skill_archive(raw, up_fname)
+                    is_zip_arc = up_fname.lower().endswith(".zip") or raw[:4] == b"PK\x03\x04"
                     override_md = str((body or {}).get("skill_md") or "").strip()
-                    skill_md = override_md or parsed_md
+                    skill_md = parsed_md if is_zip_arc else (override_md or parsed_md)
                 except ValueError as exc:
                     return _err(400, str(exc))
             else:
@@ -3044,14 +3151,38 @@ def register_catalog_routes(
                 skill_md, files = parse_uploaded_skill_archive(raw, fname)
             except ValueError as exc:
                 return _err(400, str(exc))
+        frontmatter_meta = body.get("frontmatter_meta") if ("application/json" in ctype and isinstance(body, dict) and isinstance(body.get("frontmatter_meta"), dict)) else None
+        fm_parsed, _ = parse_skill_frontmatter(skill_md)
+        if not title:
+            title = extract_skill_name(skill_md, slug or "自定义技能")
         if not desc:
             desc = extract_skill_summary(skill_md, title)
-        skill_md = sanitize_skill_frontmatter(skill_md, slug or title or "skill", desc or title)
+        slug_candidate = slug
+        if not slug_candidate and not item_id:
+            fm_name = str(fm_parsed.get("name") or "").strip().lower()
+            if _SKILL_NAME_RE.match(fm_name) and len(fm_name) <= 64 and not catalog.get_workshop_by_slug(name, "skill", fm_name):
+                slug_candidate = fm_name
+        elif slug_candidate:
+            slug_candidate = sanitize_skill_name(slug_candidate)
         try:
+            resolved_slug = catalog.resolve_or_generate_slug(
+                name,
+                "skill",
+                slug=slug_candidate,
+                title=title,
+                item_id=item_id,
+            )
+            resolved_slug = sanitize_skill_name(resolved_slug)
+            skill_md = sanitize_skill_frontmatter(
+                skill_md,
+                resolved_slug,
+                desc or title,
+                extra_meta=frontmatter_meta,
+            )
             saved = catalog.save_workshop_item(
                 name,
                 category="skill",
-                slug=slug,
+                slug=resolved_slug,
                 title=title,
                 description=desc,
                 spec={"skill_md": skill_md, "files": files},
@@ -3076,11 +3207,15 @@ def register_catalog_routes(
             return _err(400, "bad json")
         if not isinstance(body, dict):
             return _err(400, "bad json")
-        transport = str(body.get("transport") or "streamable-http").strip().lower()
-        if transport in ("http", "sse"):
+        raw_transport = str(body.get("transport") or "streamable-http").strip().lower()
+        if raw_transport in ("http", "streamable_http", "streamable-http"):
             transport = "streamable-http"
-        if transport != "streamable-http":
-            return _err(400, "个人工坊仅开放受控远程 HTTP 连接器，禁止登记本地常驻子进程")
+        elif raw_transport == "sse":
+            transport = "sse"
+        elif raw_transport == "stdio":
+            transport = "stdio"
+        else:
+            return _err(400, f"不支持的 MCP 传输协议: {raw_transport}（仅支持 streamable-http / sse / stdio）")
         mode = str(body.get("mode") or "remote_mcp").strip().lower()
         raw_id = body.get("id") or body.get("workshop_item_id")
         item_id = int(raw_id) if str(raw_id or "").isdigit() else None
@@ -3097,7 +3232,7 @@ def register_catalog_routes(
             from app.open_api_bridge import normalize_service_endpoints
 
             base_url = str(body.get("base_url") or body.get("url") or "").strip().rstrip("/")
-            ok_url, err_code, url_reason = _validate_mcp_connector_url(base_url, egress, _service_hosts())
+            ok_url, err_code, url_reason = _validate_mcp_connector_url(base_url, egress)
             if not ok_url:
                 return _err(err_code, url_reason)
             norm_eps = normalize_service_endpoints(body.get("endpoints") or [])
@@ -3119,15 +3254,26 @@ def register_catalog_routes(
                 "headers": {"Authorization": "token ${JUPYTERHUB_API_TOKEN}"},
             }
             audit_target_url = base_url
+        elif transport == "stdio":
+            prev_spec = (existing or {}).get("spec") if isinstance((existing or {}).get("spec"), dict) else {}
+            try:
+                stdio_cfg = _normalize_stdio_mcp(body, prev_mcp=prev_spec)
+            except ValueError as exc:
+                return _err(400, str(exc))
+            spec_to_save = {
+                **stdio_cfg,
+                "mode": "remote_mcp",
+            }
+            audit_target_url = f"stdio://{stdio_cfg['command']}"
         else:
             url = str(body.get("url") or "").strip()
-            ok_url, err_code, url_reason = _validate_mcp_connector_url(url, egress, _service_hosts())
+            ok_url, err_code, url_reason = _validate_mcp_connector_url(url, egress)
             if not ok_url:
                 return _err(err_code, url_reason)
             prev_headers = ((existing or {}).get("spec") or {}).get("headers") or {}
             clean_headers = _merge_mcp_headers(body.get("headers"), prev_headers)
             spec_to_save = {
-                "transport": "streamable-http",
+                "transport": transport,
                 "mode": "remote_mcp",
                 "url": url,
                 "headers": clean_headers,
@@ -3161,12 +3307,12 @@ def register_catalog_routes(
             return _err(403, str(exc))
         except ValueError as exc:
             return _err(400, str(exc))
-        audit.record(name, "mcp_add", audit_target_url, {"slug": saved["slug"], "title": saved["title"], "mode": mode})
+        audit.record(name, "mcp_add", audit_target_url, {"slug": saved["slug"], "title": saved["title"], "mode": mode, "transport": spec_to_save.get("transport")})
         out_item = _mask_workshop_item_for_browser(saved) if source == "browser" else saved
         return {"ok": True, "item": out_item}
 
     async def post_workshop_mcp_import_spec(request: Request):
-        """一键将 cURL 命令、OpenAPI 3.x / Swagger 2.0、Postman Collection 或 mcpServers JSON 解析为工坊连接器草稿。"""
+        """一键将 cURL 命令、OpenAPI 3.x / Swagger 2.0、Postman Collection 或多服务 mcpServers JSON 解析为工坊连接器草稿。"""
         name, source = identify(request)
         if not name:
             return _err(401, "login required")
@@ -3178,42 +3324,64 @@ def register_catalog_routes(
             return _err(400, "bad json")
         raw_text = str((body or {}).get("raw_text") or "").strip()
         if not raw_text:
-            return _err(400, "请粘贴 cURL 命令、OpenAPI 文档或 mcpServers JSON")
+            return _err(400, "请粘贴 mcpServers JSON、cURL 命令、OpenAPI 或 Postman 文档")
 
-        # 1. 优先识别标准 {"mcpServers": {...}} JSON
+        # 1. 优先识别标准 {"mcpServers": {...}} JSON（支持多服务列表与 streamable-http / sse / stdio）
         try:
             maybe_json = json.loads(raw_text)
         except Exception:
             maybe_json = None
         if isinstance(maybe_json, dict) and (
             isinstance(maybe_json.get("mcpServers"), dict)
-            or ("url" in maybe_json and not maybe_json.get("openapi") and not maybe_json.get("paths"))
+            or (
+                any(k in maybe_json for k in ("url", "serverUrl", "command"))
+                and not maybe_json.get("openapi")
+                and not maybe_json.get("paths")
+                and not maybe_json.get("info")
+            )
         ):
-            servers_map = maybe_json.get("mcpServers") if isinstance(maybe_json.get("mcpServers"), dict) else {"connector": maybe_json}
-            if not servers_map:
-                return _err(400, "mcpServers 对象为空")
-            srv_name, srv_cfg = next(iter(servers_map.items()))
-            if not isinstance(srv_cfg, dict):
-                return _err(400, "连接器配置格式无效")
-            if srv_cfg.get("command") and not (srv_cfg.get("url") or srv_cfg.get("serverUrl")):
-                return _err(400, "个人工坊仅支持远程 Streamable-HTTP/SSE 连接器（本地 stdio 进程连接器请由管理员在运营管理台登记）")
-            srv_url = str(srv_cfg.get("url") or srv_cfg.get("serverUrl") or "").strip()
-            ok_u, err_c, reason_u = _validate_mcp_connector_url(srv_url, egress, _service_hosts())
-            if not ok_u:
-                return _err(err_c, reason_u)
-            hdrs = {
-                str(k).strip(): str(v)
-                for k, v in (srv_cfg.get("headers") or {}).items()
-                if str(k).strip()
-            }
+            parsed_servers = parse_mcp_servers_json(maybe_json)
+            if not parsed_servers:
+                return _err(400, "mcpServers JSON 中未解析到有效的 MCP 服务配置")
+            validated_servers: list[dict] = []
+            for srv in parsed_servers:
+                if srv["transport"] == "stdio":
+                    try:
+                        norm_stdio = _normalize_stdio_mcp(srv)
+                    except ValueError as exc:
+                        return _err(400, f"服务 `{srv['key']}`：{exc}")
+                    validated_servers.append(
+                        {
+                            "key": srv["key"],
+                            "title": srv["title"],
+                            "description": srv["description"],
+                            "transport": "stdio",
+                            "command": norm_stdio["command"],
+                            "args": norm_stdio["args"],
+                            "env": norm_stdio.get("env") or {},
+                            "cwd": norm_stdio.get("cwd") or "",
+                        }
+                    )
+                else:
+                    ok_u, err_c, reason_u = _validate_mcp_connector_url(srv["url"], egress)
+                    if not ok_u:
+                        return _err(err_c, f"服务 `{srv['key']}`：{reason_u}")
+                    validated_servers.append(srv)
+            first = validated_servers[0]
             return {
                 "ok": True,
                 "mode": "remote_mcp",
                 "detected_format": "mcpServers",
-                "title": str(srv_cfg.get("title") or srv_cfg.get("name") or srv_name or "远程服务连接器").strip()[:60],
-                "description": str(srv_cfg.get("description") or "由 mcpServers JSON 导入的标准远程连接器").strip()[:300],
-                "url": srv_url,
-                "headers": hdrs,
+                "servers": validated_servers,
+                "title": first["title"],
+                "description": first["description"],
+                "transport": first["transport"],
+                "url": first.get("url") or "",
+                "headers": first.get("headers") or {},
+                "command": first.get("command") or "",
+                "args": first.get("args") or [],
+                "env": first.get("env") or {},
+                "cwd": first.get("cwd") or "",
                 "endpoints": [],
                 "tools_preview": [],
             }
@@ -3232,7 +3400,7 @@ def register_catalog_routes(
         urls = parsed.get("urls") or []
         base_url = str(urls[0] if urls else "").strip().rstrip("/")
         if base_url:
-            ok_u, err_c, reason_u = _validate_mcp_connector_url(base_url, egress, _service_hosts())
+            ok_u, err_c, reason_u = _validate_mcp_connector_url(base_url, egress)
             if not ok_u:
                 return _err(err_c, reason_u)
         hdrs = dict(parsed.get("headers") or {})
@@ -3254,31 +3422,167 @@ def register_catalog_routes(
             "tools_preview": tools_preview,
         }
 
+    async def post_workshop_mcp_test_compile(request: Request):
+        """工坊在线调试 HTTP 接口转 MCP（支持未保存草稿直接预览工具并按需发包试跑，严格 SSRF 白名单校验）。"""
+        name, source = identify(request)
+        if not name:
+            return _err(401, "login required")
+        if source != "browser":
+            return _err(403, "forbidden")
+        try:
+            body = await request.json()
+        except Exception:
+            return _err(400, "bad json")
+        if not isinstance(body, dict):
+            return _err(400, "bad json")
+        from app.open_api_bridge import (
+            build_endpoint_invocation_from_args,
+            compile_endpoints_to_mcp_tools,
+            normalize_service_endpoints,
+            strip_internal_mcp_tool_fields,
+        )
+        import app.open_gateway as _open_gw
+
+        raw_id = body.get("id") or body.get("workshop_item_id")
+        existing = catalog.get_workshop_item(int(raw_id)) if str(raw_id or "").isdigit() else None
+        if existing and (existing.get("username") != name or existing.get("category") != "mcp"):
+            existing = None
+        prev_spec = (existing or {}).get("spec") if isinstance((existing or {}).get("spec"), dict) else {}
+
+        base_url = str(body.get("base_url") or prev_spec.get("base_url") or "").strip().rstrip("/")
+        ok_u, err_c, reason_u = _validate_mcp_connector_url(base_url, egress)
+        if not ok_u:
+            return _err(err_c, reason_u)
+        norm_eps = normalize_service_endpoints(body.get("endpoints") if "endpoints" in body else (prev_spec.get("endpoints") or []))
+        if not norm_eps:
+            return _err(400, "请先配置至少 1 个接口端点")
+        prev_hdrs = prev_spec.get("upstream_headers") or prev_spec.get("headers") or {}
+        clean_hdrs = _merge_mcp_headers(
+            body.get("upstream_headers") if "upstream_headers" in body else body.get("headers"),
+            prev_hdrs,
+        )
+        svc_slug = f"ws_{(existing or {}).get('slug') or 'draft'}"
+        title = str(body.get("title") or (existing or {}).get("title") or "HTTP 转换连接器").strip()
+        tools = strip_internal_mcp_tool_fields(compile_endpoints_to_mcp_tools(svc_slug, title, norm_eps))
+
+        t0 = time.monotonic()
+        raw_call_tool = body.get("call_tool") if isinstance(body.get("call_tool"), dict) else None
+        call_result = None
+        if raw_call_tool and str(raw_call_tool.get("name") or "").strip():
+            tname = str(raw_call_tool["name"]).strip()
+            targs = raw_call_tool.get("arguments") if isinstance(raw_call_tool.get("arguments"), dict) else {}
+            try:
+                inv_method, inv_path, inv_query, inv_hdrs, inv_json = build_endpoint_invocation_from_args(
+                    svc_slug, norm_eps, tname, targs
+                )
+            except LookupError as exc:
+                return _err(400, str(exc))
+            target_full = f"{base_url}/{inv_path.lstrip('/')}"
+            ok_tu, err_tu, reason_tu = _validate_mcp_connector_url(target_full, egress)
+            if not ok_tu:
+                return _err(err_tu, f"安全策略拦截：{reason_tu}")
+            req_headers = {
+                "Accept": "application/json, text/plain;q=0.9, */*;q=0.8",
+                **_strip_internal_identity_headers(clean_hdrs),
+                **_strip_internal_identity_headers(inv_hdrs),
+            }
+            client = _open_gw.get_shared_async_client()
+            try:
+                up_resp = await client.request(
+                    inv_method,
+                    target_full,
+                    params=inv_query or None,
+                    headers=req_headers,
+                    json=inv_json if inv_json is not None else None,
+                    follow_redirects=False,
+                    timeout=25.0,
+                )
+                body_txt = up_resp.text[:32000]
+                is_err = up_resp.status_code >= 400
+                call_result = {
+                    "isError": is_err,
+                    "content": [{"type": "text", "text": f"[HTTP {up_resp.status_code}]\n{body_txt}" if is_err else body_txt}],
+                }
+            except httpx.HTTPError as exc:
+                call_result = {"isError": True, "content": [{"type": "text", "text": f"调用目标接口失败：{exc}"}]}
+        elapsed_ms = int((time.monotonic() - t0) * 1000)
+        return {
+            "ok": True if call_result is None else not bool(call_result.get("isError")),
+            "ms": elapsed_ms,
+            "transport": "streamable-http",
+            "protocol_version": MCP_PROTOCOL_VERSION,
+            "server_info": {"name": f"dsh-workshop-{svc_slug}", "version": "1.0.0"},
+            "tool_count": len(tools),
+            "tools": tools,
+            "resources": [],
+            "prompts": [],
+            **({"call_result": call_result} if call_result is not None else {}),
+        }
+
     async def post_workshop_mcp_bridge(item_id: int, request: Request):
-        """个人工坊 HTTP 转 MCP 托管桥接端点（Streamable-HTTP JSON-RPC 2.0）：严格校验属主或已上架授权 ACL 与 SSRF 白名单。"""
+        """个人工坊 HTTP 转 MCP 托管桥接端点（Streamable-HTTP JSON-RPC 2.0）：已审批目录项只读不可变快照，未上架仅限属主草稿，严格校验 ACL 与 SSRF。"""
         caller, _source = identify(request)
         if not caller:
             return _err(401, "authentication required")
+
+        bridge_path = f"/api/workshop/mcp-bridge/{item_id}/mcp"
+        cat_key = (request.query_params.get("catalog") or "").strip()
         ws_item = catalog.get_workshop_item(item_id)
-        if not ws_item or ws_item.get("category") != "mcp" or ws_item.get("status") == "banned":
-            return _err(404, "workshop mcp connector not found")
-        if ws_item.get("username") != caller:
-            # 校验该工坊连接器是否已审批上架并对当前调用人授权可见
+        approved_cat: dict | None = None
+
+        def _norm_bridge_path(raw_u: str) -> str:
+            cleaned = str(raw_u or "").replace("${DSH_PLATFORM_URL}", "").strip()
+            p = urllib.parse.urlparse(cleaned).path
+            if p.startswith("/services/platform/"):
+                p = p.removeprefix("/services/platform")
+            return p.rstrip("/")
+
+        if cat_key:
+            cand = catalog.get_item(cat_key)
+            cand_mcp = (cand.get("spec") or {}).get("mcp") if isinstance(cand, dict) else None
+            cand_path = _norm_bridge_path((cand_mcp or {}).get("url") or "")
+            if (
+                not cand
+                or cand.get("category") != "mcp"
+                or not isinstance(cand_mcp, dict)
+                or cand_mcp.get("mode") != "http_compile"
+                or cand_path != bridge_path
+            ):
+                return _err(404, "catalog mcp connector not found")
+            if not catalog.is_user_authorized(cand, caller):
+                return _err(403, "当前账号无权调用该 MCP 连接器")
+            approved_cat = cand
+        elif not (ws_item and ws_item.get("category") == "mcp" and ws_item.get("status") != "banned" and ws_item.get("username") == caller):
             auth_mcps = catalog.list_authorized_for_user(caller, include_apps=False)
-            bridge_suffix = f"/api/workshop/mcp-bridge/{item_id}/mcp"
-            has_grant = any(
-                r.get("category") == "mcp"
-                and str(((r.get("spec") or {}).get("mcp") or {}).get("url") or "").endswith(bridge_suffix)
-                for r in auth_mcps
-            )
-            if not has_grant:
+            for row in auth_mcps:
+                if row.get("category") != "mcp":
+                    continue
+                rmcp = (row.get("spec") or {}).get("mcp")
+                if not isinstance(rmcp, dict) or rmcp.get("mode") != "http_compile":
+                    continue
+                if _norm_bridge_path(rmcp.get("url") or "") == bridge_path:
+                    approved_cat = row
+                    break
+            if approved_cat is None:
+                if not ws_item or ws_item.get("category") != "mcp" or ws_item.get("status") == "banned":
+                    return _err(404, "workshop mcp connector not found")
                 return _err(403, "无权调用他人的未公开工坊连接器")
 
-        spec = ws_item.get("spec") or {}
+        if approved_cat is not None:
+            spec = ((approved_cat.get("spec") or {}).get("mcp")) or {}
+            raw_slug = str(spec.get("slug") or approved_cat["item"].removeprefix("@workshop/mcp-")).strip() or str(item_id)
+            svc_slug = f"ws_{raw_slug}"
+            svc_title = str(approved_cat.get("title") or svc_slug)
+        else:
+            spec = ws_item.get("spec") or {}
+            raw_slug = str(ws_item.get("slug") or item_id)
+            svc_slug = f"ws_{raw_slug}"
+            svc_title = str(ws_item.get("title") or svc_slug)
+
         if spec.get("mode") != "http_compile":
             return _err(400, "该连接器非 HTTP 编译托管模式")
         base_url = str(spec.get("base_url") or "").strip().rstrip("/")
-        ok_u, err_c, reason_u = _validate_mcp_connector_url(base_url, egress, _service_hosts())
+        ok_u, err_c, reason_u = _validate_mcp_connector_url(base_url, egress)
         if not ok_u:
             return _err(err_c, reason_u)
 
@@ -3300,7 +3604,6 @@ def register_catalog_routes(
         )
         import app.open_gateway as _open_gw
 
-        svc_slug = f"ws_{ws_item['slug']}"
         eps = spec.get("endpoints") or []
 
         if method == "initialize":
@@ -3308,9 +3611,13 @@ def register_catalog_routes(
                 "jsonrpc": "2.0",
                 "id": rpc_id,
                 "result": {
-                    "protocolVersion": str(params.get("protocolVersion") or "2024-11-05"),
-                    "capabilities": {"tools": {"listChanged": False}},
-                    "serverInfo": {"name": f"dsh-workshop-{ws_item['slug']}", "version": "1.0.0"},
+                    "protocolVersion": str(params.get("protocolVersion") or MCP_PROTOCOL_VERSION),
+                    "capabilities": {
+                        "tools": {"listChanged": False},
+                        "resources": {"listChanged": False},
+                        "prompts": {"listChanged": False},
+                    },
+                    "serverInfo": {"name": f"dsh-workshop-{raw_slug}", "version": "1.0.0"},
                 },
             }
         if method.startswith("notifications/"):
@@ -3319,9 +3626,15 @@ def register_catalog_routes(
             return {"jsonrpc": "2.0", "id": rpc_id, "result": {}}
         if method == "tools/list":
             tools = strip_internal_mcp_tool_fields(
-                compile_endpoints_to_mcp_tools(svc_slug, ws_item.get("title") or svc_slug, eps)
+                compile_endpoints_to_mcp_tools(svc_slug, svc_title, eps)
             )
             return {"jsonrpc": "2.0", "id": rpc_id, "result": {"tools": tools}}
+        if method == "resources/list":
+            return {"jsonrpc": "2.0", "id": rpc_id, "result": {"resources": []}}
+        if method == "resources/templates/list":
+            return {"jsonrpc": "2.0", "id": rpc_id, "result": {"resourceTemplates": []}}
+        if method == "prompts/list":
+            return {"jsonrpc": "2.0", "id": rpc_id, "result": {"prompts": []}}
         if method == "tools/call":
             tname = str(params.get("name") or "").strip()
             targs = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
@@ -3339,20 +3652,18 @@ def register_catalog_routes(
                     "error": {"code": -32602, "message": str(exc)},
                 }
             target_full = f"{base_url}/{inv_path.lstrip('/')}"
-            ok_tu, _, reason_tu = _validate_mcp_connector_url(target_full, egress, _service_hosts())
+            ok_tu, _, reason_tu = _validate_mcp_connector_url(target_full, egress)
             if not ok_tu:
                 return {
                     "jsonrpc": "2.0",
                     "id": rpc_id,
                     "result": {"isError": True, "content": [{"type": "text", "text": f"安全策略拦截：{reason_tu}"}]},
                 }
-            req_headers = {"Accept": "application/json, text/plain;q=0.9, */*;q=0.8"}
-            for hk, hv in (spec.get("upstream_headers") or {}).items():
-                if hk and hv:
-                    req_headers[str(hk)] = str(hv)
-            for hk, hv in inv_hdrs.items():
-                if hk and hv:
-                    req_headers[str(hk)] = str(hv)
+            req_headers = {
+                "Accept": "application/json, text/plain;q=0.9, */*;q=0.8",
+                **_strip_internal_identity_headers(spec.get("upstream_headers")),
+                **_strip_internal_identity_headers(inv_hdrs),
+            }
 
             client = _open_gw.get_shared_async_client()
             try:
@@ -3441,6 +3752,7 @@ def register_catalog_routes(
             "mcps": _parse_json_list(body.get("mcps")),
             "kb_space_ids": _parse_json_list(body.get("kb_space_ids")),
             "playwright": bool(body.get("playwright")),
+            "ptc_enabled": bool(body.get("ptc_enabled") if "ptc_enabled" in body else body.get("ptcEnabled")),
         }
         try:
             saved = catalog.save_workshop_item(
@@ -3464,6 +3776,223 @@ def register_catalog_routes(
         )
         return {"ok": True, "item": saved}
 
+    def _resolve_workshop_bundles_root():
+        from pathlib import Path as _Path
+
+        configured = (os.environ.get("DSH_WORKSHOP_BUNDLES_DIR") or "").strip()
+        if configured:
+            p = _Path(configured)
+            try:
+                p.mkdir(parents=True, exist_ok=True)
+                return p.resolve()
+            except OSError:
+                pass
+        sibling = _resolve_media_root().parent / "dsh-workshop-bundles"
+        try:
+            sibling.mkdir(parents=True, exist_ok=True)
+            return sibling.resolve()
+        except OSError:
+            fallback = _Path(tempfile.gettempdir()) / "dsh-workshop-bundles"
+            fallback.mkdir(parents=True, exist_ok=True)
+            return fallback.resolve()
+
+    def _workshop_bundle_path(username: str, rel_name: str):
+        safe_user = re.sub(r"[^a-zA-Z0-9._-]+", "_", str(username or "user").strip())[:64] or "user"
+        clean_rel = str(rel_name or "").replace("\\", "/").lstrip("/")
+        if not clean_rel or ".." in clean_rel.split("/") or "/" in clean_rel:
+            raise ValueError("非法的个人扩展包文件名")
+        base_dir = (_resolve_workshop_bundles_root() / safe_user).resolve()
+        base_dir.mkdir(parents=True, exist_ok=True)
+        target = (base_dir / clean_rel).resolve()
+        if base_dir not in target.parents:
+            raise ValueError("个人扩展包路径越界")
+        return target
+
+    async def post_workshop_bundle(request: Request):
+        """员工在工具箱上传个人 .tgz 业务应用或工作台插件：强制通过 8 项预检，纯实例包即刻本人容器私有自用，并可一键提交管理员审批上架。"""
+        name, source = identify(request)
+        if not name:
+            return _err(401, "login required")
+        if source != "browser":
+            return _err(403, "写操作仅允许浏览器登录会话发起")
+
+        ctype = (request.headers.get("content-type") or "").lower()
+        req_cat = ""
+        req_title = ""
+        req_desc = ""
+        if "multipart/form-data" in ctype:
+            try:
+                form = await request.form()
+            except Exception:
+                return _err(400, "无法解析表单数据")
+            upload = form.get("file")
+            if upload is None or not hasattr(upload, "read"):
+                return _err(400, "请先选择要上传的标准 .tgz 扩展包文件")
+            fname = str(getattr(upload, "filename", "") or "bundle.tgz").strip()
+            raw_bytes = await upload.read()
+            req_cat = str(form.get("category") or "").strip().lower()
+            req_title = str(form.get("title") or "").strip()
+            req_desc = str(form.get("description") or "").strip()
+        else:
+            fname = str(request.query_params.get("filename") or "bundle.tgz").strip()
+            req_cat = str(request.query_params.get("category") or "").strip().lower()
+            req_title = str(request.query_params.get("title") or "").strip()
+            req_desc = str(request.query_params.get("description") or "").strip()
+            raw_bytes = await request.body()
+
+        if not raw_bytes or len(raw_bytes) > _TGZ_MAX:
+            return _err(400, "扩展包为空或体积超过上限")
+        if not (fname.lower().endswith((".tgz", ".tar.gz")) or raw_bytes[:2] == b"\x1f\x8b"):
+            return _err(400, "业务应用与工作台插件仅支持标准 npm .tgz 压缩包")
+
+        report = await asyncio.to_thread(
+            run_preflight_check,
+            filename=fname,
+            raw_bytes=raw_bytes,
+            npm_registry_url=_registry(),
+        )
+        if not report.get("passed"):
+            return JSONResponse(
+                {
+                    "error": "扩展包未通过 8 项离线兼容性预检，请按下方逐项诊断修正后再上传",
+                    "preflight": report,
+                },
+                status_code=400,
+            )
+
+        try:
+            manifest = extract_tgz_manifest(raw_bytes)
+            pkg_name = str(manifest.get("name") or "").strip()
+            pkg_ver = str(manifest.get("version") or "0.1.0").strip()
+        except Exception as exc:
+            return _err(400, f"无法解析 package.json: {exc}")
+        if not pkg_name or not _PKG_NAME_RE.match(pkg_name):
+            return _err(400, "package.json 中的包名格式非法")
+        if (
+            pkg_name.startswith("@deepseek-ai/")
+            or pkg_name in _RESERVED_SYSTEM_PLUGIN_NAMES
+            or pkg_name in CORE_FOUNDATION_CATALOG_IDS
+        ):
+            return _err(403, f"安全策略禁止使用平台保留系统包名：{pkg_name}")
+        existing_cat = catalog.get_item(pkg_name)
+        if existing_cat and (
+            existing_cat.get("source") in ("builtin", "manifest")
+            or existing_cat.get("created_by") not in (name,)
+        ):
+            return _err(409, f"包名 `{pkg_name}` 已被平台目录占用，请更换独立的包名后再上传")
+        dsh = manifest.get("dsh") if isinstance(manifest.get("dsh"), dict) else {}
+        if str(dsh.get("kind") or "plugin").strip() != "plugin":
+            return _err(400, "仅支持 dsh.kind='plugin' 的标准业务应用或工作台插件 .tgz")
+
+        try:
+            frontend_data, service_tar, be_cfg = split_tgz_frontend_and_service(raw_bytes, pkg_name, dsh)
+        except ValueError as exc:
+            return _err(400, str(exc))
+
+        has_service = service_tar is not None
+        explicit_host_boot = dsh.get("requiresHostBoot") is True
+        norm_frontend, cleaned_manifest, has_host_service = normalize_plugin_tgz_for_intranet(frontend_data, manifest)
+        if has_service and not explicit_host_boot:
+            has_host_service = False
+        try:
+            native_presets = extract_native_presets_from_tgz(norm_frontend, cleaned_manifest)
+        except Exception as exc:
+            return _err(400, f"解析 cordis.patch.yml 失败: {exc}")
+
+        if req_cat in ("app", "plugin"):
+            cat = req_cat
+        else:
+            is_app = (
+                dsh.get("appKind") == "business-app"
+                or dsh.get("category") == "app"
+                or has_service
+            )
+            cat = "app" if is_app else "plugin"
+
+        mkt = dsh.get("market") if isinstance(dsh.get("market"), dict) else {}
+        title = req_title or str(mkt.get("title") or dsh.get("title") or pkg_name).strip()[:120]
+        desc = req_desc or str(mkt.get("description") or mkt.get("summary") or manifest.get("description") or "").strip()[:_SKILL_DESC_MAX]
+        slug = sanitize_skill_name(pkg_name)
+        tarball_sha256 = hashlib.sha256(norm_frontend).hexdigest()
+
+        raw_rel = f"{cat}-{slug}.orig.tgz"
+        rt_rel = f"{cat}-{slug}.runtime.tgz"
+        try:
+            _workshop_bundle_path(name, raw_rel).write_bytes(raw_bytes)
+            if not has_service:
+                _workshop_bundle_path(name, rt_rel).write_bytes(norm_frontend)
+        except Exception as exc:
+            return _err(500, f"持久化个人扩展包失败: {exc}")
+
+        client_cfg = dsh.get("client") if isinstance(dsh.get("client"), dict) else {}
+        spec_payload = {
+            "package_name": pkg_name,
+            "version": pkg_ver,
+            "filename": fname[:120],
+            "tarball_rel": raw_rel,
+            "runtime_tarball_rel": "" if has_service else rt_rel,
+            "tarball_sha256": tarball_sha256,
+            "has_service": has_service,
+            "service_name": (be_cfg or {}).get("service_name") or "",
+            "has_host_service": bool(has_host_service),
+            "requires_host_boot": bool(explicit_host_boot),
+            "has_client": bool(client_cfg.get("entry") or report.get("has_client")),
+            "requires_admin_publish": bool(has_service),
+            "native_presets": native_presets,
+            "market": mkt,
+            "preflight_summary": [
+                {"id": c.get("id"), "title": c.get("title"), "status": c.get("status"), "detail": c.get("detail")}
+                for c in (report.get("checks") or [])
+            ],
+        }
+        try:
+            saved = catalog.save_workshop_item(
+                name,
+                category=cat,
+                slug=slug,
+                title=title,
+                description=desc,
+                spec=spec_payload,
+            )
+        except PermissionError as exc:
+            return _err(403, str(exc))
+        except ValueError as exc:
+            return _err(400, str(exc))
+
+        audit.record(
+            name,
+            "workshop_save",
+            f"{cat}:{pkg_name}@{pkg_ver}",
+            {"kind": "bundle_upload", "slug": saved["slug"], "has_service": has_service, "bytes": len(raw_bytes)},
+        )
+        return {"ok": True, "item": _mask_workshop_item_for_browser(saved), "preflight": report}
+
+    async def get_instance_workshop_bundle_tarball(item_id: int, request: Request):
+        """仅限属主个人隔离容器拉取本人上传的纯实例 .tgz 私有包（严格隔离他人访问并阻断未审批全栈后端包）。"""
+        name, source = identify(request)
+        if not name or source != "instance":
+            return _err(403, "instance token required")
+        ws_item = catalog.get_workshop_item(item_id)
+        if not ws_item or ws_item.get("category") not in ("app", "plugin"):
+            return _err(404, "not found")
+        if ws_item.get("username") != name:
+            return _err(403, "无权访问他人的个人扩展包")
+        if ws_item.get("status") == "banned":
+            return _err(403, "该扩展包已被封禁")
+        sp = ws_item.get("spec") if isinstance(ws_item.get("spec"), dict) else {}
+        if sp.get("has_service"):
+            return _err(400, "含独立后端容器（service/）的全栈应用需由管理员在运营管理台审批上架后运行")
+        rel_name = str(sp.get("runtime_tarball_rel") or sp.get("tarball_rel") or "").strip()
+        if not rel_name:
+            return _err(404, "bundle file missing")
+        try:
+            fp = _workshop_bundle_path(name, rel_name)
+        except ValueError:
+            return _err(400, "bad bundle path")
+        if not fp.is_file():
+            return _err(404, "bundle file not found")
+        return Response(content=fp.read_bytes(), media_type="application/gzip")
+
     async def delete_my_workshop_item(item_id: int, request: Request):
         name, source = identify(request)
         if not name:
@@ -3476,6 +4005,16 @@ def register_catalog_routes(
             return _err(403, str(exc))
         if not removed:
             return _err(404, "not found")
+        if removed.get("category") in ("app", "plugin") and isinstance(removed.get("spec"), dict):
+            for key in ("tarball_rel", "runtime_tarball_rel"):
+                rel_name = str(removed["spec"].get(key) or "").strip()
+                if rel_name:
+                    try:
+                        fp = _workshop_bundle_path(name, rel_name)
+                        if fp.is_file():
+                            fp.unlink(missing_ok=True)
+                    except Exception:
+                        pass
         audit.record(name, "workshop_delete", f"{removed['category']}:{removed['slug']}", {})
         return {"ok": True, "removed": _mask_workshop_item_for_browser(removed)}
 
@@ -3714,16 +4253,20 @@ def register_catalog_routes(
             return _err(400, "请先输入一句话技能需求描述")
 
         sys_msg = (
-            "你是企业内网智能体平台的标准 Agent Skill（agentskills.io）架构师。请根据用户的一句话办公或专业核查需求，"
-            "生成一份结构严谨的技能规范（SKILL.md）以及一份纯离线可执行的 Python 确定性处理脚本（scripts/process_task.py）。\n"
-            "运行环境预装库仅限：Python 标准库、openpyxl、python-docx、python-pptx、pypdf、Pillow；也可通过子进程调用 `dsh-open doc extract` 或 `dsh-open kb search`。\n"
+            "你是企业内网智能体平台的标准 Agent Skill（agentskills.io）架构师。请根据用户的需求，"
+            "生成一份完全遵循 agentskills.io 开放标准的技能包（核心 SKILL.md + 按需创建的 scripts/、references/、assets/ 文件，不必强行生成无意义的脚本）。\n"
+            "容器运行环境预装库：Python 标准库、openpyxl、python-docx、python-pptx、pypdf、PyMuPDF (fitz)、pdfplumber、Pillow、PyYAML；"
+            "也可通过子进程调用免密底座 CLI：`dsh-open doc extract`、`dsh-open kb search`、`dsh-open library`、`dsh-open ocr`、`dsh-open image`。\n"
             "你必须且只能输出一个合法 JSON 对象（禁止输出 Markdown 代码块标记），字段严格如下：\n"
             "{\n"
-            '  "title": "技能中文名称（4~14字，如：周度台账异常波动核查规范）",\n'
-            '  "slug": "英文短横线标识（如：weekly-ledger-audit）",\n'
-            '  "description": "一句话触发条件与职责摘要（25~60字）",\n'
-            '  "skill_md": "完整 Markdown 正文（分：## 适用时机、## 标准执行步骤、## 交付物规范；明确指示如何调用 scripts/process_task.py 并将产物存入当前工作空间目录）",\n'
-            '  "script_py": "完整可独立运行的 Python3 脚本源码（接收命令行参数或扫描 WORKSPACE_DIR，禁止访问公网域名，禁止编造假数据）"\n'
+            '  "title": "技能中文名称（4~16字，如：周度台账异常波动核查）",\n'
+            '  "slug": "严格 kebab-case 小写英文短横线标识（如：weekly-ledger-audit）",\n'
+            '  "description": "清晰触发条件与核心职责摘要（30~120字，说明什么时候自动触发以及做什么）",\n'
+            '  "skill_md": "完整 Markdown 正文（建议包含：## 适用时机、## 执行步骤、## 交付物规范；明确引用随包 scripts/ 或 references/ 路径）",\n'
+            '  "files": [\n'
+            '    {"path": "scripts/process_task.py", "content": "可选：确需代码处理时生成纯离线 Python3 脚本，禁止访问公网或编造假数据"},\n'
+            '    {"path": "references/checklist.md", "content": "可选：核查清单、术语标准或输出样例参考文档"}\n'
+            "  ]\n"
             "}"
         )
         parsed, err_resp = await _dispatch_fast_json_completion(
@@ -3732,7 +4275,7 @@ def register_catalog_routes(
                 {"role": "user", "content": f"技能需求描述：{idea}"},
             ],
             temperature=0.25,
-            max_tokens=2800,
+            max_tokens=3200,
             timeout_sec=60.0,
             fail_hint="模型网关连接失败，无法智能生成技能草稿",
             parse_hint="模型网关返回的技能草稿格式无法解析，请稍后重试",
@@ -3741,21 +4284,29 @@ def register_catalog_routes(
             return err_resp
 
         title = str(parsed.get("title") or "").strip()[:60]
-        raw_md = str(parsed.get("skill_md") or "").strip()[:12000]
+        raw_md = str(parsed.get("skill_md") or "").strip()[:16000]
         if not title or not raw_md:
             return _err(502, "模型未生成完整的技能名称或 SKILL.md 正文，请重试")
-        slug = re.sub(r"[^a-z0-9-]+", "-", str(parsed.get("slug") or "custom-skill").lower()).strip("-") or "custom-skill"
-        desc = str(parsed.get("description") or "").strip()[:240] or title
+        slug = sanitize_skill_name(str(parsed.get("slug") or "custom-skill"))
+        desc = str(parsed.get("description") or "").strip()[:_SKILL_DESC_MAX] or title
         clean_md = sanitize_skill_frontmatter(raw_md, slug, desc)
-        script_py = str(parsed.get("script_py") or "").strip()[:20000]
-        files = []
-        if script_py:
-            files.append(
-                {
-                    "path": "scripts/process_task.py",
-                    "content_b64": base64.b64encode(script_py.encode("utf-8")).decode("ascii"),
-                }
-            )
+        raw_files = parsed.get("files") if isinstance(parsed.get("files"), list) else []
+        candidate_files: list[dict] = []
+        for entry in raw_files[:20]:
+            if not isinstance(entry, dict):
+                continue
+            rel = str(entry.get("path") or "").strip().replace("\\", "/").lstrip("/")
+            content_str = str(entry.get("content") or "").strip()[:24000]
+            if rel and content_str and rel.lower() != "skill.md" and ".." not in rel.split("/"):
+                candidate_files.append({"path": rel, "content": content_str})
+        if not candidate_files:
+            script_py = str(parsed.get("script_py") or "").strip()[:20000]
+            if script_py:
+                candidate_files.append({"path": "scripts/process_task.py", "content": script_py})
+        try:
+            files = _normalize_inline_skill_files(candidate_files)
+        except ValueError:
+            files = []
         draft = {
             "title": title,
             "slug": slug,
@@ -3827,7 +4378,7 @@ def register_catalog_routes(
     # ---- 管理面：能力目录与组织授权 + 可视化新建编辑 + .tgz 上下架 ----
 
     async def admin_visual_save_catalog(request: Request):
-        """管理员在后台可视化创建或编辑声明式能力插件（preset 数字员工 / skill 三态技能 / mcp 扩展工具连接器）。"""
+        """管理员在后台可视化创建或编辑声明式能力插件（preset 数字员工 / skill 标准技能 / mcp 连接器）。"""
         actor, err = _admin(request)
         if err:
             return err
@@ -3840,18 +4391,20 @@ def register_catalog_routes(
 
         cat = str(body.get("category") or "preset").strip().lower()
         if cat not in ("preset", "skill", "mcp"):
-            return _err(400, "在线可视化配置仅支持数字员工（preset）、技能（skill）或扩展工具连接器（mcp）")
+            return _err(400, "在线可视化配置仅支持数字员工（preset）、技能（skill）或 MCP 连接器（mcp）")
 
         title = str(body.get("title") or "").strip()[:120]
-        desc = str(body.get("description") or "").strip()[:600]
+        desc = str(body.get("description") or "").strip()[:_SKILL_DESC_MAX]
         pre_skill_md = ""
         pre_skill_files: list[dict] = []
         if cat == "skill":
             if body.get("archive_b64"):
                 try:
                     raw = base64.b64decode(body["archive_b64"])
-                    parsed_md, pre_skill_files = parse_uploaded_skill_archive(raw, str(body.get("filename") or ""))
-                    pre_skill_md = str(body.get("skill_md") or "").strip() or parsed_md
+                    up_fname = str(body.get("filename") or "")
+                    parsed_md, pre_skill_files = parse_uploaded_skill_archive(raw, up_fname)
+                    is_zip_arc = up_fname.lower().endswith(".zip") or raw[:4] == b"PK\x03\x04"
+                    pre_skill_md = parsed_md if is_zip_arc else (str(body.get("skill_md") or "").strip() or parsed_md)
                 except ValueError as exc:
                     return _err(400, str(exc))
             else:
@@ -3905,13 +4458,19 @@ def register_catalog_routes(
 
         if cat == "preset":
             is_system_agent = bool(item_id == "preset-standard" or prev_spec.get("systemAgent"))
-            is_native_preset = bool(prev_spec.get("nativePreset"))
-            sys_prompt = str(body.get("systemPrompt") or body.get("prompt") or "").strip()
+            is_native_preset = bool(prev_spec.get("nativePreset") or (existing or {}).get("source") == "app_bundle")
+            sys_prompt = (
+                str(prev_spec.get("systemPrompt") or prev_spec.get("prompt") or "")
+                if is_native_preset
+                else str(body.get("systemPrompt") or body.get("prompt") or "").strip()
+            )
             if not sys_prompt and not is_system_agent and not is_native_preset:
                 return _err(400, "请填写数字员工的岗位职责说明")
             if is_system_agent:
                 resolved_vis = "public"
                 def_enabled = True
+            if is_native_preset and existing is not None:
+                ptc_flag = bool(existing.get("ptc_enabled"))
             avatar_char = str(body.get("avatarChar") or body.get("avatar") or title[:1] or "专").strip()[:1] or "专"
             role_title = str(body.get("roleTitle") or prev_spec.get("roleTitle") or "官方数字员工").strip()[:60]
             raw_sp = body.get("starterPrompts")
@@ -3922,9 +4481,18 @@ def register_catalog_routes(
             else:
                 starters = list(prev_spec.get("starterPrompts") or [])
             preset_id = "standard" if is_system_agent else str(prev_spec.get("presetId") or item_id.removeprefix("preset-") or item_id)
-            mcps_list = _parse_json_list(body.get("mcps")) if "mcps" in body else list(prev_spec.get("mcps") or ["platform"])
-            if "platform" not in mcps_list:
-                mcps_list = ["platform", *mcps_list]
+            if is_native_preset:
+                skills_val = list(prev_spec.get("skills") or [])
+                mcps_list = list(prev_spec.get("mcps") or ["platform"])
+                kb_val = list(prev_spec.get("kb_space_ids") or [])
+                pw_val = bool(prev_spec.get("playwright", False))
+            else:
+                skills_val = _parse_json_list(body.get("skills")) if "skills" in body else list(prev_spec.get("skills") or [])
+                mcps_list = _parse_json_list(body.get("mcps")) if "mcps" in body else list(prev_spec.get("mcps") or ["platform"])
+                if "platform" not in mcps_list:
+                    mcps_list = ["platform", *mcps_list]
+                kb_val = _parse_json_list(body.get("kb_space_ids")) if "kb_space_ids" in body else list(prev_spec.get("kb_space_ids") or [])
+                pw_val = bool(body["playwright"]) if "playwright" in body else bool(prev_spec.get("playwright", False))
             spec_payload = {
                 **prev_spec,
                 "presetId": preset_id,
@@ -3937,10 +4505,10 @@ def register_catalog_routes(
                 "welcomePrompt": str(body.get("welcomePrompt") or desc or prev_spec.get("welcomePrompt") or "")[:300],
                 "starterPrompts": starters,
                 "systemPrompt": sys_prompt[:12000],
-                "skills": _parse_json_list(body.get("skills")) if "skills" in body else list(prev_spec.get("skills") or []),
+                "skills": skills_val,
                 "mcps": mcps_list,
-                "kb_space_ids": _parse_json_list(body.get("kb_space_ids")) if "kb_space_ids" in body else list(prev_spec.get("kb_space_ids") or []),
-                "playwright": bool(body["playwright"]) if "playwright" in body else bool(prev_spec.get("playwright", False)),
+                "kb_space_ids": kb_val,
+                "playwright": pw_val,
             }
         elif cat == "skill":
             replace_spec = True
@@ -3955,14 +4523,12 @@ def register_catalog_routes(
                         return _err(400, str(exc))
                 else:
                     files = list(prev_spec.get("files") or [])
-                    if isinstance(body.get("keep_files"), list):
-                        keep_set = {str(p or "").strip() for p in body["keep_files"] if str(p or "").strip()}
-                        files = [f for f in files if f.get("path") in keep_set]
             if not skill_md:
                 return _err(400, "请填写技能规范正文或上传包含 SKILL.md 的技能包（.zip / .md）")
             if not desc:
                 desc = extract_skill_summary(skill_md, title)
-            skill_md = sanitize_skill_frontmatter(skill_md, item_id, desc or title)
+            fm_meta = body.get("frontmatter_meta") if isinstance(body.get("frontmatter_meta"), dict) else None
+            skill_md = sanitize_skill_frontmatter(skill_md, item_id, desc or title, extra_meta=fm_meta)
             spec_payload = {
                 **({"author": prev_spec["author"]} if prev_spec.get("author") else {}),
                 "version": version,
@@ -3972,7 +4538,7 @@ def register_catalog_routes(
         else:
             prev_mcp = prev_spec.get("mcp") if isinstance(prev_spec.get("mcp"), dict) else {}
             req_transport = str(body.get("transport") or prev_mcp.get("transport") or "streamable-http").strip().lower()
-            if req_transport in ("http", "sse"):
+            if req_transport in ("http", "streamable_http"):
                 req_transport = "streamable-http"
             if req_transport == "stdio":
                 replace_spec = True
@@ -3985,23 +4551,59 @@ def register_catalog_routes(
                     "version": version,
                     "mcp": stdio_mcp,
                 }
-            elif req_transport == "streamable-http":
+            elif req_transport in ("streamable-http", "sse"):
                 replace_spec = not bool(prev_spec.get("managedService"))
                 url = str(body.get("url") or prev_mcp.get("url") or "").strip()
-                ok_url, err_code, url_reason = _validate_mcp_connector_url(url, egress, _service_hosts())
-                if not ok_url:
-                    return _err(err_code, url_reason)
+                parsed_u = urllib.parse.urlparse(url) if url else urllib.parse.urlparse("")
+                url_path_lower = (parsed_u.path or "").lower()
+                is_internal_host = (parsed_u.hostname or "").lower() in ("", "127.0.0.1", "localhost", "platform")
+                is_open_mcp_path = bool(
+                    re.fullmatch(
+                        r"(?:(?:\$\{dsh_platform_url\}|/services/platform)?/api/open/v1|\$\{dsh_open_api_url\})/[a-z0-9][a-z0-9_-]*/mcp/?",
+                        url_path_lower,
+                    )
+                )
+                is_internal_open_svc = bool(
+                    (item_id.startswith("open-svc-") or prev_spec.get("service_id"))
+                    and is_internal_host
+                    and is_open_mcp_path
+                )
+                is_ws_bridge_path = bool(
+                    re.fullmatch(
+                        r"(?:\$\{dsh_platform_url\}|/services/platform)?/api/workshop/mcp-bridge/\d+/mcp/?",
+                        url_path_lower,
+                    )
+                )
+                is_internal_ws_bridge = bool(
+                    is_ws_bridge_path
+                    and is_internal_host
+                    and (prev_mcp.get("mode") == "http_compile" or url == str(prev_mcp.get("url") or "").strip())
+                )
+                if not is_internal_open_svc and not is_internal_ws_bridge:
+                    ok_url, err_code, url_reason = _validate_mcp_connector_url(url, egress)
+                    if not ok_url:
+                        return _err(err_code, url_reason)
                 prev_headers = prev_mcp.get("headers") if isinstance(prev_mcp.get("headers"), dict) else {}
                 clean_headers = (
                     _merge_mcp_headers(body.get("headers"), prev_headers)
                     if "headers" in body
                     else dict(prev_headers)
                 )
+                preserved_mcp_extra = (
+                    {
+                        k: prev_mcp[k]
+                        for k in ("mode", "base_url", "endpoints", "upstream_headers")
+                        if k in prev_mcp
+                    }
+                    if is_internal_ws_bridge
+                    else {}
+                )
                 spec_payload = {
                     **({k: v for k, v in prev_spec.items() if k in ("managedService", "managedGatewayPrefix", "service_id", "tool_names", "auto_bind_standard")}),
                     "version": version,
                     "mcp": {
-                        "transport": "streamable-http",
+                        **preserved_mcp_extra,
+                        "transport": req_transport,
                         "url": url,
                         **({"headers": clean_headers} if clean_headers else {}),
                     },
@@ -4009,7 +4611,7 @@ def register_catalog_routes(
             else:
                 return _err(400, f"不支持的连接器协议: {req_transport}")
             if not desc:
-                desc = f"{title}扩展工具连接服务"
+                desc = f"{title} MCP 连接服务"
 
         if "required_services" in body:
             spec_payload["required_services"] = _normalize_required_services(body.get("required_services"))
@@ -4048,7 +4650,7 @@ def register_catalog_routes(
         return {"ok": True, "item": _mask_catalog_item_for_browser(saved)}
 
     async def admin_test_mcp_connector(request: Request):
-        """管理员在后台在线拨测远程 Streamable-HTTP MCP 连接器连通性并预览可用工具列表。"""
+        """管理员在后台在线探测并调试 MCP 连接器（支持 Streamable HTTP / 真实 SSE / stdio，发现并试跑 Tools / Resources / Prompts）。"""
         actor, err = _admin(request)
         if err:
             return err
@@ -4063,8 +4665,122 @@ def register_catalog_routes(
         existing = catalog.get_item(item_key) if item_key else None
         prev_spec = (existing or {}).get("spec") if isinstance((existing or {}).get("spec"), dict) else {}
         prev_mcp = prev_spec.get("mcp") if isinstance(prev_spec.get("mcp"), dict) else {}
-        url = str(body.get("url") or prev_mcp.get("url") or "").strip()
+        transport = str(body.get("transport") or prev_mcp.get("transport") or "streamable-http").strip().lower()
+        if transport in ("http", "streamable_http"):
+            transport = "streamable-http"
         raw_call_tool = body.get("call_tool") if isinstance(body.get("call_tool"), dict) else None
+        raw_read_res = body.get("read_resource") if isinstance(body.get("read_resource"), dict) else None
+        raw_get_prompt = body.get("get_prompt") if isinstance(body.get("get_prompt"), dict) else None
+
+        if transport == "stdio":
+            try:
+                stdio_cfg = _normalize_stdio_mcp(body, prev_mcp=prev_mcp)
+            except ValueError as exc:
+                return _err(400, str(exc))
+            try:
+                res_obj = await probe_mcp_stdio(
+                    command=stdio_cfg["command"],
+                    args=stdio_cfg.get("args") or [],
+                    env=stdio_cfg.get("env") or {},
+                    cwd=stdio_cfg.get("cwd") or "",
+                    call_tool=raw_call_tool,
+                    read_resource=raw_read_res,
+                    get_prompt=raw_get_prompt,
+                    timeout_sec=25.0,
+                )
+            except ValueError as exc:
+                return _err(400, str(exc))
+            except (ConnectionError, TimeoutError) as exc:
+                msg = str(exc)
+                if any(k in msg for k in ("No module named", "Cannot find module", "未找到可执行命令")):
+                    return _err(
+                        400,
+                        f"控制面容器未安装该本地 stdio 运行依赖（{msg}）；此类本地连接器运行于员工独立工作台容器内，请前往工作台「工具箱 → MCP 连接器」执行实测。",
+                    )
+                return _err(502, msg)
+            audit.record(
+                actor,
+                "mcp_probe",
+                f"stdio://{stdio_cfg['command']}",
+                {"tool_count": res_obj.get("tool_count", 0), "ms": res_obj.get("ms", 0), "called": bool(raw_call_tool)},
+            )
+            return res_obj
+
+        url = str(body.get("url") or prev_mcp.get("url") or "").strip()
+
+        # 已上架的工坊 HTTP 接口转 MCP（mode=http_compile）走进程内免自环调试
+        if prev_mcp.get("mode") == "http_compile" and prev_mcp.get("base_url") and prev_mcp.get("endpoints"):
+            from app.open_api_bridge import (
+                build_endpoint_invocation_from_args,
+                compile_endpoints_to_mcp_tools,
+                normalize_service_endpoints,
+                strip_internal_mcp_tool_fields,
+            )
+            import app.open_gateway as _open_gw
+
+            hc_base = str(prev_mcp.get("base_url") or "").strip().rstrip("/")
+            ok_hc, err_hc, reason_hc = _validate_mcp_connector_url(hc_base, egress)
+            if not ok_hc:
+                return _err(err_hc, reason_hc)
+            hc_eps = normalize_service_endpoints(prev_mcp.get("endpoints") or [])
+            hc_slug = f"ws_{prev_mcp.get('slug') or item_key.removeprefix('mcp-')}"
+            hc_title = str((existing or {}).get("title") or item_key)
+            hc_tools = strip_internal_mcp_tool_fields(compile_endpoints_to_mcp_tools(hc_slug, hc_title, hc_eps))
+            t0_hc = time.monotonic()
+            hc_call_res = None
+            if raw_call_tool and str(raw_call_tool.get("name") or "").strip():
+                tname = str(raw_call_tool["name"]).strip()
+                targs = raw_call_tool.get("arguments") if isinstance(raw_call_tool.get("arguments"), dict) else {}
+                try:
+                    inv_m, inv_p, inv_q, inv_h, inv_j = build_endpoint_invocation_from_args(hc_slug, hc_eps, tname, targs)
+                except LookupError as exc:
+                    return _err(400, str(exc))
+                target_full = f"{hc_base}/{inv_p.lstrip('/')}"
+                ok_t, err_t, reason_t = _validate_mcp_connector_url(target_full, egress)
+                if not ok_t:
+                    return _err(err_t, reason_t)
+                up_hdrs = prev_mcp.get("upstream_headers") if isinstance(prev_mcp.get("upstream_headers"), dict) else {}
+                req_h = {
+                    "Accept": "application/json, text/plain;q=0.9, */*;q=0.8",
+                    **_strip_internal_identity_headers(up_hdrs),
+                    **_strip_internal_identity_headers(inv_h),
+                }
+                cli = _open_gw.get_shared_async_client()
+                try:
+                    up_r = await cli.request(
+                        inv_m,
+                        target_full,
+                        params=inv_q or None,
+                        headers=req_h,
+                        json=inv_j if inv_j is not None else None,
+                        follow_redirects=False,
+                        timeout=25.0,
+                    )
+                    hc_call_res = {
+                        "content": [{"type": "text", "text": up_r.text[:32000]}],
+                        "isError": up_r.status_code >= 400,
+                        "statusCode": up_r.status_code,
+                    }
+                except Exception as exc:
+                    return _err(502, f"调用上游 HTTP 接口失败：{exc}")
+            hc_ms = int((time.monotonic() - t0_hc) * 1000)
+            audit.record(
+                actor,
+                "mcp_probe",
+                f"http-compile:{item_key}",
+                {"tool_count": len(hc_tools), "ms": hc_ms, "called": bool(raw_call_tool)},
+            )
+            return {
+                "ok": True,
+                "transport": "streamable-http",
+                "ms": hc_ms,
+                "tools": hc_tools,
+                "tool_count": len(hc_tools),
+                "resources": [],
+                "prompts": [],
+                "server_info": {"name": hc_title, "version": "1.0.0"},
+                **({"call_result": hc_call_res} if hc_call_res is not None else {}),
+            }
 
         # 平台内部 OpenAPI 编译生成的 MCP（open-svc-<id>）走进程内免自环调试，既避免单进程互锁也能直测 tools/list 与 tools/call
         parsed_u = urllib.parse.urlparse(url) if url else urllib.parse.urlparse("")
@@ -4078,7 +4794,13 @@ def register_catalog_routes(
         if internal_sid:
             debug_fn = getattr(request.app.state, "open_gateway_debug_mcp", None)
             if callable(debug_fn):
-                res_obj = await debug_fn(internal_sid, actor=actor, call_tool=raw_call_tool)
+                res_obj = await debug_fn(
+                    internal_sid,
+                    actor=actor,
+                    call_tool=raw_call_tool,
+                    read_resource=raw_read_res,
+                    get_prompt=raw_get_prompt,
+                )
                 if res_obj is not None:
                     audit.record(
                         actor,
@@ -4088,7 +4810,7 @@ def register_catalog_routes(
                     )
                     return res_obj
 
-        ok_url, err_code, url_reason = _validate_mcp_connector_url(url, egress, _service_hosts())
+        ok_url, err_code, url_reason = _validate_mcp_connector_url(url, egress)
         if not ok_url:
             return _err(err_code, url_reason)
 
@@ -4098,128 +4820,36 @@ def register_catalog_routes(
             if "headers" in body
             else dict(prev_headers)
         )
-        req_headers = {
-            "Accept": "application/json, text/event-stream",
-            "Content-Type": "application/json",
-            **merged_headers,
-        }
-
-        import time as _time
-
-        t0 = _time.monotonic()
-        tools_out: list[dict] = []
-        server_info: dict = {}
-        call_result: dict | None = None
         try:
-            async with httpx.AsyncClient(timeout=12.0, follow_redirects=False) as cli:
-                init_resp = await cli.post(
-                    url,
-                    headers=req_headers,
-                    json={
-                        "jsonrpc": "2.0",
-                        "id": 1,
-                        "method": "initialize",
-                        "params": {
-                            "protocolVersion": "2024-11-05",
-                            "capabilities": {},
-                            "clientInfo": {"name": "dsh-platform-ops-probe", "version": "2.0.0"},
-                        },
-                    },
-                )
-                elapsed_ms = int((_time.monotonic() - t0) * 1000)
-                if init_resp.status_code in (401, 403):
-                    return _err(400, f"目标连接器鉴权未通过（HTTP {init_resp.status_code}），请检查鉴权请求头")
-                if init_resp.status_code >= 400:
-                    return _err(502, f"目标连接器握手返回异常状态（HTTP {init_resp.status_code}）")
-
-                init_json = _parse_mcp_rpc_body(init_resp) or {}
-                if isinstance(init_json.get("error"), dict):
-                    return _err(400, f"MCP 初始化返回错误：{init_json['error'].get('message') or init_json['error']}")
-                init_res = init_json.get("result") if isinstance(init_json.get("result"), dict) else {}
-                if isinstance(init_res.get("serverInfo"), dict):
-                    server_info = {
-                        "name": str(init_res["serverInfo"].get("name") or "")[:80],
-                        "version": str(init_res["serverInfo"].get("version") or "")[:40],
-                    }
-
-                sess_id = init_resp.headers.get("mcp-session-id") or init_resp.headers.get("Mcp-Session-Id")
-                follow_headers = {**req_headers, **({"Mcp-Session-Id": sess_id} if sess_id else {})}
-                try:
-                    await cli.post(
-                        url,
-                        headers=follow_headers,
-                        json={"jsonrpc": "2.0", "method": "notifications/initialized"},
-                    )
-                except httpx.HTTPError:
-                    pass
-
-                list_resp = await cli.post(
-                    url,
-                    headers=follow_headers,
-                    json={"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
-                )
-                elapsed_ms = int((_time.monotonic() - t0) * 1000)
-                if list_resp.status_code < 400:
-                    list_json = _parse_mcp_rpc_body(list_resp) or {}
-                    raw_tools = ((list_json.get("result") or {}).get("tools") if isinstance(list_json.get("result"), dict) else None) or []
-                    for t in raw_tools[:60]:
-                        if isinstance(t, dict) and t.get("name"):
-                            tools_out.append(
-                                {
-                                    "name": str(t.get("name") or "")[:80],
-                                    "description": str(t.get("description") or "")[:200],
-                                    "inputSchema": (
-                                        t.get("inputSchema")
-                                        if isinstance(t.get("inputSchema"), dict)
-                                        else {"type": "object", "properties": {}}
-                                    ),
-                                }
-                            )
-
-                if raw_call_tool and str(raw_call_tool.get("name") or "").strip():
-                    call_name = str(raw_call_tool["name"]).strip()
-                    call_args = raw_call_tool.get("arguments") if isinstance(raw_call_tool.get("arguments"), dict) else {}
-                    call_resp = await cli.post(
-                        url,
-                        headers=follow_headers,
-                        json={
-                            "jsonrpc": "2.0",
-                            "id": 3,
-                            "method": "tools/call",
-                            "params": {"name": call_name, "arguments": call_args},
-                        },
-                    )
-                    elapsed_ms = int((_time.monotonic() - t0) * 1000)
-                    call_json = _parse_mcp_rpc_body(call_resp)
-                    if call_resp.status_code >= 400:
-                        call_result = {
-                            "content": [{"type": "text", "text": f"HTTP {call_resp.status_code}: {call_resp.text[:800]}"}],
-                            "isError": True,
-                        }
-                    elif isinstance(call_json, dict) and isinstance(call_json.get("error"), dict):
-                        err_msg = call_json["error"].get("message") or json.dumps(call_json["error"], ensure_ascii=False)
-                        call_result = {"content": [{"type": "text", "text": str(err_msg)}], "isError": True}
-                    elif isinstance(call_json, dict) and isinstance(call_json.get("result"), dict):
-                        call_result = call_json["result"]
-                    else:
-                        call_result = {"content": [{"type": "text", "text": call_resp.text[:1200]}], "isError": False}
-        except httpx.HTTPError as exc:
+            res_obj = await probe_mcp_http(
+                url=url,
+                headers=_strip_internal_identity_headers(merged_headers),
+                transport=transport,
+                call_tool=raw_call_tool,
+                read_resource=raw_read_res,
+                get_prompt=raw_get_prompt,
+                url_validator=lambda target_u: _validate_mcp_connector_url(target_u, egress),
+                timeout_sec=25.0,
+            )
+        except PermissionError as exc:
+            return _err(400, str(exc))
+        except ValueError as exc:
+            return _err(400, str(exc))
+        except (ConnectionError, TimeoutError, httpx.HTTPError) as exc:
             return _err(502, f"连接远程 MCP 服务失败：{exc}")
 
         audit.record(
             actor,
             "mcp_probe",
             url[:120],
-            {"tool_count": len(tools_out), "ms": elapsed_ms, "called": bool(raw_call_tool)},
+            {
+                "transport": transport,
+                "tool_count": res_obj.get("tool_count", 0),
+                "ms": res_obj.get("ms", 0),
+                "called": bool(raw_call_tool),
+            },
         )
-        return {
-            "ok": True if call_result is None else not bool(call_result.get("isError")),
-            "ms": elapsed_ms,
-            "server_info": server_info,
-            "tool_count": len(tools_out),
-            "tools": tools_out,
-            **({"call_result": call_result} if call_result is not None else {}),
-        }
+        return res_obj
 
     def _guardian_ctx() -> tuple[str, str]:
         g_url = (
@@ -4382,22 +5012,18 @@ def register_catalog_routes(
             except Exception:
                 pass
 
-    async def admin_publish_tgz(request: Request):
-        """上传 .tgz 上架至能力目录（跨仓标准接线 POST /api/admin/catalog，兼容裸字节流与 multipart/form-data file 字段）：
-        - 若 package.json 含 dsh.appKind == 'business-app' 或 kind == 'plugin'，自动归入 category='app'（业务应用），
-          首次上架默认 default_enabled=True, visibility_mode='assigned', usernames=[]（升级版本时保留已配置的人员 ACL）；
-        - 支持含 package/service/ 的全栈一体包自动起容器、健康探测与平滑版本升级。
-        """
-        actor, err = _admin(request)
-        if err:
-            return err
-        ctype = (request.headers.get("content-type") or "").lower()
-        if "multipart/form-data" in ctype:
-            _, data, uerr = await _read_preflight_upload(request)
-            if uerr is not None:
-                return uerr
-        else:
-            data = await request.body()
+    async def _publish_tgz_bytes(
+        *,
+        actor: str,
+        data: bytes,
+        q_cat: str = "",
+        q_vis: str | None = None,
+        q_users: str | None = None,
+        q_def: str | None = None,
+        deploy_mode: str = "",
+        force_managed: bool = False,
+        skip_backend: bool = False,
+    ):
         if not data or len(data) > _TGZ_MAX:
             return _err(400, "bad size")
         try:
@@ -4423,20 +5049,13 @@ def register_catalog_routes(
             )
 
         existing_cat = catalog.get_item(pkg)
-        q_cat = (request.query_params.get("category") or "").strip().lower()
+        q_cat = str(q_cat or "").strip().lower()
         try:
             frontend_data, service_tar, be_cfg = split_tgz_frontend_and_service(data, pkg, dsh)
         except ValueError as exc:
             return _err(400, str(exc))
 
-        _skeleton_plugins = {
-            "dsh-web-nav",
-            "dsh-web-library",
-            "dsh-web-market",
-            "dsh-web-browser-sidebar",
-            "dsh-web-entry-menu",
-            "dsh-web-default-model",
-        }
+        _skeleton_plugins = _RESERVED_SYSTEM_PLUGIN_NAMES
         is_business_app = (
             dsh.get("appKind") == "business-app"
             or q_cat == "app"
@@ -4465,13 +5084,8 @@ def register_catalog_routes(
             mkt_pre = dsh.get("market") if isinstance(dsh.get("market"), dict) else {}
             svc_title = str(mkt_pre.get("title") or dsh.get("title") or pkg).strip()
 
-            deploy_mode = (request.query_params.get("deploy_mode") or "").strip().lower()
-            force_managed = deploy_mode == "managed" or (
-                request.query_params.get("force_managed") or ""
-            ).strip().lower() in ("1", "true", "yes")
-            skip_backend = deploy_mode in ("external", "frontend") or (
-                request.query_params.get("skip_backend") or ""
-            ).strip().lower() in ("1", "true", "yes")
+            force_managed = bool(force_managed or deploy_mode == "managed")
+            skip_backend = bool(skip_backend or deploy_mode in ("external", "frontend"))
 
             existing_svc = services.get(svc_name)
             has_external_mode_b = bool(
@@ -4681,9 +5295,6 @@ def register_catalog_routes(
             mkt.get("description") or mkt.get("summary") or manifest.get("description") or ""
         ).strip()
 
-        q_vis = request.query_params.get("visibility_mode")
-        q_users = request.query_params.get("usernames")
-        q_def = request.query_params.get("default_enabled")
         norm_q_vis = None
         if q_vis:
             try:
@@ -4819,6 +5430,33 @@ def register_catalog_routes(
             "item": _mask_catalog_item_for_browser(saved),
         }
 
+    async def admin_publish_tgz(request: Request):
+        """上传 .tgz 上架至能力目录（跨仓标准接线 POST /api/admin/catalog，兼容裸字节流与 multipart/form-data file 字段）。"""
+        actor, err = _admin(request)
+        if err:
+            return err
+        ctype = (request.headers.get("content-type") or "").lower()
+        if "multipart/form-data" in ctype:
+            _, data, uerr = await _read_preflight_upload(request)
+            if uerr is not None:
+                return uerr
+        else:
+            data = await request.body()
+        deploy_mode = (request.query_params.get("deploy_mode") or "").strip().lower()
+        force_managed = (request.query_params.get("force_managed") or "").strip().lower() in ("1", "true", "yes")
+        skip_backend = (request.query_params.get("skip_backend") or "").strip().lower() in ("1", "true", "yes")
+        return await _publish_tgz_bytes(
+            actor=actor,
+            data=data,
+            q_cat=(request.query_params.get("category") or "").strip().lower(),
+            q_vis=request.query_params.get("visibility_mode"),
+            q_users=request.query_params.get("usernames"),
+            q_def=request.query_params.get("default_enabled"),
+            deploy_mode=deploy_mode,
+            force_managed=force_managed,
+            skip_backend=skip_backend,
+        )
+
     def _resolve_media_root():
         from pathlib import Path as _Path
 
@@ -4928,11 +5566,24 @@ def register_catalog_routes(
         if not uname and not _is_service_token(request):
             return _err(401, "login required")
         clean_rel = str(media_path or "").strip().lstrip("/")
-        if not clean_rel or "\x00" in clean_rel or "\\" in clean_rel or ".." in clean_rel.split("/"):
+        segs = [s.lower() for s in clean_rel.split("/") if s]
+        if (
+            not clean_rel
+            or "\x00" in clean_rel
+            or "\\" in clean_rel
+            or ".." in segs
+            or "workshop-bundles" in segs
+        ):
             return _err(400, "非法的媒体路径")
         media_root = _resolve_media_root()
         target = (media_root / clean_rel).resolve()
-        if not target.is_relative_to(media_root) or target.is_symlink() or not target.is_file():
+        allowed_media_exts = {ext for exts, _ in _MEDIA_EXT_RULES.values() for ext in exts}
+        if (
+            not target.is_relative_to(media_root)
+            or target.is_symlink()
+            or not target.is_file()
+            or target.suffix.lower() not in allowed_media_exts
+        ):
             return _err(404, "媒体资源不存在")
 
         file_size = target.stat().st_size
@@ -5245,10 +5896,9 @@ def register_catalog_routes(
         return {"ok": True, "item": _mask_catalog_item_for_browser(updated)}
 
     def _build_skill_zip_http_response(raw_slug: str, fallback_desc: str, spec: dict) -> Response:
-        safe_slug = re.sub(r"[^a-zA-Z0-9._-]+", "-", str(raw_slug or "skill").strip()).strip(".-") or "skill"
-        skill_md = str(spec.get("skill_md") or "").strip()
-        if not skill_md:
-            skill_md = sanitize_skill_frontmatter("", safe_slug, fallback_desc or safe_slug)
+        safe_slug = sanitize_skill_name(raw_slug)
+        raw_md = str(spec.get("skill_md") or "").strip()
+        skill_md = sanitize_skill_frontmatter(raw_md, safe_slug, fallback_desc or safe_slug)
 
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
@@ -5654,14 +6304,126 @@ def register_catalog_routes(
         else:
             vis_mode = "public" if req_row.get("target_scope") == "public" else "assigned"
 
-        # 若为远程 MCP，再次复核出站白名单合规性
-        if req_row["category"] == "mcp":
-            url = str((req_row.get("payload") or {}).get("url") or "")
-            allowed, reason = egress.is_url_allowed(url, _service_hosts())
-            if not allowed:
-                return _err(400, f"出站合规拦截：{reason}")
+        req_payload = req_row.get("payload") or {}
+
+        # 业务应用 / 工作台插件 (.tgz) 审批上架：复核 8 项预检后直接复用标准 _publish_tgz_bytes 发布至 Verdaccio (+ 托管容器)
+        if req_row["category"] in ("app", "plugin"):
+            rel_name = str(req_payload.get("tarball_rel") or "").strip()
+            if not rel_name:
+                return _err(400, "审核单缺少对应的个人 .tgz 制品文件路径")
+            try:
+                fp = _workshop_bundle_path(req_row["username"], rel_name)
+            except ValueError as exc:
+                return _err(400, str(exc))
+            if not fp.is_file():
+                return _err(404, "提交人的 .tgz 扩展包文件已不存在，请让提交人重新上传后再提交审批")
+            raw_tgz = fp.read_bytes()
+            try:
+                cand_manifest = extract_tgz_manifest(raw_tgz)
+                cand_pkg = str(cand_manifest.get("name") or "").strip()
+            except Exception as exc:
+                return _err(400, f"无法解析提交包 package.json: {exc}")
+            if (
+                not cand_pkg
+                or cand_pkg.startswith("@deepseek-ai/")
+                or cand_pkg in _RESERVED_SYSTEM_PLUGIN_NAMES
+                or cand_pkg in CORE_FOUNDATION_CATALOG_IDS
+            ):
+                return _err(403, f"安全策略禁止审批覆盖平台保留系统包：{cand_pkg}")
+            existing_pub = catalog.get_item(cand_pkg)
+            if existing_pub and (
+                existing_pub.get("source") in ("builtin", "manifest")
+                or (
+                    existing_pub.get("created_by")
+                    and existing_pub.get("created_by") not in (req_row["username"], actor)
+                )
+            ):
+                return _err(409, f"包名 `{cand_pkg}` 已被平台已有目录占用，禁止覆盖上架")
+            pre = await asyncio.to_thread(
+                run_preflight_check,
+                filename=str(req_payload.get("filename") or f"{req_row['slug']}.tgz"),
+                raw_bytes=raw_tgz,
+                npm_registry_url=_registry(),
+            )
+            if not pre.get("passed"):
+                return JSONResponse(
+                    {"error": "该 .tgz 扩展包未通过 8 项离线预检，无法审批上架", "preflight": pre},
+                    status_code=400,
+                )
+            pub_res = await _publish_tgz_bytes(
+                actor=actor,
+                data=raw_tgz,
+                q_cat=req_row["category"],
+                q_vis=vis_mode,
+                q_users=",".join(usernames_grant) if vis_mode == "assigned" else "",
+                q_def="true" if bool(body.get("default_enabled", req_row["category"] == "app")) else "false",
+            )
+            if isinstance(pub_res, JSONResponse):
+                return pub_res
+            published_pkg = str(pub_res.get("name") or "")
+            try:
+                updated_req = catalog.mark_publish_request(
+                    req_id,
+                    status="approved",
+                    reviewer=actor,
+                    review_note=str(body.get("review_note") or "审核通过并已发布"),
+                    published_item=published_pkg,
+                )
+            except ValueError as exc:
+                return _err(409, str(exc))
+            audit.record(
+                actor,
+                "publish_request_approve",
+                published_pkg,
+                {"request_id": req_id, "submitter": req_row["username"], "visibility": vis_mode, "category": req_row["category"]},
+            )
+            return {
+                "ok": True,
+                "request": _mask_pub_req_for_browser(updated_req),
+                "catalog_item": pub_res.get("item"),
+            }
 
         pkg_name = f"@workshop/{req_row['category']}-{req_row['username']}-{req_row['slug']}".lower()
+        # 若为 MCP 连接器，按真实模式（http_compile / stdio / streamable-http / sse）分别执行合规校验
+        approved_mcp: dict | None = None
+        if req_row["category"] == "mcp":
+            mcp_mode = str(req_payload.get("mode") or "remote_mcp").strip().lower()
+            mcp_transport = str(req_payload.get("transport") or "streamable-http").strip().lower()
+            if mcp_transport in ("http", "streamable_http"):
+                mcp_transport = "streamable-http"
+            if mcp_mode == "http_compile":
+                base_url = str(req_payload.get("base_url") or "").strip()
+                ok_u, err_c, reason_u = _validate_mcp_connector_url(base_url, egress)
+                if not ok_u:
+                    return _err(err_c, f"出站合规拦截：{reason_u}")
+                approved_mcp = {
+                    "transport": "streamable-http",
+                    "mode": "http_compile",
+                    "slug": req_row["slug"],
+                    "base_url": base_url,
+                    "endpoints": list(req_payload.get("endpoints") or []),
+                    "upstream_headers": dict(req_payload.get("upstream_headers") or {}) if isinstance(req_payload.get("upstream_headers"), dict) else {},
+                    "url": f"${{DSH_PLATFORM_URL}}/api/workshop/mcp-bridge/{req_row['workshop_item_id']}/mcp?catalog={urllib.parse.quote(pkg_name, safe='')}",
+                    "headers": dict(req_payload.get("headers") or {"Authorization": "token ${JUPYTERHUB_API_TOKEN}"}),
+                }
+            elif mcp_transport == "stdio":
+                try:
+                    approved_mcp = _normalize_stdio_mcp(req_payload)
+                except ValueError as exc:
+                    return _err(400, f"stdio 参数合规校验失败：{exc}")
+            elif mcp_transport in ("streamable-http", "sse"):
+                url = str(req_payload.get("url") or "")
+                ok_u, err_c, reason_u = _validate_mcp_connector_url(url, egress)
+                if not ok_u:
+                    return _err(err_c, f"出站合规拦截：{reason_u}")
+                approved_mcp = {
+                    "transport": mcp_transport,
+                    "url": url,
+                    "headers": dict(req_payload.get("headers") or {}) if isinstance(req_payload.get("headers"), dict) else {},
+                }
+            else:
+                return _err(400, f"不支持的 MCP 协议：{mcp_transport}")
+
         existing = catalog.get_item(pkg_name)
         if existing:
             parts = [int(x) if x.isdigit() else 0 for x in existing["version"].split(".")[:3]]
@@ -5682,7 +6444,6 @@ def register_catalog_routes(
         except ValueError as exc:
             return _err(409, str(exc))
 
-        req_payload = req_row.get("payload") or {}
         req_desc = req_row["description"]
         if req_row["category"] == "skill" and not req_desc:
             req_desc = extract_skill_summary(str(req_payload.get("skill_md") or ""), req_row["title"])
@@ -5696,15 +6457,6 @@ def register_catalog_routes(
             else ""
         )
         approved_files = req_payload.get("files") if req_row["category"] == "skill" else None
-        approved_mcp = (
-            {
-                "transport": "streamable-http",
-                "url": str(req_payload.get("url") or ""),
-                "headers": dict(req_payload.get("headers") or {}) if isinstance(req_payload.get("headers"), dict) else {},
-            }
-            if req_row["category"] == "mcp"
-            else None
-        )
         approved_preset = (
             {
                 "presetId": f"shared-{req_row['slug']}",
@@ -5718,6 +6470,7 @@ def register_catalog_routes(
                 "mcps": _parse_json_list(req_payload.get("mcps")),
                 "kb_space_ids": _parse_json_list(req_payload.get("kb_space_ids")),
                 "playwright": bool(req_payload.get("playwright")),
+                "ptc_enabled": bool(req_payload.get("ptc_enabled")),
             }
             if req_row["category"] == "preset"
             else None
@@ -5734,6 +6487,7 @@ def register_catalog_routes(
             visibility_mode=vis_mode,
             usernames=usernames_grant if vis_mode == "assigned" else [],
             default_enabled=bool(body.get("default_enabled", False)),
+            ptc_enabled=bool(req_payload.get("ptc_enabled")) if req_row["category"] == "preset" else None,
             spec={
                 "version": version,
                 "author": req_row["username"],
@@ -5743,7 +6497,7 @@ def register_catalog_routes(
                 **({"files": approved_files} if approved_files else {}),
             },
             source="workshop",
-            replace_spec=(req_row["category"] == "skill"),
+            replace_spec=(req_row["category"] in ("skill", "mcp")),
         )
         audit.record(
             actor,
@@ -5862,7 +6616,7 @@ def register_catalog_routes(
         return fname, raw, None
 
     async def post_workshop_preflight(request: Request):
-        """普通授权用户在工作台「工具箱 / 我的工坊」执行的零副作用扩展包 7 项离线兼容性自测。"""
+        """普通授权用户在工作台「工具箱 / 开发者中心」执行的零副作用扩展包 8 项离线兼容性自测。"""
         name, source = identify(request)
         if not name or source not in ("browser", "instance"):
             return _err(401, "login required")
@@ -5884,7 +6638,7 @@ def register_catalog_routes(
         return report
 
     async def post_admin_catalog_preflight(request: Request):
-        """管理员在 /ops「运营管控」上架前执行的零副作用扩展包 7 项离线兼容性预检。"""
+        """管理员在 /ops「能力目录」上架前执行的零副作用扩展包 8 项离线兼容性预检。"""
         actor, err = _admin(request)
         if err:
             return err
@@ -6005,7 +6759,10 @@ def register_catalog_routes(
     app.add_api_route(prefix + "/api/workshop/skills/{item_id}/export", export_my_workshop_skill_zip, methods=["GET"])
     app.add_api_route(prefix + "/api/workshop/mcps", post_workshop_mcp, methods=["POST"])
     app.add_api_route(prefix + "/api/workshop/mcps/import-spec", post_workshop_mcp_import_spec, methods=["POST"])
+    app.add_api_route(prefix + "/api/workshop/mcps/test-compile", post_workshop_mcp_test_compile, methods=["POST"])
     app.add_api_route(prefix + "/api/workshop/mcp-bridge/{item_id}/mcp", post_workshop_mcp_bridge, methods=["POST"])
+    app.add_api_route(prefix + "/api/workshop/bundles", post_workshop_bundle, methods=["POST"])
+    app.add_api_route(prefix + "/api/instance/workshop-bundles/{item_id}/tarball", get_instance_workshop_bundle_tarball, methods=["GET"])
     app.add_api_route(prefix + "/api/workshop/presets", post_workshop_preset, methods=["POST"])
     app.add_api_route(prefix + "/api/workshop/ai-draft", post_workshop_ai_draft, methods=["POST"])
     app.add_api_route(prefix + "/api/workshop/ai-draft-skill", post_workshop_ai_draft_skill, methods=["POST"])

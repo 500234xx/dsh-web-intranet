@@ -392,24 +392,31 @@ class EgressWhitelistStore:
         parsed = urllib.parse.urlparse(str(url or "").strip())
         if parsed.scheme not in ("http", "https") or not parsed.hostname:
             return False, "仅支持合法的 http:// 或 https:// 远程服务地址"
-        host = parsed.hostname.lower()
+        host = parsed.hostname.strip().lower().rstrip(".")
         port = parsed.port or (443 if parsed.scheme == "https" else 80)
+
+        if not host or host == "localhost" or host.endswith(".localhost"):
+            return False, f"安全策略禁止访问本地回环地址 {host or parsed.hostname}"
 
         core = {"platform", "hub", "verdaccio", "pypi", "model-gateway"}
         if os.environ.get("DSH_IDP", "").strip().lower() == "isc":
             core.add("mock-isc")
         if extra_allowed_hosts:
-            core.update(h.lower() for h in extra_allowed_hosts if h)
+            core.update(h.strip().lower().rstrip(".") for h in extra_allowed_hosts if h)
         if host in core:
             return True, "core"
 
         try:
             host_ip = ipaddress.ip_address(host)
+            if isinstance(host_ip, ipaddress.IPv6Address) and host_ip.ipv4_mapped is not None:
+                host_ip = host_ip.ipv4_mapped
         except ValueError:
             host_ip = None
 
-        if host_ip is not None and (host_ip.is_loopback or host_ip.is_link_local or host_ip.is_multicast):
-            return False, f"安全策略禁止访问本地回环或元数据地址 {host}"
+        if host_ip is not None and (
+            host_ip.is_loopback or host_ip.is_link_local or host_ip.is_multicast or host_ip.is_unspecified
+        ):
+            return False, f"安全策略禁止访问本地回环、未指定或元数据地址 {host}"
 
         rules = self.list_rules(only_enabled=True)
         for rule in rules:
@@ -756,6 +763,10 @@ def register_security_routes(
             }
         except Exception as exc:
             ms = int((_time.monotonic() - t0) * 1000)
+            if isinstance(exc, (_httpx.ConnectTimeout, _httpx.ReadTimeout, _httpx.TimeoutException)):
+                err_detail = f"{type(exc).__name__}（连接超时，多为宿主机安全组或内网防火墙未放通平台出口节点至目标端口）"
+            else:
+                err_detail = f"{type(exc).__name__}: {exc}" if str(exc).strip() else type(exc).__name__
             return {
                 "ok": True,
                 "allowed": True,
@@ -763,7 +774,7 @@ def register_security_routes(
                 "mode": mode,
                 "matched": detail,
                 "ms": ms,
-                "reason": f"策略已放行，但网络探测异常：{exc}",
+                "reason": f"策略已放行，但网络探测异常：{err_detail}",
             }
 
     async def admin_add_egress(request: Request):

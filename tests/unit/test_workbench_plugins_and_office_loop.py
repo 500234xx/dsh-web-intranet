@@ -1778,11 +1778,10 @@ def test_dual_axis_plugin_governance_and_builtin_skill_scripts(plugins_loop_env,
             ti = tarfile.TarInfo(arc)
             ti.size = len(content)
             tf.addfile(ti, io.BytesIO(content))
-    md_tgz, files_tgz = parse_uploaded_skill_archive(tbuf.getvalue(), "script-skill.tgz")
-    assert "TGZ 脚本技能" in md_tgz
-    assert [f["path"] for f in files_tgz] == ["scripts/run.py"]
+    with pytest.raises(ValueError, match="\\.tgz"):
+        parse_uploaded_skill_archive(tbuf.getvalue(), "script-skill.tgz")
 
-    # 3. 后台在线配置接口 POST /api/admin/catalog/visual 完整支持 preset（含 mcps）、skill（含 keep_files）与 mcp（含单向掩码密钥保持）
+    # 3. 后台在线配置接口 POST /api/admin/catalog/visual 完整支持 preset（含 mcps）、skill（含多文件编辑）与 mcp（含单向掩码密钥保持）
     r_vis_skill = client.post(
         "/api/admin/catalog/visual",
         headers=adm_brw,
@@ -1800,6 +1799,7 @@ def test_dual_axis_plugin_governance_and_builtin_skill_scripts(plugins_loop_env,
     sk_item_id = r_vis_skill.json()["item"]["item"]
     assert len(catalog.get_item(sk_item_id)["spec"]["files"]) == 2
     # 编辑该技能并仅保留 references/rule.md
+    rule_entry = next(f for f in catalog.get_item(sk_item_id)["spec"]["files"] if f["path"] == "references/rule.md")
     r_vis_skill_edit = client.post(
         "/api/admin/catalog/visual",
         headers=adm_brw,
@@ -1809,7 +1809,7 @@ def test_dual_axis_plugin_governance_and_builtin_skill_scripts(plugins_loop_env,
             "title": "制度模板与脚本复合包",
             "description": "保留单份参考资料",
             "skill_md": "# 模板技能更新版\n参考 references/rule.md",
-            "keep_files": ["references/rule.md"],
+            "files": [rule_entry],
         },
     )
     assert r_vis_skill_edit.status_code == 200

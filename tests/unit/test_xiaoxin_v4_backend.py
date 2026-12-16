@@ -1264,12 +1264,26 @@ def test_external_scenario_logs_scalar_narrow_css_and_starter_kit_zip(v4_platfor
             "plugin-demo/cordis.patch.yml",
             "plugin-demo/host.js",
             "plugin-demo/lib/client.js",
-            "7项离线兼容性自检清单.md",
+            "8项离线兼容性自检清单.md",
         }
         assert expected_members.issubset(names)
         for mname in expected_members:
             txt = zf.read(mname).decode("utf-8")
             assert "127.0.0.1" not in txt and "localhost:" not in txt
+        import tarfile
+        from app.preflight import run_preflight_check
+
+        p_buf = io.BytesIO()
+        with tarfile.open(fileobj=p_buf, mode="w:gz") as tf:
+            for member in zf.namelist():
+                if not member.startswith("plugin-demo/") or member.endswith("/"):
+                    continue
+                raw_b = zf.read(member)
+                ti = tarfile.TarInfo("package/" + member[len("plugin-demo/") :])
+                ti.size = len(raw_b)
+                tf.addfile(ti, io.BytesIO(raw_b))
+        pf_rep = run_preflight_check(filename="plugin-demo.tgz", raw_bytes=p_buf.getvalue())
+        assert pf_rep["passed"] is True, pf_rep
     assert sc_mod is not None
 
 

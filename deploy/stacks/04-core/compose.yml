@@ -126,6 +126,7 @@ services:
       DSH_LOGIN_NOTICE: ${DSH_LOGIN_NOTICE:-}
       DSH_TLS_CA_FILE: ${DSH_TLS_CA_FILE:-/etc/dsh-tls/certs/yudian-xiaoxin-root-ca.crt}
       DSH_CATALOG_MEDIA_DIR: ${DSH_CATALOG_MEDIA_DIR:-/var/lib/dsh-catalog-media}
+      DSH_WORKSHOP_BUNDLES_DIR: ${DSH_WORKSHOP_BUNDLES_DIR:-/var/lib/dsh-workshop-bundles}
       DSH_COLLAB_DATA_DIR: ${DSH_COLLAB_DATA_DIR:-/var/lib/dsh-collab-data}
       DSH_SHARED_LIBRARY_DIR: ${DSH_SHARED_LIBRARY_DIR:-/var/lib/dsh-shared-library}
       DSH_UNIVER_COLLAB_URL: ${DSH_UNIVER_COLLAB_URL:-http://univer-collab:8095}
@@ -190,6 +191,7 @@ services:
       - ../../migration-tool.py:/app/migration-tool.py:ro
       - ../../tls:/etc/dsh-tls:ro
       - dsh-catalog-media:/var/lib/dsh-catalog-media
+      - dsh-workshop-bundles:/var/lib/dsh-workshop-bundles
       - univer-collab-data:/var/lib/dsh-collab-data
       - dsh-shared-library:/var/lib/dsh-shared-library
     networks:
@@ -351,5 +353,6 @@ networks:
 volumes:
   hub-data:
   dsh-catalog-media:
+  dsh-workshop-bundles:
   univer-collab-data:
   dsh-shared-library:

@@ -318,8 +318,12 @@ async def dispatch_mcp_jsonrpc(
         params = body.get("params") if isinstance(body.get("params"), dict) else {}
         return _result(
             {
-                "protocolVersion": params.get("protocolVersion", "2024-11-05"),
-                "capabilities": {"tools": {"listChanged": False}},
+                "protocolVersion": str(params.get("protocolVersion") or "2025-03-26"),
+                "capabilities": {
+                    "tools": {"listChanged": False},
+                    "resources": {"listChanged": False},
+                    "prompts": {"listChanged": False},
+                },
                 "serverInfo": {"name": server_name, "version": server_version},
             }
         )
@@ -329,6 +333,12 @@ async def dispatch_mcp_jsonrpc(
         return Response(status_code=202)
     if method == "tools/list":
         return _result({"tools": tools})
+    if method == "resources/list":
+        return _result({"resources": []})
+    if method == "resources/templates/list":
+        return _result({"resourceTemplates": []})
+    if method == "prompts/list":
+        return _result({"prompts": []})
     if method == "tools/call":
         params = body.get("params") if isinstance(body.get("params"), dict) else {}
         tool_name = str(params.get("name") or "").strip()
@@ -360,14 +370,22 @@ def validate_upstream_service_url(raw_url: str) -> str:
     parsed = urllib.parse.urlparse(u_str)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise ValueError(f"非法的后端节点 URL：{raw_url}")
-    host = parsed.hostname.strip().lower()
+    host = parsed.hostname.strip().lower().rstrip(".")
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
-    if host in ("localhost", "0.0.0.0") or host in FORBIDDEN_UPSTREAM_HOSTS:
+    if (
+        not host
+        or host in ("localhost", "0.0.0.0")
+        or host.endswith(".localhost")
+        or host in FORBIDDEN_UPSTREAM_HOSTS
+        or re.match(r"^dsh-(?:web|app)-", host)
+    ):
         raise ValueError(f"安全限制：禁止将平台控制面或本机回环作为公共能力上游（{host}）")
     if port in FORBIDDEN_UPSTREAM_PORTS:
         raise ValueError(f"安全限制：禁止指向受保护的内部管理或数据库端口（:{port}）")
     try:
         ip = ipaddress.ip_address(host)
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
         if ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_unspecified:
             raise ValueError(f"安全限制：禁止指向回环或链路本地元数据网段（{host}）")
     except ValueError as exc:
@@ -3763,7 +3781,7 @@ def register_open_gateway_routes(
                 status_code=403,
             )
         actor = str(caller.get("actor") or "").strip()
-        if bool(caller.get("privileged_idp")) or "platform-admin" in roles_of(actor):
+        if caller.get("kind") == "admin":
             return None
         if actor in allowed_set:
             return None
@@ -6694,11 +6712,59 @@ def register_open_gateway_routes(
         await asyncio.to_thread(audit.record, actor, "open_category_delete", category_id, {})
         return {"ok": True, "category_id": category_id}
 
-    async def _debug_service_mcp(service_id: str, *, actor: str, call_tool: dict | None = None) -> dict | None:
+    async def _debug_service_mcp(
+        service_id: str,
+        *,
+        actor: str,
+        call_tool: dict | None = None,
+        read_resource: dict | None = None,
+        get_prompt: dict | None = None,
+    ) -> dict | None:
         sid_clean = str(service_id or "").strip().lower()
         defn = await asyncio.to_thread(registry.get_definition, sid_clean)
         if defn is None:
             return None
+        if not defn.get("builtin") and defn.get("upstream_mcp_path"):
+            from app.mcp_probe import probe_mcp_http
+
+            candidates = registry.pool.order_candidates(defn.get("urls") or [])
+            if not candidates:
+                return {
+                    "ok": False,
+                    "ms": 0,
+                    "error": f"公共服务「{defn.get('title') or sid_clean}」尚未配置后端节点地址",
+                    "tools": [],
+                    "resources": [],
+                    "prompts": [],
+                }
+            target_mcp_url = f"{candidates[0].rstrip('/')}/{str(defn['upstream_mcp_path']).lstrip('/')}"
+            up_hdrs: dict[str, str] = {}
+            for pk, pv in (defn.get("headers") or {}).items():
+                if str(pk).strip():
+                    up_hdrs[str(pk).strip()] = str(pv)
+            tok = str(defn.get("auth_token") or "").strip()
+            auth_mode = str(defn.get("auth_mode") or "").strip().lower()
+            if auth_mode in ("", "bearer") and tok and not any(k.lower() == "authorization" for k in up_hdrs):
+                up_hdrs["Authorization"] = f"Bearer {tok}"
+            try:
+                return await probe_mcp_http(
+                    url=target_mcp_url,
+                    headers=up_hdrs,
+                    transport="streamable-http",
+                    call_tool=call_tool,
+                    read_resource=read_resource,
+                    get_prompt=get_prompt,
+                    timeout_sec=25.0,
+                )
+            except Exception as exc:
+                return {
+                    "ok": False,
+                    "ms": 0,
+                    "error": f"上游原生 MCP 探测失败：{exc}",
+                    "tools": [],
+                    "resources": [],
+                    "prompts": [],
+                }
         t0 = time.monotonic()
         tools_out = [
             {
@@ -6746,18 +6812,26 @@ def register_open_gateway_routes(
             return {
                 "ok": not bool(call_res.get("isError")),
                 "ms": elapsed_ms,
+                "transport": "streamable-http",
+                "protocol_version": "2025-03-26",
                 "server_info": server_info,
                 "tool_count": len(tools_out),
                 "tools": tools_out,
+                "resources": [],
+                "prompts": [],
                 "call_result": call_res,
             }
         elapsed_ms = int((time.monotonic() - t0) * 1000)
         return {
             "ok": True,
             "ms": elapsed_ms,
+            "transport": "streamable-http",
+            "protocol_version": "2025-03-26",
             "server_info": server_info,
             "tool_count": len(tools_out),
             "tools": tools_out,
+            "resources": [],
+            "prompts": [],
         }
 
     app.state.open_gateway_debug_mcp = _debug_service_mcp

@@ -32,6 +32,13 @@ The platform SHALL enforce three selectable admission policies (`实名登录自
 - **WHEN** an administrator previews and executes cleanup of non-ISC local accounts
 - **THEN** every `platform-admin` account and the current operator account are unconditionally protected from deletion
 
+### Requirement: Equal Capability Visibility Enforcement for Administrators
+In user workbenches, `/api/catalog`, `/api/instance/market`, `/apps/*`, and `assigned` custom open-gateway services, `platform-admin` accounts SHALL follow the exact same `public`/`assigned` capability grant rules as ordinary employees and SHALL NOT bypass missing grants (`platform-admin` privileges apply only to `/ops` management and read-only audit inspection).
+
+#### Scenario: Administrator has not been granted an assigned business app or capability
+- **WHEN** a `platform-admin` opens their workbench or Toolbox without being explicitly granted an `assigned` business app, digital employee, skill, MCP connector, plugin, or custom service
+- **THEN** the ungranted capability is hidden from `/api/catalog` and `/api/instance/market` and direct `/apps/*` or service calls return HTTP `403` until the administrator explicitly grants their account in `/ops`
+
 ### Requirement: Golden Profile Fast Cold Start and Hot Instance Pre-warm Pool
 The platform SHALL pre-bake required system plugins and default-enabled general plugins into `/opt/dsh-web/golden-profile` for fast cold starts, SHALL default per-instance limits to configurable `DSH_INSTANCE_MEM_LIMIT=4g` and `DSH_IDLE_TIMEOUT=86400`, and SHALL run a `guardian` pre-warm pool that silently warms ready workspaces for admitted users when host free memory meets `DSH_PREWARM_MIN_FREE_MEM_PCT` up to `DSH_PREWARM_MAX_INSTANCES`.
 

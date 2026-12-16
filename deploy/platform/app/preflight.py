@@ -649,7 +649,7 @@ def run_preflight_check(
     raw_bytes: bytes,
     npm_registry_url: str = "",
 ) -> dict[str, Any]:
-    """对上传的 `.tgz`（原生 DSH Bundle）或 `.zip / .md`（Agent Skill）执行零副作用 7 项离线兼容性体检。"""
+    """对上传的 `.tgz`（原生 DSH Bundle）或 `.zip / .md`（Agent Skill）执行零副作用 8 项离线兼容性体检。"""
     fname = str(filename or "artifact").strip()
     low = fname.lower()
     if not raw_bytes:
@@ -672,30 +672,61 @@ def _preflight_skill_bundle(fname: str, raw_bytes: bytes) -> dict[str, Any]:
     files_map: dict[str, bytes] = {}
     skill_md = ""
     archive_err = ""
+    zip_root_dir = ""
 
     if fname.lower().endswith(".zip") or raw_bytes[:4] == b"PK\x03\x04":
         try:
             with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
                 infos = zf.infolist()
-                if len(infos) > 60:
-                    archive_err = "ZIP 包条目数超过 60 上限"
-                else:
-                    names = [i.filename.replace("\\", "/") for i in infos if not i.filename.endswith("/") and not i.filename.startswith("__MACOSX")]
+                file_infos: list[tuple[str, zipfile.ZipInfo]] = []
+                for info in infos:
+                    norm = info.filename.replace("\\", "/")
+                    parts = [p for p in norm.split("/") if p]
+                    if "\x00" in norm or norm.startswith("/") or ".." in parts or "." in parts or (parts and ":" in parts[0]):
+                        archive_err = f"检测到路径穿越、盘符或绝对路径条目: {info.filename}"
+                        break
+                    unix_ft = (info.external_attr >> 16) & 0o170000
+                    if unix_ft in (0o120000, 0o020000, 0o060000, 0o010000):
+                        archive_err = f"禁止包含符号链接或特殊设备文件: {info.filename}"
+                        break
+                    if norm.endswith("/") or norm.startswith("__MACOSX") or "/__MACOSX/" in norm:
+                        continue
+                    file_infos.append((norm, info))
+                if not archive_err and len(file_infos) > 61:
+                    archive_err = f"ZIP 包文件数超过上限（最多 60 个附属文件 + SKILL.md，当前共 {len(file_infos)} 个）"
+                if not archive_err:
+                    names = [n for n, _ in file_infos]
                     top_dirs = {n.split("/", 1)[0] for n in names if "/" in n}
-                    prefix = (next(iter(top_dirs)) + "/") if (len(top_dirs) == 1 and all("/" in n for n in names)) else ""
-                    for info in infos:
-                        norm = info.filename.replace("\\", "/")
-                        if "\x00" in norm or norm.startswith("/") or ".." in norm.split("/"):
-                            archive_err = f"检测到路径穿越或绝对路径条目: {info.filename}"
-                            break
-                        unix_ft = (info.external_attr >> 16) & 0o170000
-                        if unix_ft == 0o120000:
-                            archive_err = f"禁止包含符号链接: {info.filename}"
-                            break
-                        if norm.endswith("/") or norm.startswith("__MACOSX"):
-                            continue
+                    prefix = ""
+                    if len(top_dirs) == 1 and all("/" in n for n in names):
+                        zip_root_dir = next(iter(top_dirs))
+                        prefix = zip_root_dir + "/"
+                    total_uncompressed = 0
+                    seen_rels: set[str] = set()
+                    for norm, info in file_infos:
                         rel = norm[len(prefix) :] if prefix and norm.startswith(prefix) else norm
-                        data = zf.read(info)
+                        rel = rel.strip().lstrip("/")
+                        rel_segs = rel.split("/") if rel else []
+                        if not rel or rel.endswith("/") or any(s in ("", ".", "..") for s in rel_segs):
+                            archive_err = f"检测到非法技能文件路径: {info.filename}"
+                            break
+                        rel_key = rel.lower() if rel.lower() == "skill.md" else rel
+                        if rel_key in seen_rels:
+                            archive_err = f"ZIP 包内存在重复文件路径: {rel}"
+                            break
+                        seen_rels.add(rel_key)
+                        if info.file_size > 2 * 1024 * 1024:
+                            archive_err = f"单文件超过 2MB 上限: {rel}"
+                            break
+                        with zf.open(info, "r") as fp:
+                            data = fp.read(2 * 1024 * 1024 + 1)
+                        if len(data) > 2 * 1024 * 1024:
+                            archive_err = f"单文件解压超过 2MB 上限（防压缩炸弹）: {rel}"
+                            break
+                        total_uncompressed += len(data)
+                        if total_uncompressed > 12 * 1024 * 1024:
+                            archive_err = "技能包解压总体积超过 12MB 安全上限"
+                            break
                         files_map[rel] = data
                         if rel.lower() == "skill.md":
                             skill_md = data.decode("utf-8", errors="replace")
@@ -708,30 +739,72 @@ def _preflight_skill_bundle(fname: str, raw_bytes: bytes) -> dict[str, Any]:
         except UnicodeDecodeError:
             archive_err = "SKILL.md 必须采用 UTF-8 编码"
 
-    # Check 1: SKILL.md schema
+    # Check 1: SKILL.md schema (agentskills.io strict validation)
     skill_name = fname
+    _strict_skill_name_re = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
     if archive_err:
         checks.append({"id": "c1_schema", "title": "1. 技能结构与 YAML Frontmatter 契约", "status": "fail", "detail": archive_err})
     elif not skill_md.strip():
         checks.append({"id": "c1_schema", "title": "1. 技能结构与 YAML Frontmatter 契约", "status": "fail", "detail": "未在包根目录找到非空的 SKILL.md 文件"})
     else:
-        fm_status = "pass"
-        fm_detail = "SKILL.md 存在且格式有效。"
-        if skill_md.lstrip().startswith("---"):
-            parts = skill_md.lstrip().split("---", 2)
-            if len(parts) >= 3:
-                try:
-                    fm_obj = safe_load_cordis_yaml(parts[1]) or {}
-                    if isinstance(fm_obj, dict) and fm_obj.get("name"):
-                        skill_name = str(fm_obj["name"])
-                        fm_detail = f"已识别标准技能 `{skill_name}`（附属文件 {max(0, len(files_map) - 1)} 个）。"
+        fm_issues: list[str] = []
+        fm_warns: list[str] = []
+        m_fm = re.match(r"^[ \t]*---[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*---[ \t]*(?:\r?\n|$)", skill_md.lstrip("\ufeff"))
+        if not m_fm:
+            fm_issues.append("SKILL.md 顶部缺少符合 agentskills.io 标准的 YAML Frontmatter（需包含 name 与 description）")
+        else:
+            try:
+                fm_obj = safe_load_cordis_yaml(m_fm.group(1))
+                if not isinstance(fm_obj, dict):
+                    fm_issues.append("SKILL.md 顶部 YAML Frontmatter 必须是键值对映射")
+                else:
+                    raw_name = fm_obj.get("name")
+                    if not isinstance(raw_name, str) or not raw_name.strip():
+                        fm_issues.append("YAML Frontmatter 缺少必填字段 `name`")
                     else:
-                        fm_status = "warn"
-                        fm_detail = "YAML Frontmatter 未声明 `name`，导入时将按文件名自动补齐。"
-                except Exception as exc:
-                    fm_status = "fail"
-                    fm_detail = f"SKILL.md 顶部 YAML 语法错误（常见于未加引号的 `@` 或冒号）：{exc}"
-        checks.append({"id": "c1_schema", "title": "1. 技能结构与 YAML Frontmatter 契约", "status": fm_status, "detail": fm_detail})
+                        clean_name = raw_name.strip()
+                        skill_name = clean_name
+                        if len(clean_name) > 64 or not _strict_skill_name_re.match(clean_name):
+                            fm_issues.append(
+                                f"`name`（`{clean_name}`）不符合 agentskills.io 规范（须为 1~64 位小写字母、数字与单连字符 kebab-case）"
+                            )
+                        elif zip_root_dir and zip_root_dir != clean_name:
+                            fm_warns.append(
+                                f"压缩包顶层目录 `{zip_root_dir}` 与 YAML `name`（`{clean_name}`）不一致，建议保持同名"
+                            )
+                    raw_desc = fm_obj.get("description")
+                    if not isinstance(raw_desc, str) or not raw_desc.strip():
+                        fm_issues.append("YAML Frontmatter 缺少必填字段 `description`（需说明触发时机与用途）")
+                    elif len(raw_desc.strip()) > 1024:
+                        fm_issues.append(f"`description` 长度 {len(raw_desc.strip())} 超过 agentskills.io 1024 字符上限")
+                    raw_compat = fm_obj.get("compatibility")
+                    if raw_compat is not None and len(str(raw_compat).strip()) > 500:
+                        fm_issues.append("`compatibility` 长度超过 500 字符上限")
+                    raw_meta = fm_obj.get("metadata")
+                    if raw_meta is not None and not isinstance(raw_meta, dict):
+                        fm_issues.append("`metadata` 必须是键值对字典")
+            except Exception as exc:
+                fm_issues.append(f"SKILL.md 顶部 YAML 语法错误（常见于未加引号的 `@` 或冒号）：{exc}")
+        if fm_issues:
+            checks.append({"id": "c1_schema", "title": "1. 技能结构与 YAML Frontmatter 契约", "status": "fail", "detail": "；".join(fm_issues)})
+        elif fm_warns:
+            checks.append(
+                {
+                    "id": "c1_schema",
+                    "title": "1. 技能结构与 YAML Frontmatter 契约",
+                    "status": "warn",
+                    "detail": f"已识别标准技能 `{skill_name}`（附属文件 {max(0, len(files_map) - 1)} 个）；" + "；".join(fm_warns),
+                }
+            )
+        else:
+            checks.append(
+                {
+                    "id": "c1_schema",
+                    "title": "1. 技能结构与 YAML Frontmatter 契约",
+                    "status": "pass",
+                    "detail": f"已识别符合 agentskills.io 标准的技能 `{skill_name}`（附属文件 {max(0, len(files_map) - 1)} 个）。",
+                }
+            )
 
     # Check 2: Python script offline import check
     from app.mirrors import GOLDEN_PYPI_PACKAGES
@@ -1073,6 +1146,12 @@ def _preflight_tgz_bundle(fname: str, raw_bytes: bytes, *, npm_registry_url: str
         "passed": passed,
         "filename": fname,
         "artifact_name": f"{pkg_name}@{pkg_ver}",
+        "package_name": pkg_name,
+        "package_version": pkg_ver,
+        "description": str(manifest.get("description") or "").strip(),
+        "has_service": bool(svc_files),
+        "has_client": bool(client_arc in entry_map),
+        "has_host": bool("package/host.js" in entry_map or "package/index.js" in entry_map or manifest.get("main")),
         "detected_kind": detected_kind,
         "native_presets": native_presets,
         "checks": checks,

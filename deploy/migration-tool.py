@@ -79,6 +79,7 @@ INFRA_LOGICAL_VOLUMES: tuple[str, ...] = (
     "verdaccio-data",
     "hub-data",
     "dsh-catalog-media",
+    "dsh-workshop-bundles",
     "univer-collab-data",
     "dsh-shared-library",
 )

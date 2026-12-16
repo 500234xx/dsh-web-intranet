@@ -110,6 +110,7 @@ function normalizeAppRecord(raw) {
     title: String(raw.title || spec.title || raw.item),
     description: String(raw.description || ''),
     version: String(raw.version || spec.version || ''),
+    tarballSha256: String(raw.tarballSha256 || spec.tarballSha256 || spec.tarball_sha256 || ''),
     staticBootVersion: String(raw.staticBootVersion || ''),
     requiresHostBoot,
     hasHostService,
@@ -291,10 +292,17 @@ function evaluateClientBundle(item, code) {
   const runner = new Function('window', 'globalThis', 'self', code);
   runner(shimWindow, shimWindow, shimWindow);
 
-  if (!captured || typeof captured.factory !== 'function') {
+  const loaderFn =
+    captured &&
+    (typeof captured.factory === 'function'
+      ? captured.factory
+      : typeof captured.load === 'function'
+        ? captured.load
+        : null);
+  if (!loaderFn) {
     throw new Error(`Dynamic app bundle ${item} did not register via __ModuleLoader__.load`);
   }
-  const modExports = captured.factory(createBundleRequire(item));
+  const modExports = loaderFn(createBundleRequire(item));
   if (!modExports || typeof modExports.apply !== 'function') {
     throw new Error(`Dynamic app bundle ${item} missing apply(ctx)`);
   }
@@ -440,7 +448,7 @@ function mountGatewayIframeFallback(ctx, appMeta) {
     ),
   );
 
-  return { panelIds, dispose: disposeAll, version: appMeta.version };
+  return { panelIds, dispose: disposeAll, version: appMeta.version, tarballSha256: appMeta.tarballSha256 || '' };
 }
 
 function mountPendingHostRestartFallback(ctx, appMeta) {
@@ -480,7 +488,7 @@ function mountPendingHostRestartFallback(ctx, appMeta) {
     ),
   );
 
-  return { panelIds, dispose: disposeAll, version: appMeta.version };
+  return { panelIds, dispose: disposeAll, version: appMeta.version, tarballSha256: appMeta.tarballSha256 || '' };
 }
 
 async function fetchAppClientPayload(item) {
@@ -775,7 +783,11 @@ export function installHotAppsManager(ctx) {
       const nextMeta = desiredMap.get(item);
       const versionChanged =
         nextMeta && nextMeta.version && handle.version && nextMeta.version !== handle.version;
-      if (!nextMeta || versionChanged) {
+      const shaChanged =
+        nextMeta &&
+        (nextMeta.tarballSha256 || handle.tarballSha256) &&
+        nextMeta.tarballSha256 !== handle.tarballSha256;
+      if (!nextMeta || versionChanged || shaChanged) {
         mountedDynamic.delete(item);
         closePanelIfActive(ctx, handle.panelIds);
         handle.dispose();
@@ -836,6 +848,7 @@ export function installHotAppsManager(ctx) {
             panelIds,
             dispose: disposeAll,
             version: appMeta.version,
+            tarballSha256: appMeta.tarballSha256 || '',
           });
         } else if (appMeta.managedGatewayPrefix) {
           const fallbackHandle = mountGatewayIframeFallback(ctx, appMeta);

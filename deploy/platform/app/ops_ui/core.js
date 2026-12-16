@@ -446,7 +446,7 @@ export function toolNameLabel(rawTool) {
   if (TOOL_NAME_MAP[stripped]) return TOOL_NAME_MAP[stripped];
   if (/^mcp__browser__|browser_/i.test(raw)) return '网页操作';
   if (/^mcp__platform__library_|^library_/i.test(raw)) return '个人资料库工具';
-  if (/^mcp__/i.test(raw)) return '扩展连接器工具';
+  if (/^mcp__/i.test(raw)) return 'MCP 连接器工具';
   if (/^(?:bash|sh|zsh|cmd|shell)/i.test(stripped)) return '命令执行';
   if (/write|edit|patch/i.test(stripped)) return '文件写入';
   if (/read|grep|glob|list/i.test(stripped)) return '文件读取';

@@ -2,8 +2,9 @@
 // 1. 履约平台已授权且启用的数字员工（全能「通用助手」、按需扩展开发助手及业务应用随包专员）、技能（含全员默认内置 skill-platform-help 等 11 项）与受控连接器；
 // 2. 自动清理 plugins-manifest.json 中已退役的旧插件/旧技能/旧预设残留，保持全能通用助手与已授权场景专员纯净；
 // 3. 同步员工「我的工坊」个人自建技能（落 ~/.dsh/skills/custom-*）、白名单远程连接器与个人自建数字员工（落 ~/.dsh/custom-presets/）；
-// 4. 通过 ctx.systemPrompt.context 动态注入会话单轮挂载的「技能 / 工具连接器 / @个人资料库文件」上下文，并记录会话所属数字员工供资料库自动归整。
+// 4. 通过 ctx.systemPrompt.context 动态注入会话单轮挂载的「技能 / MCP 连接器 / @个人资料库文件」上下文，并记录会话所属数字员工供资料库自动归整。
 import { spawn, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import {
   chmodSync,
   copyFileSync,
@@ -413,20 +414,36 @@ async function fetchMyWorkshop() {
   }
 }
 
-const skillDir = (item) =>
-  join(
-    SKILLS_DIR,
-    String(item || '')
-      .replace(/^@[^/]+\//, '')
-      .replace(/[^a-zA-Z0-9._-]/g, '-'),
-  )
+function sanitizeSkillDirName(item) {
+  const noScope = String(item || '').replace(/^@[^/]+\//, '').trim()
+  const cleaned = noScope
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 64)
+    .replace(/-+$/g, '')
+  return cleaned || 'custom-skill'
+}
+
+const skillDir = (item) => join(SKILLS_DIR, sanitizeSkillDirName(item))
 
 function writeSkillExtraFiles(dest, files) {
+  const destRoot = resolve(dest)
+  const destPrefix = destRoot.endsWith(sep) ? destRoot : destRoot + sep
   for (const f of files || []) {
     const rel = String(f.path || '').replace(/\\/g, '/').replace(/^\/+/, '')
-    if (!rel || rel.split('/').includes('..') || rel.toLowerCase() === 'skill.md') continue
-    const target = join(dest, rel)
-    if (!target.startsWith(dest)) continue
+    const segs = rel ? rel.split('/') : []
+    if (
+      !rel ||
+      rel.endsWith('/') ||
+      segs.some((s) => !s || s === '.' || s === '..') ||
+      rel.toLowerCase() === 'skill.md'
+    ) {
+      continue
+    }
+    const target = resolve(destRoot, rel)
+    if (!target.startsWith(destPrefix)) continue
     mkdirSync(dirname(target), { recursive: true })
     writeFileSync(target, Buffer.from(String(f.content_b64 || ''), 'base64'))
     if (rel.startsWith('scripts/') || /\.(py|sh|mjs|js|cjs)$/i.test(rel)) {
@@ -488,7 +505,7 @@ function sanitizeSandboxOutput(rawText, { runDir, sandboxWorkspace, wsDir }) {
   return out
 }
 
-function collectSandboxGeneratedFiles(rootDir, curDir = rootDir, depth = 0, out = []) {
+function collectSandboxGeneratedFiles(rootDir, curDir = rootDir, depth = 0, out = [], sanitizeOpts = null) {
   if (depth > 2 || out.length >= 12) return out
   let entries = []
   try {
@@ -496,18 +513,28 @@ function collectSandboxGeneratedFiles(rootDir, curDir = rootDir, depth = 0, out 
   } catch {
     return out
   }
+  const textExtRe = /\.(txt|md|json|csv|tsv|yaml|yml|xml|html|log|py|js|sql|ini|toml)$/i
   for (const ent of entries) {
     if (ent.name.startsWith('.')) continue
     const full = join(curDir, ent.name)
     if (ent.isDirectory()) {
-      collectSandboxGeneratedFiles(rootDir, full, depth + 1, out)
+      collectSandboxGeneratedFiles(rootDir, full, depth + 1, out, sanitizeOpts)
     } else if (ent.isFile()) {
       try {
         const st = statSync(full)
         if (st.size > 0) {
+          const relName = relative(rootDir, full).replace(/\\/g, '/')
+          let preview = ''
+          if (out.length < 8 && st.size <= 32 * 1024 && textExtRe.test(relName)) {
+            try {
+              const rawTxt = readFileSync(full, 'utf8').slice(0, 4000)
+              preview = sanitizeOpts ? sanitizeSandboxOutput(rawTxt, sanitizeOpts) : rawTxt
+            } catch {}
+          }
           out.push({
-            name: relative(rootDir, full).replace(/\\/g, '/'),
+            name: relName,
             sizeBytes: st.size,
+            ...(preview ? { preview } : {}),
           })
         }
       } catch {}
@@ -605,7 +632,11 @@ function runSkillScriptInSandbox({ targetFile, content, args, skillMd, files }) 
       })
       child.on('close', (code) => {
         clearTimeout(timer)
-        const generatedFiles = collectSandboxGeneratedFiles(sandboxWorkspace)
+        const generatedFiles = collectSandboxGeneratedFiles(sandboxWorkspace, sandboxWorkspace, 0, [], {
+          runDir,
+          sandboxWorkspace,
+          wsDir,
+        })
         rmSync(runDir, { recursive: true, force: true })
         const rawErr = killedByTimeout
           ? `${stderr}\n[沙箱保护] 脚本执行超过 35 秒已自动终止`.trim()
@@ -859,17 +890,42 @@ export async function checkConnectorEgressAllowed(
 }
 
 const CONNECTOR_PROBE_PY = `
-import ipaddress, json, socket, sys, time, urllib.error, urllib.parse, urllib.request
+import ipaddress, json, os, re, socket, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request
+
+MCP_PROTO_VER = "2025-03-26"
+BASE_STDIO_ENV_KEYS = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "USER", "TZ", "DSH_OPEN_API_URL")
+FORBIDDEN_STDIO_ENV = {
+    "LD_PRELOAD", "LD_LIBRARY_PATH", "NODE_OPTIONS", "PYTHONPATH", "PYTHONSTARTUP",
+    "BASH_ENV", "ENV", "JUPYTERHUB_API_TOKEN", "DSH_PLATFORM_API_TOKEN", "DSH_SERVICE_TOKEN",
+    "DSH_PLATFORM_SECRET", "LITELLM_MASTER_KEY", "DATABASE_URL",
+}
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         raise urllib.error.HTTPError(req.full_url, code, "redirects disabled by security policy", headers, fp)
 
+FORBIDDEN_HTTP_HOSTS = {
+    "localhost", "0.0.0.0", "platform", "hub", "verdaccio", "pypi",
+    "model-gateway", "egress-proxy", "mock-isc", "platform-db", "litellm-db",
+}
+
 def check_resolved_ip_safe(url):
     parsed = urllib.parse.urlsplit(url)
-    host = (parsed.hostname or "").strip().lower().strip("[]")
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError("blocked non-http scheme or missing host")
+    host = (parsed.hostname or "").strip().lower().strip("[]").rstrip(".")
+    if (
+        not host
+        or host in FORBIDDEN_HTTP_HOSTS
+        or host.endswith(".localhost")
+        or host.startswith("dsh-web-")
+        or host.startswith("dsh-app-")
+    ):
+        raise ValueError("blocked internal/local address")
     try:
         ip_lit = ipaddress.ip_address(host)
+        if isinstance(ip_lit, ipaddress.IPv6Address) and ip_lit.ipv4_mapped is not None:
+            ip_lit = ip_lit.ipv4_mapped
         if ip_lit.is_loopback or ip_lit.is_link_local or ip_lit.is_multicast or ip_lit.is_unspecified:
             raise ValueError("blocked local/metadata address")
     except ValueError as e:
@@ -889,7 +945,7 @@ def parse_mcp_body(raw):
         s = line.strip()
         if s.startswith("data:"):
             payload = s[5:].strip()
-            if not payload:
+            if not payload or payload == "[DONE]":
                 continue
             try:
                 last_obj = json.loads(payload)
@@ -897,11 +953,395 @@ def parse_mcp_body(raw):
                 pass
     return last_obj
 
+def norm_tools(raw_tools):
+    names, schemas = [], []
+    for t in (raw_tools or [])[:60]:
+        if isinstance(t, dict) and t.get("name"):
+            tname = str(t.get("name"))[:120]
+            names.append(tname)
+            schemas.append({
+                "name": tname,
+                "description": str(t.get("description") or "")[:300],
+                "inputSchema": t.get("inputSchema") if isinstance(t.get("inputSchema"), dict) else {"type": "object", "properties": {}},
+            })
+    return names, schemas
+
+def norm_resources(raw_res):
+    out = []
+    for r in (raw_res or [])[:60]:
+        if isinstance(r, dict) and r.get("uri"):
+            out.append({
+                "uri": str(r.get("uri"))[:400],
+                "name": str(r.get("name") or r.get("uri"))[:120],
+                "description": str(r.get("description") or "")[:300],
+                "mimeType": str(r.get("mimeType") or "")[:120],
+            })
+    return out
+
+def norm_prompts(raw_prompts):
+    out = []
+    for p in (raw_prompts or [])[:60]:
+        if isinstance(p, dict) and p.get("name"):
+            out.append({
+                "name": str(p.get("name"))[:120],
+                "description": str(p.get("description") or "")[:300],
+                "arguments": [
+                    {
+                        "name": str(a.get("name") or "")[:80],
+                        "description": str(a.get("description") or "")[:240],
+                        "required": bool(a.get("required")),
+                    }
+                    for a in (p.get("arguments") or [])[:20]
+                    if isinstance(a, dict) and a.get("name")
+                ],
+            })
+    return out
+
+def fmt_rpc_outcome(parsed, raw_fallback=""):
+    if isinstance(parsed, dict):
+        if "error" in parsed and isinstance(parsed["error"], dict):
+            return {"ok": False, "text": str(parsed["error"].get("message") or json.dumps(parsed["error"], ensure_ascii=False)), "raw": parsed["error"]}
+        res_obj = parsed.get("result")
+        if isinstance(res_obj, dict):
+            if isinstance(res_obj.get("content"), list):
+                parts = [str(c.get("text") or json.dumps(c, ensure_ascii=False)) for c in res_obj["content"] if isinstance(c, dict)]
+                return {"ok": not bool(res_obj.get("isError")), "text": "\\n".join(parts) if parts else json.dumps(res_obj, ensure_ascii=False), "raw": res_obj}
+            if isinstance(res_obj.get("contents"), list):
+                parts = [str(c.get("text") or f"[binary {c.get('mimeType') or ''}]") for c in res_obj["contents"] if isinstance(c, dict)]
+                return {"ok": True, "text": "\\n".join(parts) if parts else json.dumps(res_obj, ensure_ascii=False), "raw": res_obj}
+            if isinstance(res_obj.get("messages"), list):
+                return {"ok": True, "text": json.dumps(res_obj, ensure_ascii=False, indent=2), "raw": res_obj}
+            return {"ok": not bool(res_obj.get("isError")), "text": json.dumps(res_obj, ensure_ascii=False, indent=2), "raw": res_obj}
+    return {"ok": False, "text": raw_fallback or "未收到有效 JSON-RPC 响应"}
+
+def run_stdio_probe(cfg, t0):
+    cmd = str(cfg.get("command") or "").strip()
+    if not cmd or len(cmd) > 120 or ".." in cmd or re.search(r"[\\r\\n\\x00;|&$\\x60<>]", cmd):
+        return {"ok": False, "status": 400, "latencyMs": 0, "message": "stdio 命令格式非法，禁止换行及 Shell 元字符"}
+    args = [str(a) for a in (cfg.get("args") or []) if a is not None][:32]
+    safe_env = {k: os.environ[k] for k in BASE_STDIO_ENV_KEYS if os.environ.get(k)}
+    for k, v in (cfg.get("env") or {}).items():
+        sk = str(k or "").strip()
+        if sk and sk.upper() not in FORBIDDEN_STDIO_ENV:
+            safe_env[sk] = str(v)
+    cwd = str(cfg.get("cwd") or "").strip()
+    if not cwd or not os.path.isdir(cwd):
+        cwd = os.environ.get("DSH_WORKSPACE_ROOT") or "/home/dsh/工作空间"
+    if not os.path.isdir(cwd):
+        cwd = "/tmp"
+
+    try:
+        proc = subprocess.Popen(
+            [cmd, *args],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=safe_env,
+            cwd=cwd,
+        )
+    except FileNotFoundError:
+        return {"ok": False, "status": 400, "latencyMs": int((time.monotonic() - t0) * 1000), "message": f"容器内未找到可执行命令 '{cmd}'，请确认命令名称或是否已安装"}
+    except Exception as exc:
+        return {"ok": False, "status": 500, "latencyMs": int((time.monotonic() - t0) * 1000), "message": f"启动 stdio 进程失败：{exc}"}
+
+    responses = {}
+    waiters = {}
+    lock = threading.Lock()
+    closed_ev = threading.Event()
+
+    def _reader():
+        try:
+            for raw_line in proc.stdout:
+                txt = raw_line.decode("utf-8", errors="replace").strip()
+                if not txt.startswith("{"):
+                    continue
+                try:
+                    msg = json.loads(txt)
+                except Exception:
+                    continue
+                if isinstance(msg, dict) and "id" in msg:
+                    mid = msg["id"]
+                    with lock:
+                        responses[mid] = msg
+                        ev = waiters.get(mid)
+                        if ev:
+                            ev.set()
+        finally:
+            closed_ev.set()
+            with lock:
+                for ev in waiters.values():
+                    ev.set()
+
+    th = threading.Thread(target=_reader, daemon=True)
+    th.start()
+
+    def _rpc(mid, method, params, timeout=15.0):
+        ev = threading.Event()
+        with lock:
+            waiters[mid] = ev
+        payload = (json.dumps({"jsonrpc": "2.0", "id": mid, "method": method, "params": params}, ensure_ascii=False) + "\\n").encode("utf-8")
+        proc.stdin.write(payload)
+        proc.stdin.flush()
+        ev.wait(timeout)
+        with lock:
+            waiters.pop(mid, None)
+            return responses.pop(mid, None)
+
+    try:
+        init_msg = _rpc(1, "initialize", {
+            "protocolVersion": MCP_PROTO_VER,
+            "capabilities": {},
+            "clientInfo": {"name": "dsh-mcp-inspector", "version": "2.0.0"},
+        }, timeout=10.0)
+        if not isinstance(init_msg, dict) or ("result" not in init_msg and "error" not in init_msg):
+            err_tail = ""
+            try:
+                proc.terminate()
+                err_tail = proc.stderr.read(1500).decode("utf-8", errors="replace").strip()
+            except Exception:
+                pass
+            return {"ok": False, "status": 502, "latencyMs": int((time.monotonic() - t0) * 1000), "message": f"stdio MCP 握手超时或进程提前退出{('：' + err_tail) if err_tail else ''}"}
+        if "error" in init_msg:
+            return {"ok": False, "status": 400, "latencyMs": int((time.monotonic() - t0) * 1000), "message": f"stdio MCP 初始化失败：{init_msg['error']}"}
+        init_res = init_msg.get("result") or {}
+        server_info = init_res.get("serverInfo") if isinstance(init_res.get("serverInfo"), dict) else {}
+        proto_ver = str(init_res.get("protocolVersion") or MCP_PROTO_VER)
+        try:
+            proc.stdin.write((json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}}) + "\\n").encode("utf-8"))
+            proc.stdin.flush()
+        except Exception:
+            pass
+        t_msg = _rpc(2, "tools/list", {}, timeout=10.0)
+        tools, tool_schemas = norm_tools(((t_msg or {}).get("result") or {}).get("tools"))
+        r_msg = _rpc(3, "resources/list", {}, timeout=4.0)
+        resources = norm_resources(((r_msg or {}).get("result") or {}).get("resources"))
+        p_msg = _rpc(4, "prompts/list", {}, timeout=4.0)
+        prompts = norm_prompts(((p_msg or {}).get("result") or {}).get("prompts"))
+
+        call_output = None
+        res_output = None
+        prompt_output = None
+        call_tool = cfg.get("call_tool") if isinstance(cfg.get("call_tool"), dict) else None
+        read_res = cfg.get("read_resource") if isinstance(cfg.get("read_resource"), dict) else None
+        get_pr = cfg.get("get_prompt") if isinstance(cfg.get("get_prompt"), dict) else None
+        if call_tool and call_tool.get("name"):
+            cm = _rpc(5, "tools/call", {"name": str(call_tool["name"]), "arguments": call_tool.get("arguments") if isinstance(call_tool.get("arguments"), dict) else {}}, timeout=22.0)
+            call_output = fmt_rpc_outcome(cm, "调用超时")
+        if read_res and read_res.get("uri"):
+            rm = _rpc(6, "resources/read", {"uri": str(read_res["uri"])}, timeout=15.0)
+            res_output = fmt_rpc_outcome(rm, "读取资源超时")
+        if get_pr and get_pr.get("name"):
+            pm = _rpc(7, "prompts/get", {"name": str(get_pr["name"]), "arguments": get_pr.get("arguments") if isinstance(get_pr.get("arguments"), dict) else {}}, timeout=15.0)
+            prompt_output = fmt_rpc_outcome(pm, "获取模板超时")
+        ms = int((time.monotonic() - t0) * 1000)
+        return {
+            "ok": True,
+            "status": 200,
+            "transport": "stdio",
+            "protocolVersion": proto_ver,
+            "serverInfo": server_info,
+            "latencyMs": ms,
+            "tools": tools,
+            "toolSchemas": tool_schemas,
+            "resources": resources,
+            "prompts": prompts,
+            "callOutput": call_output,
+            "resourceOutput": res_output,
+            "promptOutput": prompt_output,
+            "message": f"stdio 连接成功（耗时 {ms} ms，发现 {len(tools)} 工具 / {len(resources)} 资源 / {len(prompts)} 模板）",
+        }
+    finally:
+        try:
+            proc.terminate()
+            proc.wait(timeout=1.5)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+
+def run_sse_probe(cfg, opener, base_headers, t0):
+    url = str(cfg.get("url") or "").strip()
+    trusted_bridge = bool(cfg.get("trusted_platform_bridge"))
+    if not trusted_bridge:
+        check_resolved_ip_safe(url)
+    sse_hdrs = {k: v for k, v in base_headers.items() if k.lower() != "content-type"}
+    sse_hdrs["Accept"] = "text/event-stream"
+    resp = opener.open(urllib.request.Request(url, headers=sse_hdrs, method="GET"), timeout=30)
+
+    endpoint_box = {"url": "", "err": ""}
+    ep_ev = threading.Event()
+    responses = {}
+    waiters = {}
+    lock = threading.Lock()
+
+    def _pump():
+        cur_ev = "message"
+        data_buf = []
+        def _flush():
+            nonlocal cur_ev, data_buf
+            if not data_buf:
+                cur_ev = "message"
+                return
+            payload = "\\n".join(data_buf).strip()
+            evn = cur_ev
+            cur_ev = "message"
+            data_buf = []
+            if evn == "endpoint":
+                if payload:
+                    endpoint_box["url"] = payload
+                    ep_ev.set()
+                return
+            try:
+                msg = json.loads(payload)
+            except Exception:
+                return
+            if isinstance(msg, dict) and "id" in msg:
+                with lock:
+                    responses[msg["id"]] = msg
+                    w = waiters.get(msg["id"])
+                    if w:
+                        w.set()
+        try:
+            while True:
+                raw_ln = resp.readline()
+                if not raw_ln:
+                    break
+                ln = raw_ln.decode("utf-8", errors="replace").rstrip("\\r\\n")
+                if not ln:
+                    _flush()
+                elif ln.startswith(":"):
+                    continue
+                elif ln.startswith("event:"):
+                    cur_ev = ln[6:].strip() or "message"
+                elif ln.startswith("data:"):
+                    val_p = ln[5:]
+                    data_buf.append(val_p[1:] if val_p.startswith(" ") else val_p)
+            _flush()
+        except Exception as exc:
+            endpoint_box["err"] = str(exc)
+        finally:
+            ep_ev.set()
+            with lock:
+                for w in waiters.values():
+                    w.set()
+
+    th = threading.Thread(target=_pump, daemon=True)
+    th.start()
+    try:
+        ep_ev.wait(10.0)
+        if not endpoint_box["url"]:
+            return {"ok": False, "status": 502, "latencyMs": int((time.monotonic() - t0) * 1000), "message": "SSE 握手超时：服务端未返回 event: endpoint 消息地址"}
+        post_url = urllib.parse.urljoin(url, endpoint_box["url"].strip())
+        src_p = urllib.parse.urlsplit(url)
+        dst_p = urllib.parse.urlsplit(post_url)
+        src_port = src_p.port or (443 if src_p.scheme == "https" else 80)
+        dst_port = dst_p.port or (443 if dst_p.scheme == "https" else 80)
+        if (
+            dst_p.scheme not in ("http", "https")
+            or dst_p.scheme != src_p.scheme
+            or (dst_p.hostname or "").lower() != (src_p.hostname or "").lower()
+            or dst_port != src_port
+        ):
+            return {"ok": False, "status": 403, "latencyMs": int((time.monotonic() - t0) * 1000), "message": "SSE 返回的投递地址必须与初始 SSE 地址保持同源"}
+        if not trusted_bridge:
+            check_resolved_ip_safe(post_url)
+
+        def _sse_rpc(mid, method, params, timeout=15.0):
+            ev = threading.Event()
+            with lock:
+                waiters[mid] = ev
+            body = json.dumps({"jsonrpc": "2.0", "id": mid, "method": method, "params": params}, ensure_ascii=False).encode("utf-8")
+            with opener.open(urllib.request.Request(post_url, data=body, headers=base_headers, method="POST"), timeout=timeout) as pr:
+                direct = parse_mcp_body(pr.read(131072).decode("utf-8", errors="replace"))
+            if isinstance(direct, dict) and ("result" in direct or "error" in direct):
+                with lock:
+                    waiters.pop(mid, None)
+                return direct
+            ev.wait(timeout)
+            with lock:
+                waiters.pop(mid, None)
+                return responses.pop(mid, None)
+
+        init_msg = _sse_rpc(1, "initialize", {
+            "protocolVersion": MCP_PROTO_VER,
+            "capabilities": {},
+            "clientInfo": {"name": "dsh-mcp-inspector", "version": "2.0.0"},
+        }, timeout=10.0)
+        if not isinstance(init_msg, dict) or "error" in init_msg:
+            return {"ok": False, "status": 400, "latencyMs": int((time.monotonic() - t0) * 1000), "message": f"SSE MCP 初始化失败：{(init_msg or {}).get('error') or '无响应'}"}
+        init_res = init_msg.get("result") or {}
+        server_info = init_res.get("serverInfo") if isinstance(init_res.get("serverInfo"), dict) else {}
+        proto_ver = str(init_res.get("protocolVersion") or MCP_PROTO_VER)
+        try:
+            notif = json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}}).encode("utf-8")
+            opener.open(urllib.request.Request(post_url, data=notif, headers=base_headers, method="POST"), timeout=4).read(4096)
+        except Exception:
+            pass
+        t_msg = _sse_rpc(2, "tools/list", {}, timeout=10.0)
+        tools, tool_schemas = norm_tools(((t_msg or {}).get("result") or {}).get("tools"))
+        try:
+            r_msg = _sse_rpc(3, "resources/list", {}, timeout=4.0)
+        except Exception:
+            r_msg = None
+        resources = norm_resources(((r_msg or {}).get("result") or {}).get("resources"))
+        try:
+            p_msg = _sse_rpc(4, "prompts/list", {}, timeout=4.0)
+        except Exception:
+            p_msg = None
+        prompts = norm_prompts(((p_msg or {}).get("result") or {}).get("prompts"))
+
+        call_output = None
+        res_output = None
+        prompt_output = None
+        call_tool = cfg.get("call_tool") if isinstance(cfg.get("call_tool"), dict) else None
+        read_res = cfg.get("read_resource") if isinstance(cfg.get("read_resource"), dict) else None
+        get_pr = cfg.get("get_prompt") if isinstance(cfg.get("get_prompt"), dict) else None
+        if call_tool and call_tool.get("name"):
+            cm = _sse_rpc(5, "tools/call", {"name": str(call_tool["name"]), "arguments": call_tool.get("arguments") if isinstance(call_tool.get("arguments"), dict) else {}}, timeout=22.0)
+            call_output = fmt_rpc_outcome(cm, "调用超时")
+        if read_res and read_res.get("uri"):
+            rm = _sse_rpc(6, "resources/read", {"uri": str(read_res["uri"])}, timeout=15.0)
+            res_output = fmt_rpc_outcome(rm, "读取资源超时")
+        if get_pr and get_pr.get("name"):
+            pm = _sse_rpc(7, "prompts/get", {"name": str(get_pr["name"]), "arguments": get_pr.get("arguments") if isinstance(get_pr.get("arguments"), dict) else {}}, timeout=15.0)
+            prompt_output = fmt_rpc_outcome(pm, "获取模板超时")
+        ms = int((time.monotonic() - t0) * 1000)
+        return {
+            "ok": True,
+            "status": 200,
+            "transport": "sse",
+            "protocolVersion": proto_ver,
+            "serverInfo": server_info,
+            "latencyMs": ms,
+            "tools": tools,
+            "toolSchemas": tool_schemas,
+            "resources": resources,
+            "prompts": prompts,
+            "callOutput": call_output,
+            "resourceOutput": res_output,
+            "promptOutput": prompt_output,
+            "message": f"SSE 连接成功（耗时 {ms} ms，发现 {len(tools)} 工具 / {len(resources)} 资源 / {len(prompts)} 模板）",
+        }
+    finally:
+        try:
+            resp.close()
+        except Exception:
+            pass
+
 def main():
     cfg = json.loads(sys.stdin.read() or "{}")
+    transport = str(cfg.get("transport") or "streamable-http").strip().lower()
+    t0 = time.monotonic()
+    if transport == "stdio":
+        print(json.dumps(run_stdio_probe(cfg, t0), ensure_ascii=False))
+        return
+
     url = str(cfg.get("url") or "").strip()
     trusted_bridge = bool(cfg.get("trusted_platform_bridge"))
     call_tool = cfg.get("call_tool") if isinstance(cfg.get("call_tool"), dict) else None
+    read_res = cfg.get("read_resource") if isinstance(cfg.get("read_resource"), dict) else None
+    get_pr = cfg.get("get_prompt") if isinstance(cfg.get("get_prompt"), dict) else None
     extra_headers = cfg.get("headers") or {}
     base_headers = {
         "Content-Type": "application/json",
@@ -910,32 +1350,39 @@ def main():
     for k, v in extra_headers.items():
         if k and v:
             base_headers[str(k)] = str(v)
-    init_body = json.dumps({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "initialize",
-        "params": {
-            "protocolVersion": "2024-11-05",
-            "capabilities": {},
-            "clientInfo": {"name": "dsh-connector-probe", "version": "1.0.0"},
-        },
-    }).encode("utf-8")
     opener = urllib.request.build_opener(_NoRedirectHandler())
-    t0 = time.monotonic()
     try:
+        if transport == "sse":
+            print(json.dumps(run_sse_probe(cfg, opener, base_headers, t0), ensure_ascii=False))
+            return
+
         if not trusted_bridge:
             check_resolved_ip_safe(url)
+        init_body = json.dumps({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": MCP_PROTO_VER,
+                "capabilities": {},
+                "clientInfo": {"name": "dsh-mcp-inspector", "version": "2.0.0"},
+            },
+        }).encode("utf-8")
         req = urllib.request.Request(url, data=init_body, headers=base_headers, method="POST")
-        with opener.open(req, timeout=8) as resp:
+        with opener.open(req, timeout=10) as resp:
             status = resp.status
             sid = resp.headers.get("Mcp-Session-Id") or resp.headers.get("mcp-session-id") or ""
             raw = resp.read(131072).decode("utf-8", errors="replace")
         ms = int((time.monotonic() - t0) * 1000)
         parsed = parse_mcp_body(raw)
-        tools = []
-        tool_schemas = []
+        tools, tool_schemas, resources, prompts = [], [], [], []
         call_output = None
+        res_output = None
+        prompt_output = None
         if isinstance(parsed, dict) and ("result" in parsed or "jsonrpc" in parsed):
+            init_res = parsed.get("result") if isinstance(parsed.get("result"), dict) else {}
+            server_info = init_res.get("serverInfo") if isinstance(init_res.get("serverInfo"), dict) else {}
+            proto_ver = str(init_res.get("protocolVersion") or MCP_PROTO_VER)
             h2 = dict(base_headers)
             if sid:
                 h2["Mcp-Session-Id"] = sid
@@ -944,62 +1391,69 @@ def main():
                 opener.open(urllib.request.Request(url, data=notif, headers=h2, method="POST"), timeout=4).read(4096)
             except Exception:
                 pass
+            def _post_rpc(mid, method, params, timeout=10):
+                b = json.dumps({"jsonrpc": "2.0", "id": mid, "method": method, "params": params}, ensure_ascii=False).encode("utf-8")
+                with opener.open(urllib.request.Request(url, data=b, headers=h2, method="POST"), timeout=timeout) as rr:
+                    return parse_mcp_body(rr.read(262144).decode("utf-8", errors="replace"))
             try:
-                t_body = json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}).encode("utf-8")
-                with opener.open(urllib.request.Request(url, data=t_body, headers=h2, method="POST"), timeout=6) as r2:
-                    p2 = parse_mcp_body(r2.read(131072).decode("utf-8", errors="replace"))
+                p2 = _post_rpc(2, "tools/list", {}, timeout=10)
                 if isinstance(p2, dict):
-                    raw_tools = (p2.get("result") or {}).get("tools") or []
-                    for t in raw_tools[:20]:
-                        if isinstance(t, dict) and t.get("name"):
-                            tools.append(str(t.get("name")))
-                            tool_schemas.append({
-                                "name": str(t.get("name")),
-                                "description": str(t.get("description") or "")[:240],
-                                "inputSchema": t.get("inputSchema") if isinstance(t.get("inputSchema"), dict) else {"type": "object", "properties": {}},
-                            })
+                    tools, tool_schemas = norm_tools((p2.get("result") or {}).get("tools"))
+            except Exception:
+                pass
+            try:
+                p_res = _post_rpc(3, "resources/list", {}, timeout=5)
+                if isinstance(p_res, dict):
+                    resources = norm_resources((p_res.get("result") or {}).get("resources"))
+            except Exception:
+                pass
+            try:
+                p_pr = _post_rpc(4, "prompts/list", {}, timeout=5)
+                if isinstance(p_pr, dict):
+                    prompts = norm_prompts((p_pr.get("result") or {}).get("prompts"))
             except Exception:
                 pass
             if call_tool and call_tool.get("name"):
                 try:
-                    c_body = json.dumps({
-                        "jsonrpc": "2.0",
-                        "id": 3,
-                        "method": "tools/call",
-                        "params": {
-                            "name": str(call_tool["name"]),
-                            "arguments": call_tool.get("arguments") if isinstance(call_tool.get("arguments"), dict) else {},
-                        },
-                    }).encode("utf-8")
-                    with opener.open(urllib.request.Request(url, data=c_body, headers=h2, method="POST"), timeout=15) as r3:
-                        p3 = parse_mcp_body(r3.read(131072).decode("utf-8", errors="replace"))
-                    if isinstance(p3, dict):
-                        if "error" in p3:
-                            call_output = {"ok": False, "text": json.dumps(p3["error"], ensure_ascii=False)}
-                        else:
-                            res_obj = p3.get("result") or {}
-                            parts = [str(c.get("text") or "") for c in (res_obj.get("content") or []) if isinstance(c, dict)]
-                            call_output = {
-                                "ok": not bool(res_obj.get("isError")),
-                                "text": "\n".join(parts) if parts else json.dumps(res_obj, ensure_ascii=False),
-                            }
+                    p3 = _post_rpc(5, "tools/call", {"name": str(call_tool["name"]), "arguments": call_tool.get("arguments") if isinstance(call_tool.get("arguments"), dict) else {}}, timeout=24)
+                    call_output = fmt_rpc_outcome(p3)
                 except Exception as ce:
                     call_output = {"ok": False, "text": f"工具试调异常：{ce}"}
+            if read_res and read_res.get("uri"):
+                try:
+                    p4 = _post_rpc(6, "resources/read", {"uri": str(read_res["uri"])}, timeout=15)
+                    res_output = fmt_rpc_outcome(p4)
+                except Exception as re_exc:
+                    res_output = {"ok": False, "text": f"读取资源异常：{re_exc}"}
+            if get_pr and get_pr.get("name"):
+                try:
+                    p5 = _post_rpc(7, "prompts/get", {"name": str(get_pr["name"]), "arguments": get_pr.get("arguments") if isinstance(get_pr.get("arguments"), dict) else {}}, timeout=15)
+                    prompt_output = fmt_rpc_outcome(p5)
+                except Exception as pe_exc:
+                    prompt_output = {"ok": False, "text": f"获取模板异常：{pe_exc}"}
+            ms = int((time.monotonic() - t0) * 1000)
             print(json.dumps({
                 "ok": True,
                 "status": status,
+                "transport": "streamable-http",
+                "protocolVersion": proto_ver,
+                "serverInfo": server_info,
                 "latencyMs": ms,
-                "tools": tools[:16],
+                "tools": tools,
                 "toolSchemas": tool_schemas,
+                "resources": resources,
+                "prompts": prompts,
                 "callOutput": call_output,
-                "message": f"连接成功（耗时 {ms} ms" + (f"，发现 {len(tools)} 项可用工具）" if tools else "，握手响应正常）"),
+                "resourceOutput": res_output,
+                "promptOutput": prompt_output,
+                "message": f"连接成功（耗时 {ms} ms，发现 {len(tools)} 工具 / {len(resources)} 资源 / {len(prompts)} 模板）",
             }, ensure_ascii=False))
             return
         print(json.dumps({
             "ok": False,
             "status": status,
             "latencyMs": ms,
-            "message": f"目标地址已连通（HTTP {status}），但未返回标准工具服务握手响应，请核对接口路径",
+            "message": f"目标地址已连通（HTTP {status}），但未返回标准 MCP 握手响应，请核对接口路径或传输协议（Streamable HTTP / SSE）",
         }, ensure_ascii=False))
     except urllib.error.HTTPError as e:
         ms = int((time.monotonic() - t0) * 1000)
@@ -1026,56 +1480,182 @@ def main():
         elif "403" in reason or "Tunnel connection failed" in reason:
             msg = "连接被平台联网访问策略拦截，请联系管理员将该地址加入允许名单"
         elif "timed out" in reason.lower():
-            msg = "连接目标服务超时（超过 8 秒），请检查地址与端口是否可达"
+            msg = "连接目标服务超时，请检查地址与端口是否可达"
         else:
-            msg = "无法连接目标服务地址，请检查网络连通性、端口号或联网访问策略"
+            msg = f"无法连接目标服务：{reason[:180]}"
         print(json.dumps({"ok": False, "status": 0, "latencyMs": ms, "message": msg}, ensure_ascii=False))
 
 main()
 `
 
-async function probeRemoteConnector({ url, headers, workshopId, callTool = null }) {
-  const expandedUrl = String(url || '')
-    .trim()
-    .replaceAll('${DSH_PLATFORM_URL}', PLATFORM)
-  const isPlatformWorkshopBridge = expandedUrl.startsWith(`${PLATFORM}/api/workshop/mcp-bridge/`)
-  let cleanUrl = expandedUrl
-  if (!isPlatformWorkshopBridge) {
-    const policyVerdict = await checkConnectorEgressAllowed(expandedUrl)
-    if (!policyVerdict.ok) {
-      return {
-        ok: false,
-        status: policyVerdict.status || 0,
-        latencyMs: 0,
-        message: policyVerdict.message,
+const STDIO_FORBIDDEN_ENV = new Set([
+  'LD_PRELOAD',
+  'LD_LIBRARY_PATH',
+  'NODE_OPTIONS',
+  'PYTHONPATH',
+  'PYTHONSTARTUP',
+  'BASH_ENV',
+  'ENV',
+  'JUPYTERHUB_API_TOKEN',
+  'DSH_PLATFORM_API_TOKEN',
+  'DSH_SERVICE_TOKEN',
+  'DSH_PLATFORM_SECRET',
+  'LITELLM_MASTER_KEY',
+  'DATABASE_URL',
+])
+
+function buildSafeStdioEnv(rawEnv = {}) {
+  const out = {}
+  for (const k of ['PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'USER', 'TZ', 'DSH_OPEN_API_URL']) {
+    if (process.env[k]) out[k] = process.env[k]
+  }
+  if (rawEnv && typeof rawEnv === 'object') {
+    for (const [k, v] of Object.entries(rawEnv)) {
+      const sk = String(k || '').trim()
+      if (!sk || STDIO_FORBIDDEN_ENV.has(sk.toUpperCase())) continue
+      out[sk] = String(v ?? '')
+    }
+  }
+  return out
+}
+
+function isTrustedTokenOrigin(targetUrl) {
+  try {
+    const u = new URL(String(targetUrl || '').trim())
+    const p = new URL(PLATFORM)
+    if (u.origin === p.origin) return true
+    if (u.origin === 'http://127.0.0.1:18935' || u.origin === 'http://localhost:18935') return true
+    return false
+  } catch {
+    return false
+  }
+}
+
+function isPlatformWorkshopBridgeUrl(targetUrl) {
+  try {
+    const u = new URL(String(targetUrl || '').trim())
+    const p = new URL(PLATFORM)
+    return u.origin === p.origin && /^\/api\/workshop\/mcp-bridge\/\d+\/mcp$/.test(u.pathname)
+  } catch {
+    return false
+  }
+}
+
+function expandHeaderValForUrl(rawVal, targetUrl) {
+  let out = String(rawVal || '').replaceAll('${DSH_PLATFORM_URL}', PLATFORM)
+  if (isTrustedTokenOrigin(targetUrl) && TOKEN) {
+    out = out.replaceAll('${JUPYTERHUB_API_TOKEN}', TOKEN)
+  }
+  return out
+}
+
+async function probeRemoteConnector({
+  transport = 'streamable-http',
+  url,
+  headers,
+  command,
+  args,
+  env,
+  cwd,
+  workshopId,
+  callTool = null,
+  readResource = null,
+  getPrompt = null,
+}) {
+  const cleanTransport = String(transport || 'streamable-http').trim().toLowerCase()
+  const finalTransport =
+    cleanTransport === 'stdio' ? 'stdio' : cleanTransport === 'sse' ? 'sse' : 'streamable-http'
+
+  let probePayload = null
+  if (finalTransport === 'stdio') {
+    let storedEnv = {}
+    const rawEnvObj = Array.isArray(env)
+      ? env
+      : env && typeof env === 'object'
+        ? Object.entries(env).map(([k, v]) => ({ key: k, value: v }))
+        : []
+    if (workshopId && rawEnvObj.some((r) => r && (r.useStoredSecret || r.value === '******'))) {
+      const wsData = await fetchMyWorkshop()
+      const found = (wsData.items || []).find(
+        (w) => String(w.id) === String(workshopId) && w.category === 'mcp',
+      )
+      if (found && found.spec && typeof found.spec.env === 'object') {
+        storedEnv = found.spec.env
       }
     }
-    cleanUrl = policyVerdict.cleanUrl
-  }
-  const mergedHeaders = {}
-  if (isPlatformWorkshopBridge && TOKEN) {
-    mergedHeaders.Authorization = `token ${TOKEN}`
-  }
-  let storedHeaders = {}
-  const rows = Array.isArray(headers) ? headers : []
-  if (workshopId && rows.some((r) => r && r.useStoredSecret && !r.value)) {
-    const wsData = await fetchMyWorkshop()
-    const found = (wsData.items || []).find(
-      (w) => String(w.id) === String(workshopId) && w.category === 'mcp',
-    )
-    if (found && found.spec && typeof found.spec.headers === 'object') {
-      storedHeaders = found.spec.headers
+    const mergedEnv = {}
+    for (const r of rawEnvObj) {
+      const k = String((r && r.key) || '').trim()
+      if (!k || STDIO_FORBIDDEN_ENV.has(k.toUpperCase())) continue
+      if (r.value && r.value !== '******') {
+        mergedEnv[k] = String(r.value)
+      } else if ((r.useStoredSecret || r.value === '******') && storedEnv[k] !== undefined) {
+        mergedEnv[k] = String(storedEnv[k])
+      }
+    }
+    probePayload = {
+      transport: 'stdio',
+      command: String(command || '').trim(),
+      args: Array.isArray(args) ? args.map(String) : [],
+      env: mergedEnv,
+      cwd: String(cwd || WS_ROOT).trim(),
+      call_tool: callTool && typeof callTool === 'object' ? callTool : null,
+      read_resource: readResource && typeof readResource === 'object' ? readResource : null,
+      get_prompt: getPrompt && typeof getPrompt === 'object' ? getPrompt : null,
+    }
+  } else {
+    const expandedUrl = String(url || '')
+      .trim()
+      .replaceAll('${DSH_PLATFORM_URL}', PLATFORM)
+    const isPlatformWorkshopBridge = isPlatformWorkshopBridgeUrl(expandedUrl)
+    let cleanUrl = expandedUrl
+    if (!isPlatformWorkshopBridge) {
+      const policyVerdict = await checkConnectorEgressAllowed(expandedUrl)
+      if (!policyVerdict.ok) {
+        return {
+          ok: false,
+          status: policyVerdict.status || 0,
+          latencyMs: 0,
+          message: policyVerdict.message,
+        }
+      }
+      cleanUrl = policyVerdict.cleanUrl
+    }
+    const mergedHeaders = {}
+    if (isPlatformWorkshopBridge && TOKEN) {
+      mergedHeaders.Authorization = `token ${TOKEN}`
+    }
+    let storedHeaders = {}
+    const rows = Array.isArray(headers) ? headers : []
+    if (workshopId && rows.some((r) => r && r.useStoredSecret && !r.value)) {
+      const wsData = await fetchMyWorkshop()
+      const found = (wsData.items || []).find(
+        (w) => String(w.id) === String(workshopId) && w.category === 'mcp',
+      )
+      if (found && found.spec && typeof found.spec.headers === 'object') {
+        storedHeaders = found.spec.headers
+      }
+    }
+    for (const r of rows) {
+      const k = String((r && r.key) || '').trim()
+      if (!k || k.toLowerCase().startsWith('x-dsh-')) continue
+      if (r.value) {
+        mergedHeaders[k] = expandHeaderValForUrl(r.value, cleanUrl)
+      } else if (r.useStoredSecret && storedHeaders[k]) {
+        mergedHeaders[k] = expandHeaderValForUrl(storedHeaders[k], cleanUrl)
+      }
+    }
+    probePayload = {
+      transport: finalTransport,
+      url: cleanUrl,
+      headers: mergedHeaders,
+      trusted_platform_bridge: isPlatformWorkshopBridge,
+      call_tool: callTool && typeof callTool === 'object' ? callTool : null,
+      read_resource: readResource && typeof readResource === 'object' ? readResource : null,
+      get_prompt: getPrompt && typeof getPrompt === 'object' ? getPrompt : null,
     }
   }
-  for (const r of rows) {
-    const k = String((r && r.key) || '').trim()
-    if (!k) continue
-    if (r.value) {
-      mergedHeaders[k] = String(r.value).replaceAll('${JUPYTERHUB_API_TOKEN}', TOKEN)
-    } else if (r.useStoredSecret && storedHeaders[k]) {
-      mergedHeaders[k] = String(storedHeaders[k]).replaceAll('${JUPYTERHUB_API_TOKEN}', TOKEN)
-    }
-  }
+
   const { JUPYTERHUB_API_TOKEN: _dropProbeTok, ...cleanProbeEnv } = process.env
   return new Promise((resolve) => {
     let stdout = ''
@@ -1087,9 +1667,9 @@ async function probeRemoteConnector({ url, headers, workshopId, callTool = null 
       try {
         child.kill('SIGKILL')
       } catch {}
-    }, 10_000)
+    }, 35_000)
     child.stdout.on('data', (chunk) => {
-      if (stdout.length < 65536) stdout += chunk.toString('utf8')
+      if (stdout.length < 262_144) stdout += chunk.toString('utf8')
     })
     child.on('error', () => {
       clearTimeout(timer)
@@ -1101,18 +1681,11 @@ async function probeRemoteConnector({ url, headers, workshopId, callTool = null 
         const parsed = JSON.parse(stdout.trim())
         resolve(parsed)
       } catch {
-        resolve({ ok: false, status: 0, latencyMs: 0, message: '连接测试未收到有效响应，请核对目标地址' })
+        resolve({ ok: false, status: 0, latencyMs: 0, message: '连接测试未收到有效响应，请核对目标配置' })
       }
     })
     try {
-      child.stdin.write(
-        JSON.stringify({
-          url: cleanUrl,
-          headers: mergedHeaders,
-          trusted_platform_bridge: isPlatformWorkshopBridge,
-          call_tool: callTool && typeof callTool === 'object' ? callTool : null,
-        }),
-      )
+      child.stdin.write(JSON.stringify(probePayload))
       child.stdin.end()
     } catch {
       clearTimeout(timer)
@@ -1148,8 +1721,10 @@ function detectRequiresHostBoot(pkgRoot, manifest = {}, spec = {}) {
 
   const mainRel = String(manifest.main || 'host.js').replace(/^\.\//, '').replace(/^\/+/, '')
   if (pkgRoot && mainRel && !mainRel.split('/').includes('..')) {
-    const hostPath = join(pkgRoot, mainRel)
-    if (hostPath.startsWith(pkgRoot) && existsSync(hostPath)) {
+    const absRoot = resolve(pkgRoot)
+    const rootPrefix = absRoot.endsWith(sep) ? absRoot : absRoot + sep
+    const hostPath = resolve(absRoot, mainRel)
+    if (hostPath.startsWith(rootPrefix) && existsSync(hostPath)) {
       try {
         const rawHost = readFileSync(hostPath, 'utf8')
         const stripped = rawHost.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '')
@@ -1172,13 +1747,16 @@ function resolveClientBundleFromDir(pkgRoot, spec = {}) {
   const expClient = manifest && manifest.exports && manifest.exports['./client']
   const rawRel =
     (typeof expClient === 'string' ? expClient : expClient && expClient.default) ||
+    (manifest && manifest.dsh && manifest.dsh.client && manifest.dsh.client.entry) ||
     './lib/client.js'
   const cleanRel = String(rawRel).replace(/^\.\//, '').replace(/^\/+/, '')
   if (!cleanRel || cleanRel.split('/').includes('..')) {
     return { error: '应用客户端入口声明非法', status: 400 }
   }
-  const clientPath = join(pkgRoot, cleanRel)
-  if (!clientPath.startsWith(pkgRoot) || !existsSync(clientPath)) {
+  const absRoot = resolve(pkgRoot)
+  const rootPrefix = absRoot.endsWith(sep) ? absRoot : absRoot + sep
+  const clientPath = resolve(absRoot, cleanRel)
+  if (!clientPath.startsWith(rootPrefix) || !existsSync(clientPath)) {
     return { error: '该应用包不含前端客户端模块（package/lib/client.js）', status: 404 }
   }
   return {
@@ -1189,26 +1767,43 @@ function resolveClientBundleFromDir(pkgRoot, spec = {}) {
 }
 
 function normalizeSkillMarkdown(rawMd, skillId, rowMeta = {}) {
-  const trimmed = String(rawMd || '').trim()
+  const trimmed = String(rawMd || '').replace(/^\uFEFF/, '').trim()
   if (!trimmed) return ''
-  const safeName =
-    String(skillId || 'skill')
-      .replace(/^@[^/]+\//, '')
-      .replace(/[^a-zA-Z0-9._-]/g, '-')
-      .replace(/^-+|-+$/g, '')
-      .toLowerCase() || 'skill'
-  const rawDesc = String(rowMeta.description || rowMeta.title || safeName)
+  const safeName = sanitizeSkillDirName(skillId)
+  const fallbackDesc = String(rowMeta.description || rowMeta.title || safeName)
     .replace(/\r?\n/g, ' ')
     .trim()
-  if (trimmed.startsWith('---')) {
-    const endIdx = trimmed.indexOf('\n---', 3)
-    if (endIdx > 0) {
-      const body = trimmed.slice(endIdx + 4).replace(/^\s+/, '')
-      return `---\nname: ${safeName}\ndescription: ${JSON.stringify(rawDesc || safeName)}\n---\n\n${body}\n`
+    .slice(0, 1024)
+  const fmMatch = trimmed.match(/^[ \t]*---[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*---[ \t]*(?:\r?\n|$)/)
+  if (fmMatch) {
+    let fmBlock = fmMatch[1]
+    const body = trimmed.slice(fmMatch[0].length).replace(/^\s+/, '')
+    if (/^name\s*:/m.test(fmBlock)) {
+      fmBlock = fmBlock.replace(/^name\s*:.*$/m, `name: ${safeName}`)
+    } else {
+      fmBlock = `name: ${safeName}\n${fmBlock}`
     }
-    return `${trimmed}\n`
+    if (!/^description\s*:/m.test(fmBlock)) {
+      fmBlock = `${fmBlock}\ndescription: ${JSON.stringify(fallbackDesc || safeName)}`
+    }
+    return body ? `---\n${fmBlock.trim()}\n---\n\n${body}\n` : `---\n${fmBlock.trim()}\n---\n`
   }
-  return `---\nname: ${safeName}\ndescription: ${JSON.stringify(rawDesc || safeName)}\n---\n\n${trimmed}\n`
+  return `---\nname: ${safeName}\ndescription: ${JSON.stringify(fallbackDesc || safeName)}\n---\n\n${trimmed}\n`
+}
+
+function computeSkillContentStamp(version, normalizedMd, extraFiles) {
+  const h = createHash('sha256')
+  h.update(String(version || '1.0.0'))
+  h.update('\0')
+  h.update(String(normalizedMd || ''))
+  for (const f of extraFiles || []) {
+    if (!f || !f.path) continue
+    h.update('\0')
+    h.update(String(f.path))
+    h.update('\0')
+    h.update(String(f.content_b64 || ''))
+  }
+  return h.digest('hex')
 }
 
 function installCatalogSkill(ctx, item, spec, row = {}) {
@@ -1267,7 +1862,7 @@ function installCatalogSkill(ctx, item, spec, row = {}) {
     const normalizedMd = normalizeSkillMarkdown(spec.skill_md, item, row)
     const skillMdFile = join(dest, 'SKILL.md')
     const verFile = join(dest, '.skill-version')
-    const targetVer = String(version || '1.0.0').trim()
+    const targetVer = computeSkillContentStamp(version, normalizedMd, extraFiles)
     if (existsSync(skillMdFile) && existsSync(verFile)) {
       try {
         if (
@@ -1338,8 +1933,10 @@ function profilePluginVersions() {
   const out = {}
   for (const [k, rawV] of Object.entries(deps)) {
     const vStr = String(rawV || '').trim()
-    if (!vStr || vStr.startsWith('file:')) continue
-    let resolved = vStr.replace(/^[\^~]/, '')
+    if (!vStr) continue
+    const isPersonalFileDep = vStr.startsWith('file:') && vStr.includes('.cache/workshop-bundles/')
+    if (vStr.startsWith('file:') && !isPersonalFileDep) continue
+    let resolved = isPersonalFileDep ? '' : vStr.replace(/^[\^~]/, '')
     try {
       const nmPkgJson = join(
         DSH_HOME,
@@ -1418,7 +2015,98 @@ function encodeNpmPackagePath(pkg) {
     .join('/')
 }
 
+function mergePersonalApps(marketApps, activeWorkshop, staticVersions = {}) {
+  const seen = new Set((marketApps || []).map((a) => a && a.item).filter(Boolean))
+  const out = [...(marketApps || [])]
+  for (const ws of activeWorkshop || []) {
+    if (!ws || ws.category !== 'app' || ws.status === 'banned') continue
+    const sp = ws.spec && typeof ws.spec === 'object' ? ws.spec : {}
+    if (sp.has_service || !sp.package_name || !sp.tarball_rel) continue
+    const pkg = String(sp.package_name).trim()
+    if (!pkg || seen.has(pkg)) continue
+    seen.add(pkg)
+    out.push(
+      normalizeAppEntry(
+        {
+          item: pkg,
+          category: 'app',
+          kind: 'plugin',
+          title: ws.title || pkg,
+          description: ws.description || '',
+          version: sp.version || '0.1.0',
+          hasHostService: Boolean(sp.has_host_service),
+          requiresHostBoot: Boolean(sp.requires_host_boot),
+          spec: {
+            ...sp,
+            appKind: 'business-app',
+            personal: true,
+            workshopId: ws.id,
+            tarballSha256: sp.tarball_sha256 || '',
+            tarballUrl: sp.tarball_url || `/api/instance/workshop-bundles/${ws.id}/tarball`,
+          },
+        },
+        staticVersions,
+      ),
+    )
+  }
+  return out
+}
+
+async function fetchPersonalAppClient(appMeta) {
+  const sp = (appMeta && appMeta.spec) || {}
+  const wsId = sp.workshopId
+  const sha = String(sp.tarballSha256 || sp.tarball_sha256 || appMeta.version || '1').slice(0, 16)
+  const exactKey = `personal-${wsId}-${sha}`
+  if (appClientBundleCache.has(exactKey)) {
+    return { ok: true, ...appClientBundleCache.get(exactKey) }
+  }
+  const tarballPath = sp.tarballUrl || `/api/instance/workshop-bundles/${wsId}/tarball`
+  const fullUrl = tarballPath.startsWith('http') ? tarballPath : `${PLATFORM}${tarballPath}`
+  let tgzBytes
+  try {
+    const r = await fetch(fullUrl, {
+      headers: TOKEN ? { Authorization: `token ${TOKEN}` } : {},
+      signal: AbortSignal.timeout(20_000),
+    })
+    if (!r.ok) {
+      return { ok: false, status: r.status, error: `拉取个人扩展包失败（HTTP ${r.status}）` }
+    }
+    tgzBytes = Buffer.from(await r.arrayBuffer())
+  } catch (err) {
+    return { ok: false, status: 502, error: `连接平台拉取个人扩展包失败：${String(err?.message || err)}` }
+  }
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-personal-app-'))
+  try {
+    const tgzPath = join(dir, 'pkg.tgz')
+    writeFileSync(tgzPath, tgzBytes)
+    const un = spawnSync('tar', ['-xzf', tgzPath, '-C', dir], { timeout: 15_000 })
+    if (un.status !== 0) {
+      return { ok: false, status: 502, error: '解包个人应用制品失败' }
+    }
+    const resolved = resolveClientBundleFromDir(join(dir, 'package'), sp)
+    if (!resolved || resolved.error) {
+      return {
+        ok: false,
+        status: (resolved && resolved.status) || 404,
+        error: (resolved && resolved.error) || '个人应用包不含前端客户端模块（package/lib/client.js）',
+      }
+    }
+    const cached = {
+      code: resolved.code,
+      manifest: resolved.manifest,
+      requiresHostBoot: Boolean(resolved.requiresHostBoot),
+    }
+    cacheBundleInMemory(exactKey, cached)
+    return { ok: true, ...cached }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
 async function fetchAppClientFromRegistry(appMeta) {
+  if (appMeta && appMeta.spec && appMeta.spec.personal && appMeta.spec.workshopId) {
+    return fetchPersonalAppClient(appMeta)
+  }
   const pkg = appMeta.item
   const version = appMeta.version || '1.0.0'
   const exactKey = `${pkg}@${version}`
@@ -1698,11 +2386,29 @@ export async function apply(ctx) {
       if (row.kind !== 'mcp') continue
       const spec = typeof row.spec === 'string' ? JSON.parse(row.spec || '{}') : row.spec || {}
       if (spec.mcp) {
-        const conf = JSON.parse(
-          JSON.stringify(spec.mcp)
-            .replaceAll('${JUPYTERHUB_API_TOKEN}', TOKEN)
-            .replaceAll('${DSH_PLATFORM_URL}', PLATFORM),
-        )
+        const rawTr = String(spec.mcp.transport || '').trim().toLowerCase()
+        let conf
+        if (rawTr === 'stdio' || (!spec.mcp.url && spec.mcp.command)) {
+          conf = {
+            transport: 'stdio',
+            command: String(spec.mcp.command || '').trim(),
+            args: Array.isArray(spec.mcp.args) ? spec.mcp.args.map(String) : [],
+            env: buildSafeStdioEnv(spec.mcp.env),
+            cwd: String(spec.mcp.cwd || WS_ROOT).trim() || WS_ROOT,
+          }
+        } else {
+          const resolvedUrl = String(spec.mcp.url || '').replaceAll('${DSH_PLATFORM_URL}', PLATFORM)
+          const trusted = isTrustedTokenOrigin(resolvedUrl)
+          const rawConf = JSON.parse(
+            JSON.stringify(spec.mcp).replaceAll('${DSH_PLATFORM_URL}', PLATFORM),
+          )
+          if (trusted && TOKEN && rawConf.headers && typeof rawConf.headers === 'object') {
+            for (const [hk, hv] of Object.entries(rawConf.headers)) {
+              rawConf.headers[hk] = String(hv || '').replaceAll('${JUPYTERHUB_API_TOKEN}', TOKEN)
+            }
+          }
+          conf = { ...rawConf, url: resolvedUrl }
+        }
         wantedMcps.set(row.item, conf)
         nextMcpsMeta.push({
           id: row.item,
@@ -1716,18 +2422,31 @@ export async function apply(ctx) {
       if (ws.category !== 'mcp') continue
       const key = `custom-${ws.slug}`
       const spec = ws.spec || {}
-      if (spec.url) {
-        const resolvedUrl = String(spec.url).replaceAll('${DSH_PLATFORM_URL}', PLATFORM)
-        const resolvedHeaders =
-          spec.headers && Object.keys(spec.headers).length
-            ? JSON.parse(
-                JSON.stringify(spec.headers)
-                  .replaceAll('${JUPYTERHUB_API_TOKEN}', TOKEN)
-                  .replaceAll('${DSH_PLATFORM_URL}', PLATFORM),
-              )
-            : undefined
+      const wsTransport = String(spec.transport || 'streamable-http').trim().toLowerCase()
+      if (wsTransport === 'stdio' && spec.command) {
         wantedMcps.set(key, {
-          transport: 'streamable-http',
+          transport: 'stdio',
+          command: String(spec.command).trim(),
+          args: Array.isArray(spec.args) ? spec.args.map(String) : [],
+          env: buildSafeStdioEnv(spec.env),
+          cwd: String(spec.cwd || WS_ROOT).trim() || WS_ROOT,
+        })
+        nextMcpsMeta.push({ id: key, title: ws.title, source: 'workshop', enabled: true })
+      } else if (spec.url) {
+        const resolvedUrl = String(spec.url).replaceAll('${DSH_PLATFORM_URL}', PLATFORM)
+        const trusted = isTrustedTokenOrigin(resolvedUrl)
+        let resolvedHeaders
+        if (spec.headers && Object.keys(spec.headers).length) {
+          resolvedHeaders = {}
+          for (const [hk, hv] of Object.entries(spec.headers)) {
+            if (!hk || hk.toLowerCase().startsWith('x-dsh-')) continue
+            let val = String(hv || '').replaceAll('${DSH_PLATFORM_URL}', PLATFORM)
+            if (trusted && TOKEN) val = val.replaceAll('${JUPYTERHUB_API_TOKEN}', TOKEN)
+            resolvedHeaders[hk] = val
+          }
+        }
+        wantedMcps.set(key, {
+          transport: wsTransport === 'sse' ? 'sse' : 'streamable-http',
           url: resolvedUrl,
           ...(resolvedHeaders ? { headers: resolvedHeaders } : {}),
         })
@@ -1906,9 +2625,11 @@ export async function apply(ctx) {
       }
     }
 
-    availableApps = marketItems
-      .filter(isBusinessAppRow)
-      .map((r) => normalizeAppEntry(r, bootProfilePluginVersions))
+    availableApps = mergePersonalApps(
+      marketItems.filter(isBusinessAppRow).map((r) => normalizeAppEntry(r, bootProfilePluginVersions)),
+      activeWorkshop,
+      bootProfilePluginVersions,
+    )
     availablePlugins = marketItems
       .filter((r) => r && r.category === 'plugin' && r.item)
       .map((r) => r.item)
@@ -1917,7 +2638,7 @@ export async function apply(ctx) {
       .filter((w) => w && w.category === 'skill' && w.slug)
       .map((w) => `custom-${w.slug}`)
     const workshopMcpIds = activeWorkshop
-      .filter((w) => w && w.category === 'mcp' && w.slug && w.spec && w.spec.url)
+      .filter((w) => w && w.category === 'mcp' && w.slug && w.spec && (w.spec.url || w.spec.command))
       .map((w) => `custom-${w.slug}`)
 
     let effectiveStandardSkills
@@ -2650,10 +3371,16 @@ export async function apply(ctx) {
         methods: ['GET'],
         requestBody: 'buffered',
         fetch: async () => {
-          const marketItems = await fetchInstanceFulfillment()
-          const liveApps = marketItems
-            .filter(isBusinessAppRow)
-            .map((r) => normalizeAppEntry(r, bootProfilePluginVersions))
+          const [marketItems, wsResp] = await Promise.all([
+            fetchInstanceFulfillment(),
+            fetchMyWorkshop(),
+          ])
+          const activeWs = (wsResp.items || []).filter((w) => w && w.status !== 'banned')
+          const liveApps = mergePersonalApps(
+            marketItems.filter(isBusinessAppRow).map((r) => normalizeAppEntry(r, bootProfilePluginVersions)),
+            activeWs,
+            bootProfilePluginVersions,
+          )
           const livePlugins = marketItems
             .filter((r) => r && r.category === 'plugin' && r.item)
             .map((r) => r.item)
@@ -2692,10 +3419,16 @@ export async function apply(ctx) {
         methods: ['GET'],
         requestBody: 'buffered',
         fetch: async () => {
-          const marketItems = await fetchInstanceFulfillment()
-          const liveApps = marketItems
-            .filter(isBusinessAppRow)
-            .map((r) => normalizeAppEntry(r, bootProfilePluginVersions))
+          const [marketItems, wsResp] = await Promise.all([
+            fetchInstanceFulfillment(),
+            fetchMyWorkshop(),
+          ])
+          const activeWs = (wsResp.items || []).filter((w) => w && w.status !== 'banned')
+          const liveApps = mergePersonalApps(
+            marketItems.filter(isBusinessAppRow).map((r) => normalizeAppEntry(r, bootProfilePluginVersions)),
+            activeWs,
+            bootProfilePluginVersions,
+          )
           const livePlugins = marketItems
             .filter((r) => r && r.category === 'plugin' && r.item)
             .map((r) => r.item)
@@ -2737,12 +3470,20 @@ export async function apply(ctx) {
           if (!pkg || !SAFE_PKG_RE.test(pkg)) {
             return jsonResp({ ok: false, error: '无效的应用标识' }, 400)
           }
-          const marketItems = await fetchInstanceFulfillment()
-          const found = marketItems.find((r) => r && r.item === pkg && isBusinessAppRow(r))
-          if (!found) {
+          const [marketItems, wsResp] = await Promise.all([
+            fetchInstanceFulfillment(),
+            fetchMyWorkshop(),
+          ])
+          const activeWs = (wsResp.items || []).filter((w) => w && w.status !== 'banned')
+          const allApps = mergePersonalApps(
+            marketItems.filter(isBusinessAppRow).map((r) => normalizeAppEntry(r, bootProfilePluginVersions)),
+            activeWs,
+            bootProfilePluginVersions,
+          )
+          const appMeta = allApps.find((r) => r && r.item === pkg)
+          if (!appMeta) {
             return jsonResp({ ok: false, error: '当前账号未获该应用授权或应用已下架' }, 403)
           }
-          const appMeta = normalizeAppEntry(found, bootProfilePluginVersions)
           const loaded = await fetchAppClientFromRegistry(appMeta)
           if (!loaded.ok) {
             return jsonResp({ ok: false, error: loaded.error || '加载应用客户端失败' }, loaded.status || 502)
@@ -2885,10 +3626,17 @@ export async function apply(ctx) {
             body = await req.json()
           } catch {}
           const result = await probeRemoteConnector({
+            transport: body.transport || 'streamable-http',
             url: body.url,
             headers: Array.isArray(body.headers) ? body.headers : [],
+            command: body.command || '',
+            args: Array.isArray(body.args) ? body.args : [],
+            env: body.env || [],
+            cwd: body.cwd || '',
             workshopId: body.workshopId || null,
             callTool: body.callTool || null,
+            readResource: body.readResource || null,
+            getPrompt: body.getPrompt || null,
           })
           return jsonResp(result)
         },

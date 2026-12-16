@@ -1,14 +1,37 @@
-import React, { useMemo } from 'react';
-import { Avatar, Button, Drawer, Icon, Switch, Tag } from '@dsh-web/ui';
-import { resolveCapabilityChar, resolveEmployeeChar, resolveProductName } from '../defaults.js';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Avatar, Button, Drawer, Icon, Switch, Tag, formatBytes } from '@dsh-web/ui';
+import {
+  resolveCapabilityChar,
+  resolveEmployeeChar,
+  resolveMcpFormTag,
+  resolveProductName,
+} from '../defaults.js';
+import { EDITABLE_TEXT_EXT_RE, b64ByteLength, b64ToText } from '../workshop/SkillWorkspacePane.jsx';
 
 function categoryLabel(cat) {
   if (cat === 'app') return '业务应用';
   if (cat === 'preset') return '数字员工';
-  if (cat === 'skill') return '办公技能';
-  if (cat === 'mcp') return '服务连接器';
+  if (cat === 'skill') return '技能';
+  if (cat === 'mcp') return 'MCP 连接器';
   if (cat === 'plugin') return '工作台插件';
   return '能力';
+}
+
+function parseSkillFrontmatterBrief(md) {
+  const txt = String(md || '').replace(/^\uFEFF/, '');
+  const m = txt.match(/^[ \t]*---[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*---[ \t]*(?:\r?\n|$)/);
+  if (!m) return {};
+  const fm = m[1];
+  const pick = (key) => {
+    const r = new RegExp(`^${key}\\s*:\\s*(.+)$`, 'm').exec(fm);
+    return r ? r[1].trim().replace(/^["']|["']$/g, '') : '';
+  };
+  return {
+    name: pick('name'),
+    license: pick('license'),
+    compatibility: pick('compatibility'),
+    allowedTools: pick('allowed-tools'),
+  };
 }
 
 const BUILTIN_CAPABILITY_TITLES = Object.freeze({
@@ -74,9 +97,28 @@ export function CatalogItemDrawer({
     return map;
   }, [catalogItems]);
 
+  const [activeSkillFile, setActiveSkillFile] = useState('SKILL.md');
+  const itemKey = item ? String(item.item || '') : '';
+  useEffect(() => {
+    setActiveSkillFile('SKILL.md');
+  }, [itemKey]);
+
+  const skillMeta = useMemo(() => {
+    if (!item || item.category !== 'skill') return {};
+    const sp = item.spec || {};
+    return parseSkillFrontmatterBrief(sp.skill_md || '');
+  }, [item]);
+
   if (!item) return null;
   const spec = item.spec || {};
   const p = spec.preset && typeof spec.preset === 'object' ? { ...spec, ...spec.preset } : spec;
+  const skillExtraFiles = Array.isArray(spec.files)
+    ? spec.files.filter((f) => f && typeof f.path === 'string' && f.path.trim())
+    : [];
+  const activeExtraFileObj =
+    activeSkillFile !== 'SKILL.md'
+      ? skillExtraFiles.find((f) => f.path === activeSkillFile) || null
+      : null;
   const char =
     item.category === 'preset'
       ? resolveEmployeeChar({ ...p, presetId: p.presetId || item.item, title: item.title })
@@ -160,6 +202,7 @@ export function CatalogItemDrawer({
                 <span style={{ fontWeight: 600, fontSize: 15, color: 'var(--q-text-1)' }}>
                   {item.title}
                 </span>
+                {item.category === 'mcp' ? <Tag>{resolveMcpFormTag(item)}</Tag> : null}
                 {item.ptc_enabled || p.ptcEnabled ? <Tag>多工具并行加速</Tag> : null}
               </div>
               <div className="q-subtle">
@@ -266,27 +309,104 @@ export function CatalogItemDrawer({
               </div>
             </div>
           ) : null}
-          {item.category === 'skill' && typeof spec.skill_md === 'string' && spec.skill_md.trim() ? (
+          {item.category === 'skill' && (skillMeta.license || skillMeta.compatibility || skillMeta.allowedTools) ? (
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 10 }}>
+              {skillMeta.license ? <Tag>{`许可证：${skillMeta.license}`}</Tag> : null}
+              {skillMeta.compatibility ? <Tag>{`环境要求：${skillMeta.compatibility}`}</Tag> : null}
+              {skillMeta.allowedTools ? <Tag>{`建议工具：${skillMeta.allowedTools}`}</Tag> : null}
+            </div>
+          ) : null}
+          {item.category === 'skill' &&
+          ((typeof spec.skill_md === 'string' && spec.skill_md.trim()) || skillExtraFiles.length > 0) ? (
             <details className="q-skill-md-fold" data-testid="catalog-skill-md-fold" style={{ marginTop: 14 }}>
               <summary className="q-skill-md-fold__sum">
-                查看技能底层执行说明（SKILL.md）
+                {skillExtraFiles.length > 0
+                  ? `查看技能包文件（SKILL.md + ${skillExtraFiles.length} 个随包文件）`
+                  : '查看技能底层执行说明（SKILL.md）'}
               </summary>
-              <pre
-                style={{
-                  margin: '8px 0 0',
-                  padding: 12,
-                  borderRadius: 'var(--q-r-md)',
-                  background: 'var(--q-surface-1)',
-                  border: '1px solid var(--q-line)',
-                  fontSize: 13,
-                  lineHeight: '22px',
-                  whiteSpace: 'pre-wrap',
-                  wordBreak: 'break-word',
-                  fontFamily: 'var(--q-font-sans)',
-                }}
-              >
-                {spec.skill_md.replace(/^---[\s\S]*?---\s*/, '').trim()}
-              </pre>
+              {skillExtraFiles.length > 0 ? (
+                <div
+                  style={{
+                    display: 'flex',
+                    gap: 6,
+                    flexWrap: 'wrap',
+                    marginTop: 10,
+                  }}
+                >
+                  <Button
+                    size="sm"
+                    variant={activeSkillFile === 'SKILL.md' ? 'primary' : 'secondary'}
+                    onClick={() => setActiveSkillFile('SKILL.md')}
+                  >
+                    SKILL.md
+                  </Button>
+                  {skillExtraFiles.map((f) => (
+                    <Button
+                      key={f.path}
+                      size="sm"
+                      variant={activeSkillFile === f.path ? 'primary' : 'secondary'}
+                      onClick={() => setActiveSkillFile(f.path)}
+                    >
+                      {f.path}
+                    </Button>
+                  ))}
+                </div>
+              ) : null}
+              {activeExtraFileObj ? (
+                EDITABLE_TEXT_EXT_RE.test(activeExtraFileObj.path) ? (
+                  <pre
+                    style={{
+                      margin: '8px 0 0',
+                      padding: 12,
+                      borderRadius: 'var(--q-r-md)',
+                      background: 'var(--q-surface-1)',
+                      border: '1px solid var(--q-line)',
+                      fontSize: 12.5,
+                      lineHeight: '20px',
+                      whiteSpace: 'pre-wrap',
+                      wordBreak: 'break-word',
+                      fontFamily: 'var(--q-font-mono)',
+                      maxHeight: 360,
+                      overflowY: 'auto',
+                    }}
+                  >
+                    {b64ToText(activeExtraFileObj.content_b64 || '') || '（空文件）'}
+                  </pre>
+                ) : (
+                  <div
+                    style={{
+                      marginTop: 8,
+                      padding: '10px 12px',
+                      borderRadius: 'var(--q-r-md)',
+                      background: 'var(--q-surface-1)',
+                      border: '1px solid var(--q-line)',
+                      fontSize: 12.5,
+                      color: 'var(--q-text-2)',
+                    }}
+                  >
+                    {`二进制静态资源：${activeExtraFileObj.path}（${formatBytes(b64ByteLength(activeExtraFileObj.content_b64 || ''))}）`}
+                  </div>
+                )
+              ) : (
+                <pre
+                  style={{
+                    margin: '8px 0 0',
+                    padding: 12,
+                    borderRadius: 'var(--q-r-md)',
+                    background: 'var(--q-surface-1)',
+                    border: '1px solid var(--q-line)',
+                    fontSize: 13,
+                    lineHeight: '22px',
+                    whiteSpace: 'pre-wrap',
+                    wordBreak: 'break-word',
+                    fontFamily: 'var(--q-font-sans)',
+                    maxHeight: 380,
+                    overflowY: 'auto',
+                  }}
+                >
+                  {String(spec.skill_md || '').trim()}
+                </pre>
+              )}
             </details>
           ) : null}
         </div>
@@ -355,7 +475,7 @@ export function CatalogItemDrawer({
         {skills.length > 0 ? (
           <div>
             <div className="q-section-title" style={{ marginBottom: 8 }}>
-              已配办公技能
+              已配技能
             </div>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
               {skills.map((s) => (
@@ -370,7 +490,7 @@ export function CatalogItemDrawer({
         {mcps.length > 0 ? (
           <div>
             <div className="q-section-title" style={{ marginBottom: 8 }}>
-              已配服务连接器
+              已配 MCP 连接器
             </div>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
               {mcps.map((m) => (

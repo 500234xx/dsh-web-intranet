@@ -9,26 +9,7 @@ import {
   StatusDot,
   Switch,
 } from '@dsh-web/ui';
-import { resolveCapabilityChar, resolveEmployeeChar } from '../defaults.js';
-
-function resolveMcpFormTag(item) {
-  const spec = (item && item.spec) || {};
-  const id = String((item && item.item) || '').trim();
-  const rawUrl = String((spec.mcp && spec.mcp.url) || spec.url || '').trim();
-  if (
-    id.startsWith('open-svc-') ||
-    spec.mode === 'http_compile' ||
-    spec.service_id ||
-    rawUrl.includes('/api/workshop/mcp-bridge/')
-  ) {
-    return 'HTTP 转 MCP';
-  }
-  const transport = String((spec.mcp && spec.mcp.transport) || spec.transport || '').toLowerCase();
-  if (transport === 'stdio' || (spec.mcp && spec.mcp.command)) {
-    return '本地引擎';
-  }
-  return '远程接口';
-}
+import { resolveCapabilityChar, resolveEmployeeChar, resolveMcpFormTag } from '../defaults.js';
 
 function resolveBundledPresetNames(item) {
   const spec = (item && item.spec) || {};
@@ -58,6 +39,8 @@ export function CatalogGrid({
   onToggleItem,
   onOpenApp,
   onEditWorkshop,
+  onInspectBundle,
+  onPublishWorkshop,
   onDeleteWorkshop,
 }) {
   const totalCount = items.length + workshopItems.length;
@@ -208,22 +191,38 @@ export function CatalogGrid({
 
       {workshopItems.map((ws) => {
         const banned = ws.status === 'banned';
+        const isBundle = ws.category === 'app' || ws.category === 'plugin';
+        const wsSpec = (ws && ws.spec) || {};
         const pubReq =
           (pubStatusByWorkshopKey && pubStatusByWorkshopKey.get(`id:${ws.id}`)) ||
           (pubStatusByWorkshopKey && pubStatusByWorkshopKey.get(`${ws.category}:${ws.slug}`)) ||
           null;
         const char =
           ws.category === 'preset'
-            ? resolveEmployeeChar({ ...(ws.spec || {}), title: ws.title })
+            ? resolveEmployeeChar({ ...wsSpec, title: ws.title })
             : resolveCapabilityChar(ws.title, '工');
-        const wsUrl = String((ws.spec && ws.spec.url) || '').trim();
-        const wsFormTag =
-          ws.category === 'mcp'
-            ? (ws.spec && ws.spec.mode === 'http_compile') ||
-              wsUrl.includes('/api/workshop/mcp-bridge/')
-              ? 'HTTP 转 MCP'
-              : '远程接口'
-            : '';
+        const wsFormTag = ws.category === 'mcp' ? resolveMcpFormTag(ws) : '';
+        const canDirectOpenApp =
+          ws.category === 'app' &&
+          !banned &&
+          !wsSpec.has_service &&
+          !wsSpec.has_host_service &&
+          !wsSpec.requires_host_boot;
+        const bundleStatusHint = isBundle
+          ? wsSpec.has_service
+            ? '含独立后端 · 需审批上架'
+            : ws.category === 'plugin' || wsSpec.has_host_service || wsSpec.requires_host_boot
+              ? '本人私有可用 · 重启生效'
+              : '本人私有可用 · 可申报共享'
+          : '仅本人可见 · 可申报共享';
+        const handleCardClick = () => {
+          if (banned) return;
+          if (isBundle && onInspectBundle) {
+            onInspectBundle(ws);
+          } else if (onEditWorkshop) {
+            onEditWorkshop(ws);
+          }
+        };
 
         return (
           <div
@@ -232,14 +231,12 @@ export function CatalogGrid({
             tabIndex={0}
             className="q-tb-item"
             data-testid={`workshop-item-${ws.slug}`}
-            onClick={() => {
-              if (!banned && onEditWorkshop) onEditWorkshop(ws);
-            }}
+            onClick={handleCardClick}
             onKeyDown={(e) => {
               if (e.target !== e.currentTarget) return;
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
-                if (!banned && onEditWorkshop) onEditWorkshop(ws);
+                handleCardClick();
               }
             }}
           >
@@ -277,27 +274,63 @@ export function CatalogGrid({
                 className="q-muted q-tb-item__desc"
                 title={banned ? ws.ban_reason || '合规管控' : ws.description || ''}
               >
-                {banned ? `原因：${ws.ban_reason || '合规管控'}` : ws.description || '点击进入编辑'}
+                {banned
+                  ? `原因：${ws.ban_reason || '合规管控'}`
+                  : ws.description || (isBundle ? '点击查看包详情与预检报告' : '点击进入编辑')}
               </div>
               <div className="q-tb-meta-row">
                 {wsFormTag ? <span className="q-tb-form-tag">{wsFormTag}</span> : null}
-                <span className="q-tb-count-text">仅本人可见 · 可申报共享</span>
+                {isBundle && wsSpec.version ? (
+                  <span className="q-tb-count-text">{`v${wsSpec.version}`}</span>
+                ) : null}
+                <span className="q-tb-count-text">{bundleStatusHint}</span>
               </div>
             </div>
             {!inspectActive ? (
               <div
-                style={{ alignSelf: 'center', flexShrink: 0 }}
+                style={{ alignSelf: 'center', flexShrink: 0, display: 'inline-flex', alignItems: 'center', gap: 6 }}
                 onClick={(e) => e.stopPropagation()}
               >
+                {canDirectOpenApp && onOpenApp ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    data-testid={`workshop-open-app-${ws.slug}`}
+                    onClick={() =>
+                      onOpenApp({
+                        item: wsSpec.package_name || ws.slug,
+                        title: ws.title,
+                        category: 'app',
+                      })
+                    }
+                  >
+                    打开
+                  </Button>
+                ) : null}
                 <DropdownMenu
                   label={`操作 ${ws.title}`}
                   items={[
-                    !banned && onEditWorkshop
+                    !banned && isBundle && onInspectBundle
                       ? {
-                          key: 'edit',
-                          icon: 'pencil',
-                          label: '编辑',
-                          onClick: () => onEditWorkshop(ws),
+                          key: 'inspect',
+                          icon: 'eye',
+                          label: '查看详情与预检',
+                          onClick: () => onInspectBundle(ws),
+                        }
+                      : !banned && onEditWorkshop
+                        ? {
+                            key: 'edit',
+                            icon: 'pencil',
+                            label: '编辑',
+                            onClick: () => onEditWorkshop(ws),
+                          }
+                        : null,
+                    !banned && onPublishWorkshop
+                      ? {
+                          key: 'publish',
+                          icon: 'send',
+                          label: '申请上架',
+                          onClick: () => onPublishWorkshop(ws),
                         }
                       : null,
                     onDeleteWorkshop

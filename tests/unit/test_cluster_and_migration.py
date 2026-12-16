@@ -248,7 +248,7 @@ def test_five_stacks_structure_paths_and_include_wrapper():
         for vol_name in (doc.get("volumes") or {}).keys():
             all_volumes.add(vol_name)
 
-    # 持久卷集合与原线上编排完全一致（移除 onlyoffice-data，含 dsh-catalog-media / univer-collab-data / dsh-shared-library）
+    # 持久卷集合与原线上编排完全一致（移除 onlyoffice-data，含 dsh-catalog-media / dsh-workshop-bundles / univer-collab-data / dsh-shared-library）
     assert all_volumes == {
         "platform-db-data",
         "litellm-db-data",
@@ -256,6 +256,7 @@ def test_five_stacks_structure_paths_and_include_wrapper():
         "pypi-data",
         "verdaccio-data",
         "dsh-catalog-media",
+        "dsh-workshop-bundles",
         "univer-collab-data",
         "dsh-shared-library",
     }

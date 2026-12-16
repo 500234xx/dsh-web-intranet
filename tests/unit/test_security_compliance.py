@@ -417,7 +417,20 @@ def test_3_cross_org_isolation_4_header_spoofing_5_instance_write_block(sec_plat
     assert r_gw.status_code == 200
     assert r_gw.json() == {"user": "wangrui", "is_admin": "0", "source": "browser", "fwd_user": None}
 
-    # 管理员的容器实例令牌访问网关只读接口时，X-DSH-Is-Admin 也必须降权为 0（防容器脚本借管理员身份越权）
+    # 管理员在工作台侧与普通员工遵循同等能力授权边界：未授权前访问 assigned 应用应被 403 拦截；授权后实例令牌仍降权为 X-DSH-Is-Admin=0
+    assert (
+        tc.get(
+            "/services/platform/apps/xt-ledger/api/whoami",
+            headers={**adm_inst_h, "X-DSH-Is-Admin": "1", "X-DSH-Source": "browser"},
+        ).status_code
+        == 403
+    )
+    r_grant_adm = tc.patch(
+        "/services/platform/api/admin/catalog/dsh-web-xt-ledger",
+        headers=adm_h,
+        json={"visibility_mode": "assigned", "usernames": ["wangrui", "dengjunlin"]},
+    )
+    assert r_grant_adm.status_code == 200, r_grant_adm.text
     r_adm_inst_gw = tc.get(
         "/services/platform/apps/xt-ledger/api/whoami",
         headers={**adm_inst_h, "X-DSH-Is-Admin": "1", "X-DSH-Source": "browser"},

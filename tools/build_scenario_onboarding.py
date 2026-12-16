@@ -547,7 +547,7 @@ def _make_admission_review_workbook_bytes() -> bytes:
 
     dv_cat = DataValidation(
         type="list",
-        formula1='"1-技能(skill),2-工具连接器(mcp),3-数字员工(preset),4-工作台插件(plugin),5-全栈业务应用(app)"',
+        formula1='"1-技能(skill),2-MCP连接器(mcp),3-数字员工(preset),4-工作台插件(plugin),5-全栈业务应用(app)"',
         allow_blank=False,
     )
     ws_info.add_data_validation(dv_cat)
@@ -679,10 +679,10 @@ def build_extension_starter_kit_zip() -> Path:
     )
 
     # =========================================================================
-    # 02. 扩展工具连接器（MCP）三种接入形态脚手架
+    # 02. MCP 连接器三种接入形态脚手架
     # =========================================================================
     mcp_remote_app_py = (
-        '"""标准 Streamable-HTTP MCP 扩展工具连接器生产模板（60 行 FastAPI，含 /healthz 与 Bearer 鉴权）。"""\n'
+        '"""标准 Streamable-HTTP MCP 连接器生产模板（60 行 FastAPI，含 /healthz 与 Bearer 鉴权）。"""\n'
         "import os\n"
         "from fastapi import FastAPI, Header, HTTPException, Request\n\n"
         "app = FastAPI(title='device-ledger-mcp')\n"

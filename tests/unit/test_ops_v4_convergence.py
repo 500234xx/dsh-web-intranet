@@ -403,6 +403,14 @@ def test_single_token_managed_app_and_300s_streaming_proxy(v4_platform, monkeypa
     assert reconfig_payloads[-1]["env"]["DSH_LLM_API_KEY"] == env_sent["DSH_SERVICE_TOKEN"]
 
     main_mod.access_store.set_policy("admin", mode="all")
+    # 管理员与普通员工遵循同等能力可见性策略：未获授权前直访 assigned 托管应用必须返回 403
+    assert client.get("/services/platform/apps/sample-v4/api/stream", headers=adm).status_code == 403
+    r_acl = client.patch(
+        "/services/platform/api/admin/catalog/dsh-web-sample-v4",
+        headers=adm,
+        json={"visibility_mode": "assigned", "usernames": ["admin"]},
+    )
+    assert r_acl.status_code == 200, r_acl.text
     r_stream = client.get("/services/platform/apps/sample-v4/api/stream", headers=adm)
     assert r_stream.status_code == 200
     assert b"chunk1" in r_stream.content and b"chunk2" in r_stream.content

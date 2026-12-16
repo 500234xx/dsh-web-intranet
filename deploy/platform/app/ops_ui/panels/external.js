@@ -382,7 +382,7 @@ export async function renderExternal(view, toolsEl, opts = {}) {
             协同与知识检索
           </button>
         </div>
-        ${helpTip('在此登记内网大模型实例（直连全量 URL 与独立 Key）以及语音、视觉 OCR、System-One (Jev) 等 HTTP 服务，随后前往「路由与编排」或「能力目录 → 工具连接器」使用。')}
+        ${helpTip('在此登记内网大模型实例（直连全量 URL 与独立 Key）以及语音、视觉 OCR、System-One (Jev) 等 HTTP 服务，随后前往「路由与编排」或「能力目录 → MCP 连接器」使用。')}
       </div>
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
         <div id="res-sub-pills" style="display:inline-flex;gap:6px;flex-wrap:wrap;"></div>

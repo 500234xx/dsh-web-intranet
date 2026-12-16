@@ -46,7 +46,10 @@ if pkg_file.is_file():
     data = json.loads(pkg_file.read_text("utf-8"))
     changed = False
     deps = data.get("dependencies")
-    if isinstance(deps, dict) and target in deps and not str(deps[target]).startswith("file:"):
+    if isinstance(deps, dict) and target in deps and (
+        not str(deps[target]).startswith("file:")
+        or ".cache/workshop-bundles/" in str(deps[target])
+    ):
         deps.pop(target, None)
         changed = True
     prof = (data.get("dsh") or {}).get("profile")
@@ -154,6 +157,68 @@ for r in rows:
         if title and title not in folders:
             folders.append(title)
 
+keep_sys = {"@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app"} | set(
+    (os.environ.get("DSH_PLUGINS") or "dsh-web-nav dsh-web-library dsh-web-market dsh-web-browser-sidebar dsh-web-entry-menu dsh-web-default-model").split()
+)
+
+def is_managed_ws_file_dep(v):
+    s = str(v or "")
+    return s.startswith("file:") and ".cache/workshop-bundles/" in s
+
+def is_protected_file_dep(v):
+    s = str(v or "")
+    return s.startswith("file:") and not is_managed_ws_file_dep(s)
+
+ws_cache_dir = dsh_home / ".cache" / "workshop-bundles"
+active_ws_files = set()
+for ws in (payload.get("workshop") or []):
+    if not isinstance(ws, dict) or ws.get("status") == "banned":
+        continue
+    wcat = str(ws.get("category") or "").strip().lower()
+    if wcat not in ("app", "plugin"):
+        continue
+    wsp = ws.get("spec") if isinstance(ws.get("spec"), dict) else {}
+    if wsp.get("has_service") or not wsp.get("tarball_url") or not wsp.get("package_name"):
+        continue
+    if wcat == "app" and not (wsp.get("has_host_service") or wsp.get("requires_host_boot")):
+        continue
+    pkg_name = str(wsp.get("package_name") or "").strip()
+    pkg_ver = str(wsp.get("version") or "0.1.0").strip()
+    tar_sha = str(wsp.get("tarball_sha256") or "").strip().lower()
+    if not pkg_name or pkg_name in wanted_names or pkg_name in keep_sys or pkg_name.startswith("@deepseek-ai/"):
+        continue
+    ws_cache_dir.mkdir(parents=True, exist_ok=True)
+    safe_file = re.sub(r"[^a-zA-Z0-9._-]+", "_", pkg_name) + "-" + (tar_sha[:12] or "latest") + ".tgz"
+    local_tgz = ws_cache_dir / safe_file
+    if not local_tgz.is_file():
+        tb_url = str(wsp["tarball_url"])
+        if not tb_url.startswith("http"):
+            tb_url = f"{platform_url}{tb_url}"
+        tmp_tgz = ws_cache_dir / (safe_file + ".tmp")
+        try:
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            req = urllib.request.Request(tb_url, headers={"Authorization": f"token {token}"})
+            with opener.open(req, timeout=20) as resp:
+                raw_bytes = resp.read()
+            if tar_sha and hashlib.sha256(raw_bytes).hexdigest().lower() != tar_sha:
+                raise ValueError(f"sha256 mismatch for {pkg_name}")
+            tmp_tgz.write_bytes(raw_bytes)
+            tmp_tgz.replace(local_tgz)
+        except Exception as exc:
+            tmp_tgz.unlink(missing_ok=True)
+            print(f"[fulfill-plugins] failed to download personal bundle {pkg_name}: {exc}", file=sys.stderr)
+            continue
+    active_ws_files.add(safe_file)
+    wanted_specs.append((pkg_name, pkg_ver, str(local_tgz)))
+    wanted_names.add(pkg_name)
+    if tar_sha:
+        remote_digests[pkg_name] = tar_sha
+
+if ws_cache_dir.is_dir():
+    for old_f in ws_cache_dir.iterdir():
+        if old_f.is_file() and old_f.name not in active_ws_files:
+            old_f.unlink(missing_ok=True)
+
 custom_dir = dsh_home / "custom-presets"
 if custom_dir.is_dir():
     for f in sorted(custom_dir.glob("*.json")):
@@ -213,10 +278,6 @@ elif bundles_dir.is_dir():
         cur_bundle_sha = hashlib.sha256(inner.encode("utf-8")).hexdigest()
 saved_bundle_sha = bundle_stamp.read_text("utf-8").strip() if bundle_stamp.is_file() else ""
 
-keep_sys = {"@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app"} | set(
-    (os.environ.get("DSH_PLUGINS") or "dsh-web-nav dsh-web-library dsh-web-market dsh-web-browser-sidebar dsh-web-entry-menu dsh-web-default-model").split()
-)
-
 actions = []
 if os.environ.get("DSH_BUNDLE_CACHE_RESET", "0") != "1" and cur_bundle_sha and cur_bundle_sha != saved_bundle_sha:
     actions.append(f"BUNDLE_RESET|{saved_bundle_sha or '\''initial'\''}|{cur_bundle_sha}")
@@ -226,7 +287,7 @@ if os.environ.get("DSH_BUNDLE_CACHE_RESET", "0") != "1" and cur_bundle_sha and c
             pdeps = pdata.get("dependencies")
             kept = {}
             if isinstance(pdeps, dict):
-                kept = {k: v for k, v in pdeps.items() if str(v).startswith("file:")}
+                kept = {k: v for k, v in pdeps.items() if is_protected_file_dep(v)}
                 for k in [k for k in list(pdeps.keys()) if k not in kept]:
                     pdeps.pop(k, None)
                     nm_target = profile_pkg.parent / "node_modules" / pathlib.Path(*k.split("/"))
@@ -270,28 +331,40 @@ orig_digests = dict(saved_digests)
 
 cand_set = set(recorded)
 for k, v in deps.items():
-    if not str(v).startswith("file:"):
+    if not is_protected_file_dep(v):
         cand_set.add(k)
 for b in bundles:
-    if isinstance(b, str) and b not in keep_sys and not str(deps.get(b, "")).startswith("file:"):
+    if isinstance(b, str) and b not in keep_sys and not is_protected_file_dep(deps.get(b, "")):
         cand_set.add(b)
 
 for cname in sorted(cand_set):
     if cname in wanted_names:
         continue
-    in_pkg = (cname in deps and not str(deps[cname]).startswith("file:")) or (cname in bundle_set)
+    in_pkg = (cname in deps and not is_protected_file_dep(deps[cname])) or (cname in bundle_set)
     if not in_pkg:
         recorded.discard(cname)
         saved_digests.pop(cname, None)
     else:
         actions.append(f"REMOVE|{cname}")
 
-for name, ver in wanted_specs:
+for entry in wanted_specs:
+    if len(entry) == 3:
+        name, ver, local_spec = entry
+    else:
+        name, ver = entry
+        local_spec = ""
     raw_have = str(deps.get(name, ""))
     have_ver = "" if raw_have.startswith("file:") else raw_have.lstrip("^~")
     want_sha = remote_digests.get(name, "")
     have_sha = str(saved_digests.get(name) or "").strip().lower()
     digest_mismatch = bool(want_sha and have_sha != want_sha)
+    if local_spec:
+        if name in bundle_set and not digest_mismatch:
+            recorded.add(name)
+            continue
+        reason = "digest" if (name in bundle_set and digest_mismatch) else "version"
+        actions.append(f"ADD_LOCAL|{name}|{local_spec}|{reason}|{want_sha}")
+        continue
     if have_ver == ver and not digest_mismatch:
         recorded.add(name)
         continue
@@ -362,6 +435,7 @@ HAS_DIGEST_REINSTALL=0
 PENDING_BUNDLE_SHA=""
 REMOVED_NAMES=""
 ADD_LINES=""
+ADD_LOCAL_LINES=""
 
 while IFS='|' read -r op a1 a2 a3 a4; do
     [ -n "$op" ] || continue
@@ -388,6 +462,10 @@ while IFS='|' read -r op a1 a2 a3 a4; do
                 HAS_DIGEST_REINSTALL=1
             fi
             ADD_LINES="${ADD_LINES}${a1}|${a2}|${a3}|${a4}
+"
+            ;;
+        ADD_LOCAL)
+            ADD_LOCAL_LINES="${ADD_LOCAL_LINES}${a1}|${a2}|${a3}|${a4}
 "
             ;;
         STAMP)
@@ -459,6 +537,26 @@ EOF
 $ADD_LINES
 EOF
     fi
+fi
+
+if [ -n "$ADD_LOCAL_LINES" ]; then
+    while IFS='|' read -r local_name local_tgz local_reason local_sha; do
+        [ -n "$local_name" ] && [ -f "$local_tgz" ] || continue
+        if [ "$local_reason" = "digest" ]; then
+            dsh plugin --profile web remove "$local_name" </dev/null >/tmp/fulfill-rm.log 2>&1 || true
+            cleanup_profile_pkg_entry "$local_name"
+        fi
+        echo "[dsh-web] 私有履约安装个人扩展包 ${local_name}" >&2
+        if dsh plugin --profile web add -w "$local_tgz" </dev/null >/tmp/fulfill-add.log 2>&1; then
+            ADDED_OK_LINES="${ADDED_OK_LINES}${local_name}|${local_sha}
+"
+        else
+            ADD_FAILED=1
+            echo "[dsh-web] 个人扩展包 ${local_name} 安装失败（跳过）" >&2
+        fi
+    done <<EOF
+$ADD_LOCAL_LINES
+EOF
 fi
 
 if [ -n "$REMOVED_NAMES" ] || [ -n "$ADDED_OK_LINES" ]; then

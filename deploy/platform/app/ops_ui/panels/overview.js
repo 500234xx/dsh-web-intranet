@@ -18,8 +18,8 @@ const CAT_LABELS = {
   app: '业务应用',
   plugin: '工作台插件',
   preset: '数字员工',
-  skill: '办公技能',
-  mcp: '扩展连接器',
+  skill: '技能',
+  mcp: 'MCP 连接器',
 };
 
 let selectedDays = 30;

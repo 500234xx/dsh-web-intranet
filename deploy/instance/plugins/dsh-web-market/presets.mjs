@@ -211,7 +211,7 @@ function buildEmployeePromptPrefix(meta) {
   }
   if (Array.isArray(meta.mcps) && meta.mcps.length > 0) {
     lines.push(
-      `【已绑定服务连接器】：${meta.mcps.join('、')}。当用户要求在本人资料库、共享资料或公司公共知识库检索历史文档或制度依据时，遵循「先看地图 → 双路精排 → 按章深读」，依次使用 library_browse_index / library_hybrid_search / library_read_section（亦兼容 library_search_chunks / library_read_document）。`,
+      `【已绑定 MCP 连接器】：${meta.mcps.join('、')}。当用户要求在本人资料库、共享资料或公司公共知识库检索历史文档或制度依据时，遵循「先看地图 → 双路精排 → 按章深读」，依次使用 library_browse_index / library_hybrid_search / library_read_section（亦兼容 library_search_chunks / library_read_document）。`,
     )
   }
   const boundKbIds = Array.isArray(meta.kbSpaceIds)

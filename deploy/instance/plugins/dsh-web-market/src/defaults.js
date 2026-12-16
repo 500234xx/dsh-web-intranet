@@ -39,6 +39,29 @@ export const DEFAULT_PRESETS = [
   },
 ];
 
+export function resolveMcpFormTag(item) {
+  const spec = (item && item.spec) || {};
+  const id = String((item && item.item) || '').trim();
+  const rawUrl = String((spec.mcp && spec.mcp.url) || spec.url || '').trim();
+  if (
+    id.startsWith('open-svc-') ||
+    spec.mode === 'http_compile' ||
+    (spec.mcp && spec.mcp.mode === 'http_compile') ||
+    spec.service_id ||
+    rawUrl.includes('/api/workshop/mcp-bridge/')
+  ) {
+    return 'HTTP 转 MCP';
+  }
+  const transport = String((spec.mcp && spec.mcp.transport) || spec.transport || '').toLowerCase();
+  if (transport === 'stdio' || (spec.mcp && spec.mcp.command) || spec.command) {
+    return 'stdio';
+  }
+  if (transport === 'sse') {
+    return 'SSE';
+  }
+  return 'Streamable HTTP';
+}
+
 export function resolveCapabilityChar(rawTitle, fallback = '能') {
   const s = String(rawTitle || '').trim();
   if (!s) return fallback;
@@ -233,7 +256,7 @@ export function resolvePresetToolBadges(
     pushLabel(BUILTIN_TOOL_SHORT_LABELS[sid] || skillTitleMap.get(sid) || sid);
   }
 
-  // 3. 呈现该数字员工绑定的服务连接器（MCP）
+  // 3. 呈现该数字员工绑定的 MCP 连接器
   for (const mid of presetMcps) {
     if (!mid || HIDDEN_BASELINE_TOOL_IDS.has(mid)) continue;
     if (mid === 'platform' && pid !== 'standard' && out.length >= 2) continue;

@@ -13,7 +13,6 @@ import {
   Switch,
   Tag,
   Textarea,
-  formatBytes,
   getInspectContext,
   instanceApiUrl,
   platformFetch,
@@ -24,6 +23,12 @@ import {
 import { PBASE } from '../defaults.js';
 import { useRuntimeRoster } from '../runtimeBus.js';
 import { ConnectorForm } from './ConnectorForm.jsx';
+import { McpInspectorPane } from './McpInspectorPane.jsx';
+import {
+  RUNNABLE_SCRIPT_EXT_RE,
+  SkillWorkspacePane,
+  b64ToText,
+} from './SkillWorkspacePane.jsx';
 
 function nowHHmm() {
   const parts = {};
@@ -40,128 +45,52 @@ function nowHHmm() {
 
 function categoryTitle(cat) {
   if (cat === 'preset') return '数字员工';
-  if (cat === 'skill') return '办公技能';
-  return '服务连接器';
+  if (cat === 'skill') return '技能';
+  return 'MCP 连接器';
 }
 
-function textToB64(str) {
-  try {
-    const bytes = new TextEncoder().encode(String(str || ''));
-    let bin = '';
-    for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
-    return btoa(bin);
-  } catch {
-    return '';
-  }
+function sanitizeKebabSlug(raw) {
+  return String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 64);
 }
 
-function b64ToText(b64) {
-  try {
-    const bin = atob(String(b64 || ''));
-    const bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
-    return new TextDecoder('utf-8').decode(bytes);
-  } catch {
-    return '';
-  }
-}
-
-function isEditableTextFile(p) {
-  return /\.(py|mjs|js|cjs|sh|json|txt|csv|md|yml|yaml)$/i.test(String(p || ''));
-}
-
-function isRunnableScriptFile(p) {
-  return /\.(py|mjs|js|cjs|sh)$/i.test(String(p || ''));
-}
-
-function sanitizeSandboxText(raw) {
-  let s = String(raw || '');
-  if (!s) return '';
-  s = s.replace(/\/tmp\/dsh-skill-sandbox-[a-zA-Z0-9_-]+\/workspace/g, '个人资料库');
-  s = s.replace(/\/tmp\/dsh-skill-sandbox-[a-zA-Z0-9_-]+/g, '<技能目录>');
-  s = s.replace(/\/home\/dsh\/工作空间/g, '个人资料库');
-  s = s.replace(/\/home\/dsh\/\.dsh\/skills/g, '<技能目录>');
-  s = s.replace(/\/home\/dsh\/\.dsh/g, '<个人配置>');
-  s = s.replace(/\/home\/dsh/g, '个人资料库');
-  return s;
-}
-
-const PYTHON_STARTER_CODE = `"""技能内置数据处理与文档生成脚本
-预置支持库：pandas, openpyxl, python-docx, python-pptx, matplotlib, pdfplumber
-"""
-import os
-import sys
-import openpyxl
-
-def main():
-    args = sys.argv[1:]
-    out_dir = os.environ.get("WORKSPACE_DIR") or os.getcwd()
-    wb = openpyxl.Workbook()
-    ws = wb.active
-    ws.title = "自动核查摘要"
-    ws.append(["检查项", "核对结果", "备注"])
-    ws.append(["数据处理运行环境", "正常就绪", "支持表格统计与文档生成"])
-    ws.append(["传入参数", " ".join(args) if args else "默认自检模式", "可直接读写 Word / Excel / PDF"])
-    for col_letter, width in (("A", 22), ("B", 24), ("C", 34)):
-        ws.column_dimensions[col_letter].width = width
-    out_name = "技能试运行核查表.xlsx"
-    wb.save(os.path.join(out_dir, out_name))
-    print("脚本已在隔离沙箱中执行完成")
-    print(f"生成示例表格：{out_name}（共 {ws.max_row - 1} 条核查记录）")
-    if args:
-        print(f"收到运行参数：{' '.join(args)}")
-
-if __name__ == "__main__":
-    main()
-`;
-
-const WEB_INSPECT_STARTER_CODE = `"""受控网页自动巡检脚本
-自动遵循平台联网访问策略、遇到登录页自动暂停人工接管、自动留存关键帧审计记录
-"""
-import json
-import os
-import sys
-import urllib.request
-
-BROWSER_ENDPOINT = os.environ.get("DSH_BROWSER_ENDPOINT", "http://127.0.0.1:8931/mcp")
-
-def call_browser_step(payload, session_id=None):
-    headers = {
-        "Content-Type": "application/json",
-        "Accept": "application/json, text/event-stream",
+function extractSimpleFrontmatter(md) {
+  const txt = String(md || '').replace(/^\uFEFF/, '');
+  const m = txt.match(/^[ \t]*---[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*---[ \t]*(?:\r?\n|$)/);
+  if (!m) return {};
+  const fm = m[1];
+  const out = {};
+  const readScalar = (key) => {
+    const r = new RegExp(`^${key}\\s*:\\s*(.+)$`, 'm').exec(fm);
+    if (!r) return '';
+    return r[1].trim().replace(/^["']|["']$/g, '');
+  };
+  out.name = readScalar('name');
+  out.license = readScalar('license');
+  out.compatibility = readScalar('compatibility');
+  out.allowedTools = readScalar('allowed-tools');
+  const metaMatch = fm.match(/^metadata\s*:\s*\r?\n((?:[ \t]+[^\r\n]+\r?\n?)*)/m);
+  if (metaMatch) {
+    const rows = [];
+    for (const ln of metaMatch[1].split(/\r?\n/)) {
+      const kv = ln.match(/^[ \t]+([A-Za-z0-9_.-]+)\s*:\s*(.*)$/);
+      if (kv) {
+        rows.push({
+          id: `meta-${rows.length}-${kv[1]}`,
+          key: kv[1].trim(),
+          value: kv[2].trim().replace(/^["']|["']$/g, ''),
+        });
+      }
     }
-    if session_id:
-        headers["Mcp-Session-Id"] = session_id
-    req = urllib.request.Request(
-        BROWSER_ENDPOINT,
-        data=json.dumps(payload).encode("utf-8"),
-        headers=headers,
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=40) as resp:
-        sid = resp.headers.get("Mcp-Session-Id") or session_id
-        return resp.read().decode("utf-8", errors="replace"), sid
-
-def main():
-    target_url = sys.argv[1] if len(sys.argv) > 1 else "https://www.baidu.com"
-    _, sid = call_browser_step({
-        "jsonrpc": "2.0", "id": 1, "method": "initialize",
-        "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "skill-web-step", "version": "1.0"}},
-    })
-    try:
-        call_browser_step({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}}, sid)
-    except Exception:
-        pass
-    nav_raw, _ = call_browser_step({
-        "jsonrpc": "2.0", "id": 2, "method": "tools/call",
-        "params": {"name": "browser_navigate", "arguments": {"url": target_url}},
-    }, sid)
-    print(f"已完成受控网页访问：{target_url}")
-    print(nav_raw[:600])
-
-if __name__ == "__main__":
-    main()
-`;
+    out.metadataRows = rows;
+  }
+  return out;
+}
 
 export function WorkshopEditorPage({
   category,
@@ -190,12 +119,39 @@ export function WorkshopEditorPage({
     }
   }, [draftKey, isCloneSeed]);
 
+  const initialFm = useMemo(
+    () => extractSimpleFrontmatter((savedDraft && savedDraft.skillMd) ?? (editSpec.skill_md || '')),
+    [], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+
   const [title, setTitle] = useState(
     () => (savedDraft && savedDraft.title) ?? ((initialItem && initialItem.title) || ''),
+  );
+  const [skillSlug, setSkillSlug] = useState(
+    () =>
+      (savedDraft && savedDraft.skillSlug) ??
+      ((initialItem && initialItem.slug) || initialFm.name || ''),
   );
   const [desc, setDesc] = useState(
     () => (savedDraft && savedDraft.desc) ?? ((initialItem && initialItem.description) || ''),
   );
+  const [skillLicense, setSkillLicense] = useState(
+    () => (savedDraft && savedDraft.skillLicense) ?? (initialFm.license || ''),
+  );
+  const [skillCompatibility, setSkillCompatibility] = useState(
+    () => (savedDraft && savedDraft.skillCompatibility) ?? (initialFm.compatibility || ''),
+  );
+  const [skillAllowedTools, setSkillAllowedTools] = useState(
+    () => (savedDraft && savedDraft.skillAllowedTools) ?? (initialFm.allowedTools || ''),
+  );
+  const [skillMetadataRows, setSkillMetadataRows] = useState(() =>
+    Array.isArray(savedDraft && savedDraft.skillMetadataRows)
+      ? savedDraft.skillMetadataRows
+      : Array.isArray(initialFm.metadataRows)
+        ? initialFm.metadataRows
+        : [],
+  );
+
   const [avatarChar, setAvatarChar] = useState(
     () =>
       (savedDraft && savedDraft.avatarChar) ??
@@ -246,6 +202,7 @@ export function WorkshopEditorPage({
       ? savedDraft.ptcEnabled
       : Boolean(editSpec.ptcEnabled ?? editSpec.ptc_enabled),
   );
+
   const [skillMd, setSkillMd] = useState(
     () => (savedDraft && savedDraft.skillMd) ?? (editSpec.skill_md || ''),
   );
@@ -262,12 +219,47 @@ export function WorkshopEditorPage({
   const [runResult, setRunResult] = useState(null);
   const [archiveB64, setArchiveB64] = useState('');
   const [archiveName, setArchiveName] = useState('');
+  const folderInputRef = useRef(null);
+  const metaTouchedRef = useRef(false);
+
   const [mcpMode, setMcpMode] = useState(
     () => (savedDraft && savedDraft.mcpMode) ?? (editSpec.mode || 'remote_mcp'),
   );
+  const [mcpTransport, setMcpTransport] = useState(() => {
+    const rawT = String((savedDraft && savedDraft.mcpTransport) ?? (editSpec.transport || 'streamable-http')).toLowerCase();
+    return rawT === 'stdio' ? 'stdio' : rawT === 'sse' ? 'sse' : 'streamable-http';
+  });
   const [mcpUrl, setMcpUrl] = useState(
     () => (savedDraft && savedDraft.mcpUrl) ?? (editSpec.url || ''),
   );
+  const [mcpCommand, setMcpCommand] = useState(
+    () => (savedDraft && savedDraft.mcpCommand) ?? (editSpec.command || ''),
+  );
+  const [mcpArgs, setMcpArgs] = useState(() =>
+    Array.isArray(savedDraft && savedDraft.mcpArgs)
+      ? savedDraft.mcpArgs
+      : Array.isArray(editSpec.args)
+        ? editSpec.args
+        : [],
+  );
+  const [mcpCwd, setMcpCwd] = useState(
+    () => (savedDraft && savedDraft.mcpCwd) ?? (editSpec.cwd || ''),
+  );
+  const [mcpEnv, setMcpEnv] = useState(() => {
+    if (Array.isArray(savedDraft && savedDraft.mcpEnv) && savedDraft.mcpEnv.length > 0) {
+      return savedDraft.mcpEnv;
+    }
+    const rawEnv = editSpec && typeof editSpec.env === 'object' && editSpec.env ? editSpec.env : {};
+    return Object.entries(rawEnv).map(([k, v], idx) => {
+      const masked = String(v || '') === '******';
+      return {
+        id: `env-${idx}-${k}`,
+        key: String(k),
+        value: masked ? '' : String(v || ''),
+        hasStoredSecret: masked,
+      };
+    });
+  });
   const [mcpBaseUrl, setMcpBaseUrl] = useState(
     () => (savedDraft && savedDraft.mcpBaseUrl) ?? (editSpec.base_url || ''),
   );
@@ -297,6 +289,7 @@ export function WorkshopEditorPage({
       hasStoredSecret: Boolean(v),
     }));
   });
+  const [importedMcpServers, setImportedMcpServers] = useState([]);
 
   const [aiIdea, setAiIdea] = useState('');
   const [aiDrafting, setAiDrafting] = useState(false);
@@ -361,11 +354,28 @@ export function WorkshopEditorPage({
             };
           })
         : [];
+      const draftEnv = Array.isArray(mcpEnv)
+        ? mcpEnv.map((r, idx) => {
+            const k = String((r && r.key) || '');
+            const isSecret = /(token|secret|key|pass|pwd|auth|cookie|credential)/i.test(k);
+            return {
+              id: (r && r.id) || `env-${idx}-${k}`,
+              key: k,
+              value: isSecret ? '' : String((r && r.value) || ''),
+              hasStoredSecret: Boolean(r && r.hasStoredSecret),
+            };
+          })
+        : [];
       localStorage.setItem(
         draftKey,
         JSON.stringify({
           title,
+          skillSlug,
           desc,
+          skillLicense,
+          skillCompatibility,
+          skillAllowedTools,
+          skillMetadataRows,
           avatarChar,
           roleTitle,
           jobPrompt,
@@ -378,7 +388,12 @@ export function WorkshopEditorPage({
           skillMd,
           skillFiles,
           mcpMode,
+          mcpTransport,
           mcpUrl,
+          mcpCommand,
+          mcpArgs,
+          mcpCwd,
+          mcpEnv: draftEnv,
           mcpBaseUrl,
           mcpEndpoints,
           mcpHeaders: draftHeaders,
@@ -392,7 +407,12 @@ export function WorkshopEditorPage({
   }, [
     draftKey,
     title,
+    skillSlug,
     desc,
+    skillLicense,
+    skillCompatibility,
+    skillAllowedTools,
+    skillMetadataRows,
     avatarChar,
     roleTitle,
     jobPrompt,
@@ -405,7 +425,12 @@ export function WorkshopEditorPage({
     skillMd,
     skillFiles,
     mcpMode,
+    mcpTransport,
     mcpUrl,
+    mcpCommand,
+    mcpArgs,
+    mcpCwd,
+    mcpEnv,
     mcpBaseUrl,
     mcpEndpoints,
     mcpHeaders,
@@ -431,9 +456,6 @@ export function WorkshopEditorPage({
 
   const skillOptions = useMemo(() => {
     const map = new Map();
-    map.set('office-docx', { value: 'office-docx', label: 'Word 公文排版' });
-    map.set('office-pptx', { value: 'office-pptx', label: 'PPT 汇报课件排版' });
-    map.set('office-xlsx', { value: 'office-xlsx', label: 'Excel 表格建模' });
     for (const s of runtimeSkills || []) {
       if (s && s.id) map.set(s.id, { value: s.id, label: s.title || s.id });
     }
@@ -534,14 +556,13 @@ export function WorkshopEditorPage({
         });
         const d = (res && res.draft) || res || {};
         if (d.title) setTitle(d.title);
+        if (d.slug && !savedItem) setSkillSlug(sanitizeKebabSlug(d.slug));
         if (d.description) setDesc(d.description);
         if (d.skill_md) setSkillMd(d.skill_md);
-        if (Array.isArray(d.files) && d.files.length > 0) {
-          setSkillFiles(d.files);
-        }
+        if (Array.isArray(d.files)) setSkillFiles(d.files);
         setActiveFileTab('SKILL.md');
         setDirty(true);
-        if (toast) toast('已智能生成标准 SKILL.md 与配套脚本，可在下方沙箱试运行或点击「保存」立即启用');
+        if (toast) toast('已按 agentskills.io 标准生成 SKILL.md 与配套目录文件，可试运行或点击「保存」立即启用');
         return;
       }
       const res = await platformFetch(PBASE, '/api/workshop/ai-draft', {
@@ -566,45 +587,9 @@ export function WorkshopEditorPage({
     }
   };
 
-  const handleAddStarterScript = (kind) => {
-    const baseRel = kind === 'playwright' ? 'scripts/browser_inspect.py' : 'scripts/process_data.py';
-    let rel = baseRel;
-    let idx = 2;
-    const existingPaths = new Set(skillFiles.map((f) => f.path));
-    while (existingPaths.has(rel)) {
-      rel = baseRel.replace(/\.py$/, `_${idx}.py`);
-      idx += 1;
-    }
-    const starterCode = kind === 'playwright' ? WEB_INSPECT_STARTER_CODE : PYTHON_STARTER_CODE;
-    const nextFiles = [...skillFiles, { path: rel, content_b64: textToB64(starterCode) }];
-    setSkillFiles(nextFiles);
-    setActiveFileTab(rel);
-    setRunResult(null);
-    if (!skillMd.trim()) {
-      setSkillMd(
-        `# 技能执行步骤说明\n\n1. 定位并执行本技能包内的脚本 \`${rel}\` 处理任务数据；\n2. 根据脚本输出的真实计算或网页采集结果整理汇报内容，严禁编造数据。\n`,
-      );
-    }
-    setDirty(true);
-  };
-
-  const handleUpdateScriptText = (relPath, newText) => {
-    setSkillFiles((prev) =>
-      prev.map((f) => (f.path === relPath ? { ...f, content_b64: textToB64(newText) } : f)),
-    );
-    setDirty(true);
-  };
-
-  const handleDeleteScriptFile = (relPath) => {
-    setSkillFiles((prev) => prev.filter((f) => f.path !== relPath));
-    if (activeFileTab === relPath) setActiveFileTab('SKILL.md');
-    setRunResult(null);
-    setDirty(true);
-  };
-
   const handleRunScript = async () => {
     const curFile = skillFiles.find((f) => f.path === activeFileTab);
-    if (!curFile || !isRunnableScriptFile(curFile.path)) return;
+    if (!curFile || !RUNNABLE_SCRIPT_EXT_RE.test(curFile.path)) return;
     setRunningScript(true);
     setRunResult(null);
     try {
@@ -627,7 +612,7 @@ export function WorkshopEditorPage({
         ok: false,
         exitCode: 1,
         stdout: '',
-        stderr: sanitizeSandboxText(err.message || '试运行沙箱暂时不可用，请稍后重试'),
+        stderr: err.message || '试运行沙箱暂时不可用，请稍后重试',
         durationMs: 0,
         generatedFiles: [],
       });
@@ -636,44 +621,115 @@ export function WorkshopEditorPage({
     }
   };
 
-  const runConnectorProbe = async (callToolPayload = null) => {
-    const cleanUrl = mcpUrl.trim();
-    if (!cleanUrl) {
-      setMcpTestResult({ ok: false, message: '请先填写或保存生成服务连接地址' });
-      return;
-    }
-    if (callToolPayload) setCallingMcpTool(true);
+  const runMcpInspector = async ({ callTool = null, readResource = null, getPrompt = null } = {}) => {
+    const isAction = Boolean(callTool || readResource || getPrompt);
+    if (isAction) setCallingMcpTool(true);
     else {
       setTestingMcp(true);
       setMcpTestResult(null);
     }
     try {
+      if (mcpMode === 'http_compile') {
+        const headersObj = {};
+        for (const row of mcpHeaders) {
+          const k = String(row.key || '').trim();
+          if (!k) continue;
+          headersObj[k] = row.value !== '' ? String(row.value) : row.hasStoredSecret ? '******' : '';
+        }
+        const res = await platformFetch(PBASE, '/api/workshop/mcps/test-compile', {
+          method: 'POST',
+          body: {
+            ...(savedItem && savedItem.id ? { id: savedItem.id } : {}),
+            title: title.trim() || 'HTTP 转换连接器',
+            base_url: mcpBaseUrl.trim(),
+            endpoints: mcpEndpoints,
+            upstream_headers: headersObj,
+            ...(callTool ? { call_tool: callTool } : {}),
+          },
+        });
+        const toolsArr = Array.isArray(res.tools) ? res.tools : [];
+        const callOut = res.call_result
+          ? {
+              ok: !res.call_result.isError,
+              text: Array.isArray(res.call_result.content)
+                ? res.call_result.content.map((c) => c.text || JSON.stringify(c)).join('\n')
+                : JSON.stringify(res.call_result, null, 2),
+            }
+          : null;
+        setMcpTestResult({
+          ok: Boolean(res.ok),
+          transport: 'streamable-http',
+          protocolVersion: res.protocol_version || '2025-03-26',
+          serverInfo: res.server_info || {},
+          latencyMs: res.ms ?? 0,
+          tools: toolsArr.map((t) => t.name),
+          toolSchemas: toolsArr,
+          resources: res.resources || [],
+          prompts: res.prompts || [],
+          callOutput: callOut,
+          message: `HTTP 转 MCP 编译就绪（共 ${toolsArr.length} 个工具，耗时 ${res.ms ?? 0} ms）`,
+        });
+        return;
+      }
+
+      const payload =
+        mcpTransport === 'stdio'
+          ? {
+              transport: 'stdio',
+              command: mcpCommand.trim(),
+              args: (mcpArgs || []).map((a) => String(a || '')).filter(Boolean),
+              cwd: mcpCwd.trim(),
+              env: (mcpEnv || [])
+                .filter((r) => String((r && r.key) || '').trim())
+                .map((r) => ({
+                  key: String(r.key).trim(),
+                  value: r.value || '',
+                  useStoredSecret: Boolean(r.hasStoredSecret && !r.value),
+                })),
+              workshopId: (savedItem && savedItem.id) || null,
+              callTool,
+              readResource,
+              getPrompt,
+            }
+          : {
+              transport: mcpTransport,
+              url: mcpUrl.trim(),
+              workshopId: (savedItem && savedItem.id) || null,
+              callTool,
+              readResource,
+              getPrompt,
+              headers: mcpHeaders
+                .filter((r) => String(r.key || '').trim())
+                .map((r) => ({
+                  key: String(r.key).trim(),
+                  value: r.value || '',
+                  useStoredSecret: Boolean(r.hasStoredSecret && !r.value),
+                })),
+            };
+
       const resp = await fetch(instanceApiUrl('api/dsh-web-market/test-connector'), {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          url: cleanUrl,
-          workshopId: (savedItem && savedItem.id) || null,
-          callTool: callToolPayload,
-          headers:
-            mcpMode === 'http_compile'
-              ? []
-              : mcpHeaders
-                  .filter((r) => String(r.key || '').trim())
-                  .map((r) => ({
-                    key: String(r.key).trim(),
-                    value: r.value || '',
-                    useStoredSecret: Boolean(r.hasStoredSecret && !r.value),
-                  })),
-        }),
+        body: JSON.stringify(payload),
       });
       const data = await resp.json();
-      setMcpTestResult(data);
+      setMcpTestResult((prev) => ({
+        ...(isAction && prev ? prev : {}),
+        ...data,
+        ...(isAction && prev && (!Array.isArray(data.toolSchemas) || data.toolSchemas.length === 0)
+          ? {
+              tools: prev.tools,
+              toolSchemas: prev.toolSchemas,
+              resources: prev.resources,
+              prompts: prev.prompts,
+            }
+          : {}),
+      }));
     } catch (err) {
       setMcpTestResult({
         ok: false,
-        message: err.message || '发起连接测试失败，请稍后重试',
+        message: err.message || 'MCP 探测请求失败，请检查配置后重试',
       });
     } finally {
       setTestingMcp(false);
@@ -681,8 +737,78 @@ export function WorkshopEditorPage({
     }
   };
 
-  const handleTestConnector = async () => {
-    await runConnectorProbe(null);
+  const applyParsedMcpServer = (srv) => {
+    if (!srv) return;
+    setMcpMode('remote_mcp');
+    const tr = srv.transport === 'stdio' ? 'stdio' : srv.transport === 'sse' ? 'sse' : 'streamable-http';
+    setMcpTransport(tr);
+    if (srv.title) setTitle(srv.title);
+    if (srv.description) setDesc(srv.description);
+    if (tr === 'stdio') {
+      setMcpCommand(srv.command || '');
+      setMcpArgs(Array.isArray(srv.args) ? srv.args : []);
+      setMcpCwd(srv.cwd || '');
+      setMcpEnv(
+        Object.entries(srv.env || {}).map(([k, v], idx) => ({
+          id: `env-imp-${Date.now()}-${idx}`,
+          key: String(k),
+          value: String(v || ''),
+          hasStoredSecret: false,
+        })),
+      );
+    } else {
+      setMcpUrl(srv.url || '');
+      setMcpHeaders(
+        Object.entries(srv.headers || {}).map(([k, v], idx) => ({
+          id: `hdr-imp-${Date.now()}-${idx}`,
+          key: String(k),
+          value: String(v || ''),
+          hasStoredSecret: false,
+        })),
+      );
+    }
+    setMcpTestResult(null);
+    setDirty(true);
+  };
+
+  const handleBatchImportServers = async (servers) => {
+    if (!Array.isArray(servers) || !servers.length) return;
+    setSaving(true);
+    let okCount = 0;
+    try {
+      for (const srv of servers) {
+        const bodyPayload =
+          srv.transport === 'stdio'
+            ? {
+                title: srv.title || srv.key,
+                description: srv.description || '',
+                mode: 'remote_mcp',
+                transport: 'stdio',
+                command: srv.command,
+                args: srv.args || [],
+                env: srv.env || {},
+                cwd: srv.cwd || '',
+              }
+            : {
+                title: srv.title || srv.key,
+                description: srv.description || '',
+                mode: 'remote_mcp',
+                transport: srv.transport || 'streamable-http',
+                url: srv.url,
+                headers: srv.headers || {},
+              };
+        await platformFetch(PBASE, '/api/workshop/mcps', { method: 'POST', body: bodyPayload });
+        okCount += 1;
+      }
+      setImportedMcpServers([]);
+      toast?.(`已批量保存全部 ${okCount} 个 MCP 连接器并立即可用`);
+      if (onSaved) await onSaved();
+      onBack();
+    } catch (err) {
+      setErrText(err.message || `批量导入第 ${okCount + 1} 个服务失败`);
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleImportMcpSpec = async (rawText) => {
@@ -693,52 +819,131 @@ export function WorkshopEditorPage({
         method: 'POST',
         body: { raw_text: rawText },
       });
-      if (res.title && !title.trim()) setTitle(res.title);
-      if (res.description && !desc.trim()) setDesc(res.description);
       if (res.mode === 'http_compile') {
+        setImportedMcpServers([]);
+        if (res.title && !title.trim()) setTitle(res.title);
+        if (res.description && !desc.trim()) setDesc(res.description);
         setMcpMode('http_compile');
         setMcpBaseUrl(res.base_url || '');
         setMcpEndpoints(Array.isArray(res.endpoints) ? res.endpoints : []);
-      } else {
-        setMcpMode('remote_mcp');
-        if (res.url) setMcpUrl(res.url);
+        if (res.headers && typeof res.headers === 'object') {
+          setMcpHeaders(
+            Object.entries(res.headers).map(([k, v], idx) => ({
+              id: `hdr-imp-${Date.now()}-${idx}`,
+              key: String(k),
+              value: String(v || ''),
+              hasStoredSecret: false,
+            })),
+          );
+        }
+        setMcpTestResult(null);
+        setDirty(true);
+        toast?.(`已识别 ${res.detected_format || 'HTTP'} 规范并提取 ${(res.endpoints || []).length} 个端点`);
+        return true;
       }
-      if (res.headers && typeof res.headers === 'object') {
-        setMcpHeaders(
-          Object.entries(res.headers).map(([k, v], idx) => ({
-            id: `hdr-imp-${Date.now()}-${idx}`,
-            key: String(k),
-            value: String(v || ''),
-            hasStoredSecret: false,
-          })),
-        );
+
+      const servers = Array.isArray(res.servers) ? res.servers : [];
+      setImportedMcpServers(servers);
+      if (servers.length > 0) {
+        applyParsedMcpServer(servers[0]);
       }
-      setMcpTestResult(null);
-      setDirty(true);
-      toast?.(`已成功识别并导入 ${res.detected_format || '接口'} 配置`);
+      toast?.(
+        servers.length > 1
+          ? `已从 mcpServers 解析出 ${servers.length} 个服务，已载入第 1 个，可在下方切换或一键全部保存`
+          : '已成功导入标准 mcpServers 配置',
+      );
       return true;
     } catch (err) {
-      setErrText(err.message || '解析接口规范失败，请检查 cURL / OpenAPI / JSON 格式');
+      setErrText(err.message || '解析接口规范失败，请检查 JSON / cURL / OpenAPI 格式');
       return false;
     } finally {
       setImportingMcpSpec(false);
     }
   };
 
-  const handleFiles = (files) => {
+  const handleSkillArchiveFiles = (files) => {
     const f = files && files[0];
     if (!f) return;
-    setArchiveName(f.name);
-    if (!title.trim()) {
-      setTitle(f.name.replace(/\.(tar\.gz|tgz|zip|md)$/i, ''));
+    if (/\.(tgz|tar\.gz)$/i.test(f.name)) {
+      setErrText('技能仅支持 agentskills.io 标准的 .md 或 .zip；.tgz 请在「业务应用」或「工作台插件」上传');
+      return;
     }
+    setErrText('');
+    setArchiveName(f.name);
+    const stem = f.name.replace(/\.(zip|md)$/i, '');
+    if (!title.trim()) setTitle(stem);
+    if (!skillSlug.trim() && !savedItem) setSkillSlug(sanitizeKebabSlug(stem));
     const reader = new FileReader();
     reader.onload = () => {
       const b64 = String(reader.result || '').split(',')[1] || '';
       setArchiveB64(b64);
+      if (/\.md$/i.test(f.name)) {
+        const txt = b64ToText(b64);
+        if (txt) {
+          setSkillMd(txt);
+          const fm = extractSimpleFrontmatter(txt);
+          if (fm.name && !savedItem) setSkillSlug(sanitizeKebabSlug(fm.name));
+          if (fm.license) setSkillLicense(fm.license);
+          if (fm.compatibility) setSkillCompatibility(fm.compatibility);
+          if (fm.allowedTools) setSkillAllowedTools(fm.allowedTools);
+          if (Array.isArray(fm.metadataRows) && fm.metadataRows.length) setSkillMetadataRows(fm.metadataRows);
+        }
+      }
       setDirty(true);
     };
     reader.readAsDataURL(f);
+  };
+
+  const handleImportSkillFolder = async (ev) => {
+    const rawList = Array.from((ev.target && ev.target.files) || []);
+    if (ev.target) ev.target.value = '';
+    if (!rawList.length) return;
+    setErrText('');
+    const rootFolder = String(rawList[0].webkitRelativePath || '').split('/')[0] || '';
+    const extra = [];
+    let foundMd = '';
+    for (const file of rawList) {
+      const fullRel = String(file.webkitRelativePath || file.name).replace(/\\/g, '/');
+      const rel = rootFolder && fullRel.startsWith(`${rootFolder}/`) ? fullRel.slice(rootFolder.length + 1) : fullRel;
+      if (!rel || rel.startsWith('__MACOSX') || rel.includes('/.DS_Store') || rel === '.DS_Store') continue;
+      if (file.size > 2 * 1024 * 1024) {
+        setErrText(`文件「${rel}」超过 2MB 单文件上限`);
+        return;
+      }
+      const b64 = await new Promise((resolve) => {
+        const r = new FileReader();
+        r.onload = () => resolve(String(r.result || '').split(',')[1] || '');
+        r.onerror = () => resolve('');
+        r.readAsDataURL(file);
+      });
+      if (rel.toLowerCase() === 'skill.md') {
+        foundMd = b64ToText(b64);
+      } else if (rel.toLowerCase() !== 'package.json') {
+        extra.push({ path: rel, content_b64: b64 });
+      }
+    }
+    if (!foundMd.trim()) {
+      setErrText('所选文件夹根目录未找到 SKILL.md，请选择符合 agentskills.io 结构的技能文件夹');
+      return;
+    }
+    if (extra.length > 60) {
+      setErrText(`技能文件夹附属文件数超过 60 上限（当前 ${extra.length} 个）`);
+      return;
+    }
+    setArchiveB64('');
+    setArchiveName('');
+    setSkillMd(foundMd);
+    setSkillFiles(extra);
+    setActiveFileTab('SKILL.md');
+    const fm = extractSimpleFrontmatter(foundMd);
+    if (!title.trim()) setTitle(fm.name || rootFolder || '导入技能');
+    if (!savedItem) setSkillSlug(sanitizeKebabSlug(fm.name || rootFolder));
+    if (fm.license) setSkillLicense(fm.license);
+    if (fm.compatibility) setSkillCompatibility(fm.compatibility);
+    if (fm.allowedTools) setSkillAllowedTools(fm.allowedTools);
+    if (Array.isArray(fm.metadataRows)) setSkillMetadataRows(fm.metadataRows);
+    setDirty(true);
+    toast?.(`已导入文件夹「${rootFolder || 'SKILL'}」（含 SKILL.md 及 ${extra.length} 个附属文件）`);
   };
 
   const handleSave = async () => {
@@ -752,7 +957,7 @@ export function WorkshopEditorPage({
       return null;
     }
     if (category === 'skill' && !skillMd.trim() && !archiveB64) {
-      setErrText('请编写技能说明文档（SKILL.md）或上传技能压缩包');
+      setErrText('请编写 SKILL.md 主规范或上传 .md / .zip 技能包');
       return null;
     }
     if (category === 'mcp') {
@@ -762,11 +967,16 @@ export function WorkshopEditorPage({
           return null;
         }
         if (!Array.isArray(mcpEndpoints) || mcpEndpoints.length === 0) {
-          setErrText('请至少添加或通过 cURL / OpenAPI 导入 1 个 HTTP 接口端点');
+          setErrText('请至少添加或导入 1 个 HTTP 接口端点');
+          return null;
+        }
+      } else if (mcpTransport === 'stdio') {
+        if (!mcpCommand.trim()) {
+          setErrText('请填写 stdio 启动命令（command）');
           return null;
         }
       } else if (!mcpUrl.trim()) {
-        setErrText('请填写服务连接器的接口地址');
+        setErrText('请填写 MCP 服务端点地址（URL）');
         return null;
       }
     }
@@ -777,7 +987,8 @@ export function WorkshopEditorPage({
       if (category === 'preset') {
         const cleanedStarters = (starterPrompts || [])
           .map((s) => String(s || '').trim())
-          .filter(Boolean);
+          .filter(Boolean)
+          .slice(0, 4);
         path = '/api/workshop/presets';
         payload = {
           ...(savedItem && savedItem.id ? { id: savedItem.id, slug: savedItem.slug } : {}),
@@ -796,12 +1007,25 @@ export function WorkshopEditorPage({
         };
       } else if (category === 'skill') {
         path = '/api/workshop/skills';
+        const isZipUpload = Boolean(archiveB64 && /\.zip$/i.test(String(archiveName || '')));
+        const cleanMetaObj = {};
+        for (const r of skillMetadataRows || []) {
+          const mk = String((r && r.key) || '').trim();
+          if (mk) cleanMetaObj[mk] = String((r && r.value) || '').trim();
+        }
+        const fmMeta = {
+          license: skillLicense.trim(),
+          compatibility: skillCompatibility.trim(),
+          'allowed-tools': skillAllowedTools.trim(),
+          metadata: cleanMetaObj,
+        };
         payload = {
           ...(savedItem && savedItem.id ? { id: savedItem.id, slug: savedItem.slug } : {}),
+          ...(skillSlug.trim() && !(savedItem && savedItem.id) ? { slug: sanitizeKebabSlug(skillSlug) } : {}),
           title: title.trim(),
           description: desc.trim(),
-          skill_md: skillMd,
-          files: skillFiles,
+          ...(!isZipUpload ? { skill_md: skillMd, files: skillFiles } : {}),
+          ...(!isZipUpload && metaTouchedRef.current ? { frontmatter_meta: fmMeta } : {}),
           ...(archiveB64 ? { archive_b64: archiveB64, filename: archiveName } : {}),
         };
       } else {
@@ -810,27 +1034,48 @@ export function WorkshopEditorPage({
         for (const row of mcpHeaders) {
           const k = String(row.key || '').trim();
           if (!k) continue;
-          headersObj[k] = row.value !== '' ? String(row.value) : row.hasStoredSecret ? '' : '';
+          headersObj[k] = row.value !== '' ? String(row.value) : row.hasStoredSecret ? '******' : '';
         }
-        payload =
-          mcpMode === 'http_compile'
-            ? {
-                ...(savedItem && savedItem.id ? { id: savedItem.id, slug: savedItem.slug } : {}),
-                title: title.trim(),
-                description: desc.trim(),
-                mode: 'http_compile',
-                base_url: mcpBaseUrl.trim(),
-                endpoints: mcpEndpoints,
-                upstream_headers: headersObj,
-              }
-            : {
-                ...(savedItem && savedItem.id ? { id: savedItem.id, slug: savedItem.slug } : {}),
-                title: title.trim(),
-                description: desc.trim(),
-                mode: 'remote_mcp',
-                url: mcpUrl.trim(),
-                headers: headersObj,
-              };
+        if (mcpMode === 'http_compile') {
+          payload = {
+            ...(savedItem && savedItem.id ? { id: savedItem.id, slug: savedItem.slug } : {}),
+            title: title.trim(),
+            description: desc.trim(),
+            mode: 'http_compile',
+            transport: 'streamable-http',
+            base_url: mcpBaseUrl.trim(),
+            endpoints: mcpEndpoints,
+            upstream_headers: headersObj,
+          };
+        } else if (mcpTransport === 'stdio') {
+          const envObj = {};
+          for (const row of mcpEnv || []) {
+            const k = String(row.key || '').trim();
+            if (!k) continue;
+            envObj[k] = row.value !== '' ? String(row.value) : row.hasStoredSecret ? '******' : '';
+          }
+          payload = {
+            ...(savedItem && savedItem.id ? { id: savedItem.id, slug: savedItem.slug } : {}),
+            title: title.trim(),
+            description: desc.trim(),
+            mode: 'remote_mcp',
+            transport: 'stdio',
+            command: mcpCommand.trim(),
+            args: (mcpArgs || []).map((a) => String(a || '')).filter(Boolean),
+            env: envObj,
+            cwd: mcpCwd.trim(),
+          };
+        } else {
+          payload = {
+            ...(savedItem && savedItem.id ? { id: savedItem.id, slug: savedItem.slug } : {}),
+            title: title.trim(),
+            description: desc.trim(),
+            mode: 'remote_mcp',
+            transport: mcpTransport,
+            url: mcpUrl.trim(),
+            headers: headersObj,
+          };
+        }
       }
 
       const res = await platformFetch(PBASE, path, {
@@ -842,8 +1087,17 @@ export function WorkshopEditorPage({
       skipNextDirtyRef.current = true;
       setSavedItem(item);
       if (category === 'skill' && item && item.spec) {
-        if (item.spec.skill_md) setSkillMd(item.spec.skill_md);
+        if (item.slug) setSkillSlug(item.slug);
+        if (item.spec.skill_md) {
+          setSkillMd(item.spec.skill_md);
+          const syncedFm = extractSimpleFrontmatter(item.spec.skill_md);
+          setSkillLicense(syncedFm.license || '');
+          setSkillCompatibility(syncedFm.compatibility || '');
+          setSkillAllowedTools(syncedFm.allowedTools || '');
+          setSkillMetadataRows(Array.isArray(syncedFm.metadataRows) ? syncedFm.metadataRows : []);
+        }
         if (Array.isArray(item.spec.files)) setSkillFiles(item.spec.files);
+        metaTouchedRef.current = false;
         setArchiveB64('');
         setArchiveName('');
       }
@@ -866,6 +1120,19 @@ export function WorkshopEditorPage({
               value: '',
               hasStoredSecret: Boolean(v),
             })),
+          );
+        }
+        if (item.spec.env && typeof item.spec.env === 'object') {
+          setMcpEnv(
+            Object.entries(item.spec.env).map(([k, v], idx) => {
+              const masked = String(v || '') === '******';
+              return {
+                id: `env-${idx}-${k}`,
+                key: String(k),
+                value: masked ? '' : String(v || ''),
+                hasStoredSecret: masked,
+              };
+            }),
           );
         }
       }
@@ -965,7 +1232,7 @@ export function WorkshopEditorPage({
         <form className="q-ws-ai-bar" onSubmit={handleAiDraft} data-testid="ws-ai-draft-bar">
           <div className="q-ws-ai-bar__inner">
             <span className="q-ws-ai-bar__label">
-              {category === 'skill' ? '一句话智能生成技能与脚本' : '一句话智能生成配置'}
+              {category === 'skill' ? '一句话智能生成标准技能包' : '一句话智能生成配置'}
             </span>
             <div style={{ flex: 1, minWidth: 240 }}>
               <Input
@@ -1028,11 +1295,28 @@ export function WorkshopEditorPage({
                 category === 'preset'
                   ? '例如：运检周报审核专员'
                   : category === 'skill'
-                    ? '例如：巡检缺陷核对规范'
+                    ? '例如：双台账金额差异核对'
                     : '例如：会议室与值班查询连接器'
               }
             />
           </Field>
+
+          {category === 'skill' ? (
+            <Field
+              label="技能规范标识 (name)"
+              helpTip="agentskills.io 唯一目录名：仅限小写字母、数字与单连字符（如 weekly-ledger-audit），导出 .zip 时将用作顶层目录名。"
+            >
+              <Input
+                size="sm"
+                value={skillSlug}
+                disabled={Boolean(savedItem && savedItem.id)}
+                onChange={(e) => setSkillSlug(e.target.value)}
+                data-testid="ws-skill-slug-input"
+                placeholder="自动生成或填入 kebab-case，如 pdf-audit"
+                style={{ fontFamily: 'var(--q-font-mono)' }}
+              />
+            </Field>
+          ) : null}
 
           {category === 'preset' ? (
             <Field label="职责头衔" helpTip="显示在数字员工卡片副标题处，简要概括专业方向。">
@@ -1044,37 +1328,48 @@ export function WorkshopEditorPage({
             </Field>
           ) : null}
 
-          <Field label="职责简介" helpTip="用日常话语简要说明能帮大家处理什么工作，展示在工具箱卡片摘要处。">
+          <Field
+            label={category === 'skill' ? `触发条件与职责描述 (${desc.length}/1024)` : '职责简介'}
+            helpTip={
+              category === 'skill'
+                ? '同步写入 SKILL.md 顶部 description 字段（最高 1024 字），模型依据该描述决定何时自动激活本技能。'
+                : '简要说明主要用途与适用场景，展示在工具箱卡片摘要处。'
+            }
+          >
             <Textarea
-              rows={2}
+              rows={category === 'skill' ? 3 : 2}
               value={desc}
-              onChange={(e) => setDesc(e.target.value)}
+              onChange={(e) => setDesc(e.target.value.slice(0, 1024))}
               data-testid="ws-desc-input"
-              placeholder="简要说明主要用途与适用场景"
+              placeholder={
+                category === 'skill'
+                  ? '描述何时触发及完成什么任务（最多 1024 字）'
+                  : '简要说明主要用途与适用场景'
+              }
             />
           </Field>
 
           {category === 'preset' ? (
             <>
-              <Field label="办公技能" helpTip="按需勾选该数字员工默认挂载的办公技能。">
+              <Field label="技能" helpTip="按需勾选该数字员工默认挂载的技能（含平台提供与个人自建）。">
                 <Combobox
                   multiple
                   searchable
                   value={selectedSkills}
                   onChange={setSelectedSkills}
                   options={skillOptions}
-                  placeholder="按需勾选配套办公技能"
+                  placeholder="按需勾选配套技能"
                 />
               </Field>
 
-              <Field label="服务连接器" helpTip="按需勾选该数字员工可调用的资料库或内部业务服务连接器。">
+              <Field label="MCP 连接器" helpTip="按需勾选该数字员工可调用的资料库或业务 MCP 连接器。">
                 <Combobox
                   multiple
                   searchable
                   value={selectedMcps}
                   onChange={setSelectedMcps}
                   options={connectorOptions}
-                  placeholder="按需勾选配套服务连接器"
+                  placeholder="按需勾选配套 MCP 连接器"
                 />
               </Field>
 
@@ -1144,16 +1439,143 @@ export function WorkshopEditorPage({
           ) : null}
 
           {category === 'skill' ? (
-            <Field
-              label="导入技能包"
-              helpTip="兼容纯规范 .md、模板资料包（含 references/templates/assets）或复合脚本包（含 scripts）的 .zip / .tgz 文件。"
-            >
-              <FileDropzone
-                label={archiveName ? `已选择：${archiveName}` : '拖拽或选择技能文件（.md / .zip / .tgz）'}
-                accept=".zip,.tgz,.tar.gz,.md"
-                onFiles={handleFiles}
-              />
-            </Field>
+            <>
+              <details
+                data-testid="ws-skill-frontmatter-adv"
+                style={{
+                  border: '1px solid var(--q-line)',
+                  borderRadius: 'var(--q-r-md)',
+                  padding: '8px 10px',
+                  background: 'var(--q-surface-1)',
+                }}
+              >
+                <summary style={{ cursor: 'pointer', fontSize: 12.5, fontWeight: 600, color: 'var(--q-text-2)' }}>
+                  高级标准元数据 (agentskills.io)
+                </summary>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingTop: 10 }}>
+                  <Field label="license" helpTip="开源或内部许可声明（如 MIT、Apache-2.0、Internal）。">
+                    <Input
+                      size="sm"
+                      value={skillLicense}
+                      onChange={(e) => {
+                        metaTouchedRef.current = true;
+                        setSkillLicense(e.target.value);
+                      }}
+                      placeholder="例如：MIT"
+                    />
+                  </Field>
+                  <Field label="compatibility" helpTip="运行环境与依赖说明（不超过 500 字）。">
+                    <Input
+                      size="sm"
+                      value={skillCompatibility}
+                      onChange={(e) => {
+                        metaTouchedRef.current = true;
+                        setSkillCompatibility(e.target.value.slice(0, 500));
+                      }}
+                      placeholder="例如：需要 Python 3.11 + openpyxl"
+                    />
+                  </Field>
+                  <Field label="allowed-tools" helpTip="可选：预授权使用的工具列表（空格分隔）。">
+                    <Input
+                      size="sm"
+                      value={skillAllowedTools}
+                      onChange={(e) => {
+                        metaTouchedRef.current = true;
+                        setSkillAllowedTools(e.target.value);
+                      }}
+                      placeholder="例如：Bash(python3:*) Read"
+                      style={{ fontFamily: 'var(--q-font-mono)' }}
+                    />
+                  </Field>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                      <span className="q-subtle" style={{ fontSize: 12 }}>metadata 键值</span>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => {
+                          metaTouchedRef.current = true;
+                          setSkillMetadataRows((prev) => [
+                            ...prev,
+                            { id: `meta-${Date.now()}-${prev.length}`, key: '', value: '' },
+                          ]);
+                        }}
+                      >
+                        + 添加字段
+                      </Button>
+                    </div>
+                    {skillMetadataRows.map((row) => (
+                      <div
+                        key={row.id}
+                        style={{ display: 'grid', gridTemplateColumns: '96px 1fr 24px', gap: 4, alignItems: 'center' }}
+                      >
+                        <Input
+                          size="sm"
+                          value={row.key}
+                          placeholder="键名"
+                          onChange={(e) => {
+                            metaTouchedRef.current = true;
+                            setSkillMetadataRows((prev) =>
+                              prev.map((x) => (x.id === row.id ? { ...x, key: e.target.value } : x)),
+                            );
+                          }}
+                        />
+                        <Input
+                          size="sm"
+                          value={row.value}
+                          placeholder="取值"
+                          onChange={(e) => {
+                            metaTouchedRef.current = true;
+                            setSkillMetadataRows((prev) =>
+                              prev.map((x) => (x.id === row.id ? { ...x, value: e.target.value } : x)),
+                            );
+                          }}
+                        />
+                        <IconButton
+                          icon="trash"
+                          size="sm"
+                          label="删除字段"
+                          onClick={() => {
+                            metaTouchedRef.current = true;
+                            setSkillMetadataRows((prev) => prev.filter((x) => x.id !== row.id));
+                          }}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </details>
+
+              <Field
+                label="导入标准技能包"
+                helpTip="支持单文件 SKILL.md、标准 .zip 压缩包或直接选择本地技能文件夹（自动识别 SKILL.md 与 scripts/references/assets）。"
+              >
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <FileDropzone
+                    label={archiveName ? `已选择：${archiveName}` : '拖拽或选择技能文件（.md / .zip）'}
+                    accept=".zip,.md"
+                    onFiles={handleSkillArchiveFiles}
+                  />
+                  <input
+                    ref={folderInputRef}
+                    type="file"
+                    webkitdirectory=""
+                    multiple
+                    style={{ display: 'none' }}
+                    onChange={handleImportSkillFolder}
+                  />
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    icon="folder"
+                    data-testid="ws-skill-import-folder-btn"
+                    onClick={() => folderInputRef.current && folderInputRef.current.click()}
+                  >
+                    选择本地技能文件夹导入
+                  </Button>
+                </div>
+              </Field>
+            </>
           ) : null}
 
           {category === 'mcp' ? (
@@ -1164,10 +1586,39 @@ export function WorkshopEditorPage({
                 setMcpTestResult(null);
                 setDirty(true);
               }}
+              transport={mcpTransport}
+              onTransportChange={(nextT) => {
+                setMcpTransport(nextT);
+                setMcpTestResult(null);
+                setDirty(true);
+              }}
               url={mcpUrl}
               onUrlChange={(v) => {
                 setMcpUrl(v);
                 setMcpTestResult(null);
+                setDirty(true);
+              }}
+              command={mcpCommand}
+              onCommandChange={(v) => {
+                setMcpCommand(v);
+                setMcpTestResult(null);
+                setDirty(true);
+              }}
+              args={mcpArgs}
+              onArgsChange={(nextA) => {
+                setMcpArgs(nextA);
+                setMcpTestResult(null);
+                setDirty(true);
+              }}
+              env={mcpEnv}
+              onEnvChange={(nextE) => {
+                setMcpEnv(nextE);
+                setMcpTestResult(null);
+                setDirty(true);
+              }}
+              cwd={mcpCwd}
+              onCwdChange={(v) => {
+                setMcpCwd(v);
                 setDirty(true);
               }}
               baseUrl={mcpBaseUrl}
@@ -1184,20 +1635,16 @@ export function WorkshopEditorPage({
               }}
               onImportSpec={handleImportMcpSpec}
               importingSpec={importingMcpSpec}
+              importedServers={importedMcpServers}
+              onSelectImportedServer={applyParsedMcpServer}
+              onBatchImportServers={handleBatchImportServers}
               headers={mcpHeaders}
               onHeadersChange={(rows) => {
                 setMcpHeaders(rows);
                 setMcpTestResult(null);
                 setDirty(true);
               }}
-              onTestConnection={handleTestConnector}
-              onCallTool={(toolName, argsObj) =>
-                void runConnectorProbe({ name: toolName, arguments: argsObj })
-              }
-              testing={testingMcp}
-              callingTool={callingMcpTool}
-              testResult={mcpTestResult}
-              connectorTitle={title || 'custom-connector'}
+              connectorTitle={title || 'mcp-server'}
             />
           ) : null}
         </aside>
@@ -1225,14 +1672,15 @@ export function WorkshopEditorPage({
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }} data-testid="ws-starter-prompts">
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                     <span className="q-field__label">
-                      <span>典型开场</span>
-                      <HelpTip text="配置典型任务开场提问（新建空白会话时在输入框下方最多展示前 4 条），点击即可一键填入输入框。" />
+                      <span>{`典型开场 (${starterPrompts.length}/4)`}</span>
+                      <HelpTip text="配置典型任务开场提问（最多 4 条，新建空白会话时在输入框下方 2×2 卡片呈现），点击即可一键填入。" />
                     </span>
                     <Button
                       size="sm"
                       variant="secondary"
+                      disabled={starterPrompts.length >= 4}
                       data-testid="ws-add-starter-btn"
-                      onClick={() => setStarterPrompts((prev) => [...prev, ''])}
+                      onClick={() => setStarterPrompts((prev) => (prev.length >= 4 ? prev : [...prev, '']))}
                     >
                       + 添加开场提问
                     </Button>
@@ -1326,268 +1774,51 @@ export function WorkshopEditorPage({
                 </div>
               </>
             ) : category === 'skill' ? (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }} data-testid="ws-skill-workbench">
-                <div
-                  style={{
-                    padding: '10px 14px',
-                    borderRadius: 'var(--q-r-md)',
-                    background: 'var(--q-surface-1)',
-                    border: '1px solid var(--q-line)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 12,
-                    flexWrap: 'wrap',
-                  }}
-                >
-                  <div style={{ fontSize: 12.5, color: 'var(--q-text-2)' }}>
-                    内置沙箱环境：支持 Python 数据统计、Word / Excel / PPT / PDF 文档处理与网页自动操作脚本
-                  </div>
-                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => handleAddStarterScript('python')}
-                      data-testid="ws-add-py-script-btn"
-                    >
-                      + 添加 Python 脚本
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => handleAddStarterScript('playwright')}
-                      data-testid="ws-add-pw-script-btn"
-                    >
-                      + 添加网页自动操作脚本
-                    </Button>
-                  </div>
-                </div>
-
-                <div
-                  role="tablist"
-                  aria-label="技能包文件切换"
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 6,
-                    flexWrap: 'wrap',
-                    borderBottom: '1px solid var(--q-line)',
-                    paddingBottom: 8,
-                  }}
-                >
-                  <Button
-                    size="sm"
-                    variant={activeFileTab === 'SKILL.md' ? 'primary' : 'ghost'}
-                    onClick={() => {
-                      setActiveFileTab('SKILL.md');
-                      setRunResult(null);
-                    }}
-                    data-testid="ws-tab-skill-md"
-                  >
-                    SKILL.md（技能说明）
-                  </Button>
-                  {skillFiles.map((f) => (
-                    <Button
-                      key={f.path}
-                      size="sm"
-                      variant={activeFileTab === f.path ? 'primary' : 'ghost'}
-                      onClick={() => {
-                        setActiveFileTab(f.path);
-                        setRunResult(null);
-                      }}
-                      data-testid={`ws-tab-file-${f.path}`}
-                    >
-                      {f.path}
-                    </Button>
-                  ))}
-                </div>
-
-                {activeFileTab === 'SKILL.md' ? (
-                  <Field
-                    label="技能说明（SKILL.md）"
-                    required={!archiveB64}
-                    helpTip="编写标准作业步骤、何时调用 scripts/ 目录下的脚本以及输出格式规范。"
-                  >
-                    <Textarea
-                      mode="doc"
-                      value={skillMd}
-                      onChange={(e) => setSkillMd(e.target.value)}
-                      data-testid="ws-skill-md"
-                      placeholder={'# 作业步骤规范\n\n1. 先核查输入表格字段完整性；\n2. 调用包内 scripts/ 脚本执行精确计算或网页巡检并输出结果。'}
-                    />
-                  </Field>
-                ) : (
-                  (() => {
-                    const activeFile = skillFiles.find((f) => f.path === activeFileTab);
-                    if (!activeFile) return null;
-                    const editable = isEditableTextFile(activeFile.path);
-                    const runnable = isRunnableScriptFile(activeFile.path);
-                    return (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                        <div
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            gap: 10,
-                            flexWrap: 'wrap',
-                          }}
-                        >
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1, minWidth: 220 }}>
-                            <Tag>{activeFile.path}</Tag>
-                            {runnable ? (
-                              <div style={{ flex: 1, maxWidth: 320 }}>
-                                <Input
-                                  size="sm"
-                                  value={runArgs}
-                                  onChange={(e) => setRunArgs(e.target.value)}
-                                  placeholder="可选试运行参数（如网址或测试文件名）"
-                                  data-testid="ws-script-args-input"
-                                />
-                              </div>
-                            ) : null}
-                          </div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                            {runnable ? (
-                              <Button
-                                size="sm"
-                                variant="primary"
-                                busy={runningScript}
-                                onClick={handleRunScript}
-                                data-testid="ws-run-script-btn"
-                              >
-                                在沙箱中试运行
-                              </Button>
-                            ) : null}
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => handleDeleteScriptFile(activeFile.path)}
-                              data-testid="ws-delete-script-btn"
-                            >
-                              移除文件
-                            </Button>
-                          </div>
-                        </div>
-
-                        {editable ? (
-                          <Textarea
-                            rows={16}
-                            value={b64ToText(activeFile.content_b64)}
-                            onChange={(e) => handleUpdateScriptText(activeFile.path, e.target.value)}
-                            style={{ fontFamily: 'var(--q-font-mono)', fontSize: 13, lineHeight: 1.6 }}
-                            data-testid="ws-script-code-editor"
-                          />
-                        ) : (
-                          <InlineNotice tone="info">
-                            {`二进制资源文件「${activeFile.path}」已随技能打包保存，对话执行时脚本可通过相对路径直接读取。`}
-                          </InlineNotice>
-                        )}
-
-                        {runResult ? (
-                          <div
-                            data-testid="ws-script-run-output"
-                            style={{
-                              borderRadius: 'var(--q-r-md)',
-                              border: '1px solid var(--q-line)',
-                              background: 'var(--q-surface-1)',
-                              padding: '12px 14px',
-                              display: 'flex',
-                              flexDirection: 'column',
-                              gap: 8,
-                            }}
-                          >
-                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                              <span
-                                style={{
-                                  fontWeight: 600,
-                                  fontSize: 13,
-                                  color: runResult.ok ? 'var(--q-brand)' : 'var(--q-danger)',
-                                }}
-                              >
-                                {runResult.ok
-                                  ? `沙箱试运行通过 · 耗时 ${runResult.durationMs} ms`
-                                  : `沙箱试运行未通过 · 耗时 ${runResult.durationMs} ms`}
-                              </span>
-                            </div>
-                            {runResult.stdout ? (
-                              <pre
-                                style={{
-                                  margin: 0,
-                                  padding: 10,
-                                  borderRadius: 'var(--q-r-sm)',
-                                  background: 'var(--q-surface-0)',
-                                  border: '1px solid var(--q-line)',
-                                  fontFamily: 'var(--q-font-mono)',
-                                  fontSize: 12.5,
-                                  whiteSpace: 'pre-wrap',
-                                  wordBreak: 'break-word',
-                                  maxHeight: 240,
-                                  overflowY: 'auto',
-                                }}
-                              >
-                                {sanitizeSandboxText(runResult.stdout)}
-                              </pre>
-                            ) : runResult.ok && (!runResult.generatedFiles || runResult.generatedFiles.length === 0) ? (
-                              <div className="q-subtle">脚本已顺利执行完毕（无控制台文本输出）。</div>
-                            ) : null}
-                            {Array.isArray(runResult.generatedFiles) && runResult.generatedFiles.length > 0 ? (
-                              <div
-                                style={{
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  gap: 8,
-                                  flexWrap: 'wrap',
-                                  paddingTop: 2,
-                                }}
-                              >
-                                <span className="q-subtle">试运行生成文件（仅沙箱内验证，不写入正式资料库）：</span>
-                                {runResult.generatedFiles.map((gf) => (
-                                  <Tag key={gf.name} icon="fileText">
-                                    {`${gf.name} (${formatBytes(gf.sizeBytes)})`}
-                                  </Tag>
-                                ))}
-                              </div>
-                            ) : null}
-                            {runResult.stderr ? (
-                              <pre
-                                style={{
-                                  margin: 0,
-                                  padding: 10,
-                                  borderRadius: 'var(--q-r-sm)',
-                                  background: 'var(--q-surface-0)',
-                                  border: '1px solid var(--q-line)',
-                                  color: 'var(--q-danger)',
-                                  fontFamily: 'var(--q-font-mono)',
-                                  fontSize: 12.5,
-                                  whiteSpace: 'pre-wrap',
-                                  wordBreak: 'break-word',
-                                  maxHeight: 200,
-                                  overflowY: 'auto',
-                                }}
-                              >
-                                {sanitizeSandboxText(runResult.stderr)}
-                              </pre>
-                            ) : null}
-                          </div>
-                        ) : null}
-                      </div>
-                    );
-                  })()
-                )}
-              </div>
+              <SkillWorkspacePane
+                skillMd={skillMd}
+                onSkillMdChange={setSkillMd}
+                files={skillFiles}
+                onFilesChange={(nextFiles) => {
+                  setSkillFiles(nextFiles);
+                  setDirty(true);
+                }}
+                activeFile={activeFileTab}
+                onActiveFileChange={(nextFile) => {
+                  setActiveFileTab(nextFile);
+                  setRunResult(null);
+                }}
+                archiveB64={archiveB64}
+                runArgs={runArgs}
+                onRunArgsChange={setRunArgs}
+                runningScript={runningScript}
+                runResult={runResult}
+                onRunScript={handleRunScript}
+              />
             ) : (
-              <div className="q-prose">
-                <h3 style={{ margin: '0 0 8px', fontSize: 16, fontWeight: 600 }}>服务连接器接入说明</h3>
-                <p className="q-muted">
-                  服务连接器用于让数字员工按需查询您所在部门已开通的内部业务服务接口（填好服务接口地址与认证请求头后，可点击「测试连接」验证连通性与可用工具列表）。为保障网络安全，请确认以下事项：
-                </p>
-                <ul className="q-muted" style={{ paddingLeft: 20 }}>
-                  <li>目标服务地址须符合平台管理员配置的联网访问策略；</li>
-                  <li>认证请求头保存后仅在服务端单向加密存储，浏览器端不会回显明文；</li>
-                  <li>个人保存后即可在对话「技能与工具」或数字员工中选用；如需团队共享，请点击右上角「申请上架」。</li>
-                </ul>
-              </div>
+              <McpInspectorPane
+                title={title || 'mcp-server'}
+                mode={mcpMode}
+                transport={mcpTransport}
+                url={mcpUrl}
+                baseUrl={mcpBaseUrl}
+                endpoints={mcpEndpoints}
+                headers={mcpHeaders}
+                command={mcpCommand}
+                args={mcpArgs}
+                env={mcpEnv}
+                cwd={mcpCwd}
+                testing={testingMcp}
+                calling={callingMcpTool}
+                testResult={mcpTestResult}
+                onProbe={() => void runMcpInspector({})}
+                onCallTool={(toolName, argsObj) =>
+                  void runMcpInspector({ callTool: { name: toolName, arguments: argsObj } })
+                }
+                onReadResource={(uri) => void runMcpInspector({ readResource: { uri } })}
+                onGetPrompt={(promptName, argsObj) =>
+                  void runMcpInspector({ getPrompt: { name: promptName, arguments: argsObj } })
+                }
+              />
             )}
           </div>
         </section>

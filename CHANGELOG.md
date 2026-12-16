@@ -6,6 +6,33 @@
 
 ---
 
+## [1.2.4] - 2026-12-16
+
+**四大扩展能力链路全开放标准升级（`agentskills.io` + MCP `2025-03-26` + 员工 `stdio` & 个人 `.tgz` 隔离自用 + 6 项深度审计 Bug 修复）与管理员工作台权限可见性均等化**
+
+### 新增与优化 (Added & Changed)
+- **前后台 5 类能力命名 100% 统一与全 5 类个人用建合一**：
+  - 统一员工工作台「工具箱」与 `/ops → 能力目录` 命名口径为 **`业务应用` | `数字员工` | `技能` | `MCP 连接器` | `工作台插件`**（原「办公技能」→「技能」，「服务连接器 / 工具连接器 (MCP)」→「MCP 连接器」）；
+  - 全 5 类在工具箱均开放 `全部 / 平台提供 / 我创建的` 筛选与个人自建/上传试用及 `申请上架` 审批闭环：员工可在「业务应用」与「工作台插件」上传符合 8 项离线与容器形态预检的标准 `.tgz` 包（纯前端应用秒级热挂载私有试用、纯实例插件隔离安装至个人容器重启生效、含 `service/` 全栈应用经管理员审批上架启动，绝不污染平台共享软件源）。
+- **技能（Skill）全面对齐 `agentskills.io` 开放规范**：
+  - 后端改用 PyYAML 无损解析与回写 YAML frontmatter（完整保留 `name` 严格 kebab-case 与根目录/导出 `.zip` 一致、`description <= 1024` 多行文本、`license`、`compatibility <= 500`、`metadata`、`allowed-tools`），彻底移除非标 `.tgz` 技能上传与写死 `scripts/browser_inspect.py` 注入；
+  - 员工端工坊与 `/ops → 能力目录 → 技能` 全面升级多目录文件树工作区（`SKILL.md` + `scripts/` + `references/` + `assets/`，支持文本在线编辑、任意二进制资源上传/下载、本地文件夹 / `.zip` / `.md` 导入导出及生成文件文本预览）；实例宿主同步改用包含全部附属文件的 SHA-256 校验戳。
+- **MCP 连接器全面对齐 MCP `2025-03-26` 并向员工开放隔离容器 `stdio`**：
+  - 新增共享探针引擎 `mcp_probe.py`，支持 **`Streamable HTTP`**、**真实 Legacy `SSE`（`event: endpoint` 握手）** 与 **容器隔离 `stdio`**（自动剥离平台控制令牌等敏感变量）三种标准传输，支持 `Tools / Resources / Prompts` 全能力发现与在线调用及多服务 `mcpServers` JSON 导入/导出 `mcp.json`；
+  - 员工端清晰拆分为「标准 MCP 服务」与「HTTP 接口转 MCP」（新增 `PATCH`、结构化参数/示例体编辑与未保存在线试调 `POST /api/workshop/mcps/test-compile`），并在员工工坊与 `/ops` 同步提供实时 **MCP Inspector**（`Tools / Resources / Prompts / mcp.json`）。
+- **管理员工作台能力可见性均等化（去隐式特权暗门）**：
+  - 移除 `/api/catalog`、`/api/instance/market`、`/plugin-index.json`、`/apps/*`、`/api/me/spawn-profile`、`/api/open/v1/catalog`、`/api/open/v1/directory/*` 及自定义开放服务用户级鉴权中的 `is_admin` 隐式绕过：`platform-admin` 保留 `/ops` 运营治理与原生轨迹只读巡检权限，但在本人工作台侧与普通员工遵循同等能力授权可见性策略（`assigned` 项须先在 `/ops` 授权后方可见可打开）。
+
+### 修复 (Fixed)
+- 修复员工工坊 `HTTP 转 MCP` 审批上架触发外部 SSRF `400` 且丢失 `base_url / endpoints / upstream_headers` 的问题；
+- 修复 `/ops` 编辑保存 `open-svc-*` MCP 连接器触发回环地址 SSRF `403` 的问题；
+- 修复 `/ops` OpenAPI/cURL 转 MCP 丢弃解析出的 `headers` 与 `auth_token`、`_debug_service_mcp` 忽略 `upstream_mcp_path` 以及实例探针 `host.js` 外层 10s 超时误杀 15s 工具调用的问题；
+- 修复工坊自建数字员工 `ptcEnabled`（多工具并行加速）保存及审批上架时被丢弃的问题；
+- 修复 `/ops` 编辑业务应用随包数字员工（`source === 'app_bundle'`）时误允许修改由 `cordis.patch.yml` 锁定的运行时字段，现前后端统一只读锁定并附 `?` 说明；
+- 修复 `extension-starter-kit.zip` 中 `plugin-demo/` 无法通过 8 项预检的问题，并全量更新残留 `"7项"` 文案为 `"8项"`。
+
+---
+
 ## [1.2.3] - 2026-12-15
 
 **全平台信息架构与极简大厂级交互收敛：4 项零横线中性左侧栏 + 统一「工具箱 ›」右缘平铺浮层、工具箱单层五类用建合一、通用助手合多为一、`dsh-ppt` 升格核心底座与资料库「文档批处理」去撞名**

@@ -63,7 +63,7 @@ function catLabel(cat) {
   if (cat === 'app') return '业务应用';
   if (cat === 'preset') return '数字员工';
   if (cat === 'skill') return '技能';
-  if (cat === 'mcp') return '工具连接器';
+  if (cat === 'mcp') return 'MCP 连接器';
   if (cat === 'plugin') return '工作台插件';
   return '能力';
 }
@@ -99,9 +99,17 @@ function formTagLabel(item) {
     return '纯规范';
   }
   if (item.category === 'mcp') {
-    if (String(item.item || '').startsWith('open-svc-')) return 'HTTP 转 MCP';
-    const tr = (sp.mcp && sp.mcp.transport) || sp.transport || 'streamable-http';
-    return tr === 'stdio' ? '本地 stdio' : '远程 HTTP/SSE';
+    if (
+      String(item.item || '').startsWith('open-svc-') ||
+      (sp.mcp && sp.mcp.mode === 'http_compile') ||
+      sp.mode === 'http_compile'
+    ) {
+      return 'HTTP 转 MCP';
+    }
+    const tr = String((sp.mcp && sp.mcp.transport) || sp.transport || 'streamable-http').toLowerCase();
+    if (tr === 'stdio') return 'stdio';
+    if (tr === 'sse') return 'SSE';
+    return 'Streamable HTTP';
   }
   return '';
 }
@@ -148,22 +156,36 @@ function parseMcpServersJsonText(rawText) {
   }
   const normalizeCfg = (srvName, srvCfg) => {
     if (!srvCfg || typeof srvCfg !== 'object') throw new Error(`服务 "${srvName}" 配置无效`);
+    const rawTr = String(srvCfg.transport || srvCfg.type || '').trim().toLowerCase();
     const cmd = String(srvCfg.command || '').trim();
     const url = String(srvCfg.url || srvCfg.serverUrl || '').trim();
-    if (cmd && !url) {
+    if (rawTr === 'stdio' || (cmd && !url)) {
+      if (!cmd) throw new Error(`服务 "${srvName}" 缺少 command 字段`);
       const args = Array.isArray(srvCfg.args) ? srvCfg.args.map((a) => String(a ?? '').trim()).filter(Boolean) : [];
       const env = srvCfg.env && typeof srvCfg.env === 'object' ? srvCfg.env : {};
       return {
+        key: String(srvName || srvCfg.name || srvCfg.title || 'stdio-mcp').trim(),
         transport: 'stdio',
         title: String(srvName || srvCfg.name || srvCfg.title || '').trim(),
         command: cmd,
         args,
         env,
+        cwd: String(srvCfg.cwd || '').trim(),
       };
     }
     if (!url) throw new Error(`服务 "${srvName}" 缺少 url 或 command 字段`);
+    let resolvedTr = rawTr === 'sse' ? 'sse' : 'streamable-http';
+    if (!rawTr) {
+      try {
+        const upath = new URL(url).pathname.replace(/\/+$/, '').toLowerCase();
+        if (upath.endsWith('/sse')) resolvedTr = 'sse';
+      } catch {
+        // ignore invalid url path inference
+      }
+    }
     return {
-      transport: 'streamable-http',
+      key: String(srvName || srvCfg.name || srvCfg.title || 'remote-mcp').trim(),
+      transport: resolvedTr,
       title: String(srvName || srvCfg.name || srvCfg.title || '').trim(),
       url,
       headers: srvCfg.headers && typeof srvCfg.headers === 'object' ? srvCfg.headers : {},
@@ -173,13 +195,65 @@ function parseMcpServersJsonText(rawText) {
   if (servers) {
     const entries = Object.entries(servers);
     if (!entries.length) throw new Error('mcpServers 对象中未包含任何服务条目');
-    const [srvName, srvCfg] = entries[0];
-    return normalizeCfg(srvName, srvCfg);
+    const parsedList = entries.map(([srvName, srvCfg]) => normalizeCfg(srvName, srvCfg));
+    return { ...parsedList[0], entries: parsedList };
   }
   if (obj.command || obj.url || obj.serverUrl) {
-    return normalizeCfg(obj.name || obj.title || '', obj);
+    const single = normalizeCfg(obj.name || obj.title || '', obj);
+    return { ...single, entries: [single] };
   }
   throw new Error('未能识别 {"mcpServers": {...}} 或包含 url / command 的连接器配置');
+}
+
+function buildStandardMcpJsonText(name, cfg) {
+  const key =
+    String(name || 'mcp-server')
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'mcp-server';
+  const tr = String((cfg && cfg.transport) || 'streamable-http').toLowerCase();
+  let entry;
+  if (tr === 'stdio') {
+    entry = {
+      command: String((cfg && cfg.command) || '').trim(),
+      args: Array.isArray(cfg && cfg.args) ? cfg.args : [],
+      ...(cfg && cfg.env && Object.keys(cfg.env).length ? { env: cfg.env } : {}),
+      ...(cfg && cfg.cwd ? { cwd: cfg.cwd } : {}),
+    };
+  } else {
+    entry = {
+      type: tr === 'sse' ? 'sse' : 'streamable-http',
+      url: String((cfg && cfg.url) || '').trim(),
+      ...(cfg && cfg.headers && Object.keys(cfg.headers).length ? { headers: cfg.headers } : {}),
+    };
+  }
+  return JSON.stringify({ mcpServers: { [key]: entry } }, null, 2);
+}
+
+const OPS_TEXT_SKILL_EXT_RE =
+  /\.(py|mjs|js|cjs|ts|tsx|sh|json|txt|csv|tsv|md|yml|yaml|toml|xml|html|css|sql|jinja2|j2|ini|cfg)$/i;
+
+function opsTextToB64(str) {
+  try {
+    const bytes = new TextEncoder().encode(String(str || ''));
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin);
+  } catch {
+    return '';
+  }
+}
+
+function opsB64ToText(b64) {
+  try {
+    const bin = atob(String(b64 || ''));
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder('utf-8').decode(bytes);
+  } catch {
+    return '';
+  }
 }
 
 function visSummary(item) {
@@ -553,10 +627,16 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
     const isSystemAssistant = Boolean(
       isPreset && editItem && (editItem.item === 'preset-standard' || p.presetId === 'standard' || p.systemAgent),
     );
-    const isNativePreset = Boolean(isPreset && editItem && editItem.source_kind === 'app_bundle');
+    const isNativePreset = Boolean(
+      isPreset &&
+        editItem &&
+        (editItem.source_kind === 'app_bundle' || editItem.source === 'app_bundle' || spec.nativePreset),
+    );
     const sysPromptOptional = isSystemAssistant || isNativePreset;
     const mcpSpec = spec.mcp && typeof spec.mcp === 'object' ? spec.mcp : {};
-    const isStdioMcp = isMcp && mcpSpec.transport === 'stdio';
+    const rawMcpTransport = String(mcpSpec.transport || 'streamable-http').trim().toLowerCase();
+    let mcpTransport =
+      rawMcpTransport === 'stdio' ? 'stdio' : rawMcpTransport === 'sse' ? 'sse' : 'streamable-http';
 
     let selectedSkills = new Set(Array.isArray(p.skills) ? p.skills : []);
     let selectedMcps = new Set(
@@ -579,21 +659,23 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
     let skillArchiveB64 = '';
     let skillArchiveName = '';
     let readingArchive = false;
-    const existingFiles = Array.isArray(spec.files) ? spec.files : [];
-    let keepFileSet = new Set(existingFiles.map((f) => f.path));
+    const existingFiles = Array.isArray(spec.files)
+      ? spec.files.filter((f) => f && typeof f.path === 'string' && f.path.trim())
+      : [];
+    let workingSkillFiles = existingFiles.map((f) => ({ path: f.path, content_b64: f.content_b64 || '' }));
+    let activeSkillPath = 'SKILL.md';
+    let workingSkillMd = typeof spec.skill_md === 'string' ? spec.skill_md : '';
 
     const existingHeadersObj =
       mcpSpec.headers && typeof mcpSpec.headers === 'object' ? mcpSpec.headers : {};
     const initialHeadersObj =
-      Object.keys(existingHeadersObj).length || !isMcp || isStdioMcp || editItem
+      Object.keys(existingHeadersObj).length || !isMcp || mcpTransport === 'stdio' || editItem
         ? existingHeadersObj
         : { Authorization: '' };
 
     const initStarterPrompts = Array.isArray(p.starterPrompts)
       ? p.starterPrompts.map((s) => String(s || '').trim()).filter(Boolean)
       : [];
-    const rawSkillMd =
-      typeof spec.skill_md === 'string' ? spec.skill_md.replace(/^---[\s\S]*?---\s*/, '').trim() : '';
 
     const candidateSkills = skillItems.map((sk) => ({ id: sk.item, title: sk.title }));
     for (const sid of selectedSkills) {
@@ -608,29 +690,30 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
       }
     }
 
-    const stdioArgsList = isStdioMcp && Array.isArray(mcpSpec.args)
+    const stdioArgsList = Array.isArray(mcpSpec.args)
       ? mcpSpec.args.map((s) => String(s ?? '').trim()).filter(Boolean)
       : [];
-    const stdioEnvObj = isStdioMcp && mcpSpec.env && typeof mcpSpec.env === 'object' ? mcpSpec.env : {};
+    const stdioEnvObj = mcpSpec.env && typeof mcpSpec.env === 'object' ? mcpSpec.env : {};
 
     let starterEditor = null;
     let mcpHdrEditor = null;
     let stdioArgsEditor = null;
     let stdioEnvEditor = null;
+    let parsedJsonServers = [];
 
     openDrawer({
       eyebrow: isPreset
         ? '数字员工 · 配置与展陈'
         : isSkill
           ? '技能 · 配置与展陈'
-          : '工具连接器 (MCP) · 配置与展陈',
+          : 'MCP 连接器 · 配置与展陈',
       title: editItem
         ? `配置与展陈 · ${editItem.title}`
         : isPreset
           ? '新建官方数字员工'
           : isSkill
             ? '在线编写技能'
-            : '新建工具连接器',
+            : '新建 MCP 连接器',
       size: 'm',
       html: `
         <form id="visual-catalog-form" style="display:flex;flex-direction:column;gap:16px;">
@@ -638,9 +721,15 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
             isPreset
               ? `
             ${
-              isSystemAssistant
-                ? ''
-                : `
+              isNativePreset
+                ? `
+            <div class="q-notice" data-testid="ops-native-preset-lock-notice">
+              <span>该数字员工随业务应用 <code>.tgz</code> 内置提供，其岗位职责、绑定技能/连接器、知识空间与多工具并行策略由应用包 <code>cordis.patch.yml</code> 锁定（下方以只读快照展示）；您可在线调整展示名称、简介、可见范围、归口部门、默认开关与旁路展陈媒体。</span>
+            </div>
+            `
+                : isSystemAssistant
+                  ? ''
+                  : `
             <div class="ops-card ops-card--subtle" style="padding:14px 16px;gap:10px;">
               <div style="font-size:13px;font-weight:600;">一句话智能生成岗位配置${helpTip('输入岗位需求一句话即可自动草拟头像、简介、开场提问、职责规范及推荐技能。')}</div>
               <div style="display:flex;gap:8px;">
@@ -667,7 +756,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
           `
               : `
             <div class="q-field">
-              <label class="q-field__label">${isMcp ? '连接器名称' : `技能名称${isSkill ? '（上传标准 .md / 压缩包时可自动提取）' : ''}`}</label>
+              <label class="q-field__label">${isMcp ? '连接器名称' : `技能名称${isSkill ? '（上传标准 .md / .zip 时可自动提取）' : ''}`}</label>
               <input class="q-input" name="title" value="${esc(editItem ? editItem.title : '')}" placeholder="${isMcp ? '例如：设备台账查询连接器' : '例如：周度运行简报编写规范'}" ${isSkill ? '' : 'required'} />
             </div>
           `
@@ -686,12 +775,12 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
               <div id="vis-starter-prompts-table"></div>
             </div>
             <div class="q-field">
-              <label class="q-field__label">岗位职责与输出准则${helpTip(sysPromptOptional ? '留空时沿用系统默认基线准则；填写后将作为附加角色指令即时生效。' : '写明岗位目标、排版格式要求与数据核对边界。')}</label>
-              <textarea class="q-textarea" name="systemPrompt" style="min-height:140px;" placeholder="${sysPromptOptional ? '可选：填写附加角色指令（留空则使用默认基线）…' : '分条写明岗位目标、排版格式要求与数据核对边界…'}" ${sysPromptOptional ? '' : 'required'}>${esc(p.systemPrompt || '')}</textarea>
+              <label class="q-field__label">岗位职责与输出准则${helpTip(isNativePreset ? '随包专员的职责指令由应用包 cordis.patch.yml 托管，此处仅只读展示。' : sysPromptOptional ? '留空时沿用系统默认基线准则；填写后将作为附加角色指令即时生效。' : '写明岗位目标、排版格式要求与数据核对边界。')}</label>
+              <textarea class="q-textarea" name="systemPrompt" style="min-height:140px;" placeholder="${sysPromptOptional ? '可选：填写附加角色指令（留空则使用默认基线）…' : '分条写明岗位目标、排版格式要求与数据核对边界…'}" ${isNativePreset ? 'readonly disabled' : sysPromptOptional ? '' : 'required'}>${esc(p.systemPrompt || '')}</textarea>
             </div>
             <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;">
               <div class="q-field">
-                <label class="q-field__label">关联技能${helpTip('随该数字员工默认自动挂载的技能。')}</label>
+                <label class="q-field__label">关联技能${helpTip(isNativePreset ? '随包专员的技能绑定由应用包声明，此处仅只读展示。' : '随该数字员工默认自动挂载的技能。')}</label>
                 <div class="ops-org-list" style="max-height:150px;">
                   ${
                     candidateSkills.length
@@ -699,7 +788,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                           .map(
                             (sk) => `
                         <label class="ops-org-item">
-                          <input type="checkbox" data-vis-skill="${esc(sk.id)}" ${selectedSkills.has(sk.id) ? 'checked' : ''} />
+                          <input type="checkbox" data-vis-skill="${esc(sk.id)}" ${selectedSkills.has(sk.id) ? 'checked' : ''} ${isNativePreset ? 'disabled' : ''} />
                           <span>${esc(sk.title)}</span>
                         </label>
                       `,
@@ -710,7 +799,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                 </div>
               </div>
               <div class="q-field">
-                <label class="q-field__label">关联服务连接器${helpTip('随该数字员工默认挂载的外部服务工具连接器。')}</label>
+                <label class="q-field__label">关联 MCP 连接器${helpTip(isNativePreset ? '随包专员的连接器绑定由应用包声明，此处仅只读展示。' : '随该数字员工默认挂载的外部 MCP 连接器。')}</label>
                 <div class="ops-org-list" style="max-height:150px;">
                   ${
                     candidateMcps.length
@@ -718,7 +807,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                           .map(
                             (mc) => `
                         <label class="ops-org-item">
-                          <input type="checkbox" data-vis-mcp="${esc(mc.id)}" ${selectedMcps.has(mc.id) ? 'checked' : ''} />
+                          <input type="checkbox" data-vis-mcp="${esc(mc.id)}" ${selectedMcps.has(mc.id) ? 'checked' : ''} ${isNativePreset ? 'disabled' : ''} />
                           <span>${esc(mc.title)}</span>
                         </label>
                       `,
@@ -733,13 +822,13 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
               publicKbSpaces.length
                 ? `
               <div class="q-field">
-                <label class="q-field__label">绑定公共知识库空间${helpTip('勾选后，该数字员工回答规章制度与专业问题时将优先定向检索所选公司公共知识空间。')}</label>
+                <label class="q-field__label">绑定公共知识库空间${helpTip(isNativePreset ? '随包专员的知识空间由应用包声明，此处仅只读展示。' : '勾选后，该数字员工回答规章制度与专业问题时将优先定向检索所选公司公共知识空间。')}</label>
                 <div class="ops-org-list" style="max-height:130px;">
                   ${publicKbSpaces
                     .map(
                       (sp) => `
                     <label class="ops-org-item">
-                      <input type="checkbox" data-vis-kb-space="${esc(sp.space_id)}" ${selectedKbSpaces.has(sp.space_id) ? 'checked' : ''} />
+                      <input type="checkbox" data-vis-kb-space="${esc(sp.space_id)}" ${selectedKbSpaces.has(sp.space_id) ? 'checked' : ''} ${isNativePreset ? 'disabled' : ''} />
                       <span>${esc(sp.name || sp.space_id)}</span>
                     </label>
                   `,
@@ -750,95 +839,93 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
             `
                 : ''
             }
-            <label style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid var(--q-line);border-radius:var(--q-r-md);cursor:pointer;">
-              <span style="font-size:13.5px;font-weight:500;">默认开启网页操作能力${helpTip('开启后可直接打开受控网页抓取信息，遇到登录页自动暂停由员工亲手登录。')}</span>
-              <input type="checkbox" id="vis-pw-check" ${pwEnabled ? 'checked' : ''} />
+            <label style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid var(--q-line);border-radius:var(--q-r-md);cursor:${isNativePreset ? 'default' : 'pointer'};">
+              <span style="font-size:13.5px;font-weight:500;">默认开启网页操作能力${helpTip(isNativePreset ? '由应用包 cordis.patch.yml 锁定，不可在此修改。' : '开启后可直接打开受控网页抓取信息，遇到登录页自动暂停由员工亲手登录。')}</span>
+              <input type="checkbox" id="vis-pw-check" ${pwEnabled ? 'checked' : ''} ${isNativePreset ? 'disabled' : ''} />
             </label>
-            <label style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid var(--q-line);border-radius:var(--q-r-md);cursor:pointer;">
-              <span style="font-size:13.5px;font-weight:500;">开启多工具并行加速${helpTip('允许在单轮沙箱内并行编排多步工具调用，提升复杂查表与批量核验效率。')}</span>
-              <input type="checkbox" id="vis-ptc-check" ${ptcEnabled ? 'checked' : ''} />
+            <label style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid var(--q-line);border-radius:var(--q-r-md);cursor:${isNativePreset ? 'default' : 'pointer'};">
+              <span style="font-size:13.5px;font-weight:500;">开启多工具并行加速${helpTip(isNativePreset ? '由应用包 cordis.patch.yml 锁定，不可在此修改。' : '允许在单轮沙箱内并行编排多步工具调用，提升复杂查表与批量核验效率。')}</span>
+              <input type="checkbox" id="vis-ptc-check" ${ptcEnabled ? 'checked' : ''} ${isNativePreset ? 'disabled' : ''} />
             </label>
           `
               : isSkill
                 ? `
-            <div class="ops-card ops-card--subtle" style="padding:12px 14px;gap:8px;">
+            <div class="ops-card ops-card--subtle" style="padding:12px 14px;gap:10px;">
               <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
-                <div style="font-size:13px;font-weight:600;">导入标准技能包 (.md / .zip)${helpTip('遵循 agentskills.io 规范：支持纯规范 SKILL.md、含 references/templates/assets 的模板包，或含 scripts/ 的复合脚本包。')}</div>
-                <label class="q-btn q-btn--secondary q-btn--sm" style="cursor:pointer;">
-                  <span id="vis-skill-zip-label">选择技能文件 (.md / .zip)</span>
-                  <input type="file" accept=".md,.zip" id="vis-skill-zip-inp" style="display:none;" />
-                </label>
-              </div>
-              ${
-                existingFiles.length
-                  ? `
-                <div id="vis-existing-files-box" style="padding-top:6px;border-top:1px solid var(--q-line);display:flex;flex-direction:column;gap:4px;">
-                  <div class="q-subtle">已托管附属文件（${existingFiles.length} 个，取消勾选可移除）：</div>
-                  <div style="display:flex;flex-wrap:wrap;gap:8px;">
-                    ${existingFiles
-                      .map(
-                        (f) => `
-                      <label style="display:inline-flex;align-items:center;gap:4px;font-size:12px;padding:2px 8px;border:1px solid var(--q-line);border-radius:var(--q-r-sm);background:var(--q-surface-0);cursor:pointer;">
-                        <input type="checkbox" data-keep-file="${esc(f.path)}" checked />
-                        <code>${esc(f.path)}</code>
-                      </label>
-                    `,
-                      )
-                      .join('')}
-                  </div>
+                <div style="font-size:13px;font-weight:600;">标准技能包文件树 (agentskills.io)${helpTip('支持导入标准 SKILL.md 或 .zip 技能包，也可直接在线浏览、编辑或新增 scripts/、references/、assets/ 目录文件。YAML frontmatter 将无损保留。')}</div>
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                  <button type="button" class="q-btn q-btn--ghost q-btn--sm" id="vis-skill-add-script">+ scripts/</button>
+                  <button type="button" class="q-btn q-btn--ghost q-btn--sm" id="vis-skill-add-ref">+ references/</button>
+                  <label class="q-btn q-btn--ghost q-btn--sm" style="cursor:pointer;">
+                    <span>+ 上传附属文件</span>
+                    <input type="file" id="vis-skill-extra-file-inp" style="display:none;" />
+                  </label>
+                  <label class="q-btn q-btn--secondary q-btn--sm" style="cursor:pointer;">
+                    <span id="vis-skill-zip-label">整包导入 (.md / .zip)</span>
+                    <input type="file" accept=".md,.zip" id="vis-skill-zip-inp" style="display:none;" />
+                  </label>
                 </div>
-              `
-                  : ''
-              }
-            </div>
-            <div class="q-field">
-              <label class="q-field__label">技能规范正文 (SKILL.md)${helpTip('纯规范技能可直接在此编写；若已选择 .zip 压缩包可留空由系统自动提取。')}</label>
-              <textarea class="q-textarea" name="skill_md" style="min-height:200px;" placeholder="编写作业标准、审校清单、参考资料或附属脚本调用说明…">${esc(rawSkillMd)}</textarea>
-            </div>
-          `
-                : isStdioMcp
-                  ? `
-            <div class="ops-card ops-card--subtle" style="padding:14px 16px;gap:12px;">
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-                <span style="font-size:13px;font-weight:600;">本地进程连接器 (stdio)${helpTip('遵循标准 mcpServers command / args / env 协议，在每个成员独立容器沙箱内直接拉起。')}</span>
-                <span class="q-tag">实例沙箱内运行</span>
               </div>
-              <div class="q-field">
-                <label class="q-field__label">启动命令 (command)</label>
-                <input class="q-input" name="stdioCommand" id="vis-stdio-cmd" value="${esc(mcpSpec.command || '')}" placeholder="例如：npx、uvx、python3 或 node" style="font-family:var(--q-font-mono);" required />
+              <div id="vis-skill-file-tabs" style="display:flex;flex-wrap:wrap;gap:6px;padding-top:4px;border-top:1px solid var(--q-line);"></div>
+              <div id="vis-skill-new-file-bar" hidden style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <span class="q-tag" id="vis-skill-new-prefix">scripts/</span>
+                <input class="q-input q-input--sm" id="vis-skill-new-name" style="flex:1;min-width:160px;font-family:var(--q-font-mono);" placeholder="run.py" />
+                <button type="button" class="q-btn q-btn--primary q-btn--xs" id="vis-skill-new-confirm">确定新建</button>
+                <button type="button" class="q-btn q-btn--ghost q-btn--xs" id="vis-skill-new-cancel">取消</button>
               </div>
-              <div class="q-field">
-                <label class="q-field__label">命令参数 (args)</label>
-                <div id="vis-stdio-args-list"></div>
-              </div>
-              <div class="q-field">
-                <label class="q-field__label">环境变量 (env)${helpTip('敏感凭证单向掩码存储，保持 ****** 即沿用原值。')}</label>
-                <div id="vis-stdio-env-list"></div>
+              <div id="vis-skill-file-toolbar" style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;"></div>
+              <div id="vis-skill-editor-slot">
+                <textarea class="q-textarea" name="skill_md" id="vis-skill-code-ta" style="min-height:240px;font-family:var(--q-font-mono);font-size:12.5px;" placeholder="---&#10;name: my-skill&#10;description: 技能触发场景与说明&#10;---&#10;&#10;# 操作指引">${esc(workingSkillMd)}</textarea>
               </div>
             </div>
           `
-                  : `
+                : `
             <div class="ops-card ops-card--subtle" style="padding:14px 16px;gap:12px;">
               <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-                <div style="font-size:13px;font-weight:600;">远程 MCP 连接配置 (Streamable-HTTP / SSE)${helpTip('支持直接填入标准 MCP 服务地址，或粘贴 Claude/Cursor 格式 mcpServers JSON。')}</div>
-                <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="vis-mcp-test-btn">一键测试连通并预览工具</button>
+                <div style="font-size:13px;font-weight:600;">MCP 连接协议与参数${helpTip('遵循 MCP 2025-03-26 规范，支持 Streamable HTTP、Legacy SSE 与容器隔离 stdio 三种标准传输协议。')}</div>
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                  <button type="button" class="q-btn q-btn--ghost q-btn--sm" id="vis-mcp-copy-json-btn">复制 mcp.json</button>
+                  <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="vis-mcp-test-btn">一键测试连通并预览工具</button>
+                </div>
+              </div>
+              <div class="q-seg" role="group" id="vis-mcp-transport-seg">
+                <button type="button" class="q-seg__item" aria-pressed="${mcpTransport === 'streamable-http'}" data-vis-tr="streamable-http">Streamable HTTP</button>
+                <button type="button" class="q-seg__item" aria-pressed="${mcpTransport === 'sse'}" data-vis-tr="sse">SSE</button>
+                <button type="button" class="q-seg__item" aria-pressed="${mcpTransport === 'stdio'}" data-vis-tr="stdio">stdio 本地进程</button>
               </div>
               <details style="border:1px solid var(--q-line);border-radius:var(--q-r-sm);padding:8px 10px;background:var(--q-surface-0);">
                 <summary style="cursor:pointer;font-size:12.5px;font-weight:500;">粘贴标准 mcpServers JSON 一键填入</summary>
                 <div style="display:flex;flex-direction:column;gap:8px;padding-top:8px;">
                   <textarea class="q-textarea" id="vis-mcp-json-paste" rows="4" placeholder='{"mcpServers":{"my-tool":{"url":"http://10.x.x.x:8080/mcp","headers":{"Authorization":"Bearer ..."}}}}' style="font-family:var(--q-font-mono);font-size:12px;"></textarea>
-                  <div style="display:flex;justify-content:flex-end;">
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                    <select class="q-input q-input--sm" id="vis-mcp-json-picker" style="max-width:220px;" hidden></select>
                     <button type="button" class="q-btn q-btn--secondary q-btn--xs" id="vis-mcp-json-apply">解析并填入表单</button>
                   </div>
                 </div>
               </details>
-              <div class="q-field">
-                <label class="q-field__label">服务连接地址 (URL)</label>
-                <input class="q-input" name="mcpUrl" id="vis-mcp-url" value="${esc(mcpSpec.url || '')}" placeholder="例如：http://10.20.30.50:8080/mcp" required />
+              <div id="vis-mcp-http-pane" ${mcpTransport === 'stdio' ? 'hidden' : ''} style="display:flex;flex-direction:column;gap:12px;">
+                <div class="q-field">
+                  <label class="q-field__label">服务连接地址 (URL)</label>
+                  <input class="q-input" name="mcpUrl" id="vis-mcp-url" value="${esc(mcpSpec.url || '')}" placeholder="例如：http://10.20.30.50:8080/mcp" style="font-family:var(--q-font-mono);" />
+                </div>
+                <div class="q-field">
+                  <label class="q-field__label">鉴权请求头${helpTip('密钥单向掩码存储，留空或保持 ****** 即沿用已存密钥。')}</label>
+                  <div id="vis-mcp-headers-list"></div>
+                </div>
               </div>
-              <div class="q-field">
-                <label class="q-field__label">鉴权请求头${helpTip('密钥单向掩码存储，留空或保持 ****** 即沿用已存密钥。')}</label>
-                <div id="vis-mcp-headers-list"></div>
+              <div id="vis-mcp-stdio-pane" ${mcpTransport === 'stdio' ? '' : 'hidden'} style="display:flex;flex-direction:column;gap:12px;">
+                <div class="q-field">
+                  <label class="q-field__label">启动命令 (command)</label>
+                  <input class="q-input" name="stdioCommand" id="vis-stdio-cmd" value="${esc(mcpSpec.command || '')}" placeholder="例如：npx、uvx、python3 或 node" style="font-family:var(--q-font-mono);" />
+                </div>
+                <div class="q-field">
+                  <label class="q-field__label">命令参数 (args)</label>
+                  <div id="vis-stdio-args-list"></div>
+                </div>
+                <div class="q-field">
+                  <label class="q-field__label">环境变量 (env)${helpTip('敏感凭证单向掩码存储，保持 ****** 即沿用原值。')}</label>
+                  <div id="vis-stdio-env-list"></div>
+                </div>
               </div>
               <div id="vis-mcp-test-result" hidden></div>
             </div>
@@ -921,7 +1008,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
             },
           );
         }
-        if (isMcp && isStdioMcp) {
+        if (isMcp) {
           stdioArgsEditor = mountListEditor(
             root.querySelector('#vis-stdio-args-list'),
             stdioArgsList,
@@ -944,8 +1031,6 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
               emptyText: '暂无环境变量',
             },
           );
-        }
-        if (isMcp && !isStdioMcp) {
           mcpHdrEditor = mountKvEditor(
             root.querySelector('#vis-mcp-headers-list'),
             initialHeadersObj,
@@ -957,6 +1042,173 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
               valPlaceholder: '例如 Bearer sk-xxx',
             },
           );
+        }
+
+        if (isSkill) {
+          const tabsHost = root.querySelector('#vis-skill-file-tabs');
+          const toolHost = root.querySelector('#vis-skill-file-toolbar');
+          const edSlot = root.querySelector('#vis-skill-editor-slot');
+
+          const syncActiveEditorBack = () => {
+            const ta = root.querySelector('#vis-skill-code-ta');
+            if (!ta) return;
+            if (activeSkillPath === 'SKILL.md') {
+              workingSkillMd = ta.value;
+            } else {
+              const target = workingSkillFiles.find((f) => f.path === activeSkillPath);
+              if (target && OPS_TEXT_SKILL_EXT_RE.test(target.path)) {
+                target.content_b64 = opsTextToB64(ta.value);
+              }
+            }
+          };
+
+          const renderSkillTree = () => {
+            if (!tabsHost || !toolHost || !edSlot) return;
+            const tabBtns = [
+              `<button type="button" class="q-btn ${activeSkillPath === 'SKILL.md' ? 'q-btn--primary' : 'q-btn--secondary'} q-btn--xs" data-vis-sfile="SKILL.md">SKILL.md</button>`,
+              ...workingSkillFiles.map(
+                (f) =>
+                  `<button type="button" class="q-btn ${activeSkillPath === f.path ? 'q-btn--primary' : 'q-btn--secondary'} q-btn--xs" data-vis-sfile="${esc(f.path)}"><code>${esc(f.path)}</code></button>`,
+              ),
+            ];
+            tabsHost.innerHTML = tabBtns.join('');
+            tabsHost.querySelectorAll('[data-vis-sfile]').forEach((b) => {
+              b.onclick = () => {
+                syncActiveEditorBack();
+                activeSkillPath = b.getAttribute('data-vis-sfile') || 'SKILL.md';
+                renderSkillTree();
+              };
+            });
+
+            if (activeSkillPath === 'SKILL.md') {
+              toolHost.innerHTML = `<span class="q-subtle">当前文件：<code>SKILL.md</code>（含标准 YAML frontmatter 与正文，支持随包多目录）</span>`;
+              edSlot.innerHTML = `<textarea class="q-textarea" name="skill_md" id="vis-skill-code-ta" style="min-height:240px;font-family:var(--q-font-mono);font-size:12.5px;">${esc(workingSkillMd)}</textarea>`;
+            } else {
+              const curFile = workingSkillFiles.find((f) => f.path === activeSkillPath);
+              if (!curFile) {
+                activeSkillPath = 'SKILL.md';
+                renderSkillTree();
+                return;
+              }
+              toolHost.innerHTML = `
+                <span class="q-subtle">当前文件：<code>${esc(curFile.path)}</code></span>
+                <button type="button" class="q-btn q-btn--danger q-btn--xs" id="vis-skill-rm-active-file">删除该文件</button>
+              `;
+              toolHost.querySelector('#vis-skill-rm-active-file').onclick = () => {
+                workingSkillFiles = workingSkillFiles.filter((f) => f.path !== curFile.path);
+                activeSkillPath = 'SKILL.md';
+                renderSkillTree();
+              };
+              if (OPS_TEXT_SKILL_EXT_RE.test(curFile.path)) {
+                edSlot.innerHTML = `<textarea class="q-textarea" id="vis-skill-code-ta" style="min-height:240px;font-family:var(--q-font-mono);font-size:12.5px;">${esc(opsB64ToText(curFile.content_b64 || ''))}</textarea>`;
+              } else {
+                const byteLen = Math.floor((String(curFile.content_b64 || '').replace(/=+$/, '').length * 3) / 4);
+                edSlot.innerHTML = `<div class="q-notice"><span>二进制静态资源 <code>${esc(curFile.path)}</code>（${esc(fmtBytes(byteLen))}），随技能包无损托管保存。</span></div>`;
+              }
+            }
+          };
+
+          renderSkillTree();
+
+          let pendingNewDir = null; // { prefix, starterText }
+          const newBar = root.querySelector('#vis-skill-new-file-bar');
+          const newPrefixEl = root.querySelector('#vis-skill-new-prefix');
+          const newNameInp = root.querySelector('#vis-skill-new-name');
+
+          const closeNewFileBar = () => {
+            pendingNewDir = null;
+            if (newBar) newBar.hidden = true;
+            if (newNameInp) newNameInp.value = '';
+          };
+
+          const commitNewFile = () => {
+            if (!pendingNewDir || !newNameInp) return;
+            const rawName = String(newNameInp.value || '').trim().replace(/^\/+/, '').replace(/\.\./g, '');
+            if (!rawName) {
+              toast('请输入合法文件名', 'warn');
+              return;
+            }
+            const fullPath = rawName.startsWith(pendingNewDir.prefix)
+              ? rawName
+              : `${pendingNewDir.prefix}${rawName}`;
+            if (fullPath.toLowerCase() === 'skill.md') {
+              toast('SKILL.md 为技能主文件，不可作为附属文件新建', 'warn');
+              return;
+            }
+            if (workingSkillFiles.length >= 60 && !workingSkillFiles.some((f) => f.path === fullPath)) {
+              toast('单技能附属文件数量上限为 60 个', 'warn');
+              return;
+            }
+            if (!workingSkillFiles.some((f) => f.path === fullPath)) {
+              workingSkillFiles.push({ path: fullPath, content_b64: opsTextToB64(pendingNewDir.starterText) });
+            }
+            activeSkillPath = fullPath;
+            closeNewFileBar();
+            renderSkillTree();
+          };
+
+          const openNewFileBar = (prefix, fallbackName, starterText) => {
+            syncActiveEditorBack();
+            pendingNewDir = { prefix, starterText };
+            if (newPrefixEl) newPrefixEl.textContent = prefix;
+            if (newBar) newBar.hidden = false;
+            if (newNameInp) {
+              newNameInp.placeholder = fallbackName;
+              newNameInp.value = fallbackName;
+              newNameInp.focus();
+              newNameInp.select();
+            }
+          };
+
+          root.querySelector('#vis-skill-new-confirm')?.addEventListener('click', commitNewFile);
+          root.querySelector('#vis-skill-new-cancel')?.addEventListener('click', closeNewFileBar);
+          newNameInp?.addEventListener('keydown', (ev) => {
+            if (ev.isComposing || ev.keyCode === 229) return;
+            if (ev.key === 'Enter') {
+              ev.preventDefault();
+              commitNewFile();
+            } else if (ev.key === 'Escape') {
+              ev.preventDefault();
+              closeNewFileBar();
+            }
+          });
+
+          root.querySelector('#vis-skill-add-script')?.addEventListener('click', () => {
+            openNewFileBar('scripts/', 'run.py', '#!/usr/bin/env python3\nimport sys\n\nprint("ok", sys.argv[1:])\n');
+          });
+          root.querySelector('#vis-skill-add-ref')?.addEventListener('click', () => {
+            openNewFileBar('references/', 'guide.md', '# 参考规范\n\n');
+          });
+          root.querySelector('#vis-skill-extra-file-inp')?.addEventListener('change', (ev) => {
+            const f = ev.target.files && ev.target.files[0];
+            ev.target.value = '';
+            if (!f) return;
+            if (f.size > 2 * 1024 * 1024) {
+              toast('单文件大小不能超过 2 MB', 'warn');
+              return;
+            }
+            syncActiveEditorBack();
+            const defaultDir = /\.(py|sh|mjs|js|cjs|ts)$/i.test(f.name)
+              ? 'scripts/'
+              : /\.(md|txt|json|yml|yaml)$/i.test(f.name)
+                ? 'references/'
+                : 'assets/';
+            const rel = `${defaultDir}${f.name}`;
+            if (workingSkillFiles.length >= 60 && !workingSkillFiles.some((x) => x.path === rel)) {
+              toast('单技能附属文件数量上限为 60 个', 'warn');
+              return;
+            }
+            const reader = new FileReader();
+            reader.onload = () => {
+              const b64 = String(reader.result || '').split(',')[1] || '';
+              workingSkillFiles = [...workingSkillFiles.filter((x) => x.path !== rel), { path: rel, content_b64: b64 }];
+              activeSkillPath = rel;
+              renderSkillTree();
+              toast(`已添加随包文件 ${rel}`);
+            };
+            reader.readAsDataURL(f);
+          });
+          root.__renderVisSkillTree = renderSkillTree;
         }
 
         if (editItem) {
@@ -996,13 +1248,6 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
             else selectedKbSpaces.delete(spId);
           };
         });
-        root.querySelectorAll('[data-keep-file]').forEach((cb) => {
-          cb.onchange = () => {
-            const fp = cb.getAttribute('data-keep-file');
-            if (cb.checked) keepFileSet.add(fp);
-            else keepFileSet.delete(fp);
-          };
-        });
 
         root.querySelector('#vis-pw-check')?.addEventListener('change', (e) => {
           pwEnabled = e.target.checked;
@@ -1021,11 +1266,9 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
           readingArchive = true;
           const lbl = root.querySelector('#vis-skill-zip-label');
           if (lbl) lbl.textContent = `已选择：${f.name}`;
-          const existBox = root.querySelector('#vis-existing-files-box');
-          if (existBox) existBox.hidden = true;
           const titleInp = form.querySelector('[name="title"]');
           const descInp = form.querySelector('[name="description"]');
-          const mdInp = form.querySelector('[name="skill_md"]');
+          const mdInp = root.querySelector('#vis-skill-code-ta');
           if (/\.md$/i.test(f.name)) {
             try {
               const rawTxt = await f.text();
@@ -1036,14 +1279,18 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
               if (descInp && !descInp.value.trim() && meta.description) {
                 descInp.value = meta.description;
               }
-              if (mdInp && !mdInp.value.trim()) {
+              workingSkillMd = rawTxt;
+              activeSkillPath = 'SKILL.md';
+              if (typeof root.__renderVisSkillTree === 'function') {
+                root.__renderVisSkillTree();
+              } else if (mdInp) {
                 mdInp.value = rawTxt;
               }
             } catch {
               // ignore text decode fallback
             }
           } else if (titleInp && !titleInp.value.trim()) {
-            titleInp.value = f.name.replace(/\.(tar\.gz|tgz|zip|md)$/i, '');
+            titleInp.value = f.name.replace(/\.(zip|md)$/i, '');
           }
           const reader = new FileReader();
           reader.onload = () => {
@@ -1057,33 +1304,122 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
           reader.readAsDataURL(f);
         });
 
-        if (isMcp && !isStdioMcp) {
+        if (isMcp) {
+          const syncVisTransport = (nextTr) => {
+            mcpTransport = nextTr === 'stdio' ? 'stdio' : nextTr === 'sse' ? 'sse' : 'streamable-http';
+            root.querySelectorAll('[data-vis-tr]').forEach((b) => {
+              b.setAttribute('aria-pressed', b.getAttribute('data-vis-tr') === mcpTransport ? 'true' : 'false');
+            });
+            const httpPane = root.querySelector('#vis-mcp-http-pane');
+            const stdioPane = root.querySelector('#vis-mcp-stdio-pane');
+            if (httpPane) httpPane.hidden = mcpTransport === 'stdio';
+            if (stdioPane) stdioPane.hidden = mcpTransport !== 'stdio';
+          };
+
+          root.querySelectorAll('[data-vis-tr]').forEach((btn) => {
+            btn.onclick = () => syncVisTransport(btn.getAttribute('data-vis-tr') || 'streamable-http');
+          });
+
+          const applyParsedServerEntry = (entry) => {
+            if (!entry) return;
+            syncVisTransport(entry.transport);
+            const tInp = form.querySelector('[name="title"]');
+            if (tInp && entry.title && !tInp.value.trim()) tInp.value = entry.title;
+            if (entry.transport === 'stdio') {
+              const cInp = root.querySelector('#vis-stdio-cmd');
+              if (cInp && entry.command) cInp.value = entry.command;
+              if (stdioArgsEditor) stdioArgsEditor.setValues(entry.args || []);
+              if (stdioEnvEditor) stdioEnvEditor.setObject(entry.env || {});
+            } else {
+              const uInp = root.querySelector('#vis-mcp-url');
+              if (uInp && entry.url) uInp.value = entry.url;
+              if (mcpHdrEditor && Object.keys(entry.headers || {}).length) {
+                mcpHdrEditor.setObject({ ...mcpHdrEditor.getObject(), ...entry.headers });
+              }
+            }
+          };
+
+          const pickerEl = root.querySelector('#vis-mcp-json-picker');
+          pickerEl?.addEventListener('change', () => {
+            const idx = Number(pickerEl.value || 0);
+            const picked = parsedJsonServers[idx];
+            if (picked) {
+              applyParsedServerEntry(picked);
+              toast(`已切换至服务「${picked.title || picked.key}」`);
+            }
+          });
+
           root.querySelector('#vis-mcp-json-apply')?.addEventListener('click', () => {
             const rawJson = root.querySelector('#vis-mcp-json-paste')?.value || '';
             try {
               const parsed = parseMcpServersJsonText(rawJson);
-              if (parsed.transport === 'stdio') {
-                toast('该条目为远程 HTTP 连接器；如需接入本地命令进程请点击右上角「+ 新建连接器 → 本地进程 MCP (stdio)」', 'warn');
-                return;
+              parsedJsonServers = Array.isArray(parsed.entries) ? parsed.entries : [parsed];
+              if (pickerEl) {
+                if (parsedJsonServers.length > 1) {
+                  pickerEl.hidden = false;
+                  pickerEl.innerHTML = parsedJsonServers
+                    .map(
+                      (s, idx) =>
+                        `<option value="${idx}">${esc(s.title || s.key)} (${esc(s.transport)})</option>`,
+                    )
+                    .join('');
+                } else {
+                  pickerEl.hidden = true;
+                }
               }
-              const tInp = form.querySelector('[name="title"]');
-              const uInp = root.querySelector('#vis-mcp-url');
-              if (tInp && parsed.title && !tInp.value.trim()) tInp.value = parsed.title;
-              if (uInp && parsed.url) uInp.value = parsed.url;
-              if (mcpHdrEditor && Object.keys(parsed.headers).length) {
-                mcpHdrEditor.setObject({ ...mcpHdrEditor.getObject(), ...parsed.headers });
-              }
-              toast('已从 mcpServers JSON 自动填入连接器参数');
+              applyParsedServerEntry(parsedJsonServers[0]);
+              toast(
+                parsedJsonServers.length > 1
+                  ? `已解析 ${parsedJsonServers.length} 个服务，可在下拉框切换填入`
+                  : '已从 mcpServers JSON 自动填入连接器参数',
+              );
             } catch (err) {
               toast(err.message || '解析失败', 'danger');
             }
           });
+
+          root.querySelector('#vis-mcp-copy-json-btn')?.addEventListener('click', () => {
+            const titleVal = String(form.querySelector('[name="title"]')?.value || (editItem && editItem.item) || 'mcp-server').trim();
+            const cfg =
+              mcpTransport === 'stdio'
+                ? {
+                    transport: 'stdio',
+                    command: String(root.querySelector('#vis-stdio-cmd')?.value || '').trim(),
+                    args: stdioArgsEditor ? stdioArgsEditor.getValues() : [],
+                    env: stdioEnvEditor ? stdioEnvEditor.getObject() : {},
+                  }
+                : {
+                    transport: mcpTransport,
+                    url: String(root.querySelector('#vis-mcp-url')?.value || '').trim(),
+                    headers: mcpHdrEditor ? mcpHdrEditor.getObject() : {},
+                  };
+            void copyText(buildStandardMcpJsonText(titleVal, cfg), '已复制标准 mcp.json 配置');
+          });
+
           root.querySelector('#vis-mcp-test-btn')?.addEventListener('click', async (ev) => {
-            const urlVal = String(root.querySelector('#vis-mcp-url')?.value || '').trim();
-            if (!urlVal) {
-              toast('请先填写服务连接地址 URL', 'warn');
-              root.querySelector('#vis-mcp-url')?.focus();
-              return;
+            const bodyPayload = {
+              transport: mcpTransport,
+              ...(editItem ? { item: editItem.item } : {}),
+            };
+            if (mcpTransport === 'stdio') {
+              const cmdVal = String(root.querySelector('#vis-stdio-cmd')?.value || '').trim();
+              if (!cmdVal) {
+                toast('请先填写 stdio 启动命令 (command)', 'warn');
+                root.querySelector('#vis-stdio-cmd')?.focus();
+                return;
+              }
+              bodyPayload.command = cmdVal;
+              bodyPayload.args = stdioArgsEditor ? stdioArgsEditor.getValues() : [];
+              bodyPayload.env = stdioEnvEditor ? stdioEnvEditor.getObject() : {};
+            } else {
+              const urlVal = String(root.querySelector('#vis-mcp-url')?.value || '').trim();
+              if (!urlVal) {
+                toast('请先填写服务连接地址 URL', 'warn');
+                root.querySelector('#vis-mcp-url')?.focus();
+                return;
+              }
+              bodyPayload.url = urlVal;
+              bodyPayload.headers = mcpHdrEditor ? mcpHdrEditor.getObject() : {};
             }
             const btn = ev.currentTarget;
             const resBox = root.querySelector('#vis-mcp-test-result');
@@ -1091,15 +1427,11 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
             btn.textContent = '正在探测…';
             if (resBox) {
               resBox.hidden = false;
-              resBox.innerHTML = `<div class="q-subtle">正在执行服务握手与工具列表探测…</div>`;
+              resBox.innerHTML = `<div class="q-subtle">正在执行 MCP 2025-03-26 握手与 Tools / Resources / Prompts 探测…</div>`;
             }
             const r = await api('/admin/catalog/test-mcp', {
               method: 'POST',
-              body: {
-                url: urlVal,
-                headers: mcpHdrEditor ? mcpHdrEditor.getObject() : {},
-                ...(editItem ? { item: editItem.item } : {}),
-              },
+              body: bodyPayload,
             });
             btn.disabled = false;
             btn.textContent = '一键测试连通并预览工具';
@@ -1109,11 +1441,13 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
               return;
             }
             const tools = Array.isArray(r.data.tools) ? r.data.tools : [];
-            const srv = (r.data.server_info && r.data.server_info.name) ? ` · 服务 ${esc(r.data.server_info.name)}` : '';
+            const resources = Array.isArray(r.data.resources) ? r.data.resources : [];
+            const prompts = Array.isArray(r.data.prompts) ? r.data.prompts : [];
+            const srv = r.data.server_info && r.data.server_info.name ? ` · ${esc(r.data.server_info.name)}` : '';
             resBox.innerHTML = `
               <div style="padding:10px 12px;border-radius:var(--q-r-sm);border:1px solid var(--q-line);background:var(--q-surface-0);display:flex;flex-direction:column;gap:6px;">
                 <div style="font-size:12.5px;font-weight:600;color:var(--q-brand-text,var(--q-brand));">
-                  连接成功（耗时 ${Number(r.data.ms || 0)} ms${srv} · 发现 ${tools.length} 个工具）
+                  连接成功（${Number(r.data.ms || 0)} ms${srv} · ${tools.length} Tools / ${resources.length} Resources / ${prompts.length} Prompts）
                 </div>
                 ${
                   tools.length
@@ -1123,7 +1457,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                             `<span class="q-tag" title="${esc(t.description || t.name)}"><code>${esc(t.name)}</code></span>`,
                         )
                         .join('')}</div>`
-                    : `<div class="q-subtle">握手成功，该服务当前返回 0 个工具</div>`
+                    : `<div class="q-subtle">握手成功，当前未暴露 tools</div>`
                 }
               </div>
             `;
@@ -1223,19 +1557,32 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
             payload.kb_space_ids = Array.from(selectedKbSpaces);
             payload.playwright = pwEnabled;
           } else if (isSkill) {
-            const skillMd = String(fd.get('skill_md') || '').trim();
+            const taEl = root.querySelector('#vis-skill-code-ta');
+            if (taEl) {
+              if (activeSkillPath === 'SKILL.md') {
+                workingSkillMd = taEl.value;
+              } else {
+                const target = workingSkillFiles.find((f) => f.path === activeSkillPath);
+                if (target && OPS_TEXT_SKILL_EXT_RE.test(target.path)) {
+                  target.content_b64 = opsTextToB64(taEl.value);
+                }
+              }
+            }
+            const isZipUpload = Boolean(skillArchiveB64 && /\.zip$/i.test(String(skillArchiveName || '')));
+            const skillMd = String(workingSkillMd || '').trim();
             if (!skillMd && !skillArchiveB64) {
               toast('请编写技能规范正文或选择技能文件（.md / .zip）', 'warn');
               return;
             }
-            payload.skill_md = skillMd;
             if (skillArchiveB64) {
               payload.archive_b64 = skillArchiveB64;
               payload.filename = skillArchiveName;
-            } else if (existingFiles.length) {
-              payload.keep_files = Array.from(keepFileSet);
+              if (!isZipUpload && skillMd) payload.skill_md = skillMd;
+            } else {
+              payload.skill_md = skillMd;
+              payload.files = workingSkillFiles;
             }
-          } else if (isStdioMcp) {
+          } else if (mcpTransport === 'stdio') {
             const cmdVal = String(fd.get('stdioCommand') || '').trim();
             if (!cmdVal) {
               toast('请填写 stdio 启动命令 (command)', 'warn');
@@ -1251,7 +1598,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
               toast('请填写远程连接器的服务地址 URL', 'warn');
               return;
             }
-            payload.transport = 'streamable-http';
+            payload.transport = mcpTransport === 'sse' ? 'sse' : 'streamable-http';
             payload.url = urlVal;
             payload.headers = mcpHdrEditor ? mcpHdrEditor.getObject() : {};
           }
@@ -1287,13 +1634,13 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
     }
 
     openDrawer({
-      eyebrow: 'MCP 工具连接器',
-      title: '新建 / 接入工具连接器',
+      eyebrow: 'MCP 连接器',
+      title: '新建 / 接入 MCP 连接器',
       size: 'l',
       html: `
         <div style="display:flex;flex-direction:column;gap:16px;" data-testid="ops-mcp-onboarding-drawer">
           <div class="q-seg" role="tablist" aria-label="MCP 接入方式">
-            <button type="button" class="q-seg__item" aria-pressed="${mode === 'remote'}" data-mcp-mode="remote">远程 MCP (HTTP/SSE)</button>
+            <button type="button" class="q-seg__item" aria-pressed="${mode === 'remote'}" data-mcp-mode="remote">远程 MCP (HTTP / SSE)</button>
             <button type="button" class="q-seg__item" aria-pressed="${mode === 'stdio'}" data-mcp-mode="stdio">本地进程 MCP (stdio)</button>
             <button type="button" class="q-seg__item" aria-pressed="${mode === 'openapi'}" data-mcp-mode="openapi">OpenAPI / HTTP 转 MCP</button>
           </div>
@@ -1303,7 +1650,8 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
               <summary style="cursor:pointer;font-size:13px;font-weight:600;">粘贴标准 mcpServers JSON 一键填入</summary>
               <div style="display:flex;flex-direction:column;gap:8px;padding-top:8px;">
                 <textarea class="q-textarea" id="onb-mcp-json-inp" rows="4" placeholder='{"mcpServers":{"device-api":{"url":"http://10.x.x.x:8080/mcp","headers":{"Authorization":"Bearer ..."}}}}' style="font-family:var(--q-font-mono);font-size:12px;"></textarea>
-                <div style="display:flex;justify-content:flex-end;">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                  <select class="q-input q-input--sm" id="onb-mcp-json-picker" style="max-width:240px;" hidden></select>
                   <button type="button" class="q-btn q-btn--secondary q-btn--xs" id="onb-mcp-json-btn">解析并填入</button>
                 </div>
               </div>
@@ -1321,7 +1669,15 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
             </div>
 
             <div class="q-field">
-              <label class="q-field__label">远程 MCP 地址 (Streamable-HTTP / SSE URL)</label>
+              <label class="q-field__label">传输协议</label>
+              <div class="q-seg" role="group" id="onb-remote-tr-seg">
+                <button type="button" class="q-seg__item" aria-pressed="true" data-onb-tr="streamable-http">Streamable HTTP</button>
+                <button type="button" class="q-seg__item" aria-pressed="false" data-onb-tr="sse">SSE (Legacy)</button>
+              </div>
+            </div>
+
+            <div class="q-field">
+              <label class="q-field__label">远程 MCP 地址 (URL)</label>
               <div style="display:flex;gap:8px;">
                 <input class="q-input" id="onb-mcp-url" placeholder="http://10.x.x.x:8080/mcp" style="flex:1;font-family:var(--q-font-mono);" />
                 <button type="button" class="q-btn q-btn--secondary q-btn--md" id="onb-mcp-probe-btn">测试连通</button>
@@ -1414,10 +1770,20 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
 
             <div class="q-field">
               <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-                <label class="q-field__label">粘贴 OpenAPI 3.0/3.1 (JSON/YAML) 或 cURL</label>
+                <label class="q-field__label">粘贴 OpenAPI 3.0/3.1 (JSON/YAML)、Postman 或 cURL</label>
                 <button type="button" class="q-btn q-btn--secondary q-btn--xs" id="onb-oa-parse-btn">解析规范并预览 MCP 工具</button>
               </div>
-              <textarea class="q-textarea" id="onb-oa-raw" rows="6" placeholder='粘贴 OpenAPI 3.x JSON/YAML 或 curl -X POST https://... 命令' style="font-family:var(--q-font-mono);font-size:12px;"></textarea>
+              <textarea class="q-textarea" id="onb-oa-raw" rows="6" placeholder='粘贴 OpenAPI 3.x JSON/YAML、Postman Collection 或 curl -X POST https://... 命令' style="font-family:var(--q-font-mono);font-size:12px;"></textarea>
+            </div>
+
+            <div class="q-field">
+              <label class="q-field__label">上游 Bearer 令牌 (可选)${helpTip('解析 cURL 中的 Authorization: Bearer 时将自动填入，留空则沿用原服务密钥或无令牌。')}</label>
+              <input class="q-input" id="onb-oa-token" placeholder="留空则沿用原配置或无需令牌" style="font-family:var(--q-font-mono);" />
+            </div>
+
+            <div class="q-field">
+              <label class="q-field__label">上游自定义请求头 (可选)${helpTip('解析 cURL -H 或 OpenAPI 鉴权头后自动回填，支持增删改。')}</label>
+              <div id="onb-oa-headers-host"></div>
             </div>
 
             <div id="onb-oa-preview-slot" class="ops-card ops-card--subtle" style="padding:12px 14px;display:none;flex-direction:column;gap:8px;"></div>
@@ -1452,6 +1818,26 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
           keyPlaceholder: '例如 API_TOKEN',
           valPlaceholder: '变量值',
           emptyText: '暂无环境变量',
+        });
+
+        let onbRemoteTransport = 'streamable-http';
+        let onbParsedServers = [];
+        const oaHdrEditor = mountKvEditor(root.querySelector('#onb-oa-headers-host'), {}, {
+          keyLabel: 'Header 名称',
+          valLabel: 'Header 值',
+          addLabel: '添加请求头',
+          emptyText: '暂无自定义请求头',
+        });
+        const oaTokenInp = root.querySelector('#onb-oa-token');
+
+        const setOnbRemoteTransport = (tr) => {
+          onbRemoteTransport = tr === 'sse' ? 'sse' : 'streamable-http';
+          root.querySelectorAll('[data-onb-tr]').forEach((b) => {
+            b.setAttribute('aria-pressed', b.getAttribute('data-onb-tr') === onbRemoteTransport ? 'true' : 'false');
+          });
+        };
+        root.querySelectorAll('[data-onb-tr]').forEach((btn) => {
+          btn.onclick = () => setOnbRemoteTransport(btn.getAttribute('data-onb-tr') || 'streamable-http');
         });
 
         const oaSvcSel = root.querySelector('#onb-oa-svc-sel');
@@ -1552,27 +1938,56 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
           };
         });
 
+        const applyOnbServerEntry = async (entry) => {
+          if (!entry) return;
+          if (entry.transport === 'stdio') {
+            await switchOnbMode('stdio');
+            const tEl = root.querySelector('#onb-stdio-title');
+            const cEl = root.querySelector('#onb-stdio-cmd');
+            if (tEl && entry.title) tEl.value = entry.title;
+            if (cEl && entry.command) cEl.value = entry.command;
+            stdioArgsEditor.setValues(entry.args || []);
+            stdioEnvEditor.setObject(entry.env || {});
+          } else {
+            await switchOnbMode('remote');
+            setOnbRemoteTransport(entry.transport);
+            const tEl = root.querySelector('#onb-mcp-title');
+            const uEl = root.querySelector('#onb-mcp-url');
+            if (tEl && entry.title) tEl.value = entry.title;
+            if (uEl && entry.url) uEl.value = entry.url;
+            if (Object.keys(entry.headers || {}).length) hdrEditor.setObject(entry.headers);
+          }
+        };
+
+        const onbPicker = root.querySelector('#onb-mcp-json-picker');
+        onbPicker?.addEventListener('change', () => {
+          const picked = onbParsedServers[Number(onbPicker.value || 0)];
+          if (picked) {
+            void applyOnbServerEntry(picked);
+            toast(`已切换至服务「${picked.title || picked.key}」`);
+          }
+        });
+
         const applyMcpJsonText = async (rawText) => {
           try {
             const parsed = parseMcpServersJsonText(rawText);
-            if (parsed.transport === 'stdio') {
-              await switchOnbMode('stdio');
-              const tEl = root.querySelector('#onb-stdio-title');
-              const cEl = root.querySelector('#onb-stdio-cmd');
-              if (tEl && parsed.title) tEl.value = parsed.title;
-              if (cEl && parsed.command) cEl.value = parsed.command;
-              stdioArgsEditor.setValues(parsed.args || []);
-              stdioEnvEditor.setObject(parsed.env || {});
-              toast('已识别为 stdio 本地进程配置并填入参数');
-            } else {
-              await switchOnbMode('remote');
-              const tEl = root.querySelector('#onb-mcp-title');
-              const uEl = root.querySelector('#onb-mcp-url');
-              if (tEl && parsed.title) tEl.value = parsed.title;
-              if (uEl && parsed.url) uEl.value = parsed.url;
-              if (Object.keys(parsed.headers || {}).length) hdrEditor.setObject(parsed.headers);
-              toast('已从 mcpServers JSON 填入参数');
+            onbParsedServers = Array.isArray(parsed.entries) ? parsed.entries : [parsed];
+            if (onbPicker) {
+              if (onbParsedServers.length > 1) {
+                onbPicker.hidden = false;
+                onbPicker.innerHTML = onbParsedServers
+                  .map((s, i) => `<option value="${i}">${esc(s.title || s.key)} (${esc(s.transport)})</option>`)
+                  .join('');
+              } else {
+                onbPicker.hidden = true;
+              }
             }
+            await applyOnbServerEntry(onbParsedServers[0]);
+            toast(
+              onbParsedServers.length > 1
+                ? `已识别 ${onbParsedServers.length} 个服务，可在下拉框切换填入`
+                : '已从 mcpServers JSON 填入参数',
+            );
           } catch (err) {
             toast(err.message || 'JSON 解析失败', 'danger');
           }
@@ -1598,7 +2013,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
           btn.textContent = '探测中…';
           const r = await api('/admin/catalog/test-mcp', {
             method: 'POST',
-            body: { url: urlVal, headers: hdrEditor.getObject() },
+            body: { transport: onbRemoteTransport, url: urlVal, headers: hdrEditor.getObject() },
           });
           btn.disabled = false;
           btn.textContent = '测试连通';
@@ -1635,7 +2050,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
             method: 'POST',
             body: {
               category: 'mcp',
-              transport: 'streamable-http',
+              transport: onbRemoteTransport,
               title,
               description,
               url,
@@ -1706,6 +2121,10 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
           if (oaIdInp && !oaIdInp.disabled && !oaIdInp.value.trim() && d.suggested_id) oaIdInp.value = d.suggested_id;
           if (oaTitleInp && !oaTitleInp.value.trim() && d.title) oaTitleInp.value = d.title;
           if (oaUrlInp && !oaUrlInp.value.trim() && Array.isArray(d.urls) && d.urls.length) oaUrlInp.value = d.urls[0];
+          if (d.auth_token && oaTokenInp) oaTokenInp.value = String(d.auth_token);
+          if (d.headers && typeof d.headers === 'object' && Object.keys(d.headers).length) {
+            oaHdrEditor.setObject({ ...oaHdrEditor.getObject(), ...d.headers });
+          }
           parsedEndpoints = Array.isArray(d.endpoints) ? d.endpoints : [];
           paintOaPreview();
           toast(`已解析 ${parsedEndpoints.length} 个接口端点为 MCP 工具`);
@@ -1724,6 +2143,8 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
             existingSvc && Array.isArray(existingSvc.urls) && existingSvc.urls.length > 1 && existingSvc.urls[0] === baseUrl
               ? existingSvc.urls
               : [baseUrl];
+          const oaHeaders = oaHdrEditor.getObject();
+          const oaToken = String(oaTokenInp?.value || '').trim();
           const btn = ev.currentTarget;
           btn.disabled = true;
           const r = await api('/admin/open-services', {
@@ -1735,6 +2156,8 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
               ...(existingSvc && Array.isArray(existingSvc.instances) && existingSvc.instances.length > 1 && existingSvc.urls?.[0] === baseUrl
                 ? { instances: existingSvc.instances }
                 : {}),
+              ...(Object.keys(oaHeaders).length ? { headers: oaHeaders } : {}),
+              ...(oaToken ? { auth_token: oaToken } : {}),
               endpoints: parsedEndpoints,
               expose_as_plugin: true,
             },
@@ -1754,24 +2177,38 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
 
   const openMcpToolDebugDrawer = async (item) => {
     let toolsList = [];
+    let resourcesList = [];
+    let promptsList = [];
+    let activeTab = 'tools'; // 'tools' | 'resources' | 'prompts' | 'json'
     let activeTool = null;
+    let activeResource = null;
+    let activePrompt = null;
+    const mcpCfg = (item && item.spec && item.spec.mcp) || {};
 
     openDrawer({
-      eyebrow: 'MCP 工具调试台',
-      title: `${item.title} · 工具实测`,
+      eyebrow: 'MCP Inspector · 在线调试台',
+      title: `${item.title} · 实测与导出`,
       size: 'xl',
       html: `
-        <div style="display:grid;grid-template-columns:280px 1fr;gap:14px;min-height:380px;" data-testid="ops-mcp-debug-drawer">
-          <div class="ops-card ops-card--subtle" style="padding:12px;display:flex;flex-direction:column;gap:8px;overflow:auto;">
-            <div style="display:flex;align-items:center;justify-content:space-between;">
-              <span style="font-size:13px;font-weight:600;">可用工具 (tools/list)</span>
-              <span class="q-subtle" id="mcp-dbg-latency">加载中…</span>
+        <div style="display:flex;flex-direction:column;gap:12px;" data-testid="ops-mcp-debug-drawer">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+            <div class="q-seg" role="tablist" id="mcp-dbg-tabs">
+              <button type="button" class="q-seg__item" aria-pressed="true" data-dbg-tab="tools">Tools (<span id="mcp-dbg-cnt-tools">0</span>)</button>
+              <button type="button" class="q-seg__item" aria-pressed="false" data-dbg-tab="resources">Resources (<span id="mcp-dbg-cnt-res">0</span>)</button>
+              <button type="button" class="q-seg__item" aria-pressed="false" data-dbg-tab="prompts">Prompts (<span id="mcp-dbg-cnt-prompts">0</span>)</button>
+              <button type="button" class="q-seg__item" aria-pressed="false" data-dbg-tab="json">mcp.json</button>
             </div>
-            <div id="mcp-dbg-tools-list" style="display:flex;flex-direction:column;gap:6px;"></div>
+            <span class="q-subtle" id="mcp-dbg-latency">正在握手探测…</span>
           </div>
+          <div style="display:grid;grid-template-columns:280px 1fr;gap:14px;min-height:380px;">
+            <div class="ops-card ops-card--subtle" style="padding:12px;display:flex;flex-direction:column;gap:8px;overflow:auto;">
+              <div style="font-size:13px;font-weight:600;" id="mcp-dbg-list-title">可用工具 (tools/list)</div>
+              <div id="mcp-dbg-tools-list" style="display:flex;flex-direction:column;gap:6px;"></div>
+            </div>
 
-          <div class="ops-card" style="padding:14px;display:flex;flex-direction:column;gap:12px;" id="mcp-dbg-workpane">
-            <div class="q-subtle">正在拉取连接器工具与参数 Schema…</div>
+            <div class="ops-card" style="padding:14px;display:flex;flex-direction:column;gap:12px;" id="mcp-dbg-workpane">
+              <div class="q-subtle">正在拉取连接器 Tools / Resources / Prompts 列表…</div>
+            </div>
           </div>
         </div>
       `,
@@ -1779,11 +2216,178 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
       onMount: async (root) => {
         root.querySelector('#mcp-dbg-close').onclick = closeDrawer;
         const listHost = root.querySelector('#mcp-dbg-tools-list');
+        const listTitle = root.querySelector('#mcp-dbg-list-title');
         const workHost = root.querySelector('#mcp-dbg-workpane');
         const latEl = root.querySelector('#mcp-dbg-latency');
 
-        const paintWorkpane = () => {
-          if (!workHost) return;
+        const paintSidebarAndPane = () => {
+          if (!listHost || !workHost) return;
+          root.querySelectorAll('[data-dbg-tab]').forEach((b) => {
+            b.setAttribute('aria-pressed', b.getAttribute('data-dbg-tab') === activeTab ? 'true' : 'false');
+          });
+          if (activeTab === 'json') {
+            if (listTitle) listTitle.textContent = '标准客户端配置';
+            listHost.innerHTML = `<div class="q-subtle">可直接复制粘贴至 Claude Desktop / Cursor / Windsurf / 其他 MCP 客户端使用。</div>`;
+            const jsonText = buildStandardMcpJsonText(item.item || item.title, mcpCfg);
+            workHost.innerHTML = `
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                <span style="font-weight:600;font-size:13.5px;">标准 mcp.json</span>
+                <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="mcp-dbg-copy-json">复制 JSON</button>
+              </div>
+              <pre style="margin:0;padding:12px;border-radius:var(--q-r-sm);background:var(--q-surface-1);border:1px solid var(--q-line);font-size:12px;font-family:var(--q-font-mono);overflow:auto;">${esc(jsonText)}</pre>
+            `;
+            workHost.querySelector('#mcp-dbg-copy-json')?.addEventListener('click', () => {
+              void copyText(jsonText, '已复制标准 mcp.json');
+            });
+            return;
+          }
+
+          if (activeTab === 'resources') {
+            if (listTitle) listTitle.textContent = '可用资源 (resources/list)';
+            listHost.innerHTML = resourcesList.length
+              ? resourcesList
+                  .map(
+                    (resItem, idx) => `
+                  <button type="button" class="q-btn ${activeResource === resItem ? 'q-btn--primary' : 'q-btn--ghost'} q-btn--sm" style="justify-content:flex-start;text-align:left;" data-pick-mcp-res="${idx}">
+                    <code style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(resItem.name || resItem.uri)}</code>
+                  </button>
+                `,
+                  )
+                  .join('')
+              : '<div class="q-subtle">当前服务未暴露资源</div>';
+            listHost.querySelectorAll('[data-pick-mcp-res]').forEach((b) => {
+              b.onclick = () => {
+                activeResource = resourcesList[Number(b.getAttribute('data-pick-mcp-res'))] || null;
+                paintSidebarAndPane();
+              };
+            });
+            if (!activeResource) {
+              workHost.innerHTML = '<div class="q-subtle" style="padding:20px;text-align:center;">暂无可选资源。</div>';
+              return;
+            }
+            workHost.innerHTML = `
+              <div style="display:flex;flex-direction:column;gap:12px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                  <div>
+                    <div style="font-weight:600;font-size:14px;"><code>${esc(activeResource.uri)}</code></div>
+                    <div class="q-subtle" style="font-size:12.5px;">${esc(activeResource.description || activeResource.mimeType || 'MCP Resource')}</div>
+                  </div>
+                  <button type="button" class="q-btn q-btn--primary q-btn--sm" id="mcp-dbg-read-res-btn">读取资源 (resources/read)</button>
+                </div>
+                <div id="mcp-dbg-res-output"></div>
+              </div>
+            `;
+            workHost.querySelector('#mcp-dbg-read-res-btn')?.addEventListener('click', async (ev) => {
+              const btn = ev.currentTarget;
+              const out = workHost.querySelector('#mcp-dbg-res-output');
+              btn.disabled = true;
+              btn.textContent = '读取中…';
+              const rr = await api('/admin/catalog/test-mcp', {
+                method: 'POST',
+                body: { item: item.item, read_resource: { uri: activeResource.uri } },
+              });
+              btn.disabled = false;
+              btn.textContent = '读取资源 (resources/read)';
+              if (!out) return;
+              const payload = rr.data?.resource_result || rr.data || {};
+              out.innerHTML = `<pre style="margin:0;max-height:280px;overflow:auto;padding:10px;border-radius:var(--q-r-sm);background:var(--q-surface-0);border:1px solid var(--q-line);font-size:12px;font-family:var(--q-font-mono);white-space:pre-wrap;">${esc(JSON.stringify(payload, null, 2))}</pre>`;
+            });
+            return;
+          }
+
+          if (activeTab === 'prompts') {
+            if (listTitle) listTitle.textContent = '可用提示词模板 (prompts/list)';
+            listHost.innerHTML = promptsList.length
+              ? promptsList
+                  .map(
+                    (prItem, idx) => `
+                  <button type="button" class="q-btn ${activePrompt === prItem ? 'q-btn--primary' : 'q-btn--ghost'} q-btn--sm" style="justify-content:flex-start;text-align:left;" data-pick-mcp-prompt="${idx}">
+                    <code style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(prItem.name)}</code>
+                  </button>
+                `,
+                  )
+                  .join('')
+              : '<div class="q-subtle">当前服务未暴露提示词模板</div>';
+            listHost.querySelectorAll('[data-pick-mcp-prompt]').forEach((b) => {
+              b.onclick = () => {
+                activePrompt = promptsList[Number(b.getAttribute('data-pick-mcp-prompt'))] || null;
+                paintSidebarAndPane();
+              };
+            });
+            if (!activePrompt) {
+              workHost.innerHTML = '<div class="q-subtle" style="padding:20px;text-align:center;">暂无可选提示词模板。</div>';
+              return;
+            }
+            const pArgs = Array.isArray(activePrompt.arguments) ? activePrompt.arguments : [];
+            workHost.innerHTML = `
+              <div style="display:flex;flex-direction:column;gap:12px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                  <div>
+                    <div style="font-weight:600;font-size:14px;"><code>${esc(activePrompt.name)}</code></div>
+                    <div class="q-subtle" style="font-size:12.5px;">${esc(activePrompt.description || 'MCP Prompt 模板')}</div>
+                  </div>
+                  <button type="button" class="q-btn q-btn--primary q-btn--sm" id="mcp-dbg-get-prompt-btn">预览模板 (prompts/get)</button>
+                </div>
+                ${
+                  pArgs.length
+                    ? `<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;">
+                        ${pArgs
+                          .map(
+                            (a) => `
+                          <div class="q-field">
+                            <label class="q-field__label"><code>${esc(a.name)}</code>${a.required ? ' *' : ''}</label>
+                            <input class="q-input q-input--sm" data-mcp-parg="${esc(a.name)}" placeholder="${esc(a.description || a.name)}" />
+                          </div>
+                        `,
+                          )
+                          .join('')}
+                      </div>`
+                    : ''
+                }
+                <div id="mcp-dbg-prompt-output"></div>
+              </div>
+            `;
+            workHost.querySelector('#mcp-dbg-get-prompt-btn')?.addEventListener('click', async (ev) => {
+              const btn = ev.currentTarget;
+              const out = workHost.querySelector('#mcp-dbg-prompt-output');
+              const argsMap = {};
+              workHost.querySelectorAll('[data-mcp-parg]').forEach((inp) => {
+                if (inp.value) argsMap[inp.getAttribute('data-mcp-parg')] = inp.value;
+              });
+              btn.disabled = true;
+              btn.textContent = '获取中…';
+              const pr = await api('/admin/catalog/test-mcp', {
+                method: 'POST',
+                body: { item: item.item, get_prompt: { name: activePrompt.name, arguments: argsMap } },
+              });
+              btn.disabled = false;
+              btn.textContent = '预览模板 (prompts/get)';
+              if (!out) return;
+              const payload = pr.data?.prompt_result || pr.data || {};
+              out.innerHTML = `<pre style="margin:0;max-height:280px;overflow:auto;padding:10px;border-radius:var(--q-r-sm);background:var(--q-surface-0);border:1px solid var(--q-line);font-size:12px;font-family:var(--q-font-mono);white-space:pre-wrap;">${esc(JSON.stringify(payload, null, 2))}</pre>`;
+            });
+            return;
+          }
+
+          // Tools tab
+          if (listTitle) listTitle.textContent = '可用工具 (tools/list)';
+          listHost.innerHTML = toolsList.length
+            ? toolsList
+                .map(
+                  (t, idx) => `
+              <button type="button" class="q-btn ${activeTool === t ? 'q-btn--primary' : 'q-btn--ghost'} q-btn--sm" style="justify-content:flex-start;text-align:left;" data-pick-mcp-tool="${idx}">
+                <code style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(t.name)}</code>
+              </button>
+            `,
+                )
+                .join('')
+            : '<div class="q-subtle">暂无暴露工具</div>';
+          listHost.querySelectorAll('[data-pick-mcp-tool]').forEach((b) => {
+            b.onclick = () => {
+              activeTool = toolsList[Number(b.getAttribute('data-pick-mcp-tool'))] || null;
+              paintSidebarAndPane();
+            };
+          });
           if (!activeTool) {
             workHost.innerHTML = '<div class="q-subtle" style="padding:20px;text-align:center;">请先从左侧选择 1 个工具，或在确认目标服务暴露 tools/list 后重试。</div>';
             return;
@@ -1898,39 +2502,58 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
           });
         };
 
-        const r = await api('/admin/catalog/test-mcp', { method: 'POST', body: { item: item.item } });
-        if (latEl) latEl.textContent = r.ok ? `${Number(r.data?.ms ?? 0)} ms` : '失败';
-        if (!r.ok) {
-          if (listHost) listHost.innerHTML = '';
-          if (workHost) workHost.innerHTML = `<div class="q-notice" data-tone="danger"><div>${esc(r.error || '探测工具失败')}</div></div>`;
-          return;
+        root.querySelectorAll('[data-dbg-tab]').forEach((b) => {
+          b.onclick = () => {
+            activeTab = b.getAttribute('data-dbg-tab') || 'tools';
+            paintSidebarAndPane();
+          };
+        });
+
+        const isStdioMcp =
+          String(mcpCfg.transport || '').trim().toLowerCase() === 'stdio' ||
+          (!mcpCfg.url && Boolean(mcpCfg.command));
+
+        const runProbe = async () => {
+          if (latEl) latEl.textContent = '正在握手探测…';
+          const r = await api('/admin/catalog/test-mcp', { method: 'POST', body: { item: item.item } });
+          if (latEl) latEl.textContent = r.ok ? `握手成功 · ${Number(r.data?.ms ?? 0)} ms` : '探测失败';
+          if (!r.ok) {
+            if (listHost) listHost.innerHTML = '';
+            if (workHost) workHost.innerHTML = `<div class="q-notice" data-tone="danger"><div>${esc(r.error || '探测工具失败')}</div></div>`;
+            return;
+          }
+          toolsList = Array.isArray(r.data?.tools) ? r.data.tools : [];
+          resourcesList = Array.isArray(r.data?.resources) ? r.data.resources : [];
+          promptsList = Array.isArray(r.data?.prompts) ? r.data.prompts : [];
+          activeTool = toolsList[0] || null;
+          activeResource = resourcesList[0] || null;
+          activePrompt = promptsList[0] || null;
+          const cTools = root.querySelector('#mcp-dbg-cnt-tools');
+          const cRes = root.querySelector('#mcp-dbg-cnt-res');
+          const cPr = root.querySelector('#mcp-dbg-cnt-prompts');
+          if (cTools) cTools.textContent = String(toolsList.length);
+          if (cRes) cRes.textContent = String(resourcesList.length);
+          if (cPr) cPr.textContent = String(promptsList.length);
+          if (activeTab === 'json' && toolsList.length > 0) activeTab = 'tools';
+          paintSidebarAndPane();
+        };
+
+        if (isStdioMcp) {
+          activeTab = 'json';
+          paintSidebarAndPane();
+          if (latEl) {
+            latEl.innerHTML = `
+              <span class="q-subtle" style="margin-right:8px;">容器内 stdio 进程</span>
+              <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="mcp-dbg-manual-probe">在控制面试探</button>
+            `;
+            latEl.querySelector('#mcp-dbg-manual-probe')?.addEventListener('click', () => void runProbe());
+          }
+          if (listHost) {
+            listHost.innerHTML = `<div class="q-notice"><div>本地 stdio 连接器在员工独立工作台容器内运行，控制面默认不含实例镜像业务依赖；可在此查阅标准 <code>mcp.json</code>，或前往工作台「工具箱 → MCP 连接器」执行实测。</div></div>`;
+          }
+        } else {
+          await runProbe();
         }
-        toolsList = Array.isArray(r.data?.tools) ? r.data.tools : [];
-        activeTool = toolsList[0] || null;
-        if (listHost) {
-          listHost.innerHTML = toolsList.length
-            ? toolsList
-                .map(
-                  (t, idx) => `
-              <button type="button" class="q-btn ${idx === 0 ? 'q-btn--primary' : 'q-btn--ghost'} q-btn--sm" style="justify-content:flex-start;text-align:left;" data-pick-mcp-tool="${idx}">
-                <code style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(t.name)}</code>
-              </button>
-            `,
-                )
-                .join('')
-            : '<div class="q-subtle">暂无暴露工具</div>';
-          listHost.querySelectorAll('[data-pick-mcp-tool]').forEach((b) => {
-            b.onclick = () => {
-              const i = Number(b.getAttribute('data-pick-mcp-tool'));
-              activeTool = toolsList[i] || null;
-              listHost.querySelectorAll('[data-pick-mcp-tool]').forEach((x, xi) => {
-                x.className = `q-btn ${xi === i ? 'q-btn--primary' : 'q-btn--ghost'} q-btn--sm`;
-              });
-              paintWorkpane();
-            };
-          });
-        }
-        paintWorkpane();
       },
     });
   };
@@ -1942,7 +2565,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
       html: `
         <div style="display:flex;flex-direction:column;gap:14px;">
           <div class="q-subtle" style="line-height:1.6;">
-            支持上传标准 DSH 业务应用与插件包（<code>.tgz</code>，含随包数字员工）或标准技能包（<code>.zip / .md</code>），在写入制品源前自动完成契约结构、离线依赖闭包、零公网地址、槽位子路径防撞车、青衡设计门禁、前端沙箱加载与后端健康探针 7 项合规体检。
+            支持上传标准 DSH 业务应用与插件包（<code>.tgz</code>，含随包数字员工）或标准技能包（<code>.zip / .md</code>），在写入制品源前自动完成契约结构、离线依赖闭包、零公网地址、槽位子路径防撞车、青衡设计门禁、前端沙箱加载、后端健康探针与容器形态及回收站合规 8 项预检。
           </div>
           <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:12px 14px;border-radius:var(--q-r-md);background:var(--q-surface-1);border:1px solid var(--q-line);">
             <span style="font-size:13px;font-weight:500;color:var(--q-text-1);">选择本地待检包文件（上限 50 MB）</span>
@@ -1952,7 +2575,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
             </label>
           </div>
           <div id="ops-preflight-result-slot">
-            <div class="q-subtle" style="padding:18px;text-align:center;">上传文件后在此展示 7 项结构化诊断报告</div>
+            <div class="q-subtle" style="padding:18px;text-align:center;">上传文件后在此展示 8 项结构化诊断报告</div>
           </div>
           <div style="display:flex;justify-content:flex-end;">
             <button type="button" class="q-btn q-btn--secondary q-btn--md" id="ops-preflight-close">关闭</button>
@@ -1969,7 +2592,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
           inp.value = '';
           if (!f) return;
           inp.disabled = true;
-          txt.textContent = '正在执行 7 项体检…';
+          txt.textContent = '正在执行 8 项体检…';
           slot.innerHTML = `<div class="q-notice"><div>正在内存沙箱中检验 <b>${esc(f.name)}</b>…</div></div>`;
           const fd = new FormData();
           fd.append('file', f);
@@ -2222,6 +2845,9 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
             item.item === 'preset-standard' ||
               (item.spec && (item.spec.systemAgent || (item.spec.preset && item.spec.preset.systemAgent))),
           );
+          const isNativePreset = Boolean(
+            item.category === 'preset' && (item.source === 'app_bundle' || (item.spec && item.spec.nativePreset)),
+          );
           if (isSystemItem) visMode = 'public';
 
           inner.innerHTML = `
@@ -2275,9 +2901,9 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
               ${
                 item.category === 'preset'
                   ? `
-                <label style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding-top:8px;border-top:1px solid var(--q-line);cursor:pointer;">
-                  <span style="font-size:13.5px;font-weight:500;">开启多工具并行加速${helpTip('允许该数字员工在沙箱内单轮并行调用多步工具。')}</span>
-                  <input type="checkbox" id="acl-ptc" ${ptcEnabled ? 'checked' : ''} />
+                <label style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding-top:8px;border-top:1px solid var(--q-line);cursor:${isNativePreset ? 'default' : 'pointer'};">
+                  <span style="font-size:13.5px;font-weight:500;">开启多工具并行加速${helpTip(isNativePreset ? '随业务应用 .tgz 声明的原生数字员工，其运行期编排配置由原包锁定，不可在管理台覆写。' : '允许该数字员工在沙箱内单轮并行调用多步工具。')}</span>
+                  <input type="checkbox" id="acl-ptc" ${ptcEnabled ? 'checked' : ''} ${isNativePreset ? 'disabled' : ''} />
                 </label>
               `
                   : ''
@@ -2336,6 +2962,9 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
             .filter(Boolean);
           const saveBtn = ev.currentTarget;
           saveBtn.disabled = true;
+          const isNativePresetOnSave = Boolean(
+            item.category === 'preset' && (item.source === 'app_bundle' || (item.spec && item.spec.nativePreset)),
+          );
           const r = await api(`/admin/catalog/${encodeCatalogItemPath(item.item)}`, {
             method: 'PATCH',
             body: {
@@ -2344,7 +2973,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
               default_enabled: defEnabled,
               owner_dept: ownerDept.trim(),
               owner_contact: ownerContact.trim(),
-              ptc_enabled: ptcEnabled,
+              ...(isNativePresetOnSave ? {} : { ptc_enabled: ptcEnabled }),
               required_services: Array.from(selectedReqServices),
             },
           });
@@ -2538,12 +3167,17 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
     const files = Array.isArray(spec.files) ? spec.files : [];
     const headersObj = spec.headers && typeof spec.headers === 'object' ? spec.headers : {};
     const headerEntries = Object.entries(headersObj);
+    const envObj = spec.env && typeof spec.env === 'object' ? spec.env : {};
+    const envEntries = Object.entries(envObj);
+    const isBundle = cat === 'app' || cat === 'plugin';
+    const preflightSummary = Array.isArray(spec.preflight_summary) ? spec.preflight_summary : [];
+    const nativePresets = Array.isArray(spec.native_presets) ? spec.native_presets : [];
     const detailContent =
       cat === 'preset'
         ? spec.systemPrompt || spec.prompt || '（未填写职责说明）'
         : cat === 'skill'
           ? spec.skill_md || '（未填写技能规范正文）'
-          : spec.url || '（未配置连接地址）';
+          : spec.url || spec.base_url || spec.command || '（未配置连接参数）';
 
     openDrawer({
       eyebrow: isPublishReq ? '能力上架审批详情' : '员工工坊自建能力巡检详情',
@@ -2560,24 +3194,70 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
             <div class="q-muted">${esc(entry.description || entry.note || '无补充说明')}</div>
           </div>
           ${
-            cat === 'mcp'
+            isBundle
               ? `
+            <div class="ops-card ops-card--subtle" style="padding:12px 14px;gap:8px;">
+              <div style="display:flex;flex-wrap:wrap;gap:6px;">
+                ${spec.package_name ? `<span class="q-tag"><code>${esc(spec.package_name)}</code></span>` : ''}
+                ${spec.version ? `<span class="q-tag">v${esc(spec.version)}</span>` : ''}
+                <span class="q-tag" data-tone="${spec.has_service ? 'warn' : 'brand'}">${spec.has_service ? '含独立后端容器 (service/)' : '纯实例标准 .tgz 包'}</span>
+                ${spec.has_host_service ? `<span class="q-tag">含宿主模块</span>` : ''}
+              </div>
+              ${
+                nativePresets.length
+                  ? `<div class="q-subtle">随包数字员工：${nativePresets.map((np) => esc(np.title || np.name || np.id)).join('、')}</div>`
+                  : ''
+              }
+            </div>
+            ${
+              preflightSummary.length
+                ? `
+              <div class="q-field">
+                <label class="q-field__label">上传时 8 项离线预检诊断</label>
+                <div class="ops-card ops-card--subtle" style="padding:10px 12px;gap:6px;">
+                  ${preflightSummary
+                    .map(
+                      (c) => `
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12.5px;">
+                      <span>${esc(c.title || c.id)}</span>
+                      <span class="q-tag" data-tone="${c.status === 'pass' ? 'ok' : c.status === 'warn' ? 'warn' : 'danger'}">${c.status === 'pass' ? '通过' : c.status === 'warn' ? '提示' : '未通过'}</span>
+                    </div>
+                  `,
+                    )
+                    .join('')}
+                </div>
+              </div>
+            `
+                : ''
+            }
+          `
+              : cat === 'mcp'
+                ? `
             <div class="q-field">
-              <label class="q-field__label">远程连接地址</label>
-              <div class="ops-card ops-card--subtle" style="padding:10px 12px;"><code>${esc(spec.url || '')}</code></div>
+              <label class="q-field__label">连接协议与目标</label>
+              <div class="ops-card ops-card--subtle" style="padding:10px 12px;gap:6px;">
+                <div><span class="q-tag">${esc(spec.mode === 'http_compile' ? 'HTTP 转 MCP' : spec.transport || 'streamable-http')}</span></div>
+                ${
+                  spec.transport === 'stdio'
+                    ? `<div><code>${esc([spec.command || '', ...(Array.isArray(spec.args) ? spec.args : [])].join(' ').trim())}</code></div>`
+                    : `<div><code>${esc(spec.mode === 'http_compile' ? spec.base_url || spec.url || '' : spec.url || '')}</code></div>`
+                }
+              </div>
             </div>
             <div class="q-field">
-              <label class="q-field__label">鉴权请求头（单向掩码保护，不回显明文密钥）</label>
+              <label class="q-field__label">${spec.transport === 'stdio' ? '环境变量（单向掩码保护）' : '鉴权请求头（单向掩码保护，不回显明文密钥）'}</label>
               <div class="ops-card ops-card--subtle" style="padding:10px 12px;">
                 ${
-                  headerEntries.length
-                    ? headerEntries.map(([hk, hv]) => `<div><code>${esc(hk)}: ${esc(hv)}</code></div>`).join('')
-                    : '<span class="q-subtle">未配置额外鉴权请求头</span>'
+                  (spec.transport === 'stdio' ? envEntries : headerEntries).length
+                    ? (spec.transport === 'stdio' ? envEntries : headerEntries)
+                        .map(([hk, hv]) => `<div><code>${esc(hk)}: ${esc(hv)}</code></div>`)
+                        .join('')
+                    : `<span class="q-subtle">未配置额外${spec.transport === 'stdio' ? '环境变量' : '鉴权请求头'}</span>`
                 }
               </div>
             </div>
           `
-              : `
+                : `
             <div class="q-field">
               <label class="q-field__label">${cat === 'preset' ? '岗位职责指令全文' : 'SKILL.md 技能规范全文'}</label>
               <pre style="margin:0;padding:14px;border:1px solid var(--q-line);border-radius:var(--q-r-md);background:var(--q-surface-1);color:var(--q-text-1);font:12.5px/1.6 var(--q-font-mono);max-height:46vh;overflow:auto;white-space:pre-wrap;word-break:break-word;">${esc(detailContent)}</pre>
@@ -2639,10 +3319,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                 const managedBadgeText = rtOk ? '全栈一体包 · 后端运行正常' : `全栈一体包 · 容器异常 (${rt.status || '未运行'})`;
                 const canVisualEdit =
                   it.category === 'preset' || it.category === 'skill' || it.category === 'mcp';
-                const canDebugMcp = Boolean(
-                  it.category === 'mcp' &&
-                    ((sp.mcp && sp.mcp.transport !== 'stdio') || String(it.item || '').startsWith('open-svc-')),
-                );
+                const canDebugMcp = Boolean(it.category === 'mcp');
                 const isSystemAssistant = Boolean(
                   it.category === 'preset' && (it.item === 'preset-standard' || pr.presetId === 'standard' || pr.systemAgent),
                 );
@@ -3657,7 +4334,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
     if (subTab === 'apps') return '暂未导入独立业务应用包（点击右上角「导入标准包 (.tgz)」即可一键自动识别部署并配置人员权限）';
     if (subTab === 'presets') return '暂无数字员工';
     if (subTab === 'skills') return '暂无技能（点击右上角「+ 导入技能 (.zip / .md)」或「+ 在线编写技能」）';
-    if (subTab === 'mcps') return '暂无工具连接器（点击右上角「+ 新建连接器」或从「服务与模型」转 MCP）';
+    if (subTab === 'mcps') return '暂无 MCP 连接器（点击右上角「+ 新建连接器」或从「服务与模型」转 MCP）';
     return '暂无工作台插件';
   };
 
@@ -3696,7 +4373,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
           <span class="q-count">${skillItems.length}</span>
         </button>
         <button type="button" class="q-tab" role="tab" aria-selected="${subTab === 'mcps'}" data-ctab="mcps" data-cat-tab="mcps">
-          <span>工具连接器 (MCP)</span>
+          <span>MCP 连接器</span>
           <span class="q-count">${mcpItems.length}</span>
         </button>
         <button type="button" class="q-tab" role="tab" aria-selected="${subTab === 'plugins'}" data-ctab="plugins" data-cat-tab="plugins">
@@ -3732,9 +4409,9 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                 : subTab === 'presets'
                   ? `<span class="q-section-title">数字员工名录 (${presetItems.length})</span>${helpTip('统一管理「通用助手」及平台组装/应用随包自带的数字员工，支持在线配置角色指令、技能、依赖引擎与展陈媒体。')}`
                   : subTab === 'skills'
-                    ? `<span class="q-section-title">办公技能库 (${skillItems.length})</span>${helpTip('遵循 agentskills.io 规范，兼容纯规范 SKILL.md 与含 scripts/references/assets 的标准 .zip 技能包，支持一键导出 .zip。')}`
+                    ? `<span class="q-section-title">技能库 (${skillItems.length})</span>${helpTip('遵循 agentskills.io 规范，兼容纯规范 SKILL.md 与含 scripts/references/assets 的标准 .zip 技能包，支持一键导出 .zip。')}`
                     : subTab === 'mcps'
-                      ? `<span class="q-section-title">工具连接器 (MCP) (${mcpItems.length})</span>${helpTip('支持标准远程 Streamable-HTTP/SSE、本地进程 stdio (command/args/env) 与 OpenAPI/HTTP 转 MCP 工具服务。')}`
+                      ? `<span class="q-section-title">MCP 连接器 (${mcpItems.length})</span>${helpTip('遵循 MCP 2025-03-26 规范，支持 Streamable HTTP、SSE、本地 stdio 与 OpenAPI/HTTP 转 MCP 工具服务。')}`
                       : `<span class="q-section-title">工作台插件 (${pluginItems.length})</span>${helpTip('控制工作台标准 .tgz 插件的启用范围、旁路展陈媒体及人员授权；除平台核心文档引擎外均可按需下架。')}`
             }
           </div>
@@ -3785,10 +4462,20 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                               r.target_scope === 'public' || r.target_scope === 'company'
                                 ? '全员公开'
                                 : '指定人员可用';
+                            const payloadObj = r.payload && typeof r.payload === 'object' ? r.payload : {};
+                            const isBundleReq = r.category === 'app' || r.category === 'plugin';
+                            const bundleMeta = isBundleReq
+                              ? [
+                                  payloadObj.package_name ? `${payloadObj.package_name}${payloadObj.version ? `@v${payloadObj.version}` : ''}` : '',
+                                  payloadObj.has_service ? '含独立后端' : '纯实例包',
+                                ]
+                                  .filter(Boolean)
+                                  .join(' · ')
+                              : '';
                             return `
                         <tr class="q-row">
                           <td style="min-width:180px;">
-                            <div style="font-weight:500;">${esc(r.title)}</div>
+                            <div style="font-weight:500;">${esc(r.title)}${bundleMeta ? ` <span class="q-tag">${esc(bundleMeta)}</span>` : ''}</div>
                             <div class="q-subtle">${esc(r.note || r.description || '—')}</div>
                           </td>
                           <td class="q-nowrap"><span class="q-tag">${esc(catLabel(r.category))}</span></td>
@@ -3855,10 +4542,15 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                       ? wsItems
                           .map((w) => {
                             const banned = w.status === 'banned';
+                            const wsSp = w.spec && typeof w.spec === 'object' ? w.spec : {};
                             const summary =
-                              w.category === 'mcp' && w.spec && w.spec.url
-                                ? w.spec.url
-                                : w.description || '个人工作空间自用';
+                              w.category === 'app' || w.category === 'plugin'
+                                ? `${wsSp.package_name || w.slug}${wsSp.version ? ` v${wsSp.version}` : ''} · ${wsSp.has_service ? '含独立后端（需审批上架）' : '纯实例私有包'}`
+                                : w.category === 'mcp' && wsSp.transport === 'stdio'
+                                  ? `stdio: ${[wsSp.command || '', ...(Array.isArray(wsSp.args) ? wsSp.args : [])].join(' ').trim()}`
+                                  : w.category === 'mcp' && (wsSp.url || wsSp.base_url)
+                                    ? wsSp.url || wsSp.base_url
+                                    : w.description || '个人工作空间自用';
                             return `
                         <tr class="q-row">
                           <td style="font-weight:500;min-width:160px;">${esc(w.title)}</td>

@@ -4,7 +4,7 @@
 - /api/instance/restart：浏览器会话先停后拉本人实例并返回 spawn_url，
   未登录一律 401；审计记 instance_stop / self-restart
 - 工具箱整页（dsh-web-market 顶替 ui-plugin-manager）：标题固定
-  「工具箱」、单层五类用建合一页签（业务应用 / 数字员工 / 办公技能 / 服务连接器 / 工作台插件）与右上角「开发者中心」、无「添加插件」
+  「工具箱」、单层五类用建合一页签（业务应用 / 数字员工 / 技能 / MCP 连接器 / 工作台插件）与右上角「开发者中心」、无「添加插件」
 - 技能卡片热启停闭环（catalog-card-* / catalog-switch-*）：未启用 → 开启 → 已开启 → 关闭
 """
 import uuid
@@ -90,7 +90,7 @@ def test_toolbox_full_page(stack):
             page.locator("[data-testid='sidebar-toolbox-more-btn']").click()
             page.wait_for_selector(
                 "[data-testid='toolbox-page-title']", timeout=30_000)
-            # 标题固定「工具箱」，采用单层五类用建合一页签 + 右上角「开发者中心」，切换至「办公技能」
+            # 标题固定「工具箱」，采用单层五类用建合一页签 + 右上角「开发者中心」，切换至「技能」
             title = page.locator("[data-testid='toolbox-page-title']")
             assert title.inner_text().strip() == "工具箱"
             assert page.locator("[data-testid='tab-app']").is_visible()

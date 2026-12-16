@@ -62,7 +62,7 @@ export const COMPOSER_QUICK_TOOLS = [
   },
 ];
 
-export function cleanToolTitle(m, fallback = '服务连接器') {
+export function cleanToolTitle(m, fallback = 'MCP 连接器') {
   if (!m) return fallback;
   if (m.id === 'browser') return '网页操作';
   if (m.id === 'platform') return '个人资料库检索';
@@ -819,7 +819,7 @@ function EquipmentBarInner({
             aria-haspopup="menu"
             aria-expanded={moreOpen ? 'true' : 'false'}
             data-testid="composer-more-btn"
-            title="为当前会话按需勾选办公技能与服务连接器"
+            title="为当前会话按需勾选技能与 MCP 连接器"
             onClick={openMoreMenu}
           >
             <Icon name="layers" size={13} />
@@ -946,7 +946,7 @@ function EquipmentBarInner({
               <div className="q-equip-menu__inner">
                 {selectableSkills.length > 0 ? (
                   <div className="q-equip-menu__sec">
-                    <div className="q-equip-menu__hd">办公技能</div>
+                    <div className="q-equip-menu__hd">技能</div>
                     {selectableSkills.map((s) => {
                       const checked = equip.skills.includes(s.id);
                       return (
@@ -970,7 +970,7 @@ function EquipmentBarInner({
 
                 {nonBrowserTools.length > 0 ? (
                   <div className="q-equip-menu__sec">
-                    <div className="q-equip-menu__hd">服务连接器</div>
+                    <div className="q-equip-menu__hd">MCP 连接器</div>
                     {nonBrowserTools.map((m) => {
                       const checked = equip.mcps.includes(m.id);
                       return (

@@ -334,7 +334,7 @@ assert.ok(audSlotKeys.some((k) => audAppKeys.has(k)), "audit-desktop must match 
     toolbox_src = (REPO / "deploy/instance/plugins/dsh-web-market/src/toolbox/ToolboxPage.jsx").read_text("utf-8")
     equip_src = (REPO / "deploy/instance/plugins/dsh-web-market/src/composer/EquipmentBar.jsx").read_text("utf-8")
     admin_patch_src = (REPO / "deploy/instance/admin-patch.mjs").read_text("utf-8")
-    for label in ("业务应用", "数字员工", "办公技能", "服务连接器", "工作台插件", "开发者中心"):
+    for label in ("业务应用", "数字员工", "技能", "MCP 连接器", "工作台插件", "开发者中心"):
         assert label in toolbox_src
     assert "重点推广" not in toolbox_src and "重点推荐" not in toolbox_src
     assert 'data-testid="composer-voice-btn"' not in equip_src

@@ -2,15 +2,20 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as SlotsModule from '@deepseek-ai/dsh-client-ui-slots';
 import {
   Button,
+  Combobox,
+  Field,
   HelpTip,
   Icon,
   InlineNotice,
+  Input,
+  Modal,
   QinghengRoot,
   SearchInput,
   Segmented,
   StatusDot,
   Tabs,
   Tag,
+  Textarea,
   activatePanelById,
   consumePendingToolboxNav,
   deriveShortSlotKeys,
@@ -41,7 +46,7 @@ const DRAFT_KEY_PREFIX = 'dsh.ws.draft.';
 const STARTER_KIT_HREF = `${PBASE}/api/public/extension-starter-kit.zip`;
 
 const VALID_CAT_TABS = new Set(['app', 'preset', 'skill', 'mcp', 'plugin']);
-const DIY_CATEGORIES = new Set(['preset', 'skill', 'mcp']);
+const EDITOR_DRAFT_CATEGORIES = new Set(['preset', 'skill', 'mcp']);
 
 const FOUNDATION_SKILL_IDS = new Set(['skill-platform-help', 'skill-multimodal-studio']);
 const FOUNDATION_PLUGIN_IDS = new Set(
@@ -51,23 +56,32 @@ const FOUNDATION_PLUGIN_IDS = new Set(
 );
 
 const WORKSHOP_CAT_LABELS = {
+  app: '业务应用',
   preset: '数字员工',
-  skill: '办公技能',
-  mcp: '服务连接器',
+  skill: '技能',
+  mcp: 'MCP 连接器',
+  plugin: '工作台插件',
 };
 
 const CREATE_ACTION_META = {
-  preset: { label: '新建数字员工', testId: 'workshop-create-preset-btn' },
-  skill: { label: '新建技能', testId: 'workshop-create-skill-btn' },
-  mcp: { label: '接入连接器', testId: 'workshop-create-mcp-btn' },
+  app: { label: '上传业务应用 (.tgz)', testId: 'workshop-upload-app-btn', kind: 'bundle', icon: 'upload' },
+  preset: { label: '新建数字员工', testId: 'workshop-create-preset-btn', kind: 'editor', icon: 'plus' },
+  skill: { label: '新建技能', testId: 'workshop-create-skill-btn', kind: 'editor', icon: 'plus' },
+  mcp: { label: '接入 MCP', testId: 'workshop-create-mcp-btn', kind: 'editor', icon: 'plus' },
+  plugin: { label: '上传工作台插件 (.tgz)', testId: 'workshop-upload-plugin-btn', kind: 'bundle', icon: 'upload' },
 };
 
+const PUBLISH_SCOPE_OPTIONS = [
+  { value: 'public', label: '全员公开（所有员工可见）' },
+  { value: 'assigned', label: '指定人员可用（由管理员定向授权）' },
+];
+
 const CATEGORY_HELP_TEXT = {
-  app: '展示平台管理员已为您授权挂载的独立业务应用，可查阅演示视频、操作手册与随包数字员工，并点击「打开」直达对应工作台。',
+  app: '展示已获授权挂载的独立业务应用，也可点击右上角上传个人标准 .tgz 业务应用包在本人工作台试用或申报共享。',
   preset: '管理平台提供的全能与专项数字员工，也可点击右上角「新建数字员工」零代码组装个人专属助手并申报共享给同事。',
-  skill: '按需启停确定性办公技能，或点击右上角「新建技能」上传/AI 生成标准 SKILL.md 技能包；平台默认基础技能收纳在底部折叠区。',
-  mcp: '管理本地引擎与远程 MCP 服务连接器，也可点击右上角「接入连接器」通过 URL 或 cURL / OpenAPI 一键接入业务接口。',
-  plugin: '管理工作台纯离线功能扩展插件（切换后点击提示条重启工作台生效）；平台默认基础组件收纳在底部折叠区，核心底座常驻开启。',
+  skill: '按需启停确定性技能，或点击右上角「新建技能」按 agentskills.io 规范编写或导入导出标准技能包；平台默认基础技能收纳在底部折叠区。',
+  mcp: '管理平台预置与个人自配的 MCP 连接器（支持 Streamable HTTP / SSE / stdio 与 HTTP 转 MCP），也可点击右上角一键接入并在线联调。',
+  plugin: '管理工作台纯离线功能扩展插件，也可点击右上角上传个人 .tgz 插件在本人隔离容器私有安装试用或申报共享（切换或安装后重启工作台生效）。',
 };
 
 const PREFLIGHT_CHECKS_SPEC = [
@@ -126,7 +140,7 @@ function scanWorkshopLocalDrafts() {
       if (dotIdx <= 0) continue;
       const category = rest.slice(0, dotIdx);
       const targetId = rest.slice(dotIdx + 1);
-      if (!WORKSHOP_CAT_LABELS[category] || !targetId) continue;
+      if (!EDITOR_DRAFT_CATEGORIES.has(category) || !targetId) continue;
       const raw = window.localStorage.getItem(key);
       if (!raw) continue;
       let parsed = null;
@@ -240,6 +254,48 @@ function ToolboxPageInner({ layout, slots }) {
   const [togglingSet, setTogglingSet] = useState(() => new Set());
   const [pluginPendingRestart, setPluginPendingRestart] = useState(false);
   const [restartingInstance, setRestartingInstance] = useState(false);
+
+  // 个人 .tgz 业务应用 / 工作台插件上传、详情查阅与直接上架审批状态
+  const [bundleModalCat, setBundleModalCat] = useState(null); // null | 'app' | 'plugin'
+  const [bundleFile, setBundleFile] = useState(null);
+  const [bundleTitle, setBundleTitle] = useState('');
+  const [bundleDesc, setBundleDesc] = useState('');
+  const [bundleUploading, setBundleUploading] = useState(false);
+  const [bundleError, setBundleError] = useState('');
+  const [bundlePreflight, setBundlePreflight] = useState(null);
+  const [bundleUploadedItem, setBundleUploadedItem] = useState(null);
+  const [inspectBundleItem, setInspectBundleItem] = useState(null);
+  const [publishTarget, setPublishTarget] = useState(null);
+  const [publishScope, setPublishScope] = useState('public');
+  const [publishNote, setPublishNote] = useState('');
+  const [publishing, setPublishing] = useState(false);
+
+  const openBundleUpload = useCallback((targetCat, seedItem = null) => {
+    setBundleModalCat(targetCat === 'plugin' ? 'plugin' : 'app');
+    setBundleFile(null);
+    setBundleTitle((seedItem && seedItem.title) || '');
+    setBundleDesc((seedItem && seedItem.description) || '');
+    setBundleUploading(false);
+    setBundleError('');
+    setBundlePreflight(null);
+    setBundleUploadedItem(null);
+  }, []);
+
+  const closeBundleUpload = useCallback(() => {
+    setBundleModalCat(null);
+    setBundleFile(null);
+    setBundleError('');
+    setBundlePreflight(null);
+    setBundleUploadedItem(null);
+  }, []);
+
+  const openPublishModal = useCallback((wsItem) => {
+    if (!wsItem || !wsItem.id) return;
+    setPublishTarget(wsItem);
+    setPublishScope('public');
+    setPublishNote('');
+    setPublishing(false);
+  }, []);
 
   const refreshLocalDrafts = useCallback(() => {
     setLocalDrafts(scanWorkshopLocalDrafts());
@@ -405,7 +461,7 @@ function ToolboxPageInner({ layout, slots }) {
       }
       if (detail.tab === 'workshop') {
         setDevMode(false);
-        setCatTab(DIY_CATEGORIES.has(detail.category) ? detail.category : 'preset');
+        setCatTab(VALID_CAT_TABS.has(detail.category) ? detail.category : 'preset');
         setSourceFilter('mine');
         return;
       }
@@ -571,14 +627,122 @@ function ToolboxPageInner({ layout, slots }) {
 
       try {
         await platformFetch(PBASE, `/api/workshop/items/${ws.id}`, { method: 'DELETE' });
+        const sp = (ws && ws.spec) || {};
+        const needsRestart =
+          ws.category === 'plugin' ||
+          (ws.category === 'app' && Boolean(sp.has_host_service || sp.requires_host_boot));
+        if (needsRestart) {
+          setPluginPendingRestart(true);
+        }
+        if (inspectBundleItem && inspectBundleItem.id === ws.id) {
+          setInspectBundleItem(null);
+        }
         await runtimeBus.refresh(true, ws.category === 'preset' ? { deleteSlug: ws.slug } : {});
         await loadAll(true);
-        if (toast) toast(`已删除「${ws.title}」`);
+        if (toast) {
+          toast(
+            needsRestart
+              ? `已删除「${ws.title}」，点击顶部重启工作台后将彻底卸载本地包`
+              : `已删除「${ws.title}」`,
+          );
+        }
       } catch (err) {
         if (toast) toast(err.message || '删除失败', 'danger');
       }
     },
-    [confirm, loadAll, toast],
+    [confirm, inspectBundleItem, loadAll, toast],
+  );
+
+  const handleUploadPersonalBundle = useCallback(async () => {
+    if (!bundleModalCat) return;
+    if (!bundleFile) {
+      setBundleError('请先选择标准 .tgz 扩展包文件');
+      return;
+    }
+    setBundleUploading(true);
+    setBundleError('');
+    setBundlePreflight(null);
+    setBundleUploadedItem(null);
+    try {
+      await warmSession(PBASE);
+      const fd = new FormData();
+      fd.append('file', bundleFile);
+      fd.append('category', bundleModalCat);
+      if (bundleTitle.trim()) fd.append('title', bundleTitle.trim());
+      if (bundleDesc.trim()) fd.append('description', bundleDesc.trim());
+      const resp = await fetch(`${PBASE}/api/workshop/bundles`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        body: fd,
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (data && data.preflight) {
+        setBundlePreflight(data.preflight);
+      }
+      if (!resp.ok) {
+        throw new Error((data && data.error) || `上传失败（HTTP ${resp.status}）`);
+      }
+      const created = data && data.item ? data.item : null;
+      setBundleUploadedItem(created);
+      const sp = (created && created.spec) || {};
+      const needsRestart =
+        !sp.has_service &&
+        (bundleModalCat === 'plugin' || Boolean(sp.has_host_service || sp.requires_host_boot));
+      if (needsRestart) {
+        setPluginPendingRestart(true);
+      }
+      await runtimeBus.refresh(true);
+      await loadAll(true);
+      if (toast && created) {
+        toast(
+          sp.has_service
+            ? `「${created.title}」已通过 8 项预检，含独立后端服务，请点击申请上架由管理员审批启动`
+            : needsRestart
+              ? `「${created.title}」已通过 8 项预检并写入个人隔离空间，重启工作台后生效`
+              : `「${created.title}」已通过 8 项预检并热挂载至您的个人工作台`,
+        );
+      }
+    } catch (err) {
+      setBundleError((err && err.message) || '上传或预检失败');
+    } finally {
+      setBundleUploading(false);
+    }
+  }, [bundleDesc, bundleFile, bundleModalCat, bundleTitle, loadAll, toast]);
+
+  const handleSubmitDirectPublish = useCallback(async () => {
+    if (!publishTarget || !publishTarget.id) return;
+    setPublishing(true);
+    try {
+      await platformFetch(PBASE, '/api/workshop/publish-requests', {
+        method: 'POST',
+        body: {
+          workshop_item_id: publishTarget.id,
+          target_scope: publishScope || 'public',
+          note: publishNote.trim(),
+        },
+      });
+      const titleText = publishTarget.title || publishTarget.slug;
+      setPublishTarget(null);
+      await loadAll(true);
+      if (toast) toast(`已提交「${titleText}」的上架审核申请`);
+    } catch (err) {
+      if (toast) toast((err && err.message) || '提交审核失败', 'danger');
+    } finally {
+      setPublishing(false);
+    }
+  }, [loadAll, publishNote, publishScope, publishTarget, toast]);
+
+  const triggerCreateAction = useCallback(
+    (targetCat) => {
+      const meta = CREATE_ACTION_META[targetCat];
+      if (!meta) return;
+      if (meta.kind === 'bundle') {
+        openBundleUpload(targetCat);
+      } else {
+        setEditorState({ category: targetCat, item: null });
+      }
+    },
+    [openBundleUpload],
   );
 
   const visibleCatalog = useMemo(() => withSystemAssistant(catalogItems), [catalogItems]);
@@ -597,11 +761,11 @@ function ToolboxPageInner({ layout, slots }) {
     const catCount = (cat) => visibleCatalog.filter((x) => x.category === cat).length;
     const wsCount = (cat) => workshopItems.filter((x) => x.category === cat).length;
     return {
-      app: catCount('app'),
+      app: catCount('app') + wsCount('app'),
       preset: catCount('preset') + wsCount('preset'),
       skill: catCount('skill') + wsCount('skill'),
       mcp: catCount('mcp') + wsCount('mcp'),
-      plugin: catCount('plugin'),
+      plugin: catCount('plugin') + wsCount('plugin'),
     };
   }, [visibleCatalog, workshopItems]);
 
@@ -622,7 +786,6 @@ function ToolboxPageInner({ layout, slots }) {
   }, [visibleCatalog, catTab, searchQ]);
 
   const filteredWorkshop = useMemo(() => {
-    if (!DIY_CATEGORIES.has(catTab)) return [];
     const q = searchQ.trim().toLowerCase();
     return workshopItems.filter((w) => {
       if (w.category !== catTab) return false;
@@ -632,11 +795,8 @@ function ToolboxPageInner({ layout, slots }) {
   }, [workshopItems, catTab, searchQ]);
 
   const { mainPlatformItems, foldedFoundationItems, shownWorkshopItems } = useMemo(() => {
-    const isDiy = DIY_CATEGORIES.has(catTab);
-    const includePlatform = !isDiy || sourceFilter !== 'mine';
-    const includeWorkshop = isDiy && sourceFilter !== 'platform';
-    const rawPlatform = includePlatform ? filteredPlatform : [];
-    const rawWorkshop = includeWorkshop ? filteredWorkshop : [];
+    const rawPlatform = sourceFilter !== 'mine' ? filteredPlatform : [];
+    const rawWorkshop = sourceFilter !== 'platform' ? filteredWorkshop : [];
 
     if (catTab === 'skill') {
       return {
@@ -649,7 +809,7 @@ function ToolboxPageInner({ layout, slots }) {
       return {
         mainPlatformItems: rawPlatform.filter((it) => !FOUNDATION_PLUGIN_IDS.has(it.item)),
         foldedFoundationItems: rawPlatform.filter((it) => FOUNDATION_PLUGIN_IDS.has(it.item)),
-        shownWorkshopItems: [],
+        shownWorkshopItems: rawWorkshop,
       };
     }
     return {
@@ -680,7 +840,7 @@ function ToolboxPageInner({ layout, slots }) {
   }, [pubRequests]);
 
   const activePubRequestsInTab = useMemo(() => {
-    if (!DIY_CATEGORIES.has(catTab) || sourceFilter === 'platform') return [];
+    if (sourceFilter === 'platform') return [];
     const wsIdSet = new Set(workshopItems.map((w) => String(w.id)));
     const wsSlugSet = new Set(
       workshopItems.map((w) => `${w.category}:${w.slug || w.item || ''}`),
@@ -694,7 +854,7 @@ function ToolboxPageInner({ layout, slots }) {
   }, [pubRequests, workshopItems, catTab, sourceFilter]);
 
   const localDraftsInTab = useMemo(() => {
-    if (!DIY_CATEGORIES.has(catTab) || sourceFilter === 'platform') return [];
+    if (!EDITOR_DRAFT_CATEGORIES.has(catTab) || sourceFilter === 'platform') return [];
     return localDrafts.filter((d) => d.category === catTab);
   }, [localDrafts, catTab, sourceFilter]);
 
@@ -825,7 +985,7 @@ function ToolboxPageInner({ layout, slots }) {
                     <span>下载标准扩展脚手架包 (.zip)</span>
                   </a>
                 </div>
-                <div className="q-preflight-checks-grid" data-testid="workshop-preflight-7checks">
+                <div className="q-preflight-checks-grid" data-testid="workshop-preflight-8checks">
                   {PREFLIGHT_CHECKS_SPEC.map((itemText) => (
                     <div key={itemText} className="q-preflight-check-pill">
                       <Icon name="checkCircle" size={14} />
@@ -939,9 +1099,9 @@ function ToolboxPageInner({ layout, slots }) {
                 {createAction && !inspectActive ? (
                   <Button
                     variant="primary"
-                    icon="plus"
+                    icon={createAction.icon || 'plus'}
                     data-testid={createAction.testId}
-                    onClick={() => setEditorState({ category: catTab, item: null })}
+                    onClick={() => triggerCreateAction(catTab)}
                   >
                     {createAction.label}
                   </Button>
@@ -964,14 +1124,14 @@ function ToolboxPageInner({ layout, slots }) {
               items={[
                 { value: 'app', label: '业务应用', count: loading ? null : countsByCat.app, testId: 'tab-app' },
                 { value: 'preset', label: '数字员工', count: loading ? null : countsByCat.preset, testId: 'tab-preset' },
-                { value: 'skill', label: '办公技能', count: loading ? null : countsByCat.skill, testId: 'tab-skill' },
-                { value: 'mcp', label: '服务连接器', count: loading ? null : countsByCat.mcp, testId: 'tab-mcp' },
+                { value: 'skill', label: '技能', count: loading ? null : countsByCat.skill, testId: 'tab-skill' },
+                { value: 'mcp', label: 'MCP 连接器', count: loading ? null : countsByCat.mcp, testId: 'tab-mcp' },
                 { value: 'plugin', label: '工作台插件', count: loading ? null : countsByCat.plugin, testId: 'tab-plugin' },
               ]}
             />
 
             <div className="q-tb-toolbar">
-              {DIY_CATEGORIES.has(catTab) ? (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
                 <Segmented
                   value={sourceFilter}
                   onChange={setSourceFilter}
@@ -987,17 +1147,12 @@ function ToolboxPageInner({ layout, slots }) {
                     },
                   ]}
                 />
-              ) : catTab === 'app' ? (
-                <span className="q-subtle" style={{ fontSize: 13 }}>
-                  {loading ? '正在加载已授权业务应用…' : `已为您开通 ${countsByCat.app} 项独立业务应用`}
-                </span>
-              ) : (
-                <span className="q-subtle" style={{ fontSize: 13 }}>
-                  {loading
-                    ? '正在加载工作台插件…'
-                    : `已启用 ${enabledPluginStats.enabledCount} / ${enabledPluginStats.totalCount} 项离线工作台插件`}
-                </span>
-              )}
+                {catTab === 'plugin' && !loading ? (
+                  <span className="q-subtle" style={{ fontSize: 12.5 }}>
+                    {`平台插件已启用 ${enabledPluginStats.enabledCount} / ${enabledPluginStats.totalCount}`}
+                  </span>
+                ) : null}
+              </div>
 
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <SearchInput
@@ -1044,11 +1199,11 @@ function ToolboxPageInner({ layout, slots }) {
               </InlineNotice>
             ) : null}
 
-            {catTab === 'plugin' && pluginPendingRestart ? (
+            {(catTab === 'plugin' || catTab === 'app') && pluginPendingRestart ? (
               <InlineNotice
                 tone="brand"
                 testId="plugin-restart-notice"
-                title="工作台底层插件启用状态已保存，将在重启工作台后加载或卸载生效"
+                title="工作台扩展插件变更已保存，将在重启工作台后加载或卸载生效"
                 action={
                   <Button
                     variant="primary"
@@ -1062,7 +1217,7 @@ function ToolboxPageInner({ layout, slots }) {
                   </Button>
                 }
               >
-                已保存的历史对话与资料库文档不受影响；您可按需继续勾选多项插件后统一重启。
+                已保存的历史对话与资料库文档不受影响；您可按需继续调整扩展后再统一重启。
               </InlineNotice>
             ) : null}
 
@@ -1157,25 +1312,27 @@ function ToolboxPageInner({ layout, slots }) {
               inspectActive={inspectActive}
               showEmpty={foldedFoundationItems.length === 0}
               emptyTitle={
-                catTab === 'app'
-                  ? '暂未授权独立业务应用'
-                  : sourceFilter === 'mine'
-                    ? `暂无自建${WORKSHOP_CAT_LABELS[catTab] || '能力'}`
+                sourceFilter === 'mine'
+                  ? `暂无自建${WORKSHOP_CAT_LABELS[catTab] || '能力'}`
+                  : catTab === 'app'
+                    ? '暂未授权独立业务应用'
                     : '暂无匹配能力'
               }
               emptyDesc={
-                catTab === 'app'
-                  ? '管理员为您开通独立业务应用权限后，将自动展示在左侧「工具箱 ›」浮层及此处。'
-                  : sourceFilter === 'mine'
-                    ? '点击右上角按钮创建个人专属能力，保存后在本人对话中立即可用；试用成熟后可申报共享给同事。'
+                sourceFilter === 'mine'
+                  ? catTab === 'app' || catTab === 'plugin'
+                    ? '点击右上角上传符合 8 项离线预检的标准 .tgz 扩展包，纯实例包可立即在本人工作台试用，成熟后可申请上架共享。'
+                    : '点击右上角按钮创建个人专属能力，保存后在本人对话中立即可用；试用成熟后可申报共享给同事。'
+                  : catTab === 'app'
+                    ? '管理员在运营管理台为您授权业务应用后将展示在此处；您也可点击右上角上传个人 .tgz 应用包试用。'
                     : '您可以调整搜索关键字或切换来源筛选。'
               }
               emptyAction={
                 createAction && sourceFilter === 'mine' && !inspectActive ? (
                   <Button
                     variant="primary"
-                    icon="plus"
-                    onClick={() => setEditorState({ category: catTab, item: null })}
+                    icon={createAction.icon || 'plus'}
+                    onClick={() => triggerCreateAction(catTab)}
                   >
                     {createAction.label}
                   </Button>
@@ -1184,7 +1341,15 @@ function ToolboxPageInner({ layout, slots }) {
               onSelectItem={(it) => setDrawerItemId(it.item)}
               onToggleItem={handleToggleItem}
               onOpenApp={handleOpenApp}
-              onEditWorkshop={(ws) => setEditorState({ category: ws.category, item: ws })}
+              onEditWorkshop={(ws) => {
+                if (ws.category === 'app' || ws.category === 'plugin') {
+                  setInspectBundleItem(ws);
+                } else {
+                  setEditorState({ category: ws.category, item: ws });
+                }
+              }}
+              onInspectBundle={(ws) => setInspectBundleItem(ws)}
+              onPublishWorkshop={openPublishModal}
               onDeleteWorkshop={handleDeleteWorkshop}
             />
 
@@ -1297,6 +1462,399 @@ function ToolboxPageInner({ layout, slots }) {
         onClose={() => setDrawerItemId(null)}
         onToggle={handleToggleItem}
       />
+
+      <Modal
+        open={Boolean(bundleModalCat)}
+        size="m"
+        title={bundleModalCat === 'plugin' ? '上传个人工作台插件 (.tgz)' : '上传个人业务应用 (.tgz)'}
+        onClose={closeBundleUpload}
+        testId="ws-bundle-upload-modal"
+        footer={
+          bundleUploadedItem ? (
+            <>
+              <Button variant="ghost" onClick={closeBundleUpload}>
+                完成关闭
+              </Button>
+              {bundleModalCat === 'app' &&
+              bundleUploadedItem.spec &&
+              !bundleUploadedItem.spec.has_service &&
+              !bundleUploadedItem.spec.has_host_service &&
+              !bundleUploadedItem.spec.requires_host_boot ? (
+                <Button
+                  variant="secondary"
+                  icon="external"
+                  data-testid="ws-bundle-open-now-btn"
+                  onClick={() => {
+                    const target = bundleUploadedItem;
+                    closeBundleUpload();
+                    handleOpenApp({
+                      item: (target.spec && target.spec.package_name) || target.slug,
+                      title: target.title,
+                      category: 'app',
+                    });
+                  }}
+                >
+                  立即打开试用
+                </Button>
+              ) : null}
+              <Button
+                variant="primary"
+                icon="send"
+                data-testid="ws-bundle-submit-publish-btn"
+                onClick={() => {
+                  const target = bundleUploadedItem;
+                  closeBundleUpload();
+                  openPublishModal(target);
+                }}
+              >
+                立即申请上架
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button variant="ghost" onClick={closeBundleUpload}>
+                取消
+              </Button>
+              <Button
+                variant="primary"
+                icon="upload"
+                busy={bundleUploading}
+                disabled={!bundleFile || bundleUploading}
+                data-testid="ws-bundle-upload-submit"
+                onClick={() => void handleUploadPersonalBundle()}
+              >
+                {bundleUploading ? '正在执行 8 项预检…' : '执行 8 项预检并上传'}
+              </Button>
+            </>
+          )
+        }
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <Field
+            label="标准 DSH 扩展包 (.tgz)"
+            required
+            helpTip="必须遵循标准 package.json（dsh.kind='plugin'）与 cordis.patch.yml 规范，并一次性通过全部 8 项离线与容器形态预检。纯前端/纯实例包立即在本人工作台隔离私有使用；含独立后端容器（service/）的全栈应用需管理员审批上架后启动。"
+          >
+            <div
+              style={{
+                border: '1px solid var(--q-line-strong)',
+                borderRadius: 'var(--q-r-md)',
+                padding: '14px 16px',
+                background: 'var(--q-surface-1)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+                flexWrap: 'wrap',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                <Icon name="file" size={16} />
+                <span style={{ fontSize: 13, fontWeight: 500 }} className="q-nowrap">
+                  {bundleFile ? bundleFile.name : '请选择标准 .tgz / .tar.gz 压缩包'}
+                </span>
+              </div>
+              <label style={{ display: 'inline-block' }}>
+                <input
+                  type="file"
+                  accept=".tgz,.tar.gz,.gz"
+                  disabled={bundleUploading}
+                  style={{ display: 'none' }}
+                  data-testid="ws-bundle-file-input"
+                  onChange={(e) => {
+                    const f = e.target && e.target.files && e.target.files[0];
+                    if (f) {
+                      setBundleFile(f);
+                      setBundleError('');
+                      setBundlePreflight(null);
+                      setBundleUploadedItem(null);
+                    }
+                    e.target.value = '';
+                  }}
+                />
+                <span className="q-btn q-btn--secondary q-btn--sm" style={{ cursor: 'pointer' }}>
+                  {bundleFile ? '重新选择' : '选择文件'}
+                </span>
+              </label>
+            </div>
+          </Field>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+            <Field label="自定义展示名称（选填）" helpTip="留空将自动读取包内 package.json / dsh.market.title。">
+              <Input
+                value={bundleTitle}
+                onChange={(e) => setBundleTitle(e.target.value)}
+                placeholder="留空自动读取包名"
+                data-testid="ws-bundle-title-input"
+              />
+            </Field>
+            <Field label="简介说明（选填）">
+              <Input
+                value={bundleDesc}
+                onChange={(e) => setBundleDesc(e.target.value)}
+                placeholder="留空自动读取包内描述"
+                data-testid="ws-bundle-desc-input"
+              />
+            </Field>
+          </div>
+
+          {bundleError ? (
+            <InlineNotice tone="danger" title="上传校验未通过" testId="ws-bundle-error">
+              {bundleError}
+            </InlineNotice>
+          ) : null}
+
+          {bundleUploadedItem ? (
+            <InlineNotice
+              tone={bundleUploadedItem.spec && bundleUploadedItem.spec.has_service ? 'warn' : 'brand'}
+              title={
+                bundleUploadedItem.spec && bundleUploadedItem.spec.has_service
+                  ? '已通过 8 项预检（含独立后端服务，需管理员审批启动）'
+                  : bundleModalCat === 'plugin' ||
+                      (bundleUploadedItem.spec &&
+                        (bundleUploadedItem.spec.has_host_service ||
+                          bundleUploadedItem.spec.requires_host_boot))
+                    ? '已通过 8 项预检并保存至个人隔离空间（重启工作台后加载）'
+                    : '已通过 8 项预检并热挂载至您的个人工作台'
+              }
+              testId="ws-bundle-success"
+            >
+              {bundleUploadedItem.spec && bundleUploadedItem.spec.has_service
+                ? '为保障宿主机容器隔离安全，普通员工不直接启动全栈后端容器。请点击下方「立即申请上架」，由管理员在运营管理台一键审批发布。'
+                : '该扩展包当前仅在您本人的隔离工作台可见，不写入平台共享软件源；试用验证满意后可随时申请上架共享给同事。'}
+            </InlineNotice>
+          ) : null}
+
+          {bundlePreflight && Array.isArray(bundlePreflight.checks) ? (
+            <div
+              data-testid="ws-bundle-preflight-report"
+              style={{
+                border: '1px solid var(--q-line)',
+                borderRadius: 'var(--q-r-md)',
+                padding: 10,
+                background: 'var(--q-surface-1)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 6,
+                maxHeight: 240,
+                overflowY: 'auto',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 12.5 }}>
+                <span style={{ fontWeight: 600 }}>8 项离线与容器形态预检诊断</span>
+                <StatusDot
+                  tone={bundlePreflight.passed ? 'ok' : 'danger'}
+                  label={bundlePreflight.passed ? '全部通过' : '存在阻断项'}
+                />
+              </div>
+              {bundlePreflight.checks.map((chk) => (
+                <div
+                  key={chk.id}
+                  style={{
+                    padding: '6px 8px',
+                    borderRadius: 'var(--q-r-sm)',
+                    background: 'var(--q-surface-0)',
+                    border: '1px solid var(--q-line)',
+                    fontSize: 12,
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                    <span style={{ fontWeight: 500 }}>{chk.title}</span>
+                    <StatusDot
+                      tone={chk.status === 'pass' ? 'ok' : chk.status === 'warn' ? 'warn' : 'danger'}
+                      label={chk.status === 'pass' ? '通过' : chk.status === 'warn' ? '提示' : '未通过'}
+                    />
+                  </div>
+                  {chk.detail ? (
+                    <div className="q-muted" style={{ marginTop: 3, lineHeight: 1.45 }}>
+                      {chk.detail}
+                    </div>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      </Modal>
+
+      <Modal
+        open={Boolean(inspectBundleItem)}
+        size="m"
+        title={(inspectBundleItem && inspectBundleItem.title) || '个人扩展包详情'}
+        onClose={() => setInspectBundleItem(null)}
+        testId="ws-bundle-detail-modal"
+        footer={
+          inspectBundleItem ? (
+            <>
+              <Button variant="ghost" onClick={() => setInspectBundleItem(null)}>
+                关闭
+              </Button>
+              <Button
+                variant="secondary"
+                icon="upload"
+                onClick={() => {
+                  const target = inspectBundleItem;
+                  setInspectBundleItem(null);
+                  openBundleUpload(target.category, target);
+                }}
+              >
+                重新上传新版本
+              </Button>
+              {inspectBundleItem.category === 'app' &&
+              inspectBundleItem.status !== 'banned' &&
+              inspectBundleItem.spec &&
+              !inspectBundleItem.spec.has_service &&
+              !inspectBundleItem.spec.has_host_service &&
+              !inspectBundleItem.spec.requires_host_boot ? (
+                <Button
+                  variant="secondary"
+                  icon="external"
+                  onClick={() => {
+                    const target = inspectBundleItem;
+                    setInspectBundleItem(null);
+                    handleOpenApp({
+                      item: (target.spec && target.spec.package_name) || target.slug,
+                      title: target.title,
+                      category: 'app',
+                    });
+                  }}
+                >
+                  打开工作台
+                </Button>
+              ) : null}
+              {inspectBundleItem.status !== 'banned' ? (
+                <Button
+                  variant="primary"
+                  icon="send"
+                  onClick={() => {
+                    const target = inspectBundleItem;
+                    setInspectBundleItem(null);
+                    openPublishModal(target);
+                  }}
+                >
+                  申请上架
+                </Button>
+              ) : null}
+            </>
+          ) : null
+        }
+      >
+        {inspectBundleItem ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <Tag>{WORKSHOP_CAT_LABELS[inspectBundleItem.category] || '扩展包'}</Tag>
+              {inspectBundleItem.spec && inspectBundleItem.spec.package_name ? (
+                <Tag>{inspectBundleItem.spec.package_name}</Tag>
+              ) : null}
+              {inspectBundleItem.spec && inspectBundleItem.spec.version ? (
+                <Tag>{`v${inspectBundleItem.spec.version}`}</Tag>
+              ) : null}
+              <Tag>
+                {inspectBundleItem.spec && inspectBundleItem.spec.has_service
+                  ? '含独立后端 · 需审批上架'
+                  : inspectBundleItem.category === 'plugin' ||
+                      (inspectBundleItem.spec &&
+                        (inspectBundleItem.spec.has_host_service ||
+                          inspectBundleItem.spec.requires_host_boot))
+                    ? '隔离容器私有安装 · 重启生效'
+                    : '纯前端热挂载 · 仅本人可用'}
+              </Tag>
+            </div>
+            <div className="q-prose" style={{ fontSize: 13 }}>
+              <p style={{ margin: 0 }}>{inspectBundleItem.description || '暂无简介说明。'}</p>
+            </div>
+            {Array.isArray(inspectBundleItem.spec && inspectBundleItem.spec.preflight_summary) &&
+            inspectBundleItem.spec.preflight_summary.length > 0 ? (
+              <div
+                style={{
+                  border: '1px solid var(--q-line)',
+                  borderRadius: 'var(--q-r-md)',
+                  padding: 10,
+                  background: 'var(--q-surface-1)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 6,
+                  maxHeight: 240,
+                  overflowY: 'auto',
+                }}
+              >
+                <div style={{ fontWeight: 600, fontSize: 12.5 }}>上传时 8 项预检摘要</div>
+                {inspectBundleItem.spec.preflight_summary.map((chk, idx) => (
+                  <div
+                    key={chk.id || idx}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                      padding: '5px 8px',
+                      borderRadius: 'var(--q-r-sm)',
+                      background: 'var(--q-surface-0)',
+                      border: '1px solid var(--q-line)',
+                      fontSize: 12,
+                    }}
+                  >
+                    <span>{chk.title}</span>
+                    <StatusDot
+                      tone={chk.status === 'pass' ? 'ok' : chk.status === 'warn' ? 'warn' : 'danger'}
+                      label={chk.status === 'pass' ? '通过' : chk.status === 'warn' ? '提示' : '未通过'}
+                    />
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </Modal>
+
+      <Modal
+        open={Boolean(publishTarget)}
+        size="s"
+        title="申请上架至平台工具箱"
+        onClose={() => setPublishTarget(null)}
+        testId="toolbox-publish-modal"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setPublishTarget(null)}>
+              取消
+            </Button>
+            <Button
+              variant="primary"
+              busy={publishing}
+              onClick={() => void handleSubmitDirectPublish()}
+              data-testid="toolbox-publish-submit"
+            >
+              提交审核
+            </Button>
+          </>
+        }
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {publishTarget ? (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span style={{ fontWeight: 600, fontSize: 13.5 }}>{publishTarget.title}</span>
+              <Tag>{WORKSHOP_CAT_LABELS[publishTarget.category] || publishTarget.category}</Tag>
+            </div>
+          ) : null}
+          <Field label="拟发布可见范围" required helpTip="管理员审批通过后，将按所选可见范围发布至平台工具箱。">
+            <Combobox
+              value={publishScope}
+              onChange={(v) => setPublishScope(v || 'public')}
+              options={PUBLISH_SCOPE_OPTIONS}
+              placeholder="选择拟发布可见范围"
+              testId="toolbox-publish-scope"
+            />
+          </Field>
+          <Field label="场景与自测说明">
+            <Textarea
+              rows={3}
+              value={publishNote}
+              onChange={(e) => setPublishNote(e.target.value)}
+              placeholder="简述适用工作场景与试用情况，便于管理员审核"
+            />
+          </Field>
+        </div>
+      </Modal>
     </div>
   );
 }

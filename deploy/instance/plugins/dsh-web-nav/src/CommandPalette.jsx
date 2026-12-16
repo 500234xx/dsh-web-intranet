@@ -321,9 +321,9 @@ export function CommandPalette({ slots, layout, shortcuts }) {
         id: 'nav:toolbox-catalog',
         group: '工具箱',
         icon: 'toolbox',
-        title: '打开工具箱 · 业务应用 / 数字员工 / 办公技能 / 连接器 / 插件',
-        subtitle: '单层五类用建合一：统一管理已授权业务应用、数字员工、办公技能、服务连接器与 16 款工作台插件',
-        keywords: '工具箱 业务应用 数字员工 办公技能 服务连接器 工作台插件 我的工坊 toolbox catalog workshop',
+        title: '打开工具箱 · 业务应用 / 数字员工 / 技能 / MCP 连接器 / 插件',
+        subtitle: '单层五类用建合一：统一管理已授权与个人自建业务应用、数字员工、技能、MCP 连接器与工作台插件',
+        keywords: '工具箱 业务应用 数字员工 技能 mcp 连接器 工作台插件 我的工坊 toolbox catalog workshop',
         run: () => navigateToolbox(layout, { category: 'preset' }),
       },
       {

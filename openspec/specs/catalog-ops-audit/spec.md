@@ -7,15 +7,19 @@
 ## Requirements
 
 ### Requirement: Single-Layer Five-Category Toolbox, Unified Workshop Creation, and Foundation Folding
-The `工具箱` page SHALL render a single top-level five-category bar (`业务应用`, `数字员工`, `办公技能`, `服务连接器`, `工作台插件`) isomorphic with `/ops → 能力目录`, plus a top-right `开发者中心` view (`开放接口手册`, `内网离线软件源`, `扩展包离线自测与脚手架`). `GET /api/catalog` SHALL return authorized `app` items for non-toggleable display and one-click launch, while `数字员工`, `办公技能`, and `服务连接器` unify platform and personal workshop items via `全部 / 平台提供 / 我创建的` plus contextual create buttons.
+The `工具箱` page SHALL render a single five-category bar (`业务应用`, `数字员工`, `技能`, `MCP 连接器`, `工作台插件`) isomorphic with `/ops → 能力目录`, plus a top-right `开发者中心` view. All five categories SHALL unify platform and personal items via `全部 / 平台提供 / 我创建的`, allowing employees to upload, privately run in their own container, and submit for approval 8-check preflighted `.tgz` bundles under `业务应用` and `工作台插件`.
 
 #### Scenario: Administrator delists a non-core built-in catalog item
 - **WHEN** an administrator delists an optional built-in skill, connector, or plugin in `/ops → 能力目录`
 - **THEN** a tombstone is recorded so the item does not resurrect on restart and only returns if explicitly re-imported
 
-#### Scenario: Employee browses Toolbox five categories and creates a personal MCP tool
-- **WHEN** an employee opens `工具箱`, views authorized `.tgz` apps under `业务应用`, switches to `服务连接器`, pastes a `cURL` or OpenAPI spec via `+ 接入连接器`, and invokes `试跑工具`
-- **THEN** `业务应用` lists authorized apps with manual/video drawer and one-click workspace launch, `服务连接器` shows platform connectors (`本地引擎` / `远程接口`) alongside personal connectors, `tools/call` returns live output with server-side masked headers, and `preflight` flags any `.tgz` invoking desktop OS trash or Finder
+#### Scenario: Employee uploads a personal `.tgz` app or plugin, uses it privately, and submits for approval
+- **WHEN** an employee uploads a standard `.tgz` package under `工具箱 → 业务应用` or `工作台插件` and submits it via `申请上架`
+- **THEN** `preflight.py` validates all 8 checks, pure instance bundles run privately in the uploader's own isolated container (full-stack `service/` bundles queue cleanly for admin approval), and `/ops → 能力目录 → 上架审批` publishes the verified tarball upon approval
+
+#### Scenario: Employee browses Toolbox five categories and tests a personal MCP connector
+- **WHEN** an employee opens `工具箱`, views authorized `.tgz` apps under `业务应用`, switches to `MCP 连接器`, configures `Streamable HTTP`, `SSE`, `stdio`, or `HTTP 接口转 MCP`, and runs the right-pane MCP Inspector
+- **THEN** `业务应用` lists authorized and personal apps with manual/video drawer and launch, `MCP 连接器` discovers live `Tools`, `Resources`, and `Prompts` with schema-driven `tools/call` and server-side masked headers, and `preflight` flags any `.tgz` invoking desktop OS trash or Finder
 
 ### Requirement: Collapsible Foundation Assets, Core Protection, and Container-Form Preflight
 The `工具箱` page SHALL fold platform-default foundation skills and workbench plugins into collapsible bottom sections that auto-expand on search, SHALL include `dsh-ppt` in the 4 core-protected foundation items alongside `dsh-univer-office`, `preset-standard`, and `skill-platform-help` (non-delistable and non-disableable), and SHALL enforce 8-check Web-container form compliance in `preflight.py`.

@@ -25,18 +25,18 @@ The platform SHALL map 9 independent atomic capabilities (`speech_asr`, `speech_
 - **THEN** the API rejects deletion with HTTP `409` naming the active references
 
 ### Requirement: Standard agentskills.io Skills Packaging
-The platform SHALL import and export `agentskills.io`-compliant Skills (`SKILL.md` with YAML frontmatter plus optional `scripts/`, `references/`, `assets/` in `.zip` or `.md`), SHALL ban `.tgz` under the Skills tab, and SHALL let skill scripts invoke registered HTTP services passwordlessly via loopback `http://127.0.0.1:18935/api/open/v1/<id>/*`.
+The platform SHALL fully comply with `agentskills.io` across Workshop and `/ops`: preserving full YAML frontmatter (`name` kebab-case matching root dir, `description` <=1024 chars, `license`, `compatibility`, `metadata`, `allowed-tools`), authoring text/binary trees under `scripts/`, `references/`, `assets/`, importing `.md/.zip`/folders and exporting `<name>.zip`, enforcing Fail-Loud limits, and banning `.tgz` skills or hardcoded browser scripts.
 
-#### Scenario: Importing a standard public Skill zip offline
-- **WHEN** an administrator uploads a standard `agentskills.io` `.zip` package containing `SKILL.md` and helper scripts
-- **THEN** the skill installs without modifying its standard structure and its scripts access registered HTTP services via loopback
+#### Scenario: Importing and authoring a standard multi-directory Skill package
+- **WHEN** an employee or administrator imports a standard `agentskills.io` `.zip` or folder (or edits `SKILL.md` plus `scripts/`, `references/`, `assets/` inline) and exports `<name>.zip`
+- **THEN** all standard YAML frontmatter fields survive round-trip verbatim without truncation, exported root folder name equals frontmatter `name`, excessive files fail loudly instead of truncating, and helper scripts access registered HTTP services via loopback
 
 ### Requirement: Unified MCP Connector Entry and Bidirectional Engine Status
-The platform SHALL unify all external agent tools under `能力目录 → 工具连接器 (MCP)` supporting remote `Streamable-HTTP / SSE`, local `stdio`, and OpenAPI/cURL compilation to `/api/open/v1/<id>/mcp` (`open-svc-<id>`) with `tools/list` and `tools/call` testing, and SHALL maintain live bidirectional status links between base engines and dependent catalog items.
+The platform SHALL unify MCP connectors under `MCP 连接器` in both `/ops` and employee Workshop supporting MCP `2025-03-26` (`Streamable HTTP`, real legacy `SSE`, and isolated-container `stdio` with control secrets stripped), multi-server `mcpServers` JSON import/export, and a live `Tools / Resources / Prompts` Inspector, cleanly split from `HTTP 接口转 MCP` (`open-svc-*` with `PATCH`, headers, params, and approval promotion).
 
-#### Scenario: Converting a registered HTTP service to an MCP connector
-- **WHEN** an administrator enables `expose_as_plugin` / 「转 MCP」 on an HTTP service with OpenAPI or endpoint definitions
-- **THEN** the platform exposes `/api/open/v1/<id>/mcp`, projects `open-svc-<id>` into `工具连接器 (MCP)`, and supports live `tools/list` and `tools/call` testing
+#### Scenario: Configuring standard MCP or converting an HTTP service to MCP
+- **WHEN** an employee or administrator configures a `Streamable HTTP`, `SSE`, or `stdio` MCP connector (or imports multi-server `mcpServers` JSON, or compiles an OpenAPI/cURL HTTP service to `open-svc-<id>`), and runs the Inspector
+- **THEN** the Inspector probes real `initialize` (`2025-03-26`), `tools/list`, `resources/list`, and `prompts/list`, executes schema-driven `tools/call` / `resources/read` / `prompts/get` safely without leaking platform tokens, and admin approval promotes personal `http_compile` MCPs cleanly without SSRF errors
 
 ### Requirement: Standalone Offline Scalar Portal, Safe Admin Proxy, and Caller Isolation
 The platform SHALL serve `/services/platform/api-docs` using 100% offline `@scalar/api-reference` and `@scalar/api-client`, SHALL provide SSRF-checked `POST /api/admin/api-client/proxy` for `/ops` native drawers, SHALL proxy Mode A apps via `DSH_SERVICE_TOKEN` (`300s` default timeout), SHALL enforce `public/assigned` ACL and `X-DSH-Caller` on custom services, and SHALL block browser admin sessions from cross-user gateway reads/writes.

@@ -51,13 +51,13 @@ description: "渝电小信（dsh-web-intranet）七大端到端架构与治理�
 
 ### 链路 5：纯底座、独立场景 `.tgz` 热参数与开放标准 MCP / Skill 接入
 - **端到端路径**：
-  - ① 独立业务场景仓库（一场景一独立仓）→ `/api/admin/catalog/preflight` 七项沙箱预检 → `catalog.py` 拆包发布 Verdaccio + 分库 `dsh_app_<id>` + `guardian` 托管容器（`:32200~32299`，单令牌 `DSH_SERVICE_TOKEN` 同时直通 `/api/open/v1` 与 `/api/open/v1/llm/v1`，支持 `/ops → 能力目录` 在线配置默认模型档位、配额、`proxy_timeout_sec`［默认 `300s` 流式反代］与掩码环境变量并在 `<1s` 免重打包热重载）→ 实例 `fulfill-plugins.sh` 与 `hotAppsManager` 热装载；
-  - ② `/ops → 能力目录` 统一标准接入（`Skill` 100% 兼容 `agentskills.io` `SKILL.md`；`MCP` 支持远程 URL / 粘贴 `mcpServers` JSON / `.tgz (stdio)` / 导入 OpenAPI 转 MCP `open-svc-<id>`，配原生 `tools/list` + `tools/call` 工具试跑）与 `/ops → 服务与模型 → HTTP 服务与基础引擎`（4 要素极简接入 + 一键「转 MCP」+ 原生 HTTP/Jev 调试抽屉，独立全屏 `/api-docs` 保留 Scalar 接口手册）。
+  - ① 独立业务场景仓库（一场景一独立仓）→ `/api/admin/catalog/preflight` 八项沙箱预检 → `catalog.py` 拆包发布 Verdaccio + 分库 `dsh_app_<id>` + `guardian` 托管容器（`:32200~32299`，单令牌 `DSH_SERVICE_TOKEN` 同时直通 `/api/open/v1` 与 `/api/open/v1/llm/v1`，支持 `/ops → 能力目录` 在线配置默认模型档位、配额、`proxy_timeout_sec`［默认 `300s` 流式反代］与掩码环境变量并在 `<1s` 免重打包热重载）→ 实例 `fulfill-plugins.sh` 与 `hotAppsManager` 热装载；员工亦可在工具箱上传个人 `.tgz` 经 8 项预检后私有自用并一键 `申请上架`；
+  - ② `/ops → 能力目录` 与员工工坊统一标准接入（`技能` 100% 兼容 `agentskills.io` 完整 YAML frontmatter 与 `scripts/`/`references/`/`assets/` 多目录；`MCP 连接器` 100% 遵循 MCP `2025-03-26`，支持 `Streamable HTTP` / 真实 `SSE` / 隔离容器 `stdio`、多服务 `mcpServers` JSON 导入导出、实时 `Tools / Resources / Prompts` Inspector 与 `HTTP 接口转 MCP`）与 `/ops → 服务与模型 → HTTP 服务与基础引擎`（4 要素极简接入 + 一键「转 MCP」+ 原生 HTTP/Jev 调试抽屉，独立全屏 `/api-docs` 保留 Scalar 接口手册）。
 - **硬契约与不变式**：
   - **纯底座边界红线**：`dsh-web-intranet` 运行时代码（`deploy/platform/app`、`deploy/instance/plugins/*/src` 等）严禁硬编码任何垂直业务场景名称、路由、表结构或种子数据。
 
 ### 链路 6：工具箱单层五分类、工坊、服务中心与离线源
-- **端到端路径**：工作台「工具箱」（单层五分类：`业务应用` | `数字员工` | `办公技能` | `服务连接器` | `工作台插件`，页内融合自建工坊与底部折叠基础组件，右上角收纳 `开发者中心［开放接口手册 / 内网离线软件源 / 扩展包离线自测与脚手架］`）↔ 旁路视频/手册侧挂卷 `dsh-catalog-media` ↔ 离线 Scalar 服务中心 `/services/platform/api-docs` ↔ `pypi + verdaccio` ↔ `/ops → 基础管控 → 离线软件源与数据备份`。
+- **端到端路径**：工作台「工具箱」（单层五分类：`业务应用` | `数字员工` | `技能` | `MCP 连接器` | `工作台插件`，五类全面融合自建/上传与申请上架及底部折叠基础组件，右上角收纳 `开发者中心［开放接口手册 / 内网离线软件源 / 扩展包离线自测与脚手架］`）↔ 旁路视频/手册侧挂卷 `dsh-catalog-media` ↔ 离线 Scalar 服务中心 `/services/platform/api-docs` ↔ `pypi + verdaccio` ↔ `/ops → 基础管控 → 离线软件源与数据备份`。
 - **硬契约与不变式**：
   - 严禁出现已退役的 `能力广场`、`应用与能力中心`、`长文大纲侧栏` 或暴露底层框架内部术语 `Cordis`。
 

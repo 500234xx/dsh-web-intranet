@@ -197,9 +197,9 @@ def build_extension_starter_kit_zip_bytes(product_name: str = "渝电小信") ->
             f"# {prod} · 底座标准扩展开发脚手架包\n\n"
             "本脚手架包提供 100% 遵循公网开放生态与内网断网自包含规范的三类标准扩展最小模板：\n\n"
             "1. `skill-demo/SKILL.md`：标准 Markdown 专业技能模板（零私有必填字段，外网社区技能可直接迁入）；\n"
-            "2. `mcp-demo/mcp.json`：标准 Streamable-HTTP MCP 工具连接器配置模板；\n"
+            "2. `mcp-demo/mcp.json`：标准 Streamable-HTTP MCP 连接器配置模板；\n"
             "3. `plugin-demo/`：标准 DSH `.tgz` 工作台插件骨架（含 `package.json`、`cordis.patch.yml`、`host.js`、`lib/client.js`）；\n"
-            "4. `7项离线兼容性自检清单.md`：上架前必检的离线自包含与防撞车核对表。\n\n"
+            "4. `8项离线兼容性自检清单.md`：上架前必检的离线自包含、容器形态与防撞车核对表。\n\n"
             "## 环境变量与接口调用约定（严禁硬编码 IP / 端口 / 密钥）\n\n"
             "- 在个人工作台或托管应用容器内调用底座开放能力网关时，统一读取环境变量 `DSH_OPEN_API_URL`（如 `${DSH_OPEN_API_URL}/doc/extract`、`${DSH_OPEN_API_URL}/kb/search`）；\n"
             "- 在浏览器前端插件中请求同源网关接口时，统一使用相对路径（如 `/services/platform/api/open/v1/...`）；\n"
@@ -242,6 +242,14 @@ def build_extension_starter_kit_zip_bytes(product_name: str = "渝电小信") ->
                     "main": "host.js",
                     "license": "MIT",
                     "files": ["host.js", "lib/", "cordis.patch.yml"],
+                    "dsh": {
+                        "kind": "plugin",
+                        "bundle": {"patch": "./cordis.patch.yml"},
+                        "client": {
+                            "entry": "./lib/client.js",
+                            "inject": ["slots", "locale"],
+                        },
+                    },
                 },
                 ensure_ascii=False,
                 indent=2,
@@ -250,8 +258,8 @@ def build_extension_starter_kit_zip_bytes(product_name: str = "渝电小信") ->
         ),
         "plugin-demo/cordis.patch.yml": (
             "# 标准工作台插件增量挂载声明（仅使用 insert / disabled / 一对一替换，严禁修改宿主产物）\n"
-            "plugins:\n"
-            "  dsh-plugin-starter-demo: {}\n"
+            "- insert:\n"
+            "    dsh-plugin-starter-demo: {}\n"
         ),
         "plugin-demo/host.js": (
             "'use strict';\n\n"
@@ -266,22 +274,34 @@ def build_extension_starter_kit_zip_bytes(product_name: str = "渝电小信") ->
             "};\n"
         ),
         "plugin-demo/lib/client.js": (
-            "// 浏览器端扩展入口示例：100% 复用宿主 var(--q-*) 语义令牌与同源相对路径\n"
-            "export function mountStarterCard(container) {\n"
-            "  if (!container) return;\n"
-            "  const card = document.createElement('section');\n"
-            "  card.style.padding = 'var(--q-space-4)';\n"
-            "  card.style.borderRadius = 'var(--q-r-lg)';\n"
-            "  card.style.border = '1px solid var(--q-line)';\n"
-            "  card.style.background = 'var(--q-surface-1)';\n"
-            "  card.style.color = 'var(--q-text-1)';\n"
-            "  card.textContent = '扩展插件已就绪（同源接口：/services/platform/api/open/v1/catalog）';\n"
-            "  container.appendChild(card);\n"
-            "}\n"
+            "// 浏览器端扩展入口示例：遵循原生 __ModuleLoader__.load + apply(ctx)，100% 复用 var(--q-*) 语义令牌\n"
+            "window.__ModuleLoader__.load({\n"
+            "  id: 'dsh-plugin-starter-demo',\n"
+            "  factory: () => ({\n"
+            "    inject: ['slots', 'locale'],\n"
+            "    apply(ctx) {\n"
+            "      const _slots = ctx && ctx.slots;\n"
+            "      void _slots;\n"
+            "      return {\n"
+            "        mountCard(container) {\n"
+            "          if (!container) return;\n"
+            "          const card = document.createElement('section');\n"
+            "          card.style.padding = 'var(--q-space-4)';\n"
+            "          card.style.borderRadius = 'var(--q-r-lg)';\n"
+            "          card.style.border = '1px solid var(--q-line)';\n"
+            "          card.style.background = 'var(--q-surface-1)';\n"
+            "          card.style.color = 'var(--q-text-1)';\n"
+            "          card.textContent = '扩展插件已就绪（同源接口：/services/platform/api/open/v1/catalog）';\n"
+            "          container.appendChild(card);\n"
+            "        },\n"
+            "      };\n"
+            "    },\n"
+            "  }),\n"
+            "});\n"
         ),
-        "7项离线兼容性自检清单.md": (
-            f"# {prod} · 扩展包 7 项离线兼容性与防撞车自检清单\n\n"
-            "在将 `.tgz` 插件、业务应用或 `SKILL.md` 提交上架前，请逐项核对以下 7 项准入标准：\n\n"
+        "8项离线兼容性自检清单.md": (
+            f"# {prod} · 扩展包 8 项离线兼容性与防撞车自检清单\n\n"
+            "在将 `.tgz` 插件、业务应用或 `SKILL.md` 提交上架前，请逐项核对以下 8 项准入标准：\n\n"
             "1. **唯一能力域正交（P-CHECK-1）**：不重复造底座已内置的导航栏、资料库、工具箱或文档转换轮子。\n"
             "2. **UI 槽位与青衡令牌正交（P-CHECK-2）**：前端样式 100% 使用 `var(--q-*)` 语义令牌，零硬编码色值、零 Emoji、零虚线边框。\n"
             "3. **JupyterHub 子路径与同源路由兼容（P-CHECK-3）**：前端请求与静态资源兼容 `/user/<name>/` 与 `/services/platform/` 同源路径。\n"
