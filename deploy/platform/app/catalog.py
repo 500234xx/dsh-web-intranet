@@ -1252,7 +1252,7 @@ class CatalogStore:
             )
             if usernames is not None or (visibility_mode is not None and vis == "public") or (vis == "assigned" and unames):
                 self._sync_item_grants(conn, actor, item, unames)
-            if def_en and default_enabled is True:
+            if def_en and default_enabled is True and not (existing and existing.get("default_enabled")):
                 conn.execute(
                     text("DELETE FROM user_enables WHERE item = :item AND state = 'disabled'"),
                     {"item": item},
@@ -1467,13 +1467,12 @@ class CatalogStore:
         prefs = self.user_prefs(uname)
         out = []
         for row in self.list_all():
-            if row["category"] == "app":
-                if not include_apps or not row["default_enabled"]:
-                    continue
+            if row["category"] == "app" and not include_apps:
+                continue
             if not self.is_authorized(row, uname, grants):
                 continue
             pref = prefs.get(row["item"])
-            if row["category"] == "app" or row["item"] in CORE_FOUNDATION_CATALOG_IDS:
+            if row["item"] in CORE_FOUNDATION_CATALOG_IDS:
                 effective = True
             else:
                 effective = (row["default_enabled"] and pref != "disabled") or (pref == "enabled")
@@ -1489,7 +1488,7 @@ class CatalogStore:
 
     def list_instance_fulfillment(self, username: str) -> dict:
         """供 GET /api/instance/market（fulfill-plugins.sh 与 dsh-web-market/host.js）读取：
-        1. 已授权的 category=='app'（业务应用，kind=='plugin'）无需个人安装，直接自动下发装载至左侧主导航栏；
+        1. 已授权且启用（默认启用未手动关闭，或员工按需开启）的 category=='app'（业务应用，kind=='plugin'）自动下发挂载至「工具箱 ›」浮层；
         2. 已授权且生效（默认启用未手动关闭，或个人已开启）的 preset / skill / mcp / plugin 一并下发；
         3. 附带本人我的工坊未封禁自建项与已封禁黑名单。
         """
@@ -1510,8 +1509,8 @@ class CatalogStore:
         items = []
         for row in authorized:
             if row["category"] == "app":
-                # 业务应用由管理员授权与默认启用状态决定，无需员工去工具箱手动安装
-                if row["default_enabled"]:
+                # 业务应用与其余四类统一：已授权且员工未手动关闭（或按需开启）时自动下发挂载
+                if row["enabled"]:
                     items.append(
                         {
                             "item": row["item"],
@@ -3026,6 +3025,12 @@ def register_catalog_routes(
         if not name or source not in ("browser", "instance"):
             return _err(401, "login required")
         items = catalog.list_authorized_for_user(name, include_apps=True)
+        try:
+            en_counts = catalog.enabled_user_counts()
+        except Exception:
+            en_counts = {}
+        if en_counts:
+            items = [{**x, "enabled_count": int(en_counts.get(x["item"], 0))} for x in items]
         if source == "browser":
             items = [_mask_catalog_item_for_browser(x) for x in items]
         return {"items": items}
@@ -3048,8 +3053,6 @@ def register_catalog_routes(
             return _err(404, "not in catalog")
         if not catalog.is_user_authorized(row, name):
             return _err(403, "当前账号无权启用该能力，请联系管理员授权")
-        if row.get("category") == "app":
-            return _err(400, "业务应用由平台管理员按人员统一授权挂载，无需在此手动开关")
         enable_val = bool(body.get("enabled", True)) if forced_enable is None else forced_enable
         if not enable_val and (
             item_name in CORE_FOUNDATION_CATALOG_IDS

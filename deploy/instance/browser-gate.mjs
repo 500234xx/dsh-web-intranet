@@ -2011,15 +2011,31 @@ const cdpServer = net.createServer((client) => {
   });
   (async () => {
     const ok = await ensureBoot("all", [CDP_UPSTREAM_PORT]);
-    if (!ok) {
+    if (!ok || client.destroyed) {
       client.destroy();
       return;
     }
     const upstream = net.connect(CDP_UPSTREAM_PORT, "127.0.0.1");
-    upstream.on("error", () => client.destroy());
-    client.on("error", () => upstream.destroy());
+    const touchCdp = () => {
+      lastUse = Date.now();
+    };
+    let cleaned = false;
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      upstream.off("data", touchCdp);
+      client.off("data", touchCdp);
+      if (!upstream.destroyed) upstream.destroy();
+      if (!client.destroyed) client.destroy();
+    };
+    upstream.on("error", cleanup);
+    client.on("error", cleanup);
+    upstream.once("close", cleanup);
+    client.once("close", cleanup);
     upstream.pipe(client);
     client.pipe(upstream);
+    upstream.on("data", touchCdp);
+    client.on("data", touchCdp);
   })();
 });
 if (!NO_LISTEN) {

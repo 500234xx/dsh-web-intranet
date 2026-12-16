@@ -256,7 +256,7 @@ export async function renderModels(view, toolsEl, opts = {}) {
       size: 'm',
       html: `
         <form id="tier-def-form" style="display:flex;flex-direction:column;gap:14px;">
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+          <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:end;">
             <div class="q-field">
               <label class="q-field__label">档位英文标识 ${helpTip('唯一逻辑模型名，如 dsh-fast、dsh-default。创建后不可更改。')}</label>
               <input class="q-input" name="id" value="${esc(editTier?.id || '')}" placeholder="例如：dsh-code" ${isEdit ? 'disabled' : 'required'} style="font-family:var(--q-font-mono);" />
@@ -267,7 +267,7 @@ export async function renderModels(view, toolsEl, opts = {}) {
             </div>
           </div>
 
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+          <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:end;">
             <div class="q-field">
               <label class="q-field__label">工作台短名 ${helpTip('展示在员工工作台对话输入栏模型胶囊中的简短名称，如「极速」「思考」。')}</label>
               <input class="q-input" name="short_name" value="${esc(editTier?.short_name || '')}" placeholder="例如：代码" />
@@ -283,7 +283,7 @@ export async function renderModels(view, toolsEl, opts = {}) {
             <input class="q-input" name="description" value="${esc(editTier?.description || '')}" placeholder="简要说明该档位适用场景" />
           </div>
 
-          <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;">
+          <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;align-items:end;">
             <div class="q-field">
               <label class="q-field__label">负载策略</label>
               <select class="q-input q-input--sm" name="routing_strategy">
@@ -1079,7 +1079,7 @@ export async function renderModels(view, toolsEl, opts = {}) {
       size: 'm',
       html: `
         <div style="display:flex;flex-direction:column;gap:14px;">
-          <div style="display:grid;grid-template-columns:1fr 140px 140px;gap:10px;">
+          <div style="display:grid;grid-template-columns:minmax(0,1fr) 140px 140px;gap:10px;align-items:end;">
             <label style="display:flex;flex-direction:column;gap:6px;">
               <span style="font-size:13px;font-weight:600;color:var(--q-text-1);">调用方或系统名称</span>
               <input class="q-input" id="ak-name-input" placeholder="例如：业务系统后端 / 张三桌面端" value="${esc(existingKey?.name || '')}" />

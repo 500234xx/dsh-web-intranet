@@ -152,23 +152,39 @@ export function CatalogGrid({
                     {`含专员：${bundledPresets[0]}${bundledPresets.length > 1 ? ` +${bundledPresets.length - 1}` : ''}`}
                   </span>
                 ) : null}
-                {it.category !== 'app' && hasEnabledCount ? (
+                {hasEnabledCount ? (
                   <span className="q-tb-count-text">{`${enabledCount} 人已启用`}</span>
                 ) : null}
               </div>
             </div>
             {it.category === 'app' ? (
-              <Button
-                size="sm"
-                variant="secondary"
-                data-testid={`catalog-open-app-${it.item}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (onOpenApp) onOpenApp(it);
-                }}
+              <div
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexShrink: 0 }}
+                onClick={(e) => e.stopPropagation()}
               >
-                打开
-              </Button>
+                {Boolean(it.enabled) ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    data-testid={`catalog-open-app-${it.item}`}
+                    onClick={() => {
+                      if (onOpenApp) onOpenApp(it);
+                    }}
+                  >
+                    打开
+                  </Button>
+                ) : null}
+                <Switch
+                  checked={Boolean(it.enabled)}
+                  disabled={isLockedCore || Boolean(togglingSet && togglingSet.has(it.item))}
+                  label={`启用 ${it.title}`}
+                  testId={`catalog-switch-${it.item}`}
+                  onChange={(next) => {
+                    if (isLockedCore || !onToggleItem) return;
+                    onToggleItem(it, next);
+                  }}
+                />
+              </div>
             ) : (
               <Switch
                 checked={Boolean(it.enabled)}
@@ -307,6 +323,17 @@ export function CatalogGrid({
                     打开
                   </Button>
                 ) : null}
+                {!banned && isBundle && onPublishWorkshop && (!pubReq || pubReq.status === 'rejected') ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    icon="send"
+                    data-testid={`workshop-publish-${ws.slug}`}
+                    onClick={() => onPublishWorkshop(ws)}
+                  >
+                    {pubReq && pubReq.status === 'rejected' ? '重新申请上架' : '申请上架'}
+                  </Button>
+                ) : null}
                 <DropdownMenu
                   label={`操作 ${ws.title}`}
                   items={[
@@ -325,7 +352,10 @@ export function CatalogGrid({
                             onClick: () => onEditWorkshop(ws),
                           }
                         : null,
-                    !banned && onPublishWorkshop
+                    !banned &&
+                    onPublishWorkshop &&
+                    (!pubReq || pubReq.status !== 'pending') &&
+                    !(isBundle && (!pubReq || pubReq.status === 'rejected'))
                       ? {
                           key: 'publish',
                           icon: 'send',

@@ -1022,13 +1022,22 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
         assert user_cat_by_item[p["item"]]["category"] == "plugin"
         assert user_cat_by_item[p["item"]]["enabled"] is p["default_enabled"]
 
-    # 业务应用与核心底座（含 dsh-ppt）均禁止被员工在工具箱关闭
-    r_app_toggle = client.post(
+    # 业务应用支持员工按需开关（默认开启可停用再恢复），仅 4 项核心底座（含 dsh-ppt）禁止关闭
+    r_app_off = client.post(
         "/api/catalog/toggle",
         headers=alice_brw,
         json={"name": "dsh-web-supervision", "enabled": False},
     )
-    assert r_app_toggle.status_code == 400
+    assert r_app_off.status_code == 200 and r_app_off.json()["enabled"] is False
+    inst_mkt_app_off = {r["item"] for r in client.get("/api/instance/market", headers=alice_inst).json()["items"]}
+    assert "dsh-web-supervision" not in inst_mkt_app_off
+    r_app_on = client.post(
+        "/api/catalog/toggle",
+        headers=alice_brw,
+        json={"name": "dsh-web-supervision", "enabled": True},
+    )
+    assert r_app_on.status_code == 200 and r_app_on.json()["enabled"] is True
+
     for core_id in ("preset-standard", "dsh-univer-office", "dsh-ppt", "skill-platform-help"):
         r_core_off = client.post(
             "/api/catalog/toggle",
@@ -1045,20 +1054,29 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
         r_core_del = client.delete(f"/api/admin/catalog/{core_id}", headers=adm_brw)
         assert r_core_del.status_code == 400, f"核心底座 {core_id} 不应允许下架"
 
-    # 管理员停用（default_enabled=False）的业务应用不得出现在员工 GET /api/catalog 中
+    # 管理员设为按需开启（default_enabled=False）的公开业务应用会出现在员工工具箱（enabled=False），支持员工按需开启后进入实例履约
     catalog.upsert_item(
         "admin",
         item="dsh-web-disabled-app",
         category="app",
         kind="plugin",
-        title="已停用测试应用",
+        title="按需测试应用",
         version="1.0.0",
         visibility_mode="public",
         default_enabled=False,
         spec={"version": "1.0.0", "appKind": "business-app"},
     )
-    user_cat_after_disabled_app = {r["item"] for r in client.get("/api/catalog", headers=alice_brw).json()["items"]}
-    assert "dsh-web-disabled-app" not in user_cat_after_disabled_app
+    user_cat_map_opt = {r["item"]: r for r in client.get("/api/catalog", headers=alice_brw).json()["items"]}
+    assert "dsh-web-disabled-app" in user_cat_map_opt
+    assert user_cat_map_opt["dsh-web-disabled-app"]["enabled"] is False
+    assert "dsh-web-disabled-app" not in {r["item"] for r in client.get("/api/instance/market", headers=alice_inst).json()["items"]}
+    r_opt_on = client.post(
+        "/api/catalog/toggle",
+        headers=alice_brw,
+        json={"name": "dsh-web-disabled-app", "enabled": True},
+    )
+    assert r_opt_on.status_code == 200 and r_opt_on.json()["enabled"] is True
+    assert "dsh-web-disabled-app" in {r["item"] for r in client.get("/api/instance/market", headers=alice_inst).json()["items"]}
     catalog.remove_item("dsh-web-disabled-app")
 
     # 实例履约接口 GET /api/instance/market：初始包含 8 个默认开启插件 + 8 名数字员工 + skill-platform-help + 1 个业务应用，不含 7 个按需插件

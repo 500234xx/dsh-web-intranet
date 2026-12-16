@@ -1270,10 +1270,10 @@ export function WorkshopEditorPage({
       <div className="q-ws-columns">
         <aside className="q-ws-meta">
           {category === 'preset' ? (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <div style={{ display: 'flex', alignItems: 'flex-end', gap: 12 }}>
               <Avatar kind="employee" char={avatarChar || '专'} seed={title || 'preset'} />
               <div style={{ flex: 1 }}>
-                <Field label="单字头像" helpTip="用于数字员工卡片与会话发言人头像显示，默认取名称首字。">
+                <Field label="单字头像" helpTip="用于数字员工卡片与会话发言人头像显示，默认取名称首字。" style={{ marginBottom: 0 }}>
                   <Input
                     size="sm"
                     maxLength={1}
@@ -1507,7 +1507,7 @@ export function WorkshopEditorPage({
                     {skillMetadataRows.map((row) => (
                       <div
                         key={row.id}
-                        style={{ display: 'grid', gridTemplateColumns: '96px 1fr 24px', gap: 4, alignItems: 'center' }}
+                        style={{ display: 'grid', gridTemplateColumns: '96px minmax(0, 1fr) 28px', gap: 6, alignItems: 'center' }}
                       >
                         <Input
                           size="sm"

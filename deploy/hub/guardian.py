@@ -11,11 +11,15 @@
 import base64
 from datetime import datetime, timezone
 import hmac
+import http.client
 import io
 import json
 import os
 import re
+import selectors
 import shutil
+import socket
+import sys
 import tarfile
 import tempfile
 import threading
@@ -26,7 +30,12 @@ import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from zoneinfo import ZoneInfo
 
+_GUARDIAN_DIR = os.path.dirname(os.path.abspath(__file__))
+if _GUARDIAN_DIR not in sys.path:
+    sys.path.insert(0, _GUARDIAN_DIR)
+
 import docker
+import pause_state as _pause_state
 
 _SH_TZ = ZoneInfo("Asia/Shanghai")
 
@@ -324,6 +333,8 @@ def _watch_node_events(host_url: str = ""):
                 if attrs.get("com.docker.compose.container-number"):
                     continue
                 user = name.removeprefix("dsh-web-")
+                _remove_paused_user(user)
+                _clear_recent_unpaused_target(user)
                 try:
                     code = int((ev.get("Actor") or {}).get("Attributes", {})
                                .get("exitCode", "0"))
@@ -555,10 +566,16 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
+        if parsed.path.startswith("/user/"):
+            self._handle_wake_proxy()
+            return
         if not self._auth():
             self.send_response(403); self.end_headers(); return
         if parsed.path == "/stats":
             self._json(200, self._stats())
+            return
+        if parsed.path == "/instances/paused":
+            self._json(200, {"ok": True, "paused": _load_paused_map()})
             return
         if parsed.path == "/apps/status":
             self._json(200, self._apps_status())
@@ -650,6 +667,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         parsed = urllib.parse.urlparse(self.path)
+        if parsed.path.startswith("/user/"):
+            self._handle_wake_proxy()
+            return
         if not self._auth():
             self.send_response(403); self.end_headers(); return
         length = int(self.headers.get("Content-Length") or "0")
@@ -687,7 +707,321 @@ class Handler(BaseHTTPRequestHandler):
             res_code, res_obj = self._prewarm_instances(body)
             self._json(res_code, res_obj)
             return
+        if parsed.path == "/instances/pause":
+            uname = str(body.get("username") or "").strip()
+            reason = str(body.get("reason") or "manual").strip() or "manual"
+            res_code, res_obj = _pause_user_instance(uname, reason=reason)
+            self._json(res_code, res_obj)
+            return
+        if parsed.path == "/instances/unpause":
+            uname = str(body.get("username") or "").strip()
+            reason = str(body.get("reason") or "manual").strip() or "manual"
+            res_code, res_obj = _unpause_user_instance(uname, reason=reason)
+            self._json(res_code, res_obj)
+            return
+        if parsed.path == "/instances/evict-lru":
+            try:
+                cnt = max(1, min(20, int(body.get("count") or 1)))
+            except (TypeError, ValueError):
+                cnt = 1
+            worker_f = str(body.get("worker") or "").strip()
+            only_low = bool(body.get("only_if_low_memory", False))
+            reason = str(body.get("reason") or "memory_pressure").strip() or "memory_pressure"
+            res_code, res_obj = _evict_lru_paused(
+                count=cnt,
+                worker_filter=worker_f,
+                only_if_low_memory=only_low,
+                reason=reason,
+            )
+            self._json(res_code, res_obj)
+            return
         self.send_response(404); self.end_headers()
+
+    def do_PUT(self):
+        if urllib.parse.urlparse(self.path).path.startswith("/user/"):
+            self._handle_wake_proxy()
+            return
+        self.send_response(405); self.end_headers()
+
+    def do_PATCH(self):
+        if urllib.parse.urlparse(self.path).path.startswith("/user/"):
+            self._handle_wake_proxy()
+            return
+        self.send_response(405); self.end_headers()
+
+    def do_DELETE(self):
+        if urllib.parse.urlparse(self.path).path.startswith("/user/"):
+            self._handle_wake_proxy()
+            return
+        self.send_response(405); self.end_headers()
+
+    def do_HEAD(self):
+        if urllib.parse.urlparse(self.path).path.startswith("/user/"):
+            self._handle_wake_proxy()
+            return
+        self.send_response(405); self.end_headers()
+
+    def do_OPTIONS(self):
+        if urllib.parse.urlparse(self.path).path.startswith("/user/"):
+            self._handle_wake_proxy()
+            return
+        self.send_response(405); self.end_headers()
+
+    def _read_request_body_for_proxy(self) -> tuple[bytes | None, bool]:
+        """读取请求体并强制执行 DSH_WAKE_PROXY_MAX_BODY_MB 上限，防止超大请求 OOM 击穿 hub 容器。"""
+        max_bytes = _pause_state.wake_proxy_max_body_bytes()
+        if str(self.headers.get("Expect") or "").strip().lower() == "100-continue":
+            try:
+                self.send_response_only(100, "Continue")
+                self.end_headers()
+            except Exception:
+                pass
+        te = str(self.headers.get("Transfer-Encoding") or "").lower()
+        if "chunked" in te:
+            chunks: list[bytes] = []
+            total = 0
+            while True:
+                size_line = self.rfile.readline()
+                if not size_line:
+                    break
+                size_token = size_line.split(b";", 1)[0].strip()
+                try:
+                    chunk_size = int(size_token, 16)
+                except ValueError:
+                    break
+                if chunk_size <= 0:
+                    while True:
+                        trailer = self.rfile.readline()
+                        if not trailer or trailer in (b"\r\n", b"\n"):
+                            break
+                    break
+                total += chunk_size
+                if total > max_bytes:
+                    return None, True
+                chunks.append(self.rfile.read(chunk_size))
+                self.rfile.read(2)  # trailing CRLF
+            return b"".join(chunks), False
+        raw_len = self.headers.get("Content-Length")
+        if raw_len and raw_len.isdigit():
+            length = int(raw_len)
+            if length > max_bytes:
+                return None, True
+            if length > 0:
+                return self.rfile.read(length), False
+        return b"", False
+
+    def _has_user_session_credentials(self) -> bool:
+        """校验唤醒请求携带会话 Cookie 或 Authorization 头，阻止匿名请求随意解冻他人实例并污染审计日志。"""
+        if str(self.headers.get("Authorization") or "").strip():
+            return True
+        cookies = "; ".join(self.headers.get_all("Cookie") or [])
+        if not cookies:
+            return False
+        low = cookies.lower()
+        return any(tok in low for tok in ("jupyterhub-", "dsh-platform-session", "dsh-"))
+
+    def _is_loopback_client(self) -> bool:
+        ip = str((getattr(self, "client_address", None) or ("",))[0] or "").strip()
+        return ip in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+
+    def _normalized_proxy_path(self) -> str:
+        parsed = urllib.parse.urlsplit(self.path)
+        norm_p = parsed.path if parsed.path.startswith("/") else "/" + parsed.path.lstrip("/")
+        return f"{norm_p}?{parsed.query}" if parsed.query else norm_p
+
+    def _handle_wake_proxy(self) -> None:
+        """透明唤醒代理：仅接受本机 CHP 回环路由的 /user/<u >/* 请求，<1s 解冻、恢复 CHP 路由并直通转发。"""
+        if not self._is_loopback_client():
+            self._json(403, {"error": "wake proxy only accepts loopback CHP traffic"})
+            return
+        username = _extract_proxy_username(self.path)
+        if not username:
+            self._json(404, {"error": "invalid user path"})
+            return
+        safe_req_path = self._normalized_proxy_path()
+        if not self._has_user_session_credentials():
+            # 匿名请求直接引导至统一登录页，不解冻目标容器、不记解冻审计
+            self.close_connection = True
+            if self.command in ("GET", "HEAD"):
+                loc = f"/hub/login?next={urllib.parse.quote(safe_req_path, safe='/?=&%')}"
+                self.send_response(302)
+                self.send_header("Location", loc)
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", "0")
+                self.send_header("Connection", "close")
+                self.end_headers()
+            else:
+                self._json(401, {"error": "authentication required"})
+            return
+        target_url, err_msg = _ensure_user_unpaused_for_proxy(username)
+        if not target_url:
+            self._json(503, {"error": err_msg or "实例唤醒失败，请刷新页面重试"})
+            return
+        if _is_self_proxy_target(target_url):
+            self._json(502, {"error": "invalid wake proxy target"})
+            return
+        parsed_target = urllib.parse.urlparse(target_url)
+        host = parsed_target.hostname or ""
+        port = parsed_target.port or (443 if parsed_target.scheme == "https" else 80)
+        if not host:
+            self._json(502, {"error": "invalid wake proxy target"})
+            return
+
+        upgrade_hdr = str(self.headers.get("Upgrade") or "").strip().lower()
+        conn_hdr = str(self.headers.get("Connection") or "").strip().lower()
+        if upgrade_hdr == "websocket" or ("upgrade" in conn_hdr and upgrade_hdr):
+            self._proxy_websocket_raw(host, port, safe_req_path)
+            return
+        self._proxy_http_forward(host, port, safe_req_path)
+
+    def _proxy_websocket_raw(self, host: str, port: int, req_path: str) -> None:
+        """WebSocket 升级透传：先排空 rfile 预读缓冲，再经 selectors.DefaultSelector 在客户端与实例间双向中继。"""
+        self.close_connection = True
+        upstream = None
+        tunnel_started = False
+        sel = None
+        ws_idle_sec = _pause_state.wake_proxy_ws_idle_sec()
+        ws_connect_sec = min(15.0, max(2.0, _pause_state.wake_proxy_tcp_ready_sec() * 5.0))
+        try:
+            upstream = socket.create_connection((host, port), timeout=ws_connect_sec)
+            upstream.settimeout(None)
+            req_lines = [f"{self.command} {req_path} HTTP/1.1"]
+            for k, v in self.headers.items():
+                if k.lower() in ("proxy-connection",):
+                    continue
+                req_lines.append(f"{k}: {v}")
+            raw_head = ("\r\n".join(req_lines) + "\r\n\r\n").encode("latin-1", errors="replace")
+            upstream.sendall(raw_head)
+
+            client_sock = self.connection
+            # 非阻塞排空 BaseHTTPRequestHandler.rfile 中可能紧随握手包预读到的首帧字节（严禁阻塞等客户端先发帧）
+            if hasattr(self.rfile, "read1"):
+                try:
+                    client_sock.setblocking(False)
+                    while True:
+                        drained = self.rfile.read1(65536)
+                        if not drained:
+                            break
+                        upstream.sendall(drained)
+                except (BlockingIOError, InterruptedError, OSError):
+                    pass
+                finally:
+                    try:
+                        client_sock.setblocking(True)
+                        client_sock.settimeout(None)
+                    except OSError:
+                        pass
+
+            tunnel_started = True
+            sel = selectors.DefaultSelector()
+            sel.register(client_sock, selectors.EVENT_READ, data=upstream)
+            sel.register(upstream, selectors.EVENT_READ, data=client_sock)
+            while True:
+                events = sel.select(timeout=ws_idle_sec)
+                if not events:
+                    break
+                for key, _ in events:
+                    src = key.fileobj
+                    dst = key.data
+                    try:
+                        data = src.recv(65536)
+                    except OSError:
+                        return
+                    if not data:
+                        return
+                    try:
+                        dst.sendall(data)
+                    except OSError:
+                        return
+        except Exception as exc:
+            if not tunnel_started:
+                try:
+                    self._json(502, {"error": f"wake websocket proxy error: {exc}"})
+                except Exception:
+                    pass
+        finally:
+            if sel is not None:
+                try:
+                    sel.close()
+                except Exception:
+                    pass
+            if upstream is not None:
+                try:
+                    upstream.close()
+                except Exception:
+                    pass
+
+    def _proxy_http_forward(self, host: str, port: int, req_path: str) -> None:
+        """标准 HTTP/SSE 请求转发：保留多值头、防响应头后注错，返回 Connection: close 使后续流量直落 CHP 直连路由。"""
+        self.close_connection = True
+        body, too_large = self._read_request_body_for_proxy()
+        if too_large or body is None:
+            self._json(413, {"error": "唤醒请求体超过安全上限，请稍后重试上传"})
+            return
+        hop_by_hop = {
+            "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
+            "te", "trailers", "transfer-encoding", "upgrade", "proxy-connection",
+            "content-length", "expect",
+        }
+        # 聚合多值头（如多枚 Cookie 或 X-Forwarded-For），不丢弃重复头
+        header_buckets: dict[str, tuple[str, list[str]]] = {}
+        for k, v in self.headers.items():
+            kl = k.lower()
+            if kl in hop_by_hop:
+                continue
+            if kl not in header_buckets:
+                header_buckets[kl] = (k, [v])
+            else:
+                header_buckets[kl][1].append(v)
+        fwd_headers: dict[str, str] = {}
+        for kl, (orig_k, vals) in header_buckets.items():
+            sep = "; " if kl == "cookie" else ", "
+            fwd_headers[orig_k] = sep.join(vals)
+        if body or self.command in ("POST", "PUT", "PATCH"):
+            fwd_headers["Content-Length"] = str(len(body))
+        fwd_headers["Connection"] = "close"
+
+        conn = None
+        headers_sent = False
+        http_timeout = _pause_state.wake_proxy_http_timeout_sec()
+        try:
+            conn = http.client.HTTPConnection(host, port, timeout=http_timeout)
+            conn.request(self.command, req_path, body=body if body else None, headers=fwd_headers)
+            resp = conn.getresponse()
+            self.send_response(resp.status, resp.reason)
+            resp_hop = {
+                "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
+                "te", "trailers", "transfer-encoding", "upgrade", "proxy-connection",
+            }
+            for hk, hv in resp.getheaders():
+                if hk.lower() in resp_hop:
+                    continue
+                self.send_header(hk, hv)
+            self.send_header("Connection", "close")
+            self.end_headers()
+            headers_sent = True
+            if self.command != "HEAD":
+                while True:
+                    chunk = resp.read1(16384) if hasattr(resp, "read1") else resp.read(16384)
+                    if not chunk:
+                        break
+                    try:
+                        self.wfile.write(chunk)
+                        self.wfile.flush()
+                    except (BrokenPipeError, ConnectionResetError, OSError):
+                        break
+        except Exception as exc:
+            if not headers_sent:
+                try:
+                    self._json(502, {"error": f"wake http proxy error: {exc}"})
+                except Exception:
+                    pass
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
 
     def _core_service_logs(self, svc: str, tail: int) -> tuple[int, dict]:
         doc_host = os.environ.get("DSH_DOC_DOCKER_HOST", "").strip() if svc == "doc-service" else ""
@@ -849,7 +1183,11 @@ class Handler(BaseHTTPRequestHandler):
         try:
             attrs = getattr(container, "attrs", None) or {}
             st = attrs.get("State") or {}
-            running = bool(st.get("Running")) or getattr(container, "status", "") == "running"
+            running = (
+                (bool(st.get("Running")) or getattr(container, "status", "") == "running")
+                and not bool(st.get("Paused"))
+                and getattr(container, "status", "") != "paused"
+            )
             try:
                 ctr_logs = container.logs(tail=tail).decode("utf-8", errors="replace")
             except Exception as exc:
@@ -895,7 +1233,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if container is not None:
                 st = ((getattr(container, "attrs", None) or {}).get("State") or {})
-                if bool(st.get("Running")) or getattr(container, "status", "") == "running":
+                is_paused_ctr = bool(st.get("Paused")) or getattr(container, "status", "") == "paused"
+                if (bool(st.get("Running")) or getattr(container, "status", "") == "running") and not is_paused_ctr:
                     try:
                         container.exec_run(
                             [
@@ -958,6 +1297,16 @@ class Handler(BaseHTTPRequestHandler):
             return 404, {"error": f"实例容器不存在: {cname}", "status": "no_instance"}
 
         st = ((getattr(container, "attrs", None) or {}).get("State") or {})
+        is_paused = bool(st.get("Paused")) or getattr(container, "status", "") == "paused"
+        if is_paused or username in _load_paused_map():
+            _close_docker_client(getattr(container, "client", None))
+            unp_code, unp_obj = _unpause_user_instance(username, reason="run_task")
+            if unp_code != 200:
+                return 503, {"error": f"唤醒已冻结实例失败: {unp_obj.get('error', '')}", "status": "unpause_failed"}
+            _, container = _find_instance_container(cname)
+            if container is None:
+                return 404, {"error": f"实例容器不存在: {cname}", "status": "no_instance"}
+            st = ((getattr(container, "attrs", None) or {}).get("State") or {})
         is_running = bool(st.get("Running")) or getattr(container, "status", "") == "running"
         if not is_running:
             _close_docker_client(getattr(container, "client", None))
@@ -1722,9 +2071,13 @@ class Handler(BaseHTTPRequestHandler):
                         except Exception:
                             pass
 
+            paused_map_snapshot = _load_paused_map()
+
             def _one(item):
                 user, c, node_label = item
                 try:
+                    c_state = (c.attrs or {}).get("State") or {}
+                    is_paused = bool(c_state.get("Paused")) or getattr(c, "status", "") == "paused"
                     st = c.stats(stream=False)
                     cpu_st = st.get("cpu_stats") or {}
                     pre_st = st.get("precpu_stats") or {}
@@ -1737,7 +2090,9 @@ class Handler(BaseHTTPRequestHandler):
                     online = cpu_st.get("online_cpus") or len(
                         (cpu_st.get("cpu_usage") or {}).get("percpu_usage") or [1]
                     )
-                    cpu_pct = round((cpu_d / sys_d) * online * 100.0, 1) if sys_d > 0 and cpu_d > 0 else 0.0
+                    cpu_pct = 0.0 if is_paused else (
+                        round((cpu_d / sys_d) * online * 100.0, 1) if sys_d > 0 and cpu_d > 0 else 0.0
+                    )
                     mem_st = st.get("memory_stats") or {}
                     mem_u = mem_st.get("usage") or 0
                     cache = ((mem_st.get("stats") or {}).get("inactive_file")
@@ -1748,7 +2103,16 @@ class Handler(BaseHTTPRequestHandler):
                     lim_mb = round(mem_lim / (1024 * 1024), 1)
                     mem_pct = round((mem_used / mem_lim) * 100.0, 1) if mem_lim > 0 else 0.0
                     pids = (st.get("pids_stats") or {}).get("current") or 0
-                    started = _fmt_started_at(((c.attrs or {}).get("State") or {}).get("StartedAt", ""))
+                    started = _fmt_started_at(c_state.get("StartedAt", ""))
+                    p_meta = paused_map_snapshot.get(user) or {}
+                    paused_at_iso = ""
+                    if is_paused and p_meta.get("paused_at"):
+                        try:
+                            paused_at_iso = datetime.fromtimestamp(
+                                float(p_meta["paused_at"]), tz=_SH_TZ
+                            ).strftime("%Y-%m-%dT%H:%M:%S+08:00")
+                        except Exception:
+                            paused_at_iso = ""
                     return user, {
                         "cpu_pct": cpu_pct,
                         "mem_mb": mem_mb,
@@ -1757,6 +2121,8 @@ class Handler(BaseHTTPRequestHandler):
                         "pids": int(pids),
                         "started_at": started,
                         "node": node_label,
+                        "paused": is_paused,
+                        "paused_at": paused_at_iso,
                     }
                 except Exception:
                     return user, {}
@@ -1798,7 +2164,10 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 host_mem = _host_memory_summary()
 
-            return {"stats": out, "host_memory": host_mem}
+            paused_users_out = sorted(
+                u for u, v in out.items() if isinstance(v, dict) and v.get("paused")
+            )
+            return {"stats": out, "host_memory": host_mem, "paused_users": paused_users_out}
         finally:
             for _, cli in worker_clients:
                 _close_docker_client(cli)
@@ -2383,12 +2752,14 @@ def _ack_schedule_action(
 
 
 def _schedule_wake_once() -> dict:
-    """单轮定时任务唤醒与任务后自动关闭巡检。"""
+    """单轮定时任务唤醒与任务后自动关闭巡检（若目标用户处于弹性冻结池，优先 <100ms 秒级解冻）。"""
     states = _list_hub_server_states()
     if states is None:
         return {"ok": False, "reason": "hub_unreachable", "woke": [], "stopped": []}
     running_users, pending_users = states
-    plan = _fetch_schedule_plan(running_users, pending_users)
+    paused_users = set(_load_paused_map().keys())
+    active_awake_users = running_users - paused_users
+    plan = _fetch_schedule_plan(active_awake_users, pending_users)
     if not plan:
         return {"ok": False, "reason": "plan_unavailable", "woke": [], "stopped": []}
 
@@ -2397,7 +2768,16 @@ def _schedule_wake_once() -> dict:
 
     for raw_u in plan.get("wake_users") or []:
         u = str(raw_u or "").strip()
-        if not u or not _USERNAME_RE.fullmatch(u) or u in running_users or u in pending_users:
+        if not u or not _USERNAME_RE.fullmatch(u) or u in pending_users:
+            continue
+        if u in paused_users:
+            unp_code, _ = _unpause_user_instance(u, reason="schedule")
+            if unp_code == 200:
+                _ack_schedule_action(u, "woke")
+                woke.append(u)
+            print(f"[guardian] 定时任务秒级解冻 {u} -> HTTP {unp_code}", flush=True)
+            continue
+        if u in running_users:
             continue
         q_u = urllib.parse.quote(u, safe="")
         code = _hub_post(f"/users/{q_u}/server")
@@ -2413,6 +2793,8 @@ def _schedule_wake_once() -> dict:
         u = str(raw_u or "").strip()
         if not u or not _USERNAME_RE.fullmatch(u) or u not in running_users or u in pending_users:
             continue
+        if u in paused_users:
+            _unpause_user_instance(u, reason="schedule_stop")
         q_u = urllib.parse.quote(u, safe="")
         code = _hub_delete(f"/users/{q_u}/server")
         if code in (200, 202, 204, 404):
@@ -2454,13 +2836,947 @@ def _schedule_wake_loop(stop_event: threading.Event | None = None) -> None:
             time.sleep(interval)
 
 
+# ---- 弹性容器冻结池（docker pause 秒醒 + 内存水位 LRU 淘汰 + 透明唤醒代理） ----
+
+_PAUSE_USER_LOCKS_GUARD = threading.Lock()
+_PAUSE_USER_LOCKS: dict[str, threading.Lock] = {}
+_RECENT_UNPAUSED_LOCK = threading.Lock()
+_RECENT_UNPAUSED_TARGETS: dict[str, tuple[str, float]] = {}
+_KEEP_ALIVE_CACHE_LOCK = threading.Lock()
+_KEEP_ALIVE_CACHE: dict[str, object] = {"ts": 0.0, "users": set(), "loaded": False}
+
+
+def _get_user_pause_lock(username: str) -> threading.Lock:
+    with _PAUSE_USER_LOCKS_GUARD:
+        lk = _PAUSE_USER_LOCKS.get(username)
+        if lk is None:
+            lk = threading.Lock()
+            _PAUSE_USER_LOCKS[username] = lk
+        return lk
+
+
+def _is_pause_pool_enabled(env_map: dict | None = None) -> bool:
+    return _pause_state.is_pause_pool_enabled(env_map)
+
+
+def _pause_idle_seconds(env_map: dict | None = None) -> int:
+    return _pause_state.pause_idle_seconds(env_map)
+
+
+def _pause_min_free_mem_pct(env_map: dict | None = None) -> float:
+    return _pause_state.pause_min_free_mem_pct(env_map)
+
+
+def _pause_max_paused(env_map: dict | None = None) -> int:
+    return _pause_state.pause_max_paused(env_map)
+
+
+def _pause_poll_sec(env_map: dict | None = None) -> float:
+    return _pause_state.pause_poll_sec(env_map)
+
+
+def _pause_memory_reclaim_enabled(env_map: dict | None = None) -> bool:
+    return _pause_state.pause_memory_reclaim_enabled(env_map)
+
+
+def _pause_hard_stop_seconds(env_map: dict | None = None) -> int:
+    return _pause_state.pause_hard_stop_seconds(env_map)
+
+
+def _paused_state_file(env_map: dict | None = None) -> str:
+    return _pause_state.paused_state_file(env_map)
+
+
+def _chp_api_url(env_map: dict | None = None) -> str:
+    return _pause_state.chp_api_url(env_map)
+
+
+def _chp_auth_token(env_map: dict | None = None) -> str:
+    return _pause_state.chp_auth_token(RUNNER_TOKEN, env_map)
+
+
+def _wake_target_url(env_map: dict | None = None) -> str:
+    return _pause_state.wake_target_url(env_map)
+
+
+def _extract_proxy_username(raw_path: str) -> str:
+    path_only = urllib.parse.urlparse(str(raw_path or "")).path
+    parts = [p for p in path_only.split("/") if p]
+    if len(parts) >= 2 and parts[0] == "user":
+        uname = urllib.parse.unquote(parts[1]).strip()
+        if uname not in (".", "..") and _USERNAME_RE.fullmatch(uname):
+            return uname
+    return ""
+
+
+def _is_self_proxy_target(target_url: str) -> bool:
+    parsed = urllib.parse.urlparse(str(target_url or "").strip())
+    host = (parsed.hostname or "").lower()
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    if not host:
+        return True
+    wake_parsed = urllib.parse.urlparse(_wake_target_url())
+    wake_host = (wake_parsed.hostname or "").lower()
+    wake_port = wake_parsed.port or (443 if wake_parsed.scheme == "https" else 80)
+    if host == wake_host and port == wake_port:
+        return True
+    if port == BIND[1] and host in ("127.0.0.1", "::1", "localhost", "0.0.0.0", "hub"):
+        return True
+    return False
+
+
+def _set_recent_unpaused_target(username: str, target: str) -> None:
+    now_m = time.monotonic()
+    ttl = _pause_state.wake_proxy_recent_ttl_sec()
+    with _RECENT_UNPAUSED_LOCK:
+        stale = [k for k, (_, exp) in _RECENT_UNPAUSED_TARGETS.items() if exp <= now_m]
+        for k in stale:
+            _RECENT_UNPAUSED_TARGETS.pop(k, None)
+        _RECENT_UNPAUSED_TARGETS[username] = (target, now_m + ttl)
+
+
+def _get_recent_unpaused_target(username: str) -> str:
+    now_m = time.monotonic()
+    with _RECENT_UNPAUSED_LOCK:
+        val = _RECENT_UNPAUSED_TARGETS.get(username)
+        if not val:
+            return ""
+        if val[1] <= now_m:
+            _RECENT_UNPAUSED_TARGETS.pop(username, None)
+            return ""
+        return val[0]
+
+
+def _clear_recent_unpaused_target(username: str) -> None:
+    with _RECENT_UNPAUSED_LOCK:
+        _RECENT_UNPAUSED_TARGETS.pop(username, None)
+
+
+def _load_paused_map(state_file: str = "") -> dict[str, dict]:
+    return _pause_state.load_paused_map(state_file)
+
+
+def _save_paused_map_atomic(data: dict[str, dict], state_file: str = "") -> None:
+    _pause_state.save_paused_map_atomic(data, state_file)
+
+
+def _set_paused_user(username: str, entry: dict) -> None:
+    _pause_state.set_paused_user(username, entry)
+
+
+def _remove_paused_user(username: str) -> dict | None:
+    try:
+        return _pause_state.remove_paused_user(username)
+    except OSError:
+        return None
+
+
+def _chp_get_routes(timeout: float = 5.0) -> dict:
+    tok = _chp_auth_token()
+    if not tok:
+        return {}
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    req = urllib.request.Request(
+        _chp_api_url(),
+        headers={"Authorization": f"token {tok}", "Accept": "application/json"},
+        method="GET",
+    )
+    try:
+        with opener.open(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", errors="replace") or "{}"
+            data = json.loads(raw)
+            return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _chp_set_route(routespec: str, target: str, data: dict | None = None, timeout: float = 5.0) -> bool:
+    tok = _chp_auth_token()
+    if not tok or not routespec or not target:
+        return False
+    spec = "/" + str(routespec).lstrip("/")
+    payload = {}
+    if isinstance(data, dict):
+        for k, v in data.items():
+            if k not in ("target", "last_activity"):
+                payload[k] = v
+    payload["target"] = str(target).rstrip("/")
+    payload.setdefault("jupyterhub", True)
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    req = urllib.request.Request(
+        f"{_chp_api_url()}{spec}",
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        headers={
+            "Authorization": f"token {tok}",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with opener.open(req, timeout=timeout) as resp:
+            return 200 <= int(getattr(resp, "status", 500)) < 300
+    except Exception:
+        return False
+
+
+def _find_user_chp_route(username: str, routes: dict | None = None) -> tuple[str, dict]:
+    all_routes = routes if isinstance(routes, dict) else _chp_get_routes()
+    q_u = urllib.parse.quote(username, safe="")
+    for cand in (f"/user/{q_u}/", f"/user/{q_u}", f"/user/{username}/", f"/user/{username}"):
+        if cand in all_routes and isinstance(all_routes[cand], dict):
+            return cand, dict(all_routes[cand])
+    return f"/user/{q_u}/", {}
+
+
+def _resolve_container_http_target(container, node_label: str = "") -> str:
+    """当 CHP 路由暂缺时，从容器网络或远程 Worker 映射端口反推实例直连 HTTP 目标地址。"""
+    attrs = getattr(container, "attrs", None) or {}
+    net_settings = attrs.get("NetworkSettings") or {}
+    is_local = (not node_label) or node_label == "local"
+    networks = net_settings.get("Networks") or {}
+    # 本机模式下优先走内部容器网 IP（hub 容器内 127.0.0.1 指向自身，不能回连宿主机映射端口）
+    if is_local:
+        if INTERNAL_NET in networks and isinstance(networks[INTERNAL_NET], dict):
+            ip = str(networks[INTERNAL_NET].get("IPAddress") or "").strip()
+            if ip:
+                return f"http://{ip}:8888"
+        for net_obj in networks.values():
+            if isinstance(net_obj, dict):
+                ip = str(net_obj.get("IPAddress") or "").strip()
+                if ip:
+                    return f"http://{ip}:8888"
+        return ""
+
+    ports = net_settings.get("Ports") or {}
+    explicit_ip = os.environ.get("DSH_WORKER_CONNECT_IP", "").strip()
+    remote_hosts = parse_worker_docker_hosts()
+    host_ip = (explicit_ip if explicit_ip and len(remote_hosts) == 1 else node_label)
+    for p_key in ("8888/tcp", "8888"):
+        binds = ports.get(p_key) or []
+        for b in binds:
+            hp = b.get("HostPort") if isinstance(b, dict) else ""
+            if str(hp or "").isdigit() and host_ip:
+                return f"http://{host_ip}:{hp}"
+    if INTERNAL_NET in networks and isinstance(networks[INTERNAL_NET], dict):
+        ip = str(networks[INTERNAL_NET].get("IPAddress") or "").strip()
+        if ip:
+            return f"http://{ip}:8888"
+    return ""
+
+
+def _host_has_active_swap() -> bool:
+    try:
+        with open("/proc/meminfo", encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("SwapTotal:"):
+                    return int(line.split()[1]) > 0
+    except Exception:
+        pass
+    return False
+
+
+def _best_effort_cgroup_memory_reclaim(container_id: str, *, reclaim_bytes: int | None = None) -> bool:
+    """宿主机有 Swap/zram 且 cgroup v2 可写时，对刚冻结容器异步触发一次冷页换出，失败静默忽略。"""
+    if not container_id or not _pause_memory_reclaim_enabled() or not _host_has_active_swap():
+        return False
+    nbytes = int(reclaim_bytes if reclaim_bytes is not None else _pause_state.pause_reclaim_bytes())
+    cands = (
+        f"/sys/fs/cgroup/system.slice/docker-{container_id}.scope/memory.reclaim",
+        f"/sys/fs/cgroup/docker/{container_id}/memory.reclaim",
+    )
+    for cg_path in cands:
+        if not os.path.exists(cg_path):
+            continue
+        try:
+            with open(cg_path, "w", encoding="utf-8") as f:
+                f.write(str(nbytes))
+            return True
+        except OSError:
+            continue
+    return False
+
+
+def _post_platform_audit_async(action: str, actor: str, target: str = "instance", detail: dict | None = None) -> None:
+    def _send() -> None:
+        base = (
+            os.environ.get("DSH_PLATFORM_URL")
+            or os.environ.get("DSH_PLATFORM_INTERNAL_URL")
+            or PLATFORM_URL
+        ).strip().rstrip("/")
+        tok = (os.environ.get("DSH_PLATFORM_API_TOKEN", RUNNER_TOKEN) or "").strip()
+        if not base or not tok:
+            return
+        try:
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            req = urllib.request.Request(
+                f"{base}/api/audit",
+                data=json.dumps(
+                    {"action": action, "actor": actor, "target": target, "detail": detail or {}},
+                    ensure_ascii=False,
+                ).encode("utf-8"),
+                headers={
+                    "Authorization": f"token {tok}",
+                    "Content-Type": "application/json",
+                },
+                method="POST",
+            )
+            with opener.open(req, timeout=4.0) as r:
+                r.read()
+        except Exception:
+            pass
+
+    threading.Thread(target=_send, name=f"dsh-paudit-{action}", daemon=True).start()
+
+
+def _bump_hub_activity_async(username: str) -> None:
+    """解冻后刷新 Hub 用户活跃时间，防止紧随其后的下一次巡检因旧时间戳立刻再冻结。"""
+    def _send() -> None:
+        q_u = urllib.parse.quote(username, safe="")
+        now_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        body = json.dumps({"last_activity": now_iso, "servers": {"": {"last_activity": now_iso}}}).encode("utf-8")
+        _hub_post(f"/users/{q_u}/activity", body)
+
+    threading.Thread(target=_send, name=f"dsh-hbump-{username[:16]}", daemon=True).start()
+
+
+def _fetch_keep_alive_users_checked(*, max_stale_sec: float = 300.0) -> tuple[bool, set[str]]:
+    """查询平台常驻保活名单（带最近成功缓存）；若平台不可达且无新鲜缓存则返回 (False, set()) 以 Fail-Closed。"""
+    base = (
+        os.environ.get("DSH_PLATFORM_URL")
+        or os.environ.get("DSH_PLATFORM_INTERNAL_URL")
+        or PLATFORM_URL
+    ).strip().rstrip("/")
+    tok = (os.environ.get("DSH_PLATFORM_API_TOKEN", RUNNER_TOKEN) or "").strip()
+    if not base or not tok:
+        return False, set()
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    req = urllib.request.Request(
+        f"{base}/api/internal/keep-alive",
+        headers={"Authorization": f"token {tok}", "Accept": "application/json"},
+        method="GET",
+    )
+    try:
+        with opener.open(req, timeout=5.0) as resp:
+            if getattr(resp, "status", 200) == 200:
+                data = json.loads(resp.read().decode("utf-8", errors="replace") or "{}")
+                users = {str(u).strip() for u in (data.get("usernames") or []) if str(u).strip()}
+                with _KEEP_ALIVE_CACHE_LOCK:
+                    _KEEP_ALIVE_CACHE["ts"] = time.monotonic()
+                    _KEEP_ALIVE_CACHE["users"] = set(users)
+                    _KEEP_ALIVE_CACHE["loaded"] = True
+                return True, users
+    except Exception:
+        pass
+    with _KEEP_ALIVE_CACHE_LOCK:
+        if _KEEP_ALIVE_CACHE["loaded"] and (time.monotonic() - float(_KEEP_ALIVE_CACHE["ts"] or 0.0)) <= max_stale_sec:
+            return True, set(_KEEP_ALIVE_CACHE["users"])
+    return False, set()
+
+
+def _fetch_keep_alive_users_set() -> set[str]:
+    ok, users = _fetch_keep_alive_users_checked()
+    return users if ok else set()
+
+
+def _parse_iso_epoch(raw_ts: str | None) -> float | None:
+    s = str(raw_ts or "").strip()
+    if not s:
+        return None
+    try:
+        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.timestamp()
+    except ValueError:
+        return None
+
+
+def _wait_tcp_ready(target_url: str, timeout_sec: float | None = None) -> bool:
+    parsed = urllib.parse.urlparse(target_url)
+    host = parsed.hostname or ""
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    if not host:
+        return False
+    wait_s = _pause_state.wake_proxy_tcp_ready_sec() if timeout_sec is None else timeout_sec
+    deadline = time.monotonic() + max(0.1, wait_s)
+    while time.monotonic() < deadline:
+        try:
+            with socket.create_connection((host, port), timeout=0.4):
+                return True
+        except OSError:
+            time.sleep(0.03)
+    return False
+
+
+def _default_route_data(username: str, route_obj: dict | None = None) -> dict:
+    out = {}
+    if isinstance(route_obj, dict):
+        for k, v in route_obj.items():
+            if k not in ("target", "last_activity"):
+                out[k] = v
+    out.setdefault("user", username)
+    out.setdefault("server_name", "")
+    out.setdefault("jupyterhub", True)
+    return out
+
+
+def _pause_user_instance(username: str, *, reason: str = "idle") -> tuple[int, dict]:
+    """冻结指定用户运行中实例容器（0% CPU）：先切 CHP 唤醒路由再 pause 容器，任意异常完整回滚，彻底消除 504 窗口。"""
+    uname = str(username or "").strip()
+    if uname in (".", "..") or not _USERNAME_RE.fullmatch(uname):
+        return 400, {"error": "非法用户名格式"}
+    wake_target = _wake_target_url()
+    reclaim_cid = ""
+    with _get_user_pause_lock(uname):
+        existing = _load_paused_map().get(uname)
+        cname = f"dsh-web-{uname}"
+        node_label, ctr = _find_instance_container(cname)
+        if ctr is None:
+            _remove_paused_user(uname)
+            return 404, {"error": f"实例容器不存在: {cname}"}
+        state_written = False
+        chp_switched = False
+        paused_by_us = False
+        routespec = ""
+        orig_target = ""
+        route_data: dict = {}
+        try:
+            st = (getattr(ctr, "attrs", None) or {}).get("State") or {}
+            is_paused = bool(st.get("Paused")) or getattr(ctr, "status", "") == "paused"
+            is_running = bool(st.get("Running")) or getattr(ctr, "status", "") in ("running", "paused")
+            if not is_running:
+                return 409, {"error": f"实例容器未处于运行态: {cname}"}
+
+            routespec, route_obj = _find_user_chp_route(uname)
+            orig_target = str(route_obj.get("target") or "").strip().rstrip("/")
+            if not orig_target or _is_self_proxy_target(orig_target):
+                orig_target = str((existing or {}).get("orig_target") or "").strip().rstrip("/")
+            if not orig_target or _is_self_proxy_target(orig_target):
+                orig_target = _resolve_container_http_target(ctr, node_label or "")
+            if not orig_target or _is_self_proxy_target(orig_target):
+                return 409, {"error": f"无法解析实例上游直连目标，放弃冻结以保障连通性: {cname}"}
+
+            if is_paused and existing and str(existing.get("orig_target") or "").rstrip("/") == orig_target:
+                return 200, {"ok": True, "username": uname, "already_paused": True, "orig_target": orig_target}
+
+            route_data = _default_route_data(uname, route_obj)
+            entry = {
+                "username": uname,
+                "paused_at": time.time(),
+                "orig_target": orig_target,
+                "routespec": routespec,
+                "route_data": route_data,
+                "node": node_label or "local",
+                "container": cname,
+                "reason": reason,
+            }
+            # 1. 先落盘状态并把 CHP 切至唤醒代理（此时仍持有每用户锁，若有首包进来会在锁上排队等待）
+            _set_paused_user(uname, entry)
+            state_written = True
+            chp_ok = _chp_set_route(routespec, wake_target, route_data)
+            if not chp_ok:
+                _remove_paused_user(uname)
+                return 502, {"error": f"切换 CHP 唤醒路由失败，放弃冻结: {cname}"}
+            chp_switched = True
+
+            # 2. 再冻结容器（0 毫秒 504 窗口！）
+            if not is_paused:
+                ctr.pause()
+                paused_by_us = True
+
+            if (node_label or "local") == "local":
+                reclaim_cid = str(getattr(ctr, "id", "") or "")
+
+            _clear_recent_unpaused_target(uname)
+            _post_platform_audit_async(
+                "instance_pause",
+                uname,
+                "instance",
+                {"reason": reason, "node": node_label or "local"},
+            )
+            print(
+                f"[guardian] 弹性冻结实例 {cname} (node={node_label or 'local'}, reason={reason})",
+                flush=True,
+            )
+        except Exception as exc:
+            if paused_by_us:
+                try:
+                    ctr.unpause()
+                except Exception:
+                    pass
+            if state_written:
+                _remove_paused_user(uname)
+            if chp_switched and routespec and orig_target:
+                try:
+                    _chp_set_route(routespec, orig_target, route_data)
+                except Exception:
+                    pass
+            return 500, {"error": f"冻结实例失败（已完整回滚）: {exc}"}
+        finally:
+            _close_docker_client(getattr(ctr, "client", None))
+
+    # 3. 释放每用户锁后再异步尽力执行 cgroup v2 memory.reclaim，绝不阻塞唤醒首包
+    if reclaim_cid and _pause_memory_reclaim_enabled():
+        threading.Thread(
+            target=_best_effort_cgroup_memory_reclaim,
+            args=(reclaim_cid,),
+            name=f"dsh-reclaim-{uname[:16]}",
+            daemon=True,
+        ).start()
+    return 200, {
+        "ok": True,
+        "username": uname,
+        "paused": True,
+        "orig_target": orig_target,
+        "node": node_label or "local",
+    }
+
+
+def _unpause_user_instance(username: str, *, reason: str = "traffic") -> tuple[int, dict]:
+    """<1s 解冻指定用户实例容器、恢复 CHP 直连路由并刷新 Hub 活跃时间（同用户并发请求自动锁合并）。"""
+    uname = str(username or "").strip()
+    if uname in (".", "..") or not _USERNAME_RE.fullmatch(uname):
+        return 400, {"error": "非法用户名格式"}
+    t0 = time.monotonic()
+    with _get_user_pause_lock(uname):
+        entry = _load_paused_map().get(uname)
+        if entry is None:
+            cached_t = _get_recent_unpaused_target(uname)
+            if cached_t and not _is_self_proxy_target(cached_t):
+                return 200, {
+                    "ok": True,
+                    "username": uname,
+                    "unpaused": False,
+                    "target": cached_t,
+                    "elapsed_ms": round((time.monotonic() - t0) * 1000.0, 1),
+                }
+        cname = f"dsh-web-{uname}"
+        node_label, ctr = _find_instance_container(cname)
+        if ctr is None:
+            _remove_paused_user(uname)
+            return 404, {"error": f"实例容器不存在: {cname}"}
+        try:
+            st = (getattr(ctr, "attrs", None) or {}).get("State") or {}
+            is_paused = bool(st.get("Paused")) or getattr(ctr, "status", "") == "paused"
+            if is_paused:
+                try:
+                    ctr.unpause()
+                except Exception as exc:
+                    if "not paused" not in str(exc).lower():
+                        raise
+            orig_target = str((entry or {}).get("orig_target") or "").strip().rstrip("/")
+            if not orig_target or _is_self_proxy_target(orig_target):
+                orig_target = _resolve_container_http_target(ctr, node_label or "")
+            routespec = str((entry or {}).get("routespec") or f"/user/{urllib.parse.quote(uname, safe='')}/")
+            route_data = _default_route_data(uname, (entry or {}).get("route_data"))
+
+            was_paused = bool(is_paused or entry is not None)
+            _remove_paused_user(uname)
+            if orig_target and not _is_self_proxy_target(orig_target):
+                _set_recent_unpaused_target(uname, orig_target)
+                # 仅当容器确实曾冻结/处于唤醒代理态时才写回 CHP，绝不覆写正常在线实例的 CHP 元数据
+                if was_paused:
+                    _chp_set_route(routespec, orig_target, route_data)
+                    _wait_tcp_ready(orig_target)
+
+            elapsed_ms = round((time.monotonic() - t0) * 1000.0, 1)
+            if was_paused:
+                _bump_hub_activity_async(uname)
+                _post_platform_audit_async(
+                    "instance_unpause",
+                    uname,
+                    "instance",
+                    {"reason": reason, "elapsed_ms": elapsed_ms, "node": node_label or "local"},
+                )
+                print(
+                    f"[guardian] 秒级解冻实例 {cname} (reason={reason}, elapsed={elapsed_ms}ms)",
+                    flush=True,
+                )
+            return 200, {
+                "ok": True,
+                "username": uname,
+                "unpaused": was_paused,
+                "target": orig_target,
+                "elapsed_ms": elapsed_ms,
+            }
+        except Exception as exc:
+            return 500, {"error": f"解冻实例失败: {exc}"}
+        finally:
+            _close_docker_client(getattr(ctr, "client", None))
+
+
+def _ensure_user_unpaused_for_proxy(username: str) -> tuple[str, str]:
+    """供透明唤醒代理调用：同用户并发首包合并解冻并返回直连目标 URL。"""
+    uname = str(username or "").strip()
+    if uname in _load_paused_map():
+        code, obj = _unpause_user_instance(uname, reason="traffic")
+        tgt = str(obj.get("target") or "").rstrip("/")
+        if code == 200 and tgt and not _is_self_proxy_target(tgt):
+            return tgt, ""
+        return "", str(obj.get("error") or "解冻失败")
+    cached = _get_recent_unpaused_target(uname)
+    if cached and not _is_self_proxy_target(cached):
+        return cached, ""
+    code, obj = _unpause_user_instance(uname, reason="traffic_fallback")
+    tgt = str(obj.get("target") or "").rstrip("/")
+    if code == 200 and tgt and not _is_self_proxy_target(tgt):
+        return tgt, ""
+    return "", str(obj.get("error") or "未找到目标实例")
+
+
+def _evict_single_paused_user(username: str, *, reason: str = "memory_pressure") -> bool:
+    """优雅淘汰单个已冻结用户：先 unpause 再清状态与调 Hub DELETE，unpause 失败时绝不删记录以免制造 504。"""
+    u = str(username or "").strip()
+    if not u:
+        return False
+    with _get_user_pause_lock(u):
+        _, ctr = _find_instance_container(f"dsh-web-{u}")
+        if ctr is not None:
+            try:
+                st = (getattr(ctr, "attrs", None) or {}).get("State") or {}
+                if bool(st.get("Paused")) or getattr(ctr, "status", "") == "paused":
+                    ctr.unpause()
+            except Exception as exc:
+                if "not paused" not in str(exc).lower():
+                    print(f"[guardian] 淘汰前解冻 {u} 失败，保留冻结态等待重试: {exc}", flush=True)
+                    return False
+            finally:
+                _close_docker_client(getattr(ctr, "client", None))
+        _remove_paused_user(u)
+        _clear_recent_unpaused_target(u)
+    q_u = urllib.parse.quote(u, safe="")
+    code = _hub_delete(f"/users/{q_u}/server")
+    if code in (200, 202, 204, 404):
+        print(f"[guardian] 内存/并发水位 LRU 淘汰已冻结实例 {u} (reason={reason}) -> Hub HTTP {code}", flush=True)
+        return True
+    return False
+
+
+def _evict_lru_paused(
+    *,
+    count: int = 1,
+    worker_filter: str = "",
+    only_if_low_memory: bool = False,
+    reason: str = "memory_pressure",
+    keep_alive_override: set[str] | None = None,
+    protected_users: set[str] | None = None,
+) -> tuple[int, dict]:
+    """按最久冻结顺序（LRU）优雅淘汰非保活已冻结实例（平台不可达且无新鲜保活缓存时 Fail-Closed 跳过）。"""
+    paused_map = _load_paused_map()
+    if not paused_map:
+        return 200, {"ok": True, "evicted": [], "skipped": "no_paused"}
+
+    min_free_pct = _pause_min_free_mem_pct()
+    target_workers: set[str] = {worker_filter} if worker_filter else set()
+    if only_if_low_memory:
+        remote_mode = bool(parse_worker_docker_hosts())
+        if not remote_mode:
+            hm = _host_memory_summary()
+            ap = hm.get("available_pct")
+            if isinstance(ap, (int, float)) and ap >= min_free_pct:
+                return 200, {"ok": True, "evicted": [], "skipped": "memory_ok", "available_pct": ap}
+        else:
+            # 逐台 Worker 独立核查内存水位，不传入 prewarm 上限，防止某台 Worker 濒临 OOM 被总池掩盖
+            _, cap_info = _worker_capacity_ok(min_free_mem_pct=min_free_pct, max_per_worker=0)
+            low_nodes = set()
+            for w in cap_info.get("workers") or []:
+                if not isinstance(w, dict) or not w.get("reachable"):
+                    continue
+                w_tot = w.get("mem_total_mb") or 0
+                w_av = w.get("mem_available_mb")
+                if w_tot > 0 and isinstance(w_av, (int, float)) and (w_av / w_tot * 100.0) < min_free_pct:
+                    if w.get("node"):
+                        low_nodes.add(str(w["node"]))
+            if worker_filter:
+                low_nodes &= {worker_filter}
+            if not low_nodes:
+                return 200, {"ok": True, "evicted": [], "skipped": "memory_ok"}
+            target_workers = low_nodes
+
+    if keep_alive_override is not None:
+        keep_alive = set(keep_alive_override)
+    else:
+        ka_ok, keep_alive = _fetch_keep_alive_users_checked()
+        if not ka_ok:
+            return 200, {"ok": True, "evicted": [], "skipped": "keep_alive_unavailable"}
+
+    prot = set(protected_users or ())
+    candidates: list[tuple[float, str, dict]] = []
+    for u, meta in paused_map.items():
+        if not isinstance(meta, dict) or u in keep_alive or u in prot:
+            continue
+        if target_workers and str(meta.get("node") or "") not in target_workers:
+            continue
+        candidates.append((float(meta.get("paused_at") or 0.0), u, meta))
+    candidates.sort(key=lambda t: (t[0], t[1]))
+
+    evicted: list[str] = []
+    for _, u, _ in candidates[: max(1, int(count))]:
+        if _evict_single_paused_user(u, reason=reason):
+            evicted.append(u)
+    return 200, {"ok": True, "evicted": evicted, "reason": reason}
+
+
+def _reconcile_paused_on_startup() -> dict:
+    """Hub 重启后核对实际容器冻结状态：禁用冻结池时全量解冻防 504；启用时解冻孤儿并为有效记录补齐 CHP 唤醒路由。"""
+    enabled = _is_pause_pool_enabled()
+    tracked = _load_paused_map()
+    unpaused_orphans: list[str] = []
+    cleaned_stale: list[str] = []
+    reasserted_routes: list[str] = []
+    actual_paused: set[str] = set()
+    wake_target = _wake_target_url()
+
+    for _, cli in _worker_docker_clients():
+        try:
+            for c in cli.containers.list():
+                nm = c.name or ""
+                if not nm.startswith("dsh-web-") or (c.labels or {}).get("com.docker.compose.container-number"):
+                    continue
+                u = nm.removeprefix("dsh-web-")
+                st = (getattr(c, "attrs", None) or {}).get("State") or {}
+                if bool(st.get("Paused")) or getattr(c, "status", "") == "paused":
+                    actual_paused.add(u)
+                    if (not enabled) or (u not in tracked):
+                        try:
+                            c.unpause()
+                            unpaused_orphans.append(u)
+                            print(f"[guardian] 启动核对：自动解冻容器 {nm} (enabled={enabled})", flush=True)
+                        except Exception:
+                            pass
+        except Exception:
+            continue
+        finally:
+            _close_docker_client(cli)
+
+    if not enabled:
+        if tracked:
+            _pause_state.clear_paused_map()
+            cleaned_stale = list(tracked.keys())
+        return {"unpaused_orphans": unpaused_orphans, "cleaned_stale": cleaned_stale, "reasserted_routes": []}
+
+    for u, meta in list(tracked.items()):
+        if u not in actual_paused:
+            _remove_paused_user(u)
+            cleaned_stale.append(u)
+        elif isinstance(meta, dict):
+            rspec = str(meta.get("routespec") or f"/user/{urllib.parse.quote(u, safe='')}/")
+            rdata = _default_route_data(u, meta.get("route_data"))
+            if _chp_set_route(rspec, wake_target, rdata):
+                reasserted_routes.append(u)
+    return {
+        "unpaused_orphans": unpaused_orphans,
+        "cleaned_stale": cleaned_stale,
+        "reasserted_routes": reasserted_routes,
+    }
+
+
+def _list_hub_users_activity() -> list[dict] | None:
+    """分页读取 Hub 用户实例运行态与最后活跃时间。"""
+    out: list[dict] = []
+    limit = 500
+    offset = 0
+    for _ in range(20):
+        status, payload = _hub_get_json(f"/users?limit={limit}&offset={offset}")
+        if status != 200 or payload is None:
+            return None
+        items = payload if isinstance(payload, list) else (payload.get("items") if isinstance(payload, dict) else [])
+        if not isinstance(items, list):
+            break
+        for u in items:
+            if isinstance(u, dict) and u.get("name"):
+                out.append(u)
+        if len(items) < limit:
+            break
+        offset += len(items)
+    return out
+
+
+def _pause_and_lru_once() -> dict:
+    """单轮弹性冻结与内存水位 LRU 淘汰巡检（平台不可达时 Fail-Closed 绝不误冻/误杀保活或定时任务实例）。"""
+    if not _is_pause_pool_enabled():
+        return {"ok": True, "disabled": True, "paused": [], "evicted": []}
+
+    users = _list_hub_users_activity()
+    if users is None:
+        return {"ok": False, "reason": "hub_unreachable", "paused": [], "evicted": []}
+
+    ka_ok, keep_alive = _fetch_keep_alive_users_checked()
+    if not ka_ok:
+        return {"ok": False, "reason": "keep_alive_unavailable", "paused": [], "evicted": []}
+
+    now_ts = time.time()
+    idle_sec = _pause_idle_seconds()
+    hard_stop_sec = _pause_hard_stop_seconds()
+    max_paused = _pause_max_paused()
+    min_free_pct = _pause_min_free_mem_pct()
+
+    paused_map = _load_paused_map()
+    chp_routes = _chp_get_routes()
+
+    running_users: set[str] = set()
+    pending_users: set[str] = set()
+    for u in users:
+        uname = str(u.get("name") or "").strip()
+        srv = (u.get("servers") or {}).get("") or {}
+        if srv.get("ready"):
+            running_users.add(uname)
+        if srv.get("pending"):
+            pending_users.add(uname)
+
+    # 若管理员刚为已冻结用户开启「常驻保活」，立即秒级解冻
+    for pu in list(paused_map.keys()):
+        if pu not in running_users:
+            _remove_paused_user(pu)
+            paused_map.pop(pu, None)
+        elif pu in keep_alive:
+            _unpause_user_instance(pu, reason="keep_alive")
+            paused_map.pop(pu, None)
+
+    # 避让即将执行或正在执行定时任务的实例；若定时计划不可达则本轮跳过新冻结（Fail-Closed）
+    sched_plan = _fetch_schedule_plan(running_users - set(paused_map.keys()), pending_users)
+    sched_ok = bool(sched_plan)
+    protected_users = {
+        str(x).strip()
+        for x in (
+            (sched_plan.get("protected_users") or [])
+            + (sched_plan.get("wake_users") or [])
+        )
+        if str(x).strip()
+    }
+
+    newly_paused: list[str] = []
+    if sched_ok:
+        for u in users:
+            uname = str(u.get("name") or "").strip()
+            if (
+                not uname
+                or uname not in running_users
+                or uname in pending_users
+                or uname in paused_map
+                or uname in keep_alive
+                or uname in protected_users
+            ):
+                continue
+            srv = (u.get("servers") or {}).get("") or {}
+            candidates_ts: list[float] = []
+            for raw_t in (srv.get("last_activity"), u.get("last_activity"), srv.get("started")):
+                ep = _parse_iso_epoch(raw_t)
+                if ep is not None:
+                    candidates_ts.append(ep)
+            _, r_obj = _find_user_chp_route(uname, chp_routes)
+            chp_ep = _parse_iso_epoch(r_obj.get("last_activity"))
+            if chp_ep is not None:
+                candidates_ts.append(chp_ep)
+            if not candidates_ts:
+                continue
+            latest_act = max(candidates_ts)
+            if (now_ts - latest_act) >= idle_sec:
+                code, _ = _pause_user_instance(uname, reason="idle")
+                if code == 200:
+                    newly_paused.append(uname)
+
+    evicted: list[str] = []
+    paused_map = _load_paused_map()
+
+    # 1. 可选硬回收兜底时长（精确淘汰超时的具体用户，避让保活与定时保护）
+    if hard_stop_sec > 0:
+        for u, meta in list(paused_map.items()):
+            if u in keep_alive or u in protected_users or not isinstance(meta, dict):
+                continue
+            if (now_ts - float(meta.get("paused_at") or now_ts)) >= hard_stop_sec:
+                if _evict_single_paused_user(u, reason="hard_stop_timeout"):
+                    evicted.append(u)
+
+    # 2. 最大冻结数量上限（默认 0=不限，交由内存水位自动控制）
+    paused_map = _load_paused_map()
+    non_ka_paused = [u for u in paused_map if u not in keep_alive and u not in protected_users]
+    if max_paused > 0 and len(non_ka_paused) > max_paused:
+        excess = len(non_ka_paused) - max_paused
+        _, res = _evict_lru_paused(
+            count=excess,
+            reason="max_paused_limit",
+            keep_alive_override=keep_alive,
+            protected_users=protected_users,
+        )
+        evicted.extend(res.get("evicted") or [])
+
+    # 3. 宿主机 / 逐台 Worker 独立内存水位保护（低于 DSH_PAUSE_MIN_FREE_MEM_PCT 时按 LRU 淘汰）
+    paused_map = _load_paused_map()
+    if paused_map:
+        remote_mode = bool(parse_worker_docker_hosts())
+        if not remote_mode:
+            hm = _host_memory_summary()
+            ap = hm.get("available_pct")
+            if isinstance(ap, (int, float)) and ap < min_free_pct:
+                _, res = _evict_lru_paused(
+                    count=2,
+                    reason=f"host_mem_{ap:.1f}pct",
+                    keep_alive_override=keep_alive,
+                    protected_users=protected_users,
+                )
+                evicted.extend(res.get("evicted") or [])
+        else:
+            # 逐台检查各 Worker 实际内存占比，不受总池剩余槽位或 prewarm 配额干扰
+            _, cap_info = _worker_capacity_ok(min_free_mem_pct=min_free_pct, max_per_worker=0)
+            for w in cap_info.get("workers") or []:
+                if not isinstance(w, dict) or not w.get("reachable"):
+                    continue
+                w_tot = w.get("mem_total_mb") or 0
+                w_av = w.get("mem_available_mb")
+                low_mem = (
+                    w_tot > 0
+                    and isinstance(w_av, (int, float))
+                    and (w_av / w_tot * 100.0) < min_free_pct
+                )
+                if low_mem and w.get("node"):
+                    _, res = _evict_lru_paused(
+                        count=1,
+                        worker_filter=str(w["node"]),
+                        reason=f"worker_mem_{w['node']}",
+                        keep_alive_override=keep_alive,
+                        protected_users=protected_users,
+                    )
+                    evicted.extend(res.get("evicted") or [])
+
+    return {"ok": True, "paused": newly_paused, "evicted": evicted}
+
+
+def _pause_and_lru_loop(stop_event: threading.Event | None = None) -> None:
+    """后台弹性容器冻结与内存水位保护循环。"""
+    if not _is_pause_pool_enabled():
+        return
+    init_delay = _pause_state.pause_initial_delay_sec()
+    if stop_event is not None:
+        if stop_event.wait(init_delay):
+            return
+    else:
+        time.sleep(init_delay)
+
+    while stop_event is None or not stop_event.is_set():
+        if _is_pause_pool_enabled():
+            try:
+                _pause_and_lru_once()
+            except Exception as exc:
+                print(f"[guardian] 弹性容器冻结池巡检异常: {exc}", flush=True)
+        interval = _pause_poll_sec()
+        if stop_event is not None:
+            if stop_event.wait(interval):
+                return
+        else:
+            time.sleep(interval)
+
+
 def main():
+    _reconcile_paused_on_startup()
     threading.Thread(target=_watch_events, daemon=True).start()
     if _is_auto_prewarm_enabled():
         threading.Thread(target=_auto_prewarm_loop, name="dsh-auto-prewarm", daemon=True).start()
     if _is_schedule_wake_enabled():
         threading.Thread(target=_schedule_wake_loop, name="dsh-schedule-wake", daemon=True).start()
-    print(f"[guardian] 启动：docker events + auto-prewarm + schedule-wake + /stats + /instances/run-task :{BIND[1]}", flush=True)
+    if _is_pause_pool_enabled():
+        threading.Thread(target=_pause_and_lru_loop, name="dsh-pause-pool", daemon=True).start()
+    print(f"[guardian] 启动：docker events + auto-prewarm + schedule-wake + pause-pool + /stats + /instances/run-task :{BIND[1]}", flush=True)
     ThreadingHTTPServer(BIND, Handler).serve_forever()
 
 

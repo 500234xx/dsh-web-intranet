@@ -150,7 +150,7 @@ export function CatalogItemDrawer({
       testId="catalog-item-drawer"
       footer={
         <>
-          {isApp && onOpenApp ? (
+          {isApp && item.enabled && onOpenApp ? (
             <Button
               variant="primary"
               icon="external"
@@ -163,7 +163,10 @@ export function CatalogItemDrawer({
               打开工作台
             </Button>
           ) : null}
-          {item.category === 'plugin' && pluginPendingRestart && onRestartInstance ? (
+          {(item.category === 'plugin' ||
+            (isApp && Boolean(spec.hasHostService || spec.requiresHostBoot))) &&
+          pluginPendingRestart &&
+          onRestartInstance ? (
             <Button
               variant="primary"
               icon="refresh"
@@ -207,7 +210,7 @@ export function CatalogItemDrawer({
               </div>
               <div className="q-subtle">
                 {isApp
-                  ? '独立业务应用 · 按授权自动挂载左侧栏'
+                  ? '独立业务应用 · 可按需开启或隐藏'
                   : isLockedCore
                     ? '核心底座能力 · 常驻开启'
                     : item.source === 'builtin'
@@ -215,33 +218,27 @@ export function CatalogItemDrawer({
                       : item.source === 'workshop'
                         ? '个人共享'
                         : '组织分发'}
-                {!isApp && !isLockedCore && item.default_enabled ? ' · 默认开启' : ''}
-                {!isApp && hasEnabledCount ? ` · ${enabledCount} 人已启用` : ''}
+                {!isLockedCore && item.default_enabled ? ' · 默认开启' : ''}
+                {hasEnabledCount ? ` · ${enabledCount} 人已启用` : ''}
               </div>
             </div>
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-            {isApp ? (
-              <Tag>已授权挂载</Tag>
-            ) : (
-              <>
-                <span className="q-subtle">{item.enabled ? '已开启' : '已关闭'}</span>
-                <Switch
-                  checked={Boolean(item.enabled)}
-                  disabled={isLockedCore || toggling}
-                  label={
-                    isLockedCore
-                      ? `${item.title} 为平台核心底座能力，始终开启`
-                      : `启用 ${item.title}`
-                  }
-                  onChange={(next) => {
-                    if (isLockedCore || !onToggle) return;
-                    onToggle(item, next);
-                  }}
-                />
-              </>
-            )}
+            <span className="q-subtle">{item.enabled ? '已开启' : '已关闭'}</span>
+            <Switch
+              checked={Boolean(item.enabled)}
+              disabled={isLockedCore || toggling}
+              label={
+                isLockedCore
+                  ? `${item.title} 为平台核心底座能力，始终开启`
+                  : `启用 ${item.title}`
+              }
+              onChange={(next) => {
+                if (isLockedCore || !onToggle) return;
+                onToggle(item, next);
+              }}
+            />
           </div>
         </div>
 

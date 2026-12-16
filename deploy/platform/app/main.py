@@ -1625,6 +1625,40 @@ def _instance_live_stats() -> dict:
     return {}
 
 
+def _paused_users_from_guardian(*, timeout: float = 2.0) -> tuple[bool, set[str]]:
+    """轻量读取 guardian /instances/paused 冻结用户集合（零 Docker stats 扇出，供 /ops 总览秒级响应）。"""
+    try:
+        r = httpx.get(
+            f"{GUARDIAN_URL}/instances/paused",
+            headers={"Authorization": f"Bearer {SERVICE_TOKEN}"},
+            timeout=timeout,
+        )
+        if r.status_code == 200:
+            raw = r.json().get("paused") or {}
+            if isinstance(raw, dict):
+                return True, {str(k).strip() for k in raw.keys() if str(k).strip()}
+    except Exception:
+        pass
+    return False, set()
+
+
+def _unpause_instance_via_guardian(username: str, *, reason: str = "admin_wake") -> bool:
+    """若目标用户容器处于弹性冻结态，经 guardian 秒级解冻（非冻结容器为安全幂等空操作）。"""
+    uname = str(username or "").strip()
+    if not uname:
+        return False
+    try:
+        r = httpx.post(
+            f"{GUARDIAN_URL}/instances/unpause",
+            headers={"Authorization": f"Bearer {SERVICE_TOKEN}"},
+            json={"username": uname, "reason": reason},
+            timeout=4.0,
+        )
+        return r.status_code == 200
+    except Exception:
+        return False
+
+
 def ops_instances(request: Request):
     """hub 里的用户实例状态 + 实时容器资源监控。仅平台管理员。"""
     name, err = _require_admin(request)
@@ -1650,20 +1684,25 @@ def ops_instances(request: Request):
             if srv.get("ready")
         ]
         st = live_stats.get(uname) or {}
+        is_paused = bool(st.get("paused"))
+        inst_running = bool(running)
         out.append({
             "username": uname,
-            "running": bool(running),
+            "running": inst_running,
+            "paused": is_paused,
+            "paused_at": st.get("paused_at", ""),
+            "state": "paused" if is_paused else ("running" if inst_running else "stopped"),
             "keep_alive": uname in keep_alive_set,
             "url": running[0]["url"] if running else "",
             "node": st.get("node", ""),
-            "cpu_pct": st.get("cpu_pct"),
+            "cpu_pct": 0.0 if is_paused else st.get("cpu_pct"),
             "mem_mb": st.get("mem_mb"),
             "mem_limit_mb": st.get("mem_limit_mb"),
             "mem_pct": st.get("mem_pct"),
             "pids": st.get("pids"),
             "started_at": st.get("started_at", ""),
         })
-    return {"instances": sorted(out, key=lambda x: (not x["running"], x["username"]))}
+    return {"instances": sorted(out, key=lambda x: (not x["running"], x["paused"], x["username"]))}
 
 
 def root_page(request: Request):
@@ -2219,6 +2258,7 @@ def ops_start_instance(username: str, request: Request):
             status_code=403,
         )
     q_user = urllib.parse.quote(username, safe="")
+    _unpause_instance_via_guardian(username, reason="admin_start")
     try:
         r = _hub_post(f"/users/{q_user}/server")
         if r.status_code in (404, 405):
@@ -2296,7 +2336,9 @@ def _ensure_keep_alive_user(username: str) -> dict:
     spawned = False
     if isinstance(h_user, dict):
         srv = (h_user.get("servers") or {}).get("") or {}
-        if not srv.get("ready") and not srv.get("pending"):
+        if srv.get("ready"):
+            _unpause_instance_via_guardian(uname, reason="keep_alive")
+        elif not srv.get("pending"):
             try:
                 sp = _hub_post(f"/users/{q_user}/server")
                 if sp.status_code in (404, 405):
@@ -3054,6 +3096,7 @@ async def _execute_automation_trigger(_request: Request | None, body: dict, call
                 status_code=504,
             )
 
+    await asyncio.to_thread(_unpause_instance_via_guardian, username, reason="automation")
     await asyncio.to_thread(_post_hub_user_activity, username)
 
     task_res = None
@@ -5921,7 +5964,8 @@ def ops_overview(request: Request):
     if err:
         return err
     users = _hub_get("/users")
-    total, running = 0, 0
+    total, running, paused_cnt = 0, 0, 0
+    guardian_ok, paused_set_ov = _paused_users_from_guardian(timeout=2.0)
     idle_names: list[str] = []
     idle_secs = _runtime_quotas()["idle_timeout_minutes"] * 60
     idle_after = datetime.datetime.now(datetime.timezone.utc) \
@@ -5935,6 +5979,10 @@ def ops_overview(request: Request):
             if not any(s.get("ready") for s in servers):
                 continue
             running += 1
+            is_paused_u = uname in paused_set_ov
+            if is_paused_u:
+                paused_cnt += 1
+                continue
             if uname in keep_alive_set:
                 continue
             last = u.get("last_activity")
@@ -6070,6 +6118,8 @@ def ops_overview(request: Request):
     return {
         "users_total": total, "users_active_today": active_today,
         "instances_running": running,
+        "instances_paused": paused_cnt,
+        "guardian_reachable": guardian_ok,
         "instances_idle": idle_names,
         "sessions_today": int(sessions_today),
         "pending_publish_requests": pending_reqs,

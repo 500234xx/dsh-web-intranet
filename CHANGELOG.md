@@ -6,6 +6,27 @@
 
 ---
 
+## [1.2.5] - 2026-12-16
+
+**弹性容器冻结秒醒池（`docker pause` + `< 1s` 透明唤醒 + 内存水位 LRU 淘汰）、业务应用按需开关与个人 `.tgz` 直出申请上架、全站表单对齐、内网源去 `macOS` 与底座离线办公/RPA 运行时增强**
+
+### 新增与优化 (Added & Changed)
+- **弹性容器冻结池（0% CPU 驻留 + `< 1s` 透明解冻无 504 + 内存水位防 OOM）**：
+  - `guardian` 新增后台冻结与水位守护循环：闲置达 `DSH_PAUSE_IDLE_SECONDS`（默认 `1800s` = 30 分钟）的非 `keep_alive` 容器（自动避让近期将触发的定时任务）自动执行 `docker pause`（0% CPU，宿主机启用 Swap/zram 时尽力执行 cgroup v2 `memory.reclaim`）并将 CHP `/user/<username>/` 切换至 `guardian` 唤醒代理；
+  - 员工再次打开页面或重连 WebSocket 时，`guardian` 对同用户并发请求自动合并去重，执行 `docker unpause`、恢复 CHP 路由、刷新 Hub 活跃时间并透明转发首包 HTTP/WebSocket 流量（`< 1s` 无感秒醒，彻底消除冷启等待与 `504`）；
+  - 当 Worker 可用内存低于 `DSH_PAUSE_MIN_FREE_MEM_PCT`（默认 `20%`）或触及 `DSH_PAUSE_MAX_PAUSED` / `max_concurrent_instances` 时，后台巡检与启动前钩子按 LRU 优雅淘汰最久冻结的非保活容器；`ElasticPauseProxy` 保护冻结路由不被 Hub `check_routes()` 覆写，`IntranetSpawner.stop()` 在停机前自动先解冻防 Docker `409`，`/ops` 区分展示 `运行中` 与 `已冻结（秒醒）` 状态。
+- **工具箱业务应用按需 `Switch` 与个人 `.tgz` 直出「申请上架」**：
+  - 放开 `POST /api/catalog/toggle` 与 `list_authorized_for_user` / `list_instance_fulfillment` 对 `category === "app"` 的按需启停支持（与其余 4 类 100% 统一）；员工可在 `工具箱 → 业务应用` 按需开关已授权业务应用（关闭后侧栏 `工具箱 ›` 浮层与容器履约即时隐藏，不收回管理员授权）；
+  - 个人上传的 `.tgz` 应用/插件卡片在操作栏直接露出「申请上架」按钮（不再藏入 `⋯` 菜单），私有试用验证通过后一键申报全员或指定范围共享。
+- **内网离线软件源去 `macOS` 与全站表单对齐打磨**：
+  - 员工端「开发者中心 → 内网离线软件源」与 PyPI 指引移除 `macOS`，统一呈现 **`Windows PowerShell | Linux`**（默认选中 `Windows PowerShell`）；
+  - 全局归一化 `@dsh-web/ui` 与 `/ops` 的 `.q-field__label` 最小高度，消除多列网格中首列 `.q-field` 残留底边距导致的横向基线错位，统一工坊 MCP 端点/参数行、`SKILL.md` 元数据行、扩展包上传弹窗及 `/ops` 多列网格的行高与列宽对齐。
+- **底座实例离线办公与受控浏览器运行时补齐（严守纯底座边界）**：
+  - 底座实例镜像与 PyPI 黄金源增补 `olefile>=0.47`、`defusedxml>=0.7.1`，容器镜像预装全局 `playwright`（复用既有 `/root/.cache/ms-playwright` 离线 Chromium，不重复下浏览器）与 `tsx` 并配置 `NODE_PATH=/usr/local/lib/node_modules`，供任意标准技能脚本离线直接调用；
+  - `deploy/instance/browser-gate.mjs` 在 CDP 代理端口（`127.0.0.1:9222`）收发数据帧时同步续期 `lastUse`，避免长时自动化脚本在执行中触发闲置关闭。
+
+---
+
 ## [1.2.4] - 2026-12-16
 
 **四大扩展能力链路全开放标准升级（`agentskills.io` + MCP `2025-03-26` + 员工 `stdio` & 个人 `.tgz` 隔离自用 + 6 项深度审计 Bug 修复）与管理员工作台权限可见性均等化**

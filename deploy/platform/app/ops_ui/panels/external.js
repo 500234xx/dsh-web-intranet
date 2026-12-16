@@ -551,7 +551,7 @@ export async function renderExternal(view, toolsEl, opts = {}) {
       size: 'l',
       html: `
         <form id="pool-node-form" style="display:flex;flex-direction:column;gap:14px;">
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+          <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:end;">
             <div class="q-field">
               <label class="q-field__label">展示名称 ${helpTip('平台管理台和日志中展示的中文名称，例如「Qwen3-32B 主节点」。')}</label>
               <input class="q-input" name="name" value="${esc(existingNode?.name || '')}" placeholder="例如：Qwen3-32B 推理集群" required />
@@ -562,7 +562,7 @@ export async function renderExternal(view, toolsEl, opts = {}) {
             </div>
           </div>
 
-          <div style="display:grid;grid-template-columns:1fr 1fr 140px;gap:12px;align-items:start;">
+          <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 140px;gap:12px;align-items:end;">
             <div class="q-field">
               <label class="q-field__label">协议类型 ${helpTip('OpenAI Chat Completions 兼容 vLLM / SGLang / MindIE / Ollama 等绝大多数推理引擎；Anthropic 原生用于 Claude /messages 接口。')}</label>
               <select class="q-input" name="protocol" id="modal-proto-select">
@@ -951,7 +951,7 @@ export async function renderExternal(view, toolsEl, opts = {}) {
               : ''
           }
 
-          <div style="display:grid;grid-template-columns:1fr 1fr 160px;gap:12px;">
+          <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 160px;gap:12px;align-items:end;">
             <label style="display:flex;flex-direction:column;gap:6px;">
               <span class="q-field__label">服务名称</span>
               <input class="q-input" id="svc-title-input" placeholder="例如：电子签章验真服务" value="${esc(svc?.title || '')}" />
@@ -981,7 +981,7 @@ export async function renderExternal(view, toolsEl, opts = {}) {
                 ${helpTip('推荐直接复用模型接口池节点（如 PaddleOCR-VL、qwen-image）或逻辑档位，免重复配置地址与请求头；也可切为独立 HTTP 服务池。')}
               </span>
             </div>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:start;">
+            <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:end;">
               <div class="q-field">
                 <span class="q-field__label">供给模式</span>
                 <select class="q-input" id="svc-supply-mode-sel">

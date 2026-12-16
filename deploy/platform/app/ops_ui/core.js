@@ -220,6 +220,8 @@ const ACTION_MAP = {
   service_delete: '移除业务后端服务',
   instance_start: '启动个人工作台',
   instance_stop: '停止个人工作台',
+  instance_pause: '自动冻结闲置工作台',
+  instance_unpause: '秒级唤醒冻结工作台',
   instance_spawn: '唤醒个人工作台',
   instance_restart: '重启个人工作台',
   instance_keep_alive_update: '变更实例常驻保活',
@@ -578,6 +580,8 @@ export const ACTION_FILTER_OPTIONS = [
   { value: 'deployment_snapshot_export', label: '导出平台脱敏部署实况快照' },
   { value: 'instance_start', label: '启动个人工作台' },
   { value: 'instance_stop', label: '停止个人工作台' },
+  { value: 'instance_pause', label: '自动冻结闲置工作台' },
+  { value: 'instance_unpause', label: '秒级唤醒冻结工作台' },
 ];
 
 const _SWR_MEM_CACHE = new Map();

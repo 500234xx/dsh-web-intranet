@@ -130,6 +130,7 @@ export async function renderOverview(view, toolsEl, opts = {}) {
   if (health.length) updateGlobalHealth(health, stats.ops_alerts);
   const pendingCount = Number(d.pending_publish_requests || 0);
   const idleCount = Array.isArray(d.instances_idle) ? d.instances_idle.length : 0;
+  const pausedCount = Number(d.instances_paused || 0);
 
   if (toolsEl) {
     toolsEl.innerHTML = `
@@ -203,7 +204,7 @@ export async function renderOverview(view, toolsEl, opts = {}) {
       <button type="button" class="q-metric" id="metric-users">
         <span class="q-metric__label">活跃成员 / 总人数（去重）</span>
         <span class="q-metric__value">${Number(d.users_active_today || 0)} / ${Number(dedup.total_users ?? d.users_total ?? 0)}</span>
-        <span class="q-metric__sub">在线工作台 ${Number(d.instances_running || 0)} 个${idleCount > 0 ? ` · 闲置 ${idleCount} 个` : ''}</span>
+        <span class="q-metric__sub">在线工作台 ${Number(d.instances_running || 0)} 个${pausedCount > 0 ? ` · 已冻结 ${pausedCount} 个` : ''}${idleCount > 0 ? ` · 闲置 ${idleCount} 个` : ''}</span>
       </button>
       <button type="button" class="q-metric" id="metric-sessions">
         <span class="q-metric__label">今日对话会话</span>

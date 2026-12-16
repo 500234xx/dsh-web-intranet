@@ -128,7 +128,7 @@ export function IntranetMirrorsPanel() {
   const [subTab, setSubTab] = useState('pypi'); // 'pypi' | 'npm' | 'artifacts'
   const [guideOpen, setGuideOpen] = useState(false);
   const [guideMode, setGuideMode] = useState('terminal'); // 'terminal' | 'sandbox' | 'direct'
-  const [osMode, setOsMode] = useState('unix'); // 'unix' | 'win'
+  const [osMode, setOsMode] = useState('win'); // 'win' | 'unix'
 
   const [pypiCat, setPypiCat] = useState('all');
   const [npmCat, setNpmCat] = useState('all');
@@ -715,8 +715,8 @@ export function IntranetMirrorsPanel() {
                   onChange={setOsMode}
                   testId="mirrors-os-seg"
                   items={[
-                    { value: 'unix', label: 'macOS / Linux', testId: 'mirrors-os-unix' },
                     { value: 'win', label: 'Windows PowerShell', testId: 'mirrors-os-win' },
+                    { value: 'unix', label: 'Linux', testId: 'mirrors-os-unix' },
                   ]}
                 />
               ) : null}
@@ -738,7 +738,7 @@ export function IntranetMirrorsPanel() {
               <div className="q-mirror-cmd-box" data-testid="mirrors-pypi-config-box">
                 <div className="q-mirror-cmd-box__top">
                   <span className="q-mirror-cmd-box__label">
-                    本机永久配源（{osMode === 'win' ? 'Windows PowerShell' : 'macOS / Linux'}）
+                    本机永久配源（{osMode === 'win' ? 'Windows PowerShell' : 'Linux'}）
                   </span>
                   <Button
                     size="sm"
@@ -773,7 +773,7 @@ export function IntranetMirrorsPanel() {
               <div className="q-mirror-cmd-box" data-testid="mirrors-npm-config-box">
                 <div className="q-mirror-cmd-box__top">
                   <span className="q-mirror-cmd-box__label">
-                    npm / pnpm 本机永久配源（{osMode === 'win' ? 'Windows PowerShell' : 'macOS / Linux'}）
+                    npm / pnpm 本机永久配源（{osMode === 'win' ? 'Windows PowerShell' : 'Linux'}）
                   </span>
                   <Button
                     size="sm"
@@ -807,7 +807,7 @@ export function IntranetMirrorsPanel() {
             <div className="q-mirror-cmd-box" data-testid="mirrors-artifacts-curl-box">
               <div className="q-mirror-cmd-box__top">
                 <span className="q-mirror-cmd-box__label">
-                  终端免密直链拉取示例（{osMode === 'win' ? 'Windows PowerShell' : 'macOS / Linux'}）
+                  终端免密直链拉取示例（{osMode === 'win' ? 'Windows PowerShell' : 'Linux'}）
                 </span>
                 <Button
                   size="sm"

@@ -185,6 +185,8 @@ ACTIONS = {
     "library_index_scan",
     "schedule_instance_wake",
     "schedule_instance_autostop",
+    "instance_pause",
+    "instance_unpause",
     "instance_restart",
     "session_delete",
 }
@@ -223,6 +225,8 @@ SERVICE_ACTIONS = {
     "plugin_unpublish",
     "instance_start",
     "instance_stop",
+    "instance_pause",
+    "instance_unpause",
     "egress_blocked",
     "isc_jit_upsert",
     "admin_inspect_instance",

@@ -512,7 +512,7 @@ export async function renderUsers(view, toolsEl, opts = {}) {
 
           <section class="ops-card" style="padding:14px 16px;display:flex;flex-direction:column;gap:12px;">
             <span style="font-size:13.5px;font-weight:600;color:var(--q-text-1);">2. 基本身份与组织归属</span>
-            <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;">
+            <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;align-items:end;">
               <div class="q-field">
                 <label class="q-field__label">登录账号 *</label>
                 <input class="q-input" name="login_name" value="${esc(existing?.username || '')}" ${isEdit ? 'readonly' : 'required'} placeholder="如 zhangsan" />
@@ -527,7 +527,7 @@ export async function renderUsers(view, toolsEl, opts = {}) {
               </div>
             </div>
 
-            <div style="display:grid;grid-template-columns:1fr 1fr 150px;gap:12px;">
+            <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 150px;gap:12px;align-items:end;">
               <div class="q-field">
                 <label class="q-field__label">所属单位</label>
                 <input class="q-input" name="company_name" list="ops-manual-units-list" value="${esc(existing?.unit_name || existing?.company_name || '')}" placeholder="例如 国网重庆市电力公司" />
@@ -564,7 +564,7 @@ export async function renderUsers(view, toolsEl, opts = {}) {
               3. 扩展岗位、联系方式与兼职组织（ISC 完整档案）
             </summary>
             <div style="display:flex;flex-direction:column;gap:12px;padding-top:12px;">
-              <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;">
+              <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;align-items:end;">
                 <div class="q-field">
                   <label class="q-field__label">统一认证用户标识</label>
                   <input class="q-input" name="user_id" value="${esc(existing?.user_id || '')}" placeholder="自动生成或填入统一标识" style="font-family:var(--q-font-mono);" />
@@ -579,7 +579,7 @@ export async function renderUsers(view, toolsEl, opts = {}) {
                 </div>
               </div>
 
-              <div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:12px;">
+              <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;align-items:end;">
                 <div class="q-field">
                   <label class="q-field__label">职务</label>
                   <input class="q-input" name="duty" value="${esc(existing?.duty || '')}" placeholder="可选" />
@@ -1358,9 +1358,10 @@ export async function renderUsers(view, toolsEl, opts = {}) {
                 const pfAllowed = isAdm || Boolean(u.allowed);
                 const keepAlive = Boolean(u.keep_alive);
                 const inst = instMap.get(u.username) || {};
+                const isPaused = Boolean(inst.paused);
                 const resHint =
-                  u.running && inst.mem_mb != null
-                    ? `${inst.mem_mb} MB${inst.cpu_pct != null ? ` · CPU ${inst.cpu_pct}%` : ''}`
+                  (u.running || isPaused) && inst.mem_mb != null
+                    ? `${inst.mem_mb} MB${isPaused ? ' · CPU 0%' : inst.cpu_pct != null ? ` · CPU ${inst.cpu_pct}%` : ''}`
                     : '';
                 const grants = getUserAssignedGrants(u);
                 const capBadges = grants.slice(0, 2).map((cid) => {
@@ -1377,6 +1378,9 @@ export async function renderUsers(view, toolsEl, opts = {}) {
                 } else if (!pfAllowed) {
                   statusTone = 'idle';
                   statusText = '未开通准入';
+                } else if (isPaused) {
+                  statusTone = 'warn';
+                  statusText = '已冻结（秒醒）';
                 } else if (u.running) {
                   statusTone = 'ok';
                   statusText = '运行中';
@@ -1432,12 +1436,15 @@ export async function renderUsers(view, toolsEl, opts = {}) {
                           ${!keepAlive && (!u.enabled || !pfAllowed) ? 'disabled' : ''}
                         >${keepAlive ? '取消保活' : '常驻保活'}</button>
                         ${
-                          u.running
-                            ? `<button type="button" class="q-btn q-btn--secondary q-btn--sm" data-restart-inst="${esc(u.username)}">重启</button>
+                          isPaused
+                            ? `<button type="button" class="q-btn q-btn--ghost q-btn--sm" data-start-inst="${esc(u.username)}">解冻</button>
                                <button type="button" class="q-btn q-btn--danger q-btn--sm" data-stop-inst="${esc(u.username)}">停止</button>`
-                            : u.enabled && pfAllowed
-                              ? `<button type="button" class="q-btn q-btn--ghost q-btn--sm" data-start-inst="${esc(u.username)}">唤醒</button>`
-                              : ''
+                            : u.running
+                              ? `<button type="button" class="q-btn q-btn--secondary q-btn--sm" data-restart-inst="${esc(u.username)}">重启</button>
+                                 <button type="button" class="q-btn q-btn--danger q-btn--sm" data-stop-inst="${esc(u.username)}">停止</button>`
+                              : u.enabled && pfAllowed
+                                ? `<button type="button" class="q-btn q-btn--ghost q-btn--sm" data-start-inst="${esc(u.username)}">唤醒</button>`
+                                : ''
                         }
                         ${
                           !isAdm && !isSelf

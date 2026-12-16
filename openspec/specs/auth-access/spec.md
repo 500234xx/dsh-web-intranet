@@ -50,6 +50,17 @@ The platform SHALL pre-bake required system plugins and default-enabled general 
 - **WHEN** user persistent storage resides on a separate mount or NFS volume from `/opt/dsh-web/golden-profile`
 - **THEN** startup falls back cleanly from hardlink copy to archive copy without creating nested `golden-profile` directories and self-heals incomplete skeleton plugins
 
+### Requirement: Elastic Container Pause Pool and Sub-Second Wake-Proxy
+The platform SHALL run an env-configurable pause pool (`DSH_PAUSE_*`) where `guardian` pauses idle non-`keep_alive` containers via `docker pause`, protects paused CHP routes via `ElasticPauseProxy`, and coalesces incoming HTTP/WebSocket traffic to unpause and proxy in `< 1s` without `504`. Under low free memory or concurrent spawn caps, `guardian` SHALL LRU-evict the oldest-paused non-`keep_alive` container via Hub stop (unpausing first), and `/ops` SHALL distinguish `运行中` vs `已冻结（秒醒）`.
+
+#### Scenario: User returns to a paused container
+- **WHEN** an idle non-`keep_alive` container has been paused by `guardian` and the user opens `/user/<username>/` or reconnects via WebSocket
+- **THEN** `guardian` wake-proxy coalesces concurrent requests for that user, unpauses the container, restores the CHP route to the container endpoint, updates Hub activity, and proxies the request cleanly without HTTP `504`
+
+#### Scenario: Host memory pressure triggers LRU eviction
+- **WHEN** Worker available memory falls below `DSH_PAUSE_MIN_FREE_MEM_PCT` or a new spawn hits `max_concurrent_instances`
+- **THEN** `guardian` evicts the oldest-paused non-`keep_alive` container via Hub stop (unpausing first before Docker stop) while preserving `keep_alive` instances and user persistent workspaces
+
 ### Requirement: Intranet Self-Signed HTTPS and Enterprise Browser Compatibility
 The platform SHALL provide offline self-signed root CA and multi-SAN certificate generation (`deploy/tls/gen-intranet-cert.sh`), root CA download endpoint, forced `lang="zh-CN"` / `notranslate` headers, and `polyfill.js` compatibility (`chrome>=88`) across workbench, Univer, `/ops`, and offline API docs.
 

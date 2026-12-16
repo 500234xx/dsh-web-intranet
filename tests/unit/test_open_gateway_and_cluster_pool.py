@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import importlib.util
 import io
+import os
 from pathlib import Path
 import sys
 import zipfile
@@ -538,14 +539,17 @@ def test_upstream_pool_least_inflight_and_worker_docker_hosts_affinity(monkeypat
     assert pool.order_candidates(urls)[-1] == "http://n3:8090"
 
     # 2) 多 Worker 节点池（DSH_DOCKER_HOSTS）：既有容器亲和 -> 既有数据卷亲和 -> 最少实例择优
+    import ast as _ast
+
     guardian_src = (REPO_ROOT / "deploy/hub/guardian.py").read_text(encoding="utf-8")
-    ns_guard: dict = {}
+    g_tree = _ast.parse(guardian_src)
+    fn_nodes = [
+        n for n in g_tree.body
+        if isinstance(n, _ast.FunctionDef) and n.name == "parse_worker_docker_hosts"
+    ]
+    ns_guard: dict = {"os": os}
     exec(
-        compile(
-            "\n".join(guardian_src.splitlines()[:65]),
-            str(REPO_ROOT / "deploy/hub/guardian.py"),
-            "exec",
-        ),
+        compile(_ast.Module(body=fn_nodes, type_ignores=[]), str(REPO_ROOT / "deploy/hub/guardian.py"), "exec"),
         ns_guard,
     )
     parse_hosts = ns_guard["parse_worker_docker_hosts"]

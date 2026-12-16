@@ -105,6 +105,16 @@ GOLDEN_PYPI_PACKAGES: dict[str, dict] = {
         "summary_zh": "标准 Markdown 文本转 HTML 文档渲染与扩展解析库",
         "featured": True,
     },
+    "olefile": {
+        "category": "office",
+        "summary_zh": "旧版 Office（.doc/.xls/.ppt）OLE2 复合文档结构解析与读取库",
+        "featured": True,
+    },
+    "defusedxml": {
+        "category": "parse",
+        "summary_zh": "防 XXE/实体扩展攻击的安全 XML（含 OOXML/PPTX）解析库",
+        "featured": True,
+    },
     # 数据分析与表格 (data)
     "pandas": {
         "category": "data",

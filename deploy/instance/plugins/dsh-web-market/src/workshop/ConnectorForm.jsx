@@ -276,9 +276,9 @@ export function ConnectorForm({
                         gap: 6,
                       }}
                     >
-                      <div style={{ display: 'grid', gridTemplateColumns: '84px 1fr auto 28px', gap: 6, alignItems: 'center' }}>
+                      <div style={{ display: 'grid', gridTemplateColumns: '84px minmax(0, 1fr) auto 28px', gap: 6, alignItems: 'center' }}>
                         <select
-                          className="q-input"
+                          className="q-input q-input--sm"
                           value={ep.method || 'GET'}
                           onChange={(e) => patchEp({ method: e.target.value })}
                         >
@@ -308,7 +308,7 @@ export function ConnectorForm({
                           onClick={() => onEndpointsChange?.(endpoints.filter((_, i) => i !== idx))}
                         />
                       </div>
-                      <div style={{ display: 'grid', gridTemplateColumns: '110px 1fr', gap: 6 }}>
+                      <div style={{ display: 'grid', gridTemplateColumns: '110px minmax(0, 1fr)', gap: 6, alignItems: 'center' }}>
                         <Input
                           size="sm"
                           value={ep.operation_id || ''}
@@ -352,7 +352,7 @@ export function ConnectorForm({
                           {paramsList.map((prm, pIdx) => (
                             <div
                               key={pIdx}
-                              style={{ display: 'grid', gridTemplateColumns: '90px 72px 1fr 24px', gap: 4, alignItems: 'center' }}
+                              style={{ display: 'grid', gridTemplateColumns: '90px 76px minmax(0, 1fr) 28px', gap: 6, alignItems: 'center' }}
                             >
                               <Input
                                 size="sm"
@@ -367,7 +367,7 @@ export function ConnectorForm({
                                 }
                               />
                               <select
-                                className="q-input"
+                                className="q-input q-input--sm"
                                 value={prm.in || 'query'}
                                 onChange={(e) =>
                                   patchEp({
@@ -496,7 +496,7 @@ export function ConnectorForm({
                   (args || []).map((argVal, idx) => (
                     <div
                       key={idx}
-                      style={{ display: 'grid', gridTemplateColumns: '1fr 28px', gap: 6, alignItems: 'center' }}
+                      style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 28px', gap: 6, alignItems: 'center' }}
                     >
                       <Input
                         size="sm"

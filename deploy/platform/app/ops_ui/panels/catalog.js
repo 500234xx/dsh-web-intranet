@@ -957,7 +957,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
             </div>
           </div>
 
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+          <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:end;">
             <div class="q-field">
               <label class="q-field__label">归口部门（可选）</label>
               <input class="q-input" name="owner_dept" value="${esc(ownerDept)}" placeholder="例如 数字化工作部" />
@@ -1657,7 +1657,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
               </div>
             </details>
 
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+            <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:end;">
               <div class="q-field">
                 <label class="q-field__label">连接器名称</label>
                 <input class="q-input" id="onb-mcp-title" placeholder="例如：设备台账查询连接器" />
@@ -1708,7 +1708,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
               </div>
             </details>
 
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+            <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:end;">
               <div class="q-field">
                 <label class="q-field__label">连接器名称</label>
                 <input class="q-input" id="onb-stdio-title" placeholder="例如：知识图谱记忆连接器" />
@@ -1741,7 +1741,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
           </div>
 
           <div data-mcp-pane="openapi" ${mode === 'openapi' ? '' : 'hidden'} style="display:flex;flex-direction:column;gap:12px;">
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+            <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:end;">
               <div class="q-field">
                 <label class="q-field__label">关联已有 HTTP 服务或新建</label>
                 <select class="q-input" id="onb-oa-svc-sel">
@@ -1757,7 +1757,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
               </div>
             </div>
 
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+            <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:end;">
               <div class="q-field">
                 <label class="q-field__label">连接器展示名称</label>
                 <input class="q-input" id="onb-oa-title" placeholder="例如：电子签章验真工具集" />
@@ -2887,7 +2887,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                 <div id="acl-sidecar-media-host" style="display:flex;flex-direction:column;gap:12px;"></div>
               </div>
 
-              <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+              <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:end;">
                 <div class="q-field">
                   <label class="q-field__label">归口部门</label>
                   <input class="q-input q-input--sm" id="acl-owner-dept" value="${esc(ownerDept)}" placeholder="例如 数字化工作部" />
@@ -2965,12 +2965,13 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
           const isNativePresetOnSave = Boolean(
             item.category === 'preset' && (item.source === 'app_bundle' || (item.spec && item.spec.nativePreset)),
           );
+          const origDefEnabled = Boolean(item.default_enabled);
           const r = await api(`/admin/catalog/${encodeCatalogItemPath(item.item)}`, {
             method: 'PATCH',
             body: {
               visibility_mode: visMode,
               usernames: unameArr,
-              default_enabled: defEnabled,
+              ...(defEnabled !== origDefEnabled ? { default_enabled: defEnabled } : {}),
               owner_dept: ownerDept.trim(),
               owner_contact: ownerContact.trim(),
               ...(isNativePresetOnSave ? {} : { ptc_enabled: ptcEnabled }),
@@ -3094,7 +3095,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                 .join('')}
             </select>
           </div>
-          <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;">
+          <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;align-items:end;">
             <div class="q-field">
               <label class="q-field__label">容器内存上限</label>
               <input class="q-input" name="mem_limit" value="${esc(cfg.mem_limit || '1g')}" placeholder="例如 1g / 2g / 4g" required />
@@ -4405,7 +4406,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
           <div style="display:flex;align-items:center;gap:4px;">
             ${
               subTab === 'apps'
-                ? `<span class="q-section-title">已上架业务应用 (${appItems.length})</span>${helpTip('已授权业务应用自动挂载至获权成员左侧导航栏；含托管后端容器的应用支持「运行参数」秒级热更新与实时日志查看。')}`
+                ? `<span class="q-section-title">已上架业务应用 (${appItems.length})</span>${helpTip('已授权业务应用按开启状态挂载至获权成员左侧「工具箱 ›」浮层，员工亦可在工具箱按需开关；含托管后端容器的应用支持「运行参数」秒级热更新与实时日志查看。')}`
                 : subTab === 'presets'
                   ? `<span class="q-section-title">数字员工名录 (${presetItems.length})</span>${helpTip('统一管理「通用助手」及平台组装/应用随包自带的数字员工，支持在线配置角色指令、技能、依赖引擎与展陈媒体。')}`
                   : subTab === 'skills'

@@ -426,6 +426,7 @@ select.q-input {
 .q-portal-root .q-field__label {
   display: inline-flex;
   align-items: center;
+  gap: 4px;
   min-height: 20px;
 }
 

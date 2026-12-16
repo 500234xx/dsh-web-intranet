@@ -37,6 +37,8 @@ RUN pip3 install --no-cache-dir --break-system-packages \
     "jinja2>=3.1.4" \
     "chardet>=5.2.0" \
     "xlrd>=2.0.1" \
+    "olefile>=0.47" \
+    "defusedxml>=0.7.1" \
     "playwright>=1.49.0" \
     "python-docx>=1.1.0" \
     "python-pptx>=1.0.0" \
@@ -65,11 +67,14 @@ RUN pip3 install --no-cache-dir --break-system-packages \
 # DSH 官方版本，锁定 0.2.2-rc.2，不修改
 RUN npm install -g @deepseek-ai/dsh@0.2.2-rc.2
 
-ENV PLAYWRIGHT_BROWSERS_PATH=/root/.cache/ms-playwright
+ENV PLAYWRIGHT_BROWSERS_PATH=/root/.cache/ms-playwright \
+    NODE_PATH=/usr/local/lib/node_modules
 
-# dsh plugin 安装走 pnpm（profile 是 pnpm workspace）。全局装 pnpm 与官方 PDF MCP 服务；
-# 同时复用单份 Chromium 二进制供 Node @playwright/mcp、dsh-univer-office 与 Python playwright 共用（构建期实测验通）。
-RUN npm install -g pnpm@9.15.9 esbuild@0.25.0 http-proxy@1.18.1 @playwright/mcp@0.0.86 @modelcontextprotocol/server-pdf@2.0.4 \
+# dsh plugin 安装走 pnpm（profile 是 pnpm workspace）。全局装 pnpm、固定版本 tsx 与官方 PDF MCP 服务；
+# 通过符号链接直接复用 @playwright/mcp@0.0.86 同版本内置 playwright / playwright-core 及单份 Chromium 二进制（零重复下载、零版本漂移，构建期真启动验通）。
+RUN npm install -g pnpm@9.15.9 esbuild@0.25.0 http-proxy@1.18.1 tsx@4.19.3 @playwright/mcp@0.0.86 @modelcontextprotocol/server-pdf@2.0.4 \
+    && ln -sfn /usr/local/lib/node_modules/@playwright/mcp/node_modules/playwright /usr/local/lib/node_modules/playwright \
+    && ln -sfn /usr/local/lib/node_modules/@playwright/mcp/node_modules/playwright-core /usr/local/lib/node_modules/playwright-core \
     && /usr/local/lib/node_modules/@playwright/mcp/node_modules/.bin/playwright-core install --with-deps chromium \
     && ln -sfn "$(ls /root/.cache/ms-playwright/chromium-*/chrome-linux*/chrome | head -1)" /usr/bin/chromium \
     && python3 - <<'PY'
@@ -77,21 +82,29 @@ import glob, json, os, pathlib, subprocess, sys
 import playwright
 
 cache_dir = pathlib.Path(os.environ["PLAYWRIGHT_BROWSERS_PATH"])
-browsers_json = pathlib.Path(playwright.__file__).resolve().parent / "driver" / "package" / "browsers.json"
-spec = json.loads(browsers_json.read_text("utf-8"))
-for entry in spec.get("browsers", []):
-    name = entry.get("name")
-    rev = entry.get("revision")
-    if name not in ("chromium", "chromium-headless-shell") or not rev:
-        continue
-    prefix = "chromium" if name == "chromium" else "chromium_headless_shell"
-    want = cache_dir / f"{prefix}-{rev}"
-    if want.exists():
-        continue
-    existing = sorted(p for p in cache_dir.glob(f"{prefix}-*") if p.is_dir() and not p.is_symlink())
-    if existing:
-        want.symlink_to(existing[0].name)
-        print(f"[playwright-py] 复用已有浏览器: {want.name} -> {existing[0].name}")
+
+def _link_browsers(browsers_json_paths):
+    for browsers_json in browsers_json_paths:
+        if not browsers_json.is_file():
+            continue
+        spec = json.loads(browsers_json.read_text("utf-8"))
+        for entry in spec.get("browsers", []):
+            name = entry.get("name")
+            rev = entry.get("revision")
+            if name not in ("chromium", "chromium-headless-shell") or not rev:
+                continue
+            prefix = "chromium" if name == "chromium" else "chromium_headless_shell"
+            want = cache_dir / f"{prefix}-{rev}"
+            if want.exists():
+                continue
+            existing = sorted(p for p in cache_dir.glob(f"{prefix}-*") if p.is_dir() and not p.is_symlink())
+            if existing:
+                want.symlink_to(existing[0].name)
+                print(f"[playwright] 复用已有浏览器: {want.name} -> {existing[0].name}")
+
+py_bjson = pathlib.Path(playwright.__file__).resolve().parent / "driver" / "package" / "browsers.json"
+node_bjson = pathlib.Path("/usr/local/lib/node_modules/playwright-core/browsers.json")
+_link_browsers([py_bjson, node_bjson])
 
 def _probe_py_playwright() -> bool:
     code = (
@@ -115,8 +128,22 @@ if not _probe_py_playwright():
         if p.is_symlink():
             p.unlink()
     subprocess.run([sys.executable, "-m", "playwright", "install", "chromium"], check=True)
+    _link_browsers([node_bjson])
     if not _probe_py_playwright():
         sys.exit("Python Playwright 启动验证失败")
+
+node_probe = (
+    "(async () => { const { chromium } = require('playwright'); "
+    "const b = await chromium.launch({ headless: true, args: ['--no-sandbox'] }); "
+    "const pg = await b.newPage(); await pg.setContent('<h1>node-ok</h1>'); "
+    "const txt = await pg.locator('h1').textContent(); await b.close(); "
+    "if (txt !== 'node-ok') process.exit(1); console.log('[playwright-node] 复用 Chromium 启动探活通过'); "
+    "})().catch((e) => { console.error(e); process.exit(1); });"
+)
+r_node = subprocess.run(["node", "-e", node_probe], capture_output=True, text=True)
+if r_node.returncode != 0:
+    sys.exit(f"Node Playwright 启动验证失败: {r_node.stderr.strip()[:300]}")
+print(r_node.stdout.strip())
 
 subprocess.run(["chmod", "o+x", "/root", "/root/.cache", "/root/.cache/ms-playwright"], check=True)
 subprocess.run(["chmod", "-R", "a+rX", "/root/.cache/ms-playwright"], check=True)

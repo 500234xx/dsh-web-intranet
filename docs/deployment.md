@@ -361,6 +361,7 @@ cd /path/to/dsh-web/deploy
 | `DSH_INSTANCE_PYPI_URL` / `DSH_INSTANCE_NPM_REGISTRY` | `http://<NODE1_IP>:32105` / `http://<NODE1_IP>:32107` | Worker 容器跨机拉取离线依赖包 |
 | `DSH_WORKER_PORT_RANGE` / `DSH_APP_PORT_RANGE` | `32300-32499` / `32200-32299` | 员工容器（节点 3~5）与托管组件服务（节点 1）确定性高端口池 |
 | `DSH_IDLE_TIMEOUT` / `DSH_INSTANCE_SECCOMP` | `86400` / `auto` | 实例 24 小时空闲回收（保活用户免回收）；Docker `< 20.10.18` 自动适配 Landlock |
+| `DSH_PAUSE_ENABLED` / `DSH_PAUSE_IDLE_SECONDS` / `DSH_PAUSE_MIN_FREE_MEM_PCT` | `1` / `1800` / `20` | 弹性容器冻结池：闲置 30 分钟自动 `docker pause`（0% CPU，可选 `memory.reclaim`），用户回来经 `guardian` 唤醒代理 `< 1s` 透明解冻零 `504`；内存低于 `20%` 水位或达并发上限时按 LRU 自动淘汰最久冻结非保活容器 |
 | `DSH_ALLOW_NO_LANDLOCK` | `0`（`5.10` 旧内核设 `1`） | 默认 `0` 强制要求内核 Landlock；华为云 EulerOS 2.0（`5.10`）等 `< 5.13` 算力机设 `1` 可自动告警降级为容器隔离模式（节点 3~5 跑 `install.sh` 时同步去掉 `STRICT_LANDLOCK=1`） |
 | `DSH_IDP` / `DSH_ISC_MODE` | `isc` / `oauth2`（或 `cas_direct`） | 统一身份源与认证模式：`oauth2`（正式）\| `cas_direct`（首日过渡）\| `cas_sso` |
 

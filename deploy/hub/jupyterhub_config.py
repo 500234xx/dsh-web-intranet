@@ -20,6 +20,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import intranet_auth
 from intranet_auth import IntranetAuthenticator
+import pause_state as _pause_state
 
 c = get_config()  # noqa: F821
 
@@ -362,6 +363,107 @@ WORKER_DOCKER_HOSTS = parse_worker_docker_hosts(
     DOCKER_HOST_URL,
 )
 _cull_every = max(10, min(60, IDLE_TIMEOUT // 4))
+_CHP_AUTH_TOKEN = _pause_state.chp_auth_token(PLATFORM_API_TOKEN)
+_PAUSED_STATE_FILE = _pause_state.paused_state_file()
+_GUARDIAN_WAKE_TARGET = _pause_state.wake_target_url()
+
+
+def _is_pause_pool_enabled(env_map: dict | None = None) -> bool:
+    return _pause_state.is_pause_pool_enabled(env_map)
+
+
+def _pause_hard_stop_seconds(env_map: dict | None = None) -> int:
+    return _pause_state.pause_hard_stop_seconds(env_map)
+
+
+def _extract_user_from_routespec(routespec: str) -> str:
+    return _pause_state.extract_user_from_routespec(routespec)
+
+
+def _read_paused_users_map(state_file: str = "") -> dict[str, dict]:
+    return _pause_state.load_paused_map(state_file or _PAUSED_STATE_FILE)
+
+
+def _remove_paused_user_from_map(username: str, state_file: str = "") -> None:
+    try:
+        _pause_state.remove_paused_user(username, state_file or _PAUSED_STATE_FILE)
+    except OSError:
+        pass
+
+
+def _build_elastic_pause_proxy_class():
+    """包装 ConfigurableHTTPProxy：Hub 定期 check_routes() 期间保留已冻结用户的唤醒代理路由且不刷新 last_activity。"""
+    try:
+        from jupyterhub.proxy import ConfigurableHTTPProxy
+    except Exception:
+        return None
+    from datetime import datetime as _dt, timezone as _tz
+
+    class ElasticPauseProxy(ConfigurableHTTPProxy):
+        async def get_all_routes(self):
+            routes = await super().get_all_routes()
+            if not _is_pause_pool_enabled() or not isinstance(routes, dict):
+                return routes
+            paused = _read_paused_users_map()
+            if not paused:
+                return routes
+            adjusted = {}
+            for rspec, rdata in routes.items():
+                if not isinstance(rdata, dict):
+                    adjusted[rspec] = rdata
+                    continue
+                uname = _extract_user_from_routespec(rspec)
+                entry = paused.get(uname) if uname else None
+                if (
+                    isinstance(entry, dict)
+                    and entry.get("orig_target")
+                    and str(rdata.get("target") or "").rstrip("/") == _GUARDIAN_WAKE_TARGET
+                ):
+                    patched = dict(rdata)
+                    patched["target"] = str(entry["orig_target"]).rstrip("/")
+                    if isinstance(patched.get("data"), dict):
+                        pdata = dict(patched["data"])
+                        p_at = entry.get("paused_at")
+                        if p_at:
+                            try:
+                                pdata["last_activity"] = (
+                                    _dt.fromtimestamp(float(p_at), tz=_tz.utc)
+                                    .isoformat()
+                                    .replace("+00:00", "Z")
+                                )
+                            except Exception:
+                                pdata.pop("last_activity", None)
+                        else:
+                            pdata.pop("last_activity", None)
+                        patched["data"] = pdata
+                    adjusted[rspec] = patched
+                else:
+                    adjusted[rspec] = rdata
+            return adjusted
+
+        async def add_route(self, routespec, target, data):
+            if _is_pause_pool_enabled():
+                uname = _extract_user_from_routespec(routespec)
+                if uname:
+                    paused = _read_paused_users_map()
+                    if uname in paused and str(target or "").rstrip("/") != _GUARDIAN_WAKE_TARGET:
+                        target = _GUARDIAN_WAKE_TARGET
+            return await super().add_route(routespec, target, data)
+
+        async def delete_route(self, routespec):
+            uname = _extract_user_from_routespec(routespec)
+            if uname:
+                _remove_paused_user_from_map(uname)
+            return await super().delete_route(routespec)
+
+    return ElasticPauseProxy
+
+
+_ELASTIC_PAUSE_PROXY_CLS = _build_elastic_pause_proxy_class()
+if _ELASTIC_PAUSE_PROXY_CLS is not None:
+    c.JupyterHub.proxy_class = _ELASTIC_PAUSE_PROXY_CLS
+c.ConfigurableHTTPProxy.auth_token = _CHP_AUTH_TOKEN
+
 c.JupyterHub.services = [
     {
         "name": "dsh-idle-culler",
@@ -407,6 +509,22 @@ c.JupyterHub.services = [
             "DSH_SCHEDULE_WAKE_ENABLED": os.environ.get("DSH_SCHEDULE_WAKE_ENABLED", "1"),
             "DSH_SCHEDULE_POLL_SEC": os.environ.get("DSH_SCHEDULE_POLL_SEC", "15"),
             "DSH_SCHEDULE_INITIAL_DELAY_SEC": os.environ.get("DSH_SCHEDULE_INITIAL_DELAY_SEC", "5"),
+            "CONFIGPROXY_AUTH_TOKEN": _CHP_AUTH_TOKEN,
+            "DSH_CHP_API_URL": os.environ.get("DSH_CHP_API_URL", "http://127.0.0.1:8001/api/routes"),
+            "DSH_GUARDIAN_WAKE_TARGET": _GUARDIAN_WAKE_TARGET,
+            "DSH_PAUSED_STATE_FILE": _PAUSED_STATE_FILE,
+            "DSH_PAUSE_ENABLED": os.environ.get("DSH_PAUSE_ENABLED", "1"),
+            "DSH_PAUSE_IDLE_SECONDS": os.environ.get("DSH_PAUSE_IDLE_SECONDS", "1800"),
+            "DSH_PAUSE_MIN_FREE_MEM_PCT": os.environ.get("DSH_PAUSE_MIN_FREE_MEM_PCT", "20"),
+            "DSH_PAUSE_MAX_PAUSED": os.environ.get("DSH_PAUSE_MAX_PAUSED", "0"),
+            "DSH_PAUSE_POLL_SEC": os.environ.get("DSH_PAUSE_POLL_SEC", "30"),
+            "DSH_PAUSE_INITIAL_DELAY_SEC": os.environ.get("DSH_PAUSE_INITIAL_DELAY_SEC", "20"),
+            "DSH_PAUSE_MEMORY_RECLAIM": os.environ.get("DSH_PAUSE_MEMORY_RECLAIM", "1"),
+            "DSH_PAUSE_HARD_STOP_SECONDS": os.environ.get("DSH_PAUSE_HARD_STOP_SECONDS", "0"),
+            "DSH_WORKER_CONNECT_IP": os.environ.get("DSH_WORKER_CONNECT_IP", ""),
+            "DSH_WAKE_PROXY_MAX_BODY_MB": os.environ.get("DSH_WAKE_PROXY_MAX_BODY_MB", "32"),
+            "DSH_WAKE_PROXY_HTTP_TIMEOUT_SEC": os.environ.get("DSH_WAKE_PROXY_HTTP_TIMEOUT_SEC", "120"),
+            "DSH_WAKE_PROXY_WS_IDLE_SEC": os.environ.get("DSH_WAKE_PROXY_WS_IDLE_SEC", "1800"),
         },
     },
     # 平台后端。url 让 hub 把 /services/platform/*
@@ -710,7 +828,7 @@ def _locate_existing_worker_sync(
                 names = [(n or "").lstrip("/") for n in (item.get("Names") or [])]
                 if cname not in names:
                     continue
-                if item.get("State") == "running":
+                if item.get("State") in ("running", "paused"):
                     return host_url
                 if not fallback_host:
                     fallback_host = host_url
@@ -744,7 +862,7 @@ def _cleanup_stale_containers_on_other_workers(
             cli = _docker_sdk.APIClient(base_url=host_url, timeout=4)
             for item in cli.containers(all=True):
                 names = [(n or "").lstrip("/") for n in (item.get("Names") or [])]
-                if cname in names and item.get("State") != "running":
+                if cname in names and item.get("State") not in ("running", "paused"):
                     cid = item.get("Id") or cname
                     cli.remove_container(cid, force=True)
                     removed += 1
@@ -846,7 +964,7 @@ def select_worker_node_for_user(
             host_running_names: set[str] = set()
             for item in all_ctrs:
                 names = [(n or "").lstrip("/") for n in (item.get("Names") or [])]
-                is_running = item.get("State") == "running"
+                is_running = item.get("State") in ("running", "paused")
                 if cname in names:
                     if is_running or not use_shared:
                         with inflight_lock:
@@ -1135,6 +1253,7 @@ class IntranetSpawner(DockerSpawner):
             self._bind_worker_url(saved_host)
 
     async def start(self):
+        _remove_paused_user_from_map(self.user.name)
         if WORKER_DOCKER_HOSTS and (
             (self._has_shared_user_data() and len(WORKER_DOCKER_HOSTS) > 1)
             or not self._selected_worker_url
@@ -1147,7 +1266,28 @@ class IntranetSpawner(DockerSpawner):
                 _WORKER_INFLIGHT_ASSIGNMENTS.pop(self.user.name, None)
             raise
 
+    def _best_effort_unpause_before_stop(self) -> None:
+        """Docker Engine 禁止对 Paused 状态容器直接 stop（报 409），停止前必须先尽力 unpause。"""
+        target_id = getattr(self, "container_id", "") or getattr(self, "container_name", "")
+        if not target_id:
+            return
+        cli = self.client
+        unpause_fn = getattr(cli, "unpause", None) or getattr(cli, "unpause_container", None)
+        if not callable(unpause_fn):
+            return
+        try:
+            info = cli.inspect_container(target_id) if hasattr(cli, "inspect_container") else {}
+            if isinstance(info, dict) and not ((info.get("State") or {}).get("Paused")):
+                return
+        except Exception:
+            pass
+        try:
+            unpause_fn(target_id)
+        except Exception:
+            pass
+
     async def stop(self, now=False):
+        _remove_paused_user_from_map(self.user.name)
         if WORKER_DOCKER_HOSTS:
             found = await self._locate_existing_worker()
             if not found and not self._selected_worker_url:
@@ -1155,8 +1295,10 @@ class IntranetSpawner(DockerSpawner):
                     _WORKER_INFLIGHT_ASSIGNMENTS.pop(self.user.name, None)
                 return None
         try:
+            await asyncio.to_thread(self._best_effort_unpause_before_stop)
             return await super().stop(now=now)
         finally:
+            _remove_paused_user_from_map(self.user.name)
             with _WORKER_INFLIGHT_LOCK:
                 _WORKER_INFLIGHT_ASSIGNMENTS.pop(self.user.name, None)
 
@@ -1679,6 +1821,11 @@ def _install_keep_alive_cull_guard():
                 self.set_status(204)
                 self.finish()
                 return
+            if _is_pause_pool_enabled():
+                # 弹性冻结池启用时由 guardian 统一负责闲置冻结、内存水位 LRU 淘汰及可选硬回收，避免 idle-culler 冲突误杀
+                self.set_status(204)
+                self.finish()
+                return
         return await orig_delete(self, user_name, server_name, *args, **kwargs)
 
     delete._dsh_keep_alive_guard = True
@@ -1896,18 +2043,67 @@ def _running_instance_count(spawner) -> int:
         return 0
 
 
+def _request_guardian_evict_lru(
+    *,
+    count: int = 1,
+    only_if_low_memory: bool = False,
+    reason: str = "pre_spawn",
+    timeout: float = 12.0,
+) -> dict:
+    """拉起新实例前向本地 guardian 申请按 LRU 淘汰最久冻结的非保活容器腾出内存或并发名额。"""
+    try:
+        body = json.dumps(
+            {
+                "count": max(1, int(count)),
+                "only_if_low_memory": bool(only_if_low_memory),
+                "reason": str(reason or "pre_spawn"),
+            }
+        ).encode("utf-8")
+        req = urllib.request.Request(
+            f"{_GUARDIAN_WAKE_TARGET}/instances/evict-lru",
+            data=body,
+            headers={
+                "Authorization": f"Bearer {PLATFORM_API_TOKEN}",
+                "Content-Type": "application/json",
+            },
+            method="POST",
+        )
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8", errors="replace") or "{}")
+    except Exception:
+        return {}
+
+
 async def _llm_pre_spawn_hook(spawner):
     quotas = await asyncio.to_thread(_fetch_runtime_quotas)
     if quotas:
         max_conc = int(quotas.get("max_concurrent_instances") or 0)
         if max_conc > 0:
             cur = await asyncio.to_thread(_running_instance_count, spawner)
+            if cur >= max_conc and _is_pause_pool_enabled():
+                await asyncio.to_thread(
+                    _request_guardian_evict_lru,
+                    count=max(1, cur - max_conc + 1),
+                    only_if_low_memory=False,
+                    reason="max_concurrent_instances",
+                )
+                cur = await asyncio.to_thread(_running_instance_count, spawner)
             if cur >= max_conc:
                 from tornado import web
                 raise web.HTTPError(
                     503,
                     f"当前在线实例已达平台上限（{max_conc} 个），请稍后再试或联系管理员调整配额",
                 )
+    if _is_pause_pool_enabled():
+        await asyncio.to_thread(
+            _request_guardian_evict_lru,
+            count=1,
+            only_if_low_memory=True,
+            reason="pre_spawn_low_memory",
+            timeout=6.0,
+        )
+    if quotas:
         if quotas.get("instance_cpu_limit"):
             spawner.cpu_limit = float(quotas["instance_cpu_limit"])
         mem_b = _parse_mem_bytes(quotas.get("instance_mem_limit"))

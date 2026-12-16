@@ -9,7 +9,7 @@ RUN pip install --no-cache-dir \
     "python-multipart==0.0.20" \
     "packaging>=24.0"
 
-# 预置「内网黄金标准 Python 包集」（40 款政企高频主包及其依赖闭包，全量覆盖 Python 3.12 与实例容器 Python 3.11 双 ABI 二进制轮子；存量卷启动自动差量补齐，运行期零外网穿透）
+# 预置「内网黄金标准 Python 包集」（43 款政企高频主包及其依赖闭包，全量覆盖 Python 3.12 与实例容器 Python 3.11 双 ABI 二进制轮子；存量卷启动自动差量补齐，运行期零外网穿透）
 RUN set -eux; \
     mkdir -p /opt/pypi-seed /opt/artifacts-seed/cli-tools; \
     printf '%s\n' \
@@ -18,6 +18,8 @@ RUN set -eux; \
        "openpyxl>=3.1.0" \
        "XlsxWriter>=3.2.0" \
        "xlrd>=2.0.1" \
+       "olefile>=0.47" \
+       "defusedxml>=0.7.1" \
        "pypdf>=5.0.0,<7.0.0" \
        "pdfplumber>=0.11.0" \
        "PyMuPDF>=1.24.0,<2.0.0" \
@@ -69,13 +71,13 @@ files = {
     "dsh-offline-helper-1.0.0/README.md": (
         "# 渝电小信 · 内网软件源本机配置助手 (v1.0.0)\n\n"
         "本工具包用于在内网办公终端或研发环境一键配置平台内置的 Python (pip) 与 Node (npm) 离线软件源。\n\n"
-        "## Linux / macOS 快速配置\n\n"
-        "```bash\n"
-        "bash setup-mirrors.sh https://<平台域名>\n"
-        "```\n\n"
         "## Windows PowerShell 快速配置\n\n"
         "```powershell\n"
         ".\\setup-mirrors.ps1 -Origin https://<平台域名>\n"
+        "```\n\n"
+        "## Linux 快速配置\n\n"
+        "```bash\n"
+        "bash setup-mirrors.sh https://<平台域名>\n"
         "```\n"
     ),
     "dsh-offline-helper-1.0.0/setup-mirrors.sh": (

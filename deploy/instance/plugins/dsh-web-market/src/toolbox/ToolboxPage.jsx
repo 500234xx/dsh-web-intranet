@@ -538,7 +538,6 @@ function ToolboxPageInner({ layout, slots }) {
     async (item, nextEnabled) => {
       if (
         !item ||
-        item.category === 'app' ||
         item.systemAgent ||
         item.core_protected ||
         togglingSet.has(item.item)
@@ -552,7 +551,9 @@ function ToolboxPageInner({ layout, slots }) {
               body:
                 item.category === 'plugin'
                   ? '该工作台插件为平台默认开启项。停用并重启工作台后将卸载该插件，您随时可以重新开启。'
-                  : '该能力为平台默认开启项。停用后新会话将不再默认携带它，您随时可以重新开启。',
+                  : item.category === 'app'
+                    ? '该业务应用为默认开启项。停用后将从左侧「工具箱 ›」菜单隐藏，您的授权保留不变，随时可在此重新开启。'
+                    : '该能力为平台默认开启项。停用后新会话将不再默认携带它，您随时可以重新开启。',
               confirmText: '确认停用',
               cancelText: '取消',
             })
@@ -590,7 +591,11 @@ function ToolboxPageInner({ layout, slots }) {
           method: 'POST',
           body: { name: item.item, enabled: nextEnabled },
         });
-        if (item.category === 'plugin') {
+        if (
+          item.category === 'plugin' ||
+          (item.category === 'app' &&
+            Boolean(item.spec && (item.spec.hasHostService || item.spec.requiresHostBoot)))
+        ) {
           setPluginPendingRestart(true);
         }
         void runtimeBus.refresh(true);
@@ -1579,7 +1584,7 @@ function ToolboxPageInner({ layout, slots }) {
             </div>
           </Field>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+          <div className="q-form-grid" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}>
             <Field label="自定义展示名称（选填）" helpTip="留空将自动读取包内 package.json / dsh.market.title。">
               <Input
                 value={bundleTitle}

@@ -891,7 +891,9 @@ if mode != "none":
                 except Exception:
                     pass
             if mode == "all" or (expected_img_id and ctr_img_id != expected_img_id):
-                to_recycle.append((user, f"{node_label}:{ctr_img_id[:19] or 'unknown'}"))
+                is_paused_ctr = bool(((ctr_attrs.get("State") or {}).get("Paused")) or getattr(ctr, "status", "") == "paused")
+                state_tag = " [paused]" if is_paused_ctr else ""
+                to_recycle.append((user, f"{node_label}:{ctr_img_id[:19] or 'unknown'}{state_tag}"))
 
 seen_users: set[str] = set()
 recycled: list[str] = []

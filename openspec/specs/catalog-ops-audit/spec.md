@@ -7,14 +7,18 @@
 ## Requirements
 
 ### Requirement: Single-Layer Five-Category Toolbox, Unified Workshop Creation, and Foundation Folding
-The `工具箱` page SHALL render a single five-category bar (`业务应用`, `数字员工`, `技能`, `MCP 连接器`, `工作台插件`) isomorphic with `/ops → 能力目录`, plus a top-right `开发者中心` view. All five categories SHALL unify platform and personal items via `全部 / 平台提供 / 我创建的`, allowing employees to upload, privately run in their own container, and submit for approval 8-check preflighted `.tgz` bundles under `业务应用` and `工作台插件`.
+The `工具箱` page SHALL render a single five-category bar (`业务应用`, `数字员工`, `技能`, `MCP 连接器`, `工作台插件`) plus `开发者中心` (whose mirrors list `Windows PowerShell` and `Linux` without `macOS`). All five categories SHALL unify platform and personal items, let authorized employees toggle non-core items ON/OFF (including `业务应用`), show a visible `申请上架` button on eligible personal `.tgz` cards, and run 8-check preflight on uploaded `.tgz` bundles.
 
 #### Scenario: Administrator delists a non-core built-in catalog item
 - **WHEN** an administrator delists an optional built-in skill, connector, or plugin in `/ops → 能力目录`
 - **THEN** a tombstone is recorded so the item does not resurrect on restart and only returns if explicitly re-imported
 
+#### Scenario: Employee toggles an authorized business app on demand in Toolbox
+- **WHEN** an authorized employee toggles a platform `业务应用` `Switch` OFF or ON in `工具箱 → 业务应用`
+- **THEN** `POST /api/catalog/toggle` persists the personal preference, `/api/instance/market` and the sidebar `工具箱 ›` flyout immediately hide or restore the app while preserving the employee's admin grant
+
 #### Scenario: Employee uploads a personal `.tgz` app or plugin, uses it privately, and submits for approval
-- **WHEN** an employee uploads a standard `.tgz` package under `工具箱 → 业务应用` or `工作台插件` and submits it via `申请上架`
+- **WHEN** an employee uploads a standard `.tgz` package under `工具箱 → 业务应用` or `工作台插件` and clicks the visible `申请上架` button on the card
 - **THEN** `preflight.py` validates all 8 checks, pure instance bundles run privately in the uploader's own isolated container (full-stack `service/` bundles queue cleanly for admin approval), and `/ops → 能力目录 → 上架审批` publishes the verified tarball upon approval
 
 #### Scenario: Employee browses Toolbox five categories and tests a personal MCP connector

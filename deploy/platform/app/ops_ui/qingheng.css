@@ -724,8 +724,11 @@ select.q-input {
 
 .q-field { display: grid; gap: 6px; margin-bottom: var(--q-space-5); }
 .q-field:last-child { margin-bottom: 0; }
+.q-form-grid { display: grid; gap: 12px; align-items: end; }
+.q-form-grid > .q-field { margin-bottom: 0; }
 .q-field__label {
   font: 500 var(--q-fs-body-sm)/20px var(--q-font);
+  min-height: 20px;
   color: var(--q-text-2);
   display: inline-flex;
   align-items: center;
