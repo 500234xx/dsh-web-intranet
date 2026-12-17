@@ -40,8 +40,8 @@
 - **数字员工（Preset）**：`1` 位全能默认主助手 **「通用助手（`preset-standard`）」**（默认装配全部 7 项通用技能与 4 款本地 MCP，一站承接综合问答、公文排版、PPT、表格对账与多模态任务，支持在 `/ops` 在线修改名称、头像、简介、开场提问表、职责准则与绑定工具且重启不覆写） + `1` 个按需研发专员 **「扩展开发助手（`preset-cordis`）」** + 已授权独立业务应用随包专员与个人自建数字员工。
 - **内置通用技能（9 项：8 默认 + 1 按需）**：涵盖平台使用帮助（与 [DSH平台快速上手与常见问答.md](docs/DSH平台快速上手与常见问答.md) 单一事实同源）、国网材料写作、GB/T 9704 Word 排版、高清中文统计图、多模态与决策编排、Excel 双表对账、PDF 抽表拆并、内网邮箱纯 API（默认开启），以及 DSH 底座研发规范 `skill-dsh-intranet-spec`（按需开启）。
 - **内置本地连接器（4 款）**：官方开源纯本地工具（文件读写、Shell、Fetch 等受沙箱约束）。
-- **纯离线工作台插件（[plugins-manifest.json](deploy/plugins-manifest.json) 纳管 14 款：12 默认 + 2 按需）**：
-  - **12 款默认开启**：`dsh-univer-office@0.6.2`（在线办公编辑）、`dsh-ppt@1.2.2`（PPT 工作台与制作）、`dsh-kill-ai-slop@0.8.2`（文档去 AI 味三维质检）、`dsh-sgcc-sso-auth@1.0.0`（内网统一认证与邮箱弹窗）、`meow-memory@0.33.4`（跨会话长期记忆，支持在「设置 → 个人记忆」可视化管理）、`dsh-md-plus@0.6.2`（流程图与排版）、`dsh-genui@0.3.4`（内联交互图表看板）、`dsh-ask-selection@0.2.1`（划词追问改稿）、`@showin2333/dsh-plugin-share-image@1.1.3`（分享长图）、`@deepseek-ai/dsh-experimental-session-titles-bundle`（动态标题）、`@deepseek-ai/dsh-experimental-session-search`（跨会话检索）、`dsh-message-rewind@1.4.1`（历史消息编辑与回滚）。
+- **纯离线工作台插件（[plugins-manifest.json](deploy/plugins-manifest.json) 纳管 15 款：13 默认 + 2 按需）**：
+  - **13 款默认开启**：`dsh-univer-office@0.6.2`（在线办公编辑）、`dsh-ppt@1.2.2`（PPT 工作台与制作）、`dsh-kill-ai-slop@0.8.2`（文档去 AI 味三维质检）、`dsh-sgcc-sso-auth@1.0.0`（内网统一认证与邮箱弹窗）、`meow-memory@0.33.4`（跨会话长期记忆，支持在「设置 → 个人记忆」可视化管理）、`dsh-md-plus@0.6.2`（流程图与排版）、`dsh-genui@0.3.4`（内联交互图表看板）、`dsh-ask-selection@0.2.1`（划词追问改稿）、`@showin2333/dsh-plugin-share-image@1.1.3`（分享长图）、`@deepseek-ai/dsh-experimental-session-titles-bundle`（动态标题）、`@deepseek-ai/dsh-experimental-session-search`（跨会话检索）、`dsh-message-rewind@1.4.1`（历史消息编辑与回滚）、`dsh-language-guard@0.4.1`（中文思考与过程语言锁定）。
   - **2 款按需开启**：`@jeffreylong/dsh-mindmap@0.2.1`（思维导图查看编辑）、`dsh-xmind-excel@1.0.6`（导图转台账）。
 - **双向流式开放公共能力网关（`/api/open/v1/*`）+ 容器免密工具 `dsh-open`**：向在线容器、业务应用与外部 `ak-*` 调用方统一提供 `llm`、System-One `decision`（`/v1/systemone`）、`doc`（`/v1/convert` & `/v1/extract` & 解压）、`vision`、`speech`（ASR / Diarize / TTS）、`image`、`embedding`、`library`、`catalog`、`idp` 与异步 `agent/chat` / `automation/trigger`（睡眠容器自动冷唤醒并续跑）。
 
@@ -133,7 +133,7 @@
   - [deploy/offline/部署说明.md](deploy/offline/部署说明.md) — 离线镜像交付包内容清单与跨节点分栈导入说明
 - **4. 准备研发或接入独立业务场景、工作台插件、MCP 连接器与标准 Skill**：
   - [docs/scenario-onboarding.md](docs/scenario-onboarding.md) — 5 类扩展能力接入实战、开放公共能力网关、自动化唤醒与十条安全合规红线（配套 [docs/DSH平台场景接入手册.docx](docs/DSH平台场景接入手册.docx) 与开箱即用脚手架包 `docs/渝电小信底座扩展开发手册与脚手架包.zip`）
-  - [docs/plugins.md](docs/plugins.md) — Golden Profile 6 个系统必须件、14 款离线插件分层契约与 `P-CHECK-1~6` 预检门禁
+  - [docs/plugins.md](docs/plugins.md) — Golden Profile 6 个系统必须件、15 款离线插件分层契约与 `P-CHECK-1~6` 预检门禁
   - [docs/agents/customization.md](docs/agents/customization.md) — 上游 `@deepseek-ai/dsh` 零手术定制维护账本
 - **5. 底座工程规范、版本账本与验收清单**：
   - [CHANGELOG.md](CHANGELOG.md) — 平台底座语义化版本演进与发行变更账本

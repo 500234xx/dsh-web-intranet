@@ -904,7 +904,7 @@ def test_plugins_manifest_seed_purge_and_market_index_filtering(tmp_path, monkey
         rem_enables = [r.item for r in conn.execute(text("SELECT item FROM user_enables")).all()]
     assert not (set(rem_enables) & retired)
 
-    # 1 位全能默认主助手（通用助手）+ 1 位按需开启「扩展开发助手」+ 9 项内置通用技能 + 4 款官方本地 MCP 连接器 + plugins-manifest.json 全部 14 款纯离线插件准确播种
+    # 1 位全能默认主助手（通用助手）+ 1 位按需开启「扩展开发助手」+ 9 项内置通用技能 + 4 款官方本地 MCP 连接器 + plugins-manifest.json 全部 15 款纯离线插件准确播种
     presets = [r for r in all_items.values() if r["category"] == "preset"]
     skills = [r for r in all_items.values() if r["category"] == "skill"]
     mcps = [r for r in all_items.values() if r["category"] == "mcp"]
@@ -933,7 +933,7 @@ def test_plugins_manifest_seed_purge_and_market_index_filtering(tmp_path, monkey
     assert len(all_items["skill-sgcc-word"]["spec"]["files"]) == 6
     assert {m["item"] for m in mcps} == {"mcp-pdf", "mcp-sqlite", "mcp-fetch", "mcp-time"}
     assert all(m["default_enabled"] is True for m in mcps)
-    assert len(plugins) == len(manifest["plugins"]) == 14
+    assert len(plugins) == len(manifest["plugins"]) == 15
 
     # 3 条重庆内网核心出站白名单由 _seed_internal_roles() 幂等预设且支持管理员停用不被重启覆盖
     seeded_egress = {r["target"]: r for r in main_mod.egress_store.list_rules()}
@@ -956,6 +956,7 @@ def test_plugins_manifest_seed_purge_and_market_index_filtering(tmp_path, monkey
         ("dsh-ppt", "1.2.2"),
         ("dsh-kill-ai-slop", "0.8.2"),
         ("dsh-message-rewind", "1.4.1"),
+        ("dsh-language-guard", "0.4.1"),
     ):
         assert all_items[must_on]["default_enabled"] is True
         assert all_items[must_on]["version"] == ver

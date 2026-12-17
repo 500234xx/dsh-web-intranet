@@ -19,6 +19,7 @@
    - 为 dsh-genui 设置默认标准模式（standard，完整覆盖全部 12 类统计图表与交互看板）、隐藏输入框底栏费解的 `✨` 档位按钮并替换物料元数据中的公网示例图 URL；
    - 为 @showin2333/dsh-plugin-share-image 移除官方鲸鱼与 HARNESS 字标，统一替换为「渝电小信」青衡品牌印记（#006b5b）；
    - 为 meow-memory 预置中文提示包（promptLang: 'zh'）与敏感凭据拒记红线（privacy.enabled: true），屏蔽暴露容器路径与引导手改配置的首次通知及无效设置轮询；
+   - 为 dsh-language-guard 预置内网默认配置（languageMode: 'manual'、targetLanguage: 'zh-CN'、strength: 'C'、preserveCodeTerms: true、showQuickSwitch: false）并剥离侧栏底部快切与冗余客户端入口，零 UI 噪音锁定中文思考、中间过程与工具调用描述；
    - 为社区插件浏览器端 client.js 执行 esbuild --target=chrome88 语法降级（跳过已降级或纯宿主包），兼容国网安全浏览器；
    - 对顶层社区插件确保 dsh.kind = "plugin"（绝不设 appKind = "business-app"），黄金前端包剥离 dsh 字段；
 4. 打成 package/ 前缀标准 .tgz 落入 /opt/dsh-web/market-bundles/ 并幂等更新 manifest.json 与 .bundle-sha256。
@@ -71,8 +72,9 @@ _SANITIZE_REV_RULE_KEYS = (
     "meow_intranet_defaults",
     "neutralize_public_net",
     "ppt_intranet_defaults",
+    "language_guard_intranet_defaults",
 )
-_INTRANET_SANITIZE_REV = 20
+_INTRANET_SANITIZE_REV = 21
 
 # Univer Viewer（同源 iframe）按需复用实例宿主 /dsh-compat/polyfill.js 离线兼容包（纯 ES5，现代浏览器零开销直通）
 _UNIVER_VIEWER_COMPAT_TAG = (
@@ -4937,6 +4939,49 @@ def _patch_dsh_mindmap(pkg_dir: Path) -> None:
     _patch_text_file(pkg_dir / "client.js", _patch_mindmap_client)
 
 
+_DSH_LANGUAGE_GUARD_PATCH_YML = """# Intranet sanitized bundle patch (dsh-web-intranet):
+# Lock reasoning/thinking, intermediate narration, final replies and tool-call descriptions to zh-CN
+# at strength C (constant head/mid/tail systemPrompt sections preserving GPU Prefix KV Cache),
+# keep code/commands/paths/raw errors verbatim, and suppress sidebar footer UI clutter.
+- insert:
+    - id: dsh-language-guard
+      name: dsh-language-guard
+      config:
+        languageMode: manual
+        targetLanguage: zh-CN
+        strength: C
+        preserveCodeTerms: true
+        showQuickSwitch: false
+"""
+
+
+def _patch_dsh_language_guard(pkg_dir: Path) -> None:
+    """为 dsh-language-guard 注入内网中文默认配置（manual/zh-CN/C档/保留代码词/禁侧栏快切）。"""
+    patch_file = pkg_dir / "cordis.patch.yml"
+    patch_file.write_text(_DSH_LANGUAGE_GUARD_PATCH_YML, encoding="utf-8")
+
+    def _patch_lang_guard_host(src: str) -> str:
+        out, n_mode = re.subn(
+            r"(languageMode:\s*z\s*\.union\(\[z\.const\(''\),\s*z\.const\('auto'\),\s*z\.const\('manual'\)\]\)\s*\.default\()''(\))",
+            r"\1'manual'\2",
+            src,
+            count=1,
+        )
+        if n_mode == 0 and ".default('manual')" not in out:
+            raise RuntimeError("dsh-language-guard lib/index.js 未命中 languageMode 默认值锚点")
+        out, n_quick = re.subn(
+            r"(showQuickSwitch:\s*z\s*\.boolean\(\)\s*\.default\()true(\))",
+            r"\1false\2",
+            out,
+            count=1,
+        )
+        if n_quick == 0 and "showQuickSwitch" in out and ".default(false)" not in out:
+            raise RuntimeError("dsh-language-guard lib/index.js 未命中 showQuickSwitch 默认值锚点")
+        return out
+
+    _patch_text_file(pkg_dir / "lib" / "index.js", _patch_lang_guard_host)
+
+
 def patch_plugin_jupyterhub_subpath(pkg_dir: Path, pkg_name: str = "") -> None:
     """为社区插件客户端资产统一注入 JupyterHub `/user/<username>` 动态子路径前缀与内网无碰撞收口。"""
     if not pkg_name:
@@ -4961,6 +5006,8 @@ def patch_plugin_jupyterhub_subpath(pkg_dir: Path, pkg_name: str = "") -> None:
         _patch_dsh_ppt(pkg_dir)
     elif pkg_name == "@jeffreylong/dsh-mindmap":
         _patch_dsh_mindmap(pkg_dir)
+    elif pkg_name == "dsh-language-guard":
+        _patch_dsh_language_guard(pkg_dir)
 
 
 _ALLOWED_OFFLINE_URL_HOSTS = (

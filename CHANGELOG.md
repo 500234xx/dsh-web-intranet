@@ -6,6 +6,17 @@
 
 ---
 
+## [1.2.8] - 2026-12-17
+
+**默认锁定模型内部思考、中间过程说明与工具调用描述为规范简体中文（接入纯离线 MIT 插件 `dsh-language-guard@0.4.1`，15 款零撞车离线工作台插件）**
+
+### 新增与优化 (Added & Changed)
+- **接入并净化 `dsh-language-guard@0.4.1`（MIT、100% 纯离线、零额外 LLM 调用、100% 保留 GPU Prefix KV Cache）**：
+  - 按 `P-CHECK-1 ~ P-CHECK-6` 六维审查规约登记至 `deploy/plugins-manifest.json`（总计 **15 款**纯离线工作台插件：**13 默认开启 + 2 思维导图按需开启**，归入工具箱底部 `平台默认基础组件` 折叠区，替代已禁用的 `experimental-cot-translation-bundle`）；
+  - 在 `deploy/instance/community-bundles.py` 为其写入内网默认配置（`languageMode: manual`、`targetLanguage: zh-CN`、`strength: C`［常驻 head `-2000` / mid `5100` / tail `11200` 三段提示词］、`preserveCodeTerms: true`、`showQuickSwitch: false`），并通过 `drop_client: true` 与 `neutralize_public_net: true` 剥离侧栏底部快切与外链，零界面噪音即可将内部推理（thinking）、中间步骤说明与工具调用描述（含 `运行命令 · ...` 与 PTC `run_code` 描述）统一锁定为规范简体中文，同时保持代码、命令、路径、标识符与原始报错不翻译，并保留 `/language` 斜杠命令供按需临时切换。
+
+---
+
 ## [1.2.7] - 2026-12-17
 
 **开源 Univer Core 富编辑器多人实时协同（ADR 0010 Plan B1 完整落地）、多令牌知识库加密托管与数字员工零配置团队共享、`.html` 沙箱预览、单行动态折叠思考抬头、主动图示化与 PTC/ZIP 运行时加固**

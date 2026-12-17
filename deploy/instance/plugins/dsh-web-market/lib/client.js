@@ -4828,6 +4828,37 @@ var plugins_manifest_default = {
         strip_engines: true,
         neutralize_public_net: true
       }
+    },
+    {
+      id: "dsh-language-guard",
+      npm_name: "dsh-language-guard",
+      version: "0.4.1",
+      source: "community",
+      license: "MIT",
+      default_enabled: true,
+      foundation: true,
+      capability_domain: "response-language-enforcement",
+      title: "中文思考与过程语言锁定",
+      description: "通过常驻三段提示词约束（不破坏模型 KV Cache），默认锁定模型内部思考、中间过程说明、工具调用描述（含运行命令与 PTC 描述）及正文输出为规范简体中文，同时保持代码、命令、路径与原始报错不翻译，支持 /language 按需临时切换。",
+      surfaces: {
+        ui_slots: [],
+        http_routes: [],
+        subpath_mode: "none",
+        agent_tools: [],
+        commands: [
+          "/language"
+        ]
+      },
+      conflicts_resolved: [
+        "experimental-cot-translation-bundle",
+        "@deepseek-ai/dsh-experimental-cot-translation-bundle"
+      ],
+      sanitize: {
+        drop_client: true,
+        strip_engines: true,
+        neutralize_public_net: true,
+        language_guard_intranet_defaults: true
+      }
     }
   ],
   retired_builtin_ids: [
@@ -4842,7 +4873,6 @@ var plugins_manifest_default = {
     "dsh-prompt-bar",
     "dsh-mask",
     "dsh-plugin-translation",
-    "dsh-language-guard",
     "dsh-composer-expand",
     "dsh-task-anchor",
     "dsh-session-bell",

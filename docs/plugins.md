@@ -2,7 +2,7 @@
 
 实例与平台的能力按三层正交组织，**底层 100% 遵循原生 `@deepseek-ai/dsh@0.2.2-rc.2` 标准制品规范（已彻底废止 `dsh.kind: "skill"|"mcp"|"preset"` 假 npm 包及私有 `dsh.digitalEmployee` 字段）**：
 
-1. **系统必须件（Golden Profile 预烘焙，`DSH_PLUGINS`）**：镜像 `/opt/dsh-plugins/` 下的 6 个平台骨架插件（`dsh-web-nav`、`dsh-web-library`、`dsh-web-market`、`dsh-web-browser-sidebar`、`dsh-web-entry-menu`、`dsh-web-default-model`），在构建镜像时连同 12 款默认开启插件一并预烘焙至 `/opt/dsh-web/golden-profile`，配合 `guardian` 热实例预拉起池实现登录 `< 1s` 秒进，不进入工具箱卡片、用户不可卸载。
+1. **系统必须件（Golden Profile 预烘焙，`DSH_PLUGINS`）**：镜像 `/opt/dsh-plugins/` 下的 6 个平台骨架插件（`dsh-web-nav`、`dsh-web-library`、`dsh-web-market`、`dsh-web-browser-sidebar`、`dsh-web-entry-menu`、`dsh-web-default-model`），在构建镜像时连同 13 款默认开启插件一并预烘焙至 `/opt/dsh-web/golden-profile`，配合 `guardian` 热实例预拉起池实现登录 `< 1s` 秒进，不进入工具箱卡片、用户不可卸载。
 2. **业务应用（`category = "app"`，原生 DSH Bundle 挂载、自动分库与原生 `Agent Preset` 联动）**：
    - 独立仓库开发的业务系统（如「督办」「项目审计」），打包为标准 npm `.tgz`（`package.json` 含 `dsh.bundle.patch`［支持单字符串或路径数组，如 `["./cordis.patch.yml", "./presets/audit-desktop/cordis.patch.yml"]`］与 `dsh.client`，标注 `dsh.appKind: "business-app"` 或挂载主面板）；
    - **随包原生数字员工自动提取入库**：若包内 YAML 声明了原生 `@deepseek-ai/dsh-agent-preset` 条目，平台导入时自动静态提取其 `id / name / description / order` 合入唯一【数字员工】表统一配置可见部门与开场引导词；获权且已装载该包的实例在首页展示该专员卡片并实建同名资料库目录，运行时 100% 保留其原生专属 Cordis 工具树绝不覆盖；
@@ -11,7 +11,7 @@
    - **数字员工（`preset`）**：支持在线可视化组装或由业务应用 `.tgz` 原生提取；同时按需开放去联网版原生 **`preset-cordis`（「DSH 扩展开发助手」）**，自带官方 `dsh-doc` 与内网规范技能 `skill-dsh-intranet-spec` 双知识库；
    - **技能（`skill`）**：遵循 `agentskills.io` 标准 `.md`、文件夹或多文件 `.zip`（顶层含 `SKILL.md` 及可选 `scripts/`、`references/`、`assets/`），支持顶栏 `+ 导入技能 (.zip / .md)` 直传、在线多文件树编辑及每行 `导出 (.zip)`；内置 8 项默认开启的正交通用技能与 1 项按需扩展研发规范技能；
    - **MCP 连接器（`mcp`）**：遵循 MCP `2025-03-26` 协议，内置 4 款本地 `stdio` 连接器，并在员工工具箱与 `/ops → 能力目录 → MCP 连接器` 全面支持标准三传输模式（**`Streamable HTTP`**、**真实 Legacy `SSE`**、**容器隔离 `stdio`** 及多服务 `mcpServers` JSON 导入导出）与 **`OpenAPI / cURL / Postman 转 MCP`**，配实时 `Tools / Resources / Prompts` 调试；
-   - **工作台插件（`plugin`）**：单一事实清单 `deploy/plugins-manifest.json` 维护 14 款正交纯离线插件（12 默认开启 + 2 思维导图按需开启），同时支持管理员发布至内网 `Verdaccio` 与普通员工上传标准 `.tgz` 在本人隔离容器私有安装试用或申报共享（展陈视频与手册由平台控制面「配置与展陈」旁路挂载，零私有必填字段）。除 `preset-standard`、`dsh-univer-office`、`dsh-ppt` 与 `skill-platform-help` 四项核心底座能力外，其余内置与扩展项均支持全品类真实下架且不自动复活。
+   - **工作台插件（`plugin`）**：单一事实清单 `deploy/plugins-manifest.json` 维护 15 款正交纯离线插件（13 默认开启 + 2 思维导图按需开启），同时支持管理员发布至内网 `Verdaccio` 与普通员工上传标准 `.tgz` 在本人隔离容器私有安装试用或申报共享（展陈视频与手册由平台控制面「配置与展陈」旁路挂载，零私有必填字段）。除 `preset-standard`、`dsh-univer-office`、`dsh-ppt` 与 `skill-platform-help` 四项核心底座能力外，其余内置与扩展项均支持全品类真实下架且不自动复活。
 
 ## 原生 DSH Bundle 目录结构示例
 

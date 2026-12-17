@@ -109,8 +109,8 @@ def test_community_and_market_bundles_sanitization_and_closure(tmp_path):
         assert enriched["dsh"]["kind"] == "plugin"
         assert enriched["dsh"]["market"]["title"]
 
-    # 2. 社区/定制插件严格对齐 plugins-manifest.json 的 12 款纯离线版本（叠加 2 款官方扩展共 14 款）
-    expected_12_community = [
+    # 2. 社区/定制插件严格对齐 plugins-manifest.json 的 13 款纯离线版本（叠加 2 款官方扩展共 15 款）
+    expected_13_community = [
         ("dsh-univer-office", "0.6.2"),
         ("dsh-md-plus", "0.6.2"),
         ("dsh-genui", "0.3.4"),
@@ -123,8 +123,72 @@ def test_community_and_market_bundles_sanitization_and_closure(tmp_path):
         ("dsh-ppt", "1.2.2"),
         ("@jeffreylong/dsh-mindmap", "0.2.1"),
         ("dsh-kill-ai-slop", "0.8.2"),
+        ("dsh-language-guard", "0.4.1"),
     ]
-    assert cb.COMMUNITY_PLUGINS == expected_12_community
+    assert cb.COMMUNITY_PLUGINS == expected_13_community
+
+    # 2a. 验证 dsh-language-guard 内网净化：剥离客户端侧栏快切、写入 zh-CN / manual / C 档配置、清洗公网链接
+    lg_dir = tmp_path / "sample-dsh-language-guard"
+    (lg_dir / "lib").mkdir(parents=True)
+    (lg_dir / "package.json").write_text(
+        json.dumps(
+            {
+                "name": "dsh-language-guard",
+                "version": "0.4.1",
+                "homepage": "https://github.com/58fly/dsh-language-guard#readme",
+                "engines": {"node": "^22.19.0 || >=24.0.0", "dsh": ">=0.2.1-rc.2"},
+                "peerDependencies": {
+                    "@deepseek-ai/cordis": ">=4.0.5",
+                    "@deepseek-ai/dsh-llm": ">=0.2.1-rc.2",
+                    "@deepseek-ai/schemastery": ">=3.18.2",
+                },
+                "dsh": {
+                    "bundle": {"patch": "./cordis.patch.yml"},
+                    "client": {
+                        "platform": "web",
+                        "inject": [
+                            "@deepseek-ai/dsh-client-ui-settings",
+                            "@deepseek-ai/dsh-client-ui-sidebar",
+                            "@deepseek-ai/dsh-client-ui-plugin-manager",
+                        ],
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    (lg_dir / "cordis.patch.yml").write_text("- insert:\n    - id: dsh-language-guard\n      name: dsh-language-guard\n", encoding="utf-8")
+    (lg_dir / "lib" / "index.js").write_text(
+        "export const Config = z.object({\n"
+        "  languageMode: z\n"
+        "    .union([z.const(''), z.const('auto'), z.const('manual')])\n"
+        "    .default('')\n"
+        "    .volatile(),\n"
+        "  showQuickSwitch: z\n"
+        "    .boolean()\n"
+        "    .default(true)\n"
+        "    .volatile(),\n"
+        "});\n",
+        encoding="utf-8",
+    )
+    lg_meta = cb.sanitize_package_meta(json.loads((lg_dir / "package.json").read_text("utf-8")), is_seed_plugin=True)
+    assert "engines" not in lg_meta
+    assert "client" not in lg_meta["dsh"]
+    assert lg_meta["dsh"]["kind"] == "plugin"
+    assert lg_meta["dsh"]["intranetSanitizeRev"] == cb._INTRANET_SANITIZE_REV
+    assert lg_meta["peerDependencies"]["@deepseek-ai/dsh-llm"] == "*"
+    (lg_dir / "package.json").write_text(json.dumps(lg_meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    cb.sanitize_package_files(lg_dir, "dsh-language-guard")
+    lg_patch_yml = (lg_dir / "cordis.patch.yml").read_text("utf-8")
+    assert "languageMode: manual" in lg_patch_yml
+    assert "targetLanguage: zh-CN" in lg_patch_yml
+    assert "strength: C" in lg_patch_yml
+    assert "preserveCodeTerms: true" in lg_patch_yml
+    assert "showQuickSwitch: false" in lg_patch_yml
+    lg_host_js = (lg_dir / "lib" / "index.js").read_text("utf-8")
+    assert ".default('manual')" in lg_host_js
+    assert ".default(false)" in lg_host_js
+    assert "https://github.com" not in (lg_dir / "package.json").read_text("utf-8")
 
     # 2b. 验证 dsh-ppt / @jeffreylong/dsh-mindmap 离线与子路径补丁
     ppt_dir = tmp_path / "sample-dsh-ppt"
@@ -896,9 +960,9 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
         "@deepwhale-cn/dsh-doc-merge",
     ):
         assert newly_retired in RETIRED_BUILTIN_IDS
-    assert len(BUILTIN_WORKBENCH_PLUGINS) == 14
+    assert len(BUILTIN_WORKBENCH_PLUGINS) == 15
     plugin_rows = catalog.list_all(category="plugin")
-    assert len(plugin_rows) == 14
+    assert len(plugin_rows) == 15
 
     default_on = {r["item"] for r in plugin_rows if r["default_enabled"]}
     optional_off = {r["item"] for r in plugin_rows if not r["default_enabled"]}
@@ -915,6 +979,7 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
         "dsh-kill-ai-slop",
         "dsh-sgcc-sso-auth",
         "dsh-message-rewind",
+        "dsh-language-guard",
     }
     assert optional_off == {
         "@jeffreylong/dsh-mindmap",
@@ -930,7 +995,7 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
     assert "office/runtime/venv" not in start_sh_src
     assert "dsh-office-kit" not in start_sh_src
 
-    # 上架一个业务应用（category='app'），确认已授权业务应用返回在 GET /api/catalog 供工具箱「业务应用」页签展示与一键打开，同时 14 款工作台插件与 4 项核心底座均在列
+    # 上架一个业务应用（category='app'），确认已授权业务应用返回在 GET /api/catalog 供工具箱「业务应用」页签展示与一键打开，同时 15 款工作台插件与 4 项核心底座均在列
     catalog.upsert_item(
         "admin",
         item="dsh-web-supervision",
@@ -1049,7 +1114,7 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
 
     # 管理员在 /ops 按类别查询并更新带 @scope 的工作台插件按用户可见范围
     adm_plugins = client.get("/api/admin/catalog?category=plugin", headers=adm_brw).json()["items"]
-    assert len(adm_plugins) == 14
+    assert len(adm_plugins) == 15
     r_patch = client.patch(
         "/api/admin/catalog/%40showin2333/dsh-plugin-share-image",
         headers=adm_brw,

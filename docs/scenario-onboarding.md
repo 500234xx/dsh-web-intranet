@@ -495,7 +495,7 @@ window.__ModuleLoader__.load({
 ### 5.2 插件准入防撞车六维必检门禁（`P-CHECK-1` ~ `P-CHECK-6`）与标准导入闭环
 
 1. **插件准入与防撞车六维必检红线**（任何自研或引入的工作台插件入库前必须逐条核验）：
-   - **`P-CHECK-1` 能力域唯一（零重复造轮子）**：先核对平台已内置的 14 款工作台插件职责域（如办公文档在线预览编辑已统一归口 `dsh-univer-office` 并通过 `@dsh-web/ui` `<DocumentSurface />`、`openDocumentSidebar()`、`mountOfficeBuffer()`、`renderOfficeBufferPages()` 向全平台插件开放复用、内网统一认证与邮箱会话同步归口 `dsh-sgcc-sso-auth`、划词追问改稿归口 `dsh-ask-selection`、流程图与长表增强归口 `dsh-md-plus`、交互数据卡片归口 `dsh-genui`），同一能力域只保留唯一主责插件，严禁引入功能撞车的同类插件或在业务包内捆绑 `superdoc`、`@fortune-sheet/*` 等重复办公或表格编辑器；
+   - **`P-CHECK-1` 能力域唯一（零重复造轮子）**：先核对平台已内置的 15 款工作台插件职责域（如办公文档在线预览编辑已统一归口 `dsh-univer-office` 并通过 `@dsh-web/ui` `<DocumentSurface />`、`openDocumentSidebar()`、`mountOfficeBuffer()`、`renderOfficeBufferPages()` 向全平台插件开放复用、内网统一认证与邮箱会话同步归口 `dsh-sgcc-sso-auth`、划词追问改稿归口 `dsh-ask-selection`、流程图与长表增强归口 `dsh-md-plus`、交互数据卡片归口 `dsh-genui`），同一能力域只保留唯一主责插件，严禁引入功能撞车的同类插件或在业务包内捆绑 `superdoc`、`@fortune-sheet/*` 等重复办公或表格编辑器；
    - **`P-CHECK-2` 前端槽位、浮层与品牌视觉正交**：平台已停用 `@deepseek-ai/dsh-client-ui-plugin-manager` 与 `@deepseek-ai/dsh-client-ui-settings-plugins`，**严禁**在 `dsh.client.inject` 中声明已停用模块；核清独占槽位与文件后缀 `exts` 无抢占，严禁在页面右下角挂载常驻高 `z-index` 悬浮按钮遮挡右侧栏面板，严禁在弹窗或导出图片回显上游小鲸鱼徽标与官方外文字标；
    - **`P-CHECK-3` JupyterHub 子路径与 HTTPS/WSS 同源适配**：员工工作台运行在 `/user/<username>/` 子路径下；前端发起 `fetch`、`EventSource`、`<script>`、`<iframe>` 请求时须使用相对路径（如 `'api/dsh-custom-panel/status'`）或动态拼接 `/user/<username>` 前缀，且 WebSocket 在 HTTPS 环境下严禁将 `wss:` 降级为明文 `ws:`；
    - **`P-CHECK-4` 智能体工具、技能与数字员工零矛盾**：工作台插件严禁私自调用 `agentPresets.register()` 注册未受控数字员工或引用已停用工具（`tool-office`、`tool-plugin-manager`、`tool-schedule`），严禁在提示词中要求修改 `.dsh/profiles/` 配置文件或向用户裸露底层容器绝对路径；
