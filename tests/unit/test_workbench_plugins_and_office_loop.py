@@ -636,11 +636,178 @@ assert.ok(shOut.columnData[1].w >= 220);
 assert.equal(shOut.columnData[2].w, 82);
 assert.equal(shOut.columnData[3].w, 112);
 assert.equal(shOut.columnData[4].w, 150);
+
+// 回归验证：全列已带显式列宽且 defaultColumnWidth >= 80（touched === false）时，
+// __autoFitImportedWorkbookColumns 不得原地清空 outEnvelope.sheetBlocks，杜绝二次解包抛出 Missing sheet block
+await exch.exportToBuffer(
+  {{
+    id: "wb-explicit-widths-1",
+    rev: 1,
+    name: "国网2026年AI核心发文台账.xlsx",
+    appVersion: "0.6.2",
+    locale: "zhCN",
+    styles: {{}},
+    sheetOrder: ["uni1"],
+    sheets: {{
+      "uni1": {{
+        id: "uni1",
+        name: "核心发文台账",
+        rowCount: 20,
+        columnCount: 7,
+        defaultColumnWidth: 100,
+        defaultRowHeight: 24,
+        mergeData: [{{ startRow: 0, endRow: 0, startColumn: 0, endColumn: 6 }}],
+        columnData: {{
+          0: {{ w: 64 }},
+          1: {{ w: 112 }},
+          2: {{ w: 176 }},
+          3: {{ w: 256 }},
+          4: {{ w: 96 }},
+          5: {{ w: 320 }},
+          6: {{ w: 128 }},
+        }},
+        rowData: {{}},
+        cellData: {{
+          0: {{ 0: {{ v: "国网2026年AI核心发文台账" }} }},
+          1: {{ 0: {{ v: "序号" }}, 1: {{ v: "印发日期" }}, 2: {{ v: "文号" }}, 3: {{ v: "文件名称" }}, 4: {{ v: "发文层级" }}, 5: {{ v: "核心内容要点" }}, 6: {{ v: "密级备注" }} }},
+          2: {{ 0: {{ v: 1 }}, 1: {{ v: "2026-03-17" }}, 2: {{ v: "国家电网数〔2026〕157号" }}, 3: {{ v: "关于深化人工智能应用的通知" }}, 4: {{ v: "总部" }}, 5: {{ v: "推动AI规模化落地" }}, 6: {{ v: "公开" }} }},
+        }},
+      }},
+    }},
+    resources: [],
+  }},
+  {{ type: core.UniverInstanceType.UNIVER_SHEET, format: "xlsx" }}
+);
+const nativeExplicitPayload = capturedExport;
+globalThis.__mockBinding.exchangeImportToSnapshot = async () => nativeExplicitPayload;
+const explicitSnapEnv = await exch.importBufferToSnapshot(Buffer.from("PK"), {{
+  type: core.UniverInstanceType.UNIVER_SHEET,
+  fileName: "国网2026年AI核心发文台账.xlsx",
+}});
+assert.ok(Array.isArray(explicitSnapEnv.sheetBlocks) && explicitSnapEnv.sheetBlocks.length > 0);
+assert.ok(explicitSnapEnv.sheetBlocks.every((b) => b && b.id && b.data));
+const explicitMem = await exch.importBuffer(Buffer.from("PK"), {{
+  type: core.UniverInstanceType.UNIVER_SHEET,
+  fileName: "国网2026年AI核心发文台账.xlsx",
+}});
+const explicitSheet = explicitMem.sheets["uni1"];
+assert.equal(explicitSheet.defaultColumnWidth, 100);
+assert.equal(explicitSheet.columnData[0].w, 64);
+assert.equal(explicitSheet.columnData[5].w, 320);
+assert.equal(explicitSheet.cellData[2][2].v, "国家电网数〔2026〕157号");
 """,
         encoding="utf-8",
     )
     subprocess.run(
         ["node", str(roundtrip_mjs)],
+        env={**os.environ, "NODE_USE_ENV_PROXY": "0", "HTTP_PROXY": "", "HTTPS_PROXY": ""},
+        check=True,
+    )
+
+    # 1c. 验证 __obEnsureShadow / __obBuildOfficeState 影子自愈、SQLite 伴生文件清理与非缓存目录/未导出修改/瞬态网关护栏
+    shadow_guard_cjs = tmp_path / "shadow-guard-test.cjs"
+    bridge_src = cb._UNIVER_OFFICE_HOST_BRIDGE_SNIPPET
+    shadow_guard_cjs.write_text(
+        'const assert = require("node:assert/strict");\n'
+        'const fs = require("node:fs");\n'
+        'const path = require("node:path");\n'
+        'const VIEWER_BASE = "/univer-viewer";\n'
+        "function scopeCwd(ws) { return ws; }\n"
+        "function canWritePath() { return true; }\n"
+        "function fileKeyOf(p) { return p; }\n"
+        "function withSessionScope(s, sid) { return { ...s, sessionId: sid }; }\n"
+        "class UniverError extends Error { constructor(m, c) { super(m); this.code = c; } }\n"
+        "let mockUnits = [];\n"
+        "class GatewayClient { constructor() {} }\n"
+        "class GatewayFileApi { async listUnits() { return mockUnits; } }\n"
+        "class GatewayWorktreeApi { async listUnits() { return mockUnits; } }\n"
+        "function mapUnits(x) { return x; }\n"
+        + bridge_src
+        + "\n(async () => {\n"
+        f"  const ws = {json.dumps(str(tmp_path / 'ws_guard'))};\n"
+        "  fs.mkdirSync(ws, { recursive: true });\n"
+        "  const srcXlsx = path.join(ws, 'ledger.xlsx');\n"
+        "  fs.writeFileSync(srcXlsx, 'PK-stub');\n"
+        "  const st = fs.statSync(srcXlsx);\n"
+        "  const { cacheDir, metaPath } = __obCachePaths(ws, srcXlsx);\n"
+        "  fs.mkdirSync(cacheDir, { recursive: true });\n"
+        "  // 场景 A: 缓存目录内损坏影子触发单次重建，并连同 -wal/-shm/-journal 清理旧缓存\n"
+        "  const badShadow = path.join(cacheDir, 'old-bad.univer');\n"
+        "  for (const sfx of ['', '-wal', '-shm', '-journal']) fs.writeFileSync(badShadow + sfx, 'old');\n"
+        "  fs.writeFileSync(metaPath, JSON.stringify({\n"
+        "    bridgeVer: 2, sourcePath: srcXlsx, shadowPath: badShadow,\n"
+        "    unitId: 'u1', unitType: 2, ext: '.xlsx', mtimeMs: st.mtimeMs, size: st.size,\n"
+        "    lastExportedHeadRev: 1, savedAt: null,\n"
+        "  }));\n"
+        "  mockUnits = [{ unitId: 'u1', type: 2, headRev: 1 }];\n"
+        "  let newFileCalls = 0;\n"
+        "  const svcA = {\n"
+        "    config: { gatewayRequestTimeoutMs: 5000 },\n"
+        "    async requireGateway() { return {}; },\n"
+        "    async newFile({ file }) { newFileCalls++; fs.writeFileSync(file, 'fresh'); },\n"
+        "    async worktree() { return { result: { worktreeId: 'wt-1' } }; },\n"
+        "    async importUnitContent() {},\n"
+        "    async fileState({ file }) {\n"
+        "      if (file === badShadow) throw new UniverError('corrupt shadow', 'INVALID_REQUEST');\n"
+        "      return { ok: true, file };\n"
+        "    },\n"
+        "  };\n"
+        "  const resA = await __obBuildOfficeState(svcA, { workspace: ws, path: srcXlsx }, 's1');\n"
+        "  assert.equal(newFileCalls, 1);\n"
+        "  assert.ok(resA.viewerUrl.includes('unit=u1'));\n"
+        "  for (const sfx of ['', '-wal', '-shm', '-journal']) assert.equal(fs.existsSync(badShadow + sfx), false);\n"
+        "  // 场景 B: shadowPath 指向缓存目录外的用户可见 .univer 文件时，fileState 异常绝不误删且不重建\n"
+        "  const visibleUniver = path.join(ws, 'user-visible.univer');\n"
+        "  fs.writeFileSync(visibleUniver, 'important-user-data');\n"
+        "  fs.writeFileSync(metaPath, JSON.stringify({\n"
+        "    bridgeVer: 2, sourcePath: srcXlsx, shadowPath: visibleUniver,\n"
+        "    unitId: 'u1', unitType: 2, ext: '.xlsx', mtimeMs: st.mtimeMs, size: st.size,\n"
+        "    lastExportedHeadRev: 1, savedAt: null,\n"
+        "  }));\n"
+        "  let visibleRetryCount = 0;\n"
+        "  const svcB = {\n"
+        "    ...svcA,\n"
+        "    async newFile() { visibleRetryCount++; },\n"
+        "    async fileState() { throw new UniverError('transient fail', 'INTERNAL'); },\n"
+        "  };\n"
+        "  await assert.rejects(() => __obBuildOfficeState(svcB, { workspace: ws, path: srcXlsx }, 's1'), /transient fail/);\n"
+        "  assert.equal(visibleRetryCount, 0);\n"
+        "  assert.equal(fs.existsSync(visibleUniver), true);\n"
+        "  // 场景 C: 存在未导出编辑（headRev > lastExportedHeadRev）或 GATEWAY_UNAVAILABLE 时拒绝销毁重建\n"
+        "  const editedShadow = path.join(cacheDir, 'edited.univer');\n"
+        "  fs.writeFileSync(editedShadow, 'unsaved-edits');\n"
+        "  fs.writeFileSync(metaPath, JSON.stringify({\n"
+        "    bridgeVer: 2, sourcePath: srcXlsx, shadowPath: editedShadow,\n"
+        "    unitId: 'u1', unitType: 2, ext: '.xlsx', mtimeMs: st.mtimeMs, size: st.size,\n"
+        "    lastExportedHeadRev: 1, savedAt: null,\n"
+        "  }));\n"
+        "  mockUnits = [{ unitId: 'u1', type: 2, headRev: 2 }];\n"
+        "  let editRetryCount = 0;\n"
+        "  const svcC = { ...svcA, async newFile() { editRetryCount++; }, async fileState() { throw new UniverError('err', 'INTERNAL'); } };\n"
+        "  await assert.rejects(() => __obBuildOfficeState(svcC, { workspace: ws, path: srcXlsx }, 's1', false, true));\n"
+        "  assert.equal(editRetryCount, 0);\n"
+        "  assert.equal(fs.existsSync(editedShadow), true);\n"
+        "  // 场景 D: newFile/importUnitContent 失败时自动清理半成品影子与伴生文件\n"
+        "  mockUnits = [];\n"
+        "  let leakedPath = '';\n"
+        "  const svcD = {\n"
+        "    ...svcA,\n"
+        "    async newFile({ file }) {\n"
+        "      leakedPath = file;\n"
+        "      fs.writeFileSync(file, 'partial');\n"
+        "      fs.writeFileSync(file + '-wal', 'partial-wal');\n"
+        "    },\n"
+        "    async importUnitContent() { throw new UniverError('import boom', 'CONVERSION_FAILED'); },\n"
+        "  };\n"
+        "  await assert.rejects(() => __obEnsureShadow(svcD, { workspace: ws, path: srcXlsx }, true), /import boom/);\n"
+        "  assert.ok(leakedPath);\n"
+        "  assert.equal(fs.existsSync(leakedPath), false);\n"
+        "  assert.equal(fs.existsSync(leakedPath + '-wal'), false);\n"
+        "})().catch((e) => { console.error(e); process.exit(1); });\n",
+        encoding="utf-8",
+    )
+    subprocess.run(
+        ["node", str(shadow_guard_cjs)],
         env={**os.environ, "NODE_USE_ENV_PROXY": "0", "HTTP_PROXY": "", "HTTPS_PROXY": ""},
         check=True,
     )

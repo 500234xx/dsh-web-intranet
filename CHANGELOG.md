@@ -15,6 +15,10 @@
   - 按 `P-CHECK-1 ~ P-CHECK-6` 六维审查规约登记至 `deploy/plugins-manifest.json`（总计 **15 款**纯离线工作台插件：**13 默认开启 + 2 思维导图按需开启**，归入工具箱底部 `平台默认基础组件` 折叠区，替代已禁用的 `experimental-cot-translation-bundle`）；
   - 在 `deploy/instance/community-bundles.py` 为其写入内网默认配置（`languageMode: manual`、`targetLanguage: zh-CN`、`strength: C`［常驻 head `-2000` / mid `5100` / tail `11200` 三段提示词］、`preserveCodeTerms: true`、`showQuickSwitch: false`），并通过 `drop_client: true` 与 `neutralize_public_net: true` 剥离侧栏底部快切与外链，零界面噪音即可将内部推理（thinking）、中间步骤说明与工具调用描述（含 `运行命令 · ...` 与 PTC `run_code` 描述）统一锁定为规范简体中文，同时保持代码、命令、路径、标识符与原始报错不翻译，并保留 `/language` 斜杠命令供按需临时切换。
 
+- **修复 `.xlsx` 显式列宽表格导入必现 `Missing sheet block ... for sheet uni1` 缺陷并加固 `.univer` 影子缓存自愈**：
+  - 根治 `deploy/instance/community-bundles.py` `__autoFitImportedWorkbookColumns` 将 `outEnvelope.sheetBlocks` 按引用直传给上游 `transformSnapshotToWorkbookData` 遭原地清空（`block.data = null`、`sheetBlocks.length = 0`），导致已设置全列显式列宽且 `defaultColumnWidth >= 80`（`touched === false`）的 `.xlsx` 台账在预览导入阶段 100% 抛出 `Missing sheet block <id> for sheet uni1` 的问题（改为传入浅拷贝副本保护原 `sheetBlocks`）；
+  - 为 `__obEnsureShadow` 与 `__obBuildOfficeState` 增加 SQLite 伴生文件（`-wal/-shm/-journal`）清理、失败影子自动回滚清理以及损坏影子单次自动重建自愈，提升多节点 NFSv4 下 Univer 在线打开稳定性（`_INTRANET_SANITIZE_REV = 22`）。
+
 ---
 
 ## [1.2.7] - 2026-12-17

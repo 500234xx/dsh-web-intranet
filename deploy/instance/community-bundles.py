@@ -74,7 +74,7 @@ _SANITIZE_REV_RULE_KEYS = (
     "ppt_intranet_defaults",
     "language_guard_intranet_defaults",
 )
-_INTRANET_SANITIZE_REV = 21
+_INTRANET_SANITIZE_REV = 22
 
 # Univer Viewer（同源 iframe）按需复用实例宿主 /dsh-compat/polyfill.js 离线兼容包（纯 ES5，现代浏览器零开销直通）
 _UNIVER_VIEWER_COMPAT_TAG = (
@@ -519,6 +519,12 @@ function __obScheduleAutoSave(service, workspace, metaPath, sourcePath) {
   }, 1200);
   __obSaveTimers.set(sourcePath, timer);
 }
+async function __obRemoveSqliteFiles(basePath) {
+  if (typeof basePath !== "string" || !basePath) return;
+  for (const suffix of ["", "-wal", "-shm", "-journal"]) {
+    await __obFsp.rm(basePath + suffix, { force: true }).catch(() => {});
+  }
+}
 async function __obEnsureShadow(service, authorized, forceReload = false, suppressAutoSave = false) {
   const key = authorized.path;
   const run = async () => {
@@ -553,38 +559,37 @@ async function __obEnsureShadow(service, authorized, forceReload = false, suppre
     }
     const prevMeta = meta || (await __obReadJson(metaPath));
     await __obFsp.mkdir(cacheDir, { recursive: true });
-    const shadowPath = __obPath.join(cacheDir, `${hash}-${Date.now()}.univer`);
+    const shadowPath = __obPath.join(cacheDir, `${hash}-${Date.now()}-${__obCrypto.randomBytes(3).toString("hex")}.univer`);
     const ext = __obExt(authorized.path);
     const stem = __obPath.basename(authorized.path, __obPath.extname(authorized.path)) || "文档";
-    await service.newFile({ workspace: authorized.workspace, file: shadowPath });
-    const wtCreated = await service.worktree({
-      workspace: authorized.workspace,
-      file: shadowPath,
-      action: "create",
-      name: "office-open",
-    });
-    const wtId = wtCreated.result.worktreeId;
-    await service.importUnitContent({
-      workspace: authorized.workspace,
-      file: shadowPath,
-      source: authorized.path,
-      worktreeId: wtId,
-      name: stem,
-      ...(ext === ".docx" ? { docType: "traditional" } : {}),
-    });
-    await service.worktree({ workspace: authorized.workspace, file: shadowPath, action: "ready", worktreeId: wtId });
-    await service.worktree({ workspace: authorized.workspace, file: shadowPath, action: "merge", worktreeId: wtId });
-    const units = await __obQueryTrunkUnits(service, shadowPath);
-    const unit = units[0];
-    if (!unit) {
-      throw new UniverError("导入办公文档后未生成可用单元", "INVALID_REQUEST");
-    }
-    if (
-      prevMeta?.shadowPath &&
-      prevMeta.shadowPath !== shadowPath &&
-      prevMeta.shadowPath.startsWith(cacheDir + __obPath.sep)
-    ) {
-      await __obFsp.rm(prevMeta.shadowPath, { force: true }).catch(() => {});
+    let unit = null;
+    try {
+      await service.newFile({ workspace: authorized.workspace, file: shadowPath });
+      const wtCreated = await service.worktree({
+        workspace: authorized.workspace,
+        file: shadowPath,
+        action: "create",
+        name: "office-open",
+      });
+      const wtId = wtCreated.result.worktreeId;
+      await service.importUnitContent({
+        workspace: authorized.workspace,
+        file: shadowPath,
+        source: authorized.path,
+        worktreeId: wtId,
+        name: stem,
+        ...(ext === ".docx" ? { docType: "traditional" } : {}),
+      });
+      await service.worktree({ workspace: authorized.workspace, file: shadowPath, action: "ready", worktreeId: wtId });
+      await service.worktree({ workspace: authorized.workspace, file: shadowPath, action: "merge", worktreeId: wtId });
+      const units = await __obQueryTrunkUnits(service, shadowPath);
+      unit = units[0];
+      if (!unit) {
+        throw new UniverError("导入办公文档后未生成可用单元", "INVALID_REQUEST");
+      }
+    } catch (impErr) {
+      await __obRemoveSqliteFiles(shadowPath);
+      throw impErr;
     }
     const nextMeta = {
       bridgeVer: __OB_BRIDGE_SCHEMA_VER,
@@ -599,6 +604,13 @@ async function __obEnsureShadow(service, authorized, forceReload = false, suppre
       savedAt: prevMeta?.savedAt || null,
     };
     await __obWriteJsonAtomic(metaPath, nextMeta);
+    if (
+      prevMeta?.shadowPath &&
+      prevMeta.shadowPath !== shadowPath &&
+      prevMeta.shadowPath.startsWith(cacheDir + __obPath.sep)
+    ) {
+      await __obRemoveSqliteFiles(prevMeta.shadowPath);
+    }
     __obSaveStatus.set(authorized.path, { status: "idle", savedAt: nextMeta.savedAt, error: null });
     return { meta: nextMeta, unit, metaPath };
   };
@@ -633,8 +645,28 @@ function __obPublicFileLabel(absPath) {
   return base;
 }
 async function __obBuildOfficeState(service, authorized, sessionId, forceReload = false, forceReadOnly = false) {
-  const { meta, unit } = await __obEnsureShadow(service, authorized, forceReload, Boolean(forceReadOnly));
-  const rawState = await service.fileState({ workspace: authorized.workspace, file: meta.shadowPath });
+  let ensured = await __obEnsureShadow(service, authorized, forceReload, Boolean(forceReadOnly));
+  let rawState;
+  try {
+    rawState = await service.fileState({ workspace: authorized.workspace, file: ensured.meta.shadowPath });
+  } catch (stateErr) {
+    const { cacheDir } = __obCachePaths(authorized.workspace, authorized.path);
+    const inCacheDir =
+      typeof ensured.meta?.shadowPath === "string" &&
+      ensured.meta.shadowPath.startsWith(cacheDir + __obPath.sep);
+    const hasUnexportedEdits =
+      (ensured.unit?.headRev ?? 0) > (ensured.meta?.lastExportedHeadRev ?? 0);
+    const busySaving =
+      __obExporting.has(ensured.metaPath) || __obSaveTimers.has(authorized.path);
+    const isTransientGw = stateErr?.code === "GATEWAY_UNAVAILABLE";
+    if (forceReload || !inCacheDir || hasUnexportedEdits || busySaving || isTransientGw) {
+      throw stateErr;
+    }
+    // 仅针对 .univer-office-cache 内无未导出编辑的影子文件，在 __obImportLocks 内新建影子并安全替换旧缓存
+    ensured = await __obEnsureShadow(service, authorized, true, Boolean(forceReadOnly));
+    rawState = await service.fileState({ workspace: authorized.workspace, file: ensured.meta.shadowPath });
+  }
+  const { meta, unit } = ensured;
   const editable = !forceReadOnly && canWritePath(authorized.workspace, authorized.path);
   const publicName = __obPublicFileLabel(authorized.path);
   const viewerUrl = `${VIEWER_BASE}/?file=${encodeURIComponent(fileKeyOf(meta.shadowPath))}&mode=embedded&scope=trunk&editable=${editable ? "true" : "false"}&unit=${encodeURIComponent(unit.unitId)}&title=${encodeURIComponent(publicName)}${forceReload ? `&reload=${Date.now()}` : ""}`;
@@ -3121,7 +3153,12 @@ _UNIVER_NATIVE_CHARSPACE_HELPER_TPL = """    const __DOCX_CHARSPACE_TWIPS_PER_40
     async function __autoFitImportedWorkbookColumns(outEnvelope, collabMod) {
       if (!outEnvelope || !outEnvelope.snapshot || !outEnvelope.snapshot.workbook) return outEnvelope;
       try {
-        const wbData = await collabMod.transformSnapshotToWorkbookData(outEnvelope.snapshot, outEnvelope.sheetBlocks);
+        // 上游 transformSnapshotToWorkbookData 会原地清空 sheetBlocks（block.data = null 且 length = 0），
+        // 必须传入浅拷贝副本，防止全列已有显式列宽（touched === false）或异常回退时返回被破坏的空 sheetBlocks 导致 Missing sheet block。
+        const blocksCopy = Array.isArray(outEnvelope.sheetBlocks)
+          ? outEnvelope.sheetBlocks.map((b) => (b && typeof b === "object" ? { ...b } : b))
+          : [];
+        const wbData = await collabMod.transformSnapshotToWorkbookData(outEnvelope.snapshot, blocksCopy);
         if (!wbData || !wbData.sheets || typeof wbData.sheets !== "object") return outEnvelope;
         let touched = false;
         for (const sh of Object.values(wbData.sheets)) {
