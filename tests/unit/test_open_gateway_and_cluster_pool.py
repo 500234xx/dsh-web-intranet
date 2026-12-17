@@ -723,8 +723,21 @@ def test_doc_service_pdf_watermark_manipulate_and_word_clean(monkeypatch):
         },
     )
     assert r_clean.status_code == 200
+    from docx.oxml.ns import qn
+
     cleaned_doc = Document(io.BytesIO(base64.b64decode(r_clean.json()["content_base64"])))
     assert any("春季巡检" in p.text for p in cleaned_doc.paragraphs)
+    c_sec = cleaned_doc.sections[0]
+    assert abs(c_sec.top_margin.mm - 37.0) < 0.5
+    assert abs(c_sec.bottom_margin.mm - 35.0) < 0.5
+    assert abs(c_sec.left_margin.mm - 28.0) < 0.5
+    assert abs(c_sec.right_margin.mm - 26.0) < 0.5
+    assert abs(c_sec.header_distance.mm - 15.0) < 0.5
+    assert abs(c_sec.footer_distance.mm - 25.0) < 0.5
+    assert cleaned_doc.paragraphs[0].runs[0]._r.rPr.rFonts.get(qn("w:eastAsia")) == "方正小标宋_GBK"
+    assert cleaned_doc.tables[0].rows[0].cells[0]._tc.tcPr.find(qn("w:shd")).get(qn("w:fill")).upper() == "D7D7D7"
+    assert cleaned_doc.tables[0].rows[0].cells[0].paragraphs[0].runs[0].font.size.pt == 14.0
+    assert cleaned_doc.tables[0].rows[0].cells[0].paragraphs[0].runs[0].bold is True
 
     r_wmerge = cli.post(
         "/v1/word/clean",
@@ -744,4 +757,25 @@ def test_doc_service_pdf_watermark_manipulate_and_word_clean(monkeypatch):
     assert "春季巡检工作综合汇编" in merged_text
     assert "通知正文" in merged_text
     assert "核查附件" in merged_text
+    assert abs(merged_doc.sections[0].footer_distance.mm - 25.0) < 0.5
+    assert merged_doc.tables[0].rows[0].cells[0]._tc.tcPr.find(qn("w:shd")).get(qn("w:fill")).upper() == "D7D7D7"
+
+    # 盲审回归：非对象 files 项返回 422（Fail-Loud），超限 Base64 返回 413
+    r_bad_merge = cli.post(
+        "/v1/word/clean",
+        headers=hdrs,
+        json={"operation": "merge_docx", "files": [None, None]},
+    )
+    assert r_bad_merge.status_code == 422
+
+    monkeypatch.setattr(docsvc, "MAX_FILE_BYTES", 128)
+    r_oversize = cli.post(
+        "/v1/word/clean",
+        headers=hdrs,
+        json={
+            "operation": "gbt9704_clean",
+            "files": [{"filename": "big.docx", "content_base64": base64.b64encode(doc1).decode("ascii")}],
+        },
+    )
+    assert r_oversize.status_code == 413
 

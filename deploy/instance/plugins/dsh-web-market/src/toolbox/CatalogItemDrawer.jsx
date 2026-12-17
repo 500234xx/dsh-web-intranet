@@ -37,7 +37,7 @@ function parseSkillFrontmatterBrief(md) {
 const BUILTIN_CAPABILITY_TITLES = Object.freeze({
   'skill-platform-help': '平台使用帮助与常见问答',
   'skill-sgcc-writing': '国网材料写作与审读规范',
-  'skill-sgcc-word': '国网 Word 标准版式生成器',
+  'skill-sgcc-word': '国网公文排版与合稿引擎',
   'skill-excel-reconcile': 'Excel 双表对账与异常稽核',
   'skill-excel-diff': 'Excel 双表对账与异常稽核',
   'skill-pdf-toolkit': 'PDF 表格提取与拆页技能',
@@ -48,8 +48,6 @@ const BUILTIN_CAPABILITY_TITLES = Object.freeze({
   'office-pptx': 'PPT 汇报课件排版',
   'office-xlsx': 'Excel 表格建模',
   univer: 'Univer 在线办公套件',
-  'gongwen-skill': '国标公文格式修复与修订留痕',
-  'docx-merge': '多部门材料一键合稿成册',
   platform: '个人资料库检索',
   browser: '网页操作',
   'mcp-pdf': 'PDF 分页精读连接器',

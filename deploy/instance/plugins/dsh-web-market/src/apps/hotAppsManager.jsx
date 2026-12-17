@@ -887,6 +887,9 @@ export function installHotAppsManager(ctx) {
         if (data && Array.isArray(data.plugins)) {
           runtimeBus.workbenchPluginIds = data.plugins;
         }
+        if (data && Array.isArray(data.skills)) {
+          runtimeBus.skills = data.skills;
+        }
         if (data && Array.isArray(data.presets || data.roster)) {
           runtimeBus.syncPresetsFromPayload(data.presets || data.roster);
         }
@@ -912,6 +915,9 @@ export function installHotAppsManager(ctx) {
           }
           if (fbData && Array.isArray(fbData.plugins)) {
             runtimeBus.workbenchPluginIds = fbData.plugins;
+          }
+          if (fbData && Array.isArray(fbData.skills)) {
+            runtimeBus.skills = fbData.skills;
           }
           if (fbData && Array.isArray(fbData.presets || fbData.roster)) {
             runtimeBus.syncPresetsFromPayload(fbData.presets || fbData.roster);

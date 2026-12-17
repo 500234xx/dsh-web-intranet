@@ -109,6 +109,7 @@ __export(src_exports, {
   peekSwrCache: () => peekSwrCache,
   platformFetch: () => platformFetch,
   readPinnedSidebarApps: () => readPinnedSidebarApps,
+  readSgccSsoStatus: () => readSgccSsoStatus,
   readSidebarPanelEntries: () => readSidebarPanelEntries,
   renderOfficeBufferPages: () => renderOfficeBufferPages,
   requestSelfInstanceRestart: () => requestSelfInstanceRestart,
@@ -123,6 +124,7 @@ __export(src_exports, {
   submitComposerInput: () => submitComposerInput,
   swrFetch: () => swrFetch,
   togglePinnedSidebarApp: () => togglePinnedSidebarApp,
+  triggerSgccSsoAuthBtn: () => triggerSgccSsoAuthBtn,
   useConfirm: () => useConfirm,
   useDelayedLoading: () => useDelayedLoading,
   useDirtyGuard: () => useDirtyGuard,
@@ -1690,6 +1692,22 @@ function submitComposerInput(promptText, { onlyIfEmpty = true } = {}) {
     }
   };
   setTimeout(tryClickSend, 40);
+  return true;
+}
+function readSgccSsoStatus() {
+  if (typeof document === "undefined") return { mounted: false, loggedIn: false, label: "" };
+  const btn = document.getElementById("dsh-sgcc-sso-auth-btn") || document.querySelector('[data-testid="composer-sgcc-sso-btn"]');
+  if (!btn) return { mounted: false, loggedIn: false, label: "" };
+  const txt = String(btn.textContent || "").trim();
+  const titleAttr = String(btn.getAttribute("title") || "");
+  const loggedIn = Boolean(btn.querySelector('.q-sgcc-dot--on, [data-status="on"]')) || /已登录|已认证/.test(`${txt} ${titleAttr}`);
+  return { mounted: true, loggedIn, label: txt };
+}
+function triggerSgccSsoAuthBtn() {
+  if (typeof document === "undefined") return false;
+  const btn = document.getElementById("dsh-sgcc-sso-auth-btn") || document.querySelector('[data-testid="composer-sgcc-sso-btn"]');
+  if (!btn) return false;
+  btn.click();
   return true;
 }
 
@@ -3919,6 +3937,20 @@ var runtimeBus = {
     return () => this.listeners.delete(fn);
   },
   emit() {
+    if (typeof window !== "undefined") {
+      const snap = {
+        loaded: this.loaded,
+        skills: this.skills,
+        plugins: this.workbenchPluginIds
+      };
+      window.__dshRuntimeRosterSnapshot = snap;
+      if (typeof window.dispatchEvent === "function" && typeof CustomEvent === "function") {
+        try {
+          window.dispatchEvent(new CustomEvent("dsh:runtime-roster-updated", { detail: snap }));
+        } catch {
+        }
+      }
+    }
     for (const fn of this.listeners) {
       try {
         fn();
@@ -3936,7 +3968,6 @@ var runtimeBus = {
       nextPresets.map((p) => [p.presetId, p.title, p.order, p.roleTitle, p.avatarChar, p.skills, p.mcps, p.playwright])
     );
     this.presets = nextPresets;
-    this.loaded = true;
     if (shouldEmit && prevSig !== nextSig) {
       this.emit();
       return true;
@@ -3994,6 +4025,7 @@ function useRuntimeRoster() {
     skills: runtimeBus.skills,
     mcps: runtimeBus.mcps,
     workbenchPluginIds: runtimeBus.workbenchPluginIds,
+    loaded: runtimeBus.loaded,
     loading: runtimeBus.loading && !runtimeBus.loaded
   };
 }
@@ -4308,35 +4340,6 @@ var plugins_manifest_default = {
       }
     },
     {
-      id: "gongwen-skill",
-      npm_name: "gongwen-skill",
-      version: "2.17.0",
-      source: "community",
-      license: "MIT",
-      default_enabled: true,
-      capability_domain: "gbt9704-gongwen-compliance",
-      title: "国标公文格式修复与修订留痕（GB/T 9704）",
-      description: "按 GB/T 9704 国标检查修复 24 类公文版式要素并生成红字修订留痕文档，纯离线运行，定稿可直接经 Univer 预览精修并沉淀至个人资料库。",
-      surfaces: {
-        ui_slots: [],
-        http_routes: [],
-        subpath_mode: "none",
-        agent_tools: [
-          "gongwen",
-          "skill:gongwen-skill"
-        ],
-        commands: []
-      },
-      conflicts_resolved: [
-        "skill-sgcc-gongwen"
-      ],
-      sanitize: {
-        drop_client: true,
-        strip_engines: true,
-        neutralize_public_net: true
-      }
-    },
-    {
       id: "dsh-ask-selection",
       npm_name: "dsh-ask-selection",
       version: "0.2.1",
@@ -4355,30 +4358,6 @@ var plugins_manifest_default = {
         http_routes: [],
         subpath_mode: "none",
         agent_tools: [],
-        commands: []
-      },
-      conflicts_resolved: [],
-      sanitize: {
-        strip_engines: true
-      }
-    },
-    {
-      id: "@deepwhale-cn/dsh-doc-merge",
-      npm_name: "@deepwhale-cn/dsh-doc-merge",
-      version: "0.1.0",
-      source: "community",
-      license: "MIT",
-      default_enabled: true,
-      capability_domain: "multi-document-docx-merger",
-      title: "多部门材料一键合稿成册",
-      description: "将多份分稿 Word、Markdown 或文本材料按指定顺序合并为一份带自动目录与统一章节标题的 .docx 汇编文档。",
-      surfaces: {
-        ui_slots: [],
-        http_routes: [],
-        subpath_mode: "none",
-        agent_tools: [
-          "skill:docx-merge"
-        ],
         commands: []
       },
       conflicts_resolved: [],
@@ -4526,6 +4505,8 @@ var plugins_manifest_default = {
     }
   ],
   retired_builtin_ids: [
+    "gongwen-skill",
+    "@deepwhale-cn/dsh-doc-merge",
     "preset-writing",
     "preset-slides",
     "preset-data",
@@ -5323,6 +5304,9 @@ function installHotAppsManager(ctx) {
         if (data && Array.isArray(data.plugins)) {
           runtimeBus.workbenchPluginIds = data.plugins;
         }
+        if (data && Array.isArray(data.skills)) {
+          runtimeBus.skills = data.skills;
+        }
         if (data && Array.isArray(data.presets || data.roster)) {
           runtimeBus.syncPresetsFromPayload(data.presets || data.roster);
         }
@@ -5340,6 +5324,9 @@ function installHotAppsManager(ctx) {
           }
           if (fbData && Array.isArray(fbData.plugins)) {
             runtimeBus.workbenchPluginIds = fbData.plugins;
+          }
+          if (fbData && Array.isArray(fbData.skills)) {
+            runtimeBus.skills = fbData.skills;
           }
           if (fbData && Array.isArray(fbData.presets || fbData.roster)) {
             runtimeBus.syncPresetsFromPayload(fbData.presets || fbData.roster);
@@ -6018,15 +6005,6 @@ function applyComposerPlaceholder(nextPlaceholder) {
     }
   }
 }
-function readSgccSsoStatus() {
-  if (typeof document === "undefined") return { mounted: false, loggedIn: false, label: "" };
-  const btn = document.getElementById("dsh-sgcc-sso-auth-btn") || document.querySelector('[data-testid="composer-sgcc-sso-btn"]');
-  if (!btn) return { mounted: false, loggedIn: false, label: "" };
-  const txt = String(btn.textContent || "").trim();
-  const titleAttr = String(btn.getAttribute("title") || "");
-  const loggedIn = Boolean(btn.querySelector('.q-sgcc-dot--on, [data-status="on"]')) || /已登录|已认证/.test(`${txt} ${titleAttr}`);
-  return { mounted: true, loggedIn, label: txt };
-}
 function getTopBannerHeight() {
   if (typeof window === "undefined" || typeof document === "undefined") return 0;
   try {
@@ -6075,7 +6053,7 @@ function EquipmentBarInner({
   remote
 }) {
   const toast = useToast();
-  const { presets, skills, mcps } = useRuntimeRoster();
+  const { presets, skills, mcps, loaded: rosterLoaded } = useRuntimeRoster();
   const sessionKey = sessionId || "draft";
   const [equip, setEquip] = (0, import_react6.useState)(() => getSessionEquipment(sessionKey));
   const [activePresetId, setActivePresetId] = (0, import_react6.useState)(() => readActivePresetId(sessions, sessionId));
@@ -6400,10 +6378,7 @@ function EquipmentBarInner({
   };
   const triggerSgccSsoModal = () => {
     setMoreOpen(false);
-    const hiddenBtn = typeof document !== "undefined" && (document.getElementById("dsh-sgcc-sso-auth-btn") || document.querySelector('[data-testid="composer-sgcc-sso-btn"]'));
-    if (hiddenBtn) {
-      hiddenBtn.click();
-    } else if (toast) {
+    if (!triggerSgccSsoAuthBtn() && toast) {
       toast("当前账号未启用内网统一认证扩展，可在「工具箱 → 工作台插件」开启后使用");
     }
   };
@@ -6480,9 +6455,28 @@ function EquipmentBarInner({
     setMorePos(computeUpwardPopoverPos(moreBtnRef.current, 264));
     setMoreOpen(true);
   };
+  const mailSkillEntry = (0, import_react6.useMemo)(
+    () => (skills || []).find((s) => s && s.id === "sgcc-intranet-mail") || null,
+    [skills]
+  );
+  const mailSkillAvailable = Boolean(mailSkillEntry && mailSkillEntry.enabled !== false);
+  const mailAvailable = mailSkillAvailable || Boolean(presetHasMail && mailSkillEntry);
+  (0, import_react6.useEffect)(() => {
+    if (!rosterLoaded || mailAvailable) return;
+    if (!equip.skills.includes("sgcc-intranet-mail")) return;
+    const cur = getSessionEquipment(sessionKey);
+    if (cur.skills.includes("sgcc-intranet-mail")) {
+      syncEquipmentToHost(sessionKey, {
+        ...cur,
+        skills: cur.skills.filter((x) => x !== "sgcc-intranet-mail")
+      });
+    }
+  }, [rosterLoaded, mailAvailable, equip.skills, sessionKey]);
   const selectableSkills = (0, import_react6.useMemo)(
-    () => (skills || []).filter((s) => s && (s.enabled !== false || equip.skills.includes(s.id))),
-    [skills, equip.skills]
+    () => (skills || []).filter(
+      (s) => s && (s.enabled !== false || equip.skills.includes(s.id) && (s.id !== "sgcc-intranet-mail" || mailAvailable))
+    ),
+    [skills, equip.skills, mailAvailable]
   );
   const nonBrowserTools = (0, import_react6.useMemo)(
     () => (mcps || []).filter(
@@ -6507,17 +6501,21 @@ function EquipmentBarInner({
     },
     [citeCount, browserArmed, mailArmed]
   );
+  const availableQuickTools = (0, import_react6.useMemo)(
+    () => COMPOSER_QUICK_TOOLS.filter((tool) => tool.id !== "mail" || mailAvailable),
+    [mailAvailable]
+  );
   const visibleInlineTools = (0, import_react6.useMemo)(() => {
-    if (density === "normal") return COMPOSER_QUICK_TOOLS;
+    if (density === "normal") return availableQuickTools;
     if (density === "compact") {
-      return COMPOSER_QUICK_TOOLS.filter((tool, idx) => idx < 2 || isQuickToolActive(tool.id));
+      return availableQuickTools.filter((tool, idx) => idx < 2 || isQuickToolActive(tool.id));
     }
-    return COMPOSER_QUICK_TOOLS.filter((tool) => isQuickToolActive(tool.id)).slice(0, 1);
-  }, [density, isQuickToolActive]);
+    return availableQuickTools.filter((tool) => isQuickToolActive(tool.id)).slice(0, 1);
+  }, [density, isQuickToolActive, availableQuickTools]);
   const collapsedQuickTools = (0, import_react6.useMemo)(() => {
     const inlineIds = new Set(visibleInlineTools.map((t) => t.id));
-    return COMPOSER_QUICK_TOOLS.filter((t) => !inlineIds.has(t.id));
-  }, [visibleInlineTools]);
+    return availableQuickTools.filter((t) => !inlineIds.has(t.id));
+  }, [visibleInlineTools, availableQuickTools]);
   const collapsedActiveCount = collapsedQuickTools.filter((t) => isQuickToolActive(t.id)).length;
   const extraActiveCount = collapsedActiveCount + activeToolsCount;
   const activeTier = (0, import_react6.useMemo)(
@@ -15912,7 +15910,7 @@ function parseSkillFrontmatterBrief(md) {
 var BUILTIN_CAPABILITY_TITLES = Object.freeze({
   "skill-platform-help": "平台使用帮助与常见问答",
   "skill-sgcc-writing": "国网材料写作与审读规范",
-  "skill-sgcc-word": "国网 Word 标准版式生成器",
+  "skill-sgcc-word": "国网公文排版与合稿引擎",
   "skill-excel-reconcile": "Excel 双表对账与异常稽核",
   "skill-excel-diff": "Excel 双表对账与异常稽核",
   "skill-pdf-toolkit": "PDF 表格提取与拆页技能",
@@ -15923,8 +15921,6 @@ var BUILTIN_CAPABILITY_TITLES = Object.freeze({
   "office-pptx": "PPT 汇报课件排版",
   "office-xlsx": "Excel 表格建模",
   univer: "Univer 在线办公套件",
-  "gongwen-skill": "国标公文格式修复与修订留痕",
-  "docx-merge": "多部门材料一键合稿成册",
   platform: "个人资料库检索",
   browser: "网页操作",
   "mcp-pdf": "PDF 分页精读连接器",

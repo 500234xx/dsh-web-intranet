@@ -6,6 +6,22 @@
 
 ---
 
+## [1.2.6] - 2026-12-17
+
+**唯一国网公文排版与合稿引擎收敛（100% 对齐单位 `公文模板.wps` 规范、退役重叠插件 `gongwen-skill` 与 `@deepwhale-cn/dsh-doc-merge`）、内网邮箱快捷入口动态显隐与员工个人关闭偏好永久尊重**
+
+### 新增与优化 (Added & Changed)
+- **公文与 Word 排版工具全平台收敛为唯一标准（退役 2 款重叠插件，16 → 14 款零撞车离线插件）**：
+  - 正式退役存在版式口径冲突的 `gongwen-skill` 与输出非国网样式的 `@deepwhale-cn/dsh-doc-merge`（写入 `retired_builtin_ids` 并自动从 PG 与在线容器清理残留），14 款在役插件收敛为 12 默认开启 + 2 思维导图按需开启；
+  - 将 `skill-sgcc-word`（`build_docx.py`）升级为 `build`（从 0 生成）+ `clean`（已有 `.docx/.md/.txt` 一键套模版清洗）+ `merge`（多文件/目录自然序带目录页与标题降级合稿成册）三合一唯一公文排版引擎，完整落实单位标准 `公文模板.wps` 全部要素：A4、上 3.7 / 下 3.5 / 左 2.8 / 右 2.6 cm、页眉 1.5 cm、页脚 2.5 cm、22 行 × 28 字网格、标题二号 `方正小标宋_GBK`（28 磅行距后空 1 行）、正文及三/四级标题三号 `方正仿宋_GBK`（不加粗、29 磅固定行距、`firstLineChars=200` + `32 pt` 首行缩进 2 字符）、一级标题三号 `方正黑体_GBK`、二级标题三号 `方正楷体_GBK`、表题 `表X XXX`（三号居中）与表格四号 `方正仿宋_GBK` 单倍行距 + `#D7D7D7` 灰底加粗跨页重复表头 + 黑色单细线边框、正文末尾「附件：1.XXX / 2.XXX」悬挂对齐、另页顶格三号 `方正黑体_GBK`「附件：」+ 二号小标宋标题，以及四号 `宋体` `— 页码 —` 奇右偶左页脚；
+  - `deploy/doc-service/app.py`（资料库「文档批处理 → Word 公文排版与合册」）与 `deploy/instance/plugins/dsh-web-library/host.js`（会议纪要 Word 导出）同步对齐上述 100% 一致的公文规范，全平台零双轨口径。
+- **永久尊重员工手动关闭偏好**：
+  - `CatalogStore`（`seed_builtins` / `upsert_item` / `update_acl`）不再因管理员编辑或将能力设为 `default_enabled=True` 而清空非核心项的 `user_enables(state='disabled')` 记录；除 4 个核心底座外，员工主动关闭的能力持续保持关闭，同时对未手动关闭及新授权员工继续默认生效。
+- **内网邮箱快捷入口随授权与启用状态动态显隐**：
+  - `runtimeBus.js` 广播实时技能与插件启用快照，`EquipmentBar.jsx` 仅在授权且启用 `sgcc-intranet-mail`（或当前数字员工显式绑定）时显示底栏「内网邮箱」胶囊（关闭/撤权时自动解除会话勾选）；`AccountSection.jsx` 仅在 `sgcc-intranet-mail` 与 `dsh-sgcc-sso-auth` 同时启用且挂载时显示「设置 → 账户信息 → 内网邮箱认证」。
+
+---
+
 ## [1.2.5] - 2026-12-16
 
 **弹性容器冻结秒醒池（`docker pause` + `< 1s` 透明唤醒 + 内存水位 LRU 淘汰）、业务应用按需开关与个人 `.tgz` 直出申请上架、全站表单对齐、内网源去 `macOS` 与底座离线办公/RPA 运行时增强**

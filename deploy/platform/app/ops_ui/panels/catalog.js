@@ -2910,7 +2910,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
               }
 
               <label style="display:flex;align-items:center;justify-content:space-between;gap:12px;${item.category === 'preset' ? '' : 'padding-top:8px;border-top:1px solid var(--q-line);'}cursor:${isSystemItem ? 'default' : 'pointer'};">
-                <span style="font-size:13.5px;font-weight:500;">授权范围内默认开启${helpTip('开启后无需员工手动前往工具箱打开开关。')}</span>
+                <span style="font-size:13.5px;font-weight:500;">授权范围内默认开启${helpTip('开启后授权范围内未手动关闭的员工自动生效；已手动关闭该项的员工继续保留个人关闭偏好。')}</span>
                 <input type="checkbox" id="acl-def-enabled" ${isSystemItem || defEnabled ? 'checked' : ''} ${isSystemItem ? 'disabled' : ''} />
               </label>
             </div>

@@ -293,35 +293,6 @@
       }
     },
     {
-      "id": "gongwen-skill",
-      "npm_name": "gongwen-skill",
-      "version": "2.17.0",
-      "source": "community",
-      "license": "MIT",
-      "default_enabled": true,
-      "capability_domain": "gbt9704-gongwen-compliance",
-      "title": "国标公文格式修复与修订留痕（GB/T 9704）",
-      "description": "按 GB/T 9704 国标检查修复 24 类公文版式要素并生成红字修订留痕文档，纯离线运行，定稿可直接经 Univer 预览精修并沉淀至个人资料库。",
-      "surfaces": {
-        "ui_slots": [],
-        "http_routes": [],
-        "subpath_mode": "none",
-        "agent_tools": [
-          "gongwen",
-          "skill:gongwen-skill"
-        ],
-        "commands": []
-      },
-      "conflicts_resolved": [
-        "skill-sgcc-gongwen"
-      ],
-      "sanitize": {
-        "drop_client": true,
-        "strip_engines": true,
-        "neutralize_public_net": true
-      }
-    },
-    {
       "id": "dsh-ask-selection",
       "npm_name": "dsh-ask-selection",
       "version": "0.2.1",
@@ -340,30 +311,6 @@
         "http_routes": [],
         "subpath_mode": "none",
         "agent_tools": [],
-        "commands": []
-      },
-      "conflicts_resolved": [],
-      "sanitize": {
-        "strip_engines": true
-      }
-    },
-    {
-      "id": "@deepwhale-cn/dsh-doc-merge",
-      "npm_name": "@deepwhale-cn/dsh-doc-merge",
-      "version": "0.1.0",
-      "source": "community",
-      "license": "MIT",
-      "default_enabled": true,
-      "capability_domain": "multi-document-docx-merger",
-      "title": "多部门材料一键合稿成册",
-      "description": "将多份分稿 Word、Markdown 或文本材料按指定顺序合并为一份带自动目录与统一章节标题的 .docx 汇编文档。",
-      "surfaces": {
-        "ui_slots": [],
-        "http_routes": [],
-        "subpath_mode": "none",
-        "agent_tools": [
-          "skill:docx-merge"
-        ],
         "commands": []
       },
       "conflicts_resolved": [],
@@ -511,6 +458,8 @@
     }
   ],
   "retired_builtin_ids": [
+    "gongwen-skill",
+    "@deepwhale-cn/dsh-doc-merge",
     "preset-writing",
     "preset-slides",
     "preset-data",

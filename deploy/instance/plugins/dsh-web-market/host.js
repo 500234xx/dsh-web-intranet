@@ -2492,6 +2492,11 @@ export async function apply(ctx) {
       Array.isArray(arr)
         ? arr.map((x) => String(x).trim()).filter((x) => x && !RETIRED_BUILTIN_IDS.has(x))
         : []
+    const filterInstalledSkillIds = (arr) =>
+      filterActiveCapIds(arr).filter((sid) => {
+        if (marketItems.length === 0) return true
+        return sid === 'skill-platform-help' || wantedSkills.has(sid)
+      })
 
     const regDefs = (ctx.agentPresets || ctx.get?.('agentPresets'))?.definitions
     const desiredPresets = []
@@ -2559,7 +2564,7 @@ export async function apply(ctx) {
         welcomePrompt: p.welcomePrompt || row.description || '',
         starterPrompts: Array.isArray(p.starterPrompts) ? p.starterPrompts : [],
         systemPrompt: isNative ? '' : p.systemPrompt || '',
-        skills: filterActiveCapIds(p.skills),
+        skills: filterInstalledSkillIds(p.skills),
         mcps: isNative ? cleanedMcps : cleanedMcps.length > 0 ? cleanedMcps : ['platform'],
         kbSpaceIds: Array.isArray(p.kb_space_ids) ? p.kb_space_ids.map(String).filter(Boolean) : [],
         playwright: Boolean(p.playwright),
@@ -2593,7 +2598,7 @@ export async function apply(ctx) {
         welcomePrompt: p.welcomePrompt || ws.description || '',
         starterPrompts: Array.isArray(p.starterPrompts) ? p.starterPrompts : [],
         systemPrompt: p.systemPrompt || '',
-        skills: filterActiveCapIds(p.skills),
+        skills: filterInstalledSkillIds(p.skills),
         mcps: cleanedMcps.length > 0 ? cleanedMcps : ['platform'],
         kbSpaceIds: Array.isArray(p.kb_space_ids) ? p.kb_space_ids.map(String).filter(Boolean) : [],
         playwright: Boolean(p.playwright),
@@ -2837,9 +2842,14 @@ export async function apply(ctx) {
             const activeLines = []
             if (eq) {
               if (Array.isArray(eq.skills) && eq.skills.length) {
-                activeLines.push(
-                  `[本轮用户显式点亮的技能]：${eq.skills.join('、')}。请立即按该技能规范执行本轮任务。`,
-                )
+                const liveSkillSet = new Set(availableSkills.map((s) => s && s.id).filter(Boolean))
+                const allowedEqSkills =
+                  liveSkillSet.size > 0 ? eq.skills.filter((sid) => liveSkillSet.has(sid)) : eq.skills
+                if (allowedEqSkills.length) {
+                  activeLines.push(
+                    `[本轮用户显式点亮的技能]：${allowedEqSkills.join('、')}。请立即按该技能规范执行本轮任务。`,
+                  )
+                }
               }
               if (Array.isArray(eq.mcps) && eq.mcps.length) {
                 activeLines.push(
@@ -3343,14 +3353,33 @@ export async function apply(ctx) {
       }),
     'dsh-web-market: GET/POST /api/dsh-web-market/model-mode',
   )
+  let initialHotSyncPromise = null
+  const runInitialHotSync = () => {
+    if (!initialHotSyncPromise) {
+      initialHotSyncPromise = Promise.resolve()
+        .then(() => hotSyncAll())
+        .catch(() => {})
+        .finally(() => {
+          initialHotSyncPromise = null
+        })
+    }
+    return initialHotSyncPromise
+  }
+
   ctx.effect(
     () =>
       ctx.connection.fetch.register({
         path: '/api/dsh-web-market/runtime-state',
         methods: ['GET'],
         requestBody: 'buffered',
-        fetch: async () =>
-          jsonResp({
+        fetch: async () => {
+          if (initialHotSyncPromise) {
+            await Promise.race([
+              initialHotSyncPromise,
+              new Promise((resolve) => setTimeout(resolve, 4000)),
+            ])
+          }
+          return jsonResp({
             booted: [...booted],
             profilePlugins: Object.keys(bootProfilePluginVersions),
             profilePluginVersions: bootProfilePluginVersions,
@@ -3359,7 +3388,8 @@ export async function apply(ctx) {
             mcps: availableMcps,
             apps: availableApps,
             plugins: availablePlugins,
-          }),
+          })
+        },
       }),
     'dsh-web-market: GET /api/dsh-web-market/runtime-state',
   )
@@ -3644,8 +3674,8 @@ export async function apply(ctx) {
     'dsh-web-market: POST /api/dsh-web-market/test-connector',
   )
 
-  // 延迟一拍执行首次同步，避开 Host Loader 启动阶段的树收敛窗口
+  // 延迟一拍执行首次同步，避开 Host Loader 启动阶段的树收敛窗口；runtime-state 会等待首次同步完成再返回
   setImmediate(() => {
-    void hotSyncAll()
+    void runInitialHotSync()
   })
 }

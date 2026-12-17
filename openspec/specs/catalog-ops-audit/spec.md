@@ -2,7 +2,7 @@
 
 ## Purpose
 
-定义工具箱单层五分类（用造合一、与 `/ops` 100% 同构、右上角收纳「开发者中心」及折叠平台默认基础组件）、16 款纯离线标准插件（14 默认开启 + 2 按需开启）与六维防撞车门禁、`/ops` 7 大扁平治理台与三 Sheet 成效报表、企业级后台表单交互红线，以及管理员跨实例原生轨迹只读巡检契约。
+定义工具箱单层五分类（用造合一、与 `/ops` 100% 同构、右上角收纳「开发者中心」及折叠平台默认基础组件）、14 款纯离线标准插件（12 默认开启 + 2 按需开启）与六维防撞车门禁、唯一国网公文排版与合稿引擎、`user_enables` 个人偏好尊重与邮箱动态显隐、`/ops` 7 大扁平治理台与三 Sheet 成效报表、企业级后台表单交互红线，以及管理员跨实例原生轨迹只读巡检契约。
 
 ## Requirements
 
@@ -16,6 +16,14 @@ The `工具箱` page SHALL render a single five-category bar (`业务应用`, `�
 #### Scenario: Employee toggles an authorized business app on demand in Toolbox
 - **WHEN** an authorized employee toggles a platform `业务应用` `Switch` OFF or ON in `工具箱 → 业务应用`
 - **THEN** `POST /api/catalog/toggle` persists the personal preference, `/api/instance/market` and the sidebar `工具箱 ›` flyout immediately hide or restore the app while preserving the employee's admin grant
+
+#### Scenario: Administrator updates default_enabled without overriding explicit employee opt-out
+- **WHEN** an employee explicitly toggles off a non-core default-enabled item in Toolbox and an administrator later saves that item or sets `default_enabled` to `true` in `/ops`
+- **THEN** the platform preserves that employee's explicit `disabled` preference in `user_enables` while enabling the item by default for all other authorized employees who have not opted out
+
+#### Scenario: Intranet mail shortcuts hide dynamically when unauthorized or disabled
+- **WHEN** an administrator restricts `sgcc-intranet-mail` / `dsh-sgcc-sso-auth` or an employee disables them in Toolbox
+- **THEN** the composer `内网邮箱` shortcut pill hides when `sgcc-intranet-mail` is disabled/unauthorized (auto-unarming active session equipment) and `设置 → 账户信息` hides `内网邮箱认证` immediately upon runtime-state refresh
 
 #### Scenario: Employee uploads a personal `.tgz` app or plugin, uses it privately, and submits for approval
 - **WHEN** an employee uploads a standard `.tgz` package under `工具箱 → 业务应用` or `工作台插件` and clicks the visible `申请上架` button on the card
@@ -32,8 +40,8 @@ The `工具箱` page SHALL fold platform-default foundation skills and workbench
 - **WHEN** an employee opens `工具箱 → 工作台插件` and searches for a platform-default foundation component such as `Univer` or `PPT`
 - **THEN** the bottom `平台默认基础组件` fold auto-expands to reveal the matching card while keeping core-protected switches locked ON
 
-### Requirement: Sixteen Orthogonal Offline Plugins and Six-Dimension Collision Gate
-The platform SHALL treat `deploy/plugins-manifest.json` as the single source of truth for its 16 pure-offline plugins (14 default-enabled + 2 on-demand mindmap plugins in toolbox: `@jeffreylong/dsh-mindmap`, `dsh-xmind-excel`), SHALL enforce `P-CHECK-1` through `P-CHECK-6`, and SHALL block bundles smuggling duplicate office engines (`superdoc`, `@onlyoffice/*`, `@fortune-sheet/*`, `luckysheet`).
+### Requirement: Fourteen Orthogonal Offline Plugins, Unified Official-Doc Engine, and Six-Dimension Collision Gate
+The platform SHALL manage 14 pure-offline plugins (12 default-enabled + 2 on-demand mindmap) via `deploy/plugins-manifest.json`, SHALL converge official Word generation, cleaning, and merging into `skill-sgcc-word` (retiring `gongwen-skill` and `@deepwhale-cn/dsh-doc-merge`) aligned with `doc-service` and meeting Word export, and SHALL block bundles smuggling duplicate office engines.
 
 #### Scenario: Extension bundle contains a conflicting spreadsheet engine or overlapping route
 - **WHEN** an administrator runs offline preflight on a `.tgz` package bundling `@fortune-sheet/*` or claiming an occupied plugin HTTP prefix
@@ -41,7 +49,7 @@ The platform SHALL treat `deploy/plugins-manifest.json` as the single source of 
 
 #### Scenario: New user launches a fresh workspace from Golden Profile
 - **WHEN** an authorized user boots their isolated instance for the first time
-- **THEN** all 14 default-enabled orthogonal general and workbench-foundation plugins (including `dsh-univer-office`, `dsh-ppt`, `dsh-sgcc-sso-auth`, `gongwen-skill`, `@deepwhale-cn/dsh-doc-merge`, `dsh-kill-ai-slop`, `meow-memory`, and `dsh-message-rewind`) are active immediately offline while the 2 on-demand mindmap plugins (`@jeffreylong/dsh-mindmap`, `dsh-xmind-excel`) remain opt-in in the toolbox and retired plugins (including `dsh-prompt-bar`) are pruned automatically
+- **THEN** all 12 default-enabled orthogonal general and workbench-foundation plugins (including `dsh-univer-office`, `dsh-ppt`, `dsh-sgcc-sso-auth`, `dsh-kill-ai-slop`, `meow-memory`, and `dsh-message-rewind`) are active immediately offline while the 2 on-demand mindmap plugins remain opt-in and retired plugins (`gongwen-skill`, `@deepwhale-cn/dsh-doc-merge`, `dsh-prompt-bar`) are pruned automatically
 
 ### Requirement: Mode A Managed App Online Config and Hot Rebuild
 The platform SHALL allow administrators to edit default logical model tier, container resource quotas, and masked environment variables for Mode A managed `.tgz` apps (`dsh-app-*`) in `/ops → 能力目录`, applying changes via `guardian` `< 1s` hot container rebuild without repackaging or losing app databases and persistent volumes.

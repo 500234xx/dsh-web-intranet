@@ -23,6 +23,7 @@ from fastapi.responses import JSONResponse
 
 from app.catalog import (
     BUILTIN_WORKBENCH_PLUGINS,
+    RETIRED_BUILTIN_IDS,
     _PKG_NAME_RE,
     _TGZ_MAX,
     extract_tgz_manifest,
@@ -366,7 +367,7 @@ _BUILTIN_DSH_PLUGIN_NAMES = {
     str(p.get("item") or "").strip().lower()
     for p in BUILTIN_WORKBENCH_PLUGINS
     if str(p.get("item") or "").strip()
-}
+} | {str(x).strip().lower() for x in RETIRED_BUILTIN_IDS if str(x).strip()}
 
 MAX_PENDING_REQUESTS_PER_USER = 20
 

@@ -163,16 +163,16 @@ def test_market_detail_metadata_rides_through():
 
 
 def test_retired_builtin_ids_filtered_and_manifest_10_plugins_loaded():
-    """已列入 plugins-manifest.json retired_builtin_ids 的清退插件与历史旧包一律剔除，16 款纯离线在役插件（14 通用默认开启 + 2 思维导图按需开启）保留。"""
+    """已列入 plugins-manifest.json retired_builtin_ids 的清退插件与历史旧包一律剔除，14 款纯离线在役插件（12 通用默认开启 + 2 思维导图按需开启）保留。"""
     manifest_plugins = load_workbench_plugins_from_manifest()
-    assert len(manifest_plugins) == 16
-    assert sum(1 for p in manifest_plugins if p["default_enabled"]) == 14
+    assert len(manifest_plugins) == 14
+    assert sum(1 for p in manifest_plugins if p["default_enabled"]) == 12
     assert sum(1 for p in manifest_plugins if not p["default_enabled"]) == 2
     assert any(p["item"] == "dsh-univer-office" and p["version"] == "0.6.2" and p["default_enabled"] is True for p in manifest_plugins)
     assert any(p["item"] == "dsh-sgcc-sso-auth" and p["version"] == "1.0.0" and p["default_enabled"] is True for p in manifest_plugins)
     assert any(p["item"] == "dsh-kill-ai-slop" and p["version"] == "0.8.2" and p["default_enabled"] is True for p in manifest_plugins)
     assert any(p["item"] == "dsh-message-rewind" and p["version"] == "1.4.1" and p["default_enabled"] is True for p in manifest_plugins)
-    assert not any(p["item"] == "dsh-prompt-bar" for p in manifest_plugins)
+    assert not any(p["item"] in {"dsh-prompt-bar", "gongwen-skill", "@deepwhale-cn/dsh-doc-merge"} for p in manifest_plugins)
     assert any(p["item"] == "@jeffreylong/dsh-mindmap" and p["version"] == "0.2.1" and p["default_enabled"] is False for p in manifest_plugins)
     assert any(p["item"] == "dsh-xmind-excel" and p["version"] == "1.0.6" and p["default_enabled"] is False for p in manifest_plugins)
     assert any(p["item"] == "dsh-ppt" and p["version"] == "1.2.2" and p["default_enabled"] is True for p in manifest_plugins)
@@ -183,6 +183,8 @@ def test_retired_builtin_ids_filtered_and_manifest_10_plugins_loaded():
     assert "dsh-univer-office" not in retired
     for expected_retired in (
         "dsh-prompt-bar",
+        "gongwen-skill",
+        "@deepwhale-cn/dsh-doc-merge",
         "dsh-office-kit",
         "dsh-deepread",
         "dsh-markdown-editor-typora",
@@ -231,15 +233,17 @@ def test_retired_builtin_ids_filtered_and_manifest_10_plugins_loaded():
             "dsh-agent-compare",
             "dsh-univer-office",
             "dsh-md-plus",
+            "dsh-kill-ai-slop",
             "gongwen-skill",
+            "@deepwhale-cn/dsh-doc-merge",
         )
     ]
     index = build_market_index(docs, "http://verdaccio:4873")
     names = [p["name"] for p in index["plugins"]]
     assert names == [
+        "dsh-kill-ai-slop",
         "dsh-md-plus",
         "dsh-univer-office",
-        "gongwen-skill",
     ]
 
 

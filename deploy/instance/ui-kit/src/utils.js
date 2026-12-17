@@ -1298,3 +1298,33 @@ export function submitComposerInput(promptText, { onlyIfEmpty = true } = {}) {
   setTimeout(tryClickSend, 40);
   return true;
 }
+
+/**
+ * 读取当前页面中由 dsh-sgcc-sso-auth 挂载的隐藏认证入口状态（唯一同源实现，供对话底栏与设置页复用）。
+ */
+export function readSgccSsoStatus() {
+  if (typeof document === 'undefined') return { mounted: false, loggedIn: false, label: '' };
+  const btn =
+    document.getElementById('dsh-sgcc-sso-auth-btn') ||
+    document.querySelector('[data-testid="composer-sgcc-sso-btn"]');
+  if (!btn) return { mounted: false, loggedIn: false, label: '' };
+  const txt = String(btn.textContent || '').trim();
+  const titleAttr = String(btn.getAttribute('title') || '');
+  const loggedIn =
+    Boolean(btn.querySelector('.q-sgcc-dot--on, [data-status="on"]')) ||
+    /已登录|已认证/.test(`${txt} ${titleAttr}`);
+  return { mounted: true, loggedIn, label: txt };
+}
+
+/**
+ * 触发内网统一认证/邮箱登录弹窗（若未挂载返回 false）。
+ */
+export function triggerSgccSsoAuthBtn() {
+  if (typeof document === 'undefined') return false;
+  const btn =
+    document.getElementById('dsh-sgcc-sso-auth-btn') ||
+    document.querySelector('[data-testid="composer-sgcc-sso-btn"]');
+  if (!btn) return false;
+  btn.click();
+  return true;
+}

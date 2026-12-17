@@ -519,9 +519,9 @@ BUILTIN_GENERAL_SKILLS = [
     },
     {
         "item": "skill-sgcc-word",
-        "title": "国网 Word 标准版式生成器",
-        "description": "内置确定性 Python 排版脚本，参照 GB/T 9704—2012 主体版式直接输出标准可编辑 .docx（四级标题字体、三号仿宋 29pt 行距、奇偶 PAGE 域页码与重复表头）。",
-        "version": "1.0.0",
+        "title": "国网公文排版与合稿引擎",
+        "description": "平台唯一确定性公文 Word 引擎（新建 build / 套模板清洗 clean / 多材料自然序合稿 merge）：严格执行单位公文模板（方正小标宋/仿宋/黑体/楷体_GBK、上3.7/下3.5/左2.8/右2.6cm、页眉1.5/页脚2.5cm、29磅行距、四号单倍灰底表头、附件规范与宋体奇偶页码）。",
+        "version": "2.0.0",
         "default_enabled": True,
         "skill_md": _text_script_file("sgcc_word/SKILL.md"),
         "files": [
@@ -660,7 +660,7 @@ BUILTIN_DIGITAL_EMPLOYEES = [
             "systemPrompt": (
                 "面向日常综合办公的全能主助手，按用户真实任务意图直接选用对应确定性工具链："
                 "查资料或制度优先走资料库与公司知识库检索；"
-                "起草通知、汇报与方案优先遵循 skill-sgcc-writing 反套话规范并按需联动 skill-sgcc-word、gongwen 国标核查留痕、docx-merge 多稿合册与 slop_* 去 AI 味质检；"
+                "起草通知、汇报与方案优先遵循 skill-sgcc-writing 反套话规范并统一使用 skill-sgcc-word 完成公文排版、已有 Word 套模板清洗与多材料合稿成册，定稿可配合 slop_* 执行去 AI 味质检；"
                 "制作或改稿美化演示文稿优先使用 dsh-ppt（ppt_*）工具链并搭配 skill-chart-report 中文统计图；"
                 "双表对账、异常公式排查、SQL 统计与 PDF 抽表优先运行 skill-excel-reconcile、mcp-sqlite、skill-pdf-toolkit 与 mcp-pdf（严禁口算估算）；"
                 "多模态识图生图与快判联动 skill-multimodal-studio。回答准确务实、条理清晰，默认使用规范简体中文。"

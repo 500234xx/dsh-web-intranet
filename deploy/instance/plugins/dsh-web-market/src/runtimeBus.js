@@ -75,6 +75,21 @@ export const runtimeBus = {
   },
 
   emit() {
+    if (typeof window !== 'undefined') {
+      const snap = {
+        loaded: this.loaded,
+        skills: this.skills,
+        plugins: this.workbenchPluginIds,
+      };
+      window.__dshRuntimeRosterSnapshot = snap;
+      if (typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+        try {
+          window.dispatchEvent(new CustomEvent('dsh:runtime-roster-updated', { detail: snap }));
+        } catch {
+          // ignore event dispatch error
+        }
+      }
+    }
     for (const fn of this.listeners) {
       try {
         fn();
@@ -94,7 +109,6 @@ export const runtimeBus = {
       nextPresets.map((p) => [p.presetId, p.title, p.order, p.roleTitle, p.avatarChar, p.skills, p.mcps, p.playwright]),
     );
     this.presets = nextPresets;
-    this.loaded = true;
     if (shouldEmit && prevSig !== nextSig) {
       this.emit();
       return true;
@@ -157,6 +171,7 @@ export function useRuntimeRoster() {
     skills: runtimeBus.skills,
     mcps: runtimeBus.mcps,
     workbenchPluginIds: runtimeBus.workbenchPluginIds,
+    loaded: runtimeBus.loaded,
     loading: runtimeBus.loading && !runtimeBus.loaded,
   };
 }

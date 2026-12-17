@@ -2185,7 +2185,25 @@ def _manipulate_pdf_sync(body: dict, work_dir: Path) -> tuple[bytes, int, str]:
 
 _CN_L1_HEADING_RE = re.compile(r"^[一二三四五六七八九十百]+、\s*\S+")
 _CN_L2_HEADING_RE = re.compile(r"^[（(][一二三四五六七八九十百]+[)）]\s*\S+")
+_CN_L3_HEADING_RE = re.compile(r"^\d+[\.．]\s*\S+")
+_CN_L4_HEADING_RE = re.compile(r"^[（(]\d+[)）]\s*\S+")
+_TABLE_CAPTION_LINE_RE = re.compile(r"^表\s*[\d一二三四五六七八九十A-Za-z\-]+(?:\s+.+)?$")
+_ATT_LIST_HEAD_RE = re.compile(r"^附件[：:]\s*(.+)$")
+_ATT_LIST_CONT_RE = re.compile(r"^(\d+)[\.．]\s*(.+)$")
+_ATT_PAGE_LABEL_RE = re.compile(r"^附件(?:\s*\d+)?[：:]?\s*$")
+_DATE_LINE_RE = re.compile(r"^(?:20\d{2}|19\d{2})年\d{1,2}月\d{1,2}日$")
+_NUM_CELL_RE = re.compile(r"^\d+(?:\.\d+)?$")
 _MD_HDR_LINE_RE = re.compile(r"^(#{1,4})\s+(.+?)\s*#*$")
+
+
+def _oxml_el(tag: str, **attrs):
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+
+    el = OxmlElement("w:" + tag)
+    for k, v in attrs.items():
+        el.set(qn("w:" + k), str(v))
+    return el
 
 
 def _set_run_cjk_font(run, font_cn: str, size_pt: float, *, bold: bool = False) -> None:
@@ -2195,24 +2213,235 @@ def _set_run_cjk_font(run, font_cn: str, size_pt: float, *, bold: bool = False) 
     run.font.name = font_cn
     run.font.size = Pt(size_pt)
     run.font.bold = bold
+    run.font.italic = False
     run.font.color.rgb = RGBColor(0, 0, 0)
     rpr = run._element.get_or_add_rPr()
     rfonts = rpr.get_or_add_rFonts()
-    rfonts.set(qn("w:eastAsia"), font_cn)
-    rfonts.set(qn("w:ascii"), "Times New Roman")
-    rfonts.set(qn("w:hAnsi"), "Times New Roman")
+    for k in list(rfonts.attrib):
+        if "Theme" in k or "theme" in k:
+            del rfonts.attrib[k]
+    for k in ("ascii", "hAnsi", "eastAsia", "cs"):
+        rfonts.set(qn("w:" + k), font_cn)
+    rfonts.set(qn("w:hint"), "eastAsia")
+    half_pt = str(int(round(size_pt * 2)))
+    for sz_tag in ("sz", "szCs"):
+        sz_el = rpr.find(qn("w:" + sz_tag))
+        if sz_el is None:
+            rpr.append(_oxml_el(sz_tag, val=half_pt))
+        else:
+            sz_el.set(qn("w:val"), half_pt)
+
+
+def _set_gbt_para(
+    p,
+    *,
+    indent_chars: float = 2.0,
+    left_chars: float = 0.0,
+    align: str = "justify",
+    line_pt: float = 29.0,
+    single_line: bool = False,
+    body_pt: float = 16.0,
+) -> None:
+    from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_LINE_SPACING
+    from docx.oxml.ns import qn
+    from docx.shared import Pt
+
+    pf = p.paragraph_format
+    pf.space_before = Pt(0)
+    pf.space_after = Pt(0)
+    if single_line:
+        pf.line_spacing_rule = WD_LINE_SPACING.SINGLE
+    else:
+        pf.line_spacing_rule = WD_LINE_SPACING.EXACTLY
+        pf.line_spacing = Pt(line_pt)
+    pf.widow_control = False
+    pf.first_line_indent = Pt(body_pt * indent_chars) if indent_chars else Pt(0)
+    pf.left_indent = Pt(body_pt * left_chars) if left_chars else Pt(0)
+    p.alignment = {
+        "left": WD_ALIGN_PARAGRAPH.LEFT,
+        "center": WD_ALIGN_PARAGRAPH.CENTER,
+        "right": WD_ALIGN_PARAGRAPH.RIGHT,
+        "justify": WD_ALIGN_PARAGRAPH.JUSTIFY,
+    }[align]
+    ppr = p._p.get_or_add_pPr()
+    ind = ppr.find(qn("w:ind"))
+    if ind is None:
+        ind = _oxml_el("ind")
+        ppr.append(ind)
+    ind.set(qn("w:firstLineChars"), str(int(round(indent_chars * 100))))
+    ind.set(qn("w:firstLine"), str(int(round(body_pt * indent_chars * 20))))
+    if left_chars:
+        ind.set(qn("w:leftChars"), str(int(round(left_chars * 100))))
+        ind.set(qn("w:left"), str(int(round(body_pt * left_chars * 20))))
+    else:
+        for attr in ("leftChars", "startChars"):
+            if qn("w:" + attr) in ind.attrib:
+                del ind.attrib[qn("w:" + attr)]
+    if ppr.find(qn("w:snapToGrid")) is None:
+        ppr.append(_oxml_el("snapToGrid", val="0"))
+
+
+_XML_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def _safe_xml_str(value: object) -> str:
+    return _XML_CTRL_RE.sub("", str(value if value is not None else ""))
+
+
+def _cn_num_str(n: int) -> str:
+    digits = ("", "一", "二", "三", "四", "五", "六", "七", "八", "九")
+    if n <= 0:
+        return str(n)
+    if n <= 10:
+        return "十" if n == 10 else digits[n]
+    if n < 20:
+        return "十" + digits[n - 10]
+    if n < 100:
+        return digits[n // 10] + "十" + (digits[n % 10] if n % 10 else "")
+    return str(n)
+
+
+def _decode_bounded_b64(b64: str, max_bytes: int) -> bytes:
+    if len(b64) > (max_bytes * 4) // 3 + 16:
+        raise OverflowError(f"输入文件体积超过上限（{max_bytes // (1024 * 1024)} MB）")
+    raw = base64.b64decode(b64)
+    if len(raw) > max_bytes:
+        raise OverflowError(f"输入文件体积超过上限（{max_bytes // (1024 * 1024)} MB）")
+    return raw
 
 
 def _apply_gbt9704_page_setup(doc) -> None:
-    from docx.shared import Mm
+    from docx.oxml.ns import qn
+    from docx.shared import Mm, Pt
 
+    for border in list(doc.styles.element.iter(qn("w:pBdr"))):
+        border.getparent().remove(border)
+    if doc.settings.element.find(qn("w:updateFields")) is None:
+        doc.settings.element.append(_oxml_el("updateFields", val="true"))
+    doc.settings.odd_and_even_pages_header_footer = True
     for sec in doc.sections:
+        sec.different_first_page_header_footer = False
         sec.page_width = Mm(210)
         sec.page_height = Mm(297)
         sec.top_margin = Mm(37)
         sec.bottom_margin = Mm(35)
         sec.left_margin = Mm(28)
         sec.right_margin = Mm(26)
+        sec.header_distance = Mm(15)
+        sec.footer_distance = Mm(25)
+        sectpr = sec._sectPr
+        old_grid = sectpr.find(qn("w:docGrid"))
+        if old_grid is not None:
+            sectpr.remove(old_grid)
+        sectpr.append(_oxml_el("docGrid", type="linesAndChars", linePitch="579", charSpace="-1025"))
+        for footer, alignment in ((sec.footer, "right"), (sec.even_page_footer, "left")):
+            for extra_p in list(footer.paragraphs[1:]):
+                par = extra_p._element.getparent()
+                if par is not None:
+                    par.remove(extra_p._element)
+            fp = footer.paragraphs[0]
+            fp.clear()
+            _set_gbt_para(fp, indent_chars=0, align=alignment, line_pt=18.0)
+            fp.paragraph_format.left_indent = Pt(14.0 if alignment == "left" else 0.0)
+            fp.paragraph_format.right_indent = Pt(14.0 if alignment == "right" else 0.0)
+            for piece in ("— ", None, " —"):
+                run = fp.add_run()
+                _set_run_cjk_font(run, "宋体", 14.0, bold=False)
+                if piece is not None:
+                    run.text = piece
+                else:
+                    run._r.append(_oxml_el("fldChar", fldCharType="begin"))
+                    instr = _oxml_el("instrText")
+                    instr.set(qn("xml:space"), "preserve")
+                    instr.text = " PAGE "
+                    run._r.append(instr)
+                    run._r.append(_oxml_el("fldChar", fldCharType="separate"))
+                    run._r.append(_oxml_el("fldChar", fldCharType="end"))
+
+
+def _style_gbt_table(tbl) -> None:
+    from docx.enum.table import WD_TABLE_ALIGNMENT
+    from docx.oxml.ns import qn
+    from docx.shared import Mm
+
+    total_mm = 156.0  # A4 210 - left 28 - right 26
+    tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+    tbl.autofit = False
+    tblpr = tbl._tbl.tblPr
+    if tblpr is None:
+        tblpr = _oxml_el("tblPr")
+        tbl._tbl.insert(0, tblpr)
+    for tag in ("tblW", "tblLayout", "tblCellMar"):
+        old = tblpr.find(qn("w:" + tag))
+        if old is not None:
+            tblpr.remove(old)
+    tblpr.append(_oxml_el("tblW", w=str(int(round(total_mm * 1440 / 25.4))), type="dxa"))
+    tblpr.append(_oxml_el("tblLayout", type="fixed"))
+    mar = _oxml_el("tblCellMar")
+    mar.append(_oxml_el("top", w="0", type="dxa"))
+    mar.append(_oxml_el("left", w="108", type="dxa"))
+    mar.append(_oxml_el("bottom", w="0", type="dxa"))
+    mar.append(_oxml_el("right", w="108", type="dxa"))
+    tblpr.append(mar)
+
+    ncols = len(tbl.columns) if tbl.rows else 0
+    col_mm_list: list[float] = []
+    if ncols > 0:
+        existing_w = [float(c.width.mm) if c.width else 0.0 for c in tbl.columns]
+        if sum(existing_w) > 0:
+            scale = total_mm / sum(existing_w)
+            col_mm_list = [max(10.0, w * scale) for w in existing_w]
+            re_scale = total_mm / sum(col_mm_list)
+            col_mm_list = [w * re_scale for w in col_mm_list]
+        else:
+            col_mm_list = [total_mm / ncols] * ncols
+        for col, w_mm in zip(tbl.columns, col_mm_list):
+            col.width = Mm(w_mm)
+
+    first_hdr = _safe_xml_str(tbl.rows[0].cells[0].text).strip() if tbl.rows and tbl.rows[0].cells else ""
+    first_col_center = first_hdr in ("序号", "编号", "项次") or (
+        len(tbl.rows) > 1
+        and all(
+            (not _safe_xml_str(r.cells[0].text).strip()) or bool(_NUM_CELL_RE.match(_safe_xml_str(r.cells[0].text).strip()))
+            for r in tbl.rows[1:]
+            if r.cells
+        )
+    )
+    seen_tcs: set[int] = set()
+    for r_idx, row in enumerate(tbl.rows):
+        trpr = row._tr.get_or_add_trPr()
+        if trpr.find(qn("w:cantSplit")) is None:
+            trpr.append(_oxml_el("cantSplit"))
+        if r_idx == 0 and trpr.find(qn("w:tblHeader")) is None:
+            trpr.append(_oxml_el("tblHeader"))
+        for c_idx, cell in enumerate(row.cells):
+            tc_id = id(cell._tc)
+            if tc_id in seen_tcs:
+                continue
+            seen_tcs.add(tc_id)
+            if c_idx < len(col_mm_list):
+                cell.width = Mm(col_mm_list[c_idx])
+            tcpr = cell._tc.get_or_add_tcPr()
+            old_bdr = tcpr.find(qn("w:tcBorders"))
+            if old_bdr is not None:
+                tcpr.remove(old_bdr)
+            bdr = _oxml_el("tcBorders")
+            for side in ("top", "left", "bottom", "right"):
+                bdr.append(_oxml_el(side, val="single", sz="4", space="0", color="000000"))
+            tcpr.append(bdr)
+            old_shd = tcpr.find(qn("w:shd"))
+            if old_shd is not None:
+                tcpr.remove(old_shd)
+            if r_idx == 0:
+                tcpr.append(_oxml_el("shd", val="clear", color="auto", fill="D7D7D7"))
+            for cp in cell.paragraphs:
+                txt_c = _safe_xml_str(cp.text).strip()
+                cp.clear()
+                align_c = "center" if (r_idx == 0 or (c_idx == 0 and first_col_center)) else "left"
+                _set_gbt_para(cp, indent_chars=0, align=align_c, single_line=True)
+                cp.paragraph_format.keep_with_next = r_idx == 0
+                r_c = cp.add_run(txt_c)
+                _set_run_cjk_font(r_c, "方正仿宋_GBK", 14.0, bold=(r_idx == 0))
 
 
 def _coerce_input_to_docx_path(filename: str, raw_bytes: bytes, work_dir: Path, idx: int = 0) -> Path:
@@ -2231,29 +2460,125 @@ def _coerce_input_to_docx_path(filename: str, raw_bytes: bytes, work_dir: Path, 
         src_p.write_bytes(raw_bytes)
         return _soffice_convert(src_p, "docx", sub)
     if ext in {".md", ".txt"}:
-        text_str = raw_bytes.decode("utf-8", errors="replace")
+        try:
+            text_str = raw_bytes.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            text_str = raw_bytes.decode("gb18030", errors="replace")
         d = docx.Document()
-        for raw_ln in text_str.splitlines():
-            ln = raw_ln.strip()
+        lines = text_str.splitlines()
+        if lines and lines[0].strip() == "---":
+            for j in range(1, min(len(lines), 40)):
+                if lines[j].strip() == "---":
+                    lines = lines[j + 1 :]
+                    break
+        i = 0
+        in_fence = False
+        while i < len(lines):
+            ln = _safe_xml_str(lines[i]).strip()
             if not ln:
+                i += 1
+                continue
+            if ln.startswith("```") or ln.startswith("~~~"):
+                in_fence = not in_fence
+                i += 1
+                continue
+            if in_fence:
+                d.add_paragraph(ln)
+                i += 1
+                continue
+            if ln.startswith("|") and "|" in ln[1:] and i + 1 < len(lines) and re.match(r"^\|[\s:\-|]+\|$", lines[i + 1].strip()):
+                hdr = [_safe_xml_str(c).strip() for c in ln.strip("|").split("|")]
+                rows = []
+                i += 2
+                while i < len(lines) and lines[i].strip().startswith("|"):
+                    r_cells = [_safe_xml_str(c).strip() for c in lines[i].strip().strip("|").split("|")]
+                    if len(r_cells) < len(hdr):
+                        r_cells += [""] * (len(hdr) - len(r_cells))
+                    rows.append(r_cells[: len(hdr)])
+                    i += 1
+                t = d.add_table(rows=1 + len(rows), cols=len(hdr))
+                for ci, hv in enumerate(hdr):
+                    t.cell(0, ci).text = hv
+                for ri, rv in enumerate(rows, start=1):
+                    for ci, cv in enumerate(rv):
+                        t.cell(ri, ci).text = cv
                 continue
             m = _MD_HDR_LINE_RE.match(ln)
             if m:
-                lvl = min(3, len(m.group(1)))
-                d.add_heading(m.group(2).strip(), level=lvl)
+                lvl = min(4, len(m.group(1)))
+                clean_h = re.sub(r"\*\*(.+?)\*\*", r"\1", m.group(2).strip()).strip()
+                if clean_h:
+                    d.add_heading(clean_h, level=lvl)
             else:
-                clean_ln = re.sub(r"\*\*(.+?)\*\*", r"\1", ln)
-                d.add_paragraph(clean_ln)
+                unb = re.sub(r"^\s*[-*+]\s+", "", ln).strip()
+                if not unb:
+                    i += 1
+                    continue
+                if "**" in unb:
+                    p_md = d.add_paragraph()
+                    pos = 0
+                    wrote = False
+                    for bm in re.finditer(r"\*\*(.+?)\*\*", unb):
+                        if bm.start() > pos:
+                            p_md.add_run(unb[pos : bm.start()])
+                            wrote = True
+                        r_b = p_md.add_run(bm.group(1))
+                        r_b.bold = True
+                        wrote = True
+                        pos = bm.end()
+                    if pos < len(unb):
+                        p_md.add_run(unb[pos:])
+                        wrote = True
+                    if not wrote:
+                        p_md.add_run(unb)
+                else:
+                    d.add_paragraph(unb)
+            i += 1
         out_p = sub / f"{Path(safe_name).stem}.docx"
         d.save(str(out_p))
         return out_p
     raise ValueError(f"暂不支持对格式 {ext or '未知'} 执行 Word 排版处理")
 
 
+def _extract_mixed_bold_runs(p) -> list[tuple[str, bool]]:
+    segs: list[tuple[str, bool]] = []
+    for r in p.runs:
+        rt = _safe_xml_str(r.text or "")
+        if not rt:
+            continue
+        is_b = bool(r.bold)
+        if segs and segs[-1][1] == is_b:
+            segs[-1] = (segs[-1][0] + rt, is_b)
+        else:
+            segs.append((rt, is_b))
+    if len(segs) > 1 and any(b for _, b in segs) and any(not b for _, b in segs):
+        cleaned = [(t.replace("\u3000", " "), b) for t, b in segs if t.replace("\u3000", " ").strip()]
+        if cleaned:
+            cleaned[0] = (cleaned[0][0].lstrip(), cleaned[0][1])
+            cleaned[-1] = (cleaned[-1][0].rstrip(), cleaned[-1][1])
+            return [(t, b) for t, b in cleaned if t]
+    return []
+
+
+def _insert_blank_after_para(p) -> None:
+    from docx.oxml import OxmlElement
+    from docx.text.paragraph import Paragraph
+
+    new_p_el = OxmlElement("w:p")
+    p._element.addnext(new_p_el)
+    new_p = Paragraph(new_p_el, p._parent)
+    _set_gbt_para(new_p, indent_chars=2, align="justify", line_pt=29.0)
+    _set_run_cjk_font(new_p.add_run(""), "方正仿宋_GBK", 16.0, bold=False)
+
+
 def _clean_or_merge_word_sync(body: dict, work_dir: Path) -> tuple[bytes, str]:
     import docx
-    from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_LINE_SPACING
-    from docx.shared import Pt
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from docx.oxml.ns import qn
+    from docx.oxml.table import CT_Tbl
+    from docx.oxml.text.paragraph import CT_P
+    from docx.table import Table
+    from docx.text.paragraph import Paragraph
 
     op = str(body.get("operation") or "gbt9704_clean").strip().lower()
     if op not in {"gbt9704_clean", "merge_docx"}:
@@ -2261,59 +2586,128 @@ def _clean_or_merge_word_sync(body: dict, work_dir: Path) -> tuple[bytes, str]:
 
     if op == "gbt9704_clean":
         fn, b64 = _resolve_single_doc_payload(body, "公文材料.docx")
-        raw_b = base64.b64decode(b64)
+        raw_b = _decode_bounded_b64(b64, MAX_FILE_BYTES)
         docx_path = _coerce_input_to_docx_path(fn, raw_b, work_dir, 0)
         doc = docx.Document(str(docx_path))
         _apply_gbt9704_page_setup(doc)
 
         seen_title = False
+        in_att_list = False
+        expect_att_title = False
         blank_streak = 0
         to_remove = []
-        for p in list(doc.paragraphs):
-            raw_txt = (p.text or "").replace("\u3000", " ").strip()
+        titles_needing_gap: list = []
+        paras = list(doc.paragraphs)
+        for p_idx, p in enumerate(paras):
+            raw_txt = _safe_xml_str(p.text or "").replace("\u3000", " ").strip()
             if not raw_txt:
+                has_media = (
+                    p._element.find(".//" + qn("w:drawing")) is not None
+                    or p._element.find(".//" + qn("w:pict")) is not None
+                    or p._element.find(".//" + qn("w:br")) is not None
+                )
+                if has_media:
+                    blank_streak = 0
+                    continue
                 blank_streak += 1
                 if blank_streak > 1 or not seen_title:
                     to_remove.append(p)
+                else:
+                    _set_gbt_para(p, indent_chars=2, align="justify", line_pt=29.0)
                 continue
             blank_streak = 0
             style_name = str(getattr(p.style, "name", "") or "").lower()
-            p_fmt = p.paragraph_format
-            p_fmt.space_before = Pt(0)
-            p_fmt.space_after = Pt(0)
-            p_fmt.line_spacing_rule = WD_LINE_SPACING.EXACTLY
-            p_fmt.line_spacing = Pt(28.5)
+            orig_align = p.alignment
+            mixed_bold = _extract_mixed_bold_runs(p)
 
             is_main_title = (
                 (not seen_title)
                 and ("title" in style_name or "heading 1" in style_name or len(raw_txt) <= 46)
                 and not _CN_L1_HEADING_RE.match(raw_txt)
+                and not _CN_L2_HEADING_RE.match(raw_txt)
+                and not _ATT_LIST_HEAD_RE.match(raw_txt)
+                and not _ATT_PAGE_LABEL_RE.match(raw_txt)
+                and not _TABLE_CAPTION_LINE_RE.match(raw_txt)
+            )
+            next_is_blank = (
+                p_idx + 1 < len(paras)
+                and not _safe_xml_str(paras[p_idx + 1].text or "").replace("\u3000", " ").strip()
             )
 
             p.clear()
-            run = p.add_run(raw_txt)
-            if is_main_title:
+            if expect_att_title:
+                expect_att_title = False
+                in_att_list = False
+                _set_gbt_para(p, indent_chars=0, align="center", line_pt=28.0)
+                p.paragraph_format.keep_with_next = True
+                _set_run_cjk_font(p.add_run(raw_txt), "方正小标宋_GBK", 22.0, bold=False)
+                if not next_is_blank:
+                    titles_needing_gap.append(p)
+            elif is_main_title:
                 seen_title = True
-                p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-                p_fmt.first_line_indent = Pt(0)
-                p_fmt.space_after = Pt(14)
-                p_fmt.line_spacing = Pt(31)
-                _set_run_cjk_font(run, "方正小标宋简体", 22.0, bold=False)
-            elif _CN_L1_HEADING_RE.match(raw_txt) or "heading 1" in style_name:
+                in_att_list = False
+                _set_gbt_para(p, indent_chars=0, align="center", line_pt=28.0)
+                p.paragraph_format.keep_with_next = True
+                _set_run_cjk_font(p.add_run(raw_txt), "方正小标宋_GBK", 22.0, bold=False)
+                if not next_is_blank:
+                    titles_needing_gap.append(p)
+            elif _ATT_PAGE_LABEL_RE.match(raw_txt):
                 seen_title = True
-                p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
-                p_fmt.first_line_indent = Pt(32)
-                _set_run_cjk_font(run, "黑体", 16.0, bold=False)
+                in_att_list = False
+                expect_att_title = True
+                _set_gbt_para(p, indent_chars=0, align="left", line_pt=29.0)
+                p.paragraph_format.page_break_before = True
+                p.paragraph_format.keep_with_next = True
+                _set_run_cjk_font(p.add_run(raw_txt), "方正黑体_GBK", 16.0, bold=False)
+            elif _ATT_LIST_HEAD_RE.match(raw_txt):
+                seen_title = True
+                in_att_list = True
+                _set_gbt_para(p, indent_chars=2, align="left", line_pt=29.0)
+                _set_run_cjk_font(p.add_run(raw_txt), "方正仿宋_GBK", 16.0, bold=False)
+            elif in_att_list and _ATT_LIST_CONT_RE.match(raw_txt) and len(raw_txt) <= 80:
+                _set_gbt_para(p, indent_chars=2, left_chars=3, align="left", line_pt=29.0)
+                _set_run_cjk_font(p.add_run(raw_txt), "方正仿宋_GBK", 16.0, bold=False)
+            elif _TABLE_CAPTION_LINE_RE.match(raw_txt):
+                seen_title = True
+                in_att_list = False
+                _set_gbt_para(p, indent_chars=0, align="center", line_pt=29.0)
+                p.paragraph_format.keep_with_next = True
+                _set_run_cjk_font(p.add_run(raw_txt), "方正仿宋_GBK", 16.0, bold=False)
+            elif _CN_L1_HEADING_RE.match(raw_txt) or ("heading 1" in style_name and not _CN_L2_HEADING_RE.match(raw_txt)):
+                seen_title = True
+                in_att_list = False
+                _set_gbt_para(p, indent_chars=2, align="justify", line_pt=29.0)
+                p.paragraph_format.keep_with_next = True
+                _set_run_cjk_font(p.add_run(raw_txt), "方正黑体_GBK", 16.0, bold=False)
             elif _CN_L2_HEADING_RE.match(raw_txt) or "heading 2" in style_name:
                 seen_title = True
-                p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
-                p_fmt.first_line_indent = Pt(32)
-                _set_run_cjk_font(run, "楷体_GB2312", 16.0, bold=False)
+                in_att_list = False
+                _set_gbt_para(p, indent_chars=2, align="justify", line_pt=29.0)
+                p.paragraph_format.keep_with_next = True
+                _set_run_cjk_font(p.add_run(raw_txt), "方正楷体_GBK", 16.0, bold=False)
+            elif _CN_L3_HEADING_RE.match(raw_txt) or _CN_L4_HEADING_RE.match(raw_txt) or "heading 3" in style_name or "heading 4" in style_name:
+                seen_title = True
+                in_att_list = False
+                _set_gbt_para(p, indent_chars=2, align="justify", line_pt=29.0)
+                p.paragraph_format.keep_with_next = True
+                _set_run_cjk_font(p.add_run(raw_txt), "方正仿宋_GBK", 16.0, bold=False)
+            elif orig_align == WD_ALIGN_PARAGRAPH.RIGHT or _DATE_LINE_RE.match(raw_txt):
+                seen_title = True
+                in_att_list = False
+                _set_gbt_para(p, indent_chars=0, align="right", line_pt=29.0)
+                _set_run_cjk_font(p.add_run(raw_txt), "方正仿宋_GBK", 16.0, bold=False)
             else:
                 seen_title = True
-                p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
-                p_fmt.first_line_indent = Pt(32)
-                _set_run_cjk_font(run, "仿宋_GB2312", 16.0, bold=False)
+                in_att_list = False
+                _set_gbt_para(p, indent_chars=2, align="justify", line_pt=29.0)
+                if mixed_bold:
+                    for seg_t, seg_b in mixed_bold:
+                        _set_run_cjk_font(p.add_run(seg_t), "方正仿宋_GBK", 16.0, bold=seg_b)
+                else:
+                    _set_run_cjk_font(p.add_run(raw_txt), "方正仿宋_GBK", 16.0, bold=False)
+
+        for p_gap in titles_needing_gap:
+            _insert_blank_after_para(p_gap)
 
         for p_rm in to_remove:
             parent = p_rm._element.getparent()
@@ -2321,101 +2715,127 @@ def _clean_or_merge_word_sync(body: dict, work_dir: Path) -> tuple[bytes, str]:
                 parent.remove(p_rm._element)
 
         for tbl in doc.tables:
-            for r_idx, row in enumerate(tbl.rows):
-                for cell in row.cells:
-                    for cp in cell.paragraphs:
-                        txt_c = (cp.text or "").strip()
-                        cp.clear()
-                        r_c = cp.add_run(txt_c)
-                        cp.paragraph_format.first_line_indent = Pt(0)
-                        cp.paragraph_format.line_spacing_rule = WD_LINE_SPACING.SINGLE
-                        if r_idx == 0:
-                            cp.alignment = WD_ALIGN_PARAGRAPH.CENTER
-                            _set_run_cjk_font(r_c, "黑体", 12.0, bold=False)
-                        else:
-                            _set_run_cjk_font(r_c, "仿宋_GB2312", 12.0, bold=False)
+            _style_gbt_table(tbl)
 
         buf = io.BytesIO()
         doc.save(buf)
-        return buf.getvalue(), f"{Path(fn).stem}-国标排版.docx"
+        return buf.getvalue(), f"{Path(fn).stem}-国网公文版.docx"
 
     raw_files = body.get("files")
     if not isinstance(raw_files, list) or len(raw_files) < 2:
         raise ValueError("多材料合册至少需要选择 2 份 Word 或 Markdown 文件")
     if len(raw_files) > 30:
         raise ValueError("单次最多合册 30 份材料")
-    book_title = str(body.get("title") or "综合材料汇编").strip()[:120] or "综合材料汇编"
-    cn_nums = ("一", "二", "三", "四", "五", "六", "七", "八", "九", "十")
+    book_title = _safe_xml_str(body.get("title") or "综合材料汇编").strip()[:120] or "综合材料汇编"
 
     out_doc = docx.Document()
     _apply_gbt9704_page_setup(out_doc)
 
     p_title = out_doc.add_paragraph()
-    p_title.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p_title.paragraph_format.space_after = Pt(16)
-    _set_run_cjk_font(p_title.add_run(book_title), "方正小标宋简体", 22.0)
+    _set_gbt_para(p_title, indent_chars=0, align="center", line_pt=28.0)
+    p_title.paragraph_format.keep_with_next = True
+    _set_run_cjk_font(p_title.add_run(book_title), "方正小标宋_GBK", 22.0)
+    p_blank = out_doc.add_paragraph()
+    _set_gbt_para(p_blank, indent_chars=2, align="justify", line_pt=29.0)
+    _set_run_cjk_font(p_blank.add_run(""), "方正仿宋_GBK", 16.0)
 
     parsed_docs: list[tuple[str, object]] = []
+    total_raw_bytes = 0
+    max_total_bytes = MAX_FILE_BYTES * 3
     for idx, item in enumerate(raw_files):
         if not isinstance(item, dict):
-            continue
+            raise ValueError(f"第 {idx + 1} 份文件描述格式非法")
         fn = _safe_filename(str(item.get("filename") or f"分稿_{idx + 1}.docx"))
         b64 = str(item.get("content_base64") or "").strip()
         if not b64:
             raise ValueError(f"第 {idx + 1} 份文件缺少内容")
-        raw_b = base64.b64decode(b64)
+        raw_b = _decode_bounded_b64(b64, MAX_FILE_BYTES)
+        total_raw_bytes += len(raw_b)
+        if total_raw_bytes > max_total_bytes:
+            raise OverflowError("合册文件累计体积超过上限")
         p_dx = _coerce_input_to_docx_path(fn, raw_b, work_dir, idx)
-        sec_title = Path(fn).stem
+        sec_title = _safe_xml_str(Path(fn).stem).strip() or f"分稿_{idx + 1}"
         parsed_docs.append((sec_title, docx.Document(str(p_dx))))
 
+    if len(parsed_docs) < 2:
+        raise ValueError("多材料合册至少需要 2 份有效文件")
+
     p_toc_hdr = out_doc.add_paragraph()
-    p_toc_hdr.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p_toc_hdr.paragraph_format.space_after = Pt(8)
-    _set_run_cjk_font(p_toc_hdr.add_run("汇编目录"), "黑体", 16.0)
+    _set_gbt_para(p_toc_hdr, indent_chars=0, align="center", line_pt=29.0)
+    _set_run_cjk_font(p_toc_hdr.add_run("目　录"), "方正黑体_GBK", 16.0)
     for idx, (sec_title, _) in enumerate(parsed_docs, start=1):
-        num_lbl = cn_nums[idx - 1] if idx <= len(cn_nums) else str(idx)
+        num_lbl = _cn_num_str(idx)
         p_item = out_doc.add_paragraph()
-        p_item.paragraph_format.first_line_indent = Pt(32)
-        p_item.paragraph_format.line_spacing_rule = WD_LINE_SPACING.EXACTLY
-        p_item.paragraph_format.line_spacing = Pt(26)
-        _set_run_cjk_font(p_item.add_run(f"{num_lbl}、{sec_title}"), "仿宋_GB2312", 15.0)
+        _set_gbt_para(p_item, indent_chars=2, align="left", line_pt=29.0)
+        _set_run_cjk_font(p_item.add_run(f"{num_lbl}、{sec_title}"), "方正仿宋_GBK", 16.0)
 
     for idx, (sec_title, sub_doc) in enumerate(parsed_docs, start=1):
-        out_doc.add_page_break()
-        num_lbl = cn_nums[idx - 1] if idx <= len(cn_nums) else str(idx)
+        num_lbl = _cn_num_str(idx)
         p_sec = out_doc.add_paragraph()
-        p_sec.paragraph_format.first_line_indent = Pt(0)
-        p_sec.paragraph_format.space_after = Pt(10)
-        _set_run_cjk_font(p_sec.add_run(f"{num_lbl}、{sec_title}"), "黑体", 16.0)
+        _set_gbt_para(p_sec, indent_chars=2, align="justify", line_pt=29.0)
+        p_sec.paragraph_format.page_break_before = True
+        p_sec.paragraph_format.keep_with_next = True
+        _set_run_cjk_font(p_sec.add_run(f"{num_lbl}、{sec_title}"), "方正黑体_GBK", 16.0)
 
-        for sp in sub_doc.paragraphs:  # type: ignore[attr-defined]
-            t_s = (sp.text or "").strip()
-            if not t_s:
-                continue
-            np = out_doc.add_paragraph()
-            np.paragraph_format.first_line_indent = Pt(32)
-            np.paragraph_format.line_spacing_rule = WD_LINE_SPACING.EXACTLY
-            np.paragraph_format.line_spacing = Pt(28.5)
-            _set_run_cjk_font(np.add_run(t_s), "仿宋_GB2312", 16.0)
-
-        for stbl in sub_doc.tables:  # type: ignore[attr-defined]
-            rows_cnt = len(stbl.rows)
-            cols_cnt = len(stbl.columns) if rows_cnt > 0 else 0
-            if rows_cnt == 0 or cols_cnt == 0:
-                continue
-            ntbl = out_doc.add_table(rows=rows_cnt, cols=cols_cnt)
-            for r_i, srow in enumerate(stbl.rows):
-                for c_i, scell in enumerate(srow.cells):
-                    if c_i >= cols_cnt:
-                        continue
-                    ncell = ntbl.cell(r_i, c_i)
-                    ncell.text = ""
-                    cp = ncell.paragraphs[0]
-                    _set_run_cjk_font(
-                        cp.add_run((scell.text or "").strip()),
-                        "黑体" if r_i == 0 else "仿宋_GB2312",
-                        12.0,
-                    )
+        in_att = False
+        for child in sub_doc.element.body.iterchildren():  # type: ignore[attr-defined]
+            if isinstance(child, CT_P):
+                sp = Paragraph(child, sub_doc)
+                t_s = _safe_xml_str(sp.text or "").replace("\u3000", " ").strip()
+                if not t_s:
+                    continue
+                st_name = str(getattr(sp.style, "name", "") or "").lower()
+                mixed_b = _extract_mixed_bold_runs(sp)
+                np = out_doc.add_paragraph()
+                if _ATT_LIST_HEAD_RE.match(t_s):
+                    in_att = True
+                    _set_gbt_para(np, indent_chars=2, align="left", line_pt=29.0)
+                    _set_run_cjk_font(np.add_run(t_s), "方正仿宋_GBK", 16.0)
+                elif in_att and _ATT_LIST_CONT_RE.match(t_s) and len(t_s) <= 80:
+                    _set_gbt_para(np, indent_chars=2, left_chars=3, align="left", line_pt=29.0)
+                    _set_run_cjk_font(np.add_run(t_s), "方正仿宋_GBK", 16.0)
+                elif _TABLE_CAPTION_LINE_RE.match(t_s):
+                    in_att = False
+                    _set_gbt_para(np, indent_chars=0, align="center", line_pt=29.0)
+                    np.paragraph_format.keep_with_next = True
+                    _set_run_cjk_font(np.add_run(t_s), "方正仿宋_GBK", 16.0)
+                elif _CN_L1_HEADING_RE.match(t_s) or _CN_L2_HEADING_RE.match(t_s) or "heading 1" in st_name or "heading 2" in st_name:
+                    in_att = False
+                    _set_gbt_para(np, indent_chars=2, align="justify", line_pt=29.0)
+                    np.paragraph_format.keep_with_next = True
+                    _set_run_cjk_font(np.add_run(t_s), "方正楷体_GBK", 16.0)
+                elif _CN_L3_HEADING_RE.match(t_s) or _CN_L4_HEADING_RE.match(t_s) or "heading 3" in st_name or "heading 4" in st_name:
+                    in_att = False
+                    _set_gbt_para(np, indent_chars=2, align="justify", line_pt=29.0)
+                    np.paragraph_format.keep_with_next = True
+                    _set_run_cjk_font(np.add_run(t_s), "方正仿宋_GBK", 16.0)
+                elif sp.alignment == WD_ALIGN_PARAGRAPH.RIGHT or _DATE_LINE_RE.match(t_s):
+                    in_att = False
+                    _set_gbt_para(np, indent_chars=0, align="right", line_pt=29.0)
+                    _set_run_cjk_font(np.add_run(t_s), "方正仿宋_GBK", 16.0)
+                else:
+                    in_att = False
+                    _set_gbt_para(np, indent_chars=2, align="justify", line_pt=29.0)
+                    if mixed_b:
+                        for seg_t, seg_b in mixed_b:
+                            _set_run_cjk_font(np.add_run(seg_t), "方正仿宋_GBK", 16.0, bold=seg_b)
+                    else:
+                        _set_run_cjk_font(np.add_run(t_s), "方正仿宋_GBK", 16.0)
+            elif isinstance(child, CT_Tbl):
+                in_att = False
+                stbl = Table(child, sub_doc)
+                rows_cnt = len(stbl.rows)
+                cols_cnt = len(stbl.columns) if rows_cnt > 0 else 0
+                if rows_cnt == 0 or cols_cnt == 0:
+                    continue
+                ntbl = out_doc.add_table(rows=rows_cnt, cols=cols_cnt)
+                for r_i, srow in enumerate(stbl.rows):
+                    for c_i, scell in enumerate(srow.cells):
+                        if c_i >= cols_cnt:
+                            continue
+                        ncell = ntbl.cell(r_i, c_i)
+                        ncell.text = _safe_xml_str(scell.text or "").strip()
+                _style_gbt_table(ntbl)
 
     buf = io.BytesIO()
     out_doc.save(buf)
@@ -2576,6 +2996,8 @@ async def v1_word_clean(request: Request):
                 "size_bytes": len(out_bytes),
                 "content_base64": base64.b64encode(out_bytes).decode("ascii"),
             }
+        except OverflowError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=413)
         except ValueError as exc:
             return JSONResponse({"error": str(exc)}, status_code=422)
         except Exception as exc:

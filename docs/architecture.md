@@ -63,7 +63,7 @@ flowchart TB
     end
 
     subgraph WORKERS["员工隔离实例专职计算池 DSH_DOCKER_HOSTS (CCE03 ~ CCE05 · 3×16C/32G Docker)"]
-        WPOOL["dsh-web-&lt;user&gt; 容器池 (宿主端口池 :32300~32499 · 单实例默认 4g 限额 + 热实例预热池)<br/>本地高速盘：golden-profile (14默认+2按需插件体系) + ptc-runtime-node<br/>NFSv4 挂载：工作空间(含.trash) + 轻量会话状态 + /opt/dsh-fonts(49款字库只读)"]
+        WPOOL["dsh-web-&lt;user&gt; 容器池 (宿主端口池 :32300~32499 · 单实例默认 4g 限额 + 热实例预热池)<br/>本地高速盘：golden-profile (12默认+2按需插件体系) + ptc-runtime-node<br/>NFSv4 挂载：工作空间(含.trash) + 轻量会话状态 + /opt/dsh-fonts(49款字库只读)"]
     end
 
     subgraph EXT["外部已部署算力与企业基础设施（万物皆服务热插拔）"]

@@ -904,6 +904,22 @@ function togglePinnedSidebarApp(panelId) {
   }
   return { pinned: next, isPinned: !already };
 }
+function readSgccSsoStatus() {
+  if (typeof document === "undefined") return { mounted: false, loggedIn: false, label: "" };
+  const btn = document.getElementById("dsh-sgcc-sso-auth-btn") || document.querySelector('[data-testid="composer-sgcc-sso-btn"]');
+  if (!btn) return { mounted: false, loggedIn: false, label: "" };
+  const txt = String(btn.textContent || "").trim();
+  const titleAttr = String(btn.getAttribute("title") || "");
+  const loggedIn = Boolean(btn.querySelector('.q-sgcc-dot--on, [data-status="on"]')) || /已登录|已认证/.test(`${txt} ${titleAttr}`);
+  return { mounted: true, loggedIn, label: txt };
+}
+function triggerSgccSsoAuthBtn() {
+  if (typeof document === "undefined") return false;
+  const btn = document.getElementById("dsh-sgcc-sso-auth-btn") || document.querySelector('[data-testid="composer-sgcc-sso-btn"]');
+  if (!btn) return false;
+  btn.click();
+  return true;
+}
 
 // deploy/instance/ui-kit/src/components.jsx
 var import_react3 = __toESM(require("react"), 1);
@@ -1596,22 +1612,86 @@ function formatRoleLine(position, duty) {
   }
   return pos || dt || "—";
 }
-function readSgccMailAuthSnapshot() {
-  if (typeof document === "undefined") return { mounted: false, loggedIn: false };
-  const btn = document.getElementById("dsh-sgcc-sso-auth-btn") || document.querySelector('[data-testid="composer-sgcc-sso-btn"]');
-  if (!btn) return { mounted: false, loggedIn: false };
-  const txt = String(btn.textContent || "").trim();
-  const titleAttr = String(btn.getAttribute("title") || "");
-  const loggedIn = Boolean(btn.querySelector('.q-sgcc-dot--on, [data-status="on"]')) || /已登录|已认证/.test(`${txt} ${titleAttr}`);
-  return { mounted: true, loggedIn };
-}
 function AccountSection() {
   const { me, publicConfig, inspectCtx } = useIdentity();
   const confirm = useConfirm();
   const toast = useToast();
   const [restarting, setRestarting] = (0, import_react6.useState)(false);
   const [resettingPlugins, setResettingPlugins] = (0, import_react6.useState)(false);
-  const mailAuth = readSgccMailAuthSnapshot();
+  const [mailAuth, setMailAuth] = (0, import_react6.useState)(() => readSgccSsoStatus());
+  const [mailRoster, setMailRoster] = (0, import_react6.useState)(() => {
+    const snap = typeof window !== "undefined" ? window.__dshRuntimeRosterSnapshot : null;
+    if (snap && snap.loaded) {
+      return {
+        loaded: true,
+        notFoundFallback: false,
+        skills: Array.isArray(snap.skills) ? snap.skills : [],
+        plugins: Array.isArray(snap.plugins) ? snap.plugins : []
+      };
+    }
+    return { loaded: false, notFoundFallback: false, skills: [], plugins: [] };
+  });
+  (0, import_react6.useEffect)(() => {
+    if (typeof window === "undefined") return void 0;
+    let alive = true;
+    const syncAuth = () => {
+      if (!alive) return;
+      const next = readSgccSsoStatus();
+      setMailAuth(
+        (prev) => prev.mounted === next.mounted && prev.loggedIn === next.loggedIn ? prev : next
+      );
+    };
+    const onRoster = (ev) => {
+      const detail = ev && ev.detail || window.__dshRuntimeRosterSnapshot;
+      if (!alive || !detail || !detail.loaded) return;
+      setMailRoster({
+        loaded: true,
+        notFoundFallback: false,
+        skills: Array.isArray(detail.skills) ? detail.skills : [],
+        plugins: Array.isArray(detail.plugins) ? detail.plugins : []
+      });
+      syncAuth();
+    };
+    window.addEventListener("dsh:runtime-roster-updated", onRoster);
+    window.addEventListener("focus", syncAuth);
+    let btnObs = null;
+    const authBtn = typeof document !== "undefined" ? document.getElementById("dsh-sgcc-sso-auth-btn") || document.querySelector('[data-testid="composer-sgcc-sso-btn"]') : null;
+    if (authBtn && typeof MutationObserver !== "undefined") {
+      btnObs = new MutationObserver(syncAuth);
+      btnObs.observe(authBtn, { attributes: true, childList: true, subtree: true, characterData: true });
+    }
+    const snap = window.__dshRuntimeRosterSnapshot;
+    if (!snap || !snap.loaded) {
+      fetch(instanceApiUrl("api/dsh-web-market/runtime-state"), { credentials: "same-origin" }).then(async (r) => {
+        if (r.status === 404) return { __notFound: true };
+        if (!r.ok) return null;
+        return r.json().catch(() => null);
+      }).then((data) => {
+        if (!alive) return;
+        if (data && data.__notFound) {
+          setMailRoster((prev) => prev.loaded ? prev : { ...prev, notFoundFallback: true });
+        } else if (data && (Array.isArray(data.skills) || Array.isArray(data.plugins))) {
+          setMailRoster({
+            loaded: true,
+            notFoundFallback: false,
+            skills: Array.isArray(data.skills) ? data.skills : [],
+            plugins: Array.isArray(data.plugins) ? data.plugins : []
+          });
+        }
+        syncAuth();
+      }).catch(() => {
+      });
+    }
+    return () => {
+      alive = false;
+      window.removeEventListener("dsh:runtime-roster-updated", onRoster);
+      window.removeEventListener("focus", syncAuth);
+      if (btnObs) btnObs.disconnect();
+    };
+  }, []);
+  const hasMailSkill = mailRoster.skills.some((s) => s && s.id === "sgcc-intranet-mail");
+  const hasSsoPlugin = mailRoster.plugins.includes("dsh-sgcc-sso-auth");
+  const showMailAuthRow = mailAuth.mounted && (mailRoster.notFoundFallback ? true : mailRoster.loaded && hasMailSkill && hasSsoPlugin);
   const inspectActive = Boolean(inspectCtx?.active);
   const uname = me && me.username || expectedUrlUser() || "";
   const dname = me && me.display_name || uname || "—";
@@ -1701,7 +1781,7 @@ function AccountSection() {
         /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "q-kv-label", children: "岗位职务" }),
         /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "q-kv-val", children: roleLine })
       ] }),
-      mailAuth.mounted && !inspectActive ? /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "q-kv-row", "data-testid": "account-intranet-mail-sso-row", children: [
+      showMailAuthRow && !inspectActive ? /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "q-kv-row", "data-testid": "account-intranet-mail-sso-row", children: [
         /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "q-kv-label", children: "内网邮箱认证" }),
         /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("span", { className: "q-kv-val", style: { display: "inline-flex", alignItems: "center", gap: 10 }, children: [
           /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { children: mailAuth.loggedIn ? "已认证" : "未登录" }),
@@ -1717,8 +1797,7 @@ function AccountSection() {
                 } catch {
                 }
                 setTimeout(() => {
-                  const btn = document.getElementById("dsh-sgcc-sso-auth-btn") || document.querySelector('[data-testid="composer-sgcc-sso-btn"]');
-                  if (btn) btn.click();
+                  triggerSgccSsoAuthBtn();
                 }, 60);
               },
               children: mailAuth.loggedIn ? "切换或退出" : "登录邮箱账号"

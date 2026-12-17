@@ -1558,6 +1558,22 @@ function submitComposerInput(promptText, { onlyIfEmpty = true } = {}) {
   setTimeout(tryClickSend, 40);
   return true;
 }
+function readSgccSsoStatus() {
+  if (typeof document === "undefined") return { mounted: false, loggedIn: false, label: "" };
+  const btn = document.getElementById("dsh-sgcc-sso-auth-btn") || document.querySelector('[data-testid="composer-sgcc-sso-btn"]');
+  if (!btn) return { mounted: false, loggedIn: false, label: "" };
+  const txt = String(btn.textContent || "").trim();
+  const titleAttr = String(btn.getAttribute("title") || "");
+  const loggedIn = Boolean(btn.querySelector('.q-sgcc-dot--on, [data-status="on"]')) || /已登录|已认证/.test(`${txt} ${titleAttr}`);
+  return { mounted: true, loggedIn, label: txt };
+}
+function triggerSgccSsoAuthBtn() {
+  if (typeof document === "undefined") return false;
+  const btn = document.getElementById("dsh-sgcc-sso-auth-btn") || document.querySelector('[data-testid="composer-sgcc-sso-btn"]');
+  if (!btn) return false;
+  btn.click();
+  return true;
+}
 
 // deploy/instance/ui-kit/src/components.jsx
 import React2, { createContext, useCallback, useContext, useEffect as useEffect2, useMemo, useRef as useRef2, useState as useState2 } from "react";
@@ -3576,6 +3592,7 @@ export {
   peekSwrCache,
   platformFetch,
   readPinnedSidebarApps,
+  readSgccSsoStatus,
   readSidebarPanelEntries,
   renderOfficeBufferPages,
   requestSelfInstanceRestart,
@@ -3590,6 +3607,7 @@ export {
   submitComposerInput,
   swrFetch,
   togglePinnedSidebarApp,
+  triggerSgccSsoAuthBtn,
   useConfirm,
   useDelayedLoading,
   useDirtyGuard,

@@ -199,14 +199,50 @@ def test_catalog_store_business_app_auto_fulfill_and_user_enables():
     assert "skill-sgcc-writing" in fulfilled
     assert "mcp-sqlite" in fulfilled
 
-    # 用户可显式停用某项默认启用技能；当管理员重新设为默认开启时自动清除残留 disabled 覆盖
+    # 用户显式停用非核心默认开启能力后，永久尊重个人关闭偏好：
+    # 管理员执行 update_acl / upsert_item(default_enabled=True) 或重启 seed_builtins() 均不覆盖已关闭用户，
+    # 而未手工操作过的新/其他授权用户仍自动默认开启；用户本人可随时重新手动开启。
     store.set_user_enable("wux", "skill-excel-reconcile", False)
     after = {r["item"] for r in store.list_instance_fulfillment("wux")["items"]}
     assert "skill-excel-reconcile" not in after
     assert "skill-sgcc-writing" in after
+
     store.update_acl("skill-excel-reconcile", default_enabled=True)
+    after_acl = {r["item"] for r in store.list_instance_fulfillment("wux")["items"]}
+    assert "skill-excel-reconcile" not in after_acl
+
+    cur_item = store.get_item("skill-excel-reconcile")
+    store.upsert_item(
+        "admin",
+        item="skill-excel-reconcile",
+        category=cur_item["category"],
+        kind=cur_item["kind"],
+        title=cur_item["title"],
+        description=cur_item["description"],
+        version=cur_item["version"],
+        visibility_mode=cur_item["visibility_mode"],
+        default_enabled=True,
+        spec=cur_item["spec"],
+    )
+    store.seed_builtins()
+    after_reseed = {r["item"] for r in store.list_instance_fulfillment("wux")["items"]}
+    assert "skill-excel-reconcile" not in after_reseed
+
+    # 未手工关闭的其他员工（alice）自动享受 default_enabled=True
+    alice_fulfilled = {r["item"] for r in store.list_instance_fulfillment("alice")["items"]}
+    assert "skill-excel-reconcile" in alice_fulfilled
+
+    # 员工本人重新开启后立即恢复
+    store.set_user_enable("wux", "skill-excel-reconcile", True)
     restored = {r["item"] for r in store.list_instance_fulfillment("wux")["items"]}
     assert "skill-excel-reconcile" in restored
+
+    # 管理员将按需能力（dsh-xmind-excel）切换为 default_enabled=True 时：
+    # 曾显式关闭该能力的员工保持关闭，未操作过的员工自动开启
+    store.set_user_enable("wux", "dsh-xmind-excel", False)
+    store.update_acl("dsh-xmind-excel", default_enabled=True)
+    assert "dsh-xmind-excel" not in {r["item"] for r in store.list_instance_fulfillment("wux")["items"]}
+    assert "dsh-xmind-excel" in {r["item"] for r in store.list_instance_fulfillment("alice")["items"]}
 
     # 下架彻底清除目录与全员启用记录
     store.remove_item("dsh-web-supervision")

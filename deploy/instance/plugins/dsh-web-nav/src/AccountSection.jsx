@@ -1,6 +1,15 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import * as P from '@deepseek-ai/dsh-client-ui-primitives';
-import { Avatar, Button, requestSelfInstanceRestart, useConfirm, useToast } from '@dsh-web/ui';
+import {
+  Avatar,
+  Button,
+  instanceApiUrl,
+  readSgccSsoStatus,
+  requestSelfInstanceRestart,
+  triggerSgccSsoAuthBtn,
+  useConfirm,
+  useToast,
+} from '@dsh-web/ui';
 import { PBASE, expectedUrlUser, useIdentity } from './identity.js';
 
 function formatRoleLine(position, duty) {
@@ -14,27 +23,98 @@ function formatRoleLine(position, duty) {
   return pos || dt || '—';
 }
 
-function readSgccMailAuthSnapshot() {
-  if (typeof document === 'undefined') return { mounted: false, loggedIn: false };
-  const btn =
-    document.getElementById('dsh-sgcc-sso-auth-btn') ||
-    document.querySelector('[data-testid="composer-sgcc-sso-btn"]');
-  if (!btn) return { mounted: false, loggedIn: false };
-  const txt = String(btn.textContent || '').trim();
-  const titleAttr = String(btn.getAttribute('title') || '');
-  const loggedIn =
-    Boolean(btn.querySelector('.q-sgcc-dot--on, [data-status="on"]')) ||
-    /已登录|已认证/.test(`${txt} ${titleAttr}`);
-  return { mounted: true, loggedIn };
-}
-
 export function AccountSection() {
   const { me, publicConfig, inspectCtx } = useIdentity();
   const confirm = useConfirm();
   const toast = useToast();
   const [restarting, setRestarting] = useState(false);
   const [resettingPlugins, setResettingPlugins] = useState(false);
-  const mailAuth = readSgccMailAuthSnapshot();
+  const [mailAuth, setMailAuth] = useState(() => readSgccSsoStatus());
+  const [mailRoster, setMailRoster] = useState(() => {
+    const snap = typeof window !== 'undefined' ? window.__dshRuntimeRosterSnapshot : null;
+    if (snap && snap.loaded) {
+      return {
+        loaded: true,
+        notFoundFallback: false,
+        skills: Array.isArray(snap.skills) ? snap.skills : [],
+        plugins: Array.isArray(snap.plugins) ? snap.plugins : [],
+      };
+    }
+    return { loaded: false, notFoundFallback: false, skills: [], plugins: [] };
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    let alive = true;
+    const syncAuth = () => {
+      if (!alive) return;
+      const next = readSgccSsoStatus();
+      setMailAuth((prev) =>
+        prev.mounted === next.mounted && prev.loggedIn === next.loggedIn ? prev : next,
+      );
+    };
+    const onRoster = (ev) => {
+      const detail = (ev && ev.detail) || window.__dshRuntimeRosterSnapshot;
+      if (!alive || !detail || !detail.loaded) return;
+      setMailRoster({
+        loaded: true,
+        notFoundFallback: false,
+        skills: Array.isArray(detail.skills) ? detail.skills : [],
+        plugins: Array.isArray(detail.plugins) ? detail.plugins : [],
+      });
+      syncAuth();
+    };
+    window.addEventListener('dsh:runtime-roster-updated', onRoster);
+    window.addEventListener('focus', syncAuth);
+    let btnObs = null;
+    const authBtn =
+      typeof document !== 'undefined'
+        ? document.getElementById('dsh-sgcc-sso-auth-btn') ||
+          document.querySelector('[data-testid="composer-sgcc-sso-btn"]')
+        : null;
+    if (authBtn && typeof MutationObserver !== 'undefined') {
+      btnObs = new MutationObserver(syncAuth);
+      btnObs.observe(authBtn, { attributes: true, childList: true, subtree: true, characterData: true });
+    }
+
+    const snap = window.__dshRuntimeRosterSnapshot;
+    if (!snap || !snap.loaded) {
+      fetch(instanceApiUrl('api/dsh-web-market/runtime-state'), { credentials: 'same-origin' })
+        .then(async (r) => {
+          if (r.status === 404) return { __notFound: true };
+          if (!r.ok) return null;
+          return r.json().catch(() => null);
+        })
+        .then((data) => {
+          if (!alive) return;
+          if (data && data.__notFound) {
+            setMailRoster((prev) => (prev.loaded ? prev : { ...prev, notFoundFallback: true }));
+          } else if (data && (Array.isArray(data.skills) || Array.isArray(data.plugins))) {
+            setMailRoster({
+              loaded: true,
+              notFoundFallback: false,
+              skills: Array.isArray(data.skills) ? data.skills : [],
+              plugins: Array.isArray(data.plugins) ? data.plugins : [],
+            });
+          }
+          syncAuth();
+        })
+        .catch(() => {
+          // 网络或鉴权异常时 fail-closed，静默隐藏邮箱快捷认证行直至运行态恢复
+        });
+    }
+    return () => {
+      alive = false;
+      window.removeEventListener('dsh:runtime-roster-updated', onRoster);
+      window.removeEventListener('focus', syncAuth);
+      if (btnObs) btnObs.disconnect();
+    };
+  }, []);
+
+  const hasMailSkill = mailRoster.skills.some((s) => s && s.id === 'sgcc-intranet-mail');
+  const hasSsoPlugin = mailRoster.plugins.includes('dsh-sgcc-sso-auth');
+  const showMailAuthRow =
+    mailAuth.mounted && (mailRoster.notFoundFallback ? true : mailRoster.loaded && hasMailSkill && hasSsoPlugin);
 
   const inspectActive = Boolean(inspectCtx?.active);
   const uname = (me && me.username) || expectedUrlUser() || '';
@@ -144,7 +224,7 @@ export function AccountSection() {
           <span className="q-kv-label">岗位职务</span>
           <span className="q-kv-val">{roleLine}</span>
         </div>
-        {mailAuth.mounted && !inspectActive ? (
+        {showMailAuthRow && !inspectActive ? (
           <div className="q-kv-row" data-testid="account-intranet-mail-sso-row">
             <span className="q-kv-label">内网邮箱认证</span>
             <span className="q-kv-val" style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
@@ -160,10 +240,7 @@ export function AccountSection() {
                     // ignore
                   }
                   setTimeout(() => {
-                    const btn =
-                      document.getElementById('dsh-sgcc-sso-auth-btn') ||
-                      document.querySelector('[data-testid="composer-sgcc-sso-btn"]');
-                    if (btn) btn.click();
+                    triggerSgccSsoAuthBtn();
                   }, 60);
                 }}
               >

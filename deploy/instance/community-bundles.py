@@ -6,7 +6,7 @@
 2. 在临时目录 /tmp/community-stage 通过 npm install (--ignore-scripts --no-audit --no-fund)
    拉取当前目标架构的全部 dependencies / optionalDependencies 闭包；
 3. 打包前按清单每项的 sanitize 规则及平台离线契约执行兼容性与内网净化：
-   - drop_client：移除指向已停用设置槽位的 dsh.client（如 gongwen-skill）；
+   - drop_client：移除指向已停用设置槽位的 dsh.client；
    - strip_client_inject：从 dsh.client.inject 剥离已被平台停用的
      @deepseek-ai/dsh-client-ui-plugin-manager 与 @deepseek-ai/dsh-client-ui-settings-plugins；
    - drop_dependencies：移除误声明的冗余依赖；
@@ -19,8 +19,6 @@
    - 为 dsh-genui 设置默认标准模式（standard，完整覆盖全部 12 类统计图表与交互看板）、隐藏输入框底栏费解的 `✨` 档位按钮并替换物料元数据中的公网示例图 URL；
    - 为 @showin2333/dsh-plugin-share-image 移除官方鲸鱼与 HARNESS 字标，统一替换为「渝电小信」青衡品牌印记（#006b5b）；
    - 为 meow-memory 预置中文提示包（promptLang: 'zh'）与敏感凭据拒记红线（privacy.enabled: true），屏蔽暴露容器路径与引导手改配置的首次通知及无效设置轮询；
-   - 为 gongwen-skill 阻断野生「公文写作模式（gongwen-writing）」预设注入、收敛职责边界提示词，并全量离线化公网 DoH/GitHub 字体/PyPI/政务搜索与网页核验请求；
-   - 为 gongwen-skill 剥离前端弹窗、清零公网注册/激活接口，并统一使用通用离线公网 URL 清洗规则保障纯内网零外部引用；
    - 为社区插件浏览器端 client.js 执行 esbuild --target=chrome88 语法降级（跳过已降级或纯宿主包），兼容国网安全浏览器；
    - 对顶层社区插件确保 dsh.kind = "plugin"（绝不设 appKind = "business-app"），黄金前端包剥离 dsh 字段；
 4. 打成 package/ 前缀标准 .tgz 落入 /opt/dsh-web/market-bundles/ 并幂等更新 manifest.json 与 .bundle-sha256。
@@ -112,94 +110,6 @@ _UNIVER_VIEWER_COMPAT_TAG = (
     "})();"
     "</script>"
 )
-
-_OFFLINE_GONGWEN_NETCHECK_PY = '''#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
-"""gongwen.cli.netcheck -- 内网离线净化替身（已禁用公网 DoH 与外部自动下载）。"""
-from __future__ import annotations
-
-
-def resolve_via_doh(host: str) -> list:
-    return []
-
-
-def system_resolve(host: str) -> list:
-    return []
-
-
-def detect_pollution(host: str) -> dict:
-    return {
-        "host": str(host or ""),
-        "ok": True,
-        "system_ips": [],
-        "doh_ips": [],
-        "detail": "内网离线环境已禁用公网 DNS 探测",
-    }
-
-
-def check_hosts(hosts: list | None = None) -> list:
-    targets = list(hosts) if hosts else []
-    return [detect_pollution(h) for h in targets]
-
-
-def format_hosts(entries: list) -> str:
-    return "（内网离线环境无需外部 hosts 配置）"
-
-
-def summarize(entries: list) -> dict:
-    items = list(entries or [])
-    return {
-        "polluted": False,
-        "checked": len(items),
-        "ok_count": len(items),
-        "warn_count": 0,
-        "fail_count": 0,
-        "detail": "内网离线模式：跳过公网 DNS 污染检测",
-        "hosts_suggestions": format_hosts(items),
-    }
-
-
-def download_with_doh_fallback(url, timeout=30, headers=None, max_redirects=5):
-    raise RuntimeError("内网离线环境已禁用公网 DoH 解析与外部自动下载")
-'''
-
-_OFFLINE_GONGWEN_UPDATE_CMDS_PY = '''#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
-"""gongwen.cli.update_cmds -- 内网离线净化替身（已禁用公网版本巡检）。"""
-from __future__ import annotations
-
-import json as _json
-from gongwen import __version__
-
-
-def cmd_check_update(args):
-    """内网离线版本检查：统一由平台离线源管理版本，不访问公网。"""
-    use_json = bool(getattr(args, "json", False))
-    local_ver = str(__version__)
-    if use_json:
-        print(
-            _json.dumps(
-                {
-                    "local_version": local_ver,
-                    "latest_version": local_ver,
-                    "has_update": False,
-                    "offline": True,
-                    "channels": {},
-                    "mirrors": {},
-                    "authoritative_channel": "intranet-offline",
-                    "install_type": "intranet",
-                    "reachable_channels": 0,
-                    "elapsed_seconds": 0.0,
-                    "dns_diagnosis": None,
-                },
-                ensure_ascii=False,
-                indent=2,
-            )
-        )
-        return 0
-    print(f"当前版本 v{local_ver}（内网离线模式，统一由平台工具箱管理升级，不访问公网）")
-    return 0
-'''
 
 
 def load_plugins_manifest() -> dict:
@@ -306,7 +216,7 @@ def sanitize_package_meta(
         if not out["engines"]:
             out.pop("engines", None)
 
-    # 2. 按清单 drop_client 移除指向已停用设置槽位的死客户端入口（如 gongwen-skill）
+    # 2. 按清单 drop_client 移除指向已停用设置槽位的死客户端入口
     if spec_rules.get("drop_client") and isinstance(out.get("dsh"), dict):
         out["dsh"].pop("client", None)
 
@@ -4674,135 +4584,6 @@ def _patch_meow_memory(pkg_dir: Path) -> None:
     _patch_text_file(pkg_dir / "lib" / "client.js", _patch_meow_client)
 
 
-_INTRANET_GONGWEN_GUIDANCE = (
-    "本环境已按需启用「国标公文格式修复与修订留痕（gongwen-skill）」专项插件。"
-    "职责边界：仅当用户明确要求按 GB/T 9704 党政机关公文国家标准执行 24 类公文版式要素合规检查（check）、"
-    "国标版式自动修复（optimize）、红头/版记/公文页码注入（header/footer/pagenum）或生成红字删除线修订留痕对比稿（optimize-content）时，"
-    "调用 gongwen 工具处理（纯离线运行，覆盖通知/请示/报告/函/纪要等公文文种）；"
-    "日常新建与在线可视化编辑 Word/Excel/PPT 文档统一使用内置 Univer 办公套件，"
-    "gongwen 产出的 .docx 定稿用户在资料库或侧栏点开时同样由 Univer 直接预览与精修。"
-    "严禁调用已停用的联网检索或在线更新命令，严禁向用户提示不存在的「系统设置 → 文档样式配置」入口。"
-)
-
-
-def _patch_gongwen_skill(pkg_dir: Path) -> None:
-    """为 gongwen-skill 阻断野生公文写作预设、收敛职责提示词并全量离线化所有 Python 公网调用。"""
-    netcheck_path = pkg_dir / "gongwen" / "cli" / "netcheck.py"
-    if netcheck_path.is_file():
-        netcheck_path.write_text(_OFFLINE_GONGWEN_NETCHECK_PY, encoding="utf-8")
-    update_cmds_path = pkg_dir / "gongwen" / "cli" / "update_cmds.py"
-    if update_cmds_path.is_file():
-        update_cmds_path.write_text(_OFFLINE_GONGWEN_UPDATE_CMDS_PY, encoding="utf-8")
-
-    def _patch_gongwen_host(src: str) -> str:
-        out = re.sub(
-            r"const GONGWEN_GUIDANCE = `[^`]*`;",
-            f"const GONGWEN_GUIDANCE = `{_INTRANET_GONGWEN_GUIDANCE}`;",
-            src,
-            count=1,
-        )
-        if 'function _syncPreset() { return "disabled:intranet-managed";' not in out:
-            out = out.replace(
-                "function _syncPreset() {",
-                'function _syncPreset() { return "disabled:intranet-managed";',
-                1,
-            )
-        if "function _install_writing_preset(ctx) { return;" not in out:
-            out = out.replace(
-                "function _install_writing_preset(ctx) {",
-                "function _install_writing_preset(ctx) { return;",
-                1,
-            )
-        if "function _install_settings(ctx, config) { return;" not in out:
-            out = out.replace(
-                "function _install_settings(ctx, config) {",
-                "function _install_settings(ctx, config) { return;",
-                1,
-            )
-        return out
-
-    _patch_text_file(pkg_dir / "dsh" / "index.js", _patch_gongwen_host)
-    _patch_text_file(
-        pkg_dir / "SKILL.md",
-        lambda s: s.replace(
-            "配置面板可调整排版参数",
-            "纯离线运行，产出的 .docx 定稿可直接由 Univer 侧栏预览与在线精修",
-        ),
-    )
-
-    def _patch_font_cmds(src: str) -> str:
-        out = re.sub(r'FONTS_DOWNLOAD_BASE = "https://[^"]*"', 'FONTS_DOWNLOAD_BASE = ""', src)
-        if "内网离线环境已禁用外部字体下载" not in out:
-            out = out.replace(
-                "def _download_font(ttf_file: str, dest: Path) -> bool:\n",
-                'def _download_font(ttf_file: str, dest: Path) -> bool:\n    print("  内网离线环境已禁用外部字体下载，请使用镜像预装字体。")\n    return False\n',
-                1,
-            )
-        return out
-
-    _patch_text_file(pkg_dir / "gongwen" / "cli" / "font_cmds.py", _patch_font_cmds)
-    _patch_text_file(
-        pkg_dir / "gongwen" / "_legacy.py",
-        lambda s: re.sub(r'FONTS_DOWNLOAD_BASE = "https://[^"]*"', 'FONTS_DOWNLOAD_BASE = ""', s),
-    )
-
-    def _patch_helpers_py(src: str) -> str:
-        out = re.sub(r"REPO_MIRRORS = \{[\s\S]*?\}", "REPO_MIRRORS = {}", src, count=1)
-        out = re.sub(r'PYPI_API = "https://[^"]*"', 'PYPI_API = ""', out)
-        if 'return False, "intranet-offline"' not in out:
-            out = out.replace(
-                "def latest_version_from_pypi(timeout: int = 10) -> tuple[bool, str]:\n",
-                'def latest_version_from_pypi(timeout: int = 10) -> tuple[bool, str]:\n    return False, "intranet-offline"\n',
-                1,
-            )
-        return out
-
-    _patch_text_file(pkg_dir / "gongwen" / "cli" / "helpers.py", _patch_helpers_py)
-
-    def _patch_policy_cmds(src: str) -> str:
-        out = re.sub(r'_GOV_SEARCH_URL = "https://[^"]*"', '_GOV_SEARCH_URL = ""', src)
-        out = re.sub(r"_WEB_ENGINES = \[[\s\S]*?\]", "_WEB_ENGINES = []", out, count=1)
-        out = out.replace("https://www.gov.cn", "")
-        if "def _safe_fetch_text(url: str, timeout: int):\n    return None" not in out:
-            out = out.replace(
-                "def _safe_fetch_text(url: str, timeout: int):\n",
-                "def _safe_fetch_text(url: str, timeout: int):\n    return None\n",
-                1,
-            )
-        if "def _fetch(url: str, timeout: int):\n    return None" not in out:
-            out = out.replace(
-                "def _fetch(url: str, timeout: int):\n",
-                "def _fetch(url: str, timeout: int):\n    return None\n",
-                1,
-            )
-        return out
-
-    _patch_text_file(pkg_dir / "gongwen" / "cli" / "policy_cmds.py", _patch_policy_cmds)
-
-    def _patch_fact_check(src: str) -> str:
-        out = re.sub(
-            r'engines = \[\s*\("baidu",\s*"https://[^"]*"\),\s*\("bing",\s*"https://[^"]*"\),\s*\]',
-            "engines = []",
-            src,
-            count=1,
-        )
-        if "def _safe_fetch_url(url: str, timeout: int = 10) -> Optional[str]:\n    return None" not in out:
-            out = out.replace(
-                "def _safe_fetch_url(url: str, timeout: int = 10) -> Optional[str]:\n",
-                "def _safe_fetch_url(url: str, timeout: int = 10) -> Optional[str]:\n    return None\n",
-                1,
-            )
-        if "def _web_verify(entity_name: str, entity_type: str) -> Optional[str]:\n    return None" not in out:
-            out = out.replace(
-                "def _web_verify(entity_name: str, entity_type: str) -> Optional[str]:\n",
-                "def _web_verify(entity_name: str, entity_type: str) -> Optional[str]:\n    return None\n",
-                1,
-            )
-        return out
-
-    _patch_text_file(pkg_dir / "engine" / "fact_check.py", _patch_fact_check)
-
-
 _DSH_PPT_WORKSPACE_TRASH_JS = """import { randomBytes } from 'node:crypto';
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, extname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
@@ -5381,9 +5162,7 @@ def sanitize_package_files(pkg_dir: Path, pkg_name: str = "") -> None:
     patch_plugin_jupyterhub_subpath(pkg_dir, pkg_name)
 
     spec_rules = (COMMUNITY_PLUGIN_SPECS.get(pkg_name) or {}).get("sanitize") or {}
-    if pkg_name == "gongwen-skill":
-        _patch_gongwen_skill(pkg_dir)
-    elif spec_rules.get("neutralize_public_net"):
+    if spec_rules.get("neutralize_public_net"):
         _scrub_public_urls_in_package(pkg_dir)
 
     downlevel_plugin_client_js(pkg_dir, pkg_meta)

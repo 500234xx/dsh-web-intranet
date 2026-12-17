@@ -55,7 +55,7 @@ def test_plugins_manifest_catalog_and_tarballs_contract():
     manifest = json.loads((DEPLOY_DIR / "plugins-manifest.json").read_text(encoding="utf-8"))
     assert manifest["schema_version"] and manifest["dsh_version"]
     plugins = manifest["plugins"]
-    assert isinstance(plugins, list) and len(plugins) == 16
+    assert isinstance(plugins, list) and len(plugins) == 14
 
     seen_ids: set[str] = set()
     default_on: list[str] = []
@@ -80,7 +80,7 @@ def test_plugins_manifest_catalog_and_tarballs_contract():
             assert pkg_meta["name"] == entry["npm_name"]
             assert pkg_meta["version"] == entry["version"]
 
-    assert len(default_on) == 14 and len(default_off) == 2
+    assert len(default_on) == 12 and len(default_off) == 2
     assert len(BUILTIN_WORKBENCH_PLUGINS) == len(plugins)
     catalog_by_id = {p["item"]: p for p in BUILTIN_WORKBENCH_PLUGINS}
     for entry in plugins:
@@ -169,9 +169,9 @@ def test_plugins_manifest_catalog_and_tarballs_contract():
         # 5) 智能体工具名或斜杠命令撞车 -> P-CHECK-4 报错
         errs_tool = _run_mutated_r5(
             troot / "c6",
-            lambda m: next(p for p in m["plugins"] if p["id"] == "meow-memory")["surfaces"]["agent_tools"].append("gongwen"),
+            lambda m: next(p for p in m["plugins"] if p["id"] == "meow-memory")["surfaces"]["agent_tools"].append("ppt_create"),
         )
-        assert any("[P-CHECK-4]" in e and "gongwen" in e for e in errs_tool), errs_tool
+        assert any("[P-CHECK-4]" in e and "ppt_create" in e for e in errs_tool), errs_tool
 
 
 def test_five_stack_dshctl_and_env_example_contract():

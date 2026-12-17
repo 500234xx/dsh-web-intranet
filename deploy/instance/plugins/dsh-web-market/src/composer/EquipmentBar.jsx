@@ -4,8 +4,10 @@ import {
   Icon,
   QinghengRoot,
   instanceApiUrl,
+  readSgccSsoStatus,
   resolveActivePresetMeta,
   stripPtcSuffix,
+  triggerSgccSsoAuthBtn,
   useToast,
 } from '@dsh-web/ui';
 import { useRuntimeRoster } from '../runtimeBus.js';
@@ -119,20 +121,6 @@ function applyComposerPlaceholder(nextPlaceholder) {
   }
 }
 
-function readSgccSsoStatus() {
-  if (typeof document === 'undefined') return { mounted: false, loggedIn: false, label: '' };
-  const btn =
-    document.getElementById('dsh-sgcc-sso-auth-btn') ||
-    document.querySelector('[data-testid="composer-sgcc-sso-btn"]');
-  if (!btn) return { mounted: false, loggedIn: false, label: '' };
-  const txt = String(btn.textContent || '').trim();
-  const titleAttr = String(btn.getAttribute('title') || '');
-  const loggedIn =
-    Boolean(btn.querySelector('.q-sgcc-dot--on, [data-status="on"]')) ||
-    /已登录|已认证/.test(`${txt} ${titleAttr}`);
-  return { mounted: true, loggedIn, label: txt };
-}
-
 function getTopBannerHeight() {
   if (typeof window === 'undefined' || typeof document === 'undefined') return 0;
   try {
@@ -190,7 +178,7 @@ function EquipmentBarInner({
   remote,
 }) {
   const toast = useToast();
-  const { presets, skills, mcps } = useRuntimeRoster();
+  const { presets, skills, mcps, loaded: rosterLoaded } = useRuntimeRoster();
   const sessionKey = sessionId || 'draft';
   const [equip, setEquip] = useState(() => getSessionEquipment(sessionKey));
   const [activePresetId, setActivePresetId] = useState(() => readActivePresetId(sessions, sessionId));
@@ -327,7 +315,7 @@ function EquipmentBarInner({
     };
   }, []);
 
-  // 标记宿主输入框底栏左侧槽位并监听可用宽度（676px 标准桌面卡片完整展示全部 4 个高频工具胶囊，仅右侧分屏窄栏时自动收纳）
+  // 标记宿主输入框底栏左侧槽位并监听可用宽度（标准桌面卡片完整展示 3 个高频工具胶囊，仅右侧分屏窄栏时自动收纳）
   useEffect(() => {
     const barEl = barRef.current;
     if (!barEl || typeof window === 'undefined') return undefined;
@@ -595,13 +583,7 @@ function EquipmentBarInner({
 
   const triggerSgccSsoModal = () => {
     setMoreOpen(false);
-    const hiddenBtn =
-      typeof document !== 'undefined' &&
-      (document.getElementById('dsh-sgcc-sso-auth-btn') ||
-        document.querySelector('[data-testid="composer-sgcc-sso-btn"]'));
-    if (hiddenBtn) {
-      hiddenBtn.click();
-    } else if (toast) {
+    if (!triggerSgccSsoAuthBtn() && toast) {
       toast('当前账号未启用内网统一认证扩展，可在「工具箱 → 工作台插件」开启后使用');
     }
   };
@@ -684,9 +666,34 @@ function EquipmentBarInner({
     setMoreOpen(true);
   };
 
+  const mailSkillEntry = useMemo(
+    () => (skills || []).find((s) => s && s.id === 'sgcc-intranet-mail') || null,
+    [skills],
+  );
+  const mailSkillAvailable = Boolean(mailSkillEntry && mailSkillEntry.enabled !== false);
+  const mailAvailable = mailSkillAvailable || Boolean(presetHasMail && mailSkillEntry);
+
+  useEffect(() => {
+    if (!rosterLoaded || mailAvailable) return;
+    if (!equip.skills.includes('sgcc-intranet-mail')) return;
+    const cur = getSessionEquipment(sessionKey);
+    if (cur.skills.includes('sgcc-intranet-mail')) {
+      syncEquipmentToHost(sessionKey, {
+        ...cur,
+        skills: cur.skills.filter((x) => x !== 'sgcc-intranet-mail'),
+      });
+    }
+  }, [rosterLoaded, mailAvailable, equip.skills, sessionKey]);
+
   const selectableSkills = useMemo(
-    () => (skills || []).filter((s) => s && (s.enabled !== false || equip.skills.includes(s.id))),
-    [skills, equip.skills],
+    () =>
+      (skills || []).filter(
+        (s) =>
+          s &&
+          (s.enabled !== false ||
+            (equip.skills.includes(s.id) && (s.id !== 'sgcc-intranet-mail' || mailAvailable))),
+      ),
+    [skills, equip.skills, mailAvailable],
   );
 
   const nonBrowserTools = useMemo(
@@ -720,18 +727,23 @@ function EquipmentBarInner({
     [citeCount, browserArmed, mailArmed],
   );
 
+  const availableQuickTools = useMemo(
+    () => COMPOSER_QUICK_TOOLS.filter((tool) => tool.id !== 'mail' || mailAvailable),
+    [mailAvailable],
+  );
+
   const visibleInlineTools = useMemo(() => {
-    if (density === 'normal') return COMPOSER_QUICK_TOOLS;
+    if (density === 'normal') return availableQuickTools;
     if (density === 'compact') {
-      return COMPOSER_QUICK_TOOLS.filter((tool, idx) => idx < 2 || isQuickToolActive(tool.id));
+      return availableQuickTools.filter((tool, idx) => idx < 2 || isQuickToolActive(tool.id));
     }
-    return COMPOSER_QUICK_TOOLS.filter((tool) => isQuickToolActive(tool.id)).slice(0, 1);
-  }, [density, isQuickToolActive]);
+    return availableQuickTools.filter((tool) => isQuickToolActive(tool.id)).slice(0, 1);
+  }, [density, isQuickToolActive, availableQuickTools]);
 
   const collapsedQuickTools = useMemo(() => {
     const inlineIds = new Set(visibleInlineTools.map((t) => t.id));
-    return COMPOSER_QUICK_TOOLS.filter((t) => !inlineIds.has(t.id));
-  }, [visibleInlineTools]);
+    return availableQuickTools.filter((t) => !inlineIds.has(t.id));
+  }, [visibleInlineTools, availableQuickTools]);
 
   const collapsedActiveCount = collapsedQuickTools.filter((t) => isQuickToolActive(t.id)).length;
   const extraActiveCount = collapsedActiveCount + activeToolsCount;
@@ -778,7 +790,7 @@ function EquipmentBarInner({
           </button>
         ) : null}
 
-        {/* 2. 中部 4 个跨员工高频按需工具胶囊（引用资料库 / 记录会议 / 网页操作 / 内网邮箱） */}
+        {/* 2. 中部 3 个跨员工高频按需工具胶囊（引用资料库 / 网页操作 / 内网邮箱，按授权动态显隐） */}
         {visibleInlineTools.map((tool) => {
           const isActive = isQuickToolActive(tool.id);
           const isToggle = tool.id === 'browser' || tool.id === 'mail';

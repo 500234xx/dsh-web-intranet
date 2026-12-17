@@ -109,8 +109,8 @@ def test_community_and_market_bundles_sanitization_and_closure(tmp_path):
         assert enriched["dsh"]["kind"] == "plugin"
         assert enriched["dsh"]["market"]["title"]
 
-    # 2. 社区/定制插件严格对齐 plugins-manifest.json 的 14 款纯离线版本（叠加 2 款官方扩展共 16 款）
-    expected_14_community = [
+    # 2. 社区/定制插件严格对齐 plugins-manifest.json 的 12 款纯离线版本（叠加 2 款官方扩展共 14 款）
+    expected_12_community = [
         ("dsh-univer-office", "0.6.2"),
         ("dsh-md-plus", "0.6.2"),
         ("dsh-genui", "0.3.4"),
@@ -118,15 +118,13 @@ def test_community_and_market_bundles_sanitization_and_closure(tmp_path):
         ("@showin2333/dsh-plugin-share-image", "1.1.3"),
         ("meow-memory", "0.33.4"),
         ("dsh-sgcc-sso-auth", "1.0.0"),
-        ("gongwen-skill", "2.17.0"),
         ("dsh-ask-selection", "0.2.1"),
-        ("@deepwhale-cn/dsh-doc-merge", "0.1.0"),
         ("dsh-xmind-excel", "1.0.6"),
         ("dsh-ppt", "1.2.2"),
         ("@jeffreylong/dsh-mindmap", "0.2.1"),
         ("dsh-kill-ai-slop", "0.8.2"),
     ]
-    assert cb.COMMUNITY_PLUGINS == expected_14_community
+    assert cb.COMMUNITY_PLUGINS == expected_12_community
 
     # 2b. 验证 dsh-ppt / @jeffreylong/dsh-mindmap 离线与子路径补丁
     ppt_dir = tmp_path / "sample-dsh-ppt"
@@ -244,15 +242,15 @@ def test_community_and_market_bundles_sanitization_and_closure(tmp_path):
         encoding="utf-8",
     )
 
-    # gongwen-skill：验证 drop_client 彻底剥离 dsh.client，清除 appKind / compatibility / engines / publishConfig
-    gw_dir = nm / "gongwen-skill"
-    gw_dir.mkdir(parents=True)
-    (gw_dir / "cordis.patch.yml").write_text("- insert:\n  - id: gongwen\n    name: ./host.js\n", encoding="utf-8")
-    (gw_dir / "package.json").write_text(
+    # dsh-kill-ai-slop：验证 drop_client（规则驱动）与清除 appKind / compatibility / engines / publishConfig
+    slop_dir = nm / "dsh-kill-ai-slop"
+    slop_dir.mkdir(parents=True)
+    (slop_dir / "cordis.patch.yml").write_text("- insert:\n  - id: slop\n    name: ./host.js\n", encoding="utf-8")
+    (slop_dir / "package.json").write_text(
         json.dumps(
             {
-                "name": "gongwen-skill",
-                "version": "2.17.0",
+                "name": "dsh-kill-ai-slop",
+                "version": "0.8.2",
                 "publishConfig": {"provenance": True, "registry": "https://registry.npmjs.org/"},
                 "engines": {"dsh": "^0.1.5", "node": ">=18"},
                 "peerDependencies": {
@@ -272,6 +270,8 @@ def test_community_and_market_bundles_sanitization_and_closure(tmp_path):
         ),
         encoding="utf-8",
     )
+    orig_slop_san = dict((cb.COMMUNITY_PLUGIN_SPECS.get("dsh-kill-ai-slop") or {}).get("sanitize") or {})
+    cb.COMMUNITY_PLUGIN_SPECS["dsh-kill-ai-slop"]["sanitize"] = {**orig_slop_san, "drop_client": True}
 
     # 已存在于 manifest.json 的依赖（不应重复打包）
     dup_dir = nm / "already-in-market"
@@ -297,13 +297,16 @@ def test_community_and_market_bundles_sanitization_and_closure(tmp_path):
         encoding="utf-8",
     )
 
-    summary = cb.pack_stage_directory(stage_dir, out_dir)
+    try:
+        summary = cb.pack_stage_directory(stage_dir, out_dir)
+    finally:
+        cb.COMMUNITY_PLUGIN_SPECS["dsh-kill-ai-slop"]["sanitize"] = orig_slop_san
     pkgs = summary["manifest"]["packages"]
 
     assert pkgs["dsh-univer-office"] == "dsh-univer-office-0.6.2.tgz"
     assert pkgs["@univerjs-pro/engine-formula-rust-binding"] == "univerjs-pro__engine-formula-rust-binding-1.3.1.tgz"
     assert pkgs["@univerjs-pro/engine-formula-rust-binding-linux-x64-gnu"] == "univerjs-pro__engine-formula-rust-binding-linux-x64-gnu-1.3.1.tgz"
-    assert pkgs["gongwen-skill"] == "gongwen-skill-2.17.0.tgz"
+    assert pkgs["dsh-kill-ai-slop"] == "dsh-kill-ai-slop-0.8.2.tgz"
     assert pkgs["@showin2333/dsh-plugin-share-image"] == "showin2333__dsh-plugin-share-image-1.1.3.tgz"
     assert not (out_dir / "already-in-market-1.0.0.tgz").exists()
 
@@ -325,16 +328,16 @@ def test_community_and_market_bundles_sanitization_and_closure(tmp_path):
         ]
         assert "dsh" not in rb_pkg
 
-    # 解压核验 gongwen-skill tgz 元数据清洗
-    with tarfile.open(out_dir / "gongwen-skill-2.17.0.tgz", "r:gz") as tf:
-        gw_pkg = json.loads(tf.extractfile("package/package.json").read())
-        assert "client" not in gw_pkg["dsh"]
-        assert gw_pkg["dsh"]["kind"] == "plugin"
-        assert "appKind" not in gw_pkg["dsh"]
-        assert "compatibility" not in gw_pkg["dsh"]
-        assert "engines" not in gw_pkg
-        assert "publishConfig" not in gw_pkg
-        assert gw_pkg["dsh"]["bundle"]["patch"] == "./cordis.patch.yml"
+    # 解压核验 dsh-kill-ai-slop tgz 元数据清洗
+    with tarfile.open(out_dir / "dsh-kill-ai-slop-0.8.2.tgz", "r:gz") as tf:
+        slop_pkg = json.loads(tf.extractfile("package/package.json").read())
+        assert "client" not in slop_pkg["dsh"]
+        assert slop_pkg["dsh"]["kind"] == "plugin"
+        assert "appKind" not in slop_pkg["dsh"]
+        assert "compatibility" not in slop_pkg["dsh"]
+        assert "engines" not in slop_pkg
+        assert "publishConfig" not in slop_pkg
+        assert slop_pkg["dsh"]["bundle"]["patch"] == "./cordis.patch.yml"
 
     # 验证 market-publish.py 按 SHA-1 比对同版本号补丁包强制重发
     sample_tgz = out_dir / "dsh-univer-office-0.6.2.tgz"
@@ -343,7 +346,7 @@ def test_community_and_market_bundles_sanitization_and_closure(tmp_path):
 
 
 def test_community_bundles_jupyterhub_subpath_and_intranet_purification(tmp_path):
-    """验证 community-bundles.py 对真实 dsh-univer-office-0.6.2.tgz（6 处子路径/WS隧道/零遥测/Chromium）、dsh-md-plus、dsh-genui 与 gongwen-skill 的完整内网净化与语法校验。"""
+    """验证 community-bundles.py 对真实 dsh-univer-office-0.6.2.tgz（6 处子路径/WS隧道/零遥测/Chromium）、dsh-md-plus、dsh-genui 与 meow-memory 的完整内网净化与语法校验。"""
     cb = _load_script_module("community_bundles_subpath", "deploy/instance/community-bundles.py")
 
     # 1. 直接解压真实 vendor-plugins/dsh-univer-office-0.6.2.tgz 验证全部 6 处子路径、零遥测与本地 Chromium 补丁
@@ -683,64 +686,6 @@ assert.equal(shOut.columnData[4].w, 150);
     assert "function applySettingsPage(ctx, opts) { return () => {};" in mm_client
     assert "function startDreamIconManager() { return () => {};" in mm_client
 
-    # 4. gongwen-skill: 阻断野生 gongwen-writing 预设注入 + 全量离线净化 7 个 Python/JS 模块
-    gw_dir = tmp_path / "gongwen-skill"
-    (gw_dir / "gongwen" / "cli").mkdir(parents=True)
-    (gw_dir / "engine").mkdir(parents=True)
-    (gw_dir / "dsh").mkdir(parents=True)
-    (gw_dir / "SKILL.md").write_text("配置面板可调整排版参数\n", encoding="utf-8")
-    (gw_dir / "dsh" / "index.js").write_text(
-        "const GONGWEN_GUIDANCE = `在 系统设置 → 文档样式配置 中调整`;\n"
-        "function _syncPreset() {\n  return 'synced';\n}\n"
-        "function _install_writing_preset(ctx) {\n  ctx.agentPresets.register({ id: 'gongwen-writing' });\n}\n"
-        "function _install_settings(ctx, config) {\n  ctx.inject(['settings'], () => {});\n}\n",
-        encoding="utf-8",
-    )
-    (gw_dir / "gongwen" / "cli" / "netcheck.py").write_text("import urllib.request\nURL = 'https://223.5.5.5/resolve'\n", encoding="utf-8")
-    (gw_dir / "gongwen" / "cli" / "update_cmds.py").write_text("API = 'https://api.github.com/repos/x/y'\n", encoding="utf-8")
-    (gw_dir / "gongwen" / "cli" / "font_cmds.py").write_text(
-        'from pathlib import Path\nFONTS_DOWNLOAD_BASE = "https://raw.githubusercontent.com/linhut/document-ai-assistant/master/TTF"\n'
-        "def _download_font(ttf_file: str, dest: Path) -> bool:\n    return True\n",
-        encoding="utf-8",
-    )
-    (gw_dir / "gongwen" / "_legacy.py").write_text(
-        'FONTS_DOWNLOAD_BASE = "https://raw.githubusercontent.com/linhut/document-ai-assistant/master/TTF"\n',
-        encoding="utf-8",
-    )
-    (gw_dir / "gongwen" / "cli" / "helpers.py").write_text(
-        'REPO_MIRRORS = {\n    "GitHub": "https://github.com/linhut/gongwen-skill.git",\n}\n'
-        'PYPI_API = "https://pypi.org/pypi/gongwen-skill/json"\n'
-        'def latest_version_from_pypi(timeout: int = 10) -> tuple[bool, str]:\n    return True, "2.18.0"\n',
-        encoding="utf-8",
-    )
-    (gw_dir / "gongwen" / "cli" / "policy_cmds.py").write_text(
-        '_GOV_SEARCH_URL = "https://sousuo.www.gov.cn/search-gov/data"\n'
-        '_WEB_ENGINES = [\n    ("bing", "https://www.bing.com/search?q={q}"),\n]\n'
-        'def _safe_fetch_text(url: str, timeout: int):\n    return "html"\n'
-        'def _fetch(url: str, timeout: int):\n    return b"html"\n',
-        encoding="utf-8",
-    )
-    (gw_dir / "engine" / "fact_check.py").write_text(
-        "from typing import Optional\n"
-        'engines = [\n    ("baidu", "https://www.baidu.com/s?wd={q}"),\n    ("bing", "https://www.bing.com/search?q={q}"),\n]\n'
-        'def _safe_fetch_url(url: str, timeout: int = 10) -> Optional[str]:\n    return "ok"\n'
-        'def _web_verify(entity_name: str, entity_type: str) -> Optional[str]:\n    return "ok"\n',
-        encoding="utf-8",
-    )
-    cb.sanitize_package_files(gw_dir, "gongwen-skill")
-    gw_host_js = (gw_dir / "dsh" / "index.js").read_text("utf-8")
-    assert "系统设置 → 文档样式配置" not in gw_host_js or "严禁向用户提示不存在的「系统设置 → 文档样式配置」" in gw_host_js
-    assert 'function _syncPreset() { return "disabled:intranet-managed";' in gw_host_js
-    assert "function _install_writing_preset(ctx) { return;" in gw_host_js
-    assert "Univer" in (gw_dir / "SKILL.md").read_text("utf-8")
-    assert "223.5.5.5" not in (gw_dir / "gongwen" / "cli" / "netcheck.py").read_text("utf-8")
-    assert "api.github.com" not in (gw_dir / "gongwen" / "cli" / "update_cmds.py").read_text("utf-8")
-    assert "githubusercontent.com" not in (gw_dir / "gongwen" / "cli" / "font_cmds.py").read_text("utf-8")
-    assert "githubusercontent.com" not in (gw_dir / "gongwen" / "_legacy.py").read_text("utf-8")
-    assert "pypi.org" not in (gw_dir / "gongwen" / "cli" / "helpers.py").read_text("utf-8")
-    assert "sousuo.www.gov.cn" not in (gw_dir / "gongwen" / "cli" / "policy_cmds.py").read_text("utf-8")
-    assert "baidu.com" not in (gw_dir / "engine" / "fact_check.py").read_text("utf-8")
-
     for check_js in (
         u_dir / "lib" / "client.js",
         u_dir / "lib" / "index.js",
@@ -753,22 +698,9 @@ assert.equal(shOut.columnData[4].w, 150);
         sh_dir / "client.js",
         mm_dir / "lib" / "index.js",
         mm_dir / "lib" / "client.js",
-        gw_dir / "dsh" / "index.js",
     ):
         chk = subprocess.run(["node", "--check", str(check_js)], capture_output=True, text=True, check=False)
         assert chk.returncode == 0, f"JS syntax error in {check_js}: {chk.stderr}"
-
-    for check_py in (
-        gw_dir / "gongwen" / "cli" / "netcheck.py",
-        gw_dir / "gongwen" / "cli" / "update_cmds.py",
-        gw_dir / "gongwen" / "cli" / "font_cmds.py",
-        gw_dir / "gongwen" / "_legacy.py",
-        gw_dir / "gongwen" / "cli" / "helpers.py",
-        gw_dir / "gongwen" / "cli" / "policy_cmds.py",
-        gw_dir / "engine" / "fact_check.py",
-    ):
-        chk_py = subprocess.run([sys.executable, "-m", "py_compile", str(check_py)], capture_output=True, text=True, check=False)
-        assert chk_py.returncode == 0, f"Python syntax error in {check_py}: {chk_py.stderr}"
 
 
 @pytest.fixture()
@@ -960,11 +892,13 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
         "dsh-drawai",
         "dsh-file-review",
         "dsh-agent-compare",
+        "gongwen-skill",
+        "@deepwhale-cn/dsh-doc-merge",
     ):
         assert newly_retired in RETIRED_BUILTIN_IDS
-    assert len(BUILTIN_WORKBENCH_PLUGINS) == 16
+    assert len(BUILTIN_WORKBENCH_PLUGINS) == 14
     plugin_rows = catalog.list_all(category="plugin")
-    assert len(plugin_rows) == 16
+    assert len(plugin_rows) == 14
 
     default_on = {r["item"] for r in plugin_rows if r["default_enabled"]}
     optional_off = {r["item"] for r in plugin_rows if not r["default_enabled"]}
@@ -978,8 +912,6 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
         "@showin2333/dsh-plugin-share-image",
         "dsh-univer-office",
         "dsh-ppt",
-        "gongwen-skill",
-        "@deepwhale-cn/dsh-doc-merge",
         "dsh-kill-ai-slop",
         "dsh-sgcc-sso-auth",
         "dsh-message-rewind",
@@ -998,7 +930,7 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
     assert "office/runtime/venv" not in start_sh_src
     assert "dsh-office-kit" not in start_sh_src
 
-    # 上架一个业务应用（category='app'），确认已授权业务应用返回在 GET /api/catalog 供工具箱「业务应用」页签展示与一键打开（不可被员工开关），同时 16 款工作台插件与 4 项核心底座均在列
+    # 上架一个业务应用（category='app'），确认已授权业务应用返回在 GET /api/catalog 供工具箱「业务应用」页签展示与一键打开，同时 14 款工作台插件与 4 项核心底座均在列
     catalog.upsert_item(
         "admin",
         item="dsh-web-supervision",
@@ -1117,7 +1049,7 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
 
     # 管理员在 /ops 按类别查询并更新带 @scope 的工作台插件按用户可见范围
     adm_plugins = client.get("/api/admin/catalog?category=plugin", headers=adm_brw).json()["items"]
-    assert len(adm_plugins) == 16
+    assert len(adm_plugins) == 14
     r_patch = client.patch(
         "/api/admin/catalog/%40showin2333/dsh-plugin-share-image",
         headers=adm_brw,
@@ -1733,7 +1665,7 @@ def test_dual_axis_plugin_governance_and_builtin_skill_scripts(plugins_loop_env,
     catalog: CatalogStore = plugins_loop_env["catalog"]
     adm_brw = {"x-test-user": "admin", "x-test-source": "browser"}
 
-    # 1. 内置确定性 Python 技能脚本 AST 语法校验 + 实际对账执行验证（skill-docx-audit 已清退由 gongwen-skill 承接）
+    # 1. 内置确定性 Python 技能脚本 AST 语法校验 + 实际对账执行验证（skill-docx-audit 已清退由 skill-sgcc-word 承接）
     for name, src in (
         ("reconcile_excel.py", RECONCILE_EXCEL_PY),
         ("pdf_toolkit.py", PDF_TOOLKIT_PY),

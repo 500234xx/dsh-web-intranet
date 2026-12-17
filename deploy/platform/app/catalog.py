@@ -715,15 +715,6 @@ class CatalogStore:
                 conn.execute(text(f"DELETE FROM user_enables WHERE item IN ({ph})"), ret_params)
                 conn.execute(text(f"DELETE FROM catalog_items WHERE item IN ({ph})"), ret_params)
 
-            previously_off_builtins = {
-                str(r.item)
-                for r in conn.execute(
-                    text("SELECT item FROM catalog_items WHERE source = 'builtin' AND default_enabled = 0")
-                ).all()
-                if r.item
-            }
-            promoted_default_on: list[str] = []
-
             for b in BUILTIN_DIGITAL_EMPLOYEES:
                 if b["item"] in deleted_builtins:
                     continue
@@ -851,22 +842,6 @@ class CatalogStore:
                     },
                 )
 
-            for entry in (
-                *BUILTIN_GENERAL_SKILLS,
-                *BUILTIN_GENERAL_MCPS,
-                *manifest_plugins,
-            ):
-                if entry["item"] in deleted_builtins:
-                    continue
-                if entry.get("default_enabled") and entry["item"] in previously_off_builtins:
-                    promoted_default_on.append(entry["item"])
-            if promoted_default_on:
-                p_ph = ", ".join(f":prom_{i}" for i in range(len(promoted_default_on)))
-                p_params = {f"prom_{i}": pid for i, pid in enumerate(promoted_default_on)}
-                conn.execute(
-                    text(f"DELETE FROM user_enables WHERE state = 'disabled' AND item IN ({p_ph})"),
-                    p_params,
-                )
             core_list = sorted(CORE_FOUNDATION_CATALOG_IDS)
             c_ph = ", ".join(f":core_{i}" for i in range(len(core_list)))
             c_params = {f"core_{i}": cid for i, cid in enumerate(core_list)}
@@ -1252,11 +1227,6 @@ class CatalogStore:
             )
             if usernames is not None or (visibility_mode is not None and vis == "public") or (vis == "assigned" and unames):
                 self._sync_item_grants(conn, actor, item, unames)
-            if def_en and default_enabled is True and not (existing and existing.get("default_enabled")):
-                conn.execute(
-                    text("DELETE FROM user_enables WHERE item = :item AND state = 'disabled'"),
-                    {"item": item},
-                )
         self._unmark_builtin_deleted(actor, item)
         return self.get_item(item)
 
@@ -1344,11 +1314,6 @@ class CatalogStore:
             )
             if usernames is not None or (visibility_mode is not None and vis == "public") or (vis == "assigned" and unames):
                 self._sync_item_grants(conn, actor, item, unames)
-            if def_en and default_enabled is True:
-                conn.execute(
-                    text("DELETE FROM user_enables WHERE item = :item AND state = 'disabled'"),
-                    {"item": item},
-                )
         return self.get_item(item)
 
     def remove_item(self, item: str) -> dict | None:
@@ -4457,6 +4422,9 @@ def register_catalog_routes(
         default_def_flag = False if cat == "mcp" else True
         def_enabled = bool(body["default_enabled"]) if "default_enabled" in body else (existing["default_enabled"] if existing else default_def_flag)
         ptc_flag = bool(body["ptc_enabled"]) if "ptc_enabled" in body else (existing["ptc_enabled"] if existing else False)
+        if item_id in CORE_FOUNDATION_CATALOG_IDS:
+            resolved_vis = "public"
+            def_enabled = True
         replace_spec = False
 
         if cat == "preset":

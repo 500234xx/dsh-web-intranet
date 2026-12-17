@@ -468,7 +468,7 @@ def test_platform_spawn_profile_and_schedule_routes_and_hub_guardian(tmp_path: P
     assert body["presets"][:1] == ["通用助手"]
     for retired_name in ("公文与材料助手", "PPT 助手", "表格与数据助手"):
         assert retired_name not in body["presets"]
-    assert len(body["plugins"]) >= 14
+    assert len(body["plugins"]) >= 12
 
     # 2. GET /api/internal/spawn-profile/{username}（需服务令牌）
     assert tc.get("/services/platform/api/internal/spawn-profile/alice").status_code == 403

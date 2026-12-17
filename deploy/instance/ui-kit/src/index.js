@@ -46,6 +46,8 @@ export {
   fillComposerInput,
   appendComposerInput,
   submitComposerInput,
+  readSgccSsoStatus,
+  triggerSgccSsoAuthBtn,
   instanceApiUrl,
 } from './utils.js';
 export {
