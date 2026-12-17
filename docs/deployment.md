@@ -345,15 +345,24 @@ cd /path/to/dsh-web/deploy
 
 #### 存量生产集群（如 `v1.1.1` → `v1.2.10+`）无损升级操作规程与存量场景兼容性
 
-1. **存量场景与用户数据 100% 平滑保留**：Alembic `0034 → 0039` 均为增量表结构与策略收敛，升级期间**完整保留**已上架的自定义技能、MCP 连接器、数字员工、业务应用（`.tgz` 托管容器与独立数据库）、人员授权及 NFS `/data/users` 全部用户资料与会话；**无需重新迁入历史场景**（仅审计/督办业务应用可按需热上传新版 `.tgz` 享受最新特性）。
-2. **推荐三步升级顺序（全程约 20～30 分钟，严禁覆盖原 `deploy/.env`）**：
-   - **第 1 步（节点 2 文档引擎）**：解压新版 `doc` 包，保留原有 `.env`（保持 `28110/28111` 等既有端口）执行 `bash install.sh`；
-   - **第 2 步（节点 1 主控）**：先跑 `./dshctl.sh export ./backups/pre-upgrade.tar.gz` 留底，再解压新版 `control` 包并以 `UPGRADE_FROM=/opt/dsh-web bash install.sh` 自动继承 `.env` / `tls/`，自动完成 Alembic 增量迁移、`univer-collab` 拉起与 `market-sync`；
-   - **第 3 步（节点 3~5 Worker）**：逐台导入新版 `worker` 包 `dsh-web-instance:0.2.2-rc.2`，随后在节点 1 执行 `./dshctl.sh rollout --skip-core --recycle-all` 优雅解冻并回收全部旧镜像容器，最后跑 `./dshctl.sh doctor` 确认 `7/7 PASS`。
-   - **可选第 4 步（一键幂等预装业务场景与内网服务）**：若携带了离线 `preload/` 目录（含 `apps/*.tgz`、`skills/*.zip`、`mcps/*.json`、`presets/*.json`、`services/*.json`），放入解压包根目录后 `install.sh` 会自动执行步骤 `[6.2]`，或随时单独运行 `UPSTREAM_API_TOKEN="<现场令牌>" ./dshctl.sh preload /path/to/preload` 一次性完成全部业务场景与内网 AI 服务接入（默认定向授权、全部在 `/ops` 可编辑卸载、严禁落盘明文密钥）。
-3. **跨节点附件持久化与内网推理提速核验**：
+1. **存量场景与用户数据 100% 平滑保留**：Alembic `0034 → 0039+` 均为增量表结构与策略收敛，升级期间**完整保留**已上架的自定义技能、MCP 连接器、数字员工、业务应用（`.tgz` 托管容器与独立数据库）、人员授权及 NFS `/data/users` 全部用户资料与会话；**无需重新迁入历史场景**（仅审计/督办业务应用可按需热上传新版 `.tgz` 享受最新特性）。
+2. **共享 K8s/CCE 生产集群升级三条现场红线（如 `28xxx` 专段 + EulerOS `5.10` + 0-Swap + 外部 ELB 终结 HTTPS）**：
+   - **严禁覆盖现网 `.env`**：升级全过程保持节点 1 `/opt/dsh-web/deploy/.env` 与节点 2 `/opt/dsh-web-doc/.env` 不被新包覆盖；若生产环境采用外部 ELB 终结 HTTPS（如 `:28081`）+ 共享 K8s 避坑 `28xxx` 专段（避开 K8s NodePort `30000~32767` 与常见冲突口如 `31081` / `32111`）+ 无 Landlock 内核（`< 5.13`），必须核对保持 `DSH_TLS_ENABLE=0`、`DSH_PUBLIC_PORT=28081`、`DSH_ALLOW_NO_LANDLOCK=1` 与全部 `28xxx` 端口不变；
+   - **节点 2 解压后必先复制既有 `.env`**：`cp -p /opt/dsh-web-doc/.env ./.env` 后再执行 `bash install.sh`，否则新解压目录无 `.env` 会落回默认 `32110/32111` 端口或报缺 `DSH_DOC_API_TOKEN`；
+   - **节点 3~5 Worker 升级严禁传 `CONFIGURE_DAEMON=1` / `STRICT_LANDLOCK=1`**：已初始化 `:28376`（或 `:32376`）守护口的存量 Worker 直接跑 `bash install.sh` 仅导入最新镜像并复核 `/mnt/paas/docker` 与 NFS 挂载，绝不覆写既有 Docker Daemon 监听端口；
+   - **离线环境回节点 1 回收容器必须同时传 `--skip-worker --skip-core`**：`./dshctl.sh rollout --skip-worker --skip-core --recycle-all --prewarm <admin>`，避免在断网内网宿主机触发 `docker build`！
+3. **推荐四步升级顺序（全程约 20～30 分钟，仅需携带 `control` 分卷 + `doc` + `worker` 三套角色包 + `SHA256SUMS`，`control` 已含 `core` 与最新 `dsh-web-instance` 镜像）**：
+   - **第 0 步（节点 1 升级前备份与护栏核查）**：在既有部署目录执行 `./dshctl.sh export ./backups/pre-upgrade-$(date +%Y%m%d).tar.gz`，并用 `grep -E '^(DSH_PUBLIC_ORIGIN|DSH_PUBLIC_PORT|DSH_TLS_ENABLE|DSH_IDP|DSH_ISC_MODE|DSH_ALLOW_NO_LANDLOCK|DSH_DOC_SERVICE_URLS|DSH_DOCKER_HOSTS)=' .env` 核对现网参数；
+   - **第 1 步（节点 2 文档引擎）**：解压新版 `doc` 包，执行 **`cp -p /opt/dsh-web-doc/.env ./.env && bash install.sh`**（完整保持 `28110/28111` 等既有端口与令牌），随后 `curl -fsS http://<NODE2_IP>:<DOC_PORT_1>/healthz` 与 `<DOC_PORT_2>/healthz` 复核双副本健康；
+   - **第 2 步（节点 1 主控）**：将 `control` 分卷（`.part-aa` + `.part-ab`）放至大容量数据盘（如 `/data`，勿放根盘）合并校验（`cat dsh-web-offline-control-<ver>-amd64.tar.part-* > dsh-web-offline-control-<ver>-amd64.tar && sha256sum -c SHA256SUMS-offline-<ver>.txt --ignore-missing`），解压后执行 **`UPGRADE_FROM=/opt/dsh-web bash install.sh`** 自动继承 `.env` / `tls/`、自动留底逻辑备份、完成 Alembic 增量迁移、`univer-collab` 拉起、`market-sync` 以及数据库自愈（清理缺失 `/builtin/` 媒体链接与更新存量 `preset-standard` 老默认文案）；
+   - **第 3 步（节点 3~5 Worker）**：逐台解压新版 `worker` 包并直接运行 **`bash install.sh`** 导入最新 `dsh-web-instance:0.2.2-rc.2`（不传 `CONFIGURE_DAEMON=1` 与 `STRICT_LANDLOCK=1`）；
+   - **第 4 步（回节点 1 回收旧容器与巡检）**：在节点 1 新目录 `deploy/` 执行 **`./dshctl.sh rollout --skip-worker --skip-core --recycle-all --prewarm <admin>`**，优雅解冻并回收全部 3 台 Worker 上的旧镜像容器、预热管理员并自动完成 `doctor` `7/7 PASS`。
+   - **可选（一键幂等预装业务场景与内网服务）**：若携带了离线 `preload/` 目录（含 `apps/*.tgz`、`skills/*.zip`、`mcps/*.json`、`presets/*.json`、`services/*.json`），放入节点 1 解压包根目录后 `install.sh` 会自动执行步骤 `[6.2]`，或随时单独运行 `UPSTREAM_API_TOKEN="<现场令牌>" ./dshctl.sh preload /path/to/preload` 一次性完成全部业务场景与内网 AI 服务接入（默认定向授权、全部在 `/ops` 可编辑卸载、严禁落盘明文密钥）。
+4. **升级后 `/ops` 必做配置与内网异构模型协议自适应核验（`v1.2.10+`）**：
    - `v1.2.9+` 起 `start.sh` 已将 `attachments` 纳入 `DSH_PERSIST_STATE_DIR` 共享 NFS 软链（与 `sessions / storages / custom-presets / skills` 同源漫游），并内置 `dsh-web-attachment-guard.mjs` 缺失图片自动 offload 自愈，彻底消除跨 Worker 重建导致的 `ATTACHMENT_NOT_FOUND`；
-   - 升级后建议同步向算力运维确认主力推理引擎（vLLM / SGLang）已开启 **`--enable-prefix-caching`**，在 `/ops → 服务与模型 → 大模型服务` 按需设定节点的 **`思考控制协议`（`thinking_protocol`）** 并填写真实 `contextWindow`，随后在 `/ops → 路由与编排 → 在线对话与 A/B 沙箱` 一键验证「极速」档 `思考链已关闭` 与多轮缓存命中率。
+   - **异构模型一键协议探测（`v1.2.10+` 必做）**：升级后进入 `/ops → 服务与模型 → 大模型服务`，依次点开内网各主力推理节点（如 `qwen38-flash-next`、`glm` 等），核对真实 `contextWindow` 并点击 **「自动探测协议」**，让平台自动学习并持久化该节点的 `thinking_map`（含 `off` 实测有效参数与失效档位映射）、响应思考字段（`reasoning` / `reasoning_content`）、最小 `min_thinking_max_tokens`、网关包装 401 识别与引擎指纹，点击保存即时生效；
+   - **路由与思考档位核对**：在 `/ops → 路由与编排` 将 `思考 (dsh-default)` 按需设为推荐默认 **`中度 (medium)`**（可配 `思考预算上限`），确认主力 vLLM/SGLang 节点已开启 `--enable-prefix-caching`，在沙箱或测速按钮验证「极速」档 `思考链已关闭` 与多轮缓存命中率；
+   - **发版与现场实况双向同步约定**：每次在现场完成生产集群部署、端口调整、版本升级或新服务接入后，务必及时回传脱敏实况（当前运行版本、端口段、已接模型/服务与现场避坑记录），同步更新部署台账与本手册（含重编 `.docx`）随后续版本推送入库，杜绝文档与现网脱节。
 
 #### 弹性容器冻结池（三态启停机制）原理与 0-Swap 调参说明
 

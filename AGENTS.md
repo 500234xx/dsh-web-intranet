@@ -9,7 +9,7 @@
 3. **复用优先（禁从 0 造轮子）、上游零手术定制与插件防撞车硬门禁**：优先复用 `@deepseek-ai/dsh` 原生接缝、共享 `@dsh-web/ui`、内网软件源黄金包及 GitHub 成熟离线开源项目（如 LiteLLM、Univer、Playwright MCP、LibreOffice/7-Zip、`PyMuPDF`/`pdfplumber` 等），底座仅做鉴权、路由调度、配额与审计薄封装，严禁从 0 自研编辑器、底层解析器或协议轮子；对 `@deepseek-ai/dsh` 仅允许一对一替换 / `disabled` 减法 / `insert` 增量，严禁修改 `node_modules` 产物；凡引入、升级或调整插件必须逐条通过 **「插件准入与防撞车六维审查规约（`P-CHECK-1` ~ `P-CHECK-6`）」**（唯一能力域、槽位/浮层/品牌正交、JupyterHub 子路径与 WSS、AI 工具/技能/预设零矛盾、100% 纯离线零公网、清单结构化登记与门禁校验，见 `docs/agents/customization.md` 第六节与 `deploy/plugins-manifest.json`）。
 4. **统一语义层、零硬编码可运营化与企业级交互质感（禁阉割、禁“每行一条”文本框、禁摊开解释长句）**：不论桌面版、Web 版、独立业务应用页面还是各数字员工（Preset）对话入口，概念命名、工作空间目录结构、工具契约与交付物组织必须共享同一套平实自然的中文业务语义层（去生造词、去累赘黑话）；**包括「办公助手（`standard`）」、逻辑模型档位、前置路由、平台标准能力槽、外部服务转插件及托管应用参数在内的全部内置默认资产一律数据化落库并在 `/ops` 在线可配热生效，严禁写死在源码中**；管理台与工坊的多条目/键值对录入**一律采用结构化可编辑表格或选择器**（严禁“每行一条/逗号分隔”裸 `<textarea>`），补充解释一律收纳进标题或字段旁的 **`?` 悬浮/点击帮助气泡**（严禁在页面直接摊开长句说明），所有搜索与内联输入须守护 DOM 焦点与中文输入法 `isComposing` 零打断；底层真实文件与原生轨迹完整保留且开放可达，通过原子写入、乐观锁、结构校验、单任务故障隔离与索引自愈提升系统健壮性。
 5. **安全与隔离红线**：未获准入账号双层 `403` 零唤醒；非 `platform-admin` 调 `/api/admin/*` 或跨人访问 `/user/<other>/` 一律 `403`（`platform-admin` 跨实例仅限 `front-proxy` 服务端只读护栏下的原生轨迹巡检并记 `admin_inspect_instance` 审计）；平台数据库与 API 零业务口令留存；受控浏览器硬阻断反控 `/ops` 与 `/hub/admin`；容器 `OUTPUT DROP` 与跨用户隔离。
-6. **自动三步收尾硬门禁、实测留痕与未验证边界声明**：每次交付前无需用户手动催促，自动依次完成 **① 机器硬门禁 `python tools/verify.py fast --strict`**（含 `js-check` 拦截 `no-undef`/TDZ/Hooks 违规与 14 个 Cordis 宿主严格 `inject` 挂载冒烟，附原始输出）→ **② 独立盲审**（改动 `>=3` 个文件或新增/重构功能时，自动按 `code-review` / `openspec-verify-change` 派独立只读 Subagent 审 `git diff` 与六维洁净度）→ **③ 确定性发版与动作级真机点测**（发版统一走 `./dshctl.sh rollout` 自动优雅回收旧镜像在线用户容器，界面/接口改动必派浏览器 Subagent 真点通增删改导出闭环并确认 `0 console error` + `0 4xx/5xx`）；真环境未实测范围必须如实声明（见 `docs/agents/review.md`）。
+6. **自动三步收尾硬门禁、实测留痕、未验证边界声明与部署手册/实况闭环同步**：每次交付前无需用户手动催促，自动依次完成 **① 机器硬门禁 `python tools/verify.py fast --strict`**（含 `js-check` 拦截 `no-undef`/TDZ/Hooks 违规与 14 个 Cordis 宿主严格 `inject` 挂载冒烟，附原始输出）→ **② 独立盲审**（改动 `>=3` 个文件或新增/重构功能时，自动按 `code-review` / `openspec-verify-change` 派独立只读 Subagent 审 `git diff` 与六维洁净度）→ **③ 确定性发版与动作级真机点测**（发版统一走 `./dshctl.sh rollout` 自动优雅回收旧镜像在线用户容器，界面/接口改动必派浏览器 Subagent 真点通增删改导出闭环并确认 `0 console error` + `0 4xx/5xx`）；真环境未实测范围必须如实声明；**④ 部署手册与现场实况闭环同步（严禁只留本地脱节）**：凡发版或变更部署/升级步骤、端口段、角色包或 `/ops` 升级后必配动作，必须在打包前同步更新 `docs/deployment.md` 与 `docs/渝电小信-部署升级与跨节点运维手册.docx` 并直接推送入库，不得只留本地临时文档；运维/升级指导前必先查阅现场部署实况台账；且每次发版后或后续会话发现用户已部署但未回传现场最新部署情况时，**必须主动提醒用户同步部署情况**并立即回写台账与仓内部署手册（公共仓严禁落盘明文密钥/口令，见 `docs/agents/review.md`）。
 
 ## ADR 0006 已退役黑名单（严禁复活）
 
@@ -38,7 +38,7 @@
 - **部署与五子栈集群运维**：`docs/deployment.md`
 - **工程、审查、历史计划与 GitHub 票据**：`docs/agents/engineering.md`、`docs/agents/review.md`、`docs/plans/README.md`、`docs/agents/issue-tracker.md`、`docs/agents/triage-labels.md`
 - **四本分角色操作与运维手册（`.md` + `.docx` 同源，R6 强校验）**：`docs/user-manual.md`（普通员工通用办公）、`docs/admin-manual.md`（运营管理员治理）、`docs/scenario-onboarding.md`（业务场景开发与迁入）、`docs/deployment.md`（部署升级与跨节点运维）
-- **本机现场部署实况台账（仅本机留存，`.gitignore` 已屏蔽不上库）**：`.local/deployments/README.md`（记录各实际部署环境的拓扑、端口段、版本、已接服务、已知雷区与待办；凡运维排障或现场变更，优先查阅并同步更新，**严禁记录明文密钥或提交入库**）
+- **现场部署实况台账与回传同步机制**：`.local/deployments/README.md`（记录各实际部署环境的拓扑、端口段、版本、已接服务、已知雷区与待办；凡运维排障、跨机升级指导或现场变更，**必须先查阅再动口/动手**；凡通用升级步骤、端口避坑或 `/ops` 必配动作有更新，须同步落盘至 `docs/deployment.md` + `.docx` 并推上仓库，绝不只留本地；每次发版后或发现现场状态未同步时，主动提醒用户回传最新部署情况；**严禁记录明文密钥或提交敏感口令入库**）
 
 <!-- aoci:begin -->
 ## AOCI 仓库认知

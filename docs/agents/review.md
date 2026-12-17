@@ -5,7 +5,8 @@
 ## 追溯与文档完备性
 
 - **常规 PR**：正文须按 `.github/pull_request_template.md` 注明 `Closes #<票>`（或维护者直派说明）及对应 OpenSpec 变更单路径（`openspec/changes/<name>/` 或归档路径）；缺需求来源列为「必须改」。
-- **文档与文案同步（必检）**：凡改动可见行为、概念术语、部署参数或架构接线，同一交付内必须经 OpenSpec 增量规格同步 `openspec/specs/`，并更新 `docs/specs/platform.md` 修订记录、`GLOSSARY.md`、`docs/architecture.md`、`docs/agents/customization.md`、`docs/deployment.md`、`docs/user-manual.md`、`docs/admin-manual.md`、`docs/scenario-onboarding.md` 及界面提示文案，残留过期说法一律列为「必须改」。
+- **文档与文案同步（必检）**：凡改动可见行为、概念术语、部署参数或架构接线，同一交付内必须经 OpenSpec 增量规格同步 `openspec/specs/`，并更新 `docs/specs/platform.md` 修订记录、`GLOSSARY.md`、`docs/architecture.md`、`docs/agents/customization.md`、`docs/deployment.md`（同步重编 `docs/渝电小信-部署升级与跨节点运维手册.docx`）、`docs/user-manual.md`、`docs/admin-manual.md`、`docs/scenario-onboarding.md` 及界面提示文案，残留过期说法一律列为「必须改」。
+- **发版部署手册入库与现场实况主动同步（必检）**：严禁把最新多机升级步骤、端口避坑、角色包操作或 `/ops` 升级后必配动作只留在本地临时文档而不推上仓库——每次发版前必须先核对现场实况台账并将全部最新可复用的部署与升级规程同步进 `docs/deployment.md` 与 `.docx` 随 Release 一起发布；同时在每次发版交付后及后续会话中，如发现用户已完成现场部署但未回传最新运行版本、端口、已接服务或踩坑实况，须**主动提醒用户同步部署情况**并立即更新台账与仓内手册（公共仓严禁写入明文密钥/口令）。
 
 ## 审查与验证方式（开发完自动三步收尾硬门禁）
 
