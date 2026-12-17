@@ -1751,7 +1751,7 @@ export async function renderExternal(view, toolsEl, opts = {}) {
     const svcMapLocal = new Map(mountableList.map((s) => [s.id, s]));
     const slotOrder = [
       { id: 'speech_asr', label: '对话语音输入（ASR）', caller: '对话框右下角麦克风', allowModel: false, defaultPath: '/v1/audio/transcriptions' },
-      { id: 'speech_diarize', label: '会议说话人分离（Diarize）', caller: '「记录会议」与会议纪要', allowModel: false, defaultPath: '/v1/audio/transcriptions' },
+      { id: 'speech_diarize', label: '会议说话人分离（Diarize）', caller: '「会议纪要」工作台与 dsh-open diarize', allowModel: false, defaultPath: '/v1/audio/transcriptions' },
       { id: 'speech_tts', label: '语音合成播报（TTS）', caller: '语音输出 / dsh-open tts', allowModel: false, defaultPath: '/v1/audio/speech' },
       { id: 'vision_ocr', label: '视觉与票据 OCR', caller: '票据识别 / 场景 OCR', allowModel: true, defaultPath: '/v1/ocr' },
       { id: 'image_gen', label: '文生图（Text-to-Image）', caller: '文生图 / dsh-open image', allowModel: true, defaultPath: '/v1/images/generations' },

@@ -1457,7 +1457,7 @@ class LibraryStore:
         include_kb: bool = True,
         top_k: int = 10,
     ) -> dict:
-        """双路精排检索：本地个人/共享词法召回 + 多令牌公司/个人专属知识空间（默认自动检索全部可见知识空间）。"""
+        """双路精排检索：本地个人/共享词法召回 + 多令牌公司/专属 Token 知识空间（默认自动检索全部可见知识空间）。"""
         self.ensure()
         q = str(query or "").strip()
         if not q:
@@ -1884,7 +1884,7 @@ LIBRARY_MCP_TOOLS = [
                 "public_space_ids": {
                     "type": "array",
                     "items": {"type": "string"},
-                    "description": "可选限定检索的公司公共或个人专属知识空间 ID 列表（不传则自动检索全部有权访问的知识空间）",
+                    "description": "可选限定检索的公司公共或专属 Token 知识空间 ID 列表（不传则自动检索全部有权访问的知识空间）",
                 },
                 "include_kb": {"type": "boolean", "description": "是否同时检索公司与专属知识底座（默认 true）"},
                 "top_k": {"type": "integer", "description": "返回最大命中条数（默认 10）"},

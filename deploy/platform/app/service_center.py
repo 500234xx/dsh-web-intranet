@@ -559,7 +559,7 @@ def build_open_gateway_openapi_spec(
     @ref_router.post(
         "/api/open/v1/doc/word/clean",
         tags=[_tag_for_service("doc", "doc")],
-        summary="Word 国标 GB/T 9704 格式规范清洗与多份材料合册成稿",
+        summary="Word 标准公文模板格式规范清洗与多份材料合册成稿",
     )
     async def _doc_word_clean():
         return None
@@ -612,7 +612,7 @@ def build_open_gateway_openapi_spec(
     @ref_router.get(
         "/api/open/v1/kb/spaces",
         tags=[_tag_for_service("kb", "doc")],
-        summary="查询当前可见的公司公共知识空间与员工个人专属知识空间",
+        summary="查询当前可见的公司公共知识空间与专属 Token 知识空间",
     )
     async def _doc_kb_spaces(
         refresh: bool = Query(default=False, description="是否强制刷新在线空间列表"),

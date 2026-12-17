@@ -847,7 +847,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
             <Icon name="recordCircle" size={16} style={{ color: 'var(--q-brand)' }} />
             <span style={{ fontSize: 15, fontWeight: 600 }}>会议纪要</span>
             <HelpTip title="会议纪要工作台说明">
-              所有会议录音、转写实录、国标 Word 纪要与 Excel 待办台账统一归档于个人资料库「会议纪要/」目录；删除会议自动进入 7 天回收站。
+              所有会议录音、转写实录、标准 Word 纪要与 Excel 待办台账统一归档于个人资料库「会议纪要/」目录；删除会议自动进入 7 天回收站。
             </HelpTip>
           </div>
           <Button
@@ -1245,7 +1245,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
             <EmptyState
               icon="waveform"
               title="等待开始录音或上传会议音频"
-              description="支持实时麦克风分片防丢录音或上传 .mp3 / .m4a / .wav / .webm 音频；也可直接在下方粘贴速记文稿后由右侧一键提炼国标纪要与待办台账。"
+              description="支持实时麦克风分片防丢录音或上传 .mp3 / .m4a / .wav / .webm 音频；也可直接在下方粘贴速记文稿后由右侧一键提炼标准会议纪要与待办台账。"
               action={
                 !inspectReadOnly ? (
                   <Button

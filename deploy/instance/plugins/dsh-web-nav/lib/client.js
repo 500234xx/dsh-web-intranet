@@ -2237,7 +2237,7 @@ function CommandPalette({ slots, layout, shortcuts }) {
         group: "快捷动作",
         icon: "layers",
         title: "打开文档批处理（Word / PDF / OFD / 压缩包离线工具）",
-        subtitle: "国标 Word 版式清洗与合册、PDF/OFD 加水印拆并抽表 OCR 及压缩包在线解压",
+        subtitle: "标准公文 Word 版式清洗与合册、PDF/OFD 加水印拆并抽表 OCR 及压缩包在线解压",
         keywords: "文档批处理 批量处理 word pdf ofd 水印 合册 拆分 解压 压缩包",
         run: () => {
           window.dispatchEvent(new CustomEvent("dsh:open-doc-toolbox", { detail: {} }));

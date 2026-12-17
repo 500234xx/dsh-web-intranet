@@ -1386,3 +1386,83 @@ def test_env_seed_node_protocol_probe_draft_probe_and_put_without_endpoint_url(m
         assert "instances[0]?.url || ''" in ext_js
     finally:
         clear_node_rejected_fields()
+
+
+def test_no_gbt9704_in_visible_ui_copy_and_db_preset_standard_migration(tmp_path: Path):
+    """验证用户可见文案（preset-standard、DocToolboxModal、内置工具/服务说明）已清零 GB/T 9704 暴露，
+    保留内部 wire ID（word_gbt9704/gbt9704_clean），且 seed_builtins() 幂等迁移已落库（含管理员编辑过）的旧文案。
+    """
+    from sqlalchemy import create_engine, text
+
+    from app.builtin_capabilities import BUILTIN_DIGITAL_EMPLOYEES
+    from app.catalog import CatalogStore
+
+    preset_std = next(x for x in BUILTIN_DIGITAL_EMPLOYEES if x["item"] == "preset-standard")
+    assert "GB/T 9704" not in preset_std["description"]
+    assert "GB/T 9704" not in preset_std["spec"]["welcomePrompt"]
+    assert all("GB/T 9704" not in sp for sp in preset_std["spec"]["starterPrompts"])
+    assert "并生成标准公文排版 Word" in preset_std["spec"]["starterPrompts"][0]
+
+    for rel in (
+        "deploy/instance/plugins/dsh-web-market/presets.mjs",
+        "deploy/instance/plugins/dsh-web-market/src/defaults.js",
+        "deploy/instance/plugins/dsh-web-library/src/toolbox/DocToolboxModal.jsx",
+        "deploy/platform/app/open_gateway.py",
+        "deploy/platform/app/service_center.py",
+        "deploy/platform/app/kb_bridge.py",
+    ):
+        txt = (REPO_ROOT / rel).read_text("utf-8")
+        assert "GB/T 9704" not in txt, rel
+
+    # 确认内部接口标识仍完整保留
+    doc_modal = (REPO_ROOT / "deploy/instance/plugins/dsh-web-library/src/toolbox/DocToolboxModal.jsx").read_text("utf-8")
+    assert "id: 'word_gbt9704'" in doc_modal
+    assert "title: '标准公文版式清洗'" in doc_modal
+
+    # 确认全盘巡检清理的旧文案不再回流
+    assert "公文写作与国标排版" not in (REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/defaults.js").read_text("utf-8")
+    assert "国标 Word 版式清洗" not in (REPO_ROOT / "deploy/instance/plugins/dsh-web-nav/src/CommandPalette.jsx").read_text("utf-8")
+    assert "国标纪要" not in (REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/meetings/MeetingWorkbenchPage.jsx").read_text("utf-8")
+    assert "DSH 扩展开发助手" not in (REPO_ROOT / "deploy/instance/plugins/dsh-web-market/presets.mjs").read_text("utf-8")
+    assert "「记录会议」" not in (REPO_ROOT / "deploy/platform/app/ops_ui/panels/external.js").read_text("utf-8")
+    assert "1. 服务与模型资源库" not in (REPO_ROOT / "deploy/platform/app/ops_ui/panels/models.js").read_text("utf-8")
+    assert "个人专属 Token 知识空间" not in (REPO_ROOT / "deploy/platform/app/open_gateway.py").read_text("utf-8")
+    assert "个人专属知识空间" not in (REPO_ROOT / "deploy/platform/app/service_center.py").read_text("utf-8")
+    assert "个人专属知识空间" not in (REPO_ROOT / "deploy/platform/app/library.py").read_text("utf-8")
+
+    # 验证 CatalogStore.seed_builtins() 对已有（含管理员修改过、created_by='admin'）的 preset-standard 行执行幂等文案迁移
+    eng = create_engine(f"sqlite:///{(tmp_path / 'gbt_mig.db').as_posix()}")
+    store = CatalogStore(eng)
+    store.seed_builtins()
+
+    legacy_spec = {
+        **preset_std["spec"],
+        "welcomePrompt": "您好，我是办公助手，已默认装配公文写作与国标排版。",
+        "starterPrompts": [
+            "帮我起草一份工作推进情况汇报材料，并生成 GB/T 9704 标准排版 Word",
+            "管理员自定义保留提问示例",
+        ],
+    }
+    with eng.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE catalog_items"
+                " SET description = :d, spec = :s, created_by = 'admin'"
+                " WHERE item = 'preset-standard'"
+            ),
+            {
+                "d": "公文起草与 GB/T 9704 国标排版（管理员自定义尾巴）",
+                "s": json.dumps(legacy_spec, ensure_ascii=False),
+            },
+        )
+
+    store.seed_builtins()
+    migrated = store.get_item("preset-standard")
+    assert migrated is not None
+    assert "GB/T 9704" not in migrated["description"]
+    assert "标准公文排版（管理员自定义尾巴）" in migrated["description"]
+    assert "公文写作与标准公文排版" in migrated["spec"]["welcomePrompt"]
+    assert migrated["spec"]["starterPrompts"] == [
+        "帮我起草一份工作推进情况汇报材料，并生成标准公文排版 Word",
+        "管理员自定义保留提问示例",
+    ]

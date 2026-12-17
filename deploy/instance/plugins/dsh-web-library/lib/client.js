@@ -5364,7 +5364,7 @@ var TOOL_CATALOG = [
   {
     id: "word_gbt9704",
     tab: "word",
-    title: "公文版式规范清洗（GB/T 9704）",
+    title: "标准公文版式清洗",
     desc: "自动套用单位公文模板（A4、方正小标宋/黑/楷/仿宋_GBK、29 磅固定行距、表头灰底加粗与奇偶页码），折叠多余空行。",
     exts: [".docx", ".doc", ".md", ".txt"],
     multi: true

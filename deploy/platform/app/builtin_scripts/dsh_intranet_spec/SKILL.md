@@ -12,7 +12,7 @@ description: "「渝电小信」内网多用户平台定制与扩展开发规范
 1. **技能（Skill）**：统一交付标准 `SKILL.md`（单文件 `.md`）或含 `SKILL.md + scripts/ + references/ + templates/` 的 `.zip` 包；**严禁**将纯技能伪装成 `dsh.kind: "skill"` 的假 npm `.tgz`。
 2. **功能插件与业务应用（`.tgz`）**：
    - 100% 遵循原生 DSH Bundle 标准：`package/package.json` 中声明 `"dsh": { "kind": "plugin", "bundle": { "patch": "./cordis.patch.yml" }, "client": { "entry": "./lib/client.js", "inject": [...] } }`；
-   - 业务应用额外标记 `"appKind": "business-app"`，挂在工作台左侧一级主导航；若包含独立后端容器服务，置于 `package/service/Dockerfile`（暴露 `GET /healthz`，平台自动在 `32200~32299` 端口池拉起容器并注入独立 PostgreSQL 连接串 `DSH_APP_DB_URL`）；
+   - 业务应用额外标记 `"appKind": "business-app"`，挂在工作台左侧「工具箱 ›」浮层（支持星标钉选至左侧栏）；若包含独立后端容器服务，置于 `package/service/Dockerfile`（暴露 `GET /healthz`，平台自动在 `32200~32299` 端口池拉起容器并注入独立 PostgreSQL 连接串 `DSH_APP_DB_URL`）；
    - **随包原生数字员工**：直接在 `dsh.bundle.patch`（支持单路径或路径数组，如 `["./cordis.patch.yml", "./presets/audit-desktop/cordis.patch.yml"]`）中以原生 `@deepseek-ai/dsh-agent-preset` 声明，平台导入 `.tgz` 时自动静态提取合入【数字员工】表统一配置组织可见性与引导词，运行时 100% 保留专属工具树（**严禁使用已废止的 `dsh.digitalEmployee` 私有字段**）。
 
 ## 2. JupyterHub 子路径与纯离线依赖闭包

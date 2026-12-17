@@ -4013,9 +4013,9 @@ var DEFAULT_PRESETS = [
     avatar: "办",
     avatarChar: "办",
     roleTitle: "日常办公、资料检索、公文排版、PPT、表格分析与内网邮箱",
-    description: "面向日常综合办公的全能默认主助手：一站承接知识库检索、公文写作与国标排版、PPT 制作美化、Excel 批处理与在线编辑、PDF 表格拆并、高清统计图、国网内网邮箱及多模态识图生图。",
+    description: "面向日常综合办公的全能默认主助手：一站承接知识库检索、公文写作与标准公文排版、PPT 制作美化、Excel 批处理与在线编辑、PDF 表格拆并、高清统计图、国网内网邮箱及多模态识图生图。",
     starterPrompts: [
-      "帮我起草一份工作推进情况汇报材料，并生成 GB/T 9704 标准排版 Word",
+      "帮我起草一份工作推进情况汇报材料，并生成标准公文排版 Word",
       "根据资料库里的总结材料，生成一套结构清晰、可编辑的 16:9 汇报 PPT",
       "帮我合并汇总多份部门 Excel 台账并按部门做分组统计，输出带样式总表",
       "帮我检索资料库和公司公共知识库里关于迎峰度夏的相关要求"
@@ -10458,7 +10458,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                     /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "inline-flex", alignItems: "center", gap: 6 }, children: [
                       /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Icon, { name: "recordCircle", size: 16, style: { color: "var(--q-brand)" } }),
                       /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { style: { fontSize: 15, fontWeight: 600 }, children: "会议纪要" }),
-                      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(HelpTip, { title: "会议纪要工作台说明", children: "所有会议录音、转写实录、国标 Word 纪要与 Excel 待办台账统一归档于个人资料库「会议纪要/」目录；删除会议自动进入 7 天回收站。" })
+                      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(HelpTip, { title: "会议纪要工作台说明", children: "所有会议录音、转写实录、标准 Word 纪要与 Excel 待办台账统一归档于个人资料库「会议纪要/」目录；删除会议自动进入 7 天回收站。" })
                     ] }),
                     /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                       Button,
@@ -10846,7 +10846,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                   {
                     icon: "waveform",
                     title: "等待开始录音或上传会议音频",
-                    description: "支持实时麦克风分片防丢录音或上传 .mp3 / .m4a / .wav / .webm 音频；也可直接在下方粘贴速记文稿后由右侧一键提炼国标纪要与待办台账。",
+                    description: "支持实时麦克风分片防丢录音或上传 .mp3 / .m4a / .wav / .webm 音频；也可直接在下方粘贴速记文稿后由右侧一键提炼标准会议纪要与待办台账。",
                     action: !inspectReadOnly ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                       Button,
                       {

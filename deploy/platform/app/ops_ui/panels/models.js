@@ -343,7 +343,7 @@ export async function renderModels(view, toolsEl, opts = {}) {
           </div>
 
           <div class="q-field">
-            <span class="q-field__label">绑定资源库算力节点与权重 ${helpTip('勾选纳入该档位的模型节点（来源于「1. 服务与模型资源库」），可单独设定 1-100 的分流权重。')}</span>
+            <span class="q-field__label">绑定资源库算力节点与权重 ${helpTip('勾选纳入该档位的模型节点（来源于「服务与模型」），可单独设定 1-100 的分流权重。')}</span>
             <div class="ops-struct-table-wrap">
               <table class="q-table q-table--compact ops-struct-table">
                 <thead>

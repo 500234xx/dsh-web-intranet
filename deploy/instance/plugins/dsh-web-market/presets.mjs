@@ -88,7 +88,7 @@ export const DEFAULT_STANDARD_MCPS = [
 ]
 
 export const DEFAULT_STANDARD_STARTERS = [
-  '帮我起草一份工作推进情况汇报材料，并生成 GB/T 9704 标准排版 Word',
+  '帮我起草一份工作推进情况汇报材料，并生成标准公文排版 Word',
   '根据资料库里的总结材料，生成一套结构清晰、可编辑的 16:9 汇报 PPT',
   '帮我合并汇总多份部门 Excel 台账并按部门做分组统计，输出带样式总表',
   '帮我检索资料库和公司公共知识库里关于迎峰度夏的相关要求',
@@ -131,10 +131,10 @@ function buildStandardMeta(overrides = {}) {
     String(overrides?.roleTitle || '').trim() || '日常办公、资料检索、公文排版、PPT、表格分析与内网邮箱'
   const description =
     String(overrides?.description || '').trim() ||
-    '面向日常综合办公的全能默认主助手：一站承接知识库与资料检索、公文起草与 GB/T 9704 国标排版、去 AI 味质检与多稿合册、PPT 策划美化、Excel 批量合并/拆分/分析与对账、PDF 表格提取拆并、300 DPI 中文统计图、国网内网邮箱收发归档及多模态识图生图。'
+    '面向日常综合办公的全能默认主助手：一站承接知识库与资料检索、公文起草与标准公文排版、去 AI 味质检与多稿合册、PPT 策划美化、Excel 批量合并/拆分/分析与对账、PDF 表格提取拆并、300 DPI 中文统计图、国网内网邮箱收发归档及多模态识图生图。'
   const welcomePrompt =
     String(overrides?.welcomePrompt || overrides?.description || '').trim() ||
-    '您好，我是办公助手，已默认装配知识库检索、公文写作与 GB/T 9704 国标排版、PPT 制作、Excel 批处理与在线编辑、PDF 拆并、高清统计图、国网内网邮箱及多模态识图生图能力，直接交代任务即可开始。'
+    '您好，我是办公助手，已默认装配知识库检索、公文写作与标准公文排版、PPT 制作、Excel 批处理与在线编辑、PDF 拆并、高清统计图、国网内网邮箱及多模态识图生图能力，直接交代任务即可开始。'
   const customPrompt =
     typeof overrides?.systemPrompt === 'string' && overrides.systemPrompt.trim()
       ? overrides.systemPrompt.trim()
@@ -610,7 +610,7 @@ export class PresetHotManager {
       }
     }
 
-    // 2b. 对保留的上游原生 preset-cordis（DSH 扩展开发助手）收敛 tool-web 与纯比例 compaction-basic（通过重注册刷新已挂载 generation，保留原生 dsh-doc 与 tool-cordis）
+    // 2b. 对保留的上游原生 preset-cordis（扩展开发助手）收敛 tool-web 与纯比例 compaction-basic（通过重注册刷新已挂载 generation，保留原生 dsh-doc 与 tool-cordis）
     const cordisRec = registry.definitions?.get?.('cordis')
     if (cordisRec && Array.isArray(cordisRec.config?.plugins) && !this._cordisSanitized) {
       const scrubCordisWeb = (rows) =>
@@ -630,7 +630,7 @@ export class PresetHotManager {
       const nextCordisDef = {
         ...(cordisRec.config || {}),
         id: 'cordis',
-        name: 'DSH 扩展开发助手',
+        name: '扩展开发助手',
         plugins: scrubCordisWeb(cordisRec.config.plugins),
       }
       const cordisRegCtx = cordisRec.context?.baseUrl
@@ -644,7 +644,7 @@ export class PresetHotManager {
         await cordisTargetRegistry.register(nextCordisDef)
       } catch {
         cordisRec.config.plugins = nextCordisDef.plugins
-        cordisRec.config.name = 'DSH 扩展开发助手'
+        cordisRec.config.name = '扩展开发助手'
         if (registry.definitions && typeof registry.definitions.set === 'function' && !registry.definitions.has('cordis')) {
           registry.definitions.set('cordis', cordisRec)
         }

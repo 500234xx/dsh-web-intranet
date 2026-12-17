@@ -15,9 +15,9 @@ export const DEFAULT_PRESETS = [
     avatarChar: '办',
     roleTitle: '日常办公、资料检索、公文排版、PPT、表格分析与内网邮箱',
     description:
-      '面向日常综合办公的全能默认主助手：一站承接知识库检索、公文写作与国标排版、PPT 制作美化、Excel 批处理与在线编辑、PDF 表格拆并、高清统计图、国网内网邮箱及多模态识图生图。',
+      '面向日常综合办公的全能默认主助手：一站承接知识库检索、公文写作与标准公文排版、PPT 制作美化、Excel 批处理与在线编辑、PDF 表格拆并、高清统计图、国网内网邮箱及多模态识图生图。',
     starterPrompts: [
-      '帮我起草一份工作推进情况汇报材料，并生成 GB/T 9704 标准排版 Word',
+      '帮我起草一份工作推进情况汇报材料，并生成标准公文排版 Word',
       '根据资料库里的总结材料，生成一套结构清晰、可编辑的 16:9 汇报 PPT',
       '帮我合并汇总多份部门 Excel 台账并按部门做分组统计，输出带样式总表',
       '帮我检索资料库和公司公共知识库里关于迎峰度夏的相关要求',
@@ -235,7 +235,7 @@ export function resolvePresetToolBadges(
     ? presetMeta.mcps
     : (fallback && fallback.mcps) || [];
 
-  // 1. 优先呈现该角色主打的已启用工作台插件工具（如 PPT 演示工作台、思维导图、国标纠错留痕、待办清单等）
+  // 1. 优先呈现该角色主打的已启用工作台插件工具（如 PPT 演示工作台、思维导图、公文排版质检、待办清单等）
   const activePluginSet =
     Array.isArray(workbenchPluginIds) && workbenchPluginIds.length > 0
       ? new Set(workbenchPluginIds)

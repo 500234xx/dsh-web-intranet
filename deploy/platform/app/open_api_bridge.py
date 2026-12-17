@@ -47,7 +47,7 @@ CAPABILITY_SLOT_SPECS: tuple[dict[str, Any], ...] = (
     {
         "slot_id": "speech_diarize",
         "title": "会议录音与纪要（说话人分离 Diarize）",
-        "description": "驱动工作台「记录会议」与会议纪要技能的长音频分人转写（/api/open/v1/speech/diarize）；可绑定独立声纹分离服务或共用 voice-desk。",
+        "description": "驱动「会议纪要」工作台与 dsh-open diarize 的长音频分人转写（/api/open/v1/speech/diarize）；可绑定独立声纹分离服务或共用 voice-desk。",
         "supports_model_tier": False,
         "supports_model_node": False,
         "default_target_type": "service",

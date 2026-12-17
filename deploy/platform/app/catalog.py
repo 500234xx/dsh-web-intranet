@@ -805,6 +805,32 @@ class CatalogStore:
                         {"v": new_vid, "m": new_man, "s": new_shots_json, "at": now, "it": s_item},
                     )
 
+            # 幂等文案迁移：清理已落库（含管理员自定义编辑过）的 preset-standard 遗留 GB/T 9704 展示文案，保留其余自定义项
+            std_row = conn.execute(
+                text("SELECT description, spec FROM catalog_items WHERE item = 'preset-standard'")
+            ).fetchone()
+            if std_row is not None:
+                std_desc = str(std_row[0] or "")
+                std_spec = str(std_row[1] or "")
+                new_desc = (
+                    std_desc.replace("GB/T 9704 国标排版", "标准公文排版")
+                    .replace("公文写作与国标排版", "公文写作与标准公文排版")
+                    .replace("并生成 GB/T 9704 标准排版 Word", "并生成标准公文排版 Word")
+                )
+                new_spec = (
+                    std_spec.replace("GB/T 9704 国标排版", "标准公文排版")
+                    .replace("公文写作与国标排版", "公文写作与标准公文排版")
+                    .replace("并生成 GB/T 9704 标准排版 Word", "并生成标准公文排版 Word")
+                )
+                if new_desc != std_desc or new_spec != std_spec:
+                    conn.execute(
+                        text(
+                            "UPDATE catalog_items SET description = :d, spec = :s, updated_at = :at"
+                            " WHERE item = 'preset-standard'"
+                        ),
+                        {"d": new_desc, "s": new_spec, "at": now},
+                    )
+
             for b in BUILTIN_DIGITAL_EMPLOYEES:
                 if b["item"] in deleted_builtins:
                     continue

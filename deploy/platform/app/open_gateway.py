@@ -1284,7 +1284,7 @@ DOC_MCP_TOOLS: list[dict] = [
     },
     {
         "name": "doc_word_clean",
-        "description": "按国标 GB/T 9704 规范清洗 Word 公文版式与字号行距（gbt9704_clean），或将多份 Word/Markdown 合册并生成目录（merge_docx）",
+        "description": "按单位公文标准版式规范清洗 Word 公文版式与字号行距（gbt9704_clean），或将多份 Word/Markdown 合册并生成目录（merge_docx）",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1334,7 +1334,7 @@ LLM_MCP_TOOLS: list[dict] = [
 KB_MCP_TOOLS: list[dict] = [
     {
         "name": "kb_list_spaces",
-        "description": "查询当前调用方有权访问的公司公共知识空间与个人专属 Token 知识空间清单",
+        "description": "查询当前调用方有权访问的公司公共知识空间与专属 Token 知识空间清单",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1344,7 +1344,7 @@ KB_MCP_TOOLS: list[dict] = [
     },
     {
         "name": "kb_search",
-        "description": "跨公司公共知识空间与个人专属 Token 知识空间执行按令牌自动分组并发检索与 ReRank 精排",
+        "description": "跨公司公共知识空间与专属 Token 知识空间执行按令牌自动分组并发检索与 ReRank 精排",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1696,7 +1696,7 @@ class OpenCapabilityRegistry:
             "title": "公司与专属多令牌知识服务底座网关",
             "category_id": "doc",
             "category": "公共文档与个人资料库",
-            "description": "基于平台公共多 Token 池与员工个人专属多 Token 池（支持外部应用透传 X-KB-Token），统一提供知识空间发现与分组并发 ReRank 检索接口。",
+            "description": "基于平台公共多 Token 池与员工专属多 Token 池（支持外部应用透传 X-KB-Token），统一提供知识空间发现与分组并发 ReRank 检索接口。",
             "mode": "native",
             "rest_examples": [
                 "/api/open/v1/kb/spaces",
