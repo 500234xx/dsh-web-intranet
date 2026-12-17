@@ -155,7 +155,7 @@ def read_credentials(
     if d and d.get("user") and d.get("pass"):
         return str(d["user"]).strip(), str(d["pass"])
     raise NeedCredentials(
-        "当前尚未登录内网统一认证（ISC / 邮箱）。请点击输入框下方的「内网账号」按钮输入账号密码（推荐，不经过对话），或直接提供 ISC 域账号与密码完成首次登录。"
+        "当前尚未登录内网统一认证（ISC / 邮箱）。请点击输入框下方的「内网邮箱」按钮在安全弹窗中输入账号密码（密码不经过对话记录）。"
     )
 
 
@@ -192,7 +192,7 @@ def prompt_credentials(default_user: str = "") -> tuple[str, str]:
     """仅在真实交互终端下提示输入；容器非 TTY / Windows NUL / EOF 环境立即抛出 NeedCredentials 防止阻塞。"""
     if not sys.stdin or not sys.stdin.isatty() or os.environ.get("SGCC_NON_INTERACTIVE") == "1":
         raise NeedCredentials(
-            "当前为非交互会话且未登录内网统一认证。请点击输入框下方「内网账号」按钮登录（推荐），或提供 ISC 域账号与密码。"
+            "当前为非交互会话且未登录内网统一认证。请点击输入框下方「内网邮箱」按钮在安全弹窗中完成登录（密码不经过对话记录）。"
         )
     try:
         u = (
@@ -205,7 +205,7 @@ def prompt_credentials(default_user: str = "") -> tuple[str, str]:
         p = getpass("  ISC 密码(输入不回显): ")
     except (EOFError, KeyboardInterrupt, OSError) as exc:
         raise NeedCredentials(
-            "当前尚未登录内网统一认证（ISC / 邮箱）。请点击输入框下方的「内网账号」按钮输入账号密码（推荐，不经过对话），或直接提供 ISC 域账号与密码完成首次登录。"
+            "当前尚未登录内网统一认证（ISC / 邮箱）。请点击输入框下方的「内网邮箱」按钮在安全弹窗中输入账号密码（密码不经过对话记录）。"
         ) from exc
     if not p:
         raise NeedCredentials("用户未输入密码")

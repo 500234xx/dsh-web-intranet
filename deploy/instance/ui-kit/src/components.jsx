@@ -997,6 +997,8 @@ export function Modal({
       if (allModals.length > 1 && modalRef.current && allModals[allModals.length - 1] !== modalRef.current) {
         return;
       }
+      e.preventDefault();
+      e.stopPropagation();
       onClose();
     };
     document.addEventListener('keydown', onKey);
@@ -1011,7 +1013,7 @@ export function Modal({
       <div className="q-modal-wrap" onClick={() => (dismissible && onClose ? onClose() : undefined)}>
         <div
           ref={modalRef}
-          className={`q-modal ${size === 'm' ? 'q-modal--m' : size === 'l' ? 'q-modal--l' : ''}`.trim()}
+          className={`q-modal ${size === 'm' ? 'q-modal--m' : size === 'l' ? 'q-modal--l' : size === 'xl' ? 'q-modal--xl' : size === 'viewer' ? 'q-modal--viewer' : ''}`.trim()}
           role="dialog"
           aria-modal="true"
           data-testid={testId}

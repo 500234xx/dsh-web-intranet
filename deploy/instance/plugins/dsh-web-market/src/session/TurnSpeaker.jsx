@@ -72,7 +72,7 @@ function isMemoryBackgroundMessage(event) {
 // 1. 在 turn/start 即刻创建节点上下文；
 // 2. 通过轻量状态辅助节点捕获本轮首条用户消息锚点（openingSeq），使 dsh-turn-speaker 严格位于用户提问气泡正下方、
 //    且排在该轮 turn-process（「用时 X 秒」折叠条）与 assistant-step 正文之前，流式输出期间保持稳定引用零重排；
-// 3. 识别 meow-memory 后台记忆反思/梦境轮次并静默跳过，避免「通用助手」抬头串入反思折叠卡片。
+// 3. 识别 meow-memory 后台记忆反思/梦境轮次并静默跳过，避免「办公助手」抬头串入反思折叠卡片。
 export function registerTurnSpeakerConversationNodes(scope) {
   const uiConv = scope && scope.uiConversation;
   if (!uiConv || !uiConv.events || typeof uiConv.events.register !== 'function') return;

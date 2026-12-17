@@ -22,7 +22,7 @@ def build_user_manual_docx() -> Path:
         out_docx=OUT_DOCX,
         banner_text="STATE GRID QINGHENG  ·  EMPLOYEE GENERAL OFFICE WORKBENCH GUIDE",
         title_text="「渝电小信」普通员工办公使用手册",
-        subtitle_text="通用助手与双档对话 · 资料库与公司知识库 · Univer 在线直编与多人协同 · 演示文稿 / 会议纪要 / 受控网页",
+        subtitle_text="办公助手与双档对话 · 资料库与公司知识库 · Univer 在线直编与多人协同 · 演示文稿 / 会议纪要 / 受控网页",
         header_text="「渝电小信」人工智能平台底座 · 普通员工通用办公使用手册",
         footer_text="全体内网员工通用办公操作指南  |  与 docs/user-manual.md 单一事实同源",
         log_tag="user-manual",

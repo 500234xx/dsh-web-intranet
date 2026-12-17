@@ -1,10 +1,11 @@
 """统一服务与模型资源编排器（资源池 -> 动态逻辑模型档位 CRUD/排序 -> 可选 System-One 前置路由 -> 全局韧性与影响面分析）。
 
 设计原则：
-1. 出厂默认提供 dsh-fast（极速，reasoning_effort=none）与 dsh-default（思考，reasoning_effort=high）两个种子模板，
+1. 出厂默认提供 dsh-fast（极速，reasoning_effort=none）与 dsh-default（思考，reasoning_effort=medium）两个种子模板，
    不单独预设多模态视觉模型池（对话档位原生声明 text + image 输入）；管理员可在 /ops 自由增删改排任意逻辑档位；
-2. 思考强度统一采用业界通用标准参数 reasoning_effort（"" 跟随模型默认 / none / minimal / low / medium / high / xhigh），
-   清退自造方言映射；厂商特定扩充参数统一走结构化 extra_body；
+2. 思考控制完全走协议层机制（严禁 Prompt 提示词 hack）：档位配置业界标准 reasoning_effort + 可选 thinking_budget，
+   模型节点按需声明 thinking_protocol（auto / openai_effort / qwen_chat_template / qwen_enable_thinking / ark_thinking / none），
+   网关对上游 400/422 执行逐字段有序降级与节点能力缓存；厂商特定扩充参数统一走结构化 extra_body；
 3. 统一处理多协议前缀（openai / anthropic / deepseek / dashscope / volcengine / ollama_chat）、
    四种显式鉴权模式（bearer / custom_headers / query / none，无 api_key 时绝不注入伪造 Bearer 头）与多节点端点权重；
 4. System-One 前置路由支持独立启停、绑定资源库任一模型节点或外部决策服务、在线单句试路由；
@@ -14,9 +15,11 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
 import json
 import os
 import re
+import threading
 import time
 import urllib.parse
 from typing import Any
@@ -43,6 +46,25 @@ ROUTING_STRATEGIES = (
     "priority-failover",
 )
 REASONING_EFFORTS = ("", "none", "minimal", "low", "medium", "high", "xhigh")
+THINKING_PROTOCOLS = (
+    "auto",
+    "openai_effort",
+    "qwen_chat_template",
+    "qwen_enable_thinking",
+    "ark_thinking",
+    "none",
+)
+THINKING_CONTROL_KEYS = (
+    "reasoning_effort",
+    "chat_template_kwargs",
+    "enable_thinking",
+    "thinking",
+    "thinking_budget",
+)
+PROTOCOL_THINKING_INTENTS = ("off", "low", "medium", "high")
+_FORBIDDEN_PROFILE_PATCH_KEYS = frozenset({"model", "messages", "stream", "tools"})
+_REASONING_RESPONSE_FIELDS = frozenset({"reasoning", "reasoning_content", "think_tag", "thinking", "none"})
+_VALID_EFFORT_ENUMS = frozenset({"none", "minimal", "low", "medium", "high", "xhigh", "max"})
 LLM_PROTOCOLS = ("openai", "anthropic", "deepseek", "dashscope", "volcengine", "ollama_chat")
 AUTH_MODES = ("bearer", "custom_headers", "query", "none")
 NO_BEARER_SENTINEL = "__dsh_no_bearer__"
@@ -62,6 +84,329 @@ DEFAULT_GATEWAY_RESILIENCE: dict[str, int] = {
 def normalize_protocol(raw_proto: Any) -> str:
     clean = str(raw_proto or "openai").strip().lower()
     return clean if clean in LLM_PROTOCOLS else "openai"
+
+
+def normalize_thinking_protocol(raw_val: Any) -> str:
+    """规整物理模型节点的思考控制协议方言（默认 auto，支持按节点显式锁定上游推理引擎协议）。"""
+    clean = str(raw_val or "auto").strip().lower()
+    return clean if clean in THINKING_PROTOCOLS else "auto"
+
+
+def normalize_thinking_budget(raw_val: Any) -> int:
+    """规整逻辑档位或节点的可选协议级思考 Token 预算（0 表示不限，非零规整到 128~65536）。"""
+    if raw_val in (None, "", False):
+        return 0
+    try:
+        n = int(raw_val)
+    except (TypeError, ValueError):
+        return 0
+    if n <= 0:
+        return 0
+    return max(128, min(65536, n))
+
+
+_NODE_REJECTED_LOCK = threading.Lock()
+_NODE_REJECTED_FIELDS_CACHE: dict[str, set[str]] = {}
+_MAX_NODE_REJECTED_CACHE = 512
+
+
+def get_node_rejected_fields(cache_key: str) -> frozenset[str]:
+    k = str(cache_key or "").strip()
+    if not k:
+        return frozenset()
+    with _NODE_REJECTED_LOCK:
+        return frozenset(_NODE_REJECTED_FIELDS_CACHE.get(k, ()))
+
+
+def record_node_rejected_fields(cache_key: str, fields: set[str] | frozenset[str]) -> None:
+    k = str(cache_key or "").strip()
+    clean = {str(f).strip() for f in (fields or ()) if str(f).strip()}
+    if not k or not clean:
+        return
+    with _NODE_REJECTED_LOCK:
+        if k not in _NODE_REJECTED_FIELDS_CACHE and len(_NODE_REJECTED_FIELDS_CACHE) >= _MAX_NODE_REJECTED_CACHE:
+            _NODE_REJECTED_FIELDS_CACHE.pop(next(iter(_NODE_REJECTED_FIELDS_CACHE)), None)
+        _NODE_REJECTED_FIELDS_CACHE.setdefault(k, set()).update(clean)
+
+
+def clear_node_rejected_fields(cache_key: str | None = None) -> None:
+    with _NODE_REJECTED_LOCK:
+        if cache_key:
+            _NODE_REJECTED_FIELDS_CACHE.pop(str(cache_key).strip(), None)
+        else:
+            _NODE_REJECTED_FIELDS_CACHE.clear()
+    if not cache_key:
+        clear_node_fingerprint_drift()
+
+
+_NODE_FP_DRIFT_LOCK = threading.Lock()
+_NODE_FP_DRIFT: dict[str, dict[str, str]] = {}
+
+
+def record_node_fingerprint_drift(node_id: str, expected_fp: str, observed_fp: str) -> None:
+    nid = str(node_id or "").strip()
+    exp = str(expected_fp or "").strip()
+    obs = str(observed_fp or "").strip()
+    if not nid or not exp or not obs or exp == obs:
+        return
+    with _NODE_FP_DRIFT_LOCK:
+        _NODE_FP_DRIFT[nid] = {
+            "expected": exp[:120],
+            "observed": obs[:120],
+            "detected_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        }
+
+
+def get_node_fingerprint_drift(node_id: str) -> dict[str, str] | None:
+    nid = str(node_id or "").strip()
+    if not nid:
+        return None
+    with _NODE_FP_DRIFT_LOCK:
+        item = _NODE_FP_DRIFT.get(nid)
+        return dict(item) if item else None
+
+
+def clear_node_fingerprint_drift(node_id: str | None = None) -> None:
+    with _NODE_FP_DRIFT_LOCK:
+        if node_id:
+            _NODE_FP_DRIFT.pop(str(node_id).strip(), None)
+        else:
+            _NODE_FP_DRIFT.clear()
+
+
+def canonical_thinking_intent(effort: Any) -> str:
+    """将 reasoning_effort 规整为平台内部统一思考意图（off / low / medium / high，空串表示跟随默认）。"""
+    clean = str(effort or "").strip().lower()
+    if not clean:
+        return ""
+    if clean == "none":
+        return "off"
+    if clean in ("minimal", "low"):
+        return "low"
+    if clean == "medium":
+        return "medium"
+    if clean in ("high", "xhigh", "max"):
+        return "high"
+    return ""
+
+
+def normalize_protocol_profile(raw: Any) -> dict[str, Any]:
+    """校验并规整单节点协议适配画像（由主动行为实证探测自动生成，亦支持管理员微调或清除）。"""
+    if not isinstance(raw, dict) or not raw:
+        return {}
+    out: dict[str, Any] = {"version": 1}
+    has_signal = False
+    probed_at = str(raw.get("probed_at") or "").strip()[:40]
+    if probed_at:
+        out["probed_at"] = probed_at
+        has_signal = True
+    fp = str(raw.get("system_fingerprint") or "").strip()[:120]
+    if fp:
+        out["system_fingerprint"] = fp
+        has_signal = True
+    if "reasoning_default_on" in raw:
+        out["reasoning_default_on"] = bool(raw.get("reasoning_default_on"))
+        has_signal = True
+    r_field = str(raw.get("reasoning_response_field") or "").strip().lower()
+    if r_field in _REASONING_RESPONSE_FIELDS:
+        out["reasoning_response_field"] = r_field
+        has_signal = True
+    raw_tmap = raw.get("thinking_map")
+    if isinstance(raw_tmap, dict):
+        clean_tmap: dict[str, dict[str, Any]] = {}
+        for intent in PROTOCOL_THINKING_INTENTS:
+            if intent in raw_tmap and isinstance(raw_tmap[intent], dict):
+                patch = {
+                    str(k): v
+                    for k, v in raw_tmap[intent].items()
+                    if str(k).strip() and str(k).strip() not in _FORBIDDEN_PROFILE_PATCH_KEYS
+                }
+                clean_tmap[intent] = patch
+        if clean_tmap:
+            out["thinking_map"] = clean_tmap
+            has_signal = True
+    raw_rej = raw.get("rejected_efforts")
+    if isinstance(raw_rej, (list, tuple, set)):
+        rej_list = sorted(
+            {str(x).strip().lower() for x in raw_rej if str(x).strip().lower() in _VALID_EFFORT_ENUMS}
+        )
+        if rej_list:
+            out["rejected_efforts"] = rej_list
+            has_signal = True
+    if "supports_stream_usage" in raw and raw.get("supports_stream_usage") is not None:
+        out["supports_stream_usage"] = bool(raw.get("supports_stream_usage"))
+        has_signal = True
+    strict_types = bool(raw.get("strict_types", True))
+    if "strict_types" in raw and not strict_types:
+        has_signal = True
+    out["strict_types"] = strict_types
+    try:
+        max_stop = int(raw.get("max_stop_sequences", 4))
+    except (TypeError, ValueError):
+        max_stop = 4
+    max_stop = max(0, min(32, max_stop))
+    if "max_stop_sequences" in raw and max_stop != 4:
+        has_signal = True
+    out["max_stop_sequences"] = max_stop
+    try:
+        min_mt = int(raw.get("min_thinking_max_tokens", 0))
+    except (TypeError, ValueError):
+        min_mt = 0
+    if min_mt > 0:
+        out["min_thinking_max_tokens"] = max(128, min(16384, min_mt))
+        has_signal = True
+    else:
+        out["min_thinking_max_tokens"] = 0
+    summary = str(raw.get("probe_summary") or "").strip()[:240]
+    if summary:
+        out["probe_summary"] = summary
+        has_signal = True
+    if not has_signal:
+        return {}
+    return out
+
+
+def extract_sent_thinking_params(req_body: dict[str, Any] | None) -> dict[str, Any]:
+    """提取本次实际发往上游的思考控制协议参数（供 /ops 拨测与 A/B 沙箱透明展示）。"""
+    if not isinstance(req_body, dict):
+        return {}
+    return {k: req_body[k] for k in THINKING_CONTROL_KEYS if k in req_body}
+
+
+_INLINE_THINK_RE = re.compile(r"<think>([\s\S]*?)</think>", re.IGNORECASE)
+
+
+def detect_thinking_output(
+    reply_text: str,
+    reasoning_text: str,
+    *,
+    usage: dict[str, Any] | None = None,
+) -> tuple[bool, int]:
+    """检测上游响应是否产出思考链（识别结构化 reasoning/reasoning_content、正文内联 <think> 与 usage.reasoning_tokens；
+    对 Qwen3 关思考后常见的空块 <think>\\n\\n</think> 不误报）。
+    """
+    r_clean = str(reasoning_text or "").strip()
+    r_chars = len(r_clean)
+    rep = str(reply_text or "")
+    for m in _INLINE_THINK_RE.finditer(rep):
+        seg = m.group(1).strip()
+        if seg:
+            r_chars += len(seg)
+    if r_chars == 0:
+        stripped = _INLINE_THINK_RE.sub("", rep)
+        low_stripped = stripped.lower()
+        if "<think>" in low_stripped:
+            tail = stripped[low_stripped.find("<think>") + len("<think>") :].strip()
+            r_chars = len(tail)
+    if r_chars == 0 and isinstance(usage, dict):
+        details = usage.get("completion_tokens_details")
+        if isinstance(details, dict):
+            try:
+                rtok = int(details.get("reasoning_tokens") or 0)
+            except (TypeError, ValueError):
+                rtok = 0
+            if rtok > 0:
+                return True, rtok
+    return (r_chars > 0), r_chars
+
+
+def coerce_bool_strict(val: Any) -> Any:
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, int) and val in (0, 1):
+        return bool(val)
+    if isinstance(val, str):
+        low = val.strip().lower()
+        if low in ("true", "1", "yes", "on"):
+            return True
+        if low in ("false", "0", "no", "off"):
+            return False
+    return val
+
+
+def _coerce_float_strict(val: Any) -> Any:
+    if isinstance(val, (int, float)) and not isinstance(val, bool):
+        return float(val)
+    if isinstance(val, str):
+        try:
+            return float(val.strip())
+        except ValueError:
+            return val
+    return val
+
+
+def _coerce_int_strict(val: Any) -> Any:
+    if isinstance(val, int) and not isinstance(val, bool):
+        return val
+    if isinstance(val, float) and val.is_integer():
+        return int(val)
+    if isinstance(val, str):
+        try:
+            return int(val.strip())
+        except ValueError:
+            return val
+    return val
+
+
+def sanitize_outbound_llm_request(
+    parsed_req: dict[str, Any],
+    *,
+    protocol: str = "openai",
+    profile: dict[str, Any] | None = None,
+    thinking_active: bool = False,
+    max_out_cap: int = 0,
+    explicit_max_keys: frozenset[str] | set[str] = frozenset(),
+) -> None:
+    """出站前统一强类型清洗与 OpenAI/vLLM 协议护栏：
+    - 强制 stream/temperature/top_p/max_tokens/seed/n 等为严格 JSON 原生类型（杜绝 vLLM 0.32 422 text/plain）；
+    - stop 数组按上限裁剪（OpenAI/vLLM 最大 4 项，设 0 不裁剪）；无 tools 时自动剥离 tool_choice；temperature=0 时收敛 n=1；
+    - 开思考态按画像 min_thinking_max_tokens 保底 max_tokens（排除 max_tokens=1 健康探针），防止思考吃满预算导致 content=null。
+    """
+    prof = profile if isinstance(profile, dict) else {}
+    if prof.get("strict_types", True):
+        if "stream" in parsed_req:
+            parsed_req["stream"] = coerce_bool_strict(parsed_req["stream"])
+        for fk in ("temperature", "top_p", "presence_penalty", "frequency_penalty"):
+            if fk in parsed_req and parsed_req[fk] is not None:
+                parsed_req[fk] = _coerce_float_strict(parsed_req[fk])
+        for ik in ("max_tokens", "max_completion_tokens", "seed", "n", "top_logprobs"):
+            if ik in parsed_req and parsed_req[ik] is not None:
+                parsed_req[ik] = _coerce_int_strict(parsed_req[ik])
+
+    if protocol != "anthropic":
+        raw_max_stop = prof.get("max_stop_sequences")
+        try:
+            max_stop = 4 if raw_max_stop is None else int(raw_max_stop)
+        except (TypeError, ValueError):
+            max_stop = 4
+        if max_stop > 0 and isinstance(parsed_req.get("stop"), list) and len(parsed_req["stop"]) > max_stop:
+            parsed_req["stop"] = parsed_req["stop"][:max_stop]
+        if "tool_choice" in parsed_req and not parsed_req.get("tools"):
+            parsed_req.pop("tool_choice", None)
+        temp_v = parsed_req.get("temperature")
+        n_v = parsed_req.get("n")
+        if (
+            isinstance(temp_v, (int, float))
+            and not isinstance(temp_v, bool)
+            and float(temp_v) == 0.0
+            and isinstance(n_v, int)
+            and not isinstance(n_v, bool)
+            and n_v > 1
+        ):
+            parsed_req["n"] = 1
+
+    min_thinking_mt = int(prof.get("min_thinking_max_tokens") or 0)
+    if (
+        thinking_active
+        and min_thinking_mt > 0
+        and "max_tokens" in parsed_req
+        and "max_tokens" not in explicit_max_keys
+    ):
+        cur_mt = parsed_req.get("max_tokens")
+        if isinstance(cur_mt, int) and not isinstance(cur_mt, bool) and 1 < cur_mt < min_thinking_mt:
+            floor_mt = min(min_thinking_mt, max_out_cap) if max_out_cap > 0 else min_thinking_mt
+            if floor_mt > cur_mt:
+                parsed_req["max_tokens"] = floor_mt
 
 
 def parse_pool_records(raw_val: Any) -> list[dict]:
@@ -153,7 +498,7 @@ def normalize_reasoning_effort(raw_val: Any, *, tier_id: str = "", legacy_thinki
         if tier_id == "dsh-fast":
             return "none"
         if tier_id == "dsh-default":
-            return "high"
+            return "medium"
     return ""
 
 
@@ -360,6 +705,54 @@ def tier_has_exact_custom_llm_endpoint(bound_nodes: list[dict[str, Any]] | None)
     return False
 
 
+def should_use_direct_llm_router(bound_nodes: list[dict[str, Any]] | None, tier_def: dict[str, Any] | None) -> bool:
+    """统一判定逻辑档位走网关精确直连路由器还是 LiteLLM（供 open_gateway 与 ops_model_test 100% 同源复用）：
+    1) 含非标精确路径端点（如 /llm/glm、/llm/qwen38/flash）必走直连；
+    2) 标准 /v1 端点默认经 LiteLLM 转发守住 LLM_UPSTREAM_API_KEY 隔离；仅当全部端点与凭据均为非 os.environ/ 自包含配置，
+       且满足多实例 prefix-affinity 或节点带实证 protocol_profile / 显式非 auto 方言时启用直连，避免 LiteLLM drop_params 静默丢参。
+    """
+    if tier_has_exact_custom_llm_endpoint(bound_nodes):
+        return True
+    if not isinstance(bound_nodes, list) or not bound_nodes:
+        return False
+    strat = str((tier_def or {}).get("routing_strategy") or "simple-shuffle")
+    has_protocol_adapt = any(
+        isinstance(n, dict)
+        and (
+            bool(normalize_protocol_profile(n.get("protocol_profile")).get("thinking_map"))
+            or normalize_thinking_protocol(n.get("thinking_protocol"))
+            in ("qwen_chat_template", "qwen_enable_thinking", "ark_thinking")
+        )
+        for n in bound_nodes
+    )
+    if strat != "prefix-affinity" and not has_protocol_adapt:
+        return False
+    cands = expand_exact_llm_candidates(bound_nodes)
+    if not cands or (not has_protocol_adapt and len(cands) < 2):
+        return False
+    total_raw_eps = 0
+    for n in bound_nodes:
+        if not isinstance(n, dict):
+            return False
+        raw_eps = n.get("endpoints") if isinstance(n.get("endpoints"), list) and n.get("endpoints") else None
+        if raw_eps:
+            total_raw_eps += len(raw_eps)
+        else:
+            single_u = str(n.get("endpoint_url") or n.get("base_url") or "").strip()
+            total_raw_eps += 1 if single_u else 0
+    if len(cands) != total_raw_eps:
+        return False
+    for c in cands:
+        if c.get("protocol") == "anthropic":
+            return False
+        eff_k = str(c.get("api_key") or c.get("default_api_key") or "").strip()
+        if eff_k.startswith("os.environ/"):
+            return False
+        if c.get("auth_mode") == "bearer" and not eff_k and not c.get("headers"):
+            return False
+    return True
+
+
 def expand_exact_llm_candidates(bound_nodes: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
     """将逻辑档位绑定的全部模型节点及多实例端点展开为直连负载均衡候选列表（兼容非标与标准端点混编）。"""
     if not isinstance(bound_nodes, list):
@@ -438,6 +831,8 @@ def expand_exact_llm_candidates(bound_nodes: list[dict[str, Any]] | None) -> lis
                     "query_params": q_params,
                     "auth_mode": auth_mode,
                     "default_body": default_body,
+                    "thinking_protocol": normalize_thinking_protocol(node.get("thinking_protocol")),
+                    "thinking_budget": normalize_thinking_budget(node.get("thinking_budget")),
                     "reasoning_effort": str(node.get("reasoning_effort") or "").strip(),
                     "thinking_mode": str(node.get("thinking_mode") or "").strip(),
                 }
@@ -486,7 +881,7 @@ def _seed_tier_metadata(tier_id: str, fast_ptc_default: bool, default_env_model:
             "enabled": True,
             "visible_in_chat": True,
             "is_default": default_env_model == "dsh-default",
-            "reasoning_effort": "high",
+            "reasoning_effort": "medium",
             "ptc_enabled": False,
             "routing_strategy": "prefix-affinity",
         }
@@ -538,6 +933,7 @@ def normalize_tier_def_entry(
         tier_id=tid,
         legacy_thinking_mode=raw.get("thinking_mode"),
     )
+    thinking_budget = normalize_thinking_budget(raw.get("thinking_budget"))
 
     raw_extra = raw.get("extra_body")
     if raw_extra in (None, ""):
@@ -611,6 +1007,7 @@ def normalize_tier_def_entry(
         "routing_strategy": r_strat,
         "fallbackTier": fb_tier,
         "reasoning_effort": r_effort,
+        "thinking_budget": thinking_budget,
         "extra_body": extra_body,
         "ptc_enabled": bool(raw.get("ptc_enabled", False)),
         "contextWindow": ctx_win,
@@ -1116,21 +1513,46 @@ def derive_model_max_tokens(context_window: Any) -> int:
     return max(512, int(eff_w * resolve_model_max_output_ratio()))
 
 
+def is_qwen_model_node(primary_node: dict[str, Any] | None) -> bool:
+    if not isinstance(primary_node, dict):
+        return False
+    hint = " ".join(str(primary_node.get(k) or "") for k in ("upstream", "id", "name")).lower()
+    return any(tok in hint for tok in ("qwen", "qwq"))
+
+
+def _is_ark_style_model_node(primary_node: dict[str, Any] | None) -> bool:
+    if not isinstance(primary_node, dict):
+        return False
+    hint = " ".join(str(primary_node.get(k) or "") for k in ("upstream", "id", "name")).lower()
+    return any(
+        tok in hint
+        for tok in ("glm-4.5", "glm-4.6", "glm-4.7", "glm-5", "doubao", "kimi-k2.5", "deepseek-v3.2")
+    )
+
+
 def apply_tier_request_overrides(
     parsed_req: dict[str, Any],
     tier_def: dict[str, Any] | None,
     primary_node: dict[str, Any] | None = None,
+    *,
+    skip_fields: frozenset[str] | set[str] | None = None,
 ) -> tuple[dict[str, Any], frozenset[str]]:
-    """按目标逻辑档位标准 reasoning_effort、节点 default_body、档位 extra_body 动态注入请求参数，
-    并按命中节点/档位 contextWindow 比例上限（DSH_MODEL_MAX_OUTPUT_RATIO，默认 12.5%）自动裁剪超限 max_tokens。
+    """按目标逻辑档位标准 reasoning_effort + thinking_budget、节点 thinking_protocol / default_body、档位 extra_body
+    动态注入协议级请求参数（零 Prompt 注入 hack），并按 contextWindow 比例上限裁剪超限 max_tokens。
 
-    返回 (请求字典, 本次自动注入的可剥离扩展字段集合 frozenset[str]，非空即真值，供上游 400/422 时无损剥离重试)。
+    返回 (请求字典, 本次自动注入的可剥离扩展字段集合 frozenset[str]，非空即真值，供上游 400/422 时逐字段无损降级重试)。
     """
     if not isinstance(tier_def, dict) and not isinstance(primary_node, dict):
         return parsed_req, frozenset()
 
     injected_fields: set[str] = set()
+    skip = frozenset(skip_fields) if skip_fields else frozenset()
     proto = normalize_protocol((primary_node or {}).get("protocol")) if isinstance(primary_node, dict) else "openai"
+    t_proto = (
+        normalize_thinking_protocol((primary_node or {}).get("thinking_protocol"))
+        if isinstance(primary_node, dict)
+        else "auto"
+    )
     r_effort = ""
     if isinstance(tier_def, dict):
         r_effort = normalize_reasoning_effort(
@@ -1143,14 +1565,9 @@ def apply_tier_request_overrides(
             primary_node.get("reasoning_effort"),
             legacy_thinking_mode=primary_node.get("thinking_mode"),
         )
-    if (
-        r_effort
-        and proto != "anthropic"
-        and "reasoning_effort" not in parsed_req
-        and "thinking" not in parsed_req
-    ):
-        parsed_req["reasoning_effort"] = r_effort
-        injected_fields.add("reasoning_effort")
+    eff_budget = normalize_thinking_budget((tier_def or {}).get("thinking_budget"))
+    if eff_budget <= 0 and isinstance(primary_node, dict):
+        eff_budget = normalize_thinking_budget(primary_node.get("thinking_budget"))
 
     explicit_max_keys: set[str] = set()
     if isinstance(tier_def, dict):
@@ -1204,26 +1621,211 @@ def apply_tier_request_overrides(
         if "reasoning_effort" in parsed_req
         else r_effort
     )
-    upstream_hint = " ".join(
-        str((primary_node or {}).get(k) or "")
-        for k in ("upstream", "id", "name")
-    ).lower()
-    is_qwen_family = any(tok in upstream_hint for tok in ("qwen", "qwq"))
-    if (
-        eff_effort == "none"
-        and proto != "anthropic"
-        and is_qwen_family
-        and "thinking" not in parsed_req
-        and "chat_template_kwargs" not in parsed_req
-        and "enable_thinking" not in parsed_req
-    ):
-        parsed_req["chat_template_kwargs"] = {"enable_thinking": False}
-        injected_fields.add("chat_template_kwargs")
+    profile = (
+        normalize_protocol_profile(primary_node.get("protocol_profile"))
+        if isinstance(primary_node, dict)
+        else {}
+    )
+    thinking_map = profile.get("thinking_map") if isinstance(profile.get("thinking_map"), dict) else {}
+    rejected_efforts = set(profile.get("rejected_efforts") or ())
+    intent = canonical_thinking_intent(eff_effort)
+
+    def _safe_effort_value(raw_eff: str) -> str:
+        val = str(raw_eff or "").strip().lower()
+        if not val or val not in rejected_efforts:
+            return val
+        if val == "high":
+            if "xhigh" not in rejected_efforts:
+                return "xhigh"
+            if "medium" not in rejected_efforts:
+                return "medium"
+        if val == "xhigh" and "medium" not in rejected_efforts:
+            return "medium"
+        if val == "minimal" and "low" not in rejected_efforts:
+            return "low"
+        return ""
+
+    # 若调用方显式传入了标准 reasoning_effort，先按已探测画像翻译（或对已知被拒枚举做安全替换）
+    caller_explicit_effort = "reasoning_effort" in parsed_req
+    if caller_explicit_effort and isinstance(parsed_req.get("reasoning_effort"), str):
+        cur_explicit = normalize_reasoning_effort(parsed_req.get("reasoning_effort"))
+        if t_proto == "auto" and intent and intent in thinking_map:
+            # 将标准 OpenAI reasoning_effort 翻译为该节点实证生效参数（如 GLM none->low、Qwen3.8 high->xhigh）
+            parsed_req.pop("reasoning_effort", None)
+            caller_explicit_effort = False
+        elif cur_explicit in rejected_efforts:
+            safe_repl = _safe_effort_value(cur_explicit)
+            if safe_repl:
+                parsed_req["reasoning_effort"] = safe_repl
+                injected_fields.add("reasoning_effort")
+            else:
+                parsed_req.pop("reasoning_effort", None)
+
+    is_qwen_family = is_qwen_model_node(primary_node)
+    is_ark_family = _is_ark_style_model_node(primary_node)
+
+    # 协议级思考控制注入（优先命中单节点实证协议画像 thinking_map，其次按显式 thinking_protocol / auto 适配，严禁 Prompt hack）
+    if t_proto == "none":
+        pass
+    elif t_proto == "auto" and intent and intent in thinking_map:
+        mapped_patch = thinking_map[intent]
+        if isinstance(mapped_patch, dict):
+            for pk, pv in mapped_patch.items():
+                if pk in _FORBIDDEN_PROFILE_PATCH_KEYS or pk in parsed_req or pk in skip:
+                    continue
+                if pk == "reasoning_effort" and isinstance(pv, str):
+                    safe_v = _safe_effort_value(pv)
+                    if not safe_v:
+                        continue
+                    parsed_req[pk] = safe_v
+                else:
+                    parsed_req[pk] = pv
+                injected_fields.add(pk)
+        if (
+            eff_budget > 0
+            and intent != "off"
+            and proto != "anthropic"
+            and "thinking_budget" not in parsed_req
+            and "thinking_budget" not in skip
+        ):
+            parsed_req["thinking_budget"] = eff_budget
+            injected_fields.add("thinking_budget")
+    elif t_proto == "openai_effort":
+        mapped_eff = _safe_effort_value(eff_effort)
+        if (
+            mapped_eff
+            and proto != "anthropic"
+            and "reasoning_effort" not in parsed_req
+            and "thinking" not in parsed_req
+            and "reasoning_effort" not in skip
+        ):
+            parsed_req["reasoning_effort"] = mapped_eff
+            injected_fields.add("reasoning_effort")
+    elif t_proto == "qwen_chat_template":
+        if (
+            eff_effort
+            and "chat_template_kwargs" not in parsed_req
+            and "chat_template_kwargs" not in skip
+        ):
+            parsed_req["chat_template_kwargs"] = {"enable_thinking": eff_effort != "none"}
+            injected_fields.add("chat_template_kwargs")
+        if (
+            eff_budget > 0
+            and eff_effort != "none"
+            and "thinking_budget" not in parsed_req
+            and "thinking_budget" not in skip
+        ):
+            parsed_req["thinking_budget"] = eff_budget
+            injected_fields.add("thinking_budget")
+    elif t_proto == "qwen_enable_thinking":
+        if (
+            eff_effort
+            and "enable_thinking" not in parsed_req
+            and "enable_thinking" not in skip
+        ):
+            parsed_req["enable_thinking"] = eff_effort != "none"
+            injected_fields.add("enable_thinking")
+        if (
+            eff_budget > 0
+            and eff_effort != "none"
+            and "thinking_budget" not in parsed_req
+            and "thinking_budget" not in skip
+        ):
+            parsed_req["thinking_budget"] = eff_budget
+            injected_fields.add("thinking_budget")
+    elif t_proto == "ark_thinking":
+        if eff_effort and "thinking" not in parsed_req and "thinking" not in skip:
+            # 火山方舟 / GLM / DeepSeek 仅认 thinking.type（不混入 Anthropic budget_tokens）
+            parsed_req["thinking"] = {"type": "disabled" if eff_effort == "none" else "enabled"}
+            injected_fields.add("thinking")
+    else:
+        # auto 未探测节点：按上游协议类型与模型族智能适配，并在 400/422 时逐字段降级缓存
+        if proto == "anthropic":
+            if "thinking" not in parsed_req and "thinking" not in skip:
+                if eff_effort == "none":
+                    parsed_req["thinking"] = {"type": "disabled"}
+                    injected_fields.add("thinking")
+                elif eff_budget > 0 and eff_effort:
+                    anth_budget = max(1024, eff_budget)
+                    req_mt = _coerce_int_strict(parsed_req.get("max_tokens"))
+                    if not isinstance(req_mt, int) or req_mt > anth_budget:
+                        parsed_req["thinking"] = {"type": "enabled", "budget_tokens": anth_budget}
+                        injected_fields.add("thinking")
+        elif proto == "dashscope":
+            if (
+                eff_effort
+                and "enable_thinking" not in parsed_req
+                and "enable_thinking" not in skip
+            ):
+                parsed_req["enable_thinking"] = eff_effort != "none"
+                injected_fields.add("enable_thinking")
+            if (
+                eff_budget > 0
+                and eff_effort != "none"
+                and "thinking_budget" not in parsed_req
+                and "thinking_budget" not in skip
+            ):
+                parsed_req["thinking_budget"] = eff_budget
+                injected_fields.add("thinking_budget")
+        elif proto == "volcengine":
+            if eff_effort and "thinking" not in parsed_req and "thinking" not in skip:
+                parsed_req["thinking"] = {"type": "disabled" if eff_effort == "none" else "enabled"}
+                injected_fields.add("thinking")
+        else:
+            mapped_eff = _safe_effort_value(eff_effort)
+            if (
+                mapped_eff
+                and "reasoning_effort" not in parsed_req
+                and "thinking" not in parsed_req
+                and "reasoning_effort" not in skip
+            ):
+                parsed_req["reasoning_effort"] = mapped_eff
+                injected_fields.add("reasoning_effort")
+            if (
+                eff_effort == "none"
+                and "thinking" not in parsed_req
+                and "chat_template_kwargs" not in parsed_req
+                and "enable_thinking" not in parsed_req
+            ):
+                if is_qwen_family:
+                    if "chat_template_kwargs" not in skip:
+                        parsed_req["chat_template_kwargs"] = {"enable_thinking": False}
+                        injected_fields.add("chat_template_kwargs")
+                    elif "enable_thinking" not in skip:
+                        parsed_req["enable_thinking"] = False
+                        injected_fields.add("enable_thinking")
+                elif is_ark_family and "thinking" not in skip:
+                    parsed_req["thinking"] = {"type": "disabled"}
+                    injected_fields.add("thinking")
+            if (
+                eff_budget > 0
+                and eff_effort != "none"
+                and "thinking_budget" not in parsed_req
+                and "thinking_budget" not in skip
+            ):
+                parsed_req["thinking_budget"] = eff_budget
+                injected_fields.add("thinking_budget")
+
+    # 出站强类型与协议护栏（必须在 stream_options 注入前规范 stream 布尔类型）
+    max_out_cap_for_guard = derive_model_max_tokens(eff_ctx_w) if eff_ctx_w >= 4096 else 0
+    thinking_active = (intent != "off" and bool(intent)) or (
+        not intent and bool(profile.get("reasoning_default_on"))
+    )
+    sanitize_outbound_llm_request(
+        parsed_req,
+        protocol=proto,
+        profile=profile,
+        thinking_active=thinking_active,
+        max_out_cap=max_out_cap_for_guard,
+        explicit_max_keys=explicit_max_keys,
+    )
 
     if (
         bool(parsed_req.get("stream"))
         and proto != "anthropic"
+        and profile.get("supports_stream_usage") is not False
         and "stream_options" not in parsed_req
+        and "stream_options" not in skip
     ):
         parsed_req["stream_options"] = {"include_usage": True}
         injected_fields.add("stream_options")
@@ -1243,6 +1845,328 @@ def strip_injected_request_overrides(
     named_rejections = frozenset(f for f in injected_fields if f.lower() in err_low) if err_low else frozenset()
     drop = named_rejections if named_rejections else frozenset(injected_fields)
     return {k: v for k, v in req_body.items() if k not in drop}
+
+
+_CASCADE_DROP_ORDER = (
+    "stream_options",
+    "thinking_budget",
+    "reasoning_effort",
+    "chat_template_kwargs",
+    "enable_thinking",
+    "thinking",
+)
+_NON_PARAM_400_HINTS = (
+    "context_length_exceeded",
+    "maximum context length",
+    "context window",
+    "too many tokens",
+    "content_filter",
+    "content_policy",
+    "data_inspection_failed",
+    "invalid_api_key",
+    "model_not_found",
+    "rate_limit",
+    "quota",
+)
+_EFFORT_SUBSTITUTION_CHAIN: dict[str, tuple[str, ...]] = {
+    "high": ("xhigh", "medium"),
+    "xhigh": ("medium",),
+    "minimal": ("low",),
+}
+
+
+def is_non_param_400_error(error_text: str) -> bool:
+    err_low = str(error_text or "").lower()
+    return bool(err_low and any(h in err_low for h in _NON_PARAM_400_HINTS))
+
+
+def next_fallback_request_overrides(
+    req_body: dict[str, Any],
+    injected_fields: frozenset[str] | set[str],
+    error_text: str = "",
+    *,
+    already_tried_fields: set[str] | frozenset[str] | None = None,
+    is_qwen_family: bool = False,
+    thinking_protocol: str = "auto",
+    effort: str = "",
+) -> tuple[dict[str, Any], frozenset[str], frozenset[str], bool] | None:
+    """面向 400/422 的单步有序降级：
+    - 若错误正文明确拒绝某个 reasoning_effort 枚举值（如 qwen38 拒收 high、要求 xhigh/medium），优先平滑切档再考虑剥离键；
+    - 若错误正文明确指明某扩展字段，则仅剥离被点名字段（is_named=True，立即写入节点能力缓存）；
+    - 若错误正文未点名字段，则按 _CASCADE_DROP_ORDER（stream_options 遥测字段优先于思考开关）每次仅剥离 1 个字段；
+    - 在 auto + Qwen 关闭思考场景下，若 chat_template_kwargs 被上游拒绝，则自动切试顶层 enable_thinking=False。
+    返回 (next_body, next_injected, dropped_fields, is_named)；无可降级字段或非参数错误时返回 None。
+    """
+    inj = set(injected_fields or ())
+    if not inj or is_non_param_400_error(error_text):
+        return None
+    tried = set(already_tried_fields or ())
+    err_low = str(error_text or "").lower()
+
+    # 优先处理 reasoning_effort 枚举值被业务层拒绝（例如 Unexpected reasoning effort high -> 尝试 xhigh -> medium）
+    if (
+        "reasoning_effort" in inj
+        and isinstance(req_body.get("reasoning_effort"), str)
+        and ("reasoning effort" in err_low or "reasoning_effort" in err_low)
+    ):
+        cur_eff = str(req_body.get("reasoning_effort") or "").strip().lower()
+        for alt_eff in _EFFORT_SUBSTITUTION_CHAIN.get(cur_eff, ()):
+            marker = f"reasoning_effort={alt_eff}"
+            if marker not in tried and (
+                not ("supported" in err_low and alt_eff not in err_low and "literal_error" not in err_low)
+            ):
+                next_body = dict(req_body)
+                next_body["reasoning_effort"] = alt_eff
+                # 用 marker 标记已尝试的枚举值（不污染字段名集合，也不将 reasoning_effort 整个拉黑）
+                return next_body, frozenset(inj), frozenset({marker}), False
+
+    named = {f for f in inj if f.lower() in err_low} if err_low else set()
+    is_named = bool(named)
+    if named:
+        drop = frozenset(named)
+    else:
+        picked = ""
+        for cand in _CASCADE_DROP_ORDER:
+            if cand in inj:
+                picked = cand
+                break
+        if not picked:
+            picked = sorted(inj)[0]
+        drop = frozenset({picked})
+
+    next_body = {k: v for k, v in req_body.items() if k not in drop}
+    next_inj = set(inj) - set(drop)
+
+    if (
+        normalize_thinking_protocol(thinking_protocol) == "auto"
+        and is_qwen_family
+        and effort == "none"
+        and "chat_template_kwargs" in drop
+        and "enable_thinking" not in next_body
+        and "enable_thinking" not in tried
+        and "enable_thinking" not in drop
+    ):
+        next_body["enable_thinking"] = False
+        next_inj.add("enable_thinking")
+
+    return next_body, frozenset(next_inj), drop, is_named
+
+
+def advance_fallback_cascade_step(
+    *,
+    cascade_steps: int,
+    cur_body: dict[str, Any],
+    cur_inj: frozenset[str],
+    err_txt: str,
+    tried_fields: set[str],
+    dropped_accum: set[str],
+    is_qwen_family: bool,
+    thinking_protocol: str,
+    effort: str,
+    cache_key: str = "",
+    write_cache: bool = True,
+) -> tuple[dict[str, Any], frozenset[str], bool] | None:
+    """共享单步 400/422 有序降级推进器（供 open_gateway 4 处分发与 main.py 2 处拨测统一复用，杜绝重复实现）。"""
+    if not cur_inj or cascade_steps >= 4 or is_non_param_400_error(err_txt):
+        return None
+    if cascade_steps == 3 and len(cur_inj) > 1:
+        next_body = strip_injected_request_overrides(cur_body, cur_inj, err_txt)
+        dropped = frozenset(k for k in cur_inj if k not in next_body)
+        next_inj: frozenset[str] = frozenset(cur_inj) - dropped
+        is_named = False
+    else:
+        step_res = next_fallback_request_overrides(
+            cur_body,
+            cur_inj,
+            err_txt,
+            already_tried_fields=tried_fields,
+            is_qwen_family=is_qwen_family,
+            thinking_protocol=thinking_protocol,
+            effort=effort,
+        )
+        if step_res is None:
+            return None
+        next_body, next_inj, dropped, is_named = step_res
+    real_dropped = {d for d in dropped if "=" not in d}
+    if real_dropped:
+        dropped_accum.update(real_dropped)
+    tried_fields.update(dropped)
+    tried_fields.update(next_inj)
+    if write_cache and is_named and cache_key and real_dropped:
+        record_node_rejected_fields(cache_key, real_dropped)
+    return next_body, next_inj, is_named
+
+
+def finalize_cascade_cache(
+    *,
+    status_code: int,
+    dropped_accum: set[str],
+    cache_key: str,
+    write_cache: bool = True,
+) -> None:
+    """将使 400/422 恢复 200 的拒收字段写入节点意图缓存：
+    因 stream_options 排在降级首位，若多步降级中丢弃了 stream_options 后仍报错，则剔除 stream_options 仅缓存真正导致失败的字段。
+    """
+    if not (write_cache and status_code < 400 and cache_key and dropped_accum):
+        return
+    if "stream_options" in dropped_accum and len(dropped_accum) > 1:
+        to_cache = {d for d in dropped_accum if d != "stream_options"}
+    else:
+        to_cache = set(dropped_accum)
+    if to_cache:
+        record_node_rejected_fields(cache_key, to_cache)
+
+
+def detect_gateway_wrapped_auth_error(status_code: int, raw_body: bytes | str) -> str | None:
+    """识别将上游 401 包装为 HTTP 500 JSON（如 {"code":"100000","success":false,"message":"401:在线服务鉴权失败"}）的网关错误。"""
+    if status_code != 500:
+        return None
+    txt = raw_body.decode("utf-8", errors="ignore") if isinstance(raw_body, (bytes, bytearray)) else str(raw_body or "")
+    if not txt or "{" not in txt:
+        return None
+    try:
+        parsed = json.loads(txt)
+    except ValueError:
+        return None
+    if not isinstance(parsed, dict) or parsed.get("success") is not False:
+        return None
+    msg = str(parsed.get("message") or parsed.get("msg") or "").strip()
+    low = msg.lower()
+    if any(tok in low for tok in ("401", "鉴权失败", "鉴权key", "unauthorized", "invalid api key", "invalid token")):
+        return msg or "上游网关鉴权失败 (401)"
+    return None
+
+
+def normalize_llm_error_response(
+    status_code: int,
+    raw_body: bytes,
+    media_type: str = "application/json",
+) -> tuple[int, bytes, str]:
+    """统一归一上游异构错误响应：
+    1. HTTP 500 包装的 401 鉴权失败 -> 标准 HTTP 401 OpenAI JSON 错误（不再触发无效重试或误熔断）；
+    2. HTTP 400/422 纯文本错体（如 vLLM 0.32 text/plain 反序列化错误）-> 标准 OpenAI JSON 错误结构，防止 SDK JSON.parse 崩溃。
+    """
+    wrapped_auth = detect_gateway_wrapped_auth_error(status_code, raw_body)
+    if wrapped_auth:
+        payload = {
+            "error": {
+                "message": scrub_secrets(wrapped_auth),
+                "type": "authentication_error",
+                "code": "upstream_auth_failed",
+            }
+        }
+        return 401, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json"
+
+    if status_code in (400, 422):
+        txt = raw_body.decode("utf-8", errors="replace").strip()
+        if txt and not txt.startswith("{"):
+            payload = {
+                "error": {
+                    "message": scrub_secrets(txt[:1200]),
+                    "type": "invalid_request_error",
+                    "code": status_code,
+                }
+            }
+            return status_code, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json"
+
+    return status_code, raw_body, media_type or "application/json"
+
+
+def normalize_llm_json_response(
+    raw_body: bytes,
+    *,
+    node_id: str = "",
+    expected_fingerprint: str = "",
+) -> bytes:
+    """非流式 JSON 响应归一：将 vLLM/OpenAI-next 的 message.reasoning 自动补齐到标准 message.reasoning_content，并监测引擎指纹漂移。"""
+    if not raw_body or (b'"reasoning"' not in raw_body and not expected_fingerprint):
+        return raw_body
+    try:
+        parsed = json.loads(raw_body.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return raw_body
+    if not isinstance(parsed, dict):
+        return raw_body
+    if node_id and expected_fingerprint and parsed.get("system_fingerprint"):
+        record_node_fingerprint_drift(node_id, expected_fingerprint, str(parsed["system_fingerprint"]))
+    changed = False
+    choices = parsed.get("choices")
+    if isinstance(choices, list):
+        for ch in choices:
+            if not isinstance(ch, dict):
+                continue
+            msg = ch.get("message")
+            if isinstance(msg, dict) and msg.get("reasoning") and not msg.get("reasoning_content"):
+                msg["reasoning_content"] = msg["reasoning"]
+                changed = True
+    if not changed:
+        return raw_body
+    return json.dumps(parsed, ensure_ascii=False).encode("utf-8")
+
+
+class LlmSseNormalizer:
+    """流式 SSE 响应零延迟行缓冲归一器：
+    - 将 delta.reasoning 自动补齐到标准 delta.reasoning_content（完整兼容单帧同时混发 content 与 reasoning）；
+    - 未命中 reasoning / system_fingerprint 的常规正文帧走零 JSON 解析快路径原样透传；
+    - 监测末帧 system_fingerprint 与已探测画像的漂移。
+    """
+
+    def __init__(self, *, node_id: str = "", expected_fingerprint: str = "") -> None:
+        self._buf = bytearray()
+        self._node_id = str(node_id or "").strip()
+        self._expected_fp = str(expected_fingerprint or "").strip()
+
+    def _transform_line(self, raw_line: bytes) -> bytes:
+        if not raw_line.startswith(b"data:"):
+            return raw_line
+        if b'"reasoning"' not in raw_line and not (self._expected_fp and b'"system_fingerprint"' in raw_line):
+            return raw_line
+        line_ending = b"\r\n" if raw_line.endswith(b"\r\n") else (b"\n" if raw_line.endswith(b"\n") else b"")
+        body = raw_line[5 : len(raw_line) - len(line_ending)].strip()
+        if not body or body == b"[DONE]" or not body.startswith(b"{"):
+            return raw_line
+        try:
+            obj = json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            return raw_line
+        if not isinstance(obj, dict):
+            return raw_line
+        if self._node_id and self._expected_fp and obj.get("system_fingerprint"):
+            record_node_fingerprint_drift(self._node_id, self._expected_fp, str(obj["system_fingerprint"]))
+        changed = False
+        choices = obj.get("choices")
+        if isinstance(choices, list):
+            for ch in choices:
+                if not isinstance(ch, dict):
+                    continue
+                delta = ch.get("delta")
+                if isinstance(delta, dict) and delta.get("reasoning") and not delta.get("reasoning_content"):
+                    delta["reasoning_content"] = delta["reasoning"]
+                    changed = True
+        if not changed:
+            return raw_line
+        return b"data: " + json.dumps(obj, ensure_ascii=False).encode("utf-8") + line_ending
+
+    def feed(self, chunk: bytes) -> bytes:
+        if not chunk:
+            return b""
+        self._buf.extend(chunk)
+        nl_idx = self._buf.rfind(b"\n")
+        if nl_idx < 0:
+            return b""
+        complete = bytes(self._buf[: nl_idx + 1])
+        del self._buf[: nl_idx + 1]
+        if b'"reasoning"' not in complete and not (self._expected_fp and b'"system_fingerprint"' in complete):
+            return complete
+        out_parts = [self._transform_line(line) for line in complete.splitlines(keepends=True)]
+        return b"".join(out_parts)
+
+    def flush(self) -> bytes:
+        if not self._buf:
+            return b""
+        rem = bytes(self._buf)
+        self._buf.clear()
+        return self._transform_line(rem)
 
 
 async def evaluate_system_one_route(
@@ -1555,3 +2479,403 @@ async def _eval_via_pool_node(
     if last_exc is not None:
         raise last_exc
     return 0.0
+
+
+def _extract_probe_response_metrics(r_json: dict[str, Any]) -> dict[str, Any]:
+    reply_text = ""
+    reasoning_text = ""
+    reasoning_field = "none"
+    finish_reason = ""
+    usage = r_json.get("usage") if isinstance(r_json.get("usage"), dict) else None
+    fingerprint = str(r_json.get("system_fingerprint") or "").strip()[:120]
+    choices = r_json.get("choices")
+    if isinstance(choices, list) and choices and isinstance(choices[0], dict):
+        ch0 = choices[0]
+        finish_reason = str(ch0.get("finish_reason") or "")
+        msg = ch0.get("message") if isinstance(ch0.get("message"), dict) else {}
+        reply_text = str(msg.get("content") or "")
+        if msg.get("reasoning_content"):
+            reasoning_text = str(msg["reasoning_content"])
+            reasoning_field = "reasoning_content"
+        elif msg.get("reasoning"):
+            reasoning_text = str(msg["reasoning"])
+            reasoning_field = "reasoning"
+    elif isinstance(r_json.get("content"), list):
+        r_parts: list[str] = []
+        t_parts: list[str] = []
+        for blk in r_json["content"]:
+            if not isinstance(blk, dict):
+                continue
+            if blk.get("type") == "thinking" and blk.get("thinking"):
+                t_parts.append(str(blk["thinking"]))
+                reasoning_field = "thinking"
+            elif blk.get("type") == "text" and blk.get("text"):
+                r_parts.append(str(blk["text"]))
+        reply_text = "".join(r_parts)
+        reasoning_text = "\n".join(t_parts)
+    if reasoning_field == "none" and _INLINE_THINK_RE.search(reply_text):
+        for m in _INLINE_THINK_RE.finditer(reply_text):
+            if m.group(1).strip():
+                reasoning_field = "think_tag"
+                break
+    thinking_detected, reasoning_chars = detect_thinking_output(reply_text, reasoning_text, usage=usage)
+    reasoning_tokens = 0
+    if isinstance(usage, dict) and isinstance(usage.get("completion_tokens_details"), dict):
+        try:
+            reasoning_tokens = int(usage["completion_tokens_details"].get("reasoning_tokens") or 0)
+        except (TypeError, ValueError):
+            reasoning_tokens = 0
+    return {
+        "reply": reply_text,
+        "reasoning": reasoning_text,
+        "reasoning_field": reasoning_field if reasoning_field in _REASONING_RESPONSE_FIELDS else "none",
+        "thinking_detected": thinking_detected,
+        "reasoning_chars": reasoning_chars,
+        "reasoning_tokens": reasoning_tokens,
+        "finish_reason": finish_reason,
+        "fingerprint": fingerprint,
+        "usage": usage,
+    }
+
+
+_OFF_SWITCH_PROBE_CANDIDATES: tuple[tuple[str, dict[str, Any]], ...] = (
+    ("chat_template_kwargs", {"chat_template_kwargs": {"enable_thinking": False}}),
+    ("reasoning_effort=none", {"reasoning_effort": "none"}),
+    ("reasoning_effort=low", {"reasoning_effort": "low"}),
+    ("enable_thinking=false", {"enable_thinking": False}),
+    ("thinking.disabled", {"thinking": {"type": "disabled"}}),
+)
+
+
+async def probe_llm_protocol_profile(
+    client: httpx.AsyncClient,
+    *,
+    target_url: str,
+    req_headers: dict[str, str],
+    upstream: str,
+    protocol: str = "openai",
+    default_body: dict[str, Any] | None = None,
+    secret_vals: list[str] | None = None,
+) -> dict[str, Any]:
+    """主动行为实证探测单个模型节点的真实请求/响应协议画像（解决无 /openapi.json 与静默吞参 200 问题）。"""
+    proto = normalize_protocol(protocol)
+    model_id = strip_litellm_protocol_prefix(upstream)
+    base_extra = {
+        k: v
+        for k, v in (default_body or {}).items()
+        if k not in _FORBIDDEN_PROFILE_PATCH_KEYS and k not in THINKING_CONTROL_KEYS
+    }
+    secrets = [str(s).strip() for s in (secret_vals or []) if str(s).strip() and len(str(s).strip()) >= 4]
+
+    def _redact(txt: str) -> str:
+        c = scrub_secrets(str(txt or ""))
+        for s in secrets:
+            c = c.replace(s, "[REDACTED]")
+        return c[:220]
+
+    traces: list[dict[str, Any]] = []
+    t_all = time.monotonic()
+
+    async def _send_shot(
+        step_name: str,
+        *,
+        prompt_text: str,
+        max_tokens: int,
+        patch: dict[str, Any] | None = None,
+        stream: bool = False,
+    ) -> tuple[int, dict[str, Any] | None, str, int]:
+        payload: dict[str, Any] = {
+            **base_extra,
+            "model": model_id,
+            "messages": [{"role": "user", "content": prompt_text}],
+            "max_tokens": max_tokens,
+            "stream": stream,
+        }
+        if patch:
+            payload.update(patch)
+        t0 = time.monotonic()
+        try:
+            if stream:
+                chunks: list[bytes] = []
+                async with client.stream("POST", target_url, headers=req_headers, json=payload) as sresp:
+                    sc = sresp.status_code
+                    if sc >= 400:
+                        raw_b = await sresp.aread()
+                        ms = int((time.monotonic() - t0) * 1000)
+                        return sc, None, _redact(raw_b.decode("utf-8", errors="ignore")), ms
+                    async for ch in sresp.aiter_bytes():
+                        chunks.append(ch)
+                        if sum(len(x) for x in chunks) > 65536:
+                            break
+                ms = int((time.monotonic() - t0) * 1000)
+                raw_sse = b"".join(chunks).decode("utf-8", errors="ignore")
+                has_usage = False
+                sse_r_field = "none"
+                sse_fp = ""
+                for line in raw_sse.splitlines():
+                    if not line.startswith("data:"):
+                        continue
+                    body_s = line[5:].strip()
+                    if not body_s or body_s == "[DONE]" or not body_s.startswith("{"):
+                        continue
+                    try:
+                        ev = json.loads(body_s)
+                    except ValueError:
+                        continue
+                    if not isinstance(ev, dict):
+                        continue
+                    if isinstance(ev.get("usage"), dict) and ev["usage"]:
+                        has_usage = True
+                    if ev.get("system_fingerprint") and not sse_fp:
+                        sse_fp = str(ev["system_fingerprint"]).strip()[:120]
+                    for ch0 in ev.get("choices") or []:
+                        if not isinstance(ch0, dict):
+                            continue
+                        delta = ch0.get("delta") if isinstance(ch0.get("delta"), dict) else {}
+                        if delta.get("reasoning_content"):
+                            sse_r_field = "reasoning_content"
+                        elif delta.get("reasoning") and sse_r_field == "none":
+                            sse_r_field = "reasoning"
+                return sc, {"has_usage": has_usage, "reasoning_field": sse_r_field, "fingerprint": sse_fp}, "", ms
+
+            resp = await client.post(target_url, headers=req_headers, json=payload)
+            ms = int((time.monotonic() - t0) * 1000)
+            raw_b = getattr(resp, "content", b"") or b""
+            wrapped_auth = detect_gateway_wrapped_auth_error(resp.status_code, raw_b)
+            if wrapped_auth:
+                return 401, None, f"HTTP 500 包装鉴权失败: {_redact(wrapped_auth)}", ms
+            if resp.status_code != 200:
+                return resp.status_code, None, _redact(raw_b.decode("utf-8", errors="ignore")), ms
+            try:
+                rj = resp.json()
+            except ValueError:
+                return resp.status_code, None, "上游返回非 JSON 响应", ms
+            if not isinstance(rj, dict):
+                return resp.status_code, None, "上游返回非对象 JSON", ms
+            return 200, _extract_probe_response_metrics(rj), "", ms
+        except httpx.HTTPError as exc:
+            ms = int((time.monotonic() - t0) * 1000)
+            return 0, None, _redact(str(exc)), ms
+
+    # Step 0: 基线探测（不传任何思考参数）
+    probe_prompt = "用一句话解释什么是变压器。"
+    sc0, m0, err0, ms0 = await _send_shot("baseline", prompt_text=probe_prompt, max_tokens=192)
+    traces.append({
+        "step": "baseline",
+        "label": "基线（默认无思考参数）",
+        "params": {},
+        "status": sc0,
+        "ms": ms0,
+        **({"thinking_detected": m0["thinking_detected"], "reasoning_chars": m0["reasoning_chars"], "reasoning_tokens": m0["reasoning_tokens"], "reasoning_field": m0["reasoning_field"]} if m0 else {"error": err0}),
+    })
+    if sc0 != 200 or m0 is None:
+        return {
+            "ok": False,
+            "ms": int((time.monotonic() - t_all) * 1000),
+            "error": err0 or f"基线探测失败（HTTP {sc0}）",
+            "traces": traces,
+        }
+
+    fingerprint = m0["fingerprint"]
+    r_field = m0["reasoning_field"]
+    default_on = bool(m0["thinking_detected"])
+    min_thinking_mt = 0
+    if default_on:
+        min_thinking_mt = 1024 if (m0["finish_reason"] == "length" and not m0["reply"].strip()) else 512
+
+    thinking_map: dict[str, dict[str, Any]] = {}
+    rejected_efforts: list[str] = []
+    off_label = ""
+    off_patch: dict[str, Any] = {}
+
+    # Step 1: 关思考实证矩阵（默认开思考时实测真正归零开关；默认非思考模型显式记 thinking_map["off"]={} 避免回退注入多余参数）
+    if not default_on:
+        thinking_map["off"] = {}
+    else:
+        cands = (
+            (("thinking.disabled", {"thinking": {"type": "disabled"}}),)
+            if proto == "anthropic"
+            else _OFF_SWITCH_PROBE_CANDIDATES
+        )
+        for cand_label, cand_patch in cands:
+            sc_c, m_c, err_c, ms_c = await _send_shot(
+                f"off:{cand_label}",
+                prompt_text=probe_prompt,
+                max_tokens=160,
+                patch=cand_patch,
+            )
+            effective = bool(sc_c == 200 and m_c is not None and not m_c["thinking_detected"] and m_c["reply"].strip())
+            traces.append({
+                "step": f"off:{cand_label}",
+                "label": f"关思考试探 · {cand_label}",
+                "params": cand_patch,
+                "status": sc_c,
+                "ms": ms_c,
+                "effective": effective,
+                **({"thinking_detected": m_c["thinking_detected"], "reasoning_chars": m_c["reasoning_chars"], "reasoning_tokens": m_c["reasoning_tokens"]} if m_c else {"error": err_c}),
+            })
+            if sc_c in (400, 422) and "reasoning_effort" in cand_patch:
+                ev = str(cand_patch["reasoning_effort"]).lower()
+                if ev not in rejected_efforts:
+                    rejected_efforts.append(ev)
+            if effective:
+                off_label = cand_label
+                off_patch = dict(cand_patch)
+                thinking_map["off"] = dict(cand_patch)
+                break
+
+    # Step 2: 思考强度枚举探测（仅 OpenAI 兼容协议）
+    if proto != "anthropic":
+        # 2a. medium
+        sc_m, m_m, err_m, ms_m = await _send_shot(
+            "effort:medium", prompt_text="ok", max_tokens=16, patch={"reasoning_effort": "medium"}
+        )
+        traces.append({
+            "step": "effort:medium",
+            "label": "中思考试探 · reasoning_effort=medium",
+            "params": {"reasoning_effort": "medium"},
+            "status": sc_m,
+            "ms": ms_m,
+            "effective": sc_m == 200,
+            **({"error": err_m} if sc_m != 200 else {}),
+        })
+        if sc_m == 200:
+            thinking_map["medium"] = {"reasoning_effort": "medium"}
+        elif sc_m in (400, 422):
+            rejected_efforts.append("medium")
+            thinking_map["medium"] = {}
+
+        # 2b. high -> 若被 400/422 拒收自动续探 xhigh（如 qwen38/flash 拒 high 认 xhigh）
+        sc_h, m_h, err_h, ms_h = await _send_shot(
+            "effort:high", prompt_text="ok", max_tokens=16, patch={"reasoning_effort": "high"}
+        )
+        traces.append({
+            "step": "effort:high",
+            "label": "强思考试探 · reasoning_effort=high",
+            "params": {"reasoning_effort": "high"},
+            "status": sc_h,
+            "ms": ms_h,
+            "effective": sc_h == 200,
+            **({"error": err_h} if sc_h != 200 else {}),
+        })
+        if sc_h == 200:
+            thinking_map["high"] = {"reasoning_effort": "high"}
+        elif sc_h in (400, 422):
+            rejected_efforts.append("high")
+            sc_xh, _m_xh, err_xh, ms_xh = await _send_shot(
+                "effort:xhigh", prompt_text="ok", max_tokens=16, patch={"reasoning_effort": "xhigh"}
+            )
+            traces.append({
+                "step": "effort:xhigh",
+                "label": "强思考备选 · reasoning_effort=xhigh",
+                "params": {"reasoning_effort": "xhigh"},
+                "status": sc_xh,
+                "ms": ms_xh,
+                "effective": sc_xh == 200,
+                **({"error": err_xh} if sc_xh != 200 else {}),
+            })
+            if sc_xh == 200:
+                thinking_map["high"] = {"reasoning_effort": "xhigh"}
+            else:
+                if sc_xh in (400, 422):
+                    rejected_efforts.append("xhigh")
+                thinking_map["high"] = dict(thinking_map.get("medium") or {})
+
+        # 2c. low（若 low 已被关思考占用如 GLM 或 Step 1 已拒收，则直接映射 medium/默认不重复试探）
+        if off_patch == {"reasoning_effort": "low"} or "low" in rejected_efforts:
+            thinking_map["low"] = dict(thinking_map.get("medium") or {})
+        else:
+            sc_l, _m_l, err_l, ms_l = await _send_shot(
+                "effort:low", prompt_text="ok", max_tokens=16, patch={"reasoning_effort": "low"}
+            )
+            traces.append({
+                "step": "effort:low",
+                "label": "轻思考试探 · reasoning_effort=low",
+                "params": {"reasoning_effort": "low"},
+                "status": sc_l,
+                "ms": ms_l,
+                "effective": sc_l == 200,
+                **({"error": err_l} if sc_l != 200 else {}),
+            })
+            if sc_l == 200:
+                thinking_map["low"] = {"reasoning_effort": "low"}
+            elif sc_l in (400, 422):
+                rejected_efforts.append("low")
+                thinking_map["low"] = dict(thinking_map.get("medium") or {})
+
+    # Step 3: 流式 SSE 用量尾帧与 delta 思考字段探测
+    supports_stream_usage: bool | None = None
+    if proto != "anthropic":
+        sc_s, m_s, err_s, ms_s = await _send_shot(
+            "stream_usage",
+            prompt_text="回复ok",
+            max_tokens=32,
+            patch={"stream_options": {"include_usage": True}},
+            stream=True,
+        )
+        if sc_s == 200 and m_s is not None:
+            supports_stream_usage = bool(m_s.get("has_usage"))
+            if not fingerprint and m_s.get("fingerprint"):
+                fingerprint = str(m_s["fingerprint"])
+            if r_field == "none" and m_s.get("reasoning_field") in _REASONING_RESPONSE_FIELDS:
+                r_field = str(m_s["reasoning_field"])
+            traces.append({
+                "step": "stream_usage",
+                "label": "流式 SSE 与尾帧用量探测",
+                "params": {"stream": True, "stream_options": {"include_usage": True}},
+                "status": sc_s,
+                "ms": ms_s,
+                "effective": supports_stream_usage,
+                "reasoning_field": m_s.get("reasoning_field"),
+            })
+        else:
+            supports_stream_usage = False
+            traces.append({
+                "step": "stream_usage",
+                "label": "流式 SSE 与尾帧用量探测",
+                "params": {"stream": True, "stream_options": {"include_usage": True}},
+                "status": sc_s,
+                "ms": ms_s,
+                "effective": False,
+                "error": err_s,
+            })
+
+    summary_parts: list[str] = []
+    if fingerprint:
+        summary_parts.append(fingerprint[:36])
+    if default_on:
+        summary_parts.append(f"关思考={off_label}" if off_label else "默认开思考(未检出关思考开关)")
+    else:
+        summary_parts.append("默认非思考模型")
+    if r_field != "none":
+        summary_parts.append(f"思考字段={r_field}")
+    high_eff = (thinking_map.get("high") or {}).get("reasoning_effort")
+    if high_eff and high_eff != "high":
+        summary_parts.append(f"强思考={high_eff}")
+    if supports_stream_usage is True:
+        summary_parts.append("流式用量=支持")
+    elif supports_stream_usage is False:
+        summary_parts.append("流式用量=不支持")
+    if min_thinking_mt >= 1024:
+        summary_parts.append(f"思考保底={min_thinking_mt}")
+
+    profile = normalize_protocol_profile({
+        "version": 1,
+        "probed_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "system_fingerprint": fingerprint,
+        "reasoning_default_on": default_on,
+        "reasoning_response_field": r_field,
+        "thinking_map": thinking_map,
+        "rejected_efforts": rejected_efforts,
+        **({"supports_stream_usage": supports_stream_usage} if supports_stream_usage is not None else {}),
+        "strict_types": True,
+        "max_stop_sequences": 4,
+        "min_thinking_max_tokens": min_thinking_mt,
+        "probe_summary": " · ".join(summary_parts),
+    })
+    return {
+        "ok": True,
+        "ms": int((time.monotonic() - t_all) * 1000),
+        "protocol_profile": profile,
+        "traces": traces,
+    }

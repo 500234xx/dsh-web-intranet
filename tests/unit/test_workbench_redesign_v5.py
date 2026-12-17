@@ -465,7 +465,7 @@ def test_platform_spawn_profile_and_schedule_routes_and_hub_guardian(tmp_path: P
     assert body["display_name"] == "张明"
     assert body["org_name"] == "数字化部 / AI班组"
     assert body["role_label"] == "专责"
-    assert body["presets"][:1] == ["通用助手"]
+    assert body["presets"][:1] == ["办公助手"]
     for retired_name in ("公文与材料助手", "PPT 助手", "表格与数据助手"):
         assert retired_name not in body["presets"]
     assert len(body["plugins"]) >= 12

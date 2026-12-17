@@ -4434,7 +4434,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
               subTab === 'apps'
                 ? `<span class="q-section-title">已上架业务应用 (${appItems.length})</span>${helpTip('已授权业务应用按开启状态挂载至获权成员左侧「工具箱 ›」浮层，员工亦可在工具箱按需开关；含托管后端容器的应用支持「运行参数」秒级热更新与实时日志查看。')}`
                 : subTab === 'presets'
-                  ? `<span class="q-section-title">数字员工名录 (${presetItems.length})</span>${helpTip('统一管理「通用助手」及平台组装/应用随包自带的数字员工，支持在线配置角色指令、技能、依赖引擎与展陈媒体。')}`
+                  ? `<span class="q-section-title">数字员工名录 (${presetItems.length})</span>${helpTip('统一管理「办公助手」及平台组装/应用随包自带的数字员工，支持在线配置角色指令、技能、依赖引擎与展陈媒体。')}`
                   : subTab === 'skills'
                     ? `<span class="q-section-title">技能库 (${skillItems.length})</span>${helpTip('遵循 agentskills.io 规范，兼容纯规范 SKILL.md 与含 scripts/references/assets 的标准 .zip 技能包，支持一键导出 .zip。')}`
                     : subTab === 'mcps'

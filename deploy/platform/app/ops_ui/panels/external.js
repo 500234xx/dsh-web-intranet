@@ -34,6 +34,24 @@ const PROTOCOL_LABELS = {
   ollama_chat: 'Ollama Chat',
 };
 
+const THINKING_PROTOCOL_OPTIONS = [
+  { value: 'auto', label: '自动适配（推荐）' },
+  { value: 'openai_effort', label: 'OpenAI reasoning_effort' },
+  { value: 'qwen_chat_template', label: 'Qwen / vLLM (chat_template_kwargs)' },
+  { value: 'qwen_enable_thinking', label: '通义 / MindIE (enable_thinking)' },
+  { value: 'ark_thinking', label: '火山方舟 / GLM / DeepSeek (thinking.type)' },
+  { value: 'none', label: '不注入思考参数（透传模型默认）' },
+];
+
+const THINKING_PROTOCOL_LABELS = {
+  auto: '自动适配',
+  openai_effort: 'reasoning_effort',
+  qwen_chat_template: 'chat_template_kwargs',
+  qwen_enable_thinking: 'enable_thinking',
+  ark_thinking: 'thinking.type',
+  none: '透传默认',
+};
+
 const AUTH_MODE_OPTIONS = [
   { value: 'none', label: '免鉴权' },
   { value: 'bearer', label: 'Bearer Token' },
@@ -525,11 +543,16 @@ export async function renderExternal(view, toolsEl, opts = {}) {
     const isEdit = Boolean(existingNode);
     const seedNode = existingNode || cloneFromNode || null;
     const initUrl = seedNode?.endpoint_url || seedNode?.base_url || '';
+    const isEnvGatewayNode = Boolean(isEdit && (existingNode?.source === 'env' || !initUrl));
     const rawProto = String(seedNode?.protocol || 'openai').trim().toLowerCase() || 'openai';
     const curProtocol = rawProto;
     const protoOptions = MODEL_PROTOCOL_OPTIONS.some((op) => op.value === curProtocol)
       ? MODEL_PROTOCOL_OPTIONS
       : [...MODEL_PROTOCOL_OPTIONS, { value: curProtocol, label: PROTOCOL_LABELS[curProtocol] || curProtocol }];
+    const curThinkingProto = String(seedNode?.thinking_protocol || 'auto').trim().toLowerCase() || 'auto';
+    const thinkingProtoOptions = THINKING_PROTOCOL_OPTIONS.some((op) => op.value === curThinkingProto)
+      ? THINKING_PROTOCOL_OPTIONS
+      : [...THINKING_PROTOCOL_OPTIONS, { value: curThinkingProto, label: THINKING_PROTOCOL_LABELS[curThinkingProto] || curThinkingProto }];
     const rawAuth = String(seedNode?.auth_mode || (seedNode?.has_api_key ? 'bearer' : 'none')).trim().toLowerCase() || 'none';
     const curAuthMode = rawAuth;
     const authOptions = AUTH_MODE_OPTIONS.some((op) => op.value === curAuthMode)
@@ -562,7 +585,7 @@ export async function renderExternal(view, toolsEl, opts = {}) {
             </div>
           </div>
 
-          <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 140px;gap:12px;align-items:end;">
+          <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:end;">
             <div class="q-field">
               <label class="q-field__label">协议类型 ${helpTip('OpenAI Chat Completions 兼容 vLLM / SGLang / MindIE / Ollama 等绝大多数推理引擎；Anthropic 原生用于 Claude /messages 接口。')}</label>
               <select class="q-input" name="protocol" id="modal-proto-select">
@@ -571,6 +594,17 @@ export async function renderExternal(view, toolsEl, opts = {}) {
                 ).join('')}
               </select>
             </div>
+            <div class="q-field">
+              <label class="q-field__label">思考控制协议 ${helpTip('声明上游推理引擎开关思考链的原生协议参数：自动适配会根据模型族发送并缓存被拒字段；明确知道内网引擎方言时可直接锁定（如 vLLM 选 chat_template_kwargs、MindIE/通义选 enable_thinking、方舟/GLM 选 thinking.type）。')}</label>
+              <select class="q-input" name="thinking_protocol" id="modal-thinking-proto">
+                ${thinkingProtoOptions.map(
+                  (op) => `<option value="${esc(op.value)}" ${curThinkingProto === op.value ? 'selected' : ''}>${esc(op.label)}</option>`,
+                ).join('')}
+              </select>
+            </div>
+          </div>
+
+          <div style="display:grid;grid-template-columns:minmax(0,1fr) 180px;gap:12px;align-items:end;">
             <div class="q-field">
               <label class="q-field__label">默认鉴权 ${helpTip('所有实例共享的默认鉴权方式；若各负载实例 Key 不同，可在下方实例表每行单独填写覆盖。')}</label>
               <select class="q-input" name="auth_mode" id="modal-auth-mode">
@@ -608,9 +642,13 @@ export async function renderExternal(view, toolsEl, opts = {}) {
             <div id="model-instances-editor"></div>
           </div>
 
+          <div id="pool-protocol-profile-slot"></div>
           <div id="pool-draft-probe-slot"></div>
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:4px;flex-wrap:wrap;">
-            <button type="button" class="q-btn q-btn--secondary q-btn--md" id="pool-draft-probe-btn">逐实例连通拨测 (max_tokens=1)</button>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button type="button" class="q-btn q-btn--secondary q-btn--md" id="pool-draft-probe-btn">逐实例连通拨测</button>
+              <button type="button" class="q-btn q-btn--secondary q-btn--md" id="pool-auto-probe-protocol-btn" data-testid="pool-auto-probe-protocol-btn">自动探测协议</button>
+            </div>
             <div style="display:flex;gap:8px;">
               <button type="button" class="q-btn q-btn--ghost q-btn--md" id="pool-cancel">取消</button>
               <button type="submit" class="q-btn q-btn--primary q-btn--md" id="pool-submit-btn">
@@ -623,11 +661,110 @@ export async function renderExternal(view, toolsEl, opts = {}) {
       onMount: (el) => {
         const form = el.querySelector('#pool-node-form');
         const protoSelect = form.querySelector('#modal-proto-select');
+        const thinkingProtoSelect = form.querySelector('#modal-thinking-proto');
         const authSelect = form.querySelector('#modal-auth-mode');
         const keyWrap = form.querySelector('#modal-api-key-wrap');
         const hdrWrap = form.querySelector('#modal-headers-wrap');
         const keyInput = form.querySelector('input[name="api_key"]');
         const probeSlot = form.querySelector('#pool-draft-probe-slot');
+        const profileSlot = form.querySelector('#pool-protocol-profile-slot');
+        let currentProtocolProfile =
+          existingNode?.protocol_profile && typeof existingNode.protocol_profile === 'object' && Object.keys(existingNode.protocol_profile).length
+            ? { ...existingNode.protocol_profile }
+            : null;
+        let lastProtocolTraces = [];
+
+        const renderProtocolProfileCard = () => {
+          if (!profileSlot) return;
+          if (!currentProtocolProfile || !Object.keys(currentProtocolProfile).length) {
+            profileSlot.innerHTML = '';
+            return;
+          }
+          const prof = currentProtocolProfile;
+          const tmap = prof.thinking_map && typeof prof.thinking_map === 'object' ? prof.thinking_map : {};
+          const formatPatch = (obj) => {
+            if (!obj || typeof obj !== 'object' || !Object.keys(obj).length) return '默认透传';
+            return Object.entries(obj)
+              .map(([k, v]) => `${k}=${typeof v === 'object' ? JSON.stringify(v) : String(v)}`)
+              .join(', ');
+          };
+          const tags = [
+            prof.system_fingerprint ? `<span class="q-tag">${esc(prof.system_fingerprint)}</span>` : '',
+            prof.reasoning_default_on
+              ? '<span class="q-tag" data-tone="brand">默认思考模型</span>'
+              : '<span class="q-tag">默认非思考模型</span>',
+            prof.reasoning_response_field && prof.reasoning_response_field !== 'none'
+              ? `<span class="q-tag">响应字段: ${esc(prof.reasoning_response_field)}</span>`
+              : '',
+            prof.supports_stream_usage === true
+              ? '<span class="q-tag" data-tone="ok">流式用量: 支持</span>'
+              : prof.supports_stream_usage === false
+                ? '<span class="q-tag" data-tone="warn">流式用量: 不支持</span>'
+                : '',
+            Number(prof.min_thinking_max_tokens) > 0
+              ? `<span class="q-tag">思考保底: ${esc(prof.min_thinking_max_tokens)} tok</span>`
+              : '',
+            Array.isArray(prof.rejected_efforts) && prof.rejected_efforts.length
+              ? `<span class="q-tag" data-tone="warn">已避开枚举: ${esc(prof.rejected_efforts.join('/'))}</span>`
+              : '',
+          ].filter(Boolean);
+          const intentRows = [
+            ['off', '极速 / 关思考'],
+            ['low', '轻思考'],
+            ['medium', '标准思考'],
+            ['high', '深度思考'],
+          ]
+            .filter(([k]) => Object.prototype.hasOwnProperty.call(tmap, k))
+            .map(
+              ([k, lbl]) => `
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;">
+                  <span class="q-subtle">${esc(lbl)}</span>
+                  <code>${esc(formatPatch(tmap[k]))}</code>
+                </div>
+              `,
+            )
+            .join('');
+          const traceHtml = lastProtocolTraces.length
+            ? `
+              <details style="margin-top:4px;">
+                <summary class="q-subtle" style="cursor:pointer;font-size:11.5px;">查看实证探针轨迹（${lastProtocolTraces.length} 组）</summary>
+                <div style="margin-top:6px;display:flex;flex-direction:column;gap:4px;">
+                  ${lastProtocolTraces
+                    .map(
+                      (tr) => `
+                        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11.5px;">
+                          <span>${esc(tr.label || tr.step)}</span>
+                          <span class="q-subtle">HTTP ${esc(tr.status)} · ${esc(tr.ms)}ms${tr.effective ? ' · 生效' : ''}${tr.reasoning_tokens ? ` · 思考${esc(tr.reasoning_tokens)}tok` : ''}${tr.error ? ` · ${esc(String(tr.error).slice(0, 60))}` : ''}</span>
+                        </div>
+                      `,
+                    )
+                    .join('')}
+                </div>
+              </details>
+            `
+            : '';
+          profileSlot.innerHTML = `
+            <div class="ops-card ops-card--subtle" data-testid="pool-protocol-profile-card" style="padding:10px 12px;display:flex;flex-direction:column;gap:8px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                <div style="display:flex;align-items:center;gap:6px;">
+                  <span style="font-size:12.5px;font-weight:600;color:var(--q-text-1);">已学习协议画像</span>
+                  ${helpTip('由「自动探测协议」实测上游请求与响应行为生成，网关发往该节点时自动按此画像翻译思考开关、规避非法枚举并统一归一 reasoning_content 与 422/500 错体。')}
+                </div>
+                <button type="button" class="q-btn q-btn--ghost q-btn--xs" id="pool-clear-profile-btn">清除画像</button>
+              </div>
+              <div style="display:flex;flex-wrap:wrap;gap:6px;">${tags.join('')}</div>
+              ${intentRows ? `<div style="display:flex;flex-direction:column;gap:4px;padding-top:4px;border-top:1px solid var(--q-line);">${intentRows}</div>` : ''}
+              ${traceHtml}
+            </div>
+          `;
+          profileSlot.querySelector('#pool-clear-profile-btn')?.addEventListener('click', () => {
+            currentProtocolProfile = null;
+            lastProtocolTraces = [];
+            renderProtocolProfileCard();
+            toast('已清除协议画像（保存后生效）');
+          });
+        };
+        renderProtocolProfileCard();
 
         const poolHeadersEditor = mountKvEditor(form.querySelector('#pool-headers-editor'), seedNode?.headers || {}, {
           keyLabel: 'Header 名称',
@@ -638,7 +775,9 @@ export async function renderExternal(view, toolsEl, opts = {}) {
           emptyText: '暂无自定义请求头',
         });
         const instEditor = mountInstancesTableEditor(form.querySelector('#model-instances-editor'), initialInstances, {
-          urlPlaceholder: 'http://10.x.x.x:8000/v1/chat/completions',
+          urlPlaceholder: isEnvGatewayNode
+            ? '留空沿用环境默认上游网关（可选填完整 URL 覆盖）'
+            : 'http://10.x.x.x:8000/v1/chat/completions',
           urlLabel: '完整推理接口地址（全量 URL 原样直连）',
           minRows: 1,
         });
@@ -656,8 +795,11 @@ export async function renderExternal(view, toolsEl, opts = {}) {
           const testUpstream = String(fd.get('upstream') || '').trim();
           const probeAuthMode = String(authSelect?.value || 'none');
           const instances = instEditor.getInstances({ includeMask: probeAuthMode === 'bearer' });
-          if (!instances.length || !testUpstream) {
-            toast('请先填写至少 1 个实例接口地址与模型请求编码', 'warn');
+          if ((!instances.length && !isEnvGatewayNode) || !testUpstream) {
+            toast(
+              isEnvGatewayNode ? '请先填写模型请求编码' : '请先填写至少 1 个实例接口地址与模型请求编码',
+              'warn',
+            );
             return;
           }
           const btn = ev.currentTarget;
@@ -672,9 +814,11 @@ export async function renderExternal(view, toolsEl, opts = {}) {
               ...(seedNode?.id ? { model_id: seedNode.id } : {}),
               ...(cloneFromNode?.id && probeAuthMode === 'bearer' ? { clone_from_id: cloneFromNode.id } : {}),
               endpoints: instances,
-              endpoint_url: instances[0].url,
+              endpoint_url: instances[0]?.url || '',
               upstream: testUpstream,
               protocol: protoSelect?.value || 'openai',
+              thinking_protocol: thinkingProtoSelect?.value || 'auto',
+              protocol_profile: currentProtocolProfile || {},
               auth_mode: probeAuthMode,
               api_key: effectiveProbeKey,
               headers: poolHeadersEditor.getObject(),
@@ -684,7 +828,7 @@ export async function renderExternal(view, toolsEl, opts = {}) {
             },
           });
           btn.disabled = false;
-          btn.textContent = '逐实例连通拨测 (max_tokens=1)';
+          btn.textContent = '逐实例连通拨测';
           const d = r.data || {};
           if (probeSlot) {
             const perInst = Array.isArray(d.instances) ? d.instances : [];
@@ -712,6 +856,62 @@ export async function renderExternal(view, toolsEl, opts = {}) {
           }
         });
 
+        form.querySelector('#pool-auto-probe-protocol-btn')?.addEventListener('click', async (ev) => {
+          const fd = new FormData(form);
+          const testUpstream = String(fd.get('upstream') || '').trim();
+          const probeAuthMode = String(authSelect?.value || 'none');
+          const instances = instEditor.getInstances({ includeMask: probeAuthMode === 'bearer' });
+          if ((!instances.length && !isEnvGatewayNode) || !testUpstream) {
+            toast(
+              isEnvGatewayNode ? '请先填写模型请求编码' : '请先填写至少 1 个实例接口地址与模型请求编码',
+              'warn',
+            );
+            return;
+          }
+          const btn = ev.currentTarget;
+          btn.disabled = true;
+          btn.textContent = '协议探测中…';
+          const rawKey = String(fd.get('api_key') || '').trim();
+          const effectiveProbeKey =
+            probeAuthMode === 'bearer' ? rawKey || (seedNode?.has_api_key ? '******' : '') : '';
+          const r = await api('/admin/model-pool/probe-protocol', {
+            method: 'POST',
+            body: {
+              ...(seedNode?.id ? { model_id: seedNode.id } : {}),
+              ...(cloneFromNode?.id && probeAuthMode === 'bearer' ? { clone_from_id: cloneFromNode.id } : {}),
+              endpoints: instances,
+              endpoint_url: instances[0]?.url || '',
+              upstream: testUpstream,
+              protocol: protoSelect?.value || 'openai',
+              auth_mode: probeAuthMode,
+              api_key: effectiveProbeKey,
+              headers: poolHeadersEditor.getObject(),
+              ...(seedNode?.query_params && Object.keys(seedNode.query_params).length
+                ? { query_params: seedNode.query_params }
+                : {}),
+              save: false,
+            },
+          });
+          btn.disabled = false;
+          btn.textContent = '自动探测协议';
+          const d = r.data || {};
+          if (!r.ok || !d.ok || !d.protocol_profile) {
+            toast(d.error || r.error || '协议自动探测失败', 'danger');
+            if (probeSlot) {
+              probeSlot.innerHTML = `<div class="q-notice" data-tone="danger"><div>${esc(d.error || r.error || '协议自动探测失败')}</div></div>`;
+            }
+            return;
+          }
+          currentProtocolProfile = d.protocol_profile;
+          lastProtocolTraces = Array.isArray(d.traces) ? d.traces : [];
+          if (thinkingProtoSelect && thinkingProtoSelect.value !== 'auto') {
+            thinkingProtoSelect.value = 'auto';
+          }
+          if (probeSlot) probeSlot.innerHTML = '';
+          renderProtocolProfileCard();
+          toast(`协议探测完成（${d.ms || 0} ms），点击保存即可生效`);
+        });
+
         el.querySelector('#pool-cancel').onclick = closeModal;
         form.onsubmit = async (ev) => {
           ev.preventDefault();
@@ -720,16 +920,17 @@ export async function renderExternal(view, toolsEl, opts = {}) {
           const nameVal = String(fd.get('name') || '').trim();
           const upstreamVal = String(fd.get('upstream') || '').trim();
           const protocol = String(protoSelect?.value || 'openai');
+          const thinkingProtocol = String(thinkingProtoSelect?.value || 'auto');
           const authMode = String(authSelect?.value || 'none');
           const rawKey = String(keyInput?.value || '').trim();
           const contextWindow = Math.max(4096, Number.parseInt(String(fd.get('contextWindow') || '128000'), 10) || 128000);
           const headers = poolHeadersEditor.getObject();
           const instances = instEditor.getInstances({ includeMask: authMode === 'bearer' });
-          if (!instances.length) {
+          if (!instances.length && !isEnvGatewayNode) {
             toast('请至少填写 1 个实例接口地址', 'warn');
             return;
           }
-          const avgWeight = instances[0]?.weight || 10;
+          const avgWeight = instances[0]?.weight || existingNode?.weight || 10;
           if (submitBtn) submitBtn.disabled = true;
 
           if (isEdit) {
@@ -738,8 +939,10 @@ export async function renderExternal(view, toolsEl, opts = {}) {
               name: nameVal,
               upstream: upstreamVal,
               protocol,
+              thinking_protocol: thinkingProtocol,
+              protocol_profile: currentProtocolProfile || {},
               auth_mode: authMode,
-              endpoint_url: instances[0].url,
+              endpoint_url: instances[0]?.url || '',
               endpoints: instances,
               weight: avgWeight,
               contextWindow,
@@ -780,6 +983,8 @@ export async function renderExternal(view, toolsEl, opts = {}) {
             name: nameVal || upstreamVal,
             upstream: upstreamVal,
             protocol,
+            thinking_protocol: thinkingProtocol,
+            protocol_profile: currentProtocolProfile || {},
             auth_mode: authMode,
             endpoint_url: instances[0].url,
             endpoints: instances,
@@ -1851,8 +2056,16 @@ export async function renderExternal(view, toolsEl, opts = {}) {
                           const epCount = Array.isArray(p.endpoints) ? p.endpoints.length : 0;
                           const authBadge = AUTH_MODE_BADGES[p.auth_mode || (p.has_api_key ? 'bearer' : 'none')] || p.auth_mode || 'Bearer';
                           const protoLabel = PROTOCOL_LABELS[p.protocol || 'openai'] || p.protocol || 'OpenAI';
+                          const tpVal = String(p.thinking_protocol || 'auto');
+                          const profObj = p.protocol_profile && typeof p.protocol_profile === 'object' ? p.protocol_profile : null;
+                          const hasProfile = Boolean(profObj && (profObj.probed_at || (profObj.thinking_map && Object.keys(profObj.thinking_map).length)));
+                          const driftHint = p.fingerprint_drift && p.fingerprint_drift.observed
+                            ? `引擎已变更(${p.fingerprint_drift.observed.slice(0, 18)})`
+                            : '';
                           const metaParts = [
                             `协议:${protoLabel}`,
+                            hasProfile ? '协议已探测' : (tpVal && tpVal !== 'auto' ? `思考:${THINKING_PROTOCOL_LABELS[tpVal] || tpVal}` : ''),
+                            driftHint,
                             `鉴权:${authBadge}`,
                             epCount > 1 ? `${epCount}副本` : '',
                             hdrKeys.length ? `${hdrKeys.length}头` : '',

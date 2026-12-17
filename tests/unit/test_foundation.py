@@ -195,28 +195,30 @@ def test_catalog_store_business_app_auto_fulfill_and_user_enables():
     assert "dsh-web-supervision" in fulfilled
     assert fulfilled["dsh-web-supervision"]["category"] == "app"
     assert "preset-cordis" not in fulfilled
-    assert "skill-excel-reconcile" in fulfilled
+    assert "skill-excel-processor" in fulfilled
+    assert "skill-excel-reconcile" not in fulfilled
     assert "skill-sgcc-word" in fulfilled
     assert "skill-sgcc-writing" not in fulfilled
-    assert "mcp-sqlite" in fulfilled
+    assert "browser" in fulfilled
+    assert "mcp-sqlite" not in fulfilled
     assert "mcp-time" not in fulfilled
 
     # 用户显式停用非核心默认开启能力后，永久尊重个人关闭偏好：
     # 管理员执行 update_acl / upsert_item(default_enabled=True) 或重启 seed_builtins() 均不覆盖已关闭用户，
     # 而未手工操作过的新/其他授权用户仍自动默认开启；用户本人可随时重新手动开启。
-    store.set_user_enable("wux", "skill-excel-reconcile", False)
+    store.set_user_enable("wux", "skill-excel-processor", False)
     after = {r["item"] for r in store.list_instance_fulfillment("wux")["items"]}
-    assert "skill-excel-reconcile" not in after
+    assert "skill-excel-processor" not in after
     assert "skill-sgcc-word" in after
 
-    store.update_acl("skill-excel-reconcile", default_enabled=True)
+    store.update_acl("skill-excel-processor", default_enabled=True)
     after_acl = {r["item"] for r in store.list_instance_fulfillment("wux")["items"]}
-    assert "skill-excel-reconcile" not in after_acl
+    assert "skill-excel-processor" not in after_acl
 
-    cur_item = store.get_item("skill-excel-reconcile")
+    cur_item = store.get_item("skill-excel-processor")
     store.upsert_item(
         "admin",
-        item="skill-excel-reconcile",
+        item="skill-excel-processor",
         category=cur_item["category"],
         kind=cur_item["kind"],
         title=cur_item["title"],
@@ -228,16 +230,16 @@ def test_catalog_store_business_app_auto_fulfill_and_user_enables():
     )
     store.seed_builtins()
     after_reseed = {r["item"] for r in store.list_instance_fulfillment("wux")["items"]}
-    assert "skill-excel-reconcile" not in after_reseed
+    assert "skill-excel-processor" not in after_reseed
 
     # 未手工关闭的其他员工（alice）自动享受 default_enabled=True
     alice_fulfilled = {r["item"] for r in store.list_instance_fulfillment("alice")["items"]}
-    assert "skill-excel-reconcile" in alice_fulfilled
+    assert "skill-excel-processor" in alice_fulfilled
 
     # 员工本人重新开启后立即恢复
-    store.set_user_enable("wux", "skill-excel-reconcile", True)
+    store.set_user_enable("wux", "skill-excel-processor", True)
     restored = {r["item"] for r in store.list_instance_fulfillment("wux")["items"]}
-    assert "skill-excel-reconcile" in restored
+    assert "skill-excel-processor" in restored
 
     # 管理员将按需能力（dsh-xmind-excel）切换为 default_enabled=True 时：
     # 曾显式关闭该能力的员工保持关闭，未操作过的员工自动开启

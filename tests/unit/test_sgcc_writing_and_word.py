@@ -339,11 +339,11 @@ def test_dynamic_intranet_mail_visibility_frontend_contract():
 
     assert "dsh:runtime-roster-updated" in bus_src
     assert "__dshRuntimeRosterSnapshot" in bus_src
-    assert "mailAvailable" in eq_src and "sgcc-intranet-mail" in eq_src
+    assert "mailAvailable" in eq_src and "dsh-sgcc-sso-auth" in eq_src
     assert "COMPOSER_QUICK_TOOLS.filter" in eq_src
     assert "readSgccSsoStatus" in eq_src and "readSgccSsoStatus" in acc_src
     assert "dsh:runtime-roster-updated" in acc_src
-    assert "dsh-sgcc-sso-auth" in acc_src and "sgcc-intranet-mail" in acc_src
+    assert "dsh-sgcc-sso-auth" in acc_src and "hasSsoPlugin" in acc_src
     assert "api/dsh-web-market/runtime-state" in acc_src
     assert "notFoundFallback" in acc_src
 

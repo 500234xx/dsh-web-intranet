@@ -1145,7 +1145,7 @@
     }
 
     function renderCapabilities(presets, apps, tools, mcps) {
-      var displayPresets = presets.length ? presets : ['通用助手'];
+      var displayPresets = presets.length ? presets : ['办公助手'];
       var totalCount = displayPresets.length + apps.length + tools.length + mcps.length;
       if (summaryEl) {
         summaryEl.textContent = '共 ' + totalCount + ' 项已装配';
@@ -1224,10 +1224,10 @@
           setBrand(d.config.product_name, d.config.login_notice);
         }
         if (identMetaEl) identMetaEl.textContent = '专属个人智能体运行环境';
-        renderCapabilities(['通用助手'], [], [], []);
+        renderCapabilities(['办公助手'], [], [], []);
       }).catch(function () {
         if (identMetaEl) identMetaEl.textContent = '专属个人智能体运行环境';
-        renderCapabilities(['通用助手'], [], [], []);
+        renderCapabilities(['办公助手'], [], [], []);
       });
     }
 

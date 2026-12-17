@@ -10,27 +10,27 @@ export const NS = 'dsh-web-market';
 export const DEFAULT_PRESETS = [
   {
     presetId: 'standard',
-    title: '通用助手',
-    avatar: '通',
-    avatarChar: '通',
-    roleTitle: '综合问答、资料检索、公文排版、PPT 与数据分析',
+    title: '办公助手',
+    avatar: '办',
+    avatarChar: '办',
+    roleTitle: '日常办公、资料检索、公文排版、PPT、表格分析与内网邮箱',
     description:
-      '面向日常综合办公的全能默认主助手：一站承接知识库检索、公文写作与国标排版、PPT 制作美化、Excel 对账与 SQL 统计、PDF 抽表与多模态识图生图。',
+      '面向日常综合办公的全能默认主助手：一站承接知识库检索、公文写作与国标排版、PPT 制作美化、Excel 批处理与在线编辑、PDF 表格拆并、高清统计图、国网内网邮箱及多模态识图生图。',
     starterPrompts: [
       '帮我起草一份工作推进情况汇报材料，并生成 GB/T 9704 标准排版 Word',
       '根据资料库里的总结材料，生成一套结构清晰、可编辑的 16:9 汇报 PPT',
-      '帮我对比核验新旧两份 Excel 台账，输出高亮差异与异常明细工作簿',
+      '帮我合并汇总多份部门 Excel 台账并按部门做分组统计，输出带样式总表',
       '帮我检索资料库和公司公共知识库里关于迎峰度夏的相关要求',
     ],
     skills: [
       'skill-platform-help',
       'skill-multimodal-studio',
       'skill-sgcc-word',
-      'skill-excel-reconcile',
+      'skill-excel-processor',
       'skill-pdf-toolkit',
       'skill-chart-report',
     ],
-    mcps: ['platform', 'mcp-pdf', 'mcp-sqlite', 'mcp-fetch'],
+    mcps: ['platform', 'mcp-pdf', 'mcp-fetch'],
     playwright: false,
     systemAgent: true,
     source: 'system',
@@ -72,7 +72,7 @@ export function resolveCapabilityChar(rawTitle, fallback = '能') {
 }
 
 export function resolveEmployeeChar(meta) {
-  if (!meta) return '通';
+  if (!meta) return '办';
   const pid = meta.presetId ? stripPtcSuffix(meta.presetId) : '';
   if (pid === 'cordis') return '研';
   const title = String(meta.title || '').trim();
@@ -83,7 +83,7 @@ export function resolveEmployeeChar(meta) {
   if (explicitChar && explicitChar !== '稽' && !/^[0-9_@.-]$/.test(explicitChar)) {
     return explicitChar;
   }
-  if (pid === 'standard' || meta.item === 'preset-standard') return '通';
+  if (pid === 'standard' || meta.item === 'preset-standard') return '办';
   return resolveCapabilityChar(title, '专');
 }
 
@@ -130,15 +130,15 @@ export function withSystemAssistant(items, presets = DEFAULT_PRESETS) {
         ...fallbackSpec,
         ...inner,
         presetId: 'standard',
-        title: String(it.title || inner.title || fallbackSpec.title || '通用助手').trim(),
+        title: String(it.title || inner.title || fallbackSpec.title || '办公助手').trim(),
         description: String(
           it.description || inner.description || fallbackSpec.description || '',
         ).trim(),
         roleTitle: String(inner.roleTitle || fallbackSpec.roleTitle || '').trim(),
         avatarChar:
-          String(inner.avatarChar || inner.avatar || fallbackSpec.avatarChar || '通')
+          String(inner.avatarChar || inner.avatar || fallbackSpec.avatarChar || '办')
             .trim()
-            .slice(0, 1) || '通',
+            .slice(0, 1) || '办',
         starterPrompts:
           Array.isArray(inner.starterPrompts) && inner.starterPrompts.length > 0
             ? inner.starterPrompts
@@ -186,14 +186,12 @@ const BUILTIN_TOOL_SHORT_LABELS = {
   'skill-multimodal-studio': '识图与生图',
   'skill-sgcc-word': '公文写作排版',
   'skill-chart-report': '统计图表',
-  'skill-excel-reconcile': 'Excel 对账',
-  'skill-pdf-toolkit': 'PDF 抽表拆并',
-  'sgcc-intranet-mail': '内网邮箱',
+  'skill-excel-processor': 'Excel 批处理分析',
+  'skill-pdf-toolkit': 'PDF 表格拆并',
   'skill-dsh-intranet-spec': '内网扩展规范',
   platform: '资料库检索',
   'mcp-fetch': '网页速抓',
   'mcp-pdf': 'PDF 分页精读',
-  'mcp-sqlite': 'SQL 统计',
   browser: '网页操作',
 };
 
@@ -201,6 +199,7 @@ const PRESET_WORKBENCH_PLUGINS = {
   standard: [
     ['dsh-univer-office', '在线文档表格'],
     ['dsh-ppt', 'PPT 演示工作台'],
+    ['dsh-sgcc-sso-auth', '内网邮箱'],
   ],
 };
 

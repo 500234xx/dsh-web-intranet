@@ -327,7 +327,7 @@ export async function renderAudit(view, toolsEl) {
                   ? sessions
                       .map((s) => {
                         const pid = s.preset_id || 'standard';
-                        const pLabel = catalogTitleMap.get(pid) || '通用助手';
+                        const pLabel = catalogTitleMap.get(pid) || '办公助手';
                         const actorDisp = auditActorLabel(s.actor, userNameMap);
                         const isRun = runningUsers.has(s.actor);
                         const fCnt = Number(s.frame_count || 0);

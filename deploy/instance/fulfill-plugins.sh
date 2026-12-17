@@ -121,7 +121,7 @@ def clean_folder(raw):
     s = re.sub(r"^\.+", "", s)
     return re.sub(r"\s+", " ", s).strip().rstrip(".")
 
-folders = ["个人上传与笔记", "通用助手"]
+folders = ["个人上传与笔记", "办公助手"]
 wanted_specs = []
 wanted_names = set()
 remote_digests = {}

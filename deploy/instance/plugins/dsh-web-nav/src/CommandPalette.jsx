@@ -452,7 +452,7 @@ export function CommandPalette({ slots, layout, shortcuts }) {
         const baseId = stripPtcSuffix(rawPid);
         if (!baseId || seenPresets.has(baseId)) continue;
         seenPresets.add(baseId);
-        const title = String(p.title || (baseId === 'standard' ? '通用助手' : baseId));
+        const title = String(p.title || (baseId === 'standard' ? '办公助手' : baseId));
         const sub = String(p.roleTitle || p.description || '新建专属数字员工对话');
         entries.push({
           id: `preset:${baseId}`,

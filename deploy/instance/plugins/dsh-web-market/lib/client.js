@@ -245,7 +245,7 @@ var BRAND_LOGO_DATA_URI = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d
 var import_react2 = require("react");
 
 // deploy/instance/ui-kit/src/generatedStyles.js
-var QINGHENG_CSS = '/* 青衡设计系统（Qingheng DS）语义令牌 —— 唯一允许定义色值的文件 */\n:root {\n  --q-top-banner-h: 0px;\n}\n\n:root,\nbody,\n.q-root,\n[data-theme="light"] {\n  --q-gray-0: #FFFFFF;\n  --q-gray-25: #FAFBFB;\n  --q-gray-50: #F5F7F7;\n  --q-gray-100: #EEF1F1;\n  --q-gray-150: #E6EAEA;\n  --q-gray-200: #D9DFDE;\n  --q-gray-300: #C2CAC9;\n  --q-gray-400: #97A2A0;\n  --q-gray-500: #727D7B;\n  --q-gray-600: #566160;\n  --q-gray-700: #3D4746;\n  --q-gray-800: #262E2D;\n  --q-gray-900: #141A19;\n\n  --q-teal-50: #EDF6F4;\n  --q-teal-100: #D3EAE5;\n  --q-teal-300: #7FBFB2;\n  --q-teal-500: #14806E;\n  --q-teal-600: #006B5B;\n  --q-teal-700: #005A4C;\n  --q-teal-800: #00473C;\n\n  --q-red-50: #FDF3F2;\n  --q-red-600: #C8372D;\n  --q-amber-50: #FDF6EA;\n  --q-amber-600: #A8650A;\n\n  /* 三层表面 */\n  --q-bg: var(--dsw-alias-bg-base, #FFFFFF);\n  --q-surface-1: var(--dsw-alias-bg-layer-1, #FAFBFB);\n  --q-surface-2: var(--dsw-alias-bg-layer-2, #F5F7F7);\n  --q-surface-3: var(--dsw-alias-bg-layer-3, #EEF1F1);\n  --q-overlay: #FFFFFF;\n  --q-scrim: rgba(20, 26, 25, 0.32);\n\n  /* 文字灰阶 */\n  --q-text-1: var(--dsw-alias-label-primary, #141A19);\n  --q-text-2: var(--dsw-alias-label-secondary, #566160);\n  --q-text-3: var(--dsw-alias-label-tertiary, #727D7B);\n  --q-text-disabled: #A9B2B0;\n  --q-text-on-brand: #FFFFFF;\n\n  /* 线条 */\n  --q-line: var(--dsw-alias-border-l3, rgba(20, 26, 25, 0.08));\n  --q-line-strong: var(--dsw-alias-border-l2, rgba(20, 26, 25, 0.14));\n  --q-split-divider: rgba(255, 255, 255, 0.24);\n\n  /* 品牌与语义 */\n  --q-brand: #006B5B;\n  --q-brand-hover: #005A4C;\n  --q-brand-press: #00473C;\n  --q-brand-subtle: #EDF6F4;\n  --q-brand-text: #006B5B;\n  --q-focus: 0 0 0 3px rgba(0, 107, 91, 0.20);\n\n  --q-danger: #C8372D;\n  --q-danger-subtle: #FDF3F2;\n  --q-warning: #A8650A;\n  --q-warning-subtle: #FDF6EA;\n\n  /* 状态点 */\n  --q-dot-idle: #97A2A0;\n  --q-dot-active: #006B5B;\n  --q-dot-done: #566160;\n  --q-dot-warn: #C98A1A;\n  --q-dot-danger: #C8372D;\n\n  /* 浮层阴影与青衡 2.0 毛玻璃景深令牌 */\n  --q-glass-bg: rgba(255, 255, 255, 0.84);\n  --q-glass-blur: blur(14px);\n  --q-border-luminous: rgba(0, 107, 91, 0.16);\n  --q-glow-ambient: radial-gradient(640px 140px at 14% 0%, rgba(0, 107, 91, 0.07), transparent 72%);\n  --q-shadow-elevated: 0 0 0 1px rgba(20, 26, 25, 0.06), 0 14px 36px -6px rgba(20, 26, 25, 0.12), 0 4px 12px -2px rgba(0, 107, 91, 0.06);\n  --q-shimmer-grad: linear-gradient(90deg, #F5F7F7 0%, #E6ECEB 45%, #F5F7F7 90%);\n  --q-luminous-inset: inset 0 1px 0 rgba(255, 255, 255, 0.72);\n  --q-shadow-seg: 0 1px 3px rgba(20, 26, 25, 0.09);\n  --q-shadow-pop: 0 0 0 1px rgba(20, 26, 25, 0.07), 0 10px 28px rgba(20, 26, 25, 0.10);\n  --q-shadow-drawer: 0 0 0 1px rgba(20, 26, 25, 0.07), -18px 0 44px rgba(20, 26, 25, 0.12);\n  --q-shadow-modal: 0 0 0 1px rgba(20, 26, 25, 0.08), 0 24px 68px rgba(20, 26, 25, 0.18);\n\n  /* 低饱和头像 6 色板 */\n  --q-av-bg-0: #E6F0EE; --q-av-fg-0: #0F5247;\n  --q-av-bg-1: #E8EDF2; --q-av-fg-1: #2C4863;\n  --q-av-bg-2: #F1ECE4; --q-av-fg-2: #634A26;\n  --q-av-bg-3: #EEEAF1; --q-av-fg-3: #4E3B63;\n  --q-av-bg-4: #ECEFE6; --q-av-fg-4: #3F5228;\n  --q-av-bg-5: #EEF0F0; --q-av-fg-5: #3D4746;\n\n  /* 图表色板 */\n  --q-chart-1: #006B5B;\n  --q-chart-2: #4F7A8A;\n  --q-chart-3: #A88A52;\n  --q-chart-4: #7D6A8C;\n  --q-chart-5: #7F8C5A;\n  --q-chart-6: #9DB0AD;\n  --q-chart-grid: rgba(20, 26, 25, 0.06);\n\n  /* 字体与字阶 */\n  --q-font: "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;\n  --q-font-mono: "JetBrains Mono", "SF Mono", Consolas, "Liberation Mono", ui-monospace, monospace;\n\n  --q-fs-caption: 12px;\n  --q-fs-body-sm: 13px;\n  --q-fs-body: 14px;\n  --q-fs-title-sm: 15px;\n  --q-fs-title: 17px;\n  --q-fs-headline: 20px;\n  --q-fs-display: 28px;\n  --q-fs-read: 15px;\n  --q-fs-read-lg: 16px;\n\n  /* 间距与尺寸 */\n  --q-space-1: 4px;\n  --q-space-2: 8px;\n  --q-space-3: 12px;\n  --q-space-4: 16px;\n  --q-space-5: 20px;\n  --q-space-6: 24px;\n  --q-space-8: 32px;\n  --q-space-10: 40px;\n  --q-space-12: 48px;\n  --q-space-16: 64px;\n\n  --q-drawer-s: 480px;\n  --q-drawer-m: 720px;\n  --q-drawer-l: 960px;\n\n  --q-radius-xs: 4px;\n  --q-radius-sm: 6px;\n  --q-radius-md: 8px;\n  --q-radius-lg: 12px;\n\n  --q-ease: cubic-bezier(0.2, 0, 0, 1);\n  --q-dur-1: 120ms;\n  --q-dur-2: 180ms;\n  --q-dur-3: 240ms;\n\n  /* 组件层常用同源语义映射（跟随当前主题自动派发） */\n  --q-canvas: var(--q-bg);\n  --q-surface-0: var(--q-overlay);\n  --q-font-sans: var(--q-font);\n  --q-r-sm: var(--q-radius-sm);\n  --q-r-md: var(--q-radius-md);\n  --q-r-lg: var(--q-radius-lg);\n  --q-r-pill: 999px;\n  --q-warn: var(--q-warning);\n  --q-warn-bg: var(--q-warning-subtle);\n  --q-danger-bg: var(--q-danger-subtle);\n  --q-brand-ink: var(--q-text-on-brand);\n  --q-shadow-card: var(--q-shadow-pop);\n  --q-shadow-md: var(--q-shadow-pop);\n  --q-fs-title-lg: var(--q-fs-headline);\n  --q-lh-title-lg: 28px;\n  --q-lh-title-sm: 22px;\n  --q-dur-fast: var(--q-dur-1);\n  --q-skeleton: var(--q-shimmer-grad);\n  color-scheme: light;\n}\n\n.dark,\nhtml.dark,\nhtml.dark body,\nbody.dark,\n.q-root[data-theme="dark"],\n[data-theme="dark"],\n[data-theme="dark"] body,\n[data-color-scheme="dark"],\n[data-color-scheme="dark"] body,\n[data-color-mode="dark"],\n[data-color-mode="dark"] body,\n[data-ds-theme-source="dark"],\n[data-ds-theme-source="dark"] body,\n[data-ds-dark-theme],\n[data-ds-dark-theme] body,\n:root[data-q-theme="dark"],\n:root[data-q-theme="dark"] body {\n  --q-bg: var(--dsw-alias-bg-base, #111515);\n  --q-surface-1: var(--dsw-alias-bg-layer-1, #161B1B);\n  --q-surface-2: var(--dsw-alias-bg-layer-2, #1C2221);\n  --q-surface-3: var(--dsw-alias-bg-layer-3, #232A29);\n  --q-overlay: #1A1F1F;\n  --q-scrim: rgba(0, 0, 0, 0.56);\n\n  --q-text-1: var(--dsw-alias-label-primary, #E7EBEA);\n  --q-text-2: var(--dsw-alias-label-secondary, #A6AFAD);\n  --q-text-3: var(--dsw-alias-label-tertiary, #7D8785);\n  --q-text-disabled: #566060;\n  --q-text-on-brand: #06201B;\n\n  --q-line: var(--dsw-alias-border-l3, rgba(255, 255, 255, 0.08));\n  --q-line-strong: var(--dsw-alias-border-l2, rgba(255, 255, 255, 0.15));\n  --q-split-divider: rgba(6, 32, 27, 0.22);\n\n  --q-brand: #3FB29E;\n  --q-brand-hover: #5CC2B0;\n  --q-brand-press: #2E9886;\n  --q-brand-subtle: rgba(63, 178, 158, 0.14);\n  --q-brand-text: #6CCAB8;\n  --q-focus: 0 0 0 3px rgba(63, 178, 158, 0.32);\n\n  --q-danger: #F0796F;\n  --q-danger-subtle: rgba(240, 121, 111, 0.14);\n  --q-warning: #E2A54A;\n  --q-warning-subtle: rgba(226, 165, 74, 0.14);\n\n  --q-dot-idle: #6B7573;\n  --q-dot-active: #3FB29E;\n  --q-dot-done: #A6AFAD;\n  --q-dot-warn: #E2A54A;\n  --q-dot-danger: #F0796F;\n\n  --q-glass-bg: rgba(24, 30, 30, 0.84);\n  --q-glass-blur: blur(14px);\n  --q-border-luminous: rgba(92, 194, 176, 0.24);\n  --q-glow-ambient: radial-gradient(640px 140px at 14% 0%, rgba(63, 178, 158, 0.14), transparent 72%);\n  --q-shadow-elevated: 0 0 0 1px rgba(255, 255, 255, 0.09), 0 16px 40px -6px rgba(0, 0, 0, 0.54), 0 4px 12px -2px rgba(0, 0, 0, 0.34);\n  --q-shimmer-grad: linear-gradient(90deg, #1C2221 0%, #283130 45%, #1C2221 90%);\n  --q-luminous-inset: inset 0 1px 0 rgba(255, 255, 255, 0.08);\n  --q-shadow-seg: 0 1px 3px rgba(0, 0, 0, 0.42);\n  --q-shadow-pop: 0 0 0 1px rgba(255, 255, 255, 0.09), 0 10px 28px rgba(0, 0, 0, 0.48);\n  --q-shadow-drawer: 0 0 0 1px rgba(255, 255, 255, 0.09), -18px 0 44px rgba(0, 0, 0, 0.52);\n  --q-shadow-modal: 0 0 0 1px rgba(255, 255, 255, 0.10), 0 24px 68px rgba(0, 0, 0, 0.60);\n\n  --q-av-bg-0: rgba(63, 178, 158, 0.18); --q-av-fg-0: #7AD6C5;\n  --q-av-bg-1: rgba(111, 155, 171, 0.20); --q-av-fg-1: #B4D2DE;\n  --q-av-bg-2: rgba(201, 168, 104, 0.18); --q-av-fg-2: #E2C995;\n  --q-av-bg-3: rgba(156, 136, 174, 0.20); --q-av-fg-3: #D0C2DE;\n  --q-av-bg-4: rgba(157, 170, 116, 0.18); --q-av-fg-4: #C7D4A3;\n  --q-av-bg-5: rgba(166, 175, 173, 0.16); --q-av-fg-5: #CFD6D5;\n\n  --q-chart-1: #4CC3AE;\n  --q-chart-2: #6F9BAB;\n  --q-chart-3: #C9A868;\n  --q-chart-4: #9C88AE;\n  --q-chart-5: #9DAA74;\n  --q-chart-6: #5C7470;\n  --q-chart-grid: rgba(255, 255, 255, 0.07);\n  color-scheme: dark;\n}\n\n/* 青衡设计系统排版基线与双态布局骨架 */\n.q-root,\n.q-portal-root {\n  font-family: var(--q-font);\n  font-size: var(--q-fs-body);\n  line-height: 22px;\n  color: var(--q-text-1);\n  font-feature-settings: "tnum" 1;\n  -webkit-font-smoothing: antialiased;\n  box-sizing: border-box;\n}\n\n.q-root *,\n.q-root *::before,\n.q-root *::after,\n.q-portal-root *,\n.q-portal-root *::before,\n.q-portal-root *::after {\n  box-sizing: border-box;\n}\n\n.q-root {\n  width: 100%;\n  min-height: 100%;\n  background: var(--q-bg);\n}\n\nbody:not(.q-root) > .q-root,\n.q-root--overlay,\n#q-portal-host {\n  position: static;\n  width: 0;\n  height: 0;\n  min-height: 0;\n  margin: 0;\n  padding: 0;\n  border: 0;\n  overflow: visible;\n  background: transparent;\n}\n\n.q-page {\n  width: 100%;\n  max-width: 1440px;\n  margin: 0 auto;\n  padding: var(--q-space-6) var(--q-space-8) var(--q-space-10);\n}\n\n@media (max-width: 1024px) {\n  .q-page {\n    padding: var(--q-space-5) var(--q-space-5) var(--q-space-8);\n  }\n}\n\n/* 阅读与创作态版心（约 40 汉字/行） */\n.q-canvas-read {\n  width: 100%;\n  max-width: 720px;\n  margin: 0 auto;\n}\n\n.q-canvas-read--wide {\n  width: 100%;\n  max-width: 760px;\n  margin: 0 auto;\n}\n\n.q-prose {\n  font-size: var(--q-fs-read);\n  line-height: 26px;\n  color: var(--q-text-1);\n  text-wrap: pretty;\n  word-break: break-word;\n  white-space: pre-wrap;\n}\n\n.q-prose--lg {\n  font-size: var(--q-fs-read-lg);\n  line-height: 28px;\n}\n\n.q-prose p + p {\n  margin-top: var(--q-space-3);\n}\n\n.q-prose table:not(.q-table),\n.q-modal__body table:not(.q-table),\n.q-drawer__body table:not(.q-table) {\n  width: 100%;\n  margin: var(--q-space-3) 0;\n  border-collapse: collapse;\n  border-spacing: 0;\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  font-variant-numeric: tabular-nums;\n  white-space: normal;\n}\n\n.q-prose table:not(.q-table) th,\n.q-prose table:not(.q-table) td,\n.q-modal__body table:not(.q-table) th,\n.q-modal__body table:not(.q-table) td,\n.q-drawer__body table:not(.q-table) th,\n.q-drawer__body table:not(.q-table) td {\n  padding: 8px 12px;\n  border: 1px solid var(--q-line);\n  vertical-align: middle;\n  box-sizing: border-box;\n}\n\n.q-prose table:not(.q-table) th:not([align]):not([style*="text-align"]),\n.q-prose table:not(.q-table) td:not([align]):not([style*="text-align"]),\n.q-modal__body table:not(.q-table) th:not([align]):not([style*="text-align"]),\n.q-modal__body table:not(.q-table) td:not([align]):not([style*="text-align"]),\n.q-drawer__body table:not(.q-table) th:not([align]):not([style*="text-align"]),\n.q-drawer__body table:not(.q-table) td:not([align]):not([style*="text-align"]) {\n  text-align: left;\n}\n\n.q-prose table:not(.q-table) th,\n.q-modal__body table:not(.q-table) th,\n.q-drawer__body table:not(.q-table) th {\n  background: var(--q-surface-1);\n  font: 600 var(--q-fs-caption)/18px var(--q-font);\n  color: var(--q-text-2);\n  white-space: nowrap;\n}\n\n.q-page-head {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: var(--q-space-4);\n  margin-bottom: var(--q-space-5);\n  padding: var(--q-space-2) 0;\n  background-image: var(--q-glow-ambient);\n  flex-wrap: wrap;\n}\n\n.q-topbar-ambient {\n  background-color: var(--q-glass-bg);\n  background-image: var(--q-glow-ambient);\n  backdrop-filter: blur(14px);\n  -webkit-backdrop-filter: blur(14px);\n  border-bottom: 1px solid var(--q-border-luminous);\n}\n\n.q-page-title {\n  margin: 0;\n  font-size: var(--q-fs-headline);\n  line-height: 28px;\n  font-weight: 600;\n  color: var(--q-text-1);\n  display: inline-flex;\n  align-items: center;\n  gap: var(--q-space-2);\n}\n\n.q-page-meta {\n  margin-top: 2px;\n  font-size: var(--q-fs-caption);\n  line-height: 18px;\n  color: var(--q-text-3);\n}\n\n.q-section {\n  margin-top: var(--q-space-8);\n}\n\n.q-section:first-child {\n  margin-top: 0;\n}\n\n.q-section-head {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: var(--q-space-3);\n  margin-bottom: var(--q-space-3);\n  flex-wrap: wrap;\n}\n\n.q-section-title {\n  margin: 0;\n  font-size: var(--q-fs-title-sm);\n  line-height: 22px;\n  font-weight: 600;\n  color: var(--q-text-1);\n  display: inline-flex;\n  align-items: center;\n  gap: var(--q-space-2);\n}\n\n/* 表面面板与青衡 2.0 景深微光卡片 */\n.q-panel {\n  background: var(--q-surface-1);\n  border: 1px solid var(--q-line);\n  box-shadow: var(--q-luminous-inset);\n  border-radius: var(--q-radius-lg);\n  padding: var(--q-space-6);\n  transition: transform var(--q-dur-2) var(--q-ease), opacity var(--q-dur-2) var(--q-ease), box-shadow var(--q-dur-2) var(--q-ease), border-color var(--q-dur-1) var(--q-ease);\n}\n\n.q-card {\n  background: var(--q-surface-0);\n  border: 1px solid var(--q-line);\n  border-radius: var(--q-radius-lg);\n  box-shadow: var(--q-luminous-inset);\n  padding: var(--q-space-4) var(--q-space-5);\n  will-change: transform, opacity;\n  transition: transform var(--q-dur-2) var(--q-ease), opacity var(--q-dur-2) var(--q-ease), box-shadow var(--q-dur-2) var(--q-ease), border-color var(--q-dur-1) var(--q-ease);\n}\n\n.q-card--interactive:hover {\n  transform: translateY(-1px);\n  border-color: var(--q-border-luminous);\n  box-shadow: var(--q-shadow-elevated);\n}\n\n.q-panel--compact {\n  padding: var(--q-space-4) var(--q-space-5);\n}\n\n.q-panel--highlight {\n  background: var(--q-brand-subtle);\n  border: 1px solid var(--q-border-luminous);\n  border-radius: var(--q-radius-lg);\n  padding: var(--q-space-5);\n}\n\n.q-toolbar {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: var(--q-space-3);\n  margin-bottom: var(--q-space-4);\n  flex-wrap: wrap;\n}\n\n.q-toolbar__group {\n  display: flex;\n  align-items: center;\n  gap: var(--q-space-2);\n  flex-wrap: wrap;\n}\n\n.q-code {\n  font-family: var(--q-font-mono);\n  font-size: var(--q-fs-caption);\n  line-height: 18px;\n  color: var(--q-text-3);\n  font-weight: 400;\n  white-space: nowrap;\n}\n\n.q-mono {\n  font-family: var(--q-font-mono);\n  font-variant-numeric: tabular-nums;\n}\n\n.q-sep {\n  color: var(--q-text-3);\n  margin: 0 var(--q-space-1);\n  user-select: none;\n}\n\n.q-nowrap {\n  white-space: nowrap;\n}\n\n.q-muted {\n  color: var(--q-text-2);\n}\n\n.q-subtle {\n  color: var(--q-text-3);\n  font-size: var(--q-fs-caption);\n  line-height: 18px;\n}\n\n@media (prefers-reduced-motion: reduce) {\n  .q-root *,\n  .q-portal-root * {\n    transition-duration: 0ms !important;\n    animation: none !important;\n  }\n}\n\n/* 青衡设计系统核心组件样式（q-* 命名空间，100% 令牌驱动） */\n\n/* 1. Button & IconButton */\n.q-btn {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  gap: 6px;\n  font: 500 var(--q-fs-body)/22px var(--q-font);\n  border: 1px solid transparent;\n  border-radius: var(--q-radius-md);\n  cursor: pointer;\n  white-space: nowrap;\n  text-decoration: none;\n  flex-shrink: 0;\n  will-change: transform, opacity;\n  transition: transform var(--q-dur-1) var(--q-ease), opacity var(--q-dur-1) var(--q-ease), background var(--q-dur-1) var(--q-ease), color var(--q-dur-1) var(--q-ease), border-color var(--q-dur-1) var(--q-ease), box-shadow var(--q-dur-1) var(--q-ease);\n}\n.q-btn:active:not([disabled]):not([aria-busy="true"]) {\n  transform: scale(0.985);\n}\n.q-btn--sm { height: 28px; padding: 0 10px; font-size: var(--q-fs-body-sm); line-height: 20px; border-radius: var(--q-radius-sm); }\n.q-btn--md { height: 32px; padding: 0 12px; }\n.q-btn--lg { height: 36px; padding: 0 16px; }\n\n.q-btn--primary { background: var(--q-brand); color: var(--q-text-on-brand); border-color: var(--q-border-luminous); box-shadow: var(--q-luminous-inset); }\n.q-btn--primary:hover { background: var(--q-brand-hover); }\n.q-btn--primary:active { background: var(--q-brand-press); }\n\n.q-btn--secondary { background: var(--q-surface-2); color: var(--q-text-1); border-color: var(--q-line); box-shadow: var(--q-luminous-inset); }\n.q-btn--secondary:hover { background: var(--q-surface-3); border-color: var(--q-border-luminous); }\n\n.q-btn--ghost { background: transparent; color: var(--q-text-2); }\n.q-btn--ghost:hover { background: var(--q-surface-2); color: var(--q-text-1); }\n\n.q-btn--danger { background: transparent; color: var(--q-danger); }\n.q-btn--danger:hover { background: var(--q-danger-subtle); }\n\n.q-btn--danger-solid { background: var(--q-danger); color: var(--q-gray-0); }\n.q-btn--danger-solid:hover { opacity: 0.92; }\n\n.q-split-btn {\n  display: inline-flex;\n  align-items: stretch;\n  flex-shrink: 0;\n}\n.q-split-btn .q-btn:focus-visible {\n  position: relative;\n  z-index: 1;\n}\n.q-split-btn__main {\n  border-top-right-radius: 0 !important;\n  border-bottom-right-radius: 0 !important;\n  border-right-color: var(--q-split-divider) !important;\n}\n.q-split-btn__caret {\n  border-top-left-radius: 0 !important;\n  border-bottom-left-radius: 0 !important;\n  border-left: 0 !important;\n  padding-left: 6px !important;\n  padding-right: 7px !important;\n  min-width: 26px;\n}\n.q-split-btn__caret > span {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n}\n\n.q-btn:focus-visible,\n.q-icon-btn:focus-visible {\n  outline: none;\n  box-shadow: var(--q-focus);\n}\n\n.q-btn[disabled],\n.q-btn[aria-disabled="true"],\n.q-btn[aria-busy="true"],\n.q-icon-btn[disabled],\n.q-icon-btn[aria-disabled="true"] {\n  opacity: 0.45;\n  filter: grayscale(0.45);\n  cursor: not-allowed;\n  pointer-events: none;\n  box-shadow: none;\n}\n\n.q-icon {\n  display: inline-block;\n  vertical-align: middle;\n  flex-shrink: 0;\n}\n\n.q-spin {\n  width: 14px;\n  height: 14px;\n  border: 1.75px solid currentColor;\n  border-right-color: transparent;\n  border-radius: 999px;\n  animation: q-spin 0.65s linear infinite;\n  flex-shrink: 0;\n}\n\n@keyframes q-spin {\n  to { transform: rotate(360deg); }\n}\n\n.q-icon-btn {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 32px;\n  height: 32px;\n  padding: 0;\n  border: 0;\n  border-radius: var(--q-radius-md);\n  background: transparent;\n  color: var(--q-text-3);\n  cursor: pointer;\n  flex-shrink: 0;\n  transition: background var(--q-dur-1) var(--q-ease), color var(--q-dur-1) var(--q-ease);\n}\n.q-icon-btn--sm { width: 28px; height: 28px; border-radius: var(--q-radius-sm); }\n.q-icon-btn:hover { background: var(--q-surface-2); color: var(--q-text-1); }\n\n/* 2. Input / Search / Textarea / Field */\n.q-input {\n  height: 32px;\n  width: 100%;\n  padding: 0 12px;\n  font: 400 var(--q-fs-body)/22px var(--q-font);\n  color: var(--q-text-1);\n  background: var(--q-bg);\n  border: 1px solid var(--q-line-strong);\n  border-radius: var(--q-radius-md);\n  transition: border-color var(--q-dur-1) var(--q-ease), box-shadow var(--q-dur-1) var(--q-ease), width var(--q-dur-2) var(--q-ease);\n}\n.q-input--sm { height: 28px; padding: 0 10px; font-size: var(--q-fs-body-sm); border-radius: var(--q-radius-sm); }\nselect.q-input {\n  white-space: nowrap;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  padding-right: 26px;\n  line-height: normal;\n}\n.q-input::placeholder,\n.q-textarea::placeholder { color: var(--q-text-3); }\n.q-input:hover,\n.q-textarea:hover { border-color: var(--q-border-luminous); }\n.q-input:focus,\n.q-textarea:focus { outline: none; border-color: var(--q-brand); box-shadow: var(--q-focus); }\n.q-input[aria-invalid="true"],\n.q-textarea[aria-invalid="true"] { border-color: var(--q-danger); }\n.q-input[readonly],\n.q-input[disabled],\n.q-textarea[readonly],\n.q-textarea[disabled] {\n  background: var(--q-surface-1);\n  color: var(--q-text-2);\n}\n\n.q-search-wrap {\n  position: relative;\n  display: inline-flex;\n  align-items: center;\n  width: 240px;\n  max-width: 100%;\n  transition: width var(--q-dur-2) var(--q-ease);\n}\n.q-search-wrap:focus-within { width: 300px; }\n.q-search-wrap__icon {\n  position: absolute;\n  left: 10px;\n  color: var(--q-text-3);\n  pointer-events: none;\n}\n.q-search-wrap .q-input { padding-left: 32px; padding-right: 28px; }\n.q-search-wrap__clear {\n  position: absolute;\n  right: 4px;\n  width: 22px;\n  height: 22px;\n  border: 0;\n  border-radius: var(--q-radius-xs);\n  background: transparent;\n  color: var(--q-text-3);\n  cursor: pointer;\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n}\n.q-search-wrap__clear:hover { color: var(--q-text-1); background: var(--q-surface-2); }\n\n.q-textarea {\n  width: 100%;\n  min-height: 88px;\n  padding: 8px 12px;\n  font: 400 var(--q-fs-body)/22px var(--q-font);\n  color: var(--q-text-1);\n  background: var(--q-bg);\n  border: 1px solid var(--q-line-strong);\n  border-radius: var(--q-radius-md);\n  resize: vertical;\n  transition: border-color var(--q-dur-1) var(--q-ease), box-shadow var(--q-dur-1) var(--q-ease);\n}\n.q-textarea--read {\n  font-size: var(--q-fs-read);\n  line-height: 26px;\n  padding: 12px 16px;\n  min-height: 160px;\n}\n.q-textarea--doc {\n  font-size: var(--q-fs-read-lg);\n  line-height: 28px;\n  padding: 16px 20px;\n  min-height: 360px;\n}\n\n.q-field { display: grid; gap: 6px; margin-bottom: var(--q-space-5); }\n.q-field:last-child { margin-bottom: 0; }\n.q-form-grid { display: grid; gap: 12px; align-items: end; }\n.q-form-grid > .q-field { margin-bottom: 0; }\n.q-field__label {\n  font: 500 var(--q-fs-body-sm)/20px var(--q-font);\n  min-height: 20px;\n  color: var(--q-text-2);\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n}\n.q-field__hint { font: 400 var(--q-fs-caption)/18px var(--q-font); color: var(--q-text-3); }\n.q-field__error { font: 400 var(--q-fs-caption)/18px var(--q-font); color: var(--q-danger); }\n\n/* 3. Popover / Combobox / DropdownMenu */\n.q-combo { position: relative; display: inline-block; width: 100%; min-width: 140px; }\n.q-combo--inline { width: auto; min-width: 148px; }\n.q-combo__trigger {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 8px;\n  text-align: left;\n  cursor: pointer;\n}\n.q-combo__value {\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n  flex: 1;\n  min-width: 0;\n}\n.q-combo__placeholder { color: var(--q-text-3); }\n.q-combo__meta { color: var(--q-text-3); font-size: var(--q-fs-caption); }\n\n.q-pop {\n  background: var(--q-glass-bg);\n  backdrop-filter: blur(14px);\n  -webkit-backdrop-filter: blur(14px);\n  border: 1px solid var(--q-border-luminous);\n  color: var(--q-text-1);\n  border-radius: var(--q-radius-md);\n  box-shadow: var(--q-shadow-elevated);\n  padding: 4px;\n  max-height: 320px;\n  overflow-y: auto;\n  overscroll-behavior: contain;\n  z-index: 1200;\n  animation: q-zoom-in var(--q-dur-1) var(--q-ease);\n}\n.q-combo__search-box { padding: 4px 4px 6px; position: sticky; top: 0; background: var(--q-glass-bg); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); z-index: 1; }\n.q-combo__group {\n  font: 500 var(--q-fs-caption)/18px var(--q-font);\n  color: var(--q-text-3);\n  padding: 8px 8px 4px;\n}\n.q-combo__option {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 12px;\n  min-height: 32px;\n  padding: 4px 8px;\n  border-radius: var(--q-radius-sm);\n  font-size: var(--q-fs-body);\n  line-height: 20px;\n  color: var(--q-text-1);\n  cursor: pointer;\n  border: 0;\n  width: 100%;\n  background: transparent;\n  text-align: left;\n}\n.q-combo__option:hover,\n.q-combo__option[data-active="true"] { background: var(--q-surface-2); }\n.q-combo__option[aria-selected="true"] { color: var(--q-brand-text); font-weight: 500; background: var(--q-brand-subtle); }\n.q-combo__option-sub { font-size: var(--q-fs-caption); color: var(--q-text-3); white-space: nowrap; }\n\n.q-menu-item {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  width: 100%;\n  height: 32px;\n  padding: 0 10px;\n  border: 0;\n  border-radius: var(--q-radius-sm);\n  background: transparent;\n  color: var(--q-text-1);\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  cursor: pointer;\n  text-align: left;\n  white-space: nowrap;\n}\n.q-menu-item:hover { background: var(--q-surface-2); }\n.q-menu-item[data-tone="danger"] { color: var(--q-danger); }\n.q-menu-item[data-tone="danger"]:hover { background: var(--q-danger-subtle); }\n.q-menu-sep { height: 1px; background: var(--q-line); margin: 4px 0; }\n.q-menu-footer {\n  margin-top: 4px;\n  padding: 5px 10px 3px;\n  border-top: 1px solid var(--q-line);\n  font: 400 11.5px/16px var(--q-font);\n  color: var(--q-text-3);\n  white-space: nowrap;\n}\n\n/* 4. Tabs & Segmented */\n.q-tabs {\n  display: flex;\n  align-items: center;\n  gap: var(--q-space-6);\n  border-bottom: 1px solid var(--q-line);\n  margin-bottom: var(--q-space-5);\n  overflow-x: auto;\n  overflow-y: hidden;\n  scrollbar-width: none;\n}\n.q-tabs::-webkit-scrollbar { display: none; }\n.q-tabs--sm { gap: var(--q-space-4); margin-bottom: var(--q-space-3); }\n.q-tab {\n  position: relative;\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  padding: 10px 0;\n  border: 0;\n  background: transparent;\n  font: 500 var(--q-fs-body)/22px var(--q-font);\n  color: var(--q-text-2);\n  cursor: pointer;\n  white-space: nowrap;\n  flex-shrink: 0;\n  transition: color var(--q-dur-1) var(--q-ease);\n}\n.q-tabs--sm .q-tab { font-size: var(--q-fs-body-sm); padding: 8px 0; }\n.q-tab:hover { color: var(--q-text-1); }\n.q-tab[aria-selected="true"] { color: var(--q-text-1); font-weight: 600; }\n.q-tab[aria-selected="true"]::after {\n  content: "";\n  position: absolute;\n  left: 0;\n  right: 0;\n  bottom: 0;\n  height: 2px;\n  background: var(--q-brand);\n  border-radius: 2px;\n}\n\n.q-seg {\n  display: inline-flex;\n  align-items: center;\n  gap: 2px;\n  padding: 2px;\n  background: var(--q-surface-2);\n  border: 1px solid var(--q-line);\n  border-radius: var(--q-radius-md);\n}\n.q-seg__item {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  height: 28px;\n  padding: 0 12px;\n  border: 1px solid transparent;\n  border-radius: var(--q-radius-sm);\n  background: transparent;\n  color: var(--q-text-2);\n  font: 500 var(--q-fs-body-sm)/20px var(--q-font);\n  cursor: pointer;\n  white-space: nowrap;\n  will-change: transform, opacity;\n  transition: transform var(--q-dur-1) var(--q-ease), opacity var(--q-dur-1) var(--q-ease), background var(--q-dur-1) var(--q-ease), color var(--q-dur-1) var(--q-ease), border-color var(--q-dur-1) var(--q-ease), box-shadow var(--q-dur-1) var(--q-ease);\n}\n.q-seg__item:hover { color: var(--q-text-1); }\n.q-seg__item[aria-pressed="true"],\n.q-seg__item[aria-selected="true"] {\n  background: var(--q-bg);\n  color: var(--q-brand-text);\n  border-color: var(--q-border-luminous);\n  box-shadow: var(--q-shadow-seg), var(--q-luminous-inset);\n}\n\n/* 5. StatusDot / Tag / CountBadge */\n.q-status {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-2);\n  white-space: nowrap;\n}\n.q-status__dot {\n  width: 6px;\n  height: 6px;\n  border-radius: 999px;\n  background: var(--q-dot-idle);\n  flex-shrink: 0;\n}\n.q-status[data-tone="active"],\n.q-status[data-tone="ok"] { color: var(--q-text-1); }\n.q-status[data-tone="active"] .q-status__dot,\n.q-status[data-tone="ok"] .q-status__dot { background: var(--q-dot-active); }\n.q-status[data-tone="done"] { color: var(--q-text-2); }\n.q-status[data-tone="done"] .q-status__dot { background: var(--q-dot-done); }\n.q-status[data-tone="warn"] { color: var(--q-warning); }\n.q-status[data-tone="warn"] .q-status__dot { background: var(--q-dot-warn); }\n.q-status[data-tone="danger"] { color: var(--q-danger); font-weight: 500; }\n.q-status[data-tone="danger"] .q-status__dot { background: var(--q-dot-danger); }\n\n.q-tag {\n  display: inline-flex;\n  align-items: center;\n  gap: 4px;\n  height: 22px;\n  padding: 0 8px;\n  border-radius: var(--q-radius-xs);\n  background: var(--q-surface-2);\n  color: var(--q-text-2);\n  font: 400 var(--q-fs-caption)/22px var(--q-font);\n  white-space: nowrap;\n}\n.q-tag[data-tone="brand"],\n.q-tag[data-tone="ok"],\n.q-tag[data-tone="active"] {\n  background: var(--q-brand-subtle);\n  color: var(--q-brand-text);\n}\n.q-tag[data-tone="warn"] {\n  background: var(--q-warning-subtle);\n  color: var(--q-warning);\n}\n.q-tag[data-tone="danger"] {\n  background: var(--q-danger-subtle);\n  color: var(--q-danger);\n}\n.q-tag__rm {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 16px;\n  height: 16px;\n  padding: 0;\n  margin-right: -4px;\n  border: 0;\n  border-radius: var(--q-radius-xs);\n  background: transparent;\n  color: var(--q-text-3);\n  cursor: pointer;\n}\n.q-tag__rm:hover { color: var(--q-text-1); background: var(--q-surface-3); }\n\n.q-count {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  min-width: 18px;\n  height: 18px;\n  padding: 0 5px;\n  border-radius: 999px;\n  background: var(--q-surface-3);\n  color: var(--q-text-2);\n  font: 500 var(--q-fs-caption)/18px var(--q-font);\n  font-variant-numeric: tabular-nums;\n}\n.q-count[data-tone="danger"] { background: var(--q-danger); color: var(--q-gray-0); }\n.q-count[data-tone="warn"] { background: var(--q-warning-subtle); color: var(--q-warning); }\n.q-count[data-tone="brand"] { background: var(--q-brand-subtle); color: var(--q-brand-text); }\n.q-count[hidden] { display: none; }\n\n/* 6. DataTable（无外框，固定右侧操作列 + 响应式列优先级） */\n.q-table-wrap {\n  width: 100%;\n  overflow-x: auto;\n  scrollbar-gutter: stable;\n}\n.q-table {\n  width: 100%;\n  border-collapse: separate;\n  border-spacing: 0;\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  font-variant-numeric: tabular-nums;\n  color: var(--q-text-1);\n}\n.q-table th,\n.q-table td {\n  box-sizing: border-box;\n}\n.q-table th {\n  position: sticky;\n  top: 0;\n  z-index: 2;\n  background: var(--q-bg);\n  height: 38px;\n  padding: 0 12px;\n  text-align: left;\n  vertical-align: middle;\n  font: 500 var(--q-fs-caption)/18px var(--q-font);\n  color: var(--q-text-3);\n  border-bottom: 1px solid var(--q-line);\n  white-space: nowrap;\n}\n.q-table td {\n  padding: 12px;\n  text-align: left;\n  border-bottom: 1px solid var(--q-line);\n  vertical-align: middle;\n}\n.q-table--compact td { padding: 8px 12px; }\n.q-table tfoot th,\n.q-table tfoot td {\n  padding: 10px 12px;\n  text-align: left;\n  background: var(--q-surface-1);\n  font-weight: 600;\n  color: var(--q-text-1);\n  border-top: 1px solid var(--q-line-strong);\n  border-bottom: 1px solid var(--q-line);\n  vertical-align: middle;\n}\n.q-table--compact tfoot th,\n.q-table--compact tfoot td { padding: 8px 12px; }\n.q-table th > svg,\n.q-table td > svg {\n  vertical-align: middle;\n}\n.q-table input[type="checkbox"],\n.q-table input[type="radio"] {\n  width: 16px;\n  height: 16px;\n  margin: 0;\n  vertical-align: middle;\n  accent-color: var(--q-brand);\n  cursor: pointer;\n}\n.q-row { transition: background var(--q-dur-1) var(--q-ease); }\n.q-row--clickable { cursor: pointer; }\n.q-row:hover td { background: var(--q-surface-1); }\n.q-row[aria-selected="true"] td,\n.q-row[aria-selected="true"] td.q-col-actions { background: var(--q-brand-subtle); }\n\n.q-cell-title {\n  font: 500 var(--q-fs-body)/22px var(--q-font);\n  color: var(--q-text-1);\n  display: -webkit-box;\n  -webkit-line-clamp: 2;\n  -webkit-box-orient: vertical;\n  overflow: hidden;\n}\n.q-cell-meta {\n  margin-top: 2px;\n  font: 400 var(--q-fs-caption)/18px var(--q-font);\n  color: var(--q-text-3);\n  display: flex;\n  align-items: center;\n  gap: 6px;\n  flex-wrap: wrap;\n}\n.q-col-main { min-width: 280px; }\n.q-col-person { min-width: 76px; white-space: nowrap; }\n.q-col-status { min-width: 160px; white-space: nowrap; }\n.q-table th.q-col-num,\n.q-table td.q-col-num,\n.q-col-num {\n  text-align: right;\n  font-variant-numeric: tabular-nums;\n  white-space: nowrap;\n}\n.q-table th.q-col-center,\n.q-table td.q-col-center,\n.q-col-center {\n  text-align: center;\n  white-space: nowrap;\n}\n.q-table th.q-col-check,\n.q-table td.q-col-check,\n.q-col-check {\n  width: 40px;\n  min-width: 40px;\n  max-width: 40px;\n  padding-left: 10px;\n  padding-right: 10px;\n  text-align: center;\n  vertical-align: middle;\n}\n.q-table th.q-col-actions,\n.q-table td.q-col-actions,\n.q-col-actions {\n  position: sticky;\n  right: 0;\n  width: 1%;\n  white-space: nowrap;\n  background: var(--q-bg);\n  text-align: right;\n  vertical-align: middle;\n}\n.q-table th.q-col-actions {\n  z-index: 3;\n}\n.q-card .q-table th,\n.q-card .q-table th.q-col-actions,\n.q-card .q-table td.q-col-actions {\n  background: var(--q-surface-0);\n}\n.q-card .q-row:hover td,\n.q-card .q-row:hover td.q-col-actions {\n  background: var(--q-surface-1);\n}\n.q-panel .q-table th,\n.q-panel .q-table th.q-col-actions,\n.q-panel .q-table td.q-col-actions {\n  background: var(--q-surface-1);\n}\n.q-panel .q-row:hover td,\n.q-panel .q-row:hover td.q-col-actions {\n  background: var(--q-surface-2);\n}\n.q-table td.q-col-actions > div,\n.q-actions {\n  display: inline-flex;\n  align-items: center;\n  justify-content: flex-end;\n  gap: 6px;\n  flex-wrap: nowrap;\n  white-space: nowrap;\n}\n.q-table td.q-col-actions .q-btn {\n  flex-shrink: 0;\n  white-space: nowrap;\n}\n.q-row:hover .q-col-actions { background: var(--q-surface-1); }\n.q-col-actions--hover .q-btn,\n.q-col-actions--hover .q-icon-btn { opacity: 0; transition: opacity var(--q-dur-1) var(--q-ease); }\n.q-row:hover .q-col-actions--hover .q-btn,\n.q-row:hover .q-col-actions--hover .q-icon-btn,\n.q-row:focus-within .q-col-actions--hover .q-btn,\n.q-row:focus-within .q-col-actions--hover .q-icon-btn,\n.q-col-actions[data-always="true"] .q-btn { opacity: 1; }\n@media (hover: none) {\n  .q-col-actions--hover .q-btn,\n  .q-col-actions--hover .q-icon-btn { opacity: 1; }\n}\n@media (max-width: 1100px) {\n  .q-table [data-pri="3"] { display: none; }\n}\n@media (max-width: 900px) {\n  .q-table [data-pri="2"] { display: none; }\n  .q-table th.q-col-actions,\n  .q-table td.q-col-actions,\n  .q-col-actions {\n    position: static;\n    right: auto;\n  }\n}\n\n/* 行内计数筛选器（台账工具栏） */\n.q-count-filters {\n  display: inline-flex;\n  align-items: center;\n  gap: var(--q-space-3);\n  flex-wrap: wrap;\n}\n.q-count-filter {\n  display: inline-flex;\n  align-items: center;\n  gap: 4px;\n  padding: 4px 2px;\n  border: 0;\n  background: transparent;\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-2);\n  cursor: pointer;\n  border-bottom: 2px solid transparent;\n}\n.q-count-filter b { font-weight: 600; color: var(--q-text-1); font-variant-numeric: tabular-nums; }\n.q-count-filter[data-tone="danger"] b { color: var(--q-danger); }\n.q-count-filter[data-tone="warn"] b { color: var(--q-warning); }\n.q-count-filter[aria-pressed="true"] {\n  color: var(--q-brand-text);\n  border-bottom-color: var(--q-brand);\n}\n\n/* 7. Drawer & Modal */\n.q-scrim {\n  position: fixed;\n  top: var(--q-top-banner-h, 0px);\n  right: 0;\n  bottom: 0;\n  left: 0;\n  background: var(--q-scrim);\n  z-index: 1000;\n  animation: q-fade var(--q-dur-2) var(--q-ease);\n}\n.q-scrim--modal {\n  z-index: 1249;\n}\n.q-drawer {\n  position: fixed;\n  top: calc(var(--q-top-banner-h, 0px) + 8px);\n  right: 8px;\n  bottom: 8px;\n  width: var(--q-drawer-m);\n  max-width: calc(100vw - 24px);\n  background: var(--q-glass-bg);\n  backdrop-filter: blur(14px);\n  -webkit-backdrop-filter: blur(14px);\n  border: 1px solid var(--q-border-luminous);\n  color: var(--q-text-1);\n  border-radius: var(--q-radius-lg);\n  box-shadow: var(--q-shadow-drawer);\n  display: flex;\n  flex-direction: column;\n  z-index: 1001;\n  will-change: transform, opacity;\n  animation: q-slide-in var(--q-dur-3) var(--q-ease);\n}\n.q-drawer--s { width: var(--q-drawer-s); }\n.q-drawer--m { width: var(--q-drawer-m); }\n.q-drawer--l { width: var(--q-drawer-l); }\n.q-drawer--xl { width: min(1040px, 76vw); }\n\n.q-drawer__head {\n  position: relative;\n  padding: 20px 24px 16px;\n  background-image: var(--q-glow-ambient);\n  border-bottom: 1px solid var(--q-line);\n}\n.q-drawer__eyebrow {\n  font: 400 var(--q-fs-caption)/18px var(--q-font);\n  color: var(--q-text-3);\n  margin-bottom: 4px;\n  display: flex;\n  align-items: center;\n  gap: 6px;\n}\n.q-drawer__title {\n  margin: 0;\n  font: 600 var(--q-fs-title)/24px var(--q-font);\n  color: var(--q-text-1);\n  padding-right: 72px;\n}\n.q-drawer__hold {\n  margin-top: 8px;\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-2);\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  flex-wrap: wrap;\n}\n.q-drawer__hold b { font-weight: 500; color: var(--q-text-1); }\n.q-drawer__tools {\n  position: absolute;\n  top: 16px;\n  right: 16px;\n  display: flex;\n  align-items: center;\n  gap: 4px;\n}\n.q-drawer__body {\n  flex: 1;\n  min-height: 0;\n  overflow-y: auto;\n  overscroll-behavior: contain;\n  padding: 24px;\n}\n.q-drawer__foot {\n  display: flex;\n  align-items: center;\n  justify-content: flex-end;\n  gap: 8px;\n  padding: 12px 24px;\n  border-top: 1px solid var(--q-line);\n  background: var(--q-glass-bg);\n  backdrop-filter: blur(14px);\n  -webkit-backdrop-filter: blur(14px);\n  border-bottom-left-radius: var(--q-radius-lg);\n  border-bottom-right-radius: var(--q-radius-lg);\n}\n\n.q-modal-wrap {\n  position: fixed;\n  top: var(--q-top-banner-h, 0px);\n  right: 0;\n  bottom: 0;\n  left: 0;\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  padding: 24px;\n  z-index: 1250;\n}\n.q-modal {\n  position: relative;\n  width: 400px;\n  max-width: calc(100vw - 32px);\n  max-height: calc(100vh - var(--q-top-banner-h, 0px) - 48px);\n  background: var(--q-glass-bg);\n  backdrop-filter: blur(14px);\n  -webkit-backdrop-filter: blur(14px);\n  border: 1px solid var(--q-border-luminous);\n  color: var(--q-text-1);\n  border-radius: var(--q-radius-lg);\n  box-shadow: var(--q-shadow-modal);\n  display: flex;\n  flex-direction: column;\n  z-index: 1251;\n  will-change: transform, opacity;\n  animation: q-zoom-in var(--q-dur-2) var(--q-ease);\n}\n.q-modal--m { width: 560px; }\n.q-modal--l { width: 720px; }\n.q-modal__head {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 12px;\n  padding: 20px 24px 12px;\n  background-image: var(--q-glow-ambient);\n}\n.q-modal__title { margin: 0; font: 600 var(--q-fs-title)/24px var(--q-font); color: var(--q-text-1); }\n.q-modal__body { min-height: 0; padding: 4px 24px 20px; overflow-y: auto; overscroll-behavior: contain; font: 400 var(--q-fs-read)/26px var(--q-font); color: var(--q-text-2); white-space: normal; }\n.q-confirm-body { white-space: pre-wrap; }\n.q-modal__foot { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 24px 20px; }\n\n@keyframes q-fade { from { opacity: 0; } to { opacity: 1; } }\n@keyframes q-slide-in { from { transform: translateX(20px); opacity: 0; } to { transform: none; opacity: 1; } }\n@keyframes q-zoom-in { from { transform: scale(0.97); opacity: 0; } to { transform: none; opacity: 1; } }\n\n/* 8. AttentionStrip / InlineNotice / Toast */\n.q-strip {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  width: 100%;\n  min-height: 40px;\n  padding: 8px 16px;\n  margin-bottom: var(--q-space-4);\n  border: 0;\n  border-radius: var(--q-radius-md);\n  background: var(--q-surface-1);\n  color: var(--q-text-2);\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  cursor: pointer;\n  text-align: left;\n  transition: background var(--q-dur-1) var(--q-ease);\n}\n.q-strip:hover { background: var(--q-surface-2); }\n.q-strip__go {\n  margin-left: auto;\n  color: var(--q-text-3);\n  display: inline-flex;\n  align-items: center;\n  gap: 2px;\n}\n\n.q-notice {\n  display: flex;\n  align-items: flex-start;\n  gap: 12px;\n  padding: 12px 16px;\n  border-radius: var(--q-radius-md);\n  background: var(--q-surface-1);\n  color: var(--q-text-1);\n  margin-bottom: var(--q-space-4);\n}\n.q-notice > svg,\n.q-notice > .q-notice__icon {\n  flex-shrink: 0;\n}\n.q-notice > .q-notice__icon + div,\n.q-notice > svg + div,\n.q-notice > div:only-child {\n  flex: 1 1 auto;\n  min-width: 0;\n}\n.q-notice > .q-notice__icon + div + div,\n.q-notice > svg + div + div {\n  flex-shrink: 0;\n}\n.q-notice:has(> svg) {\n  display: grid;\n  grid-template-columns: 16px 1fr auto;\n}\n.q-notice:has(> .q-notice__icon) {\n  display: grid;\n  grid-template-columns: 16px 1fr auto;\n}\n.q-notice:not(:has(> .q-notice__icon)) {\n  display: block;\n}\n.q-notice__icon { margin-top: 3px; color: var(--q-text-2); }\n.q-notice[data-tone="danger"] { background: var(--q-danger-subtle); }\n.q-notice[data-tone="danger"] .q-notice__icon,\n.q-notice[data-tone="danger"] .q-notice__title { color: var(--q-danger); }\n.q-notice[data-tone="warn"] { background: var(--q-warning-subtle); }\n.q-notice[data-tone="warn"] .q-notice__icon,\n.q-notice[data-tone="warn"] .q-notice__title { color: var(--q-warning); }\n.q-notice[data-tone="brand"] { background: var(--q-brand-subtle); }\n.q-notice[data-tone="brand"] .q-notice__icon,\n.q-notice[data-tone="brand"] .q-notice__title { color: var(--q-brand-text); }\n.q-notice__title { font: 500 var(--q-fs-body)/22px var(--q-font); color: var(--q-text-1); }\n.q-notice__body { margin-top: 4px; font: 400 var(--q-fs-read)/26px var(--q-font); color: var(--q-text-1); white-space: pre-wrap; }\n\n.q-toast-stack {\n  position: fixed;\n  bottom: 24px;\n  left: 50%;\n  transform: translateX(-50%);\n  display: flex;\n  flex-direction: column;\n  gap: 8px;\n  z-index: 1300;\n  pointer-events: none;\n}\n.q-toast {\n  pointer-events: auto;\n  min-width: 240px;\n  max-width: 480px;\n  padding: 10px 16px;\n  border-radius: var(--q-radius-md);\n  background: var(--q-text-1);\n  color: var(--q-bg);\n  font: 400 var(--q-fs-body)/22px var(--q-font);\n  box-shadow: var(--q-shadow-pop);\n  display: flex;\n  align-items: center;\n  gap: 8px;\n}\n.q-toast[data-tone="danger"] { background: var(--q-danger); color: var(--q-gray-0); }\n\n/* 9. MetricStrip（取代七彩顶线 KPI 卡） */\n.q-metrics {\n  display: grid;\n  grid-template-columns: repeat(auto-fit, minmax(136px, 1fr));\n  gap: 12px 0;\n  padding: 4px 0 var(--q-space-5);\n}\n.q-metric {\n  display: flex;\n  flex-direction: column;\n  align-items: flex-start;\n  gap: 4px;\n  padding: 6px 24px;\n  border: 0;\n  border-left: 1px solid var(--q-line);\n  background: transparent;\n  cursor: pointer;\n  text-align: left;\n  font: inherit;\n  border-radius: 0;\n}\n.q-metric--static { cursor: default; }\n.q-metric:first-child { border-left: 0; padding-left: 0; }\n.q-metric__label { font: 400 var(--q-fs-body-sm)/20px var(--q-font); color: var(--q-text-2); }\n.q-metric__value {\n  font: 600 var(--q-fs-display)/36px var(--q-font);\n  color: var(--q-text-1);\n  font-variant-numeric: tabular-nums;\n}\n.q-metric[data-zero="true"] .q-metric__value { color: var(--q-text-3); }\n.q-metric[data-tone="danger"]:not([data-zero="true"]) .q-metric__value { color: var(--q-danger); }\n.q-metric[data-tone="warn"]:not([data-zero="true"]) .q-metric__value { color: var(--q-warning); }\n.q-metric:not(.q-metric--static):hover .q-metric__label { color: var(--q-text-1); }\n.q-metric[aria-pressed="true"] .q-metric__label { color: var(--q-brand-text); font-weight: 500; }\n.q-metric[aria-pressed="true"] .q-metric__value {\n  text-decoration: underline 2px var(--q-brand);\n  text-underline-offset: 6px;\n}\n.q-metric__sub { font: 400 var(--q-fs-caption)/18px var(--q-font); color: var(--q-text-3); }\n\n/* 10. EmptyState & Skeleton */\n.q-empty {\n  display: grid;\n  justify-items: center;\n  gap: 8px;\n  padding: 56px 24px;\n  text-align: center;\n  color: var(--q-text-3);\n}\n.q-empty__title { font: 500 var(--q-fs-body)/22px var(--q-font); color: var(--q-text-1); }\n.q-empty__desc { font: 400 var(--q-fs-body-sm)/20px var(--q-font); color: var(--q-text-2); max-width: 420px; }\n.q-empty__actions { margin-top: 8px; display: flex; gap: 8px; }\n\n.q-skel,\n.q-skeleton {\n  background: var(--q-skeleton, var(--q-shimmer-grad));\n  background-size: 200% 100%;\n  animation: q-shimmer 1.4s linear infinite;\n  border-radius: var(--q-radius-xs);\n}\n@keyframes q-shimmer { to { background-position: -200% 0; } }\n\n/* 11. Timeline（收折流转历史，完整显示意见全文） */\n.q-history { margin-top: var(--q-space-6); }\n.q-history__toggle {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  padding: 4px 0;\n  border: 0;\n  background: transparent;\n  font: 500 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-2);\n  cursor: pointer;\n}\n.q-history__toggle:hover { color: var(--q-text-1); }\n.q-tl { list-style: none; margin: 12px 0 0; padding: 0; }\n.q-tl__item {\n  position: relative;\n  display: grid;\n  grid-template-columns: 96px 1fr;\n  gap: 12px;\n  padding: 0 0 16px 16px;\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-2);\n}\n.q-tl__item::before {\n  content: "";\n  position: absolute;\n  left: 0;\n  top: 7px;\n  width: 6px;\n  height: 6px;\n  border-radius: 999px;\n  background: var(--q-dot-done);\n}\n.q-tl__item::after {\n  content: "";\n  position: absolute;\n  left: 2.5px;\n  top: 17px;\n  bottom: 0;\n  width: 1px;\n  background: var(--q-line);\n}\n.q-tl__item:last-child::after { display: none; }\n.q-tl__item[data-tone="active"]::before { background: var(--q-dot-active); }\n.q-tl__item[data-tone="danger"]::before { background: var(--q-dot-danger); }\n.q-tl__item[data-tone="idle"]::before { background: var(--q-dot-idle); }\n.q-tl__time { color: var(--q-text-3); font-variant-numeric: tabular-nums; font-size: var(--q-fs-caption); }\n.q-tl__main b { font-weight: 500; color: var(--q-text-1); }\n.q-tl__comment {\n  grid-column: 2;\n  margin-top: 4px;\n  font: 400 var(--q-fs-read)/26px var(--q-font);\n  color: var(--q-text-1);\n  white-space: pre-wrap;\n}\n\n/* 12. Avatar / Switch / Dropzone（无虚线） / HelpTip / Diff */\n.q-avatar {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 32px;\n  height: 32px;\n  border-radius: 999px;\n  font: 600 var(--q-fs-body)/1 var(--q-font);\n  flex-shrink: 0;\n  user-select: none;\n}\n.q-avatar--employee { width: 40px; height: 40px; border-radius: 10px; font-size: var(--q-fs-title-sm); }\n.q-avatar--sm { width: 24px; height: 24px; border-radius: 6px; font-size: var(--q-fs-caption); }\n.q-avatar--employee.q-avatar--sm { width: 24px; height: 24px; border-radius: 6px; font-size: var(--q-fs-caption); }\n.q-avatar[data-slot="0"] { background: var(--q-av-bg-0); color: var(--q-av-fg-0); }\n.q-avatar[data-slot="1"] { background: var(--q-av-bg-1); color: var(--q-av-fg-1); }\n.q-avatar[data-slot="2"] { background: var(--q-av-bg-2); color: var(--q-av-fg-2); }\n.q-avatar[data-slot="3"] { background: var(--q-av-bg-3); color: var(--q-av-fg-3); }\n.q-avatar[data-slot="4"] { background: var(--q-av-bg-4); color: var(--q-av-fg-4); }\n.q-avatar[data-slot="5"] { background: var(--q-av-bg-5); color: var(--q-av-fg-5); }\n\n.q-switch {\n  position: relative;\n  display: inline-flex;\n  align-items: center;\n  width: 28px;\n  height: 16px;\n  padding: 2px;\n  border: 0;\n  border-radius: 999px;\n  background: var(--q-gray-300);\n  cursor: pointer;\n  flex-shrink: 0;\n  transition: background var(--q-dur-1) var(--q-ease);\n}\n.q-switch[aria-checked="true"] { background: var(--q-brand); }\n.q-switch__thumb {\n  width: 12px;\n  height: 12px;\n  border-radius: 999px;\n  background: var(--q-gray-0);\n  transition: transform var(--q-dur-1) var(--q-ease);\n}\n.q-switch[aria-checked="true"] .q-switch__thumb { transform: translateX(12px); }\n.q-switch[disabled] { opacity: 0.45; pointer-events: none; }\n\n.q-check {\n  display: inline-flex;\n  align-items: center;\n  gap: 8px;\n  font: 400 var(--q-fs-body)/22px var(--q-font);\n  color: var(--q-text-1);\n  cursor: pointer;\n}\n.q-check input[type="checkbox"],\n.q-check input[type="radio"] {\n  width: 16px;\n  height: 16px;\n  margin: 0;\n  accent-color: var(--q-brand);\n}\n\n/* 零虚线拖拽上传区 */\n.q-dropzone {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: var(--q-space-3);\n  padding: var(--q-space-4) var(--q-space-5);\n  border-radius: var(--q-radius-md);\n  background: var(--q-surface-1);\n  border: 1px solid transparent;\n  cursor: pointer;\n  transition: background var(--q-dur-1) var(--q-ease), border-color var(--q-dur-1) var(--q-ease);\n}\n.q-dropzone:hover,\n.q-dropzone[data-drag="true"] {\n  background: var(--q-surface-2);\n  border-color: var(--q-brand);\n}\n\n.q-helptip {\n  appearance: none;\n  padding: 0;\n  margin: 0;\n  width: 16px;\n  height: 16px;\n  border: 0;\n  border-radius: var(--q-r-pill);\n  background: transparent;\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  color: var(--q-text-3);\n  cursor: pointer;\n  vertical-align: middle;\n  flex-shrink: 0;\n  transition: color var(--q-dur-1) var(--q-ease), background var(--q-dur-1) var(--q-ease);\n}\n.q-helptip:hover,\n.q-helptip:focus-visible,\n.q-helptip[aria-expanded="true"] {\n  color: var(--q-brand-text);\n  background: var(--q-surface-2);\n  outline: none;\n}\n.q-helptip:focus-visible {\n  box-shadow: var(--q-focus);\n}\n.q-helptip__pop {\n  position: fixed;\n  z-index: 1400;\n  width: max-content;\n  max-width: 300px;\n  padding: 10px 12px;\n  border-radius: var(--q-radius-md);\n  background: var(--q-surface-1);\n  border: 1px solid var(--q-line-strong);\n  color: var(--q-text-1);\n  font: 400 var(--q-fs-caption)/18px var(--q-font);\n  box-shadow: var(--q-shadow-md);\n  white-space: normal;\n  word-break: break-word;\n  text-align: left;\n}\n\n/* 智能润色 / 智能汇编 前后对比面板 */\n.q-diff {\n  display: grid;\n  grid-template-columns: 1fr 1fr;\n  gap: var(--q-space-4);\n  padding: var(--q-space-4);\n  border-radius: var(--q-radius-md);\n  background: var(--q-surface-1);\n  margin: var(--q-space-3) 0;\n}\n@media (max-width: 760px) {\n  .q-diff { grid-template-columns: 1fr; }\n}\n.q-diff__col { display: flex; flex-direction: column; gap: 6px; min-width: 0; }\n.q-diff__head { font: 500 var(--q-fs-caption)/18px var(--q-font); color: var(--q-text-3); }\n.q-diff__box {\n  padding: 12px;\n  border-radius: var(--q-radius-sm);\n  background: var(--q-bg);\n  font: 400 var(--q-fs-read)/26px var(--q-font);\n  color: var(--q-text-1);\n  white-space: pre-wrap;\n  max-height: 280px;\n  overflow-y: auto;\n}\n.q-diff__box--new { background: var(--q-brand-subtle); }\n\n.q-drawer__body--flush {\n  padding: 0;\n  display: flex;\n  flex-direction: column;\n  overflow: hidden;\n  min-height: 0;\n}\n\n/* 全平台统一文档预览与受控缓冲编辑表面 */\n.q-doc-surface,\n.q-doc-surface__host,\n.q-doc-buffer {\n  flex: 1;\n  display: flex;\n  flex-direction: column;\n  width: 100%;\n  height: 100%;\n  min-height: 480px;\n  background: var(--q-surface-1);\n  position: relative;\n  overflow: hidden;\n}\n\n.q-doc-bar {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: var(--q-space-3);\n  min-height: 40px;\n  padding: 6px var(--q-space-4);\n  background: var(--q-surface-1);\n  border-bottom: 1px solid var(--q-line);\n  flex-shrink: 0;\n}\n\n.q-doc-bar__actions {\n  display: inline-flex;\n  align-items: center;\n  gap: var(--q-space-2);\n  flex-shrink: 0;\n}\n\n.q-doc-stage {\n  flex: 1;\n  min-height: 0;\n  display: flex;\n  flex-direction: column;\n  position: relative;\n  background: var(--q-surface-1);\n}\n\n.q-doc-stage--image {\n  align-items: center;\n  justify-content: center;\n  padding: var(--q-space-5);\n  overflow: auto;\n}\n\n.q-doc-stage--scroll {\n  overflow: auto;\n  background: var(--q-bg);\n}\n\n.q-doc-stage--pages {\n  overflow: auto;\n  background: var(--q-surface-2);\n}\n\n.q-doc-pages {\n  display: flex;\n  flex-direction: column;\n  align-items: center;\n  gap: var(--q-space-5);\n  padding: var(--q-space-5) var(--q-space-4) var(--q-space-8);\n  min-height: 100%;\n}\n\n.q-doc-page-card {\n  margin: 0;\n  display: flex;\n  flex-direction: column;\n  align-items: center;\n  gap: var(--q-space-2);\n  max-width: 100%;\n}\n\n.q-doc-page-img {\n  display: block;\n  width: 100%;\n  height: auto;\n  background: var(--q-gray-0);\n  border: 1px solid var(--q-line);\n  border-radius: var(--q-radius-xs);\n  box-shadow: var(--q-shadow-card);\n}\n\n.q-doc-page-no {\n  font: 400 var(--q-fs-caption)/18px var(--q-font);\n  color: var(--q-text-3);\n  font-variant-numeric: tabular-nums;\n}\n\n.q-doc-zoom-meta {\n  font: 500 var(--q-fs-caption)/18px var(--q-font);\n  color: var(--q-text-2);\n  font-variant-numeric: tabular-nums;\n  padding: 0 var(--q-space-1);\n}\n\n.q-doc-frame {\n  flex: 1;\n  width: 100%;\n  height: 100%;\n  border: 0;\n  background: var(--q-bg);\n  transition: opacity var(--q-dur-2) var(--q-ease);\n}\n\n.q-doc-frame--loading {\n  opacity: 0.04;\n}\n\n.q-doc-frame--ready {\n  opacity: 1;\n}\n\n.q-doc-skel {\n  position: absolute;\n  inset: 0;\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  padding: var(--q-space-6);\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-3);\n  background: var(--q-surface-1);\n  background-image: var(--q-shimmer-grad);\n  background-size: 240% 100%;\n  pointer-events: none;\n  z-index: 1;\n}\n\n.q-doc-image {\n  max-width: 100%;\n  max-height: 100%;\n  object-fit: contain;\n  border-radius: var(--q-radius-sm);\n  box-shadow: var(--q-shadow-card);\n}\n\n.q-doc-text {\n  margin: 0;\n  padding: var(--q-space-5);\n  font: 400 var(--q-fs-body-sm)/22px var(--q-font-mono);\n  color: var(--q-text-1);\n  white-space: pre-wrap;\n  word-break: break-word;\n}\n';
+var QINGHENG_CSS = '/* 青衡设计系统（Qingheng DS）语义令牌 —— 唯一允许定义色值的文件 */\n:root {\n  --q-top-banner-h: 0px;\n}\n\n:root,\nbody,\n.q-root,\n[data-theme="light"] {\n  --q-gray-0: #FFFFFF;\n  --q-gray-25: #FAFBFB;\n  --q-gray-50: #F5F7F7;\n  --q-gray-100: #EEF1F1;\n  --q-gray-150: #E6EAEA;\n  --q-gray-200: #D9DFDE;\n  --q-gray-300: #C2CAC9;\n  --q-gray-400: #97A2A0;\n  --q-gray-500: #727D7B;\n  --q-gray-600: #566160;\n  --q-gray-700: #3D4746;\n  --q-gray-800: #262E2D;\n  --q-gray-900: #141A19;\n\n  --q-teal-50: #EDF6F4;\n  --q-teal-100: #D3EAE5;\n  --q-teal-300: #7FBFB2;\n  --q-teal-500: #14806E;\n  --q-teal-600: #006B5B;\n  --q-teal-700: #005A4C;\n  --q-teal-800: #00473C;\n\n  --q-red-50: #FDF3F2;\n  --q-red-600: #C8372D;\n  --q-amber-50: #FDF6EA;\n  --q-amber-600: #A8650A;\n\n  /* 三层表面 */\n  --q-bg: var(--dsw-alias-bg-base, #FFFFFF);\n  --q-surface-1: var(--dsw-alias-bg-layer-1, #FAFBFB);\n  --q-surface-2: var(--dsw-alias-bg-layer-2, #F5F7F7);\n  --q-surface-3: var(--dsw-alias-bg-layer-3, #EEF1F1);\n  --q-overlay: #FFFFFF;\n  --q-scrim: rgba(20, 26, 25, 0.32);\n\n  /* 文字灰阶 */\n  --q-text-1: var(--dsw-alias-label-primary, #141A19);\n  --q-text-2: var(--dsw-alias-label-secondary, #566160);\n  --q-text-3: var(--dsw-alias-label-tertiary, #727D7B);\n  --q-text-disabled: #A9B2B0;\n  --q-text-on-brand: #FFFFFF;\n\n  /* 线条 */\n  --q-line: var(--dsw-alias-border-l3, rgba(20, 26, 25, 0.08));\n  --q-line-strong: var(--dsw-alias-border-l2, rgba(20, 26, 25, 0.14));\n  --q-split-divider: rgba(255, 255, 255, 0.24);\n\n  /* 品牌与语义 */\n  --q-brand: #006B5B;\n  --q-brand-hover: #005A4C;\n  --q-brand-press: #00473C;\n  --q-brand-subtle: #EDF6F4;\n  --q-brand-text: #006B5B;\n  --q-focus: 0 0 0 3px rgba(0, 107, 91, 0.20);\n\n  --q-danger: #C8372D;\n  --q-danger-subtle: #FDF3F2;\n  --q-warning: #A8650A;\n  --q-warning-subtle: #FDF6EA;\n\n  /* 状态点 */\n  --q-dot-idle: #97A2A0;\n  --q-dot-active: #006B5B;\n  --q-dot-done: #566160;\n  --q-dot-warn: #C98A1A;\n  --q-dot-danger: #C8372D;\n\n  /* 浮层阴影与青衡 2.0 毛玻璃景深令牌 */\n  --q-glass-bg: rgba(255, 255, 255, 0.84);\n  --q-glass-blur: blur(14px);\n  --q-border-luminous: rgba(0, 107, 91, 0.16);\n  --q-glow-ambient: radial-gradient(640px 140px at 14% 0%, rgba(0, 107, 91, 0.07), transparent 72%);\n  --q-shadow-elevated: 0 0 0 1px rgba(20, 26, 25, 0.06), 0 14px 36px -6px rgba(20, 26, 25, 0.12), 0 4px 12px -2px rgba(0, 107, 91, 0.06);\n  --q-shimmer-grad: linear-gradient(90deg, #F5F7F7 0%, #E6ECEB 45%, #F5F7F7 90%);\n  --q-luminous-inset: inset 0 1px 0 rgba(255, 255, 255, 0.72);\n  --q-shadow-seg: 0 1px 3px rgba(20, 26, 25, 0.09);\n  --q-shadow-pop: 0 0 0 1px rgba(20, 26, 25, 0.07), 0 10px 28px rgba(20, 26, 25, 0.10);\n  --q-shadow-drawer: 0 0 0 1px rgba(20, 26, 25, 0.07), -18px 0 44px rgba(20, 26, 25, 0.12);\n  --q-shadow-modal: 0 0 0 1px rgba(20, 26, 25, 0.08), 0 24px 68px rgba(20, 26, 25, 0.18);\n\n  /* 低饱和头像 6 色板 */\n  --q-av-bg-0: #E6F0EE; --q-av-fg-0: #0F5247;\n  --q-av-bg-1: #E8EDF2; --q-av-fg-1: #2C4863;\n  --q-av-bg-2: #F1ECE4; --q-av-fg-2: #634A26;\n  --q-av-bg-3: #EEEAF1; --q-av-fg-3: #4E3B63;\n  --q-av-bg-4: #ECEFE6; --q-av-fg-4: #3F5228;\n  --q-av-bg-5: #EEF0F0; --q-av-fg-5: #3D4746;\n\n  /* 图表色板 */\n  --q-chart-1: #006B5B;\n  --q-chart-2: #4F7A8A;\n  --q-chart-3: #A88A52;\n  --q-chart-4: #7D6A8C;\n  --q-chart-5: #7F8C5A;\n  --q-chart-6: #9DB0AD;\n  --q-chart-grid: rgba(20, 26, 25, 0.06);\n\n  /* 字体与字阶 */\n  --q-font: "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;\n  --q-font-mono: "JetBrains Mono", "SF Mono", Consolas, "Liberation Mono", ui-monospace, monospace;\n\n  --q-fs-caption: 12px;\n  --q-fs-body-sm: 13px;\n  --q-fs-body: 14px;\n  --q-fs-title-sm: 15px;\n  --q-fs-title: 17px;\n  --q-fs-headline: 20px;\n  --q-fs-display: 28px;\n  --q-fs-read: 15px;\n  --q-fs-read-lg: 16px;\n\n  /* 间距与尺寸 */\n  --q-space-1: 4px;\n  --q-space-2: 8px;\n  --q-space-3: 12px;\n  --q-space-4: 16px;\n  --q-space-5: 20px;\n  --q-space-6: 24px;\n  --q-space-8: 32px;\n  --q-space-10: 40px;\n  --q-space-12: 48px;\n  --q-space-16: 64px;\n\n  --q-drawer-s: 480px;\n  --q-drawer-m: 720px;\n  --q-drawer-l: 960px;\n\n  --q-radius-xs: 4px;\n  --q-radius-sm: 6px;\n  --q-radius-md: 8px;\n  --q-radius-lg: 12px;\n\n  --q-ease: cubic-bezier(0.2, 0, 0, 1);\n  --q-dur-1: 120ms;\n  --q-dur-2: 180ms;\n  --q-dur-3: 240ms;\n\n  /* 组件层常用同源语义映射（跟随当前主题自动派发） */\n  --q-canvas: var(--q-bg);\n  --q-surface-0: var(--q-overlay);\n  --q-font-sans: var(--q-font);\n  --q-r-sm: var(--q-radius-sm);\n  --q-r-md: var(--q-radius-md);\n  --q-r-lg: var(--q-radius-lg);\n  --q-r-pill: 999px;\n  --q-warn: var(--q-warning);\n  --q-warn-bg: var(--q-warning-subtle);\n  --q-danger-bg: var(--q-danger-subtle);\n  --q-brand-ink: var(--q-text-on-brand);\n  --q-shadow-card: var(--q-shadow-pop);\n  --q-shadow-md: var(--q-shadow-pop);\n  --q-fs-title-lg: var(--q-fs-headline);\n  --q-lh-title-lg: 28px;\n  --q-lh-title-sm: 22px;\n  --q-dur-fast: var(--q-dur-1);\n  --q-skeleton: var(--q-shimmer-grad);\n  color-scheme: light;\n}\n\n.dark,\nhtml.dark,\nhtml.dark body,\nbody.dark,\n.q-root[data-theme="dark"],\n[data-theme="dark"],\n[data-theme="dark"] body,\n[data-color-scheme="dark"],\n[data-color-scheme="dark"] body,\n[data-color-mode="dark"],\n[data-color-mode="dark"] body,\n[data-ds-theme-source="dark"],\n[data-ds-theme-source="dark"] body,\n[data-ds-dark-theme],\n[data-ds-dark-theme] body,\n:root[data-q-theme="dark"],\n:root[data-q-theme="dark"] body {\n  --q-bg: var(--dsw-alias-bg-base, #111515);\n  --q-surface-1: var(--dsw-alias-bg-layer-1, #161B1B);\n  --q-surface-2: var(--dsw-alias-bg-layer-2, #1C2221);\n  --q-surface-3: var(--dsw-alias-bg-layer-3, #232A29);\n  --q-overlay: #1A1F1F;\n  --q-scrim: rgba(0, 0, 0, 0.56);\n\n  --q-text-1: var(--dsw-alias-label-primary, #E7EBEA);\n  --q-text-2: var(--dsw-alias-label-secondary, #A6AFAD);\n  --q-text-3: var(--dsw-alias-label-tertiary, #7D8785);\n  --q-text-disabled: #566060;\n  --q-text-on-brand: #06201B;\n\n  --q-line: var(--dsw-alias-border-l3, rgba(255, 255, 255, 0.08));\n  --q-line-strong: var(--dsw-alias-border-l2, rgba(255, 255, 255, 0.15));\n  --q-split-divider: rgba(6, 32, 27, 0.22);\n\n  --q-brand: #3FB29E;\n  --q-brand-hover: #5CC2B0;\n  --q-brand-press: #2E9886;\n  --q-brand-subtle: rgba(63, 178, 158, 0.14);\n  --q-brand-text: #6CCAB8;\n  --q-focus: 0 0 0 3px rgba(63, 178, 158, 0.32);\n\n  --q-danger: #F0796F;\n  --q-danger-subtle: rgba(240, 121, 111, 0.14);\n  --q-warning: #E2A54A;\n  --q-warning-subtle: rgba(226, 165, 74, 0.14);\n\n  --q-dot-idle: #6B7573;\n  --q-dot-active: #3FB29E;\n  --q-dot-done: #A6AFAD;\n  --q-dot-warn: #E2A54A;\n  --q-dot-danger: #F0796F;\n\n  --q-glass-bg: rgba(24, 30, 30, 0.84);\n  --q-glass-blur: blur(14px);\n  --q-border-luminous: rgba(92, 194, 176, 0.24);\n  --q-glow-ambient: radial-gradient(640px 140px at 14% 0%, rgba(63, 178, 158, 0.14), transparent 72%);\n  --q-shadow-elevated: 0 0 0 1px rgba(255, 255, 255, 0.09), 0 16px 40px -6px rgba(0, 0, 0, 0.54), 0 4px 12px -2px rgba(0, 0, 0, 0.34);\n  --q-shimmer-grad: linear-gradient(90deg, #1C2221 0%, #283130 45%, #1C2221 90%);\n  --q-luminous-inset: inset 0 1px 0 rgba(255, 255, 255, 0.08);\n  --q-shadow-seg: 0 1px 3px rgba(0, 0, 0, 0.42);\n  --q-shadow-pop: 0 0 0 1px rgba(255, 255, 255, 0.09), 0 10px 28px rgba(0, 0, 0, 0.48);\n  --q-shadow-drawer: 0 0 0 1px rgba(255, 255, 255, 0.09), -18px 0 44px rgba(0, 0, 0, 0.52);\n  --q-shadow-modal: 0 0 0 1px rgba(255, 255, 255, 0.10), 0 24px 68px rgba(0, 0, 0, 0.60);\n\n  --q-av-bg-0: rgba(63, 178, 158, 0.18); --q-av-fg-0: #7AD6C5;\n  --q-av-bg-1: rgba(111, 155, 171, 0.20); --q-av-fg-1: #B4D2DE;\n  --q-av-bg-2: rgba(201, 168, 104, 0.18); --q-av-fg-2: #E2C995;\n  --q-av-bg-3: rgba(156, 136, 174, 0.20); --q-av-fg-3: #D0C2DE;\n  --q-av-bg-4: rgba(157, 170, 116, 0.18); --q-av-fg-4: #C7D4A3;\n  --q-av-bg-5: rgba(166, 175, 173, 0.16); --q-av-fg-5: #CFD6D5;\n\n  --q-chart-1: #4CC3AE;\n  --q-chart-2: #6F9BAB;\n  --q-chart-3: #C9A868;\n  --q-chart-4: #9C88AE;\n  --q-chart-5: #9DAA74;\n  --q-chart-6: #5C7470;\n  --q-chart-grid: rgba(255, 255, 255, 0.07);\n  color-scheme: dark;\n}\n\n/* 青衡设计系统排版基线与双态布局骨架 */\n.q-root,\n.q-portal-root {\n  font-family: var(--q-font);\n  font-size: var(--q-fs-body);\n  line-height: 22px;\n  color: var(--q-text-1);\n  font-feature-settings: "tnum" 1;\n  -webkit-font-smoothing: antialiased;\n  box-sizing: border-box;\n}\n\n.q-root *,\n.q-root *::before,\n.q-root *::after,\n.q-portal-root *,\n.q-portal-root *::before,\n.q-portal-root *::after {\n  box-sizing: border-box;\n}\n\n.q-root {\n  width: 100%;\n  min-height: 100%;\n  background: var(--q-bg);\n}\n\nbody:not(.q-root) > .q-root,\n.q-root--overlay,\n#q-portal-host {\n  position: static;\n  width: 0;\n  height: 0;\n  min-height: 0;\n  margin: 0;\n  padding: 0;\n  border: 0;\n  overflow: visible;\n  background: transparent;\n}\n\n.q-page {\n  width: 100%;\n  max-width: 1440px;\n  margin: 0 auto;\n  padding: var(--q-space-6) var(--q-space-8) var(--q-space-10);\n}\n\n@media (max-width: 1024px) {\n  .q-page {\n    padding: var(--q-space-5) var(--q-space-5) var(--q-space-8);\n  }\n}\n\n/* 阅读与创作态版心（约 40 汉字/行） */\n.q-canvas-read {\n  width: 100%;\n  max-width: 720px;\n  margin: 0 auto;\n}\n\n.q-canvas-read--wide {\n  width: 100%;\n  max-width: 760px;\n  margin: 0 auto;\n}\n\n.q-prose {\n  font-size: var(--q-fs-read);\n  line-height: 26px;\n  color: var(--q-text-1);\n  text-wrap: pretty;\n  word-break: break-word;\n  white-space: pre-wrap;\n}\n\n.q-prose--lg {\n  font-size: var(--q-fs-read-lg);\n  line-height: 28px;\n}\n\n.q-prose p + p {\n  margin-top: var(--q-space-3);\n}\n\n.q-prose table:not(.q-table),\n.q-modal__body table:not(.q-table),\n.q-drawer__body table:not(.q-table) {\n  width: 100%;\n  margin: var(--q-space-3) 0;\n  border-collapse: collapse;\n  border-spacing: 0;\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  font-variant-numeric: tabular-nums;\n  white-space: normal;\n}\n\n.q-prose table:not(.q-table) th,\n.q-prose table:not(.q-table) td,\n.q-modal__body table:not(.q-table) th,\n.q-modal__body table:not(.q-table) td,\n.q-drawer__body table:not(.q-table) th,\n.q-drawer__body table:not(.q-table) td {\n  padding: 8px 12px;\n  border: 1px solid var(--q-line);\n  vertical-align: middle;\n  box-sizing: border-box;\n}\n\n.q-prose table:not(.q-table) th:not([align]):not([style*="text-align"]),\n.q-prose table:not(.q-table) td:not([align]):not([style*="text-align"]),\n.q-modal__body table:not(.q-table) th:not([align]):not([style*="text-align"]),\n.q-modal__body table:not(.q-table) td:not([align]):not([style*="text-align"]),\n.q-drawer__body table:not(.q-table) th:not([align]):not([style*="text-align"]),\n.q-drawer__body table:not(.q-table) td:not([align]):not([style*="text-align"]) {\n  text-align: left;\n}\n\n.q-prose table:not(.q-table) th,\n.q-modal__body table:not(.q-table) th,\n.q-drawer__body table:not(.q-table) th {\n  background: var(--q-surface-1);\n  font: 600 var(--q-fs-caption)/18px var(--q-font);\n  color: var(--q-text-2);\n  white-space: nowrap;\n}\n\n.q-page-head {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: var(--q-space-4);\n  margin-bottom: var(--q-space-5);\n  padding: var(--q-space-2) 0;\n  background-image: var(--q-glow-ambient);\n  flex-wrap: wrap;\n}\n\n.q-topbar-ambient {\n  background-color: var(--q-glass-bg);\n  background-image: var(--q-glow-ambient);\n  backdrop-filter: blur(14px);\n  -webkit-backdrop-filter: blur(14px);\n  border-bottom: 1px solid var(--q-border-luminous);\n}\n\n.q-page-title {\n  margin: 0;\n  font-size: var(--q-fs-headline);\n  line-height: 28px;\n  font-weight: 600;\n  color: var(--q-text-1);\n  display: inline-flex;\n  align-items: center;\n  gap: var(--q-space-2);\n}\n\n.q-page-meta {\n  margin-top: 2px;\n  font-size: var(--q-fs-caption);\n  line-height: 18px;\n  color: var(--q-text-3);\n}\n\n.q-section {\n  margin-top: var(--q-space-8);\n}\n\n.q-section:first-child {\n  margin-top: 0;\n}\n\n.q-section-head {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: var(--q-space-3);\n  margin-bottom: var(--q-space-3);\n  flex-wrap: wrap;\n}\n\n.q-section-title {\n  margin: 0;\n  font-size: var(--q-fs-title-sm);\n  line-height: 22px;\n  font-weight: 600;\n  color: var(--q-text-1);\n  display: inline-flex;\n  align-items: center;\n  gap: var(--q-space-2);\n}\n\n/* 表面面板与青衡 2.0 景深微光卡片 */\n.q-panel {\n  background: var(--q-surface-1);\n  border: 1px solid var(--q-line);\n  box-shadow: var(--q-luminous-inset);\n  border-radius: var(--q-radius-lg);\n  padding: var(--q-space-6);\n  transition: transform var(--q-dur-2) var(--q-ease), opacity var(--q-dur-2) var(--q-ease), box-shadow var(--q-dur-2) var(--q-ease), border-color var(--q-dur-1) var(--q-ease);\n}\n\n.q-card {\n  background: var(--q-surface-0);\n  border: 1px solid var(--q-line);\n  border-radius: var(--q-radius-lg);\n  box-shadow: var(--q-luminous-inset);\n  padding: var(--q-space-4) var(--q-space-5);\n  will-change: transform, opacity;\n  transition: transform var(--q-dur-2) var(--q-ease), opacity var(--q-dur-2) var(--q-ease), box-shadow var(--q-dur-2) var(--q-ease), border-color var(--q-dur-1) var(--q-ease);\n}\n\n.q-card--interactive:hover {\n  transform: translateY(-1px);\n  border-color: var(--q-border-luminous);\n  box-shadow: var(--q-shadow-elevated);\n}\n\n.q-panel--compact {\n  padding: var(--q-space-4) var(--q-space-5);\n}\n\n.q-panel--highlight {\n  background: var(--q-brand-subtle);\n  border: 1px solid var(--q-border-luminous);\n  border-radius: var(--q-radius-lg);\n  padding: var(--q-space-5);\n}\n\n.q-toolbar {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: var(--q-space-3);\n  margin-bottom: var(--q-space-4);\n  flex-wrap: wrap;\n}\n\n.q-toolbar__group {\n  display: flex;\n  align-items: center;\n  gap: var(--q-space-2);\n  flex-wrap: wrap;\n}\n\n.q-code {\n  font-family: var(--q-font-mono);\n  font-size: var(--q-fs-caption);\n  line-height: 18px;\n  color: var(--q-text-3);\n  font-weight: 400;\n  white-space: nowrap;\n}\n\n.q-mono {\n  font-family: var(--q-font-mono);\n  font-variant-numeric: tabular-nums;\n}\n\n.q-sep {\n  color: var(--q-text-3);\n  margin: 0 var(--q-space-1);\n  user-select: none;\n}\n\n.q-nowrap {\n  white-space: nowrap;\n}\n\n.q-muted {\n  color: var(--q-text-2);\n}\n\n.q-subtle {\n  color: var(--q-text-3);\n  font-size: var(--q-fs-caption);\n  line-height: 18px;\n}\n\n@media (prefers-reduced-motion: reduce) {\n  .q-root *,\n  .q-portal-root * {\n    transition-duration: 0ms !important;\n    animation: none !important;\n  }\n}\n\n/* 青衡设计系统核心组件样式（q-* 命名空间，100% 令牌驱动） */\n\n/* 1. Button & IconButton */\n.q-btn {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  gap: 6px;\n  font: 500 var(--q-fs-body)/22px var(--q-font);\n  border: 1px solid transparent;\n  border-radius: var(--q-radius-md);\n  cursor: pointer;\n  white-space: nowrap;\n  text-decoration: none;\n  flex-shrink: 0;\n  will-change: transform, opacity;\n  transition: transform var(--q-dur-1) var(--q-ease), opacity var(--q-dur-1) var(--q-ease), background var(--q-dur-1) var(--q-ease), color var(--q-dur-1) var(--q-ease), border-color var(--q-dur-1) var(--q-ease), box-shadow var(--q-dur-1) var(--q-ease);\n}\n.q-btn:active:not([disabled]):not([aria-busy="true"]) {\n  transform: scale(0.985);\n}\n.q-btn--sm { height: 28px; padding: 0 10px; font-size: var(--q-fs-body-sm); line-height: 20px; border-radius: var(--q-radius-sm); }\n.q-btn--md { height: 32px; padding: 0 12px; }\n.q-btn--lg { height: 36px; padding: 0 16px; }\n\n.q-btn--primary { background: var(--q-brand); color: var(--q-text-on-brand); border-color: var(--q-border-luminous); box-shadow: var(--q-luminous-inset); }\n.q-btn--primary:hover { background: var(--q-brand-hover); }\n.q-btn--primary:active { background: var(--q-brand-press); }\n\n.q-btn--secondary { background: var(--q-surface-2); color: var(--q-text-1); border-color: var(--q-line); box-shadow: var(--q-luminous-inset); }\n.q-btn--secondary:hover { background: var(--q-surface-3); border-color: var(--q-border-luminous); }\n\n.q-btn--ghost { background: transparent; color: var(--q-text-2); }\n.q-btn--ghost:hover { background: var(--q-surface-2); color: var(--q-text-1); }\n\n.q-btn--danger { background: transparent; color: var(--q-danger); }\n.q-btn--danger:hover { background: var(--q-danger-subtle); }\n\n.q-btn--danger-solid { background: var(--q-danger); color: var(--q-gray-0); }\n.q-btn--danger-solid:hover { opacity: 0.92; }\n\n.q-split-btn {\n  display: inline-flex;\n  align-items: stretch;\n  flex-shrink: 0;\n}\n.q-split-btn .q-btn:focus-visible {\n  position: relative;\n  z-index: 1;\n}\n.q-split-btn__main {\n  border-top-right-radius: 0 !important;\n  border-bottom-right-radius: 0 !important;\n  border-right-color: var(--q-split-divider) !important;\n}\n.q-split-btn__caret {\n  border-top-left-radius: 0 !important;\n  border-bottom-left-radius: 0 !important;\n  border-left: 0 !important;\n  padding-left: 6px !important;\n  padding-right: 7px !important;\n  min-width: 26px;\n}\n.q-split-btn__caret > span {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n}\n\n.q-btn:focus-visible,\n.q-icon-btn:focus-visible {\n  outline: none;\n  box-shadow: var(--q-focus);\n}\n\n.q-btn[disabled],\n.q-btn[aria-disabled="true"],\n.q-btn[aria-busy="true"],\n.q-icon-btn[disabled],\n.q-icon-btn[aria-disabled="true"] {\n  opacity: 0.45;\n  filter: grayscale(0.45);\n  cursor: not-allowed;\n  pointer-events: none;\n  box-shadow: none;\n}\n\n.q-icon {\n  display: inline-block;\n  vertical-align: middle;\n  flex-shrink: 0;\n}\n\n.q-spin {\n  width: 14px;\n  height: 14px;\n  border: 1.75px solid currentColor;\n  border-right-color: transparent;\n  border-radius: 999px;\n  animation: q-spin 0.65s linear infinite;\n  flex-shrink: 0;\n}\n\n@keyframes q-spin {\n  to { transform: rotate(360deg); }\n}\n\n.q-icon-btn {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 32px;\n  height: 32px;\n  padding: 0;\n  border: 0;\n  border-radius: var(--q-radius-md);\n  background: transparent;\n  color: var(--q-text-3);\n  cursor: pointer;\n  flex-shrink: 0;\n  transition: background var(--q-dur-1) var(--q-ease), color var(--q-dur-1) var(--q-ease);\n}\n.q-icon-btn--sm { width: 28px; height: 28px; border-radius: var(--q-radius-sm); }\n.q-icon-btn:hover { background: var(--q-surface-2); color: var(--q-text-1); }\n\n/* 2. Input / Search / Textarea / Field */\n.q-input {\n  height: 32px;\n  width: 100%;\n  padding: 0 12px;\n  font: 400 var(--q-fs-body)/22px var(--q-font);\n  color: var(--q-text-1);\n  background: var(--q-bg);\n  border: 1px solid var(--q-line-strong);\n  border-radius: var(--q-radius-md);\n  transition: border-color var(--q-dur-1) var(--q-ease), box-shadow var(--q-dur-1) var(--q-ease), width var(--q-dur-2) var(--q-ease);\n}\n.q-input--sm { height: 28px; padding: 0 10px; font-size: var(--q-fs-body-sm); border-radius: var(--q-radius-sm); }\nselect.q-input {\n  white-space: nowrap;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  padding-right: 26px;\n  line-height: normal;\n}\n.q-input::placeholder,\n.q-textarea::placeholder { color: var(--q-text-3); }\n.q-input:hover,\n.q-textarea:hover { border-color: var(--q-border-luminous); }\n.q-input:focus,\n.q-textarea:focus { outline: none; border-color: var(--q-brand); box-shadow: var(--q-focus); }\n.q-input[aria-invalid="true"],\n.q-textarea[aria-invalid="true"] { border-color: var(--q-danger); }\n.q-input[readonly],\n.q-input[disabled],\n.q-textarea[readonly],\n.q-textarea[disabled] {\n  background: var(--q-surface-1);\n  color: var(--q-text-2);\n}\n\n.q-search-wrap {\n  position: relative;\n  display: inline-flex;\n  align-items: center;\n  width: 240px;\n  max-width: 100%;\n  transition: width var(--q-dur-2) var(--q-ease);\n}\n.q-search-wrap:focus-within { width: 300px; }\n.q-search-wrap__icon {\n  position: absolute;\n  left: 10px;\n  color: var(--q-text-3);\n  pointer-events: none;\n}\n.q-search-wrap .q-input { padding-left: 32px; padding-right: 28px; }\n.q-search-wrap__clear {\n  position: absolute;\n  right: 4px;\n  width: 22px;\n  height: 22px;\n  border: 0;\n  border-radius: var(--q-radius-xs);\n  background: transparent;\n  color: var(--q-text-3);\n  cursor: pointer;\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n}\n.q-search-wrap__clear:hover { color: var(--q-text-1); background: var(--q-surface-2); }\n\n.q-textarea {\n  width: 100%;\n  min-height: 88px;\n  padding: 8px 12px;\n  font: 400 var(--q-fs-body)/22px var(--q-font);\n  color: var(--q-text-1);\n  background: var(--q-bg);\n  border: 1px solid var(--q-line-strong);\n  border-radius: var(--q-radius-md);\n  resize: vertical;\n  transition: border-color var(--q-dur-1) var(--q-ease), box-shadow var(--q-dur-1) var(--q-ease);\n}\n.q-textarea--read {\n  font-size: var(--q-fs-read);\n  line-height: 26px;\n  padding: 12px 16px;\n  min-height: 160px;\n}\n.q-textarea--doc {\n  font-size: var(--q-fs-read-lg);\n  line-height: 28px;\n  padding: 16px 20px;\n  min-height: 360px;\n}\n\n.q-field { display: grid; gap: 6px; margin-bottom: var(--q-space-5); }\n.q-field:last-child { margin-bottom: 0; }\n.q-form-grid { display: grid; gap: 12px; align-items: end; }\n.q-form-grid > .q-field { margin-bottom: 0; }\n.q-field__label {\n  font: 500 var(--q-fs-body-sm)/20px var(--q-font);\n  min-height: 20px;\n  color: var(--q-text-2);\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n}\n.q-field__hint { font: 400 var(--q-fs-caption)/18px var(--q-font); color: var(--q-text-3); }\n.q-field__error { font: 400 var(--q-fs-caption)/18px var(--q-font); color: var(--q-danger); }\n\n/* 3. Popover / Combobox / DropdownMenu */\n.q-combo { position: relative; display: inline-block; width: 100%; min-width: 140px; }\n.q-combo--inline { width: auto; min-width: 148px; }\n.q-combo__trigger {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 8px;\n  text-align: left;\n  cursor: pointer;\n}\n.q-combo__value {\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n  flex: 1;\n  min-width: 0;\n}\n.q-combo__placeholder { color: var(--q-text-3); }\n.q-combo__meta { color: var(--q-text-3); font-size: var(--q-fs-caption); }\n\n.q-pop {\n  background: var(--q-glass-bg);\n  backdrop-filter: blur(14px);\n  -webkit-backdrop-filter: blur(14px);\n  border: 1px solid var(--q-border-luminous);\n  color: var(--q-text-1);\n  border-radius: var(--q-radius-md);\n  box-shadow: var(--q-shadow-elevated);\n  padding: 4px;\n  max-height: 320px;\n  overflow-y: auto;\n  overscroll-behavior: contain;\n  z-index: 1200;\n  animation: q-zoom-in var(--q-dur-1) var(--q-ease);\n}\n.q-combo__search-box { padding: 4px 4px 6px; position: sticky; top: 0; background: var(--q-glass-bg); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); z-index: 1; }\n.q-combo__group {\n  font: 500 var(--q-fs-caption)/18px var(--q-font);\n  color: var(--q-text-3);\n  padding: 8px 8px 4px;\n}\n.q-combo__option {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 12px;\n  min-height: 32px;\n  padding: 4px 8px;\n  border-radius: var(--q-radius-sm);\n  font-size: var(--q-fs-body);\n  line-height: 20px;\n  color: var(--q-text-1);\n  cursor: pointer;\n  border: 0;\n  width: 100%;\n  background: transparent;\n  text-align: left;\n}\n.q-combo__option:hover,\n.q-combo__option[data-active="true"] { background: var(--q-surface-2); }\n.q-combo__option[aria-selected="true"] { color: var(--q-brand-text); font-weight: 500; background: var(--q-brand-subtle); }\n.q-combo__option-sub { font-size: var(--q-fs-caption); color: var(--q-text-3); white-space: nowrap; }\n\n.q-menu-item {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  width: 100%;\n  height: 32px;\n  padding: 0 10px;\n  border: 0;\n  border-radius: var(--q-radius-sm);\n  background: transparent;\n  color: var(--q-text-1);\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  cursor: pointer;\n  text-align: left;\n  white-space: nowrap;\n}\n.q-menu-item:hover { background: var(--q-surface-2); }\n.q-menu-item[data-tone="danger"] { color: var(--q-danger); }\n.q-menu-item[data-tone="danger"]:hover { background: var(--q-danger-subtle); }\n.q-menu-sep { height: 1px; background: var(--q-line); margin: 4px 0; }\n.q-menu-footer {\n  margin-top: 4px;\n  padding: 5px 10px 3px;\n  border-top: 1px solid var(--q-line);\n  font: 400 11.5px/16px var(--q-font);\n  color: var(--q-text-3);\n  white-space: nowrap;\n}\n\n/* 4. Tabs & Segmented */\n.q-tabs {\n  display: flex;\n  align-items: center;\n  gap: var(--q-space-6);\n  border-bottom: 1px solid var(--q-line);\n  margin-bottom: var(--q-space-5);\n  overflow-x: auto;\n  overflow-y: hidden;\n  scrollbar-width: none;\n}\n.q-tabs::-webkit-scrollbar { display: none; }\n.q-tabs--sm { gap: var(--q-space-4); margin-bottom: var(--q-space-3); }\n.q-tab {\n  position: relative;\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  padding: 10px 0;\n  border: 0;\n  background: transparent;\n  font: 500 var(--q-fs-body)/22px var(--q-font);\n  color: var(--q-text-2);\n  cursor: pointer;\n  white-space: nowrap;\n  flex-shrink: 0;\n  transition: color var(--q-dur-1) var(--q-ease);\n}\n.q-tabs--sm .q-tab { font-size: var(--q-fs-body-sm); padding: 8px 0; }\n.q-tab:hover { color: var(--q-text-1); }\n.q-tab[aria-selected="true"] { color: var(--q-text-1); font-weight: 600; }\n.q-tab[aria-selected="true"]::after {\n  content: "";\n  position: absolute;\n  left: 0;\n  right: 0;\n  bottom: 0;\n  height: 2px;\n  background: var(--q-brand);\n  border-radius: 2px;\n}\n\n.q-seg {\n  display: inline-flex;\n  align-items: center;\n  gap: 2px;\n  padding: 2px;\n  background: var(--q-surface-2);\n  border: 1px solid var(--q-line);\n  border-radius: var(--q-radius-md);\n}\n.q-seg__item {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  height: 28px;\n  padding: 0 12px;\n  border: 1px solid transparent;\n  border-radius: var(--q-radius-sm);\n  background: transparent;\n  color: var(--q-text-2);\n  font: 500 var(--q-fs-body-sm)/20px var(--q-font);\n  cursor: pointer;\n  white-space: nowrap;\n  will-change: transform, opacity;\n  transition: transform var(--q-dur-1) var(--q-ease), opacity var(--q-dur-1) var(--q-ease), background var(--q-dur-1) var(--q-ease), color var(--q-dur-1) var(--q-ease), border-color var(--q-dur-1) var(--q-ease), box-shadow var(--q-dur-1) var(--q-ease);\n}\n.q-seg__item:hover { color: var(--q-text-1); }\n.q-seg__item[aria-pressed="true"],\n.q-seg__item[aria-selected="true"] {\n  background: var(--q-bg);\n  color: var(--q-brand-text);\n  border-color: var(--q-border-luminous);\n  box-shadow: var(--q-shadow-seg), var(--q-luminous-inset);\n}\n\n/* 5. StatusDot / Tag / CountBadge */\n.q-status {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-2);\n  white-space: nowrap;\n}\n.q-status__dot {\n  width: 6px;\n  height: 6px;\n  border-radius: 999px;\n  background: var(--q-dot-idle);\n  flex-shrink: 0;\n}\n.q-status[data-tone="active"],\n.q-status[data-tone="ok"] { color: var(--q-text-1); }\n.q-status[data-tone="active"] .q-status__dot,\n.q-status[data-tone="ok"] .q-status__dot { background: var(--q-dot-active); }\n.q-status[data-tone="done"] { color: var(--q-text-2); }\n.q-status[data-tone="done"] .q-status__dot { background: var(--q-dot-done); }\n.q-status[data-tone="warn"] { color: var(--q-warning); }\n.q-status[data-tone="warn"] .q-status__dot { background: var(--q-dot-warn); }\n.q-status[data-tone="danger"] { color: var(--q-danger); font-weight: 500; }\n.q-status[data-tone="danger"] .q-status__dot { background: var(--q-dot-danger); }\n\n.q-tag {\n  display: inline-flex;\n  align-items: center;\n  gap: 4px;\n  height: 22px;\n  padding: 0 8px;\n  border-radius: var(--q-radius-xs);\n  background: var(--q-surface-2);\n  color: var(--q-text-2);\n  font: 400 var(--q-fs-caption)/22px var(--q-font);\n  white-space: nowrap;\n}\n.q-tag[data-tone="brand"],\n.q-tag[data-tone="ok"],\n.q-tag[data-tone="active"] {\n  background: var(--q-brand-subtle);\n  color: var(--q-brand-text);\n}\n.q-tag[data-tone="warn"] {\n  background: var(--q-warning-subtle);\n  color: var(--q-warning);\n}\n.q-tag[data-tone="danger"] {\n  background: var(--q-danger-subtle);\n  color: var(--q-danger);\n}\n.q-tag__rm {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 16px;\n  height: 16px;\n  padding: 0;\n  margin-right: -4px;\n  border: 0;\n  border-radius: var(--q-radius-xs);\n  background: transparent;\n  color: var(--q-text-3);\n  cursor: pointer;\n}\n.q-tag__rm:hover { color: var(--q-text-1); background: var(--q-surface-3); }\n\n.q-count {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  min-width: 18px;\n  height: 18px;\n  padding: 0 5px;\n  border-radius: 999px;\n  background: var(--q-surface-3);\n  color: var(--q-text-2);\n  font: 500 var(--q-fs-caption)/18px var(--q-font);\n  font-variant-numeric: tabular-nums;\n}\n.q-count[data-tone="danger"] { background: var(--q-danger); color: var(--q-gray-0); }\n.q-count[data-tone="warn"] { background: var(--q-warning-subtle); color: var(--q-warning); }\n.q-count[data-tone="brand"] { background: var(--q-brand-subtle); color: var(--q-brand-text); }\n.q-count[hidden] { display: none; }\n\n/* 6. DataTable（无外框，固定右侧操作列 + 响应式列优先级） */\n.q-table-wrap {\n  width: 100%;\n  overflow-x: auto;\n  scrollbar-gutter: stable;\n}\n.q-table {\n  width: 100%;\n  border-collapse: separate;\n  border-spacing: 0;\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  font-variant-numeric: tabular-nums;\n  color: var(--q-text-1);\n}\n.q-table th,\n.q-table td {\n  box-sizing: border-box;\n}\n.q-table th {\n  position: sticky;\n  top: 0;\n  z-index: 2;\n  background: var(--q-bg);\n  height: 38px;\n  padding: 0 12px;\n  text-align: left;\n  vertical-align: middle;\n  font: 500 var(--q-fs-caption)/18px var(--q-font);\n  color: var(--q-text-3);\n  border-bottom: 1px solid var(--q-line);\n  white-space: nowrap;\n}\n.q-table td {\n  padding: 12px;\n  text-align: left;\n  border-bottom: 1px solid var(--q-line);\n  vertical-align: middle;\n}\n.q-table--compact td { padding: 8px 12px; }\n.q-table tfoot th,\n.q-table tfoot td {\n  padding: 10px 12px;\n  text-align: left;\n  background: var(--q-surface-1);\n  font-weight: 600;\n  color: var(--q-text-1);\n  border-top: 1px solid var(--q-line-strong);\n  border-bottom: 1px solid var(--q-line);\n  vertical-align: middle;\n}\n.q-table--compact tfoot th,\n.q-table--compact tfoot td { padding: 8px 12px; }\n.q-table th > svg,\n.q-table td > svg {\n  vertical-align: middle;\n}\n.q-table input[type="checkbox"],\n.q-table input[type="radio"] {\n  width: 16px;\n  height: 16px;\n  margin: 0;\n  vertical-align: middle;\n  accent-color: var(--q-brand);\n  cursor: pointer;\n}\n.q-row { transition: background var(--q-dur-1) var(--q-ease); }\n.q-row--clickable { cursor: pointer; }\n.q-row:hover td { background: var(--q-surface-1); }\n.q-row[aria-selected="true"] td,\n.q-row[aria-selected="true"] td.q-col-actions { background: var(--q-brand-subtle); }\n\n.q-cell-title {\n  font: 500 var(--q-fs-body)/22px var(--q-font);\n  color: var(--q-text-1);\n  display: -webkit-box;\n  -webkit-line-clamp: 2;\n  -webkit-box-orient: vertical;\n  overflow: hidden;\n}\n.q-cell-meta {\n  margin-top: 2px;\n  font: 400 var(--q-fs-caption)/18px var(--q-font);\n  color: var(--q-text-3);\n  display: flex;\n  align-items: center;\n  gap: 6px;\n  flex-wrap: wrap;\n}\n.q-col-main { min-width: 280px; }\n.q-col-person { min-width: 76px; white-space: nowrap; }\n.q-col-status { min-width: 160px; white-space: nowrap; }\n.q-table th.q-col-num,\n.q-table td.q-col-num,\n.q-col-num {\n  text-align: right;\n  font-variant-numeric: tabular-nums;\n  white-space: nowrap;\n}\n.q-table th.q-col-center,\n.q-table td.q-col-center,\n.q-col-center {\n  text-align: center;\n  white-space: nowrap;\n}\n.q-table th.q-col-check,\n.q-table td.q-col-check,\n.q-col-check {\n  width: 40px;\n  min-width: 40px;\n  max-width: 40px;\n  padding-left: 10px;\n  padding-right: 10px;\n  text-align: center;\n  vertical-align: middle;\n}\n.q-table th.q-col-actions,\n.q-table td.q-col-actions,\n.q-col-actions {\n  position: sticky;\n  right: 0;\n  width: 1%;\n  white-space: nowrap;\n  background: var(--q-bg);\n  text-align: right;\n  vertical-align: middle;\n}\n.q-table th.q-col-actions {\n  z-index: 3;\n}\n.q-card .q-table th,\n.q-card .q-table th.q-col-actions,\n.q-card .q-table td.q-col-actions {\n  background: var(--q-surface-0);\n}\n.q-card .q-row:hover td,\n.q-card .q-row:hover td.q-col-actions {\n  background: var(--q-surface-1);\n}\n.q-panel .q-table th,\n.q-panel .q-table th.q-col-actions,\n.q-panel .q-table td.q-col-actions {\n  background: var(--q-surface-1);\n}\n.q-panel .q-row:hover td,\n.q-panel .q-row:hover td.q-col-actions {\n  background: var(--q-surface-2);\n}\n.q-table td.q-col-actions > div,\n.q-actions {\n  display: inline-flex;\n  align-items: center;\n  justify-content: flex-end;\n  gap: 6px;\n  flex-wrap: nowrap;\n  white-space: nowrap;\n}\n.q-table td.q-col-actions .q-btn {\n  flex-shrink: 0;\n  white-space: nowrap;\n}\n.q-row:hover .q-col-actions { background: var(--q-surface-1); }\n.q-col-actions--hover .q-btn,\n.q-col-actions--hover .q-icon-btn { opacity: 0; transition: opacity var(--q-dur-1) var(--q-ease); }\n.q-row:hover .q-col-actions--hover .q-btn,\n.q-row:hover .q-col-actions--hover .q-icon-btn,\n.q-row:focus-within .q-col-actions--hover .q-btn,\n.q-row:focus-within .q-col-actions--hover .q-icon-btn,\n.q-col-actions[data-always="true"] .q-btn { opacity: 1; }\n@media (hover: none) {\n  .q-col-actions--hover .q-btn,\n  .q-col-actions--hover .q-icon-btn { opacity: 1; }\n}\n@media (max-width: 1100px) {\n  .q-table [data-pri="3"] { display: none; }\n}\n@media (max-width: 900px) {\n  .q-table [data-pri="2"] { display: none; }\n  .q-table th.q-col-actions,\n  .q-table td.q-col-actions,\n  .q-col-actions {\n    position: static;\n    right: auto;\n  }\n}\n\n/* 行内计数筛选器（台账工具栏） */\n.q-count-filters {\n  display: inline-flex;\n  align-items: center;\n  gap: var(--q-space-3);\n  flex-wrap: wrap;\n}\n.q-count-filter {\n  display: inline-flex;\n  align-items: center;\n  gap: 4px;\n  padding: 4px 2px;\n  border: 0;\n  background: transparent;\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-2);\n  cursor: pointer;\n  border-bottom: 2px solid transparent;\n}\n.q-count-filter b { font-weight: 600; color: var(--q-text-1); font-variant-numeric: tabular-nums; }\n.q-count-filter[data-tone="danger"] b { color: var(--q-danger); }\n.q-count-filter[data-tone="warn"] b { color: var(--q-warning); }\n.q-count-filter[aria-pressed="true"] {\n  color: var(--q-brand-text);\n  border-bottom-color: var(--q-brand);\n}\n\n/* 7. Drawer & Modal */\n.q-scrim {\n  position: fixed;\n  top: var(--q-top-banner-h, 0px);\n  right: 0;\n  bottom: 0;\n  left: 0;\n  background: var(--q-scrim);\n  z-index: 1000;\n  animation: q-fade var(--q-dur-2) var(--q-ease);\n}\n.q-scrim--modal {\n  z-index: 1249;\n}\n.q-drawer {\n  position: fixed;\n  top: calc(var(--q-top-banner-h, 0px) + 8px);\n  right: 8px;\n  bottom: 8px;\n  width: var(--q-drawer-m);\n  max-width: calc(100vw - 24px);\n  background: var(--q-glass-bg);\n  backdrop-filter: blur(14px);\n  -webkit-backdrop-filter: blur(14px);\n  border: 1px solid var(--q-border-luminous);\n  color: var(--q-text-1);\n  border-radius: var(--q-radius-lg);\n  box-shadow: var(--q-shadow-drawer);\n  display: flex;\n  flex-direction: column;\n  z-index: 1001;\n  will-change: transform, opacity;\n  animation: q-slide-in var(--q-dur-3) var(--q-ease);\n}\n.q-drawer--s { width: var(--q-drawer-s); }\n.q-drawer--m { width: var(--q-drawer-m); }\n.q-drawer--l { width: var(--q-drawer-l); }\n.q-drawer--xl { width: min(1040px, 76vw); }\n\n.q-drawer__head {\n  position: relative;\n  padding: 20px 24px 16px;\n  background-image: var(--q-glow-ambient);\n  border-bottom: 1px solid var(--q-line);\n}\n.q-drawer__eyebrow {\n  font: 400 var(--q-fs-caption)/18px var(--q-font);\n  color: var(--q-text-3);\n  margin-bottom: 4px;\n  display: flex;\n  align-items: center;\n  gap: 6px;\n}\n.q-drawer__title {\n  margin: 0;\n  font: 600 var(--q-fs-title)/24px var(--q-font);\n  color: var(--q-text-1);\n  padding-right: 72px;\n}\n.q-drawer__hold {\n  margin-top: 8px;\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-2);\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  flex-wrap: wrap;\n}\n.q-drawer__hold b { font-weight: 500; color: var(--q-text-1); }\n.q-drawer__tools {\n  position: absolute;\n  top: 16px;\n  right: 16px;\n  display: flex;\n  align-items: center;\n  gap: 4px;\n}\n.q-drawer__body {\n  flex: 1;\n  min-height: 0;\n  overflow-y: auto;\n  overscroll-behavior: contain;\n  padding: 24px;\n}\n.q-drawer__foot {\n  display: flex;\n  align-items: center;\n  justify-content: flex-end;\n  gap: 8px;\n  padding: 12px 24px;\n  border-top: 1px solid var(--q-line);\n  background: var(--q-glass-bg);\n  backdrop-filter: blur(14px);\n  -webkit-backdrop-filter: blur(14px);\n  border-bottom-left-radius: var(--q-radius-lg);\n  border-bottom-right-radius: var(--q-radius-lg);\n}\n\n.q-modal-wrap {\n  position: fixed;\n  top: var(--q-top-banner-h, 0px);\n  right: 0;\n  bottom: 0;\n  left: 0;\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  padding: 16px;\n  z-index: 1250;\n}\n.q-modal {\n  position: relative;\n  width: 400px;\n  max-width: calc(100vw - 32px);\n  max-height: calc(100vh - var(--q-top-banner-h, 0px) - 32px);\n  background: var(--q-glass-bg);\n  backdrop-filter: blur(14px);\n  -webkit-backdrop-filter: blur(14px);\n  border: 1px solid var(--q-border-luminous);\n  color: var(--q-text-1);\n  border-radius: var(--q-radius-lg);\n  box-shadow: var(--q-shadow-modal);\n  display: flex;\n  flex-direction: column;\n  z-index: 1251;\n  will-change: transform, opacity;\n  animation: q-zoom-in var(--q-dur-2) var(--q-ease);\n}\n.q-modal--m { width: 560px; }\n.q-modal--l { width: 720px; }\n.q-modal--xl,\n.q-modal--viewer {\n  width: min(1440px, calc(100vw - 32px));\n  max-width: calc(100vw - 32px);\n  max-height: calc(100vh - var(--q-top-banner-h, 0px) - 32px);\n}\n.q-modal--xl .q-modal__head,\n.q-modal--viewer .q-modal__head {\n  padding: 14px 20px 10px;\n}\n.q-modal--xl .q-modal__body,\n.q-modal--viewer .q-modal__body {\n  padding: 12px 16px;\n  flex: 1 1 auto;\n  display: flex;\n  flex-direction: column;\n}\n.q-modal--xl .q-modal__foot,\n.q-modal--viewer .q-modal__foot {\n  padding: 10px 20px 14px;\n  align-items: center;\n}\n.q-modal__head {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 12px;\n  padding: 20px 24px 12px;\n  background-image: var(--q-glow-ambient);\n}\n.q-modal__title { margin: 0; font: 600 var(--q-fs-title)/24px var(--q-font); color: var(--q-text-1); }\n.q-modal__body { min-height: 0; padding: 4px 24px 20px; overflow-y: auto; overscroll-behavior: contain; font: 400 var(--q-fs-read)/26px var(--q-font); color: var(--q-text-2); white-space: normal; }\n.q-confirm-body { white-space: pre-wrap; }\n.q-modal__foot { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 24px 20px; }\n\n@keyframes q-fade { from { opacity: 0; } to { opacity: 1; } }\n@keyframes q-slide-in { from { transform: translateX(20px); opacity: 0; } to { transform: none; opacity: 1; } }\n@keyframes q-zoom-in { from { transform: scale(0.97); opacity: 0; } to { transform: none; opacity: 1; } }\n\n/* 8. AttentionStrip / InlineNotice / Toast */\n.q-strip {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  width: 100%;\n  min-height: 40px;\n  padding: 8px 16px;\n  margin-bottom: var(--q-space-4);\n  border: 0;\n  border-radius: var(--q-radius-md);\n  background: var(--q-surface-1);\n  color: var(--q-text-2);\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  cursor: pointer;\n  text-align: left;\n  transition: background var(--q-dur-1) var(--q-ease);\n}\n.q-strip:hover { background: var(--q-surface-2); }\n.q-strip__go {\n  margin-left: auto;\n  color: var(--q-text-3);\n  display: inline-flex;\n  align-items: center;\n  gap: 2px;\n}\n\n.q-notice {\n  display: flex;\n  align-items: flex-start;\n  gap: 12px;\n  padding: 12px 16px;\n  border-radius: var(--q-radius-md);\n  background: var(--q-surface-1);\n  color: var(--q-text-1);\n  margin-bottom: var(--q-space-4);\n}\n.q-notice > svg,\n.q-notice > .q-notice__icon {\n  flex-shrink: 0;\n}\n.q-notice > .q-notice__icon + div,\n.q-notice > svg + div,\n.q-notice > div:only-child {\n  flex: 1 1 auto;\n  min-width: 0;\n}\n.q-notice > .q-notice__icon + div + div,\n.q-notice > svg + div + div {\n  flex-shrink: 0;\n}\n.q-notice:has(> svg) {\n  display: grid;\n  grid-template-columns: 16px 1fr auto;\n}\n.q-notice:has(> .q-notice__icon) {\n  display: grid;\n  grid-template-columns: 16px 1fr auto;\n}\n.q-notice:not(:has(> .q-notice__icon)) {\n  display: block;\n}\n.q-notice__icon { margin-top: 3px; color: var(--q-text-2); }\n.q-notice[data-tone="danger"] { background: var(--q-danger-subtle); }\n.q-notice[data-tone="danger"] .q-notice__icon,\n.q-notice[data-tone="danger"] .q-notice__title { color: var(--q-danger); }\n.q-notice[data-tone="warn"] { background: var(--q-warning-subtle); }\n.q-notice[data-tone="warn"] .q-notice__icon,\n.q-notice[data-tone="warn"] .q-notice__title { color: var(--q-warning); }\n.q-notice[data-tone="brand"] { background: var(--q-brand-subtle); }\n.q-notice[data-tone="brand"] .q-notice__icon,\n.q-notice[data-tone="brand"] .q-notice__title { color: var(--q-brand-text); }\n.q-notice__title { font: 500 var(--q-fs-body)/22px var(--q-font); color: var(--q-text-1); }\n.q-notice__body { margin-top: 4px; font: 400 var(--q-fs-read)/26px var(--q-font); color: var(--q-text-1); white-space: pre-wrap; }\n\n.q-toast-stack {\n  position: fixed;\n  bottom: 24px;\n  left: 50%;\n  transform: translateX(-50%);\n  display: flex;\n  flex-direction: column;\n  gap: 8px;\n  z-index: 1300;\n  pointer-events: none;\n}\n.q-toast {\n  pointer-events: auto;\n  min-width: 240px;\n  max-width: 480px;\n  padding: 10px 16px;\n  border-radius: var(--q-radius-md);\n  background: var(--q-text-1);\n  color: var(--q-bg);\n  font: 400 var(--q-fs-body)/22px var(--q-font);\n  box-shadow: var(--q-shadow-pop);\n  display: flex;\n  align-items: center;\n  gap: 8px;\n}\n.q-toast[data-tone="danger"] { background: var(--q-danger); color: var(--q-gray-0); }\n\n/* 9. MetricStrip（取代七彩顶线 KPI 卡） */\n.q-metrics {\n  display: grid;\n  grid-template-columns: repeat(auto-fit, minmax(136px, 1fr));\n  gap: 12px 0;\n  padding: 4px 0 var(--q-space-5);\n}\n.q-metric {\n  display: flex;\n  flex-direction: column;\n  align-items: flex-start;\n  gap: 4px;\n  padding: 6px 24px;\n  border: 0;\n  border-left: 1px solid var(--q-line);\n  background: transparent;\n  cursor: pointer;\n  text-align: left;\n  font: inherit;\n  border-radius: 0;\n}\n.q-metric--static { cursor: default; }\n.q-metric:first-child { border-left: 0; padding-left: 0; }\n.q-metric__label { font: 400 var(--q-fs-body-sm)/20px var(--q-font); color: var(--q-text-2); }\n.q-metric__value {\n  font: 600 var(--q-fs-display)/36px var(--q-font);\n  color: var(--q-text-1);\n  font-variant-numeric: tabular-nums;\n}\n.q-metric[data-zero="true"] .q-metric__value { color: var(--q-text-3); }\n.q-metric[data-tone="danger"]:not([data-zero="true"]) .q-metric__value { color: var(--q-danger); }\n.q-metric[data-tone="warn"]:not([data-zero="true"]) .q-metric__value { color: var(--q-warning); }\n.q-metric:not(.q-metric--static):hover .q-metric__label { color: var(--q-text-1); }\n.q-metric[aria-pressed="true"] .q-metric__label { color: var(--q-brand-text); font-weight: 500; }\n.q-metric[aria-pressed="true"] .q-metric__value {\n  text-decoration: underline 2px var(--q-brand);\n  text-underline-offset: 6px;\n}\n.q-metric__sub { font: 400 var(--q-fs-caption)/18px var(--q-font); color: var(--q-text-3); }\n\n/* 10. EmptyState & Skeleton */\n.q-empty {\n  display: grid;\n  justify-items: center;\n  gap: 8px;\n  padding: 56px 24px;\n  text-align: center;\n  color: var(--q-text-3);\n}\n.q-empty__title { font: 500 var(--q-fs-body)/22px var(--q-font); color: var(--q-text-1); }\n.q-empty__desc { font: 400 var(--q-fs-body-sm)/20px var(--q-font); color: var(--q-text-2); max-width: 420px; }\n.q-empty__actions { margin-top: 8px; display: flex; gap: 8px; }\n\n.q-skel,\n.q-skeleton {\n  background: var(--q-skeleton, var(--q-shimmer-grad));\n  background-size: 200% 100%;\n  animation: q-shimmer 1.4s linear infinite;\n  border-radius: var(--q-radius-xs);\n}\n@keyframes q-shimmer { to { background-position: -200% 0; } }\n\n/* 11. Timeline（收折流转历史，完整显示意见全文） */\n.q-history { margin-top: var(--q-space-6); }\n.q-history__toggle {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  padding: 4px 0;\n  border: 0;\n  background: transparent;\n  font: 500 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-2);\n  cursor: pointer;\n}\n.q-history__toggle:hover { color: var(--q-text-1); }\n.q-tl { list-style: none; margin: 12px 0 0; padding: 0; }\n.q-tl__item {\n  position: relative;\n  display: grid;\n  grid-template-columns: 96px 1fr;\n  gap: 12px;\n  padding: 0 0 16px 16px;\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-2);\n}\n.q-tl__item::before {\n  content: "";\n  position: absolute;\n  left: 0;\n  top: 7px;\n  width: 6px;\n  height: 6px;\n  border-radius: 999px;\n  background: var(--q-dot-done);\n}\n.q-tl__item::after {\n  content: "";\n  position: absolute;\n  left: 2.5px;\n  top: 17px;\n  bottom: 0;\n  width: 1px;\n  background: var(--q-line);\n}\n.q-tl__item:last-child::after { display: none; }\n.q-tl__item[data-tone="active"]::before { background: var(--q-dot-active); }\n.q-tl__item[data-tone="danger"]::before { background: var(--q-dot-danger); }\n.q-tl__item[data-tone="idle"]::before { background: var(--q-dot-idle); }\n.q-tl__time { color: var(--q-text-3); font-variant-numeric: tabular-nums; font-size: var(--q-fs-caption); }\n.q-tl__main b { font-weight: 500; color: var(--q-text-1); }\n.q-tl__comment {\n  grid-column: 2;\n  margin-top: 4px;\n  font: 400 var(--q-fs-read)/26px var(--q-font);\n  color: var(--q-text-1);\n  white-space: pre-wrap;\n}\n\n/* 12. Avatar / Switch / Dropzone（无虚线） / HelpTip / Diff */\n.q-avatar {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 32px;\n  height: 32px;\n  border-radius: 999px;\n  font: 600 var(--q-fs-body)/1 var(--q-font);\n  flex-shrink: 0;\n  user-select: none;\n}\n.q-avatar--employee { width: 40px; height: 40px; border-radius: 10px; font-size: var(--q-fs-title-sm); }\n.q-avatar--sm { width: 24px; height: 24px; border-radius: 6px; font-size: var(--q-fs-caption); }\n.q-avatar--employee.q-avatar--sm { width: 24px; height: 24px; border-radius: 6px; font-size: var(--q-fs-caption); }\n.q-avatar[data-slot="0"] { background: var(--q-av-bg-0); color: var(--q-av-fg-0); }\n.q-avatar[data-slot="1"] { background: var(--q-av-bg-1); color: var(--q-av-fg-1); }\n.q-avatar[data-slot="2"] { background: var(--q-av-bg-2); color: var(--q-av-fg-2); }\n.q-avatar[data-slot="3"] { background: var(--q-av-bg-3); color: var(--q-av-fg-3); }\n.q-avatar[data-slot="4"] { background: var(--q-av-bg-4); color: var(--q-av-fg-4); }\n.q-avatar[data-slot="5"] { background: var(--q-av-bg-5); color: var(--q-av-fg-5); }\n\n.q-switch {\n  position: relative;\n  display: inline-flex;\n  align-items: center;\n  width: 28px;\n  height: 16px;\n  padding: 2px;\n  border: 0;\n  border-radius: 999px;\n  background: var(--q-gray-300);\n  cursor: pointer;\n  flex-shrink: 0;\n  transition: background var(--q-dur-1) var(--q-ease);\n}\n.q-switch[aria-checked="true"] { background: var(--q-brand); }\n.q-switch__thumb {\n  width: 12px;\n  height: 12px;\n  border-radius: 999px;\n  background: var(--q-gray-0);\n  transition: transform var(--q-dur-1) var(--q-ease);\n}\n.q-switch[aria-checked="true"] .q-switch__thumb { transform: translateX(12px); }\n.q-switch[disabled] { opacity: 0.45; pointer-events: none; }\n\n.q-check {\n  display: inline-flex;\n  align-items: center;\n  gap: 8px;\n  font: 400 var(--q-fs-body)/22px var(--q-font);\n  color: var(--q-text-1);\n  cursor: pointer;\n}\n.q-check input[type="checkbox"],\n.q-check input[type="radio"] {\n  width: 16px;\n  height: 16px;\n  margin: 0;\n  accent-color: var(--q-brand);\n}\n\n/* 零虚线拖拽上传区 */\n.q-dropzone {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: var(--q-space-3);\n  padding: var(--q-space-4) var(--q-space-5);\n  border-radius: var(--q-radius-md);\n  background: var(--q-surface-1);\n  border: 1px solid transparent;\n  cursor: pointer;\n  transition: background var(--q-dur-1) var(--q-ease), border-color var(--q-dur-1) var(--q-ease);\n}\n.q-dropzone:hover,\n.q-dropzone[data-drag="true"] {\n  background: var(--q-surface-2);\n  border-color: var(--q-brand);\n}\n\n.q-helptip {\n  appearance: none;\n  padding: 0;\n  margin: 0;\n  width: 16px;\n  height: 16px;\n  border: 0;\n  border-radius: var(--q-r-pill);\n  background: transparent;\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  color: var(--q-text-3);\n  cursor: pointer;\n  vertical-align: middle;\n  flex-shrink: 0;\n  transition: color var(--q-dur-1) var(--q-ease), background var(--q-dur-1) var(--q-ease);\n}\n.q-helptip:hover,\n.q-helptip:focus-visible,\n.q-helptip[aria-expanded="true"] {\n  color: var(--q-brand-text);\n  background: var(--q-surface-2);\n  outline: none;\n}\n.q-helptip:focus-visible {\n  box-shadow: var(--q-focus);\n}\n.q-helptip__pop {\n  position: fixed;\n  z-index: 1400;\n  width: max-content;\n  max-width: 300px;\n  padding: 10px 12px;\n  border-radius: var(--q-radius-md);\n  background: var(--q-surface-1);\n  border: 1px solid var(--q-line-strong);\n  color: var(--q-text-1);\n  font: 400 var(--q-fs-caption)/18px var(--q-font);\n  box-shadow: var(--q-shadow-md);\n  white-space: normal;\n  word-break: break-word;\n  text-align: left;\n}\n\n/* 智能润色 / 智能汇编 前后对比面板 */\n.q-diff {\n  display: grid;\n  grid-template-columns: 1fr 1fr;\n  gap: var(--q-space-4);\n  padding: var(--q-space-4);\n  border-radius: var(--q-radius-md);\n  background: var(--q-surface-1);\n  margin: var(--q-space-3) 0;\n}\n@media (max-width: 760px) {\n  .q-diff { grid-template-columns: 1fr; }\n}\n.q-diff__col { display: flex; flex-direction: column; gap: 6px; min-width: 0; }\n.q-diff__head { font: 500 var(--q-fs-caption)/18px var(--q-font); color: var(--q-text-3); }\n.q-diff__box {\n  padding: 12px;\n  border-radius: var(--q-radius-sm);\n  background: var(--q-bg);\n  font: 400 var(--q-fs-read)/26px var(--q-font);\n  color: var(--q-text-1);\n  white-space: pre-wrap;\n  max-height: 280px;\n  overflow-y: auto;\n}\n.q-diff__box--new { background: var(--q-brand-subtle); }\n\n.q-drawer__body--flush {\n  padding: 0;\n  display: flex;\n  flex-direction: column;\n  overflow: hidden;\n  min-height: 0;\n}\n\n/* 全平台统一文档预览与受控缓冲编辑表面 */\n.q-doc-surface,\n.q-doc-surface__host,\n.q-doc-buffer {\n  flex: 1;\n  display: flex;\n  flex-direction: column;\n  width: 100%;\n  height: 100%;\n  min-height: 480px;\n  background: var(--q-surface-1);\n  position: relative;\n  overflow: hidden;\n}\n\n.q-doc-bar {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: var(--q-space-3);\n  min-height: 40px;\n  padding: 6px var(--q-space-4);\n  background: var(--q-surface-1);\n  border-bottom: 1px solid var(--q-line);\n  flex-shrink: 0;\n}\n\n.q-doc-bar__actions {\n  display: inline-flex;\n  align-items: center;\n  gap: var(--q-space-2);\n  flex-shrink: 0;\n}\n\n.q-doc-stage {\n  flex: 1;\n  min-height: 0;\n  display: flex;\n  flex-direction: column;\n  position: relative;\n  background: var(--q-surface-1);\n}\n\n.q-doc-stage--image {\n  align-items: center;\n  justify-content: center;\n  padding: var(--q-space-5);\n  overflow: auto;\n}\n\n.q-doc-stage--scroll {\n  overflow: auto;\n  background: var(--q-bg);\n}\n\n.q-doc-stage--pages {\n  overflow: auto;\n  background: var(--q-surface-2);\n}\n\n.q-doc-pages {\n  display: flex;\n  flex-direction: column;\n  align-items: center;\n  gap: var(--q-space-5);\n  padding: var(--q-space-5) var(--q-space-4) var(--q-space-8);\n  min-height: 100%;\n}\n\n.q-doc-page-card {\n  margin: 0;\n  display: flex;\n  flex-direction: column;\n  align-items: center;\n  gap: var(--q-space-2);\n  max-width: 100%;\n}\n\n.q-doc-page-img {\n  display: block;\n  width: 100%;\n  height: auto;\n  background: var(--q-gray-0);\n  border: 1px solid var(--q-line);\n  border-radius: var(--q-radius-xs);\n  box-shadow: var(--q-shadow-card);\n}\n\n.q-doc-page-no {\n  font: 400 var(--q-fs-caption)/18px var(--q-font);\n  color: var(--q-text-3);\n  font-variant-numeric: tabular-nums;\n}\n\n.q-doc-zoom-meta {\n  font: 500 var(--q-fs-caption)/18px var(--q-font);\n  color: var(--q-text-2);\n  font-variant-numeric: tabular-nums;\n  padding: 0 var(--q-space-1);\n}\n\n.q-doc-frame {\n  flex: 1;\n  width: 100%;\n  height: 100%;\n  border: 0;\n  background: var(--q-bg);\n  transition: opacity var(--q-dur-2) var(--q-ease);\n}\n\n.q-doc-frame--loading {\n  opacity: 0.04;\n}\n\n.q-doc-frame--ready {\n  opacity: 1;\n}\n\n.q-doc-skel {\n  position: absolute;\n  inset: 0;\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  padding: var(--q-space-6);\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-3);\n  background: var(--q-surface-1);\n  background-image: var(--q-shimmer-grad);\n  background-size: 240% 100%;\n  pointer-events: none;\n  z-index: 1;\n}\n\n.q-doc-image {\n  max-width: 100%;\n  max-height: 100%;\n  object-fit: contain;\n  border-radius: var(--q-radius-sm);\n  box-shadow: var(--q-shadow-card);\n}\n\n.q-doc-text {\n  margin: 0;\n  padding: var(--q-space-5);\n  font: 400 var(--q-fs-body-sm)/22px var(--q-font-mono);\n  color: var(--q-text-1);\n  white-space: pre-wrap;\n  word-break: break-word;\n}\n';
 
 // deploy/instance/ui-kit/src/officeBuffer.js
 function extOfPath(nameOrPath) {
@@ -590,7 +590,7 @@ function resolveProductName(preferred = "") {
   return DEFAULT_PRODUCT_NAME;
 }
 var STYLE_EL_ID = "qingheng-ds-styles";
-var QINGHENG_STYLE_VERSION = "14";
+var QINGHENG_STYLE_VERSION = "17";
 var hostThemeObserverInstalled = false;
 function parseBgLuminance(rawBg) {
   const s = String(rawBg || "").trim();
@@ -755,9 +755,9 @@ function stripPtcSuffix(presetId) {
 }
 var FALLBACK_STANDARD_PRESET = Object.freeze({
   presetId: "standard",
-  title: "通用助手",
-  avatar: "通",
-  avatarChar: "通",
+  title: "办公助手",
+  avatar: "办",
+  avatarChar: "办",
   roleTitle: ""
 });
 function resolveActivePresetMeta(rawPresetId, activePresets = []) {
@@ -768,7 +768,7 @@ function resolveActivePresetMeta(rawPresetId, activePresets = []) {
     return {
       ...matched,
       presetId: stripPtcSuffix(matched.presetId),
-      title: String(matched.title || "通用助手").trim() || "通用助手"
+      title: String(matched.title || "办公助手").trim() || "办公助手"
     };
   }
   const std = list.find((p) => p && stripPtcSuffix(p.presetId) === "standard");
@@ -776,7 +776,7 @@ function resolveActivePresetMeta(rawPresetId, activePresets = []) {
     return {
       ...std,
       presetId: "standard",
-      title: String(std.title || "通用助手").trim() || "通用助手"
+      title: String(std.title || "办公助手").trim() || "办公助手"
     };
   }
   return FALLBACK_STANDARD_PRESET;
@@ -2577,6 +2577,8 @@ function Modal({
       if (allModals.length > 1 && modalRef.current && allModals[allModals.length - 1] !== modalRef.current) {
         return;
       }
+      e.preventDefault();
+      e.stopPropagation();
       onClose();
     };
     document.addEventListener("keydown", onKey);
@@ -2589,7 +2591,7 @@ function Modal({
       "div",
       {
         ref: modalRef,
-        className: `q-modal ${size === "m" ? "q-modal--m" : size === "l" ? "q-modal--l" : ""}`.trim(),
+        className: `q-modal ${size === "m" ? "q-modal--m" : size === "l" ? "q-modal--l" : size === "xl" ? "q-modal--xl" : size === "viewer" ? "q-modal--viewer" : ""}`.trim(),
         role: "dialog",
         "aria-modal": "true",
         "data-testid": testId,
@@ -4007,26 +4009,26 @@ var NS = "dsh-web-market";
 var DEFAULT_PRESETS = [
   {
     presetId: "standard",
-    title: "通用助手",
-    avatar: "通",
-    avatarChar: "通",
-    roleTitle: "综合问答、资料检索、公文排版、PPT 与数据分析",
-    description: "面向日常综合办公的全能默认主助手：一站承接知识库检索、公文写作与国标排版、PPT 制作美化、Excel 对账与 SQL 统计、PDF 抽表与多模态识图生图。",
+    title: "办公助手",
+    avatar: "办",
+    avatarChar: "办",
+    roleTitle: "日常办公、资料检索、公文排版、PPT、表格分析与内网邮箱",
+    description: "面向日常综合办公的全能默认主助手：一站承接知识库检索、公文写作与国标排版、PPT 制作美化、Excel 批处理与在线编辑、PDF 表格拆并、高清统计图、国网内网邮箱及多模态识图生图。",
     starterPrompts: [
       "帮我起草一份工作推进情况汇报材料，并生成 GB/T 9704 标准排版 Word",
       "根据资料库里的总结材料，生成一套结构清晰、可编辑的 16:9 汇报 PPT",
-      "帮我对比核验新旧两份 Excel 台账，输出高亮差异与异常明细工作簿",
+      "帮我合并汇总多份部门 Excel 台账并按部门做分组统计，输出带样式总表",
       "帮我检索资料库和公司公共知识库里关于迎峰度夏的相关要求"
     ],
     skills: [
       "skill-platform-help",
       "skill-multimodal-studio",
       "skill-sgcc-word",
-      "skill-excel-reconcile",
+      "skill-excel-processor",
       "skill-pdf-toolkit",
       "skill-chart-report"
     ],
-    mcps: ["platform", "mcp-pdf", "mcp-sqlite", "mcp-fetch"],
+    mcps: ["platform", "mcp-pdf", "mcp-fetch"],
     playwright: false,
     systemAgent: true,
     source: "system",
@@ -4059,7 +4061,7 @@ function resolveCapabilityChar(rawTitle, fallback = "能") {
   return s.slice(0, 1) || fallback;
 }
 function resolveEmployeeChar(meta) {
-  if (!meta) return "通";
+  if (!meta) return "办";
   const pid = meta.presetId ? stripPtcSuffix(meta.presetId) : "";
   if (pid === "cordis") return "研";
   const title = String(meta.title || "").trim();
@@ -4070,7 +4072,7 @@ function resolveEmployeeChar(meta) {
   if (explicitChar && explicitChar !== "稽" && !/^[0-9_@.-]$/.test(explicitChar)) {
     return explicitChar;
   }
-  if (pid === "standard" || meta.item === "preset-standard") return "通";
+  if (pid === "standard" || meta.item === "preset-standard") return "办";
   return resolveCapabilityChar(title, "专");
 }
 function systemAssistantCatalogItem(presets = DEFAULT_PRESETS) {
@@ -4111,12 +4113,12 @@ function withSystemAssistant(items, presets = DEFAULT_PRESETS) {
         ...fallbackSpec,
         ...inner,
         presetId: "standard",
-        title: String(it.title || inner.title || fallbackSpec.title || "通用助手").trim(),
+        title: String(it.title || inner.title || fallbackSpec.title || "办公助手").trim(),
         description: String(
           it.description || inner.description || fallbackSpec.description || ""
         ).trim(),
         roleTitle: String(inner.roleTitle || fallbackSpec.roleTitle || "").trim(),
-        avatarChar: String(inner.avatarChar || inner.avatar || fallbackSpec.avatarChar || "通").trim().slice(0, 1) || "通",
+        avatarChar: String(inner.avatarChar || inner.avatar || fallbackSpec.avatarChar || "办").trim().slice(0, 1) || "办",
         starterPrompts: Array.isArray(inner.starterPrompts) && inner.starterPrompts.length > 0 ? inner.starterPrompts : fallbackSpec.starterPrompts,
         systemPrompt: inner.systemPrompt || inner.prompt || fallbackSpec.systemPrompt || "",
         skills: Array.isArray(inner.skills) && inner.skills.length > 0 ? inner.skills : fallbackSpec.skills,
@@ -4154,20 +4156,19 @@ var BUILTIN_TOOL_SHORT_LABELS = {
   "skill-multimodal-studio": "识图与生图",
   "skill-sgcc-word": "公文写作排版",
   "skill-chart-report": "统计图表",
-  "skill-excel-reconcile": "Excel 对账",
-  "skill-pdf-toolkit": "PDF 抽表拆并",
-  "sgcc-intranet-mail": "内网邮箱",
+  "skill-excel-processor": "Excel 批处理分析",
+  "skill-pdf-toolkit": "PDF 表格拆并",
   "skill-dsh-intranet-spec": "内网扩展规范",
   platform: "资料库检索",
   "mcp-fetch": "网页速抓",
   "mcp-pdf": "PDF 分页精读",
-  "mcp-sqlite": "SQL 统计",
   browser: "网页操作"
 };
 var PRESET_WORKBENCH_PLUGINS = {
   standard: [
     ["dsh-univer-office", "在线文档表格"],
-    ["dsh-ppt", "PPT 演示工作台"]
+    ["dsh-ppt", "PPT 演示工作台"],
+    ["dsh-sgcc-sso-auth", "内网邮箱"]
   ]
 };
 function resolvePresetToolBadges(presetMeta, { skills = [], mcps = [], workbenchPluginIds = [] } = {}) {
@@ -4248,8 +4249,8 @@ var runtimeBus = {
   presets: DEFAULT_PRESETS,
   skills: [],
   mcps: [
-    { id: "platform", title: "资料库检索与母版", source: "builtin" },
-    { id: "browser", title: "网页自动操作", source: "builtin" }
+    { id: "platform", title: "个人资料库检索", source: "builtin" },
+    { id: "browser", title: "网页操作（受控浏览器）", source: "builtin" }
   ],
   apps: [],
   workbenchPluginIds: [],
@@ -4637,15 +4638,15 @@ var plugins_manifest_default = {
     {
       id: "dsh-sgcc-sso-auth",
       npm_name: "dsh-sgcc-sso-auth",
-      version: "1.0.0",
+      version: "2.0.0",
       source: "community",
       license: "MIT",
       default_enabled: true,
       foundation: true,
       capability_domain: "intranet-sso-mail-auth",
-      local_tarball: "vendor-plugins/dsh-sgcc-sso-auth-1.0.0.tgz",
-      title: "内网账号与邮箱安全登录弹窗",
-      description: "与「国网内网邮箱收发与附件归档」技能配套：在对话输入框旁提供「内网账号」独立密码弹窗，经本人隔离容器完成国网 ISC 认证（SM2/SM3）与邮箱会话同步，凭据不进入对话记录。",
+      local_tarball: "vendor-plugins/dsh-sgcc-sso-auth-2.0.0.tgz",
+      title: "国网内网邮箱（含安全登录）",
+      description: "一体化国网内网邮箱插件：内置安全密码弹窗完成国网 ISC 认证（SM2/SM3）与邮箱会话同步，并随包提供纯 API 查收件箱、读正文、搜索、附件自动归档至资料库及确认发信技能，全程零密码进对话。",
       surfaces: {
         ui_slots: [
           "multi:conversation.input.left#dsh-sgcc-sso-auth-btn"
@@ -4657,10 +4658,14 @@ var plugins_manifest_default = {
           "/api/dsh-sgcc-sso/logout"
         ],
         subpath_mode: "native_subpath",
-        agent_tools: [],
+        agent_tools: [
+          "skill:sgcc-intranet-mail"
+        ],
         commands: []
       },
-      conflicts_resolved: [],
+      conflicts_resolved: [
+        "sgcc-intranet-mail"
+      ],
       sanitize: {
         strip_engines: true
       }
@@ -4699,7 +4704,7 @@ var plugins_manifest_default = {
       license: "MIT",
       default_enabled: false,
       capability_domain: "mindmap-xmind-to-excel-ledger",
-      title: "思维导图转 Excel 推进台账",
+      title: "思维导图转推进台账",
       description: "在工作台内将 .xmind 思维导图纯离线无损转换为大纲表、检查清单或合并矩阵样式的 .xlsx 工作推进台账。",
       surfaces: {
         ui_slots: [],
@@ -4862,6 +4867,9 @@ var plugins_manifest_default = {
     }
   ],
   retired_builtin_ids: [
+    "sgcc-intranet-mail",
+    "skill-excel-reconcile",
+    "mcp-sqlite",
     "skill-sgcc-writing",
     "mcp-time",
     "gongwen-skill",
@@ -6306,8 +6314,7 @@ var COMPOSER_QUICK_TOOLS = [
     icon: "mail",
     testId: "composer-intranet-mail-btn",
     meta: "默认开启",
-    title: "内网邮箱已默认开启；首次使用或未认证时点击弹出内网账号安全登录框（个人可在「工具箱 → 技能」按需关闭，在「设置 → 账户信息」切换退出）",
-    placeholder: "输入要查的发件人、主题关键词，或交代要整理、起草的内网邮件…"
+    title: "国网内网邮箱（含安全登录）插件已默认开启；首次使用或未认证时点击弹出内网账号安全登录框（个人可在「工具箱 → 工作台插件」按需关闭，在「设置 → 账户信息」切换退出）"
   }
 ];
 function isNativeComposerAttachBtn(btn, cardEl) {
@@ -6343,39 +6350,6 @@ function readActivePresetId(sessions, sessionId) {
   const curSession = sessionId && byId[sessionId] || Object.values(byId).find((s) => s && s.blank && (s.retainedBy && s.retainedBy.mainView || 0) > 0);
   const rawPreset = curSession && curSession.projectionValues && curSession.projectionValues.agentPreset || "standard";
   return stripPtcSuffix(rawPreset);
-}
-function applyComposerPlaceholder(nextPlaceholder) {
-  if (typeof document === "undefined") return;
-  const card = document.querySelector("[data-composer-card]") || document.querySelector("[data-composer-seat]");
-  if (!card) return;
-  const phNodes = card.querySelectorAll("[data-composer-placeholder]");
-  phNodes.forEach((node) => {
-    if (nextPlaceholder) {
-      node.setAttribute("data-scene-placeholder", nextPlaceholder);
-    } else {
-      node.removeAttribute("data-scene-placeholder");
-    }
-  });
-  const ta = card.querySelector("textarea");
-  if (ta) {
-    if (ta.dataset.dshOrigPh === void 0) {
-      ta.dataset.dshOrigPh = ta.getAttribute("placeholder") || "";
-    }
-    ta.setAttribute("placeholder", nextPlaceholder || ta.dataset.dshOrigPh || "");
-  }
-  const ce = card.querySelector('[contenteditable="true"]');
-  if (ce) {
-    if (ce.dataset.dshOrigAriaPh === void 0) {
-      ce.dataset.dshOrigAriaPh = ce.getAttribute("aria-placeholder") || "";
-    }
-    if (nextPlaceholder) {
-      ce.setAttribute("aria-placeholder", nextPlaceholder);
-    } else if (ce.dataset.dshOrigAriaPh) {
-      ce.setAttribute("aria-placeholder", ce.dataset.dshOrigAriaPh);
-    } else {
-      ce.removeAttribute("aria-placeholder");
-    }
-  }
 }
 function getTopBannerHeight() {
   if (typeof window === "undefined" || typeof document === "undefined") return 0;
@@ -6432,7 +6406,7 @@ function EquipmentBarInner({
   const attachMenuRef = (0, import_react7.useRef)(null);
   const attachAnchorBtnRef = (0, import_react7.useRef)(null);
   const bypassNativeAttachRef = (0, import_react7.useRef)(false);
-  const { presets, skills, mcps, loaded: rosterLoaded } = useRuntimeRoster();
+  const { presets, skills, mcps, workbenchPluginIds, loaded: rosterLoaded } = useRuntimeRoster();
   const sessionKey = sessionId || "draft";
   const [equip, setEquip] = (0, import_react7.useState)(() => getSessionEquipment(sessionKey));
   const [activePresetId, setActivePresetId] = (0, import_react7.useState)(() => readActivePresetId(sessions, sessionId));
@@ -6483,12 +6457,6 @@ function EquipmentBarInner({
     () => resolveActivePresetMeta(activePresetId, presets),
     [activePresetId, presets]
   );
-  const presetHasMail = (0, import_react7.useMemo)(
-    () => Boolean(
-      activePresetMeta && Array.isArray(activePresetMeta.skills) && activePresetMeta.skills.includes("sgcc-intranet-mail")
-    ),
-    [activePresetMeta]
-  );
   const presetHasBrowser = Boolean(activePresetMeta && activePresetMeta.playwright);
   (0, import_react7.useEffect)(() => {
     if (typeof window === "undefined" || !inputActions) return void 0;
@@ -6505,9 +6473,6 @@ function EquipmentBarInner({
       }
     };
   }, [sessionId, inputActions]);
-  (0, import_react7.useEffect)(() => () => {
-    applyComposerPlaceholder("");
-  }, []);
   (0, import_react7.useEffect)(() => {
     if (typeof document === "undefined") return void 0;
     const syncSso = () => {
@@ -6693,11 +6658,15 @@ function EquipmentBarInner({
       setEquip(next);
     });
   }, [sessionKey, sessionId]);
-  const mailSkillArmed = equip.skills.includes("sgcc-intranet-mail");
-  (0, import_react7.useEffect)(() => {
-    const mailTool = COMPOSER_QUICK_TOOLS.find((t) => t.id === "mail");
-    applyComposerPlaceholder(mailSkillArmed ? mailTool && mailTool.placeholder || "" : "");
-  }, [mailSkillArmed, inputDraft]);
+  const mailPluginEnabled = (0, import_react7.useMemo)(
+    () => rosterLoaded && Array.isArray(workbenchPluginIds) ? workbenchPluginIds.includes("dsh-sgcc-sso-auth") : ssoStatus.mounted,
+    [rosterLoaded, workbenchPluginIds, ssoStatus.mounted]
+  );
+  const mailAvailable = mailPluginEnabled;
+  const browserAvailable = (0, import_react7.useMemo)(
+    () => !rosterLoaded || (mcps || []).some((m) => m && m.id === "browser" && m.enabled !== false),
+    [rosterLoaded, mcps]
+  );
   (0, import_react7.useEffect)(() => {
     if (typeof document === "undefined") return void 0;
     const onClickCapture = (ev) => {
@@ -6890,12 +6859,6 @@ function EquipmentBarInner({
       toast("资料库上传服务初始化中，请稍后再试", "warn");
     }
   };
-  const mailSkillEntry = (0, import_react7.useMemo)(
-    () => (skills || []).find((s) => s && s.id === "sgcc-intranet-mail") || null,
-    [skills]
-  );
-  const mailSkillAvailable = Boolean(mailSkillEntry && mailSkillEntry.enabled !== false);
-  const mailAvailable = mailSkillAvailable;
   const openLibraryPicker = () => {
     setAttachMenuOpen(false);
     setMoreOpen(false);
@@ -6908,7 +6871,7 @@ function EquipmentBarInner({
   const triggerSgccSsoModal = () => {
     setMoreOpen(false);
     if (!triggerSgccSsoAuthBtn() && toast) {
-      toast("当前账号未启用内网统一认证扩展，可在「工具箱 → 工作台插件」开启后使用");
+      toast("当前账号未启用「国网内网邮箱（含安全登录）」插件，可在「工具箱 → 工作台插件」开启后使用");
     }
   };
   const handleBrowserQuickClick = () => {
@@ -6923,33 +6886,17 @@ function EquipmentBarInner({
     setMoreOpen(false);
     const curSso = readSgccSsoStatus();
     setSsoStatus(curSso);
-    if (presetHasMail && mailSkillAvailable) {
-      if (!curSso.loggedIn) {
-        triggerSgccSsoModal();
-      } else {
-        focusComposerEditor();
-        if (toast) toast("内网邮箱已默认开启且账号已认证，直接交代查信、附件归档或起草邮件即可（如需关闭可前往「工具箱 → 技能」）");
-      }
+    if (!curSso.mounted) {
+      if (toast) toast("请在「工具箱 → 工作台插件」开启「国网内网邮箱（含安全登录）」并重启工作台生效");
       return;
     }
-    const cur = getSessionEquipment(sessionKey);
-    if (cur.skills.includes("sgcc-intranet-mail")) {
-      syncEquipmentToHost(sessionKey, {
-        ...cur,
-        skills: cur.skills.filter((x) => x !== "sgcc-intranet-mail")
-      });
-      return;
-    }
-    syncEquipmentToHost(sessionKey, {
-      ...cur,
-      skills: [...cur.skills, "sgcc-intranet-mail"]
-    });
-    if (curSso.mounted && !curSso.loggedIn) {
+    if (!curSso.loggedIn) {
       triggerSgccSsoModal();
-    } else if (!curSso.mounted && toast) {
-      toast("已挂载内网邮箱技能；请在「工具箱 → 工作台插件」开启内网统一认证扩展后完成登录");
-    } else {
-      focusComposerEditor();
+      return;
+    }
+    focusComposerEditor();
+    if (toast) {
+      toast("内网邮箱已启用且账号已认证，直接交代查信、附件归档或起草邮件即可（如需关闭可前往「工具箱 → 工作台插件」）");
     }
   };
   const handleQuickToolClick = (toolId) => {
@@ -6983,21 +6930,21 @@ function EquipmentBarInner({
     setMoreOpen(true);
   };
   (0, import_react7.useEffect)(() => {
-    if (!rosterLoaded || mailAvailable) return;
-    if (!equip.skills.includes("sgcc-intranet-mail")) return;
+    if (!rosterLoaded || browserAvailable) return;
+    if (!equip.mcps.includes("browser")) return;
     const cur = getSessionEquipment(sessionKey);
-    if (cur.skills.includes("sgcc-intranet-mail")) {
+    if (cur.mcps.includes("browser")) {
       syncEquipmentToHost(sessionKey, {
         ...cur,
-        skills: cur.skills.filter((x) => x !== "sgcc-intranet-mail")
+        mcps: cur.mcps.filter((x) => x !== "browser")
       });
     }
-  }, [rosterLoaded, mailAvailable, equip.skills, sessionKey]);
+  }, [rosterLoaded, browserAvailable, equip.mcps, sessionKey]);
   const selectableSkills = (0, import_react7.useMemo)(
     () => (skills || []).filter(
-      (s) => s && (s.enabled !== false || equip.skills.includes(s.id) && (s.id !== "sgcc-intranet-mail" || mailAvailable))
+      (s) => s && (s.enabled !== false || equip.skills.includes(s.id))
     ),
-    [skills, equip.skills, mailAvailable]
+    [skills, equip.skills]
   );
   const nonBrowserTools = (0, import_react7.useMemo)(
     () => (mcps || []).filter(
@@ -7005,11 +6952,10 @@ function EquipmentBarInner({
     ),
     [mcps, equip.mcps]
   );
-  const browserArmed = equip.mcps.includes("browser") || presetHasBrowser;
-  const mailArmed = mailAvailable && (mailSkillArmed || presetHasMail);
+  const browserArmed = browserAvailable && (equip.mcps.includes("browser") || presetHasBrowser);
+  const mailArmed = mailAvailable;
   const activeNonBrowserMcps = equip.mcps.filter((id) => id !== "browser");
-  const activeNonMailSkills = equip.skills.filter((id) => id !== "sgcc-intranet-mail");
-  const activeToolsCount = activeNonMailSkills.length + activeNonBrowserMcps.length;
+  const activeToolsCount = equip.skills.length + activeNonBrowserMcps.length;
   const citeCount = equip.citations.length;
   const hasAllScope = equip.citations.some((c) => c.scope === "all" || c.id === "__library_all__");
   const hasToolsDropdown = selectableSkills.length > 0 || nonBrowserTools.length > 0;
@@ -7022,8 +6968,10 @@ function EquipmentBarInner({
     [browserArmed, mailArmed]
   );
   const availableQuickTools = (0, import_react7.useMemo)(
-    () => COMPOSER_QUICK_TOOLS.filter((tool) => tool.id !== "mail" || mailAvailable),
-    [mailAvailable]
+    () => COMPOSER_QUICK_TOOLS.filter(
+      (tool) => (tool.id !== "mail" || mailAvailable) && (tool.id !== "browser" || browserAvailable)
+    ),
+    [mailAvailable, browserAvailable]
   );
   const visibleInlineTools = (0, import_react7.useMemo)(() => {
     if (density === "normal") return availableQuickTools;
@@ -7293,7 +7241,7 @@ function EquipmentBarInner({
                     {
                       type: "button",
                       className: `q-equip-menu__item${checked ? " is-checked" : ""}`,
-                      onClick: () => s.id === "sgcc-intranet-mail" ? handleMailQuickClick() : toggleSkill(s.id),
+                      onClick: () => toggleSkill(s.id),
                       children: [
                         /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-equip-menu__box", children: checked ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: "check", size: 12 }) : null }),
                         /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-equip-menu__name", children: s.title || s.id })
@@ -7342,8 +7290,7 @@ var HIDDEN_CORE_SKILLS2 = /* @__PURE__ */ new Set([
   "office-xlsx",
   "office-pptx",
   "office-pdf",
-  "skill-platform-help",
-  "sgcc-intranet-mail"
+  "skill-platform-help"
 ]);
 function readActivePresetId2(sessions, sessionId) {
   const byId = sessions && sessions.list && sessions.list.getSnapshot && sessions.list.getSnapshot().byId || {};
@@ -7460,7 +7407,7 @@ function ComposerCitationStrip({ sessionId, sessions }) {
     syncEquipmentToHost(sessionKey, {
       ...cur,
       citations: [],
-      skills: cur.skills.filter((sid) => sid === "sgcc-intranet-mail"),
+      skills: [],
       mcps: cur.mcps.filter((x) => x === "browser")
     });
   };
@@ -9290,21 +9237,6 @@ var MARKET_CSS = `
   color: var(--q-text-3);
 }
 
-/* 场景胶囊切换后的非侵入式占位提示（不篡改 React 持有的 [data-composer-placeholder] 文本节点） */
-[data-composer-placeholder][data-scene-placeholder] {
-  color: transparent !important;
-}
-[data-composer-placeholder][data-scene-placeholder]::before {
-  content: attr(data-scene-placeholder);
-  position: absolute;
-  inset: 0;
-  color: var(--q-text-3);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  pointer-events: none;
-}
-
 .q-skill-md-fold {
   border: 1px solid var(--q-line);
   border-radius: var(--q-r-md);
@@ -9550,6 +9482,10 @@ var MARKET_CSS = `
 }
 .q-tb-gallery__card {
   display: block;
+  width: 100%;
+  padding: 0;
+  cursor: pointer;
+  text-align: left;
   border-radius: var(--q-r-md);
   overflow: hidden;
   border: 1px solid var(--q-line);
@@ -9565,6 +9501,85 @@ var MARKET_CSS = `
   height: 118px;
   object-fit: cover;
   display: block;
+}
+.q-media-pdf-frame {
+  width: 100%;
+  height: calc(100vh - 168px);
+  min-height: 560px;
+  border: 1px solid var(--q-line);
+  border-radius: var(--q-r-md);
+  background: var(--q-surface-1);
+  display: block;
+}
+.q-media-video-modal {
+  width: 100%;
+  max-height: calc(100vh - 184px);
+  border-radius: var(--q-r-md);
+  background: var(--q-gray-900);
+  border: 1px solid var(--q-line);
+  display: block;
+}
+.q-media-lightbox {
+  width: 100%;
+  height: calc(100vh - 184px);
+  min-height: 480px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  overflow: auto;
+  border-radius: var(--q-r-md);
+  background: var(--q-surface-2);
+  border: 1px solid var(--q-line);
+  box-sizing: border-box;
+}
+.q-media-lightbox--zoomed {
+  align-items: flex-start;
+  justify-content: flex-start;
+}
+.q-media-lightbox__img {
+  display: block;
+  border-radius: var(--q-r-sm);
+  box-shadow: var(--q-shadow-card);
+  transition: width var(--q-dur-1) var(--q-ease);
+}
+.q-media-lightbox__img--fit {
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  cursor: zoom-in;
+}
+.q-media-lightbox__img--scaled {
+  max-width: none;
+  max-height: none;
+  height: auto;
+  margin: auto;
+  cursor: zoom-out;
+}
+.q-media-lightbox__img--actual {
+  max-width: none;
+  max-height: none;
+  width: auto;
+  height: auto;
+  margin: auto;
+  cursor: zoom-out;
+}
+.q-media-zoom-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: auto;
+  flex-wrap: wrap;
+}
+.q-media-zoom-val {
+  min-width: 48px;
+  text-align: center;
+  font-size: var(--q-fs-caption);
+  font-weight: 500;
+  color: var(--q-text-2);
+  font-variant-numeric: tabular-nums;
 }
 
 /* 个人创作：未提交本地草稿恢复横幅与兼容性自测 8 项准入清单 */
@@ -12017,7 +12032,7 @@ function installSidebarEmployeeGrouping(ctx) {
         badge.textContent = glyph;
         const titleSpan = document.createElement("span");
         titleSpan.style.cssText = "overflow:hidden;text-overflow:ellipsis;white-space:nowrap";
-        titleSpan.textContent = String(pMeta.title || "通用助手");
+        titleSpan.textContent = String(pMeta.title || "办公助手");
         leftWrap.appendChild(arrow);
         leftWrap.appendChild(badge);
         leftWrap.appendChild(titleSpan);
@@ -12026,7 +12041,7 @@ function installSidebarEmployeeGrouping(ctx) {
           const plusBtn = document.createElement("button");
           plusBtn.type = "button";
           plusBtn.className = "dsh-emp-group-add";
-          plusBtn.title = `以「${String(pMeta.title || "通用助手")}」发起新对话`;
+          plusBtn.title = `以「${String(pMeta.title || "办公助手")}」发起新对话`;
           plusBtn.textContent = "+";
           plusBtn.onclick = (ev) => {
             ev.stopPropagation();
@@ -16601,6 +16616,29 @@ function CatalogGrid({
 // deploy/instance/plugins/dsh-web-market/src/toolbox/CatalogItemDrawer.jsx
 var import_react20 = __toESM(require("react"), 1);
 var import_jsx_runtime18 = require("react/jsx-runtime");
+function isSafeMediaUrl(rawUrl) {
+  const s = String(rawUrl || "").trim();
+  if (!s) return false;
+  if (s.startsWith("//")) return false;
+  if (s.startsWith("/services/platform/api/catalog-media/") || s.startsWith("/api/catalog-media/")) {
+    return true;
+  }
+  try {
+    const u = new URL(s);
+    return u.protocol === "http:" || u.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+function isPdfManualUrl(rawUrl) {
+  const s = String(rawUrl || "").trim().split(/[?#]/)[0].toLowerCase();
+  return s.endsWith(".pdf");
+}
+function buildPdfPreviewUrl(rawUrl) {
+  const s = String(rawUrl || "").trim();
+  if (!s) return "";
+  return s.includes("#") ? s : `${s}#view=FitH&toolbar=1`;
+}
 function categoryLabel(cat) {
   if (cat === "app") return "业务应用";
   if (cat === "preset") return "数字员工";
@@ -16628,20 +16666,18 @@ function parseSkillFrontmatterBrief(md) {
 var BUILTIN_CAPABILITY_TITLES = Object.freeze({
   "skill-platform-help": "平台使用帮助与常见问答",
   "skill-sgcc-word": "国网公文写作与排版合稿",
-  "skill-excel-reconcile": "Excel 双表对账与异常稽核",
-  "skill-excel-diff": "Excel 双表对账与异常稽核",
-  "skill-pdf-toolkit": "PDF 抽表转 Excel 与拆并",
-  "sgcc-intranet-mail": "国网内网邮箱收发与附件归档",
+  "skill-excel-processor": "Excel 表格批处理与数据分析",
+  "skill-pdf-toolkit": "PDF 表格提取与拆并",
   "skill-chart-report": "Word/PPT 高清中文配图生成",
   "skill-multimodal-studio": "识图 OCR、语音转写与图像生成",
+  "dsh-sgcc-sso-auth": "国网内网邮箱（含安全登录）",
   "office-docx": "Word 公文排版",
   "office-pptx": "PPT 汇报课件排版",
   "office-xlsx": "Excel 表格建模",
   univer: "Office 文档在线直编与预览",
   platform: "个人资料库检索",
-  browser: "网页操作",
+  browser: "网页操作（受控浏览器）",
   "mcp-pdf": "PDF 长文档分页精读",
-  "mcp-sqlite": "本地数据表 SQL 统计分析",
   "mcp-fetch": "受控网页正文速抓"
 });
 function resolveCapabilityDisplayTitle(rawId, catalogTitleMap, productName) {
@@ -16682,10 +16718,70 @@ function CatalogItemDrawer({
     return map;
   }, [catalogItems]);
   const [activeSkillFile, setActiveSkillFile] = (0, import_react20.useState)("SKILL.md");
+  const [mediaModal, setMediaModal] = (0, import_react20.useState)(null);
+  const [lightboxZoom, setLightboxZoom] = (0, import_react20.useState)("fit");
+  const [imgNaturalWidth, setImgNaturalWidth] = (0, import_react20.useState)(0);
+  const inlineVideoRef = (0, import_react20.useRef)(null);
   const itemKey = item ? String(item.item || "") : "";
   (0, import_react20.useEffect)(() => {
     setActiveSkillFile("SKILL.md");
+    setMediaModal(null);
+    setLightboxZoom("fit");
+    setImgNaturalWidth(0);
   }, [itemKey]);
+  const mediaModalKind = mediaModal ? mediaModal.kind : "";
+  const mediaModalUrl = mediaModal ? mediaModal.url : "";
+  (0, import_react20.useEffect)(() => {
+    setLightboxZoom("fit");
+    setImgNaturalWidth(0);
+  }, [mediaModalKind, mediaModalUrl]);
+  const stepLightboxZoom = (delta) => {
+    setLightboxZoom((cur) => {
+      const base = cur === "fit" || cur === "actual" ? 100 : Number(cur) || 100;
+      return Math.max(50, Math.min(300, base + delta));
+    });
+  };
+  const screenshots = (0, import_react20.useMemo)(
+    () => item && Array.isArray(item.screenshots) ? item.screenshots.map((u) => String(u || "").trim()).filter(isSafeMediaUrl) : [],
+    [item]
+  );
+  const isImageLightbox = Boolean(mediaModal && mediaModal.kind === "image");
+  (0, import_react20.useEffect)(() => {
+    if (!isImageLightbox || typeof document === "undefined") {
+      return void 0;
+    }
+    const onKey = (e) => {
+      if (e.isComposing || e.keyCode === 229 || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === "ArrowLeft" && screenshots.length > 1) {
+        e.preventDefault();
+        setLightboxZoom("fit");
+        setMediaModal((prev) => {
+          if (!prev || prev.kind !== "image") return prev;
+          const nextIdx = (prev.index - 1 + screenshots.length) % screenshots.length;
+          return { kind: "image", index: nextIdx, url: screenshots[nextIdx] };
+        });
+      } else if (e.key === "ArrowRight" && screenshots.length > 1) {
+        e.preventDefault();
+        setLightboxZoom("fit");
+        setMediaModal((prev) => {
+          if (!prev || prev.kind !== "image") return prev;
+          const nextIdx = (prev.index + 1) % screenshots.length;
+          return { kind: "image", index: nextIdx, url: screenshots[nextIdx] };
+        });
+      } else if (e.key === "+" || e.key === "=") {
+        e.preventDefault();
+        stepLightboxZoom(25);
+      } else if (e.key === "-" || e.key === "_") {
+        e.preventDefault();
+        stepLightboxZoom(-25);
+      } else if (e.key === "0") {
+        e.preventDefault();
+        setLightboxZoom("fit");
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [isImageLightbox, screenshots]);
   const skillMeta = (0, import_react20.useMemo)(() => {
     if (!item || item.category !== "skill") return {};
     const sp = item.spec || {};
@@ -16702,321 +16798,514 @@ function CatalogItemDrawer({
   const nativePresets = Array.isArray(spec.nativePresets) ? spec.nativePresets : [];
   const isApp = item.category === "app";
   const isLockedCore = Boolean(item.systemAgent || item.core_protected);
-  const demoVideoUrl = String(item.demo_video_url || "").trim();
-  const manualUrl = String(item.manual_url || "").trim();
-  const screenshots = Array.isArray(item.screenshots) ? item.screenshots.map((u) => String(u || "").trim()).filter(Boolean) : [];
+  const rawDemoVideoUrl = String(item.demo_video_url || "").trim();
+  const demoVideoUrl = isSafeMediaUrl(rawDemoVideoUrl) ? rawDemoVideoUrl : "";
+  const rawManualUrl = String(item.manual_url || "").trim();
+  const manualUrl = isSafeMediaUrl(rawManualUrl) ? rawManualUrl : "";
   const ownerDept = String(item.owner_dept || "").trim();
   const ownerContact = String(item.owner_contact || "").trim();
   const enabledCount = Number(item.enabled_count);
   const hasEnabledCount = Number.isFinite(enabledCount) && enabledCount >= 0;
-  return /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
-    Drawer,
-    {
-      open: Boolean(item),
-      size: "m",
-      eyebrow: categoryLabel(item.category),
-      title: item.title,
-      onClose,
-      testId: "catalog-item-drawer",
-      footer: /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(import_jsx_runtime18.Fragment, { children: [
-        isApp && item.enabled && onOpenApp ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
-          Button,
-          {
-            variant: "primary",
-            icon: "external",
-            "data-testid": "drawer-open-app-btn",
-            onClick: () => {
-              onOpenApp(item);
-              if (onClose) onClose();
-            },
-            children: "打开工作台"
-          }
-        ) : null,
-        (item.category === "plugin" || isApp && Boolean(spec.hasHostService || spec.requiresHostBoot)) && pluginPendingRestart && onRestartInstance ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
-          Button,
-          {
-            variant: "primary",
-            icon: "refresh",
-            busy: restartingInstance,
-            "data-testid": "drawer-plugin-restart-btn",
-            onClick: onRestartInstance,
-            children: restartingInstance ? "正在重启…" : "立即重启工作台生效"
-          }
-        ) : null,
-        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Button, { variant: "ghost", onClick: onClose, children: "关闭" })
-      ] }),
-      children: /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 20 }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(
-          "div",
-          {
-            style: {
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 12,
-              paddingBottom: 16,
-              borderBottom: "1px solid var(--q-line)"
-            },
-            children: [
-              /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 12, minWidth: 0 }, children: [
-                /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
-                  Avatar,
-                  {
-                    kind: item.category === "preset" ? "employee" : "person",
-                    char,
-                    seed: item.item
-                  }
-                ),
-                /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { style: { minWidth: 0 }, children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { style: { fontWeight: 600, fontSize: 15, color: "var(--q-text-1)" }, children: item.title }),
-                    item.category === "mcp" ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Tag, { children: resolveMcpFormTag(item) }) : null,
-                    item.ptc_enabled || p.ptcEnabled ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Tag, { children: "多工具并行加速" }) : null
-                  ] }),
-                  /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "q-subtle", children: [
-                    isApp ? "独立业务应用 · 可按需开启或隐藏" : isLockedCore ? "核心底座能力 · 常驻开启" : item.source === "builtin" ? "平台预置" : item.source === "workshop" ? "个人共享" : "组织分发",
-                    !isLockedCore && item.default_enabled ? " · 默认开启" : "",
-                    hasEnabledCount ? ` · ${enabledCount} 人已启用` : ""
-                  ] })
-                ] })
-              ] }),
-              /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }, children: [
-                /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "q-subtle", children: item.enabled ? "已开启" : "已关闭" }),
-                /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
-                  Switch,
-                  {
-                    checked: Boolean(item.enabled),
-                    disabled: isLockedCore || toggling,
-                    label: isLockedCore ? `${item.title} 为平台核心底座能力，始终开启` : `启用 ${item.title}`,
-                    onChange: (next) => {
-                      if (isLockedCore || !onToggle) return;
-                      onToggle(item, next);
-                    }
-                  }
-                )
-              ] })
-            ]
-          }
-        ),
-        demoVideoUrl ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { "data-testid": "catalog-drawer-video-section", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "q-section-title", style: { marginBottom: 8, display: "flex", alignItems: "center", gap: 6 }, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Icon, { name: "video", size: 15 }),
-            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { children: "实机操作演示视频" })
-          ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
-            "video",
+  const triggerManualDownload = () => {
+    if (!manualUrl) return;
+    const a = document.createElement("a");
+    a.href = manualUrl;
+    a.download = "";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  };
+  return /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(import_jsx_runtime18.Fragment, { children: [
+    /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+      Drawer,
+      {
+        open: Boolean(item),
+        size: "m",
+        eyebrow: categoryLabel(item.category),
+        title: item.title,
+        onClose,
+        testId: "catalog-item-drawer",
+        footer: /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(import_jsx_runtime18.Fragment, { children: [
+          isApp && item.enabled && onOpenApp ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+            Button,
             {
-              controls: true,
-              preload: "metadata",
-              src: demoVideoUrl,
-              className: "q-tb-demo-video",
-              "data-testid": "catalog-demo-video"
+              variant: "primary",
+              icon: "external",
+              "data-testid": "drawer-open-app-btn",
+              onClick: () => {
+                onOpenApp(item);
+                if (onClose) onClose();
+              },
+              children: "打开工作台"
+            }
+          ) : null,
+          (item.category === "plugin" || isApp && Boolean(spec.hasHostService || spec.requiresHostBoot)) && pluginPendingRestart && onRestartInstance ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+            Button,
+            {
+              variant: "primary",
+              icon: "refresh",
+              busy: restartingInstance,
+              "data-testid": "drawer-plugin-restart-btn",
+              onClick: onRestartInstance,
+              children: restartingInstance ? "正在重启…" : "立即重启工作台生效"
+            }
+          ) : null,
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Button, { variant: "ghost", onClick: onClose, children: "关闭" })
+        ] }),
+        children: /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 20 }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(
+            "div",
+            {
+              style: {
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 12,
+                paddingBottom: 16,
+                borderBottom: "1px solid var(--q-line)"
+              },
+              children: [
+                /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 12, minWidth: 0 }, children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+                    Avatar,
+                    {
+                      kind: item.category === "preset" ? "employee" : "person",
+                      char,
+                      seed: item.item
+                    }
+                  ),
+                  /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { style: { minWidth: 0 }, children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
+                      /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { style: { fontWeight: 600, fontSize: 15, color: "var(--q-text-1)" }, children: item.title }),
+                      item.category === "mcp" ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Tag, { children: resolveMcpFormTag(item) }) : null,
+                      item.ptc_enabled || p.ptcEnabled ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Tag, { children: "多工具并行加速" }) : null
+                    ] }),
+                    /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "q-subtle", children: [
+                      isApp ? "独立业务应用 · 可按需开启或隐藏" : isLockedCore ? "核心底座能力 · 常驻开启" : item.source === "builtin" ? "平台预置" : item.source === "workshop" ? "个人共享" : "组织分发",
+                      !isLockedCore && item.default_enabled ? " · 默认开启" : "",
+                      hasEnabledCount ? ` · ${enabledCount} 人已启用` : ""
+                    ] })
+                  ] })
+                ] }),
+                /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }, children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "q-subtle", children: item.enabled ? "已开启" : "已关闭" }),
+                  /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+                    Switch,
+                    {
+                      checked: Boolean(item.enabled),
+                      disabled: isLockedCore || toggling,
+                      label: isLockedCore ? `${item.title} 为平台核心底座能力，始终开启` : `启用 ${item.title}`,
+                      onChange: (next) => {
+                        if (isLockedCore || !onToggle) return;
+                        onToggle(item, next);
+                      }
+                    }
+                  )
+                ] })
+              ]
+            }
+          ),
+          demoVideoUrl ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { "data-testid": "catalog-drawer-video-section", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(
+              "div",
+              {
+                style: {
+                  marginBottom: 8,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 8
+                },
+                children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "q-section-title", style: { display: "flex", alignItems: "center", gap: 6 }, children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Icon, { name: "video", size: 15 }),
+                    /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { children: "实机操作演示视频" })
+                  ] }),
+                  /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+                    Button,
+                    {
+                      size: "sm",
+                      variant: "ghost",
+                      icon: "eye",
+                      "data-testid": "catalog-video-expand-btn",
+                      onClick: () => {
+                        if (inlineVideoRef.current && typeof inlineVideoRef.current.pause === "function") {
+                          inlineVideoRef.current.pause();
+                        }
+                        setMediaModal({ kind: "video", url: demoVideoUrl });
+                      },
+                      children: "放大播放"
+                    }
+                  )
+                ]
+              }
+            ),
+            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+              "video",
+              {
+                ref: inlineVideoRef,
+                controls: true,
+                preload: "metadata",
+                src: demoVideoUrl,
+                className: "q-tb-demo-video",
+                "data-testid": "catalog-demo-video"
+              }
+            )
+          ] }) : null,
+          manualUrl ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "q-tb-manual-bar", "data-testid": "catalog-drawer-manual-bar", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8 }, children: [
+              /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Icon, { name: "fileText", size: 16 }),
+              /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { style: { fontWeight: 500, color: "var(--q-text-1)", fontSize: 13.5 }, children: "配套使用操作手册" })
+            ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8 }, children: [
+              /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+                Button,
+                {
+                  size: "sm",
+                  variant: "secondary",
+                  icon: "eye",
+                  "data-testid": "catalog-manual-preview-btn",
+                  onClick: () => setMediaModal({ kind: "manual", url: manualUrl }),
+                  children: "在线预览手册"
+                }
+              ),
+              /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+                Button,
+                {
+                  size: "sm",
+                  variant: "ghost",
+                  icon: "download",
+                  "data-testid": "catalog-manual-download-btn",
+                  onClick: triggerManualDownload,
+                  children: "下载手册"
+                }
+              )
+            ] })
+          ] }) : null,
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "q-prose", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("p", { children: item.description || p.welcomePrompt || "暂无详细说明。" }),
+            item.category === "plugin" ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { style: { marginTop: 12 }, className: "q-subtle", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { children: `离线软件包标识：${item.item}` }),
+              /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { style: { marginTop: 4 }, children: "切换工作台插件开关后，点击顶部「立即重启工作台生效」即可完成个人工作台底层加载或卸载；涉及办公预览、文档编辑与流程图生成的插件统一与个人「资料库」无缝衔接。" })
+            ] }) : null,
+            item.category === "skill" && (skillMeta.license || skillMeta.compatibility || skillMeta.allowedTools) ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { style: { display: "flex", gap: 6, flexWrap: "wrap", marginTop: 10 }, children: [
+              skillMeta.license ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Tag, { children: `许可证：${skillMeta.license}` }) : null,
+              skillMeta.compatibility ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Tag, { children: `环境要求：${skillMeta.compatibility}` }) : null,
+              skillMeta.allowedTools ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Tag, { children: `建议工具：${skillMeta.allowedTools}` }) : null
+            ] }) : null,
+            item.category === "skill" && (typeof spec.skill_md === "string" && spec.skill_md.trim() || skillExtraFiles.length > 0) ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("details", { className: "q-skill-md-fold", "data-testid": "catalog-skill-md-fold", style: { marginTop: 14 }, children: [
+              /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("summary", { className: "q-skill-md-fold__sum", children: skillExtraFiles.length > 0 ? `查看技能包文件（SKILL.md + ${skillExtraFiles.length} 个随包文件）` : "查看技能底层执行说明（SKILL.md）" }),
+              skillExtraFiles.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(
+                "div",
+                {
+                  style: {
+                    display: "flex",
+                    gap: 6,
+                    flexWrap: "wrap",
+                    marginTop: 10
+                  },
+                  children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+                      Button,
+                      {
+                        size: "sm",
+                        variant: activeSkillFile === "SKILL.md" ? "primary" : "secondary",
+                        onClick: () => setActiveSkillFile("SKILL.md"),
+                        children: "SKILL.md"
+                      }
+                    ),
+                    skillExtraFiles.map((f) => /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+                      Button,
+                      {
+                        size: "sm",
+                        variant: activeSkillFile === f.path ? "primary" : "secondary",
+                        onClick: () => setActiveSkillFile(f.path),
+                        children: f.path
+                      },
+                      f.path
+                    ))
+                  ]
+                }
+              ) : null,
+              activeExtraFileObj ? EDITABLE_TEXT_EXT_RE.test(activeExtraFileObj.path) ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+                "pre",
+                {
+                  style: {
+                    margin: "8px 0 0",
+                    padding: 12,
+                    borderRadius: "var(--q-r-md)",
+                    background: "var(--q-surface-1)",
+                    border: "1px solid var(--q-line)",
+                    fontSize: 12.5,
+                    lineHeight: "20px",
+                    whiteSpace: "pre-wrap",
+                    wordBreak: "break-word",
+                    fontFamily: "var(--q-font-mono)",
+                    maxHeight: 360,
+                    overflowY: "auto"
+                  },
+                  children: b64ToText(activeExtraFileObj.content_b64 || "") || "（空文件）"
+                }
+              ) : /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+                "div",
+                {
+                  style: {
+                    marginTop: 8,
+                    padding: "10px 12px",
+                    borderRadius: "var(--q-r-md)",
+                    background: "var(--q-surface-1)",
+                    border: "1px solid var(--q-line)",
+                    fontSize: 12.5,
+                    color: "var(--q-text-2)"
+                  },
+                  children: `二进制静态资源：${activeExtraFileObj.path}（${formatBytes(b64ByteLength(activeExtraFileObj.content_b64 || ""))}）`
+                }
+              ) : /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+                "pre",
+                {
+                  style: {
+                    margin: "8px 0 0",
+                    padding: 12,
+                    borderRadius: "var(--q-r-md)",
+                    background: "var(--q-surface-1)",
+                    border: "1px solid var(--q-line)",
+                    fontSize: 13,
+                    lineHeight: "22px",
+                    whiteSpace: "pre-wrap",
+                    wordBreak: "break-word",
+                    fontFamily: "var(--q-font-sans)",
+                    maxHeight: 380,
+                    overflowY: "auto"
+                  },
+                  children: String(spec.skill_md || "").trim()
+                }
+              )
+            ] }) : null
+          ] }),
+          screenshots.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { "data-testid": "catalog-drawer-screenshots", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "q-section-title", style: { marginBottom: 8 }, children: "界面与成果截图画廊" }),
+            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "q-tb-gallery", children: screenshots.map((src, idx) => /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+              "button",
+              {
+                type: "button",
+                className: "q-tb-gallery__card",
+                "data-testid": `catalog-screenshot-btn-${idx}`,
+                title: "点击放大查看高清截图",
+                onClick: () => setMediaModal({ kind: "image", index: idx, url: src }),
+                children: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("img", { src, alt: `${item.title} 截图 ${idx + 1}`, className: "q-tb-gallery__img", loading: "lazy" })
+              },
+              `${src}-${idx}`
+            )) })
+          ] }) : null,
+          Array.isArray(p.starterPrompts) && p.starterPrompts.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "q-section-title", style: { marginBottom: 8 }, children: "常见任务示例" }),
+            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { style: { display: "flex", flexDirection: "column", gap: 6 }, children: p.starterPrompts.map((sp, idx) => /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+              "div",
+              {
+                style: {
+                  padding: "8px 12px",
+                  borderRadius: "var(--q-r-sm)",
+                  background: "var(--q-surface-1)",
+                  fontSize: 13,
+                  color: "var(--q-text-2)"
+                },
+                children: sp
+              },
+              idx
+            )) })
+          ] }) : null,
+          isApp && nativePresets.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "q-section-title", style: { marginBottom: 8 }, children: "随包数字员工" }),
+            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { style: { display: "flex", gap: 6, flexWrap: "wrap" }, children: nativePresets.map((np, idx) => /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Tag, { icon: "spark", children: np.title || np.name || np.id }, np.id || np.title || idx)) })
+          ] }) : null,
+          skills.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "q-section-title", style: { marginBottom: 8 }, children: "已配技能" }),
+            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { style: { display: "flex", gap: 6, flexWrap: "wrap" }, children: skills.map((s) => /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Tag, { icon: "layers", children: resolveCapabilityDisplayTitle(s, catalogTitleMap, productName) }, s)) })
+          ] }) : null,
+          mcps.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "q-section-title", style: { marginBottom: 8 }, children: "已配 MCP 连接器" }),
+            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { style: { display: "flex", gap: 6, flexWrap: "wrap" }, children: mcps.map((m) => /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Tag, { icon: "plug", children: resolveCapabilityDisplayTitle(m, catalogTitleMap, productName) }, m)) })
+          ] }) : null,
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(
+            "div",
+            {
+              style: {
+                borderTop: "1px solid var(--q-line)",
+                paddingTop: 12,
+                display: "flex",
+                gap: "8px 18px",
+                flexWrap: "wrap"
+              },
+              className: "q-subtle",
+              children: [
+                /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { children: `当前版本：v${item.version || "1.0.0"}` }),
+                /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { children: `开放范围：${item.systemAgent || item.visibility_mode === "public" ? "全员可用" : "指定成员可用"}` }),
+                ownerDept ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { children: `归口部门：${ownerDept}` }) : null,
+                ownerContact ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { children: `责任联系人：${ownerContact}` }) : null
+              ]
             }
           )
-        ] }) : null,
-        manualUrl ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "q-tb-manual-bar", "data-testid": "catalog-drawer-manual-bar", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8 }, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Icon, { name: "fileText", size: 16 }),
-            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { style: { fontWeight: 500, color: "var(--q-text-1)", fontSize: 13.5 }, children: "配套使用操作手册" })
-          ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8 }, children: [
+        ] })
+      }
+    ),
+    mediaModal ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(
+      Modal,
+      {
+        open: Boolean(mediaModal),
+        size: "xl",
+        testId: "catalog-media-modal",
+        title: mediaModal.kind === "manual" ? `${item.title} · 操作手册` : mediaModal.kind === "video" ? `${item.title} · 实机演示视频` : `${item.title} · 界面截图 (${(mediaModal.index || 0) + 1} / ${screenshots.length})`,
+        onClose: () => setMediaModal(null),
+        footer: mediaModal.kind === "manual" ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(import_jsx_runtime18.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Button, { size: "sm", variant: "secondary", icon: "download", onClick: triggerManualDownload, children: "下载手册" }),
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Button, { size: "sm", variant: "primary", onClick: () => setMediaModal(null), children: "关闭" })
+        ] }) : mediaModal.kind === "image" ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(import_jsx_runtime18.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "q-media-zoom-bar", children: [
             /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
               Button,
               {
                 size: "sm",
-                variant: "secondary",
-                icon: "external",
-                "data-testid": "catalog-manual-preview-btn",
-                onClick: () => window.open(manualUrl, "_blank", "noopener"),
-                children: "在线预览手册"
+                variant: "ghost",
+                "data-testid": "catalog-lightbox-zoom-out-btn",
+                disabled: typeof lightboxZoom === "number" && lightboxZoom <= 50,
+                onClick: () => stepLightboxZoom(-25),
+                children: "缩小"
+              }
+            ),
+            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "q-media-zoom-val", "data-testid": "catalog-lightbox-zoom-label", children: lightboxZoom === "fit" ? "适应" : lightboxZoom === "actual" ? "1:1" : `${lightboxZoom}%` }),
+            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+              Button,
+              {
+                size: "sm",
+                variant: "ghost",
+                "data-testid": "catalog-lightbox-zoom-in-btn",
+                disabled: typeof lightboxZoom === "number" && lightboxZoom >= 300,
+                onClick: () => stepLightboxZoom(25),
+                children: "放大"
               }
             ),
             /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
               Button,
               {
                 size: "sm",
-                variant: "ghost",
-                icon: "download",
-                "data-testid": "catalog-manual-download-btn",
+                variant: lightboxZoom === "fit" ? "secondary" : "ghost",
+                "data-testid": "catalog-lightbox-zoom-reset-btn",
+                onClick: () => setLightboxZoom("fit"),
+                children: "适应窗口"
+              }
+            ),
+            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+              Button,
+              {
+                size: "sm",
+                variant: lightboxZoom === "actual" ? "secondary" : "ghost",
+                "data-testid": "catalog-lightbox-zoom-actual-btn",
+                onClick: () => setLightboxZoom("actual"),
+                children: "1:1 原图"
+              }
+            )
+          ] }),
+          screenshots.length > 1 ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(import_jsx_runtime18.Fragment, { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+              Button,
+              {
+                size: "sm",
+                variant: "secondary",
+                icon: "chevronLeft",
+                "data-testid": "catalog-lightbox-prev-btn",
                 onClick: () => {
-                  const a = document.createElement("a");
-                  a.href = manualUrl;
-                  a.download = "";
-                  document.body.appendChild(a);
-                  a.click();
-                  a.remove();
+                  const nextIdx = ((mediaModal.index || 0) - 1 + screenshots.length) % screenshots.length;
+                  setLightboxZoom("fit");
+                  setMediaModal({ kind: "image", index: nextIdx, url: screenshots[nextIdx] });
                 },
-                children: "下载手册"
+                children: "上一张"
+              }
+            ),
+            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+              Button,
+              {
+                size: "sm",
+                variant: "secondary",
+                icon: "chevronRight",
+                "data-testid": "catalog-lightbox-next-btn",
+                onClick: () => {
+                  const nextIdx = ((mediaModal.index || 0) + 1) % screenshots.length;
+                  setLightboxZoom("fit");
+                  setMediaModal({ kind: "image", index: nextIdx, url: screenshots[nextIdx] });
+                },
+                children: "下一张"
               }
             )
-          ] })
-        ] }) : null,
-        /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "q-prose", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("p", { children: item.description || p.welcomePrompt || "暂无详细说明。" }),
-          item.category === "plugin" ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { style: { marginTop: 12 }, className: "q-subtle", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { children: `离线软件包标识：${item.item}` }),
-            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { style: { marginTop: 4 }, children: "切换工作台插件开关后，点击顶部「立即重启工作台生效」即可完成个人工作台底层加载或卸载；涉及办公预览、文档编辑与流程图生成的插件统一与个人「资料库」无缝衔接。" })
           ] }) : null,
-          item.category === "skill" && (skillMeta.license || skillMeta.compatibility || skillMeta.allowedTools) ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { style: { display: "flex", gap: 6, flexWrap: "wrap", marginTop: 10 }, children: [
-            skillMeta.license ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Tag, { children: `许可证：${skillMeta.license}` }) : null,
-            skillMeta.compatibility ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Tag, { children: `环境要求：${skillMeta.compatibility}` }) : null,
-            skillMeta.allowedTools ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Tag, { children: `建议工具：${skillMeta.allowedTools}` }) : null
-          ] }) : null,
-          item.category === "skill" && (typeof spec.skill_md === "string" && spec.skill_md.trim() || skillExtraFiles.length > 0) ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("details", { className: "q-skill-md-fold", "data-testid": "catalog-skill-md-fold", style: { marginTop: 14 }, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("summary", { className: "q-skill-md-fold__sum", children: skillExtraFiles.length > 0 ? `查看技能包文件（SKILL.md + ${skillExtraFiles.length} 个随包文件）` : "查看技能底层执行说明（SKILL.md）" }),
-            skillExtraFiles.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(
-              "div",
-              {
-                style: {
-                  display: "flex",
-                  gap: 6,
-                  flexWrap: "wrap",
-                  marginTop: 10
-                },
-                children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
-                    Button,
-                    {
-                      size: "sm",
-                      variant: activeSkillFile === "SKILL.md" ? "primary" : "secondary",
-                      onClick: () => setActiveSkillFile("SKILL.md"),
-                      children: "SKILL.md"
-                    }
-                  ),
-                  skillExtraFiles.map((f) => /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
-                    Button,
-                    {
-                      size: "sm",
-                      variant: activeSkillFile === f.path ? "primary" : "secondary",
-                      onClick: () => setActiveSkillFile(f.path),
-                      children: f.path
-                    },
-                    f.path
-                  ))
-                ]
-              }
-            ) : null,
-            activeExtraFileObj ? EDITABLE_TEXT_EXT_RE.test(activeExtraFileObj.path) ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
-              "pre",
-              {
-                style: {
-                  margin: "8px 0 0",
-                  padding: 12,
-                  borderRadius: "var(--q-r-md)",
-                  background: "var(--q-surface-1)",
-                  border: "1px solid var(--q-line)",
-                  fontSize: 12.5,
-                  lineHeight: "20px",
-                  whiteSpace: "pre-wrap",
-                  wordBreak: "break-word",
-                  fontFamily: "var(--q-font-mono)",
-                  maxHeight: 360,
-                  overflowY: "auto"
-                },
-                children: b64ToText(activeExtraFileObj.content_b64 || "") || "（空文件）"
-              }
-            ) : /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
-              "div",
-              {
-                style: {
-                  marginTop: 8,
-                  padding: "10px 12px",
-                  borderRadius: "var(--q-r-md)",
-                  background: "var(--q-surface-1)",
-                  border: "1px solid var(--q-line)",
-                  fontSize: 12.5,
-                  color: "var(--q-text-2)"
-                },
-                children: `二进制静态资源：${activeExtraFileObj.path}（${formatBytes(b64ByteLength(activeExtraFileObj.content_b64 || ""))}）`
-              }
-            ) : /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
-              "pre",
-              {
-                style: {
-                  margin: "8px 0 0",
-                  padding: 12,
-                  borderRadius: "var(--q-r-md)",
-                  background: "var(--q-surface-1)",
-                  border: "1px solid var(--q-line)",
-                  fontSize: 13,
-                  lineHeight: "22px",
-                  whiteSpace: "pre-wrap",
-                  wordBreak: "break-word",
-                  fontFamily: "var(--q-font-sans)",
-                  maxHeight: 380,
-                  overflowY: "auto"
-                },
-                children: String(spec.skill_md || "").trim()
-              }
-            )
-          ] }) : null
-        ] }),
-        screenshots.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { "data-testid": "catalog-drawer-screenshots", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "q-section-title", style: { marginBottom: 8 }, children: "界面与成果截图画廊" }),
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "q-tb-gallery", children: screenshots.map((src, idx) => /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
-            "a",
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Button, { size: "sm", variant: "primary", onClick: () => setMediaModal(null), children: "关闭" })
+        ] }) : /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Button, { size: "sm", variant: "primary", onClick: () => setMediaModal(null), children: "关闭" }),
+        children: [
+          mediaModal.kind === "manual" ? isPdfManualUrl(mediaModal.url) ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+            "iframe",
             {
-              href: src,
-              target: "_blank",
-              rel: "noopener noreferrer",
-              className: "q-tb-gallery__card",
-              title: "点击在新标签页查看高清原图",
-              children: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("img", { src, alt: `${item.title} 截图 ${idx + 1}`, className: "q-tb-gallery__img", loading: "lazy" })
-            },
-            `${src}-${idx}`
-          )) })
-        ] }) : null,
-        Array.isArray(p.starterPrompts) && p.starterPrompts.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "q-section-title", style: { marginBottom: 8 }, children: "常见任务示例" }),
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { style: { display: "flex", flexDirection: "column", gap: 6 }, children: p.starterPrompts.map((sp, idx) => /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+              src: buildPdfPreviewUrl(mediaModal.url),
+              title: `${item.title} 操作手册预览`,
+              className: "q-media-pdf-frame",
+              "data-testid": "catalog-manual-iframe"
+            }
+          ) : /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(
             "div",
             {
+              "data-testid": "catalog-manual-nonpdf-notice",
               style: {
-                padding: "8px 12px",
-                borderRadius: "var(--q-r-sm)",
-                background: "var(--q-surface-1)",
-                fontSize: 13,
+                padding: "32px 24px",
+                textAlign: "center",
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "center",
+                gap: 12,
                 color: "var(--q-text-2)"
               },
-              children: sp
-            },
-            idx
-          )) })
-        ] }) : null,
-        isApp && nativePresets.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "q-section-title", style: { marginBottom: 8 }, children: "随包数字员工" }),
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { style: { display: "flex", gap: 6, flexWrap: "wrap" }, children: nativePresets.map((np, idx) => /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Tag, { icon: "spark", children: np.title || np.name || np.id }, np.id || np.title || idx)) })
-        ] }) : null,
-        skills.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "q-section-title", style: { marginBottom: 8 }, children: "已配技能" }),
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { style: { display: "flex", gap: 6, flexWrap: "wrap" }, children: skills.map((s) => /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Tag, { icon: "layers", children: resolveCapabilityDisplayTitle(s, catalogTitleMap, productName) }, s)) })
-        ] }) : null,
-        mcps.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "q-section-title", style: { marginBottom: 8 }, children: "已配 MCP 连接器" }),
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { style: { display: "flex", gap: 6, flexWrap: "wrap" }, children: mcps.map((m) => /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Tag, { icon: "plug", children: resolveCapabilityDisplayTitle(m, catalogTitleMap, productName) }, m)) })
-        ] }) : null,
-        /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(
-          "div",
-          {
-            style: {
-              borderTop: "1px solid var(--q-line)",
-              paddingTop: 12,
-              display: "flex",
-              gap: "8px 18px",
-              flexWrap: "wrap"
-            },
-            className: "q-subtle",
-            children: [
-              /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { children: `当前版本：v${item.version || "1.0.0"}` }),
-              /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { children: `开放范围：${item.systemAgent || item.visibility_mode === "public" ? "全员可用" : "指定成员可用"}` }),
-              ownerDept ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { children: `归口部门：${ownerDept}` }) : null,
-              ownerContact ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { children: `责任联系人：${ownerContact}` }) : null
-            ]
-          }
-        )
-      ] })
-    }
-  );
+              children: [
+                /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Icon, { name: "fileText", size: 32 }),
+                /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { style: { fontWeight: 600, fontSize: 14, color: "var(--q-text-1)" }, children: "当前操作手册为非 PDF 文档格式，暂不支持页内直渲" }),
+                /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "q-subtle", style: { fontSize: 12.5 }, children: "请点击下方「下载手册」保存至本地或资料库中打开查阅。" })
+              ]
+            }
+          ) : null,
+          mediaModal.kind === "video" ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+            "video",
+            {
+              controls: true,
+              autoPlay: true,
+              src: mediaModal.url,
+              className: "q-media-video-modal",
+              "data-testid": "catalog-video-modal-player"
+            }
+          ) : null,
+          mediaModal.kind === "image" ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+            "div",
+            {
+              className: `q-media-lightbox${lightboxZoom !== "fit" ? " q-media-lightbox--zoomed" : ""}`,
+              "data-testid": "catalog-image-lightbox",
+              children: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+                "img",
+                {
+                  src: mediaModal.url,
+                  alt: `${item.title} 高清截图 ${(mediaModal.index || 0) + 1}`,
+                  className: `q-media-lightbox__img ${lightboxZoom === "fit" ? "q-media-lightbox__img--fit" : lightboxZoom === "actual" ? "q-media-lightbox__img--actual" : "q-media-lightbox__img--scaled"}`,
+                  style: typeof lightboxZoom === "number" ? {
+                    width: imgNaturalWidth > 0 ? `${Math.round(imgNaturalWidth * lightboxZoom / 100)}px` : `${lightboxZoom}%`
+                  } : void 0,
+                  title: lightboxZoom === "fit" ? "点击放大至 150%" : "点击恢复适应窗口",
+                  onLoad: (ev) => {
+                    const nw = Number(ev.currentTarget?.naturalWidth || 0);
+                    if (nw > 0) setImgNaturalWidth(nw);
+                  },
+                  onClick: () => setLightboxZoom((cur) => cur === "fit" ? 150 : "fit")
+                }
+              )
+            }
+          ) : null
+        ]
+      }
+    ) : null
+  ] });
 }
 
 // deploy/instance/plugins/dsh-web-market/src/toolbox/IntranetMirrorsPanel.jsx
@@ -18832,7 +19121,7 @@ function ToolboxPageInner({ layout, slots }) {
   const applyCatalogPayload = (0, import_react22.useCallback)((catRes) => {
     const items = Array.isArray(catRes?.items) ? catRes.items : [];
     setCatalogItems(items);
-    runtimeBus.workbenchPluginIds = items.filter((x) => x && x.category === "plugin" && x.item).map((x) => x.item);
+    runtimeBus.workbenchPluginIds = items.filter((x) => x && x.category === "plugin" && x.item && x.enabled !== false).map((x) => x.item);
   }, []);
   const applyWorkshopPayload = (0, import_react22.useCallback)((wsRes) => {
     if (!wsRes) return;

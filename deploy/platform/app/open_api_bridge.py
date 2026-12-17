@@ -2,7 +2,7 @@
 
 严格遵循四级复用与零硬编码原则：
 1. 支持解析 cURL 命令、OpenAPI 3.0/3.1 (Swagger 2.0) JSON/YAML 与 Postman Collection v2.x JSON；
-2. 将任意外部 HTTP 服务端点动态编译为标准 Streamable-HTTP MCP 工具（供「通用助手」与数字员工零代码调用），
+2. 将任意外部 HTTP 服务端点动态编译为标准 Streamable-HTTP MCP 工具（供「办公助手」与数字员工零代码调用），
    并可同步投射进 CatalogStore 成为一等公民 MCP 连接器（`open-svc-<service_id>`）；
 3. 提供 6 大平台标准能力槽（speech_asr / speech_diarize / vision_ocr / doc_engine / image_gen / embedding）运行时动态重绑，
    其中 vision_ocr 原生支持绑定外部 OCR HTTP 服务池或直接绑定任一多模态视觉模型档位（如 dsh-vl）；

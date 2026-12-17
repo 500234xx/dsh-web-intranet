@@ -759,7 +759,7 @@ def test_main_mcp_jsonrpc_and_ops_model_endpoints(tmp_path, monkeypatch):
     r_probe = tc.get("/services/platform/api/admin/model-test/dsh-default")
     assert r_probe.status_code == 200
     assert r_probe.json()["ok"] is True
-    assert chat_calls[-1]["reasoning_effort"] == "high"
+    assert chat_calls[-1]["reasoning_effort"] == "medium"
 
     # 若上游模型不支持 reasoning_effort 返回 400，自动去掉该参数重试成功
     reject_reasoning_once["flag"] = True
@@ -917,21 +917,22 @@ def test_plugins_manifest_seed_purge_and_market_index_filtering(tmp_path, monkey
         assert ret_p in retired
     assert {s["item"] for s in skills} == {
         "skill-platform-help",
-        "skill-excel-reconcile",
+        "skill-excel-processor",
         "skill-pdf-toolkit",
-        "sgcc-intranet-mail",
         "skill-sgcc-word",
         "skill-chart-report",
         "skill-multimodal-studio",
         "skill-dsh-intranet-spec",
     }
     assert "skill-sgcc-writing" not in all_items and "skill-sgcc-writing" in retired
+    assert "skill-excel-reconcile" not in all_items and "skill-excel-reconcile" in retired
+    assert "sgcc-intranet-mail" not in all_items and "sgcc-intranet-mail" in retired
+    assert "mcp-sqlite" not in all_items and "mcp-sqlite" in retired
     assert "mcp-time" not in all_items and "mcp-time" in retired
     assert all(s["default_enabled"] is True for s in skills if s["item"] != "skill-dsh-intranet-spec")
-    assert len(all_items["skill-excel-reconcile"]["spec"]["files"]) >= 1
-    assert len(all_items["sgcc-intranet-mail"]["spec"]["files"]) == 4
+    assert len(all_items["skill-excel-processor"]["spec"]["files"]) >= 1
     assert len(all_items["skill-sgcc-word"]["spec"]["files"]) == 11
-    assert {m["item"] for m in mcps} == {"mcp-pdf", "mcp-sqlite", "mcp-fetch"}
+    assert {m["item"] for m in mcps} == {"browser", "mcp-pdf", "mcp-fetch"}
     assert all(m["default_enabled"] is True for m in mcps)
     assert len(plugins) == len(manifest["plugins"]) == 15
 
@@ -952,7 +953,7 @@ def test_plugins_manifest_seed_purge_and_market_index_filtering(tmp_path, monkey
         ("dsh-genui", "0.3.4"),
         ("@showin2333/dsh-plugin-share-image", "1.1.3"),
         ("meow-memory", "0.33.4"),
-        ("dsh-sgcc-sso-auth", "1.0.0"),
+        ("dsh-sgcc-sso-auth", "2.0.0"),
         ("dsh-ppt", "1.2.2"),
         ("dsh-kill-ai-slop", "0.8.2"),
         ("dsh-message-rewind", "1.4.1"),
@@ -1830,12 +1831,11 @@ def test_builtin_presets_hygiene_and_tgz_ops_hardening(v2_env, monkeypatch):
 
     # 1. 内置 1 位全能默认主助手与 1 位按需「扩展开发助手」严禁出现 /home/dsh 等底层容器路径或已退役能力引用
     assert len(BUILTIN_DIGITAL_EMPLOYEES) == 2
-    valid_mcp_ids = {"platform", "mcp-pdf", "mcp-sqlite", "mcp-fetch"}
+    valid_mcp_ids = {"platform", "browser", "mcp-pdf", "mcp-fetch"}
     valid_skill_ids = {
         "skill-platform-help",
-        "skill-excel-reconcile",
+        "skill-excel-processor",
         "skill-pdf-toolkit",
-        "sgcc-intranet-mail",
         "skill-sgcc-word",
         "skill-chart-report",
         "skill-multimodal-studio",

@@ -81,23 +81,36 @@ from app.model_orchestrator import (
     NO_BEARER_SENTINEL,
     REASONING_EFFORTS,
     ROUTING_STRATEGIES,
+    THINKING_PROTOCOLS,
+    advance_fallback_cascade_step,
     append_query_params,
+    apply_tier_request_overrides,
     build_direct_llm_headers,
     build_public_chat_model_tiers,
     compute_resource_references,
+    detect_gateway_wrapped_auth_error,
+    detect_thinking_output,
     evaluate_system_one_route,
+    extract_sent_thinking_params,
     format_litellm_model,
+    get_node_fingerprint_drift,
+    is_qwen_model_node,
     load_dynamic_tier_defs,
     load_gateway_resilience,
     load_system_one_router_config,
     normalize_auth_mode,
     normalize_model_api_base,
     normalize_protocol,
+    normalize_protocol_profile,
     normalize_reasoning_effort,
+    normalize_thinking_budget,
+    normalize_thinking_protocol,
     parse_env_extra_headers,
+    probe_llm_protocol_profile,
     resolve_exact_llm_target_url,
     save_gateway_resilience,
     save_system_one_router_config,
+    should_use_direct_llm_router,
     strip_litellm_protocol_prefix,
     tier_has_exact_custom_llm_endpoint,
     validate_and_prepare_tier_defs,
@@ -3531,7 +3544,7 @@ _DEFAULT_MODEL_TIERS = [
         "id": "dsh-default",
         "name": "渝电小信 · 思考模式",
         "default": "intranet-chat",
-        "reasoning_effort": "high",
+        "reasoning_effort": "medium",
         "contextWindow": 200000,
     },
 ]
@@ -3721,6 +3734,58 @@ def _node_endpoints(m: dict, *, mask_keys: bool = False) -> list[dict]:
     return [item]
 
 
+def _pool_entry_protocol_fields(nid: str, m: dict) -> dict:
+    """模型节点脱敏投影的公共协议、画像与指纹漂移字段（供管理台、CRUD 响应与网关快照同源复用）。"""
+    fp_drift = get_node_fingerprint_drift(nid)
+    if not fp_drift and isinstance(m.get("fingerprint_drift"), dict) and m.get("fingerprint_drift"):
+        fp_drift = dict(m["fingerprint_drift"])
+    return {
+        "protocol": normalize_protocol(m.get("protocol")),
+        "thinking_protocol": normalize_thinking_protocol(m.get("thinking_protocol")),
+        "auth_mode": normalize_auth_mode(
+            m.get("auth_mode"),
+            has_api_key=bool(m.get("api_key")),
+            has_headers=bool(m.get("headers")),
+            has_query=bool(m.get("query_params")),
+        ),
+        "endpoints": _node_endpoints(m, mask_keys=True),
+        "default_body": dict(m["default_body"]) if isinstance(m.get("default_body"), dict) else {},
+        "protocol_profile": normalize_protocol_profile(m.get("protocol_profile")),
+        "fingerprint_drift": fp_drift,
+    }
+
+
+def _build_model_tiers_snapshot() -> dict:
+    """构造供开放网关与 MCP 共用的逻辑档位与脱敏物理节点快照（含 protocol_profile 与 fingerprint_drift）。"""
+    return {
+        "default_model": _default_chat_model_id(),
+        "fast_mode_ptc_default": parse_fast_mode_ptc_default(
+            ConfigStore(engine).get_all().get("fast_mode_ptc_default")
+        ),
+        "auto_thinking_upgrade": bool(load_system_one_router_config(engine, _tier_defs()).get("enabled")),
+        "system_one_router": load_system_one_router_config(engine, _tier_defs()),
+        "tiers": _tier_defs(),
+        "mapping": _tier_map(),
+        "pool_routes": _tier_routes(),
+        "effective_routes": _effective_tier_routes()[0],
+        "backup": _backup_pool_id(),
+        "pool": [
+            {
+                "id": k,
+                "name": m.get("name", k),
+                "upstream": m.get("upstream", ""),
+                "weight": int(m.get("weight") or 1),
+                "contextWindow": m.get("contextWindow", ""),
+                "thinking_budget": normalize_thinking_budget(m.get("thinking_budget")),
+                "reasoning_effort": str(m.get("reasoning_effort") or "").strip(),
+                "thinking_mode": str(m.get("thinking_mode") or "").strip(),
+                **_pool_entry_protocol_fields(k, m),
+            }
+            for k, m in _pool().items()
+        ],
+    }
+
+
 def _build_exact_node_dict(nid: str, m: dict, *, tier_weight: int | None = None) -> dict:
     eps = [ep for ep in _node_endpoints(m, mask_keys=False) if ep.get("url")]
     hdrs = (
@@ -3752,9 +3817,13 @@ def _build_exact_node_dict(nid: str, m: dict, *, tier_weight: int | None = None)
         "api_key": raw_key,
         "weight": node_w,
         "tier_weight": tier_weight,
+        "contextWindow": m.get("contextWindow", ""),
         "default_body": dict(m["default_body"]) if isinstance(m.get("default_body"), dict) else {},
+        "thinking_protocol": normalize_thinking_protocol(m.get("thinking_protocol")),
+        "thinking_budget": normalize_thinking_budget(m.get("thinking_budget")),
         "reasoning_effort": str(m.get("reasoning_effort") or "").strip(),
         "thinking_mode": str(m.get("thinking_mode") or "").strip(),
+        "protocol_profile": normalize_protocol_profile(m.get("protocol_profile")),
     }
 
 
@@ -4089,6 +4158,7 @@ def ops_model_tiers(request: Request):
         "gateway_resilience": gw_resilience,
         "routing_strategies": list(ROUTING_STRATEGIES),
         "reasoning_efforts": list(REASONING_EFFORTS),
+        "thinking_protocols": list(THINKING_PROTOCOLS),
         "llm_protocols": list(LLM_PROTOCOLS),
         "auth_modes": list(AUTH_MODES),
         "chat_model_tiers": chat_tiers,
@@ -4105,24 +4175,26 @@ def ops_model_tiers(request: Request):
                 "id": k,
                 "name": m.get("name", k),
                 "upstream": m["upstream"],
-                "protocol": normalize_protocol(m.get("protocol")),
-                "auth_mode": normalize_auth_mode(
-                    m.get("auth_mode"),
-                    has_api_key=bool(m.get("api_key")),
-                    has_headers=bool(m.get("headers")),
-                    has_query=bool(m.get("query_params")),
+                "source": (
+                    "env"
+                    if (
+                        k in env_ids
+                        and (
+                            k not in stored_ids
+                            or not any(ep.get("url") for ep in _node_endpoints(m, mask_keys=True))
+                        )
+                    )
+                    else "console"
                 ),
-                "source": "console" if k in stored_ids else ("env" if k in env_ids else "console"),
                 "base_url": m.get("base_url", ""),
                 "endpoint_url": m.get("endpoint_url") or m.get("base_url", ""),
-                "endpoints": _node_endpoints(m, mask_keys=True),
                 "weight": int(m.get("weight") or 1),
                 "has_api_key": bool(m.get("api_key")),
                 "headers": _mask_model_headers(m.get("headers")),
                 "query_params": (dict(m.get("query_params")) if isinstance(m.get("query_params"), dict) else {}),
-                "default_body": (dict(m.get("default_body")) if isinstance(m.get("default_body"), dict) else {}),
                 "referenced_by": llm_refs.get(k, []),
                 "contextWindow": m.get("contextWindow", ""),
+                **_pool_entry_protocol_fields(k, m),
             }
             for k, m in pool_map.items()
         ],
@@ -4412,16 +4484,8 @@ def _mask_pool_entry_for_response(entry: dict) -> dict:
     safe_model = {k: v for k, v in entry.items() if k not in ("api_key", "headers", "api_key_enc")}
     safe_model["has_api_key"] = bool(entry.get("api_key"))
     safe_model["headers"] = _mask_model_headers(entry.get("headers"))
-    safe_model["protocol"] = normalize_protocol(entry.get("protocol"))
-    safe_model["auth_mode"] = normalize_auth_mode(
-        entry.get("auth_mode"),
-        has_api_key=bool(entry.get("api_key")),
-        has_headers=bool(entry.get("headers")),
-        has_query=bool(entry.get("query_params")),
-    )
-    safe_model["endpoints"] = _node_endpoints(entry, mask_keys=True)
     safe_model["query_params"] = dict(entry.get("query_params") or {}) if isinstance(entry.get("query_params"), dict) else {}
-    safe_model["default_body"] = dict(entry.get("default_body") or {}) if isinstance(entry.get("default_body"), dict) else {}
+    safe_model.update(_pool_entry_protocol_fields(str(entry.get("id") or ""), entry))
     return safe_model
 
 
@@ -4526,6 +4590,12 @@ def _validate_and_build_pool_entry(
 
     proto_raw = raw_item.get("protocol") if "protocol" in raw_item else (defs.get("protocol") or (clone_src.get("protocol") if clone_src else "openai"))
     protocol = normalize_protocol(proto_raw)
+    t_proto_raw = (
+        raw_item.get("thinking_protocol")
+        if "thinking_protocol" in raw_item
+        else (defs.get("thinking_protocol") or (clone_src.get("thinking_protocol") if clone_src else "auto"))
+    )
+    thinking_protocol = normalize_thinking_protocol(t_proto_raw)
 
     raw_key_src = raw_item.get("api_key") if "api_key" in raw_item else defs.get("api_key")
     raw_key = str(raw_key_src or "").strip()
@@ -4552,6 +4622,7 @@ def _validate_and_build_pool_entry(
         "name": display_name,
         "upstream": upstream,
         "protocol": protocol,
+        "thinking_protocol": thinking_protocol,
         "auth_mode": auth_mode,
         "weight": weight,
     }
@@ -4570,6 +4641,11 @@ def _validate_and_build_pool_entry(
         entry["query_params"] = query_params
     if default_body:
         entry["default_body"] = default_body
+    # protocol_profile 严格绑定具体模型行为，同地址克隆新增另一模型时绝不继承源模型画像
+    raw_profile = raw_item.get("protocol_profile") if "protocol_profile" in raw_item else defs.get("protocol_profile")
+    norm_profile = normalize_protocol_profile(raw_profile)
+    if norm_profile:
+        entry["protocol_profile"] = norm_profile
     ctx_win = raw_item.get("contextWindow") if "contextWindow" in raw_item else defs.get("contextWindow")
     if ctx_win:
         entry["contextWindow"] = ctx_win
@@ -4717,11 +4793,12 @@ async def ops_update_pool_model(model_id: str, request: Request):
     else:
         endpoints_list = _node_endpoints(prev)
 
-    raw_ep = (
-        str(body.get("endpoint_url") if "endpoint_url" in body else body.get("base_url", prev.get("endpoint_url") or prev.get("base_url") or ""))
-        .strip()
-        .rstrip("/")
+    raw_ep_val = (
+        body.get("endpoint_url")
+        if "endpoint_url" in body
+        else body.get("base_url", prev.get("endpoint_url") or prev.get("base_url") or "")
     )
+    raw_ep = str(raw_ep_val or "").strip().rstrip("/")
     if not raw_ep and endpoints_list:
         raw_ep = endpoints_list[0]["url"]
     if raw_ep:
@@ -4735,6 +4812,9 @@ async def ops_update_pool_model(model_id: str, request: Request):
         endpoints_list = []
 
     protocol = normalize_protocol(body.get("protocol") if "protocol" in body else prev.get("protocol"))
+    thinking_protocol = normalize_thinking_protocol(
+        body.get("thinking_protocol") if "thinking_protocol" in body else prev.get("thinking_protocol")
+    )
     merged_hdrs = (
         _merge_model_headers(body.get("headers"), prev.get("headers"))
         if "headers" in body
@@ -4778,6 +4858,7 @@ async def ops_update_pool_model(model_id: str, request: Request):
         "name": str(body.get("name") or prev.get("name") or model_id)[:80],
         "upstream": upstream,
         "protocol": protocol,
+        "thinking_protocol": thinking_protocol,
         "auth_mode": auth_mode,
         "weight": weight,
     }
@@ -4794,6 +4875,10 @@ async def ops_update_pool_model(model_id: str, request: Request):
         updated["query_params"] = query_params
     if default_body:
         updated["default_body"] = default_body
+    raw_profile_upd = body.get("protocol_profile") if "protocol_profile" in body else prev.get("protocol_profile")
+    norm_profile_upd = normalize_protocol_profile(raw_profile_upd)
+    if norm_profile_upd:
+        updated["protocol_profile"] = norm_profile_upd
     if body.get("contextWindow", prev.get("contextWindow")):
         updated["contextWindow"] = body.get("contextWindow", prev.get("contextWindow"))
     if body.get("maxOutput", prev.get("maxOutput")):
@@ -4821,7 +4906,15 @@ async def ops_update_pool_model(model_id: str, request: Request):
         name,
         "model_pool_update",
         model_id,
-        {"upstream": upstream, "protocol": protocol, "auth_mode": auth_mode, "weight": weight, "header_keys": sorted(merged_hdrs.keys())},
+        {
+            "upstream": upstream,
+            "protocol": protocol,
+            "thinking_protocol": thinking_protocol,
+            "has_protocol_profile": bool(updated.get("protocol_profile")),
+            "auth_mode": auth_mode,
+            "weight": weight,
+            "header_keys": sorted(merged_hdrs.keys()),
+        },
     )
     return {"ok": True, "model": _mask_pool_entry_for_response(updated)}
 
@@ -4919,15 +5012,25 @@ async def _probe_llm_instance_once(
     probe_messages: list[dict],
     max_toks: int,
     effort_to_send: str = "",
+    thinking_protocol: str = "auto",
+    thinking_budget: int = 0,
+    protocol_profile: dict | None = None,
     default_body: dict | None = None,
     secret_vals: list[str] | None = None,
+    allow_internal_gateway: bool = False,
 ) -> dict:
-    """向单个大模型完整实例地址直发真实推理探活/调试请求（零 /models 依赖，不拼接已有完整路径）。"""
-    valid_ep, ep_err = _validate_upstream_model_base_url(inst_url)
-    if ep_err or not valid_ep:
-        return {"url": inst_url, "ok": False, "ms": 0, "error": ep_err or "接口地址不合法"}
+    """向单个大模型完整实例地址直发真实推理探活/调试请求（零 /models 依赖，不拼接已有完整路径，支持协议级思考控制与逐字段降级）。"""
+    if allow_internal_gateway:
+        valid_ep = str(inst_url or "").strip().rstrip("/")
+        if not valid_ep:
+            return {"url": inst_url, "ok": False, "ms": 0, "error": "内部模型网关地址未配置"}
+    else:
+        valid_ep, ep_err = _validate_upstream_model_base_url(inst_url)
+        if ep_err or not valid_ep:
+            return {"url": inst_url, "ok": False, "ms": 0, "error": ep_err or "接口地址不合法"}
 
     proto = normalize_protocol(protocol)
+    t_proto = normalize_thinking_protocol(thinking_protocol)
     raw_target = resolve_exact_llm_target_url(valid_ep, proto)
     target_url = append_query_params(raw_target, q_params)
     norm_base = append_query_params(_normalize_model_api_base(raw_target), q_params)
@@ -4946,24 +5049,53 @@ async def _probe_llm_instance_once(
         if sk:
             secrets.append(sk)
 
-    base_payload: dict = {
-        **(default_body if isinstance(default_body, dict) else {}),
-        "model": strip_litellm_protocol_prefix(upstream),
-        "max_tokens": max_toks,
-        "messages": probe_messages,
+    pseudo_node = {
+        "upstream": upstream,
+        "protocol": proto,
+        "thinking_protocol": t_proto,
+        "protocol_profile": normalize_protocol_profile(protocol_profile),
+        "default_body": default_body if isinstance(default_body, dict) else {},
     }
+    pseudo_tier = {
+        "id": "probe",
+        "reasoning_effort": effort_to_send,
+        "thinking_budget": normalize_thinking_budget(thinking_budget),
+    }
+    cur_body, cur_inj = apply_tier_request_overrides(
+        {
+            "model": strip_litellm_protocol_prefix(upstream),
+            "max_tokens": max_toks,
+            "messages": probe_messages,
+        },
+        pseudo_tier,
+        pseudo_node,
+    )
+    is_qwen = is_qwen_model_node(pseudo_node)
+    tried_fields: set[str] = set(cur_inj)
+    dropped_accum: set[str] = set()
     t0 = time.time()
     try:
-        if effort_to_send and proto != "anthropic":
-            r = await client.post(
-                target_url,
-                headers=req_headers,
-                json={**base_payload, "reasoning_effort": effort_to_send},
+        r = await client.post(target_url, headers=req_headers, json=cur_body)
+        cascade_steps = 0
+        while r.status_code in (400, 422) and cur_inj and cascade_steps < 4:
+            err_txt = str(getattr(r, "text", "") or "")
+            step_out = advance_fallback_cascade_step(
+                cascade_steps=cascade_steps,
+                cur_body=cur_body,
+                cur_inj=cur_inj,
+                err_txt=err_txt,
+                tried_fields=tried_fields,
+                dropped_accum=dropped_accum,
+                is_qwen_family=is_qwen,
+                thinking_protocol=t_proto,
+                effort=effort_to_send,
+                write_cache=False,
             )
-            if r.status_code in (400, 422):
-                r = await client.post(target_url, headers=req_headers, json=base_payload)
-        else:
-            r = await client.post(target_url, headers=req_headers, json=base_payload)
+            if step_out is None:
+                break
+            cur_body, cur_inj, _ = step_out
+            cascade_steps += 1
+            r = await client.post(target_url, headers=req_headers, json=cur_body)
     except httpx.HTTPError as exc:
         return {
             "url": valid_ep,
@@ -4975,6 +5107,19 @@ async def _probe_llm_instance_once(
         }
 
     ms = int((time.time() - t0) * 1000)
+    sent_params = extract_sent_thinking_params(cur_body)
+    wrapped_auth = detect_gateway_wrapped_auth_error(r.status_code, getattr(r, "content", b"") or r.text)
+    if wrapped_auth:
+        return {
+            "url": valid_ep,
+            "target_url": target_url,
+            "resolved_base_url": norm_base,
+            "ok": False,
+            "status_code": 401,
+            "ms": ms,
+            "sent_thinking_params": sent_params,
+            "error": f"HTTP 401 (上游 500 包装鉴权失败): {_redact_model_probe_text(wrapped_auth, secrets)}",
+        }
     if r.status_code != 200:
         return {
             "url": valid_ep,
@@ -4983,6 +5128,7 @@ async def _probe_llm_instance_once(
             "ok": False,
             "status_code": r.status_code,
             "ms": ms,
+            "sent_thinking_params": sent_params,
             "error": f"HTTP {r.status_code}: {_redact_model_probe_text(r.text, secrets)}",
         }
     reply_text, reasoning_text, usage, model_used = ("", "", None, "")
@@ -4992,6 +5138,7 @@ async def _probe_llm_instance_once(
             reply_text, reasoning_text, usage, model_used = _parse_llm_reply_payload(r_json)
     except ValueError:
         pass
+    thinking_detected, reasoning_chars = detect_thinking_output(reply_text, reasoning_text, usage=usage)
     return {
         "url": valid_ep,
         "target_url": target_url,
@@ -5001,6 +5148,9 @@ async def _probe_llm_instance_once(
         "ms": ms,
         "reply": reply_text,
         "reasoning_content": reasoning_text,
+        "thinking_detected": thinking_detected,
+        "reasoning_chars": reasoning_chars,
+        "sent_thinking_params": sent_params,
         "usage": usage,
         "model": model_used,
     }
@@ -5068,35 +5218,66 @@ async def ops_model_test(tier_id: str, request: Request):
         )
     out["reasoning_effort"] = tier_effort
 
+    sent_thinking_params: dict = {}
+
     async def _post_chat_with_reasoning_fallback(
         client: httpx.AsyncClient,
         target_url: str,
         req_headers: dict[str, str],
         model_name: str,
+        *,
+        override_tdef: dict | None = None,
+        override_node: dict | None = None,
     ) -> httpx.Response:
-        base_payload: dict = {
-            "model": model_name,
-            "max_tokens": max_toks,
-            "messages": probe_messages,
-        }
-        effort_to_send = tier_effort if is_playground else (tier_effort or "minimal")
-        if effort_to_send:
-            probe_ext: dict = {**base_payload, "reasoning_effort": effort_to_send}
-            if effort_to_send == "none":
-                probe_ext["chat_template_kwargs"] = {"enable_thinking": False}
-            resp = await client.post(
-                target_url,
-                headers=req_headers,
-                json=probe_ext,
+        nonlocal sent_thinking_params
+        eff_node = override_node if isinstance(override_node, dict) else (m if isinstance(m, dict) else None)
+        base_tdef = override_tdef if isinstance(override_tdef, dict) else (tier_def or {"id": tier_id})
+        if override_tdef is not None:
+            effort_to_send = normalize_reasoning_effort(
+                override_tdef.get("reasoning_effort"),
+                tier_id=str(override_tdef.get("id") or model_name),
+                legacy_thinking_mode=override_tdef.get("thinking_mode"),
             )
-            if resp.status_code in (400, 422):
-                resp = await client.post(
-                    target_url,
-                    headers=req_headers,
-                    json=base_payload,
-                )
-            return resp
-        return await client.post(target_url, headers=req_headers, json=base_payload)
+            eff_tdef = {**base_tdef, "reasoning_effort": effort_to_send}
+        else:
+            effort_to_send = tier_effort if is_playground else (tier_effort or "minimal")
+            eff_tdef = {**base_tdef, "reasoning_effort": effort_to_send}
+        cur_body, cur_inj = apply_tier_request_overrides(
+            {
+                "model": model_name,
+                "max_tokens": max_toks,
+                "messages": probe_messages,
+            },
+            eff_tdef,
+            eff_node,
+        )
+        is_qwen = is_qwen_model_node(eff_node)
+        t_proto = normalize_thinking_protocol((eff_node or {}).get("thinking_protocol") if isinstance(eff_node, dict) else "auto")
+        tried_fields: set[str] = set(cur_inj)
+        dropped_accum: set[str] = set()
+        resp = await client.post(target_url, headers=req_headers, json=cur_body)
+        cascade_steps = 0
+        while resp.status_code in (400, 422) and cur_inj and cascade_steps < 4:
+            err_txt = str(getattr(resp, "text", "") or "")
+            step_out = advance_fallback_cascade_step(
+                cascade_steps=cascade_steps,
+                cur_body=cur_body,
+                cur_inj=cur_inj,
+                err_txt=err_txt,
+                tried_fields=tried_fields,
+                dropped_accum=dropped_accum,
+                is_qwen_family=is_qwen,
+                thinking_protocol=t_proto,
+                effort=effort_to_send,
+                write_cache=False,
+            )
+            if step_out is None:
+                break
+            cur_body, cur_inj, _ = step_out
+            cascade_steps += 1
+            resp = await client.post(target_url, headers=req_headers, json=cur_body)
+        sent_thinking_params = extract_sent_thinking_params(cur_body)
+        return resp
 
     secret_vals: list[str] = [_LITELLM_KEY]
     started = time.time()
@@ -5142,6 +5323,13 @@ async def ops_model_test(tier_id: str, request: Request):
                     probe_messages=probe_messages,
                     max_toks=max_toks,
                     effort_to_send=effort_to_send,
+                    thinking_protocol=normalize_thinking_protocol(m.get("thinking_protocol")),
+                    thinking_budget=normalize_thinking_budget((tier_def or {}).get("thinking_budget")),
+                    protocol_profile=normalize_protocol_profile(
+                        req_body.get("protocol_profile")
+                        if "protocol_profile" in req_body
+                        else m.get("protocol_profile")
+                    ),
                     default_body=default_body,
                     secret_vals=secret_vals,
                 )
@@ -5151,6 +5339,8 @@ async def ops_model_test(tier_id: str, request: Request):
                     out["resolved_base_url"] = res.get("resolved_base_url")
                     reply_text = str(res.get("reply") or "")
                     reasoning_text = str(res.get("reasoning_content") or "")
+                    thinking_detected = bool(res.get("thinking_detected"))
+                    reasoning_chars = int(res.get("reasoning_chars") or 0)
                     if res.get("model"):
                         out["model"] = str(res["model"])
                     if isinstance(res.get("usage"), dict):
@@ -5161,6 +5351,9 @@ async def ops_model_test(tier_id: str, request: Request):
                         snippet=str(reply_text or reasoning_text)[:120],
                         reply=reply_text,
                         reasoning_content=reasoning_text,
+                        thinking_detected=thinking_detected,
+                        reasoning_chars=reasoning_chars,
+                        sent_thinking_params=res.get("sent_thinking_params") or {},
                     )
                     if is_playground:
                         break
@@ -5183,6 +5376,7 @@ async def ops_model_test(tier_id: str, request: Request):
                         if isinstance(rec.get("endpoints"), list) and rec["endpoints"]:
                             rec["endpoints"][0]["url"] = healed
                         ConfigStore(engine).set(_name or "admin", "model_pool", json.dumps(raw_records, ensure_ascii=False))
+                        _EXACT_LLM_ROUTER.reset()
                         break
             out["ms"] = int((time.time() - started) * 1000)
             return out
@@ -5206,7 +5400,7 @@ async def ops_model_test(tier_id: str, request: Request):
             return out
     else:
         bound_nodes = _resolve_exact_tier_nodes(tier_id, allow_disabled=True)
-        if tier_has_exact_custom_llm_endpoint(bound_nodes):
+        if should_use_direct_llm_router(bound_nodes, tier_def):
             resilience_cfg = load_gateway_resilience(engine)
             fallback_tier_id = str((tier_def or {}).get("fallbackTier") or "").strip()
             if fallback_tier_id == tier_id:
@@ -5231,11 +5425,14 @@ async def ops_model_test(tier_id: str, request: Request):
                 bound_nodes=bound_nodes,
                 resilience_cfg=resilience_cfg,
                 has_fallback_tier=bool(fallback_tier_id),
+                skip_cache_write=is_playground,
             )
             r = dispatch_res.get("response")
             matched_cand = dispatch_res.get("candidate")
+            if isinstance(dispatch_res.get("sent_thinking_params"), dict):
+                sent_thinking_params = dict(dispatch_res["sent_thinking_params"])
             if dispatch_res.get("failed_retryable") and fallback_tier_id:
-                if tier_has_exact_custom_llm_endpoint(fb_nodes):
+                if should_use_direct_llm_router(fb_nodes, fb_tier_def):
                     fb_res = await dispatch_exact_tier_sync(
                         tier_id=fallback_tier_id,
                         base_req={**probe_base_req, "model": fallback_tier_id},
@@ -5248,6 +5445,8 @@ async def ops_model_test(tier_id: str, request: Request):
                     if fb_r is not None and (r is None or fb_r.status_code < 500):
                         r = fb_r
                         matched_cand = fb_res.get("candidate")
+                        if isinstance(fb_res.get("sent_thinking_params"), dict):
+                            sent_thinking_params = dict(fb_res["sent_thinking_params"])
                         out["fallback_tier"] = fallback_tier_id
                     elif fb_res.get("error") and r is None:
                         dispatch_res = fb_res
@@ -5256,7 +5455,12 @@ async def ops_model_test(tier_id: str, request: Request):
                     try:
                         async with httpx.AsyncClient(timeout=max(30.0, min(gw_timeout, 120.0))) as client:
                             fb_r = await _post_chat_with_reasoning_fallback(
-                                client, f"{_LITELLM}/chat/completions", litellm_hdrs, fallback_tier_id
+                                client,
+                                f"{_LITELLM}/chat/completions",
+                                litellm_hdrs,
+                                fallback_tier_id,
+                                override_tdef=fb_tier_def,
+                                override_node=(fb_nodes[0] if fb_nodes else None),
                             )
                         if r is None or fb_r.status_code < 500:
                             r = fb_r
@@ -5301,12 +5505,20 @@ async def ops_model_test(tier_id: str, request: Request):
     if not isinstance(raw_resp_text, str):
         raw_bytes = getattr(r, "content", b"")
         raw_resp_text = raw_bytes.decode("utf-8", errors="replace") if isinstance(raw_bytes, (bytes, bytearray)) else str(raw_bytes or "")
+    wrapped_auth_err = detect_gateway_wrapped_auth_error(r.status_code, raw_resp_text)
+    if wrapped_auth_err:
+        out.update(
+            ok=False,
+            error=f"HTTP 401 (上游 500 包装鉴权失败): {_redact_model_probe_text(wrapped_auth_err, secret_vals)}",
+        )
+        return out
     if r.status_code != 200:
         out.update(
             ok=False,
             error=f"HTTP {r.status_code}: {_redact_model_probe_text(raw_resp_text, secret_vals)}",
         )
         return out
+    usage = None
     try:
         j_fn = getattr(r, "json", None)
         r_json = j_fn() if callable(j_fn) else json.loads(raw_resp_text)
@@ -5320,12 +5532,117 @@ async def ops_model_test(tier_id: str, request: Request):
         reply_text = ""
         reasoning_text = ""
         snippet = ""
-    out.update(ok=True, snippet=snippet, reply=reply_text, reasoning_content=reasoning_text)
+    thinking_detected, reasoning_chars = detect_thinking_output(reply_text, reasoning_text, usage=usage)
+    out.update(
+        ok=True,
+        snippet=snippet,
+        reply=reply_text,
+        reasoning_content=reasoning_text,
+        thinking_detected=thinking_detected,
+        reasoning_chars=reasoning_chars,
+        sent_thinking_params=sent_thinking_params,
+    )
     return out
 
 
+def _resolve_draft_probe_params(body: dict) -> tuple[dict | None, JSONResponse | None]:
+    """解析模型连接拨测与协议自动探测的共同入参（支持已落库 model_id、env 网关种子节点或未落库草稿节点）。"""
+    explicit_model_id = str(body.get("model_id") or "").strip()
+    lookup_id = explicit_model_id or str(body.get("clone_from_id") or "").strip()
+    pool_map = _pool()
+    existing_node = pool_map.get(lookup_id) or {}
+    upstream = str(body.get("upstream") or body.get("model") or existing_node.get("upstream") or "").strip()
+    if not upstream:
+        return None, JSONResponse({"error": "要填真实上游模型名"}, 400)
+
+    raw_eps = body.get("endpoints")
+    prev_eps = (
+        [ep for ep in _node_endpoints(existing_node) if str(ep.get("url") or "").strip()]
+        if existing_node
+        else []
+    )
+    ep_list: list[dict] = []
+    if isinstance(raw_eps, list) and raw_eps:
+        ep_list, ep_err = _normalize_endpoints_input(raw_eps, 1, prev_eps=prev_eps)
+        if ep_err is not None:
+            return None, ep_err
+    via_litellm = False
+    litellm_model = ""
+    if not ep_list:
+        raw_url = str(
+            body.get("endpoint_url")
+            or body.get("base_url")
+            or existing_node.get("endpoint_url")
+            or existing_node.get("base_url")
+            or ""
+        ).strip()
+        if raw_url:
+            ep_list = [{"url": raw_url, "weight": 1}]
+        elif prev_eps:
+            ep_list = prev_eps
+        elif explicit_model_id and explicit_model_id in pool_map:
+            via_litellm = True
+            litellm_model = explicit_model_id
+        else:
+            return None, JSONResponse({"error": "至少需要填写 1 个实例接口地址"}, 400)
+
+    q_params = _normalize_kv_dict(body.get("query_params") if "query_params" in body else existing_node.get("query_params"))
+    api_key = str(body.get("api_key") or "").strip()
+    if api_key in ("******", "") and lookup_id and existing_node.get("api_key"):
+        if api_key == "******" or body.get("clone_from_id") or ("api_key" not in body):
+            api_key = str(existing_node.get("api_key") or "").strip()
+    env_extra = parse_env_extra_headers()
+    merged_custom_hdrs = (
+        _merge_model_headers(body.get("headers"), existing_node.get("headers"))
+        if "headers" in body
+        else (dict(existing_node.get("headers") or {}) if isinstance(existing_node.get("headers"), dict) else {})
+    )
+    custom_hdrs = {**env_extra, **merged_custom_hdrs}
+    secret_vals = [str(v) for v in custom_hdrs.values()] + [str(v) for v in q_params.values()]
+    if api_key:
+        secret_vals.append(api_key)
+    auth_mode = normalize_auth_mode(
+        body.get("auth_mode") if "auth_mode" in body else existing_node.get("auth_mode"),
+        has_api_key=bool(api_key),
+        has_headers=bool(custom_hdrs),
+        has_query=bool(q_params),
+    )
+    proto = normalize_protocol(body.get("protocol") if "protocol" in body else existing_node.get("protocol"))
+    thinking_proto = normalize_thinking_protocol(
+        body.get("thinking_protocol") if "thinking_protocol" in body else existing_node.get("thinking_protocol")
+    )
+    protocol_profile = normalize_protocol_profile(
+        body.get("protocol_profile")
+        if "protocol_profile" in body
+        else (existing_node.get("protocol_profile") if explicit_model_id else None)
+    )
+    try:
+        default_body = _normalize_default_body_dict(
+            body.get("default_body") if "default_body" in body else existing_node.get("default_body")
+        )
+    except ValueError:
+        default_body = {}
+    return {
+        "lookup_id": lookup_id,
+        "existing_node": existing_node,
+        "upstream": upstream,
+        "ep_list": ep_list,
+        "via_litellm": via_litellm,
+        "litellm_model": litellm_model,
+        "q_params": q_params,
+        "api_key": api_key,
+        "custom_hdrs": custom_hdrs,
+        "secret_vals": secret_vals,
+        "auth_mode": auth_mode,
+        "proto": proto,
+        "thinking_proto": thinking_proto,
+        "protocol_profile": protocol_profile,
+        "default_body": default_body,
+    }, None
+
+
 async def ops_probe_draft_pool_model(request: Request):
-    """未落库草稿节点连接拨测：直接向每个完整实例地址发 max_tokens=1 真实请求探活（零 /models 依赖、支持每实例独立密钥）。"""
+    """未落库草稿节点连接拨测：直接向每个完整实例地址发 max_tokens=1 真实请求探活（支持 env 种子节点透明经由内嵌模型网关探测）。"""
     _name, err = await asyncio.to_thread(_require_admin, request)
     if err:
         return err
@@ -5336,73 +5653,93 @@ async def ops_probe_draft_pool_model(request: Request):
     if not isinstance(body, dict):
         return JSONResponse({"error": "bad json"}, 400)
 
-    upstream = str(body.get("upstream") or body.get("model") or "").strip()
-    if not upstream:
-        return JSONResponse({"error": "要填真实上游模型名"}, 400)
-
-    lookup_id = str(body.get("model_id") or body.get("clone_from_id") or "").strip()
-    existing_node = _pool().get(lookup_id) or {}
-    raw_eps = body.get("endpoints")
-    prev_eps = _node_endpoints(existing_node) if existing_node else None
-    ep_list: list[dict] = []
-    if isinstance(raw_eps, list) and raw_eps:
-        ep_list, ep_err = _normalize_endpoints_input(raw_eps, 1, prev_eps=prev_eps)
-        if ep_err is not None:
-            return ep_err
-    if not ep_list:
-        raw_url = str(body.get("endpoint_url") or body.get("base_url") or existing_node.get("endpoint_url") or existing_node.get("base_url") or "").strip()
-        if not raw_url:
-            return JSONResponse({"error": "至少需要填写 1 个实例接口地址"}, 400)
-        ep_list = [{"url": raw_url, "weight": 1}]
-
-    q_params = _normalize_kv_dict(body.get("query_params") if "query_params" in body else existing_node.get("query_params"))
-    api_key = str(body.get("api_key") or "").strip()
-    if api_key in ("******", "") and lookup_id and existing_node.get("api_key"):
-        if api_key == "******" or body.get("clone_from_id"):
-            api_key = str(existing_node.get("api_key") or "").strip()
-    custom_hdrs = _merge_model_headers(body.get("headers"), existing_node.get("headers"))
-    secret_vals = [str(v) for v in custom_hdrs.values()]
-    if api_key:
-        secret_vals.append(api_key)
-    auth_mode = normalize_auth_mode(
-        body.get("auth_mode") if "auth_mode" in body else existing_node.get("auth_mode"),
-        has_api_key=bool(api_key),
-        has_headers=bool(custom_hdrs),
-        has_query=bool(q_params),
-    )
-    proto = normalize_protocol(body.get("protocol") if "protocol" in body else existing_node.get("protocol"))
-    try:
-        default_body = _normalize_default_body_dict(body.get("default_body") if "default_body" in body else existing_node.get("default_body"))
-    except ValueError:
-        default_body = {}
+    params, p_err = _resolve_draft_probe_params(body)
+    if p_err is not None or params is None:
+        return p_err
 
     started = time.time()
     inst_results: list[dict] = []
     async with httpx.AsyncClient(timeout=20.0, follow_redirects=False) as client:
-        for ep in ep_list:
+        if params["via_litellm"]:
+            gw_url = f"{_LITELLM}/chat/completions"
+            gw_secrets = [*params["secret_vals"], _LITELLM_KEY] if _LITELLM_KEY else list(params["secret_vals"])
             res = await _probe_llm_instance_once(
                 client,
-                inst_url=ep["url"],
-                protocol=proto,
-                upstream=upstream,
-                base_headers=custom_hdrs,
-                default_key=api_key,
-                inst_key=str(ep.get("api_key") or ""),
-                auth_mode=auth_mode,
-                q_params=q_params,
+                inst_url=gw_url,
+                protocol="openai",
+                upstream=params["litellm_model"],
+                base_headers={},
+                default_key=_LITELLM_KEY,
+                inst_key="",
+                auth_mode="bearer" if _LITELLM_KEY else "none",
+                q_params={},
                 probe_messages=[{"role": "user", "content": "hi"}],
                 max_toks=1,
-                default_body=default_body,
-                secret_vals=secret_vals,
+                thinking_protocol=params["thinking_proto"],
+                protocol_profile=params["protocol_profile"],
+                default_body=params["default_body"],
+                secret_vals=gw_secrets,
+                allow_internal_gateway=True,
             )
+            if (
+                not res.get("ok")
+                and res.get("status_code") in (400, 404)
+                and params["upstream"]
+                and params["upstream"] != params["litellm_model"]
+            ):
+                res = await _probe_llm_instance_once(
+                    client,
+                    inst_url=gw_url,
+                    protocol="openai",
+                    upstream=params["upstream"],
+                    base_headers={},
+                    default_key=_LITELLM_KEY,
+                    inst_key="",
+                    auth_mode="bearer" if _LITELLM_KEY else "none",
+                    q_params={},
+                    probe_messages=[{"role": "user", "content": "hi"}],
+                    max_toks=1,
+                    thinking_protocol=params["thinking_proto"],
+                    protocol_profile=params["protocol_profile"],
+                    default_body=params["default_body"],
+                    secret_vals=gw_secrets,
+                    allow_internal_gateway=True,
+                )
             inst_results.append({
-                "url": res.get("url") or ep["url"],
-                "target_url": res.get("target_url") or ep["url"],
+                "url": gw_url,
+                "target_url": res.get("target_url") or gw_url,
                 "ok": bool(res.get("ok")),
                 "ms": int(res.get("ms") or 0),
                 **({"status_code": res["status_code"]} if res.get("status_code") is not None else {}),
                 **({"error": res["error"]} if res.get("error") else {}),
             })
+        else:
+            for ep in params["ep_list"]:
+                res = await _probe_llm_instance_once(
+                    client,
+                    inst_url=ep["url"],
+                    protocol=params["proto"],
+                    upstream=params["upstream"],
+                    base_headers=params["custom_hdrs"],
+                    default_key=params["api_key"],
+                    inst_key=str(ep.get("api_key") or ""),
+                    auth_mode=params["auth_mode"],
+                    q_params=params["q_params"],
+                    probe_messages=[{"role": "user", "content": "hi"}],
+                    max_toks=1,
+                    thinking_protocol=params["thinking_proto"],
+                    protocol_profile=params["protocol_profile"],
+                    default_body=params["default_body"],
+                    secret_vals=params["secret_vals"],
+                )
+                inst_results.append({
+                    "url": res.get("url") or ep["url"],
+                    "target_url": res.get("target_url") or ep["url"],
+                    "ok": bool(res.get("ok")),
+                    "ms": int(res.get("ms") or 0),
+                    **({"status_code": res["status_code"]} if res.get("status_code") is not None else {}),
+                    **({"error": res["error"]} if res.get("error") else {}),
+                })
 
     total_ms = int((time.time() - started) * 1000)
     ok_all = bool(inst_results) and all(x["ok"] for x in inst_results)
@@ -5414,10 +5751,121 @@ async def ops_probe_draft_pool_model(request: Request):
         "healthy_count": sum(1 for x in inst_results if x["ok"]),
         "total_count": len(inst_results),
         "hit_url": (first_ok or inst_results[0]).get("target_url", ""),
-        "resolved_base_url": _normalize_model_api_base(ep_list[0]["url"]),
-        "upstream": upstream,
+        "resolved_base_url": "" if params["via_litellm"] else _normalize_model_api_base(params["ep_list"][0]["url"]),
+        "via_gateway": params["via_litellm"],
+        "upstream": params["upstream"],
         "instances": inst_results,
         **({"error": first_fail["error"]} if (not ok_all and first_fail and first_fail.get("error")) else {}),
+    }
+
+
+async def ops_probe_pool_model_protocol(request: Request):
+    """主动行为实证探测模型节点的请求/响应协议画像（自动识别静默吞参、关思考真实写法、reasoning_effort 合法枚举、流式用量与思考字段；env 种子节点透明经由内嵌网关探测）。"""
+    actor, err = await asyncio.to_thread(_require_admin, request)
+    if err:
+        return err
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "bad json"}, 400)
+    if not isinstance(body, dict):
+        return JSONResponse({"error": "bad json"}, 400)
+
+    params, p_err = _resolve_draft_probe_params(body)
+    if p_err is not None or params is None:
+        return p_err
+
+    if params["via_litellm"]:
+        target_url = f"{_LITELLM}/chat/completions"
+        req_headers = {"Authorization": f"Bearer {_LITELLM_KEY}"} if _LITELLM_KEY else {}
+        secrets = [*params["secret_vals"], _LITELLM_KEY] if _LITELLM_KEY else list(params["secret_vals"])
+        probe_proto = "openai"
+        probe_model = params["litellm_model"]
+    else:
+        ep0 = params["ep_list"][0]
+        valid_ep, ep_err = _validate_upstream_model_base_url(ep0["url"])
+        if ep_err or not valid_ep:
+            return JSONResponse({"error": ep_err or "接口地址不合法"}, 400)
+
+        raw_target = resolve_exact_llm_target_url(valid_ep, params["proto"])
+        target_url = append_query_params(raw_target, params["q_params"])
+        req_headers = build_direct_llm_headers(
+            protocol=params["proto"],
+            auth_mode=params["auth_mode"],
+            node_headers=params["custom_hdrs"],
+            default_api_key=params["api_key"],
+            endpoint_api_key=str(ep0.get("api_key") or ""),
+            include_content_type=False,
+        )
+        secrets = list(params["secret_vals"])
+        if ep0.get("api_key"):
+            secrets.append(str(ep0["api_key"]).strip())
+        probe_proto = params["proto"]
+        probe_model = params["upstream"]
+
+    async with httpx.AsyncClient(timeout=45.0, follow_redirects=False) as client:
+        res = await probe_llm_protocol_profile(
+            client,
+            target_url=target_url,
+            req_headers=req_headers,
+            upstream=probe_model,
+            protocol=probe_proto,
+            default_body=params["default_body"],
+            secret_vals=secrets,
+        )
+        if (
+            params["via_litellm"]
+            and not res.get("ok")
+            and params["upstream"]
+            and params["upstream"] != probe_model
+            and isinstance(res.get("traces"), list)
+            and res["traces"]
+            and res["traces"][0].get("status") in (400, 404)
+        ):
+            res = await probe_llm_protocol_profile(
+                client,
+                target_url=target_url,
+                req_headers=req_headers,
+                upstream=params["upstream"],
+                protocol=probe_proto,
+                default_body=params["default_body"],
+                secret_vals=secrets,
+            )
+
+    saved = False
+    model_id = str(body.get("model_id") or "").strip()
+    if res.get("ok") and body.get("save") and model_id and model_id in _pool():
+        from app.foundation import ConfigStore
+
+        raw_records = _pool_raw_records()
+        idx = next((i for i, x in enumerate(raw_records) if x.get("id") == model_id and not x.get("_deleted")), -1)
+        if idx >= 0:
+            raw_records[idx]["protocol_profile"] = res["protocol_profile"]
+        else:
+            seed_entry = dict(_env_seed_models().get(model_id) or {})
+            if seed_entry:
+                seed_entry["protocol_profile"] = res["protocol_profile"]
+                raw_records = [x for x in raw_records if x.get("id") != model_id]
+                raw_records.append(seed_entry)
+        ConfigStore(engine).set(actor, "model_pool", json.dumps(raw_records, ensure_ascii=False))
+        _EXACT_LLM_ROUTER.reset()
+        saved = True
+        audit_store.record(
+            actor,
+            "model_pool_probe_protocol",
+            model_id,
+            {
+                "upstream": params["upstream"],
+                "probe_summary": str((res.get("protocol_profile") or {}).get("probe_summary") or ""),
+            },
+        )
+
+    return {
+        **res,
+        "target_url": target_url,
+        "upstream": params["upstream"],
+        "via_gateway": params["via_litellm"],
+        "saved": saved,
     }
 
 
@@ -6071,9 +6519,9 @@ def ops_overview(request: Request):
         library_docs_total = 0
 
     top_presets = []
-    catalog_titles: dict[str, str] = {"standard": "通用助手"}
+    catalog_titles: dict[str, str] = {"standard": "办公助手"}
     try:
-        preset_canon: dict[str, tuple[str, str]] = {"standard": ("standard", "通用助手")}
+        preset_canon: dict[str, tuple[str, str]] = {"standard": ("standard", "办公助手")}
         for crow in catalog_store.list_all():
             item_key = str(crow["item"])
             title_val = str(crow["title"] or item_key)
@@ -7853,40 +8301,7 @@ for prefix in ("", SERVICE_PATH):
         primary_model_fn=lambda: _tier_map().get("dsh-default", ""),
         resolve_exact_tier_nodes_fn=_resolve_exact_tier_nodes,
         resolve_exact_model_node_fn=_resolve_exact_model_node,
-        model_tiers_snapshot_fn=lambda: {
-            "default_model": _default_chat_model_id(),
-            "fast_mode_ptc_default": parse_fast_mode_ptc_default(
-                ConfigStore(engine).get_all().get("fast_mode_ptc_default")
-            ),
-            "auto_thinking_upgrade": bool(load_system_one_router_config(engine, _tier_defs()).get("enabled")),
-            "system_one_router": load_system_one_router_config(engine, _tier_defs()),
-            "tiers": _tier_defs(),
-            "mapping": _tier_map(),
-            "pool_routes": _tier_routes(),
-            "effective_routes": _effective_tier_routes()[0],
-            "backup": _backup_pool_id(),
-            "pool": [
-                {
-                    "id": k,
-                    "name": m.get("name", k),
-                    "upstream": m.get("upstream", ""),
-                    "protocol": normalize_protocol(m.get("protocol")),
-                    "auth_mode": normalize_auth_mode(
-                        m.get("auth_mode"),
-                        has_api_key=bool(m.get("api_key")),
-                        has_headers=bool(m.get("headers")),
-                        has_query=bool(m.get("query_params")),
-                    ),
-                    "endpoints": _node_endpoints(m, mask_keys=True),
-                    "weight": int(m.get("weight") or 1),
-                    "contextWindow": m.get("contextWindow", ""),
-                    "default_body": dict(m["default_body"]) if isinstance(m.get("default_body"), dict) else {},
-                    "reasoning_effort": str(m.get("reasoning_effort") or "").strip(),
-                    "thinking_mode": str(m.get("thinking_mode") or "").strip(),
-                }
-                for k, m in _pool().items()
-            ],
-        },
+        model_tiers_snapshot_fn=_build_model_tiers_snapshot,
         automation_trigger_fn=_execute_automation_trigger,
     )
     app.add_api_route(prefix + "/", root_page, methods=["GET"])
@@ -8101,6 +8516,10 @@ for prefix in ("", SERVICE_PATH):
     )
     app.add_api_route(
         prefix + "/api/admin/model-pool/probe", ops_probe_draft_pool_model,
+        methods=["POST"],
+    )
+    app.add_api_route(
+        prefix + "/api/admin/model-pool/probe-protocol", ops_probe_pool_model_protocol,
         methods=["POST"],
     )
     app.add_api_route(

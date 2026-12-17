@@ -1450,21 +1450,6 @@ const MARKET_CSS = `
   color: var(--q-text-3);
 }
 
-/* 场景胶囊切换后的非侵入式占位提示（不篡改 React 持有的 [data-composer-placeholder] 文本节点） */
-[data-composer-placeholder][data-scene-placeholder] {
-  color: transparent !important;
-}
-[data-composer-placeholder][data-scene-placeholder]::before {
-  content: attr(data-scene-placeholder);
-  position: absolute;
-  inset: 0;
-  color: var(--q-text-3);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  pointer-events: none;
-}
-
 .q-skill-md-fold {
   border: 1px solid var(--q-line);
   border-radius: var(--q-r-md);
@@ -1710,6 +1695,10 @@ const MARKET_CSS = `
 }
 .q-tb-gallery__card {
   display: block;
+  width: 100%;
+  padding: 0;
+  cursor: pointer;
+  text-align: left;
   border-radius: var(--q-r-md);
   overflow: hidden;
   border: 1px solid var(--q-line);
@@ -1725,6 +1714,85 @@ const MARKET_CSS = `
   height: 118px;
   object-fit: cover;
   display: block;
+}
+.q-media-pdf-frame {
+  width: 100%;
+  height: calc(100vh - 168px);
+  min-height: 560px;
+  border: 1px solid var(--q-line);
+  border-radius: var(--q-r-md);
+  background: var(--q-surface-1);
+  display: block;
+}
+.q-media-video-modal {
+  width: 100%;
+  max-height: calc(100vh - 184px);
+  border-radius: var(--q-r-md);
+  background: var(--q-gray-900);
+  border: 1px solid var(--q-line);
+  display: block;
+}
+.q-media-lightbox {
+  width: 100%;
+  height: calc(100vh - 184px);
+  min-height: 480px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  overflow: auto;
+  border-radius: var(--q-r-md);
+  background: var(--q-surface-2);
+  border: 1px solid var(--q-line);
+  box-sizing: border-box;
+}
+.q-media-lightbox--zoomed {
+  align-items: flex-start;
+  justify-content: flex-start;
+}
+.q-media-lightbox__img {
+  display: block;
+  border-radius: var(--q-r-sm);
+  box-shadow: var(--q-shadow-card);
+  transition: width var(--q-dur-1) var(--q-ease);
+}
+.q-media-lightbox__img--fit {
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  cursor: zoom-in;
+}
+.q-media-lightbox__img--scaled {
+  max-width: none;
+  max-height: none;
+  height: auto;
+  margin: auto;
+  cursor: zoom-out;
+}
+.q-media-lightbox__img--actual {
+  max-width: none;
+  max-height: none;
+  width: auto;
+  height: auto;
+  margin: auto;
+  cursor: zoom-out;
+}
+.q-media-zoom-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: auto;
+  flex-wrap: wrap;
+}
+.q-media-zoom-val {
+  min-width: 48px;
+  text-align: center;
+  font-size: var(--q-fs-caption);
+  font-weight: 500;
+  color: var(--q-text-2);
+  font-variant-numeric: tabular-nums;
 }
 
 /* 个人创作：未提交本地草稿恢复横幅与兼容性自测 8 项准入清单 */

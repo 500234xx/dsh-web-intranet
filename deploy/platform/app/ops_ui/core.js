@@ -502,7 +502,7 @@ export function auditActorLabel(actor, userNameMap) {
 }
 
 export function buildCatalogTitleMap(items) {
-  const map = new Map([['standard', '通用助手']]);
+  const map = new Map([['standard', '办公助手']]);
   for (const row of Array.isArray(items) ? items : []) {
     if (!row || !row.item) continue;
     const itemKey = String(row.item);
@@ -524,7 +524,7 @@ export function auditTargetLabel(ev, catalogTitleMap) {
   const act = String((ev && ev.action) || '').trim();
   const det = (ev && ev.detail) || {};
   if (!t) return det.summary || det.url || '';
-  if (t === 'standard') return '通用助手';
+  if (t === 'standard') return '办公助手';
   if (catalogTitleMap && typeof catalogTitleMap.get === 'function' && catalogTitleMap.has(t)) {
     return catalogTitleMap.get(t);
   }

@@ -264,15 +264,15 @@
     {
       "id": "dsh-sgcc-sso-auth",
       "npm_name": "dsh-sgcc-sso-auth",
-      "version": "1.0.0",
+      "version": "2.0.0",
       "source": "community",
       "license": "MIT",
       "default_enabled": true,
       "foundation": true,
       "capability_domain": "intranet-sso-mail-auth",
-      "local_tarball": "vendor-plugins/dsh-sgcc-sso-auth-1.0.0.tgz",
-      "title": "内网账号与邮箱安全登录弹窗",
-      "description": "与「国网内网邮箱收发与附件归档」技能配套：在对话输入框旁提供「内网账号」独立密码弹窗，经本人隔离容器完成国网 ISC 认证（SM2/SM3）与邮箱会话同步，凭据不进入对话记录。",
+      "local_tarball": "vendor-plugins/dsh-sgcc-sso-auth-2.0.0.tgz",
+      "title": "国网内网邮箱（含安全登录）",
+      "description": "一体化国网内网邮箱插件：内置安全密码弹窗完成国网 ISC 认证（SM2/SM3）与邮箱会话同步，并随包提供纯 API 查收件箱、读正文、搜索、附件自动归档至资料库及确认发信技能，全程零密码进对话。",
       "surfaces": {
         "ui_slots": [
           "multi:conversation.input.left#dsh-sgcc-sso-auth-btn"
@@ -284,10 +284,14 @@
           "/api/dsh-sgcc-sso/logout"
         ],
         "subpath_mode": "native_subpath",
-        "agent_tools": [],
+        "agent_tools": [
+          "skill:sgcc-intranet-mail"
+        ],
         "commands": []
       },
-      "conflicts_resolved": [],
+      "conflicts_resolved": [
+        "sgcc-intranet-mail"
+      ],
       "sanitize": {
         "strip_engines": true
       }
@@ -326,7 +330,7 @@
       "license": "MIT",
       "default_enabled": false,
       "capability_domain": "mindmap-xmind-to-excel-ledger",
-      "title": "思维导图转 Excel 推进台账",
+      "title": "思维导图转推进台账",
       "description": "在工作台内将 .xmind 思维导图纯离线无损转换为大纲表、检查清单或合并矩阵样式的 .xlsx 工作推进台账。",
       "surfaces": {
         "ui_slots": [],
@@ -489,6 +493,9 @@
     }
   ],
   "retired_builtin_ids": [
+    "sgcc-intranet-mail",
+    "skill-excel-reconcile",
+    "mcp-sqlite",
     "skill-sgcc-writing",
     "mcp-time",
     "gongwen-skill",

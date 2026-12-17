@@ -374,7 +374,7 @@ export function installSidebarEmployeeGrouping(ctx) {
 
         const titleSpan = document.createElement('span');
         titleSpan.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
-        titleSpan.textContent = String(pMeta.title || '通用助手');
+        titleSpan.textContent = String(pMeta.title || '办公助手');
 
         leftWrap.appendChild(arrow);
         leftWrap.appendChild(badge);
@@ -385,7 +385,7 @@ export function installSidebarEmployeeGrouping(ctx) {
           const plusBtn = document.createElement('button');
           plusBtn.type = 'button';
           plusBtn.className = 'dsh-emp-group-add';
-          plusBtn.title = `以「${String(pMeta.title || '通用助手')}」发起新对话`;
+          plusBtn.title = `以「${String(pMeta.title || '办公助手')}」发起新对话`;
           plusBtn.textContent = '+';
           plusBtn.onclick = (ev) => {
             ev.stopPropagation();

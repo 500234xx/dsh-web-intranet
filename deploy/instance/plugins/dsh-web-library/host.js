@@ -3,7 +3,7 @@
 // 2. 按需懒建目录、自动清理已退役 0 文件空系统目录与五源自动归整（无 YYYY-MM 日期层）：
 //    - 实例启动与目录同步阶段不再预建空目录；已退役/停用的 0 文件空系统目录（及空待整理/）自动清理，含文件目录与用户手建空目录 100% 保留
 //    - 点选数字员工会话产出 → 首次落盘时按需创建 <数字员工中文名称>/
-//    - 默认通用助手会话产出 → 首次落盘时按需创建 通用助手/
+//    - 默认办公助手会话产出 → 首次落盘时按需创建 办公助手/
 //    - 聊天框 ＋ 上传附件同步 & 资料库根级直接上传/新建 → 首次落盘时按需创建 个人上传与笔记/
 //    - 无活跃会话归属的外部脚本/历史根级裸文件 → 待整理/（每 30m + 回合空闲 15s 防抖 + 手动「一键整理」，同步清理临时锁残留）
 //    - 用户手建任意多级文件夹及内部文件 → 登记于 .univer-office-cache/user-folders.json，原位保留绝不误删；
@@ -53,10 +53,11 @@ export const PERSONAL_UPLOAD_FOLDER = '个人上传与笔记'
 export const PRESENTATIONS_WORKBENCH_FOLDER = '演示文稿'
 export const MEETINGS_WORKBENCH_FOLDER = '会议纪要'
 export const UNTIDIED_FALLBACK_FOLDER = '待整理'
-export const GENERAL_ASSISTANT_FOLDER = '通用助手'
+export const GENERAL_ASSISTANT_FOLDER = '办公助手'
 
-// 历史版本已退役的内置数字员工目录名（仅在严格 0 文件且非用户手建时自动清理）
+// 历史版本已退役或已更名的内置数字员工目录名（仅在严格 0 文件且非用户手建时自动清理；含旧文件 100% 保留）
 export const KNOWN_RETIRED_EMPLOYEE_FOLDERS = new Set([
+  '通用助手',
   '公文与材料助手',
   'PPT 助手',
   '表格与数据助手',
@@ -105,7 +106,7 @@ const HIDDEN_FILE_NAMES_LOWER = new Set([
 ])
 
 // 二进制 SQLite 数据库文件（如历史遗留的个人分析库 .db / WAL 伴生文件）无法在线预览或全文检索，
-// 资料库展示与全文索引默认隐藏（底层文件仍保留在磁盘，不影响终端或 mcp-sqlite 访问）。
+// 资料库展示与全文索引默认隐藏（底层文件仍保留在磁盘，不影响终端或分析脚本访问）。
 export const HIDDEN_DATABASE_SUFFIXES = [
   '.db',
   '.sqlite',

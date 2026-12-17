@@ -1,6 +1,6 @@
 // dsh-web-market 宿主侧（ADR 0009 收敛定版）：
-// 1. 履约平台已授权且启用的数字员工（全能「通用助手」、按需扩展开发助手及业务应用随包专员）、技能（含全员默认内置 skill-platform-help 等 11 项）与受控连接器；
-// 2. 自动清理 plugins-manifest.json 中已退役的旧插件/旧技能/旧预设残留，保持全能通用助手与已授权场景专员纯净；
+// 1. 履约平台已授权且启用的数字员工（全能「办公助手」、按需扩展开发助手及业务应用随包专员）、技能（含全员默认内置 skill-platform-help 等 7 项）与受控连接器；
+// 2. 自动清理 plugins-manifest.json 中已退役的旧插件/旧技能/旧预设残留，保持全能办公助手与已授权场景专员纯净；
 // 3. 同步员工「我的工坊」个人自建技能（落 ~/.dsh/skills/custom-*）、白名单远程连接器与个人自建数字员工（落 ~/.dsh/custom-presets/）；
 // 4. 通过 ctx.systemPrompt.context 动态注入会话单轮挂载的「技能 / MCP 连接器 / @个人资料库文件」上下文，并记录会话所属数字员工供资料库自动归整。
 import { spawn, spawnSync } from 'node:child_process'
@@ -2315,8 +2315,9 @@ export async function apply(ctx) {
     return activeEmployeeFolders
   }
 
+  let browserCatalogEnabled = true
   const syncBrowserMcp = () => {
-    const wantBrowser = process.env.DSH_GLOBAL_BROWSER_MCP !== '0'
+    const wantBrowser = process.env.DSH_GLOBAL_BROWSER_MCP !== '0' && browserCatalogEnabled
     if (wantBrowser && !mcpHandles.has('browser')) {
       try {
         const dispose = ctx.mcpManager.register('browser', {
@@ -2382,14 +2383,31 @@ export async function apply(ctx) {
     reconcileSkills(ctx, wantedSkills)
     availableSkills = nextSkillsMeta
 
-    // 2. 连接器对账（目录启用连接器 + 个人工坊白名单远程连接器）
+    // 2. 连接器对账（目录启用连接器［含 browser 受控浏览器显性目录项］+ 个人工坊白名单远程连接器）
     const wantedMcps = new Map()
     const nextMcpsMeta = [
       { id: 'platform', title: '个人资料库检索', source: 'builtin', enabled: true },
-      { id: 'browser', title: '网页自动操作', source: 'builtin', enabled: true },
     ]
+    const hasCatalogBrowserRow = marketItems.some((r) => r && r.kind === 'mcp' && r.item === 'browser')
+    if (rawMarketItems.length > 0) {
+      browserCatalogEnabled = hasCatalogBrowserRow
+    }
+    if (!hasCatalogBrowserRow && rawMarketItems.length === 0 && process.env.DSH_GLOBAL_BROWSER_MCP !== '0') {
+      nextMcpsMeta.push({ id: 'browser', title: '网页操作（受控浏览器）', source: 'builtin', enabled: true })
+    }
     for (const row of marketItems) {
       if (row.kind !== 'mcp') continue
+      if (row.item === 'browser') {
+        if (process.env.DSH_GLOBAL_BROWSER_MCP !== '0') {
+          nextMcpsMeta.push({
+            id: 'browser',
+            title: row.title || '网页操作（受控浏览器）',
+            source: 'catalog',
+            enabled: row.enabled !== false,
+          })
+        }
+        continue
+      }
       const spec = typeof row.spec === 'string' ? JSON.parse(row.spec || '{}') : row.spec || {}
       if (spec.mcp) {
         const rawTr = String(spec.mcp.transport || '').trim().toLowerCase()
@@ -2686,7 +2704,11 @@ export async function apply(ctx) {
         .map((r) => String(r.item).trim())
       const enabledCatalogMcpSet = new Set(enabledCatalogMcps)
       const openSvcMcps = enabledCatalogMcps.filter((mid) => mid.startsWith('open-svc-'))
-      const baseMcps = stdOverrideMcps || [...DEFAULT_STANDARD_MCPS, ...enabledCatalogMcps]
+      const baseMcps =
+        stdOverrideMcps || [
+          ...DEFAULT_STANDARD_MCPS,
+          ...enabledCatalogMcps.filter((mid) => mid !== 'browser'),
+        ]
       effectiveStandardMcps = Array.from(
         new Set([
           'platform',
@@ -2755,13 +2777,13 @@ export async function apply(ctx) {
     } catch {}
     const basePresetId = String(presetId || 'standard').replace(/--ptc$/, '') || 'standard'
     if (!basePresetId || basePresetId === 'standard') {
-      return { presetId: 'standard', folderName: '通用助手' }
+      return { presetId: 'standard', folderName: '办公助手' }
     }
     const rosterHit = presetManager.getRoster().find((m) => m.presetId === basePresetId)
     if (!rosterHit) {
-      return { presetId: 'standard', folderName: '通用助手' }
+      return { presetId: 'standard', folderName: '办公助手' }
     }
-    const rawTitle = rosterHit.title || '通用助手'
+    const rawTitle = rosterHit.title || '办公助手'
     return {
       presetId: basePresetId,
       folderName: sanitizeEmployeeFolderName(rawTitle),
@@ -2777,7 +2799,7 @@ export async function apply(ctx) {
     const next = {
       sessionId: sid,
       presetId: resolved?.presetId || prev?.presetId || 'standard',
-      folderName: resolved?.folderName || prev?.folderName || '通用助手',
+      folderName: resolved?.folderName || prev?.folderName || '办公助手',
       startedAt: status === 'running' ? (prev?.running ? prev.startedAt : now) : (prev?.startedAt || now),
       endedAt: status === 'idle' ? now : null,
       running: status === 'running',

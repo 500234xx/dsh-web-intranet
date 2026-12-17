@@ -21,11 +21,25 @@ The platform SHALL probe LLM endpoint health via direct `max_tokens=1` requests 
 - **THEN** a `_deleted` tombstone persists in storage so the deleted seed does not resurrect on restart
 
 ### Requirement: Dynamic Logical Model Tiers and Loopback Isolation
-The platform SHALL manage configurable logical tiers (seeding `dsh-fast` with `ptc_enabled=true` and `reasoning_effort="none"`, and `dsh-default` with `ptc_enabled=false` and `reasoning_effort="high"`) supporting weighted/prefix-sticky routing, fallback, `extra_body` JSON, and `visible_in_chat`, hot-syncing edits via `127.0.0.1:18935/api/open/v1/llm/v1`. When `reasoning_effort` is `"none"`, it SHALL inject `chat_template_kwargs.enable_thinking=false` with `400/422` strip-retry.
+The platform SHALL manage configurable logical tiers (seeding `dsh-fast` with `ptc_enabled=true` and `reasoning_effort="none"`, and `dsh-default` with `ptc_enabled=false` and `reasoning_effort="medium"`) supporting weighted/prefix-sticky routing, fallback, optional protocol-level `thinking_budget`, `extra_body` JSON, and `visible_in_chat`, hot-syncing edits via `127.0.0.1:18935/api/open/v1/llm/v1`.
 
-#### Scenario: Editing a logical tier weight or reasoning parameter
-- **WHEN** an administrator updates tier weights, `reasoning_effort`, or `ptc_enabled` in `/ops → 路由与编排`
-- **THEN** LiteLLM and the Open Gateway reload immediately without restarting containers and chat pills reflect visible tiers
+#### Scenario: Editing a logical tier weight or protocol-level thinking parameter
+- **WHEN** an administrator updates tier weights, `reasoning_effort`, `thinking_budget`, `ptc_enabled`, or a model node's `thinking_protocol` in `/ops`
+- **THEN** LiteLLM, the Open Gateway, and per-node capability caches reload immediately without restarting containers, chat pills reflect visible tiers, and `/ops` probes report whether thinking chains were genuinely suppressed alongside `sent_thinking_params`
+
+### Requirement: Protocol-Level Thinking Control and Active Protocol Profile Auto-Discovery
+Model nodes SHALL support configurable `thinking_protocol` (`auto`, `openai_effort`, `qwen_chat_template`, `qwen_enable_thinking`, `ark_thinking`, `none`) and optional probed `protocol_profile` without prompt-injection hacks. `/api/admin/model-pool/probe-protocol` SHALL empirically discover per-node thinking-off switches, valid `reasoning_effort` enums, response reasoning field, stream usage support, and `system_fingerprint`.
+
+#### Scenario: Probing heterogeneous intranet GLM and Qwen endpoints automatically
+- **WHEN** an administrator clicks「自动探测协议」on a `/llm/glm` node (silently ignoring `chat_template_kwargs` and disabling thinking only on `reasoning_effort="low"`) and a `/llm/qwen38/flash` node (disabling on `chat_template_kwargs` and rejecting `high` in favor of `xhigh`)
+- **THEN** the platform persists distinct per-node `protocol_profile` maps so `极速` and `思考` compile to each node's empirically verified parameters without hardcoding model names
+
+### Requirement: Bidirectional Gateway Request Sanitization and Response Normalization
+The Open Gateway SHALL enforce strict outbound JSON primitive types, parameter guards (`stop` ≤ 4, strip `tool_choice` without `tools`, greedy `n=1`, thinking `max_tokens` floor), intent-isolated `400/422` cascade fallback, and response normalization mapping `reasoning` to `reasoning_content` while translating `400/422 text/plain` and HTTP `500`-wrapped `401` auth errors into OpenAI JSON.
+
+#### Scenario: Upstream emits delta.reasoning, mixed SSE frames, or 500-wrapped 401
+- **WHEN** an upstream endpoint streams mixed `delta.content` + `delta.reasoning` frames or returns HTTP `500` with `{"success":false,"message":"401:..."}`
+- **THEN** the Open Gateway populates `delta.reasoning_content` cleanly in-stream, flags runtime `system_fingerprint` drift if changed, and translates wrapped auth failures to non-retryable HTTP `401` JSON
 
 ### Requirement: Session-Prefix Sticky Load Balancing and Cache Usage Telemetry
 When a logical tier or model node binds multiple upstream endpoints, the Open Gateway SHALL hash the caller and session prefix onto healthy weighted instances by default (failing over across healthy peers on transient errors) to preserve GPU Prefix KV Cache, and SHALL default `stream_options.include_usage=true` on OpenAI streams so `cached_tokens` hit rates report back to workspaces.

@@ -378,7 +378,7 @@ function ToolboxPageInner({ layout, slots }) {
     const items = Array.isArray(catRes?.items) ? catRes.items : [];
     setCatalogItems(items);
     runtimeBus.workbenchPluginIds = items
-      .filter((x) => x && x.category === 'plugin' && x.item)
+      .filter((x) => x && x.category === 'plugin' && x.item && x.enabled !== false)
       .map((x) => x.item);
   }, []);
 

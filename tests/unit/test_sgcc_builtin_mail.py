@@ -20,7 +20,7 @@ pytestmark = pytest.mark.unit
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BUILTIN_MAIL_SCRIPTS = REPO_ROOT / "deploy" / "platform" / "app" / "builtin_scripts" / "sgcc_mail"
-SSO_AUTH_TGZ = REPO_ROOT / "deploy" / "instance" / "vendor-plugins" / "dsh-sgcc-sso-auth-1.0.0.tgz"
+SSO_AUTH_TGZ = REPO_ROOT / "deploy" / "instance" / "vendor-plugins" / "dsh-sgcc-sso-auth-2.0.0.tgz"
 
 
 def test_default_intranet_egress_allow_rules_seeded_idempotently():
@@ -52,19 +52,11 @@ def test_default_intranet_egress_allow_rules_seeded_idempotently():
 
 
 def test_builtin_mail_skill_preset_and_sso_auth_plugin_parity(tmp_path: Path):
-    """验证内置邮件技能默认收口归入通用助手、虚构邮件专员已退役、国密向量、非 TTY 退出码与本地弹窗插件包同源一致。"""
+    """验证国网内网邮箱单插件合一（dsh-sgcc-sso-auth@2.0.0 原生随包注册 sgcc-intranet-mail）、国密向量、非 TTY 退出码与本地弹窗插件包同源一致。"""
     assert all(p["item"] not in ("preset-intranet-mail", "preset-office-ops") for p in BUILTIN_DIGITAL_EMPLOYEES)
+    assert all(s["item"] != "sgcc-intranet-mail" for s in BUILTIN_GENERAL_SKILLS)
     defaults_js = (REPO_ROOT / "deploy" / "instance" / "plugins" / "dsh-web-market" / "src" / "defaults.js").read_text("utf-8")
-    assert "'sgcc-intranet-mail'" in defaults_js
-
-    skill = next(s for s in BUILTIN_GENERAL_SKILLS if s["item"] == "sgcc-intranet-mail")
-    assert skill["default_enabled"] is True
-    assert {f["path"] for f in skill["files"]} == {
-        "scripts/sm_crypto.py",
-        "scripts/sgcc_auth.py",
-        "scripts/sgcc_mail_api.py",
-        "scripts/sgcc_mail_cli.py",
-    }
+    assert "'dsh-sgcc-sso-auth'" in defaults_js
 
     # 验证 SM3 标准测试向量与非 TTY 无凭据立即返回退出码 2（绝不阻塞 getpass）
     sys.path.insert(0, str(BUILTIN_MAIL_SCRIPTS))
@@ -83,9 +75,10 @@ def test_builtin_mail_skill_preset_and_sso_auth_plugin_parity(tmp_path: Path):
         timeout=15,
     )
     assert r_no_cred.returncode == 2
-    assert "内网账号" in r_no_cred.stderr
+    assert "内网邮箱" in r_no_cred.stderr
+    assert "直接提供 ISC 域账号与密码" not in r_no_cred.stderr
 
-    # 验证 vendor-plugins/dsh-sgcc-sso-auth-1.0.0.tgz 结构及与内置脚本同源
+    # 验证 vendor-plugins/dsh-sgcc-sso-auth-2.0.0.tgz 结构及与内置脚本同源（含随包 SKILL.md 与 4 个 Python 脚本）
     assert SSO_AUTH_TGZ.is_file()
     with tarfile.open(SSO_AUTH_TGZ, "r:gz") as tf:
         names = set(tf.getnames())
@@ -94,15 +87,19 @@ def test_builtin_mail_skill_preset_and_sso_auth_plugin_parity(tmp_path: Path):
             "package/cordis.patch.yml",
             "package/host.js",
             "package/lib/client.js",
+            "package/skills/sgcc-intranet-mail/SKILL.md",
             "package/scripts/sm_crypto.py",
             "package/scripts/sgcc_auth.py",
+            "package/scripts/sgcc_mail_api.py",
+            "package/scripts/sgcc_mail_cli.py",
         ):
             assert req in names, f"missing {req} in {SSO_AUTH_TGZ}"
         meta = json.loads(tf.extractfile("package/package.json").read().decode("utf-8"))
         assert meta["name"] == "dsh-sgcc-sso-auth"
+        assert meta["version"] == "2.0.0"
         assert meta["dsh"]["kind"] == "plugin"
         assert meta["dsh"]["category"] == "plugin"
-        for shared_py in ("sm_crypto.py", "sgcc_auth.py"):
+        for shared_py in ("sm_crypto.py", "sgcc_auth.py", "sgcc_mail_api.py", "sgcc_mail_cli.py"):
             in_tgz = tf.extractfile(f"package/scripts/{shared_py}").read().replace(b"\r\n", b"\n")
             in_repo = (BUILTIN_MAIL_SCRIPTS / shared_py).read_bytes().replace(b"\r\n", b"\n")
             assert in_tgz == in_repo

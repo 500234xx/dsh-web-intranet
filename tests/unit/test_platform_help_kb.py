@@ -164,20 +164,18 @@ def test_skill_platform_help_seeded_default_enabled_and_guide_preset_retired(hel
         HELP_SKILL_ID,
         "skill-multimodal-studio",
         "skill-sgcc-word",
-        "skill-excel-reconcile",
+        "skill-excel-processor",
         "skill-pdf-toolkit",
         "skill-chart-report",
-        "sgcc-intranet-mail",
     ):
         assert req_sk in std_emp["spec"]["skills"]
-    for req_mcp in ("platform", "mcp-pdf", "mcp-sqlite", "mcp-fetch"):
+    for req_mcp in ("platform", "mcp-pdf", "mcp-fetch"):
         assert req_mcp in std_emp["spec"]["mcps"]
-    assert [m["item"] for m in BUILTIN_GENERAL_MCPS] == ["mcp-pdf", "mcp-sqlite", "mcp-fetch"]
+    assert [m["item"] for m in BUILTIN_GENERAL_MCPS] == ["browser", "mcp-pdf", "mcp-fetch"]
     assert [s["item"] for s in BUILTIN_GENERAL_SKILLS] == [
         HELP_SKILL_ID,
-        "skill-excel-reconcile",
+        "skill-excel-processor",
         "skill-pdf-toolkit",
-        "sgcc-intranet-mail",
         "skill-sgcc-word",
         "skill-chart-report",
         "skill-multimodal-studio",

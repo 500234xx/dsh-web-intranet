@@ -17,7 +17,6 @@ const HIDDEN_CORE_SKILLS = new Set([
   'office-pptx',
   'office-pdf',
   'skill-platform-help',
-  'sgcc-intranet-mail',
 ]);
 
 function readActivePresetId(sessions, sessionId) {
@@ -162,7 +161,7 @@ export function ComposerCitationStrip({ sessionId, sessions }) {
     syncEquipmentToHost(sessionKey, {
       ...cur,
       citations: [],
-      skills: cur.skills.filter((sid) => sid === 'sgcc-intranet-mail'),
+      skills: [],
       mcps: cur.mcps.filter((x) => x === 'browser'),
     });
   };

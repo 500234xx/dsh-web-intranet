@@ -279,7 +279,7 @@ function buildBasePatch(inserts) {
     // 注意：严禁在此处用 { id: "preset-standard", config: {...} } 覆盖 preset-standard！
     // Cordis 补丁会整块替换目标条目的 config，若只写 name/description 会抹掉上游
     // standard.patch.yml 必需的 id: "standard" 与完整 plugins 工具树。
-    // 「通用助手」的中文展示文案统一由 dsh-web-market 在前端与名录层本地化。
+    // 「办公助手」的中文展示文案统一由 dsh-web-market 在前端与名录层本地化。
     {
       // 安装源收敛到内网：备用源名单清空（默认 npmmirror），
       // pnpm 默认源由实例 .npmrc 钉成 DSH_NPM_REGISTRY。

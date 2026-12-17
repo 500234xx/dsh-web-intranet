@@ -117,8 +117,12 @@ def test_plugins_manifest_catalog_and_tarballs_contract():
             json.dumps(mut_manifest, ensure_ascii=False, indent=2),
             encoding="utf-8",
         )
-        (base_dir / "deploy" / "instance" / "vendor-plugins" / "dsh-univer-office-0.6.2.tgz").write_bytes(b"ok")
-        (base_dir / "deploy" / "instance" / "vendor-plugins" / "dsh-sgcc-sso-auth-1.0.0.tgz").write_bytes(b"ok")
+        for p in mut_manifest.get("plugins") or []:
+            tb = str(p.get("local_tarball") or "").strip()
+            if tb:
+                tp = base_dir / "deploy" / "instance" / tb
+                tp.parent.mkdir(parents=True, exist_ok=True)
+                tp.write_bytes(b"ok")
         for rel in (
             "deploy/instance/community-bundles.py",
             "deploy/instance/admin-patch.mjs",

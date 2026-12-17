@@ -36,11 +36,10 @@ export function AccountSection() {
       return {
         loaded: true,
         notFoundFallback: false,
-        skills: Array.isArray(snap.skills) ? snap.skills : [],
         plugins: Array.isArray(snap.plugins) ? snap.plugins : [],
       };
     }
-    return { loaded: false, notFoundFallback: false, skills: [], plugins: [] };
+    return { loaded: false, notFoundFallback: false, plugins: [] };
   });
 
   useEffect(() => {
@@ -59,7 +58,6 @@ export function AccountSection() {
       setMailRoster({
         loaded: true,
         notFoundFallback: false,
-        skills: Array.isArray(detail.skills) ? detail.skills : [],
         plugins: Array.isArray(detail.plugins) ? detail.plugins : [],
       });
       syncAuth();
@@ -89,12 +87,11 @@ export function AccountSection() {
           if (!alive) return;
           if (data && data.__notFound) {
             setMailRoster((prev) => (prev.loaded ? prev : { ...prev, notFoundFallback: true }));
-          } else if (data && (Array.isArray(data.skills) || Array.isArray(data.plugins))) {
+          } else if (data && Array.isArray(data.plugins)) {
             setMailRoster({
               loaded: true,
               notFoundFallback: false,
-              skills: Array.isArray(data.skills) ? data.skills : [],
-              plugins: Array.isArray(data.plugins) ? data.plugins : [],
+              plugins: data.plugins,
             });
           }
           syncAuth();
@@ -111,10 +108,9 @@ export function AccountSection() {
     };
   }, []);
 
-  const hasMailSkill = mailRoster.skills.some((s) => s && s.id === 'sgcc-intranet-mail');
   const hasSsoPlugin = mailRoster.plugins.includes('dsh-sgcc-sso-auth');
   const showMailAuthRow =
-    mailAuth.mounted && (mailRoster.notFoundFallback ? true : mailRoster.loaded && hasMailSkill && hasSsoPlugin);
+    mailAuth.mounted && (mailRoster.notFoundFallback ? true : mailRoster.loaded && hasSsoPlugin);
 
   const inspectActive = Boolean(inspectCtx?.active);
   const uname = (me && me.username) || expectedUrlUser() || '';

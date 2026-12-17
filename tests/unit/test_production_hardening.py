@@ -1445,7 +1445,7 @@ def test_normalize_reasoning_effort_full_matrix():
 
     # None 走档位默认值
     assert normalize_reasoning_effort(None, tier_id="dsh-fast") == "none"
-    assert normalize_reasoning_effort(None, tier_id="dsh-default") == "high"
+    assert normalize_reasoning_effort(None, tier_id="dsh-default") == "medium"
     assert normalize_reasoning_effort(None, tier_id="custom-tier") == ""
 
     # 显式空串保持不传参，但若显式传了 legacy_thinking_mode 则按 legacy 生效
@@ -1978,11 +1978,11 @@ def test_p0_p1_hardening_gateway_oauth_non_admin_llm_and_sqlite_path(tmp_path, m
     import importlib
     from fastapi.testclient import TestClient
 
-    # 1) mcp-sqlite 路径不再落 NFS /home/dsh/工作空间
+    # 1) mcp-sqlite 已退役，browser 显式纳入内置 MCP 列表
     from app.builtin_capabilities import BUILTIN_GENERAL_MCPS
 
-    sqlite_mcp = next(m for m in BUILTIN_GENERAL_MCPS if m["item"] == "mcp-sqlite")
-    assert sqlite_mcp["mcp"]["args"] == ["--db-path", "/home/dsh/.dsh/local-analysis.db"]
+    assert all(m["item"] != "mcp-sqlite" for m in BUILTIN_GENERAL_MCPS)
+    assert any(m["item"] == "browser" and m.get("default_enabled") is True for m in BUILTIN_GENERAL_MCPS)
 
     # 2) entrypoint.sh 允许空 LLM_UPSTREAM_API_KEY 且 query_params 仅收口至 extra_query
     entry_src = (DEPLOY_DIR / "model-gateway/entrypoint.sh").read_text(encoding="utf-8")

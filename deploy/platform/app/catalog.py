@@ -514,8 +514,26 @@ def _safe_catalog_media_dir_name(item_key: str) -> str:
     return clean
 
 
+_BUILTIN_MEDIA_URL_PREFIX = "/services/platform/api/catalog-media/builtin/"
+
+
 def _bundled_showcase_root() -> Path:
     return (Path(__file__).resolve().parent.parent / "assets" / "catalog-showcase").resolve()
+
+
+def _builtin_showcase_url_exists(raw_url: str) -> bool:
+    """校验 /api/catalog-media/builtin/* 链接指向的随包展陈文件是否存在；非内置（管理员上传/外链）一律保留。"""
+    s = str(raw_url or "").strip()
+    if not s.startswith(_BUILTIN_MEDIA_URL_PREFIX):
+        return True
+    rel_sub = s[len(_BUILTIN_MEDIA_URL_PREFIX):].split("?", 1)[0].split("#", 1)[0].lstrip("/")
+    if not rel_sub or "\x00" in rel_sub or "\\" in rel_sub or ".." in rel_sub.split("/"):
+        return False
+    root = _bundled_showcase_root()
+    if not root.is_dir():
+        return False
+    target = (root / rel_sub).resolve()
+    return target.is_relative_to(root) and target.is_file()
 
 
 def _builtin_showcase_media(item_key: str) -> tuple[str, str, list[str]]:
@@ -527,7 +545,7 @@ def _builtin_showcase_media(item_key: str) -> tuple[str, str, list[str]]:
     item_dir = (root / safe_dir).resolve()
     if not item_dir.is_relative_to(root) or not item_dir.is_dir():
         return "", "", []
-    prefix = f"/services/platform/api/catalog-media/builtin/{safe_dir}"
+    prefix = f"{_BUILTIN_MEDIA_URL_PREFIX}{safe_dir}"
     video_url = f"{prefix}/demo.mp4" if (item_dir / "demo.mp4").is_file() else ""
     manual_url = f"{prefix}/manual.pdf" if (item_dir / "manual.pdf").is_file() else ""
     shots: list[str] = []
@@ -746,6 +764,46 @@ class CatalogStore:
                 conn.execute(text(f"DELETE FROM user_capability_grants WHERE item_id IN ({ph})"), ret_params)
                 conn.execute(text(f"DELETE FROM user_enables WHERE item IN ({ph})"), ret_params)
                 conn.execute(text(f"DELETE FROM catalog_items WHERE item IN ({ph})"), ret_params)
+
+            # 幂等自愈清理：自动剔除指向已移除内置预置文件（/api/catalog-media/builtin/*）的失效链接，
+            # 100% 保留管理员自定义上传媒体（非 /builtin/ 路径）。
+            stale_rows = conn.execute(
+                text(
+                    "SELECT item, demo_video_url, manual_url, screenshots_json"
+                    " FROM catalog_items"
+                    " WHERE COALESCE(demo_video_url, '') LIKE :pfx"
+                    "    OR COALESCE(manual_url, '') LIKE :pfx"
+                    "    OR COALESCE(screenshots_json, '') LIKE :pfx_any"
+                ),
+                {
+                    "pfx": f"{_BUILTIN_MEDIA_URL_PREFIX}%",
+                    "pfx_any": f"%{_BUILTIN_MEDIA_URL_PREFIX}%",
+                },
+            ).fetchall()
+            for s_row in stale_rows:
+                s_item = s_row[0]
+                cur_vid = str(s_row[1] or "")
+                cur_man = str(s_row[2] or "")
+                cur_shots_raw = str(s_row[3] or "[]")
+                new_vid = cur_vid if _builtin_showcase_url_exists(cur_vid) else ""
+                new_man = cur_man if _builtin_showcase_url_exists(cur_man) else ""
+                try:
+                    cur_shots = json.loads(cur_shots_raw) if cur_shots_raw else []
+                except ValueError:
+                    cur_shots = []
+                if not isinstance(cur_shots, list):
+                    cur_shots = []
+                new_shots = [u for u in cur_shots if _builtin_showcase_url_exists(str(u or ""))]
+                new_shots_json = json.dumps(new_shots, ensure_ascii=False)
+                if new_vid != cur_vid or new_man != cur_man or new_shots_json != cur_shots_raw:
+                    conn.execute(
+                        text(
+                            "UPDATE catalog_items"
+                            " SET demo_video_url = :v, manual_url = :m, screenshots_json = :s, updated_at = :at"
+                            " WHERE item = :it"
+                        ),
+                        {"v": new_vid, "m": new_man, "s": new_shots_json, "at": now, "it": s_item},
+                    )
 
             for b in BUILTIN_DIGITAL_EMPLOYEES:
                 if b["item"] in deleted_builtins:
@@ -1198,6 +1256,20 @@ class CatalogStore:
             ]
         return self._hydrate_row(r, granted)
 
+    @staticmethod
+    def _validate_media_url(raw_u: object, label: str) -> str:
+        u = str(raw_u or "").strip()
+        if not u:
+            return ""
+        if u.startswith("//") or any(c in u for c in ("\r", "\n", "\x00")):
+            raise ValueError(f"{label}地址格式不合法")
+        if u.startswith("/services/platform/api/catalog-media/") or u.startswith("/api/catalog-media/"):
+            return u
+        parsed = urllib.parse.urlsplit(u)
+        if parsed.scheme.lower() in ("http", "https") and parsed.netloc:
+            return u
+        raise ValueError(f"{label}仅允许站内媒体路径或 http(s):// 链接")
+
     def upsert_item(
         self,
         actor: str,
@@ -1242,9 +1314,21 @@ class CatalogStore:
             def_en = existing["default_enabled"] if existing else (category == "app")
         else:
             def_en = bool(default_enabled)
-        next_video = str(demo_video_url).strip() if demo_video_url is not None else (existing["demo_video_url"] if existing else "")
-        next_manual = str(manual_url).strip() if manual_url is not None else (existing["manual_url"] if existing else "")
-        next_shots = _parse_json_list(screenshots) if screenshots is not None else (existing["screenshots"] if existing else [])
+        next_video = (
+            self._validate_media_url(demo_video_url, "演示视频")
+            if demo_video_url is not None
+            else (existing["demo_video_url"] if existing else "")
+        )
+        next_manual = (
+            self._validate_media_url(manual_url, "操作手册")
+            if manual_url is not None
+            else (existing["manual_url"] if existing else "")
+        )
+        next_shots = (
+            [self._validate_media_url(x, "界面截图") for x in _parse_json_list(screenshots) if str(x or "").strip()]
+            if screenshots is not None
+            else (existing["screenshots"] if existing else [])
+        )
         next_owner_dept = str(owner_dept).strip()[:190] if owner_dept is not None else (existing["owner_dept"] if existing else "")
         next_owner_contact = str(owner_contact).strip()[:190] if owner_contact is not None else (existing["owner_contact"] if existing else "")
         next_featured = bool(featured) if featured is not None else (existing["featured"] if existing else False)
@@ -1348,9 +1432,13 @@ class CatalogStore:
         def_en = bool(default_enabled) if default_enabled is not None else cur["default_enabled"]
         next_title = title.strip()[:200] if isinstance(title, str) and title.strip() else cur["title"]
         next_desc = description.strip()[:800] if isinstance(description, str) else cur["description"]
-        next_video = str(demo_video_url).strip() if demo_video_url is not None else cur["demo_video_url"]
-        next_manual = str(manual_url).strip() if manual_url is not None else cur["manual_url"]
-        next_shots = _parse_json_list(screenshots) if screenshots is not None else cur["screenshots"]
+        next_video = self._validate_media_url(demo_video_url, "演示视频") if demo_video_url is not None else cur["demo_video_url"]
+        next_manual = self._validate_media_url(manual_url, "操作手册") if manual_url is not None else cur["manual_url"]
+        next_shots = (
+            [self._validate_media_url(x, "界面截图") for x in _parse_json_list(screenshots) if str(x or "").strip()]
+            if screenshots is not None
+            else cur["screenshots"]
+        )
         next_odept = str(owner_dept).strip()[:190] if owner_dept is not None else cur["owner_dept"]
         next_ocontact = str(owner_contact).strip()[:190] if owner_contact is not None else cur["owner_contact"]
         next_feat = bool(featured) if featured is not None else cur["featured"]
@@ -4727,29 +4815,32 @@ def register_catalog_routes(
         elif "required_services" in prev_spec and isinstance(prev_spec.get("required_services"), list):
             spec_payload["required_services"] = _normalize_required_services(prev_spec.get("required_services"))
 
-        saved = catalog.upsert_item(
-            actor,
-            item=item_id,
-            category=cat,
-            kind=cat,
-            title=title,
-            description=desc,
-            version=version,
-            visibility_mode=resolved_vis,
-            org_ids=org_ids,
-            usernames=usernames,
-            default_enabled=def_enabled,
-            demo_video_url=str(body["demo_video_url"]).strip() if "demo_video_url" in body else None,
-            manual_url=str(body["manual_url"]).strip() if "manual_url" in body else None,
-            screenshots=body.get("screenshots") if "screenshots" in body else None,
-            owner_dept=str(body["owner_dept"]).strip() if "owner_dept" in body else None,
-            owner_contact=str(body["owner_contact"]).strip() if "owner_contact" in body else None,
-            featured=bool(body["featured"]) if "featured" in body else None,
-            ptc_enabled=ptc_flag if cat == "preset" else None,
-            spec=spec_payload,
-            source=existing["source"] if existing else "admin",
-            replace_spec=replace_spec,
-        )
+        try:
+            saved = catalog.upsert_item(
+                actor,
+                item=item_id,
+                category=cat,
+                kind=cat,
+                title=title,
+                description=desc,
+                version=version,
+                visibility_mode=resolved_vis,
+                org_ids=org_ids,
+                usernames=usernames,
+                default_enabled=def_enabled,
+                demo_video_url=str(body["demo_video_url"]).strip() if "demo_video_url" in body else None,
+                manual_url=str(body["manual_url"]).strip() if "manual_url" in body else None,
+                screenshots=body.get("screenshots") if "screenshots" in body else None,
+                owner_dept=str(body["owner_dept"]).strip() if "owner_dept" in body else None,
+                owner_contact=str(body["owner_contact"]).strip() if "owner_contact" in body else None,
+                featured=bool(body["featured"]) if "featured" in body else None,
+                ptc_enabled=ptc_flag if cat == "preset" else None,
+                spec=spec_payload,
+                source=existing["source"] if existing else "admin",
+                replace_spec=replace_spec,
+            )
+        except ValueError as exc:
+            return _err(400, str(exc))
         audit.record(
             actor,
             "plugin_publish",
@@ -6097,7 +6188,7 @@ def register_catalog_routes(
             return _err(400, "bad name")
         cur = catalog.get_item(name_arg)
         if name_arg in CORE_FOUNDATION_CATALOG_IDS:
-            return _err(400, "系统核心底座组件（通用助手 / Univer 套件 / 演示文稿工作台 / 平台使用帮助）不可下架")
+            return _err(400, "系统核心底座组件（办公助手 / Univer 套件 / 演示文稿工作台 / 平台使用帮助）不可下架")
         is_builtin_row = bool(cur and cur.get("source") == "builtin")
         reg = _registry()
         quoted = urllib.parse.quote(name_arg, safe="@/")

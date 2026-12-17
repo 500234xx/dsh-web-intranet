@@ -6,6 +6,27 @@
 
 ---
 
+## [1.2.10] - 2026-12-17
+
+**「办公助手」更名与 27 项内置能力正交收口、国网内网邮箱单插件合一（`dsh-sgcc-sso-auth@2.0.0`）、通用 Excel 批处理升级、大厂协议级思考控制与工具箱全内页弹窗预览**
+
+### 新增与优化 (Added & Changed)
+- **「办公助手」统一命名与 27 项内置能力清晰分工（消除重叠与概念错位）**：
+  - 默认唯一全能主助手由「通用助手」更名为 **「办公助手（`preset-standard` v4.0.0，头像字 `办`）」**，默认交付目录切换为 `/home/dsh/工作空间/办公助手/`，同时将旧 `通用助手/` 纳入历史目录保留名单（含文件目录 100% 保留零丢失，0 文件空旧目录自动清理）；
+  - **国网内网邮箱单插件合一（零技能/插件割裂）**：升级原生 DSH 插件 `dsh-sgcc-sso-auth@2.0.0`（标题 **「国网内网邮箱（含安全登录）」**），在包内直接随包提供标准 `skills/sgcc-intranet-mail/SKILL.md` 与 `scripts/*.py` 并通过官方 Cordis `ctx.skills.registerProvider()` 自动注册，同步退役独立技能 `sgcc-intranet-mail`；单插件开关统一控制弹窗认证、随包邮箱技能、对话底栏「内网邮箱」胶囊与 `设置 → 账户` 认证状态行；
+  - **通用 Excel 与数据工具正交收口**：退役过窄的 `skill-excel-reconcile` 与重叠 `mcp-sqlite`，推出通用确定性批处理技能 **`skill-excel-processor`（「Excel 表格批处理与数据分析」**，覆盖 `merge` 多表汇总、`split` 按列拆表、`analyze` 清洗分组聚合透视与 `diff` 双表主键对账稽核，与单表编辑 `dsh-univer-office` 清晰互补）；同步精炼 `skill-pdf-toolkit` 为「PDF 表格提取与拆并」、`dsh-xmind-excel` 为「思维导图转推进台账」；
+  - **工具箱显式纳管「网页操作（受控浏览器）」**：将 `browser` 注册入 `BUILTIN_GENERAL_MCPS`（默认开启，内置收敛为 **2 位数字员工 + 7 项技能 + 3 款 MCP［网页操作 / PDF 精读 / 网页正文速抓］+ 15 款纯离线插件 = 27 项**），员工可在 `工具箱 → MCP 连接器` 查看演示并免重启开关（关闭即实时卸载并隐藏底栏「网页操作」胶囊）。
+- **成熟大厂协议级思考控制（零 Prompt 注入 hack）、节点协议一键自动探测与网关双向动态适配**：
+  - 新增 **`POST /api/admin/model-pool/probe-protocol`** 与 `/ops` 模型表单 **「自动探测协议」** 按钮：针对无 `/openapi.json` 且静默吞参返回 200 的异构内网端点（如 `/llm/glm` 仅 `reasoning_effort="low"` 关思考、`/llm/qwen38/flash` 认 `chat_template_kwargs` 却 400 拒 `high` 认 `xhigh`），通过 5~7 组轻量行为实证探针自动学习并落库单节点 **`protocol_profile`**（`thinking_map`、`rejected_efforts`、`reasoning_response_field`、`supports_stream_usage`、`min_thinking_max_tokens` 与 `system_fingerprint` 漂移监测）；
+  - 模型节点同时支持手动指定 6 种 **`thinking_protocol`**（`auto` / `openai_effort` / `qwen_chat_template` / `qwen_enable_thinking` / `ark_thinking` / `none`），逻辑档位支持可选协议级 **`thinking_budget`**（思考 Token 上限），并将 `dsh-default`（思考档）出厂默认强度由 `high` 调优为 `medium`；
+  - `open_gateway.py` 与 `model_orchestrator.py` 升级为 **出站强类型协议清洗 + 双向响应/错误归一 + 意图隔离有序降级**：出站前强类型归一 `stream/temperature/max_tokens`、`stop ≤ 4`、无 `tools` 剥离 `tool_choice`、`temperature=0` 收敛 `n=1`、开思考 `max_tokens` 保底；入站流式 SSE 与非流式 JSON 自动将 `message.reasoning` / `delta.reasoning`（含同帧混发）补齐为标准 `reasoning_content`，并将 `400/422 text/plain` 与网关 `HTTP 500` 包装的 `401` 鉴权错误统一转译为标准 OpenAI JSON（杜绝误重试与解析崩溃）；
+  - `/ops` 档位拨测与 A/B 对比沙箱新增实时识别 `thinking_detected`（精准识别 `reasoning`/`reasoning_content`/`usage.reasoning_tokens`/内联 `<think>` 且排除空 `<think></think>` 误报）、`reasoning_chars` 与实际下发参数 `sent_thinking_params`。
+- **工具箱详情抽屉近全屏页内手册预览与图片灯箱缩放升级**：
+  - 在 `@dsh-web/ui` `<Modal>` 升级 `size="xl"` / `size="viewer"` 为近全屏宽幅查看器（`min(1440px, calc(100vw - 32px))`，`QINGHENG_STYLE_VERSION = '17'` 自动覆盖旧版业务插件样式），将 `CatalogItemDrawer` 中的 **操作手册 PDF 在线预览（默认 `#view=FitH&toolbar=1` 适宽渲染 + `calc(100vh - 168px)` 大视口 + 底部下载）**、**高清截图画廊灯箱（支持 50%–300% 步进缩放、`适应窗口`、`1:1 原图`、点击图面切换缩放及 `+`/`-`/`0`/方向键快捷键）** 及 **演示视频放大播放** 全部收口为当前页内弹窗（零新标签页外跳）；
+  - 清理早期草稿预置展陈素材并在 `CatalogStore.seed_builtins()` 增加失效 `/api/catalog-media/builtin/*` 链接幂等自愈清理（升级零 404、100% 保留管理员自定义上传视频/手册/截图）。
+
+---
+
 ## [1.2.9] - 2026-12-17
 
 **根治跨节点 `ATTACHMENT_NOT_FOUND` 附件丢失、静噪中文对话过程、弹性容器冻结池与预热参数 `/ops` 在线热配及四本分角色手册正交重构**

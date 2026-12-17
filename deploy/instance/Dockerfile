@@ -60,8 +60,7 @@ RUN pip3 install --no-cache-dir --break-system-packages \
     "lxml>=5.2.0" \
     "pymysql>=1.1.1" \
     "psycopg2-binary>=2.9.9" \
-    "mcp-server-fetch==2026.8.18" \
-    "mcp-server-sqlite==2025.4.25"
+    "mcp-server-fetch==2026.8.18"
 
 # DSH 官方版本，锁定 0.2.2-rc.2，不修改
 RUN npm install -g @deepseek-ai/dsh@0.2.2-rc.2

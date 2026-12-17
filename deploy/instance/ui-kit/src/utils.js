@@ -18,7 +18,7 @@ export function resolveProductName(preferred = '') {
 }
 
 const STYLE_EL_ID = 'qingheng-ds-styles';
-const QINGHENG_STYLE_VERSION = '14';
+const QINGHENG_STYLE_VERSION = '17';
 let hostThemeObserverInstalled = false;
 
 function parseBgLuminance(rawBg) {
@@ -205,9 +205,9 @@ export function stripPtcSuffix(presetId) {
 
 const FALLBACK_STANDARD_PRESET = Object.freeze({
   presetId: 'standard',
-  title: '通用助手',
-  avatar: '通',
-  avatarChar: '通',
+  title: '办公助手',
+  avatar: '办',
+  avatarChar: '办',
   roleTitle: '',
 });
 
@@ -226,7 +226,7 @@ export function resolveActivePresetMeta(rawPresetId, activePresets = []) {
     return {
       ...matched,
       presetId: stripPtcSuffix(matched.presetId),
-      title: String(matched.title || '通用助手').trim() || '通用助手',
+      title: String(matched.title || '办公助手').trim() || '办公助手',
     };
   }
   const std = list.find((p) => p && stripPtcSuffix(p.presetId) === 'standard');
@@ -234,7 +234,7 @@ export function resolveActivePresetMeta(rawPresetId, activePresets = []) {
     return {
       ...std,
       presetId: 'standard',
-      title: String(std.title || '通用助手').trim() || '通用助手',
+      title: String(std.title || '办公助手').trim() || '办公助手',
     };
   }
   return FALLBACK_STANDARD_PRESET;

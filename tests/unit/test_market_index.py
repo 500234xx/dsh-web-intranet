@@ -169,7 +169,7 @@ def test_retired_builtin_ids_filtered_and_manifest_10_plugins_loaded():
     assert sum(1 for p in manifest_plugins if p["default_enabled"]) == 13
     assert sum(1 for p in manifest_plugins if not p["default_enabled"]) == 2
     assert any(p["item"] == "dsh-univer-office" and p["version"] == "0.6.2" and p["default_enabled"] is True for p in manifest_plugins)
-    assert any(p["item"] == "dsh-sgcc-sso-auth" and p["version"] == "1.0.0" and p["default_enabled"] is True for p in manifest_plugins)
+    assert any(p["item"] == "dsh-sgcc-sso-auth" and p["version"] == "2.0.0" and p["default_enabled"] is True for p in manifest_plugins)
     assert any(p["item"] == "dsh-kill-ai-slop" and p["version"] == "0.8.2" and p["default_enabled"] is True for p in manifest_plugins)
     assert any(p["item"] == "dsh-message-rewind" and p["version"] == "1.4.1" and p["default_enabled"] is True for p in manifest_plugins)
     assert any(p["item"] == "dsh-language-guard" and p["version"] == "0.4.1" and p["default_enabled"] is True for p in manifest_plugins)

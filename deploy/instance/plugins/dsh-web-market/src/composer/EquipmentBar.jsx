@@ -52,8 +52,7 @@ export const COMPOSER_QUICK_TOOLS = [
     icon: 'mail',
     testId: 'composer-intranet-mail-btn',
     meta: '默认开启',
-    title: '内网邮箱已默认开启；首次使用或未认证时点击弹出内网账号安全登录框（个人可在「工具箱 → 技能」按需关闭，在「设置 → 账户信息」切换退出）',
-    placeholder: '输入要查的发件人、主题关键词，或交代要整理、起草的内网邮件…',
+    title: '国网内网邮箱（含安全登录）插件已默认开启；首次使用或未认证时点击弹出内网账号安全登录框（个人可在「工具箱 → 工作台插件」按需关闭，在「设置 → 账户信息」切换退出）',
   },
 ];
 
@@ -100,45 +99,6 @@ function readActivePresetId(sessions, sessionId) {
   const rawPreset =
     (curSession && curSession.projectionValues && curSession.projectionValues.agentPreset) || 'standard';
   return stripPtcSuffix(rawPreset);
-}
-
-function applyComposerPlaceholder(nextPlaceholder) {
-  if (typeof document === 'undefined') return;
-  const card =
-    document.querySelector('[data-composer-card]') ||
-    document.querySelector('[data-composer-seat]');
-  if (!card) return;
-
-  const phNodes = card.querySelectorAll('[data-composer-placeholder]');
-  phNodes.forEach((node) => {
-    if (nextPlaceholder) {
-      node.setAttribute('data-scene-placeholder', nextPlaceholder);
-    } else {
-      node.removeAttribute('data-scene-placeholder');
-    }
-  });
-
-  const ta = card.querySelector('textarea');
-  if (ta) {
-    if (ta.dataset.dshOrigPh === undefined) {
-      ta.dataset.dshOrigPh = ta.getAttribute('placeholder') || '';
-    }
-    ta.setAttribute('placeholder', nextPlaceholder || ta.dataset.dshOrigPh || '');
-  }
-
-  const ce = card.querySelector('[contenteditable="true"]');
-  if (ce) {
-    if (ce.dataset.dshOrigAriaPh === undefined) {
-      ce.dataset.dshOrigAriaPh = ce.getAttribute('aria-placeholder') || '';
-    }
-    if (nextPlaceholder) {
-      ce.setAttribute('aria-placeholder', nextPlaceholder);
-    } else if (ce.dataset.dshOrigAriaPh) {
-      ce.setAttribute('aria-placeholder', ce.dataset.dshOrigAriaPh);
-    } else {
-      ce.removeAttribute('aria-placeholder');
-    }
-  }
 }
 
 function getTopBannerHeight() {
@@ -205,7 +165,7 @@ function EquipmentBarInner({
   const attachMenuRef = useRef(null);
   const attachAnchorBtnRef = useRef(null);
   const bypassNativeAttachRef = useRef(false);
-  const { presets, skills, mcps, loaded: rosterLoaded } = useRuntimeRoster();
+  const { presets, skills, mcps, workbenchPluginIds, loaded: rosterLoaded } = useRuntimeRoster();
   const sessionKey = sessionId || 'draft';
   const [equip, setEquip] = useState(() => getSessionEquipment(sessionKey));
   const [activePresetId, setActivePresetId] = useState(() => readActivePresetId(sessions, sessionId));
@@ -267,15 +227,6 @@ function EquipmentBarInner({
     () => resolveActivePresetMeta(activePresetId, presets),
     [activePresetId, presets],
   );
-  const presetHasMail = useMemo(
-    () =>
-      Boolean(
-        activePresetMeta &&
-          Array.isArray(activePresetMeta.skills) &&
-          activePresetMeta.skills.includes('sgcc-intranet-mail'),
-      ),
-    [activePresetMeta],
-  );
   const presetHasBrowser = Boolean(activePresetMeta && activePresetMeta.playwright);
 
   // 将当前挂载会话的原生 Lexical inputActions 暴露至全局桥接对象，供会议实录插入与一键发起会话优先复用
@@ -294,10 +245,6 @@ function EquipmentBarInner({
       }
     };
   }, [sessionId, inputActions]);
-
-  useEffect(() => () => {
-    applyComposerPlaceholder('');
-  }, []);
 
   // 实时同步隐藏的内网统一认证按钮状态（登录后「内网邮箱」与「更多 → 内网账号管理」立即亮绿点）
   useEffect(() => {
@@ -523,13 +470,20 @@ function EquipmentBarInner({
     });
   }, [sessionKey, sessionId]);
 
-  const mailSkillArmed = equip.skills.includes('sgcc-intranet-mail');
-
-  // 当通过底栏按需开启「内网邮箱」时同步输入框引导占位文案
-  useEffect(() => {
-    const mailTool = COMPOSER_QUICK_TOOLS.find((t) => t.id === 'mail');
-    applyComposerPlaceholder(mailSkillArmed ? (mailTool && mailTool.placeholder) || '' : '');
-  }, [mailSkillArmed, inputDraft]);
+  const mailPluginEnabled = useMemo(
+    () =>
+      rosterLoaded && Array.isArray(workbenchPluginIds)
+        ? workbenchPluginIds.includes('dsh-sgcc-sso-auth')
+        : ssoStatus.mounted,
+    [rosterLoaded, workbenchPluginIds, ssoStatus.mounted],
+  );
+  const mailAvailable = mailPluginEnabled;
+  const browserAvailable = useMemo(
+    () =>
+      !rosterLoaded ||
+      (mcps || []).some((m) => m && m.id === 'browser' && m.enabled !== false),
+    [rosterLoaded, mcps],
+  );
 
   // 合并对话框「+」上传按钮：点击统一弹出「上传文件 / 上传文件夹 / 从资料库引用」紧凑菜单，严禁另起独立上传或引用按钮
   useEffect(() => {
@@ -766,14 +720,6 @@ function EquipmentBarInner({
     }
   };
 
-  const mailSkillEntry = useMemo(
-    () => (skills || []).find((s) => s && s.id === 'sgcc-intranet-mail') || null,
-    [skills],
-  );
-  const mailSkillAvailable = Boolean(mailSkillEntry && mailSkillEntry.enabled !== false);
-  // 严格尊重用户在「工具箱 → 技能」中的个人关闭意愿：停用后底栏不再强亮或挂载内网邮箱
-  const mailAvailable = mailSkillAvailable;
-
   const openLibraryPicker = () => {
     setAttachMenuOpen(false);
     setMoreOpen(false);
@@ -787,7 +733,7 @@ function EquipmentBarInner({
   const triggerSgccSsoModal = () => {
     setMoreOpen(false);
     if (!triggerSgccSsoAuthBtn() && toast) {
-      toast('当前账号未启用内网统一认证扩展，可在「工具箱 → 工作台插件」开启后使用');
+      toast('当前账号未启用「国网内网邮箱（含安全登录）」插件，可在「工具箱 → 工作台插件」开启后使用');
     }
   };
 
@@ -804,33 +750,17 @@ function EquipmentBarInner({
     setMoreOpen(false);
     const curSso = readSgccSsoStatus();
     setSsoStatus(curSso);
-    if (presetHasMail && mailSkillAvailable) {
-      if (!curSso.loggedIn) {
-        triggerSgccSsoModal();
-      } else {
-        focusComposerEditor();
-        if (toast) toast('内网邮箱已默认开启且账号已认证，直接交代查信、附件归档或起草邮件即可（如需关闭可前往「工具箱 → 技能」）');
-      }
+    if (!curSso.mounted) {
+      if (toast) toast('请在「工具箱 → 工作台插件」开启「国网内网邮箱（含安全登录）」并重启工作台生效');
       return;
     }
-    const cur = getSessionEquipment(sessionKey);
-    if (cur.skills.includes('sgcc-intranet-mail')) {
-      syncEquipmentToHost(sessionKey, {
-        ...cur,
-        skills: cur.skills.filter((x) => x !== 'sgcc-intranet-mail'),
-      });
-      return;
-    }
-    syncEquipmentToHost(sessionKey, {
-      ...cur,
-      skills: [...cur.skills, 'sgcc-intranet-mail'],
-    });
-    if (curSso.mounted && !curSso.loggedIn) {
+    if (!curSso.loggedIn) {
       triggerSgccSsoModal();
-    } else if (!curSso.mounted && toast) {
-      toast('已挂载内网邮箱技能；请在「工具箱 → 工作台插件」开启内网统一认证扩展后完成登录');
-    } else {
-      focusComposerEditor();
+      return;
+    }
+    focusComposerEditor();
+    if (toast) {
+      toast('内网邮箱已启用且账号已认证，直接交代查信、附件归档或起草邮件即可（如需关闭可前往「工具箱 → 工作台插件」）');
     }
   };
 
@@ -868,26 +798,23 @@ function EquipmentBarInner({
   };
 
   useEffect(() => {
-    if (!rosterLoaded || mailAvailable) return;
-    if (!equip.skills.includes('sgcc-intranet-mail')) return;
+    if (!rosterLoaded || browserAvailable) return;
+    if (!equip.mcps.includes('browser')) return;
     const cur = getSessionEquipment(sessionKey);
-    if (cur.skills.includes('sgcc-intranet-mail')) {
+    if (cur.mcps.includes('browser')) {
       syncEquipmentToHost(sessionKey, {
         ...cur,
-        skills: cur.skills.filter((x) => x !== 'sgcc-intranet-mail'),
+        mcps: cur.mcps.filter((x) => x !== 'browser'),
       });
     }
-  }, [rosterLoaded, mailAvailable, equip.skills, sessionKey]);
+  }, [rosterLoaded, browserAvailable, equip.mcps, sessionKey]);
 
   const selectableSkills = useMemo(
     () =>
       (skills || []).filter(
-        (s) =>
-          s &&
-          (s.enabled !== false ||
-            (equip.skills.includes(s.id) && (s.id !== 'sgcc-intranet-mail' || mailAvailable))),
+        (s) => s && (s.enabled !== false || equip.skills.includes(s.id)),
       ),
-    [skills, equip.skills, mailAvailable],
+    [skills, equip.skills],
   );
 
   const nonBrowserTools = useMemo(
@@ -902,11 +829,10 @@ function EquipmentBarInner({
     [mcps, equip.mcps],
   );
 
-  const browserArmed = equip.mcps.includes('browser') || presetHasBrowser;
-  const mailArmed = mailAvailable && (mailSkillArmed || presetHasMail);
+  const browserArmed = browserAvailable && (equip.mcps.includes('browser') || presetHasBrowser);
+  const mailArmed = mailAvailable;
   const activeNonBrowserMcps = equip.mcps.filter((id) => id !== 'browser');
-  const activeNonMailSkills = equip.skills.filter((id) => id !== 'sgcc-intranet-mail');
-  const activeToolsCount = activeNonMailSkills.length + activeNonBrowserMcps.length;
+  const activeToolsCount = equip.skills.length + activeNonBrowserMcps.length;
   const citeCount = equip.citations.length;
   const hasAllScope = equip.citations.some((c) => c.scope === 'all' || c.id === '__library_all__');
   const hasToolsDropdown = selectableSkills.length > 0 || nonBrowserTools.length > 0;
@@ -921,8 +847,11 @@ function EquipmentBarInner({
   );
 
   const availableQuickTools = useMemo(
-    () => COMPOSER_QUICK_TOOLS.filter((tool) => tool.id !== 'mail' || mailAvailable),
-    [mailAvailable],
+    () =>
+      COMPOSER_QUICK_TOOLS.filter(
+        (tool) => (tool.id !== 'mail' || mailAvailable) && (tool.id !== 'browser' || browserAvailable),
+      ),
+    [mailAvailable, browserAvailable],
   );
 
   const visibleInlineTools = useMemo(() => {
@@ -1226,9 +1155,7 @@ function EquipmentBarInner({
                           key={s.id}
                           type="button"
                           className={`q-equip-menu__item${checked ? ' is-checked' : ''}`}
-                          onClick={() =>
-                            s.id === 'sgcc-intranet-mail' ? handleMailQuickClick() : toggleSkill(s.id)
-                          }
+                          onClick={() => toggleSkill(s.id)}
                         >
                           <span className="q-equip-menu__box">
                             {checked ? <Icon name="check" size={12} /> : null}

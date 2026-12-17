@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""为全量 28 项内置能力（数字员工/技能/MCP/工作台插件）离线生成预置展陈三件套：
-  1. screenshot-01.png / screenshot-02.png（1280×720 青衡品牌高清展示图，融合真实界面截图与结构化说明）
-  2. manual.pdf（单页高清晰度图文操作说明书，浏览器支持直接在线预览与下载）
-  3. demo.mp4（12 秒 H.264 动效导览短视频，支持 HTTP 206 Range 秒播，管理员可在 /ops 随时替换为真机录屏）
+"""为全量 27 项内置能力（数字员工/技能/MCP/工作台插件）离线生成预置展陈三件套：
+  1. screenshot-01.png / screenshot-02.png（1280×720 青衡品牌高清展示图，支持直接替换为真机录屏截图）
+  2. manual.pdf（单页高清晰度图文操作说明书，支持内页弹窗预览与下载；--pdf-only 模式自动嵌入真机 screenshot-01.png）
+  3. demo.mp4（H.264 导览/真机交互视频，支持 HTTP 206 Range 秒播，管理员可在 /ops 随时替换为自定义视频）
 
 输出目录：deploy/platform/assets/catalog-showcase/<safe_item_key>/
 """
 
 from __future__ import annotations
 
+import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
@@ -137,7 +138,13 @@ def _draw_pill(
     return x + w
 
 
-def _paste_framed_shot(canvas: Image.Image, shot_file: str, box: tuple[int, int, int, int]) -> None:
+def _paste_framed_shot(
+    canvas: Image.Image,
+    shot_file: str,
+    box: tuple[int, int, int, int],
+    *,
+    override_path: Path | None = None,
+) -> None:
     x0, y0, x1, y1 = box
     draw = ImageDraw.Draw(canvas)
     # 柔和卡片底座
@@ -154,7 +161,7 @@ def _paste_framed_shot(canvas: Image.Image, shot_file: str, box: tuple[int, int,
         draw.ellipse((cx - 4, cy - 4, cx + 4, cy + 4), fill=col)
     draw.text((x0 + 70, y0 + 7), "渝电小信 · 界面预览", font=_pick_font(False, 13), fill=C_TEXT3)
 
-    shot_path = HELP_SHOTS_DIR / shot_file
+    shot_path = override_path if (override_path and override_path.is_file()) else (HELP_SHOTS_DIR / shot_file)
     if shot_path.is_file():
         with Image.open(shot_path) as im:
             im = im.convert("RGB")
@@ -169,7 +176,7 @@ def _paste_framed_shot(canvas: Image.Image, shot_file: str, box: tuple[int, int,
 
 
 # ---------------------------------------------------------------------------
-# 28 项内置能力清晰运营展陈档案（单一事实源，零定位冲突）
+# 27 项内置能力清晰运营展陈档案（单一事实源，零定位冲突）
 # ---------------------------------------------------------------------------
 
 SHOWCASE_PROFILES: dict[str, dict] = {
@@ -179,16 +186,16 @@ SHOWCASE_PROFILES: dict[str, dict] = {
         "scenarios": [
             "日常政策制度检索、多文档汇总分析与跨会话连续办公",
             "起草汇报/通知并输出标准公文 Word、16:9 汇报 PPT 与中文配图",
-            "双表 Excel 对账稽核、PDF 抽表拆并、内网查信与受控网页操作",
+            "Excel 批量汇总拆分与统计核对、PDF 抽表拆并、内网查信与受控网页操作",
         ],
         "steps": [
-            ("选择或直入", "登录后默认即是「通用助手」，在对话框直接输入需求或拖入文件。"),
-            ("按需勾配底栏", "按需点击底栏「引用资料库」「网页操作」「内网邮箱」挂载实时上下文。"),
+            ("选择或直入", "登录后默认即是「办公助手」，在对话框直接输入需求或拖入文件。"),
+            ("按需勾配底栏", "按需点击底栏「+ 引用资料库」「网页操作」「内网邮箱」挂载实时上下文。"),
             ("在线直编交付", "生成的 Word/Excel/PPT 直接在右侧栏或资料库在线编辑并归档。"),
         ],
         "prompts": [
             "帮我起草一份季度重点工作汇报，并按单位公文模板生成标准 Word",
-            "对比资料库里的两版预算台账，找出金额差异并输出 5 表高亮核对簿",
+            "合并这 10 个处室上报的 Excel 进度表并按部门汇总完成率，输出高亮台账",
         ],
         "boundary": "核心底座常驻开启；涉及垂直专业系统（如专项业务工作台等）可在左侧「工具箱 ›」或新会话切换到对应专项数字员工。",
     },
@@ -249,24 +256,24 @@ SHOWCASE_PROFILES: dict[str, dict] = {
         ],
         "boundary": "已合并原写作规范与排版引擎为唯一入口；定稿后如需跨格式（含 PPT/PDF）做去 AI 味打分与引文核验，可搭配「成品材料质检与引文核查」插件。",
     },
-    "skill-excel-reconcile": {
+    "skill-excel-processor": {
         "shot": "24_library_native_preview.png",
-        "tagline": "确定性 Python 双表主键对账与公式异常稽核，绝不靠大模型口算猜数。",
+        "tagline": "确定性 Python Excel 批量加工与数据分析引擎：多表汇总、按列拆表、清洗透视与双表对账一步到位。",
         "scenarios": [
-            "对比新旧两期预算表、人员花名册或项目台账的新增、删除与金额差额",
-            "批量筛查台账中的空主键、主键重复行以及 #REF!/#DIV/0!/#N/A 公式错",
-            "一键生成带绿/红/黄分色标注的 5 张核查工作表供汇报留痕",
+            "把多部门报送的 10+ 份同构 Excel 一键合并汇总并保留来源文件名标记（merge）",
+            "将总台账按单位/地市/专业列批量拆分为多个独立 .xlsx 文件或单簿多 Sheet（split）",
+            "零误差执行空值去重、分组透视统计与双表主键差异及公式错稽核（analyze / diff）",
         ],
         "steps": [
-            ("拖入新旧两表", "在对话框上传或 @引用 资料库中的新旧两份 .xlsx / .csv 文件。"),
-            ("指定对账主键", "说明按哪一列或多列（如项目编码、单位名称）对齐核查及数值容差。"),
-            ("在线核验 5 表", "自动输出含总览/差异/新增/减少/异常的差异工作簿，点开 Univer 直编。"),
+            ("上传一份或多份表格", "在对话框上传文件/文件夹或 @引用 资料库中的 .xlsx / .csv 表格。"),
+            ("下达批量加工指令", "说明要多表汇总、按哪一列拆分、按什么维度分组统计，或指定主键比对两表差异。"),
+            ("直编核验交付簿", "确定性脚本生成带格式与公式体检的 .xlsx 落盘资料库，点开 Univer 即可在线微调。"),
         ],
         "prompts": [
-            "以「项目编码」为主键，对比 11 月与 12 月投资台账的金额差异并标出公式错误",
-            "核对新旧两份通讯录 CSV，列出新增人员、离职减少人员及手机号变更明细",
+            "把这 8 个处室的月度进度 Excel 合并成一张总表，并按「所属部门」汇总任务数和完成率",
+            "以「项目编码」为主键对比 11 月和 12 月投资台账，输出差异明细与公式异常核查工作簿",
         ],
-        "boundary": "专攻双表对比差异与异常稽核；若需对单库或多张大表执行复杂 SQL 分组聚合查询，请配合「本地数据表 SQL 统计分析」连接器。",
+        "boundary": "专攻多表汇总、按列拆分、大表分组统计与双表核对；日常打开单份表格手工编辑或微调由内置 Univer 在线办公套件直接承接。",
     },
     "skill-pdf-toolkit": {
         "shot": "04_library_nested_search.png",
@@ -306,25 +313,6 @@ SHOWCASE_PROFILES: dict[str, dict] = {
         ],
         "boundary": "专供导出可插入 Word/PPT/印刷的静态高清 PNG 配图；若只需在对话界面直接交互查看与筛选数据，由「对话内联交互图表看板（dsh-genui）」插件承接。",
     },
-    "sgcc-intranet-mail": {
-        "shot": "02_chat_citation_and_tools.png",
-        "tagline": "纯 API 直连国网内网邮箱，查信、汇总待办、下附件归档与确认发信一站搞定。",
-        "scenarios": [
-            "早间一键梳理今日未读邮件，按紧急程度提炼需回复和跟进的事项清单",
-            "按发件人或关键词检索历史邮件，批量下载附件直接归档至个人资料库",
-            "代拟回复草稿并在您人工确认收件人与正文后再正式发送邮件",
-        ],
-        "steps": [
-            ("安全登录一次", "点击底栏「内网邮箱」胶囊或「内网账号」弹窗输入 ISC 凭据（密码不进对话）。"),
-            ("对话查信/找附件", "直接问「梳理今天的新邮件并把汇报附件存到资料库」。"),
-            ("确认后发信", "涉及发信、删信或移动文件夹前，助手会先列出摘要请您二次确认。"),
-        ],
-        "prompts": [
-            "帮我梳理今天收件箱里的未读邮件，列出每封的核心事项和截止时间",
-            "搜索本周关于「迎峰度夏」的邮件，把其中的 Word/Excel 附件下载保存到资料库",
-        ],
-        "boundary": "纯 API 免浏览器高速运行，与「内网账号与邮箱安全登录弹窗」插件配套；所有发信/删除等写操作严格要求人工确认，且遇到风控验证码自动停手不重试。",
-    },
     "skill-multimodal-studio": {
         "shot": "02_chat_citation_and_tools.png",
         "tagline": "一站联动内网 OCR 识图、语音转写与文生图/图生图服务，打通图文音全模态。",
@@ -363,6 +351,25 @@ SHOWCASE_PROFILES: dict[str, dict] = {
         ],
         "boundary": "面向研发人员按需开启，默认关闭不占用普通员工对话上下文；完整开发实操同步收录于《业务场景开发与迁入手册》。",
     },
+    "browser": {
+        "shot": "06_browser_login_pause_handoff.png",
+        "tagline": "内置受控 Chromium 浏览器，支持点击翻页、表单查询与登录页暂停手登接管。",
+        "scenarios": [
+            "登录内网业务系统查询台账、导出数据或自动翻页汇总业务待办",
+            "遇到登录页或验证码时自动暂停并在右侧实时画布交由员工本人手登，口令零落盘",
+            "严格遵守出站访问规则，并硬阻断访问管理后台保障系统安全",
+        ],
+        "steps": [
+            ("点亮底栏开关", "在对话底栏点击「网页操作」胶囊即可挂载（也可在工具箱随时启停）。"),
+            ("下达页面操作目标", "给出目标系统网址与查询、筛选或采集要求，右侧自动打开实时浏览画布。"),
+            ("登录接管后自动续跑", "需要账号登录时在右侧画布亲自输入，登录完成后点「继续」即自动接管后续步骤。"),
+        ],
+        "prompts": [
+            "打开这个内网门户页面，帮我筛选本月状态为「待处理」的工单并汇总成 Excel",
+            "进入报表系统（登录页请暂停让我手登），导出本季度运行指标并帮我提炼异常项",
+        ],
+        "boundary": "适用于需要登录态、点击筛选或动态渲染的交互网页；若只需抓取免登录静态公告正文，使用「受控网页正文速抓」更快更轻量。",
+    },
     "mcp-pdf": {
         "shot": "15_toolbox_mcps_4_official.png",
         "tagline": "百页制度、招标书与技术规范书按页精准精读，不丢细节、不撑爆上下文。",
@@ -380,26 +387,7 @@ SHOWCASE_PROFILES: dict[str, dict] = {
             "帮我通读资料库里这份 120 页的招标规范书，列出所有带星号（★）的实质性响应条款及页码",
             "定位这份安全规程 PDF 中关于高空作业审批流程的具体章节并逐条摘录",
         ],
-        "boundary": "专攻「按页精读长 PDF 原文回答问题」；若需把 PDF 表格导成 Excel 或拆分合并 PDF 文件，由「PDF 抽表转 Excel 与拆并」技能负责。",
-    },
-    "mcp-sqlite": {
-        "shot": "15_toolbox_mcps_4_official.png",
-        "tagline": "本地 SQL 统计分析引擎，轻松应对数万行台账的分组汇总与多表关联。",
-        "scenarios": [
-            "对数万行明细台账执行多维度 GROUP BY 分组汇总、同比环比与排名",
-            "将多张不同口径的业务 CSV/Excel 导入本地分析库做 JOIN 关联核查",
-            "反复多轮下钻追问数据指标而不必每次重新读全表，计算 100% 精确",
-        ],
-        "steps": [
-            ("准备明细台账", "上传或 @引用 资料库中的多份明细表格或 .db/.sqlite 文件。"),
-            ("提出多维统计问题", "用自然语言描述分组维度、过滤条件与口径要求。"),
-            ("执行标准 SQL 输出", "自动建表跑标准 SQL 给出精确统计结果，可继续生成图表或导出 Excel。"),
-        ],
-        "prompts": [
-            "把这两份年度设备缺陷台账和台区清单按台区编码关联，统计各供电所高频缺陷前 10 名",
-            "按季度和专业分类汇总这份 3 万行工单明细的平均处理时长与超期率",
-        ],
-        "boundary": "专攻多表关联与大明细表精确 SQL 聚合；若只需比对新旧两张同结构表的增删改差异，直接用「Excel 双表对账与异常稽核」更快。",
+        "boundary": "专攻「按页精读长 PDF 原文回答问题」；若需把 PDF 表格导成 Excel 或拆分合并 PDF 文件，由「PDF 表格提取与拆并」技能负责。",
     },
     "mcp-fetch": {
         "shot": "06_browser_login_pause_handoff.png",
@@ -536,22 +524,22 @@ SHOWCASE_PROFILES: dict[str, dict] = {
     },
     "dsh-sgcc-sso-auth": {
         "shot": "11_sso_login_cq_logo.png",
-        "tagline": "与内网邮箱技能配套的独立安全登录弹窗，口令直通隔离容器、绝不进聊天记录。",
+        "tagline": "国网内网邮箱一体化原生插件：安全登录弹窗与纯 API 查信/下附件/发信技能合二为一。",
         "scenarios": [
-            "首次使用「国网内网邮箱」技能前，通过独立密码框安全完成 ISC SM2/SM3 登录",
-            "登录态支持容器内自动续签，日常查信下附件无需反复输入密码",
-            "在「设置 → 账户」随时查看邮箱认证状态、手动续签或一键退出清除本地凭据",
+            "通过独立密码框安全完成 ISC SM2/SM3 登录，凭据直通本人隔离容器、绝不进聊天记录",
+            "早间一键梳理今日未读邮件、按关键词检索历史来往并批量下载附件归档至个人资料库",
+            "代拟回复草稿并在您人工确认收件人与正文后再正式发送，随时在「设置 → 账户」管理登录态",
         ],
         "steps": [
-            ("点击底栏入口", "点击对话底栏「内网邮箱」胶囊（未登录时自动弹出「内网账号」弹窗）。"),
-            ("独立框安全输入", "在弹窗密码框输入本人域账号与密码，凭据仅留在您本人隔离容器内。"),
-            ("无缝联动收发信", "亮起绿点后即可直接让助手查收件箱、下附件归档或代拟回信。"),
+            ("点击底栏入口", "点击对话底栏「内网邮箱」胶囊（未登录时自动弹出安全认证框输入域账号密码）。"),
+            ("对话查信与归档附件", "亮起绿点后直接说「梳理今日未读邮件」或「把本周汇报邮件的附件存到资料库」。"),
+            ("确认后发信或退出", "涉及发信、删信前均先列摘要请您确认；不需要时可在工具箱单开关整体关闭。"),
         ],
         "prompts": [
-            "我已在内网账号弹窗登录完成，帮我检查邮箱认证状态并列出最近 10 封邮件",
-            "帮我刷新当前内网邮箱登录态，确认能正常读取收件箱",
+            "帮我梳理今天收件箱里的未读邮件，列出每封的核心事项和截止时间",
+            "搜索本周关于「迎峰度夏」的邮件，把其中的 Word/Excel 附件下载保存到资料库",
         ],
-        "boundary": "与「国网内网邮箱收发与附件归档」技能配套（仅提供安全凭据弹窗，不替代平台门户本身的统一登录）；平台数据库零业务口令留存。",
+        "boundary": "单插件原生内置认证弹窗与邮箱技能（无需重复配两项）；平台数据库零业务口令留存，发信/删信严格人工确认，遇风控验证码自动停手。",
     },
     "dsh-ask-selection": {
         "shot": "05_chat_employee_and_diff_review.png",
@@ -684,7 +672,7 @@ SHOWCASE_PROFILES: dict[str, dict] = {
             "读取资料库里这份《年度重点工作拆解.xmind》的大纲，帮我补齐保障措施分支",
             "帮我把这份项目推进方案整理成一份结构清晰的 .xmind 思维导图",
         ],
-        "boundary": "按需开启插件，负责思维导图「在线可视化查看与节点编辑」；若要把导图一键导出为 Excel 跟踪台账，请配套开启「思维导图转 Excel 推进台账」。",
+        "boundary": "按需开启插件，负责思维导图「在线可视化查看与节点编辑」；若要把导图一键导出为 Excel 跟踪台账，请配套开启「思维导图转推进台账」。",
     },
     "dsh-xmind-excel": {
         "shot": "24_library_native_preview.png",
@@ -883,7 +871,7 @@ def _render_slide3(item: dict, prof: dict) -> Image.Image:
     return im
 
 
-def _render_manual_pdf(item: dict, prof: dict, out_pdf: Path) -> None:
+def _render_manual_pdf(item: dict, prof: dict, out_pdf: Path, *, shot_override: Path | None = None) -> None:
     # A4 200 DPI (1654 x 2339) 高清中文单页图文操作说明书
     w, h = 1654, 2339
     im = Image.new("RGB", (w, h), C_WHITE)
@@ -919,7 +907,7 @@ def _render_manual_pdf(item: dict, prof: dict, out_pdf: Path) -> None:
     y += 28
 
     # 实机预览图框
-    _paste_framed_shot(im, prof["shot"], (84, y, w - 84, y + 610))
+    _paste_framed_shot(im, prof["shot"], (84, y, w - 84, y + 610), override_path=shot_override)
     y += 646
 
     # 一、这是干嘛的 & 适用场景
@@ -1019,7 +1007,7 @@ def _encode_demo_mp4(s1: Path, s2: Path, s3: Path, out_mp4: Path) -> None:
     subprocess.run(cmd, check=True)
 
 
-def _build_one(item: dict) -> tuple[str, int]:
+def _build_one(item: dict, *, pdf_only: bool = False) -> tuple[str, int]:
     key = item["item"]
     prof = SHOWCASE_PROFILES.get(key)
     if prof is None:
@@ -1028,29 +1016,38 @@ def _build_one(item: dict) -> tuple[str, int]:
     item_dir = OUT_ROOT / safe_dir
     item_dir.mkdir(parents=True, exist_ok=True)
 
-    s1_im = _render_slide1(item, prof)
-    s2_im = _render_slide2(item, prof)
-    s3_im = _render_slide3(item, prof)
-
     shot1 = item_dir / "screenshot-01.png"
     shot2 = item_dir / "screenshot-02.png"
-    s1_im.save(shot1, "PNG", optimize=True)
-    s2_im.save(shot2, "PNG", optimize=True)
-
     manual_pdf = item_dir / "manual.pdf"
-    _render_manual_pdf(item, prof, manual_pdf)
-
     demo_mp4 = item_dir / "demo.mp4"
-    with tempfile.TemporaryDirectory() as td:
-        s3_tmp = Path(td) / "slide3.png"
-        s3_im.save(s3_tmp, "PNG")
-        _encode_demo_mp4(shot1, shot2, s3_tmp, demo_mp4)
 
-    total_b = shot1.stat().st_size + shot2.stat().st_size + manual_pdf.stat().st_size + demo_mp4.stat().st_size
+    if pdf_only:
+        _render_manual_pdf(item, prof, manual_pdf, shot_override=shot1 if shot1.is_file() else None)
+    else:
+        s1_im = _render_slide1(item, prof)
+        s2_im = _render_slide2(item, prof)
+        s3_im = _render_slide3(item, prof)
+        s1_im.save(shot1, "PNG", optimize=True)
+        s2_im.save(shot2, "PNG", optimize=True)
+        _render_manual_pdf(item, prof, manual_pdf)
+        with tempfile.TemporaryDirectory() as td:
+            s3_tmp = Path(td) / "slide3.png"
+            s3_im.save(s3_tmp, "PNG")
+            _encode_demo_mp4(shot1, shot2, s3_tmp, demo_mp4)
+
+    total_b = sum(p.stat().st_size for p in (shot1, shot2, manual_pdf, demo_mp4) if p.is_file())
     return key, total_b
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description="Build offline showcase assets for built-in catalog items.")
+    parser.add_argument(
+        "--pdf-only",
+        action="store_true",
+        help="Only regenerate manual.pdf for each item, embedding existing screenshot-01.png (e.g. live recordings).",
+    )
+    args = parser.parse_args()
+
     items = _collect_all_builtin_items()
     expected_dirs = {_safe_dir_name(it["item"]) for it in items}
     OUT_ROOT.mkdir(parents=True, exist_ok=True)
@@ -1062,10 +1059,11 @@ def main() -> int:
 
     total_bytes = 0
     with ThreadPoolExecutor(max_workers=4) as ex:
-        for key, sz in ex.map(_build_one, items):
+        for key, sz in ex.map(lambda it: _build_one(it, pdf_only=args.pdf_only), items):
             total_bytes += sz
             print(f"[showcase] {key:<52} {sz / 1024:6.1f} KB")
-    print(f"[showcase] Built {len(items)} built-in tool showcase triads (total {total_bytes / (1024 * 1024):.2f} MB)")
+    mode_tag = "PDF manuals (from existing shots)" if args.pdf_only else "full showcase triads"
+    print(f"[showcase] Built {len(items)} built-in {mode_tag} (total {total_bytes / (1024 * 1024):.2f} MB)")
     return 0
 
 

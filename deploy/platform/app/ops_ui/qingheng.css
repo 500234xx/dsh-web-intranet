@@ -1342,14 +1342,14 @@ select.q-input {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 24px;
+  padding: 16px;
   z-index: 1250;
 }
 .q-modal {
   position: relative;
   width: 400px;
   max-width: calc(100vw - 32px);
-  max-height: calc(100vh - var(--q-top-banner-h, 0px) - 48px);
+  max-height: calc(100vh - var(--q-top-banner-h, 0px) - 32px);
   background: var(--q-glass-bg);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
@@ -1365,6 +1365,28 @@ select.q-input {
 }
 .q-modal--m { width: 560px; }
 .q-modal--l { width: 720px; }
+.q-modal--xl,
+.q-modal--viewer {
+  width: min(1440px, calc(100vw - 32px));
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - var(--q-top-banner-h, 0px) - 32px);
+}
+.q-modal--xl .q-modal__head,
+.q-modal--viewer .q-modal__head {
+  padding: 14px 20px 10px;
+}
+.q-modal--xl .q-modal__body,
+.q-modal--viewer .q-modal__body {
+  padding: 12px 16px;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+}
+.q-modal--xl .q-modal__foot,
+.q-modal--viewer .q-modal__foot {
+  padding: 10px 20px 14px;
+  align-items: center;
+}
 .q-modal__head {
   display: flex;
   align-items: center;

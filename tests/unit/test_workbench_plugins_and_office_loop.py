@@ -78,7 +78,7 @@ def test_community_and_market_bundles_sanitization_and_closure(tmp_path):
     assert dockerfile_txt.index("market-bundles.py") < dockerfile_txt.index("community-bundles.py")
 
     assert (REPO_ROOT / "deploy/instance/vendor-plugins/dsh-univer-office-0.6.2.tgz").is_file()
-    assert (REPO_ROOT / "deploy/instance/vendor-plugins/dsh-sgcc-sso-auth-1.0.0.tgz").is_file()
+    assert (REPO_ROOT / "deploy/instance/vendor-plugins/dsh-sgcc-sso-auth-2.0.0.tgz").is_file()
 
     verdaccio_cfg = (REPO_ROOT / "deploy/verdaccio/config.yaml").read_text("utf-8")
     assert "max_body_size: 150mb" in verdaccio_cfg
@@ -117,7 +117,7 @@ def test_community_and_market_bundles_sanitization_and_closure(tmp_path):
         ("dsh-message-rewind", "1.4.1"),
         ("@showin2333/dsh-plugin-share-image", "1.1.3"),
         ("meow-memory", "0.33.4"),
-        ("dsh-sgcc-sso-auth", "1.0.0"),
+        ("dsh-sgcc-sso-auth", "2.0.0"),
         ("dsh-ask-selection", "0.2.1"),
         ("dsh-xmind-excel", "1.0.6"),
         ("dsh-ppt", "1.2.2"),
@@ -1062,18 +1062,17 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
         assert ret_p in RETIRED_BUILTIN_IDS
         assert all(b["item"] != ret_p for b in BUILTIN_DIGITAL_EMPLOYEES)
     assert all(b["item"] not in ("preset-platform-guide", "preset-office-ops") for b in BUILTIN_DIGITAL_EMPLOYEES)
-    assert [m["item"] for m in BUILTIN_GENERAL_MCPS] == ["mcp-pdf", "mcp-sqlite", "mcp-fetch"]
+    assert [m["item"] for m in BUILTIN_GENERAL_MCPS] == ["browser", "mcp-pdf", "mcp-fetch"]
     assert [s["item"] for s in BUILTIN_GENERAL_SKILLS] == [
         "skill-platform-help",
-        "skill-excel-reconcile",
+        "skill-excel-processor",
         "skill-pdf-toolkit",
-        "sgcc-intranet-mail",
         "skill-sgcc-word",
         "skill-chart-report",
         "skill-multimodal-studio",
         "skill-dsh-intranet-spec",
     ]
-    for ret_sk in ("skill-sgcc-pptx", "skill-audio-minutes", "skill-sgcc-isc-jump", "skill-sgcc-writing", "mcp-time"):
+    for ret_sk in ("skill-sgcc-pptx", "skill-audio-minutes", "skill-sgcc-isc-jump", "skill-sgcc-writing", "skill-excel-reconcile", "sgcc-intranet-mail", "mcp-sqlite", "mcp-time"):
         assert ret_sk in RETIRED_BUILTIN_IDS
     assert all(s["default_enabled"] is True for s in BUILTIN_GENERAL_SKILLS if s["item"] != "skill-dsh-intranet-spec")
     assert all(m["default_enabled"] is True for m in BUILTIN_GENERAL_MCPS)
@@ -1889,22 +1888,21 @@ def test_dual_axis_plugin_governance_and_builtin_skill_scripts(plugins_loop_env,
 
     import httpx
 
-    from app.builtin_capabilities import PDF_TOOLKIT_PY, RECONCILE_EXCEL_PY
+    from app.builtin_capabilities import PDF_TOOLKIT_PY
     from app.catalog import parse_uploaded_skill_archive, sanitize_skill_frontmatter
 
     client: TestClient = plugins_loop_env["client"]
     catalog: CatalogStore = plugins_loop_env["catalog"]
     adm_brw = {"x-test-user": "admin", "x-test-source": "browser"}
 
-    # 1. 内置确定性 Python 技能脚本 AST 语法校验 + 实际对账执行验证（skill-docx-audit 已清退由 skill-sgcc-word 承接）
+    # 1. 内置确定性 Python 技能脚本 AST 语法校验 + 实际对账执行验证（excel_processor.py 替代旧 reconcile_excel.py）
+    excel_proc_path = REPO_ROOT / "deploy/platform/app/builtin_scripts/excel_processor/scripts/excel_processor.py"
+    excel_proc_src = excel_proc_path.read_text("utf-8")
     for name, src in (
-        ("reconcile_excel.py", RECONCILE_EXCEL_PY),
+        ("excel_processor.py", excel_proc_src),
         ("pdf_toolkit.py", PDF_TOOLKIT_PY),
     ):
         compile(src, name, "exec")
-
-    rec_script = tmp_path / "reconcile_excel.py"
-    rec_script.write_text(RECONCILE_EXCEL_PY, encoding="utf-8")
 
     try:
         import pandas  # noqa: F401
@@ -1916,15 +1914,15 @@ def test_dual_axis_plugin_governance_and_builtin_skill_scripts(plugins_loop_env,
         csv_old.write_text("项目编号,预算万元\nP001,100\nP002,200\n", encoding="utf-8")
         csv_new.write_text("项目编号,预算万元\nP001,125\nP003,80\n", encoding="utf-8")
         r_rec = subprocess.run(
-            [sys.executable, str(rec_script), "--old", str(csv_old), "--new", str(csv_new), "--key", "项目编号", "--out", str(out_diff)],
+            [sys.executable, str(excel_proc_path), "diff", "--old", str(csv_old), "--new", str(csv_new), "--key", "项目编号", "--out", str(out_diff)],
             capture_output=True,
             text=True,
             check=True,
         )
         rec_json = json.loads(r_rec.stdout)
-        assert rec_json["summary"]["新增行数"] == 1
-        assert rec_json["summary"]["减少行数"] == 1
-        assert rec_json["summary"]["字段变动条数"] == 1
+        assert rec_json["added_rows"] == 1
+        assert rec_json["removed_rows"] == 1
+        assert rec_json["changed_cells"] == 1
         assert out_diff.is_file()
     except ImportError:
         pass
@@ -2065,20 +2063,21 @@ def test_dual_axis_plugin_governance_and_builtin_skill_scripts(plugins_loop_env,
     assert catalog.get_item(mcp_id)["spec"]["mcp"]["headers"]["Authorization"] == "Bearer top-secret-token-888"
 
     # 在线编辑内置 stdio MCP 的说明与默认开启状态，保留底层 stdio command 不变
+    orig_pdf_cmd = catalog.get_item("mcp-pdf")["spec"]["mcp"]["command"]
     r_vis_stdio = client.post(
         "/api/admin/catalog/visual",
         headers=adm_brw,
         json={
             "category": "mcp",
-            "item": "mcp-sqlite",
-            "title": "本地数据表 SQL 统计分析",
-            "description": "面向本地 SQLite 数据表执行只读统计查询",
+            "item": "mcp-pdf",
+            "title": "PDF 长文档分页精读",
+            "description": "面向百页 PDF 文档按页精准读取原文与目录结构",
             "transport": "stdio",
             "default_enabled": True,
         },
     )
     assert r_vis_stdio.status_code == 200
-    assert catalog.get_item("mcp-sqlite")["spec"]["mcp"]["command"] == "mcp-server-sqlite"
+    assert catalog.get_item("mcp-pdf")["spec"]["mcp"]["command"] == orig_pdf_cmd
 
     # 4. POST /api/admin/catalog/test-mcp 在线探测远程 MCP 握手与工具列表（自动复用已存密文请求头）
     seen_probe_auth: list[str] = []
@@ -2248,7 +2247,7 @@ console.log(JSON.stringify({{ captured, flatNames: tree.flatFiles.map(f => f.rel
         persona = next(p for p in preset_def["plugins"] if p.get("id") == "persona")
         assert ".univer-office-cache" in persona["config"]["prefix"]
         assert "univer_export" in persona["config"]["prefix"]
-        assert "skill-excel-reconcile" in persona["config"]["prefix"]
+        assert "skill-excel-processor" in persona["config"]["prefix"]
 
     # 同名 负荷台账.univer 与 .univer-office-cache 均自动隐藏，独立多维画板.univer 与 负荷台账.xlsx 正常可见
     assert "运检台账核对专员/负荷台账.xlsx" in out["flatNames"]
@@ -3348,15 +3347,15 @@ for (const retired of [
 ]) {{
   const folded = resolveActivePresetMeta(retired, activeRoster);
   assert.equal(folded.presetId, "standard");
-  assert.equal(folded.title, "通用助手");
+  assert.equal(folded.title, "办公助手");
   const foldedFromRuntimeObj = resolveActivePresetMeta(retired, {{ presets: activeRoster }});
   assert.equal(foldedFromRuntimeObj.presetId, "standard");
-  assert.equal(foldedFromRuntimeObj.title, "通用助手");
+  assert.equal(foldedFromRuntimeObj.title, "办公助手");
 }}
 assert.equal(resolveActivePresetMeta("custom-grid-helper--ptc", activeRoster).presetId, "custom-grid-helper");
 assert.equal(resolveActivePresetMeta("audit-specialist", {{ presets: activeRoster }}).title, "项目审计专员");
 assert.equal(resolveActivePresetMeta("doc-publisher", null).presetId, "standard");
-assert.equal(resolveActivePresetMeta("doc-publisher", null).title, "通用助手");
+assert.equal(resolveActivePresetMeta("doc-publisher", null).title, "办公助手");
 
 // e) sanitizeServerErrorText 过滤 HTML 门户错误页，杜绝 <!DOCTYPE html> 进入 UI 横幅
 assert.equal(sanitizeServerErrorText("<!DOCTYPE html><html lang='zh-CN'><title>访问提示</title></html>"), "");
@@ -4153,7 +4152,7 @@ console.log(JSON.stringify({{
     tour_jsx = (REPO_ROOT / "deploy/instance/plugins/dsh-web-nav/src/OnboardingTour.jsx").read_text("utf-8")
     for retired_phrase in ("公文成稿", "表格对账", "合同审校", "在线预览与编辑 Word、Excel、PPT"):
         assert retired_phrase not in tour_jsx
-    assert "通用助手" in tour_jsx and "极速 › / 思考 ›" in tour_jsx and "会议纪要" in tour_jsx
+    assert "办公助手" in tour_jsx and "极速 › / 思考 ›" in tour_jsx and "会议纪要" in tour_jsx
 
     host_cleanup = (REPO_ROOT / "deploy/instance/plugins/dsh-web-nav/src/hostCleanupCss.js").read_text("utf-8")
     assert "[data-composer-card] [hidden]" in host_cleanup
@@ -4171,9 +4170,10 @@ console.log(JSON.stringify({{
     for builtin_slug in (
         "skill-platform-help",
         "skill-sgcc-word",
-        "sgcc-intranet-mail",
+        "skill-excel-processor",
+        "dsh-sgcc-sso-auth",
+        "browser",
         "mcp-pdf",
-        "mcp-sqlite",
         "mcp-fetch",
     ):
         assert builtin_slug in cat_drawer
@@ -4199,7 +4199,7 @@ console.log(JSON.stringify({{
     presets_mjs = (REPO_ROOT / "deploy/instance/plugins/dsh-web-market/presets.mjs").read_text("utf-8")
     assert "resolveRuntimeProductName" in presets_mjs
     doc_spec_md = (REPO_ROOT / "deploy/instance/templates/official-document-spec.md").read_text("utf-8")
-    assert "「通用助手」" in doc_spec_md and "公文拟稿专员" not in doc_spec_md
+    assert "「办公助手」" in doc_spec_md and "公文拟稿专员" not in doc_spec_md
 
     # 8. Portal .q-root 幽灵撑高修复（overlay / body:not(.q-root) > .q-root，position: static 不产生层叠上下文陷阱）与工作台滚动隔离护栏
     base_css = (REPO_ROOT / "deploy/instance/ui-kit/src/base.css").read_text("utf-8")
@@ -4340,7 +4340,7 @@ def test_intranet_cluster_daily_flows_and_security_hardening(tmp_path: Path, mon
     eq_jsx = (REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/composer/EquipmentBar.jsx").read_text("utf-8")
     defaults_js = (REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/defaults.js").read_text("utf-8")
     assert "'skill-excel-diff'" not in eq_jsx
-    assert "'skill-excel-reconcile'" in defaults_js and "'skill-excel-diff'" not in defaults_js
+    assert "'skill-excel-processor'" in defaults_js and "'skill-excel-diff'" not in defaults_js
     assert "tier.reasoning_effort" in eq_jsx
 
     proxy_src = (REPO_ROOT / "deploy/instance/run-standaloneproxy.py").read_text("utf-8")

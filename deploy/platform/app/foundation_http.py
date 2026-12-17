@@ -2475,7 +2475,7 @@ def register_foundation(
         if not row:
             return _json_error(404, f"能力目录中不存在项: {clean_item}")
         if clean_item == "preset-standard":
-            return _json_error(400, "通用助手常驻全员公开，不可收紧为定向授权")
+            return _json_error(400, "办公助手常驻全员公开，不可收紧为定向授权")
         try:
             body = await request.json()
         except Exception:

@@ -406,7 +406,7 @@ export async function renderOverview(view, toolsEl, opts = {}) {
               ? `<div class="ops-rank-list">
                   ${topPresets
                     .map((p, idx) => {
-                      const title = p.title || '通用助手';
+                      const title = p.title || '办公助手';
                       const char = String(title).trim().slice(0, 1) || '专';
                       const pct = Math.max(8, Math.round((Number(p.count || 0) / maxPresetCount) * 100));
                       return `

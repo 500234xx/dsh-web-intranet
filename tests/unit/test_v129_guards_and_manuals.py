@@ -320,7 +320,7 @@ def test_cross_node_attachments_symlink_and_four_role_manuals():
 
 
 def test_builtin_showcase_triads_and_generic_preload_engine(monkeypatch, tmp_path: Path):
-    """验证 28 项内置能力全部自带预置展陈三件套（绝不覆盖管理员自传素材）以及通用 preload 装载引擎幂等运行。"""
+    """验证 27 项内置能力全部自带预置展陈三件套（绝不覆盖管理员自传素材）以及通用 preload 装载引擎幂等运行。"""
     import importlib
     import importlib.util
     import sys
@@ -361,16 +361,64 @@ def test_builtin_showcase_triads_and_generic_preload_engine(monkeypatch, tmp_pat
     tc.__enter__()
     adm_h = {"Cookie": f"dsh-platform-session={main_mod.signer.dumps({'u': 'admin'})}"}
 
-    # 1. 全部 28 项内置能力自动挂接预置视频、PDF 手册与 2 张截图，支持 200 及 HTTP 206 流式播放
+    # 1. 未预置内建展陈素材时，全部 27 项内置能力无 404 死链；
+    #    且 seed_builtins() 具备幂等自愈能力：自动清理已移除的 /builtin/ 死链，100% 保留管理员自定义上传媒体；
+    #    当本地/测试存在 catalog-showcase 文件时，_builtin_showcase_media() 与 /api/catalog-media/builtin/* 正常工作（含 HTTP 206）。
+    import app.catalog as catalog_mod
+
     all_items = main_mod.catalog_store.list_all()
     builtins = [r for r in all_items if r.get("source") == "builtin"]
-    assert len(builtins) == 28
+    assert len(builtins) == 27
     for row in builtins:
-        assert row["demo_video_url"].startswith("/services/platform/api/catalog-media/builtin/"), row["item"]
-        assert row["manual_url"].startswith("/services/platform/api/catalog-media/builtin/"), row["item"]
-        assert len(row["screenshots"]) == 2, row["item"]
+        assert not row["demo_video_url"].startswith("/services/platform/api/catalog-media/builtin/"), row["item"]
+        assert not row["manual_url"].startswith("/services/platform/api/catalog-media/builtin/"), row["item"]
+        assert not any(u.startswith("/services/platform/api/catalog-media/builtin/") for u in row["screenshots"]), row["item"]
 
-    sample = next(r for r in builtins if r["item"] == "skill-sgcc-word")
+    # 1a. 注入历史库中的失效 /builtin/ 链接 + 1 条管理员自定义视频/截图，seed_builtins() 应仅清理失效 /builtin/ 链接
+    custom_vid = "/services/platform/api/catalog-media/skill-sgcc-word/video-custom123456.mp4"
+    custom_shot = "/services/platform/api/catalog-media/skill-sgcc-word/shot-custom.png"
+    main_mod.catalog_store.update_acl(
+        "skill-sgcc-word",
+        actor="admin",
+        demo_video_url=custom_vid,
+        manual_url="/services/platform/api/catalog-media/builtin/skill-sgcc-word/manual.pdf",
+        screenshots=[
+            "/services/platform/api/catalog-media/builtin/skill-sgcc-word/screenshot-01.png",
+            custom_shot,
+        ],
+    )
+    main_mod.catalog_store.update_acl(
+        "skill-pdf-toolkit",
+        actor="admin",
+        demo_video_url="/services/platform/api/catalog-media/builtin/skill-pdf-toolkit/demo.mp4",
+        manual_url="/services/platform/api/catalog-media/builtin/skill-pdf-toolkit/manual.pdf",
+        screenshots=["/services/platform/api/catalog-media/builtin/skill-pdf-toolkit/screenshot-01.png"],
+    )
+    main_mod.catalog_store.seed_builtins()
+    word_after = main_mod.catalog_store.get_item("skill-sgcc-word")
+    assert word_after["demo_video_url"] == custom_vid
+    assert word_after["manual_url"] == ""
+    assert word_after["screenshots"] == [custom_shot]
+    pdf_after = main_mod.catalog_store.get_item("skill-pdf-toolkit")
+    assert pdf_after["demo_video_url"] == ""
+    assert pdf_after["manual_url"] == ""
+    assert pdf_after["screenshots"] == []
+
+    # 1b. 当 catalog-showcase 目录存在真实文件时（通过 tmp_path + monkeypatch 模拟），_builtin_showcase_media 与流式下载完整生效
+    fake_showcase = tmp_path / "catalog-showcase"
+    sample_dir = fake_showcase / "skill-pdf-toolkit"
+    sample_dir.mkdir(parents=True)
+    (sample_dir / "demo.mp4").write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"0" * 2048)
+    (sample_dir / "manual.pdf").write_bytes(b"%PDF-1.4\n%fake\n")
+    (sample_dir / "screenshot-01.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"1" * 64)
+    (sample_dir / "screenshot-02.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"2" * 64)
+    monkeypatch.setattr(catalog_mod, "_bundled_showcase_root", lambda: fake_showcase.resolve())
+
+    main_mod.catalog_store.seed_builtins()
+    sample = main_mod.catalog_store.get_item("skill-pdf-toolkit")
+    assert sample["demo_video_url"] == "/services/platform/api/catalog-media/builtin/skill-pdf-toolkit/demo.mp4"
+    assert sample["manual_url"] == "/services/platform/api/catalog-media/builtin/skill-pdf-toolkit/manual.pdf"
+    assert len(sample["screenshots"]) == 2
     r_pdf = tc.get(sample["manual_url"], headers=adm_h)
     assert r_pdf.status_code == 200 and r_pdf.headers["content-type"].startswith("application/pdf")
     r_vid = tc.get(sample["demo_video_url"], headers={**adm_h, "Range": "bytes=0-1023"})
@@ -379,9 +427,6 @@ def test_builtin_showcase_triads_and_generic_preload_engine(monkeypatch, tmp_pat
     assert r_shot.status_code == 200 and r_shot.headers["content-type"].startswith("image/png")
 
     # 管理员自定义展陈链接在 seed_builtins() 重复运行后绝对不被覆盖
-    custom_vid = "/services/platform/api/catalog-media/skill-sgcc-word/video-custom123456.mp4"
-    main_mod.catalog_store.update_acl("skill-sgcc-word", actor="admin", demo_video_url=custom_vid)
-    main_mod.catalog_store.seed_builtins()
     assert main_mod.catalog_store.get_item("skill-sgcc-word")["demo_video_url"] == custom_vid
 
     # 2. 通用离线预装装载器 preload-tool.py 幂等导入 skills/.zip + mcps/.json + presets/.json + services/.json

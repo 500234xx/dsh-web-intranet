@@ -22,8 +22,12 @@ The `工具箱` page SHALL render a single five-category bar (`业务应用`, `�
 - **THEN** the platform preserves that employee's explicit `disabled` preference in `user_enables` while enabling the item by default for all other authorized employees who have not opted out
 
 #### Scenario: Intranet mail shortcuts hide dynamically when unauthorized or disabled
-- **WHEN** an administrator restricts `sgcc-intranet-mail` / `dsh-sgcc-sso-auth` or an employee disables them in Toolbox
-- **THEN** the composer `内网邮箱` shortcut pill hides when `sgcc-intranet-mail` is disabled/unauthorized (auto-unarming active session equipment) and `设置 → 账户信息` hides `内网邮箱认证` immediately upon runtime-state refresh
+- **WHEN** an administrator restricts `dsh-sgcc-sso-auth` or an employee disables it in Toolbox
+- **THEN** the unified plugin unregisters its bundled `sgcc-intranet-mail` skill, hides the composer `内网邮箱` shortcut pill (auto-unarming active session equipment), and hides `内网邮箱认证` in `设置 → 账户信息` immediately upon runtime-state refresh
+
+#### Scenario: Viewing showcase video, manual, or screenshots in Toolbox drawer stays in-page
+- **WHEN** an employee opens a capability drawer in `工具箱` and clicks `在线预览手册`, `放大播放`, or any screenshot thumbnail
+- **THEN** the workbench opens a wide in-page `<Modal size="xl">` embedding the PDF manual, video player, or keyboard-navigable image lightbox without opening a new browser tab
 
 #### Scenario: Employee uploads a personal `.tgz` app or plugin, uses it privately, and submits for approval
 - **WHEN** an employee uploads a standard `.tgz` package under `工具箱 → 业务应用` or `工作台插件` and clicks the visible `申请上架` button on the card

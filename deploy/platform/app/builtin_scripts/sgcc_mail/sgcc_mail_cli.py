@@ -20,7 +20,7 @@ import sgcc_auth  # noqa: E402
 def _default_attach_dir() -> str:
     ws_root = Path(os.environ.get("DSH_WORKSPACE_ROOT") or "/home/dsh/工作空间")
     if ws_root.is_dir():
-        target = ws_root / "通用助手"
+        target = ws_root / "办公助手"
         target.mkdir(parents=True, exist_ok=True)
         return str(target)
     return "."
@@ -64,7 +64,7 @@ def load(args, auto_login: bool = True) -> SGCCMail:
             print("认证失败: " + str(e), file=sys.stderr)
             sys.exit(1)
     if not sf or not os.path.exists(sf):
-        print("尚未登录内网邮箱，请先点击「内网账号」登录或执行 login。", file=sys.stderr)
+        print("尚未登录内网邮箱，请先点击输入框下方「内网邮箱」按钮完成安全登录。", file=sys.stderr)
         sys.exit(2)
     m = SGCCMail(session_file=sf)
     if getattr(args, "refresh", False):

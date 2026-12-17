@@ -2,12 +2,12 @@
 
 ## Purpose
 
-定义员工日常对话工作台的单一清晰功能动线、全量在线可配唯一默认全能「通用助手」（紧凑下拉切换与新会话点选）、极简 4 项零横线中性左侧导航与统一「工具箱 ›」右缘外弹浮层（平铺直达工作台与业务应用、星标钉选及底部「更多…」进完整工具箱）、账户级个人长期记忆可视化治理、原生定时任务及休眠定时唤醒自动回收闭环、实例启动卡片页、正交去重的精简对话底栏、原生 DSH 语音转文字与「会议纪要」工作台、纯通用办公技能及 `dsh-open` 脚本客户端契约。
+定义员工日常对话工作台的单一清晰功能动线、全量在线可配唯一默认全能「办公助手」（紧凑下拉切换与新会话点选）、极简 4 项零横线中性左侧导航与统一「工具箱 ›」右缘外弹浮层（平铺直达工作台与业务应用、星标钉选及底部「更多…」进完整工具箱）、账户级个人长期记忆可视化治理、原生定时任务及休眠定时唤醒自动回收闭环、实例启动卡片页、正交去重的精简对话底栏、原生 DSH 语音转文字与「会议纪要」工作台、纯通用办公技能及 `dsh-open` 脚本客户端契约。
 
 ## Requirements
 
 ### Requirement: Single All-In-One General Assistant, Compact Dropdown, and New-Session Picker
-The platform SHALL provide 1 default all-in-one general digital employee (`preset-standard`「通用助手」, consolidating all default office skills and local connectors while retiring `preset-writing`, `preset-slides`, and `preset-data`), plus opt-in `preset-cordis`, authorized business-app specialists, and personal workshop specialists editable online in `/ops`. Blank chats SHALL preserve the left-aligned greeting, integrated `切换助手` header cap, `2 × 2` starter grid, and `+ 新会话` picker.
+The platform SHALL provide 1 default all-in-one general digital employee (`preset-standard`「办公助手」, consolidating all default office skills and standard connectors while retiring `preset-writing`, `preset-slides`, and `preset-data`), plus opt-in `preset-cordis`, authorized business-app specialists, and personal workshop specialists editable online in `/ops`. Blank chats SHALL preserve the left-aligned greeting, integrated `切换助手` header cap, `2 × 2` starter grid, and `+ 新会话` picker.
 
 #### Scenario: Administrator edits General Assistant starter prompts in Ops
 - **WHEN** an administrator updates starter prompts or instructions of `preset-standard` in `/ops` and restarts the platform container
@@ -19,7 +19,7 @@ The platform SHALL provide 1 default all-in-one general digital employee (`prese
 
 #### Scenario: Opening a historical session with a retired preset ID
 - **WHEN** a user opens an older conversation referencing a retired built-in preset ID (including `preset-office-ops`, `writing`, `slides`, or `data`)
-- **THEN** the workbench folds the session cleanly into `preset-standard`（「通用助手」）
+- **THEN** the workbench folds the session cleanly into `preset-standard`（「办公助手」）
 
 ### Requirement: Minimalist Four-Row Left Sidebar, Unified Toolbox Flyout, and Star Pinning
 The left sidebar SHALL render a clean brand header without extra pills and 4 calm neutral base rows (`新会话`, `资料库`, `定时任务`, `工具箱 ›`) with zero horizontal dividers and properly nested session indentation. Clicking `工具箱 ›` SHALL open a compact flat flyout flush to the sidebar right edge listing all available workbenches and authorized non-revoked apps for 1-click launch or star-pinning under `已钉选`, with a footer `更多…` entry opening the full Toolbox page.
@@ -83,7 +83,7 @@ The composer bar SHALL unify all context attachment actions (`上传文件`, `�
 
 #### Scenario: Clicking Intranet Mail before SSO login
 - **WHEN** a user clicks `内网邮箱` in the composer bar while `dsh-sgcc-sso-auth` is mounted and unauthenticated
-- **THEN** the workbench arms `sgcc-intranet-mail` and opens the secure intranet SSO login modal, lighting the green status indicator once authenticated (with account switch/logout also reachable in `设置 → 账户信息`)
+- **THEN** the workbench opens the secure intranet SSO login modal (whose plugin natively registers the bundled `sgcc-intranet-mail` skill via `ctx.skills.registerProvider`), lighting the green status indicator once authenticated (with account switch/logout also reachable in `设置 → 账户信息`)
 
 #### Scenario: Selecting per-session skills or connectors from the composer bar
 - **WHEN** a user clicks `技能与连接器` on the composer bar
@@ -111,7 +111,7 @@ The platform SHALL provide a standalone `会议纪要` workbench launched from t
 - **THEN** audio seeks to the segment timestamp, speaker names update across segments, standard `.docx` minutes or `.xlsx` action items save independently to `/home/dsh/工作空间/会议纪要/`, and deleting a meeting moves it to 7-day `.trash/`
 
 ### Requirement: Pure General Office Skills, dsh-open CLI, and Onboarding UX
-The base platform SHALL ship 7 default-enabled pure general office skills (plus 1 opt-in extension spec skill, merging `skill-sgcc-writing` into `skill-sgcc-word` and retiring `skill-sgcc-pptx`, `skill-audio-minutes`, `skill-sgcc-isc-jump`, and `mcp-time`) free of vertical business wording, SHALL expose the `dsh-open` CLI with `--json` output across all open gateway subcommands, and SHALL provide a 30-second tour, dismissible banner, and feedback carrying `session_id`.
+The base platform SHALL ship 6 default-enabled pure general office skills (including `skill-excel-processor`) plus 1 opt-in extension spec skill, unify `sgcc-intranet-mail` inside `dsh-sgcc-sso-auth@2.0.0`, register `browser` in `BUILTIN_GENERAL_MCPS`, expose `dsh-open` with `--json` output, and provide a 30-second tour, banner, and feedback carrying `session_id`.
 
 #### Scenario: Skill invokes platform capability via dsh-open
 - **WHEN** an agent skill executes `dsh-open image --input <file> --json` or `dsh-open decide --json`

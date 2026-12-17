@@ -586,7 +586,7 @@ def test_open_gateway_categories_streaming_decision_diarize_subjects_and_async_a
     assert r_chat.status_code == 200
     assert r_chat.headers.get("x-dsh-upgraded-model") == "dsh-default"
     assert llm_bodies[-1]["model"] == "dsh-default"
-    assert llm_bodies[-1].get("reasoning_effort") == "high"
+    assert llm_bodies[-1].get("reasoning_effort") == "medium"
 
     # 6. speech/diarize 与 directory/presets + directory/skills + library/* 防隐藏路径越界
     assert (
@@ -608,7 +608,7 @@ def test_open_gateway_categories_streaming_decision_diarize_subjects_and_async_a
     assert diarize_headers[-1].get("x-dsh-source") == "instance"
 
     assert len(tc.get("/services/platform/api/open/v1/directory/presets", headers=zs_tok_h).json()["items"]) == 2
-    assert len(tc.get("/services/platform/api/open/v1/directory/skills", headers=zs_tok_h).json()["items"]) == 8
+    assert len(tc.get("/services/platform/api/open/v1/directory/skills", headers=zs_tok_h).json()["items"]) == 7
     assert (
         tc.post(
             "/services/platform/api/open/v1/library/upload?path=.trash/secret.txt",

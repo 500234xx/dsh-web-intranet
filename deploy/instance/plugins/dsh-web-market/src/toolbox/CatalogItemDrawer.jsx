@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Avatar, Button, Drawer, Icon, Switch, Tag, formatBytes } from '@dsh-web/ui';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Avatar, Button, Drawer, Icon, Modal, Switch, Tag, formatBytes } from '@dsh-web/ui';
 import {
   resolveCapabilityChar,
   resolveEmployeeChar,
@@ -7,6 +7,32 @@ import {
   resolveProductName,
 } from '../defaults.js';
 import { EDITABLE_TEXT_EXT_RE, b64ByteLength, b64ToText } from '../workshop/SkillWorkspacePane.jsx';
+
+function isSafeMediaUrl(rawUrl) {
+  const s = String(rawUrl || '').trim();
+  if (!s) return false;
+  if (s.startsWith('//')) return false;
+  if (s.startsWith('/services/platform/api/catalog-media/') || s.startsWith('/api/catalog-media/')) {
+    return true;
+  }
+  try {
+    const u = new URL(s);
+    return u.protocol === 'http:' || u.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+function isPdfManualUrl(rawUrl) {
+  const s = String(rawUrl || '').trim().split(/[?#]/)[0].toLowerCase();
+  return s.endsWith('.pdf');
+}
+
+function buildPdfPreviewUrl(rawUrl) {
+  const s = String(rawUrl || '').trim();
+  if (!s) return '';
+  return s.includes('#') ? s : `${s}#view=FitH&toolbar=1`;
+}
 
 function categoryLabel(cat) {
   if (cat === 'app') return '业务应用';
@@ -37,20 +63,18 @@ function parseSkillFrontmatterBrief(md) {
 const BUILTIN_CAPABILITY_TITLES = Object.freeze({
   'skill-platform-help': '平台使用帮助与常见问答',
   'skill-sgcc-word': '国网公文写作与排版合稿',
-  'skill-excel-reconcile': 'Excel 双表对账与异常稽核',
-  'skill-excel-diff': 'Excel 双表对账与异常稽核',
-  'skill-pdf-toolkit': 'PDF 抽表转 Excel 与拆并',
-  'sgcc-intranet-mail': '国网内网邮箱收发与附件归档',
+  'skill-excel-processor': 'Excel 表格批处理与数据分析',
+  'skill-pdf-toolkit': 'PDF 表格提取与拆并',
   'skill-chart-report': 'Word/PPT 高清中文配图生成',
   'skill-multimodal-studio': '识图 OCR、语音转写与图像生成',
+  'dsh-sgcc-sso-auth': '国网内网邮箱（含安全登录）',
   'office-docx': 'Word 公文排版',
   'office-pptx': 'PPT 汇报课件排版',
   'office-xlsx': 'Excel 表格建模',
   univer: 'Office 文档在线直编与预览',
   platform: '个人资料库检索',
-  browser: '网页操作',
+  browser: '网页操作（受控浏览器）',
   'mcp-pdf': 'PDF 长文档分页精读',
-  'mcp-sqlite': '本地数据表 SQL 统计分析',
   'mcp-fetch': '受控网页正文速抓',
 });
 
@@ -94,10 +118,77 @@ export function CatalogItemDrawer({
   }, [catalogItems]);
 
   const [activeSkillFile, setActiveSkillFile] = useState('SKILL.md');
+  const [mediaModal, setMediaModal] = useState(null);
+  const [lightboxZoom, setLightboxZoom] = useState('fit');
+  const [imgNaturalWidth, setImgNaturalWidth] = useState(0);
+  const inlineVideoRef = useRef(null);
   const itemKey = item ? String(item.item || '') : '';
   useEffect(() => {
     setActiveSkillFile('SKILL.md');
+    setMediaModal(null);
+    setLightboxZoom('fit');
+    setImgNaturalWidth(0);
   }, [itemKey]);
+
+  const mediaModalKind = mediaModal ? mediaModal.kind : '';
+  const mediaModalUrl = mediaModal ? mediaModal.url : '';
+  useEffect(() => {
+    setLightboxZoom('fit');
+    setImgNaturalWidth(0);
+  }, [mediaModalKind, mediaModalUrl]);
+
+  const stepLightboxZoom = (delta) => {
+    setLightboxZoom((cur) => {
+      const base = cur === 'fit' || cur === 'actual' ? 100 : Number(cur) || 100;
+      return Math.max(50, Math.min(300, base + delta));
+    });
+  };
+
+  const screenshots = useMemo(
+    () =>
+      item && Array.isArray(item.screenshots)
+        ? item.screenshots.map((u) => String(u || '').trim()).filter(isSafeMediaUrl)
+        : [],
+    [item],
+  );
+
+  const isImageLightbox = Boolean(mediaModal && mediaModal.kind === 'image');
+  useEffect(() => {
+    if (!isImageLightbox || typeof document === 'undefined') {
+      return undefined;
+    }
+    const onKey = (e) => {
+      if (e.isComposing || e.keyCode === 229 || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === 'ArrowLeft' && screenshots.length > 1) {
+        e.preventDefault();
+        setLightboxZoom('fit');
+        setMediaModal((prev) => {
+          if (!prev || prev.kind !== 'image') return prev;
+          const nextIdx = (prev.index - 1 + screenshots.length) % screenshots.length;
+          return { kind: 'image', index: nextIdx, url: screenshots[nextIdx] };
+        });
+      } else if (e.key === 'ArrowRight' && screenshots.length > 1) {
+        e.preventDefault();
+        setLightboxZoom('fit');
+        setMediaModal((prev) => {
+          if (!prev || prev.kind !== 'image') return prev;
+          const nextIdx = (prev.index + 1) % screenshots.length;
+          return { kind: 'image', index: nextIdx, url: screenshots[nextIdx] };
+        });
+      } else if (e.key === '+' || e.key === '=') {
+        e.preventDefault();
+        stepLightboxZoom(25);
+      } else if (e.key === '-' || e.key === '_') {
+        e.preventDefault();
+        stepLightboxZoom(-25);
+      } else if (e.key === '0') {
+        e.preventDefault();
+        setLightboxZoom('fit');
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [isImageLightbox, screenshots]);
 
   const skillMeta = useMemo(() => {
     if (!item || item.category !== 'skill') return {};
@@ -126,17 +217,27 @@ export function CatalogItemDrawer({
   const isApp = item.category === 'app';
   const isLockedCore = Boolean(item.systemAgent || item.core_protected);
 
-  const demoVideoUrl = String(item.demo_video_url || '').trim();
-  const manualUrl = String(item.manual_url || '').trim();
-  const screenshots = Array.isArray(item.screenshots)
-    ? item.screenshots.map((u) => String(u || '').trim()).filter(Boolean)
-    : [];
+  const rawDemoVideoUrl = String(item.demo_video_url || '').trim();
+  const demoVideoUrl = isSafeMediaUrl(rawDemoVideoUrl) ? rawDemoVideoUrl : '';
+  const rawManualUrl = String(item.manual_url || '').trim();
+  const manualUrl = isSafeMediaUrl(rawManualUrl) ? rawManualUrl : '';
   const ownerDept = String(item.owner_dept || '').trim();
   const ownerContact = String(item.owner_contact || '').trim();
   const enabledCount = Number(item.enabled_count);
   const hasEnabledCount = Number.isFinite(enabledCount) && enabledCount >= 0;
 
+  const triggerManualDownload = () => {
+    if (!manualUrl) return;
+    const a = document.createElement('a');
+    a.href = manualUrl;
+    a.download = '';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  };
+
   return (
+    <>
     <Drawer
       open={Boolean(item)}
       size="m"
@@ -240,11 +341,36 @@ export function CatalogItemDrawer({
 
         {demoVideoUrl ? (
           <div data-testid="catalog-drawer-video-section">
-            <div className="q-section-title" style={{ marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
-              <Icon name="video" size={15} />
-              <span>实机操作演示视频</span>
+            <div
+              style={{
+                marginBottom: 8,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+              }}
+            >
+              <div className="q-section-title" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <Icon name="video" size={15} />
+                <span>实机操作演示视频</span>
+              </div>
+              <Button
+                size="sm"
+                variant="ghost"
+                icon="eye"
+                data-testid="catalog-video-expand-btn"
+                onClick={() => {
+                  if (inlineVideoRef.current && typeof inlineVideoRef.current.pause === 'function') {
+                    inlineVideoRef.current.pause();
+                  }
+                  setMediaModal({ kind: 'video', url: demoVideoUrl });
+                }}
+              >
+                放大播放
+              </Button>
             </div>
             <video
+              ref={inlineVideoRef}
               controls
               preload="metadata"
               src={demoVideoUrl}
@@ -266,9 +392,9 @@ export function CatalogItemDrawer({
               <Button
                 size="sm"
                 variant="secondary"
-                icon="external"
+                icon="eye"
                 data-testid="catalog-manual-preview-btn"
-                onClick={() => window.open(manualUrl, '_blank', 'noopener')}
+                onClick={() => setMediaModal({ kind: 'manual', url: manualUrl })}
               >
                 在线预览手册
               </Button>
@@ -277,14 +403,7 @@ export function CatalogItemDrawer({
                 variant="ghost"
                 icon="download"
                 data-testid="catalog-manual-download-btn"
-                onClick={() => {
-                  const a = document.createElement('a');
-                  a.href = manualUrl;
-                  a.download = '';
-                  document.body.appendChild(a);
-                  a.click();
-                  a.remove();
-                }}
+                onClick={triggerManualDownload}
               >
                 下载手册
               </Button>
@@ -411,16 +530,16 @@ export function CatalogItemDrawer({
             </div>
             <div className="q-tb-gallery">
               {screenshots.map((src, idx) => (
-                <a
+                <button
                   key={`${src}-${idx}`}
-                  href={src}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                  type="button"
                   className="q-tb-gallery__card"
-                  title="点击在新标签页查看高清原图"
+                  data-testid={`catalog-screenshot-btn-${idx}`}
+                  title="点击放大查看高清截图"
+                  onClick={() => setMediaModal({ kind: 'image', index: idx, url: src })}
                 >
                   <img src={src} alt={`${item.title} 截图 ${idx + 1}`} className="q-tb-gallery__img" loading="lazy" />
-                </a>
+                </button>
               ))}
             </div>
           </div>
@@ -516,5 +635,187 @@ export function CatalogItemDrawer({
         </div>
       </div>
     </Drawer>
+    {mediaModal ? (
+      <Modal
+        open={Boolean(mediaModal)}
+        size="xl"
+        testId="catalog-media-modal"
+        title={
+          mediaModal.kind === 'manual'
+            ? `${item.title} · 操作手册`
+            : mediaModal.kind === 'video'
+              ? `${item.title} · 实机演示视频`
+              : `${item.title} · 界面截图 (${(mediaModal.index || 0) + 1} / ${screenshots.length})`
+        }
+        onClose={() => setMediaModal(null)}
+        footer={
+          mediaModal.kind === 'manual' ? (
+            <>
+              <Button size="sm" variant="secondary" icon="download" onClick={triggerManualDownload}>
+                下载手册
+              </Button>
+              <Button size="sm" variant="primary" onClick={() => setMediaModal(null)}>
+                关闭
+              </Button>
+            </>
+          ) : mediaModal.kind === 'image' ? (
+            <>
+              <div className="q-media-zoom-bar">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  data-testid="catalog-lightbox-zoom-out-btn"
+                  disabled={typeof lightboxZoom === 'number' && lightboxZoom <= 50}
+                  onClick={() => stepLightboxZoom(-25)}
+                >
+                  缩小
+                </Button>
+                <span className="q-media-zoom-val" data-testid="catalog-lightbox-zoom-label">
+                  {lightboxZoom === 'fit' ? '适应' : lightboxZoom === 'actual' ? '1:1' : `${lightboxZoom}%`}
+                </span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  data-testid="catalog-lightbox-zoom-in-btn"
+                  disabled={typeof lightboxZoom === 'number' && lightboxZoom >= 300}
+                  onClick={() => stepLightboxZoom(25)}
+                >
+                  放大
+                </Button>
+                <Button
+                  size="sm"
+                  variant={lightboxZoom === 'fit' ? 'secondary' : 'ghost'}
+                  data-testid="catalog-lightbox-zoom-reset-btn"
+                  onClick={() => setLightboxZoom('fit')}
+                >
+                  适应窗口
+                </Button>
+                <Button
+                  size="sm"
+                  variant={lightboxZoom === 'actual' ? 'secondary' : 'ghost'}
+                  data-testid="catalog-lightbox-zoom-actual-btn"
+                  onClick={() => setLightboxZoom('actual')}
+                >
+                  1:1 原图
+                </Button>
+              </div>
+              {screenshots.length > 1 ? (
+                <>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    icon="chevronLeft"
+                    data-testid="catalog-lightbox-prev-btn"
+                    onClick={() => {
+                      const nextIdx = ((mediaModal.index || 0) - 1 + screenshots.length) % screenshots.length;
+                      setLightboxZoom('fit');
+                      setMediaModal({ kind: 'image', index: nextIdx, url: screenshots[nextIdx] });
+                    }}
+                  >
+                    上一张
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    icon="chevronRight"
+                    data-testid="catalog-lightbox-next-btn"
+                    onClick={() => {
+                      const nextIdx = ((mediaModal.index || 0) + 1) % screenshots.length;
+                      setLightboxZoom('fit');
+                      setMediaModal({ kind: 'image', index: nextIdx, url: screenshots[nextIdx] });
+                    }}
+                  >
+                    下一张
+                  </Button>
+                </>
+              ) : null}
+              <Button size="sm" variant="primary" onClick={() => setMediaModal(null)}>
+                关闭
+              </Button>
+            </>
+          ) : (
+            <Button size="sm" variant="primary" onClick={() => setMediaModal(null)}>
+              关闭
+            </Button>
+          )
+        }
+      >
+        {mediaModal.kind === 'manual' ? (
+          isPdfManualUrl(mediaModal.url) ? (
+            <iframe
+              src={buildPdfPreviewUrl(mediaModal.url)}
+              title={`${item.title} 操作手册预览`}
+              className="q-media-pdf-frame"
+              data-testid="catalog-manual-iframe"
+            />
+          ) : (
+            <div
+              data-testid="catalog-manual-nonpdf-notice"
+              style={{
+                padding: '32px 24px',
+                textAlign: 'center',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                gap: 12,
+                color: 'var(--q-text-2)',
+              }}
+            >
+              <Icon name="fileText" size={32} />
+              <div style={{ fontWeight: 600, fontSize: 14, color: 'var(--q-text-1)' }}>
+                当前操作手册为非 PDF 文档格式，暂不支持页内直渲
+              </div>
+              <div className="q-subtle" style={{ fontSize: 12.5 }}>
+                请点击下方「下载手册」保存至本地或资料库中打开查阅。
+              </div>
+            </div>
+          )
+        ) : null}
+        {mediaModal.kind === 'video' ? (
+          <video
+            controls
+            autoPlay
+            src={mediaModal.url}
+            className="q-media-video-modal"
+            data-testid="catalog-video-modal-player"
+          />
+        ) : null}
+        {mediaModal.kind === 'image' ? (
+          <div
+            className={`q-media-lightbox${lightboxZoom !== 'fit' ? ' q-media-lightbox--zoomed' : ''}`}
+            data-testid="catalog-image-lightbox"
+          >
+            <img
+              src={mediaModal.url}
+              alt={`${item.title} 高清截图 ${(mediaModal.index || 0) + 1}`}
+              className={`q-media-lightbox__img ${
+                lightboxZoom === 'fit'
+                  ? 'q-media-lightbox__img--fit'
+                  : lightboxZoom === 'actual'
+                    ? 'q-media-lightbox__img--actual'
+                    : 'q-media-lightbox__img--scaled'
+              }`}
+              style={
+                typeof lightboxZoom === 'number'
+                  ? {
+                      width:
+                        imgNaturalWidth > 0
+                          ? `${Math.round((imgNaturalWidth * lightboxZoom) / 100)}px`
+                          : `${lightboxZoom}%`,
+                    }
+                  : undefined
+              }
+              title={lightboxZoom === 'fit' ? '点击放大至 150%' : '点击恢复适应窗口'}
+              onLoad={(ev) => {
+                const nw = Number(ev.currentTarget?.naturalWidth || 0);
+                if (nw > 0) setImgNaturalWidth(nw);
+              }}
+              onClick={() => setLightboxZoom((cur) => (cur === 'fit' ? 150 : 'fit'))}
+            />
+          </div>
+        ) : null}
+      </Modal>
+    ) : null}
+    </>
   );
 }

@@ -38,7 +38,7 @@ function labelFrom(items, value, fallback) {
 function feedbackPresetLabel(raw) {
   const clean = String(raw || '').trim().replace(/--ptc$/, '');
   if (!clean) return '';
-  if (clean === 'standard') return '通用助手';
+  if (clean === 'standard') return '办公助手';
   return clean;
 }
 

@@ -102,7 +102,7 @@ def test_help_employee_count_follows_builtin_catalog():
     titles = [row["title"] for row in BUILTIN_DIGITAL_EMPLOYEES if row.get("title")]
     md = next(row["skill_md"] for row in BUILTIN_GENERAL_SKILLS if row["item"] == HELP_SKILL_ID)
     assert "内置扩展助手" in md
-    assert "通用助手" in md
+    assert "办公助手" in md
     assert "Library" in md and "Toolbox" in md
     for title in titles:
         assert title in md
@@ -306,7 +306,7 @@ def test_unified_flows_voice_toolbox_palette_and_prewarm(monkeypatch, tmp_path):
     assert 'setAttribute("translate", "no")' in nav_client_src or "translate" in nav_client_src
     assert "top: calc(var(--q-top-banner-h, 0px) + 8px);" in components_css
     assert "top: calc(var(--q-top-banner-h, 0px) + 8px);" in dist_css
-    assert "max-height: calc(100vh - var(--q-top-banner-h, 0px) - 48px);" in components_css
+    assert "max-height: calc(100vh - var(--q-top-banner-h, 0px) - 32px);" in components_css
     import re as _re
 
     _ver_m = _re.search(r"QINGHENG_STYLE_VERSION\s*=\s*'(\d+)'", ui_utils_src)

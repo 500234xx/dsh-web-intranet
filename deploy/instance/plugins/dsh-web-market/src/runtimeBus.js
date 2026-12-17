@@ -58,8 +58,8 @@ export const runtimeBus = {
   presets: DEFAULT_PRESETS,
   skills: [],
   mcps: [
-    { id: 'platform', title: '资料库检索与母版', source: 'builtin' },
-    { id: 'browser', title: '网页自动操作', source: 'builtin' },
+    { id: 'platform', title: '个人资料库检索', source: 'builtin' },
+    { id: 'browser', title: '网页操作（受控浏览器）', source: 'builtin' },
   ],
   apps: [],
   workbenchPluginIds: [],

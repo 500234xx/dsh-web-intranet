@@ -283,7 +283,7 @@ export async function renderModels(view, toolsEl, opts = {}) {
             <input class="q-input" name="description" value="${esc(editTier?.description || '')}" placeholder="简要说明该档位适用场景" />
           </div>
 
-          <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;align-items:end;">
+          <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:end;">
             <div class="q-field">
               <label class="q-field__label">负载策略</label>
               <select class="q-input q-input--sm" name="routing_strategy">
@@ -297,13 +297,20 @@ export async function renderModels(view, toolsEl, opts = {}) {
             <div class="q-field">
               <label class="q-field__label">
                 推理强度 (reasoning_effort)
-                ${helpTip('采用 OpenAI 与 LiteLLM 通用 reasoning_effort 标准档位。若某个旧模型不支持该字段并返回 400，网关自动剥离后重试确保调用不中断。')}
+                ${helpTip('采用协议级标准思考控制（严禁 Prompt 拼接）：网关按绑定节点的思考控制协议自动下发对应参数，遇上游 400/422 逐字段有序降级并缓存，确保不中断。')}
               </label>
               <select class="q-input q-input--sm" name="reasoning_effort">
                 ${REASONING_EFFORT_OPTIONS.map(
                   (op) => `<option value="${esc(op.value)}" ${curEffort === op.value ? 'selected' : ''}>${esc(op.label)}</option>`,
                 ).join('')}
               </select>
+            </div>
+            <div class="q-field">
+              <label class="q-field__label">
+                思考预算上限 (Token，选填)
+                ${helpTip('可选协议级思考 Token 上限（如 2048、4096），留空或 0 表示不限；仅对开启思考的档位按引擎协议下发 thinking_budget / budget_tokens，不支持该字段的上游自动无损剥离。')}
+              </label>
+              <input class="q-input q-input--sm" type="number" min="0" max="65536" step="1" name="thinking_budget" value="${esc(editTier?.thinking_budget || '')}" placeholder="不限（留空或 0）" />
             </div>
             <div class="q-field">
               <label class="q-field__label">空池回退档位</label>
@@ -442,6 +449,7 @@ export async function renderModels(view, toolsEl, opts = {}) {
               ptc_enabled: Boolean(formEl.querySelector('input[name="ptc_enabled"]')?.checked),
               routing_strategy: String(fd.get('routing_strategy') || 'simple-shuffle'),
               reasoning_effort: String(fd.get('reasoning_effort') ?? '').trim(),
+              thinking_budget: Math.max(0, Number.parseInt(String(fd.get('thinking_budget') || '0'), 10) || 0),
               fallbackTier: String(fd.get('fallbackTier') || '').trim(),
               nodes,
               extra_body: parsedExtra,
@@ -552,6 +560,7 @@ export async function renderModels(view, toolsEl, opts = {}) {
                 const isDefaultTier = Boolean(t.is_default || tid === defaultChatModel);
                 const summaryParts = [
                   `${boundNodes.length} 个绑定节点`,
+                  ...(Number(t.thinking_budget) > 0 ? [`思考预算 ${t.thinking_budget}`] : []),
                   ...(t.ptc_enabled ? ['工具并发加速'] : []),
                   ...(t.fallbackTier ? [`降级 → ${t.fallbackTier}`] : []),
                 ];
@@ -955,7 +964,15 @@ export async function renderModels(view, toolsEl, opts = {}) {
     if (triggerBtn) triggerBtn.disabled = false;
     const d = r.data || {};
     if (r.ok && d.ok) {
-      slot.innerHTML = `<div class="q-notice" style="color:var(--q-brand-text);"><div>${CHECK_SVG}<b>${esc(labelText)}</b> 拨测通过（耗时 ${esc(d.ms)} ms · 命中模型 ${esc(d.upstream)}）：${esc(d.snippet || 'ok')}</div></div>`;
+      const thinkBadge = d.thinking_detected
+        ? `思考链：有（${esc(d.reasoning_chars || 0)} 字）`
+        : '思考链：无（已关闭）';
+      const sentKeys = d.sent_thinking_params && typeof d.sent_thinking_params === 'object'
+        ? Object.entries(d.sent_thinking_params)
+            .map(([k, v]) => `${k}=${typeof v === 'object' ? JSON.stringify(v) : String(v)}`)
+            .join(', ')
+        : '';
+      slot.innerHTML = `<div class="q-notice" style="color:var(--q-brand-text);"><div>${CHECK_SVG}<b>${esc(labelText)}</b> 拨测通过（耗时 ${esc(d.ms)} ms · 命中模型 ${esc(d.upstream)} · ${thinkBadge}${sentKeys ? ` · 参数 <code>${esc(sentKeys)}</code>` : ''}）：${esc(d.snippet || 'ok')}</div></div>`;
     } else {
       slot.innerHTML = `<div class="q-notice" data-tone="danger"><div><b>${esc(labelText)}</b> 拨测异常：${esc(d.error || r.error || '上游无响应')}</div></div>`;
     }
@@ -1041,15 +1058,27 @@ export async function renderModels(view, toolsEl, opts = {}) {
             </div>
           `;
         }
+        const expectThinkingOff = String(d.reasoning_effort || '').toLowerCase() === 'none';
+        const thinkTag = d.thinking_detected
+          ? `<span class="q-tag" data-tone="${expectThinkingOff ? 'warn' : 'brand'}">思考链 ${esc(d.reasoning_chars || 0)} 字</span>`
+          : '<span class="q-tag" data-tone="ok">思考链已关闭</span>';
+        const sentParamsStr =
+          d.sent_thinking_params && typeof d.sent_thinking_params === 'object' && Object.keys(d.sent_thinking_params).length
+            ? Object.entries(d.sent_thinking_params)
+                .map(([k, v]) => `${k}=${typeof v === 'object' ? JSON.stringify(v) : String(v)}`)
+                .join(' · ')
+            : '';
         return `
           <div class="ops-playground-box">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
               <strong>${esc(title)} (<code>${esc(tid)}</code>)</strong>
-              <div style="display:flex;gap:6px;align-items:center;">
+              <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
                 <span class="q-tag" data-tone="brand">${esc(d.ms)} ms</span>
+                ${thinkTag}
                 <span class="q-subtle" style="font-size:11.5px;"><code>${esc(d.model || d.upstream || '')}</code></span>
               </div>
             </div>
+            ${sentParamsStr ? `<div class="q-subtle" style="font-size:11.5px;">下发思考参数：<code>${esc(sentParamsStr)}</code></div>` : ''}
             ${
               d.reasoning_content
                 ? `<details class="ops-reason-details"><summary>思考过程 (reasoning_content)</summary><pre>${esc(d.reasoning_content)}</pre></details>`
