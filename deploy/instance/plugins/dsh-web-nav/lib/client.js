@@ -6947,6 +6947,32 @@ button[aria-disabled="true"],
 [data-variant="think"] {
   max-width: 100%;
 }
+[data-variant="think"]:not([data-expanded]) [class*="_thinkBody"] {
+  display: none !important;
+}
+/* 简洁模式下隐藏例行系统上下文注入行（如 time-context / 工作区约定 / 单独已注入上下文），保留跨会话召回、工具变更与「轨迹/详细」完整视图 */
+html[data-dsh-transcript-view="compact"] [data-dsh-routine-ctx="1"] {
+  display: none !important;
+}
+/* React 安全的中文化标签与错误文案替换（不修改 React 管理的文本节点） */
+[data-dsh-source-zh] {
+  font-size: 0 !important;
+  line-height: 0 !important;
+}
+[data-dsh-source-zh]::before {
+  content: attr(data-dsh-source-zh);
+  font-size: 12px;
+  line-height: 18px;
+}
+[data-dsh-err-zh] {
+  font-size: 0 !important;
+  line-height: 0 !important;
+}
+[data-dsh-err-zh]::before {
+  content: attr(data-dsh-err-zh);
+  font-size: 12.5px;
+  line-height: 19px;
+}
 [data-variant="think"]:not([data-expanded])[data-dsh-think-has-summary="1"] [class*="_separator"] {
   display: inline-block !important;
   opacity: 0.45;
@@ -7127,6 +7153,117 @@ function enhanceThinkingHeaders(root = null) {
     }
   }
 }
+var CONTEXT_SOURCE_ZH_MAP = {
+  "time-context": "当前时间",
+  instructions: "工作区约定",
+  "workspace-instructions": "工作区约定",
+  skills: "可用技能",
+  "available-skills": "可用技能",
+  "ptc-mode": "代码编排",
+  "runtime-context": "运行环境",
+  "system-reminder": "系统约定",
+  memory: "个人记忆",
+  "meow-memory": "个人记忆"
+};
+var ROUTINE_CONTEXT_SOURCES = /* @__PURE__ */ new Set([
+  "time-context",
+  "instructions",
+  "workspace-instructions",
+  "skills",
+  "available-skills",
+  "runtime-context",
+  "system-reminder"
+]);
+function isInsideTrajectoryView(el) {
+  if (!el || typeof el.closest !== "function") return false;
+  return Boolean(
+    el.closest(
+      '[data-chat-view="trajectory"], [data-trajectory], [data-view="trajectory"], [class*="Trajectory"], [class*="trajectory"]'
+    )
+  );
+}
+function localizeTurnErrorText(raw) {
+  const txt = String(raw || "").trim();
+  if (!txt) return "";
+  if (txt === "ATTACHMENT_NOT_FOUND") return "附件缺失";
+  if (txt === "ATTACHMENT_CORRUPT") return "附件损坏";
+  if (txt === "ATTACHMENT_READ_FAILED") return "附件读取失败";
+  if (/^Attachment object is missing\.?$/i.test(txt)) {
+    return "历史图片附件原文件已缺失，已触发自动跳过保护；如本轮仍中断，请重新发送或新建会话。";
+  }
+  if (/^File attachment object is missing\.?$/i.test(txt)) {
+    return "历史文件附件原文件已缺失，请重新上传文件后再试。";
+  }
+  if (/^File upload receipt is unknown for this session\.?$/i.test(txt)) {
+    return "上传附件凭证已失效（可能因工作台重启），请重新选择文件上传。";
+  }
+  return "";
+}
+function enhanceChatProcessChrome(root = null) {
+  if (!root && typeof document === "undefined") return;
+  const scope = root && typeof root.querySelectorAll === "function" ? root : document;
+  const sourceEls = scope.querySelectorAll ? scope.querySelectorAll("[data-context-source]") : [];
+  const rowStates = /* @__PURE__ */ new Map();
+  for (const srcEl of sourceEls) {
+    const raw = (srcEl.textContent || "").trim();
+    const key = raw.toLowerCase();
+    const zh = CONTEXT_SOURCE_ZH_MAP[key] || "";
+    if (zh) {
+      if (srcEl.getAttribute("data-dsh-source-zh") !== zh) {
+        srcEl.setAttribute("data-dsh-source-zh", zh);
+      }
+      if (!srcEl.getAttribute("title")) srcEl.setAttribute("title", raw);
+    } else if (srcEl.hasAttribute("data-dsh-source-zh")) {
+      srcEl.removeAttribute("data-dsh-source-zh");
+    }
+    const row = typeof srcEl.closest === "function" ? srcEl.closest('[class*="_root"]') : null;
+    if (!row) continue;
+    const isRecall = Boolean(typeof row.querySelector === "function" && row.querySelector("[data-context-recall-icon]"));
+    const isRoutineSrc = !isRecall && !isInsideTrajectoryView(row) && ROUTINE_CONTEXT_SOURCES.has(key);
+    const prevAllRoutine = rowStates.has(row) ? rowStates.get(row) : true;
+    rowStates.set(row, prevAllRoutine && isRoutineSrc);
+  }
+  for (const [row, allRoutine] of rowStates.entries()) {
+    if (allRoutine) {
+      if (row.getAttribute("data-dsh-routine-ctx") !== "1") {
+        row.setAttribute("data-dsh-routine-ctx", "1");
+      }
+    } else if (row.hasAttribute("data-dsh-routine-ctx")) {
+      row.removeAttribute("data-dsh-routine-ctx");
+    }
+  }
+  const processBtns = scope.querySelectorAll ? scope.querySelectorAll('[data-turn-process], [class*="ContextInjectionRow"], [class*="TurnProcess"]') : [];
+  for (const el of processBtns) {
+    if (rowStates.has(el)) continue;
+    const insideTraj = isInsideTrajectoryView(el);
+    const hasRecall = Boolean(el.querySelector && el.querySelector("[data-context-recall-icon]"));
+    const txt = (el.textContent || "").replace(/\s+/g, " ").trim();
+    const toolCount = Number(el.getAttribute("data-turn-process-tool-calls") || 0);
+    const subCount = Number(el.getAttribute("data-turn-process-subagents") || 0);
+    const shouldHide = !insideTraj && !hasRecall && (txt === "已注入上下文" || txt === "上下文注入") && toolCount === 0 && subCount === 0;
+    if (shouldHide) {
+      if (el.getAttribute("data-dsh-routine-ctx") !== "1") {
+        el.setAttribute("data-dsh-routine-ctx", "1");
+      }
+    } else if (el.hasAttribute("data-dsh-routine-ctx")) {
+      el.removeAttribute("data-dsh-routine-ctx");
+    }
+  }
+  const errEls = scope.querySelectorAll ? scope.querySelectorAll('[class*="_turnErrorMessage"], [class*="_turnErrorCode"], [class*="_turnErrorRow"] span, [class*="_turnErrorRow"] code') : [];
+  for (const errEl of errEls) {
+    if (errEl.childElementCount > 0) continue;
+    const raw = (errEl.textContent || "").trim();
+    const zh = localizeTurnErrorText(raw);
+    if (zh) {
+      if (errEl.getAttribute("data-dsh-err-zh") !== zh) {
+        errEl.setAttribute("data-dsh-err-zh", zh);
+      }
+      if (!errEl.getAttribute("title")) errEl.setAttribute("title", raw);
+    } else if (errEl.hasAttribute("data-dsh-err-zh")) {
+      errEl.removeAttribute("data-dsh-err-zh");
+    }
+  }
+}
 function installWorkspaceSubtitleScrubber() {
   if (typeof document === "undefined" || window.__dshWsSubScrubberInstalled) return;
   window.__dshWsSubScrubberInstalled = true;
@@ -7135,6 +7272,7 @@ function installWorkspaceSubtitleScrubber() {
     rafId = 0;
     scrubInternalQueueDock();
     enhanceThinkingHeaders(document);
+    enhanceChatProcessChrome(document);
     const scopes = document.querySelectorAll(
       'aside, nav, [role="dialog"]:not(.q-drawer):not(.q-modal), [role="listbox"]:not(.q-pop)'
     );
@@ -7167,7 +7305,7 @@ function installWorkspaceSubtitleScrubber() {
     scrub();
     if (typeof MutationObserver !== "undefined") {
       const mo = new MutationObserver(schedule);
-      mo.observe(document.body, { childList: true, subtree: true });
+      mo.observe(document.body, { childList: true, subtree: true, characterData: true });
     }
   };
   if (document.body) attach();
@@ -7195,7 +7333,7 @@ function installViewportScrollClamp() {
   };
   window.addEventListener("scroll", clamp, { passive: true, capture: true });
 }
-var HOST_CLEANUP_VER = "20";
+var HOST_CLEANUP_VER = "23";
 function ensureHostCleanupStyles() {
   if (typeof document === "undefined") return;
   installWorkspaceSubtitleScrubber();
@@ -7523,18 +7661,41 @@ function apply(ctx) {
       );
     }
   }
-  const chatForms = ctx.configForms && ctx.configForms.get ? ctx.configForms.get("ui-chat") : null;
-  if (chatForms && chatForms.getSnapshot && chatForms.set) {
+  const applyTranscriptViewAttr = (mode) => {
+    try {
+      if (typeof document !== "undefined" && document.documentElement) {
+        const clean = String(mode || "").trim() || "compact";
+        if (document.documentElement.getAttribute("data-dsh-transcript-view") !== clean) {
+          document.documentElement.setAttribute("data-dsh-transcript-view", clean);
+        }
+      }
+    } catch {
+    }
+  };
+  applyTranscriptViewAttr("compact");
+  let chatFormAttached = false;
+  let chatFormUnsub = null;
+  let chatFormRetryTimer = null;
+  const attachChatConfigForm = () => {
+    if (chatFormAttached) return true;
+    const chatForms = ctx.configForms && ctx.configForms.get ? ctx.configForms.get("ui-chat") : null;
+    if (!chatForms || !chatForms.getSnapshot || !chatForms.set) return false;
+    chatFormAttached = true;
     let linkSynced = false;
     let perfSynced = false;
     let transcriptSynced = false;
     let syncInFlight = false;
+    let pendingSync = false;
     const syncChatDefaults = () => {
-      if (syncInFlight) return;
+      if (syncInFlight) {
+        pendingSync = true;
+        return;
+      }
       try {
         const snap = chatForms.getSnapshot();
         const val = snap && snap.value;
         if (!val) return;
+        applyTranscriptViewAttr(val.transcriptView || "compact");
         const queue = [];
         if (!linkSynced && val.linkOpening !== "new-tab") {
           linkSynced = true;
@@ -7576,6 +7737,7 @@ function apply(ctx) {
             for (const [field, nextVal, onDone] of queue) {
               try {
                 await chatForms.set(field, nextVal);
+                if (field === "transcriptView") applyTranscriptViewAttr(nextVal);
                 if (typeof onDone === "function") onDone();
               } catch {
                 if (field === "transcriptView") transcriptSynced = false;
@@ -7583,6 +7745,10 @@ function apply(ctx) {
             }
           })().finally(() => {
             syncInFlight = false;
+            if (pendingSync) {
+              pendingSync = false;
+              syncChatDefaults();
+            }
           });
         }
       } catch {
@@ -7590,9 +7756,30 @@ function apply(ctx) {
     };
     syncChatDefaults();
     if (chatForms.subscribe) {
-      ctx.effect(() => chatForms.subscribe(syncChatDefaults));
+      chatFormUnsub = chatForms.subscribe(syncChatDefaults);
     }
+    return true;
+  };
+  if (!attachChatConfigForm()) {
+    let attempts = 0;
+    chatFormRetryTimer = setInterval(() => {
+      attempts += 1;
+      if (attachChatConfigForm() || attempts >= 40) {
+        clearInterval(chatFormRetryTimer);
+        chatFormRetryTimer = null;
+      }
+    }, 250);
   }
+  ctx.effect(() => () => {
+    if (chatFormRetryTimer !== null) {
+      clearInterval(chatFormRetryTimer);
+      chatFormRetryTimer = null;
+    }
+    if (typeof chatFormUnsub === "function") {
+      chatFormUnsub();
+      chatFormUnsub = null;
+    }
+  });
   if (ctx.workspaces && ctx.uiWorkspace) {
     let autoBound = false;
     let timer = null;

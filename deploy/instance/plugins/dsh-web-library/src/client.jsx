@@ -1,5 +1,5 @@
 import React from 'react';
-import { Icon, ensureQinghengStyles } from '@dsh-web/ui';
+import { Icon, ensureQinghengStyles, mutateSwrCache } from '@dsh-web/ui';
 import { LibraryPage } from './LibraryPage.jsx';
 import {
   NS,
@@ -7,9 +7,11 @@ import {
   buildSessionFileResourceUri,
   ensureLibraryStyles,
   extBadgeText,
+  formatBytes,
   libraryFetch,
 } from './libraryStyles.js';
 import { installGlobalPickerModal } from './picker/LibraryPickerModal.js';
+import { installGlobalFolderUploadBridge } from './folderUpload.js';
 import { GlobalDocToolboxOverlayHost } from './toolbox/DocToolboxModal.jsx';
 
 function LibraryNavIcon() {
@@ -167,6 +169,14 @@ export function apply(ctx) {
   ensureQinghengStyles();
   ensureLibraryStyles();
   installGlobalPickerModal();
+  installGlobalFolderUploadBridge({
+    libraryFetchFn: libraryFetch,
+    formatBytesFn: formatBytes,
+    onTreeDirty: () => {
+      mutateSwrCache('library:tree', null);
+      mutateSwrCache('library:quota', null);
+    },
+  });
 
   ctx.locale.register(NS, {
     zh: { navPanel: '资料库' },

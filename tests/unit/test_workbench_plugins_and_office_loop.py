@@ -1062,19 +1062,18 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
         assert ret_p in RETIRED_BUILTIN_IDS
         assert all(b["item"] != ret_p for b in BUILTIN_DIGITAL_EMPLOYEES)
     assert all(b["item"] not in ("preset-platform-guide", "preset-office-ops") for b in BUILTIN_DIGITAL_EMPLOYEES)
-    assert [m["item"] for m in BUILTIN_GENERAL_MCPS] == ["mcp-pdf", "mcp-sqlite", "mcp-fetch", "mcp-time"]
+    assert [m["item"] for m in BUILTIN_GENERAL_MCPS] == ["mcp-pdf", "mcp-sqlite", "mcp-fetch"]
     assert [s["item"] for s in BUILTIN_GENERAL_SKILLS] == [
         "skill-platform-help",
         "skill-excel-reconcile",
         "skill-pdf-toolkit",
         "sgcc-intranet-mail",
-        "skill-sgcc-writing",
         "skill-sgcc-word",
         "skill-chart-report",
         "skill-multimodal-studio",
         "skill-dsh-intranet-spec",
     ]
-    for ret_sk in ("skill-sgcc-pptx", "skill-audio-minutes", "skill-sgcc-isc-jump"):
+    for ret_sk in ("skill-sgcc-pptx", "skill-audio-minutes", "skill-sgcc-isc-jump", "skill-sgcc-writing", "mcp-time"):
         assert ret_sk in RETIRED_BUILTIN_IDS
     assert all(s["default_enabled"] is True for s in BUILTIN_GENERAL_SKILLS if s["item"] != "skill-dsh-intranet-spec")
     assert all(m["default_enabled"] is True for m in BUILTIN_GENERAL_MCPS)
@@ -2071,16 +2070,15 @@ def test_dual_axis_plugin_governance_and_builtin_skill_scripts(plugins_loop_env,
         headers=adm_brw,
         json={
             "category": "mcp",
-            "item": "mcp-time",
-            "title": "精准时间与工期连接器",
-            "description": "提供标准时区换算与工期校验",
+            "item": "mcp-sqlite",
+            "title": "本地数据表 SQL 统计分析",
+            "description": "面向本地 SQLite 数据表执行只读统计查询",
             "transport": "stdio",
             "default_enabled": True,
         },
     )
     assert r_vis_stdio.status_code == 200
-    assert catalog.get_item("mcp-time")["spec"]["mcp"]["command"] == "python3"
-    assert "mcp_server_time" in catalog.get_item("mcp-time")["spec"]["mcp"]["args"]
+    assert catalog.get_item("mcp-sqlite")["spec"]["mcp"]["command"] == "mcp-server-sqlite"
 
     # 4. POST /api/admin/catalog/test-mcp 在线探测远程 MCP 握手与工具列表（自动复用已存密文请求头）
     seen_probe_auth: list[str] = []
@@ -4172,12 +4170,11 @@ console.log(JSON.stringify({{
     ).read_text("utf-8")
     for builtin_slug in (
         "skill-platform-help",
-        "skill-sgcc-writing",
+        "skill-sgcc-word",
         "sgcc-intranet-mail",
         "mcp-pdf",
         "mcp-sqlite",
         "mcp-fetch",
-        "mcp-time",
     ):
         assert builtin_slug in cat_drawer
 

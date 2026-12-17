@@ -735,6 +735,19 @@ class Handler(BaseHTTPRequestHandler):
             )
             self._json(res_code, res_obj)
             return
+        if parsed.path == "/quotas/refresh":
+            _invalidate_runtime_quotas_cache()
+            # 平台在 /ops 变更冻结/预热配额后立即失效缓存；若已关闭冻结池，立刻在后台触发解冻消除 504 窗口
+            reconcile_triggered = False
+            if bool(body.get("unpause_if_disabled", True)) and _load_paused_map():
+                reconcile_triggered = True
+                threading.Thread(
+                    target=_pause_and_lru_once,
+                    name="dsh-quotas-refresh-pause",
+                    daemon=True,
+                ).start()
+            self._json(200, {"ok": True, "cache_cleared": True, "reconcile_triggered": reconcile_triggered})
+            return
         self.send_response(404); self.end_headers()
 
     def do_PUT(self):
@@ -2187,9 +2200,68 @@ _STATS_CACHE_LOCK = threading.Lock()
 _STATS_CACHE_STATE: dict[str, object] = {"ts": 0.0, "data": None, "inflight": None}
 _prewarm_inflight: set[str] = set()
 _prewarm_lock = threading.Lock()
+_RUNTIME_QUOTAS_CACHE_LOCK = threading.Lock()
+_RUNTIME_QUOTAS_CACHE: dict[str, object] = {"ts": 0.0, "fail_ts": 0.0, "data": {}}
+
+
+def _invalidate_runtime_quotas_cache() -> None:
+    with _RUNTIME_QUOTAS_CACHE_LOCK:
+        _RUNTIME_QUOTAS_CACHE["ts"] = 0.0
+        _RUNTIME_QUOTAS_CACHE["fail_ts"] = 0.0
+        _RUNTIME_QUOTAS_CACHE["data"] = {}
+
+
+def _fetch_runtime_quotas_cached(*, max_age_sec: float = 15.0, fail_backoff_sec: float = 5.0) -> dict:
+    """带 15s 短缓存与 5s 失败退避拉取平台 /api/runtime-quotas 显式配置（不可达时优雅回退空字典，由部署环境变量兜底）。"""
+    base = (
+        os.environ.get("DSH_PLATFORM_URL")
+        or os.environ.get("DSH_PLATFORM_INTERNAL_URL")
+        or PLATFORM_URL
+    ).strip().rstrip("/")
+    tok = (os.environ.get("DSH_PLATFORM_API_TOKEN", RUNNER_TOKEN) or "").strip()
+    if not base or not tok:
+        return {}
+    if os.environ.get("PYTEST_CURRENT_TEST") and not base.startswith(("http://127.0.0.1", "http://localhost")):
+        return {}
+    now_m = time.monotonic()
+    with _RUNTIME_QUOTAS_CACHE_LOCK:
+        ts = float(_RUNTIME_QUOTAS_CACHE.get("ts") or 0.0)
+        fail_ts = float(_RUNTIME_QUOTAS_CACHE.get("fail_ts") or 0.0)
+        cached = _RUNTIME_QUOTAS_CACHE.get("data")
+        if ts > 0 and (now_m - ts) < max_age_sec and isinstance(cached, dict):
+            return dict(cached)
+        if fail_ts > 0 and (now_m - fail_ts) < fail_backoff_sec:
+            return dict(cached) if isinstance(cached, dict) else {}
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    req = urllib.request.Request(
+        f"{base}/api/runtime-quotas",
+        headers={"Authorization": f"token {tok}", "Accept": "application/json"},
+        method="GET",
+    )
+    try:
+        with opener.open(req, timeout=2.5) as resp:
+            if getattr(resp, "status", 200) == 200:
+                payload = json.loads(resp.read().decode("utf-8", errors="replace") or "{}")
+                quotas = payload.get("quotas") if isinstance(payload, dict) else {}
+                if isinstance(quotas, dict):
+                    with _RUNTIME_QUOTAS_CACHE_LOCK:
+                        _RUNTIME_QUOTAS_CACHE["ts"] = time.monotonic()
+                        _RUNTIME_QUOTAS_CACHE["fail_ts"] = 0.0
+                        _RUNTIME_QUOTAS_CACHE["data"] = dict(quotas)
+                    return dict(quotas)
+    except Exception:
+        with _RUNTIME_QUOTAS_CACHE_LOCK:
+            _RUNTIME_QUOTAS_CACHE["fail_ts"] = time.monotonic()
+    with _RUNTIME_QUOTAS_CACHE_LOCK:
+        cached = _RUNTIME_QUOTAS_CACHE.get("data")
+        return dict(cached) if isinstance(cached, dict) else {}
 
 
 def _is_auto_prewarm_enabled(env_map: dict | None = None) -> bool:
+    if env_map is None:
+        q = _fetch_runtime_quotas_cached()
+        if "prewarm_enabled" in q and q["prewarm_enabled"] is not None:
+            return bool(q["prewarm_enabled"])
     src = os.environ if env_map is None else env_map
     for key in ("DSH_PREWARM_ENABLED", "DSH_PREWARM_AUTO"):
         if key in src and str(src.get(key) or "").strip() != "":
@@ -2254,8 +2326,15 @@ def _parse_mem_mb(spec: str, default_mb: float = 4096.0) -> float:
 
 
 def _resolve_prewarm_max_per_worker(override=None) -> int:
-    raw = override if override is not None else os.environ.get("DSH_PREWARM_MAX_PER_WORKER", "")
-    raw_str = str(raw or "").strip()
+    if override is not None:
+        raw = override
+    else:
+        q = _fetch_runtime_quotas_cached()
+        if "prewarm_max_per_worker" in q and q["prewarm_max_per_worker"] is not None:
+            raw = q["prewarm_max_per_worker"]
+        else:
+            raw = os.environ.get("DSH_PREWARM_MAX_PER_WORKER", "")
+    raw_str = str(raw if raw is not None else "").strip()
     if not raw_str:
         return 0
     try:
@@ -2301,7 +2380,8 @@ def _worker_capacity_ok(
     owned_clients = worker_clients is None
     clients = _worker_docker_clients() if owned_clients else list(worker_clients)
     per_worker_cap = _resolve_prewarm_max_per_worker(max_per_worker)
-    inst_mem_mb = _parse_mem_mb(os.environ.get("DSH_INSTANCE_MEM_LIMIT", "4g"), 4096.0)
+    q_mem_spec = _fetch_runtime_quotas_cached().get("instance_mem_limit")
+    inst_mem_mb = _parse_mem_mb(str(q_mem_spec or os.environ.get("DSH_INSTANCE_MEM_LIMIT", "4g")), 4096.0)
 
     workers_info: list[dict] = []
     running_users: set[str] = set()
@@ -2441,17 +2521,24 @@ def _trigger_prewarm_for_users(
         if su and su not in seen_u and _USERNAME_RE.fullmatch(su):
             seen_u.add(su)
             clean_users.append(su)
+    q_live = _fetch_runtime_quotas_cached() if (max_instances is None or min_free_mem_pct is None) else {}
     try:
-        raw_max = max_instances if max_instances is not None else (os.environ.get("DSH_PREWARM_MAX_INSTANCES", "12") or 12)
+        if max_instances is not None:
+            raw_max = max_instances
+        elif q_live.get("prewarm_max_instances") is not None:
+            raw_max = q_live["prewarm_max_instances"]
+        else:
+            raw_max = os.environ.get("DSH_PREWARM_MAX_INSTANCES", "12") or 12
         max_inst = max(0, min(int(raw_max), 200))
     except (TypeError, ValueError):
         max_inst = 12
     try:
-        raw_mem = (
-            min_free_mem_pct
-            if min_free_mem_pct is not None
-            else (os.environ.get("DSH_PREWARM_MIN_FREE_MEM_PCT", "20") or 20)
-        )
+        if min_free_mem_pct is not None:
+            raw_mem = min_free_mem_pct
+        elif q_live.get("pause_min_free_mem_pct") is not None:
+            raw_mem = q_live["pause_min_free_mem_pct"]
+        else:
+            raw_mem = os.environ.get("DSH_PREWARM_MIN_FREE_MEM_PCT", "20") or 20
         min_free_pct = max(5.0, min(float(raw_mem), 90.0))
     except (TypeError, ValueError):
         min_free_pct = 20.0
@@ -2582,9 +2669,7 @@ def _auto_prewarm_once() -> dict:
 
 
 def _auto_prewarm_loop(stop_event: threading.Event | None = None) -> None:
-    """后台常驻热实例池维持线程：默认启动 8s 后首轮补热，随后每 60s 自动为活跃准入员工保持实例热态。"""
-    if not _is_auto_prewarm_enabled():
-        return
+    """后台常驻热实例池维持线程：默认启动 8s 后首轮补热，随后每 60s 按 /ops 实时开关自动为活跃准入员工保持实例热态。"""
     try:
         init_delay = max(0.05, float(os.environ.get("DSH_PREWARM_INITIAL_DELAY_SEC", "8") or 8))
     except ValueError:
@@ -2856,18 +2941,43 @@ def _get_user_pause_lock(username: str) -> threading.Lock:
 
 
 def _is_pause_pool_enabled(env_map: dict | None = None) -> bool:
+    if env_map is None:
+        q = _fetch_runtime_quotas_cached()
+        if "pause_enabled" in q and q["pause_enabled"] is not None:
+            return bool(q["pause_enabled"])
     return _pause_state.is_pause_pool_enabled(env_map)
 
 
 def _pause_idle_seconds(env_map: dict | None = None) -> int:
+    if env_map is None:
+        q = _fetch_runtime_quotas_cached()
+        if q.get("pause_idle_minutes") is not None:
+            try:
+                return max(60, min(int(q["pause_idle_minutes"]) * 60, 43200))
+            except (TypeError, ValueError):
+                pass
     return _pause_state.pause_idle_seconds(env_map)
 
 
 def _pause_min_free_mem_pct(env_map: dict | None = None) -> float:
+    if env_map is None:
+        q = _fetch_runtime_quotas_cached()
+        if q.get("pause_min_free_mem_pct") is not None:
+            try:
+                return max(5.0, min(float(q["pause_min_free_mem_pct"]), 85.0))
+            except (TypeError, ValueError):
+                pass
     return _pause_state.pause_min_free_mem_pct(env_map)
 
 
 def _pause_max_paused(env_map: dict | None = None) -> int:
+    if env_map is None:
+        q = _fetch_runtime_quotas_cached()
+        if q.get("pause_max_paused") is not None:
+            try:
+                return max(0, min(int(q["pause_max_paused"]), 500))
+            except (TypeError, ValueError):
+                pass
     return _pause_state.pause_max_paused(env_map)
 
 
@@ -2880,6 +2990,14 @@ def _pause_memory_reclaim_enabled(env_map: dict | None = None) -> bool:
 
 
 def _pause_hard_stop_seconds(env_map: dict | None = None) -> int:
+    if env_map is None:
+        q = _fetch_runtime_quotas_cached()
+        if q.get("pause_hard_stop_minutes") is not None:
+            try:
+                mins = int(q["pause_hard_stop_minutes"])
+                return 0 if mins <= 0 else max(60, min(mins * 60, 86400))
+            except (TypeError, ValueError):
+                pass
     return _pause_state.pause_hard_stop_seconds(env_map)
 
 
@@ -3595,7 +3713,12 @@ def _list_hub_users_activity() -> list[dict] | None:
 def _pause_and_lru_once() -> dict:
     """单轮弹性冻结与内存水位 LRU 淘汰巡检（平台不可达时 Fail-Closed 绝不误冻/误杀保活或定时任务实例）。"""
     if not _is_pause_pool_enabled():
-        return {"ok": True, "disabled": True, "paused": [], "evicted": []}
+        unpaused_on_disable: list[str] = []
+        for pu in list(_load_paused_map().keys()):
+            code, _ = _unpause_user_instance(pu, reason="pause_disabled_in_ops")
+            if code == 200:
+                unpaused_on_disable.append(pu)
+        return {"ok": True, "disabled": True, "paused": [], "evicted": [], "unpaused": unpaused_on_disable}
 
     users = _list_hub_users_activity()
     if users is None:
@@ -3743,9 +3866,7 @@ def _pause_and_lru_once() -> dict:
 
 
 def _pause_and_lru_loop(stop_event: threading.Event | None = None) -> None:
-    """后台弹性容器冻结与内存水位保护循环。"""
-    if not _is_pause_pool_enabled():
-        return
+    """后台弹性容器冻结与内存水位保护循环（支持 /ops 在线热启停，关闭时自动解冻已冻结实例）。"""
     init_delay = _pause_state.pause_initial_delay_sec()
     if stop_event is not None:
         if stop_event.wait(init_delay):
@@ -3754,11 +3875,10 @@ def _pause_and_lru_loop(stop_event: threading.Event | None = None) -> None:
         time.sleep(init_delay)
 
     while stop_event is None or not stop_event.is_set():
-        if _is_pause_pool_enabled():
-            try:
-                _pause_and_lru_once()
-            except Exception as exc:
-                print(f"[guardian] 弹性容器冻结池巡检异常: {exc}", flush=True)
+        try:
+            _pause_and_lru_once()
+        except Exception as exc:
+            print(f"[guardian] 弹性容器冻结池巡检异常: {exc}", flush=True)
         interval = _pause_poll_sec()
         if stop_event is not None:
             if stop_event.wait(interval):
@@ -3770,12 +3890,10 @@ def _pause_and_lru_loop(stop_event: threading.Event | None = None) -> None:
 def main():
     _reconcile_paused_on_startup()
     threading.Thread(target=_watch_events, daemon=True).start()
-    if _is_auto_prewarm_enabled():
-        threading.Thread(target=_auto_prewarm_loop, name="dsh-auto-prewarm", daemon=True).start()
+    threading.Thread(target=_auto_prewarm_loop, name="dsh-auto-prewarm", daemon=True).start()
     if _is_schedule_wake_enabled():
         threading.Thread(target=_schedule_wake_loop, name="dsh-schedule-wake", daemon=True).start()
-    if _is_pause_pool_enabled():
-        threading.Thread(target=_pause_and_lru_loop, name="dsh-pause-pool", daemon=True).start()
+    threading.Thread(target=_pause_and_lru_loop, name="dsh-pause-pool", daemon=True).start()
     print(f"[guardian] 启动：docker events + auto-prewarm + schedule-wake + pause-pool + /stats + /instances/run-task :{BIND[1]}", flush=True)
     ThreadingHTTPServer(BIND, Handler).serve_forever()
 

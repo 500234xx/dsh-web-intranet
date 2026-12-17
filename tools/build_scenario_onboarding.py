@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""从单一事实源 docs/scenario-onboarding.md 生成《DSH平台场景接入手册.docx》与《渝电小信底座扩展开发手册与脚手架包.zip》。
+"""从单一事实源 docs/scenario-onboarding.md 生成《渝电小信-业务场景开发与迁入手册.docx》与《渝电小信底座扩展开发手册与脚手架包.zip》。
 
 严守「渝电小信」纯底座边界与代码洁净度铁律：
 - 正文、选型总表、五类扩展实战、外部自动化唤醒契约与十条安全红线直接解析 docs/scenario-onboarding.md，零双份维护漂移；
@@ -32,7 +32,7 @@ from PIL import Image
 
 REPO = Path(__file__).resolve().parents[1]
 SRC_MD = REPO / "docs" / "scenario-onboarding.md"
-ONBOARD_DOCX = REPO / "docs" / "DSH平台场景接入手册.docx"
+ONBOARD_DOCX = REPO / "docs" / "渝电小信-业务场景开发与迁入手册.docx"
 EXT_KIT_ZIP = REPO / "docs" / "渝电小信底座扩展开发手册与脚手架包.zip"
 HELP_ASSETS_DIR = REPO / "deploy" / "platform" / "assets" / "help"
 
@@ -397,9 +397,9 @@ def build_scenario_onboarding_docx() -> Path:
         src_md=SRC_MD,
         out_docx=ONBOARD_DOCX,
         banner_text="STATE GRID QINGHENG  ·  SCENARIO ONBOARDING & EXTENSION STARTER SUITE",
-        title_text="「渝电小信」扩展能力与业务场景接入手册",
-        subtitle_text="5 类业务用途 × 2 种装载通道 · 技能/MCP/数字员工/插件/全栈应用实战 · 外部自动化唤醒 · 十条红线",
-        header_text="「渝电小信」人工智能平台底座 · 扩展能力与业务场景接入开发手册",
+        title_text="「渝电小信」业务场景开发与迁入手册",
+        subtitle_text="4 类真实业务场景迁入实战（财务 / i6000 / 审计督办）· 5 类开放标准扩展 · 开放网关 · 十条红线",
+        header_text="「渝电小信」人工智能平台底座 · 业务场景开发与迁入手册",
         footer_text="5 类业务用途 × 2 种装载通道统一治理契约  |  场景接入与安全准入规范",
         log_tag="onboarding",
     )
@@ -1416,7 +1416,7 @@ def build_extension_starter_kit_zip() -> Path:
     root = "渝电小信底座扩展开发手册与脚手架包"
     with zipfile.ZipFile(EXT_KIT_ZIP, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         # 顶层核心交付件
-        zf.write(ONBOARD_DOCX, arcname=f"{root}/DSH平台场景接入手册.docx")
+        zf.write(ONBOARD_DOCX, arcname=f"{root}/渝电小信-业务场景开发与迁入手册.docx")
         zf.write(SRC_MD, arcname=f"{root}/scenario-onboarding.md")
         zf.writestr(f"{root}/场景接入安全合规准入评审表.xlsx", review_xlsx)
         zf.write(REPO / "tools" / "ui-lint.mjs", arcname=f"{root}/ui-lint.mjs")

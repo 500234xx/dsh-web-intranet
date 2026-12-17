@@ -196,8 +196,10 @@ def test_catalog_store_business_app_auto_fulfill_and_user_enables():
     assert fulfilled["dsh-web-supervision"]["category"] == "app"
     assert "preset-cordis" not in fulfilled
     assert "skill-excel-reconcile" in fulfilled
-    assert "skill-sgcc-writing" in fulfilled
+    assert "skill-sgcc-word" in fulfilled
+    assert "skill-sgcc-writing" not in fulfilled
     assert "mcp-sqlite" in fulfilled
+    assert "mcp-time" not in fulfilled
 
     # 用户显式停用非核心默认开启能力后，永久尊重个人关闭偏好：
     # 管理员执行 update_acl / upsert_item(default_enabled=True) 或重启 seed_builtins() 均不覆盖已关闭用户，
@@ -205,7 +207,7 @@ def test_catalog_store_business_app_auto_fulfill_and_user_enables():
     store.set_user_enable("wux", "skill-excel-reconcile", False)
     after = {r["item"] for r in store.list_instance_fulfillment("wux")["items"]}
     assert "skill-excel-reconcile" not in after
-    assert "skill-sgcc-writing" in after
+    assert "skill-sgcc-word" in after
 
     store.update_acl("skill-excel-reconcile", default_enabled=True)
     after_acl = {r["item"] for r in store.list_instance_fulfillment("wux")["items"]}

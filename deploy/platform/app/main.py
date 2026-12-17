@@ -2363,8 +2363,7 @@ def _keep_alive_tick() -> list[dict]:
 def _prewarm_enabled() -> bool:
     if os.environ.get("PYTEST_CURRENT_TEST"):
         return False
-    raw = str(os.environ.get("DSH_PREWARM_ENABLED", "1") or "1").strip().lower()
-    return raw in ("1", "true", "yes", "on") and bool(HUB_API and SERVICE_TOKEN and GUARDIAN_URL)
+    return bool(_runtime_quotas().get("prewarm_enabled", True)) and bool(HUB_API and SERVICE_TOKEN and GUARDIAN_URL)
 
 
 def _prewarm_candidate_usernames(limit: int = 50) -> list[str]:
@@ -2483,18 +2482,27 @@ def _dispatch_prewarm(usernames: list[str]) -> dict:
                 pass
         except Exception:
             pass
+    rq = _runtime_quotas()
     try:
-        max_inst = max(1, int(os.environ.get("DSH_PREWARM_MAX_INSTANCES", "12") or 12))
-    except ValueError:
+        max_inst = max(1, int(rq.get("prewarm_max_instances") or 12))
+    except (TypeError, ValueError):
         max_inst = 12
     try:
-        min_mem = float(os.environ.get("DSH_PREWARM_MIN_FREE_MEM_PCT", "20") or 20)
-    except ValueError:
+        max_per_worker = max(0, int(rq.get("prewarm_max_per_worker") or 0))
+    except (TypeError, ValueError):
+        max_per_worker = 0
+    try:
+        min_mem = float(rq.get("pause_min_free_mem_pct") or 20)
+    except (TypeError, ValueError):
         min_mem = 20.0
-    payload = json.dumps(
-        {"usernames": usernames, "max_instances": max_inst, "min_free_mem_pct": min_mem},
-        ensure_ascii=False,
-    ).encode("utf-8")
+    payload_obj = {
+        "usernames": usernames,
+        "max_instances": max_inst,
+        "min_free_mem_pct": min_mem,
+    }
+    if max_per_worker > 0:
+        payload_obj["max_per_worker"] = max_per_worker
+    payload = json.dumps(payload_obj, ensure_ascii=False).encode("utf-8")
     req_g = urllib.request.Request(
         f"{GUARDIAN_URL}/instances/prewarm",
         data=payload,
@@ -2522,8 +2530,8 @@ async def _keep_alive_daemon(stop_event: asyncio.Event) -> None:
             await asyncio.to_thread(_keep_alive_tick)
             if not prewarm_boot_done and _prewarm_enabled():
                 try:
-                    max_inst = max(1, int(os.environ.get("DSH_PREWARM_MAX_INSTANCES", "12") or 12))
-                except ValueError:
+                    max_inst = max(1, int(_runtime_quotas().get("prewarm_max_instances") or 12))
+                except (TypeError, ValueError):
                     max_inst = 12
                 cands = await asyncio.to_thread(_prewarm_candidate_usernames, max_inst)
                 res_pw = await asyncio.to_thread(_dispatch_prewarm, cands)
@@ -2812,7 +2820,7 @@ def api_internal_prewarm_candidates(request: Request):
     err = _require_hub_service_token(request)
     if err is not None:
         return err
-    if str(os.environ.get("DSH_PREWARM_ENABLED", "1") or "1").strip().lower() in ("0", "false", "no", "off"):
+    if not bool(_runtime_quotas().get("prewarm_enabled", True)):
         return {"ok": True, "usernames": []}
     raw_lim = request.query_params.get("limit", "50")
     try:
@@ -2845,8 +2853,9 @@ async def ops_trigger_prewarm(request: Request):
     if not isinstance(body, dict):
         body = {}
     try:
-        max_inst = max(1, min(200, int(body.get("max_instances") or os.environ.get("DSH_PREWARM_MAX_INSTANCES", "12") or 12)))
-    except ValueError:
+        default_pw_max = int(_runtime_quotas().get("prewarm_max_instances") or 12)
+        max_inst = max(1, min(200, int(body.get("max_instances") or default_pw_max)))
+    except (TypeError, ValueError):
         max_inst = 12
     cands = _prewarm_candidate_usernames(max_inst)
     if body.get("dry_run"):
@@ -6138,6 +6147,21 @@ def ops_overview(request: Request):
 _MEM_SPEC_RE = re.compile(r"^\d+(?:\.\d+)?[mMgG]$")
 
 
+def _parse_bool_flag(val, default: bool = True) -> bool:
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, (int, float)):
+        return bool(val)
+    raw = str(val if val is not None else "").strip().lower()
+    if not raw:
+        return default
+    if raw in ("0", "false", "no", "off"):
+        return False
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    return default
+
+
 def _default_runtime_quotas() -> dict:
     try:
         cpu = float(os.environ.get("DSH_INSTANCE_CPU_LIMIT", "2") or 2)
@@ -6168,6 +6192,51 @@ def _default_runtime_quotas() -> dict:
         spawn_t = int(os.environ.get("DSH_SPAWN_HTTP_TIMEOUT", "180") or 180)
     except ValueError:
         spawn_t = 180
+    pause_enabled = _parse_bool_flag(os.environ.get("DSH_PAUSE_ENABLED", "1"), True)
+    try:
+        raw_pause_idle = int(os.environ.get("DSH_PAUSE_IDLE_SECONDS", "1800") or 1800)
+        pause_idle_m = max(1, min(720, max(60, raw_pause_idle) // 60))
+    except ValueError:
+        pause_idle_m = 30
+    try:
+        raw_hard_env = os.environ.get("DSH_PAUSE_HARD_STOP_SECONDS")
+        raw_hard_s = 14400 if (raw_hard_env is None or not str(raw_hard_env).strip()) else int(str(raw_hard_env).strip())
+        pause_hard_m = 0 if raw_hard_s <= 0 else max(1, min(1440, max(60, raw_hard_s) // 60))
+    except ValueError:
+        pause_hard_m = 240
+    try:
+        pause_min_mem = round(
+            max(
+                5.0,
+                min(
+                    85.0,
+                    float(
+                        os.environ.get(
+                            "DSH_PAUSE_MIN_FREE_MEM_PCT",
+                            os.environ.get("DSH_PREWARM_MIN_FREE_MEM_PCT", "20"),
+                        )
+                        or 20
+                    ),
+                ),
+            ),
+            1,
+        )
+    except ValueError:
+        pause_min_mem = 20.0
+    try:
+        pause_max_p = max(0, min(500, int(os.environ.get("DSH_PAUSE_MAX_PAUSED", "0") or 0)))
+    except ValueError:
+        pause_max_p = 0
+    prewarm_enabled = _parse_bool_flag(os.environ.get("DSH_PREWARM_ENABLED", "1"), True)
+    try:
+        prewarm_max_i = max(1, min(200, int(os.environ.get("DSH_PREWARM_MAX_INSTANCES", "12") or 12)))
+    except ValueError:
+        prewarm_max_i = 12
+    try:
+        raw_pw_w = str(os.environ.get("DSH_PREWARM_MAX_PER_WORKER", "") or "").strip()
+        prewarm_max_w = max(0, min(50, int(raw_pw_w))) if raw_pw_w else 0
+    except ValueError:
+        prewarm_max_w = 0
     return {
         "instance_cpu_limit": cpu,
         "instance_mem_limit": mem,
@@ -6177,6 +6246,14 @@ def _default_runtime_quotas() -> dict:
         "browser_idle_minutes": max(0, browser_m),
         "spawn_http_timeout": spawn_t,
         "default_model_tier": os.environ.get("DSH_DEFAULT_MODEL", "dsh-fast").strip() or "dsh-fast",
+        "pause_enabled": pause_enabled,
+        "pause_idle_minutes": pause_idle_m,
+        "pause_hard_stop_minutes": pause_hard_m,
+        "pause_min_free_mem_pct": pause_min_mem,
+        "pause_max_paused": pause_max_p,
+        "prewarm_enabled": prewarm_enabled,
+        "prewarm_max_instances": prewarm_max_i,
+        "prewarm_max_per_worker": prewarm_max_w,
     }
 
 
@@ -6205,13 +6282,13 @@ def _runtime_quotas() -> dict:
 
 
 def api_runtime_quotas(request: Request):
-    """Hub pre_spawn_hook 内部拉取管理员在 /ops 显式设定的配额覆盖（未设时回空字典，保留部署 env 默认值）。"""
+    """Hub pre_spawn_hook 与 guardian 内部拉取管理员在 /ops 显式设定的配额覆盖（未设时回空字典，保留部署 env 默认值）。"""
     auth = request.headers.get("authorization", "")
     if not auth.lower().startswith("token ") or not secrets.compare_digest(
         auth.split(None, 1)[1].strip(), SERVICE_TOKEN
     ):
         return JSONResponse({"error": "forbidden"}, status_code=403)
-    return {"quotas": _explicit_runtime_quotas()}
+    return {"quotas": _explicit_runtime_quotas(), "effective": _runtime_quotas()}
 
 
 def ops_get_runtime_quotas(request: Request):
@@ -6232,7 +6309,7 @@ async def ops_set_runtime_quotas(request: Request):
     body = await request.json()
     if not isinstance(body, dict):
         return JSONResponse({"error": "body 必须为 JSON 对象"}, status_code=400)
-    cur = _runtime_quotas()
+    cur = await asyncio.to_thread(_runtime_quotas)
     try:
         cpu = round(float(body.get("instance_cpu_limit", cur["instance_cpu_limit"])), 2)
         if not (0.5 <= cpu <= 32):
@@ -6270,6 +6347,26 @@ async def ops_set_runtime_quotas(request: Request):
         if not (30 <= spawn_t <= 600):
             return JSONResponse({"error": "实例启动超时需在 30 ~ 600 秒之间"}, status_code=400)
         default_tier = str(body.get("default_model_tier", cur["default_model_tier"]) or "").strip()
+        pause_enabled = _parse_bool_flag(body.get("pause_enabled", cur["pause_enabled"]), bool(cur["pause_enabled"]))
+        pause_idle_m = int(body.get("pause_idle_minutes", cur["pause_idle_minutes"]))
+        if not (1 <= pause_idle_m <= 720):
+            return JSONResponse({"error": "容器闲置冻结阈值需在 1 ~ 720 分钟之间", "code": "invalid_quota"}, status_code=400)
+        pause_hard_m = int(body.get("pause_hard_stop_minutes", cur["pause_hard_stop_minutes"]))
+        if not (0 <= pause_hard_m <= 1440):
+            return JSONResponse({"error": "冻结超时硬回收时长需在 0 ~ 1440 分钟之间（0 表示不硬回收）", "code": "invalid_quota"}, status_code=400)
+        pause_min_mem = round(float(body.get("pause_min_free_mem_pct", cur["pause_min_free_mem_pct"])), 1)
+        if not (5.0 <= pause_min_mem <= 85.0):
+            return JSONResponse({"error": "Worker 内存安全保留水位需在 5% ~ 85% 之间", "code": "invalid_quota"}, status_code=400)
+        pause_max_p = int(body.get("pause_max_paused", cur["pause_max_paused"]))
+        if not (0 <= pause_max_p <= 500):
+            return JSONResponse({"error": "最大冻结容器数需在 0 ~ 500 之间（0 表示按内存水位自动控制）", "code": "invalid_quota"}, status_code=400)
+        prewarm_enabled = _parse_bool_flag(body.get("prewarm_enabled", cur["prewarm_enabled"]), bool(cur["prewarm_enabled"]))
+        prewarm_max_i = int(body.get("prewarm_max_instances", cur["prewarm_max_instances"]))
+        if not (1 <= prewarm_max_i <= 200):
+            return JSONResponse({"error": "热实例预热池总上限需在 1 ~ 200 之间", "code": "invalid_quota"}, status_code=400)
+        prewarm_max_w = int(body.get("prewarm_max_per_worker", cur["prewarm_max_per_worker"]))
+        if not (0 <= prewarm_max_w <= 50):
+            return JSONResponse({"error": "单台 Worker 预热上限需在 0 ~ 50 之间（0 表示按节点内存自动估算）", "code": "invalid_quota"}, status_code=400)
     except (TypeError, ValueError):
         return JSONResponse({"error": "参数格式不正确，请检查数值字段"}, status_code=400)
 
@@ -6282,11 +6379,38 @@ async def ops_set_runtime_quotas(request: Request):
         "browser_idle_minutes": browser_m,
         "spawn_http_timeout": spawn_t,
         "default_model_tier": default_tier,
+        "pause_enabled": pause_enabled,
+        "pause_idle_minutes": pause_idle_m,
+        "pause_hard_stop_minutes": pause_hard_m,
+        "pause_min_free_mem_pct": pause_min_mem,
+        "pause_max_paused": pause_max_p,
+        "prewarm_enabled": prewarm_enabled,
+        "prewarm_max_instances": prewarm_max_i,
+        "prewarm_max_per_worker": prewarm_max_w,
     }
     from app.foundation import AuditLog, ConfigStore
 
-    ConfigStore(engine).set(name, "runtime_quotas", json.dumps(saved, ensure_ascii=False))
-    AuditLog(engine).record(name, "runtime_quota", "instances", saved)
+    def _persist_quotas():
+        ConfigStore(engine).set(name, "runtime_quotas", json.dumps(saved, ensure_ascii=False))
+        AuditLog(engine).record(name, "runtime_quota", "instances", saved)
+
+    await asyncio.to_thread(_persist_quotas)
+    if GUARDIAN_URL and SERVICE_TOKEN and (
+        not os.environ.get("PYTEST_CURRENT_TEST")
+        or GUARDIAN_URL.startswith(("http://127.0.0.1", "http://localhost"))
+    ):
+        def _notify_guardian():
+            try:
+                httpx.post(
+                    f"{GUARDIAN_URL}/quotas/refresh",
+                    headers={"Authorization": f"Bearer {SERVICE_TOKEN}"},
+                    json={"unpause_if_disabled": not pause_enabled},
+                    timeout=2.0,
+                )
+            except Exception:
+                pass
+
+        asyncio.create_task(asyncio.to_thread(_notify_guardian))
     return {"ok": True, "quotas": saved}
 
 

@@ -40,3 +40,21 @@ The platform SHALL include the internal `univer-collab` service in `deploy/stack
 #### Scenario: Offline core bundle packaging and logical backup
 - **WHEN** an operator builds the `core` offline bundle or executes `./dshctl.sh export` and `./dshctl.sh import`
 - **THEN** the `dsh-web-univer-collab:local` image, new collaboration/share tables, and persistent volumes are packaged, backed up, and restored without touching existing user NFS data
+
+### Requirement: Elastic Pause Pool 0-Swap Guardrail and Live /ops Container Config
+The elastic pause pool SHALL default `DSH_PAUSE_HARD_STOP_SECONDS` to `14400` (4 hours; `0` disables) for 0-Swap Worker memory reclamation. All pause-pool and prewarm parameters SHALL be live-configurable in `/ops → 人员与权限 → 实例运行配额` (`GET/POST /api/admin/runtime-quotas`) and hot-reloaded by `platform`, `hub`, and `guardian` without restarting Hub; disabling `pause_enabled` in `/ops` SHALL auto-unpause paused containers on the next cycle.
+
+#### Scenario: 0-Swap Worker node holds idle paused containers past hard-stop threshold
+- **WHEN** a non-keep-alive container remains paused for longer than `DSH_PAUSE_HARD_STOP_SECONDS` (default 4 hours) or the `/ops` `pause_hard_stop_minutes` override
+- **THEN** `guardian` gracefully unpauses and stops the container via Hub API to release its anonymous heap memory while preserving all user workspace and persisted state files
+
+#### Scenario: Operator adjusts container pause-pool and prewarm parameters live in /ops
+- **WHEN** a platform admin modifies `pause_enabled`, `pause_idle_minutes`, `pause_hard_stop_minutes`, `pause_min_free_mem_pct`, `pause_max_paused`, `prewarm_enabled`, `prewarm_max_instances`, or `prewarm_max_per_worker` in `/ops → 人员与权限 → 实例运行配额` and saves
+- **THEN** `platform` persists and audits the updated policy and `guardian`/`hub` pick up the new thresholds automatically within 15 seconds without restarting Hub (and immediately unpause paused containers if `pause_enabled` is switched off)
+
+### Requirement: Four Role-Separated Manuals, Pre-Bundled Showcase Triads, and Generic Offline Preload
+The platform SHALL maintain four role-separated `.md` + `.docx` manuals (`user-manual`, `admin-manual`, `scenario-onboarding`, `deployment`), SHALL ship pre-bundled showcase media (MP4/PDF/PNG) for every built-in catalog item via `/api/catalog-media/builtin/*` without overwriting admin uploads, and SHALL provide generic idempotent `deploy/preload-tool.py` (`./dshctl.sh preload` / `install.sh`) for drop-in `apps/`, `skills/`, `mcps/`, `presets/`, and `services/` bundles.
+
+#### Scenario: Fresh deployment or upgrade loads built-in showcase media and optional drop-in preload bundles
+- **WHEN** an operator deploys or upgrades the platform and optionally places standard scenario bundles under `preload/`
+- **THEN** every built-in catalog item automatically displays its pre-bundled video, PDF manual, and screenshots (preserving any custom admin-uploaded media), and `preload-tool.py` idempotently imports drop-in apps, skills, MCPs, presets, and services via standard admin APIs with `${ENV_VAR}` secret substitution

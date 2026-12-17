@@ -19,51 +19,47 @@ from app.builtin_capabilities import BUILTIN_DIGITAL_EMPLOYEES, BUILTIN_GENERAL_
 
 
 def test_sgcc_writing_and_word_skills_offline_clean_and_bound_to_doc_publisher():
-    """验证两项国网特化技能纯离线零泄漏、不与已退役 ID 冲突，且与公文与汇报成稿专员（前后端）准确绑定。"""
+    """验证合并后的唯一国网公文写作与排版合稿技能（skill-sgcc-word）纯离线零泄漏、原 skill-sgcc-writing 已退役，且与通用助手准确绑定。"""
     manifest = json.loads((REPO_ROOT / "deploy/plugins-manifest.json").read_text("utf-8"))
     retired = set(manifest.get("retired_builtin_ids") or [])
-    assert "skill-sgcc-writing" not in retired
+    assert "skill-sgcc-writing" in retired
     assert "skill-sgcc-word" not in retired
 
     skills_by_id = {s["item"]: s for s in BUILTIN_GENERAL_SKILLS}
-    writing = skills_by_id["skill-sgcc-writing"]
+    assert "skill-sgcc-writing" not in skills_by_id
     word = skills_by_id["skill-sgcc-word"]
 
-    assert writing["default_enabled"] is True
     assert word["default_enabled"] is True
-    assert {f["path"] for f in writing["files"]} == {
-        "references/information.md",
-        "references/reports-plans.md",
-        "references/technical-presentation.md",
-        "references/editing-evidence.md",
-        "references/examples.md",
-    }
     assert {f["path"] for f in word["files"]} == {
         "scripts/build_docx.py",
         "references/format.md",
         "references/input.md",
         "references/runtime.md",
+        "references/writing-information.md",
+        "references/writing-reports-plans.md",
+        "references/writing-technical-presentation.md",
+        "references/writing-editing-evidence.md",
+        "references/writing-examples.md",
         "templates/layout.json",
         "templates/example.json",
     }
 
     # 全量内容严禁包含第三方宿主名、公网链接或个人本机路径
-    for sk in (writing, word):
-        blobs = [sk["skill_md"]] + [
-            base64.b64decode(f["content_b64"]).decode("utf-8") for f in sk["files"]
-        ]
-        for text in blobs:
-            for forbidden in ("WorkBuddy", "workbuddy", "https://", "http://", "C:/Users", "D:\\objects"):
-                assert forbidden not in text, f"{sk['item']} leaked forbidden token {forbidden!r}"
+    blobs = [word["skill_md"]] + [
+        base64.b64decode(f["content_b64"]).decode("utf-8") for f in word["files"]
+    ]
+    for text in blobs:
+        for forbidden in ("WorkBuddy", "workbuddy", "https://", "http://", "C:/Users", "D:\\objects"):
+            assert forbidden not in text, f"{word['item']} leaked forbidden token {forbidden!r}"
 
-    # 校验虚构公文专员已清退，两项国网写作/Word 技能全员默认开启并收口归入通用助手（standard）
+    # 校验虚构公文专员已清退，唯一国网写作与排版技能全员默认开启并收口归入通用助手（standard）
     assert "preset-doc-publisher" in retired
     assert all(e["item"] != "preset-doc-publisher" for e in BUILTIN_DIGITAL_EMPLOYEES)
 
     defaults_js = (REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/defaults.js").read_text("utf-8")
     presets_mjs = (REPO_ROOT / "deploy/instance/plugins/dsh-web-market/presets.mjs").read_text("utf-8")
-    assert "'skill-sgcc-writing'" in defaults_js and "'skill-sgcc-word'" in defaults_js
-    assert "'skill-sgcc-writing'" in presets_mjs and "'skill-sgcc-word'" in presets_mjs
+    assert "'skill-sgcc-writing'" not in defaults_js and "'skill-sgcc-word'" in defaults_js
+    assert "'skill-sgcc-writing'" not in presets_mjs and "'skill-sgcc-word'" in presets_mjs
 
 
 def test_sgcc_word_build_docx_cli_doctor_and_generate(tmp_path):

@@ -4018,13 +4018,12 @@ var DEFAULT_PRESETS = [
     skills: [
       "skill-platform-help",
       "skill-multimodal-studio",
-      "skill-sgcc-writing",
       "skill-sgcc-word",
       "skill-excel-reconcile",
       "skill-pdf-toolkit",
       "skill-chart-report"
     ],
-    mcps: ["platform", "mcp-pdf", "mcp-sqlite", "mcp-fetch", "mcp-time"],
+    mcps: ["platform", "mcp-pdf", "mcp-sqlite", "mcp-fetch"],
     playwright: false,
     systemAgent: true,
     source: "system",
@@ -4142,7 +4141,6 @@ function withSystemAssistant(items, presets = DEFAULT_PRESETS) {
 }
 var HIDDEN_BASELINE_TOOL_IDS = /* @__PURE__ */ new Set([
   "skill-platform-help",
-  "mcp-time",
   "office",
   "office-docx",
   "office-xlsx",
@@ -4151,16 +4149,15 @@ var HIDDEN_BASELINE_TOOL_IDS = /* @__PURE__ */ new Set([
 ]);
 var BUILTIN_TOOL_SHORT_LABELS = {
   "skill-multimodal-studio": "识图与生图",
-  "skill-sgcc-writing": "公文写作",
-  "skill-sgcc-word": "国标 Word",
+  "skill-sgcc-word": "公文写作排版",
   "skill-chart-report": "统计图表",
   "skill-excel-reconcile": "Excel 对账",
-  "skill-pdf-toolkit": "PDF 拆页抽表",
+  "skill-pdf-toolkit": "PDF 抽表拆并",
   "sgcc-intranet-mail": "内网邮箱",
   "skill-dsh-intranet-spec": "内网扩展规范",
   platform: "资料库检索",
-  "mcp-fetch": "网页读取",
-  "mcp-pdf": "PDF 读表",
+  "mcp-fetch": "网页速抓",
+  "mcp-pdf": "PDF 分页精读",
   "mcp-sqlite": "SQL 统计",
   browser: "网页操作"
 };
@@ -4430,7 +4427,7 @@ var plugins_manifest_default = {
       foundation: true,
       capability_domain: "office-preview-edit-suite",
       local_tarball: "vendor-plugins/dsh-univer-office-0.6.2.tgz",
-      title: "Univer 全功能办公文档在线编辑套件",
+      title: "Office 文档在线直编与预览",
       description: "内网去水印同源定制版，覆盖 Word/Excel 实时可视化预览即编辑与自动回存，以及 PPT、PDF、OFD 与旧版 .doc/.xls/.ppt 高保真逐页版式预览与一键转新版。",
       surfaces: {
         ui_slots: [
@@ -4644,8 +4641,8 @@ var plugins_manifest_default = {
       foundation: true,
       capability_domain: "intranet-sso-mail-auth",
       local_tarball: "vendor-plugins/dsh-sgcc-sso-auth-1.0.0.tgz",
-      title: "内网统一认证与邮箱账号弹窗",
-      description: "在对话输入框旁提供「内网账号」密码登录弹窗，经本人隔离容器纯 API 完成国网重庆 ISC 统一认证（SM2/SM3）与邮箱会话同步，支持记住凭据自动续登且密码不进入对话记录。",
+      title: "内网账号与邮箱安全登录弹窗",
+      description: "与「国网内网邮箱收发与附件归档」技能配套：在对话输入框旁提供「内网账号」独立密码弹窗，经本人隔离容器完成国网 ISC 认证（SM2/SM3）与邮箱会话同步，凭据不进入对话记录。",
       surfaces: {
         ui_slots: [
           "multi:conversation.input.left#dsh-sgcc-sso-auth-btn"
@@ -4802,8 +4799,8 @@ var plugins_manifest_default = {
       license: "MIT",
       default_enabled: true,
       capability_domain: "document-quality-anti-slop-audit",
-      title: "文档去 AI 味与三维逻辑质检",
-      description: "对 Word/PPT/Excel/PDF/Markdown 材料执行表达、执行、决策三维体检打分与空转核查，逐条引文回原文复核，辅助提升汇报与公文含金量。",
+      title: "成品材料质检与引文核查（去 AI 味）",
+      description: "面向已成稿的 Word / PPT / Excel / PDF / Markdown 材料执行表达、执行、决策三维体检打分、空转套话排查与引文逐条回溯原文核查，与「国网公文写作与排版合稿」技能分工互补。",
       surfaces: {
         ui_slots: [
           "multi:settings.section#dsh-kill-ai-slop"
@@ -4862,6 +4859,8 @@ var plugins_manifest_default = {
     }
   ],
   retired_builtin_ids: [
+    "skill-sgcc-writing",
+    "mcp-time",
     "gongwen-skill",
     "@deepwhale-cn/dsh-doc-merge",
     "preset-writing",
@@ -6311,11 +6310,33 @@ var COMPOSER_QUICK_TOOLS = [
     label: "内网邮箱",
     icon: "mail",
     testId: "composer-intranet-mail-btn",
-    meta: "查信发信",
-    title: "按需挂载内网邮箱收发查信能力；首次使用或未认证时自动弹出内网账号登录框（亦可在「设置 → 账户信息」切换退出）",
+    meta: "默认开启",
+    title: "内网邮箱已默认开启；首次使用或未认证时点击弹出内网账号安全登录框（个人可在「工具箱 → 技能」按需关闭，在「设置 → 账户信息」切换退出）",
     placeholder: "输入要查的发件人、主题关键词，或交代要整理、起草的内网邮件…"
   }
 ];
+function isNativeComposerAttachBtn(btn, cardEl) {
+  if (!btn || !cardEl) return false;
+  if (btn.closest('[data-testid="composer-equipment-bar"]')) return false;
+  if (btn.id === "dsh-sgcc-sso-auth-btn" || btn.getAttribute("data-testid") === "composer-sgcc-sso-btn") return false;
+  const toolbar = btn.closest('[data-dsh-composer-toolbar="true"], [data-dsh-composer-left="true"]');
+  if (!toolbar) return false;
+  const hasFileInput = Boolean(
+    btn.parentElement && btn.parentElement.querySelector('input[type="file"]:not([webkitdirectory])') || toolbar.querySelector('input[type="file"]:not([webkitdirectory])')
+  );
+  if (!hasFileInput) return false;
+  const aria = `${btn.getAttribute("aria-label") || ""} ${btn.getAttribute("title") || ""}`.trim();
+  const txt = (btn.textContent || "").trim();
+  if (/附件|上传|添加|attach|upload|file/i.test(aria)) return true;
+  const leftSlot = cardEl.querySelector('[data-dsh-composer-left="true"]') || toolbar;
+  if (leftSlot.contains(btn) && (txt === "" || txt === "+")) {
+    const nativeBtns = Array.from(leftSlot.querySelectorAll("button")).filter(
+      (b) => !b.closest('[data-testid="composer-equipment-bar"]') && b.id !== "dsh-sgcc-sso-auth-btn" && b.getAttribute("data-testid") !== "composer-sgcc-sso-btn"
+    );
+    return nativeBtns[0] === btn;
+  }
+  return false;
+}
 function cleanToolTitle(m, fallback = "MCP 连接器") {
   if (!m) return fallback;
   if (m.id === "browser") return "网页操作";
@@ -6408,7 +6429,14 @@ function EquipmentBarInner({
   sessions,
   remote
 }) {
+  const confirm = useConfirm();
   const toast = useToast();
+  const [folderUploadProgress, setFolderUploadProgress] = (0, import_react7.useState)(null);
+  const [attachMenuOpen, setAttachMenuOpen] = (0, import_react7.useState)(false);
+  const [attachMenuPos, setAttachMenuPos] = (0, import_react7.useState)({ left: 16, bottom: 72, maxHeight: 240 });
+  const attachMenuRef = (0, import_react7.useRef)(null);
+  const attachAnchorBtnRef = (0, import_react7.useRef)(null);
+  const bypassNativeAttachRef = (0, import_react7.useRef)(false);
   const { presets, skills, mcps, loaded: rosterLoaded } = useRuntimeRoster();
   const sessionKey = sessionId || "draft";
   const [equip, setEquip] = (0, import_react7.useState)(() => getSessionEquipment(sessionKey));
@@ -6676,13 +6704,41 @@ function EquipmentBarInner({
     applyComposerPlaceholder(mailSkillArmed ? mailTool && mailTool.placeholder || "" : "");
   }, [mailSkillArmed, inputDraft]);
   (0, import_react7.useEffect)(() => {
-    if (!modeMenuOpen && !moreOpen) return void 0;
+    if (typeof document === "undefined") return void 0;
+    const onClickCapture = (ev) => {
+      if (bypassNativeAttachRef.current) return;
+      const barEl = barRef.current;
+      if (!barEl) return;
+      const cardEl = barEl.closest("[data-composer-card]") || barEl.closest("[data-composer-seat]");
+      if (!cardEl || !cardEl.contains(ev.target)) return;
+      const btn = ev.target && typeof ev.target.closest === "function" ? ev.target.closest("button") : null;
+      if (!isNativeComposerAttachBtn(btn, cardEl)) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      attachAnchorBtnRef.current = btn;
+      setModeMenuOpen(false);
+      setMoreOpen(false);
+      setAttachMenuOpen((prev) => {
+        if (!prev) setAttachMenuPos(computeUpwardPopoverPos(btn, 224));
+        return !prev;
+      });
+    };
+    document.addEventListener("click", onClickCapture, true);
+    return () => {
+      document.removeEventListener("click", onClickCapture, true);
+    };
+  }, []);
+  (0, import_react7.useEffect)(() => {
+    if (!modeMenuOpen && !moreOpen && !attachMenuOpen) return void 0;
     const syncFloatingPos = () => {
       if (modeMenuOpen && modeBtnRef.current) {
         setModeMenuPos(computeUpwardPopoverPos(modeBtnRef.current, 264));
       }
       if (moreOpen && moreBtnRef.current) {
         setMorePos(computeUpwardPopoverPos(moreBtnRef.current, 264));
+      }
+      if (attachMenuOpen && attachAnchorBtnRef.current) {
+        setAttachMenuPos(computeUpwardPopoverPos(attachAnchorBtnRef.current, 224));
       }
     };
     syncFloatingPos();
@@ -6693,6 +6749,9 @@ function EquipmentBarInner({
       if (moreOpen && moreMenuRef.current && !moreMenuRef.current.contains(e.target) && moreBtnRef.current && !moreBtnRef.current.contains(e.target)) {
         setMoreOpen(false);
       }
+      if (attachMenuOpen && attachMenuRef.current && !attachMenuRef.current.contains(e.target) && attachAnchorBtnRef.current && !attachAnchorBtnRef.current.contains(e.target)) {
+        setAttachMenuOpen(false);
+      }
     };
     const onKey = (e) => {
       if (e.key === "Escape") {
@@ -6700,6 +6759,7 @@ function EquipmentBarInner({
         e.stopPropagation();
         setModeMenuOpen(false);
         setMoreOpen(false);
+        setAttachMenuOpen(false);
       }
     };
     document.addEventListener("mousedown", onDocDown);
@@ -6712,7 +6772,7 @@ function EquipmentBarInner({
       window.removeEventListener("resize", syncFloatingPos);
       window.removeEventListener("scroll", syncFloatingPos, true);
     };
-  }, [modeMenuOpen, moreOpen]);
+  }, [modeMenuOpen, moreOpen, attachMenuOpen]);
   const toggleSkill = (id) => {
     const cur = getSessionEquipment(sessionKey);
     const nextSkills = cur.skills.includes(id) ? cur.skills.filter((x) => x !== id) : [...cur.skills, id];
@@ -6724,6 +6784,123 @@ function EquipmentBarInner({
     const nextMcps = wasArmed ? cur.mcps.filter((x) => x !== id) : [...cur.mcps, id];
     syncEquipmentToHost(sessionKey, { ...cur, mcps: nextMcps });
   };
+  const handleFolderUploadDone = (0, import_react7.useCallback)(
+    (res) => {
+      setFolderUploadProgress(null);
+      if (!res || res.cancelled) return;
+      if (res.busy) {
+        if (toast) toast("当前已有文件夹上传任务在进行中，请稍候完成后再试", "warn");
+        return;
+      }
+      if (res.empty) {
+        if (res.ignoredCount > 0 && toast) {
+          toast("所选文件夹内仅包含系统隐藏或临时文件，未上传任何文档", "warn");
+        }
+        return;
+      }
+      if (res.citation) {
+        attachCitationToSession(res.citation, sessionKey);
+        focusComposerEditor();
+      }
+      if (toast) {
+        if (res.uploadedCount === 0 && res.createdEmptyDirs === 0 && res.failedNames?.length > 0) {
+          toast(res.firstErrorMsg || `上传文件夹失败（共 ${res.failedNames.length} 项）`, "danger");
+        } else {
+          const folderDisplay = res.topFolderName ? `「${res.topFolderName}」` : "";
+          const skipSuffix = res.ignoredCount > 0 ? `，已跳过 ${res.ignoredCount} 项隐藏文件` : "";
+          const failSuffix = res.failedNames && res.failedNames.length > 0 ? `，${res.failedNames.length} 项失败（${res.firstErrorMsg}）` : "";
+          toast(
+            `已上传文件夹${folderDisplay}（${res.uploadedCount} 个文件${res.createdEmptyDirs > 0 ? `、${res.createdEmptyDirs} 个空目录` : ""}）并关联至当前对话${skipSuffix}${failSuffix}`,
+            res.failedNames && res.failedNames.length > 0 ? "warn" : void 0
+          );
+        }
+      }
+    },
+    [sessionKey, toast]
+  );
+  (0, import_react7.useEffect)(() => {
+    if (typeof document === "undefined") return void 0;
+    const isChatDropTarget = (target) => {
+      if (!target || typeof target.closest !== "function") return false;
+      if (target.closest('[data-testid="dsh-library-page"]')) return false;
+      return Boolean(target.closest("[data-composer-card], [data-composer-seat], main"));
+    };
+    const onDragOverCapture = (ev) => {
+      if (!isChatDropTarget(ev.target)) return;
+      const types = Array.from(ev.dataTransfer && ev.dataTransfer.types || []);
+      if (types.includes("Files")) {
+        ev.preventDefault();
+      }
+    };
+    const onDropCapture = (ev) => {
+      if (!isChatDropTarget(ev.target)) return;
+      if (typeof window.__dshHasDroppedDirectory === "function" && typeof window.__dshHandleChatFolderDrop === "function" && window.__dshHasDroppedDirectory(ev.dataTransfer)) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        void window.__dshHandleChatFolderDrop(ev.dataTransfer, {
+          confirmFn: confirm,
+          onProgress: (p) => setFolderUploadProgress(p),
+          onDone: handleFolderUploadDone
+        }).catch((err) => {
+          setFolderUploadProgress(null);
+          if (toast) toast(err?.message || "拖拽上传文件夹失败", "danger");
+        });
+      }
+    };
+    document.addEventListener("dragover", onDragOverCapture, true);
+    document.addEventListener("drop", onDropCapture, true);
+    return () => {
+      document.removeEventListener("dragover", onDragOverCapture, true);
+      document.removeEventListener("drop", onDropCapture, true);
+    };
+  }, [confirm, handleFolderUploadDone, toast]);
+  const triggerNativeAttachFiles = () => {
+    setAttachMenuOpen(false);
+    const btn = attachAnchorBtnRef.current;
+    if (btn && btn.isConnected) {
+      bypassNativeAttachRef.current = true;
+      try {
+        btn.click();
+      } finally {
+        bypassNativeAttachRef.current = false;
+      }
+      return;
+    }
+    const barEl = barRef.current;
+    const cardEl = barEl && (barEl.closest("[data-composer-card]") || barEl.closest("[data-composer-seat]"));
+    const nativeInput = cardEl && cardEl.querySelector('input[type="file"]:not([webkitdirectory])');
+    if (nativeInput) nativeInput.click();
+  };
+  const openChatFolderPicker = () => {
+    setAttachMenuOpen(false);
+    setMoreOpen(false);
+    if (folderUploadProgress) {
+      if (toast) toast("当前已有文件夹上传任务在进行中，请稍候完成后再试", "warn");
+      return;
+    }
+    if (typeof window.__dshPickFolderForChat === "function") {
+      window.__dshPickFolderForChat({
+        confirmFn: confirm,
+        onProgress: (p) => setFolderUploadProgress(p),
+        onDone: handleFolderUploadDone,
+        onBusy: () => {
+          if (toast) toast("当前已有文件夹上传任务在进行中，请稍候完成后再试", "warn");
+        },
+        onError: (err) => {
+          setFolderUploadProgress(null);
+          if (toast) toast(err?.message || "上传文件夹失败", "danger");
+        }
+      });
+    } else if (toast) {
+      toast("资料库上传服务初始化中，请稍后再试", "warn");
+    }
+  };
+  const mailSkillEntry = (0, import_react7.useMemo)(
+    () => (skills || []).find((s) => s && s.id === "sgcc-intranet-mail") || null,
+    [skills]
+  );
+  const mailSkillAvailable = Boolean(mailSkillEntry && mailSkillEntry.enabled !== false);
+  const mailAvailable = mailSkillAvailable;
   const openLibraryPicker = () => {
     setMoreOpen(false);
     if (typeof window.__dshLibraryPickModal === "function") {
@@ -6750,12 +6927,12 @@ function EquipmentBarInner({
     setMoreOpen(false);
     const curSso = readSgccSsoStatus();
     setSsoStatus(curSso);
-    if (presetHasMail) {
+    if (presetHasMail && mailSkillAvailable) {
       if (!curSso.loggedIn) {
         triggerSgccSsoModal();
       } else {
         focusComposerEditor();
-        if (toast) toast("当前数字员工已自带内网邮箱且账号已认证，直接交代查信或起草邮件即可");
+        if (toast) toast("内网邮箱已默认开启且账号已认证，直接交代查信、附件归档或起草邮件即可（如需关闭可前往「工具箱 → 技能」）");
       }
       return;
     }
@@ -6811,12 +6988,6 @@ function EquipmentBarInner({
     setMorePos(computeUpwardPopoverPos(moreBtnRef.current, 264));
     setMoreOpen(true);
   };
-  const mailSkillEntry = (0, import_react7.useMemo)(
-    () => (skills || []).find((s) => s && s.id === "sgcc-intranet-mail") || null,
-    [skills]
-  );
-  const mailSkillAvailable = Boolean(mailSkillEntry && mailSkillEntry.enabled !== false);
-  const mailAvailable = mailSkillAvailable || Boolean(presetHasMail && mailSkillEntry);
   (0, import_react7.useEffect)(() => {
     if (!rosterLoaded || mailAvailable) return;
     if (!equip.skills.includes("sgcc-intranet-mail")) return;
@@ -6841,7 +7012,7 @@ function EquipmentBarInner({
     [mcps, equip.mcps]
   );
   const browserArmed = equip.mcps.includes("browser") || presetHasBrowser;
-  const mailArmed = mailSkillArmed || presetHasMail;
+  const mailArmed = mailAvailable && (mailSkillArmed || presetHasMail);
   const activeNonBrowserMcps = equip.mcps.filter((id) => id !== "browser");
   const activeNonMailSkills = equip.skills.filter((id) => id !== "sgcc-intranet-mail");
   const activeToolsCount = activeNonMailSkills.length + activeNonBrowserMcps.length;
@@ -6890,6 +7061,18 @@ function EquipmentBarInner({
         "data-density": density,
         "data-testid": "composer-equipment-bar",
         children: [
+          folderUploadProgress ? /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(
+            "span",
+            {
+              className: "q-scene-pill is-active",
+              "data-testid": "composer-folder-upload-progress",
+              title: `正在上传文件夹 ${folderUploadProgress.label || ""}`,
+              children: [
+                /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: "upload", size: 13 }),
+                /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { children: `上传中 ${folderUploadProgress.done}/${folderUploadProgress.total}…` })
+              ]
+            }
+          ) : null,
           showModelTierSwitcher ? /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(
             "button",
             {
@@ -6952,6 +7135,65 @@ function EquipmentBarInner({
         ]
       }
     ),
+    attachMenuOpen && portalHost ? (0, import_react_dom2.createPortal)(
+      /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(
+        "div",
+        {
+          ref: attachMenuRef,
+          className: "q-composer-pop q-mode-pop",
+          role: "menu",
+          "data-testid": "composer-attach-menu",
+          style: {
+            position: "fixed",
+            left: attachMenuPos.left,
+            top: attachMenuPos.top,
+            bottom: attachMenuPos.bottom,
+            maxHeight: attachMenuPos.maxHeight,
+            overflowY: "auto",
+            overscrollBehavior: "contain",
+            zIndex: 960
+          },
+          children: [
+            /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(
+              "button",
+              {
+                type: "button",
+                role: "menuitem",
+                className: "q-mode-pop__opt",
+                "data-testid": "composer-attach-files-btn",
+                onClick: triggerNativeAttachFiles,
+                children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-mode-pop__icon", children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: "file", size: 15 }) }),
+                  /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("span", { className: "q-mode-pop__body", children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-mode-pop__title", children: "上传文件" }),
+                    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-mode-pop__desc", children: "图片、Word、Excel、PDF 等" })
+                  ] })
+                ]
+              }
+            ),
+            /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(
+              "button",
+              {
+                type: "button",
+                role: "menuitem",
+                className: "q-mode-pop__opt",
+                disabled: Boolean(folderUploadProgress),
+                "data-testid": "composer-attach-folder-btn",
+                onClick: openChatFolderPicker,
+                children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-mode-pop__icon", children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: "folder", size: 15 }) }),
+                  /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("span", { className: "q-mode-pop__body", children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-mode-pop__title", children: "上传文件夹" }),
+                    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-mode-pop__desc", children: "保留多级目录并关联当前对话" })
+                  ] })
+                ]
+              }
+            )
+          ]
+        }
+      ),
+      portalHost
+    ) : null,
     showModelTierSwitcher && modeMenuOpen && portalHost ? (0, import_react_dom2.createPortal)(
       /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
         "div",
@@ -16327,24 +16569,22 @@ function parseSkillFrontmatterBrief(md) {
 }
 var BUILTIN_CAPABILITY_TITLES = Object.freeze({
   "skill-platform-help": "平台使用帮助与常见问答",
-  "skill-sgcc-writing": "国网材料写作与审读规范",
-  "skill-sgcc-word": "国网公文排版与合稿引擎",
+  "skill-sgcc-word": "国网公文写作与排版合稿",
   "skill-excel-reconcile": "Excel 双表对账与异常稽核",
   "skill-excel-diff": "Excel 双表对账与异常稽核",
-  "skill-pdf-toolkit": "PDF 表格提取与拆页技能",
-  "sgcc-intranet-mail": "国网内网邮箱纯 API 技能",
-  "skill-chart-report": "高清中文统计图 PNG 生成技能",
-  "skill-multimodal-studio": "多模态与快速决策协同编排指南",
+  "skill-pdf-toolkit": "PDF 抽表转 Excel 与拆并",
+  "sgcc-intranet-mail": "国网内网邮箱收发与附件归档",
+  "skill-chart-report": "Word/PPT 高清中文配图生成",
+  "skill-multimodal-studio": "识图 OCR、语音转写与图像生成",
   "office-docx": "Word 公文排版",
   "office-pptx": "PPT 汇报课件排版",
   "office-xlsx": "Excel 表格建模",
-  univer: "Univer 在线办公套件",
+  univer: "Office 文档在线直编与预览",
   platform: "个人资料库检索",
   browser: "网页操作",
-  "mcp-pdf": "PDF 分页精读连接器",
-  "mcp-sqlite": "SQLite 数据分析连接器",
-  "mcp-fetch": "网页正文速抓连接器",
-  "mcp-time": "精准时间与工期连接器"
+  "mcp-pdf": "PDF 长文档分页精读",
+  "mcp-sqlite": "本地数据表 SQL 统计分析",
+  "mcp-fetch": "受控网页正文速抓"
 });
 function resolveCapabilityDisplayTitle(rawId, catalogTitleMap, productName) {
   const key = String(rawId || "").trim();

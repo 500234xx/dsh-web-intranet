@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-import io
 import json
 from pathlib import Path
 import re
 import sys
 
-from docx import Document
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 import pytest
@@ -33,8 +31,6 @@ from app.help_kb import (  # noqa: E402
     HELP_IMAGE_SPECS,
     HELP_SKILL_ID,
     build_platform_help_skill_md,
-    build_platform_quickstart_docx,
-    build_platform_quickstart_markdown,
     register_help_routes,
 )
 from app.security import EgressWhitelistStore  # noqa: E402
@@ -167,22 +163,21 @@ def test_skill_platform_help_seeded_default_enabled_and_guide_preset_retired(hel
     for req_sk in (
         HELP_SKILL_ID,
         "skill-multimodal-studio",
-        "skill-sgcc-writing",
         "skill-sgcc-word",
         "skill-excel-reconcile",
         "skill-pdf-toolkit",
         "skill-chart-report",
+        "sgcc-intranet-mail",
     ):
         assert req_sk in std_emp["spec"]["skills"]
-    for req_mcp in ("platform", "mcp-pdf", "mcp-sqlite", "mcp-fetch", "mcp-time"):
+    for req_mcp in ("platform", "mcp-pdf", "mcp-sqlite", "mcp-fetch"):
         assert req_mcp in std_emp["spec"]["mcps"]
-    assert [m["item"] for m in BUILTIN_GENERAL_MCPS] == ["mcp-pdf", "mcp-sqlite", "mcp-fetch", "mcp-time"]
+    assert [m["item"] for m in BUILTIN_GENERAL_MCPS] == ["mcp-pdf", "mcp-sqlite", "mcp-fetch"]
     assert [s["item"] for s in BUILTIN_GENERAL_SKILLS] == [
         HELP_SKILL_ID,
         "skill-excel-reconcile",
         "skill-pdf-toolkit",
         "sgcc-intranet-mail",
-        "skill-sgcc-writing",
         "skill-sgcc-word",
         "skill-chart-report",
         "skill-multimodal-studio",
@@ -273,21 +268,9 @@ def test_help_static_assets_route_serves_png_and_blocks_path_traversal(help_env,
     monkeypatch.setattr(help_kb_mod, "HELP_ASSETS_DIR", HELP_ASSETS_DIR)
 
 
-def test_converged_help_corpus_and_quickstart_docx_zero_scene_or_legacy_pollution():
-    """验证 SKILL.md 与《DSH平台快速上手与常见问答》单一事实源覆盖最新收敛形态且零业务场景/旧架构词条污染。"""
+def test_converged_help_corpus_zero_scene_or_legacy_pollution():
+    """验证内置技能 skill-platform-help 单一事实源覆盖最新收敛形态且零业务场景/旧架构词条污染。"""
     skill_md = build_platform_help_skill_md()
-    qs_md = build_platform_quickstart_markdown(image_mode="docs_rel")
-    qs_docx_bytes = build_platform_quickstart_docx()
-
-    parsed_docx = Document(io.BytesIO(qs_docx_bytes))
-    assert len(parsed_docx.tables) == 3
-    assert len(parsed_docx.inline_shapes) >= 7
-
-    docx_texts: list[str] = [p.text for p in parsed_docx.paragraphs]
-    for tbl in parsed_docx.tables:
-        for row in tbl.rows:
-            for cell in row.cells:
-                docx_texts.append(cell.text)
 
     for required_kw in (
         "全量个人资料库",
@@ -302,7 +285,6 @@ def test_converged_help_corpus_and_quickstart_docx_zero_scene_or_legacy_pollutio
         "常驻保活",
     ):
         assert required_kw in skill_md, f"missing '{required_kw}' in skill_md"
-        assert required_kw in qs_md, f"missing '{required_kw}' in quickstart markdown"
     for retired_kw in (
         "dsh-office-kit",
         "MarkPilot",
@@ -315,13 +297,10 @@ def test_converged_help_corpus_and_quickstart_docx_zero_scene_or_legacy_pollutio
         "提问目录条",
     ):
         assert retired_kw not in skill_md, f"retired term '{retired_kw}' leaked into skill_md"
-        assert retired_kw not in qs_md, f"retired term '{retired_kw}' leaked into quickstart markdown"
 
     combined = "\n".join(
         [
             skill_md,
-            qs_md,
-            "\n".join(docx_texts),
             json.dumps(BUILTIN_DIGITAL_EMPLOYEES, ensure_ascii=False),
         ]
     )

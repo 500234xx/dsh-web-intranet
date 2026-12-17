@@ -17,6 +17,7 @@ usage() {
   ./dshctl.sh rollout [--recycle-all|--keep-running] [--prewarm USER1,USER2] [--skip-worker] [--skip-core]
   ./dshctl.sh doctor
   ./dshctl.sh snapshot [--output FILE] [--format md|json] [--redact-ips] [--no-alerts]
+  ./dshctl.sh preload <preload_dir> [--visibility assigned|public] [--dry-run]
   ./dshctl.sh backup-auto [backup_dir] [--keep N]
   ./dshctl.sh export <archive_path> [--db-url <url>] [--skip-volumes] [--exclude-media] [--keep <N>]
   ./dshctl.sh import <archive_path> [--db-url <url>] [--skip-volumes]
@@ -31,6 +32,7 @@ usage() {
   rollout      一键滚动发版：重编实例镜像与 market-sync -> 更新 core 控制面 -> 自动优雅回收旧镜像在线用户容器 -> doctor 巡检
   doctor       7 项预检与运行期巡检（动态端口矩阵+K8s撞口 / 磁盘水位 / 内核 Landlock / TLS 证书 / 离线字体 / 主库 / 网关）
   snapshot     一键导出脱敏部署实况快照（零明文密钥、零员工隐私，合并宿主机与 /ops 运行态）
+  preload      一键幂等装载离线预装目录（apps/*.tgz、skills/*.zip、mcps/*.json、presets/*.json、services/*.json）
   backup-auto  免媒体膨胀自动轮转逻辑备份（默认输出 ./backups，保留最新 7 份）
 
 子栈目标 (target):
@@ -1000,6 +1002,27 @@ main() {
         exec "${py_bin}" "${DEPLOY_DIR}/snapshot-tool.py" --env-file "${env_arg}" "$@"
       else
         exec "${py_bin}" "${DEPLOY_DIR}/snapshot-tool.py" "$@"
+      fi
+      ;;
+    preload)
+      if [[ $# -lt 1 || "${1}" == -* ]]; then
+        echo "[dshctl] 错误: preload 需要指定预装目录路径，例如: ./dshctl.sh preload ../preload" >&2
+        exit 2
+      fi
+      local preload_dir="$1"
+      shift
+      local py_bin
+      py_bin="$(resolve_python)"
+      local env_arg=""
+      if [[ -n "${DSH_ENV_FILE:-}" ]]; then
+        env_arg="${DSH_ENV_FILE}"
+      elif [[ -f "${DEPLOY_DIR}/.env" ]]; then
+        env_arg="${DEPLOY_DIR}/.env"
+      fi
+      if [[ -n "${env_arg}" ]]; then
+        exec "${py_bin}" "${DEPLOY_DIR}/preload-tool.py" --dir "${preload_dir}" --env-file "${env_arg}" "$@"
+      else
+        exec "${py_bin}" "${DEPLOY_DIR}/preload-tool.py" --dir "${preload_dir}" "$@"
       fi
       ;;
     backup-auto)

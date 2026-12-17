@@ -365,7 +365,9 @@ def test_hub_elastic_pause_proxy_and_spawner_unpause_before_stop(tmp_path):
     assert pause_state.extract_user_from_routespec("/services/platform/") == ""
     assert pause_state.is_pause_pool_enabled({"DSH_PAUSE_ENABLED": "1"}) is True
     assert pause_state.is_pause_pool_enabled({"DSH_PAUSE_ENABLED": "0"}) is False
+    assert pause_state.pause_hard_stop_seconds({}) == 14400
     assert pause_state.pause_hard_stop_seconds({"DSH_PAUSE_HARD_STOP_SECONDS": "0"}) == 0
+    assert pause_state.pause_hard_stop_seconds({"DSH_PAUSE_HARD_STOP_SECONDS": "3600"}) == 3600
 
     sf = str(tmp_path / "paused-lock-test.json")
     pause_state.set_paused_user("alice", {"orig_target": "http://172.18.0.5:8888"}, sf)
@@ -411,5 +413,148 @@ def test_ui_polish_mirrors_no_macos_and_base_image_runtime():
     assert 'upstream.on("data", touchCdp)' in gate_mjs and 'client.on("data", touchCdp)' in gate_mjs
     assert "if (!ok || client.destroyed)" in gate_mjs
 
-    # 5. /ops 用户状态支持 已冻结（秒醒）
+    # 5. /ops 用户状态支持 已冻结（秒醒）且实例运行配额表单暴露完整容器冻结与预热参数
     assert "已冻结（秒醒）" in ops_users_js
+    for field_name in (
+        "pause_enabled",
+        "pause_idle_minutes",
+        "pause_hard_stop_minutes",
+        "pause_min_free_mem_pct",
+        "pause_max_paused",
+        "prewarm_enabled",
+        "prewarm_max_instances",
+        "prewarm_max_per_worker",
+    ):
+        assert field_name in ops_users_js
+
+
+def test_ops_runtime_quotas_container_pause_and_prewarm_live_sync(monkeypatch, tmp_path):
+    """验证 /ops 在线调整容器冻结池与预热参数后，platform 校验持久化且 guardian 免重启热生效（关闭时自动解冻）。"""
+    import importlib
+    from sqlalchemy import text
+    from starlette.testclient import TestClient
+
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{(tmp_path / 'pf-quotas.sqlite').as_posix()}")
+    monkeypatch.setenv("DSH_IDP", "isc")
+    monkeypatch.setenv("DSH_PLATFORM_ADMINS", "admin")
+    monkeypatch.setenv("JUPYTERHUB_API_URL", "http://127.0.0.1:8081/hub/api")
+    monkeypatch.setenv("JUPYTERHUB_API_TOKEN", "test-hub-tok-quotas")
+    monkeypatch.setenv("JUPYTERHUB_SERVICE_PREFIX", "/services/platform/")
+    monkeypatch.setenv("JUPYTERHUB_OAUTH_CALLBACK_URL", "/services/platform/oauth_callback")
+    monkeypatch.setenv("DSH_PLATFORM_SECRET", "test-secret-quotas")
+    monkeypatch.setenv("DSH_PLATFORM_API_TOKEN", "svc-tok-quotas")
+    monkeypatch.setenv("DSH_PUBLIC_ORIGIN", "http://127.0.0.1:31081")
+    monkeypatch.setenv("DSH_ADMIN_USER", "admin")
+
+    import app.main as main_mod
+
+    importlib.reload(main_mod)
+    with main_mod.engine.begin() as conn:
+        conn.execute(text("CREATE TABLE IF NOT EXISTS isc_users (user_id TEXT PRIMARY KEY, login_name TEXT, real_name TEXT, user_status TEXT, bizorg_id TEXT, position_name TEXT, position_code TEXT DEFAULT '', duty TEXT DEFAULT '', employ_no TEXT DEFAULT '', base_org_id TEXT DEFAULT '', email TEXT DEFAULT '', mobile TEXT DEFAULT '', job TEXT DEFAULT '', is_deleted INTEGER DEFAULT 0, update_date TEXT DEFAULT '', raw TEXT)"))
+        conn.execute(text("CREATE TABLE IF NOT EXISTS isc_bizorgs (bizorg_id TEXT PRIMARY KEY, bizorg_name TEXT, parent_bizorg_id TEXT, bizorg_type TEXT, bizorg_code TEXT DEFAULT '', short_name TEXT DEFAULT '', bizorg_catlog TEXT DEFAULT '', sort_no TEXT DEFAULT '', base_org_code TEXT DEFAULT '', bizorg_desc TEXT DEFAULT '', is_deleted INTEGER DEFAULT 0, update_date TEXT DEFAULT '', raw TEXT)"))
+        conn.execute(text("CREATE TABLE IF NOT EXISTS isc_user_orgs (user_id TEXT, bizorg_id TEXT, is_primary INTEGER DEFAULT 0, update_date TEXT DEFAULT '', PRIMARY KEY (user_id, bizorg_id))"))
+        conn.execute(text("CREATE TABLE IF NOT EXISTS seen_users (username TEXT PRIMARY KEY, source TEXT, last_seen TEXT)"))
+    from app.foundation import IscSyncStore, RoleStore
+
+    IscSyncStore(main_mod.engine).apply("syncUser", [{"USER_ID": "u_admin", "LOGIN_NAME": "admin", "REAL_NAME": "管理员", "USER_STATUS": "1"}])
+    main_mod._seed_internal_roles()
+    RoleStore(main_mod.engine).grant("admin", "platform-admin")
+    adm_h = {"Cookie": f"dsh-platform-session={main_mod.signer.dumps({'u': 'admin'})}"}
+    with TestClient(main_mod.app) as tc:
+        # 1. 默认值包含 0-Swap 4 小时硬回收（240 分钟）与预热池配置
+        r0 = tc.get("/services/platform/api/admin/runtime-quotas", headers=adm_h)
+        assert r0.status_code == 200
+        q0 = r0.json()["quotas"]
+        assert q0["pause_enabled"] is True
+        assert q0["pause_idle_minutes"] == 30
+        assert q0["pause_hard_stop_minutes"] == 240
+        assert q0["pause_min_free_mem_pct"] == 20.0
+        assert q0["pause_max_paused"] == 0
+        assert q0["prewarm_enabled"] is True
+        assert q0["prewarm_max_instances"] == 12
+        assert q0["prewarm_max_per_worker"] == 0
+
+        # 2. 越界参数拦截返回 400 中文错误
+        assert tc.post("/services/platform/api/admin/runtime-quotas", headers=adm_h, json={"pause_idle_minutes": 0}).status_code == 400
+        assert tc.post("/services/platform/api/admin/runtime-quotas", headers=adm_h, json={"pause_hard_stop_minutes": 9999}).status_code == 400
+        assert tc.post("/services/platform/api/admin/runtime-quotas", headers=adm_h, json={"pause_min_free_mem_pct": 95}).status_code == 400
+        assert tc.post("/services/platform/api/admin/runtime-quotas", headers=adm_h, json={"prewarm_max_instances": 0}).status_code == 400
+
+        # 3. 合法更新保存后，/api/admin/runtime-quotas 与内部 /api/runtime-quotas 立即反映新策略
+        r_set = tc.post(
+            "/services/platform/api/admin/runtime-quotas",
+            headers=adm_h,
+            json={
+                "pause_enabled": False,
+                "pause_idle_minutes": 45,
+                "pause_hard_stop_minutes": 180,
+                "pause_min_free_mem_pct": 25.5,
+                "pause_max_paused": 16,
+                "prewarm_enabled": False,
+                "prewarm_max_instances": 8,
+                "prewarm_max_per_worker": 3,
+            },
+        )
+        assert r_set.status_code == 200
+        saved = r_set.json()["quotas"]
+        assert saved["pause_enabled"] is False
+        assert saved["pause_idle_minutes"] == 45
+        assert saved["pause_hard_stop_minutes"] == 180
+        assert saved["pause_min_free_mem_pct"] == 25.5
+        assert saved["pause_max_paused"] == 16
+        assert saved["prewarm_enabled"] is False
+        assert saved["prewarm_max_instances"] == 8
+        assert saved["prewarm_max_per_worker"] == 3
+
+        r_int = tc.get(
+            "/services/platform/api/runtime-quotas",
+            headers={"Authorization": "token svc-tok-quotas"},
+        )
+        assert r_int.status_code == 200
+        int_q = r_int.json()["quotas"]
+        assert int_q["pause_enabled"] is False
+        assert int_q["pause_hard_stop_minutes"] == 180
+        assert int_q["prewarm_enabled"] is False
+        assert int_q["prewarm_max_per_worker"] == 3
+
+    # 4. guardian 实时消费 /ops 新参数；当 pause_enabled 被在线关停时自动解冻当前全部冻结容器防 504
+    g = _load_guardian(monkeypatch, tmp_path)
+    monkeypatch.setattr(g, "_fetch_runtime_quotas_cached", lambda max_age_sec=15.0: dict(int_q))
+    assert g._is_pause_pool_enabled() is False
+    assert g._pause_idle_seconds() == 45 * 60
+    assert g._pause_hard_stop_seconds() == 180 * 60
+    assert g._pause_min_free_mem_pct() == 25.5
+    assert g._pause_max_paused() == 16
+    assert g._is_auto_prewarm_enabled() is False
+    assert g._resolve_prewarm_max_per_worker() == 3
+
+    # 显式传入 env_map 时仍以 env_map 为准
+    assert g._is_pause_pool_enabled({"DSH_PAUSE_ENABLED": "1"}) is True
+    assert g._pause_hard_stop_seconds({"DSH_PAUSE_HARD_STOP_SECONDS": "0"}) == 0
+
+    ctr = _FakeContainer("dsh-web-alice", paused=True)
+    chp_routes = {"/user/alice/": {"target": "http://127.0.0.1:8091", "jupyterhub": True}}
+    g._set_paused_user(
+        "alice",
+        {
+            "username": "alice",
+            "paused_at": time.time() - 60,
+            "orig_target": "http://172.18.0.22:8888",
+            "routespec": "/user/alice/",
+            "route_data": {"jupyterhub": True},
+            "node": "local",
+            "container": "dsh-web-alice",
+        },
+    )
+    monkeypatch.setattr(g, "_find_instance_container", lambda cname: ("local", ctr) if cname == "dsh-web-alice" else (None, None))
+    monkeypatch.setattr(g, "_chp_set_route", lambda rs, tgt, data=None, timeout=5.0: chp_routes.__setitem__(rs, {"target": tgt}) or True)
+    monkeypatch.setattr(g, "_wait_tcp_ready", lambda url, timeout_sec=1.5: True)
+    monkeypatch.setattr(g, "_bump_hub_activity_async", lambda u: None)
+    monkeypatch.setattr(g, "_post_platform_audit_async", lambda *a, **kw: None)
+
+    res_dis = g._pause_and_lru_once()
+    assert res_dis["disabled"] is True
+    assert res_dis["unpaused"] == ["alice"]
+    assert ctr._paused is False
+    assert "alice" not in g._load_paused_map()
+    assert chp_routes["/user/alice/"]["target"] == "http://172.18.0.22:8888"

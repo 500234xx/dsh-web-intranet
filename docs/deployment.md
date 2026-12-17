@@ -2,7 +2,8 @@
 
 本手册直接面向 **`5 × 16C/32G (x86_64) + 2 TB 云块盘` 生产跨节点五子栈集群部署**，不采用单机合跑方案。整套平台拆分为职责清晰、物理隔离的五大节点角色与五层子栈（`01-data ~ 05-worker`），并按 **「第 1 阶段：跨节点基础部署 + 重庆 ISC 统一身份上线闭环 → 第 2 阶段：配套扩展服务按需 部署清单与业务能力接入」** 分步落地。全栈统一采用 **`31081 ~ 32499` 高端口矩阵**（避开 Linux 系统临时端口段 `32768~60999` 与低位特权端口）。
 
-> **配套正式 Word 版交付件**：同目录 [DSH平台部署与跨节点运维手册.docx](DSH平台部署与跨节点运维手册.docx)（由 [build_deployment_manual.py](../tools/build_deployment_manual.py) 同源自动生成，运行该脚本可同步整理一站式 `dist/渝电小信-部署与全套手册包/` 交付文件夹）。
+> **配套正式 Word 版交付件**：同目录 [渝电小信-部署升级与跨节点运维手册.docx](渝电小信-部署升级与跨节点运维手册.docx)（由 [build_deployment_manual.py](../tools/build_deployment_manual.py) 同源自动生成，运行该脚本可同步整理一站式 `dist/渝电小信-部署与全套手册包/` 交付文件夹）。
+> **同系列分角色手册**：普通员工使用请阅 [user-manual.md](user-manual.md)；运营管理员治理请阅 [admin-manual.md](admin-manual.md)；业务场景开发与迁入请阅 [scenario-onboarding.md](scenario-onboarding.md)。
 > **安全红线**：严禁在任何版本库文件、脚本参数或文档中写入真实生产服务器 IP、云平台账号或明文口令；所有现场地址与密钥仅保存在部署机本地未入库的 `deploy/.env`（权限 `0600`）。
 
 ---
@@ -342,6 +343,23 @@ cd /path/to/dsh-web/deploy
 # 若迁移全站数据：./dshctl.sh import ./backups/dsh-backup-20261208.tar.gz
 ```
 
+#### 存量生产集群（如 `v1.1.1` → `v1.2.9+`）无损升级操作规程与存量场景兼容性
+
+1. **存量场景与用户数据 100% 平滑保留**：Alembic `0034 → 0039` 均为增量表结构与策略收敛，升级期间**完整保留**已上架的自定义技能、MCP 连接器、数字员工、业务应用（`.tgz` 托管容器与独立数据库）、人员授权及 NFS `/data/users` 全部用户资料与会话；**无需重新迁入历史场景**（仅审计/督办业务应用可按需热上传新版 `.tgz` 享受最新特性）。
+2. **推荐三步升级顺序（全程约 20～30 分钟，严禁覆盖原 `deploy/.env`）**：
+   - **第 1 步（节点 2 文档引擎）**：解压新版 `doc` 包，保留原有 `.env`（保持 `28110/28111` 等既有端口）执行 `bash install.sh`；
+   - **第 2 步（节点 1 主控）**：先跑 `./dshctl.sh export ./backups/pre-upgrade.tar.gz` 留底，再解压新版 `control` 包并以 `UPGRADE_FROM=/opt/dsh-web bash install.sh` 自动继承 `.env` / `tls/`，自动完成 Alembic 增量迁移、`univer-collab` 拉起与 `market-sync`；
+   - **第 3 步（节点 3~5 Worker）**：逐台导入新版 `worker` 包 `dsh-web-instance:0.2.2-rc.2`，随后在节点 1 执行 `./dshctl.sh rollout --skip-core --recycle-all` 优雅解冻并回收全部旧镜像容器，最后跑 `./dshctl.sh doctor` 确认 `7/7 PASS`。
+   - **可选第 4 步（一键幂等预装业务场景与内网服务）**：若携带了离线 `preload/` 目录（含 `apps/*.tgz`、`skills/*.zip`、`mcps/*.json`、`presets/*.json`、`services/*.json`），放入解压包根目录后 `install.sh` 会自动执行步骤 `[6.2]`，或随时单独运行 `UPSTREAM_API_TOKEN="<现场令牌>" ./dshctl.sh preload /path/to/preload` 一次性完成全部业务场景与内网 AI 服务接入（默认定向授权、全部在 `/ops` 可编辑卸载、严禁落盘明文密钥）。
+3. **跨节点附件持久化与内网推理提速核验**：
+   - `v1.2.9+` 起 `start.sh` 已将 `attachments` 纳入 `DSH_PERSIST_STATE_DIR` 共享 NFS 软链（与 `sessions / storages / custom-presets / skills` 同源漫游），并内置 `dsh-web-attachment-guard.mjs` 缺失图片自动 offload 自愈，彻底消除跨 Worker 重建导致的 `ATTACHMENT_NOT_FOUND`；
+   - 升级后建议同步向算力运维确认主力推理引擎（vLLM / SGLang）已开启 **`--enable-prefix-caching`** 且 `/ops → 服务与模型` 中 `contextWindow` 填写真实上限，配合底座 `prefix-affinity` 会话粘滞路由可将多轮缓存命中率提升至 `60%+`。
+
+#### 弹性容器冻结池（三态启停机制）原理与 0-Swap 调参说明
+
+- **演进对比**：旧机制（两态）空闲超时后直接 `docker stop + rm`，用户回归需经历 `8~18 秒` 冷启动；新机制（`v1.2.5+` 三态弹性冻结池）在空闲满 `DSH_PAUSE_IDLE_SECONDS`（默认 `30 分钟`，自动避让常驻保活与定时任务容器）后先切 CHP 路由至本机唤醒代理 `:8091` 再 `docker pause`（CPU 严格 `0%`、零 `504` 窗口），用户回归首包约 `~0.15 秒` 无感解冻恢复。
+- **0-Swap 集群注意事项与在线免重启调参**：`docker pause` 会保留进程匿名堆内存（约 `400~800 MB/人`），在 **0-Swap EulerOS 集群** 下须同时依赖逐节点 `DSH_PAUSE_MIN_FREE_MEM_PCT=20` 水位 LRU 淘汰与 **`DSH_PAUSE_HARD_STOP_SECONDS=14400`（默认冻结满 4 小时自动优雅停容释放内存）**。上述全部容器参数（含冻结开关、闲置冻结分钟数、超时硬回收分钟数、内存保留水位、最大冻结数以及后台预热开关与上限）均已在 **`/ops → 人员与权限 → 实例运行配额`** 全面开放 **在线热配（保存后 15 秒内免重启生效；在线关闭冻结池开关时 `guardian` 自动解冻全部已冻结实例）**，`deploy/.env` 仅作为首次部署与缺省基线值。
+
 ### 4.2 节点 1 `deploy/.env` 跨节点核心环境变量速查
 
 | 变量 | 跨节点生产推荐值 | 说明 |
@@ -361,7 +379,7 @@ cd /path/to/dsh-web/deploy
 | `DSH_INSTANCE_PYPI_URL` / `DSH_INSTANCE_NPM_REGISTRY` | `http://<NODE1_IP>:32105` / `http://<NODE1_IP>:32107` | Worker 容器跨机拉取离线依赖包 |
 | `DSH_WORKER_PORT_RANGE` / `DSH_APP_PORT_RANGE` | `32300-32499` / `32200-32299` | 员工容器（节点 3~5）与托管组件服务（节点 1）确定性高端口池 |
 | `DSH_IDLE_TIMEOUT` / `DSH_INSTANCE_SECCOMP` | `86400` / `auto` | 实例 24 小时空闲回收（保活用户免回收）；Docker `< 20.10.18` 自动适配 Landlock |
-| `DSH_PAUSE_ENABLED` / `DSH_PAUSE_IDLE_SECONDS` / `DSH_PAUSE_MIN_FREE_MEM_PCT` | `1` / `1800` / `20` | 弹性容器冻结池：闲置 30 分钟自动 `docker pause`（0% CPU，可选 `memory.reclaim`），用户回来经 `guardian` 唤醒代理 `< 1s` 透明解冻零 `504`；内存低于 `20%` 水位或达并发上限时按 LRU 自动淘汰最久冻结非保活容器 |
+| `DSH_PAUSE_ENABLED` / `DSH_PAUSE_IDLE_SECONDS` / `DSH_PAUSE_MIN_FREE_MEM_PCT` / `DSH_PAUSE_HARD_STOP_SECONDS` | `1` / `1800` / `20` / `14400` | 弹性容器冻结池：闲置 30 分钟自动 `docker pause`（0% CPU，可选 `memory.reclaim`），用户回来经 `guardian` 唤醒代理 `< 1s` 透明解冻零 `504`；内存低于 `20%` 水位按 LRU 淘汰，或冻结满 `4 小时`（`14400` 秒，设 `0` 可关闭）自动硬回收释放 0-Swap 匿名堆内存 |
 | `DSH_ALLOW_NO_LANDLOCK` | `0`（`5.10` 旧内核设 `1`） | 默认 `0` 强制要求内核 Landlock；华为云 EulerOS 2.0（`5.10`）等 `< 5.13` 算力机设 `1` 可自动告警降级为容器隔离模式（节点 3~5 跑 `install.sh` 时同步去掉 `STRICT_LANDLOCK=1`） |
 | `DSH_IDP` / `DSH_ISC_MODE` | `isc` / `oauth2`（或 `cas_direct`） | 统一身份源与认证模式：`oauth2`（正式）\| `cas_direct`（首日过渡）\| `cas_sso` |
 
@@ -387,7 +405,7 @@ cd /path/to/dsh-web/deploy
 2. **契约映射（`deploy/platform/app/open_gateway.py`）**：
    - `GET /healthz` → `200`（`ok: true`、`diarization_backend: "nemotron3"`、`vad_backend: "firered"`）；降级返回 `503`；
    - `POST /api/open/v1/speech/v1/audio/transcriptions`（及 `/speech/asr`）→ 透传短语音听写（上传上限 `256 MB`）；
-   - `POST /api/open/v1/speech/diarize`（及 `dsh-open diarize`、`skill-audio-minutes`）→ 自动补齐 `diarize=true`、`response_format=diarized_json` 返回带时间戳与发言人标签的 JSON；
+   - `POST /api/open/v1/speech/diarize`（及 `dsh-open diarize`、「会议纪要」工作台）→ 自动补齐 `diarize=true`、`response_format=diarized_json` 返回带时间戳与发言人标签的 JSON；
    - `POST /api/open/v1/speech/mcp` 的 `speech_asr` 工具同样转发 `/v1/audio/transcriptions`（`voice-desk-server` 不提供 TTS）。
 3. **离线构建与双仓解耦**：
    - 在 `../voice-desk` 执行 `voice-desk-server/offline/build-offline.ps1 -RuntimeBaseImage voice-desk-server:runtime-e89-amd64 -Force` 与 `--network none` 实机验收 `verify-offline.ps1`；

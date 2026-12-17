@@ -13,6 +13,7 @@ import json
 import logging
 import mimetypes
 import os
+from pathlib import Path
 import re
 import secrets
 import tarfile
@@ -505,6 +506,37 @@ def _normalize_stdio_mcp(raw_body: dict, prev_mcp: dict | None = None) -> dict:
     }
 
 
+def _safe_catalog_media_dir_name(item_key: str) -> str:
+    clean = re.sub(r"[^a-zA-Z0-9._-]+", "_", str(item_key or "")).strip("_")[:100] or "item"
+    # 避让预置展陈路由保留前缀 builtin/，避免管理员新建同名 item="builtin" 时发生媒体路径撞车
+    if clean.lower() == "builtin":
+        return "item-builtin"
+    return clean
+
+
+def _bundled_showcase_root() -> Path:
+    return (Path(__file__).resolve().parent.parent / "assets" / "catalog-showcase").resolve()
+
+
+def _builtin_showcase_media(item_key: str) -> tuple[str, str, list[str]]:
+    """查找随底座镜像预置的内置工具展陈媒体（视频/PDF手册/截图）；未生成时返回空，绝不伪造 404 链接。"""
+    root = _bundled_showcase_root()
+    if not root.is_dir():
+        return "", "", []
+    safe_dir = _safe_catalog_media_dir_name(item_key)
+    item_dir = (root / safe_dir).resolve()
+    if not item_dir.is_relative_to(root) or not item_dir.is_dir():
+        return "", "", []
+    prefix = f"/services/platform/api/catalog-media/builtin/{safe_dir}"
+    video_url = f"{prefix}/demo.mp4" if (item_dir / "demo.mp4").is_file() else ""
+    manual_url = f"{prefix}/manual.pdf" if (item_dir / "manual.pdf").is_file() else ""
+    shots: list[str] = []
+    for fname in ("screenshot-01.png", "screenshot-02.png"):
+        if (item_dir / fname).is_file():
+            shots.append(f"{prefix}/{fname}")
+    return video_url, manual_url, shots
+
+
 class CatalogStore:
     """统一能力目录、ISC 四级组织子树可见性、个人启用偏好、我的工坊与上架审核。"""
 
@@ -719,18 +751,24 @@ class CatalogStore:
                 if b["item"] in deleted_builtins:
                     continue
                 emp_def_on = 1 if b.get("default_enabled", True) else 0
+                b_vid, b_man, b_shots = _builtin_showcase_media(b["item"])
                 conn.execute(
                     text(
                         "INSERT INTO catalog_items"
                         " (item, category, kind, title, description, version,"
                         "  visibility_mode, org_ids, usernames, default_enabled,"
+                        "  demo_video_url, manual_url, screenshots_json,"
                         "  spec, source, created_by, created_at, updated_at)"
                         " VALUES (:item, 'preset', 'preset', :title, :desc, :ver,"
-                        "  'public', '[]', '[]', :def_en, :spec, 'builtin', 'system', :at, :at)"
+                        "  'public', '[]', '[]', :def_en, :vurl, :murl, :shots,"
+                        "  :spec, 'builtin', 'system', :at, :at)"
                         " ON CONFLICT (item) DO UPDATE SET"
                         " title = CASE WHEN catalog_items.created_by = 'system' THEN EXCLUDED.title ELSE catalog_items.title END,"
                         " description = CASE WHEN catalog_items.created_by = 'system' THEN EXCLUDED.description ELSE catalog_items.description END,"
                         " default_enabled = CASE WHEN catalog_items.created_by = 'system' THEN EXCLUDED.default_enabled ELSE catalog_items.default_enabled END,"
+                        " demo_video_url = CASE WHEN COALESCE(catalog_items.demo_video_url, '') = '' THEN EXCLUDED.demo_video_url ELSE catalog_items.demo_video_url END,"
+                        " manual_url = CASE WHEN COALESCE(catalog_items.manual_url, '') = '' THEN EXCLUDED.manual_url ELSE catalog_items.manual_url END,"
+                        " screenshots_json = CASE WHEN COALESCE(catalog_items.screenshots_json, '') IN ('', '[]') THEN EXCLUDED.screenshots_json ELSE catalog_items.screenshots_json END,"
                         " spec = CASE WHEN catalog_items.created_by = 'system' THEN EXCLUDED.spec ELSE catalog_items.spec END,"
                         " version = CASE WHEN catalog_items.created_by = 'system' THEN EXCLUDED.version ELSE catalog_items.version END"
                     ),
@@ -740,6 +778,9 @@ class CatalogStore:
                         "desc": b["description"],
                         "ver": b["version"],
                         "def_en": emp_def_on,
+                        "vurl": b_vid,
+                        "murl": b_man,
+                        "shots": json.dumps(b_shots, ensure_ascii=False),
                         "spec": json.dumps(b["spec"], ensure_ascii=False),
                         "at": now,
                     },
@@ -752,18 +793,24 @@ class CatalogStore:
                     "skill_md": sk["skill_md"],
                     **({"files": sk["files"]} if sk.get("files") else {}),
                 }
+                sk_vid, sk_man, sk_shots = _builtin_showcase_media(sk["item"])
                 conn.execute(
                     text(
                         "INSERT INTO catalog_items"
                         " (item, category, kind, title, description, version,"
                         "  visibility_mode, org_ids, usernames, default_enabled,"
+                        "  demo_video_url, manual_url, screenshots_json,"
                         "  spec, source, created_by, created_at, updated_at)"
                         " VALUES (:item, 'skill', 'skill', :title, :desc, :ver,"
-                        "  'public', '[]', '[]', :def_en, :spec, 'builtin', 'system', :at, :at)"
+                        "  'public', '[]', '[]', :def_en, :vurl, :murl, :shots,"
+                        "  :spec, 'builtin', 'system', :at, :at)"
                         " ON CONFLICT (item) DO UPDATE SET"
                         " title = CASE WHEN catalog_items.created_by = 'system' THEN EXCLUDED.title ELSE catalog_items.title END,"
                         " description = CASE WHEN catalog_items.created_by = 'system' THEN EXCLUDED.description ELSE catalog_items.description END,"
                         " default_enabled = CASE WHEN catalog_items.source = 'builtin' AND catalog_items.created_by = 'system' THEN EXCLUDED.default_enabled ELSE catalog_items.default_enabled END,"
+                        " demo_video_url = CASE WHEN COALESCE(catalog_items.demo_video_url, '') = '' THEN EXCLUDED.demo_video_url ELSE catalog_items.demo_video_url END,"
+                        " manual_url = CASE WHEN COALESCE(catalog_items.manual_url, '') = '' THEN EXCLUDED.manual_url ELSE catalog_items.manual_url END,"
+                        " screenshots_json = CASE WHEN COALESCE(catalog_items.screenshots_json, '') IN ('', '[]') THEN EXCLUDED.screenshots_json ELSE catalog_items.screenshots_json END,"
                         " spec = CASE WHEN catalog_items.created_by = 'system' THEN EXCLUDED.spec ELSE catalog_items.spec END,"
                         " version = CASE WHEN catalog_items.created_by = 'system' THEN EXCLUDED.version ELSE catalog_items.version END"
                     ),
@@ -773,6 +820,9 @@ class CatalogStore:
                         "desc": sk["description"],
                         "ver": sk["version"],
                         "def_en": 1 if sk.get("default_enabled", True) else 0,
+                        "vurl": sk_vid,
+                        "murl": sk_man,
+                        "shots": json.dumps(sk_shots, ensure_ascii=False),
                         "spec": json.dumps(sk_spec, ensure_ascii=False),
                         "at": now,
                     },
@@ -781,18 +831,24 @@ class CatalogStore:
                 if mc["item"] in deleted_builtins:
                     continue
                 mc_spec = mc.get("spec") or {"version": mc["version"], "mcp": mc["mcp"]}
+                mc_vid, mc_man, mc_shots = _builtin_showcase_media(mc["item"])
                 conn.execute(
                     text(
                         "INSERT INTO catalog_items"
                         " (item, category, kind, title, description, version,"
                         "  visibility_mode, org_ids, usernames, default_enabled,"
+                        "  demo_video_url, manual_url, screenshots_json,"
                         "  spec, source, created_by, created_at, updated_at)"
                         " VALUES (:item, 'mcp', 'mcp', :title, :desc, :ver,"
-                        "  'public', '[]', '[]', :def_en, :spec, 'builtin', 'system', :at, :at)"
+                        "  'public', '[]', '[]', :def_en, :vurl, :murl, :shots,"
+                        "  :spec, 'builtin', 'system', :at, :at)"
                         " ON CONFLICT (item) DO UPDATE SET"
                         " title = CASE WHEN catalog_items.created_by = 'system' THEN EXCLUDED.title ELSE catalog_items.title END,"
                         " description = CASE WHEN catalog_items.created_by = 'system' THEN EXCLUDED.description ELSE catalog_items.description END,"
                         " default_enabled = CASE WHEN catalog_items.source = 'builtin' AND catalog_items.created_by = 'system' THEN EXCLUDED.default_enabled ELSE catalog_items.default_enabled END,"
+                        " demo_video_url = CASE WHEN COALESCE(catalog_items.demo_video_url, '') = '' THEN EXCLUDED.demo_video_url ELSE catalog_items.demo_video_url END,"
+                        " manual_url = CASE WHEN COALESCE(catalog_items.manual_url, '') = '' THEN EXCLUDED.manual_url ELSE catalog_items.manual_url END,"
+                        " screenshots_json = CASE WHEN COALESCE(catalog_items.screenshots_json, '') IN ('', '[]') THEN EXCLUDED.screenshots_json ELSE catalog_items.screenshots_json END,"
                         " spec = CASE WHEN catalog_items.created_by = 'system' THEN EXCLUDED.spec ELSE catalog_items.spec END,"
                         " version = CASE WHEN catalog_items.created_by = 'system' THEN EXCLUDED.version ELSE catalog_items.version END"
                     ),
@@ -802,6 +858,9 @@ class CatalogStore:
                         "desc": mc["description"],
                         "ver": mc["version"],
                         "def_en": 1 if mc.get("default_enabled", False) else 0,
+                        "vurl": mc_vid,
+                        "murl": mc_man,
+                        "shots": json.dumps(mc_shots, ensure_ascii=False),
                         "spec": json.dumps(mc_spec, ensure_ascii=False),
                         "at": now,
                     },
@@ -815,19 +874,25 @@ class CatalogStore:
                     "npm_name": pl.get("npm_name") or pl["item"],
                     "registry": default_reg,
                 }
+                pl_vid, pl_man, pl_shots = _builtin_showcase_media(pl["item"])
                 conn.execute(
                     text(
                         "INSERT INTO catalog_items"
                         " (item, category, kind, title, description, version,"
                         "  visibility_mode, org_ids, usernames, default_enabled,"
+                        "  demo_video_url, manual_url, screenshots_json,"
                         "  spec, source, created_by, created_at, updated_at)"
                         " VALUES (:item, 'plugin', 'plugin', :title, :desc, :ver,"
-                        "  'public', '[]', '[]', :def_en, :spec, 'builtin', 'system', :at, :at)"
+                        "  'public', '[]', '[]', :def_en, :vurl, :murl, :shots,"
+                        "  :spec, 'builtin', 'system', :at, :at)"
                         " ON CONFLICT (item) DO UPDATE SET"
                         " category = 'plugin', kind = 'plugin',"
                         " title = CASE WHEN catalog_items.created_by = 'system' THEN EXCLUDED.title ELSE catalog_items.title END,"
                         " description = CASE WHEN catalog_items.created_by = 'system' THEN EXCLUDED.description ELSE catalog_items.description END,"
                         " default_enabled = CASE WHEN catalog_items.source = 'builtin' AND catalog_items.created_by = 'system' THEN EXCLUDED.default_enabled ELSE catalog_items.default_enabled END,"
+                        " demo_video_url = CASE WHEN COALESCE(catalog_items.demo_video_url, '') = '' THEN EXCLUDED.demo_video_url ELSE catalog_items.demo_video_url END,"
+                        " manual_url = CASE WHEN COALESCE(catalog_items.manual_url, '') = '' THEN EXCLUDED.manual_url ELSE catalog_items.manual_url END,"
+                        " screenshots_json = CASE WHEN COALESCE(catalog_items.screenshots_json, '') IN ('', '[]') THEN EXCLUDED.screenshots_json ELSE catalog_items.screenshots_json END,"
                         " spec = CASE WHEN catalog_items.created_by = 'system' THEN EXCLUDED.spec ELSE catalog_items.spec END,"
                         " version = CASE WHEN catalog_items.created_by = 'system' THEN EXCLUDED.version ELSE catalog_items.version END"
                     ),
@@ -837,6 +902,9 @@ class CatalogStore:
                         "desc": pl["description"],
                         "ver": pl["version"],
                         "def_en": 1 if pl["default_enabled"] else 0,
+                        "vurl": pl_vid,
+                        "murl": pl_man,
+                        "shots": json.dumps(pl_shots, ensure_ascii=False),
                         "spec": json.dumps(pl_spec, ensure_ascii=False),
                         "at": now,
                     },
@@ -5558,7 +5626,7 @@ def register_catalog_routes(
         if len(raw) > max_bytes:
             return _err(413, f"媒体文件体积超出上限（最大 {max_bytes // (1024 * 1024)}MB）")
 
-        safe_dir_name = re.sub(r"[^a-zA-Z0-9._-]+", "_", item_key).strip("_")[:100] or "item"
+        safe_dir_name = _safe_catalog_media_dir_name(item_key)
         digest = hashlib.sha256(raw).hexdigest()[:12]
         out_fname = f"{kind}-{digest}{ext}"
         media_root = _resolve_media_root()
@@ -5616,12 +5684,27 @@ def register_catalog_routes(
             or "workshop-bundles" in segs
         ):
             return _err(400, "非法的媒体路径")
-        media_root = _resolve_media_root()
-        target = (media_root / clean_rel).resolve()
         allowed_media_exts = {ext for exts, _ in _MEDIA_EXT_RULES.values() for ext in exts}
+        if clean_rel.startswith("builtin/"):
+            base_root = _bundled_showcase_root()
+            rel_sub = clean_rel[len("builtin/"):].lstrip("/")
+            raw_target = base_root / rel_sub
+        else:
+            base_root = _resolve_media_root()
+            rel_sub = clean_rel
+            raw_target = base_root / rel_sub
+        # 在 resolve() 前逐段核验软链，杜绝目录内软链逃逸
+        cur_walk = base_root
+        has_symlink = False
+        for seg in [p for p in rel_sub.split("/") if p]:
+            cur_walk = cur_walk / seg
+            if cur_walk.is_symlink():
+                has_symlink = True
+                break
+        target = raw_target.resolve()
         if (
-            not target.is_relative_to(media_root)
-            or target.is_symlink()
+            has_symlink
+            or not target.is_relative_to(base_root)
             or not target.is_file()
             or target.suffix.lower() not in allowed_media_exts
         ):
@@ -5658,6 +5741,7 @@ def register_catalog_routes(
         base_headers = {
             "Accept-Ranges": "bytes",
             "Cache-Control": "private, max-age=3600",
+            "X-Content-Type-Options": "nosniff",
         }
         if request.method.upper() == "HEAD" and not range_hdr:
             return Response(

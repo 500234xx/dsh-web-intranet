@@ -920,18 +920,18 @@ def test_plugins_manifest_seed_purge_and_market_index_filtering(tmp_path, monkey
         "skill-excel-reconcile",
         "skill-pdf-toolkit",
         "sgcc-intranet-mail",
-        "skill-sgcc-writing",
         "skill-sgcc-word",
         "skill-chart-report",
         "skill-multimodal-studio",
         "skill-dsh-intranet-spec",
     }
+    assert "skill-sgcc-writing" not in all_items and "skill-sgcc-writing" in retired
+    assert "mcp-time" not in all_items and "mcp-time" in retired
     assert all(s["default_enabled"] is True for s in skills if s["item"] != "skill-dsh-intranet-spec")
     assert len(all_items["skill-excel-reconcile"]["spec"]["files"]) >= 1
     assert len(all_items["sgcc-intranet-mail"]["spec"]["files"]) == 4
-    assert len(all_items["skill-sgcc-writing"]["spec"]["files"]) == 5
-    assert len(all_items["skill-sgcc-word"]["spec"]["files"]) == 6
-    assert {m["item"] for m in mcps} == {"mcp-pdf", "mcp-sqlite", "mcp-fetch", "mcp-time"}
+    assert len(all_items["skill-sgcc-word"]["spec"]["files"]) == 11
+    assert {m["item"] for m in mcps} == {"mcp-pdf", "mcp-sqlite", "mcp-fetch"}
     assert all(m["default_enabled"] is True for m in mcps)
     assert len(plugins) == len(manifest["plugins"]) == 15
 
@@ -1830,13 +1830,12 @@ def test_builtin_presets_hygiene_and_tgz_ops_hardening(v2_env, monkeypatch):
 
     # 1. 内置 1 位全能默认主助手与 1 位按需「扩展开发助手」严禁出现 /home/dsh 等底层容器路径或已退役能力引用
     assert len(BUILTIN_DIGITAL_EMPLOYEES) == 2
-    valid_mcp_ids = {"platform", "mcp-pdf", "mcp-sqlite", "mcp-fetch", "mcp-time"}
+    valid_mcp_ids = {"platform", "mcp-pdf", "mcp-sqlite", "mcp-fetch"}
     valid_skill_ids = {
         "skill-platform-help",
         "skill-excel-reconcile",
         "skill-pdf-toolkit",
         "sgcc-intranet-mail",
-        "skill-sgcc-writing",
         "skill-sgcc-word",
         "skill-chart-report",
         "skill-multimodal-studio",

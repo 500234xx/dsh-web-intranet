@@ -36,24 +36,22 @@ function parseSkillFrontmatterBrief(md) {
 
 const BUILTIN_CAPABILITY_TITLES = Object.freeze({
   'skill-platform-help': '平台使用帮助与常见问答',
-  'skill-sgcc-writing': '国网材料写作与审读规范',
-  'skill-sgcc-word': '国网公文排版与合稿引擎',
+  'skill-sgcc-word': '国网公文写作与排版合稿',
   'skill-excel-reconcile': 'Excel 双表对账与异常稽核',
   'skill-excel-diff': 'Excel 双表对账与异常稽核',
-  'skill-pdf-toolkit': 'PDF 表格提取与拆页技能',
-  'sgcc-intranet-mail': '国网内网邮箱纯 API 技能',
-  'skill-chart-report': '高清中文统计图 PNG 生成技能',
-  'skill-multimodal-studio': '多模态与快速决策协同编排指南',
+  'skill-pdf-toolkit': 'PDF 抽表转 Excel 与拆并',
+  'sgcc-intranet-mail': '国网内网邮箱收发与附件归档',
+  'skill-chart-report': 'Word/PPT 高清中文配图生成',
+  'skill-multimodal-studio': '识图 OCR、语音转写与图像生成',
   'office-docx': 'Word 公文排版',
   'office-pptx': 'PPT 汇报课件排版',
   'office-xlsx': 'Excel 表格建模',
-  univer: 'Univer 在线办公套件',
+  univer: 'Office 文档在线直编与预览',
   platform: '个人资料库检索',
   browser: '网页操作',
-  'mcp-pdf': 'PDF 分页精读连接器',
-  'mcp-sqlite': 'SQLite 数据分析连接器',
-  'mcp-fetch': '网页正文速抓连接器',
-  'mcp-time': '精准时间与工期连接器',
+  'mcp-pdf': 'PDF 长文档分页精读',
+  'mcp-sqlite': '本地数据表 SQL 统计分析',
+  'mcp-fetch': '受控网页正文速抓',
 });
 
 function resolveCapabilityDisplayTitle(rawId, catalogTitleMap, productName) {

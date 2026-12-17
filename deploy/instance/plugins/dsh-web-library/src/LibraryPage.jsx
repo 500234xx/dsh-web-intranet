@@ -37,6 +37,11 @@ import { ShareDialog } from './share/ShareDialog.jsx';
 import { SharedPanel } from './share/SharedPanel.jsx';
 import { CompanyKbPanel } from './kb/CompanyKbPanel.jsx';
 import { isArchiveFileRow } from './toolbox/DocToolboxModal.jsx';
+import {
+  extractDropUploadBatch,
+  extractPickerUploadBatch,
+  uploadFolderBatchToLibrary,
+} from './folderUpload.js';
 
 const SWR_TREE_KEY = 'library:tree';
 const SWR_QUOTA_KEY = 'library:quota';
@@ -282,7 +287,18 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
   };
 
   const uploadInputRef = useRef(null);
+  const uploadFolderInputRef = useRef(null);
+  const uploadBusyRef = useRef(false);
+  const [uploadProgress, setUploadProgress] = useState(null);
   const dragDepthRef = useRef(0);
+
+  useEffect(() => {
+    const el = uploadFolderInputRef.current;
+    if (el) {
+      el.setAttribute('webkitdirectory', '');
+      el.setAttribute('directory', '');
+    }
+  }, []);
   const treeSeqRef = useRef(0);
   const searchSeqRef = useRef(0);
   const searchTimerRef = useRef(null);
@@ -739,57 +755,92 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
     }
   };
 
-  const handleUploadFiles = useCallback(
-    async (fileList) => {
-      const arr = Array.from(fileList || []);
-      if (!arr.length) return;
-      let lastFile = null;
-      let uploadedCount = 0;
-      for (const f of arr) {
-        try {
-          if (f.size > 200 * 1024 * 1024) {
-            throw new Error(`文件《${f.name}》超过 200 MB 上限`);
-          }
-          const qs = new URLSearchParams({
-            parentPath: selectedFolder || '',
-            filename: f.name,
-          });
-          const res = await libraryFetch(`upload?${qs.toString()}`, {
-            method: 'POST',
-            headers: { 'content-type': f.type || 'application/octet-stream' },
-            body: f,
-          });
-          if (res && res.file) {
-            lastFile = res.file;
-            uploadedCount += 1;
-          }
-        } catch (err) {
-          if (toast) toast(err.message || `上传 ${f.name} 失败`, 'danger');
-        }
+  const handleUploadBatch = useCallback(
+    async (batch) => {
+      if (uploadBusyRef.current) {
+        if (toast) toast('当前已有上传任务在进行中，请稍候完成后再试', 'warn');
+        return;
       }
+      uploadBusyRef.current = true;
+      let res = null;
+      try {
+        res = await uploadFolderBatchToLibrary(batch, {
+          baseFolder: selectedFolder || '',
+          libraryFetchFn: libraryFetch,
+          confirmFn: confirm,
+          formatBytesFn: formatBytes,
+          onProgress: (p) => setUploadProgress(p),
+        });
+      } finally {
+        uploadBusyRef.current = false;
+        setUploadProgress(null);
+      }
+
+      if (!res || res.cancelled) return;
+      if (res.empty) {
+        if (res.ignoredCount > 0 && toast) {
+          toast('所选文件夹内仅包含系统隐藏或临时文件，未上传任何文档', 'warn');
+        }
+        return;
+      }
+
       await loadTree(true, true);
-      if (lastFile && uploadedCount > 0) {
-        if (lastFile.parentPath) {
-          ensureExpandedTo(lastFile.parentPath);
-          if (!selectedFolder && viewMode !== 'trash') setSelectedFolder(lastFile.parentPath);
+
+      const {
+        uploadedCount,
+        createdEmptyDirs,
+        ignoredCount,
+        failedNames,
+        firstErrorMsg,
+        lastFile,
+        targetFolderRel,
+        topFolderName,
+        isFolderBatch,
+      } = res;
+
+      if ((uploadedCount > 0 || createdEmptyDirs > 0) && targetFolderRel) {
+        ensureExpandedTo(targetFolderRel);
+        if ((isFolderBatch || !selectedFolder) && viewMode !== 'trash') {
+          setSelectedFolder(targetFolderRel);
         }
         if (viewMode === 'trash') setViewMode('files');
-        if (toast) {
+      }
+
+      if (toast) {
+        if (uploadedCount === 0 && createdEmptyDirs === 0 && failedNames.length > 0) {
+          toast(firstErrorMsg || `上传失败（共 ${failedNames.length} 项）`, 'danger');
+        } else if (isFolderBatch) {
+          const skipSuffix = ignoredCount > 0 ? `，已跳过 ${ignoredCount} 项系统隐藏文件` : '';
+          const failSuffix = failedNames.length > 0 ? `，${failedNames.length} 项失败（${firstErrorMsg}）` : '';
+          const folderDisplay = topFolderName ? `「${topFolderName}」` : '';
+          toast(
+            `已上传文件夹${folderDisplay}（${uploadedCount} 个文件${createdEmptyDirs > 0 ? `、${createdEmptyDirs} 个空目录` : ''}，保留原目录结构${skipSuffix}${failSuffix}）`,
+            failedNames.length > 0 ? 'warn' : undefined,
+          );
+        } else if (lastFile && uploadedCount > 0) {
+          const failSuffix = failedNames.length > 0 ? `，${failedNames.length} 个失败（${firstErrorMsg}）` : '';
           toast(
             uploadedCount === 1
-              ? `已上传至「${lastFile.parentPath}」：${lastFile.title}`
-              : `已上传 ${uploadedCount} 个文件至「${lastFile.parentPath}」`,
+              ? `已上传至「${lastFile.parentPath}」：${lastFile.title}${failSuffix}`
+              : `已上传 ${uploadedCount} 个文件至「${lastFile.parentPath}」${failSuffix}`,
+            failedNames.length > 0 ? 'warn' : undefined,
           );
         }
       }
     },
-    [selectedFolder, viewMode, loadTree, ensureExpandedTo, toast],
+    [selectedFolder, viewMode, loadTree, ensureExpandedTo, confirm, toast],
   );
 
   const handleUploadInput = async (e) => {
-    const files = Array.from((e.target && e.target.files) || []);
+    const batch = extractPickerUploadBatch(e.target && e.target.files);
     e.target.value = '';
-    await handleUploadFiles(files);
+    await handleUploadBatch(batch);
+  };
+
+  const handleUploadFolderInput = async (e) => {
+    const batch = extractPickerUploadBatch(e.target && e.target.files);
+    e.target.value = '';
+    await handleUploadBatch(batch);
   };
 
   const handleTidyNow = async () => {
@@ -1087,13 +1138,16 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
     e.preventDefault();
     dragDepthRef.current = 0;
     setDraggingOver(false);
-    const files = e.dataTransfer && e.dataTransfer.files;
-    if (files && files.length > 0) {
-      await handleUploadFiles(files);
+    try {
+      const batch = await extractDropUploadBatch(e.dataTransfer);
+      if ((batch.entries && batch.entries.length > 0) || (batch.emptyDirs && batch.emptyDirs.length > 0) || batch.ignoredCount > 0) {
+        await handleUploadBatch(batch);
+      }
+    } catch (err) {
+      if (toast) toast(err?.message || '读取拖拽文件或文件夹失败', 'danger');
     }
   };
 
-  const effectiveUploadFolderLabel = selectedFolder || '个人上传与笔记';
   const currentFolderItem = useMemo(() => {
     if (!selectedFolder) return null;
     const found = findFolderNode(treeRoot, selectedFolder);
@@ -1143,6 +1197,13 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
         style={{ display: 'none' }}
         onChange={handleUploadInput}
       />
+      <input
+        ref={uploadFolderInputRef}
+        type="file"
+        multiple
+        style={{ display: 'none' }}
+        onChange={handleUploadFolderInput}
+      />
 
       <section
         className="q-lib-main"
@@ -1154,7 +1215,11 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
         {draggingOver ? (
           <div className="q-lib-drop-overlay" data-testid="library-drop-overlay">
             <Icon name="upload" size={18} />
-            <span>{`松开鼠标即可上传文件至「${effectiveUploadFolderLabel}」`}</span>
+            <span>
+              {selectedFolder
+                ? `松开鼠标即可上传文件或文件夹至「${selectedFolder}」`
+                : '松开鼠标即可上传文件（存入个人上传与笔记）或整套文件夹至资料库'}
+            </span>
           </div>
         ) : null}
 
@@ -1316,15 +1381,47 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
                 文档批处理
               </Button>
 
-              <Button
-                size="sm"
-                variant="primary"
-                icon="upload"
-                data-testid="lib-upload-btn"
-                onClick={() => uploadInputRef.current && uploadInputRef.current.click()}
-              >
-                上传文件
-              </Button>
+              {uploadProgress ? (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  icon="upload"
+                  busy
+                  disabled
+                  data-testid="lib-upload-btn"
+                >
+                  {`上传中 ${uploadProgress.done}/${uploadProgress.total}…`}
+                </Button>
+              ) : (
+                <DropdownMenu
+                  label="上传文件或文件夹"
+                  testId="lib-upload-menu"
+                  trigger={
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      icon="upload"
+                      data-testid="lib-upload-btn"
+                    >
+                      上传 ▾
+                    </Button>
+                  }
+                  items={[
+                    {
+                      key: 'upload-files',
+                      icon: 'file',
+                      label: '上传文件',
+                      onClick: () => uploadInputRef.current && uploadInputRef.current.click(),
+                    },
+                    {
+                      key: 'upload-folder',
+                      icon: 'folder',
+                      label: '上传文件夹',
+                      onClick: () => uploadFolderInputRef.current && uploadFolderInputRef.current.click(),
+                    },
+                  ]}
+                />
+              )}
 
               <DropdownMenu
                 label="资料库维护操作"
@@ -1525,16 +1622,38 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
               onDeleteItem={handleDeleteItem}
               emptyAction={
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
-                  <Button
-                    variant="primary"
-                    icon="upload"
-                    onClick={() => uploadInputRef.current && uploadInputRef.current.click()}
-                  >
-                    上传本地文件
-                  </Button>
+                  {uploadProgress ? (
+                    <Button variant="primary" icon="upload" busy disabled>
+                      {`上传中 ${uploadProgress.done}/${uploadProgress.total}…`}
+                    </Button>
+                  ) : (
+                    <DropdownMenu
+                      label="上传文件或文件夹"
+                      align="left"
+                      trigger={
+                        <Button variant="primary" icon="upload">
+                          上传 ▾
+                        </Button>
+                      }
+                      items={[
+                        {
+                          key: 'empty-upload-files',
+                          icon: 'file',
+                          label: '上传文件',
+                          onClick: () => uploadInputRef.current && uploadInputRef.current.click(),
+                        },
+                        {
+                          key: 'empty-upload-folder',
+                          icon: 'folder',
+                          label: '上传文件夹',
+                          onClick: () => uploadFolderInputRef.current && uploadFolderInputRef.current.click(),
+                        },
+                      ]}
+                    />
+                  )}
                   <Button
                     variant="secondary"
-                    icon="folder"
+                    icon="plus"
                     onClick={() => openMkdirModal(selectedFolder)}
                   >
                     新建子文件夹

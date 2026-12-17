@@ -25,13 +25,12 @@ export const DEFAULT_PRESETS = [
     skills: [
       'skill-platform-help',
       'skill-multimodal-studio',
-      'skill-sgcc-writing',
       'skill-sgcc-word',
       'skill-excel-reconcile',
       'skill-pdf-toolkit',
       'skill-chart-report',
     ],
-    mcps: ['platform', 'mcp-pdf', 'mcp-sqlite', 'mcp-fetch', 'mcp-time'],
+    mcps: ['platform', 'mcp-pdf', 'mcp-sqlite', 'mcp-fetch'],
     playwright: false,
     systemAgent: true,
     source: 'system',
@@ -176,7 +175,6 @@ export function withSystemAssistant(items, presets = DEFAULT_PRESETS) {
 
 const HIDDEN_BASELINE_TOOL_IDS = new Set([
   'skill-platform-help',
-  'mcp-time',
   'office',
   'office-docx',
   'office-xlsx',
@@ -186,16 +184,15 @@ const HIDDEN_BASELINE_TOOL_IDS = new Set([
 
 const BUILTIN_TOOL_SHORT_LABELS = {
   'skill-multimodal-studio': '识图与生图',
-  'skill-sgcc-writing': '公文写作',
-  'skill-sgcc-word': '国标 Word',
+  'skill-sgcc-word': '公文写作排版',
   'skill-chart-report': '统计图表',
   'skill-excel-reconcile': 'Excel 对账',
-  'skill-pdf-toolkit': 'PDF 拆页抽表',
+  'skill-pdf-toolkit': 'PDF 抽表拆并',
   'sgcc-intranet-mail': '内网邮箱',
   'skill-dsh-intranet-spec': '内网扩展规范',
   platform: '资料库检索',
-  'mcp-fetch': '网页读取',
-  'mcp-pdf': 'PDF 读表',
+  'mcp-fetch': '网页速抓',
+  'mcp-pdf': 'PDF 分页精读',
   'mcp-sqlite': 'SQL 统计',
   browser: '网页操作',
 };

@@ -1,8 +1,8 @@
 """「渝电小信」内置真实能力矩阵（零空壳提示词、零假接口、零虚构垂直业务人设）：
 
 1. 底座仅内置统一的「通用助手」（`standard`）与按需开启的「DSH 扩展开发助手」（`preset-cordis`），不虚构或拆散垂直业务专员（真实业务场景专员如「项目审计专员」由对应独立业务包随包同源提供）
-2. 9 项内置确定性 Python 脚本包与开放网关编排的通用技能（Skill，8 项全员默认开启 + 1 项研发规范按需开启）
-3. 4 款官方开源 ModelContextProtocol 本地受控连接器（MCP，全员默认开启）
+2. 8 项内置确定性 Python 脚本包与开放网关编排的通用技能（Skill，7 项全员默认开启 + 1 项研发规范按需开启）
+3. 3 款官方开源 ModelContextProtocol 本地受控连接器（MCP，全员默认开启）
 """
 
 from __future__ import annotations
@@ -438,8 +438,8 @@ BUILTIN_GENERAL_SKILLS = [
     },
     {
         "item": "skill-pdf-toolkit",
-        "title": "PDF 表格提取与拆页技能",
-        "description": "内置 pdfplumber 与 pypdf 确定性脚本，供智能体在对话中将 PDF 跨页表格无损提取为 Excel 工作簿，以及按页码拆分、合并和文字层检测。",
+        "title": "PDF 抽表转 Excel 与拆并",
+        "description": "内置 pdfplumber 与 pypdf 确定性脚本，将 PDF 跨页数据表无损抽成 Excel 工作簿，或按页码拆分、合并与检查文字层（长篇阅读原文请配合「PDF 长文档分页精读」连接器）。",
         "version": "1.0.1",
         "default_enabled": True,
         "skill_md": (
@@ -466,8 +466,8 @@ BUILTIN_GENERAL_SKILLS = [
     },
     {
         "item": "sgcc-intranet-mail",
-        "title": "国网内网邮箱纯 API 技能",
-        "description": "纯 Python 标准库直连国网内网邮箱（亿邮 v8.23），支持 ISC 统一认证 SM2/SM3 登录、门户与 TGC 级联免密续签，完成查收件箱、读正文、搜索、下载附件归档及确认发信。",
+        "title": "国网内网邮箱收发与附件归档",
+        "description": "纯 API 直连国网内网邮箱（亿邮 v8.23），配合「内网账号与邮箱安全登录弹窗」完成查收件箱、读正文、搜索、附件自动归档至资料库及确认发信，全程零密码进对话。",
         "version": "1.0.0",
         "default_enabled": True,
         "skill_md": (
@@ -503,25 +503,10 @@ BUILTIN_GENERAL_SKILLS = [
         ],
     },
     {
-        "item": "skill-sgcc-writing",
-        "title": "国网材料写作与审读规范",
-        "description": "覆盖重电/数智信通信息、工作汇报、方案计划、会议纪要、整改说明、请示通知、调研比较、PPT/HTML 文案与逐字稿，内置 5 份分文种参考与去 AI 味对照范例。",
-        "version": "1.1.0",
-        "default_enabled": True,
-        "skill_md": _text_script_file("sgcc_writing/SKILL.md"),
-        "files": [
-            {"path": "references/information.md", "content_b64": _b64_script_file("sgcc_writing/references/information.md")},
-            {"path": "references/reports-plans.md", "content_b64": _b64_script_file("sgcc_writing/references/reports-plans.md")},
-            {"path": "references/technical-presentation.md", "content_b64": _b64_script_file("sgcc_writing/references/technical-presentation.md")},
-            {"path": "references/editing-evidence.md", "content_b64": _b64_script_file("sgcc_writing/references/editing-evidence.md")},
-            {"path": "references/examples.md", "content_b64": _b64_script_file("sgcc_writing/references/examples.md")},
-        ],
-    },
-    {
         "item": "skill-sgcc-word",
-        "title": "国网公文排版与合稿引擎",
-        "description": "平台唯一确定性公文 Word 引擎（新建 build / 套模板清洗 clean / 多材料自然序合稿 merge）：严格执行单位公文模板（方正小标宋/仿宋/黑体/楷体_GBK、上3.7/下3.5/左2.8/右2.6cm、页眉1.5/页脚2.5cm、29磅行距、四号单倍灰底表头、附件规范与宋体奇偶页码）。",
-        "version": "2.0.0",
+        "title": "国网公文写作与排版合稿",
+        "description": "平台唯一国网材料写作、审读改稿与公文 Word 排版合稿全链路技能：内置 5 份分文种反套话写作参考，并用确定性脚本按单位公文模板一站完成新建（build）、已有稿件套模板清洗（clean）与多部门材料带目录合稿（merge）。",
+        "version": "3.0.0",
         "default_enabled": True,
         "skill_md": _text_script_file("sgcc_word/SKILL.md"),
         "files": [
@@ -529,14 +514,19 @@ BUILTIN_GENERAL_SKILLS = [
             {"path": "references/format.md", "content_b64": _b64_script_file("sgcc_word/references/format.md")},
             {"path": "references/input.md", "content_b64": _b64_script_file("sgcc_word/references/input.md")},
             {"path": "references/runtime.md", "content_b64": _b64_script_file("sgcc_word/references/runtime.md")},
+            {"path": "references/writing-information.md", "content_b64": _b64_script_file("sgcc_word/references/writing-information.md")},
+            {"path": "references/writing-reports-plans.md", "content_b64": _b64_script_file("sgcc_word/references/writing-reports-plans.md")},
+            {"path": "references/writing-technical-presentation.md", "content_b64": _b64_script_file("sgcc_word/references/writing-technical-presentation.md")},
+            {"path": "references/writing-editing-evidence.md", "content_b64": _b64_script_file("sgcc_word/references/writing-editing-evidence.md")},
+            {"path": "references/writing-examples.md", "content_b64": _b64_script_file("sgcc_word/references/writing-examples.md")},
             {"path": "templates/layout.json", "content_b64": _b64_script_file("sgcc_word/templates/layout.json")},
             {"path": "templates/example.json", "content_b64": _b64_script_file("sgcc_word/templates/example.json")},
         ],
     },
     {
         "item": "skill-chart-report",
-        "title": "高清中文统计图 PNG 生成技能",
-        "description": "使用 matplotlib 自动匹配 /opt/dsh-fonts 中文字库生成 300 DPI 无乱码国网青衡配色柱状图、折线图、横向条形图与饼图 PNG，供直接嵌入 Word 与 PPT。",
+        "title": "Word/PPT 高清中文配图生成",
+        "description": "使用 matplotlib 自动匹配内网 49 款中文字库输出 300 DPI 无乱码青衡配色柱状图、折线图、条形图与饼图 PNG，专供嵌入 Word 公文与 PPT 汇报（对话内交互图表由「对话内联交互图表看板」插件承接）。",
         "version": "1.0.0",
         "default_enabled": True,
         "skill_md": _text_script_file("chart_report/SKILL.md"),
@@ -546,8 +536,8 @@ BUILTIN_GENERAL_SKILLS = [
     },
     {
         "item": "skill-multimodal-studio",
-        "title": "多模态与快速决策协同编排指南",
-        "description": "指导智能体通过 dsh-open ocr / asr / diarize / tts / image / decide 协同调用平台开放能力网关完成跨模态文档、音视频与结构化决策任务。",
+        "title": "识图 OCR、语音转写与图像生成",
+        "description": "通过平台开放能力网关统一调度扫描件与票据 OCR 识图、录音转写分人、文生图/图生图与结构化快判，让智能体一站处理图片、扫描 PDF 与音视频素材。",
         "version": "1.0.0",
         "default_enabled": True,
         "skill_md": _text_script_file("multimodal_studio/SKILL.md"),
@@ -555,8 +545,8 @@ BUILTIN_GENERAL_SKILLS = [
     },
     {
         "item": "skill-dsh-intranet-spec",
-        "title": "渝电小信内网扩展与场景研发规范",
-        "description": "面向扩展与场景研发人员的内置第二知识库：涵盖原生 DSH Bundle 打包契约、随包数字员工同源提取、JupyterHub 子路径、青衡设计令牌、服务中心开放 API 及 8 项离线与容器形态兼容性门禁。",
+        "title": "平台扩展与业务场景研发规范",
+        "description": "面向扩展与场景研发人员的内置规范库（按需开启）：涵盖原生 DSH Bundle 打包契约、随包数字员工提取、JupyterHub 子路径、青衡设计令牌、开放接口及 8 项离线兼容性门禁。",
         "version": "3.1.0",
         "default_enabled": False,
         "skill_md": _text_script_file("dsh_intranet_spec/SKILL.md"),
@@ -566,14 +556,14 @@ BUILTIN_GENERAL_SKILLS = [
 
 
 # ---------------------------------------------------------------------------
-# 3. 官方开源本地 stdio MCP 连接器（4 款通用能力全员默认开启，零假数据接口）
+# 3. 官方开源本地 stdio MCP 连接器（3 款通用刚需能力全员默认开启，零假数据接口）
 # ---------------------------------------------------------------------------
 
 BUILTIN_GENERAL_MCPS = [
     {
         "item": "mcp-pdf",
-        "title": "PDF 分页精读连接器",
-        "description": "基于官方 @modelcontextprotocol/server-pdf，对百页长篇制度、招标文件与技术规范书按页精准分块读取，不撑爆会话上下文。",
+        "title": "PDF 长文档分页精读",
+        "description": "基于官方 @modelcontextprotocol/server-pdf，对百页制度、招标文件与技术规范书按页精准分块读取原文，不撑爆会话上下文（抽表转 Excel 与拆并由「PDF 抽表转 Excel 与拆并」技能承接）。",
         "version": "2.0.4",
         "default_enabled": True,
         "mcp": {
@@ -585,8 +575,8 @@ BUILTIN_GENERAL_MCPS = [
     },
     {
         "item": "mcp-sqlite",
-        "title": "SQLite 数据分析连接器",
-        "description": "基于官方 mcp-server-sqlite，支持对个人工作空间中的本地数据库或导入台账执行标准 SQL 分组统计与多维聚合分析。",
+        "title": "本地数据表 SQL 统计分析",
+        "description": "基于官方 mcp-server-sqlite，对个人工作空间中的本地数据库或导入台账执行标准 SQL 分组统计、关联查询与多维聚合分析。",
         "version": "2025.4.25",
         "default_enabled": True,
         "mcp": {
@@ -598,27 +588,14 @@ BUILTIN_GENERAL_MCPS = [
     },
     {
         "item": "mcp-fetch",
-        "title": "网页正文速抓连接器",
-        "description": "基于官方 mcp-server-fetch（受平台出站策略管控），秒级抓取免登录公开门户网页并清洗为结构化 Markdown 正文。",
+        "title": "受控网页正文速抓",
+        "description": "基于官方 mcp-server-fetch（严格遵守平台出站白名单策略），秒级抓取免登录公开门户与内网公告正文并清洗为结构化 Markdown。",
         "version": "2026.8.18",
         "default_enabled": True,
         "mcp": {
             "transport": "stdio",
             "command": "python3",
             "args": ["-m", "mcp_server_fetch", "--ignore-robots-txt"],
-            "cwd": "/home/dsh/工作空间",
-        },
-    },
-    {
-        "item": "mcp-time",
-        "title": "精准时间与工期连接器",
-        "description": "基于官方 mcp-server-time，提供准确的北京时间、星期换算与跨月项目里程碑工期推算。",
-        "version": "2026.8.18",
-        "default_enabled": True,
-        "mcp": {
-            "transport": "stdio",
-            "command": "python3",
-            "args": ["-m", "mcp_server_time", "--local-timezone", "Asia/Shanghai"],
             "cwd": "/home/dsh/工作空间",
         },
     },
@@ -632,21 +609,21 @@ BUILTIN_GENERAL_MCPS = [
 _DEFAULT_STANDARD_SKILLS = [
     "skill-platform-help",
     "skill-multimodal-studio",
-    "skill-sgcc-writing",
     "skill-sgcc-word",
     "skill-excel-reconcile",
     "skill-pdf-toolkit",
     "skill-chart-report",
+    "sgcc-intranet-mail",
 ]
-_DEFAULT_STANDARD_MCPS = ["platform", "mcp-pdf", "mcp-sqlite", "mcp-fetch", "mcp-time"]
+_DEFAULT_STANDARD_MCPS = ["platform", "mcp-pdf", "mcp-sqlite", "mcp-fetch"]
 
 BUILTIN_DIGITAL_EMPLOYEES = [
     {
         "item": "preset-standard",
         "preset_id": "standard",
         "title": "通用助手",
-        "description": "面向日常综合办公的全能默认主助手：一站承接知识库与资料检索、公文起草与 GB/T 9704 国标排版、去 AI 味质检与多稿合册、PPT 策划美化、Excel/CSV 主键对账与 SQL 统计、PDF 抽表拆并、300 DPI 中文统计图及多模态识图生图；内网邮箱与网页操作可在对话底栏按需一键开启。",
-        "version": "3.4.0",
+        "description": "面向日常综合办公的全能默认主助手：一站承接知识库与资料检索、公文起草与 GB/T 9704 国标排版、去 AI 味质检与多稿合册、PPT 策划美化、Excel/CSV 主键对账与 SQL 统计、PDF 抽表拆并、300 DPI 中文统计图、国网内网邮箱收发归档及多模态识图生图（内网邮箱默认开启，可在工具箱按需关闭；网页操作可在底栏按需开启）。",
+        "version": "3.5.0",
         "default_enabled": True,
         "spec": {
             "presetId": "standard",
@@ -655,14 +632,15 @@ BUILTIN_DIGITAL_EMPLOYEES = [
             "avatar": "通",
             "avatarChar": "通",
             "preset": {"avatarChar": "通"},
-            "roleTitle": "综合问答、资料检索、公文排版、PPT 与数据分析",
-            "welcomePrompt": "您好，我是通用助手，已默认装配知识库检索、公文写作与 GB/T 9704 国标排版、PPT 制作、Excel 对账分析、PDF 抽表、高清统计图与多模态识图生图能力，直接交代任务即可开始。",
+            "roleTitle": "综合问答、资料检索、公文排版、PPT、邮箱与数据分析",
+            "welcomePrompt": "您好，我是通用助手，已默认装配知识库检索、公文写作与 GB/T 9704 国标排版、PPT 制作、Excel 对账分析、PDF 抽表、高清统计图、国网内网邮箱及多模态识图生图能力，直接交代任务即可开始。",
             "systemPrompt": (
                 "面向日常综合办公的全能主助手，按用户真实任务意图直接选用对应确定性工具链："
                 "查资料或制度优先走资料库与公司知识库检索；"
-                "起草通知、汇报与方案优先遵循 skill-sgcc-writing 反套话规范并统一使用 skill-sgcc-word 完成公文排版、已有 Word 套模板清洗与多材料合稿成册，定稿可配合 slop_* 执行去 AI 味质检；"
+                "起草通知、汇报与方案并执行公文排版、已有 Word 套模板清洗与多材料合稿成册统一使用 skill-sgcc-word（内置反套话写作参考与单位标准模板脚本），定稿可配合 slop_* 执行多格式成品去 AI 味质检；"
                 "制作或改稿美化演示文稿优先使用 dsh-ppt（ppt_*）工具链并搭配 skill-chart-report 中文统计图；"
                 "双表对账、异常公式排查、SQL 统计与 PDF 抽表优先运行 skill-excel-reconcile、mcp-sqlite、skill-pdf-toolkit 与 mcp-pdf（严禁口算估算）；"
+                "查询内网收件箱、下载邮件附件归档与起草发信统一调用 sgcc-intranet-mail（首次未登录引导用户点击底栏「内网邮箱」弹窗安全认证，发信/删信须人工确认）；"
                 "多模态识图生图与快判联动 skill-multimodal-studio。回答准确务实、条理清晰，默认使用规范简体中文。"
             ),
             "starterPrompts": [

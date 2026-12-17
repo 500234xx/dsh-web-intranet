@@ -370,6 +370,78 @@ export function resolveSafeWorkspacePath(
   return { fullPath: candidate, relPath, realRoot }
 }
 
+const MAX_UPLOAD_NEST_DEPTH = 12
+
+export function resolveUploadTarget(wsRoot, rawParent, rawFilename, rawRelativePath = '') {
+  const relStr = String(rawRelativePath || '').trim()
+  const parentStr = String(rawParent || '')
+    .replace(/\\/g, '/')
+    .trim()
+    .replace(/^\/+|\/+$/g, '')
+  const parentDepth = parentStr ? parentStr.split('/').filter(Boolean).length : 0
+  let dirParts = []
+  let leafCandidate = String(rawFilename || '').trim()
+
+  if (relStr) {
+    if (relStr.includes('\0') || /[\x00-\x1f\x7f]/.test(relStr)) {
+      throw new LibraryPathError('上传相对路径包含非法控制字符', 400)
+    }
+    if (/^[A-Za-z]:/.test(relStr) || relStr.startsWith('//') || relStr.startsWith('\\\\')) {
+      throw new LibraryPathError('禁止使用绝对盘符或网络路径', 403)
+    }
+    const rawSegs = relStr.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').split('/')
+    for (const rawSeg of rawSegs) {
+      const seg = rawSeg.trim()
+      if (!seg || seg === '.' || seg === '..') {
+        throw new LibraryPathError('非法相对路径段', 403)
+      }
+    }
+    if (rawSegs.length > 1) {
+      const rawDirs = rawSegs.slice(0, -1)
+      if (parentDepth + rawDirs.length > MAX_UPLOAD_NEST_DEPTH) {
+        throw new LibraryPathError(`上传文件夹层级过深（最多支持 ${MAX_UPLOAD_NEST_DEPTH} 级目录）`, 400)
+      }
+      for (const rawDir of rawDirs) {
+        const dSeg = rawDir.trim()
+        if (HIDDEN_DIR_NAMES.has(dSeg) || isTempOrHiddenEntry(dSeg)) {
+          throw new LibraryPathError('受保护的系统或隐藏目录不可上传', 400)
+        }
+        const safeDir = sanitizeSegmentName(dSeg, { allowDotExt: false })
+        if (!safeDir) {
+          throw new LibraryPathError('子目录名称不合法或属于受保护系统目录', 400)
+        }
+        dirParts.push(safeDir)
+      }
+    }
+    leafCandidate = rawSegs[rawSegs.length - 1].trim() || leafCandidate
+  }
+
+  if (!leafCandidate) {
+    throw new LibraryPathError('缺少上传文件名', 400)
+  }
+  const leafName = leafCandidate.replace(/\\/g, '/').split('/').pop() || ''
+  const safeName = sanitizeSegmentName(leafName)
+  if (!safeName) {
+    throw new LibraryPathError('文件名不合法或属于受保护系统文件', 400)
+  }
+
+  const isFolderUpload = dirParts.length > 0
+  const effectiveParent = isFolderUpload
+    ? [parentStr, ...dirParts].filter(Boolean).join('/')
+    : parentStr || PERSONAL_UPLOAD_FOLDER
+  const { fullPath: parentFull, relPath: parentRel } = resolveSafeWorkspacePath(
+    wsRoot,
+    effectiveParent,
+  )
+  return {
+    parentFull,
+    parentRel,
+    safeName,
+    isFolderUpload,
+    isRootFolderUpload: isFolderUpload && !parentStr,
+  }
+}
+
 function normalizeClientWorkspaceInput(wsRoot, rawInput) {
   const s = String(rawInput ?? '').trim()
   if (!s) return ''
@@ -2438,34 +2510,30 @@ export async function apply(ctx) {
       return jsonResp({ ok: true, relPath, name: path.basename(fullPath) })
     })
 
-    const finalizeUploadedTempFile = async (rawParent, rawFilename, tmpFilePath, byteLen) => {
+    const finalizeUploadedTempFile = async (rawParent, rawFilename, tmpFilePath, byteLen, rawRelativePath = '') => {
       const cleanupTmp = () => {
         try {
           if (tmpFilePath && fs.existsSync(tmpFilePath)) fs.unlinkSync(tmpFilePath)
         } catch {}
       }
       try {
-        if (!rawFilename) {
-          throw new LibraryPathError('缺少上传文件名', 400)
-        }
         if (byteLen > MAX_UPLOAD_BYTES) {
           throw new LibraryPathError('单个上传文件不能超过 200 MB', 413)
         }
-        const leafName = rawFilename.replace(/\\/g, '/').split('/').pop() || ''
-        const safeName = sanitizeSegmentName(leafName)
-        if (!safeName) {
-          throw new LibraryPathError('文件名不合法或属于受保护系统文件', 400)
-        }
-        await assertWorkspaceQuotaAvailable(byteLen, { wsRoot: WS_ROOT })
-        const effectiveParent = rawParent || PERSONAL_UPLOAD_FOLDER
-        const { fullPath: parentFull, relPath: parentRel } = resolveSafeWorkspacePath(
+        const { parentFull, parentRel, safeName, isRootFolderUpload } = resolveUploadTarget(
           WS_ROOT,
-          effectiveParent,
+          rawParent,
+          rawFilename,
+          rawRelativePath,
         )
+        await assertWorkspaceQuotaAvailable(byteLen, { wsRoot: WS_ROOT })
         fs.mkdirSync(parentFull, { recursive: true })
         const topUploaded = parentRel.split('/')[0]
         if (topUploaded) {
           updateDismissedTopFolders(WS_ROOT, (s) => s.delete(topUploaded))
+          if (isRootFolderUpload) {
+            updateUserCreatedTopFolders(WS_ROOT, (s) => s.add(topUploaded))
+          }
         }
         const allocated = allocateNonConflictingPath(parentFull, safeName)
         moveFileAcrossDevices(tmpFilePath, allocated.fullPath)
@@ -2558,6 +2626,7 @@ export async function apply(ctx) {
                     String(body.filename || body.title || '').trim(),
                     tmpFile,
                     buf.byteLength,
+                    String(body.relativePath || '').trim(),
                   )
                   sendNodeJson(200, out)
                   return
@@ -2565,9 +2634,26 @@ export async function apply(ctx) {
 
                 const rawParent = String(u.searchParams.get('parentPath') || '').trim()
                 const rawFilename = String(u.searchParams.get('filename') || '').trim()
+                const rawRelativePath = String(u.searchParams.get('relativePath') || '').trim()
+                // 流写磁盘前先校验目标路径合法性，非法路径与隐藏目录秒级拦截零写盘
+                resolveUploadTarget(WS_ROOT, rawParent, rawFilename, rawRelativePath)
                 let written = 0
                 let exceeded = false
                 const ws = fs.createWriteStream(tmpFile)
+                const waitDrain = () =>
+                  new Promise((resolve, reject) => {
+                    const cleanup = () => {
+                      ws.off('drain', onDrain)
+                      ws.off('error', onErr)
+                      ws.off('close', onClose)
+                    }
+                    const onDrain = () => { cleanup(); resolve() }
+                    const onErr = (e) => { cleanup(); reject(e) }
+                    const onClose = () => { cleanup(); resolve() }
+                    ws.once('drain', onDrain)
+                    ws.once('error', onErr)
+                    ws.once('close', onClose)
+                  })
                 try {
                   for await (const chunk of req) {
                     written += chunk.length
@@ -2576,18 +2662,20 @@ export async function apply(ctx) {
                       break
                     }
                     if (!ws.write(chunk)) {
-                      await new Promise((r) => ws.once('drain', r))
+                      await waitDrain()
                     }
                   }
                 } finally {
-                  await new Promise((r) => ws.end(r))
+                  if (!ws.destroyed) {
+                    await new Promise((r) => ws.end(r))
+                  }
                 }
                 if (exceeded) {
                   try { fs.unlinkSync(tmpFile) } catch {}
                   sendNodeJson(413, { ok: false, error: '单个上传文件不能超过 200 MB' })
                   return
                 }
-                const out = await finalizeUploadedTempFile(rawParent, rawFilename, tmpFile, written)
+                const out = await finalizeUploadedTempFile(rawParent, rawFilename, tmpFile, written, rawRelativePath)
                 sendNodeJson(200, out)
               } catch (err) {
                 if (tmpFile) {
@@ -2627,37 +2715,68 @@ export async function apply(ctx) {
               String(body.filename || body.title || '').trim(),
               tmpFile,
               buf.byteLength,
+              String(body.relativePath || '').trim(),
             ),
           )
         }
 
         const rawParent = String(u.searchParams.get('parentPath') || '').trim()
         const rawFilename = String(u.searchParams.get('filename') || '').trim()
-        if (req.body && typeof req.body[Symbol.asyncIterator] === 'function') {
-          let written = 0
-          const ws = fs.createWriteStream(tmpFile)
-          try {
-            for await (const chunk of req.body) {
-              const bufChunk = Buffer.from(chunk)
-              written += bufChunk.byteLength
-              if (written > MAX_UPLOAD_BYTES) {
-                ws.destroy()
-                try { fs.unlinkSync(tmpFile) } catch {}
-                return jsonResp({ ok: false, error: '单个上传文件不能超过 200 MB' }, 413)
+        const rawRelativePath = String(u.searchParams.get('relativePath') || '').trim()
+        try {
+          resolveUploadTarget(WS_ROOT, rawParent, rawFilename, rawRelativePath)
+          if (req.body && typeof req.body[Symbol.asyncIterator] === 'function') {
+            let written = 0
+            let exceeded = false
+            const ws = fs.createWriteStream(tmpFile)
+            const waitDrain = () =>
+              new Promise((resolve, reject) => {
+                const cleanup = () => {
+                  ws.off('drain', onDrain)
+                  ws.off('error', onErr)
+                  ws.off('close', onClose)
+                }
+                const onDrain = () => { cleanup(); resolve() }
+                const onErr = (e) => { cleanup(); reject(e) }
+                const onClose = () => { cleanup(); resolve() }
+                ws.once('drain', onDrain)
+                ws.once('error', onErr)
+                ws.once('close', onClose)
+              })
+            try {
+              for await (const chunk of req.body) {
+                const bufChunk = Buffer.from(chunk)
+                written += bufChunk.byteLength
+                if (written > MAX_UPLOAD_BYTES) {
+                  exceeded = true
+                  break
+                }
+                if (!ws.write(bufChunk)) {
+                  await waitDrain()
+                }
               }
-              if (!ws.write(bufChunk)) {
-                await new Promise((r) => ws.once('drain', r))
+            } finally {
+              if (!ws.destroyed) {
+                await new Promise((r) => ws.end(r))
               }
             }
-          } finally {
-            await new Promise((r) => ws.end(r))
+            if (exceeded) {
+              try { if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile) } catch {}
+              return jsonResp({ ok: false, error: '单个上传文件不能超过 200 MB' }, 413)
+            }
+            return jsonResp(await finalizeUploadedTempFile(rawParent, rawFilename, tmpFile, written, rawRelativePath))
           }
-          return jsonResp(await finalizeUploadedTempFile(rawParent, rawFilename, tmpFile, written))
-        }
 
-        const buf = Buffer.from(await req.arrayBuffer())
-        fs.writeFileSync(tmpFile, buf)
-        return jsonResp(await finalizeUploadedTempFile(rawParent, rawFilename, tmpFile, buf.byteLength))
+          const buf = Buffer.from(await req.arrayBuffer())
+          fs.writeFileSync(tmpFile, buf)
+          return jsonResp(await finalizeUploadedTempFile(rawParent, rawFilename, tmpFile, buf.byteLength, rawRelativePath))
+        } catch (err) {
+          try { if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile) } catch {}
+          if (err instanceof LibraryPathError) {
+            return jsonResp({ ok: false, error: err.message }, err.status || 400)
+          }
+          return jsonResp({ ok: false, error: String(err?.message || '上传文件失败') }, 500)
+        }
       })
     }
 

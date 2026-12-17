@@ -75,11 +75,11 @@ export function sanitizeEmployeeFolderName(rawName) {
 export const DEFAULT_STANDARD_SKILLS = [
   'skill-platform-help',
   'skill-multimodal-studio',
-  'skill-sgcc-writing',
   'skill-sgcc-word',
   'skill-excel-reconcile',
   'skill-pdf-toolkit',
   'skill-chart-report',
+  'sgcc-intranet-mail',
 ]
 
 export const DEFAULT_STANDARD_MCPS = [
@@ -87,7 +87,6 @@ export const DEFAULT_STANDARD_MCPS = [
   'mcp-pdf',
   'mcp-sqlite',
   'mcp-fetch',
-  'mcp-time',
 ]
 
 export const DEFAULT_STANDARD_STARTERS = [
@@ -131,13 +130,13 @@ function buildStandardMeta(overrides = {}) {
       .trim()
       .slice(0, 1) || '通'
   const roleTitle =
-    String(overrides?.roleTitle || '').trim() || '综合问答、资料检索、公文排版、PPT 与数据分析'
+    String(overrides?.roleTitle || '').trim() || '综合问答、资料检索、公文排版、PPT、邮箱与数据分析'
   const description =
     String(overrides?.description || '').trim() ||
-    '面向日常综合办公的全能默认主助手：一站承接知识库与资料检索、公文起草与 GB/T 9704 国标排版、去 AI 味质检与多稿合册、PPT 策划美化、Excel/CSV 主键对账与 SQL 统计、PDF 抽表拆并、300 DPI 中文统计图及多模态识图生图。'
+    '面向日常综合办公的全能默认主助手：一站承接知识库与资料检索、公文起草与 GB/T 9704 国标排版、去 AI 味质检与多稿合册、PPT 策划美化、Excel/CSV 主键对账与 SQL 统计、PDF 抽表拆并、300 DPI 中文统计图、国网内网邮箱收发归档及多模态识图生图。'
   const welcomePrompt =
     String(overrides?.welcomePrompt || overrides?.description || '').trim() ||
-    '您好，我是通用助手，已默认装配知识库检索、公文写作与 GB/T 9704 国标排版、PPT 制作、Excel 对账分析、PDF 抽表、高清统计图与多模态识图生图能力，直接交代任务即可开始。'
+    '您好，我是通用助手，已默认装配知识库检索、公文写作与 GB/T 9704 国标排版、PPT 制作、Excel 对账分析、PDF 抽表、高清统计图、国网内网邮箱及多模态识图生图能力，直接交代任务即可开始。'
   const customPrompt =
     typeof overrides?.systemPrompt === 'string' && overrides.systemPrompt.trim()
       ? overrides.systemPrompt.trim()
@@ -146,7 +145,7 @@ function buildStandardMeta(overrides = {}) {
         : ''
   const systemPrompt =
     customPrompt ||
-    '面向日常综合办公的全能主助手，按用户真实任务意图直接选用对应确定性工具链：查资料或制度优先走资料库与公司知识库检索；起草通知、汇报与方案优先遵循 skill-sgcc-writing 反套话规范，统一使用 skill-sgcc-word 完成公文排版、已有 Word 套模板清洗与多材料合稿成册，定稿可配合 slop_* 执行去 AI 味质检；制作或改稿美化演示文稿优先使用 dsh-ppt（ppt_*）工具链并搭配 skill-chart-report 中文统计图；双表对账、异常公式排查、SQL 统计与 PDF 抽表优先运行 skill-excel-reconcile、mcp-sqlite、skill-pdf-toolkit 与 mcp-pdf（严禁口算估算）；多模态识图生图与快判联动 skill-multimodal-studio。回答准确务实、条理清晰，默认使用规范简体中文。'
+    '面向日常综合办公的全能主助手，按用户真实任务意图直接选用对应确定性工具链：查资料或制度优先走资料库与公司知识库检索；起草通知、汇报与方案并执行公文排版、已有 Word 套模板清洗与多材料合稿成册统一使用 skill-sgcc-word（内置反套话写作参考与单位标准模板脚本），定稿可配合 slop_* 执行多格式成品去 AI 味质检；制作或改稿美化演示文稿优先使用 dsh-ppt（ppt_*）工具链并搭配 skill-chart-report 中文统计图；双表对账、异常公式排查、SQL 统计与 PDF 抽表优先运行 skill-excel-reconcile、mcp-sqlite、skill-pdf-toolkit 与 mcp-pdf（严禁口算估算）；查询内网收件箱、下载邮件附件归档与起草发信统一调用 sgcc-intranet-mail（首次未登录引导用户点击底栏「内网邮箱」弹窗安全认证，发信/删信须人工确认）；多模态识图生图与快判联动 skill-multimodal-studio。回答准确务实、条理清晰，默认使用规范简体中文。'
   const customStarters = Array.isArray(overrides?.starterPrompts)
     ? overrides.starterPrompts.map((s) => String(s || '').trim()).filter(Boolean)
     : []

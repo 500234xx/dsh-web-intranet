@@ -13,6 +13,13 @@ The platform SHALL provide each user a strictly personal hierarchical library (z
 - **WHEN** a user deletes a seeded default folder from the sidebar tree or toolbar
 - **THEN** the folder moves into `.trash/`, is recorded in `dismissed-folders.json`, and never reappears automatically on subsequent refreshes
 
+### Requirement: Direct Folder Upload Preserving Nested Structure
+The personal library and chat composer SHALL unify file and folder uploads under one single upload button (`上传` menu in the library, `+` menu in the chat composer) plus drag-and-drop (`webkitGetAsEntry()`), preserving nested subdirectories up to 12 levels deep, filtering OS hidden/junk entries (`.DS_Store`, `Thumbs.db`, `~$*`, `.git`), rejecting traversal/symlink escapes, and auto-attaching chat-uploaded folders as live folder citations.
+
+#### Scenario: User uploads a multi-level folder into the personal library or chat composer
+- **WHEN** a user clicks the single `上传` button (library) or `+` button (chat) and chooses `上传文件夹`, or drags a folder onto the library pane or chat composer
+- **THEN** files and empty leaf subdirectories upload with relative paths preserved (chat uploads store under `个人上传与笔记/<文件夹名>/` and auto-attach a folder citation chip while leaving plain-file chat drops untouched), OS junk files are skipped cleanly, and traversal or symlink paths are rejected with HTTP `400`/`403`
+
 ### Requirement: Lazy Employee Folder Creation and Retired Empty-Folder Pruning
 The platform SHALL create employee and system library directories lazily on first actual file save, upload, tidy, or user creation instead of pre-creating empty directories on startup, and SHALL automatically prune strictly 0-file empty retired/inactive system directories while strictly preserving any non-empty directory and any user-created empty folder.
 

@@ -57,7 +57,7 @@
       "foundation": true,
       "capability_domain": "office-preview-edit-suite",
       "local_tarball": "vendor-plugins/dsh-univer-office-0.6.2.tgz",
-      "title": "Univer 全功能办公文档在线编辑套件",
+      "title": "Office 文档在线直编与预览",
       "description": "内网去水印同源定制版，覆盖 Word/Excel 实时可视化预览即编辑与自动回存，以及 PPT、PDF、OFD 与旧版 .doc/.xls/.ppt 高保真逐页版式预览与一键转新版。",
       "surfaces": {
         "ui_slots": [
@@ -271,8 +271,8 @@
       "foundation": true,
       "capability_domain": "intranet-sso-mail-auth",
       "local_tarball": "vendor-plugins/dsh-sgcc-sso-auth-1.0.0.tgz",
-      "title": "内网统一认证与邮箱账号弹窗",
-      "description": "在对话输入框旁提供「内网账号」密码登录弹窗，经本人隔离容器纯 API 完成国网重庆 ISC 统一认证（SM2/SM3）与邮箱会话同步，支持记住凭据自动续登且密码不进入对话记录。",
+      "title": "内网账号与邮箱安全登录弹窗",
+      "description": "与「国网内网邮箱收发与附件归档」技能配套：在对话输入框旁提供「内网账号」独立密码弹窗，经本人隔离容器完成国网 ISC 认证（SM2/SM3）与邮箱会话同步，凭据不进入对话记录。",
       "surfaces": {
         "ui_slots": [
           "multi:conversation.input.left#dsh-sgcc-sso-auth-btn"
@@ -429,8 +429,8 @@
       "license": "MIT",
       "default_enabled": true,
       "capability_domain": "document-quality-anti-slop-audit",
-      "title": "文档去 AI 味与三维逻辑质检",
-      "description": "对 Word/PPT/Excel/PDF/Markdown 材料执行表达、执行、决策三维体检打分与空转核查，逐条引文回原文复核，辅助提升汇报与公文含金量。",
+      "title": "成品材料质检与引文核查（去 AI 味）",
+      "description": "面向已成稿的 Word / PPT / Excel / PDF / Markdown 材料执行表达、执行、决策三维体检打分、空转套话排查与引文逐条回溯原文核查，与「国网公文写作与排版合稿」技能分工互补。",
       "surfaces": {
         "ui_slots": [
           "multi:settings.section#dsh-kill-ai-slop"
@@ -489,6 +489,8 @@
     }
   ],
   "retired_builtin_ids": [
+    "skill-sgcc-writing",
+    "mcp-time",
     "gongwen-skill",
     "@deepwhale-cn/dsh-doc-merge",
     "preset-writing",

@@ -80,7 +80,7 @@ The platform SHALL preserve audit event filtering, multi-term search, red-box ke
 - **THEN** `front-proxy.cjs` rejects the request with HTTP `403`, preserves read-only trajectory viewing, and records an `admin_inspect_instance` audit event
 
 ### Requirement: Dynamic Ops Configuration for Collaboration and Multi-Token Knowledge Retrieval
-The platform SHALL provide `协同与知识检索` under `/ops → 服务与模型` persisted in `platform_config` with immediate runtime effect, letting administrators manage 1..N platform-hosted SGCC KB Bearer tokens with per-token `access_mode` (`all` public or `assigned` user/department ACL, encrypted at rest and masked in API responses), optional built-in demo regulations mode, nighttime L0/L1/L2 index window, LLM tier, concurrency, `rerank_score`, and manual scan using structured tables and `?` help popovers.
+The platform SHALL provide `知识底座与协同` under `/ops → 服务与模型` persisted in `platform_config` with immediate runtime effect, letting administrators manage 1..N platform-hosted SGCC KB Bearer tokens with per-token `access_mode` (`all` public or `assigned` user/department ACL, encrypted at rest and masked in API responses), optional built-in demo regulations mode, nighttime L0/L1/L2 index window, LLM tier, concurrency, `rerank_score`, and manual scan using structured tables and `?` help popovers.
 
 #### Scenario: Administrator configures multiple public KB tokens and tests connectivity
 - **WHEN** a `platform-admin` saves 1..N public SGCC KB tokens (or enables demo regulations mode), tests connectivity, and triggers an incremental local index scan in `/ops`

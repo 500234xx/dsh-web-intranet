@@ -81,10 +81,13 @@ def pause_reclaim_bytes(env_map: dict | None = None) -> int:
 
 def pause_hard_stop_seconds(env_map: dict | None = None) -> int:
     src = os.environ if env_map is None else env_map
+    raw = src.get("DSH_PAUSE_HARD_STOP_SECONDS")
+    if raw is None or str(raw).strip() == "":
+        return 14400
     try:
-        return max(0, int(float(src.get("DSH_PAUSE_HARD_STOP_SECONDS", "0") or 0)))
+        return max(0, int(float(raw)))
     except (TypeError, ValueError):
-        return 0
+        return 14400
 
 
 def paused_state_file(env_map: dict | None = None) -> str:

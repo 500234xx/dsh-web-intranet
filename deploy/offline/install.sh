@@ -8,6 +8,7 @@
 #   PORT=31081 PUBLIC_ORIGIN=https://<ELB_VIP>:31081 bash install.sh
 #   SKIP_LOAD=1 bash install.sh                             # 镜像已加载过，跳过 docker load 直接启动/平滑升级
 #   SKIP_BUNDLES=1 bash install.sh                          # 跳过 bundles/*.tgz 随包扩展一体包自动上架
+#   SKIP_PRELOAD=1 bash install.sh                          # 跳过 preload/ 离线能力与服务目录自动幂等装载
 #   PROJECT_NAME=dsh-web bash install.sh                    # 自定义 Compose 项目名（默认 dsh-web）
 set -euo pipefail
 umask 077
@@ -19,6 +20,8 @@ IMAGE_TAR="${IMAGE_TAR:-dsh-web-images.tar.gz}"
 IMAGES_LIST="${IMAGES_LIST:-images.txt}"
 BUNDLES_DIR="${BUNDLES_DIR:-${SCRIPT_DIR}/bundles}"
 SKIP_BUNDLES="${SKIP_BUNDLES:-0}"
+PRELOAD_DIR="${PRELOAD_DIR:-${SCRIPT_DIR}/preload}"
+SKIP_PRELOAD="${SKIP_PRELOAD:-0}"
 DEPLOY_DIR="${SCRIPT_DIR}/deploy"
 ENV_FILE="${DEPLOY_DIR}/.env"
 ENV_EXAMPLE="${DEPLOY_DIR}/.env.example"
@@ -138,7 +141,7 @@ if [ "${PACKAGE_ROLE}" = "core" ] && [ ! -f "${ENV_FILE}" ] && [ "${ALLOW_FRESH_
   die "当前为 core 控制面轻量热更包（不含数据库与离线软件源镜像），请先将节点 1 现有 deploy/.env（及 deploy/tls/ 证书）拷入 ./deploy/，或传 UPGRADE_FROM=/opt/dsh-web bash install.sh"
 fi
 chmod +x "${DEPLOY_DIR}/dshctl.sh" 2>/dev/null || true
-chmod a+r "${DEPLOY_DIR}/verdaccio/config.yaml" "${DEPLOY_DIR}/plugins-manifest.json" "${DEPLOY_DIR}/migration-tool.py" "${DEPLOY_DIR}/snapshot-tool.py" 2>/dev/null || true
+chmod a+r "${DEPLOY_DIR}/verdaccio/config.yaml" "${DEPLOY_DIR}/plugins-manifest.json" "${DEPLOY_DIR}/migration-tool.py" "${DEPLOY_DIR}/snapshot-tool.py" "${DEPLOY_DIR}/preload-tool.py" 2>/dev/null || true
 
 ARCH="$(uname -m 2>/dev/null || echo unknown)"
 case "${ARCH}" in
@@ -626,6 +629,32 @@ PY
       say "    随包扩展一体包自动上架完成：新增/更新 ${CHANGED_BUNDLES} 个，幂等跳过 ${SKIPPED_BUNDLES} 个"
     else
       say "    随包扩展一体包核验完成：全部 ${SKIPPED_BUNDLES} 个均已是最新状态（幂等跳过）"
+    fi
+  fi
+fi
+
+if [ -d "${PRELOAD_DIR}" ] && [ -s "${DEPLOY_DIR}/preload-tool.py" ]; then
+  PRELOAD_HAS_PAYLOAD=0
+  for _psub in apps bundles skills mcps presets services; do
+    if [ -d "${PRELOAD_DIR}/${_psub}" ]; then
+      for _pf in "${PRELOAD_DIR}/${_psub}"/*; do
+        if [ -f "${_pf}" ]; then
+          PRELOAD_HAS_PAYLOAD=1
+          break 2
+        fi
+      done
+    fi
+  done
+  if [ "${PRELOAD_HAS_PAYLOAD}" = "1" ]; then
+    if [ "${SKIP_PRELOAD}" = "1" ]; then
+      say "    检测到待预装目录 ${PRELOAD_DIR}，已按 SKIP_PRELOAD=1 跳过自动装载"
+    elif command -v python3 >/dev/null 2>&1; then
+      say "==> [6.2] 自动幂等装载离线预装目录 (${PRELOAD_DIR})"
+      if ! DSH_COMPOSE_PROJECT="${PROJECT_NAME}" python3 "${DEPLOY_DIR}/preload-tool.py" --dir "${PRELOAD_DIR}" --env-file "${ENV_FILE}" --visibility "${PRELOAD_VISIBILITY:-assigned}"; then
+        die "离线预装目录 ${PRELOAD_DIR} 自动装载存在失败项，请检查上方 JSON 报告后可重试: cd deploy && ./dshctl.sh preload ${PRELOAD_DIR}"
+      fi
+    else
+      die "检测到 ${PRELOAD_DIR} 内有待预装项，但宿主机缺少 python3；请安装 python3 后重试: cd deploy && ./dshctl.sh preload ${PRELOAD_DIR}"
     fi
   fi
 fi

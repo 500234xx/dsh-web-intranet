@@ -5,7 +5,7 @@
   1. Logo 同源与旧标清退：ops_ui/brand-logo.png 与 platform/assets/brand-logo.png 均存在、字节级完全一致，且绝非已退役的 9230 字节旧 CQ 图标；
   2. 历史品牌与退役入口清零：deploy/platform/app、deploy/hub/templates、deploy/instance/plugins/*/src、deploy/pypi 零残留
      `渝电光明`、`信通千问`、`能力广场`、`应用与能力中心`、`长文大纲侧栏`；
-  3. 文档格式能力实事求是：deploy/plugins-manifest.json、deploy/platform/app/help_kb.py、docs/manual.md 零伪称 `.pptx` / `PPT` 可在 Univer 在线编辑；
+  3. 文档格式能力实事求是：deploy/plugins-manifest.json、deploy/platform/app/help_kb.py、docs/user-manual.md、docs/admin-manual.md 零伪称 `.pptx` / `PPT` 可在 Univer 在线编辑；
   4. 核心运行常数与三池保底对齐：deploy/.env.example 含 `DSH_DOC_MAX_FILE_MB=200`、users.js 空闲超时兜底为 `1440`、
      main.py `_DEFAULT_MODEL_TIERS` 完整包含 `dsh-fast` / `dsh-default` / `dsh-vl` 三档；
   5. 纯底座边界红线：deploy/platform/app 与 deploy/instance/plugins/*/src 零硬编码垂直业务场景词条
@@ -164,7 +164,8 @@ def _check_pptx_univer_claims(root: Path) -> list[str]:
     targets = (
         "deploy/plugins-manifest.json",
         "deploy/platform/app/help_kb.py",
-        "docs/manual.md",
+        "docs/user-manual.md",
+        "docs/admin-manual.md",
     )
     negation_words = ("严禁", "不支持", "不可", "并非", "而非")
     for rel in targets:

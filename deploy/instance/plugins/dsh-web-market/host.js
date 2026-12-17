@@ -2540,7 +2540,7 @@ export async function apply(ctx) {
             ? p.starterPrompts.map((s) => String(s || '').trim()).filter(Boolean)
             : undefined,
           systemPrompt: rawPrompt,
-          skills: Array.isArray(p.skills) ? filterActiveCapIds(p.skills) : undefined,
+          skills: Array.isArray(p.skills) ? filterInstalledSkillIds(p.skills) : undefined,
           mcps: Array.isArray(p.mcps) ? filterActiveCapIds(p.mcps) : undefined,
           kbSpaceIds: Array.isArray(p.kb_space_ids) ? p.kb_space_ids.map(String).filter(Boolean) : undefined,
           playwright: typeof p.playwright === 'boolean' ? p.playwright : undefined,
@@ -2920,7 +2920,7 @@ export async function apply(ctx) {
                     ? `目录下文件：${inFolder.join('、')}`
                     : '该目录当前为空'
                   activeLines.push(
-                    `[本轮限定检索的资料库文件夹]：「${folderRel}」（${folderFilesHint}）。请优先调用 \`mcp__platform__library_browse_index\`（\`path_prefix="${folderRel}"\`）与 \`mcp__platform__library_hybrid_search\`（\`path_prefix="${folderRel}"\`）并按需 \`mcp__platform__library_read_section\` 精准深读，附上 \`[出处：《文档标题》（${folderRel}）· 章节]\`，严禁暴露 \`/home/dsh\` 等底层路径。`,
+                    `[本轮限定检索的资料库文件夹]：「${folderRel}」（${folderFilesHint}）。请优先调用 \`mcp__platform__library_browse_index\`（\`path_prefix="${folderRel}"\`）与 \`mcp__platform__library_hybrid_search\`（\`path_prefix="${folderRel}"\`）并按需 \`mcp__platform__library_read_section\` 精准深读；若该文件夹刚刚上传或需直接读取原始表格/Word/PDF 执行脚本分析，可直接读取工作空间 \`/home/dsh/工作空间/${folderRel}/\` 下的对应文件；回复时统一表述为「资料库 → ${folderRel}」并附上 \`[出处：《文档标题》（${folderRel}）· 章节]\`，严禁暴露 \`/home/dsh\` 等底层路径。`,
                   )
                 }
 

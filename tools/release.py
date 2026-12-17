@@ -33,10 +33,10 @@ PYPROJECT_VER_RE = re.compile(r'^(version\s*=\s*")([^"]+)(")', re.MULTILINE)
 FOUNDATION_VER_RE = re.compile(r'^(PLATFORM_VERSION\s*=\s*")([^"]+)(")', re.MULTILINE)
 
 RELEASE_DOC_DELIVERABLES: tuple[tuple[str, str, str], ...] = (
-    ("docs/DSH平台操作手册.docx", "dsh-platform-manual-v{ver}.docx", "DSH平台操作手册.docx"),
-    ("docs/DSH平台快速上手与常见问答.docx", "dsh-platform-quickstart-v{ver}.docx", "DSH平台快速上手与常见问答.docx"),
-    ("docs/DSH平台场景接入手册.docx", "dsh-scenario-onboarding-v{ver}.docx", "DSH平台场景接入手册.docx"),
-    ("docs/DSH平台部署与跨节点运维手册.docx", "dsh-deployment-manual-v{ver}.docx", "DSH平台部署与跨节点运维手册.docx"),
+    ("docs/渝电小信-普通员工办公使用手册.docx", "dsh-user-manual-v{ver}.docx", "渝电小信-普通员工办公使用手册.docx"),
+    ("docs/渝电小信-运营管理员治理手册.docx", "dsh-admin-manual-v{ver}.docx", "渝电小信-运营管理员治理手册.docx"),
+    ("docs/渝电小信-业务场景开发与迁入手册.docx", "dsh-scenario-onboarding-v{ver}.docx", "渝电小信-业务场景开发与迁入手册.docx"),
+    ("docs/渝电小信-部署升级与跨节点运维手册.docx", "dsh-deployment-manual-v{ver}.docx", "渝电小信-部署升级与跨节点运维手册.docx"),
     (
         "docs/渝电小信底座扩展开发手册与脚手架包.zip",
         "dsh-extension-starter-kit-v{ver}.zip",
@@ -252,8 +252,8 @@ def stage_release_assets(
 
     if rebuild_docs:
         for script_cmd in (
-            [py_exe, str(repo_root / "tools/build_platform_quickstart.py")],
-            [py_exe, str(repo_root / "tools/build_platform_manual.py")],
+            [py_exe, str(repo_root / "tools/build_user_manual.py")],
+            [py_exe, str(repo_root / "tools/build_admin_manual.py")],
             [py_exe, str(repo_root / "tools/build_scenario_onboarding.py")],
             [py_exe, str(repo_root / "tools/build_deployment_manual.py"), "--docx-only"],
         ):

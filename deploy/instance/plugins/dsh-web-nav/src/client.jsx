@@ -360,18 +360,42 @@ export function apply(ctx) {
   }
 
   // 默认链接在新标签页打开，性能指标设为紧凑，工作步骤展示首次或未落盘时串行持久化为最简「简洁（compact）」
-  const chatForms = ctx.configForms && ctx.configForms.get ? ctx.configForms.get('ui-chat') : null;
-  if (chatForms && chatForms.getSnapshot && chatForms.set) {
+  const applyTranscriptViewAttr = (mode) => {
+    try {
+      if (typeof document !== 'undefined' && document.documentElement) {
+        const clean = String(mode || '').trim() || 'compact';
+        if (document.documentElement.getAttribute('data-dsh-transcript-view') !== clean) {
+          document.documentElement.setAttribute('data-dsh-transcript-view', clean);
+        }
+      }
+    } catch {
+      // ignore
+    }
+  };
+  applyTranscriptViewAttr('compact');
+  let chatFormAttached = false;
+  let chatFormUnsub = null;
+  let chatFormRetryTimer = null;
+  const attachChatConfigForm = () => {
+    if (chatFormAttached) return true;
+    const chatForms = ctx.configForms && ctx.configForms.get ? ctx.configForms.get('ui-chat') : null;
+    if (!chatForms || !chatForms.getSnapshot || !chatForms.set) return false;
+    chatFormAttached = true;
     let linkSynced = false;
     let perfSynced = false;
     let transcriptSynced = false;
     let syncInFlight = false;
+    let pendingSync = false;
     const syncChatDefaults = () => {
-      if (syncInFlight) return;
+      if (syncInFlight) {
+        pendingSync = true;
+        return;
+      }
       try {
         const snap = chatForms.getSnapshot();
         const val = snap && snap.value;
         if (!val) return;
+        applyTranscriptViewAttr(val.transcriptView || 'compact');
         const queue = [];
         if (!linkSynced && val.linkOpening !== 'new-tab') {
           linkSynced = true;
@@ -416,6 +440,7 @@ export function apply(ctx) {
             for (const [field, nextVal, onDone] of queue) {
               try {
                 await chatForms.set(field, nextVal);
+                if (field === 'transcriptView') applyTranscriptViewAttr(nextVal);
                 if (typeof onDone === 'function') onDone();
               } catch {
                 if (field === 'transcriptView') transcriptSynced = false;
@@ -423,6 +448,10 @@ export function apply(ctx) {
             }
           })().finally(() => {
             syncInFlight = false;
+            if (pendingSync) {
+              pendingSync = false;
+              syncChatDefaults();
+            }
           });
         }
       } catch {
@@ -431,9 +460,30 @@ export function apply(ctx) {
     };
     syncChatDefaults();
     if (chatForms.subscribe) {
-      ctx.effect(() => chatForms.subscribe(syncChatDefaults));
+      chatFormUnsub = chatForms.subscribe(syncChatDefaults);
     }
+    return true;
+  };
+  if (!attachChatConfigForm()) {
+    let attempts = 0;
+    chatFormRetryTimer = setInterval(() => {
+      attempts += 1;
+      if (attachChatConfigForm() || attempts >= 40) {
+        clearInterval(chatFormRetryTimer);
+        chatFormRetryTimer = null;
+      }
+    }, 250);
   }
+  ctx.effect(() => () => {
+    if (chatFormRetryTimer !== null) {
+      clearInterval(chatFormRetryTimer);
+      chatFormRetryTimer = null;
+    }
+    if (typeof chatFormUnsub === 'function') {
+      chatFormUnsub();
+      chatFormUnsub = null;
+    }
+  });
 
   // 自动绑定唯一默认工作空间（绑定成功后立即释放定时器）
   if (ctx.workspaces && ctx.uiWorkspace) {

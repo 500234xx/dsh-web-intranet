@@ -49,6 +49,10 @@ deploy/tls/*.key
 deploy/tls/*.csr
 deploy/tls/*.srl
 
+# Optional local offline preload bundles (pure foundation never commits vertical scenario files)
+deploy/offline/preload/*
+!deploy/offline/preload/README.md
+
 # Local machine-only deployment ledgers & runtime notes (never commit private IPs/topologies)
 .local/
 

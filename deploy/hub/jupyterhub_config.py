@@ -368,12 +368,19 @@ _PAUSED_STATE_FILE = _pause_state.paused_state_file()
 _GUARDIAN_WAKE_TARGET = _pause_state.wake_target_url()
 
 
-def _is_pause_pool_enabled(env_map: dict | None = None) -> bool:
+_HUB_QUOTAS_CACHE_LOCK = threading.Lock()
+_HUB_QUOTAS_CACHE: dict[str, Any] = {"ts": 0.0, "fail_ts": 0.0, "data": {}}
+
+
+def _is_pause_pool_enabled(env_map: dict | None = None, *, quotas: dict | None = None) -> bool:
+    if isinstance(quotas, dict) and "pause_enabled" in quotas and quotas["pause_enabled"] is not None:
+        return bool(quotas["pause_enabled"])
     return _pause_state.is_pause_pool_enabled(env_map)
 
 
-def _pause_hard_stop_seconds(env_map: dict | None = None) -> int:
-    return _pause_state.pause_hard_stop_seconds(env_map)
+def _is_pause_pool_enabled_live() -> bool:
+    quotas = _fetch_runtime_quotas_cached()
+    return _is_pause_pool_enabled(quotas=quotas)
 
 
 def _extract_user_from_routespec(routespec: str) -> str:
@@ -402,8 +409,10 @@ def _build_elastic_pause_proxy_class():
     class ElasticPauseProxy(ConfigurableHTTPProxy):
         async def get_all_routes(self):
             routes = await super().get_all_routes()
-            if not _is_pause_pool_enabled() or not isinstance(routes, dict):
+            if not isinstance(routes, dict):
                 return routes
+            # 只要冻结状态清单中仍有该用户，就必须持续保护唤醒路由直至 guardian 完成解冻并清理状态项，
+            # 避免 /ops 关闭冻结池后 Hub 先改回直连路由而容器仍处于 paused 态造成 504 窗口。
             paused = _read_paused_users_map()
             if not paused:
                 return routes
@@ -442,12 +451,11 @@ def _build_elastic_pause_proxy_class():
             return adjusted
 
         async def add_route(self, routespec, target, data):
-            if _is_pause_pool_enabled():
-                uname = _extract_user_from_routespec(routespec)
-                if uname:
-                    paused = _read_paused_users_map()
-                    if uname in paused and str(target or "").rstrip("/") != _GUARDIAN_WAKE_TARGET:
-                        target = _GUARDIAN_WAKE_TARGET
+            uname = _extract_user_from_routespec(routespec)
+            if uname:
+                paused = _read_paused_users_map()
+                if uname in paused and str(target or "").rstrip("/") != _GUARDIAN_WAKE_TARGET:
+                    target = _GUARDIAN_WAKE_TARGET
             return await super().add_route(routespec, target, data)
 
         async def delete_route(self, routespec):
@@ -520,7 +528,7 @@ c.JupyterHub.services = [
             "DSH_PAUSE_POLL_SEC": os.environ.get("DSH_PAUSE_POLL_SEC", "30"),
             "DSH_PAUSE_INITIAL_DELAY_SEC": os.environ.get("DSH_PAUSE_INITIAL_DELAY_SEC", "20"),
             "DSH_PAUSE_MEMORY_RECLAIM": os.environ.get("DSH_PAUSE_MEMORY_RECLAIM", "1"),
-            "DSH_PAUSE_HARD_STOP_SECONDS": os.environ.get("DSH_PAUSE_HARD_STOP_SECONDS", "0"),
+            "DSH_PAUSE_HARD_STOP_SECONDS": os.environ.get("DSH_PAUSE_HARD_STOP_SECONDS", "14400"),
             "DSH_WORKER_CONNECT_IP": os.environ.get("DSH_WORKER_CONNECT_IP", ""),
             "DSH_WAKE_PROXY_MAX_BODY_MB": os.environ.get("DSH_WAKE_PROXY_MAX_BODY_MB", "32"),
             "DSH_WAKE_PROXY_HTTP_TIMEOUT_SEC": os.environ.get("DSH_WAKE_PROXY_HTTP_TIMEOUT_SEC", "120"),
@@ -1821,8 +1829,8 @@ def _install_keep_alive_cull_guard():
                 self.set_status(204)
                 self.finish()
                 return
-            if _is_pause_pool_enabled():
-                # 弹性冻结池启用时由 guardian 统一负责闲置冻结、内存水位 LRU 淘汰及可选硬回收，避免 idle-culler 冲突误杀
+            if user_name in _read_paused_users_map() or await asyncio.to_thread(_is_pause_pool_enabled_live):
+                # 弹性冻结池启用或目标容器仍处于待解冻冻结态时，由 guardian 统一管控，避免 idle-culler 冲突误杀
                 self.set_status(204)
                 self.finish()
                 return
@@ -1993,17 +2001,46 @@ def _parse_mem_bytes(spec: str):
 
 
 def _fetch_runtime_quotas() -> dict:
-    """向平台拉取最新实例运行配额（/ops 在线修改后对新拉起实例实时生效）。"""
+    """向平台拉取最新实例运行配额（/ops 在线修改后对新拉起实例实时生效；显式绕过环境代理）。"""
     try:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         req = urllib.request.Request(
             f"{PLATFORM_INTERNAL_URL}/api/runtime-quotas",
             headers={"Authorization": f"token {PLATFORM_API_TOKEN}"},
         )
-        with urllib.request.urlopen(req, timeout=3) as resp:
+        with opener.open(req, timeout=3) as resp:
             data = json.loads(resp.read())
-        return data.get("quotas") or {}
-    except Exception:
+        quotas = data.get("quotas") or {}
+        if isinstance(quotas, dict):
+            with _HUB_QUOTAS_CACHE_LOCK:
+                _HUB_QUOTAS_CACHE["ts"] = time.monotonic()
+                _HUB_QUOTAS_CACHE["fail_ts"] = 0.0
+                _HUB_QUOTAS_CACHE["data"] = dict(quotas)
+            return quotas
         return {}
+    except Exception:
+        with _HUB_QUOTAS_CACHE_LOCK:
+            _HUB_QUOTAS_CACHE["fail_ts"] = time.monotonic()
+        return {}
+
+
+def _fetch_runtime_quotas_cached(*, max_age_sec: float = 15.0, fail_backoff_sec: float = 5.0) -> dict:
+    """15s 短缓存 + 5s 失败退避版运行配额查询，供代理路由与 idle-culler 实时感知 /ops 开关变化。"""
+    now_m = time.monotonic()
+    with _HUB_QUOTAS_CACHE_LOCK:
+        ts = float(_HUB_QUOTAS_CACHE.get("ts") or 0.0)
+        fail_ts = float(_HUB_QUOTAS_CACHE.get("fail_ts") or 0.0)
+        cached = _HUB_QUOTAS_CACHE.get("data")
+        if ts > 0 and (now_m - ts) < max_age_sec and isinstance(cached, dict):
+            return dict(cached)
+        if fail_ts > 0 and (now_m - fail_ts) < fail_backoff_sec:
+            return dict(cached) if isinstance(cached, dict) else {}
+    fresh = _fetch_runtime_quotas()
+    if fresh:
+        return fresh
+    with _HUB_QUOTAS_CACHE_LOCK:
+        cached = _HUB_QUOTAS_CACHE.get("data")
+        return dict(cached) if isinstance(cached, dict) else {}
 
 
 def _running_instance_count(spawner) -> int:
@@ -2077,11 +2114,12 @@ def _request_guardian_evict_lru(
 
 async def _llm_pre_spawn_hook(spawner):
     quotas = await asyncio.to_thread(_fetch_runtime_quotas)
+    pause_on = _is_pause_pool_enabled(quotas=quotas)
     if quotas:
         max_conc = int(quotas.get("max_concurrent_instances") or 0)
         if max_conc > 0:
             cur = await asyncio.to_thread(_running_instance_count, spawner)
-            if cur >= max_conc and _is_pause_pool_enabled():
+            if cur >= max_conc and pause_on:
                 await asyncio.to_thread(
                     _request_guardian_evict_lru,
                     count=max(1, cur - max_conc + 1),
@@ -2095,7 +2133,7 @@ async def _llm_pre_spawn_hook(spawner):
                     503,
                     f"当前在线实例已达平台上限（{max_conc} 个），请稍后再试或联系管理员调整配额",
                 )
-    if _is_pause_pool_enabled():
+    if pause_on:
         await asyncio.to_thread(
             _request_guardian_evict_lru,
             count=1,

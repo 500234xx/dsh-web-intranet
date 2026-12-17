@@ -379,10 +379,10 @@ export async function renderExternal(view, toolsEl, opts = {}) {
             HTTP 服务与基础引擎 (<span id="res-count-api">0</span>)
           </button>
           <button type="button" class="q-seg__item" aria-pressed="${activeTypeFilter === 'collab_kb'}" data-res-type="collab_kb">
-            协同与知识检索
+            知识底座与协同
           </button>
         </div>
-        ${helpTip('在此登记内网大模型实例（直连全量 URL 与独立 Key）以及语音、视觉 OCR、System-One (Jev) 等 HTTP 服务，随后前往「路由与编排」或「能力目录 → MCP 连接器」使用。')}
+        ${helpTip('在此登记内网大模型实例（直连全量 URL 与独立 Key）、语音/视觉 OCR/System-One (Jev) 等 HTTP 基础引擎，以及「知识底座与协同」中的公司知识服务底座与多令牌共享托管池。')}
       </div>
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
         <div id="res-sub-pills" style="display:inline-flex;gap:6px;flex-wrap:wrap;"></div>

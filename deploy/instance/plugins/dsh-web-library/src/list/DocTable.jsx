@@ -24,7 +24,7 @@ export function DocTable({
   onRenameItem,
   onDeleteItem,
   emptyTitle = '当前目录暂无文件',
-  emptyDesc = '可点击上方「新建文件夹」「上传文件」，或直接将本地文件拖拽到此区域上传。',
+  emptyDesc = '可点击上方「新建文件夹」「上传」，或直接将本地文件或文件夹拖拽到此区域上传。',
   emptyAction,
 }) {
   const columns = [

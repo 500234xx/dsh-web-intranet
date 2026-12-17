@@ -3271,7 +3271,7 @@ function DocTable({
   onRenameItem,
   onDeleteItem,
   emptyTitle = "当前目录暂无文件",
-  emptyDesc = "可点击上方「新建文件夹」「上传文件」，或直接将本地文件拖拽到此区域上传。",
+  emptyDesc = "可点击上方「新建文件夹」「上传」，或直接将本地文件或文件夹拖拽到此区域上传。",
   emptyAction
 }) {
   const columns = [
@@ -3932,7 +3932,7 @@ function FolderTreeNav({
                   onClick: () => onSelectCompanyKb(),
                   children: [
                     /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: "book", size: 15 }),
-                    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-lib-tree-name", children: "制度与专属空间" })
+                    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-lib-tree-name", children: "知识底座与专属令牌" })
                   ]
                 }
               ),
@@ -5174,7 +5174,7 @@ function CompanyKbPanel({ onCiteSpace, onAskWithSnippet, onSpacesCountChange }) 
         ]
       }
     ),
-    !loadingSpaces && !spaces.length ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(InlineNotice, { tone: "info", title: "当前暂无可见的公司或部门知识空间", children: kbMeta.kb_base_configured ? "若您拥有部门或项目专属知识库权限，可点击右上角「管理个人专属 Token」绑定您的知识底座令牌；公共知识库由管理员在运营管理台统一配置。" : "管理员尚未在「运营管理台 → 服务与模型 → 协同与知识检索」启用公司知识服务底座或演示制度库。" }) : null,
+    !loadingSpaces && !spaces.length ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(InlineNotice, { tone: "info", title: "当前暂无可见的公司或部门知识空间", children: kbMeta.kb_base_configured ? "若您拥有部门或项目专属知识库权限，可点击右上角「管理个人专属 Token」绑定您的知识底座令牌；公共知识库由管理员在运营管理台统一配置。" : "管理员尚未在「运营管理台 → 服务与模型 → 知识底座与协同」启用公司知识服务底座或演示制度库。" }) : null,
     spaces.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 8 }, children: [
       /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }, children: [
         /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { style: { fontSize: 12.5, fontWeight: 600, color: "var(--q-text-2)" }, children: `已连接知识空间（共 ${spaces.length} 个，日常对话提问将自动跨全部可见空间并发检索）` }),
@@ -6245,6 +6245,402 @@ function GlobalDocToolboxOverlayHost({ onOpenNativePreview }) {
   ) });
 }
 
+// deploy/instance/plugins/dsh-web-library/src/folderUpload.js
+var IGNORED_BASENAMES_LOWER = /* @__PURE__ */ new Set([
+  ".ds_store",
+  "thumbs.db",
+  "desktop.ini",
+  "__macosx",
+  ".git",
+  ".svn",
+  ".hg",
+  "node_modules",
+  "__pycache__",
+  "资料库引用"
+]);
+function normalizeUploadRelativePath(rawPath) {
+  return String(rawPath || "").replace(/\\/g, "/").trim().replace(/^\/+|\/+$/g, "");
+}
+function isIgnoredUploadPath(rawPath) {
+  const norm = normalizeUploadRelativePath(rawPath);
+  if (!norm) return true;
+  const parts = norm.split("/").filter(Boolean);
+  if (parts.length === 0) return true;
+  for (const seg of parts) {
+    const lower = seg.toLowerCase();
+    if (IGNORED_BASENAMES_LOWER.has(lower)) return true;
+    if (seg.startsWith(".") || seg.startsWith("~$")) return true;
+    if (lower.endsWith(".tmp") || lower.endsWith(".temp") || lower.endsWith(".part")) return true;
+  }
+  return false;
+}
+function topFolderOf(paths) {
+  const tops = /* @__PURE__ */ new Set();
+  for (const p of paths) {
+    const norm = normalizeUploadRelativePath(p);
+    if (!norm.includes("/")) continue;
+    const first = norm.split("/")[0];
+    if (first) tops.add(first);
+  }
+  return tops.size === 1 ? Array.from(tops)[0] : "";
+}
+function extractPickerUploadBatch(fileList) {
+  const rawFiles = Array.from(fileList || []);
+  const entries = [];
+  let ignoredCount = 0;
+  let hasFolderPath = false;
+  for (const file of rawFiles) {
+    if (!file) continue;
+    const rel = normalizeUploadRelativePath(file.webkitRelativePath || "");
+    const targetPath = rel || normalizeUploadRelativePath(file.name || "");
+    if (rel && rel.includes("/")) hasFolderPath = true;
+    if (isIgnoredUploadPath(targetPath)) {
+      ignoredCount += 1;
+      continue;
+    }
+    entries.push({
+      file,
+      name: file.name || targetPath.split("/").pop() || "file",
+      relativePath: rel && rel.includes("/") ? rel : ""
+    });
+  }
+  return {
+    entries,
+    emptyDirs: [],
+    ignoredCount,
+    isFolderBatch: hasFolderPath,
+    topFolderName: topFolderOf(entries.map((e) => e.relativePath))
+  };
+}
+function readAllDirectoryEntries(dirEntry) {
+  return new Promise((resolve, reject) => {
+    const reader = dirEntry.createReader();
+    const collected = [];
+    const step = () => {
+      reader.readEntries(
+        (batch) => {
+          if (!batch || batch.length === 0) {
+            resolve(collected);
+            return;
+          }
+          for (const item of batch) collected.push(item);
+          step();
+        },
+        (err) => reject(err)
+      );
+    };
+    step();
+  });
+}
+function readFileEntry(fileEntry) {
+  return new Promise((resolve, reject) => {
+    fileEntry.file(resolve, reject);
+  });
+}
+async function extractDropUploadBatch(dataTransfer) {
+  const items = Array.from(dataTransfer && dataTransfer.items || []);
+  const rootEntries = [];
+  for (const item of items) {
+    if (item && typeof item.webkitGetAsEntry === "function") {
+      const entry = item.webkitGetAsEntry();
+      if (entry) rootEntries.push(entry);
+    }
+  }
+  if (rootEntries.length === 0) {
+    return extractPickerUploadBatch(dataTransfer && dataTransfer.files);
+  }
+  const entries = [];
+  const emptyDirs = [];
+  let ignoredCount = 0;
+  let hasDir = false;
+  const walk = async (entry, prefix) => {
+    if (!entry || !entry.name) return;
+    const relPath = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (isIgnoredUploadPath(relPath)) {
+      ignoredCount += 1;
+      return;
+    }
+    if (entry.isFile) {
+      const file = await readFileEntry(entry);
+      entries.push({
+        file,
+        name: file.name || entry.name,
+        relativePath: prefix ? relPath : ""
+      });
+      return;
+    }
+    if (entry.isDirectory) {
+      hasDir = true;
+      const children = await readAllDirectoryEntries(entry);
+      const validChildren = children.filter((ch) => ch && ch.name && !isIgnoredUploadPath(`${relPath}/${ch.name}`));
+      ignoredCount += children.length - validChildren.length;
+      if (validChildren.length === 0) {
+        emptyDirs.push(relPath);
+        return;
+      }
+      for (const ch of validChildren) {
+        await walk(ch, relPath);
+      }
+    }
+  };
+  for (const rootEntry of rootEntries) {
+    await walk(rootEntry, "");
+  }
+  return {
+    entries,
+    emptyDirs,
+    ignoredCount,
+    isFolderBatch: hasDir,
+    topFolderName: topFolderOf([
+      ...entries.map((e) => e.relativePath),
+      ...emptyDirs.map((d) => `${d}/_`)
+    ])
+  };
+}
+function hasDroppedDirectory(dataTransfer) {
+  const items = Array.from(dataTransfer && dataTransfer.items || []);
+  for (const item of items) {
+    if (item && typeof item.webkitGetAsEntry === "function") {
+      try {
+        const entry = item.webkitGetAsEntry();
+        if (entry && entry.isDirectory) return true;
+      } catch {
+      }
+    }
+  }
+  return false;
+}
+async function uploadFolderBatchToLibrary(batch, {
+  baseFolder = "",
+  libraryFetchFn,
+  confirmFn = null,
+  formatBytesFn = (b) => `${(Number(b || 0) / (1024 * 1024)).toFixed(1)} MB`,
+  onProgress = null
+} = {}) {
+  const entries = Array.isArray(batch?.entries) ? batch.entries : [];
+  const emptyDirs = Array.isArray(batch?.emptyDirs) ? batch.emptyDirs : [];
+  const ignoredCount = Number(batch?.ignoredCount || 0);
+  const isFolderBatch = Boolean(batch?.isFolderBatch);
+  const topFolderName = String(batch?.topFolderName || "").trim();
+  if (entries.length === 0 && emptyDirs.length === 0) {
+    return {
+      empty: true,
+      cancelled: false,
+      uploadedCount: 0,
+      createdEmptyDirs: 0,
+      ignoredCount,
+      failedNames: [],
+      firstErrorMsg: "",
+      lastFile: null,
+      targetFolderRel: "",
+      topFolderName,
+      isFolderBatch
+    };
+  }
+  if (entries.length > 300 && typeof confirmFn === "function") {
+    const totalBytes = entries.reduce((sum, item) => sum + Number(item?.file?.size || 0), 0);
+    const ok = await confirmFn({
+      title: "确认上传大文件夹？",
+      body: `即将上传 ${entries.length} 个文件（共 ${formatBytesFn(totalBytes)}），过程可能耗时较长并占用个人资料库配额。确认继续？`,
+      confirmText: "开始上传",
+      cancelText: "取消"
+    });
+    if (!ok) {
+      return {
+        empty: false,
+        cancelled: true,
+        uploadedCount: 0,
+        createdEmptyDirs: 0,
+        ignoredCount,
+        failedNames: [],
+        firstErrorMsg: "",
+        lastFile: null,
+        targetFolderRel: "",
+        topFolderName,
+        isFolderBatch
+      };
+    }
+  }
+  const totalSteps = entries.length + emptyDirs.length;
+  let doneSteps = 0;
+  const progressLabel = topFolderName || (isFolderBatch ? "文件夹" : "文件");
+  const reportProgress = () => {
+    if (typeof onProgress === "function") {
+      onProgress({ done: doneSteps, total: totalSteps, label: progressLabel });
+    }
+  };
+  reportProgress();
+  let lastFile = null;
+  let firstFile = null;
+  let uploadedCount = 0;
+  let createdEmptyDirs = 0;
+  let firstCreatedDirRel = "";
+  const failedNames = [];
+  let firstErrorMsg = "";
+  const cleanBase = normalizeUploadRelativePath(baseFolder);
+  for (const dirRel of emptyDirs) {
+    try {
+      const mkRes = await libraryFetchFn("mkdir", {
+        method: "POST",
+        body: { parentPath: cleanBase, name: dirRel }
+      });
+      if (!firstCreatedDirRel && mkRes && mkRes.relPath) {
+        firstCreatedDirRel = normalizeUploadRelativePath(mkRes.relPath);
+      }
+      createdEmptyDirs += 1;
+    } catch (err) {
+      const msg = String(err?.message || "");
+      if (!msg.includes("已存在同名")) {
+        failedNames.push(dirRel);
+        if (!firstErrorMsg) firstErrorMsg = msg || `创建子目录 ${dirRel} 失败`;
+      }
+    } finally {
+      doneSteps += 1;
+      reportProgress();
+    }
+  }
+  const concurrency = Math.min(3, Math.max(1, entries.length));
+  let cursor = 0;
+  const worker = async () => {
+    while (cursor < entries.length) {
+      const idx = cursor;
+      cursor += 1;
+      const item = entries[idx];
+      const f = item.file;
+      const displayName = item.relativePath || item.name || f.name;
+      try {
+        if (f.size > 200 * 1024 * 1024) {
+          throw new Error(`文件《${displayName}》超过 200 MB 上限`);
+        }
+        const qs = new URLSearchParams({
+          parentPath: cleanBase,
+          filename: item.name || f.name
+        });
+        if (item.relativePath) {
+          qs.set("relativePath", item.relativePath);
+        }
+        const res = await libraryFetchFn(`upload?${qs.toString()}`, {
+          method: "POST",
+          headers: { "content-type": f.type || "application/octet-stream" },
+          body: f
+        });
+        if (res && res.file) {
+          if (!firstFile) firstFile = res.file;
+          lastFile = res.file;
+          uploadedCount += 1;
+        }
+      } catch (err) {
+        failedNames.push(displayName);
+        if (!firstErrorMsg) firstErrorMsg = err?.message || `上传 ${displayName} 失败`;
+      } finally {
+        doneSteps += 1;
+        reportProgress();
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: concurrency }, () => worker()));
+  const resolveSanitizedTopRel = () => {
+    const sampleParent = normalizeUploadRelativePath(
+      firstFile && firstFile.parentPath || firstCreatedDirRel || ""
+    );
+    if (!isFolderBatch) return sampleParent || cleanBase;
+    if (!topFolderName) return cleanBase;
+    if (sampleParent) {
+      const baseSegs = cleanBase ? cleanBase.split("/") : [];
+      const sampleSegs = sampleParent.split("/");
+      if (sampleSegs.length > baseSegs.length) {
+        return sampleSegs.slice(0, baseSegs.length + 1).join("/");
+      }
+    }
+    return [cleanBase, topFolderName].filter(Boolean).join("/");
+  };
+  const targetFolderRel = resolveSanitizedTopRel();
+  return {
+    empty: false,
+    cancelled: false,
+    uploadedCount,
+    createdEmptyDirs,
+    ignoredCount,
+    failedNames,
+    firstErrorMsg,
+    lastFile,
+    targetFolderRel,
+    topFolderName,
+    isFolderBatch
+  };
+}
+function installGlobalFolderUploadBridge({ libraryFetchFn, formatBytesFn, onTreeDirty }) {
+  if (typeof window === "undefined" || typeof document === "undefined") return;
+  window.__dshHasDroppedDirectory = hasDroppedDirectory;
+  let chatUploadBusy = false;
+  const runChatFolderBatch = async (batch, opts = {}) => {
+    if (chatUploadBusy) {
+      return { busy: true };
+    }
+    chatUploadBusy = true;
+    try {
+      const res = await uploadFolderBatchToLibrary(batch, {
+        baseFolder: "个人上传与笔记",
+        libraryFetchFn,
+        formatBytesFn,
+        confirmFn: opts.confirmFn || null,
+        onProgress: opts.onProgress || null
+      });
+      if ((res.uploadedCount > 0 || res.createdEmptyDirs > 0) && typeof onTreeDirty === "function") {
+        onTreeDirty();
+      }
+      const folderRel = res.targetFolderRel || "";
+      const citation = folderRel && (res.uploadedCount > 0 || res.createdEmptyDirs > 0) ? {
+        id: `__folder__:${folderRel}`,
+        scope: "folder",
+        relPath: folderRel,
+        title: res.topFolderName || folderRel.split("/").pop() || "已上传文件夹"
+      } : null;
+      return { ...res, citation };
+    } finally {
+      chatUploadBusy = false;
+    }
+  };
+  window.__dshPickFolderForChat = (opts = {}) => {
+    if (chatUploadBusy) {
+      if (typeof opts.onBusy === "function") opts.onBusy();
+      return false;
+    }
+    let inp = document.getElementById("dsh-global-chat-folder-input");
+    if (!inp) {
+      inp = document.createElement("input");
+      inp.id = "dsh-global-chat-folder-input";
+      inp.type = "file";
+      inp.multiple = true;
+      inp.setAttribute("webkitdirectory", "");
+      inp.setAttribute("directory", "");
+      inp.style.display = "none";
+      document.body.appendChild(inp);
+    }
+    inp.value = "";
+    inp.onchange = async (ev) => {
+      const files = ev && ev.target ? ev.target.files : null;
+      if (ev && ev.target) ev.target.value = "";
+      const batch = extractPickerUploadBatch(files);
+      try {
+        const res = await runChatFolderBatch(batch, opts);
+        if (typeof opts.onDone === "function") opts.onDone(res);
+      } catch (err) {
+        if (typeof opts.onError === "function") opts.onError(err);
+      }
+    };
+    inp.click();
+    return true;
+  };
+  window.__dshHandleChatFolderDrop = async (dataTransfer, opts = {}) => {
+    if (!hasDroppedDirectory(dataTransfer)) return false;
+    const batch = await extractDropUploadBatch(dataTransfer);
+    const res = await runChatFolderBatch(batch, opts);
+    if (typeof opts.onDone === "function") opts.onDone(res);
+    return true;
+  };
+}
+
 // deploy/instance/plugins/dsh-web-library/src/LibraryPage.jsx
 var import_jsx_runtime11 = require("react/jsx-runtime");
 var SWR_TREE_KEY = "library:tree";
@@ -6457,7 +6853,17 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
     });
   };
   const uploadInputRef = (0, import_react13.useRef)(null);
+  const uploadFolderInputRef = (0, import_react13.useRef)(null);
+  const uploadBusyRef = (0, import_react13.useRef)(false);
+  const [uploadProgress, setUploadProgress] = (0, import_react13.useState)(null);
   const dragDepthRef = (0, import_react13.useRef)(0);
+  (0, import_react13.useEffect)(() => {
+    const el = uploadFolderInputRef.current;
+    if (el) {
+      el.setAttribute("webkitdirectory", "");
+      el.setAttribute("directory", "");
+    }
+  }, []);
   const treeSeqRef = (0, import_react13.useRef)(0);
   const searchSeqRef = (0, import_react13.useRef)(0);
   const searchTimerRef = (0, import_react13.useRef)(null);
@@ -6855,54 +7261,83 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
       setMkdirBusy(false);
     }
   };
-  const handleUploadFiles = (0, import_react13.useCallback)(
-    async (fileList) => {
-      const arr = Array.from(fileList || []);
-      if (!arr.length) return;
-      let lastFile = null;
-      let uploadedCount = 0;
-      for (const f of arr) {
-        try {
-          if (f.size > 200 * 1024 * 1024) {
-            throw new Error(`文件《${f.name}》超过 200 MB 上限`);
-          }
-          const qs = new URLSearchParams({
-            parentPath: selectedFolder || "",
-            filename: f.name
-          });
-          const res = await libraryFetch(`upload?${qs.toString()}`, {
-            method: "POST",
-            headers: { "content-type": f.type || "application/octet-stream" },
-            body: f
-          });
-          if (res && res.file) {
-            lastFile = res.file;
-            uploadedCount += 1;
-          }
-        } catch (err) {
-          if (toast) toast(err.message || `上传 ${f.name} 失败`, "danger");
+  const handleUploadBatch = (0, import_react13.useCallback)(
+    async (batch) => {
+      if (uploadBusyRef.current) {
+        if (toast) toast("当前已有上传任务在进行中，请稍候完成后再试", "warn");
+        return;
+      }
+      uploadBusyRef.current = true;
+      let res = null;
+      try {
+        res = await uploadFolderBatchToLibrary(batch, {
+          baseFolder: selectedFolder || "",
+          libraryFetchFn: libraryFetch,
+          confirmFn: confirm,
+          formatBytesFn: formatBytes,
+          onProgress: (p) => setUploadProgress(p)
+        });
+      } finally {
+        uploadBusyRef.current = false;
+        setUploadProgress(null);
+      }
+      if (!res || res.cancelled) return;
+      if (res.empty) {
+        if (res.ignoredCount > 0 && toast) {
+          toast("所选文件夹内仅包含系统隐藏或临时文件，未上传任何文档", "warn");
         }
+        return;
       }
       await loadTree(true, true);
-      if (lastFile && uploadedCount > 0) {
-        if (lastFile.parentPath) {
-          ensureExpandedTo(lastFile.parentPath);
-          if (!selectedFolder && viewMode !== "trash") setSelectedFolder(lastFile.parentPath);
+      const {
+        uploadedCount,
+        createdEmptyDirs,
+        ignoredCount,
+        failedNames,
+        firstErrorMsg,
+        lastFile,
+        targetFolderRel,
+        topFolderName,
+        isFolderBatch
+      } = res;
+      if ((uploadedCount > 0 || createdEmptyDirs > 0) && targetFolderRel) {
+        ensureExpandedTo(targetFolderRel);
+        if ((isFolderBatch || !selectedFolder) && viewMode !== "trash") {
+          setSelectedFolder(targetFolderRel);
         }
         if (viewMode === "trash") setViewMode("files");
-        if (toast) {
+      }
+      if (toast) {
+        if (uploadedCount === 0 && createdEmptyDirs === 0 && failedNames.length > 0) {
+          toast(firstErrorMsg || `上传失败（共 ${failedNames.length} 项）`, "danger");
+        } else if (isFolderBatch) {
+          const skipSuffix = ignoredCount > 0 ? `，已跳过 ${ignoredCount} 项系统隐藏文件` : "";
+          const failSuffix = failedNames.length > 0 ? `，${failedNames.length} 项失败（${firstErrorMsg}）` : "";
+          const folderDisplay = topFolderName ? `「${topFolderName}」` : "";
           toast(
-            uploadedCount === 1 ? `已上传至「${lastFile.parentPath}」：${lastFile.title}` : `已上传 ${uploadedCount} 个文件至「${lastFile.parentPath}」`
+            `已上传文件夹${folderDisplay}（${uploadedCount} 个文件${createdEmptyDirs > 0 ? `、${createdEmptyDirs} 个空目录` : ""}，保留原目录结构${skipSuffix}${failSuffix}）`,
+            failedNames.length > 0 ? "warn" : void 0
+          );
+        } else if (lastFile && uploadedCount > 0) {
+          const failSuffix = failedNames.length > 0 ? `，${failedNames.length} 个失败（${firstErrorMsg}）` : "";
+          toast(
+            uploadedCount === 1 ? `已上传至「${lastFile.parentPath}」：${lastFile.title}${failSuffix}` : `已上传 ${uploadedCount} 个文件至「${lastFile.parentPath}」${failSuffix}`,
+            failedNames.length > 0 ? "warn" : void 0
           );
         }
       }
     },
-    [selectedFolder, viewMode, loadTree, ensureExpandedTo, toast]
+    [selectedFolder, viewMode, loadTree, ensureExpandedTo, confirm, toast]
   );
   const handleUploadInput = async (e) => {
-    const files = Array.from(e.target && e.target.files || []);
+    const batch = extractPickerUploadBatch(e.target && e.target.files);
     e.target.value = "";
-    await handleUploadFiles(files);
+    await handleUploadBatch(batch);
+  };
+  const handleUploadFolderInput = async (e) => {
+    const batch = extractPickerUploadBatch(e.target && e.target.files);
+    e.target.value = "";
+    await handleUploadBatch(batch);
   };
   const handleTidyNow = async () => {
     let preview = null;
@@ -7163,12 +7598,15 @@ ${previewLines}${more}` : "",
     e.preventDefault();
     dragDepthRef.current = 0;
     setDraggingOver(false);
-    const files = e.dataTransfer && e.dataTransfer.files;
-    if (files && files.length > 0) {
-      await handleUploadFiles(files);
+    try {
+      const batch = await extractDropUploadBatch(e.dataTransfer);
+      if (batch.entries && batch.entries.length > 0 || batch.emptyDirs && batch.emptyDirs.length > 0 || batch.ignoredCount > 0) {
+        await handleUploadBatch(batch);
+      }
+    } catch (err) {
+      if (toast) toast(err?.message || "读取拖拽文件或文件夹失败", "danger");
     }
   };
-  const effectiveUploadFolderLabel = selectedFolder || "个人上传与笔记";
   const currentFolderItem = (0, import_react13.useMemo)(() => {
     if (!selectedFolder) return null;
     const found = findFolderNode(treeRoot, selectedFolder);
@@ -7221,6 +7659,16 @@ ${previewLines}${more}` : "",
         onChange: handleUploadInput
       }
     ),
+    /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+      "input",
+      {
+        ref: uploadFolderInputRef,
+        type: "file",
+        multiple: true,
+        style: { display: "none" },
+        onChange: handleUploadFolderInput
+      }
+    ),
     /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(
       "section",
       {
@@ -7232,7 +7680,7 @@ ${previewLines}${more}` : "",
         children: [
           draggingOver ? /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "q-lib-drop-overlay", "data-testid": "library-drop-overlay", children: [
             /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Icon, { name: "upload", size: 18 }),
-            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { children: `松开鼠标即可上传文件至「${effectiveUploadFolderLabel}」` })
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { children: selectedFolder ? `松开鼠标即可上传文件或文件夹至「${selectedFolder}」` : "松开鼠标即可上传文件（存入个人上传与笔记）或整套文件夹至资料库" })
           ] }) : null,
           /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("header", { className: "q-lib-topbar", children: [
             viewMode === "trash" ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("nav", { className: "q-lib-crumbs", "aria-label": "回收站视图", "data-testid": "library-trash-header", children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: "q-lib-crumb-btn is-current", children: trashNavLabel }) }) : viewMode === "shared-owned" || viewMode === "shared-received" ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("nav", { className: "q-lib-crumbs", "aria-label": "共享协同视图", "data-testid": "library-shared-header", children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: "q-lib-crumb-btn is-current", children: viewMode === "shared-owned" ? "共享协同 · 我共享的" : "共享协同 · 与我共享" }) }) : viewMode === "company-kb" ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("nav", { className: "q-lib-crumbs", "aria-label": "公司知识库视图", "data-testid": "library-company-kb-header", children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: "q-lib-crumb-btn is-current", children: "公司知识库 · 制度规程与个人专属空间" }) }) : /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", minWidth: 0 }, children: [
@@ -7370,15 +7818,46 @@ ${previewLines}${more}` : "",
                   children: "文档批处理"
                 }
               ),
-              /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+              uploadProgress ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
                 Button,
                 {
                   size: "sm",
                   variant: "primary",
                   icon: "upload",
+                  busy: true,
+                  disabled: true,
                   "data-testid": "lib-upload-btn",
-                  onClick: () => uploadInputRef.current && uploadInputRef.current.click(),
-                  children: "上传文件"
+                  children: `上传中 ${uploadProgress.done}/${uploadProgress.total}…`
+                }
+              ) : /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+                DropdownMenu,
+                {
+                  label: "上传文件或文件夹",
+                  testId: "lib-upload-menu",
+                  trigger: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+                    Button,
+                    {
+                      size: "sm",
+                      variant: "primary",
+                      icon: "upload",
+                      "data-testid": "lib-upload-btn",
+                      children: "上传 ▾"
+                    }
+                  ),
+                  items: [
+                    {
+                      key: "upload-files",
+                      icon: "file",
+                      label: "上传文件",
+                      onClick: () => uploadInputRef.current && uploadInputRef.current.click()
+                    },
+                    {
+                      key: "upload-folder",
+                      icon: "folder",
+                      label: "上传文件夹",
+                      onClick: () => uploadFolderInputRef.current && uploadFolderInputRef.current.click()
+                    }
+                  ]
                 }
               ),
               /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
@@ -7572,20 +8051,33 @@ ${previewLines}${more}` : "",
               onRenameItem: openRenameModal,
               onDeleteItem: handleDeleteItem,
               emptyAction: /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { style: { display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }, children: [
-                /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
-                  Button,
+                uploadProgress ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Button, { variant: "primary", icon: "upload", busy: true, disabled: true, children: `上传中 ${uploadProgress.done}/${uploadProgress.total}…` }) : /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+                  DropdownMenu,
                   {
-                    variant: "primary",
-                    icon: "upload",
-                    onClick: () => uploadInputRef.current && uploadInputRef.current.click(),
-                    children: "上传本地文件"
+                    label: "上传文件或文件夹",
+                    align: "left",
+                    trigger: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Button, { variant: "primary", icon: "upload", children: "上传 ▾" }),
+                    items: [
+                      {
+                        key: "empty-upload-files",
+                        icon: "file",
+                        label: "上传文件",
+                        onClick: () => uploadInputRef.current && uploadInputRef.current.click()
+                      },
+                      {
+                        key: "empty-upload-folder",
+                        icon: "folder",
+                        label: "上传文件夹",
+                        onClick: () => uploadFolderInputRef.current && uploadFolderInputRef.current.click()
+                      }
+                    ]
                   }
                 ),
                 /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
                   Button,
                   {
                     variant: "secondary",
-                    icon: "folder",
+                    icon: "plus",
                     onClick: () => openMkdirModal(selectedFolder),
                     children: "新建子文件夹"
                   }
@@ -8510,6 +9002,14 @@ function apply(ctx) {
   ensureQinghengStyles();
   ensureLibraryStyles();
   installGlobalPickerModal();
+  installGlobalFolderUploadBridge({
+    libraryFetchFn: libraryFetch,
+    formatBytesFn: formatBytes,
+    onTreeDirty: () => {
+      mutateSwrCache("library:tree", null);
+      mutateSwrCache("library:quota", null);
+    }
+  });
   ctx.locale.register(NS, {
     zh: { navPanel: "资料库" },
     en: { navPanel: "Library" }

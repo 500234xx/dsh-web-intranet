@@ -2043,6 +2043,32 @@ button[aria-disabled="true"],
 [data-variant="think"] {
   max-width: 100%;
 }
+[data-variant="think"]:not([data-expanded]) [class*="_thinkBody"] {
+  display: none !important;
+}
+/* 简洁模式下隐藏例行系统上下文注入行（如 time-context / 工作区约定 / 单独已注入上下文），保留跨会话召回、工具变更与「轨迹/详细」完整视图 */
+html[data-dsh-transcript-view="compact"] [data-dsh-routine-ctx="1"] {
+  display: none !important;
+}
+/* React 安全的中文化标签与错误文案替换（不修改 React 管理的文本节点） */
+[data-dsh-source-zh] {
+  font-size: 0 !important;
+  line-height: 0 !important;
+}
+[data-dsh-source-zh]::before {
+  content: attr(data-dsh-source-zh);
+  font-size: 12px;
+  line-height: 18px;
+}
+[data-dsh-err-zh] {
+  font-size: 0 !important;
+  line-height: 0 !important;
+}
+[data-dsh-err-zh]::before {
+  content: attr(data-dsh-err-zh);
+  font-size: 12.5px;
+  line-height: 19px;
+}
 [data-variant="think"]:not([data-expanded])[data-dsh-think-has-summary="1"] [class*="_separator"] {
   display: inline-block !important;
   opacity: 0.45;
@@ -2238,6 +2264,138 @@ export function enhanceThinkingHeaders(root = null) {
   }
 }
 
+const CONTEXT_SOURCE_ZH_MAP = {
+  'time-context': '当前时间',
+  instructions: '工作区约定',
+  'workspace-instructions': '工作区约定',
+  skills: '可用技能',
+  'available-skills': '可用技能',
+  'ptc-mode': '代码编排',
+  'runtime-context': '运行环境',
+  'system-reminder': '系统约定',
+  memory: '个人记忆',
+  'meow-memory': '个人记忆',
+};
+
+const ROUTINE_CONTEXT_SOURCES = new Set([
+  'time-context',
+  'instructions',
+  'workspace-instructions',
+  'skills',
+  'available-skills',
+  'runtime-context',
+  'system-reminder',
+]);
+
+function isInsideTrajectoryView(el) {
+  if (!el || typeof el.closest !== 'function') return false;
+  return Boolean(
+    el.closest(
+      '[data-chat-view="trajectory"], [data-trajectory], [data-view="trajectory"], [class*="Trajectory"], [class*="trajectory"]',
+    ),
+  );
+}
+
+function localizeTurnErrorText(raw) {
+  const txt = String(raw || '').trim();
+  if (!txt) return '';
+  if (txt === 'ATTACHMENT_NOT_FOUND') return '附件缺失';
+  if (txt === 'ATTACHMENT_CORRUPT') return '附件损坏';
+  if (txt === 'ATTACHMENT_READ_FAILED') return '附件读取失败';
+  if (/^Attachment object is missing\.?$/i.test(txt)) {
+    return '历史图片附件原文件已缺失，已触发自动跳过保护；如本轮仍中断，请重新发送或新建会话。';
+  }
+  if (/^File attachment object is missing\.?$/i.test(txt)) {
+    return '历史文件附件原文件已缺失，请重新上传文件后再试。';
+  }
+  if (/^File upload receipt is unknown for this session\.?$/i.test(txt)) {
+    return '上传附件凭证已失效（可能因工作台重启），请重新选择文件上传。';
+  }
+  return '';
+}
+
+export function enhanceChatProcessChrome(root = null) {
+  if (!root && typeof document === 'undefined') return;
+  const scope = root && typeof root.querySelectorAll === 'function' ? root : document;
+
+  // 1. 上下文注入来源标签中文化（如 time-context -> 当前时间）+ 简洁模式隐藏例行系统注入行（按行聚合判定并双向清理）
+  const sourceEls = scope.querySelectorAll ? scope.querySelectorAll('[data-context-source]') : [];
+  const rowStates = new Map();
+  for (const srcEl of sourceEls) {
+    const raw = (srcEl.textContent || '').trim();
+    const key = raw.toLowerCase();
+    const zh = CONTEXT_SOURCE_ZH_MAP[key] || '';
+    if (zh) {
+      if (srcEl.getAttribute('data-dsh-source-zh') !== zh) {
+        srcEl.setAttribute('data-dsh-source-zh', zh);
+      }
+      if (!srcEl.getAttribute('title')) srcEl.setAttribute('title', raw);
+    } else if (srcEl.hasAttribute('data-dsh-source-zh')) {
+      srcEl.removeAttribute('data-dsh-source-zh');
+    }
+    const row = typeof srcEl.closest === 'function' ? srcEl.closest('[class*="_root"]') : null;
+    if (!row) continue;
+    const isRecall = Boolean(typeof row.querySelector === 'function' && row.querySelector('[data-context-recall-icon]'));
+    const isRoutineSrc = !isRecall && !isInsideTrajectoryView(row) && ROUTINE_CONTEXT_SOURCES.has(key);
+    const prevAllRoutine = rowStates.has(row) ? rowStates.get(row) : true;
+    rowStates.set(row, prevAllRoutine && isRoutineSrc);
+  }
+  for (const [row, allRoutine] of rowStates.entries()) {
+    if (allRoutine) {
+      if (row.getAttribute('data-dsh-routine-ctx') !== '1') {
+        row.setAttribute('data-dsh-routine-ctx', '1');
+      }
+    } else if (row.hasAttribute('data-dsh-routine-ctx')) {
+      row.removeAttribute('data-dsh-routine-ctx');
+    }
+  }
+
+  // 2. 折叠态单行「已注入上下文」（零工具调用且非跨会话召回）在简洁模式下静默隐藏；一旦流式出现工具调用或召回立刻恢复显示
+  const processBtns = scope.querySelectorAll
+    ? scope.querySelectorAll('[data-turn-process], [class*="ContextInjectionRow"], [class*="TurnProcess"]')
+    : [];
+  for (const el of processBtns) {
+    // 若该节点已被第 1 段按 [data-context-source] 精准判定（如 ContextInjectionRow_root__xxx 同时命中两段选择器），严禁在此撤销
+    if (rowStates.has(el)) continue;
+    const insideTraj = isInsideTrajectoryView(el);
+    const hasRecall = Boolean(el.querySelector && el.querySelector('[data-context-recall-icon]'));
+    const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
+    const toolCount = Number(el.getAttribute('data-turn-process-tool-calls') || 0);
+    const subCount = Number(el.getAttribute('data-turn-process-subagents') || 0);
+    const shouldHide =
+      !insideTraj &&
+      !hasRecall &&
+      (txt === '已注入上下文' || txt === '上下文注入') &&
+      toolCount === 0 &&
+      subCount === 0;
+    if (shouldHide) {
+      if (el.getAttribute('data-dsh-routine-ctx') !== '1') {
+        el.setAttribute('data-dsh-routine-ctx', '1');
+      }
+    } else if (el.hasAttribute('data-dsh-routine-ctx')) {
+      el.removeAttribute('data-dsh-routine-ctx');
+    }
+  }
+
+  // 3. 运行失败英文附件报错友好汉化（原文保留于 title 悬停提示；节点被 React 复用展示其他报错时立即移除旧属性防遮盖）
+  const errEls = scope.querySelectorAll
+    ? scope.querySelectorAll('[class*="_turnErrorMessage"], [class*="_turnErrorCode"], [class*="_turnErrorRow"] span, [class*="_turnErrorRow"] code')
+    : [];
+  for (const errEl of errEls) {
+    if (errEl.childElementCount > 0) continue;
+    const raw = (errEl.textContent || '').trim();
+    const zh = localizeTurnErrorText(raw);
+    if (zh) {
+      if (errEl.getAttribute('data-dsh-err-zh') !== zh) {
+        errEl.setAttribute('data-dsh-err-zh', zh);
+      }
+      if (!errEl.getAttribute('title')) errEl.setAttribute('title', raw);
+    } else if (errEl.hasAttribute('data-dsh-err-zh')) {
+      errEl.removeAttribute('data-dsh-err-zh');
+    }
+  }
+}
+
 function installWorkspaceSubtitleScrubber() {
   if (typeof document === 'undefined' || window.__dshWsSubScrubberInstalled) return;
   window.__dshWsSubScrubberInstalled = true;
@@ -2247,6 +2405,7 @@ function installWorkspaceSubtitleScrubber() {
     rafId = 0;
     scrubInternalQueueDock();
     enhanceThinkingHeaders(document);
+    enhanceChatProcessChrome(document);
     const scopes = document.querySelectorAll(
       'aside, nav, [role="dialog"]:not(.q-drawer):not(.q-modal), [role="listbox"]:not(.q-pop)',
     );
@@ -2285,7 +2444,7 @@ function installWorkspaceSubtitleScrubber() {
     scrub();
     if (typeof MutationObserver !== 'undefined') {
       const mo = new MutationObserver(schedule);
-      mo.observe(document.body, { childList: true, subtree: true });
+      mo.observe(document.body, { childList: true, subtree: true, characterData: true });
     }
   };
 
@@ -2316,7 +2475,7 @@ function installViewportScrollClamp() {
   window.addEventListener('scroll', clamp, { passive: true, capture: true });
 }
 
-const HOST_CLEANUP_VER = '20';
+const HOST_CLEANUP_VER = '23';
 
 export function ensureHostCleanupStyles() {
   if (typeof document === 'undefined') return;

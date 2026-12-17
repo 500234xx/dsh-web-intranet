@@ -1101,8 +1101,8 @@ export async function renderUsers(view, toolsEl, opts = {}) {
           : subTab === 'by_capability'
             ? '<div id="users-bycap-slot" style="display:contents;"></div>'
             : `
-        <form id="quotas-form" class="ops-card" style="max-width:780px;">
-          <div class="q-section-title">工作台资源配额与回收策略${helpTip('修改后对新启动或重启的工作台生效。')}</div>
+        <form id="quotas-form" class="ops-card" style="max-width:880px;">
+          <div class="q-section-title">工作台基础资源与超时配额${helpTip('单实例 CPU/内存/进程数与浏览器回收时长修改后对新启动或重启的工作台生效；并发上限立即生效。')}</div>
           <div class="ops-form-grid">
             <div class="q-field">
               <label class="q-field__label">单工作台 CPU 上限（核）</label>
@@ -1121,7 +1121,7 @@ export async function renderUsers(view, toolsEl, opts = {}) {
               <input class="q-input" type="number" min="0" max="500" name="max_concurrent_instances" value="${esc(quotas.max_concurrent_instances ?? 0)}" required />
             </div>
             <div class="q-field">
-              <label class="q-field__label">工作台闲置自动回收（分钟，1 ~ 1440 分钟）</label>
+              <label class="q-field__label">工作台闲置自动回收（分钟）${helpTip('关闭下方「弹性容器冻结池」时，由 idle-culler 按此时长直接停机回收；开启冻结池时由冻结与硬回收策略接管。')}</label>
               <input class="q-input" type="number" min="1" max="1440" name="idle_timeout_minutes" value="${esc(quotas.idle_timeout_minutes ?? 1440)}" required />
             </div>
             <div class="q-field">
@@ -1133,8 +1133,53 @@ export async function renderUsers(view, toolsEl, opts = {}) {
               <input class="q-input" type="number" min="30" max="600" name="spawn_http_timeout" value="${esc(quotas.spawn_http_timeout ?? 180)}" required />
             </div>
           </div>
-          <div style="display:flex;justify-content:flex-end;padding-top:8px;">
-            <button type="submit" class="q-btn q-btn--primary q-btn--md" id="quotas-submit-btn">保存配额策略</button>
+
+          <div class="q-section-title" style="margin-top:20px;padding-top:16px;border-top:1px solid var(--q-line);">弹性容器冻结池（秒醒与内存回收）${helpTip('保存后 15 秒内自动热生效，无需重启网关。员工闲置超过阈值自动冻结释放 CPU，再次访问 1 秒原态唤醒；0-Swap 宿主机达到硬回收时长或低于内存水位时自动停机释放内存，关闭开关将立刻解冻全部已冻结实例。')}</div>
+          <div style="margin-bottom:12px;">
+            <label style="display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:500;cursor:pointer;">
+              <input type="checkbox" name="pause_enabled" id="quota-pause-enabled" ${quotas.pause_enabled !== false ? 'checked' : ''} style="width:15px;height:15px;accent-color:var(--q-brand);" />
+              <span>启用弹性容器冻结池（闲置冻结 · 访问 1 秒原态唤醒）</span>
+            </label>
+          </div>
+          <div class="ops-form-grid">
+            <div class="q-field">
+              <label class="q-field__label">闲置冻结阈值（分钟，1 ~ 720）${helpTip('员工无操作满此时长后冻结容器释放 CPU（默认 30 分钟）；已标「常驻保活」与定时任务期内的工作台自动避让。')}</label>
+              <input class="q-input" type="number" min="1" max="720" name="pause_idle_minutes" value="${esc(quotas.pause_idle_minutes ?? 30)}" required />
+            </div>
+            <div class="q-field">
+              <label class="q-field__label">冻结超时硬回收（分钟，0 为不硬回收）${helpTip('0-Swap 宿主机推荐 240 分钟（4 小时）：冻结超过此时长自动优雅停机释放匿名内存，全部个人文件与历史会话完整保留。')}</label>
+              <input class="q-input" type="number" min="0" max="1440" name="pause_hard_stop_minutes" value="${esc(quotas.pause_hard_stop_minutes ?? 240)}" required />
+            </div>
+            <div class="q-field">
+              <label class="q-field__label">Worker 内存安全保留水位（%，5 ~ 85）${helpTip('任一计算节点可用内存低于此比例时，按最久未用（LRU）自动回收冻结容器并暂停新预热，防止宿主机 OOM。')}</label>
+              <input class="q-input" type="number" step="0.5" min="5" max="85" name="pause_min_free_mem_pct" value="${esc(quotas.pause_min_free_mem_pct ?? 20)}" required />
+            </div>
+            <div class="q-field">
+              <label class="q-field__label">最大冻结容器数（0 为按水位自动）${helpTip('同时允许保留在冻结池的非保活实例上限；填 0 表示不设固定个数上限，交由内存安全水位与超时硬回收自动控制。')}</label>
+              <input class="q-input" type="number" min="0" max="500" name="pause_max_paused" value="${esc(quotas.pause_max_paused ?? 0)}" required />
+            </div>
+          </div>
+
+          <div class="q-section-title" style="margin-top:20px;padding-top:16px;border-top:1px solid var(--q-line);">后台热实例预拉起池${helpTip('保存后自动热生效，无需重启网关。按常驻保活、近期活跃与管理员优先级静默预热工作台，自动遵守上方内存安全水位。')}</div>
+          <div style="margin-bottom:12px;">
+            <label style="display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:500;cursor:pointer;">
+              <input type="checkbox" name="prewarm_enabled" id="quota-prewarm-enabled" ${quotas.prewarm_enabled !== false ? 'checked' : ''} style="width:15px;height:15px;accent-color:var(--q-brand);" />
+              <span>启用后台自动热实例预拉起</span>
+            </label>
+          </div>
+          <div class="ops-form-grid">
+            <div class="q-field">
+              <label class="q-field__label">预热池总实例上限（1 ~ 200）</label>
+              <input class="q-input" type="number" min="1" max="200" name="prewarm_max_instances" value="${esc(quotas.prewarm_max_instances ?? 12)}" required />
+            </div>
+            <div class="q-field">
+              <label class="q-field__label">单台 Worker 预热上限（0 为自动估算）${helpTip('多 Worker 集群下限制单台节点最多预热几个实例；填 0 时按节点内存与单工作台内存上限自动估算安全槽位。')}</label>
+              <input class="q-input" type="number" min="0" max="50" name="prewarm_max_per_worker" value="${esc(quotas.prewarm_max_per_worker ?? 0)}" required />
+            </div>
+          </div>
+
+          <div style="display:flex;justify-content:flex-end;padding-top:14px;">
+            <button type="submit" class="q-btn q-btn--primary q-btn--md" id="quotas-submit-btn">保存全部容器策略</button>
           </div>
         </form>
       `
@@ -1156,6 +1201,8 @@ export async function renderUsers(view, toolsEl, opts = {}) {
         if (subBtn) subBtn.disabled = true;
         const fd = new FormData(ev.target);
         const idleMin = Number(fd.get('idle_timeout_minutes'));
+        const pauseEnabled = Boolean(view.querySelector('#quota-pause-enabled')?.checked);
+        const prewarmEnabled = Boolean(view.querySelector('#quota-prewarm-enabled')?.checked);
         const payload = {
           instance_cpu_limit: Number(fd.get('instance_cpu_limit')),
           instance_mem_limit: String(fd.get('instance_mem_limit') || '').trim(),
@@ -1165,11 +1212,19 @@ export async function renderUsers(view, toolsEl, opts = {}) {
           idle_timeout_seconds: idleMin * 60,
           browser_idle_minutes: Number(fd.get('browser_idle_minutes')),
           spawn_http_timeout: Number(fd.get('spawn_http_timeout')),
+          pause_enabled: pauseEnabled,
+          pause_idle_minutes: Number(fd.get('pause_idle_minutes')),
+          pause_hard_stop_minutes: Number(fd.get('pause_hard_stop_minutes')),
+          pause_min_free_mem_pct: Number(fd.get('pause_min_free_mem_pct')),
+          pause_max_paused: Number(fd.get('pause_max_paused')),
+          prewarm_enabled: prewarmEnabled,
+          prewarm_max_instances: Number(fd.get('prewarm_max_instances')),
+          prewarm_max_per_worker: Number(fd.get('prewarm_max_per_worker')),
         };
         const r = await api('/admin/runtime-quotas', { method: 'POST', body: payload });
         if (subBtn) subBtn.disabled = false;
         if (r.ok) {
-          toast('实例资源与回收配额已保存');
+          toast('容器资源、弹性冻结池与预热策略已保存并热生效');
           void renderUsers(view, toolsEl, opts);
         } else {
           toast(r.error || '保存配额失败', 'danger');

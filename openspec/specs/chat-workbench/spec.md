@@ -111,7 +111,7 @@ The platform SHALL provide a standalone `会议纪要` workbench launched from t
 - **THEN** audio seeks to the segment timestamp, speaker names update across segments, standard `.docx` minutes or `.xlsx` action items save independently to `/home/dsh/工作空间/会议纪要/`, and deleting a meeting moves it to 7-day `.trash/`
 
 ### Requirement: Pure General Office Skills, dsh-open CLI, and Onboarding UX
-The base platform SHALL ship 8 default-enabled pure general office skills (plus 1 opt-in extension spec skill, retiring overlapping `skill-sgcc-pptx`, `skill-audio-minutes`, and `skill-sgcc-isc-jump`) free of vertical business wording, SHALL expose the `dsh-open` CLI with `--json` output across all open gateway subcommands, and SHALL provide a 30-second tour, dismissible banner, and feedback carrying `session_id`.
+The base platform SHALL ship 7 default-enabled pure general office skills (plus 1 opt-in extension spec skill, merging `skill-sgcc-writing` into `skill-sgcc-word` and retiring `skill-sgcc-pptx`, `skill-audio-minutes`, `skill-sgcc-isc-jump`, and `mcp-time`) free of vertical business wording, SHALL expose the `dsh-open` CLI with `--json` output across all open gateway subcommands, and SHALL provide a 30-second tour, dismissible banner, and feedback carrying `session_id`.
 
 #### Scenario: Skill invokes platform capability via dsh-open
 - **WHEN** an agent skill executes `dsh-open image --input <file> --json` or `dsh-open decide --json`
@@ -132,9 +132,20 @@ The workbench SHALL default `dsh-genui` to `standard` mode with proactive chart/
 - **WHEN** a user runs an agent in `极速` (PTC) mode to load multiple skills and produce an HTML inspection report
 - **THEN** the system guardrail directs all `skill`/`read`/`bash`/`mcp_*` calls inside `run_code` via `await tools.*({...})` and instructs staging large HTML outputs via script or chunked writes rather than oversized JSON arguments, while any long error banner scrolls cleanly inside a bounded container without overlapping the bottom metrics bar
 
-### Requirement: Collapsible Single-Line Dynamic Thinking Header
-The chat workbench SHALL collapse assistant reasoning/thinking blocks by default into a compact single-line dynamic header summarizing the active thinking step (e.g., `正在思考：… ▾` / `已思考 ▾`), expanding full reasoning text on user click and preserving manually expanded blocks across streaming updates.
+### Requirement: Collapsible Single-Line Dynamic Thinking Header and Quiet Chinese Process Flow
+The chat workbench SHALL collapse reasoning blocks by default into a single-line dynamic header (expanding on click and preserving manual expansion), SHALL hide routine system context-injection rows (`time-context`, system reminders, standalone `已注入上下文`) in `compact` mode while preserving `跨会话召回`, `工具已更新`, and full `轨迹`/`详细` visibility, and SHALL localize English source/error strings and constrain verbose narration via `dsh-language-guard` `extraRules`.
 
 #### Scenario: Assistant streams a long chain-of-thought response
 - **WHEN** a thinking model streams multi-paragraph reasoning before its final answer
 - **THEN** the reasoning block stays collapsed to a single updating status line by default, expands smoothly on click to inspect full thought text, and remains expanded until clicked again
+
+#### Scenario: Routine system context injection in default compact chat mode
+- **WHEN** an employee chats in default `简洁` (`compact`) mode where `time-context` or workspace/skills system reminders are injected
+- **THEN** routine system context-injection rows are hidden from the normal chat flow (while `跨会话召回` and `工具已更新` remain visible), English source badges (`time-context`) display localized Chinese labels when expanded in `详细` or `轨迹`, and the model keeps transitional tool-call planning inside collapsed thinking rather than printing verbose narration paragraphs
+
+### Requirement: Cross-Node Attachment Persistence and Missing-Attachment Auto-Offload Self-Healing
+Instance startup (`start.sh`) SHALL symlink `attachments` under `DSH_PERSIST_STATE_DIR` alongside `sessions`, `storages`, `custom-presets`, and `skills` for multi-node persistence. `dsh-web-attachment-guard.mjs` SHALL inspect active session surface nodes on `agent/request`, `session/event`, `agent/request-error`, and `compaction/summary-error`, appending official `image/offload` events for missing or unreadable on-disk image objects so conversations never brick with `ATTACHMENT_NOT_FOUND`.
+
+#### Scenario: Conversation resumes on a different worker or after an image object goes missing
+- **WHEN** a session contains a prior image reference whose backing file under `DSH_HOME/attachments/v1/objects/` is missing on disk and the user sends a follow-up message
+- **THEN** `dsh-web-attachment-guard.mjs` appends an official `image/offload` event for the missing image before `llm.stream()` runs so the follow-up turn succeeds normally instead of failing permanently with `ATTACHMENT_NOT_FOUND`

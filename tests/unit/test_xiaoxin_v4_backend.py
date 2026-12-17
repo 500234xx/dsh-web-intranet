@@ -608,7 +608,7 @@ def test_open_gateway_categories_streaming_decision_diarize_subjects_and_async_a
     assert diarize_headers[-1].get("x-dsh-source") == "instance"
 
     assert len(tc.get("/services/platform/api/open/v1/directory/presets", headers=zs_tok_h).json()["items"]) == 2
-    assert len(tc.get("/services/platform/api/open/v1/directory/skills", headers=zs_tok_h).json()["items"]) == 9
+    assert len(tc.get("/services/platform/api/open/v1/directory/skills", headers=zs_tok_h).json()["items"]) == 8
     assert (
         tc.post(
             "/services/platform/api/open/v1/library/upload?path=.trash/secret.txt",

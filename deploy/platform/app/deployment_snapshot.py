@@ -385,11 +385,54 @@ def build_runtime_snapshot(
         },
         "quotas_and_prewarm": {
             "runtime_quotas": dict(runtime_quotas or {}),
+            "pause_pool": {
+                "enabled": bool(
+                    (runtime_quotas or {})["pause_enabled"]
+                    if isinstance(runtime_quotas, dict) and runtime_quotas.get("pause_enabled") is not None
+                    else str(os.environ.get("DSH_PAUSE_ENABLED") or "1").strip().lower() not in ("0", "false", "no", "off")
+                ),
+                "idle_minutes": int(
+                    (runtime_quotas or {})["pause_idle_minutes"]
+                    if isinstance(runtime_quotas, dict) and runtime_quotas.get("pause_idle_minutes") is not None
+                    else (int(os.environ.get("DSH_PAUSE_IDLE_SECONDS") or 1800) // 60)
+                ),
+                "hard_stop_minutes": int(
+                    (runtime_quotas or {})["pause_hard_stop_minutes"]
+                    if isinstance(runtime_quotas, dict) and runtime_quotas.get("pause_hard_stop_minutes") is not None
+                    else (int(os.environ.get("DSH_PAUSE_HARD_STOP_SECONDS") or 14400) // 60)
+                ),
+                "min_free_mem_pct": float(
+                    (runtime_quotas or {})["pause_min_free_mem_pct"]
+                    if isinstance(runtime_quotas, dict) and runtime_quotas.get("pause_min_free_mem_pct") is not None
+                    else (os.environ.get("DSH_PAUSE_MIN_FREE_MEM_PCT") or 20)
+                ),
+                "max_paused": int(
+                    (runtime_quotas or {})["pause_max_paused"]
+                    if isinstance(runtime_quotas, dict) and runtime_quotas.get("pause_max_paused") is not None
+                    else (os.environ.get("DSH_PAUSE_MAX_PAUSED") or 0)
+                ),
+            },
             "prewarm": {
-                "enabled": str(os.environ.get("DSH_PREWARM_ENABLED") or "1").strip().lower() not in ("0", "false", "no", "off"),
-                "max_instances": int(os.environ.get("DSH_PREWARM_MAX_INSTANCES") or 12),
-                "max_per_worker": str(os.environ.get("DSH_PREWARM_MAX_PER_WORKER") or ""),
-                "min_free_mem_pct": int(os.environ.get("DSH_PREWARM_MIN_FREE_MEM_PCT") or 20),
+                "enabled": bool(
+                    (runtime_quotas or {})["prewarm_enabled"]
+                    if isinstance(runtime_quotas, dict) and runtime_quotas.get("prewarm_enabled") is not None
+                    else str(os.environ.get("DSH_PREWARM_ENABLED") or "1").strip().lower() not in ("0", "false", "no", "off")
+                ),
+                "max_instances": int(
+                    (runtime_quotas or {})["prewarm_max_instances"]
+                    if isinstance(runtime_quotas, dict) and runtime_quotas.get("prewarm_max_instances") is not None
+                    else (os.environ.get("DSH_PREWARM_MAX_INSTANCES") or 12)
+                ),
+                "max_per_worker": str(
+                    (runtime_quotas or {})["prewarm_max_per_worker"]
+                    if isinstance(runtime_quotas, dict) and runtime_quotas.get("prewarm_max_per_worker") is not None
+                    else (os.environ.get("DSH_PREWARM_MAX_PER_WORKER") or "")
+                ),
+                "min_free_mem_pct": float(
+                    (runtime_quotas or {})["pause_min_free_mem_pct"]
+                    if isinstance(runtime_quotas, dict) and runtime_quotas.get("pause_min_free_mem_pct") is not None
+                    else (os.environ.get("DSH_PREWARM_MIN_FREE_MEM_PCT") or 20)
+                ),
             },
             "app_limits": {
                 "cpu": str(os.environ.get("DSH_APP_CPU_LIMIT") or "2"),
@@ -450,6 +493,7 @@ def render_snapshot_markdown(
     ds = snap.get("directory_summary") or {}
     qp = snap.get("quotas_and_prewarm") or {}
     rq = qp.get("runtime_quotas") or {}
+    pp = qp.get("pause_pool") or {}
     pw = qp.get("prewarm") or {}
     al = qp.get("app_limits") or {}
     wi = snap.get("workers_and_instances") or {}
@@ -478,7 +522,8 @@ def render_snapshot_markdown(
         f"- **准入策略**：`access_mode={pf.get('access_mode') or '-'}` / `new_user_policy={pf.get('new_user_policy') or '-'}`",
         f"- **人员统计**：`{ds.get('org_count', 0)}` 个组织 · `{ds.get('user_count', 0)}` 名员工 · `{ds.get('disabled_count', 0)}` 停用 · 管理员 `{', '.join(pf.get('admins') or []) or '-'}`",
         f"- **并发与配额**：并发上限 `{rq.get('max_concurrent_instances', '-')}` · 空闲回收 `{rq.get('idle_timeout_minutes', '-')} 分钟` · 单实例 `{rq.get('instance_cpu_limit', '-')}C / {rq.get('instance_mem_limit', '-')} / {rq.get('instance_pids_limit', '-')} pids` · 托管应用 `{al.get('cpu', '-')}C / {al.get('mem', '-')}`",
-        f"- **预热与出站**：预热 `{'开' if pw.get('enabled') else '关'}`（上限 `{pw.get('max_instances', '-')}` / 单机 `{pw.get('max_per_worker') or '默认'}` / 保留内存 `{pw.get('min_free_mem_pct', '-')}%`）· 出站围栏 `{pf.get('egress_mode') or '-'}`（白名单 `{pf.get('egress_whitelist_count', 0)}` 条）",
+        f"- **弹性冻结池**：状态 `{'开' if pp.get('enabled', True) else '关'}`（闲置冻结 `{pp.get('idle_minutes', 30)} 分钟` / 超时硬回收 `{pp.get('hard_stop_minutes', 240)} 分钟` / 保留内存 `{pp.get('min_free_mem_pct', 20)}%` / 最大冻结 `{pp.get('max_paused', 0) or '按水位自动'}`）",
+        f"- **预热与出站**：预热 `{'开' if pw.get('enabled') else '关'}`（上限 `{pw.get('max_instances', '-')}` / 单机 `{pw.get('max_per_worker') if str(pw.get('max_per_worker') or '').strip() not in ('', '0') else '自动'}` / 保留内存 `{pw.get('min_free_mem_pct', '-')}%`）· 出站围栏 `{pf.get('egress_mode') or '-'}`（白名单 `{pf.get('egress_whitelist_count', 0)}` 条）",
         "",
         "## 2. Worker 节点池与实时实例分布",
         "",

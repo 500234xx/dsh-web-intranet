@@ -37,7 +37,7 @@
 - **上游定制与插件账本**：`docs/agents/customization.md`、`docs/plugins.md`
 - **部署与五子栈集群运维**：`docs/deployment.md`
 - **工程、审查、历史计划与 GitHub 票据**：`docs/agents/engineering.md`、`docs/agents/review.md`、`docs/plans/README.md`、`docs/agents/issue-tracker.md`、`docs/agents/triage-labels.md`
-- **操作 / 快速上手 / 场景接入手册**：`docs/manual.md`、`docs/DSH平台快速上手与常见问答.md`、`docs/scenario-onboarding.md`
+- **四本分角色操作与运维手册（`.md` + `.docx` 同源，R6 强校验）**：`docs/user-manual.md`（普通员工通用办公）、`docs/admin-manual.md`（运营管理员治理）、`docs/scenario-onboarding.md`（业务场景开发与迁入）、`docs/deployment.md`（部署升级与跨节点运维）
 - **本机现场部署实况台账（仅本机留存，`.gitignore` 已屏蔽不上库）**：`.local/deployments/README.md`（记录各实际部署环境的拓扑、端口段、版本、已接服务、已知雷区与待办；凡运维排障或现场变更，优先查阅并同步更新，**严禁记录明文密钥或提交入库**）
 
 <!-- aoci:begin -->

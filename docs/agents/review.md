@@ -5,7 +5,7 @@
 ## 追溯与文档完备性
 
 - **常规 PR**：正文须按 `.github/pull_request_template.md` 注明 `Closes #<票>`（或维护者直派说明）及对应 OpenSpec 变更单路径（`openspec/changes/<name>/` 或归档路径）；缺需求来源列为「必须改」。
-- **文档与文案同步（必检）**：凡改动可见行为、概念术语、部署参数或架构接线，同一交付内必须经 OpenSpec 增量规格同步 `openspec/specs/`，并更新 `docs/specs/platform.md` 修订记录、`GLOSSARY.md`、`docs/architecture.md`、`docs/agents/customization.md`、`docs/deployment.md`、`docs/manual.md` 及界面提示文案，残留过期说法一律列为「必须改」。
+- **文档与文案同步（必检）**：凡改动可见行为、概念术语、部署参数或架构接线，同一交付内必须经 OpenSpec 增量规格同步 `openspec/specs/`，并更新 `docs/specs/platform.md` 修订记录、`GLOSSARY.md`、`docs/architecture.md`、`docs/agents/customization.md`、`docs/deployment.md`、`docs/user-manual.md`、`docs/admin-manual.md`、`docs/scenario-onboarding.md` 及界面提示文案，残留过期说法一律列为「必须改」。
 
 ## 审查与验证方式（开发完自动三步收尾硬门禁）
 

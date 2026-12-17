@@ -74,7 +74,7 @@ _SANITIZE_REV_RULE_KEYS = (
     "ppt_intranet_defaults",
     "language_guard_intranet_defaults",
 )
-_INTRANET_SANITIZE_REV = 22
+_INTRANET_SANITIZE_REV = 23
 
 # Univer Viewer（同源 iframe）按需复用实例宿主 /dsh-compat/polyfill.js 离线兼容包（纯 ES5，现代浏览器零开销直通）
 _UNIVER_VIEWER_COMPAT_TAG = (
@@ -4976,10 +4976,17 @@ def _patch_dsh_mindmap(pkg_dir: Path) -> None:
     _patch_text_file(pkg_dir / "client.js", _patch_mindmap_client)
 
 
-_DSH_LANGUAGE_GUARD_PATCH_YML = """# Intranet sanitized bundle patch (dsh-web-intranet):
+_DSH_LANGUAGE_GUARD_EXTRA_RULES = (
+    "过程静噪规范：将分析思路与多步工具调用规划保留在内部思考块中；"
+    "连续调用工具期间不要在每一步之间输出大段过渡性旁白或重复复述步骤，"
+    "仅在最终答复或确需用户确认时输出简洁、直接、规范的简体中文正文。"
+)
+
+_DSH_LANGUAGE_GUARD_PATCH_YML = f"""# Intranet sanitized bundle patch (dsh-web-intranet):
 # Lock reasoning/thinking, intermediate narration, final replies and tool-call descriptions to zh-CN
 # at strength C (constant head/mid/tail systemPrompt sections preserving GPU Prefix KV Cache),
-# keep code/commands/paths/raw errors verbatim, and suppress sidebar footer UI clutter.
+# keep code/commands/paths/raw errors verbatim, keep planning inside collapsed thinking without
+# verbose step-by-step prose between tool calls, and suppress sidebar footer UI clutter.
 - insert:
     - id: dsh-language-guard
       name: dsh-language-guard
@@ -4988,12 +4995,13 @@ _DSH_LANGUAGE_GUARD_PATCH_YML = """# Intranet sanitized bundle patch (dsh-web-in
         targetLanguage: zh-CN
         strength: C
         preserveCodeTerms: true
+        extraRules: "{_DSH_LANGUAGE_GUARD_EXTRA_RULES}"
         showQuickSwitch: false
 """
 
 
 def _patch_dsh_language_guard(pkg_dir: Path) -> None:
-    """为 dsh-language-guard 注入内网中文默认配置（manual/zh-CN/C档/保留代码词/禁侧栏快切）。"""
+    """为 dsh-language-guard 注入内网中文默认配置（manual/zh-CN/C档/过程静噪/保留代码词/禁侧栏快切）。"""
     patch_file = pkg_dir / "cordis.patch.yml"
     patch_file.write_text(_DSH_LANGUAGE_GUARD_PATCH_YML, encoding="utf-8")
 
@@ -5014,6 +5022,15 @@ def _patch_dsh_language_guard(pkg_dir: Path) -> None:
         )
         if n_quick == 0 and "showQuickSwitch" in out and ".default(false)" not in out:
             raise RuntimeError("dsh-language-guard lib/index.js 未命中 showQuickSwitch 默认值锚点")
+        escaped_extra = _DSH_LANGUAGE_GUARD_EXTRA_RULES.replace("\\", "\\\\").replace("'", "\\'")
+        out, n_extra = re.subn(
+            r"(extraRules:\s*z\s*\.string\(\)\s*\.default\()''(\))",
+            lambda m: f"{m.group(1)}'{escaped_extra}'{m.group(2)}",
+            out,
+            count=1,
+        )
+        if n_extra == 0 and "extraRules" in out and escaped_extra not in out:
+            raise RuntimeError("dsh-language-guard lib/index.js 未命中 extraRules 默认值锚点")
         return out
 
     _patch_text_file(pkg_dir / "lib" / "index.js", _patch_lang_guard_host)

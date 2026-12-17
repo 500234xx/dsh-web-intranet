@@ -8,6 +8,7 @@ import {
   resolveActivePresetMeta,
   stripPtcSuffix,
   triggerSgccSsoAuthBtn,
+  useConfirm,
   useToast,
 } from '@dsh-web/ui';
 import { useRuntimeRoster } from '../runtimeBus.js';
@@ -35,7 +36,7 @@ function isThinkingLikeTier(tier) {
   return /思考|推理|深度/.test(`${tier.name || ''} ${tier.full_name || ''}`);
 }
 
-// 底栏 3 个跨数字员工高频对话伴随工具（与左侧栏一级工作台严格正交，零双入口重叠）
+// 底栏 3 个跨数字员工高频对话伴随工具（与左侧栏一级工作台严格正交，零双入口重叠；上传文件与文件夹统一收口在最左侧「+」按钮）
 export const COMPOSER_QUICK_TOOLS = [
   {
     id: 'library',
@@ -58,11 +59,38 @@ export const COMPOSER_QUICK_TOOLS = [
     label: '内网邮箱',
     icon: 'mail',
     testId: 'composer-intranet-mail-btn',
-    meta: '查信发信',
-    title: '按需挂载内网邮箱收发查信能力；首次使用或未认证时自动弹出内网账号登录框（亦可在「设置 → 账户信息」切换退出）',
+    meta: '默认开启',
+    title: '内网邮箱已默认开启；首次使用或未认证时点击弹出内网账号安全登录框（个人可在「工具箱 → 技能」按需关闭，在「设置 → 账户信息」切换退出）',
     placeholder: '输入要查的发件人、主题关键词，或交代要整理、起草的内网邮件…',
   },
 ];
+
+function isNativeComposerAttachBtn(btn, cardEl) {
+  if (!btn || !cardEl) return false;
+  if (btn.closest('[data-testid="composer-equipment-bar"]')) return false;
+  if (btn.id === 'dsh-sgcc-sso-auth-btn' || btn.getAttribute('data-testid') === 'composer-sgcc-sso-btn') return false;
+  const toolbar = btn.closest('[data-dsh-composer-toolbar="true"], [data-dsh-composer-left="true"]');
+  if (!toolbar) return false;
+  const hasFileInput = Boolean(
+    (btn.parentElement && btn.parentElement.querySelector('input[type="file"]:not([webkitdirectory])')) ||
+      toolbar.querySelector('input[type="file"]:not([webkitdirectory])'),
+  );
+  if (!hasFileInput) return false;
+  const aria = `${btn.getAttribute('aria-label') || ''} ${btn.getAttribute('title') || ''}`.trim();
+  const txt = (btn.textContent || '').trim();
+  if (/附件|上传|添加|attach|upload|file/i.test(aria)) return true;
+  const leftSlot = cardEl.querySelector('[data-dsh-composer-left="true"]') || toolbar;
+  if (leftSlot.contains(btn) && (txt === '' || txt === '+')) {
+    const nativeBtns = Array.from(leftSlot.querySelectorAll('button')).filter(
+      (b) =>
+        !b.closest('[data-testid="composer-equipment-bar"]') &&
+        b.id !== 'dsh-sgcc-sso-auth-btn' &&
+        b.getAttribute('data-testid') !== 'composer-sgcc-sso-btn',
+    );
+    return nativeBtns[0] === btn;
+  }
+  return false;
+}
 
 export function cleanToolTitle(m, fallback = 'MCP 连接器') {
   if (!m) return fallback;
@@ -177,7 +205,14 @@ function EquipmentBarInner({
   sessions,
   remote,
 }) {
+  const confirm = useConfirm();
   const toast = useToast();
+  const [folderUploadProgress, setFolderUploadProgress] = useState(null);
+  const [attachMenuOpen, setAttachMenuOpen] = useState(false);
+  const [attachMenuPos, setAttachMenuPos] = useState({ left: 16, bottom: 72, maxHeight: 240 });
+  const attachMenuRef = useRef(null);
+  const attachAnchorBtnRef = useRef(null);
+  const bypassNativeAttachRef = useRef(false);
   const { presets, skills, mcps, loaded: rosterLoaded } = useRuntimeRoster();
   const sessionKey = sessionId || 'draft';
   const [equip, setEquip] = useState(() => getSessionEquipment(sessionKey));
@@ -504,15 +539,45 @@ function EquipmentBarInner({
     applyComposerPlaceholder(mailSkillArmed ? (mailTool && mailTool.placeholder) || '' : '');
   }, [mailSkillArmed, inputDraft]);
 
+  // 合并对话框「+」上传按钮：点击统一弹出「上传文件 / 上传文件夹」双项菜单，严禁另起独立上传按钮
+  useEffect(() => {
+    if (typeof document === 'undefined') return undefined;
+    const onClickCapture = (ev) => {
+      if (bypassNativeAttachRef.current) return;
+      const barEl = barRef.current;
+      if (!barEl) return;
+      const cardEl = barEl.closest('[data-composer-card]') || barEl.closest('[data-composer-seat]');
+      if (!cardEl || !cardEl.contains(ev.target)) return;
+      const btn = ev.target && typeof ev.target.closest === 'function' ? ev.target.closest('button') : null;
+      if (!isNativeComposerAttachBtn(btn, cardEl)) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      attachAnchorBtnRef.current = btn;
+      setModeMenuOpen(false);
+      setMoreOpen(false);
+      setAttachMenuOpen((prev) => {
+        if (!prev) setAttachMenuPos(computeUpwardPopoverPos(btn, 224));
+        return !prev;
+      });
+    };
+    document.addEventListener('click', onClickCapture, true);
+    return () => {
+      document.removeEventListener('click', onClickCapture, true);
+    };
+  }, []);
+
   // 统一处理浮层外部点击、Esc 拦截关闭，以及视口缩放/滚动时的实时锚点重算
   useEffect(() => {
-    if (!modeMenuOpen && !moreOpen) return undefined;
+    if (!modeMenuOpen && !moreOpen && !attachMenuOpen) return undefined;
     const syncFloatingPos = () => {
       if (modeMenuOpen && modeBtnRef.current) {
         setModeMenuPos(computeUpwardPopoverPos(modeBtnRef.current, 264));
       }
       if (moreOpen && moreBtnRef.current) {
         setMorePos(computeUpwardPopoverPos(moreBtnRef.current, 264));
+      }
+      if (attachMenuOpen && attachAnchorBtnRef.current) {
+        setAttachMenuPos(computeUpwardPopoverPos(attachAnchorBtnRef.current, 224));
       }
     };
     syncFloatingPos();
@@ -536,6 +601,15 @@ function EquipmentBarInner({
       ) {
         setMoreOpen(false);
       }
+      if (
+        attachMenuOpen &&
+        attachMenuRef.current &&
+        !attachMenuRef.current.contains(e.target) &&
+        attachAnchorBtnRef.current &&
+        !attachAnchorBtnRef.current.contains(e.target)
+      ) {
+        setAttachMenuOpen(false);
+      }
     };
     const onKey = (e) => {
       if (e.key === 'Escape') {
@@ -543,6 +617,7 @@ function EquipmentBarInner({
         e.stopPropagation();
         setModeMenuOpen(false);
         setMoreOpen(false);
+        setAttachMenuOpen(false);
       }
     };
     document.addEventListener('mousedown', onDocDown);
@@ -555,7 +630,7 @@ function EquipmentBarInner({
       window.removeEventListener('resize', syncFloatingPos);
       window.removeEventListener('scroll', syncFloatingPos, true);
     };
-  }, [modeMenuOpen, moreOpen]);
+  }, [modeMenuOpen, moreOpen, attachMenuOpen]);
 
   const toggleSkill = (id) => {
     const cur = getSessionEquipment(sessionKey);
@@ -571,6 +646,141 @@ function EquipmentBarInner({
     const nextMcps = wasArmed ? cur.mcps.filter((x) => x !== id) : [...cur.mcps, id];
     syncEquipmentToHost(sessionKey, { ...cur, mcps: nextMcps });
   };
+
+  const handleFolderUploadDone = useCallback(
+    (res) => {
+      setFolderUploadProgress(null);
+      if (!res || res.cancelled) return;
+      if (res.busy) {
+        if (toast) toast('当前已有文件夹上传任务在进行中，请稍候完成后再试', 'warn');
+        return;
+      }
+      if (res.empty) {
+        if (res.ignoredCount > 0 && toast) {
+          toast('所选文件夹内仅包含系统隐藏或临时文件，未上传任何文档', 'warn');
+        }
+        return;
+      }
+      if (res.citation) {
+        attachCitationToSession(res.citation, sessionKey);
+        focusComposerEditor();
+      }
+      if (toast) {
+        if (res.uploadedCount === 0 && res.createdEmptyDirs === 0 && res.failedNames?.length > 0) {
+          toast(res.firstErrorMsg || `上传文件夹失败（共 ${res.failedNames.length} 项）`, 'danger');
+        } else {
+          const folderDisplay = res.topFolderName ? `「${res.topFolderName}」` : '';
+          const skipSuffix = res.ignoredCount > 0 ? `，已跳过 ${res.ignoredCount} 项隐藏文件` : '';
+          const failSuffix =
+            res.failedNames && res.failedNames.length > 0
+              ? `，${res.failedNames.length} 项失败（${res.firstErrorMsg}）`
+              : '';
+          toast(
+            `已上传文件夹${folderDisplay}（${res.uploadedCount} 个文件${res.createdEmptyDirs > 0 ? `、${res.createdEmptyDirs} 个空目录` : ''}）并关联至当前对话${skipSuffix}${failSuffix}`,
+            res.failedNames && res.failedNames.length > 0 ? 'warn' : undefined,
+          );
+        }
+      }
+    },
+    [sessionKey, toast],
+  );
+
+  // 对话区支持直接拖拽本地文件夹上传（纯文件拖拽零拦截，保持宿主原生单/多文件附件行为）
+  useEffect(() => {
+    if (typeof document === 'undefined') return undefined;
+    const isChatDropTarget = (target) => {
+      if (!target || typeof target.closest !== 'function') return false;
+      if (target.closest('[data-testid="dsh-library-page"]')) return false;
+      return Boolean(target.closest('[data-composer-card], [data-composer-seat], main'));
+    };
+    const onDragOverCapture = (ev) => {
+      if (!isChatDropTarget(ev.target)) return;
+      // Chromium 出于安全限制在 dragover 阶段 webkitGetAsEntry() 返回 null；只要拖拽包含文件/目录即放行 drop 事件，
+      // 严禁调用 stopPropagation 以免影响宿主原生单文件拖拽提示；真正的目录判定在 drop 阶段执行
+      const types = Array.from((ev.dataTransfer && ev.dataTransfer.types) || []);
+      if (types.includes('Files')) {
+        ev.preventDefault();
+      }
+    };
+    const onDropCapture = (ev) => {
+      if (!isChatDropTarget(ev.target)) return;
+      if (
+        typeof window.__dshHasDroppedDirectory === 'function' &&
+        typeof window.__dshHandleChatFolderDrop === 'function' &&
+        window.__dshHasDroppedDirectory(ev.dataTransfer)
+      ) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        void window
+          .__dshHandleChatFolderDrop(ev.dataTransfer, {
+            confirmFn: confirm,
+            onProgress: (p) => setFolderUploadProgress(p),
+            onDone: handleFolderUploadDone,
+          })
+          .catch((err) => {
+            setFolderUploadProgress(null);
+            if (toast) toast(err?.message || '拖拽上传文件夹失败', 'danger');
+          });
+      }
+    };
+    document.addEventListener('dragover', onDragOverCapture, true);
+    document.addEventListener('drop', onDropCapture, true);
+    return () => {
+      document.removeEventListener('dragover', onDragOverCapture, true);
+      document.removeEventListener('drop', onDropCapture, true);
+    };
+  }, [confirm, handleFolderUploadDone, toast]);
+
+  const triggerNativeAttachFiles = () => {
+    setAttachMenuOpen(false);
+    const btn = attachAnchorBtnRef.current;
+    if (btn && btn.isConnected) {
+      bypassNativeAttachRef.current = true;
+      try {
+        btn.click();
+      } finally {
+        bypassNativeAttachRef.current = false;
+      }
+      return;
+    }
+    const barEl = barRef.current;
+    const cardEl = barEl && (barEl.closest('[data-composer-card]') || barEl.closest('[data-composer-seat]'));
+    const nativeInput = cardEl && cardEl.querySelector('input[type="file"]:not([webkitdirectory])');
+    if (nativeInput) nativeInput.click();
+  };
+
+  const openChatFolderPicker = () => {
+    setAttachMenuOpen(false);
+    setMoreOpen(false);
+    if (folderUploadProgress) {
+      if (toast) toast('当前已有文件夹上传任务在进行中，请稍候完成后再试', 'warn');
+      return;
+    }
+    if (typeof window.__dshPickFolderForChat === 'function') {
+      window.__dshPickFolderForChat({
+        confirmFn: confirm,
+        onProgress: (p) => setFolderUploadProgress(p),
+        onDone: handleFolderUploadDone,
+        onBusy: () => {
+          if (toast) toast('当前已有文件夹上传任务在进行中，请稍候完成后再试', 'warn');
+        },
+        onError: (err) => {
+          setFolderUploadProgress(null);
+          if (toast) toast(err?.message || '上传文件夹失败', 'danger');
+        },
+      });
+    } else if (toast) {
+      toast('资料库上传服务初始化中，请稍后再试', 'warn');
+    }
+  };
+
+  const mailSkillEntry = useMemo(
+    () => (skills || []).find((s) => s && s.id === 'sgcc-intranet-mail') || null,
+    [skills],
+  );
+  const mailSkillAvailable = Boolean(mailSkillEntry && mailSkillEntry.enabled !== false);
+  // 严格尊重用户在「工具箱 → 技能」中的个人关闭意愿：停用后底栏不再强亮或挂载内网邮箱
+  const mailAvailable = mailSkillAvailable;
 
   const openLibraryPicker = () => {
     setMoreOpen(false);
@@ -601,12 +811,12 @@ function EquipmentBarInner({
     setMoreOpen(false);
     const curSso = readSgccSsoStatus();
     setSsoStatus(curSso);
-    if (presetHasMail) {
+    if (presetHasMail && mailSkillAvailable) {
       if (!curSso.loggedIn) {
         triggerSgccSsoModal();
       } else {
         focusComposerEditor();
-        if (toast) toast('当前数字员工已自带内网邮箱且账号已认证，直接交代查信或起草邮件即可');
+        if (toast) toast('内网邮箱已默认开启且账号已认证，直接交代查信、附件归档或起草邮件即可（如需关闭可前往「工具箱 → 技能」）');
       }
       return;
     }
@@ -666,13 +876,6 @@ function EquipmentBarInner({
     setMoreOpen(true);
   };
 
-  const mailSkillEntry = useMemo(
-    () => (skills || []).find((s) => s && s.id === 'sgcc-intranet-mail') || null,
-    [skills],
-  );
-  const mailSkillAvailable = Boolean(mailSkillEntry && mailSkillEntry.enabled !== false);
-  const mailAvailable = mailSkillAvailable || Boolean(presetHasMail && mailSkillEntry);
-
   useEffect(() => {
     if (!rosterLoaded || mailAvailable) return;
     if (!equip.skills.includes('sgcc-intranet-mail')) return;
@@ -709,7 +912,7 @@ function EquipmentBarInner({
   );
 
   const browserArmed = equip.mcps.includes('browser') || presetHasBrowser;
-  const mailArmed = mailSkillArmed || presetHasMail;
+  const mailArmed = mailAvailable && (mailSkillArmed || presetHasMail);
   const activeNonBrowserMcps = equip.mcps.filter((id) => id !== 'browser');
   const activeNonMailSkills = equip.skills.filter((id) => id !== 'sgcc-intranet-mail');
   const activeToolsCount = activeNonMailSkills.length + activeNonBrowserMcps.length;
@@ -768,6 +971,18 @@ function EquipmentBarInner({
         data-density={density}
         data-testid="composer-equipment-bar"
       >
+        {/* 文件夹上传中的临时进度胶囊（完成后自动消失，零常驻占位） */}
+        {folderUploadProgress ? (
+          <span
+            className="q-scene-pill is-active"
+            data-testid="composer-folder-upload-progress"
+            title={`正在上传文件夹 ${folderUploadProgress.label || ''}`}
+          >
+            <Icon name="upload" size={13} />
+            <span>{`上传中 ${folderUploadProgress.done}/${folderUploadProgress.total}…`}</span>
+          </span>
+        ) : null}
+
         {/* 1. 左侧折叠式动态模型档位单胶囊上拉触发器（仅配置 2 个及以上可见档位时展示；单档位自动极简隐藏） */}
         {showModelTierSwitcher ? (
           <button
@@ -840,6 +1055,61 @@ function EquipmentBarInner({
           </button>
         ) : null}
       </div>
+
+      {/* 合并后的「+」统一上传上拉菜单（上传文件 / 上传文件夹） */}
+      {attachMenuOpen && portalHost
+        ? createPortal(
+            <div
+              ref={attachMenuRef}
+              className="q-composer-pop q-mode-pop"
+              role="menu"
+              data-testid="composer-attach-menu"
+              style={{
+                position: 'fixed',
+                left: attachMenuPos.left,
+                top: attachMenuPos.top,
+                bottom: attachMenuPos.bottom,
+                maxHeight: attachMenuPos.maxHeight,
+                overflowY: 'auto',
+                overscrollBehavior: 'contain',
+                zIndex: 960,
+              }}
+            >
+              <button
+                type="button"
+                role="menuitem"
+                className="q-mode-pop__opt"
+                data-testid="composer-attach-files-btn"
+                onClick={triggerNativeAttachFiles}
+              >
+                <span className="q-mode-pop__icon">
+                  <Icon name="file" size={15} />
+                </span>
+                <span className="q-mode-pop__body">
+                  <span className="q-mode-pop__title">上传文件</span>
+                  <span className="q-mode-pop__desc">图片、Word、Excel、PDF 等</span>
+                </span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="q-mode-pop__opt"
+                disabled={Boolean(folderUploadProgress)}
+                data-testid="composer-attach-folder-btn"
+                onClick={openChatFolderPicker}
+              >
+                <span className="q-mode-pop__icon">
+                  <Icon name="folder" size={15} />
+                </span>
+                <span className="q-mode-pop__body">
+                  <span className="q-mode-pop__title">上传文件夹</span>
+                  <span className="q-mode-pop__desc">保留多级目录并关联当前对话</span>
+                </span>
+              </button>
+            </div>,
+            portalHost,
+          )
+        : null}
 
       {/* 动态逻辑模型档位向上圆角选择卡片 */}
       {showModelTierSwitcher && modeMenuOpen && portalHost

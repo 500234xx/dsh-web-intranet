@@ -37,9 +37,9 @@
 
 ### 1. 纯通用开箱即用底座能力矩阵（全量可在 `/ops` 在线治理）
 
-- **数字员工（Preset）**：`1` 位全能默认主助手 **「通用助手（`preset-standard`）」**（默认装配全部 7 项通用技能与 4 款本地 MCP，一站承接综合问答、公文排版、PPT、表格对账与多模态任务，支持在 `/ops` 在线修改名称、头像、简介、开场提问表、职责准则与绑定工具且重启不覆写） + `1` 个按需研发专员 **「扩展开发助手（`preset-cordis`）」** + 已授权独立业务应用随包专员与个人自建数字员工。
-- **内置通用技能（9 项：8 默认 + 1 按需）**：涵盖平台使用帮助（与 [DSH平台快速上手与常见问答.md](docs/DSH平台快速上手与常见问答.md) 单一事实同源）、国网材料写作、GB/T 9704 Word 排版、高清中文统计图、多模态与决策编排、Excel 双表对账、PDF 抽表拆并、内网邮箱纯 API（默认开启），以及 DSH 底座研发规范 `skill-dsh-intranet-spec`（按需开启）。
-- **内置本地连接器（4 款）**：官方开源纯本地工具（文件读写、Shell、Fetch 等受沙箱约束）。
+- **数字员工（Preset）**：`1` 位全能默认主助手 **「通用助手（`preset-standard`）」**（默认装配全部 6 项核心办公技能与 3 款本地 MCP，一站承接综合问答、公文写作排版合稿、PPT、表格对账与多模态任务，支持在 `/ops` 在线修改名称、头像、简介、开场提问表、职责准则与绑定工具且重启不覆写） + `1` 个按需研发专员 **「扩展开发助手（`preset-cordis`）」** + 已授权独立业务应用随包专员与个人自建数字员工。
+- **内置通用技能（8 项：7 默认 + 1 按需）**：涵盖平台使用帮助（内置图文技能 `skill-platform-help`，与 [普通员工办公使用手册](docs/user-manual.md) 保持口径一致）、**国网公文写作与排版合稿**（`skill-sgcc-word`，合并写作反套话规范与单位模板 `build/clean/merge` 为唯一引擎）、Word/PPT 高清中文配图生成、识图 OCR/语音转写与图像生成、Excel 双表对账与异常稽核、PDF 抽表转 Excel 与拆并、国网内网邮箱收发与附件归档（默认开启），以及平台扩展与业务场景研发规范 `skill-dsh-intranet-spec`（按需开启）。
+- **内置本地连接器（3 款，全部默认开启）**：官方开源纯本地受控 MCP——PDF 长文档分页精读、本地数据表 SQL 统计分析、受控网页正文速抓（已精简退役冗余 `mcp-time`）；**全部 28 项内置能力均随镜像预置导览视频（MP4）+ 单页图文手册（PDF）+ 高清截图，并在 `/ops` 支持随时覆盖与多选 `.zip` 批量导入**。
 - **纯离线工作台插件（[plugins-manifest.json](deploy/plugins-manifest.json) 纳管 15 款：13 默认 + 2 按需）**：
   - **13 款默认开启**：`dsh-univer-office@0.6.2`（在线办公编辑）、`dsh-ppt@1.2.2`（PPT 工作台与制作）、`dsh-kill-ai-slop@0.8.2`（文档去 AI 味三维质检）、`dsh-sgcc-sso-auth@1.0.0`（内网统一认证与邮箱弹窗）、`meow-memory@0.33.4`（跨会话长期记忆，支持在「设置 → 个人记忆」可视化管理）、`dsh-md-plus@0.6.2`（流程图与排版）、`dsh-genui@0.3.4`（内联交互图表看板）、`dsh-ask-selection@0.2.1`（划词追问改稿）、`@showin2333/dsh-plugin-share-image@1.1.3`（分享长图）、`@deepseek-ai/dsh-experimental-session-titles-bundle`（动态标题）、`@deepseek-ai/dsh-experimental-session-search`（跨会话检索）、`dsh-message-rewind@1.4.1`（历史消息编辑与回滚）、`dsh-language-guard@0.4.1`（中文思考与过程语言锁定）。
   - **2 款按需开启**：`@jeffreylong/dsh-mindmap@0.2.1`（思维导图查看编辑）、`dsh-xmind-excel@1.0.6`（导图转台账）。
@@ -125,14 +125,14 @@
   - [docs/architecture.md](docs/architecture.md) — 访问面分层（L0~L2）、员工面与管理面联动全图、`5 × 16C/32G` 集群拓扑与七大端到端链路
   - [docs/specs/platform.md](docs/specs/platform.md) — 平台目标态唯一权威行为规格（包含全部页面行为、接口契约与 `/ops` v4.5 细则）
   - [GLOSSARY.md](GLOSSARY.md) — 底座与独立业务场景共用标准术语词汇表
-- **2. 想给员工或管理员分发操作说明书 / 速查指南**：
-  - [docs/manual.md](docs/manual.md) — 「渝电小信」人工智能平台底座系统功能与操作说明书全文（配套图文版 [docs/DSH平台操作手册.docx](docs/DSH平台操作手册.docx)）
-  - [docs/DSH平台快速上手与常见问答.md](docs/DSH平台快速上手与常见问答.md) — 员工 5 分钟极速上手卡、`/ops` 七面板速查与 FAQ 10 问（配套 [docs/DSH平台快速上手与常见问答.docx](docs/DSH平台快速上手与常见问答.docx)，与内置技能 `skill-platform-help` 同源）
-- **3. 准备上线部署、接入重庆 ISC 或按需部署配套算力服务**：
-  - [docs/deployment.md](docs/deployment.md) — `5 × 16C/32G + 2 TB` 纯跨节点五子栈部署全步骤、防火墙与高端口矩阵、ISC 两阶段接入、`voice-desk / OCR / Jev / 生图 / 向量` 配套服务部署与转 MCP 清单、版本平滑升级（配套正式 Word 版 [docs/DSH平台部署与跨节点运维手册.docx](docs/DSH平台部署与跨节点运维手册.docx)；执行 `python tools/build_deployment_manual.py` 可一键整理全部部署文档与脚本至 `dist/渝电小信-部署与全套手册包/`）
+- **2. 想给普通员工或运营管理员分发分角色操作手册（4 本体系之员工/管理员册）**：
+  - [docs/user-manual.md](docs/user-manual.md) — **普通员工通用办公使用手册**（对话工作台、资料库与多人协同、演示文稿/会议纪要/文档批处理、知识库令牌、个人工坊与 FAQ；配套图文 Word 版 [docs/渝电小信-普通员工办公使用手册.docx](docs/渝电小信-普通员工办公使用手册.docx)）
+  - [docs/admin-manual.md](docs/admin-manual.md) — **运营管理员治理手册**（`/ops` 七面板治理、人员与 Excel 授权、容器配额/弹性冻结池/预热池热配、模型与知识底座多令牌托管、能力上下架审批、审计与只读轨迹巡检；配套图文 Word 版 [docs/渝电小信-运营管理员治理手册.docx](docs/渝电小信-运营管理员治理手册.docx)）
+- **3. 准备上线部署、接入重庆 ISC、平滑升级或按需部署配套算力服务**：
+  - [docs/deployment.md](docs/deployment.md) — **部署升级与跨节点运维手册**（`5 × 16C/32G + 2 TB` 五子栈部署、`v1.1.1 → v1.2.9` 无损升级、防火墙与高端口矩阵、弹性冻结池 0-Swap 护栏、ISC 两阶段接入、`voice-desk / OCR / Jev / 生图 / 向量` 配套服务部署；配套正式 Word 版 [docs/渝电小信-部署升级与跨节点运维手册.docx](docs/渝电小信-部署升级与跨节点运维手册.docx)；执行 `python tools/build_deployment_manual.py` 可一键整理全部部署文档与脚本至 `dist/渝电小信-部署与全套手册包/`）
   - [deploy/offline/部署说明.md](deploy/offline/部署说明.md) — 离线镜像交付包内容清单与跨节点分栈导入说明
-- **4. 准备研发或接入独立业务场景、工作台插件、MCP 连接器与标准 Skill**：
-  - [docs/scenario-onboarding.md](docs/scenario-onboarding.md) — 5 类扩展能力接入实战、开放公共能力网关、自动化唤醒与十条安全合规红线（配套 [docs/DSH平台场景接入手册.docx](docs/DSH平台场景接入手册.docx) 与开箱即用脚手架包 `docs/渝电小信底座扩展开发手册与脚手架包.zip`）
+- **4. 准备研发或迁入业务场景（纯技能 / RPA 技能 / 外部系统+MCP / 全栈 `.tgz` 业务应用）**：
+  - [docs/scenario-onboarding.md](docs/scenario-onboarding.md) — **业务场景开发与迁入手册**（含 4 大业务场景分类选型与财务 8+4、i6000 监控与审计/督办 `.tgz` 真实改造实操、开放公共能力网关、自动化唤醒与十条安全合规红线；配套 Word 版 [docs/渝电小信-业务场景开发与迁入手册.docx](docs/渝电小信-业务场景开发与迁入手册.docx) 与开箱即用脚手架包 `docs/渝电小信底座扩展开发手册与脚手架包.zip`）
   - [docs/plugins.md](docs/plugins.md) — Golden Profile 6 个系统必须件、15 款离线插件分层契约与 `P-CHECK-1~6` 预检门禁
   - [docs/agents/customization.md](docs/agents/customization.md) — 上游 `@deepseek-ai/dsh` 零手术定制维护账本
 - **5. 底座工程规范、版本账本与验收清单**：

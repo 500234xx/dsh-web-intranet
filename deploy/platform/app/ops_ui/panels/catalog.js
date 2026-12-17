@@ -2666,9 +2666,9 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
           ? `<button type="button" class="q-btn q-btn--primary q-btn--sm" id="btn-cat-new-preset">+ 新建数字员工</button>`
           : subTab === 'skills'
             ? `
-              <label class="q-btn q-btn--primary q-btn--sm" id="ops-skill-pkg-btn" style="cursor:pointer;" title="遵循 agentskills.io 规范，一键导入 .zip 技能包或标准 SKILL.md 文件">
+              <label class="q-btn q-btn--primary q-btn--sm" id="ops-skill-pkg-btn" style="cursor:pointer;" title="遵循 agentskills.io 规范，支持单选或多选批量一键导入 .zip 技能包或标准 SKILL.md 文件">
                 <span id="ops-skill-pkg-label">+ 导入技能 (.zip / .md)</span>
-                <input type="file" accept=".md,.zip" id="ops-skill-pkg-upload" style="display:none;" />
+                <input type="file" accept=".md,.zip" multiple id="ops-skill-pkg-upload" style="display:none;" />
               </label>
               <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="btn-cat-new-skill">+ 在线编写技能</button>
             `
@@ -2700,51 +2700,77 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
     if (skillPkgInp) {
       skillPkgInp.onchange = async (ev) => {
         const inp = ev.target;
-        const f = inp.files && inp.files[0];
+        const files = Array.from(inp.files || []);
         inp.value = '';
-        if (!f || inp.disabled) return;
+        if (files.length === 0 || inp.disabled) return;
         const lbl = toolsEl.querySelector('#ops-skill-pkg-label');
         inp.disabled = true;
-        if (lbl) lbl.textContent = '导入中…';
+        const okItems = [];
+        const failedMsgs = [];
         try {
-          let title = f.name.replace(/\.(zip|md)$/i, '');
-          let description = '';
-          let skillMd = '';
-          if (/\.md$/i.test(f.name)) {
-            const rawTxt = await f.text();
-            const meta = parseSkillMarkdownMeta(rawTxt);
-            if (meta.title) title = meta.title;
-            if (meta.description) description = meta.description;
-            skillMd = rawTxt;
+          for (let i = 0; i < files.length; i += 1) {
+            const f = files[i];
+            if (lbl) lbl.textContent = files.length > 1 ? `批量导入中 (${i + 1}/${files.length})…` : '导入中…';
+            try {
+              const isMd = /\.md$/i.test(f.name);
+              let title = isMd ? f.name.replace(/\.md$/i, '') : '';
+              let description = '';
+              let skillMd = '';
+              if (isMd) {
+                const rawTxt = await f.text();
+                const meta = parseSkillMarkdownMeta(rawTxt);
+                if (meta.title) title = meta.title;
+                if (meta.description) description = meta.description;
+                skillMd = rawTxt;
+              }
+              const archiveB64 = await new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => resolve(String(reader.result || '').split(',')[1] || '');
+                reader.onerror = () => reject(new Error('读取技能文件失败'));
+                reader.readAsDataURL(f);
+              });
+              const r = await api('/admin/catalog/visual', {
+                method: 'POST',
+                body: {
+                  category: 'skill',
+                  title,
+                  description,
+                  skill_md: skillMd,
+                  archive_b64: archiveB64,
+                  filename: f.name,
+                  visibility_mode: 'assigned',
+                  default_enabled: false,
+                },
+              });
+              if (!r.ok) {
+                failedMsgs.push(`${f.name}: ${r.error || '导入失败'}`);
+                continue;
+              }
+              const saved = r.data?.item || {};
+              okItems.push({ item: saved.item, title: saved.title || title || f.name.replace(/\.(zip|md)$/i, '') });
+            } catch (err) {
+              failedMsgs.push(`${f.name}: ${err.message || '读取失败'}`);
+            }
           }
-          const archiveB64 = await new Promise((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = () => resolve(String(reader.result || '').split(',')[1] || '');
-            reader.onerror = () => reject(new Error('读取技能文件失败'));
-            reader.readAsDataURL(f);
-          });
-          const r = await api('/admin/catalog/visual', {
-            method: 'POST',
-            body: {
-              category: 'skill',
-              title,
-              description,
-              skill_md: skillMd,
-              archive_b64: archiveB64,
-              filename: f.name,
-              visibility_mode: 'public',
-              default_enabled: false,
-            },
-          });
-          if (!r.ok) {
-            toast(r.error || '导入技能失败', 'danger');
+          const errSummary =
+            failedMsgs.length > 2
+              ? `${failedMsgs.slice(0, 2).join('；')} 等 ${failedMsgs.length} 项`
+              : failedMsgs.join('；');
+          if (failedMsgs.length > 0 && okItems.length === 0) {
+            toast(errSummary, 'danger');
             return;
           }
-          const saved = r.data?.item || {};
-          toast(`已导入技能「${saved.title || title}」`);
-          await renderCatalog(view, toolsEl, { tab: 'skills', focusItem: saved.item });
-        } catch (err) {
-          toast(err.message || '导入技能失败', 'danger');
+          if (failedMsgs.length > 0) {
+            toast(`已导入 ${okItems.length} 项技能，${failedMsgs.length} 项失败（${errSummary}）`, 'warn');
+          } else if (okItems.length === 1) {
+            toast(`已导入技能「${okItems[0].title}」（默认定向授权，可按需放开或授权）`);
+          } else {
+            toast(`已批量导入 ${okItems.length} 项技能（默认定向授权，可按需放开或授权）`);
+          }
+          const lastSaved = okItems[okItems.length - 1];
+          if (document.body.contains(view) && toolsEl.querySelector('#ops-skill-pkg-upload')) {
+            await renderCatalog(view, toolsEl, { tab: 'skills', focusItem: lastSaved && lastSaved.item });
+          }
         } finally {
           inp.disabled = false;
           if (lbl) lbl.textContent = '+ 导入技能 (.zip / .md)';

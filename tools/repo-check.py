@@ -89,24 +89,24 @@ YAML_KV_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_-]*)\s*:\s*(.*)$")
 
 DOCX_PAIRS: tuple[tuple[str, str, str], ...] = (
     (
-        "docs/manual.md",
-        "docs/DSH平台操作手册.docx",
-        "python tools/build_platform_manual.py",
+        "docs/user-manual.md",
+        "docs/渝电小信-普通员工办公使用手册.docx",
+        "python tools/build_user_manual.py",
     ),
     (
-        "docs/DSH平台快速上手与常见问答.md",
-        "docs/DSH平台快速上手与常见问答.docx",
-        "python tools/build_platform_quickstart.py",
+        "docs/admin-manual.md",
+        "docs/渝电小信-运营管理员治理手册.docx",
+        "python tools/build_admin_manual.py",
     ),
     (
         "docs/scenario-onboarding.md",
-        "docs/DSH平台场景接入手册.docx",
+        "docs/渝电小信-业务场景开发与迁入手册.docx",
         "python tools/build_scenario_onboarding.py",
     ),
     (
         "docs/deployment.md",
-        "docs/DSH平台部署与跨节点运维手册.docx",
-        "python tools/build_deployment_manual.py",
+        "docs/渝电小信-部署升级与跨节点运维手册.docx",
+        "python tools/build_deployment_manual.py --docx-only",
     ),
 )
 
@@ -745,11 +745,10 @@ def check_r5_plugins_manifest_sync(root: Path) -> list[str]:
         "README.md",
         "docs/architecture.md",
         "docs/plugins.md",
-        "docs/manual.md",
+        "docs/user-manual.md",
+        "docs/admin-manual.md",
         "docs/scenario-onboarding.md",
-        "docs/DSH平台快速上手与常见问答.md",
         "deploy/platform/app/help_kb.py",
-        "tools/build_platform_manual.py",
     )
     for rel_target in drift_scan_targets:
         t_path = root / rel_target

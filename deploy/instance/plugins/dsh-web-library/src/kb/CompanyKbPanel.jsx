@@ -171,7 +171,7 @@ export function CompanyKbPanel({ onCiteSpace, onAskWithSnippet, onSpacesCountCha
         <InlineNotice tone="info" title="当前暂无可见的公司或部门知识空间">
           {kbMeta.kb_base_configured
             ? '若您拥有部门或项目专属知识库权限，可点击右上角「管理个人专属 Token」绑定您的知识底座令牌；公共知识库由管理员在运营管理台统一配置。'
-            : '管理员尚未在「运营管理台 → 服务与模型 → 协同与知识检索」启用公司知识服务底座或演示制度库。'}
+            : '管理员尚未在「运营管理台 → 服务与模型 → 知识底座与协同」启用公司知识服务底座或演示制度库。'}
         </InlineNotice>
       ) : null}
 

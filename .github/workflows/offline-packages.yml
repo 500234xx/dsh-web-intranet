@@ -185,6 +185,8 @@ jobs:
                       "deploy/dshctl.sh",
                       "deploy/docker-compose.yml",
                       "deploy/migration-tool.py",
+                      "deploy/snapshot-tool.py",
+                      "deploy/preload-tool.py",
                       "deploy/build-offline.sh",
                       "deploy/build-offline.ps1",
                       "pyproject.toml",

@@ -88,7 +88,7 @@ description: "渝电小信（dsh-web-intranet）七大端到端架构与治理�
 ## 三、跨模块与跨仓变更触点检查表
 
 - [ ] **改了品牌名 / Logo / 主题令牌**：同步核查 `ops_ui/`、`platform/assets/brand-logo.png`、`main.py` `403` 页、`service_center.py`、`deploy/hub/templates/*.html`（注意 `oauth_fragment_callback.html` 保持单 `<script>` 纯 ES5 契约）。
-- [ ] **改了 `/ops` 页签名称 / 配额默认值 / 能力描述**：同步更新 `deploy/platform/app/help_kb.py`、`docs/manual.md`、`tools/build_platform_manual.py`、`docs/scenario-onboarding.md`，并重跑三套文档生成脚本同步 `.docx`。
+- [ ] **改了 `/ops` 页签名称 / 配额默认值 / 能力描述**：同步更新 `deploy/platform/app/help_kb.py`、`docs/user-manual.md`、`docs/admin-manual.md`、`docs/scenario-onboarding.md`、`docs/deployment.md`，并重跑四套分角色手册生成脚本同步 `.docx`。
 - [ ] **改了内置插件或新增扩展包**：同步核对 `deploy/plugins-manifest.json` 与 `docs/agents/customization.md` 第五/六节（`P-CHECK-1` ~ `P-CHECK-6`）。
 - [ ] **涉及业务场景需求**：确认业务代码落在独立业务仓，底座仓仅提供通用开放接口与标准装载契约，零业务名词残留。
 
@@ -110,10 +110,11 @@ node tools/ui-lint.mjs deploy/platform/app/ops_ui
 node tools/ui-lint.mjs deploy/hub/templates
 node tools/js-check.mjs --strict
 
-# 4. 若修改了 help_kb.py / manual.md / scenario-onboarding.md，同步重建 .docx
-python tools/build_platform_manual.py
-python tools/build_platform_quickstart.py
+# 4. 若修改了 help_kb.py / 四本分角色手册源稿，同步重建 .docx
+python tools/build_user_manual.py
+python tools/build_admin_manual.py
 python tools/build_scenario_onboarding.py
+python tools/build_deployment_manual.py --docx-only
 
 # 5. 仓内日常统一严格快检门禁（含 ruff + ui-lint + js-check + repo-check + 单测；发版走 cd deploy && ./dshctl.sh rollout）
 python tools/verify.py fast --strict

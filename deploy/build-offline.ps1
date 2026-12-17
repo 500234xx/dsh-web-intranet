@@ -219,7 +219,7 @@ for yml_path in sorted(stacks.glob('*/compose.yml')):
         newline='\n',
     )
 
-for rel in ('deploy/dshctl.sh', 'deploy/migration-tool.py', 'deploy/.env.example', 'deploy/docker-compose.yml'):
+for rel in ('deploy/dshctl.sh', 'deploy/migration-tool.py', 'deploy/snapshot-tool.py', 'deploy/preload-tool.py', 'deploy/.env.example', 'deploy/docker-compose.yml'):
     p = stage / rel
     if p.is_file():
         p.write_bytes(p.read_bytes().replace(b'\r\n', b'\n'))
@@ -303,8 +303,12 @@ foreach ($curRole in $TargetRoles) {
         $StageDeploy = [IO.Directory]::CreateDirectory((Join-Path $Stage 'deploy')).FullName
         $StageVerdaccio = [IO.Directory]::CreateDirectory((Join-Path $StageDeploy 'verdaccio')).FullName
         $StageBundles = [IO.Directory]::CreateDirectory((Join-Path $Stage 'bundles')).FullName
+        $StagePreload = [IO.Directory]::CreateDirectory((Join-Path $Stage 'preload')).FullName
+        if (Test-Path -LiteralPath (Join-Path $Deploy 'offline\preload\README.md')) {
+            Copy-Item -LiteralPath (Join-Path $Deploy 'offline\preload\README.md') -Destination (Join-Path $StagePreload 'README.md')
+        }
 
-        foreach ($f in @('.env.example', 'dshctl.sh', 'docker-compose.yml', 'plugins-manifest.json', 'migration-tool.py')) {
+        foreach ($f in @('.env.example', 'dshctl.sh', 'docker-compose.yml', 'plugins-manifest.json', 'migration-tool.py', 'snapshot-tool.py', 'preload-tool.py')) {
             Copy-Item -LiteralPath (Join-Path $Deploy $f) -Destination (Join-Path $StageDeploy $f)
         }
         Copy-Item -LiteralPath (Join-Path $Deploy 'verdaccio\config.yaml') -Destination (Join-Path $StageVerdaccio 'config.yaml')

@@ -49,7 +49,7 @@ flowchart TB
 
     subgraph CTRL1["控制与存储主节点 (CCE01 · 16C/32G · 挂载 2TB 云块盘 /data)"]
         HUB["hub :31081 对外 / :32101 内网 API<br/>ISC 三模认证 · 自签/正式 TLS · 早高峰平滑唤醒"]
-        PLAT["platform :32102<br/>/ops 七大扁平面板(含协同与知识检索) · 0ms缓存驱逐 · /api/open/v1/*(含collab与sgcc-bdc桥接)"]
+        PLAT["platform :32102<br/>/ops 七大扁平面板(含知识底座与协同) · 0ms缓存驱逐 · /api/open/v1/*(含collab与sgcc-bdc桥接)"]
         COLLAB["univer-collab :8095 (仅内网)<br/>Plan B1 纯开源多人实时协同引擎 (Univer Core + Yjs + ws)"]
         MGW["model-gateway :32104<br/>极速/思考逻辑池 + 思考参数方言转换"]
         EGP["egress-proxy :32103"]

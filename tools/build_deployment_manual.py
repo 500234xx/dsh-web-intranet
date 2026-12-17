@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""从单一事实源 docs/deployment.md 同源生成《DSH平台部署与跨节点运维手册.docx》，
+"""从单一事实源 docs/deployment.md 同源生成《渝电小信-部署升级与跨节点运维手册.docx》，
 并整理输出一站式可打包分发的《dist/渝电小信-部署与全套手册包/》及同名 .zip 归档。
 """
 from __future__ import annotations
@@ -22,20 +22,20 @@ from build_scenario_onboarding import (  # noqa: E402
 from release import build_deploy_manifests_bundle, read_repo_versions  # noqa: E402
 
 SRC_MD = REPO / "docs" / "deployment.md"
-DEPLOY_DOCX = REPO / "docs" / "DSH平台部署与跨节点运维手册.docx"
+DEPLOY_DOCX = REPO / "docs" / "渝电小信-部署升级与跨节点运维手册.docx"
 DEFAULT_BUNDLE_DIR = REPO / "dist" / "渝电小信-部署与全套手册包"
 
 
 def build_deployment_manual_docx() -> Path:
-    """将 docs/deployment.md 同源渲染为《DSH平台部署与跨节点运维手册.docx》。"""
+    """将 docs/deployment.md 同源渲染为《渝电小信-部署升级与跨节点运维手册.docx》。"""
     return render_markdown_manual_docx(
         src_md=SRC_MD,
         out_docx=DEPLOY_DOCX,
-        banner_text="STATE GRID QINGHENG  ·  CROSS-NODE CLUSTER DEPLOYMENT & ISC INTEGRATION",
-        title_text="「渝电小信」跨节点集群部署与 ISC 接入手册",
-        subtitle_text="5×16C/32G + 2TB 跨节点五子栈部署 · 高端口防火墙矩阵 · 重庆 ISC 两阶段上线 · A~F 配套服务接入",
-        header_text="「渝电小信」人工智能平台底座 · 跨节点集群部署、ISC 接入与配套服务清单",
-        footer_text="五子栈跨节点生产拓扑（31081~32499）  |  重庆 ISC 两阶段上线与平滑数据迁移",
+        banner_text="STATE GRID QINGHENG  ·  CROSS-NODE CLUSTER DEPLOYMENT & UPGRADE MANUAL",
+        title_text="「渝电小信」部署、升级与跨节点运维手册",
+        subtitle_text="5 节点五子栈部署 · 28xxx/31xxx 端口矩阵 · v1.1.1→v1.2.9 无损升级 · 弹性冻结池 0-Swap 调参",
+        header_text="「渝电小信」人工智能平台底座 · 部署、升级与跨节点集群运维手册",
+        footer_text="五子栈跨节点生产拓扑  |  无损升级、弹性冻结池与平滑数据迁移",
         log_tag="deployment",
     )
 
@@ -47,25 +47,25 @@ def _write_readme_index(target_dir: Path, version: str) -> None:
 
 ## 目录结构与推荐阅读顺序
 
-### `01-跨节点集群部署与ISC接入手册/`（运维 & ISC 对接团队必读）
-1. `DSH平台部署与跨节点运维手册.docx` / `deployment.md`
-   - `5 × 16C/32G + 2 TB` 纯跨节点五子栈生产拓扑、高端口（`31081 ~ 32499`）防火墙矩阵、节点 1~5 分步执行命令；
-   - 重庆 `ISC_SSO` 两阶段上线步骤（第 1 天 `cas_direct` 零审批启用 → 正式 `oauth2` 备案参数表与 `isc_probe.py` 探测）；
-   - `A ~ F` 进阶配套服务（`voice-desk` 语音、`vision` 模型/OCR、`TypeSafe Jev`、文生图、向量库与自定义 HTTP 接口/转 MCP）部署与接入清单，以及无损升级备份流程。
+### `01-跨节点集群部署与无损升级手册/`（运维 & ISC 对接团队必读）
+1. `渝电小信-部署升级与跨节点运维手册.docx` / `deployment.md`
+   - `5 × 16C/32G + 2 TB` 纯跨节点五子栈生产拓扑、高端口防火墙矩阵、节点 1~5 分步执行命令；
+   - `v1.1.1 → v1.2.9+` 存量集群无损滚动升级、弹性容器冻结池 0-Swap 调参与跨节点附件持久化；
+   - 重庆 `ISC_SSO` 两阶段上线步骤与 `A ~ F` 进阶配套服务接入清单。
 2. `离线镜像交付包部署说明.md`（来自 `deploy/offline/部署说明.md`）：离线镜像包裹与跨节点导入速查。
 3. `内网Windows离线开发包说明.md`（来自 `deploy/devkit/内网开发.md`）：断网 Windows 开发调试包使用指南。
 
 ### `02-跨节点编排文件与现场探测运维工具/`（直接带去目标环境使用）
-- `dsh-web-deploy-manifests-{version}.tar.gz`：包含全部 5 层子栈 `compose.yml`、`.env.example`、`dshctl.sh`、TLS 签发脚本与 26 表迁移工具，**零私密密钥、零本地 `.env`**，解压即可配合离线镜像包部署；
+- `dsh-web-deploy-manifests-{version}.tar.gz`：包含全部 5 层子栈 `compose.yml`、`.env.example`、`dshctl.sh`、TLS 签发脚本与迁移工具，**零私密密钥、零本地 `.env`**，解压即可配合离线镜像包部署；
 - `dshctl.sh` / `migration-tool.py` / `gen-intranet-cert.sh` / `.env.example`：跨节点控制、逻辑备份导出导入与一键签发内网根证书脚本；
 - `isc_probe.py` / `sync_portal_org.py` / `import_org_roster.py` / `pypi-import.py`：ISC 现场探测、门户通讯录只读同步、花名册导入与 PyPI 离线批导工具。
 
-### `03-平台操作与日常治理手册/`（培训员工与 `/ops` 管理员）
-- `DSH平台操作手册.docx` / `manual.md`：平台功能全表与管理后台详细图文说明；
-- `DSH平台快速上手与常见问答.docx` / `DSH平台快速上手与常见问答.md`：5 分钟极速上手卡与高频排障 10 问（与平台内置 `平台使用帮助` 技能同源）。
+### `03-普通员工与管理员分角色手册/`（培训一线员工与 `/ops` 运营管理员）
+- `渝电小信-普通员工办公使用手册.docx` / `user-manual.md`：面向全体员工的日常通用办公指南（对话、资料库、公司知识库与个人多令牌、Univer 协同、PPT/会议纪要/文档批处理、受控手登、个人工坊与 FAQ 10 问）；
+- `渝电小信-运营管理员治理手册.docx` / `admin-manual.md`：面向平台管理员的 `/ops` 七大面板治理全流程（冻结池监控、人员与 Excel 授权、模型与知识底座多令牌托管、能力审批与真下架、联网白名单与只读轨迹审计）。
 
-### `04-配套服务与业务场景扩展接入手册/`（给独立场景/外部系统研发团队）
-- `DSH平台场景接入手册.docx` / `scenario-onboarding.md`：5 类扩展能力开发规范与十条安全合规红线；
+### `04-业务场景开发与迁入手册/`（给独立场景研发与业务迁入团队）
+- `渝电小信-业务场景开发与迁入手册.docx` / `scenario-onboarding.md`：按 4 类场景分类选型（附财务 8 Python + 4 RPA、i6000 3 技能 + Grafana MCP + 离线 HTML、审计/督办 `.tgz` 真实迁入范例）、5 类开放标准规范与十条安全合规红线；
 - `场景接入安全合规准入评审表.xlsx`：扩展接入前必填自检与审批评审单；
 - `渝电小信底座扩展开发手册与脚手架包.zip`：标准 `.zip/.md` 技能、三模式 MCP、原生 `.tgz` 插件与全栈业务应用脚手架成品包（附 `ui-lint.mjs` 与 `tokens.css`）。
 """
@@ -82,10 +82,10 @@ def assemble_deployment_delivery_folder(target_dir: Path | None = None) -> tuple
         shutil.rmtree(bundle_dir)
     bundle_dir.mkdir(parents=True, exist_ok=True)
 
-    d1 = bundle_dir / "01-跨节点集群部署与ISC接入手册"
+    d1 = bundle_dir / "01-跨节点集群部署与无损升级手册"
     d2 = bundle_dir / "02-跨节点编排文件与现场探测运维工具"
-    d3 = bundle_dir / "03-平台操作与日常治理手册"
-    d4 = bundle_dir / "04-配套服务与业务场景扩展接入手册"
+    d3 = bundle_dir / "03-普通员工与管理员分角色手册"
+    d4 = bundle_dir / "04-业务场景开发与迁入手册"
     for sub in (d1, d2, d3, d4):
         sub.mkdir(parents=True, exist_ok=True)
 
@@ -117,19 +117,19 @@ def assemble_deployment_delivery_folder(target_dir: Path | None = None) -> tuple
         if src.is_file():
             shutil.copy2(src, d2 / src.name)
 
-    # 03: 操作与上手手册
+    # 03: 普通员工与管理员分角色手册
     for src in (
-        REPO / "docs" / "DSH平台操作手册.docx",
-        REPO / "docs" / "manual.md",
-        REPO / "docs" / "DSH平台快速上手与常见问答.docx",
-        REPO / "docs" / "DSH平台快速上手与常见问答.md",
+        REPO / "docs" / "渝电小信-普通员工办公使用手册.docx",
+        REPO / "docs" / "user-manual.md",
+        REPO / "docs" / "渝电小信-运营管理员治理手册.docx",
+        REPO / "docs" / "admin-manual.md",
     ):
         if src.is_file():
             shutil.copy2(src, d3 / src.name)
 
-    # 04: 场景接入与脚手架包
+    # 04: 业务场景开发与迁入手册及脚手架包
     for src in (
-        REPO / "docs" / "DSH平台场景接入手册.docx",
+        REPO / "docs" / "渝电小信-业务场景开发与迁入手册.docx",
         REPO / "docs" / "scenario-onboarding.md",
         REPO / "docs" / "渝电小信底座扩展开发手册与脚手架包.zip",
     ):
@@ -154,7 +154,7 @@ def assemble_deployment_delivery_folder(target_dir: Path | None = None) -> tuple
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="生成部署 Word 手册并整理一站式部署手册文件夹")
-    parser.add_argument("--docx-only", action="store_true", help="仅重建 docs/DSH平台部署与跨节点运维手册.docx")
+    parser.add_argument("--docx-only", action="store_true", help="仅重建 docs/渝电小信-部署升级与跨节点运维手册.docx")
     args = parser.parse_args(argv)
 
     build_deployment_manual_docx()
