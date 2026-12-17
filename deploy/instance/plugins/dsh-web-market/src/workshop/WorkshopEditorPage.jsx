@@ -343,7 +343,7 @@ export function WorkshopEditorPage({
         label: String(sp.name || sp.space_id),
         sub:
           sp.source === 'personal'
-            ? `个人专属令牌（${sp.token_label || '个人令牌'}，上架审批后自动安全托管共享）`
+            ? `专属 Token（${sp.token_label || '专属 Token'}，上架审批后自动安全托管共享）`
             : sp.source === 'assigned'
               ? `场景共享（${sp.token_label || '平台托管'}）`
               : '公司公共知识库',
@@ -1405,7 +1405,7 @@ export function WorkshopEditorPage({
 
               <Field
                 label="绑定知识库空间"
-                helpTip="绑定后，该数字员工回答制度或专业问题时将优先定向检索所选的公司公共、场景共享或个人专属知识库空间；如绑定个人专属空间，上架审批通过后将由平台加密托管，同组获权同事无需单独配 Token。"
+                helpTip="绑定后，该数字员工回答制度或专业问题时将优先定向检索所选的公司公共、场景共享或专属 Token 知识库空间；如绑定专属 Token 空间，上架审批通过后将由平台加密托管，同组获权同事无需单独配 Token。"
               >
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <Combobox
@@ -1417,7 +1417,7 @@ export function WorkshopEditorPage({
                     placeholder={
                       kbSpaceOptions.length > 0
                         ? '可选：绑定定向检索的知识库空间'
-                        : '暂无可见知识空间，可点下方管理我的专属知识令牌'
+                        : '暂无可见知识空间，可点下方管理专属 Token'
                     }
                     testId="ws-kb-spaces-combobox"
                   />
@@ -1429,7 +1429,7 @@ export function WorkshopEditorPage({
                       data-testid="ws-manage-kb-tokens-btn"
                       onClick={() => setKbTokenModalOpen(true)}
                     >
-                      管理我的专属知识令牌
+                      管理专属 Token
                     </Button>
                     <Button
                       size="sm"
@@ -1901,8 +1901,8 @@ export function WorkshopEditorPage({
       >
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           {category === 'preset' && selectedPersonalKbTokens.length > 0 ? (
-            <InlineNotice tone="brand" title="个人专属知识令牌将自动托管共享">
-              {`该数字员工绑定了 ${selectedPersonalKbTokens.length} 个个人专属知识底座令牌下的空间。管理员批准上架后，平台将在服务端加密托管对应令牌并按可见范围开放检索，获权同事零配置即可直接使用。`}
+            <InlineNotice tone="brand" title="专属 Token 将自动托管共享">
+              {`该数字员工绑定了 ${selectedPersonalKbTokens.length} 个专属 Token 下的知识空间。管理员批准上架后，平台将在服务端加密托管对应 Token 并按可见范围开放检索，获权同事零配置即可直接使用。`}
             </InlineNotice>
           ) : null}
           <Field label="拟发布可见范围" required helpTip="管理员审批通过后，将按所选可见范围发布至平台工具箱。">
@@ -1928,9 +1928,9 @@ export function WorkshopEditorPage({
       <PersonalKbTokensModal
         open={kbTokenModalOpen}
         platformBase={PBASE}
-        title="管理我的专属知识底座令牌"
+        title="管理专属 Token（支持绑定多个）"
         noticeTitle="零配置团队共享机制"
-        noticeBody="在此绑定的个人/部门专属知识底座 Token 采用服务端加密存储，添加后可立即在左侧「绑定知识库空间」中勾选；当该数字员工申请上架并获管理员批准后，平台会自动加密托管对应令牌供授权成员零配置直接使用。"
+        noticeBody="在此绑定的个人或场景专属 Token 采用服务端加密存储，添加后可立即在左侧「绑定知识库空间」中勾选；当该数字员工申请上架并获管理员批准后，平台会自动加密托管对应 Token 供授权成员零配置直接使用。"
         testId="ws-kb-tokens-modal"
         onClose={() => setKbTokenModalOpen(false)}
         onChanged={() => loadAvailableKbSpaces(true)}

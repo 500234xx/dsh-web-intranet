@@ -22,15 +22,15 @@
 - **弹性容器冻结池 0-Swap 4 小时硬回收默认值与 `/ops` 全参数在线免重启热配**：
   - `DSH_PAUSE_HARD_STOP_SECONDS` 缺省值由 `0` 调优为 `14400`（4 小时，设 `0` 可关闭），保障 0-Swap EulerOS 集群自动释放长时间冻结容器的匿名 V8 堆内存；
   - 将容器弹性冻结池与后台热实例预热池的全部核心参数（`pause_enabled`、`pause_idle_minutes`、`pause_hard_stop_minutes`、`pause_min_free_mem_pct`、`pause_max_paused`、`prewarm_enabled`、`prewarm_max_instances`、`prewarm_max_per_worker`）完整接入 `/ops → 人员与权限 → 实例运行配额` 与 `GET/POST /api/admin/runtime-quotas`、`platform`、`hub` 及 `guardian` 实时拉取链（15 秒内免重启热生效；在线关闭冻结池开关时 `guardian` 自动解冻全部已冻结实例，杜绝用户遇 `504`）；
-  - 显性化知识底座入口名称：`/ops → 服务与模型` 页签更名为 **`知识底座与协同`**，资料库入口显性命名为 **`知识底座与专属令牌`**。
+  - 显性化知识底座入口名称：`/ops → 服务与模型` 页签更名为 **`知识底座与协同`**，资料库与工坊统一命名为 **`知识底座与专属 Token`** / **`管理专属 Token`**（兼容个人与场景专属 Token 语义）。
 - **四本正交分角色手册重构（退役混编旧手册，`R6` 强校验）**：
   - 统一重构并同步生成四本角色清晰的 Markdown + Word 交付件：`docs/user-manual.md` + `docs/渝电小信-普通员工办公使用手册.docx`、`docs/admin-manual.md` + `docs/渝电小信-运营管理员治理手册.docx`、`docs/scenario-onboarding.md` + `docs/渝电小信-业务场景开发与迁入手册.docx`（新增 4 类场景选型与财务 8+4、i6000 监控与审计/督办 `.tgz` 真实改造实操）、`docs/deployment.md` + `docs/渝电小信-部署升级与跨节点运维手册.docx`（补齐 `v1.1.1 → v1.2.9` 无损升级与 `--enable-prefix-caching` 调优）。
 - **内置工具合并精简、28 项全量预置展陈三件套与通用离线预装装载器**：
   - 合并重叠写作与公文排版技能：将原 `skill-sgcc-writing` 的 5 份分文种反套话写作参考并入 `skill-sgcc-word` 升格为唯一全链路引擎 **「国网公文写作与排版合稿（v3.0.0）」**，正式退役 `skill-sgcc-writing` 与冗余 `mcp-time`（内置收敛为 2 位数字员工 + 8 项技能 + 3 款 MCP + 15 款纯离线插件，共 28 项），并全面精炼中文化定位命名消除功能重名与混淆；
   - 新增 `tools/build_catalog_showcase.py` 为全部 28 项内置能力离线预生成并随 `platform` 镜像打包 **导览短视频（MP4）+ 单页图文操作手册（PDF）+ 高清展示截图（PNG）**，由 `catalog.py`（`/api/catalog-media/builtin/*` + `seed_builtins()`）非覆盖自动挂接，开箱即有且保留管理员在 `/ops` 上传替换自定义素材的优先级；
   - 新增纯底座通用离线预装装载引擎 `deploy/preload-tool.py`（支持 `./dshctl.sh preload <dir>` 及 `install.sh` 检测到 `./preload/` 时自动幂等执行），零硬编码一键导入 `apps/*.tgz`、`skills/*.zip`、`mcps/*.json`、`presets/*.json` 及带 `${ENV_VAR}` 密钥占位符的 `services/*.json`；同步在 `/ops → 能力目录 → 技能` 新增多选 `.zip` 批量一键导入。
-- **个人资料库与对话输入框双端新增直接上传文件夹、以及「通用助手」内网邮箱默认直开**：
-  - `dsh-web-library` 与 `dsh-web-market` 共享 `folderUpload.js` 批量上传引擎，且双端均将「上传文件」与「上传文件夹」收口至唯一上传入口（资料库顶栏/空态唯一 **`上传 ▾`** 主按钮、对话底栏唯一 **`+`** 按钮上拉双项菜单）并支持直接拖拽多级文件夹（纯文件拖拽零干扰），自动保留多级子目录（12 级上限、含空子目录、自动过滤 `.DS_Store` / `Thumbs.db` / `~$*` / `.git` / `node_modules`、>300 文件二次确认、3 路并发与实时进度），对话侧上传后自动归档至 `个人上传与笔记/<文件夹名>/` 并即时挂载为本轮文件夹引用胶囊；
+- **个人资料库分裂上传按钮与单「文档批处理」入口、对话 `+` 紧凑材料菜单以及「通用助手」内网邮箱默认直开**：
+  - `dsh-web-library` 与 `dsh-web-market` 共享 `folderUpload.js` 批量上传引擎：资料库顶栏与空态采用唯一分裂主按钮 **`[ 上传 | ⌄ ]`**（左半区一步直出文件选择器，右半区标准 SVG 箭头弹出「上传文件 / 上传文件夹」紧凑菜单与拖拽提示），同时移除资料库顶栏重复的「文档批处理」按钮仅保留左侧 `实用工具 → 文档批处理` 唯一入口；对话底栏唯一 **`+`** 按钮升级为 ChatGPT/Gemini 风格紧凑单行轻菜单，统一收纳 **「上传文件 / 上传文件夹 / 从资料库引用」**（移除底栏重复「引用资料库」胶囊，底栏更清爽正交），双端均支持直接拖拽多级文件夹（纯文件拖拽零干扰），自动保留多级子目录（12 级上限、含空子目录、自动过滤 `.DS_Store` / `Thumbs.db` / `~$*` / `.git` / `node_modules`、>300 文件二次确认、3 路并发与实时进度），对话侧上传后自动归档至 `个人上传与笔记/<文件夹名>/` 并即时挂载为本轮文件夹引用胶囊；
   - 将 `sgcc-intranet-mail` 纳入「通用助手（`preset-standard` v3.5.0）」默认绑定技能清单，同时在 `dsh-web-market/host.js` 与 `EquipmentBar.jsx` 严格遵循个人在「工具箱 → 技能」中的关闭偏好（默认全员开箱可用，个人停用即真停用）。
 
 ---

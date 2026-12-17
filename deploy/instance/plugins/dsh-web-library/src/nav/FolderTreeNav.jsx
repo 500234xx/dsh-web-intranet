@@ -322,7 +322,7 @@ export function FolderTreeNav({
                 onClick={() => onSelectCompanyKb()}
               >
                 <Icon name="book" size={15} />
-                <span className="q-lib-tree-name">知识底座与专属令牌</span>
+                <span className="q-lib-tree-name">知识底座与专属 Token</span>
               </button>
               <span className="q-lib-tree-count">{companyKbCount}</span>
             </div>

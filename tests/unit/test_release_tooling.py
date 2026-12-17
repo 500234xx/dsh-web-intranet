@@ -73,6 +73,7 @@ def test_build_deploy_manifests_bundle_excludes_secrets(tmp_path: Path):
     assert f"{prefix}/CHANGELOG.md" in names
     assert f"{prefix}/docs/deployment.md" in names
     assert f"{prefix}/deploy/dshctl.sh" in names
+    assert f"{prefix}/deploy/preload-tool.py" in names
     assert f"{prefix}/deploy/stacks/04-core/compose.yml" in names
     for name in names:
         assert not name.endswith("/.env")

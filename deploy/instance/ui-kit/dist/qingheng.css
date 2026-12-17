@@ -52,6 +52,7 @@ body,
   /* 线条 */
   --q-line: var(--dsw-alias-border-l3, rgba(20, 26, 25, 0.08));
   --q-line-strong: var(--dsw-alias-border-l2, rgba(20, 26, 25, 0.14));
+  --q-split-divider: rgba(255, 255, 255, 0.24);
 
   /* 品牌与语义 */
   --q-brand: #006B5B;
@@ -197,6 +198,7 @@ body.dark,
 
   --q-line: var(--dsw-alias-border-l3, rgba(255, 255, 255, 0.08));
   --q-line-strong: var(--dsw-alias-border-l2, rgba(255, 255, 255, 0.15));
+  --q-split-divider: rgba(6, 32, 27, 0.22);
 
   --q-brand: #3FB29E;
   --q-brand-hover: #5CC2B0;
@@ -573,6 +575,34 @@ body:not(.q-root) > .q-root,
 .q-btn--danger-solid { background: var(--q-danger); color: var(--q-gray-0); }
 .q-btn--danger-solid:hover { opacity: 0.92; }
 
+.q-split-btn {
+  display: inline-flex;
+  align-items: stretch;
+  flex-shrink: 0;
+}
+.q-split-btn .q-btn:focus-visible {
+  position: relative;
+  z-index: 1;
+}
+.q-split-btn__main {
+  border-top-right-radius: 0 !important;
+  border-bottom-right-radius: 0 !important;
+  border-right-color: var(--q-split-divider) !important;
+}
+.q-split-btn__caret {
+  border-top-left-radius: 0 !important;
+  border-bottom-left-radius: 0 !important;
+  border-left: 0 !important;
+  padding-left: 6px !important;
+  padding-right: 7px !important;
+  min-width: 26px;
+}
+.q-split-btn__caret > span {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
 .q-btn:focus-visible,
 .q-icon-btn:focus-visible {
   outline: none;
@@ -821,6 +851,14 @@ select.q-input {
 .q-menu-item[data-tone="danger"] { color: var(--q-danger); }
 .q-menu-item[data-tone="danger"]:hover { background: var(--q-danger-subtle); }
 .q-menu-sep { height: 1px; background: var(--q-line); margin: 4px 0; }
+.q-menu-footer {
+  margin-top: 4px;
+  padding: 5px 10px 3px;
+  border-top: 1px solid var(--q-line);
+  font: 400 11.5px/16px var(--q-font);
+  color: var(--q-text-3);
+  white-space: nowrap;
+}
 
 /* 4. Tabs & Segmented */
 .q-tabs {

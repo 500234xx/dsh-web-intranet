@@ -391,7 +391,7 @@ class UserKbTokenStore:
         u = str(username or "").strip()
         tid = str(token_id or "").strip()
         if not u or not tid:
-            raise LookupError("个人知识令牌不存在")
+            raise LookupError("专属 Token 不存在")
         with self.engine.connect() as conn:
             row = conn.execute(
                 text(
@@ -401,7 +401,7 @@ class UserKbTokenStore:
                 {"id": tid, "u": u},
             ).first()
         if row is None:
-            raise LookupError("个人知识令牌不存在或无权操作")
+            raise LookupError("专属 Token 不存在或无权操作")
         next_name = str(name).strip()[:120] if name is not None else str(row.name)
         if not next_name:
             raise ValueError("令牌备注名称不能为空")
@@ -425,7 +425,7 @@ class UserKbTokenStore:
         for item in self.list_tokens(u, include_secret=False):
             if item["id"] == tid:
                 return item
-        raise LookupError("个人知识令牌不存在")
+        raise LookupError("专属 Token 不存在")
 
     def delete_token(self, username: str, token_id: str) -> bool:
         self.ensure()

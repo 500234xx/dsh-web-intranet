@@ -2229,7 +2229,7 @@ def register_library_routes(
 
     def _reject_inspect_write(request: Request):
         if str(request.headers.get("x-dsh-inspect-readonly") or "").strip() == "1":
-            return _err(403, "管理员只读轨迹巡检模式下禁止修改员工个人知识令牌")
+            return _err(403, "管理员只读轨迹巡检模式下禁止修改专属 Token")
         return None
 
     def get_library_public_spaces(request: Request):
@@ -2360,7 +2360,7 @@ def register_library_routes(
             return err
         removed = await asyncio.to_thread(user_kb_tokens.delete_token, name, token_id)
         if not removed:
-            return _err(404, "个人知识令牌不存在或无权删除")
+            return _err(404, "专属 Token 不存在或无权删除")
         await asyncio.to_thread(audit.record, name, "user_kb_token_delete", token_id, {})
         return {"ok": True, "id": token_id}
 
@@ -2387,7 +2387,7 @@ def register_library_routes(
             rows = await asyncio.to_thread(user_kb_tokens.list_tokens, name, include_secret=True)
             found = next((x for x in rows if x["id"] == tid), None)
             if not found:
-                return _err(404, "个人知识令牌不存在或无权测试")
+                return _err(404, "专属 Token 不存在或无权测试")
             raw_tok = str(found.get("token") or "")
         if not raw_tok or raw_tok == "******":
             return _err(400, "请填写待测试的 Bearer Token")

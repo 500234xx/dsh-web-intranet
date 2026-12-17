@@ -17,9 +17,9 @@ export function PersonalKbTokensModal({
   onClose,
   onChanged,
   platformBase = '/services/platform',
-  title = '管理个人专属知识底座 Token（支持绑定多个）',
-  noticeTitle = '个人令牌加密隔离与团队零配置共享说明',
-  noticeBody = '当部分部门或专项知识库未对全员开放时，可在此绑定您本人申请的知识服务底座 Bearer Token（支持同时绑定多个）。令牌采用服务端主密钥加密存储；绑定至数字员工并经管理员审批上架后，平台会自动加密托管对应令牌供获权同事零配置共享。',
+  title = '管理专属 Token（支持绑定多个）',
+  noticeTitle = '专属 Token 加密隔离与团队共享说明',
+  noticeBody = '当部分部门、个人或业务场景知识库未对全员开放时，可在此绑定知识服务底座专属 Token（支持同时绑定多个）。Token 采用服务端主密钥加密存储；绑定至数字员工并经管理员审批上架后，平台会自动加密托管对应 Token 供获权同事零配置共享。',
   testId = 'personal-kb-tokens-modal',
 }) {
   const toast = useToast();
@@ -39,7 +39,7 @@ export function PersonalKbTokensModal({
       const res = await platformFetch(platformBase, '/api/library/kb/tokens');
       setTokens(Array.isArray(res?.tokens) ? res.tokens : []);
     } catch (err) {
-      toast?.(err?.message || '读取个人专属知识令牌失败', 'danger');
+      toast?.(err?.message || '读取专属 Token 失败', 'danger');
     } finally {
       setLoading(false);
     }
@@ -72,10 +72,10 @@ export function PersonalKbTokensModal({
       });
       setNewName('');
       setNewSecret('');
-      toast?.('个人专属知识令牌已加密保存');
+      toast?.('专属 Token 已加密保存');
       await notifyChanged();
     } catch (err) {
-      toast?.(err?.message || '绑定个人知识令牌失败', 'danger');
+      toast?.(err?.message || '绑定专属 Token 失败', 'danger');
     } finally {
       setAdding(false);
     }
@@ -124,13 +124,13 @@ export function PersonalKbTokensModal({
   const handleDelete = async (tok) => {
     const ok = confirm
       ? await confirm({
-          title: `移除个人令牌「${tok.name}」？`,
-          body: '移除后该专属令牌关联的部门/项目知识空间将不再出现在您的知识库列表中。',
+          title: `移除专属 Token「${tok.name}」？`,
+          body: '移除后该专属 Token 关联的部门或场景知识空间将不再出现在您的知识库列表中。',
           confirmText: '确认移除',
           cancelText: '取消',
           tone: 'danger',
         })
-      : window.confirm(`确认移除个人令牌「${tok.name}」？`);
+      : window.confirm(`确认移除专属 Token「${tok.name}」？`);
     if (!ok) return;
     try {
       await platformFetch(platformBase, `/api/library/kb/tokens/${encodeURIComponent(tok.id)}`, {
@@ -179,7 +179,7 @@ export function PersonalKbTokensModal({
               size="sm"
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
-              placeholder="如：运检部专库"
+              placeholder="如：运检部专库 / 财务场景专库"
               data-testid="personal-kb-token-name"
             />
           </Field>
@@ -225,11 +225,11 @@ export function PersonalKbTokensModal({
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--q-text-2)' }}>
-            {`已绑定的个人专属令牌（${tokens.length}）`}
+            {`已绑定的专属 Token（${tokens.length}）`}
           </div>
           {loading ? (
             <div className="q-subtle" style={{ padding: 12 }}>
-              正在读取个人知识令牌…
+              正在读取专属 Token…
             </div>
           ) : tokens.length === 0 ? (
             <div
@@ -241,7 +241,7 @@ export function PersonalKbTokensModal({
                 borderRadius: 'var(--q-r-md)',
               }}
             >
-              暂未绑定个人专属知识令牌
+              暂未绑定专属 Token
             </div>
           ) : (
             tokens.map((tok) => (

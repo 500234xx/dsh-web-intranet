@@ -608,14 +608,29 @@ console.log('FOLDER_UPLOAD_OK');
     assert proc.returncode == 0, f"stderr={proc.stderr}\nstdout={proc.stdout}"
     assert "FOLDER_UPLOAD_OK" in proc.stdout
     lib_page = (REPO_ROOT / "deploy/instance/plugins/dsh-web-library/src/LibraryPage.jsx").read_text("utf-8")
+    assert 'data-testid="lib-upload-split"' in lib_page
+    assert 'data-testid="lib-upload-more-btn"' in lib_page
     assert 'testId="lib-upload-menu"' in lib_page
+    assert 'data-testid="lib-doc-toolbox-btn"' not in lib_page
     assert "上传文件夹" in lib_page and "上传文件" in lib_page
     assert "webkitdirectory" in lib_page
     eq_bar = (REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/composer/EquipmentBar.jsx").read_text("utf-8")
     assert "composer-attach-menu" in eq_bar
+    assert "q-attach-pop" in eq_bar
     assert "composer-attach-files-btn" in eq_bar
     assert "composer-attach-folder-btn" in eq_bar
+    assert "composer-cite-library-btn" in eq_bar
+    assert "从资料库引用" in eq_bar
     assert "__dshPickFolderForChat" in eq_bar
     assert "__dshHandleChatFolderDrop" in eq_bar
+    kb_panel = (REPO_ROOT / "deploy/instance/plugins/dsh-web-library/src/kb/CompanyKbPanel.jsx").read_text("utf-8")
+    assert "管理专属 Token" in kb_panel
+    assert "个人专属 Token" not in kb_panel
+    kb_modal = (REPO_ROOT / "deploy/instance/ui-kit/src/kbTokensModal.jsx").read_text("utf-8")
+    assert "管理专属 Token（支持绑定多个）" in kb_modal
+    assert "个人专属" not in kb_modal
+    ws_editor = (REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/workshop/WorkshopEditorPage.jsx").read_text("utf-8")
+    assert "管理专属 Token" in ws_editor
+    assert "管理我的专属知识令牌" not in ws_editor
     market_host = (REPO_ROOT / "deploy/instance/plugins/dsh-web-market/host.js").read_text("utf-8")
     assert "skills: Array.isArray(p.skills) ? filterInstalledSkillIds(p.skills) : undefined" in market_host

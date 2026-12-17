@@ -571,7 +571,7 @@ export function PersonPicker({
   );
 }
 
-export function DropdownMenu({ items = [], trigger, align = 'right', label = '更多操作', testId }) {
+export function DropdownMenu({ items = [], trigger, align = 'right', label = '更多操作', footer = '', testId }) {
   const { portalNode } = useContext(ThemeRootContext);
   const [open, setOpen] = useState(false);
   const wrapRef = useRef(null);
@@ -607,7 +607,7 @@ export function DropdownMenu({ items = [], trigger, align = 'right', label = '�
   return (
     <div ref={wrapRef} style={{ position: 'relative', display: 'inline-flex' }} data-testid={testId}>
       {trigger ? (
-        <span onClick={(e) => { e.stopPropagation(); setOpen((p) => !p); }}>{trigger}</span>
+        <span style={{ display: 'inline-flex' }} onClick={(e) => { e.stopPropagation(); setOpen((p) => !p); }}>{trigger}</span>
       ) : (
         <IconButton
           icon="more"
@@ -658,6 +658,7 @@ export function DropdownMenu({ items = [], trigger, align = 'right', label = '�
                   </button>
                 ),
               )}
+              {footer ? <div className="q-menu-footer">{footer}</div> : null}
             </div>,
             portalNode || document.body,
           )

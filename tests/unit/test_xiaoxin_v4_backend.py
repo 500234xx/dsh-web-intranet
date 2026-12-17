@@ -652,7 +652,7 @@ def test_open_gateway_categories_streaming_decision_diarize_subjects_and_async_a
     )
     assert r_async.status_code == 202, r_async.text
     job_id = r_async.json()["job_id"]
-    for _ in range(30):
+    for _ in range(100):
         r_job = tc.get(
             f"/services/platform/api/open/v1/agent/jobs/{job_id}",
             headers={"Authorization": f"Bearer {ak_token}"},

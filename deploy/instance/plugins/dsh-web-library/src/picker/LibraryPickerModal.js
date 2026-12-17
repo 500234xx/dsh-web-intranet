@@ -343,7 +343,7 @@ export function installGlobalPickerModal() {
               ? 'display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:var(--q-r-pill);border:1px solid var(--q-brand);background:var(--q-brand-subtle);color:var(--q-brand-text,var(--q-brand));font-family:var(--q-font-sans);font-size:12.5px;font-weight:600;cursor:pointer;'
               : 'display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:var(--q-r-pill);border:1px solid var(--q-line-strong);background:var(--q-surface-1);color:var(--q-text-1);font-family:var(--q-font-sans);font-size:12.5px;font-weight:500;cursor:pointer;';
             const isPersonal = sp.source === 'personal';
-            const prefixTag = isPersonal ? `[专属·${sp.token_label || '个人'}] ` : '';
+            const prefixTag = isPersonal ? `[专属·${sp.token_label || '专属 Token'}] ` : '';
             chip.textContent = `${active ? '已选 · ' : ''}${prefixTag}${sp.name}${sp.doc_num ? ` (${sp.doc_num})` : ''}`;
             chip.onclick = () => {
               if (selectedMap.has(key)) {

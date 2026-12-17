@@ -115,7 +115,7 @@ export function CompanyKbPanel({ onCiteSpace, onAskWithSnippet, onSpacesCountCha
               setQuery(val);
               if (!val.trim()) setHits(null);
             }}
-            placeholder="跨公司公共与个人专属知识空间检索制度、规程条文与页码…"
+            placeholder="跨公司公共与专属知识空间检索制度、规程条文与页码…"
             style={{ flex: 1, maxWidth: 460 }}
             data-testid="company-kb-search-input"
           />
@@ -152,7 +152,7 @@ export function CompanyKbPanel({ onCiteSpace, onAskWithSnippet, onSpacesCountCha
             data-testid="company-kb-manage-tokens-btn"
             onClick={handleOpenTokenModal}
           >
-            管理个人专属 Token
+            管理专属 Token
           </Button>
           <Button
             size="sm"
@@ -170,7 +170,7 @@ export function CompanyKbPanel({ onCiteSpace, onAskWithSnippet, onSpacesCountCha
       {!loadingSpaces && !spaces.length ? (
         <InlineNotice tone="info" title="当前暂无可见的公司或部门知识空间">
           {kbMeta.kb_base_configured
-            ? '若您拥有部门或项目专属知识库权限，可点击右上角「管理个人专属 Token」绑定您的知识底座令牌；公共知识库由管理员在运营管理台统一配置。'
+            ? '若您拥有部门、个人或业务场景专属知识库权限，可点击右上角「管理专属 Token」绑定知识底座专属 Token；公共知识库由管理员在运营管理台统一配置。'
             : '管理员尚未在「运营管理台 → 服务与模型 → 知识底座与协同」启用公司知识服务底座或演示制度库。'}
         </InlineNotice>
       ) : null}
@@ -245,7 +245,7 @@ export function CompanyKbPanel({ onCiteSpace, onAskWithSnippet, onSpacesCountCha
                       </span>
                       <Tag tone={isPersonal || isAssigned ? 'brand' : undefined}>
                         {isPersonal
-                          ? `专属 · ${sp.token_label || '个人令牌'}`
+                          ? `专属 · ${sp.token_label || '专属 Token'}`
                           : isAssigned
                             ? `场景共享 · ${sp.token_label || '平台托管'}`
                             : '公共'}

@@ -53,6 +53,7 @@ MANIFEST_BUNDLE_FIXED_FILES: tuple[str, ...] = (
     "deploy/dshctl.sh",
     "deploy/migration-tool.py",
     "deploy/snapshot-tool.py",
+    "deploy/preload-tool.py",
     "deploy/offline-export.sh",
     "deploy/plugins-manifest.json",
     "deploy/verdaccio/config.yaml",

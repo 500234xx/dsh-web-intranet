@@ -79,7 +79,7 @@ The platform SHALL enable `ui-schedule` (`定时任务`, grouped as a base left-
 - **THEN** `guardian` spawns the container automatically, protects it until the scheduled run finishes, and stops the schedule-woken container after the post-run grace period if no human session connected
 
 ### Requirement: Responsive Office Scenario Capsules, Single-Layer Skills & Connectors Popover, and Container UI Hygiene
-The composer bar SHALL render 3 orthogonal pills (`引用资料库`, `网页操作`, `内网邮箱`) plus a single-layer upward `技能与连接器` popover without duplicating office workbenches (`会议纪要`), file upload (`+`), library `文档批处理`, or SSO buttons, collapsing overflow pills on narrow viewports and hiding desktop `Finder/文件夹` residues and third-party plugin settings tabs.
+The composer bar SHALL unify all context attachment actions (`上传文件`, `上传文件夹`, `从资料库引用`) into a compact upward `+` popover menu (plus direct drag-and-drop), render orthogonal mode toggle pills (`网页操作`, `内网邮箱`) alongside a single-layer upward `技能与连接器` popover without duplicating office workbenches (`会议纪要`), file upload (`+`), library `文档批处理`, or SSO buttons, collapsing overflow pills on narrow viewports and hiding desktop `Finder/文件夹` residues and third-party plugin settings tabs.
 
 #### Scenario: Clicking Intranet Mail before SSO login
 - **WHEN** a user clicks `内网邮箱` in the composer bar while `dsh-sgcc-sso-auth` is mounted and unauthenticated

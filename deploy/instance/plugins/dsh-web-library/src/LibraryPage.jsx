@@ -1236,7 +1236,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
             </nav>
           ) : viewMode === 'company-kb' ? (
             <nav className="q-lib-crumbs" aria-label="公司知识库视图" data-testid="library-company-kb-header">
-              <span className="q-lib-crumb-btn is-current">公司知识库 · 制度规程与个人专属空间</span>
+              <span className="q-lib-crumb-btn is-current">公司知识库 · 制度规程与专属空间</span>
             </nav>
           ) : (
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', minWidth: 0 }}>
@@ -1371,16 +1371,6 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
                 新建文件夹
               </Button>
 
-              <Button
-                size="sm"
-                variant="secondary"
-                icon="layers"
-                data-testid="lib-doc-toolbox-btn"
-                onClick={() => handleOpenDocToolbox(null, '')}
-              >
-                文档批处理
-              </Button>
-
               {uploadProgress ? (
                 <Button
                   size="sm"
@@ -1393,34 +1383,50 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
                   {`上传中 ${uploadProgress.done}/${uploadProgress.total}…`}
                 </Button>
               ) : (
-                <DropdownMenu
-                  label="上传文件或文件夹"
-                  testId="lib-upload-menu"
-                  trigger={
-                    <Button
-                      size="sm"
-                      variant="primary"
-                      icon="upload"
-                      data-testid="lib-upload-btn"
-                    >
-                      上传 ▾
-                    </Button>
-                  }
-                  items={[
-                    {
-                      key: 'upload-files',
-                      icon: 'file',
-                      label: '上传文件',
-                      onClick: () => uploadInputRef.current && uploadInputRef.current.click(),
-                    },
-                    {
-                      key: 'upload-folder',
-                      icon: 'folder',
-                      label: '上传文件夹',
-                      onClick: () => uploadFolderInputRef.current && uploadFolderInputRef.current.click(),
-                    },
-                  ]}
-                />
+                <div className="q-split-btn" data-testid="lib-upload-split">
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    icon="upload"
+                    className="q-split-btn__main"
+                    data-testid="lib-upload-btn"
+                    title="上传文件（点击右侧箭头可上传整个文件夹）"
+                    onClick={() => uploadInputRef.current && uploadInputRef.current.click()}
+                  >
+                    上传
+                  </Button>
+                  <DropdownMenu
+                    label="更多上传方式"
+                    testId="lib-upload-menu"
+                    footer="支持直接拖拽文件或文件夹"
+                    trigger={
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        className="q-split-btn__caret"
+                        aria-label="选择上传文件或文件夹"
+                        title="上传文件或文件夹"
+                        data-testid="lib-upload-more-btn"
+                      >
+                        <Icon name="chevronDown" size={14} />
+                      </Button>
+                    }
+                    items={[
+                      {
+                        key: 'upload-files',
+                        icon: 'file',
+                        label: '上传文件',
+                        onClick: () => uploadInputRef.current && uploadInputRef.current.click(),
+                      },
+                      {
+                        key: 'upload-folder',
+                        icon: 'folder',
+                        label: '上传文件夹',
+                        onClick: () => uploadFolderInputRef.current && uploadFolderInputRef.current.click(),
+                      },
+                    ]}
+                  />
+                </div>
               )}
 
               <DropdownMenu
@@ -1627,29 +1633,46 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
                       {`上传中 ${uploadProgress.done}/${uploadProgress.total}…`}
                     </Button>
                   ) : (
-                    <DropdownMenu
-                      label="上传文件或文件夹"
-                      align="left"
-                      trigger={
-                        <Button variant="primary" icon="upload">
-                          上传 ▾
-                        </Button>
-                      }
-                      items={[
-                        {
-                          key: 'empty-upload-files',
-                          icon: 'file',
-                          label: '上传文件',
-                          onClick: () => uploadInputRef.current && uploadInputRef.current.click(),
-                        },
-                        {
-                          key: 'empty-upload-folder',
-                          icon: 'folder',
-                          label: '上传文件夹',
-                          onClick: () => uploadFolderInputRef.current && uploadFolderInputRef.current.click(),
-                        },
-                      ]}
-                    />
+                    <div className="q-split-btn">
+                      <Button
+                        variant="primary"
+                        icon="upload"
+                        className="q-split-btn__main"
+                        title="上传文件（点击右侧箭头可上传整个文件夹）"
+                        onClick={() => uploadInputRef.current && uploadInputRef.current.click()}
+                      >
+                        上传
+                      </Button>
+                      <DropdownMenu
+                        label="更多上传方式"
+                        align="right"
+                        footer="支持直接拖拽文件或文件夹"
+                        trigger={
+                          <Button
+                            variant="primary"
+                            className="q-split-btn__caret"
+                            aria-label="选择上传文件或文件夹"
+                            title="上传文件或文件夹"
+                          >
+                            <Icon name="chevronDown" size={14} />
+                          </Button>
+                        }
+                        items={[
+                          {
+                            key: 'empty-upload-files',
+                            icon: 'file',
+                            label: '上传文件',
+                            onClick: () => uploadInputRef.current && uploadInputRef.current.click(),
+                          },
+                          {
+                            key: 'empty-upload-folder',
+                            icon: 'folder',
+                            label: '上传文件夹',
+                            onClick: () => uploadFolderInputRef.current && uploadFolderInputRef.current.click(),
+                          },
+                        ]}
+                      />
+                    </div>
                   )}
                   <Button
                     variant="secondary"

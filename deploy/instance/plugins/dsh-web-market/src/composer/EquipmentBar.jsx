@@ -36,16 +36,8 @@ function isThinkingLikeTier(tier) {
   return /思考|推理|深度/.test(`${tier.name || ''} ${tier.full_name || ''}`);
 }
 
-// 底栏 3 个跨数字员工高频对话伴随工具（与左侧栏一级工作台严格正交，零双入口重叠；上传文件与文件夹统一收口在最左侧「+」按钮）
+// 底栏 2 个跨数字员工高频对话伴随开关（材料类「上传文件 / 上传文件夹 / 从资料库引用」统一收口在最左侧「+」紧凑菜单）
 export const COMPOSER_QUICK_TOOLS = [
-  {
-    id: 'library',
-    label: '引用资料库',
-    icon: 'book',
-    testId: 'composer-cite-library-btn',
-    meta: '个人/共享/公司库',
-    title: '从个人、共享或公司知识库引用文档作为本次问答依据',
-  },
   {
     id: 'browser',
     label: '网页操作',
@@ -350,7 +342,7 @@ function EquipmentBarInner({
     };
   }, []);
 
-  // 标记宿主输入框底栏左侧槽位并监听可用宽度（标准桌面卡片完整展示 3 个高频工具胶囊，仅右侧分屏窄栏时自动收纳）
+  // 标记宿主输入框底栏左侧槽位并监听可用宽度（标准桌面卡片完整展示高频开关胶囊，仅右侧分屏窄栏时自动收纳）
   useEffect(() => {
     const barEl = barRef.current;
     if (!barEl || typeof window === 'undefined') return undefined;
@@ -539,7 +531,7 @@ function EquipmentBarInner({
     applyComposerPlaceholder(mailSkillArmed ? (mailTool && mailTool.placeholder) || '' : '');
   }, [mailSkillArmed, inputDraft]);
 
-  // 合并对话框「+」上传按钮：点击统一弹出「上传文件 / 上传文件夹」双项菜单，严禁另起独立上传按钮
+  // 合并对话框「+」上传按钮：点击统一弹出「上传文件 / 上传文件夹 / 从资料库引用」紧凑菜单，严禁另起独立上传或引用按钮
   useEffect(() => {
     if (typeof document === 'undefined') return undefined;
     const onClickCapture = (ev) => {
@@ -556,7 +548,7 @@ function EquipmentBarInner({
       setModeMenuOpen(false);
       setMoreOpen(false);
       setAttachMenuOpen((prev) => {
-        if (!prev) setAttachMenuPos(computeUpwardPopoverPos(btn, 224));
+        if (!prev) setAttachMenuPos(computeUpwardPopoverPos(btn, 204));
         return !prev;
       });
     };
@@ -577,7 +569,7 @@ function EquipmentBarInner({
         setMorePos(computeUpwardPopoverPos(moreBtnRef.current, 264));
       }
       if (attachMenuOpen && attachAnchorBtnRef.current) {
-        setAttachMenuPos(computeUpwardPopoverPos(attachAnchorBtnRef.current, 224));
+        setAttachMenuPos(computeUpwardPopoverPos(attachAnchorBtnRef.current, 204));
       }
     };
     syncFloatingPos();
@@ -783,6 +775,7 @@ function EquipmentBarInner({
   const mailAvailable = mailSkillAvailable;
 
   const openLibraryPicker = () => {
+    setAttachMenuOpen(false);
     setMoreOpen(false);
     if (typeof window.__dshLibraryPickModal === 'function') {
       window.__dshLibraryPickModal((picked) => {
@@ -842,10 +835,6 @@ function EquipmentBarInner({
   };
 
   const handleQuickToolClick = (toolId) => {
-    if (toolId === 'library') {
-      openLibraryPicker();
-      return;
-    }
     if (toolId === 'browser') {
       handleBrowserQuickClick();
       return;
@@ -860,6 +849,7 @@ function EquipmentBarInner({
       setModeMenuOpen(false);
       return;
     }
+    setAttachMenuOpen(false);
     setMoreOpen(false);
     setModeMenuPos(computeUpwardPopoverPos(modeBtnRef.current, 264));
     setModeMenuOpen(true);
@@ -870,6 +860,7 @@ function EquipmentBarInner({
       setMoreOpen(false);
       return;
     }
+    setAttachMenuOpen(false);
     setModeMenuOpen(false);
     setSsoStatus(readSgccSsoStatus());
     setMorePos(computeUpwardPopoverPos(moreBtnRef.current, 264));
@@ -922,12 +913,11 @@ function EquipmentBarInner({
 
   const isQuickToolActive = useCallback(
     (toolId) => {
-      if (toolId === 'library') return citeCount > 0;
       if (toolId === 'browser') return browserArmed;
       if (toolId === 'mail') return mailArmed;
       return false;
     },
-    [citeCount, browserArmed, mailArmed],
+    [browserArmed, mailArmed],
   );
 
   const availableQuickTools = useMemo(
@@ -1005,10 +995,9 @@ function EquipmentBarInner({
           </button>
         ) : null}
 
-        {/* 2. 中部 3 个跨员工高频按需工具胶囊（引用资料库 / 网页操作 / 内网邮箱，按授权动态显隐） */}
+        {/* 2. 中部高频按需开关胶囊（网页操作 / 内网邮箱，按授权动态显隐） */}
         {visibleInlineTools.map((tool) => {
           const isActive = isQuickToolActive(tool.id);
-          const isToggle = tool.id === 'browser' || tool.id === 'mail';
           const pillTitle =
             tool.id === 'mail'
               ? ssoStatus.loggedIn
@@ -1020,16 +1009,13 @@ function EquipmentBarInner({
               key={tool.id}
               type="button"
               className={`q-scene-pill${isActive ? ' is-active' : ''}`}
-              aria-pressed={isToggle ? (isActive ? 'true' : 'false') : undefined}
+              aria-pressed={isActive ? 'true' : 'false'}
               data-testid={tool.testId}
               title={pillTitle}
               onClick={() => handleQuickToolClick(tool.id)}
             >
               <Icon name={tool.icon} size={13} />
               <span>{tool.label}</span>
-              {tool.id === 'library' && citeCount > 0 ? (
-                <span className="q-equip-count">{hasAllScope ? '全库' : citeCount}</span>
-              ) : null}
               {tool.id === 'mail' && ssoStatus.loggedIn ? (
                 <span className="q-sso-dot is-on" aria-hidden="true" />
               ) : null}
@@ -1056,12 +1042,12 @@ function EquipmentBarInner({
         ) : null}
       </div>
 
-      {/* 合并后的「+」统一上传上拉菜单（上传文件 / 上传文件夹） */}
+      {/* 合并后的「+」紧凑上拉轻菜单（上传文件 / 上传文件夹 / 从资料库引用） */}
       {attachMenuOpen && portalHost
         ? createPortal(
             <div
               ref={attachMenuRef}
-              className="q-composer-pop q-mode-pop"
+              className="q-composer-pop q-attach-pop"
               role="menu"
               data-testid="composer-attach-menu"
               style={{
@@ -1078,34 +1064,40 @@ function EquipmentBarInner({
               <button
                 type="button"
                 role="menuitem"
-                className="q-mode-pop__opt"
+                className="q-attach-pop__item"
                 data-testid="composer-attach-files-btn"
                 onClick={triggerNativeAttachFiles}
               >
-                <span className="q-mode-pop__icon">
-                  <Icon name="file" size={15} />
-                </span>
-                <span className="q-mode-pop__body">
-                  <span className="q-mode-pop__title">上传文件</span>
-                  <span className="q-mode-pop__desc">图片、Word、Excel、PDF 等</span>
-                </span>
+                <Icon name="file" size={15} />
+                <span className="q-attach-pop__label">上传文件</span>
               </button>
               <button
                 type="button"
                 role="menuitem"
-                className="q-mode-pop__opt"
+                className="q-attach-pop__item"
                 disabled={Boolean(folderUploadProgress)}
                 data-testid="composer-attach-folder-btn"
                 onClick={openChatFolderPicker}
               >
-                <span className="q-mode-pop__icon">
-                  <Icon name="folder" size={15} />
-                </span>
-                <span className="q-mode-pop__body">
-                  <span className="q-mode-pop__title">上传文件夹</span>
-                  <span className="q-mode-pop__desc">保留多级目录并关联当前对话</span>
-                </span>
+                <Icon name="folder" size={15} />
+                <span className="q-attach-pop__label">上传文件夹</span>
               </button>
+              <div className="q-attach-pop__sep" role="separator" />
+              <button
+                type="button"
+                role="menuitem"
+                className="q-attach-pop__item"
+                data-testid="composer-cite-library-btn"
+                onClick={openLibraryPicker}
+              >
+                <Icon name="book" size={15} />
+                <span className="q-attach-pop__label">从资料库引用</span>
+                {citeCount > 0 ? (
+                  <span className="q-equip-count">{hasAllScope ? '全库' : citeCount}</span>
+                ) : null}
+              </button>
+              <div className="q-attach-pop__sep" role="separator" />
+              <div className="q-attach-pop__hint">支持直接拖拽文件或文件夹</div>
             </div>,
             portalHost,
           )
@@ -1201,9 +1193,7 @@ function EquipmentBarInner({
                       >
                         <Icon name={tool.icon} size={15} />
                         <span className="q-more-pop__label">{tool.label}</span>
-                        {tool.id === 'library' && citeCount > 0 ? (
-                          <span className="q-equip-count">{hasAllScope ? '全库' : citeCount}</span>
-                        ) : tool.id === 'mail' ? (
+                        {tool.id === 'mail' ? (
                           <span className="q-more-pop__right">
                             {ssoStatus.loggedIn ? (
                               <span className="q-sso-dot is-on" aria-hidden="true" />

@@ -152,7 +152,7 @@ def _paste_framed_shot(canvas: Image.Image, shot_file: str, box: tuple[int, int,
         cx = x0 + 16 + idx * 16
         cy = y0 + 15
         draw.ellipse((cx - 4, cy - 4, cx + 4, cy + 4), fill=col)
-    draw.text((x0 + 70, y0 + 7), "渝电小信 · 实机界面示意", font=_pick_font(False, 13), fill=C_TEXT3)
+    draw.text((x0 + 70, y0 + 7), "渝电小信 · 界面预览", font=_pick_font(False, 13), fill=C_TEXT3)
 
     shot_path = HELP_SHOTS_DIR / shot_file
     if shot_path.is_file():
@@ -217,7 +217,7 @@ SHOWCASE_PROFILES: dict[str, dict] = {
         "scenarios": [
             "新员工首次上手询问资料库、协同编辑、会议纪要、工具箱在哪找",
             "排查「网页操作如何手登」「怎么绑定个人知识库 Token」「回收站恢复」",
-            "运营管理员速查 /ops 七大面板与弹性冻结池配额参数含义",
+            "查询常用功能入口、使用规范与常见问题排查方法",
         ],
         "steps": [
             ("随时发问", "核心底座默认常驻，无需任何配置，在任意对话直接问平台操作问题。"),
@@ -342,7 +342,7 @@ SHOWCASE_PROFILES: dict[str, dict] = {
             "对这张扫描件照片做高精度 OCR 识别，提取表格数据整理成 Excel",
             "帮我生成一张简洁现代的「智慧电网数字化转型」浅色汇报 PPT 封面背景图",
         ],
-        "boundary": "负责串联平台开放网关的外部多模态引擎（需管理员在 /ops → 服务与模型完成对应算力对接）；长时会议实时录音与三栏整理推荐使用左侧「工具箱 › → 会议纪要」工作台。",
+        "boundary": "联动平台已接入的识图、语音转写与生图引擎（按实际开通服务生效）；长时会议实时录音与三栏整理推荐使用左侧「工具箱 › → 会议纪要」工作台。",
     },
     "skill-dsh-intranet-spec": {
         "shot": "16_mirrors_guide_expanded.png",
@@ -407,7 +407,7 @@ SHOWCASE_PROFILES: dict[str, dict] = {
         "scenarios": [
             "快速读取免登录的内网公告、行业政策网页或技术文档正文并提炼摘要",
             "比「网页操作（浏览器）」更轻更快，无须启动完整 Chromium 实例",
-            "严格经过平台受控出站代理，自动遵守管理员设定的白名单/黑名单策略",
+            "仅访问平台允许范围内的内网网页，保障数据与网络安全",
         ],
         "steps": [
             ("粘贴目标网址", "在对话中直接给出允许访问的网页 URL 并说明需要提取的内容。"),
@@ -765,7 +765,7 @@ def _draw_slide_header(canvas: Image.Image, item: dict, page_tag: str) -> None:
         with Image.open(LOGO_PATH) as lg:
             lg = lg.convert("RGBA").resize((34, 34), Image.Resampling.LANCZOS)
             canvas.paste(lg, (44, 24), lg)
-    draw.text((88, 29), "渝电小信 · 能力市场展陈导览", font=_pick_font(True, 20), fill=C_BRAND_DARK)
+    draw.text((88, 29), "渝电小信 · 功能导览", font=_pick_font(True, 20), fill=C_BRAND_DARK)
     cat_zh = CATEGORY_LABELS.get(item["category"], "平台能力")
     nx = _draw_pill(draw, 370, 26, cat_zh, _pick_font(True, 15), C_BRAND_SOFT, C_BRAND)
     status_lbl = "默认开启" if item["default_enabled"] else "按需开启"
@@ -876,7 +876,7 @@ def _render_slide3(item: dict, prof: dict) -> Image.Image:
     draw.rounded_rectangle((190, 360, 1090, 520), radius=18, fill=(0, 88, 75), outline=(45, 160, 142), width=2)
     _draw_wrapped(draw, 230, 392, prof["tagline"] + "\n\n" + prof["boundary"], _pick_font(False, 20), (236, 253, 245), 820, line_gap=10, max_lines=4)
 
-    foot = "打开左侧「工具箱」即可立即启用或查看详情  ·  管理员可在 /ops 随时替换为真机录屏"
+    foot = "打开左侧「工具箱」即可立即启用或查看详情"
     f_f = _pick_font(False, 17)
     fb = draw.textbbox((0, 0), foot, font=f_f)
     draw.text(((1280 - (fb[2] - fb[0])) // 2, 610), foot, font=f_f, fill=(167, 243, 208))
@@ -896,7 +896,7 @@ def _render_manual_pdf(item: dict, prof: dict, out_pdf: Path) -> None:
         with Image.open(LOGO_PATH) as lg:
             lg = lg.convert("RGBA").resize((64, 64), Image.Resampling.LANCZOS)
             im.paste(lg, (84, 52), lg)
-    draw.text((166, 62), "渝电小信 · 能力市场使用说明书", font=_pick_font(True, 30), fill=(209, 250, 229))
+    draw.text((166, 62), "渝电小信 · 功能使用说明", font=_pick_font(True, 30), fill=(209, 250, 229))
     cat_zh = CATEGORY_LABELS.get(item["category"], "平台能力")
     nx = _draw_pill(draw, 84, 142, cat_zh, _pick_font(True, 22), (0, 130, 110), C_WHITE, pad_x=20, pad_y=8)
     nx = _draw_pill(
@@ -963,7 +963,7 @@ def _render_manual_pdf(item: dict, prof: dict, out_pdf: Path) -> None:
     draw.line((84, h - 82, w - 84, h - 82), fill=C_BORDER, width=1)
     draw.text(
         (84, h - 62),
-        f"能力标识：{item['item']}   ·   渝电小信企业内网智能体平台预置展陈手册（支持 /ops 随时覆盖更新）",
+        f"能力标识：{item['item']}   ·   渝电小信 · 平台使用说明",
         font=_pick_font(False, 19),
         fill=C_TEXT3,
     )

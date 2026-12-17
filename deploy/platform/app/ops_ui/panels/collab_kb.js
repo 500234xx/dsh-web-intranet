@@ -243,7 +243,7 @@ export async function renderCollabKbSection(hostEl, { tiers = [] } = {}) {
           <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
             <div style="display:flex;align-items:center;gap:8px;">
               <h3 style="margin:0;font-size:15px;">公司级知识服务底座（sgcc-bdc v1.7.3）与协同引擎</h3>
-              ${helpTip('采用「平台公共多 Token + 员工个人多 Token」双层只读机制：此处配置的公共令牌自动探测全公司共享知识空间向全员开放；部门或项目受限空间由员工在「资料库 → 公司知识库」中绑定本人专属 Token 隔离访问。员工个人草稿 100% 留存小信本地，绝不外推。')}
+              ${helpTip('采用「平台托管多 Token + 专属 Token」双层只读机制：此处配置的公共令牌自动探测全公司共享知识空间向全员开放；未全员开放的部门、个人或业务场景知识空间可在「资料库 → 知识底座与专属 Token」或工坊中绑定专属 Token 隔离访问。个人资料库草稿 100% 留存小信本地，绝不外推。')}
             </div>
             <div style="display:flex;align-items:center;gap:8px;">
               <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="ckb-test-btn">一键连通性测试</button>
@@ -285,7 +285,7 @@ export async function renderCollabKbSection(hostEl, { tiers = [] } = {}) {
           <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
             <div style="display:flex;align-items:center;gap:8px;">
               <h3 style="margin:0;font-size:15px;">平台托管知识底座 Token 池（全员公共 / 场景定向共享）</h3>
-              ${helpTip('所有平台托管令牌均经服务端主密钥加密存储。支持按「全员公共」或「定向授权」分配可见成员；员工提交携带个人知识空间的数字员工上架审批通过后，其个人令牌也会自动安全托管至此，供同组获权成员零配置直接共享。')}
+              ${helpTip('所有平台托管令牌均经服务端主密钥加密存储。支持按「全员公共」或「定向授权」分配可见成员；数字员工绑定专属 Token 空间并经上架审批通过后，对应专属 Token 也会自动安全托管至此，供同组获权成员零配置直接共享。')}
             </div>
             <div style="display:flex;align-items:center;gap:8px;">
               <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="ckb-add-pub-token-btn">+ 新增托管 Token</button>
