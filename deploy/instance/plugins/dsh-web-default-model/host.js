@@ -4,6 +4,12 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
+const { deriveModelMaxTokens } = await import(
+    fs.existsSync('/opt/dsh-web/compaction-policy.mjs')
+        ? '/opt/dsh-web/compaction-policy.mjs'
+        : new URL('../../compaction-policy.mjs', import.meta.url).href
+)
+
 export const name = 'dsh-web-default-model'
 
 const PROVIDER = 'intranet'
@@ -32,7 +38,12 @@ function tiers() {
         const cleanId = typeof id === 'string' ? id.trim() : ''
         if (!cleanId || seen.has(cleanId)) return
         seen.add(cleanId)
-        merged.push({ id: cleanId, name: String(name || cleanId), contextWindow })
+        merged.push({
+            id: cleanId,
+            name: String(name || cleanId),
+            contextWindow,
+            maxTokens: deriveModelMaxTokens(contextWindow),
+        })
     }
     const conf = readPlatformConfig()
     if (Array.isArray(conf.chat_model_tiers)) {

@@ -1,3 +1,8 @@
 node_modules
 .DS_Store
 *.log
+public/collab-docs.js
+public/collab-docs.css
+public/collab-sheets.js
+public/collab-sheets.css
+public/build-manifest.json

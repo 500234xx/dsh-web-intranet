@@ -6,6 +6,7 @@ COPY package.json package-lock.json* ./
 RUN npm install --no-audit --no-fund
 
 COPY build-client.mjs server.mjs ./
+COPY shared ./shared
 COPY client ./client
 COPY public ./public
 

@@ -35,11 +35,11 @@ When a logical tier or model node binds multiple upstream endpoints, the Open Ga
 - **THEN** requests from the same session stick to the same healthy upstream instance for Prefix KV Cache reuse and fail over automatically if that instance errors or throttles
 
 ### Requirement: Pure-Percentage Context Compaction and Window Propagation
-The platform SHALL derive each logical tier's `contextWindow` from its bound physical pool nodes (or inherit via cycle-safe `fallbackTier` chains when unbound), hot-sync updated `contextWindow` values for all enabled tiers to running workspaces, and configure `compaction-basic` in pure-percentage mode (`headroomTokens: 0`, explicit `maxTokens`, configurable `thresholdRatio` and `retainRatio`) without hardcoded token headroom.
+The platform SHALL derive each logical tier's `contextWindow` from bound physical nodes (or cycle-safe `fallbackTier` chains), derive model `maxTokens` proportionally via `DSH_MODEL_MAX_OUTPUT_RATIO` (default `0.125`), hot-sync both values, configure `compaction-basic` in pure-percentage mode (`headroomTokens: 0`, proportional summary budget), and clamp oversize `max_tokens` at the Open Gateway unless overridden.
 
 #### Scenario: Running an agent loop across small or 128K intranet models
-- **WHEN** a logical tier routes to any `8K–1M` model node (such as a `131072`-token `128K` intranet model)
-- **THEN** the workspace receives the derived `contextWindow` and `compaction-basic` scales trigger and retention purely by window percentage (`headroomTokens: 0`), preventing premature `48.8%` double-compaction loops
+- **WHEN** a logical tier routes to any `8K–1M` model node (such as a `32768`-token `32K` or `131072`-token `128K` intranet model)
+- **THEN** the workspace receives both the derived `contextWindow` and proportionally derived `maxTokens` (`4096` for `32K`, `16384` for `128K`), `compaction-basic` scales trigger, retention, and summary output purely by window percentage (`headroomTokens: 0`), and the Open Gateway clamps oversize caller `max_tokens` down to the derived limit unless explicitly overridden by `extra_body` or `default_body`
 
 ### Requirement: Native System-One Jev Pre-Routing
 The platform SHALL support optional millisecond pre-routing escalation by invoking the native Jev `System-One` `/v1/systemone` engine under configurable gateway timeouts and circuit breakers.

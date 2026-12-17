@@ -3,8 +3,18 @@ import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import zlib from 'node:zlib'
+import { JSONX } from '@univerjs/core'
 import { WebSocketServer } from 'ws'
 import * as Y from 'yjs'
+import {
+  SCHEMA_VERSION,
+  defaultUniverDocData,
+  exportCollabStatePayload,
+  extractWorkbookFromYDoc,
+  normalizeCollabStateToV2,
+  populateYDocFromWorkbook,
+} from './shared/doc-schema.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const PORT = Number(process.env.PORT || 8095)
@@ -19,6 +29,7 @@ const DATA_DIR = path.resolve(
   process.env.UNIVER_COLLAB_DATA_DIR || path.join('/tmp', 'univer-collab-data'),
 )
 const PUBLIC_DIR = path.join(__dirname, 'public')
+const MAX_OP_HISTORY = 300
 
 fs.mkdirSync(DATA_DIR, { recursive: true })
 
@@ -51,13 +62,7 @@ function timingSafeMatch(a, b) {
   return crypto.timingSafeEqual(ba, bb)
 }
 
-function isAuthorized(req) {
-  if (!INTERNAL_TOKEN) return true
-  const got = String(req.headers['x-dsh-internal-token'] || '').trim()
-  return timingSafeMatch(got, INTERNAL_TOKEN)
-}
-
-function readJsonBody(req, maxBytes = 25 * 1024 * 1024) {
+function readJsonBody(req, maxBytes = 30 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
     const chunks = []
     let total = 0
@@ -102,632 +107,688 @@ function escapeHtml(str) {
     .replace(/'/g, '&#39;')
 }
 
-// ---- Y.Doc <-> 平台结构化文档状态双向映射（Plan B1）----
-
-export function populateYDocFromState(ydoc, state, docType, title) {
-  ydoc.transact(() => {
-    const meta = ydoc.getMap('meta')
-    meta.set('kind', docType === 'xlsx' ? 'xlsx' : 'docx')
-    meta.set('title', String((state && state.title) || title || '未命名协同文档'))
-
-    if (docType === 'xlsx') {
-      const sheetOrder = ydoc.getArray('sheetOrder')
-      if (sheetOrder.length > 0) sheetOrder.delete(0, sheetOrder.length)
-      const sheetsMap = ydoc.getMap('sheets')
-      for (const k of Array.from(sheetsMap.keys())) sheetsMap.delete(k)
-
-      const rawSheets =
-        state && Array.isArray(state.sheets) && state.sheets.length > 0
-          ? state.sheets
-          : [{ id: 'sheet-1', name: 'Sheet1', rows: [['', '', '', '']], merges: [], colWidths: {} }]
-
-      for (let i = 0; i < rawSheets.length; i += 1) {
-        const sh = rawSheets[i] || {}
-        const sid = String(sh.id || `sheet-${i + 1}`)
-        sheetOrder.push([sid])
-        const sm = new Y.Map()
-        const rows = Array.isArray(sh.rows) ? sh.rows : []
-        const rowCount = Math.max(rows.length, 20)
-        const colCount = Math.max(
-          rows.reduce((m, r) => Math.max(m, Array.isArray(r) ? r.length : 0), 0),
-          8,
-        )
-        sm.set('name', String(sh.name || `Sheet${i + 1}`))
-        sm.set('rowCount', rowCount)
-        sm.set('colCount', colCount)
-        sm.set('merges', JSON.stringify(Array.isArray(sh.merges) ? sh.merges : []))
-        sm.set('colWidths', JSON.stringify(sh.colWidths && typeof sh.colWidths === 'object' ? sh.colWidths : {}))
-        const cells = new Y.Map()
-        for (let r = 0; r < rows.length; r += 1) {
-          const rowVals = Array.isArray(rows[r]) ? rows[r] : []
-          for (let c = 0; c < rowVals.length; c += 1) {
-            const v = rowVals[c]
-            if (v !== '' && v !== null && v !== undefined) {
-              cells.set(`${r}:${c}`, v)
-            }
-          }
-        }
-        sm.set('cells', cells)
-        sheetsMap.set(sid, sm)
-      }
-      return
-    }
-
-    // docx
-    const blockOrder = ydoc.getArray('blockOrder')
-    if (blockOrder.length > 0) blockOrder.delete(0, blockOrder.length)
-    const blocksMap = ydoc.getMap('blocks')
-    for (const k of Array.from(blocksMap.keys())) blocksMap.delete(k)
-
-    const rawBlocks =
-      state && Array.isArray(state.blocks) && state.blocks.length > 0
-        ? state.blocks
-        : [{ id: 'b1', type: 'paragraph', text: '' }]
-
-    for (let i = 0; i < rawBlocks.length; i += 1) {
-      const blk = rawBlocks[i] || {}
-      const bid = String(blk.id || `b${i + 1}`)
-      blockOrder.push([bid])
-      const bm = new Y.Map()
-      const btype = String(blk.type || 'paragraph')
-      bm.set('type', btype)
-      if (btype === 'heading') {
-        bm.set('level', Number(blk.level || 1))
-        const yt = new Y.Text()
-        yt.insert(0, String(blk.text || ''))
-        bm.set('text', yt)
-      } else if (btype === 'table') {
-        const yRows = new Y.Array()
-        const rawRows = Array.isArray(blk.rows) && blk.rows.length > 0 ? blk.rows : [['', '']]
-        for (const r of rawRows) {
-          const yRow = new Y.Array()
-          const arr = Array.isArray(r) ? r : ['']
-          for (const cellVal of arr) {
-            const yCell = new Y.Text()
-            yCell.insert(0, String(cellVal ?? ''))
-            yRow.push([yCell])
-          }
-          yRows.push([yRow])
-        }
-        bm.set('rows', yRows)
-      } else {
-        const yt = new Y.Text()
-        yt.insert(0, String(blk.text || ''))
-        bm.set('text', yt)
-      }
-      blocksMap.set(bid, bm)
-    }
-  })
+function safeDecodeUriComponent(str) {
+  try {
+    return decodeURIComponent(String(str || ''))
+  } catch {
+    return null
+  }
 }
 
-export function extractStateFromYDoc(ydoc, fallbackType, fallbackTitle) {
+// ---- Schema v2 <-> Y.Doc 持久化与双向同步 ----
+
+export function populateYDocFromState(ydoc, state, docType, title, unitId = '') {
+  const v2 = normalizeCollabStateToV2(state, docType, unitId || (docType === 'xlsx' ? 'wb-1' : 'doc-1'), title)
+  if (v2.kind === 'xlsx') {
+    populateYDocFromWorkbook(Y, ydoc, v2.univerWorkbook, v2.title)
+    return v2
+  }
+  ydoc.transact(() => {
+    const meta = ydoc.getMap('meta')
+    meta.set('schemaVersion', SCHEMA_VERSION)
+    meta.set('kind', 'docx')
+    meta.set('title', v2.title)
+    meta.set('unitId', String(v2.univerDoc.id || unitId || 'doc-1'))
+    const snap = ydoc.getMap('snapshot')
+    snap.set('univerDoc', JSON.stringify(v2.univerDoc))
+  })
+  return v2
+}
+
+export function extractStateFromYDoc(ydoc, fallbackType, fallbackTitle, fallbackUnitId = '') {
   const meta = ydoc.getMap('meta')
   const kind = String(meta.get('kind') || fallbackType || 'docx')
   const title = String(meta.get('title') || fallbackTitle || '未命名协同文档')
+  const unitId = String(meta.get('unitId') || fallbackUnitId || (kind === 'xlsx' ? 'wb-1' : 'doc-1'))
 
   if (kind === 'xlsx') {
-    const sheetOrder = ydoc.getArray('sheetOrder').toArray()
-    const sheetsMap = ydoc.getMap('sheets')
-    const sheets = []
-    for (const sid of sheetOrder) {
-      const sm = sheetsMap.get(sid)
-      if (!sm) continue
-      const rowCount = Math.max(1, Number(sm.get('rowCount') || 20))
-      const colCount = Math.max(1, Number(sm.get('colCount') || 8))
-      const cells = sm.get('cells')
-      let maxUsedR = 0
-      let maxUsedC = 0
-      if (cells && typeof cells.forEach === 'function') {
-        cells.forEach((v, k) => {
-          if (v === '' || v === null || v === undefined) return
-          const parts = String(k).split(':')
-          const rr = Number(parts[0])
-          const cc = Number(parts[1])
-          if (Number.isFinite(rr) && Number.isFinite(cc)) {
-            if (rr + 1 > maxUsedR) maxUsedR = rr + 1
-            if (cc + 1 > maxUsedC) maxUsedC = cc + 1
-          }
-        })
-      }
-      const effRows = Math.max(maxUsedR || 1, Math.min(rowCount, Math.max(maxUsedR, 1)))
-      const effCols = Math.max(maxUsedC || 1, Math.min(colCount, Math.max(maxUsedC, 1)))
-      const rows = []
-      for (let r = 0; r < effRows; r += 1) {
-        const rowVals = []
-        for (let c = 0; c < effCols; c += 1) {
-          const val = cells ? cells.get(`${r}:${c}`) : ''
-          rowVals.push(val === undefined || val === null ? '' : val)
-        }
-        rows.push(rowVals)
-      }
-      let merges = []
-      let colWidths = {}
-      try {
-        merges = JSON.parse(String(sm.get('merges') || '[]'))
-      } catch {}
-      try {
-        colWidths = JSON.parse(String(sm.get('colWidths') || '{}'))
-      } catch {}
-      sheets.push({
-        id: String(sid),
-        name: String(sm.get('name') || 'Sheet1'),
-        rows,
-        merges: Array.isArray(merges) ? merges : [],
-        colWidths: colWidths && typeof colWidths === 'object' ? colWidths : {},
-      })
-    }
-    return { kind: 'xlsx', title, sheets }
+    const wb = extractWorkbookFromYDoc(ydoc, unitId, title)
+    return exportCollabStatePayload({ schemaVersion: SCHEMA_VERSION, kind: 'xlsx', title, univerWorkbook: wb }, 'xlsx', title)
   }
 
-  const blockOrder = ydoc.getArray('blockOrder').toArray()
-  const blocksMap = ydoc.getMap('blocks')
-  const blocks = []
-  for (const bid of blockOrder) {
-    const bm = blocksMap.get(bid)
-    if (!bm) continue
-    const btype = String(bm.get('type') || 'paragraph')
-    if (btype === 'heading') {
-      const yt = bm.get('text')
-      blocks.push({
-        id: String(bid),
-        type: 'heading',
-        level: Number(bm.get('level') || 1),
-        text: yt ? yt.toString() : '',
-      })
-    } else if (btype === 'table') {
-      const yRows = bm.get('rows')
-      const rows = []
-      if (yRows) {
-        for (let r = 0; r < yRows.length; r += 1) {
-          const yRow = yRows.get(r)
-          const rowVals = []
-          if (yRow) {
-            for (let c = 0; c < yRow.length; c += 1) {
-              const yCell = yRow.get(c)
-              rowVals.push(yCell ? yCell.toString() : '')
-            }
-          }
-          rows.push(rowVals)
-        }
-      }
-      blocks.push({ id: String(bid), type: 'table', rows })
-    } else {
-      const yt = bm.get('text')
-      blocks.push({
-        id: String(bid),
-        type: 'paragraph',
-        text: yt ? yt.toString() : '',
-      })
-    }
-  }
-  return { kind: 'docx', title, blocks }
-}
-
-// ---- 内存房间管理与异步落盘/平台回写 ----
-
-const rooms = new Map()
-
-function roomDiskPath(collabId) {
-  const safe = String(collabId || '').replace(/[^a-zA-Z0-9._-]/g, '_')
-  return path.join(DATA_DIR, `${safe}.json`)
-}
-
-function saveRoomDisk(room) {
-  const payload = {
-    collab_id: room.collab_id,
-    unit_id: room.unit_id,
-    doc_type: room.doc_type,
-    title: room.title,
-    rev: room.rev,
-    locked: room.locked,
-    state: extractStateFromYDoc(room.ydoc, room.doc_type, room.title),
-    updated_at: new Date().toISOString(),
-  }
-  const dest = roomDiskPath(room.collab_id)
-  const tmp = `${dest}.tmp.${crypto.randomBytes(4).toString('hex')}`
-  fs.writeFileSync(tmp, JSON.stringify(payload), 'utf8')
-  fs.renameSync(tmp, dest)
-  return payload
-}
-
-async function flushRoomToPlatform(room, actor = 'univer-collab') {
-  const snap = saveRoomDisk(room)
-  if (!PLATFORM_URL || !INTERNAL_TOKEN) return
-  try {
-    await fetch(
-      `${PLATFORM_URL}/api/internal/collab/docs/${encodeURIComponent(room.collab_id)}/commit`,
-      {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          'x-dsh-internal-token': INTERNAL_TOKEN,
-        },
-        body: JSON.stringify({
-          rev: room.rev,
-          actor,
-          state: snap.state,
-        }),
-      },
-    )
-  } catch (err) {
-    console.warn(`[univer-collab] commit callback failed for ${room.collab_id}: ${err.message}`)
-  }
-}
-
-function scheduleRoomCommit(room, actor) {
-  room.lastActor = actor || room.lastActor || 'univer-collab'
-  if (room.commitTimer) clearTimeout(room.commitTimer)
-  room.commitTimer = setTimeout(() => {
-    room.commitTimer = null
-    flushRoomToPlatform(room, room.lastActor)
-  }, 500)
-}
-
-function onlineUsersOf(room) {
-  const list = []
-  for (const c of room.clients.values()) {
-    list.push({
-      clientId: c.clientId,
-      username: c.username,
-      realName: c.realName,
-      color: c.color,
-      role: room.locked ? 'viewer' : c.role,
-      cursor: c.cursor || null,
-    })
-  }
-  return list
-}
-
-function broadcastJson(room, obj, exceptClientId = '') {
-  const payload = JSON.stringify(obj)
-  for (const c of room.clients.values()) {
-    if (exceptClientId && c.clientId === exceptClientId) continue
-    if (c.ws.readyState === 1) {
-      c.ws.send(payload)
-    }
-  }
-}
-
-function getOrCreateRoom(initData) {
-  const cid = String(initData.collab_id || '').trim()
-  let room = rooms.get(cid)
-  if (room) {
-    if (typeof initData.locked === 'boolean') room.locked = initData.locked
-    if (Array.isArray(initData.acl)) {
-      room.acl = new Map(initData.acl.map((a) => [String(a.username), String(a.role || 'viewer')]))
-    }
-    return room
-  }
-
-  // 若本地磁盘已有更高版本，优先恢复
-  let diskState = null
-  try {
-    const dp = roomDiskPath(cid)
-    if (fs.existsSync(dp)) {
-      diskState = JSON.parse(fs.readFileSync(dp, 'utf8'))
-    }
-  } catch {}
-
-  const useDisk = diskState && Number(diskState.rev || 0) > Number(initData.rev || 0)
-  const docType = String(initData.doc_type || (diskState && diskState.doc_type) || 'docx')
-  const title = String(initData.title || (diskState && diskState.title) || '未命名协同文档')
-  const state = useDisk ? diskState.state : initData.state || {}
-  const rev = useDisk ? Number(diskState.rev) : Number(initData.rev || 1)
-
-  const ydoc = new Y.Doc()
-  populateYDocFromState(ydoc, state, docType, title)
-
-  room = {
-    collab_id: cid,
-    unit_id: String(initData.unit_id || ''),
-    doc_type: docType,
-    title,
-    rev,
-    locked: Boolean(initData.locked),
-    acl: new Map(
-      (Array.isArray(initData.acl) ? initData.acl : []).map((a) => [
-        String(a.username),
-        String(a.role || 'viewer'),
-      ]),
-    ),
-    ydoc,
-    clients: new Map(),
-    commitTimer: null,
-    lastActor: 'univer-collab',
-  }
-  rooms.set(cid, room)
-  saveRoomDisk(room)
-  return room
-}
-
-function renderViewerHtml({ collabId, title, docType, username, realName, role, locked, publicBase }) {
-  const basePrefix = String(publicBase || '').replace(/\/$/, '')
-  const assetBase = `${basePrefix}/collab/assets`
-  const wsPath = `${basePrefix}/collab/ws/${encodeURIComponent(collabId)}`
-  const boot = JSON.stringify({
-    collabId,
-    title,
-    docType,
-    username,
-    realName,
-    role,
-    locked: Boolean(locked),
-    wsPath,
-  }).replace(/</g, '\\u003c')
-
-  return `<!doctype html>
-<html lang="zh-CN">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>${escapeHtml(title)} - 实时协同编辑</title>
-  <link rel="stylesheet" href="${assetBase}/collab-client.css" />
-</head>
-<body>
-  <div id="app" class="collab-shell"></div>
-  <script>window.__DSH_COLLAB_BOOT__ = ${boot};</script>
-  <script src="${assetBase}/collab-client.js"></script>
-</body>
-</html>`
-}
-
-// ---- HTTP + WebSocket Server ----
-
-const server = http.createServer(async (req, res) => {
-  const parsed = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`)
-  const pathname = parsed.pathname
-
-  if (pathname === '/healthz') {
-    return sendJson(res, 200, {
-      ok: true,
-      service: 'univer-collab',
-      mode: 'plan-b1-oss-yjs',
-      rooms: rooms.size,
-    })
-  }
-
-  if (!isAuthorized(req)) {
-    return sendJson(res, 403, { error: 'internal token required' })
-  }
-
-  // GET /internal/assets/:file
-  if (req.method === 'GET' && pathname.startsWith('/internal/assets/')) {
-    const rel = pathname.slice('/internal/assets/'.length)
-    if (!rel || rel.includes('..') || rel.includes('\\')) {
-      return sendJson(res, 400, { error: 'invalid asset path' })
-    }
-    const abs = path.resolve(PUBLIC_DIR, rel)
-    if (!abs.startsWith(PUBLIC_DIR + path.sep) || !fs.existsSync(abs)) {
-      return sendJson(res, 404, { error: 'asset not found' })
-    }
-    const ext = path.extname(abs).toLowerCase()
-    const mime =
-      ext === '.js'
-        ? 'application/javascript; charset=utf-8'
-        : ext === '.css'
-          ? 'text/css; charset=utf-8'
-          : 'application/octet-stream'
-    const buf = fs.readFileSync(abs)
-    res.writeHead(200, { 'content-type': mime, 'content-length': buf.length })
-    res.end(buf)
-    return
-  }
-
-  // GET /internal/view/:collabId
-  if (req.method === 'GET' && pathname.startsWith('/internal/view/')) {
-    const cid = decodeURIComponent(pathname.slice('/internal/view/'.length))
-    const room = rooms.get(cid)
-    if (!room) {
-      return sendJson(res, 404, { error: 'collab room not initialized' })
-    }
-    const username = String(req.headers['x-dsh-user'] || '').trim()
-    let realName = username
+  let univerDoc = null
+  const snap = ydoc.getMap('snapshot')
+  const rawDoc = snap.get('univerDoc')
+  if (typeof rawDoc === 'string' && rawDoc) {
     try {
-      realName = decodeURIComponent(String(req.headers['x-dsh-real-name'] || '')) || username
+      univerDoc = JSON.parse(rawDoc)
     } catch {}
-    const role = String(req.headers['x-dsh-collab-role'] || 'viewer').trim()
-    const locked = String(req.headers['x-dsh-collab-locked'] || '0') === '1' || room.locked
-    const publicBase = String(req.headers['x-dsh-public-base'] || '').trim()
-    const html = renderViewerHtml({
-      collabId: cid,
-      title: room.title,
-      docType: room.doc_type,
-      username,
-      realName,
-      role,
-      locked,
-      publicBase,
-    })
-    const buf = Buffer.from(html, 'utf8')
-    res.writeHead(200, {
-      'content-type': 'text/html; charset=utf-8',
-      'content-length': buf.length,
-      'cache-control': 'no-store',
-    })
-    res.end(buf)
-    return
   }
+  if (!univerDoc || !univerDoc.body) {
+    univerDoc = defaultUniverDocData(unitId, title)
+  }
+  return exportCollabStatePayload({ schemaVersion: SCHEMA_VERSION, kind: 'docx', title, univerDoc }, 'docx', title)
+}
 
-  // /internal/rooms/:collabId/(init|state|control|reset)
-  const roomMatch = pathname.match(/^\/internal\/rooms\/([^/]+)\/(init|state|control|reset)$/)
-  if (roomMatch) {
-    const cid = decodeURIComponent(roomMatch[1])
-    const action = roomMatch[2]
+/**
+ * 对 Docs 并发编辑执行开源 @univerjs/core JSONX Operational Transformation。
+ * 返回 `{ ok, transformedActions, wasTransformed, nextDoc, error }`。
+ */
+export function applyDocOperation(room, { baseRev, actions, clientId, segmentId = '' }) {
+  if (!actions) {
+    return { ok: false, error: 'missing_actions', needResync: false }
+  }
+  const base = Number(baseRev)
+  if (!Number.isFinite(base) || base < 0) {
+    return { ok: false, error: 'invalid_base_rev', needResync: true }
+  }
+  if (base > room.rev) {
+    return { ok: false, error: 'rev_ahead', needResync: true }
+  }
+  let transformed = structuredClone(actions)
+  let wasTransformed = false
 
-    if (action === 'init' && req.method === 'POST') {
+  if (base < room.rev) {
+    const oldest = room.opHistory.length > 0 ? room.opHistory[0].rev : room.rev + 1
+    if (base < oldest - 1) {
+      return { ok: false, error: 'history_gap', needResync: true }
+    }
+    for (const prev of room.opHistory) {
+      if (prev.rev <= base) continue
+      if (prev.segmentId !== segmentId) continue
       try {
-        const body = await readJsonBody(req)
-        const room = getOrCreateRoom({ ...body, collab_id: cid })
-        return sendJson(res, 200, {
-          ok: true,
-          collab_id: room.collab_id,
-          rev: room.rev,
-          locked: room.locked,
-          online_users: onlineUsersOf(room),
-        })
+        transformed = JSONX.transform(transformed, prev.actions, 'right')
+        wasTransformed = true
       } catch (err) {
-        return sendJson(res, 400, { error: err.message })
+        return { ok: false, error: `ot_transform_failed: ${err.message}`, needResync: true }
       }
-    }
-
-    const room = rooms.get(cid)
-    if (!room) {
-      return sendJson(res, 404, { error: 'room not found' })
-    }
-
-    if (action === 'state' && req.method === 'GET') {
-      const state = extractStateFromYDoc(room.ydoc, room.doc_type, room.title)
-      return sendJson(res, 200, {
-        ok: true,
-        collab_id: room.collab_id,
-        rev: room.rev,
-        locked: room.locked,
-        online_users: onlineUsersOf(room),
-        state,
-      })
-    }
-
-    if (action === 'control' && req.method === 'POST') {
-      try {
-        const body = await readJsonBody(req)
-        if (typeof body.locked === 'boolean') room.locked = body.locked
-        if (Array.isArray(body.acl)) {
-          room.acl = new Map(body.acl.map((a) => [String(a.username), String(a.role || 'viewer')]))
-        }
-        const removedSet = new Set(Array.isArray(body.removed_users) ? body.removed_users.map(String) : [])
-
-        for (const c of Array.from(room.clients.values())) {
-          if (removedSet.has(c.username) || (room.acl.size > 0 && !room.acl.has(c.username))) {
-            try {
-              c.ws.send(JSON.stringify({ type: 'acl_revoked', message: '您的协同访问权限已被收回' }))
-              c.ws.close(4403, 'acl_revoked')
-            } catch {}
-            room.clients.delete(c.clientId)
-            continue
-          }
-          const updatedRole = room.acl.get(c.username) || c.role
-          c.role = updatedRole
-          if (c.ws.readyState === 1) {
-            c.ws.send(
-              JSON.stringify({
-                type: 'room_control',
-                locked: room.locked,
-                role: room.locked ? 'viewer' : c.role,
-              }),
-            )
-          }
-        }
-        broadcastJson(room, { type: 'presence', online_users: onlineUsersOf(room) })
-        saveRoomDisk(room)
-        return sendJson(res, 200, { ok: true, locked: room.locked, online_users: onlineUsersOf(room) })
-      } catch (err) {
-        return sendJson(res, 400, { error: err.message })
-      }
-    }
-
-    if (action === 'reset' && req.method === 'POST') {
-      try {
-        const body = await readJsonBody(req)
-        const nextRev = Number(body.rev || room.rev + 1)
-        const nextYDoc = new Y.Doc()
-        populateYDocFromState(nextYDoc, body.state || {}, room.doc_type, room.title)
-        room.ydoc = nextYDoc
-        room.rev = nextRev
-        const encoded = Buffer.from(Y.encodeStateAsUpdate(room.ydoc)).toString('base64')
-        broadcastJson(room, { type: 'room_reset', rev: room.rev, yjs_state_b64: encoded })
-        saveRoomDisk(room)
-        return sendJson(res, 200, { ok: true, rev: room.rev })
-      } catch (err) {
-        return sendJson(res, 400, { error: err.message })
+      if (!transformed || (typeof JSONX.isNoop === 'function' && JSONX.isNoop(transformed))) {
+        return { ok: true, noop: true, transformedActions: null, wasTransformed: true, nextDoc: room.univerDoc }
       }
     }
   }
 
-  sendJson(res, 404, { error: 'not found' })
-})
-
-const wss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 * 1024 })
-
-server.on('upgrade', (req, socket, head) => {
-  if (!isAuthorized(req)) {
-    socket.write('HTTP/1.1 403 Forbidden\r\n\r\n')
-    socket.destroy()
-    return
-  }
-  const parsed = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`)
-  const m = parsed.pathname.match(/^\/internal\/ws\/([^/]+)$/)
-  if (!m) {
-    socket.write('HTTP/1.1 404 Not Found\r\n\r\n')
-    socket.destroy()
-    return
-  }
-  const cid = decodeURIComponent(m[1])
-  const room = rooms.get(cid)
-  if (!room) {
-    socket.write('HTTP/1.1 404 Not Found\r\n\r\n')
-    socket.destroy()
-    return
-  }
-  wss.handleUpgrade(req, socket, head, (ws) => {
-    wss.emit('connection', ws, req, room)
-  })
-})
-
-wss.on('connection', (ws, req, room) => {
-  const clientId = crypto.randomBytes(6).toString('hex')
-  const username = String(req.headers['x-dsh-user'] || 'anonymous').trim()
-  let realName = username
+  // 在隔离副本上先验证 JSONX.apply，避免异常污染权威文档
+  const candidate = structuredClone(room.univerDoc)
   try {
-    realName = decodeURIComponent(String(req.headers['x-dsh-real-name'] || '')) || username
-  } catch {}
-  const role = String(req.headers['x-dsh-collab-role'] || 'viewer').trim()
-  const color = colorForUser(username)
-
-  const client = {
-    clientId,
-    ws,
-    username,
-    realName,
-    color,
-    role,
-    cursor: null,
+    JSONX.apply(candidate, transformed)
+  } catch (err) {
+    return { ok: false, error: `ot_apply_failed: ${err.message}`, needResync: true }
   }
-  room.clients.set(clientId, client)
+  if (!candidate || !candidate.body || typeof candidate.body.dataStream !== 'string') {
+    return { ok: false, error: 'invalid_doc_postimage', needResync: true }
+  }
 
-  const initUpdateB64 = Buffer.from(Y.encodeStateAsUpdate(room.ydoc)).toString('base64')
-  ws.send(
-    JSON.stringify({
-      type: 'init',
+  room.univerDoc = candidate
+  room.rev += 1
+  room.opHistory.push({
+    rev: room.rev,
+    clientId,
+    segmentId,
+    actions: structuredClone(transformed),
+  })
+  if (room.opHistory.length > MAX_OP_HISTORY) {
+    room.opHistory.splice(0, room.opHistory.length - MAX_OP_HISTORY)
+  }
+  room.ydoc.transact(() => {
+    room.ydoc.getMap('snapshot').set('univerDoc', JSON.stringify(room.univerDoc))
+  }, clientId || 'server')
+
+  return {
+    ok: true,
+    noop: false,
+    transformedActions: transformed,
+    wasTransformed,
+    nextDoc: room.univerDoc,
+  }
+}
+
+// ---- 静态资源缓存（含动态 Gzip + ETag 304）----
+
+const assetCache = new Map() // relPath -> { mtimeMs, raw, gzip, etag, mime }
+
+function loadBuildManifest(publicDir) {
+  try {
+    const p = path.join(publicDir, 'build-manifest.json')
+    if (fs.existsSync(p)) {
+      return JSON.parse(fs.readFileSync(p, 'utf8'))
+    }
+  } catch {}
+  return { files: {} }
+}
+
+function getAssetEntry(publicDir, rel) {
+  const abs = path.resolve(publicDir, rel)
+  if (!abs.startsWith(publicDir + path.sep) || !fs.existsSync(abs)) {
+    return null
+  }
+  const st = fs.statSync(abs)
+  if (!st.isFile()) return null
+  const cached = assetCache.get(abs)
+  if (cached && cached.mtimeMs === st.mtimeMs && cached.raw.length === st.size) {
+    return cached
+  }
+  const raw = fs.readFileSync(abs)
+  const ext = path.extname(abs).toLowerCase()
+  const mimeMap = {
+    '.js': 'application/javascript; charset=utf-8',
+    '.css': 'text/css; charset=utf-8',
+    '.svg': 'image/svg+xml',
+    '.woff2': 'font/woff2',
+    '.woff': 'font/woff',
+    '.png': 'image/png',
+    '.json': 'application/json; charset=utf-8',
+  }
+  const mime = mimeMap[ext] || 'application/octet-stream'
+  const etag = `"${crypto.createHash('sha256').update(raw).digest('hex').slice(0, 16)}"`
+  const compressible = ext === '.js' || ext === '.css' || ext === '.svg' || ext === '.json'
+  const gzip = compressible && raw.length > 1024 ? zlib.gzipSync(raw, { level: 6 }) : null
+  const entry = { mtimeMs: st.mtimeMs, raw, gzip, etag, mime }
+  assetCache.set(abs, entry)
+  return entry
+}
+
+// ---- 工厂函数（支持单测独立实例化端口与数据目录）----
+
+export function createCollabRuntime({
+  dataDir = DATA_DIR,
+  publicDir = PUBLIC_DIR,
+  internalToken = INTERNAL_TOKEN,
+  platformUrl = PLATFORM_URL,
+} = {}) {
+  fs.mkdirSync(dataDir, { recursive: true })
+  const rooms = new Map()
+
+  function isAuthorized(req) {
+    if (!internalToken) return true
+    const got = String(req.headers['x-dsh-internal-token'] || '').trim()
+    return timingSafeMatch(got, internalToken)
+  }
+
+  function roomDiskPath(collabId) {
+    const safe = String(collabId || '').replace(/[^a-zA-Z0-9._-]/g, '_')
+    return path.join(dataDir, `${safe}.json`)
+  }
+
+  function extractRoomState(room) {
+    if (room.doc_type === 'docx') {
+      return exportCollabStatePayload(
+        {
+          schemaVersion: SCHEMA_VERSION,
+          kind: 'docx',
+          title: room.title,
+          univerDoc: room.univerDoc,
+        },
+        'docx',
+        room.title,
+      )
+    }
+    return extractStateFromYDoc(room.ydoc, 'xlsx', room.title, room.unit_id)
+  }
+
+  function saveRoomDisk(room) {
+    const state = extractRoomState(room)
+    const payload = {
+      schema_version: SCHEMA_VERSION,
       collab_id: room.collab_id,
       unit_id: room.unit_id,
       doc_type: room.doc_type,
       title: room.title,
       rev: room.rev,
       locked: room.locked,
-      role: room.locked ? 'viewer' : client.role,
-      self: { clientId, username, realName, color },
-      yjs_state_b64: initUpdateB64,
-      online_users: onlineUsersOf(room),
-    }),
-  )
-  broadcastJson(room, { type: 'presence', online_users: onlineUsersOf(room) }, clientId)
+      state,
+      updated_at: new Date().toISOString(),
+    }
+    const dest = roomDiskPath(room.collab_id)
+    const tmp = `${dest}.tmp.${crypto.randomBytes(4).toString('hex')}`
+    fs.writeFileSync(tmp, JSON.stringify(payload), 'utf8')
+    fs.renameSync(tmp, dest)
+    return payload
+  }
 
-  ws.on('message', (rawMsg) => {
-    let msg
+  async function flushRoomToPlatform(room, actor = 'univer-collab') {
+    const snap = saveRoomDisk(room)
+    if (!platformUrl || !internalToken) return
     try {
-      msg = JSON.parse(rawMsg.toString('utf8'))
-    } catch {
+      await fetch(
+        `${platformUrl}/api/internal/collab/docs/${encodeURIComponent(room.collab_id)}/commit`,
+        {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'x-dsh-internal-token': internalToken,
+          },
+          body: JSON.stringify({
+            rev: room.rev,
+            actor,
+            state: snap.state,
+          }),
+        },
+      )
+    } catch (err) {
+      console.warn(`[univer-collab] commit callback failed for ${room.collab_id}: ${err.message}`)
+    }
+  }
+
+  function scheduleRoomCommit(room, actor) {
+    room.lastActor = actor || room.lastActor || 'univer-collab'
+    if (room.commitTimer) clearTimeout(room.commitTimer)
+    room.commitTimer = setTimeout(() => {
+      room.commitTimer = null
+      flushRoomToPlatform(room, room.lastActor)
+    }, 500)
+  }
+
+  function onlineUsersOf(room) {
+    const list = []
+    for (const c of room.clients.values()) {
+      list.push({
+        clientId: c.clientId,
+        username: c.username,
+        realName: c.realName,
+        color: c.color,
+        role: room.locked ? 'viewer' : c.role,
+        cursor: c.cursor || null,
+      })
+    }
+    return list
+  }
+
+  function broadcastJson(room, obj, exceptClientId = '') {
+    const payload = JSON.stringify(obj)
+    for (const c of room.clients.values()) {
+      if (exceptClientId && c.clientId === exceptClientId) continue
+      if (c.ws.readyState === 1) {
+        c.ws.send(payload)
+      }
+    }
+  }
+
+  function getOrCreateRoom(initData) {
+    const cid = String(initData.collab_id || '').trim()
+    let room = rooms.get(cid)
+    if (room) {
+      if (typeof initData.locked === 'boolean') room.locked = initData.locked
+      if (Array.isArray(initData.acl)) {
+        room.acl = new Map(initData.acl.map((a) => [String(a.username), String(a.role || 'viewer')]))
+      }
+      return room
+    }
+
+    let diskState = null
+    try {
+      const dp = roomDiskPath(cid)
+      if (fs.existsSync(dp)) {
+        diskState = JSON.parse(fs.readFileSync(dp, 'utf8'))
+      }
+    } catch {}
+
+    const diskRev = diskState ? Number(diskState.rev || 0) : 0
+    const initRev = Number(initData.rev || 0)
+    const diskIsV2 = Boolean(diskState && diskState.state && Number(diskState.state.schemaVersion || 0) >= 2)
+    const initHasState = Boolean(
+      initData.state && typeof initData.state === 'object' && Object.keys(initData.state).length > 0,
+    )
+    const initIsV2 = Boolean(initHasState && Number(initData.state.schemaVersion || 0) >= 2)
+    // 若入参未带 state 则优先恢复磁盘；若磁盘 rev 严格更高则优先磁盘；若 rev 相同且入参已升级为更高保真 v2 而磁盘仍为旧 v1 则取入参 v2
+    const useDisk = Boolean(
+      diskState &&
+        (!initHasState || diskRev > initRev || (diskRev === initRev && diskIsV2 && !initIsV2)),
+    )
+
+    const docType = String(initData.doc_type || (diskState && diskState.doc_type) || 'docx') === 'xlsx' ? 'xlsx' : 'docx'
+    const title = String(initData.title || (diskState && diskState.title) || '未命名协同文档')
+    const unitId = String(initData.unit_id || (diskState && diskState.unit_id) || `${docType}_${cid}`)
+    const rawState = useDisk ? diskState.state : initData.state || {}
+    const rev = useDisk ? diskRev : Math.max(1, initRev)
+
+    const ydoc = new Y.Doc()
+    const v2 = populateYDocFromState(ydoc, rawState, docType, title, unitId)
+
+    room = {
+      collab_id: cid,
+      unit_id: unitId,
+      doc_type: docType,
+      title,
+      rev,
+      locked: Boolean(initData.locked),
+      acl: new Map(
+        (Array.isArray(initData.acl) ? initData.acl : []).map((a) => [
+          String(a.username),
+          String(a.role || 'viewer'),
+        ]),
+      ),
+      univerDoc: docType === 'docx' ? v2.univerDoc : null,
+      opHistory: [],
+      ydoc,
+      clients: new Map(),
+      commitTimer: null,
+      lastActor: 'univer-collab',
+    }
+    rooms.set(cid, room)
+    saveRoomDisk(room)
+    return room
+  }
+
+  function renderViewerHtml({ collabId, unitId, title, docType, username, realName, role, locked, publicBase, embedded }) {
+    const basePrefix = String(publicBase || '').replace(/\/$/, '')
+    const assetBase = `${basePrefix}/collab/assets`
+    const wsPath = `${basePrefix}/collab/ws/${encodeURIComponent(collabId)}`
+    const manifest = loadBuildManifest(publicDir)
+    const verOf = (name) => {
+      const h = manifest?.files?.[name]?.hash
+      return h ? `?v=${h}` : ''
+    }
+    const isSheet = docType === 'xlsx'
+    const bundleCss = isSheet ? 'collab-sheets.css' : 'collab-docs.css'
+    const bundleJs = isSheet ? 'collab-sheets.js' : 'collab-docs.js'
+    const boot = JSON.stringify({
+      schemaVersion: SCHEMA_VERSION,
+      collabId,
+      unitId,
+      title,
+      docType,
+      username,
+      realName,
+      role,
+      locked: Boolean(locked),
+      embedded: Boolean(embedded),
+      wsPath,
+    }).replace(/</g, '\\u003c')
+
+  const safeAssetBase = escapeHtml(assetBase)
+    return `<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>${escapeHtml(title)} - 多人实时协同</title>
+  <link rel="stylesheet" href="${safeAssetBase}/${bundleCss}${verOf(bundleCss)}" />
+  <link rel="stylesheet" href="${safeAssetBase}/collab-shell.css${verOf('collab-shell.css')}" />
+</head>
+<body class="${embedded ? 'is-embedded' : ''}">
+  <div id="app" class="collab-shell"></div>
+  <script>window.__DSH_COLLAB_BOOT__ = ${boot};</script>
+  <script src="${safeAssetBase}/${bundleJs}${verOf(bundleJs)}"></script>
+</body>
+</html>`
+  }
+
+  const server = http.createServer(async (req, res) => {
+    const parsed = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`)
+    const pathname = parsed.pathname
+
+    if (pathname === '/healthz') {
+      return sendJson(res, 200, {
+        ok: true,
+        service: 'univer-collab',
+        mode: 'plan-b1-univer-oss-yjs',
+        schema_version: SCHEMA_VERSION,
+        univer_version: '1.6.3',
+        rooms: rooms.size,
+      })
+    }
+
+    if (!isAuthorized(req)) {
+      return sendJson(res, 403, { error: 'internal token required' })
+    }
+
+    // GET /internal/assets/:file（支持 Gzip + ETag 304 强缓存）
+    if (req.method === 'GET' && pathname.startsWith('/internal/assets/')) {
+      const rel = pathname.slice('/internal/assets/'.length)
+      if (!rel || rel.includes('..') || rel.includes('\\')) {
+        return sendJson(res, 400, { error: 'invalid asset path' })
+      }
+      const entry = getAssetEntry(publicDir, rel)
+      if (!entry) {
+        return sendJson(res, 404, { error: 'asset not found' })
+      }
+      const inm = String(req.headers['if-none-match'] || '').trim()
+      if (inm && inm === entry.etag) {
+        res.writeHead(304, {
+          etag: entry.etag,
+          'cache-control': 'public, max-age=86400',
+        })
+        res.end()
+        return
+      }
+      const acceptEnc = String(req.headers['accept-encoding'] || '')
+      const useGzip = Boolean(entry.gzip && /\bgzip\b/i.test(acceptEnc))
+      const body = useGzip ? entry.gzip : entry.raw
+      const headers = {
+        'content-type': entry.mime,
+        'content-length': body.length,
+        etag: entry.etag,
+        vary: 'Accept-Encoding',
+        'cache-control': 'public, max-age=86400',
+      }
+      if (useGzip) headers['content-encoding'] = 'gzip'
+      res.writeHead(200, headers)
+      res.end(body)
       return
     }
-    if (!msg || typeof msg !== 'object') return
 
-    if (msg.type === 'cursor') {
-      client.cursor = msg.cursor || null
-      broadcastJson(room, { type: 'presence', online_users: onlineUsersOf(room) })
+    // GET /internal/view/:collabId
+    if (req.method === 'GET' && pathname.startsWith('/internal/view/')) {
+      const cid = safeDecodeUriComponent(pathname.slice('/internal/view/'.length))
+      if (cid === null || !cid) {
+        return sendJson(res, 400, { error: 'invalid collab id' })
+      }
+      const room = rooms.get(cid)
+      if (!room) {
+        return sendJson(res, 404, { error: 'collab room not initialized' })
+      }
+      const username = String(req.headers['x-dsh-user'] || '').trim()
+      let realName = username
+      try {
+        realName = decodeURIComponent(String(req.headers['x-dsh-real-name'] || '')) || username
+      } catch {}
+      const role = String(req.headers['x-dsh-collab-role'] || 'viewer').trim()
+      const locked = String(req.headers['x-dsh-collab-locked'] || '0') === '1' || room.locked
+      const publicBase = String(req.headers['x-dsh-public-base'] || '').trim()
+      const embeddedHdr = String(req.headers['x-dsh-embedded'] || '').trim()
+      const embeddedQ = String(parsed.searchParams.get('embedded') || '').trim()
+      const embedded = embeddedHdr === '1' || embeddedQ === '1' || embeddedQ === 'true'
+      const html = renderViewerHtml({
+        collabId: cid,
+        unitId: room.unit_id,
+        title: room.title,
+        docType: room.doc_type,
+        username,
+        realName,
+        role,
+        locked,
+        publicBase,
+        embedded,
+      })
+      const buf = Buffer.from(html, 'utf8')
+      res.writeHead(200, {
+        'content-type': 'text/html; charset=utf-8',
+        'content-length': buf.length,
+        'cache-control': 'no-store',
+      })
+      res.end(buf)
       return
     }
 
-    if (msg.type === 'yjs_update') {
+    // /internal/rooms/:collabId/(init|state|control|reset)
+    const roomMatch = pathname.match(/^\/internal\/rooms\/([^/]+)\/(init|state|control|reset)$/)
+    if (roomMatch) {
+      const cid = safeDecodeUriComponent(roomMatch[1])
+      if (cid === null || !cid) {
+        return sendJson(res, 400, { error: 'invalid collab id' })
+      }
+      const action = roomMatch[2]
+
+      if (action === 'init' && req.method === 'POST') {
+        try {
+          const body = await readJsonBody(req)
+          const room = getOrCreateRoom({ ...body, collab_id: cid })
+          return sendJson(res, 200, {
+            ok: true,
+            collab_id: room.collab_id,
+            rev: room.rev,
+            locked: room.locked,
+            online_users: onlineUsersOf(room),
+          })
+        } catch (err) {
+          return sendJson(res, 400, { error: err.message })
+        }
+      }
+
+      const room = rooms.get(cid)
+      if (!room) {
+        return sendJson(res, 404, { error: 'room not found' })
+      }
+
+      if (action === 'state' && req.method === 'GET') {
+        const state = extractRoomState(room)
+        return sendJson(res, 200, {
+          ok: true,
+          collab_id: room.collab_id,
+          rev: room.rev,
+          locked: room.locked,
+          online_users: onlineUsersOf(room),
+          state,
+        })
+      }
+
+      if (action === 'control' && req.method === 'POST') {
+        try {
+          const body = await readJsonBody(req)
+          if (typeof body.locked === 'boolean') room.locked = body.locked
+          if (Array.isArray(body.acl)) {
+            room.acl = new Map(body.acl.map((a) => [String(a.username), String(a.role || 'viewer')]))
+          }
+          const removedSet = new Set(Array.isArray(body.removed_users) ? body.removed_users.map(String) : [])
+
+          for (const c of Array.from(room.clients.values())) {
+            if (removedSet.has(c.username) || (room.acl.size > 0 && !room.acl.has(c.username))) {
+              try {
+                c.ws.send(JSON.stringify({ type: 'acl_revoked', message: '您的协同访问权限已被收回' }))
+                c.ws.close(4403, 'acl_revoked')
+              } catch {}
+              room.clients.delete(c.clientId)
+              continue
+            }
+            const updatedRole = room.acl.get(c.username) || c.role
+            c.role = updatedRole
+            if (c.ws.readyState === 1) {
+              c.ws.send(
+                JSON.stringify({
+                  type: 'room_control',
+                  locked: room.locked,
+                  role: room.locked ? 'viewer' : c.role,
+                }),
+              )
+            }
+          }
+          broadcastJson(room, { type: 'presence', online_users: onlineUsersOf(room) })
+          saveRoomDisk(room)
+          return sendJson(res, 200, { ok: true, locked: room.locked, online_users: onlineUsersOf(room) })
+        } catch (err) {
+          return sendJson(res, 400, { error: err.message })
+        }
+      }
+
+      if (action === 'reset' && req.method === 'POST') {
+        try {
+          const body = await readJsonBody(req)
+          const nextRev = Number(body.rev || room.rev + 1)
+          const nextYDoc = new Y.Doc()
+          const v2 = populateYDocFromState(nextYDoc, body.state || {}, room.doc_type, room.title, room.unit_id)
+          room.ydoc = nextYDoc
+          room.univerDoc = room.doc_type === 'docx' ? v2.univerDoc : null
+          room.opHistory = []
+          room.rev = nextRev
+          const encoded =
+            room.doc_type === 'xlsx'
+              ? Buffer.from(Y.encodeStateAsUpdate(room.ydoc)).toString('base64')
+              : null
+          broadcastJson(room, {
+            type: 'room_reset',
+            rev: room.rev,
+            doc_snapshot: room.doc_type === 'docx' ? room.univerDoc : null,
+            yjs_state_b64: encoded,
+          })
+          saveRoomDisk(room)
+          return sendJson(res, 200, { ok: true, rev: room.rev })
+        } catch (err) {
+          return sendJson(res, 400, { error: err.message })
+        }
+      }
+    }
+
+    sendJson(res, 404, { error: 'not found' })
+  })
+
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 24 * 1024 * 1024 })
+
+  server.on('upgrade', (req, socket, head) => {
+    if (!isAuthorized(req)) {
+      socket.write('HTTP/1.1 403 Forbidden\r\n\r\n')
+      socket.destroy()
+      return
+    }
+    const parsed = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`)
+    const m = parsed.pathname.match(/^\/internal\/ws\/([^/]+)$/)
+    if (!m) {
+      socket.write('HTTP/1.1 404 Not Found\r\n\r\n')
+      socket.destroy()
+      return
+    }
+    const cid = safeDecodeUriComponent(m[1])
+    if (cid === null || !cid) {
+      socket.write('HTTP/1.1 400 Bad Request\r\n\r\n')
+      socket.destroy()
+      return
+    }
+    const room = rooms.get(cid)
+    if (!room) {
+      socket.write('HTTP/1.1 404 Not Found\r\n\r\n')
+      socket.destroy()
+      return
+    }
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      wss.emit('connection', ws, req, room)
+    })
+  })
+
+  wss.on('connection', (ws, req, room) => {
+    const clientId = crypto.randomBytes(6).toString('hex')
+    const username = String(req.headers['x-dsh-user'] || 'anonymous').trim()
+    let realName = username
+    try {
+      realName = decodeURIComponent(String(req.headers['x-dsh-real-name'] || '')) || username
+    } catch {}
+    const role = String(req.headers['x-dsh-collab-role'] || 'viewer').trim()
+    const color = colorForUser(username)
+
+    const client = {
+      clientId,
+      ws,
+      username,
+      realName,
+      color,
+      role,
+      cursor: null,
+    }
+    room.clients.set(clientId, client)
+
+    const initUpdateB64 =
+      room.doc_type === 'xlsx'
+        ? Buffer.from(Y.encodeStateAsUpdate(room.ydoc)).toString('base64')
+        : null
+    ws.send(
+      JSON.stringify({
+        type: 'init',
+        schema_version: SCHEMA_VERSION,
+        collab_id: room.collab_id,
+        unit_id: room.unit_id,
+        doc_type: room.doc_type,
+        title: room.title,
+        rev: room.rev,
+        locked: room.locked,
+        role: room.locked ? 'viewer' : client.role,
+        self: { clientId, username, realName, color },
+        doc_snapshot: room.doc_type === 'docx' ? room.univerDoc : null,
+        yjs_state_b64: initUpdateB64,
+        online_users: onlineUsersOf(room),
+      }),
+    )
+    broadcastJson(room, { type: 'presence', online_users: onlineUsersOf(room) }, clientId)
+
+    const checkWritable = () => {
       if (room.locked) {
         ws.send(
           JSON.stringify({
@@ -736,7 +797,7 @@ wss.on('connection', (ws, req, room) => {
             message: '当前协同文档已锁定为只读，修改未保存',
           }),
         )
-        return
+        return false
       }
       if (client.role !== 'editor') {
         ws.send(
@@ -746,38 +807,197 @@ wss.on('connection', (ws, req, room) => {
             message: '您当前为只读查看权限，无法编辑文档',
           }),
         )
+        return false
+      }
+      return true
+    }
+
+    ws.on('message', (rawMsg) => {
+      let msg
+      try {
+        msg = JSON.parse(rawMsg.toString('utf8'))
+      } catch {
         return
       }
-      const b64 = String(msg.update_b64 || '')
-      if (!b64) return
-      try {
-        const updateBuf = new Uint8Array(Buffer.from(b64, 'base64'))
-        Y.applyUpdate(room.ydoc, updateBuf, clientId)
-        room.rev += 1
+      if (!msg || typeof msg !== 'object') return
+
+      if (msg.type === 'cursor') {
+        const cur = msg.cursor
+        if (cur !== null && cur !== undefined) {
+          if (typeof cur !== 'object' || Array.isArray(cur)) return
+          try {
+            if (JSON.stringify(cur).length > 512) return
+          } catch {
+            return
+          }
+          client.cursor = cur
+        } else {
+          client.cursor = null
+        }
+        broadcastJson(room, { type: 'presence', online_users: onlineUsersOf(room) }, clientId)
+        return
+      }
+
+      if (msg.type === 'doc_resync_request') {
+        if (room.doc_type === 'docx') {
+          ws.send(
+            JSON.stringify({
+              type: 'doc_resync',
+              rev: room.rev,
+              doc_snapshot: room.univerDoc,
+              reason: 'client_request',
+            }),
+          )
+        }
+        return
+      }
+
+      // Word (Univer Docs) 字符级 OT 原子操作
+      if (msg.type === 'doc_op') {
+        if (!checkWritable()) return
+        if (room.doc_type !== 'docx') return
+        const res = applyDocOperation(room, {
+          baseRev: msg.base_rev,
+          actions: msg.actions,
+          clientId,
+          segmentId: String(msg.segment_id || ''),
+        })
+        if (!res.ok) {
+          if (res.needResync) {
+            ws.send(
+              JSON.stringify({
+                type: 'doc_resync',
+                rev: room.rev,
+                doc_snapshot: room.univerDoc,
+                reason: res.error,
+              }),
+            )
+          } else {
+            ws.send(JSON.stringify({ type: 'error', code: 'bad_doc_op', message: res.error || '文档操作非法' }))
+          }
+          return
+        }
+        if (res.noop) {
+          ws.send(JSON.stringify({ type: 'ack', rev: room.rev, op_id: msg.op_id || '' }))
+          return
+        }
         broadcastJson(
           room,
-          { type: 'yjs_update', update_b64: b64, rev: room.rev, from: clientId },
+          {
+            type: 'doc_op',
+            rev: room.rev,
+            from: clientId,
+            op_id: msg.op_id || '',
+            segment_id: String(msg.segment_id || ''),
+            actions: res.transformedActions,
+          },
           clientId,
         )
-        ws.send(JSON.stringify({ type: 'ack', rev: room.rev }))
+        ws.send(JSON.stringify({ type: 'ack', rev: room.rev, op_id: msg.op_id || '' }))
         scheduleRoomCommit(room, username)
-      } catch (err) {
-        ws.send(JSON.stringify({ type: 'error', code: 'bad_update', message: err.message }))
+        return
+      }
+
+      // Word (Univer Docs) 结构全量快照同步兜底（如复杂页面设置/样式表更新）
+      if (msg.type === 'doc_snapshot_sync') {
+        if (!checkWritable()) return
+        if (room.doc_type !== 'docx') return
+        if (typeof msg.base_rev === 'number' && Number.isFinite(msg.base_rev) && msg.base_rev < room.rev) {
+          ws.send(
+            JSON.stringify({
+              type: 'doc_resync',
+              rev: room.rev,
+              doc_snapshot: room.univerDoc,
+              reason: 'stale_snapshot',
+            }),
+          )
+          return
+        }
+        const snap = msg.doc_snapshot
+        if (!snap || typeof snap !== 'object' || !snap.body || typeof snap.body.dataStream !== 'string') {
+          ws.send(JSON.stringify({ type: 'error', code: 'bad_snapshot', message: '文档快照结构无效' }))
+          return
+        }
+        room.univerDoc = { ...structuredClone(snap), id: room.unit_id }
+        room.rev += 1
+        room.opHistory = []
+        room.ydoc.transact(() => {
+          room.ydoc.getMap('snapshot').set('univerDoc', JSON.stringify(room.univerDoc))
+        }, clientId)
+        broadcastJson(
+          room,
+          {
+            type: 'doc_resync',
+            rev: room.rev,
+            from: clientId,
+            doc_snapshot: room.univerDoc,
+          },
+          clientId,
+        )
+        ws.send(JSON.stringify({ type: 'ack', rev: room.rev, op_id: msg.op_id || '' }))
+        scheduleRoomCommit(room, username)
+        return
+      }
+
+      // Excel (Univer Sheets) Yjs CRDT 增量同步
+      if (msg.type === 'yjs_update') {
+        if (!checkWritable()) return
+        const b64 = String(msg.update_b64 || '')
+        if (!b64) return
+        try {
+          const updateBuf = new Uint8Array(Buffer.from(b64, 'base64'))
+          Y.applyUpdate(room.ydoc, updateBuf, clientId)
+          room.rev += 1
+          broadcastJson(
+            room,
+            { type: 'yjs_update', update_b64: b64, rev: room.rev, from: clientId },
+            clientId,
+          )
+          ws.send(JSON.stringify({ type: 'ack', rev: room.rev }))
+          scheduleRoomCommit(room, username)
+        } catch (err) {
+          ws.send(JSON.stringify({ type: 'error', code: 'bad_update', message: err.message }))
+        }
+      }
+    })
+
+    ws.on('close', () => {
+      room.clients.delete(clientId)
+      broadcastJson(room, { type: 'presence', online_users: onlineUsersOf(room) })
+      if (room.clients.size === 0 && room.commitTimer) {
+        clearTimeout(room.commitTimer)
+        room.commitTimer = null
+        flushRoomToPlatform(room, room.lastActor)
+      }
+    })
+  })
+
+  server.on('close', () => {
+    for (const room of rooms.values()) {
+      if (room.commitTimer) {
+        clearTimeout(room.commitTimer)
+        room.commitTimer = null
       }
     }
   })
 
-  ws.on('close', () => {
-    room.clients.delete(clientId)
-    broadcastJson(room, { type: 'presence', online_users: onlineUsersOf(room) })
-    if (room.clients.size === 0 && room.commitTimer) {
-      clearTimeout(room.commitTimer)
-      room.commitTimer = null
-      flushRoomToPlatform(room, room.lastActor)
-    }
-  })
-})
+  return { server, wss, rooms, getOrCreateRoom, extractRoomState, saveRoomDisk }
+}
 
-server.listen(PORT, HOST, () => {
-  console.log(`[univer-collab] Plan B1 open-source Yjs sync engine listening on http://${HOST}:${PORT}`)
-})
+const isMainEntry =
+  Boolean(process.argv[1]) && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+
+if (isMainEntry) {
+  if (!INTERNAL_TOKEN && process.env.DSH_COLLAB_ALLOW_ANON !== '1') {
+    console.error(
+      '[univer-collab] FATAL: DSH_COLLAB_INTERNAL_TOKEN (or DSH_PLATFORM_API_TOKEN) must be configured (set DSH_COLLAB_ALLOW_ANON=1 only for isolated local dev).',
+    )
+    process.exit(1)
+  }
+  const runtime = createCollabRuntime()
+  runtime.server.listen(PORT, HOST, () => {
+    console.log(
+      `[univer-collab] Plan B1 open-source Univer 1.6.3 + Yjs/JSONX sync engine listening on http://${HOST}:${PORT}`,
+    )
+  })
+}

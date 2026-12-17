@@ -2038,6 +2038,74 @@ button[aria-disabled="true"],
   text-overflow: ellipsis;
   pointer-events: none;
 }
+
+/* 默认单行动态折叠思考抬头：不论流式思考中或已完成态，未展开时始终显示单行当前思考步骤摘要，点击展开后完整展示并保持手动展开态 */
+[data-variant="think"] {
+  max-width: 100%;
+}
+[data-variant="think"]:not([data-expanded])[data-dsh-think-has-summary="1"] [class*="_separator"] {
+  display: inline-block !important;
+  opacity: 0.45;
+  flex-shrink: 0;
+}
+[data-variant="think"]:not([data-expanded])[data-dsh-think-has-summary="1"] [class*="_summary"] {
+  display: inline-flex !important;
+  align-items: center !important;
+  min-width: 0 !important;
+  max-width: min(560px, 65vw) !important;
+  color: var(--q-text-3) !important;
+}
+[data-variant="think"][data-state="running"]:not([data-expanded])[data-dsh-think-has-summary="1"] [class*="_summary"] {
+  color: var(--q-text-2) !important;
+}
+[data-variant="think"]:not([data-expanded])[data-dsh-think-has-summary="1"] [class*="_summaryText"] {
+  display: inline-block !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  white-space: nowrap !important;
+  max-width: 100% !important;
+}
+[data-variant="think"]:not([data-expanded])[data-dsh-think-has-summary="1"] [class*="_summaryText"][data-dsh-clean-headline],
+[data-variant="think"]:not([data-expanded])[data-dsh-think-has-summary="1"] [class*="_summary"][data-dsh-clean-headline] {
+  font-size: 0 !important;
+  line-height: 0 !important;
+  max-width: 100% !important;
+  overflow: hidden !important;
+}
+[data-variant="think"]:not([data-expanded])[data-dsh-think-has-summary="1"] [class*="_summaryText"][data-dsh-clean-headline]::before,
+[data-variant="think"]:not([data-expanded])[data-dsh-think-has-summary="1"] [class*="_summary"][data-dsh-clean-headline]::before {
+  content: attr(data-dsh-clean-headline);
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+  font-size: 12.5px;
+  line-height: 20px;
+}
+
+/* 约束对话流超长本轮运行失败报错（如上游 MALFORMED_RESPONSE），防止撑破气泡或遮挡底部统计栏 */
+[class*="_turnErrorRow"] {
+  max-width: 100% !important;
+  overflow: hidden !important;
+  box-sizing: border-box !important;
+  align-items: flex-start !important;
+}
+[class*="_turnErrorCopy"] {
+  min-width: 0 !important;
+  flex: 1 1 auto !important;
+  overflow: hidden !important;
+}
+[class*="_turnErrorMessage"] {
+  display: block !important;
+  max-height: 120px !important;
+  overflow-y: auto !important;
+  overflow-wrap: anywhere !important;
+  word-break: break-word !important;
+  white-space: pre-wrap !important;
+  padding-right: 4px;
+}
 `;
 
 const INTERNAL_QUEUE_MARKERS = ['[meow-memory-reflect]', '[meow-memory-dream]'];
@@ -2112,6 +2180,64 @@ function scrubInternalQueueDock() {
   }
 }
 
+function cleanThinkingHeadline(raw) {
+  const cleaned = String(raw || '')
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/^\s*(?:#{1,6}\s+|[-*+•]\s+|>\s+|\d+[.)、]\s+)+/, '')
+    .replace(/\*\*(.+?)\*\*/g, '$1')
+    .replace(/__(.+?)__/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return '';
+  return cleaned.length > 72 ? `${cleaned.slice(0, 71)}…` : cleaned;
+}
+
+export function enhanceThinkingHeaders(root = null) {
+  if (typeof document === 'undefined') return;
+  const scope = root && typeof root.querySelectorAll === 'function' ? root : document;
+  const rows = [];
+  if (root && root.nodeType === 1 && typeof root.matches === 'function') {
+    if (root.matches('[data-variant="think"]')) {
+      rows.push(root);
+    } else {
+      const ancestor = typeof root.closest === 'function' ? root.closest('[data-variant="think"]') : null;
+      if (ancestor) rows.push(ancestor);
+    }
+  }
+  const found = scope.querySelectorAll ? scope.querySelectorAll('[data-variant="think"]') : [];
+  for (const el of found) rows.push(el);
+  if (rows.length === 0) return;
+
+  const seen = new Set();
+  for (const row of rows) {
+    if (!row || seen.has(row)) continue;
+    seen.add(row);
+    const summaryTextEl = row.querySelector('[class*="_summaryText"]') || row.querySelector('[class*="_summary"]');
+    const raw = (summaryTextEl && summaryTextEl.textContent ? summaryTextEl.textContent : '').trim();
+    if (!raw) {
+      if (row.hasAttribute('data-dsh-think-has-summary')) {
+        row.removeAttribute('data-dsh-think-has-summary');
+      }
+      if (summaryTextEl && summaryTextEl.hasAttribute('data-dsh-clean-headline')) {
+        summaryTextEl.removeAttribute('data-dsh-clean-headline');
+      }
+      continue;
+    }
+    if (row.getAttribute('data-dsh-think-has-summary') !== '1') {
+      row.setAttribute('data-dsh-think-has-summary', '1');
+    }
+    const headline = cleanThinkingHeadline(raw);
+    if (headline && headline !== raw) {
+      if (summaryTextEl.getAttribute('data-dsh-clean-headline') !== headline) {
+        summaryTextEl.setAttribute('data-dsh-clean-headline', headline);
+      }
+    } else if (summaryTextEl.hasAttribute('data-dsh-clean-headline')) {
+      summaryTextEl.removeAttribute('data-dsh-clean-headline');
+    }
+  }
+}
+
 function installWorkspaceSubtitleScrubber() {
   if (typeof document === 'undefined' || window.__dshWsSubScrubberInstalled) return;
   window.__dshWsSubScrubberInstalled = true;
@@ -2120,6 +2246,7 @@ function installWorkspaceSubtitleScrubber() {
   const scrub = () => {
     rafId = 0;
     scrubInternalQueueDock();
+    enhanceThinkingHeaders(document);
     const scopes = document.querySelectorAll(
       'aside, nav, [role="dialog"]:not(.q-drawer):not(.q-modal), [role="listbox"]:not(.q-pop)',
     );
@@ -2189,7 +2316,7 @@ function installViewportScrollClamp() {
   window.addEventListener('scroll', clamp, { passive: true, capture: true });
 }
 
-const HOST_CLEANUP_VER = '19';
+const HOST_CLEANUP_VER = '20';
 
 export function ensureHostCleanupStyles() {
   if (typeof document === 'undefined') return;

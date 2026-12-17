@@ -51,6 +51,12 @@ const { readHostHubToken } = await import(
     : new URL('../../host-token.mjs', import.meta.url).href
 )
 
+const { deriveModelMaxTokens } = await import(
+  existsSync('/opt/dsh-web/compaction-policy.mjs')
+    ? '/opt/dsh-web/compaction-policy.mjs'
+    : new URL('../../compaction-policy.mjs', import.meta.url).href
+)
+
 function loadRetiredBuiltinIds() {
   const candidates = [
     process.env.DSH_PLUGINS_MANIFEST,
@@ -3062,22 +3068,27 @@ export async function apply(ctx) {
     for (const t of [...(chatTiers || []), ...(allEnabledTiers || [])]) {
       if (t && t.id) {
         const prev = wantMap.get(t.id)
+        const ctxWin = Number(t.contextWindow || t.context_window) || prev?.contextWindow || 128000
         wantMap.set(t.id, {
           id: t.id,
           name: String(t.full_name || t.name || prev?.name || t.id),
-          contextWindow: Number(t.contextWindow || t.context_window) || prev?.contextWindow || 128000,
+          contextWindow: ctxWin,
+          maxTokens: deriveModelMaxTokens(ctxWin),
         })
       }
     }
     for (const rawId of allEnabledTierIds || []) {
       const tid = String(rawId || '').trim()
       if (tid && !wantMap.has(tid)) {
-        wantMap.set(tid, { id: tid, name: tid, contextWindow: 128000 })
+        wantMap.set(tid, { id: tid, name: tid, contextWindow: 128000, maxTokens: deriveModelMaxTokens(128000) })
       }
     }
-    const desiredModels = [...wantMap.values()]
+    const desiredModels = [...wantMap.values()].map((m) => ({
+      ...m,
+      maxTokens: deriveModelMaxTokens(m.contextWindow),
+    }))
     if (desiredModels.length === 0) return
-    const nextSig = JSON.stringify(desiredModels.map((m) => `${m.id}:${m.contextWindow}`))
+    const nextSig = JSON.stringify(desiredModels.map((m) => `${m.id}:${m.contextWindow}:${m.maxTokens}`))
     if (nextSig === syncedLlmPiAiSig) return
 
     const baseLlmUrl =
@@ -3119,9 +3130,15 @@ export async function apply(ctx) {
             changed = true
           } else if (
             Number(mergedList[hitIdx].contextWindow) !== Number(dm.contextWindow) ||
+            Number(mergedList[hitIdx].maxTokens) !== Number(dm.maxTokens) ||
             String(mergedList[hitIdx].name || '') !== String(dm.name || '')
           ) {
-            mergedList[hitIdx] = { ...mergedList[hitIdx], name: dm.name, contextWindow: dm.contextWindow }
+            mergedList[hitIdx] = {
+              ...mergedList[hitIdx],
+              name: dm.name,
+              contextWindow: dm.contextWindow,
+              maxTokens: dm.maxTokens,
+            }
             changed = true
           }
         }

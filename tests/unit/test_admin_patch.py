@@ -159,11 +159,16 @@ def test_patch_still_points_at_intranet_model_and_replaces_general_settings(tmp_
 
 
 def test_adaptive_compaction_headroom_and_tier_window_propagation(tmp_path):
-    """回归验证：纯百分比零硬编码 compaction-basic（headroomTokens=0 + thresholdRatio=0.72 + retainRatio=0.12）、无环多跳窗口推导与默认关闭 PTC。"""
-    from app.model_orchestrator import load_dynamic_tier_defs, validate_and_prepare_tier_defs
+    """回归验证：单参数 contextWindow 全比例推导 maxTokens 与压缩摘要预算（零硬编码 8192）、无环多跳窗口推导与默认关闭 PTC。"""
+    from app.model_orchestrator import derive_model_max_tokens, load_dynamic_tier_defs, validate_and_prepare_tier_defs
+
+    patch, headless = _patch(tmp_path)
+    # _patch 默认 MODELS 为 8192 上下文 -> llm-pi-ai 自动推导 maxTokens = floor(8192 * 0.125) = 1024，摘要预算 = max(512, floor(1024 * 0.5)) = 512
+    provider = next(item for item in patch if item.get("id") == "llm-pi-ai")
+    assert provider["config"]["providers"]["intranet"]["models"][0]["maxTokens"] == 1024
 
     headless_compaction_entries = [
-        item for item in _patch(tmp_path)[1] if item.get("id") == "compaction-basic"
+        item for item in headless if item.get("id") == "compaction-basic"
     ]
     assert len(headless_compaction_entries) == 1
     c_cfg = headless_compaction_entries[0]["config"]
@@ -171,25 +176,48 @@ def test_adaptive_compaction_headroom_and_tier_window_propagation(tmp_path):
         "thresholdRatio": 0.72,
         "headroomTokens": 0,
         "retainRatio": 0.12,
-        "maxTokens": 8192,
+        "maxTokens": 512,
     }
+    # Python 与 JS 比例推导公式完全同构（32K→4K、128K→16K、256K→32K）
+    assert derive_model_max_tokens(32768) == 4096
+    assert derive_model_max_tokens(128000) == 16000
+    assert derive_model_max_tokens(131072) == 16384
+    assert derive_model_max_tokens(262144) == 32768
     # 纯比例零硬编码余量：对 8K / 32K / 128K / 256K / 1M 任意窗口均严格按 floor(min(W * 0.72, W - O)) 计算
     for win in (8192, 32768, 128000, 131072, 262144, 1048576):
         assert min(int(win * c_cfg["thresholdRatio"]), win - c_cfg["headroomTokens"]) == int(win * 0.72)
 
     check_js = """
 import assert from 'node:assert/strict';
+import { deriveModelMaxTokens } from './deploy/instance/compaction-policy.mjs';
 import {
   clonePluginsWithPersona,
   patchPresetPluginsCompactionInPlace,
   resolvePercentageCompactionConfig,
 } from './deploy/instance/plugins/dsh-web-market/presets.mjs';
 
+assert.equal(deriveModelMaxTokens(32768), 4096);
+assert.equal(deriveModelMaxTokens(128000), 16000);
+assert.equal(deriveModelMaxTokens(131072), 16384);
+assert.equal(deriveModelMaxTokens(262144), 32768);
+
 assert.deepEqual(resolvePercentageCompactionConfig(), {
   thresholdRatio: 0.72,
   headroomTokens: 0,
   retainRatio: 0.12,
+  maxTokens: 8000,
+});
+assert.deepEqual(resolvePercentageCompactionConfig(131072), {
+  thresholdRatio: 0.72,
+  headroomTokens: 0,
+  retainRatio: 0.12,
   maxTokens: 8192,
+});
+assert.deepEqual(resolvePercentageCompactionConfig(32768), {
+  thresholdRatio: 0.72,
+  headroomTokens: 0,
+  retainRatio: 0.12,
+  maxTokens: 2048,
 });
 
 const cloned = clonePluginsWithPersona(undefined, '你是助手', { ptcEnabled: false });
@@ -199,7 +227,7 @@ assert.deepEqual(compBasic.config, {
   thresholdRatio: 0.72,
   headroomTokens: 0,
   retainRatio: 0.12,
-  maxTokens: 8192,
+  maxTokens: 8000,
 });
 
 const nativeTree = [
@@ -211,7 +239,7 @@ assert.deepEqual(nativeNorm[0].config[0].config, {
   thresholdRatio: 0.72,
   headroomTokens: 0,
   retainRatio: 0.12,
-  maxTokens: 8192,
+  maxTokens: 8000,
 });
 """
     proc = subprocess.run(
@@ -410,6 +438,22 @@ def test_prefix_affinity_routing_and_fast_tier_no_thinking_injection():
     assert strip_injected_request_overrides(explicit_req, explicit_inj)["chat_template_kwargs"] == {
         "enable_thinking": True
     }
+
+    # 1b) 网关超限 max_tokens / max_completion_tokens 自动按模型 contextWindow 比例裁剪；若 extra_body/default_body 显式覆盖则尊重显式配置
+    clamped_req, _ = apply_tier_request_overrides(
+        {"model": "dsh-fast", "max_tokens": 32768, "max_completion_tokens": 24000, "messages": [{"role": "user", "content": "hi"}]},
+        {"id": "dsh-fast", "contextWindow": 131072},
+        {"id": "small32k", "upstream": "qwen-32k", "protocol": "openai", "contextWindow": 32768},
+    )
+    assert clamped_req["max_tokens"] == 4096
+    assert clamped_req["max_completion_tokens"] == 4096
+
+    kept_override_req, _ = apply_tier_request_overrides(
+        {"model": "dsh-fast", "max_tokens": 12000, "messages": [{"role": "user", "content": "hi"}]},
+        {"id": "dsh-fast", "contextWindow": 32768, "extra_body": {"max_tokens": 12000}},
+        {"id": "small32k", "upstream": "qwen-32k", "protocol": "openai", "contextWindow": 32768},
+    )
+    assert kept_override_req["max_tokens"] == 12000
 
     # 2) prefix-affinity 策略在同一实例池连续 6 步 100% 粘滞命中同一健康节点，故障后立即切备机；
     #    而显式选择 simple-shuffle / least-busy / latency-based-routing 时严格按所选策略执行

@@ -1092,12 +1092,37 @@ def save_system_one_router_config(
     return clean_cfg
 
 
+DEFAULT_MODEL_MAX_OUTPUT_RATIO = 0.125
+
+
+def resolve_model_max_output_ratio() -> float:
+    raw = str(os.environ.get("DSH_MODEL_MAX_OUTPUT_RATIO") or "").strip()
+    if raw:
+        try:
+            val = float(raw)
+            if 0.02 < val <= 0.5:
+                return val
+        except ValueError:
+            pass
+    return DEFAULT_MODEL_MAX_OUTPUT_RATIO
+
+
+def derive_model_max_tokens(context_window: Any) -> int:
+    try:
+        w = int(context_window)
+    except (TypeError, ValueError):
+        w = 128000
+    eff_w = w if w >= 4096 else 128000
+    return max(512, int(eff_w * resolve_model_max_output_ratio()))
+
+
 def apply_tier_request_overrides(
     parsed_req: dict[str, Any],
     tier_def: dict[str, Any] | None,
     primary_node: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], frozenset[str]]:
-    """按目标逻辑档位标准 reasoning_effort、节点 default_body 与档位 extra_body 动态注入请求参数。
+    """按目标逻辑档位标准 reasoning_effort、节点 default_body、档位 extra_body 动态注入请求参数，
+    并按命中节点/档位 contextWindow 比例上限（DSH_MODEL_MAX_OUTPUT_RATIO，默认 12.5%）自动裁剪超限 max_tokens。
 
     返回 (请求字典, 本次自动注入的可剥离扩展字段集合 frozenset[str]，非空即真值，供上游 400/422 时无损剥离重试)。
     """
@@ -1127,10 +1152,13 @@ def apply_tier_request_overrides(
         parsed_req["reasoning_effort"] = r_effort
         injected_fields.add("reasoning_effort")
 
+    explicit_max_keys: set[str] = set()
     if isinstance(tier_def, dict):
         extra_body = tier_def.get("extra_body")
         if isinstance(extra_body, dict):
             for ek, ev in extra_body.items():
+                if ek in ("max_tokens", "max_completion_tokens"):
+                    explicit_max_keys.add(ek)
                 if ek not in ("model", "messages", "stream") and ek not in parsed_req:
                     parsed_req[ek] = ev
 
@@ -1138,8 +1166,38 @@ def apply_tier_request_overrides(
         node_body = primary_node.get("default_body")
         if isinstance(node_body, dict):
             for nk, nv in node_body.items():
+                if nk in ("max_tokens", "max_completion_tokens"):
+                    explicit_max_keys.add(nk)
                 if nk not in ("model", "messages", "stream") and nk not in parsed_req:
                     parsed_req[nk] = nv
+
+    # 平台网关单次输出上限裁剪护栏：以命中节点或档位的 contextWindow 按比例自动兜底，
+    # 防止旧容器或外部调用方传入超大 max_tokens（如 128000）触发上游 400 CONTEXT_WINDOW_EXCEEDED；
+    # 若管理员在节点 default_body 或档位 extra_body 中显式指定了对应字段，则尊重显式配置不裁剪。
+    eff_ctx_w = 0
+    for src_obj in (primary_node, tier_def):
+        if isinstance(src_obj, dict):
+            try:
+                cand_w = int(src_obj.get("contextWindow") or src_obj.get("context_window") or 0)
+            except (TypeError, ValueError):
+                cand_w = 0
+            if cand_w >= 4096:
+                eff_ctx_w = cand_w
+                break
+    if eff_ctx_w >= 4096:
+        max_out_cap = derive_model_max_tokens(eff_ctx_w)
+        for mk in ("max_tokens", "max_completion_tokens"):
+            if mk in explicit_max_keys or mk not in parsed_req:
+                continue
+            raw_v = parsed_req.get(mk)
+            if isinstance(raw_v, bool):
+                continue
+            try:
+                req_v = int(raw_v)
+            except (TypeError, ValueError):
+                continue
+            if req_v > max_out_cap:
+                parsed_req[mk] = max_out_cap
 
     eff_effort = (
         normalize_reasoning_effort(parsed_req.get("reasoning_effort"))

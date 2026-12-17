@@ -1,6 +1,9 @@
 // 生成实例启动时的管理员补丁。只关闭必须使用互联网的能力。
 import fs from "node:fs";
-import { resolvePercentageCompactionConfig } from "./compaction-policy.mjs";
+import {
+  deriveModelMaxTokens,
+  resolvePercentageCompactionConfig,
+} from "./compaction-policy.mjs";
 
 const die = (msg) => {
   console.error(`[dsh-web] ${msg}`);
@@ -263,6 +266,7 @@ function buildBasePatch(inserts) {
               id: model.id,
               name: model.name,
               contextWindow: model.contextWindow,
+              maxTokens: deriveModelMaxTokens(model.contextWindow),
               input: Array.isArray(model.input) && model.input.length ? model.input : ["text", "image"],
             })),
           },
@@ -308,10 +312,15 @@ function buildBasePatch(inserts) {
 
 const adminPatch = buildBasePatch([...commonInserts, ...webOnlyInserts]);
 
+const minModelContextWindow = models.reduce(
+  (acc, m) => (typeof m.contextWindow === "number" && m.contextWindow >= 4096 ? Math.min(acc, m.contextWindow) : acc),
+  Infinity,
+);
+
 const headlessPatch = buildBasePatch(commonInserts).concat([
   {
     id: "compaction-basic",
-    config: resolvePercentageCompactionConfig(),
+    config: resolvePercentageCompactionConfig(Number.isFinite(minModelContextWindow) ? minModelContextWindow : null),
   },
   {
     insert: [{ id: "mcp-manager", name: "@deepseek-ai/dsh-mcp-manager" }],

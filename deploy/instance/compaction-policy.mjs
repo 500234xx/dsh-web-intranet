@@ -1,13 +1,46 @@
-// 实例级上下文压缩纯比例策略单点模块（compaction-policy.mjs）：
-// 统一为 Web 各预设（standard / cordis / 数字员工 / 原生预设）与 headless 会话生成零硬编码余量的纯百分比压缩配置。
-// 核心公式（@deepseek-ai/dsh-compaction-basic）：
-//   thresholdTokens = floor(min(W * thresholdRatio, W - O - headroomTokens))
-//   retainTokens    = floor((W - O) * retainRatio)
-// 将 headroomTokens 默认置为 0（配合显式正整数 maxTokens），消除上游 65536 固定值在 32K~200K 模型上压垮触发线的问题，
-// 使任意上下文窗口（8K / 32K / 128K / 256K / 1M）均 100% 按模型实际 contextWindow 比例动态缩放，且考虑 Qwen 等中文分词
-// 相对字符启发式约 1.25x~1.30x 的密度预留安全生成空间（默认 0.72 启发式对应真实分词约 88%~92% 触发）。
+// 实例级模型最大输出与上下文压缩纯比例策略单点模块（compaction-policy.mjs）：
+// 以单一「上下文窗口 W」为唯一输入源，全比例自动推导单次最大输出与上下文压缩参数，彻底消灭一切固定 token 硬编码：
+// 1. 单次最大输出（llm-pi-ai model.maxTokens）：
+//      maxTokens = max(512, floor(W * DSH_MODEL_MAX_OUTPUT_RATIO))（默认比例 0.125 = 12.5%）
+//      - 32K -> 4K；128K -> 16K；256K -> 32K
+//      - 即便长对话中文分词在触发压缩前达到 ~0.85W，0.85W + 0.125W = 0.975W < W，杜绝 CONTEXT_WINDOW_EXCEEDED
+// 2. 上下文压缩（@deepseek-ai/dsh-compaction-basic）：
+//      thresholdTokens = floor(min(W * thresholdRatio, W - O - headroomTokens))
+//      retainTokens    = floor((W - O) * retainRatio)
+//      摘要最大输出 O   = max(512, floor(deriveModelMaxTokens(refW) * 0.5))（默认 headroomTokens=0、thresholdRatio=0.72、retainRatio=0.12）
 
-export function resolvePercentageCompactionConfig() {
+export const DEFAULT_MODEL_MAX_OUTPUT_RATIO = 0.125
+
+export function resolveModelMaxOutputRatio() {
+  const raw = Number(process.env.DSH_MODEL_MAX_OUTPUT_RATIO)
+  return Number.isFinite(raw) && raw > 0.02 && raw <= 0.5
+    ? raw
+    : DEFAULT_MODEL_MAX_OUTPUT_RATIO
+}
+
+export function deriveModelMaxTokens(contextWindow) {
+  const w = Math.floor(Number(contextWindow))
+  const effW = Number.isFinite(w) && w >= 4096 ? w : 128000
+  const ratio = resolveModelMaxOutputRatio()
+  return Math.max(512, Math.floor(effW * ratio))
+}
+
+function resolveReferenceContextWindow(explicitWindow = null) {
+  const w = Math.floor(Number(explicitWindow))
+  if (Number.isFinite(w) && w >= 4096) return w
+  try {
+    const list = JSON.parse(process.env.DSH_MODEL_LIST || '[]')
+    if (Array.isArray(list)) {
+      const wins = list
+        .map((m) => Math.floor(Number(m && m.contextWindow)))
+        .filter((n) => Number.isFinite(n) && n >= 4096)
+      if (wins.length > 0) return Math.min(...wins)
+    }
+  } catch {}
+  return 128000
+}
+
+export function resolvePercentageCompactionConfig(contextWindow = null) {
   const thresholdRatioRaw = Number(process.env.DSH_COMPACT_THRESHOLD_RATIO)
   const thresholdRatio =
     Number.isFinite(thresholdRatioRaw) && thresholdRatioRaw > 0.2 && thresholdRatioRaw <= 0.95
@@ -21,7 +54,9 @@ export function resolvePercentageCompactionConfig() {
   const headroomRaw = Number.parseInt(process.env.DSH_COMPACT_HEADROOM_TOKENS || '', 10)
   const headroomTokens = Number.isInteger(headroomRaw) && headroomRaw >= 0 ? headroomRaw : 0
   const maxRaw = Number.parseInt(process.env.DSH_COMPACT_SUMMARY_MAX_TOKENS || '', 10)
-  const maxTokens = Number.isInteger(maxRaw) && maxRaw > 0 ? maxRaw : 8192
+  const refWindow = resolveReferenceContextWindow(contextWindow)
+  const derivedSummaryMax = Math.max(512, Math.floor(deriveModelMaxTokens(refWindow) * 0.5))
+  const maxTokens = Number.isInteger(maxRaw) && maxRaw > 0 ? maxRaw : derivedSummaryMax
 
   return {
     thresholdRatio,
@@ -31,8 +66,8 @@ export function resolvePercentageCompactionConfig() {
   }
 }
 
-export function mergeCompactionBasicConfig(rawConfig) {
-  const pct = resolvePercentageCompactionConfig()
+export function mergeCompactionBasicConfig(rawConfig, contextWindow = null) {
+  const pct = resolvePercentageCompactionConfig(contextWindow)
   if (!rawConfig || typeof rawConfig !== 'object') return pct
   const hasCustomHeadroom =
     typeof rawConfig.headroomTokens === 'number' &&

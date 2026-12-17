@@ -13,11 +13,11 @@ export const inject = {
 }
 
 export const PTC_PROMPT_SYNTAX_DISCIPLINE =
-  '【代码编排（run_code）语法纪律】：run_code 运行在标准 TypeScript/JavaScript 异步函数环境中（非 Python），调用任何工具必须传入单个对象花括号（如 await tools.read({ filePath: "..." })，严禁漏掉花括号写成 tools.read(filePath: "...")），数组与字符串截取统一使用 .slice(a, b)（严禁 Python 切片 arr[a:b]、推导式或 True/False/None）。'
+  '【代码编排（run_code）语法纪律】：1）启用代码编排时，run_code 是唯一可直接发起的工具调用，严禁直接调用 skill/read/write/bash/mcp_* 等底层工具，须在 run_code 代码块内统一通过 await tools.<工具名>({ ... }) 调度；2）run_code 运行在标准 TypeScript/JavaScript 异步函数环境中（非 Python），调用任何工具必须传入单个对象花括号（如 await tools.read({ filePath: "..." })，严禁漏掉花括号写成 tools.read(filePath: "...")），数组与字符串截取统一使用 .slice(a, b)（严禁 Python 切片 arr[a:b]、推导式或 True/False/None）；3）严禁在单次 run_code 参数中硬塞超过 6KB 的大段 HTML、长文本或完整报告源码（易触发 JSON 字符串截断导致 MALFORMED_RESPONSE），生成长文档或 HTML 可视化报告时应先落盘紧凑 JSON 数据再调用脚本渲染，或分片追加写入。'
 
 export function appendPtcPromptGuardrail(promptPrefix) {
   const base = String(promptPrefix || '').trim()
-  if (base.includes('【代码编排（run_code）语法纪律】')) {
+  if (base.includes('【代码编排（run_code）语法')) {
     return base
   }
   return base ? `${base}\n\n${PTC_PROMPT_SYNTAX_DISCIPLINE}` : PTC_PROMPT_SYNTAX_DISCIPLINE
@@ -27,6 +27,12 @@ export function enrichPtcSyntaxErrorMessage(rawMessage) {
   const msg = String(rawMessage ?? '')
   if (!msg || msg.includes('[语法修正提示]')) {
     return msg
+  }
+  if (/only\s+['"]?run_code['"]?\s+is\s+callable\s+directly/i.test(msg)) {
+    return `${msg}\n[语法修正提示] 当前会话处于代码编排（PTC）模式，仅允许直接调用 run_code 工具；请把 skill/read/write/bash/mcp_* 等调用统一放进 run_code 中以 await tools.<工具名>({ ... }) 方式执行。`
+  }
+  if (/Unterminated\s+string\s+in\s+JSON|MALFORMED_RESPONSE|Unexpected\s+end\s+of\s+JSON/i.test(msg)) {
+    return `${msg}\n[语法修正提示] 单次工具参数载荷过长导致 JSON 截断（请勿在 run_code 参数中直接内联超过 6KB 的 HTML 或长报告源码）：请改为先写入精简 JSON 数据，再调用 Python 模板脚本渲染目标文件或分片追加写入。`
   }
   if (/Expected\s*['"],['"]\s*,\s*got\s*['"]:['"]/i.test(msg)) {
     return `${msg}\n[语法修正提示] run_code 运行在 TypeScript/JavaScript 环境（非 Python）：调用工具必须传入单个对象花括号（请改为 await tools.xxx({ key: value })，严禁漏掉 {} 写成 tools.xxx(key: value) 或 [key: value]）。`

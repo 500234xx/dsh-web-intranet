@@ -6,6 +6,29 @@
 
 ---
 
+## [1.2.7] - 2026-12-17
+
+**开源 Univer Core 富编辑器多人实时协同（ADR 0010 Plan B1 完整落地）、多令牌知识库加密托管与数字员工零配置团队共享、`.html` 沙箱预览、单行动态折叠思考抬头、主动图示化与 PTC/ZIP 运行时加固**
+
+### 新增与优化 (Added & Changed)
+- **开源 Univer Core 富编辑器 + Yjs / `JSONX.transform` 多人实时协同（严格兑现 ADR 0010 Plan B1）**：
+  - 在 `deploy/univer-collab/` 接入纯开源 Apache-2.0/MIT 官方套件 `@univerjs/{core,presets,preset-docs-core,preset-sheets-core,preset-sheets-filter}@1.6.3`（零 `@univerjs-pro/*`、零到期锁、零人数上限、零水印、100% 离线拆包并剥离第三方 CSS 占位外链、Chrome 88 兼容），以 `gzip` + `ETag 304` + 内容指纹防陈旧缓存分发；
+  - `docType === 'docx'` 挂载完整 **Univer Docs** 富文本文档编辑器（字体、字号、加粗/斜体/下划线、对齐、列表、表格编辑、撤销/重做、缩放、分页纸张视图），基于 `@univerjs/core` `JSONX.transform` 实现字符级并发 OT 收敛与 Yjs 持久化；`docType === 'xlsx'` 挂载完整 **Univer Sheets** 电子表格编辑器（公式栏、单元格样式、合并单元格、多 Sheet、行列宽与筛选），基于 Yjs CRDT 实现实时同步与公式重算；
+  - 升级 `deploy/platform/app/collab_codec.py` 与 `deploy/univer-collab/shared/doc-schema.mjs` 至 Schema v2，支持 Word 复杂表格（含 `w:gridSpan`/`w:vMerge` 合并单元格、样式、边框底纹与列宽）与 Excel 多工作表/公式/样式/合并单元格的高保真导入导出，同时自动无损迁移 `univer-collab-data` 卷中历史 v1 房间；
+  - 消除双层重复状态栏：`<DocumentSurface />` 透传 `&embedded=1`，协同页嵌入态自动隐藏重复 `.collab-header`（独立访问保留），并叠加 `pointer-events: none` 远端实名彩色光标与选区提示。
+- **平台多令牌知识库加密托管与数字员工上架零配置团队共享**：
+  - `kb_bridge.py` 将平台托管令牌池升级为服务端主密钥加密存储（`token_cipher`，向后兼容旧明文迁移）与 `all`（全员公共）/ `assigned`（场景或部门定向授权）分级管控，`/ops → 服务与模型 → 协同与知识检索` 提供结构化成员选择弹窗（按姓名/账号/部门筛选，零裸逗号文本框）与 `由数字员工上架托管` 来源标识；
+  - 抽离共享组件 `<PersonalKbTokensModal />` 至 `@dsh-web/ui` 由资料库与工坊同源复用；工坊数字员工编辑页常驻「绑定知识库空间」与「管理我的专属知识令牌」快捷入口，携带个人专属知识空间的数字员工审批上架通过后自动将对应个人令牌安全托管进平台令牌池并随数字员工授权变更双向同步，同组获权同事零配置直接使用。
+- **工作台体验增强与技能/PTC 运行时加固**：
+  - `<DocumentSurface />` 新增 `.html`/`.htm` 安全沙箱预览（`sandbox="allow-scripts"`、`referrerPolicy="no-referrer"` + `网页预览 | 查看源码` 切换）；
+  - `dsh-web-nav` 升级对话思考块为默认单行动态折叠抬头（流式思考中与完成后均保留当前步骤单行摘要，点击展开后完整展示并保持手动展开态），并将超长 `本轮运行失败` 报错限制为最大 `120px` 可滚动防溢出容器，杜绝遮挡底部指标栏；
+  - `presets.mjs` 与 `start.sh` 增补主动图示化呈现纪律（`dsh-genui` 12 类图表 + `dsh-md-plus` 离线 Mermaid + 离线自包含 `.html` 报告）；
+  - `ptc-syntax-guard.mjs` 增补 PTC 模式下禁直调非 `run_code` 工具与防 >6KB 大载荷 JSON 截断（`Unterminated string in JSON` / `MALFORMED_RESPONSE`）的纪律与中文自愈修正提示；
+  - `catalog.py` `parse_uploaded_skill_archive()` 支持 Windows `GB18030`/`CP936` 非 UTF-8 ZIP 技能包文件名自动解码，并在检测到预损坏 `U+FFFD` 乱码文件名时 Fail-Loud 精确报错拦截；
+  - 单参数 `contextWindow` 全链路比例推导模型输出上限：`compaction-policy.mjs`、`admin-patch.mjs`、`dsh-web-default-model`、`dsh-web-market`、`model_orchestrator.py` 与 `/ops` 模型表单统按 `max(512, floor(W * DSH_MODEL_MAX_OUTPUT_RATIO))`（默认 `0.125`，即 `32K→4K`、`128K→16K`、`256K→32K`）自动推导并热同步 `maxTokens`，上下文压缩摘要预算按其 50% 比例推导（清零硬编码 `8192`），网关自动裁剪超限 `max_tokens`/`max_completion_tokens`（尊重显式 `extra_body`/`default_body` 覆写）。
+
+---
+
 ## [1.2.6] - 2026-12-17
 
 **唯一国网公文排版与合稿引擎收敛（100% 对齐单位 `公文模板.wps` 规范、退役重叠插件 `gongwen-skill` 与 `@deepwhale-cn/dsh-doc-merge`）、内网邮箱快捷入口动态显隐与员工个人关闭偏好永久尊重**

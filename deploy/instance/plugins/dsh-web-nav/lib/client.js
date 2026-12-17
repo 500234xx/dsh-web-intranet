@@ -40,7 +40,7 @@ __export(client_exports, {
   shouldAdoptChineseDefault: () => shouldAdoptChineseDefault
 });
 module.exports = __toCommonJS(client_exports);
-var import_react16 = __toESM(require("react"), 1);
+var import_react17 = __toESM(require("react"), 1);
 var import_react_dom3 = require("react-dom");
 
 // deploy/instance/ui-kit/src/icons.js
@@ -1378,16 +1378,20 @@ function Avatar({ name = "", char, seed, kind = "person", size, className = "" }
 var import_react4 = __toESM(require("react"), 1);
 var import_jsx_runtime2 = require("react/jsx-runtime");
 
+// deploy/instance/ui-kit/src/kbTokensModal.jsx
+var import_react5 = __toESM(require("react"), 1);
+var import_jsx_runtime3 = require("react/jsx-runtime");
+
 // deploy/instance/plugins/dsh-web-nav/src/client.jsx
 var P4 = __toESM(require("@deepseek-ai/dsh-client-ui-primitives"), 1);
 var Slots3 = __toESM(require("@deepseek-ai/dsh-client-ui-slots"), 1);
 
 // deploy/instance/plugins/dsh-web-nav/src/AccountSection.jsx
-var import_react6 = __toESM(require("react"), 1);
+var import_react7 = __toESM(require("react"), 1);
 var P = __toESM(require("@deepseek-ai/dsh-client-ui-primitives"), 1);
 
 // deploy/instance/plugins/dsh-web-nav/src/identity.js
-var import_react5 = require("react");
+var import_react6 = require("react");
 var PBASE = "/services/platform";
 function getIdentityState() {
   if (!globalThis.__dshNavIdentityState) {
@@ -1568,12 +1572,12 @@ async function loadIdentity(force = false) {
 function useIdentity() {
   const st = getIdentityState();
   const initial = isCacheValidForCurrentPage(st.cachedMe) ? st.cachedMe : null;
-  const [me, setMe] = (0, import_react5.useState)(initial);
-  const [publicConfig, setPublicConfig] = (0, import_react5.useState)(
+  const [me, setMe] = (0, import_react6.useState)(initial);
+  const [publicConfig, setPublicConfig] = (0, import_react6.useState)(
     () => st.publicConfig || globalThis.__dshPublicConfig || null
   );
-  const [inspectCtx, setInspectCtx] = (0, import_react5.useState)(() => getInspectContext());
-  (0, import_react5.useEffect)(() => {
+  const [inspectCtx, setInspectCtx] = (0, import_react6.useState)(() => getInspectContext());
+  (0, import_react6.useEffect)(() => {
     let cancelled = false;
     loadInspectStatus(true).then(() => {
       if (!cancelled) setInspectCtx(getInspectContext());
@@ -1601,7 +1605,7 @@ function useIdentity() {
 }
 
 // deploy/instance/plugins/dsh-web-nav/src/AccountSection.jsx
-var import_jsx_runtime3 = require("react/jsx-runtime");
+var import_jsx_runtime4 = require("react/jsx-runtime");
 function formatRoleLine(position, duty) {
   const pos = String(position || "").trim();
   const dt = String(duty || "").trim();
@@ -1616,10 +1620,10 @@ function AccountSection() {
   const { me, publicConfig, inspectCtx } = useIdentity();
   const confirm = useConfirm();
   const toast = useToast();
-  const [restarting, setRestarting] = (0, import_react6.useState)(false);
-  const [resettingPlugins, setResettingPlugins] = (0, import_react6.useState)(false);
-  const [mailAuth, setMailAuth] = (0, import_react6.useState)(() => readSgccSsoStatus());
-  const [mailRoster, setMailRoster] = (0, import_react6.useState)(() => {
+  const [restarting, setRestarting] = (0, import_react7.useState)(false);
+  const [resettingPlugins, setResettingPlugins] = (0, import_react7.useState)(false);
+  const [mailAuth, setMailAuth] = (0, import_react7.useState)(() => readSgccSsoStatus());
+  const [mailRoster, setMailRoster] = (0, import_react7.useState)(() => {
     const snap = typeof window !== "undefined" ? window.__dshRuntimeRosterSnapshot : null;
     if (snap && snap.loaded) {
       return {
@@ -1631,7 +1635,7 @@ function AccountSection() {
     }
     return { loaded: false, notFoundFallback: false, skills: [], plugins: [] };
   });
-  (0, import_react6.useEffect)(() => {
+  (0, import_react7.useEffect)(() => {
     if (typeof window === "undefined") return void 0;
     let alive = true;
     const syncAuth = () => {
@@ -1756,36 +1760,36 @@ function AccountSection() {
       window.dispatchEvent(new CustomEvent("dsh:replay-onboarding"));
     }, 60);
   };
-  return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 20 }, "data-testid": "settings-account-section", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 12 }, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Avatar, { name: dname, seed: uname || dname }),
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { style: { minWidth: 0 }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { style: { fontSize: 16, fontWeight: 600, color: "var(--q-text-1)" }, children: dname }),
-        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "q-subtle", children: inspectActive ? `${uname}（正在只读巡检实例：${inspectCtx.targetOwner || expectedUrlUser()}）` : uname || "已认证账号" })
+  return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 20 }, "data-testid": "settings-account-section", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 12 }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Avatar, { name: dname, seed: uname || dname }),
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { style: { minWidth: 0 }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { style: { fontSize: 16, fontWeight: 600, color: "var(--q-text-1)" }, children: dname }),
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: "q-subtle", children: inspectActive ? `${uname}（正在只读巡检实例：${inspectCtx.targetOwner || expectedUrlUser()}）` : uname || "已认证账号" })
       ] })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "q-kv-list", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "q-kv-row", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "q-kv-label", children: "登录账号" }),
-        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "q-kv-val", children: uname || "—" })
+    /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "q-kv-list", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "q-kv-row", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "q-kv-label", children: "登录账号" }),
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "q-kv-val", children: uname || "—" })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "q-kv-row", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "q-kv-label", children: "员工工号" }),
-        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "q-kv-val", "data-testid": "account-employ-no", children: employNo })
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "q-kv-row", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "q-kv-label", children: "员工工号" }),
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "q-kv-val", "data-testid": "account-employ-no", children: employNo })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "q-kv-row", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "q-kv-label", children: "所属组织" }),
-        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "q-kv-val", children: orgLine })
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "q-kv-row", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "q-kv-label", children: "所属组织" }),
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "q-kv-val", children: orgLine })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "q-kv-row", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "q-kv-label", children: "岗位职务" }),
-        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "q-kv-val", children: roleLine })
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "q-kv-row", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "q-kv-label", children: "岗位职务" }),
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "q-kv-val", children: roleLine })
       ] }),
-      showMailAuthRow && !inspectActive ? /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "q-kv-row", "data-testid": "account-intranet-mail-sso-row", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "q-kv-label", children: "内网邮箱认证" }),
-        /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("span", { className: "q-kv-val", style: { display: "inline-flex", alignItems: "center", gap: 10 }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { children: mailAuth.loggedIn ? "已认证" : "未登录" }),
-          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+      showMailAuthRow && !inspectActive ? /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "q-kv-row", "data-testid": "account-intranet-mail-sso-row", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "q-kv-label", children: "内网邮箱认证" }),
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("span", { className: "q-kv-val", style: { display: "inline-flex", alignItems: "center", gap: 10 }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { children: mailAuth.loggedIn ? "已认证" : "未登录" }),
+          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
             Button,
             {
               size: "sm",
@@ -1806,8 +1810,8 @@ function AccountSection() {
         ] })
       ] }) : null
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { style: { display: "flex", flexWrap: "wrap", gap: 10, paddingTop: 4 }, children: [
-      isAdmin ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+    /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { style: { display: "flex", flexWrap: "wrap", gap: 10, paddingTop: 4 }, children: [
+      isAdmin ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
         Button,
         {
           variant: "primary",
@@ -1817,7 +1821,7 @@ function AccountSection() {
           children: "运营管理台"
         }
       ) : null,
-      !inspectActive ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+      !inspectActive ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
         Button,
         {
           variant: "secondary",
@@ -1827,7 +1831,7 @@ function AccountSection() {
           children: "重播新手引导"
         }
       ) : null,
-      tlsCaAvailable ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+      tlsCaAvailable ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
         Button,
         {
           variant: "secondary",
@@ -1844,7 +1848,7 @@ function AccountSection() {
           children: "下载内网根证书"
         }
       ) : null,
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
         Button,
         {
           variant: "secondary",
@@ -1856,7 +1860,7 @@ function AccountSection() {
           children: restarting ? "正在重启…" : "重启工作台"
         }
       ),
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
         Button,
         {
           variant: "secondary",
@@ -1868,7 +1872,7 @@ function AccountSection() {
           children: resettingPlugins ? "正在重置…" : "重置插件运行环境"
         }
       ),
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
         Button,
         {
           variant: "secondary",
@@ -1884,13 +1888,13 @@ function AccountSection() {
 }
 
 // deploy/instance/plugins/dsh-web-nav/src/BrandName.jsx
-var import_react7 = __toESM(require("react"), 1);
+var import_react8 = __toESM(require("react"), 1);
 var P2 = __toESM(require("@deepseek-ai/dsh-client-ui-primitives"), 1);
-var import_jsx_runtime4 = require("react/jsx-runtime");
+var import_jsx_runtime5 = require("react/jsx-runtime");
 function BrandMark({ size = 24, className = "" }) {
   const src = typeof window !== "undefined" && window.__DSH_BRAND_LOGO__ || BRAND_LOGO_DATA_URI;
   const px = Number(size) || 24;
-  return /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
+  return /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
     "img",
     {
       src,
@@ -1916,7 +1920,7 @@ function BrandName() {
   const title = resolveProductName(
     me && me.product_name || publicConfig && publicConfig.product_name
   );
-  return /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
+  return /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
     "span",
     {
       className: "q-nav-brand",
@@ -1940,7 +1944,7 @@ function AccountLauncher({ wide, settingsOpen, openSettings, t }) {
   );
   const inspectActive = Boolean(inspectCtx?.active);
   const tipText = inspectActive ? `巡检管理员：${label}（被巡检实例：${inspectCtx.targetOwner || fallbackUser}）` : me && me.dept && name ? `${label} · ${me.dept} · ${name}` : name && label !== name ? `${label} · ${name}` : name || label;
-  const btn = /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
+  const btn = /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(
     "button",
     {
       type: "button",
@@ -1950,18 +1954,18 @@ function AccountLauncher({ wide, settingsOpen, openSettings, t }) {
       "aria-label": t ? t("account") : "账户",
       title: isWide ? tipText : void 0,
       children: [
-        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Avatar, { name: label, seed: name || label, size: "sm" }),
-        isWide ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "dsh-nav-name", children: label }) : null
+        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Avatar, { name: label, seed: name || label, size: "sm" }),
+        isWide ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "dsh-nav-name", children: label }) : null
       ]
     }
   );
   if (!isWide && P2 && P2.Tooltip) {
-    return /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(P2.Tooltip, { disabled: Boolean(settingsOpen), label: tipText, side: "right", children: btn });
+    return /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(P2.Tooltip, { disabled: Boolean(settingsOpen), label: tipText, side: "right", children: btn });
   }
   if (isWide) {
-    return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(import_jsx_runtime4.Fragment, { children: [
+    return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(import_jsx_runtime5.Fragment, { children: [
       btn,
-      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
+      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
         "button",
         {
           type: "button",
@@ -1970,10 +1974,10 @@ function AccountLauncher({ wide, settingsOpen, openSettings, t }) {
           title: "全局指令面板 (Ctrl+K)",
           "aria-label": "全局指令面板",
           onClick: () => window.dispatchEvent(new CustomEvent("dsh:open-command-palette")),
-          children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Icon, { name: "command", size: 14 })
+          children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: "command", size: 14 })
         }
       ),
-      !inspectActive ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
+      !inspectActive ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
         "button",
         {
           type: "button",
@@ -1982,10 +1986,10 @@ function AccountLauncher({ wide, settingsOpen, openSettings, t }) {
           title: "问题反馈",
           "aria-label": "问题反馈",
           onClick: () => window.dispatchEvent(new CustomEvent("dsh:open-feedback")),
-          children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Icon, { name: "feedback", size: 14 })
+          children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: "feedback", size: 14 })
         }
       ) : null,
-      isAdmin ? /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
+      isAdmin ? /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(
         "a",
         {
           className: "dsh-nav-ops-link",
@@ -1995,8 +1999,8 @@ function AccountLauncher({ wide, settingsOpen, openSettings, t }) {
           rel: "noopener noreferrer",
           title: "打开平台运营管理台",
           children: [
-            /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Icon, { name: "sliders", size: 13 }),
-            /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { children: "运营管理台" })
+            /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: "sliders", size: 13 }),
+            /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { children: "运营管理台" })
           ]
         }
       ) : null
@@ -2006,7 +2010,7 @@ function AccountLauncher({ wide, settingsOpen, openSettings, t }) {
 }
 
 // deploy/instance/plugins/dsh-web-nav/src/CommandPalette.jsx
-var import_react8 = __toESM(require("react"), 1);
+var import_react9 = __toESM(require("react"), 1);
 var Slots = __toESM(require("@deepseek-ai/dsh-client-ui-slots"), 1);
 
 // deploy/instance/plugins/dsh-web-nav/src/runtimeApps.js
@@ -2051,7 +2055,7 @@ function matchRuntimeApp(lookup, pid, rawLabel = "") {
 }
 
 // deploy/instance/plugins/dsh-web-nav/src/CommandPalette.jsx
-var import_jsx_runtime5 = require("react/jsx-runtime");
+var import_jsx_runtime6 = require("react/jsx-runtime");
 var SWR_CATALOG_KEY = "toolbox:catalog";
 var SWR_RECENT_FILES_KEY = "cmdk:recent-files";
 var FORMAL_OFFICE_EXTS = /* @__PURE__ */ new Set([
@@ -2109,18 +2113,18 @@ function CommandPalette({ slots, layout, shortcuts }) {
   const isAdmin = Boolean(
     me && (me.is_admin || Array.isArray(me.roles) && me.roles.includes("platform-admin")) || publicConfig && publicConfig.is_admin
   );
-  const [open, setOpen] = (0, import_react8.useState)(false);
-  const [query, setQuery] = (0, import_react8.useState)("");
-  const [activeIndex, setActiveIndex] = (0, import_react8.useState)(0);
-  const inputRef = (0, import_react8.useRef)(null);
-  const listRef = (0, import_react8.useRef)(null);
-  const openRef = (0, import_react8.useRef)(false);
+  const [open, setOpen] = (0, import_react9.useState)(false);
+  const [query, setQuery] = (0, import_react9.useState)("");
+  const [activeIndex, setActiveIndex] = (0, import_react9.useState)(0);
+  const inputRef = (0, import_react9.useRef)(null);
+  const listRef = (0, import_react9.useRef)(null);
+  const openRef = (0, import_react9.useRef)(false);
   openRef.current = open;
-  const [runtimeData, setRuntimeData] = (0, import_react8.useState)(() => peekRuntimeState());
-  const [runtimeLoading, setRuntimeLoading] = (0, import_react8.useState)(() => !peekRuntimeState());
-  const [catalogData, setCatalogData] = (0, import_react8.useState)(() => peekSwrCache(SWR_CATALOG_KEY) || null);
-  const [recentFiles, setRecentFiles] = (0, import_react8.useState)(() => peekSwrCache(SWR_RECENT_FILES_KEY) || []);
-  const refreshData = (0, import_react8.useCallback)(() => {
+  const [runtimeData, setRuntimeData] = (0, import_react9.useState)(() => peekRuntimeState());
+  const [runtimeLoading, setRuntimeLoading] = (0, import_react9.useState)(() => !peekRuntimeState());
+  const [catalogData, setCatalogData] = (0, import_react9.useState)(() => peekSwrCache(SWR_CATALOG_KEY) || null);
+  const [recentFiles, setRecentFiles] = (0, import_react9.useState)(() => peekSwrCache(SWR_RECENT_FILES_KEY) || []);
+  const refreshData = (0, import_react9.useCallback)(() => {
     if (!peekRuntimeState()) setRuntimeLoading(true);
     void fetchRuntimeState(setRuntimeData).then((d) => {
       if (d) setRuntimeData(d);
@@ -2154,7 +2158,7 @@ function CommandPalette({ slots, layout, shortcuts }) {
     }).catch(() => {
     });
   }, []);
-  (0, import_react8.useEffect)(() => {
+  (0, import_react9.useEffect)(() => {
     let disposeShortcut = () => {
     };
     if (shortcuts && typeof shortcuts.register === "function") {
@@ -2202,7 +2206,7 @@ function CommandPalette({ slots, layout, shortcuts }) {
       window.removeEventListener("dsh:open-command-palette", onCustomOpen);
     };
   }, [shortcuts]);
-  (0, import_react8.useEffect)(() => {
+  (0, import_react9.useEffect)(() => {
     if (!open) return;
     setQuery("");
     setActiveIndex(0);
@@ -2212,7 +2216,7 @@ function CommandPalette({ slots, layout, shortcuts }) {
     }, 20);
     return () => clearTimeout(t);
   }, [open, refreshData]);
-  const allItems = (0, import_react8.useMemo)(() => {
+  const allItems = (0, import_react9.useMemo)(() => {
     const entries = [];
     if (!inspectActive) {
       entries.push({
@@ -2509,7 +2513,7 @@ function CommandPalette({ slots, layout, shortcuts }) {
     }
     return entries;
   }, [runtimeData, runtimeLoading, catalogData, recentFiles, slots, layout, inspectActive, isAdmin]);
-  const filtered = (0, import_react8.useMemo)(() => {
+  const filtered = (0, import_react9.useMemo)(() => {
     const q = String(query || "").trim().toLowerCase();
     if (!q) return allItems.slice(0, 28);
     const terms = q.split(/\s+/).filter(Boolean);
@@ -2518,18 +2522,18 @@ function CommandPalette({ slots, layout, shortcuts }) {
       return terms.every((term) => hay.includes(term));
     }).slice(0, 36);
   }, [allItems, query]);
-  const navSourceRef = (0, import_react8.useRef)("keyboard");
-  (0, import_react8.useEffect)(() => {
+  const navSourceRef = (0, import_react9.useRef)("keyboard");
+  (0, import_react9.useEffect)(() => {
     navSourceRef.current = "keyboard";
     const firstEnabled = filtered.findIndex((item) => !item?.disabled);
     setActiveIndex(firstEnabled >= 0 ? firstEnabled : 0);
   }, [query, filtered]);
-  (0, import_react8.useEffect)(() => {
+  (0, import_react9.useEffect)(() => {
     if (open && listRef.current) {
       listRef.current.scrollTop = 0;
     }
   }, [open, query]);
-  (0, import_react8.useEffect)(() => {
+  (0, import_react9.useEffect)(() => {
     const container = listRef.current;
     if (!open || !container || navSourceRef.current !== "keyboard") return;
     const firstEnabled = filtered.findIndex((item) => !item?.disabled);
@@ -2548,7 +2552,7 @@ function CommandPalette({ slots, layout, shortcuts }) {
       }
     }
   }, [open, activeIndex, filtered]);
-  const executeItem = (0, import_react8.useCallback)((item) => {
+  const executeItem = (0, import_react9.useCallback)((item) => {
     if (!item || item.disabled) return;
     setOpen(false);
     Promise.resolve(item.run()).catch(() => {
@@ -2586,7 +2590,7 @@ function CommandPalette({ slots, layout, shortcuts }) {
     }
     bucket.rows.push({ item, flatIdx });
   });
-  return /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(QinghengRoot, { overlay: true, children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
+  return /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(QinghengRoot, { overlay: true, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
     "div",
     {
       className: "q-cmdk-scrim",
@@ -2594,10 +2598,10 @@ function CommandPalette({ slots, layout, shortcuts }) {
       onMouseDown: (e) => {
         if (e.target === e.currentTarget) setOpen(false);
       },
-      children: /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "q-cmdk-dialog", role: "dialog", "aria-modal": "true", "aria-label": "极速指令面板", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "q-cmdk-search", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: "search", size: 18, className: "q-cmdk-search__icon" }),
-          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
+      children: /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "q-cmdk-dialog", role: "dialog", "aria-modal": "true", "aria-label": "极速指令面板", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "q-cmdk-search", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: "search", size: 18, className: "q-cmdk-search__icon" }),
+          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
             "input",
             {
               ref: inputRef,
@@ -2610,13 +2614,13 @@ function CommandPalette({ slots, layout, shortcuts }) {
               placeholder: "搜索数字员工、业务应用、工具箱能力、资料库近期文件或快捷动作…"
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-cmdk-kbd", children: "ESC" })
+          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-cmdk-kbd", children: "ESC" })
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("div", { ref: listRef, className: "q-cmdk-list", role: "listbox", children: grouped.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("div", { className: "q-cmdk-empty", children: "未找到匹配的员工、应用、能力或资料库文件" }) : grouped.map((g) => /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "q-cmdk-group", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("div", { className: "q-cmdk-group__title", children: g.group }),
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("div", { ref: listRef, className: "q-cmdk-list", role: "listbox", children: grouped.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("div", { className: "q-cmdk-empty", children: "未找到匹配的员工、应用、能力或资料库文件" }) : grouped.map((g) => /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "q-cmdk-group", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("div", { className: "q-cmdk-group__title", children: g.group }),
           g.rows.map(({ item, flatIdx }) => {
             const active = flatIdx === activeIndex;
-            return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(
+            return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
               "button",
               {
                 type: "button",
@@ -2634,21 +2638,21 @@ function CommandPalette({ slots, layout, shortcuts }) {
                 },
                 onClick: () => executeItem(item),
                 children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-cmdk-item__icon", children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: item.icon || "spark", size: 16 }) }),
-                  /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("span", { className: "q-cmdk-item__body", children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-cmdk-item__title", children: item.title }),
-                    item.subtitle ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-cmdk-item__sub", children: item.subtitle }) : null
+                  /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-cmdk-item__icon", children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: item.icon || "spark", size: 16 }) }),
+                  /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("span", { className: "q-cmdk-item__body", children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-cmdk-item__title", children: item.title }),
+                    item.subtitle ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-cmdk-item__sub", children: item.subtitle }) : null
                   ] }),
-                  /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-cmdk-item__enter", children: "回车直达" })
+                  /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-cmdk-item__enter", children: "回车直达" })
                 ]
               },
               item.id
             );
           })
         ] }, g.group)) }),
-        /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "q-cmdk-foot", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { children: "上下方向键选择 · 回车立即执行" }),
-          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { children: "快捷键 Ctrl + K / Cmd + K" })
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "q-cmdk-foot", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { children: "上下方向键选择 · 回车立即执行" }),
+          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { children: "快捷键 Ctrl + K / Cmd + K" })
         ] })
       ] })
     }
@@ -2656,8 +2660,8 @@ function CommandPalette({ slots, layout, shortcuts }) {
 }
 
 // deploy/instance/plugins/dsh-web-nav/src/FeedbackModal.jsx
-var import_react9 = __toESM(require("react"), 1);
-var import_jsx_runtime6 = require("react/jsx-runtime");
+var import_react10 = __toESM(require("react"), 1);
+var import_jsx_runtime7 = require("react/jsx-runtime");
 var SWR_RUNTIME_KEY2 = "cmdk:runtime-state";
 function isRawSessionId(text) {
   return /^session-[a-z0-9_-]+$/i.test(String(text || "").trim());
@@ -2731,22 +2735,22 @@ function FeedbackModalInner({ open, onClose, sessions }) {
   const toast = useToast();
   const { inspectCtx } = useIdentity();
   const inspectActive = Boolean(inspectCtx?.active);
-  const [tab, setTab] = (0, import_react9.useState)("submit");
-  const [category, setCategory] = (0, import_react9.useState)("quality");
-  const [content, setContent] = (0, import_react9.useState)("");
-  const [errorSummary, setErrorSummary] = (0, import_react9.useState)("");
-  const [submitting, setSubmitting] = (0, import_react9.useState)(false);
-  const [ctxMeta, setCtxMeta] = (0, import_react9.useState)({
+  const [tab, setTab] = (0, import_react10.useState)("submit");
+  const [category, setCategory] = (0, import_react10.useState)("quality");
+  const [content, setContent] = (0, import_react10.useState)("");
+  const [errorSummary, setErrorSummary] = (0, import_react10.useState)("");
+  const [submitting, setSubmitting] = (0, import_react10.useState)(false);
+  const [ctxMeta, setCtxMeta] = (0, import_react10.useState)({
     sessionId: "",
     sessionTitle: "",
     presetId: "standard"
   });
-  const [runtimeData, setRuntimeData] = (0, import_react9.useState)(() => peekSwrCache(SWR_RUNTIME_KEY2) || null);
-  const [historyList, setHistoryList] = (0, import_react9.useState)([]);
-  const [loadingHistory, setLoadingHistory] = (0, import_react9.useState)(false);
-  const [categories, setCategories] = (0, import_react9.useState)([]);
-  const [statuses, setStatuses] = (0, import_react9.useState)([]);
-  const loadHistory = (0, import_react9.useCallback)(async () => {
+  const [runtimeData, setRuntimeData] = (0, import_react10.useState)(() => peekSwrCache(SWR_RUNTIME_KEY2) || null);
+  const [historyList, setHistoryList] = (0, import_react10.useState)([]);
+  const [loadingHistory, setLoadingHistory] = (0, import_react10.useState)(false);
+  const [categories, setCategories] = (0, import_react10.useState)([]);
+  const [statuses, setStatuses] = (0, import_react10.useState)([]);
+  const loadHistory = (0, import_react10.useCallback)(async () => {
     setLoadingHistory(true);
     try {
       const res = await platformFetch(PBASE, "/api/feedback/mine");
@@ -2760,7 +2764,7 @@ function FeedbackModalInner({ open, onClose, sessions }) {
       setLoadingHistory(false);
     }
   }, [toast]);
-  (0, import_react9.useEffect)(() => {
+  (0, import_react10.useEffect)(() => {
     if (!open) return;
     setCtxMeta(detectActiveSessionContext(sessions));
     void swrFetch(
@@ -2780,12 +2784,12 @@ function FeedbackModalInner({ open, onClose, sessions }) {
     });
     void loadHistory();
   }, [open, sessions, loadHistory]);
-  const activeEmployee = (0, import_react9.useMemo)(
+  const activeEmployee = (0, import_react10.useMemo)(
     () => resolveActivePresetMeta(ctxMeta.presetId, runtimeData),
     [ctxMeta.presetId, runtimeData]
   );
   const employeeDisplayName = activeEmployee.title;
-  const sessionDisplayTitle = (0, import_react9.useMemo)(
+  const sessionDisplayTitle = (0, import_react10.useMemo)(
     () => formatSessionDisplayTitle(ctxMeta.sessionId, ctxMeta.sessionTitle),
     [ctxMeta.sessionId, ctxMeta.sessionTitle]
   );
@@ -2822,16 +2826,16 @@ function FeedbackModalInner({ open, onClose, sessions }) {
       setSubmitting(false);
     }
   };
-  return /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+  return /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
     Modal,
     {
       open,
       onClose,
       title: "问题反馈与建议",
       size: "l",
-      footer: tab === "submit" ? /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(import_jsx_runtime6.Fragment, { children: [
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Button, { variant: "secondary", onClick: onClose, children: "取消" }),
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+      footer: tab === "submit" ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(import_jsx_runtime7.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Button, { variant: "secondary", onClick: onClose, children: "取消" }),
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
           Button,
           {
             variant: "primary",
@@ -2842,10 +2846,10 @@ function FeedbackModalInner({ open, onClose, sessions }) {
             children: "提交反馈"
           }
         )
-      ] }) : /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Button, { variant: "secondary", onClick: onClose, children: "关闭" }),
-      children: /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 16, whiteSpace: "normal" }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+      ] }) : /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Button, { variant: "secondary", onClick: onClose, children: "关闭" }),
+      children: /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 16, whiteSpace: "normal" }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
             Segmented,
             {
               value: tab,
@@ -2856,20 +2860,20 @@ function FeedbackModalInner({ open, onClose, sessions }) {
               ]
             }
           ),
-          tab === "submit" ? /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { style: { display: "flex", gap: 6, flexWrap: "wrap" }, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(Tag, { tone: "brand", children: [
+          tab === "submit" ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { style: { display: "flex", gap: 6, flexWrap: "wrap" }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Tag, { tone: "brand", children: [
               "当前员工：",
               employeeDisplayName
             ] }),
-            ctxMeta.sessionId ? /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(Tag, { children: [
+            ctxMeta.sessionId ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Tag, { children: [
               "关联会话：",
               sessionDisplayTitle
-            ] }) : /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Tag, { children: "未绑定具体会话" })
+            ] }) : /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Tag, { children: "未绑定具体会话" })
           ] }) : null
         ] }),
-        tab === "submit" ? /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 14 }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Field, { label: "反馈类别", children: categories.length ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Segmented, { value: category, onChange: setCategory, items: categories }) : /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("div", { className: "q-subtle", children: "正在读取反馈分类…" }) }),
-          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Field, { label: "问题描述或改进建议", required: true, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+        tab === "submit" ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 14 }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Field, { label: "反馈类别", children: categories.length ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Segmented, { value: category, onChange: setCategory, items: categories }) : /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "q-subtle", children: "正在读取反馈分类…" }) }),
+          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Field, { label: "问题描述或改进建议", required: true, children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
             Textarea,
             {
               rows: 4,
@@ -2879,7 +2883,7 @@ function FeedbackModalInner({ open, onClose, sessions }) {
               placeholder: "请描述您遇到的问题现象、期望效果或改进建议…"
             }
           ) }),
-          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Field, { label: "异常提示摘要（选填）", hint: "如有页面报错文字可粘贴在此处，便于快速排查", children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Field, { label: "异常提示摘要（选填）", hint: "如有页面报错文字可粘贴在此处，便于快速排查", children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
             Input,
             {
               "data-testid": "feedback-error-input",
@@ -2888,34 +2892,34 @@ function FeedbackModalInner({ open, onClose, sessions }) {
               placeholder: "选填：粘贴异常或报错提示信息"
             }
           ) })
-        ] }) : loadingHistory ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("div", { className: "q-subtle", style: { padding: "24px 0", textAlign: "center" }, children: "正在加载历史反馈记录…" }) : historyList.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+        ] }) : loadingHistory ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "q-subtle", style: { padding: "24px 0", textAlign: "center" }, children: "正在加载历史反馈记录…" }) : historyList.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
           EmptyState,
           {
             title: "暂无历史反馈记录",
             desc: "您提交的问题反馈与管理员处理回复将在此处集中展示。"
           }
-        ) : /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("div", { className: "q-fb-history-list", "data-testid": "feedback-history-list", children: historyList.map((item, idx) => {
+        ) : /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "q-fb-history-list", "data-testid": "feedback-history-list", children: historyList.map((item, idx) => {
           const replyText = String(item.admin_reply || "").trim();
           const statusRaw = String(item.status || "").toLowerCase();
           const statusLabel = item.status_label || statuses.find((s) => s.value === statusRaw)?.label || statusRaw;
           const categoryLabel = item.category_label || categories.find((c) => c.value === item.category)?.label || item.category || "问题反馈";
           const tone = statusRaw === "resolved" || statusRaw === "closed" ? "brand" : "neutral";
-          return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "q-fb-item", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "q-fb-item__head", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8 }, children: [
-                /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Tag, { tone, children: statusLabel }),
-                /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { style: { fontWeight: 500, color: "var(--q-text-1)" }, children: categoryLabel })
+          return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "q-fb-item", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "q-fb-item__head", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8 }, children: [
+                /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Tag, { tone, children: statusLabel }),
+                /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { style: { fontWeight: 500, color: "var(--q-text-1)" }, children: categoryLabel })
               ] }),
-              /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-subtle", children: fmtTime(item.created_at || item.at) })
+              /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "q-subtle", children: fmtTime(item.created_at || item.at) })
             ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("div", { className: "q-fb-item__content", children: item.content }),
-            item.error_summary ? /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "q-fb-item__err", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "q-fb-item__content", children: item.content }),
+            item.error_summary ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "q-fb-item__err", children: [
               "异常摘要：",
               item.error_summary
             ] }) : null,
-            replyText ? /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "q-fb-item__reply", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-fb-item__reply-label", children: "处理回复：" }),
-              /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { children: replyText })
+            replyText ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "q-fb-item__reply", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "q-fb-item__reply-label", children: "处理回复：" }),
+              /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { children: replyText })
             ] }) : null
           ] }, item.ticket_id || item.id || idx);
         }) })
@@ -2924,19 +2928,19 @@ function FeedbackModalInner({ open, onClose, sessions }) {
   );
 }
 function FeedbackModalHost({ sessions }) {
-  const [open, setOpen] = (0, import_react9.useState)(false);
-  (0, import_react9.useEffect)(() => {
+  const [open, setOpen] = (0, import_react10.useState)(false);
+  (0, import_react10.useEffect)(() => {
     const onOpen = () => setOpen(true);
     window.addEventListener("dsh:open-feedback", onOpen);
     return () => window.removeEventListener("dsh:open-feedback", onOpen);
   }, []);
   if (!open) return null;
-  return /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(QinghengRoot, { overlay: true, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(FeedbackModalInner, { open, onClose: () => setOpen(false), sessions }) });
+  return /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(QinghengRoot, { overlay: true, children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(FeedbackModalInner, { open, onClose: () => setOpen(false), sessions }) });
 }
 
 // deploy/instance/plugins/dsh-web-nav/src/GeneralSection.jsx
-var import_react10 = __toESM(require("react"), 1);
-var import_jsx_runtime7 = require("react/jsx-runtime");
+var import_react11 = __toESM(require("react"), 1);
+var import_jsx_runtime8 = require("react/jsx-runtime");
 var ALLOWED_GENERAL_ITEMS = [
   "appearance",
   "genui-cards",
@@ -2988,8 +2992,8 @@ function normalizeThemePreference(themeSvc, snapOverride) {
   return "light";
 }
 function AppearancePreferenceRow({ themeService, subscribeTheme }) {
-  const [mode, setMode] = (0, import_react10.useState)(() => normalizeThemePreference(themeService));
-  (0, import_react10.useEffect)(() => {
+  const [mode, setMode] = (0, import_react11.useState)(() => normalizeThemePreference(themeService));
+  (0, import_react11.useEffect)(() => {
     const synced = normalizeThemePreference(themeService);
     setMode(synced);
     if (typeof subscribeTheme !== "function") return void 0;
@@ -3011,9 +3015,9 @@ function AppearancePreferenceRow({ themeService, subscribeTheme }) {
       }
     }
   };
-  return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "dsh-st-appearance-row", "data-testid": "settings-appearance-row", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "dsh-st-appearance-label", children: "外观" }),
-    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+  return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "dsh-st-appearance-row", "data-testid": "settings-appearance-row", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "dsh-st-appearance-label", children: "外观" }),
+    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
       Segmented,
       {
         items: APPEARANCE_ITEMS,
@@ -3025,11 +3029,11 @@ function AppearancePreferenceRow({ themeService, subscribeTheme }) {
   ] });
 }
 function GenuiCardsPreferenceRow() {
-  const [available, setAvailable] = (0, import_react10.useState)(false);
-  const [mode, setMode] = (0, import_react10.useState)("standard");
-  const [saving, setSaving] = (0, import_react10.useState)(false);
-  const [errorMsg, setErrorMsg] = (0, import_react10.useState)("");
-  (0, import_react10.useEffect)(() => {
+  const [available, setAvailable] = (0, import_react11.useState)(false);
+  const [mode, setMode] = (0, import_react11.useState)("standard");
+  const [saving, setSaving] = (0, import_react11.useState)(false);
+  const [errorMsg, setErrorMsg] = (0, import_react11.useState)("");
+  (0, import_react11.useEffect)(() => {
     let alive = true;
     const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
     fetch(instanceApiUrl("api/dsh-genui/prompt"), {
@@ -3084,12 +3088,12 @@ function GenuiCardsPreferenceRow() {
       setSaving(false);
     }
   };
-  return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "dsh-st-appearance-row dsh-st-pref-row", "data-testid": "settings-genui-row", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "dsh-st-pref-meta", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "dsh-st-appearance-label", children: "对话可视化卡片" }),
-      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "dsh-st-pref-hint", "data-testid": "settings-genui-hint", children: errorMsg || GENUI_MODE_HINTS[mode] })
+  return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "dsh-st-appearance-row dsh-st-pref-row", "data-testid": "settings-genui-row", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "dsh-st-pref-meta", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "dsh-st-appearance-label", children: "对话可视化卡片" }),
+      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "dsh-st-pref-hint", "data-testid": "settings-genui-hint", children: errorMsg || GENUI_MODE_HINTS[mode] })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { style: { opacity: saving ? 0.65 : 1, flexShrink: 0 }, children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { style: { opacity: saving ? 0.65 : 1, flexShrink: 0 }, children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
       Segmented,
       {
         items: GENUI_MODE_ITEMS,
@@ -3101,12 +3105,12 @@ function GenuiCardsPreferenceRow() {
   ] });
 }
 function GeneralSection({ renderSlot, themeService, subscribeTheme }) {
-  return /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "dsh-st-general", "data-testid": "dsh-general-settings", children: ALLOWED_GENERAL_ITEMS.map((id) => /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "dsh-st-item-group", "data-general-item": id, children: id === "appearance" ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(AppearancePreferenceRow, { themeService, subscribeTheme }) : id === "genui-cards" ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(GenuiCardsPreferenceRow, {}) : renderSlot("settings.general.item", {}, { only: id }) }, id)) });
+  return /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "dsh-st-general", "data-testid": "dsh-general-settings", children: ALLOWED_GENERAL_ITEMS.map((id) => /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "dsh-st-item-group", "data-general-item": id, children: id === "appearance" ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(AppearancePreferenceRow, { themeService, subscribeTheme }) : id === "genui-cards" ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(GenuiCardsPreferenceRow, {}) : renderSlot("settings.general.item", {}, { only: id }) }, id)) });
 }
 
 // deploy/instance/plugins/dsh-web-nav/src/MemorySection.jsx
-var import_react11 = __toESM(require("react"), 1);
-var import_jsx_runtime8 = require("react/jsx-runtime");
+var import_react12 = __toESM(require("react"), 1);
+var import_jsx_runtime9 = require("react/jsx-runtime");
 var DEFAULT_CATEGORIES = [
   { key: "user", label: "个人画像", desc: "关于我的身份、岗位与长期背景", hasProject: false, hasGoal: false },
   { key: "soul", label: "沟通风格", desc: "期望的回复语气、结构与互动习惯", hasProject: false, hasGoal: false },
@@ -3130,8 +3134,8 @@ function formatMemTime(ts) {
   return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 function KeywordChipEditor({ value, onChange, disabled }) {
-  const [draft, setDraft] = (0, import_react11.useState)("");
-  const composingRef = (0, import_react11.useRef)(false);
+  const [draft, setDraft] = (0, import_react12.useState)("");
+  const composingRef = (0, import_react12.useRef)(false);
   const chips = Array.isArray(value) ? value : [];
   const commitDraft = () => {
     const clean = String(draft || "").trim();
@@ -3141,10 +3145,10 @@ function KeywordChipEditor({ value, onChange, disabled }) {
     }
     setDraft("");
   };
-  return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "q-mem-chips-editor", children: [
-    chips.map((kw) => /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("span", { className: "q-mem-chip-edit", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { children: kw }),
-      !disabled ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+  return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "q-mem-chips-editor", children: [
+    chips.map((kw) => /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("span", { className: "q-mem-chip-edit", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { children: kw }),
+      !disabled ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
         "button",
         {
           type: "button",
@@ -3155,7 +3159,7 @@ function KeywordChipEditor({ value, onChange, disabled }) {
         }
       ) : null
     ] }, kw)),
-    !disabled ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+    !disabled ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
       "input",
       {
         type: "text",
@@ -3192,14 +3196,14 @@ function MemoryEditorForm({
   onSave,
   onCancel
 }) {
-  const [category, setCategory] = (0, import_react11.useState)(initial?.category || "rules");
-  const [title, setTitle] = (0, import_react11.useState)(initial?.title || "");
-  const [content, setContent] = (0, import_react11.useState)(initial?.content || "");
-  const [project, setProject] = (0, import_react11.useState)(initial?.project || "");
-  const [goal, setGoal] = (0, import_react11.useState)(initial?.goal || "");
-  const [importance, setImportance] = (0, import_react11.useState)(Number(initial?.importance || 2));
-  const [keywords, setKeywords] = (0, import_react11.useState)(Array.isArray(initial?.keywords) ? initial.keywords : []);
-  const catMeta = (0, import_react11.useMemo)(
+  const [category, setCategory] = (0, import_react12.useState)(initial?.category || "rules");
+  const [title, setTitle] = (0, import_react12.useState)(initial?.title || "");
+  const [content, setContent] = (0, import_react12.useState)(initial?.content || "");
+  const [project, setProject] = (0, import_react12.useState)(initial?.project || "");
+  const [goal, setGoal] = (0, import_react12.useState)(initial?.goal || "");
+  const [importance, setImportance] = (0, import_react12.useState)(Number(initial?.importance || 2));
+  const [keywords, setKeywords] = (0, import_react12.useState)(Array.isArray(initial?.keywords) ? initial.keywords : []);
+  const catMeta = (0, import_react12.useMemo)(
     () => categories.find((c) => c.key === category) || DEFAULT_CATEGORIES[2],
     [categories, category]
   );
@@ -3218,15 +3222,15 @@ function MemoryEditorForm({
       keywords
     });
   };
-  return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("form", { className: "q-mem-form", onSubmit: handleSubmit, "data-testid": `memory-form-${mode}`, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "q-mem-form__head", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "q-mem-form__title", children: mode === "create" ? "新增个人记忆" : "编辑记忆" }),
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "q-mem-form__hint", children: catMeta.desc })
+  return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("form", { className: "q-mem-form", onSubmit: handleSubmit, "data-testid": `memory-form-${mode}`, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "q-mem-form__head", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { className: "q-mem-form__title", children: mode === "create" ? "新增个人记忆" : "编辑记忆" }),
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { className: "q-mem-form__hint", children: catMeta.desc })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "q-mem-form__grid", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("label", { className: "q-mem-field", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "q-mem-field__label", children: "记忆分类" }),
-        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+    /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "q-mem-form__grid", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("label", { className: "q-mem-field", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { className: "q-mem-field__label", children: "记忆分类" }),
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
           "select",
           {
             className: "q-mem-select",
@@ -3234,13 +3238,13 @@ function MemoryEditorForm({
             value: category,
             onChange: (e) => setCategory(e.target.value),
             disabled: saving,
-            children: categories.map((c) => /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("option", { value: c.key, children: c.label }, c.key))
+            children: categories.map((c) => /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("option", { value: c.key, children: c.label }, c.key))
           }
         )
       ] }),
-      catMeta.hasProject ? /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("label", { className: "q-mem-field", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "q-mem-field__label", children: "适用范围" }),
-        /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(
+      catMeta.hasProject ? /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("label", { className: "q-mem-field", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { className: "q-mem-field__label", children: "适用范围" }),
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(
           "select",
           {
             className: "q-mem-select",
@@ -3249,18 +3253,18 @@ function MemoryEditorForm({
             onChange: (e) => setProject(e.target.value),
             disabled: saving,
             children: [
-              /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("option", { value: "", children: "全局（全部数字员工共享）" }),
-              scopeOptions.map((opt) => /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("option", { value: opt, children: opt }, opt))
+              /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("option", { value: "", children: "全局（全部数字员工共享）" }),
+              scopeOptions.map((opt) => /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("option", { value: opt, children: opt }, opt))
             ]
           }
         )
-      ] }) : /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "q-mem-field", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "q-mem-field__label", children: "适用范围" }),
-        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "q-mem-static-val", children: "全局（全账号通用）" })
+      ] }) : /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "q-mem-field", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { className: "q-mem-field__label", children: "适用范围" }),
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "q-mem-static-val", children: "全局（全账号通用）" })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("label", { className: "q-mem-field", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "q-mem-field__label", children: "重要程度" }),
-        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("label", { className: "q-mem-field", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { className: "q-mem-field__label", children: "重要程度" }),
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
           "select",
           {
             className: "q-mem-select",
@@ -3268,14 +3272,14 @@ function MemoryEditorForm({
             value: importance,
             onChange: (e) => setImportance(Number(e.target.value)),
             disabled: saving,
-            children: IMPORTANCE_OPTIONS.map((o) => /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("option", { value: o.value, children: o.label }, o.value))
+            children: IMPORTANCE_OPTIONS.map((o) => /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("option", { value: o.value, children: o.label }, o.value))
           }
         )
       ] })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("label", { className: "q-mem-field", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "q-mem-field__label", children: "标题（选填）" }),
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+    /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("label", { className: "q-mem-field", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { className: "q-mem-field__label", children: "标题（选填）" }),
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
         "input",
         {
           type: "text",
@@ -3288,9 +3292,9 @@ function MemoryEditorForm({
         }
       )
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("label", { className: "q-mem-field", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "q-mem-field__label", children: "记忆正文" }),
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+    /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("label", { className: "q-mem-field", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { className: "q-mem-field__label", children: "记忆正文" }),
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
         "textarea",
         {
           className: "q-mem-textarea",
@@ -3304,9 +3308,9 @@ function MemoryEditorForm({
         }
       )
     ] }),
-    catMeta.hasGoal ? /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("label", { className: "q-mem-field", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "q-mem-field__label", children: "阶段目标（选填）" }),
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+    catMeta.hasGoal ? /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("label", { className: "q-mem-field", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { className: "q-mem-field__label", children: "阶段目标（选填）" }),
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
         "input",
         {
           type: "text",
@@ -3318,13 +3322,13 @@ function MemoryEditorForm({
         }
       )
     ] }) : null,
-    /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "q-mem-field", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "q-mem-field__label", children: "关键词标签（选填）" }),
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(KeywordChipEditor, { value: keywords, onChange: setKeywords, disabled: saving })
+    /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "q-mem-field", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { className: "q-mem-field__label", children: "关键词标签（选填）" }),
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(KeywordChipEditor, { value: keywords, onChange: setKeywords, disabled: saving })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "q-mem-form__actions", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Button, { type: "button", variant: "secondary", size: "sm", onClick: onCancel, disabled: saving, children: "取消" }),
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+    /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "q-mem-form__actions", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Button, { type: "button", variant: "secondary", size: "sm", onClick: onCancel, disabled: saving, children: "取消" }),
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
         Button,
         {
           type: "submit",
@@ -3344,24 +3348,24 @@ function MemorySection() {
   const inspectActive = Boolean(inspectCtx?.active);
   const confirm = useConfirm();
   const toast = useToast();
-  const [subTab, setSubTab] = (0, import_react11.useState)("all");
-  const [loading, setLoading] = (0, import_react11.useState)(true);
-  const [error, setError] = (0, import_react11.useState)("");
-  const [items, setItems] = (0, import_react11.useState)([]);
-  const [counts, setCounts] = (0, import_react11.useState)({});
-  const [total, setTotal] = (0, import_react11.useState)(0);
-  const [categories, setCategories] = (0, import_react11.useState)(DEFAULT_CATEGORIES);
-  const [dbProjects, setDbProjects] = (0, import_react11.useState)([]);
-  const [employeeNames, setEmployeeNames] = (0, import_react11.useState)([]);
-  const [categoryFilter, setCategoryFilter] = (0, import_react11.useState)("all");
-  const [projectFilter, setProjectFilter] = (0, import_react11.useState)("all");
-  const [query, setQuery] = (0, import_react11.useState)("");
-  const [timelineLoading, setTimelineLoading] = (0, import_react11.useState)(false);
-  const [timelineEvents, setTimelineEvents] = (0, import_react11.useState)([]);
-  const [creating, setCreating] = (0, import_react11.useState)(false);
-  const [editingKey, setEditingKey] = (0, import_react11.useState)("");
-  const [saving, setSaving] = (0, import_react11.useState)(false);
-  const loadMemories = (0, import_react11.useCallback)(async () => {
+  const [subTab, setSubTab] = (0, import_react12.useState)("all");
+  const [loading, setLoading] = (0, import_react12.useState)(true);
+  const [error, setError] = (0, import_react12.useState)("");
+  const [items, setItems] = (0, import_react12.useState)([]);
+  const [counts, setCounts] = (0, import_react12.useState)({});
+  const [total, setTotal] = (0, import_react12.useState)(0);
+  const [categories, setCategories] = (0, import_react12.useState)(DEFAULT_CATEGORIES);
+  const [dbProjects, setDbProjects] = (0, import_react12.useState)([]);
+  const [employeeNames, setEmployeeNames] = (0, import_react12.useState)([]);
+  const [categoryFilter, setCategoryFilter] = (0, import_react12.useState)("all");
+  const [projectFilter, setProjectFilter] = (0, import_react12.useState)("all");
+  const [query, setQuery] = (0, import_react12.useState)("");
+  const [timelineLoading, setTimelineLoading] = (0, import_react12.useState)(false);
+  const [timelineEvents, setTimelineEvents] = (0, import_react12.useState)([]);
+  const [creating, setCreating] = (0, import_react12.useState)(false);
+  const [editingKey, setEditingKey] = (0, import_react12.useState)("");
+  const [saving, setSaving] = (0, import_react12.useState)(false);
+  const loadMemories = (0, import_react12.useCallback)(async () => {
     setError("");
     try {
       const resp = await fetch(instanceApiUrl("api/dsh-web-nav/memory"), {
@@ -3384,7 +3388,7 @@ function MemorySection() {
       setLoading(false);
     }
   }, []);
-  const loadTimeline = (0, import_react11.useCallback)(async () => {
+  const loadTimeline = (0, import_react12.useCallback)(async () => {
     setTimelineLoading(true);
     try {
       const resp = await fetch(instanceApiUrl("api/dsh-web-nav/memory/timeline?limit=120"), {
@@ -3399,7 +3403,7 @@ function MemorySection() {
       setTimelineLoading(false);
     }
   }, []);
-  (0, import_react11.useEffect)(() => {
+  (0, import_react12.useEffect)(() => {
     void loadMemories();
     fetch(instanceApiUrl("api/dsh-web-market/runtime-state"), { credentials: "same-origin" }).then((r) => r.ok ? r.json() : null).then((d) => {
       const list = Array.isArray(d?.presets) ? d.presets : [];
@@ -3408,17 +3412,17 @@ function MemorySection() {
     }).catch(() => {
     });
   }, [loadMemories]);
-  (0, import_react11.useEffect)(() => {
+  (0, import_react12.useEffect)(() => {
     if (subTab === "timeline") {
       void loadTimeline();
     }
   }, [subTab, loadTimeline]);
-  const scopeOptions = (0, import_react11.useMemo)(() => {
+  const scopeOptions = (0, import_react12.useMemo)(() => {
     const merged = /* @__PURE__ */ new Set([...employeeNames, ...dbProjects]);
     merged.delete("全局");
     return Array.from(merged);
   }, [employeeNames, dbProjects]);
-  const filteredItems = (0, import_react11.useMemo)(() => {
+  const filteredItems = (0, import_react12.useMemo)(() => {
     const qLower = String(query || "").trim().toLowerCase();
     return items.filter((item) => {
       if (categoryFilter !== "all" && item.category !== categoryFilter) return false;
@@ -3516,12 +3520,12 @@ function MemorySection() {
       if (toast) toast(String(err?.message || "删除记忆失败"), "danger");
     }
   };
-  return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "q-mem-root", "data-testid": "settings-memory-section", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "q-mem-subtitle", children: "查看和编辑账号级跨会话长期记忆，支持按类别与数字员工筛选并浏览沉淀时间线。" }),
-    inspectActive ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(InlineNotice, { tone: "warn", children: "当前为管理员只读巡检模式，仅可查看成员个人记忆，不可新增、编辑或删除。" }) : null,
-    /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "q-mem-tabs-bar", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "q-mem-tabs", role: "tablist", "aria-label": "个人记忆视图", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(
+  return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "q-mem-root", "data-testid": "settings-memory-section", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "q-mem-subtitle", children: "查看和编辑账号级跨会话长期记忆，支持按类别与数字员工筛选并浏览沉淀时间线。" }),
+    inspectActive ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(InlineNotice, { tone: "warn", children: "当前为管理员只读巡检模式，仅可查看成员个人记忆，不可新增、编辑或删除。" }) : null,
+    /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "q-mem-tabs-bar", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "q-mem-tabs", role: "tablist", "aria-label": "个人记忆视图", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(
           "button",
           {
             type: "button",
@@ -3531,12 +3535,12 @@ function MemorySection() {
             className: `q-mem-tab${subTab === "all" ? " active" : ""}`,
             onClick: () => setSubTab("all"),
             children: [
-              /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { children: "全部记忆" }),
-              total > 0 ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "q-mem-tab__count", children: total }) : null
+              /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { children: "全部记忆" }),
+              total > 0 ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { className: "q-mem-tab__count", children: total }) : null
             ]
           }
         ),
-        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
           "button",
           {
             type: "button",
@@ -3545,12 +3549,12 @@ function MemorySection() {
             "data-testid": "memory-tab-timeline",
             className: `q-mem-tab${subTab === "timeline" ? " active" : ""}`,
             onClick: () => setSubTab("timeline"),
-            children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { children: "记忆时间线" })
+            children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { children: "记忆时间线" })
           }
         )
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "q-mem-tabs-actions", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "q-mem-tabs-actions", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
           IconButton,
           {
             icon: "refresh",
@@ -3562,7 +3566,7 @@ function MemorySection() {
             }
           }
         ),
-        !inspectActive ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+        !inspectActive ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
           Button,
           {
             variant: "primary",
@@ -3579,9 +3583,9 @@ function MemorySection() {
         ) : null
       ] })
     ] }),
-    error ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(InlineNotice, { tone: "danger", children: error }) : null,
-    subTab === "all" ? /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "q-mem-panel", "data-testid": "memory-all-panel", children: [
-      creating && !inspectActive ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+    error ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(InlineNotice, { tone: "danger", children: error }) : null,
+    subTab === "all" ? /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "q-mem-panel", "data-testid": "memory-all-panel", children: [
+      creating && !inspectActive ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
         MemoryEditorForm,
         {
           mode: "create",
@@ -3593,8 +3597,8 @@ function MemorySection() {
           onCancel: () => setCreating(false)
         }
       ) : null,
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "q-mem-toolbar", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "q-mem-search-wrap", children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "q-mem-toolbar", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "q-mem-search-wrap", children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
           SearchInput,
           {
             value: query,
@@ -3603,7 +3607,7 @@ function MemorySection() {
             testId: "memory-search-input"
           }
         ) }),
-        /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(
           "select",
           {
             className: "q-mem-filter-select",
@@ -3612,15 +3616,15 @@ function MemorySection() {
             value: projectFilter,
             onChange: (e) => setProjectFilter(e.target.value),
             children: [
-              /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("option", { value: "all", children: "全部范围" }),
-              /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("option", { value: "global", children: "全局通用" }),
-              scopeOptions.map((opt) => /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("option", { value: opt, children: opt }, opt))
+              /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("option", { value: "all", children: "全部范围" }),
+              /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("option", { value: "global", children: "全局通用" }),
+              scopeOptions.map((opt) => /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("option", { value: opt, children: opt }, opt))
             ]
           }
         )
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "q-mem-cat-pills", role: "group", "aria-label": "记忆分类筛选", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "q-mem-cat-pills", role: "group", "aria-label": "记忆分类筛选", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(
           "button",
           {
             type: "button",
@@ -3636,7 +3640,7 @@ function MemorySection() {
         ),
         categories.map((cat) => {
           const cnt = Number(counts[cat.key] || 0);
-          return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(
+          return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(
             "button",
             {
               type: "button",
@@ -3652,16 +3656,16 @@ function MemorySection() {
           );
         })
       ] }),
-      loading ? /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "q-mem-skeletons", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Skeleton, { height: 86 }),
-        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Skeleton, { height: 86 })
-      ] }) : filteredItems.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+      loading ? /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "q-mem-skeletons", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Skeleton, { height: 86 }),
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Skeleton, { height: 86 })
+      ] }) : filteredItems.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
         EmptyState,
         {
           icon: "spark",
           title: total === 0 ? "暂无个人长期记忆" : "当前筛选条件下无匹配记忆",
           description: total === 0 ? "正常对话中助手会自动沉淀您的偏好与常用事实，也可以手动添加固定口径或规范。" : "尝试切换分类、适用范围或清空搜索关键词。",
-          action: total === 0 && !inspectActive ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+          action: total === 0 && !inspectActive ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
             Button,
             {
               variant: "primary",
@@ -3670,7 +3674,7 @@ function MemorySection() {
               onClick: () => setCreating(true),
               children: "新增第一条记忆"
             }
-          ) : total > 0 ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+          ) : total > 0 ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
             Button,
             {
               variant: "secondary",
@@ -3684,11 +3688,11 @@ function MemorySection() {
             }
           ) : null
         }
-      ) : /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "q-mem-list", "data-testid": "memory-cards-list", children: filteredItems.map((item) => {
+      ) : /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "q-mem-list", "data-testid": "memory-cards-list", children: filteredItems.map((item) => {
         const rowKey = `${item.category}:${item.id}`;
         const isEditing = editingKey === rowKey;
         if (isEditing && !inspectActive) {
-          return /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+          return /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
             MemoryEditorForm,
             {
               mode: "edit",
@@ -3702,25 +3706,25 @@ function MemorySection() {
             rowKey
           );
         }
-        return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(
+        return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(
           "article",
           {
             className: "q-mem-card",
             "data-testid": `memory-card-${item.id}`,
             children: [
-              /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("header", { className: "q-mem-card__head", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "q-mem-card__tags", children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Tag, { tone: "brand", children: item.category_label }),
-                  /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Tag, { tone: "neutral", children: item.project || "全局" }),
-                  item.importance >= 3 ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Tag, { tone: "warn", children: "核心" }) : null
+              /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("header", { className: "q-mem-card__head", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "q-mem-card__tags", children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Tag, { tone: "brand", children: item.category_label }),
+                  /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Tag, { tone: "neutral", children: item.project || "全局" }),
+                  item.importance >= 3 ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Tag, { tone: "warn", children: "核心" }) : null
                 ] }),
-                /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "q-mem-card__meta-right", children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("span", { className: "q-mem-card__time", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "q-mem-card__meta-right", children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("span", { className: "q-mem-card__time", children: [
                     "更新于 ",
                     formatMemTime(item.updated_at)
                   ] }),
-                  !inspectActive ? /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "q-mem-card__ops", children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+                  !inspectActive ? /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "q-mem-card__ops", children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
                       Button,
                       {
                         variant: "secondary",
@@ -3734,7 +3738,7 @@ function MemorySection() {
                         children: "编辑"
                       }
                     ),
-                    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+                    /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
                       IconButton,
                       {
                         icon: "trash",
@@ -3747,54 +3751,54 @@ function MemorySection() {
                   ] }) : null
                 ] })
               ] }),
-              /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "q-mem-card__body", children: [
-                item.title ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "q-mem-card__title", children: item.title }) : null,
-                /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "q-mem-card__content", children: item.content }),
-                item.goal ? /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "q-mem-card__goal", children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Icon, { name: "compass", size: 13 }),
-                  /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("span", { children: [
+              /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "q-mem-card__body", children: [
+                item.title ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "q-mem-card__title", children: item.title }) : null,
+                /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "q-mem-card__content", children: item.content }),
+                item.goal ? /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "q-mem-card__goal", children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Icon, { name: "compass", size: 13 }),
+                  /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("span", { children: [
                     "目标：",
                     item.goal
                   ] })
                 ] }) : null,
-                Array.isArray(item.keywords) && item.keywords.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "q-mem-card__kws", children: item.keywords.slice(0, 8).map((kw) => /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "q-mem-kw", children: kw }, kw)) }) : null
+                Array.isArray(item.keywords) && item.keywords.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "q-mem-card__kws", children: item.keywords.slice(0, 8).map((kw) => /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { className: "q-mem-kw", children: kw }, kw)) }) : null
               ] })
             ]
           },
           rowKey
         );
       }) })
-    ] }) : /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "q-mem-timeline-panel", "data-testid": "memory-timeline-panel", children: timelineLoading ? /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "q-mem-skeletons", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Skeleton, { height: 68 }),
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Skeleton, { height: 68 })
-    ] }) : timelineEvents.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+    ] }) : /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "q-mem-timeline-panel", "data-testid": "memory-timeline-panel", children: timelineLoading ? /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "q-mem-skeletons", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Skeleton, { height: 68 }),
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Skeleton, { height: 68 })
+    ] }) : timelineEvents.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
       EmptyState,
       {
         icon: "history",
         title: "暂无记忆变更记录",
         description: "记忆在对话沉淀、后台整理或手动编辑后，都会按时间顺序记录在这里。"
       }
-    ) : /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "q-mem-timeline", "data-testid": "memory-timeline-list", children: timelineEvents.map((ev) => /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "q-mem-tl-item", "data-kind": ev.kind, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "q-mem-tl-dot", "aria-hidden": "true" }),
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "q-mem-tl-card", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "q-mem-tl-head", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "q-mem-card__tags", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Tag, { tone: ev.kind === "dream" ? "neutral" : "brand", children: ev.kind === "dream" ? "自动整理" : ev.kind === "create" ? "新增记忆" : "更新记忆" }),
-            ev.category !== "dream" ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Tag, { tone: "neutral", children: ev.category_label }) : null,
-            ev.project ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Tag, { tone: "neutral", children: ev.project }) : null
+    ) : /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "q-mem-timeline", "data-testid": "memory-timeline-list", children: timelineEvents.map((ev) => /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "q-mem-tl-item", "data-kind": ev.kind, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "q-mem-tl-dot", "aria-hidden": "true" }),
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "q-mem-tl-card", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "q-mem-tl-head", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "q-mem-card__tags", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Tag, { tone: ev.kind === "dream" ? "neutral" : "brand", children: ev.kind === "dream" ? "自动整理" : ev.kind === "create" ? "新增记忆" : "更新记忆" }),
+            ev.category !== "dream" ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Tag, { tone: "neutral", children: ev.category_label }) : null,
+            ev.project ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Tag, { tone: "neutral", children: ev.project }) : null
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "q-mem-card__time", children: formatMemTime(ev.at) })
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { className: "q-mem-card__time", children: formatMemTime(ev.at) })
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "q-mem-tl-summary", children: ev.summary }),
-        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "q-mem-tl-foot", children: ev.source_label })
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "q-mem-tl-summary", children: ev.summary }),
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "q-mem-tl-foot", children: ev.source_label })
       ] })
     ] }, ev.id)) }) })
   ] });
 }
 
 // deploy/instance/plugins/dsh-web-nav/src/OnboardingTour.jsx
-var import_react12 = __toESM(require("react"), 1);
-var import_jsx_runtime9 = require("react/jsx-runtime");
+var import_react13 = __toESM(require("react"), 1);
+var import_jsx_runtime10 = require("react/jsx-runtime");
 var TOUR_STORAGE_KEY = "dsh.onboarding.v2.done";
 var TOUR_STEPS = [
   {
@@ -3841,9 +3845,9 @@ function markTourCompleted() {
 function OnboardingTour({ layout }) {
   const { inspectCtx } = useIdentity();
   const inspectActive = Boolean(inspectCtx?.active);
-  const [open, setOpen] = (0, import_react12.useState)(false);
-  const [stepIdx, setStepIdx] = (0, import_react12.useState)(0);
-  (0, import_react12.useEffect)(() => {
+  const [open, setOpen] = (0, import_react13.useState)(false);
+  const [stepIdx, setStepIdx] = (0, import_react13.useState)(0);
+  (0, import_react13.useEffect)(() => {
     if (inspectActive) {
       setOpen(false);
       return void 0;
@@ -3865,11 +3869,11 @@ function OnboardingTour({ layout }) {
       window.removeEventListener("dsh:replay-onboarding", onReplay);
     };
   }, [inspectActive]);
-  const handleFinishOrSkip = (0, import_react12.useCallback)(() => {
+  const handleFinishOrSkip = (0, import_react13.useCallback)(() => {
     markTourCompleted();
     setOpen(false);
   }, []);
-  const handleStepAction = (0, import_react12.useCallback)(
+  const handleStepAction = (0, import_react13.useCallback)(
     (kind) => {
       if (kind === "home") activatePanelById(layout, null);
       else if (kind === "library") activatePanelById(layout, "dsh-web-library");
@@ -3880,16 +3884,16 @@ function OnboardingTour({ layout }) {
   if (!open || inspectActive) return null;
   const step = TOUR_STEPS[stepIdx] || TOUR_STEPS[0];
   const isLast = stepIdx >= TOUR_STEPS.length - 1;
-  return /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(QinghengRoot, { overlay: true, children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "q-tour-float-wrap", "data-testid": "onboarding-tour-card", children: /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "q-tour-card", role: "dialog", "aria-label": "新手快速引导", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "q-tour-card__head", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("span", { className: "q-tour-card__badge", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Icon, { name: step.icon, size: 14 }),
-        /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("span", { children: [
+  return /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(QinghengRoot, { overlay: true, children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: "q-tour-float-wrap", "data-testid": "onboarding-tour-card", children: /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "q-tour-card", role: "dialog", "aria-label": "新手快速引导", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "q-tour-card__head", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("span", { className: "q-tour-card__badge", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Icon, { name: step.icon, size: 14 }),
+        /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("span", { children: [
           "30 秒快速上手 · ",
           step.stepLabel
         ] })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
         "button",
         {
           type: "button",
@@ -3900,17 +3904,17 @@ function OnboardingTour({ layout }) {
         }
       )
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "q-tour-card__title", children: step.title }),
-    /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "q-tour-card__desc", children: step.desc }),
-    /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "q-tour-card__dots", "aria-hidden": "true", children: TOUR_STEPS.map((s, idx) => /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: "q-tour-card__title", children: step.title }),
+    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: "q-tour-card__desc", children: step.desc }),
+    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: "q-tour-card__dots", "aria-hidden": "true", children: TOUR_STEPS.map((s, idx) => /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
       "span",
       {
         className: `q-tour-card__dot${idx === stepIdx ? " active" : ""}`
       },
       s.key
     )) }),
-    /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "q-tour-card__foot", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+    /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "q-tour-card__foot", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
         Button,
         {
           size: "sm",
@@ -3919,8 +3923,8 @@ function OnboardingTour({ layout }) {
           children: step.actionLabel
         }
       ),
-      /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { style: { display: "flex", gap: 8 }, children: [
-        stepIdx > 0 ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+      /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { style: { display: "flex", gap: 8 }, children: [
+        stepIdx > 0 ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
           Button,
           {
             size: "sm",
@@ -3929,7 +3933,7 @@ function OnboardingTour({ layout }) {
             children: "上一步"
           }
         ) : null,
-        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
           Button,
           {
             size: "sm",
@@ -3951,11 +3955,11 @@ function OnboardingTour({ layout }) {
 }
 
 // deploy/instance/plugins/dsh-web-nav/src/SettingsPanel.jsx
-var import_react13 = __toESM(require("react"), 1);
+var import_react14 = __toESM(require("react"), 1);
 var import_react_dom2 = require("react-dom");
 var P3 = __toESM(require("@deepseek-ai/dsh-client-ui-primitives"), 1);
 var import_dsh_client_store = require("@deepseek-ai/dsh-client-store");
-var import_jsx_runtime10 = require("react/jsx-runtime");
+var import_jsx_runtime11 = require("react/jsx-runtime");
 function createSettingsShellStore() {
   return (0, import_dsh_client_store.defineStore)({
     init: () => ({ open: false, activeId: void 0 }),
@@ -3978,9 +3982,9 @@ function createSettingsShellStore() {
   });
 }
 function fallbackNavIcon(id) {
-  if (id === "account") return /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Icon, { name: "user", size: 16 });
-  if (id === "memory") return /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Icon, { name: "spark", size: 16 });
-  return /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Icon, { name: "sliders", size: 16 });
+  if (id === "account") return /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Icon, { name: "user", size: 16 });
+  if (id === "memory") return /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Icon, { name: "spark", size: 16 });
+  return /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Icon, { name: "sliders", size: 16 });
 }
 var PLATFORM_SETTINGS_SECTION_IDS = /* @__PURE__ */ new Set(["general", "memory", "account"]);
 var useSafeModalLayer = P3 && typeof P3.useModalLayer === "function" ? P3.useModalLayer : () => {
@@ -3994,13 +3998,13 @@ function SettingsPanel({ rows, renderSlot, activeId, onSelect, onClose, t }) {
   const cleanRows = filterPlatformSettingsRows(rows);
   const activeRow = cleanRows.find((r) => r.id === activeId) || cleanRows[0];
   const active = activeRow ? activeRow.id : void 0;
-  const titleId = (0, import_react13.useId)();
-  const panelRef = (0, import_react13.useRef)(null);
+  const titleId = (0, import_react14.useId)();
+  const panelRef = (0, import_react14.useRef)(null);
   useSafeModalLayer(panelRef, true, onClose);
   return (0, import_react_dom2.createPortal)(
-    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(QinghengRoot, { overlay: true, children: /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "dsh-st-overlay", role: "presentation", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: "dsh-st-mask", "aria-hidden": "true", onClick: onClose }),
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(
+    /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(QinghengRoot, { overlay: true, children: /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "dsh-st-overlay", role: "presentation", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { className: "dsh-st-mask", "aria-hidden": "true", onClick: onClose }),
+      /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(
         "div",
         {
           ref: panelRef,
@@ -4012,8 +4016,8 @@ function SettingsPanel({ rows, renderSlot, activeId, onSelect, onClose, t }) {
           "aria-modal": "true",
           "aria-labelledby": titleId,
           children: [
-            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: "dsh-st-nav-title", id: titleId, children: t("title") }),
-            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("nav", { className: "dsh-st-nav", children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: "dsh-st-nav-list", children: cleanRows.map((row) => /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { className: "dsh-st-nav-title", id: titleId, children: t("title") }),
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("nav", { className: "dsh-st-nav", children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { className: "dsh-st-nav-list", children: cleanRows.map((row) => /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(
               "button",
               {
                 type: "button",
@@ -4022,21 +4026,21 @@ function SettingsPanel({ rows, renderSlot, activeId, onSelect, onClose, t }) {
                 "aria-current": row.id === active ? "true" : void 0,
                 onClick: () => onSelect(row.id),
                 children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { "aria-hidden": "true", style: { display: "inline-flex", alignItems: "center" }, children: renderSlot(
+                  /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { "aria-hidden": "true", style: { display: "inline-flex", alignItems: "center" }, children: renderSlot(
                     "settings.section.icon",
                     { size: 16, active: row.id === active },
                     { only: row.id, fallback: fallbackNavIcon(row.id) }
                   ) }),
-                  /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { children: row.label })
+                  /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { children: row.label })
                 ]
               },
               row.id
             )) }) }),
-            /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "dsh-st-header", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "dsh-st-sec-heading", children: activeRow ? activeRow.label : t("title") }),
-              /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(IconButton, { icon: "x", label: t("close"), size: "sm", onClick: onClose })
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "dsh-st-header", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: "dsh-st-sec-heading", children: activeRow ? activeRow.label : t("title") }),
+              /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(IconButton, { icon: "x", label: t("close"), size: "sm", onClick: onClose })
             ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: "dsh-st-options", children: active !== void 0 ? renderSlot("settings.section", { close: onClose }, { only: active }) : null })
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { className: "dsh-st-options", children: active !== void 0 ? renderSlot("settings.section", { close: onClose }, { only: active }) : null })
           ]
         }
       )
@@ -4050,10 +4054,10 @@ function SettingsRoot(props) {
   const activeId = useStore((s) => s.activeId);
   const rows = useSections((v) => v);
   const connectionState = useConnectionState((v) => v);
-  const [recoverDegraded, setRecoverDegraded] = (0, import_react13.useState)(
+  const [recoverDegraded, setRecoverDegraded] = (0, import_react14.useState)(
     () => Boolean(typeof window !== "undefined" && window.__DSH_RECOVER_DEGRADED)
   );
-  (0, import_react13.useEffect)(() => {
+  (0, import_react14.useEffect)(() => {
     if (typeof window === "undefined") return void 0;
     const onOpenSettings = (e) => {
       const sec = e && e.detail && typeof e.detail.section === "string" ? e.detail.section : "";
@@ -4092,7 +4096,7 @@ function SettingsRoot(props) {
   const statusLabel = isDisconnected ? t("connection.error") : t("connection.connecting");
   const actionTip = isDisconnected ? t("connection.reconnect") : t("connection.restart");
   const actionShortLabel = isDisconnected ? t("connection.reconnectShort") : t("connection.retryShort");
-  const railConnBtn = connectionIndicator ? /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(
+  const railConnBtn = connectionIndicator ? /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(
     "button",
     {
       type: "button",
@@ -4103,14 +4107,14 @@ function SettingsRoot(props) {
       title: P3 && P3.Tooltip ? void 0 : actionTip,
       onClick: handleReconnect,
       children: [
-        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Icon, { name: "refresh", size: 14 }),
-        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "dsh-conn-rail-btn__dot", "aria-hidden": "true" })
+        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Icon, { name: "refresh", size: 14 }),
+        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: "dsh-conn-rail-btn__dot", "aria-hidden": "true" })
       ]
     }
   ) : null;
-  return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(import_jsx_runtime10.Fragment, { children: [
-    /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: `dsh-st-footer-stack${wide ? "" : " rail"}`, children: [
-      connectionIndicator ? wide ? /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(
+  return /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(import_jsx_runtime11.Fragment, { children: [
+    /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: `dsh-st-footer-stack${wide ? "" : " rail"}`, children: [
+      connectionIndicator ? wide ? /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(
         "div",
         {
           className: `dsh-conn-bar${isDisconnected ? " is-disconnected" : ""}`,
@@ -4119,9 +4123,9 @@ function SettingsRoot(props) {
           role: "status",
           "aria-live": "polite",
           children: [
-            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "dsh-conn-bar__dot", "aria-hidden": "true" }),
-            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "dsh-conn-bar__text", title: statusLabel, children: statusLabel }),
-            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: "dsh-conn-bar__dot", "aria-hidden": "true" }),
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: "dsh-conn-bar__text", title: statusLabel, children: statusLabel }),
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
               "button",
               {
                 type: "button",
@@ -4134,8 +4138,8 @@ function SettingsRoot(props) {
             )
           ]
         }
-      ) : P3 && P3.Tooltip ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(P3.Tooltip, { label: actionTip, side: "right", children: railConnBtn }) : railConnBtn : null,
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: `dsh-st-trigger-row${wide ? "" : " rail"}`, children: renderSlot("settings.launcher", {
+      ) : P3 && P3.Tooltip ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(P3.Tooltip, { label: actionTip, side: "right", children: railConnBtn }) : railConnBtn : null,
+      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { className: `dsh-st-trigger-row${wide ? "" : " rail"}`, children: renderSlot("settings.launcher", {
         wide,
         settingsOpen: open,
         openSettings: (sectionId) => {
@@ -4146,7 +4150,7 @@ function SettingsRoot(props) {
         }
       }) })
     ] }),
-    open ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+    open ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
       SettingsPanel,
       {
         rows,
@@ -4161,9 +4165,9 @@ function SettingsRoot(props) {
 }
 
 // deploy/instance/plugins/dsh-web-nav/src/ToolboxFlyout.jsx
-var import_react14 = __toESM(require("react"), 1);
+var import_react15 = __toESM(require("react"), 1);
 var Slots2 = __toESM(require("@deepseek-ai/dsh-client-ui-slots"), 1);
-var import_jsx_runtime11 = require("react/jsx-runtime");
+var import_jsx_runtime12 = require("react/jsx-runtime");
 var INTERNAL_NON_APP_PANELS = [
   "dsh-web-nav",
   "dsh-web-browser-sidebar",
@@ -4263,23 +4267,23 @@ function firstDisplayGlyph(title) {
   return Array.from(clean)[0] || "应";
 }
 function ToolboxFlyout({ slots, layout, locale }) {
-  const [open, setOpen] = (0, import_react14.useState)(false);
-  const [pos, setPos] = (0, import_react14.useState)({ left: 288, top: 180, maxHeight: 440 });
-  const [pinnedIds, setPinnedIds] = (0, import_react14.useState)(() => readPinnedSidebarApps());
-  const [activePanelId, setActivePanelId] = (0, import_react14.useState)(() => readActivePanelId(layout));
-  const [slotTick, setSlotTick] = (0, import_react14.useState)(0);
-  const [runtimeData, setRuntimeData] = (0, import_react14.useState)(() => peekRuntimeState());
-  const anchorBtnRef = (0, import_react14.useRef)(null);
-  const popRef = (0, import_react14.useRef)(null);
-  const openRef = (0, import_react14.useRef)(false);
+  const [open, setOpen] = (0, import_react15.useState)(false);
+  const [pos, setPos] = (0, import_react15.useState)({ left: 288, top: 180, maxHeight: 440 });
+  const [pinnedIds, setPinnedIds] = (0, import_react15.useState)(() => readPinnedSidebarApps());
+  const [activePanelId, setActivePanelId] = (0, import_react15.useState)(() => readActivePanelId(layout));
+  const [slotTick, setSlotTick] = (0, import_react15.useState)(0);
+  const [runtimeData, setRuntimeData] = (0, import_react15.useState)(() => peekRuntimeState());
+  const anchorBtnRef = (0, import_react15.useRef)(null);
+  const popRef = (0, import_react15.useRef)(null);
+  const openRef = (0, import_react15.useRef)(false);
   openRef.current = open;
-  const refreshRuntime = (0, import_react14.useCallback)(() => {
+  const refreshRuntime = (0, import_react15.useCallback)(() => {
     void fetchRuntimeState(setRuntimeData).then((d) => {
       if (d) setRuntimeData(d);
     }).catch(() => {
     });
   }, []);
-  (0, import_react14.useEffect)(() => {
+  (0, import_react15.useEffect)(() => {
     setActivePanelId(readActivePanelId(layout));
     if (layout && layout.panelInfo && typeof layout.panelInfo.subscribe === "function") {
       return layout.panelInfo.subscribe(() => {
@@ -4288,7 +4292,7 @@ function ToolboxFlyout({ slots, layout, locale }) {
     }
     return void 0;
   }, [layout]);
-  (0, import_react14.useEffect)(() => {
+  (0, import_react15.useEffect)(() => {
     const bumpSlots = () => setSlotTick((n) => n + 1);
     const offSlots = slots && typeof slots.subscribe === "function" ? slots.subscribe("sidebar.panellist", bumpSlots) : () => {
     };
@@ -4311,7 +4315,7 @@ function ToolboxFlyout({ slots, layout, locale }) {
       window.removeEventListener("storage", onStorage);
     };
   }, [slots, locale]);
-  const shelfItems = (0, import_react14.useMemo)(() => {
+  const shelfItems = (0, import_react15.useMemo)(() => {
     void slotTick;
     const entries = readSidebarPanelEntries(slots);
     const runtimeLookup = buildRuntimeAppLookup(runtimeData?.apps);
@@ -4359,15 +4363,15 @@ function ToolboxFlyout({ slots, layout, locale }) {
     workbenches.sort((a, b) => a.rank - b.rank || a.title.localeCompare(b.title, "zh-CN"));
     return [...workbenches, ...apps];
   }, [slots, runtimeData, slotTick]);
-  const shelfCountRef = (0, import_react14.useRef)(shelfItems.length);
+  const shelfCountRef = (0, import_react15.useRef)(shelfItems.length);
   shelfCountRef.current = shelfItems.length;
-  const activeShelfUnpinned = (0, import_react14.useMemo)(() => {
+  const activeShelfUnpinned = (0, import_react15.useMemo)(() => {
     if (!activePanelId) return false;
     const matched = shelfItems.find((item) => item.panelId === activePanelId);
     if (!matched) return false;
     return !isSidebarAppPinned(matched.panelId, pinnedIds);
   }, [activePanelId, shelfItems, pinnedIds]);
-  const computePosition = (0, import_react14.useCallback)((anchorBtn) => {
+  const computePosition = (0, import_react15.useCallback)((anchorBtn) => {
     const liveAnchor = anchorBtn && anchorBtn.isConnected ? anchorBtn : anchorBtnRef.current && anchorBtnRef.current.isConnected ? anchorBtnRef.current : resolveToolboxRowAndButton().button;
     if (!liveAnchor || typeof window === "undefined") return;
     anchorBtnRef.current = liveAnchor;
@@ -4384,7 +4388,7 @@ function ToolboxFlyout({ slots, layout, locale }) {
     const maxHeight = Math.min(460, Math.max(180, window.innerHeight - top - 16));
     setPos({ left, top, maxHeight });
   }, []);
-  (0, import_react14.useEffect)(() => {
+  (0, import_react15.useEffect)(() => {
     if (typeof document === "undefined") return void 0;
     const triggerFromBtn = (btn) => {
       const nextOpen = !openRef.current;
@@ -4416,7 +4420,7 @@ function ToolboxFlyout({ slots, layout, locale }) {
       document.removeEventListener("keydown", onDocKeyDown, true);
     };
   }, [computePosition]);
-  (0, import_react14.useEffect)(() => {
+  (0, import_react15.useEffect)(() => {
     const syncRowAttrs = () => {
       const { row, button } = resolveToolboxRowAndButton();
       if (row) {
@@ -4436,7 +4440,7 @@ function ToolboxFlyout({ slots, layout, locale }) {
       window.removeEventListener("dsh:sidebar-shelf-updated", syncRowAttrs);
     };
   }, [open, activeShelfUnpinned, slotTick]);
-  (0, import_react14.useEffect)(() => {
+  (0, import_react15.useEffect)(() => {
     if (!open) return void 0;
     computePosition(anchorBtnRef.current);
     refreshRuntime();
@@ -4502,7 +4506,7 @@ function ToolboxFlyout({ slots, layout, locale }) {
       }
     };
   }, [open, computePosition, refreshRuntime]);
-  const handleOpenItem = (0, import_react14.useCallback)(
+  const handleOpenItem = (0, import_react15.useCallback)(
     (ev, panelId) => {
       ev.preventDefault();
       ev.stopPropagation();
@@ -4511,13 +4515,13 @@ function ToolboxFlyout({ slots, layout, locale }) {
     },
     [layout]
   );
-  const handleTogglePin = (0, import_react14.useCallback)((ev, panelId) => {
+  const handleTogglePin = (0, import_react15.useCallback)((ev, panelId) => {
     ev.preventDefault();
     ev.stopPropagation();
     const { pinned } = togglePinnedSidebarApp(panelId);
     setPinnedIds(pinned);
   }, []);
-  const handleOpenMoreToolbox = (0, import_react14.useCallback)(
+  const handleOpenMoreToolbox = (0, import_react15.useCallback)(
     (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
@@ -4527,7 +4531,7 @@ function ToolboxFlyout({ slots, layout, locale }) {
     [layout]
   );
   if (!open) return null;
-  return /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(QinghengRoot, { overlay: true, children: /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(
+  return /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(QinghengRoot, { overlay: true, children: /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(
     "div",
     {
       ref: popRef,
@@ -4538,16 +4542,16 @@ function ToolboxFlyout({ slots, layout, locale }) {
       style: { left: pos.left, top: pos.top, maxHeight: pos.maxHeight },
       onClick: (ev) => ev.stopPropagation(),
       children: [
-        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { className: "q-tb-flyout__list", children: shelfItems.length > 0 ? shelfItems.map((item) => {
+        /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { className: "q-tb-flyout__list", children: shelfItems.length > 0 ? shelfItems.map((item) => {
           const isActive = activePanelId === item.panelId;
           const pinned = isSidebarAppPinned(item.panelId, pinnedIds);
-          return /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(
+          return /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(
             "div",
             {
               className: `q-tb-flyout__row${isActive ? " is-active" : ""}${pinned ? " is-pinned" : ""}`,
               "data-testid": `sidebar-app-item-${item.panelId}`,
               children: [
-                /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(
+                /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(
                   "button",
                   {
                     type: "button",
@@ -4555,7 +4559,7 @@ function ToolboxFlyout({ slots, layout, locale }) {
                     title: item.subtitle,
                     onClick: (ev) => handleOpenItem(ev, item.panelId),
                     children: [
-                      item.isWorkbench ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: "q-tb-flyout__icon", children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Icon, { name: item.icon, size: 14 }) }) : /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+                      item.isWorkbench ? /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { className: "q-tb-flyout__icon", children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Icon, { name: item.icon, size: 14 }) }) : /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
                         "span",
                         {
                           className: "q-tb-flyout__badge",
@@ -4563,12 +4567,12 @@ function ToolboxFlyout({ slots, layout, locale }) {
                           children: item.glyph
                         }
                       ),
-                      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: "q-tb-flyout__name", children: item.title }),
-                      isActive ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: "q-tb-flyout__dot", "aria-label": "当前打开" }) : null
+                      /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { className: "q-tb-flyout__name", children: item.title }),
+                      isActive ? /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { className: "q-tb-flyout__dot", "aria-label": "当前打开" }) : null
                     ]
                   }
                 ),
-                /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+                /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
                   "button",
                   {
                     type: "button",
@@ -4578,15 +4582,15 @@ function ToolboxFlyout({ slots, layout, locale }) {
                     "aria-pressed": pinned,
                     title: pinned ? "取消钉选至左侧栏" : "钉选至左侧栏",
                     onClick: (ev) => handleTogglePin(ev, item.panelId),
-                    children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Icon, { name: "star", size: 13.5, filled: pinned })
+                    children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Icon, { name: "star", size: 13.5, filled: pinned })
                   }
                 )
               ]
             },
             item.panelId
           );
-        }) : /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { className: "q-tb-flyout__empty", children: "暂无可启动的扩展应用" }) }),
-        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { className: "q-tb-flyout__foot", children: /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(
+        }) : /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { className: "q-tb-flyout__empty", children: "暂无可启动的扩展应用" }) }),
+        /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { className: "q-tb-flyout__foot", children: /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(
           "button",
           {
             type: "button",
@@ -4594,11 +4598,11 @@ function ToolboxFlyout({ slots, layout, locale }) {
             "data-testid": "sidebar-toolbox-more-btn",
             onClick: handleOpenMoreToolbox,
             children: [
-              /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("span", { className: "q-tb-flyout__more-left", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Icon, { name: "toolbox", size: 14 }),
-                /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { children: "更多…" })
+              /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("span", { className: "q-tb-flyout__more-left", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Icon, { name: "toolbox", size: 14 }),
+                /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { children: "更多…" })
               ] }),
-              /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Icon, { name: "arrowUpRight", size: 13 })
+              /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Icon, { name: "arrowUpRight", size: 13 })
             ]
           }
         ) })
@@ -4608,8 +4612,8 @@ function ToolboxFlyout({ slots, layout, locale }) {
 }
 
 // deploy/instance/plugins/dsh-web-nav/src/WorkbenchTopBanners.jsx
-var import_react15 = __toESM(require("react"), 1);
-var import_jsx_runtime12 = require("react/jsx-runtime");
+var import_react16 = __toESM(require("react"), 1);
+var import_jsx_runtime13 = require("react/jsx-runtime");
 var NOTICE_STORAGE_KEY = "dsh.notice.dismissed";
 function parseInspectSessionFromHash() {
   if (typeof window === "undefined") return "";
@@ -4705,9 +4709,9 @@ async function openSessionAndActivateTrajectory(targetSid, { layout, uiWorkspace
 }
 function WorkbenchTopBanners({ layout, uiWorkspace, uiSession, sessions }) {
   const { me, publicConfig, inspectCtx } = useIdentity();
-  const wrapRef = (0, import_react15.useRef)(null);
-  const locatedSidRef = (0, import_react15.useRef)("");
-  const [hashInspectSid, setHashInspectSid] = (0, import_react15.useState)(() => parseInspectSessionFromHash());
+  const wrapRef = (0, import_react16.useRef)(null);
+  const locatedSidRef = (0, import_react16.useRef)("");
+  const [hashInspectSid, setHashInspectSid] = (0, import_react16.useState)(() => parseInspectSessionFromHash());
   const curUrlUser = expectedUrlUser();
   const inspectActive = Boolean(
     inspectCtx?.active && (!curUrlUser || !inspectCtx?.targetOwner || inspectCtx.targetOwner === curUrlUser)
@@ -4715,11 +4719,11 @@ function WorkbenchTopBanners({ layout, uiWorkspace, uiSession, sessions }) {
   const announcement = me && me.announcement || publicConfig && publicConfig.announcement || null;
   const noticeText = String(announcement && (announcement.text || announcement.message) || "").trim();
   const noticeVersion = String(announcement && (announcement.version || announcement.id) || "1");
-  const [dismissedVer, setDismissedVer] = (0, import_react15.useState)(() => readDismissedVersion(inspectActive));
-  (0, import_react15.useEffect)(() => {
+  const [dismissedVer, setDismissedVer] = (0, import_react16.useState)(() => readDismissedVersion(inspectActive));
+  (0, import_react16.useEffect)(() => {
     setDismissedVer(readDismissedVersion(inspectActive));
   }, [inspectActive, noticeVersion]);
-  (0, import_react15.useEffect)(() => {
+  (0, import_react16.useEffect)(() => {
     void loadInspectStatus(true);
     const onHash = () => {
       const sid = parseInspectSessionFromHash();
@@ -4731,14 +4735,14 @@ function WorkbenchTopBanners({ layout, uiWorkspace, uiSession, sessions }) {
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
-  (0, import_react15.useEffect)(() => {
+  (0, import_react16.useEffect)(() => {
     if (!inspectActive || !hashInspectSid) return;
     try {
       sessionStorage.setItem("dsh.inspect.target_session", hashInspectSid);
     } catch {
     }
   }, [inspectActive, hashInspectSid]);
-  (0, import_react15.useEffect)(() => {
+  (0, import_react16.useEffect)(() => {
     if (typeof document === "undefined") return void 0;
     if (!inspectActive) {
       document.documentElement.removeAttribute("data-dsh-inspect-mode");
@@ -4766,7 +4770,7 @@ function WorkbenchTopBanners({ layout, uiWorkspace, uiSession, sessions }) {
       document.removeEventListener("click", blockComposerWrite, true);
     };
   }, [inspectActive]);
-  (0, import_react15.useEffect)(() => {
+  (0, import_react16.useEffect)(() => {
     const targetSid = hashInspectSid || (() => {
       try {
         return inspectActive ? sessionStorage.getItem("dsh.inspect.target_session") || "" : "";
@@ -4782,7 +4786,7 @@ function WorkbenchTopBanners({ layout, uiWorkspace, uiSession, sessions }) {
     announcement && announcement.enabled !== false && noticeText && dismissedVer !== noticeVersion
   );
   const hasAnyBanner = inspectActive || showAnnouncement;
-  (0, import_react15.useEffect)(() => {
+  (0, import_react16.useEffect)(() => {
     if (typeof document === "undefined") return void 0;
     const html = document.documentElement;
     if (!hasAnyBanner) {
@@ -4811,30 +4815,30 @@ function WorkbenchTopBanners({ layout, uiWorkspace, uiSession, sessions }) {
       html.style.setProperty("--q-top-banner-h", "0px");
     };
   }, [hasAnyBanner, inspectActive, showAnnouncement]);
-  const handleDismissAnnouncement = (0, import_react15.useCallback)(() => {
+  const handleDismissAnnouncement = (0, import_react16.useCallback)(() => {
     writeDismissedVersion(noticeVersion, inspectActive);
     setDismissedVer(noticeVersion);
   }, [noticeVersion, inspectActive]);
   if (!hasAnyBanner) return null;
   const ownerLabel = inspectCtx?.targetOwner || expectedUrlUser() || "";
   const noticeTone = String(announcement?.level || "info").toLowerCase();
-  return /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(QinghengRoot, { overlay: true, children: /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { ref: wrapRef, className: "q-wb-top-banners", "data-testid": "workbench-top-banners", children: [
-    inspectActive ? /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(
+  return /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(QinghengRoot, { overlay: true, children: /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { ref: wrapRef, className: "q-wb-top-banners", "data-testid": "workbench-top-banners", children: [
+    inspectActive ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
       "div",
       {
         className: "q-wb-banner q-wb-banner--inspect",
         role: "status",
         "data-testid": "admin-inspect-readonly-banner",
         children: [
-          /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("span", { className: "q-wb-banner__main", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Icon, { name: "shield", size: 15 }),
-            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { children: "管理员只读巡检模式 · 正在巡检成员实例（已锁定发言、终端与文件修改）" }),
-            ownerLabel ? /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("span", { className: "q-wb-banner__pill", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { className: "q-wb-banner__main", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Icon, { name: "shield", size: 15 }),
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { children: "管理员只读巡检模式 · 正在巡检成员实例（已锁定发言、终端与文件修改）" }),
+            ownerLabel ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { className: "q-wb-banner__pill", children: [
               "被巡检实例：",
               ownerLabel
             ] }) : null
           ] }),
-          hashInspectSid ? /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+          hashInspectSid ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
             "button",
             {
               type: "button",
@@ -4854,7 +4858,7 @@ function WorkbenchTopBanners({ layout, uiWorkspace, uiSession, sessions }) {
         ]
       }
     ) : null,
-    showAnnouncement ? /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(
+    showAnnouncement ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
       "div",
       {
         className: "q-wb-banner q-wb-banner--notice",
@@ -4863,12 +4867,12 @@ function WorkbenchTopBanners({ layout, uiWorkspace, uiSession, sessions }) {
         "aria-label": "系统通知",
         "data-testid": "workbench-announcement-banner",
         children: [
-          /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("span", { className: "q-wb-banner__main", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Icon, { name: "megaphone", size: 15 }),
-            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { className: "q-wb-banner__text", children: noticeText })
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { className: "q-wb-banner__main", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Icon, { name: "megaphone", size: 15 }),
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "q-wb-banner__text", children: noticeText })
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("span", { className: "q-wb-banner__actions", children: [
-            announcement.link_url ? /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { className: "q-wb-banner__actions", children: [
+            announcement.link_url ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
               "a",
               {
                 className: "q-wb-banner__link",
@@ -4880,7 +4884,7 @@ function WorkbenchTopBanners({ layout, uiWorkspace, uiSession, sessions }) {
                 children: announcement.link_label || "查看详情"
               }
             ) : null,
-            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
               "button",
               {
                 type: "button",
@@ -4888,7 +4892,7 @@ function WorkbenchTopBanners({ layout, uiWorkspace, uiSession, sessions }) {
                 "aria-label": "关闭公告",
                 "data-testid": "announcement-dismiss-btn",
                 onClick: handleDismissAnnouncement,
-                children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Icon, { name: "x", size: 14 })
+                children: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Icon, { name: "x", size: 14 })
               }
             )
           ] })
@@ -6938,6 +6942,74 @@ button[aria-disabled="true"],
   text-overflow: ellipsis;
   pointer-events: none;
 }
+
+/* 默认单行动态折叠思考抬头：不论流式思考中或已完成态，未展开时始终显示单行当前思考步骤摘要，点击展开后完整展示并保持手动展开态 */
+[data-variant="think"] {
+  max-width: 100%;
+}
+[data-variant="think"]:not([data-expanded])[data-dsh-think-has-summary="1"] [class*="_separator"] {
+  display: inline-block !important;
+  opacity: 0.45;
+  flex-shrink: 0;
+}
+[data-variant="think"]:not([data-expanded])[data-dsh-think-has-summary="1"] [class*="_summary"] {
+  display: inline-flex !important;
+  align-items: center !important;
+  min-width: 0 !important;
+  max-width: min(560px, 65vw) !important;
+  color: var(--q-text-3) !important;
+}
+[data-variant="think"][data-state="running"]:not([data-expanded])[data-dsh-think-has-summary="1"] [class*="_summary"] {
+  color: var(--q-text-2) !important;
+}
+[data-variant="think"]:not([data-expanded])[data-dsh-think-has-summary="1"] [class*="_summaryText"] {
+  display: inline-block !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  white-space: nowrap !important;
+  max-width: 100% !important;
+}
+[data-variant="think"]:not([data-expanded])[data-dsh-think-has-summary="1"] [class*="_summaryText"][data-dsh-clean-headline],
+[data-variant="think"]:not([data-expanded])[data-dsh-think-has-summary="1"] [class*="_summary"][data-dsh-clean-headline] {
+  font-size: 0 !important;
+  line-height: 0 !important;
+  max-width: 100% !important;
+  overflow: hidden !important;
+}
+[data-variant="think"]:not([data-expanded])[data-dsh-think-has-summary="1"] [class*="_summaryText"][data-dsh-clean-headline]::before,
+[data-variant="think"]:not([data-expanded])[data-dsh-think-has-summary="1"] [class*="_summary"][data-dsh-clean-headline]::before {
+  content: attr(data-dsh-clean-headline);
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+  font-size: 12.5px;
+  line-height: 20px;
+}
+
+/* 约束对话流超长本轮运行失败报错（如上游 MALFORMED_RESPONSE），防止撑破气泡或遮挡底部统计栏 */
+[class*="_turnErrorRow"] {
+  max-width: 100% !important;
+  overflow: hidden !important;
+  box-sizing: border-box !important;
+  align-items: flex-start !important;
+}
+[class*="_turnErrorCopy"] {
+  min-width: 0 !important;
+  flex: 1 1 auto !important;
+  overflow: hidden !important;
+}
+[class*="_turnErrorMessage"] {
+  display: block !important;
+  max-height: 120px !important;
+  overflow-y: auto !important;
+  overflow-wrap: anywhere !important;
+  word-break: break-word !important;
+  white-space: pre-wrap !important;
+  padding-right: 4px;
+}
 `;
 var INTERNAL_QUEUE_MARKERS = ["[meow-memory-reflect]", "[meow-memory-dream]"];
 var DEFAULT_CLEAN_COMPOSER_PLACEHOLDER = "发消息或交代任务，/ 调用指令，@ 引用资料或对话";
@@ -7007,6 +7079,54 @@ function scrubInternalQueueDock() {
     }
   }
 }
+function cleanThinkingHeadline(raw) {
+  const cleaned = String(raw || "").replace(/[\r\n]+/g, " ").replace(/^\s*(?:#{1,6}\s+|[-*+•]\s+|>\s+|\d+[.)、]\s+)+/, "").replace(/\*\*(.+?)\*\*/g, "$1").replace(/__(.+?)__/g, "$1").replace(/`([^`]+)`/g, "$1").replace(/\s+/g, " ").trim();
+  if (!cleaned) return "";
+  return cleaned.length > 72 ? `${cleaned.slice(0, 71)}…` : cleaned;
+}
+function enhanceThinkingHeaders(root = null) {
+  if (typeof document === "undefined") return;
+  const scope = root && typeof root.querySelectorAll === "function" ? root : document;
+  const rows = [];
+  if (root && root.nodeType === 1 && typeof root.matches === "function") {
+    if (root.matches('[data-variant="think"]')) {
+      rows.push(root);
+    } else {
+      const ancestor = typeof root.closest === "function" ? root.closest('[data-variant="think"]') : null;
+      if (ancestor) rows.push(ancestor);
+    }
+  }
+  const found = scope.querySelectorAll ? scope.querySelectorAll('[data-variant="think"]') : [];
+  for (const el of found) rows.push(el);
+  if (rows.length === 0) return;
+  const seen = /* @__PURE__ */ new Set();
+  for (const row of rows) {
+    if (!row || seen.has(row)) continue;
+    seen.add(row);
+    const summaryTextEl = row.querySelector('[class*="_summaryText"]') || row.querySelector('[class*="_summary"]');
+    const raw = (summaryTextEl && summaryTextEl.textContent ? summaryTextEl.textContent : "").trim();
+    if (!raw) {
+      if (row.hasAttribute("data-dsh-think-has-summary")) {
+        row.removeAttribute("data-dsh-think-has-summary");
+      }
+      if (summaryTextEl && summaryTextEl.hasAttribute("data-dsh-clean-headline")) {
+        summaryTextEl.removeAttribute("data-dsh-clean-headline");
+      }
+      continue;
+    }
+    if (row.getAttribute("data-dsh-think-has-summary") !== "1") {
+      row.setAttribute("data-dsh-think-has-summary", "1");
+    }
+    const headline = cleanThinkingHeadline(raw);
+    if (headline && headline !== raw) {
+      if (summaryTextEl.getAttribute("data-dsh-clean-headline") !== headline) {
+        summaryTextEl.setAttribute("data-dsh-clean-headline", headline);
+      }
+    } else if (summaryTextEl.hasAttribute("data-dsh-clean-headline")) {
+      summaryTextEl.removeAttribute("data-dsh-clean-headline");
+    }
+  }
+}
 function installWorkspaceSubtitleScrubber() {
   if (typeof document === "undefined" || window.__dshWsSubScrubberInstalled) return;
   window.__dshWsSubScrubberInstalled = true;
@@ -7014,6 +7134,7 @@ function installWorkspaceSubtitleScrubber() {
   const scrub = () => {
     rafId = 0;
     scrubInternalQueueDock();
+    enhanceThinkingHeaders(document);
     const scopes = document.querySelectorAll(
       'aside, nav, [role="dialog"]:not(.q-drawer):not(.q-modal), [role="listbox"]:not(.q-pop)'
     );
@@ -7074,7 +7195,7 @@ function installViewportScrollClamp() {
   };
   window.addEventListener("scroll", clamp, { passive: true, capture: true });
 }
-var HOST_CLEANUP_VER = "19";
+var HOST_CLEANUP_VER = "20";
 function ensureHostCleanupStyles() {
   if (typeof document === "undefined") return;
   installWorkspaceSubtitleScrubber();
@@ -7093,7 +7214,7 @@ function ensureHostCleanupStyles() {
 }
 
 // deploy/instance/plugins/dsh-web-nav/src/client.jsx
-var import_jsx_runtime13 = require("react/jsx-runtime");
+var import_jsx_runtime14 = require("react/jsx-runtime");
 var FOREIGN_HERO_TAGLINE = /into the unknown/i;
 function shouldAdoptChineseDefault(snapshot) {
   if (!snapshot || typeof snapshot !== "object") return false;
@@ -7264,6 +7385,10 @@ function stripForeignHeroTagline() {
     const labelKeys = labelMap ? Object.keys(labelMap) : [];
     for (const node of nodes) {
       scrubNodeSubtree(node, labelMap, labelKeys);
+      const thinkRoot = node && node.nodeType === 3 ? node.parentElement : node;
+      if (thinkRoot && thinkRoot.nodeType === 1) {
+        enhanceThinkingHeaders(thinkRoot);
+      }
     }
   };
   runPass([document.body || document]);
@@ -7814,8 +7939,8 @@ function apply(ctx) {
   function WorkbenchGlobalOverlays() {
     if (typeof document === "undefined" || !document.body) return null;
     return (0, import_react_dom3.createPortal)(
-      /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(import_jsx_runtime13.Fragment, { children: [
-        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+      /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(import_jsx_runtime14.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
           WorkbenchTopBanners,
           {
             layout: ctx.layout,
@@ -7824,10 +7949,10 @@ function apply(ctx) {
             sessions: ctx.sessions
           }
         ),
-        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(OnboardingTour, { layout: ctx.layout }),
-        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(ToolboxFlyout, { slots: ctx.slots, layout: ctx.layout, locale: ctx.locale }),
-        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(CommandPalette, { slots: ctx.slots, layout: ctx.layout, shortcuts: ctx.shortcuts }),
-        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(FeedbackModalHost, { sessions: ctx.sessions })
+        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(OnboardingTour, { layout: ctx.layout }),
+        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(ToolboxFlyout, { slots: ctx.slots, layout: ctx.layout, locale: ctx.locale }),
+        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(CommandPalette, { slots: ctx.slots, layout: ctx.layout, shortcuts: ctx.shortcuts }),
+        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(FeedbackModalHost, { sessions: ctx.sessions })
       ] }),
       document.body
     );

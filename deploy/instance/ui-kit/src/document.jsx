@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, EmptyState, StatusDot } from './components.jsx';
+import { Button, EmptyState, InlineNotice, StatusDot } from './components.jsx';
 import {
   extOfPath,
   mountOfficeBuffer,
@@ -15,6 +15,7 @@ const UNIVER_EXTS = new Set(['.docx', '.xlsx', '.csv', '.tsv', '.univer']);
 const PAGE_PREVIEW_EXTS = new Set(['.ofd', '.pdf', '.pptx', '.doc', '.xls', '.ppt']);
 const LEGACY_OFFICE_EXTS = new Set(['.doc', '.xls', '.ppt']);
 const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp']);
+const HTML_EXTS = new Set(['.html', '.htm']);
 const TEXT_EXTS = new Set([
   '.md',
   '.markdown',
@@ -162,6 +163,8 @@ export function DocumentSurface({
 
   const [textContent, setTextContent] = useState(null);
   const [textErr, setTextErr] = useState('');
+  const [htmlViewMode, setHtmlViewMode] = useState('preview');
+  const [htmlTruncated, setHtmlTruncated] = useState(false);
   const [blobImgUrl, setBlobImgUrl] = useState('');
 
   useEffect(() => {
@@ -419,10 +422,14 @@ export function DocumentSurface({
   }, [bytes, ext]);
 
   useEffect(() => {
-    if (!TEXT_EXTS.has(ext) || (!bytes && !cleanPath)) return undefined;
+    const isHtml = HTML_EXTS.has(ext);
+    if ((!TEXT_EXTS.has(ext) && !isHtml) || (!bytes && !cleanPath)) return undefined;
     let cancelled = false;
     setTextContent(null);
     setTextErr('');
+    setHtmlTruncated(false);
+    if (isHtml) setHtmlViewMode('preview');
+    const maxBytes = isHtml ? 2 * 1024 * 1024 : 512 * 1024;
     const run = async () => {
       try {
         let buf;
@@ -434,13 +441,19 @@ export function DocumentSurface({
             instanceApiUrl(`api/dsh-web-library/download?path=${encodeURIComponent(cleanPath)}`),
             { credentials: 'same-origin' },
           );
-          if (!resp.ok) throw new Error('读取文本文件内容失败');
+          if (!resp.ok) throw new Error(isHtml ? '读取 HTML 网页文件失败' : '读取文本文件内容失败');
           buf = await resp.arrayBuffer();
         }
-        const slice = buf.byteLength > 512 * 1024 ? buf.slice(0, 512 * 1024) : buf;
+        const slice = buf.byteLength > maxBytes ? buf.slice(0, maxBytes) : buf;
         const decoded = new TextDecoder('utf-8', { fatal: false }).decode(slice);
-        const suffix = buf.byteLength > 512 * 1024 ? '\n\n…（文件较大，仅展示前 512 KB 内容）' : '';
-        if (!cancelled) setTextContent(decoded + suffix);
+        const suffix =
+          buf.byteLength > maxBytes && !isHtml
+            ? `\n\n…（文件较大，仅展示前 ${Math.round(maxBytes / 1024)} KB 内容）`
+            : '';
+        if (!cancelled) {
+          setHtmlTruncated(isHtml && buf.byteLength > maxBytes);
+          setTextContent(decoded + suffix);
+        }
       } catch (err) {
         if (!cancelled) setTextErr((err && err.message) || '读取文本失败');
       }
@@ -452,7 +465,7 @@ export function DocumentSurface({
   }, [bytes, cleanPath, ext]);
 
   if (cleanCollabId) {
-    const collabSrc = `${cleanCollabBase}/collab/view/${encodeURIComponent(cleanCollabId)}?readOnly=${effectiveReadOnly ? '1' : '0'}`;
+    const collabSrc = `${cleanCollabBase}/collab/view/${encodeURIComponent(cleanCollabId)}?readOnly=${effectiveReadOnly ? '1' : '0'}&embedded=1`;
     const isReadOnlyCollab = effectiveReadOnly || collabMeta.locked;
     const collabTone = collabErr ? 'danger' : isReadOnlyCollab ? 'idle' : 'active';
     const onlineCount = collabMeta.users.length;
@@ -824,6 +837,64 @@ export function DocumentSurface({
       <div className={`q-doc-surface ${className}`.trim()} data-testid={testId}>
         <div className="q-doc-stage q-doc-stage--image">
           <img className="q-doc-image" src={imgSrc} alt={displayTitle} />
+        </div>
+      </div>
+    );
+  }
+
+  if (HTML_EXTS.has(ext)) {
+    return (
+      <div className={`q-doc-surface ${className}`.trim()} data-testid={testId}>
+        <div className="q-doc-bar" data-testid="q-doc-status-bar">
+          <StatusDot
+            tone="active"
+            label={htmlViewMode === 'preview' ? '沙箱网页预览 · 隔离运行脚本' : 'HTML 源码只读视图'}
+          />
+          <div className="q-doc-bar__actions">
+            <Button
+              size="sm"
+              variant={htmlViewMode === 'preview' ? 'primary' : 'ghost'}
+              onClick={() => setHtmlViewMode('preview')}
+              data-testid="q-doc-html-preview-btn"
+            >
+              网页预览
+            </Button>
+            <Button
+              size="sm"
+              variant={htmlViewMode === 'source' ? 'primary' : 'ghost'}
+              onClick={() => setHtmlViewMode('source')}
+              data-testid="q-doc-html-source-btn"
+            >
+              查看源码
+            </Button>
+          </div>
+        </div>
+        {htmlTruncated ? (
+          <InlineNotice
+            tone="warning"
+            title="网页体积超过 2 MB，已截断显示前 2 MB 内容，完整查看请点击下载后本地打开。"
+          />
+        ) : null}
+        <div className={`q-doc-stage ${htmlViewMode === 'source' ? 'q-doc-stage--scroll' : ''}`.trim()}>
+          {textErr ? (
+            <EmptyState icon="alert" title="读取 HTML 文件失败" desc={textErr} />
+          ) : textContent === null ? (
+            <div className="q-doc-skel">正在加载网页《{displayTitle}》…</div>
+          ) : htmlViewMode === 'source' ? (
+            <pre className="q-doc-text" data-testid="q-doc-html-source-pre">
+              {textContent}
+            </pre>
+          ) : (
+            <iframe
+              className="q-doc-frame q-doc-frame--ready"
+              sandbox="allow-scripts"
+              referrerPolicy="no-referrer"
+              srcDoc={textContent}
+              title={displayTitle}
+              data-testid="q-doc-html-sandbox-iframe"
+              style={{ background: 'var(--q-bg)', colorScheme: 'light' }}
+            />
+          )}
         </div>
       </div>
     );

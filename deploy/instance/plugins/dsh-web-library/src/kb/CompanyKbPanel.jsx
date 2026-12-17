@@ -1,21 +1,16 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Button,
-  Field,
-  Icon,
   InlineNotice,
-  Input,
-  Modal,
+  PersonalKbTokensModal,
   SearchInput,
   Tag,
   platformFetch,
-  useConfirm,
   useToast,
 } from '@dsh-web/ui';
 
 export function CompanyKbPanel({ onCiteSpace, onAskWithSnippet, onSpacesCountChange }) {
   const toast = useToast();
-  const confirm = useConfirm();
 
   const [spaces, setSpaces] = useState([]);
   const [kbMeta, setKbMeta] = useState({ kb_configured: false, kb_base_configured: false, kb_mock_enabled: false });
@@ -28,13 +23,6 @@ export function CompanyKbPanel({ onCiteSpace, onAskWithSnippet, onSpacesCountCha
   const searchSeqRef = useRef(0);
 
   const [tokenModalOpen, setTokenModalOpen] = useState(false);
-  const [tokens, setTokens] = useState([]);
-  const [tokensLoading, setTokensLoading] = useState(false);
-  const [newTokName, setNewTokName] = useState('');
-  const [newTokSecret, setNewTokSecret] = useState('');
-  const [addingTok, setAddingTok] = useState(false);
-  const [testingId, setTestingId] = useState('');
-  const [testBanner, setTestBanner] = useState(null);
 
   const loadSpaces = useCallback(
     async (forceRefresh = false) => {
@@ -60,18 +48,6 @@ export function CompanyKbPanel({ onCiteSpace, onAskWithSnippet, onSpacesCountCha
     },
     [onSpacesCountChange, toast],
   );
-
-  const loadPersonalTokens = useCallback(async () => {
-    setTokensLoading(true);
-    try {
-      const res = await platformFetch('/services/platform', '/api/library/kb/tokens');
-      setTokens(Array.isArray(res?.tokens) ? res.tokens : []);
-    } catch (err) {
-      toast?.(err?.message || '读取个人专属知识令牌失败', 'danger');
-    } finally {
-      setTokensLoading(false);
-    }
-  }, [toast]);
 
   useEffect(() => {
     void loadSpaces(false);
@@ -108,94 +84,7 @@ export function CompanyKbPanel({ onCiteSpace, onAskWithSnippet, onSpacesCountCha
   );
 
   const handleOpenTokenModal = () => {
-    setTestBanner(null);
     setTokenModalOpen(true);
-    void loadPersonalTokens();
-  };
-
-  const handleCreateToken = async (e) => {
-    if (e) e.preventDefault();
-    if (!newTokName.trim() || !newTokSecret.trim()) {
-      toast?.('请同时填写备注名称与知识底座 Bearer Token', 'warn');
-      return;
-    }
-    setAddingTok(true);
-    try {
-      await platformFetch('/services/platform', '/api/library/kb/tokens', {
-        method: 'POST',
-        body: { name: newTokName.trim(), token: newTokSecret.trim(), enabled: true },
-      });
-      setNewTokName('');
-      setNewTokSecret('');
-      toast?.('个人专属知识令牌已加密保存');
-      await Promise.all([loadPersonalTokens(), loadSpaces(true)]);
-    } catch (err) {
-      toast?.(err?.message || '绑定个人知识令牌失败', 'danger');
-    } finally {
-      setAddingTok(false);
-    }
-  };
-
-  const handleToggleToken = async (tok) => {
-    try {
-      await platformFetch('/services/platform', `/api/library/kb/tokens/${encodeURIComponent(tok.id)}`, {
-        method: 'PUT',
-        body: { enabled: !tok.enabled },
-      });
-      await Promise.all([loadPersonalTokens(), loadSpaces(true)]);
-    } catch (err) {
-      toast?.(err?.message || '切换令牌状态失败', 'danger');
-    }
-  };
-
-  const handleTestToken = async (payload, labelId) => {
-    setTestingId(labelId);
-    setTestBanner(null);
-    try {
-      const res = await platformFetch('/services/platform', '/api/library/kb/tokens/test', {
-        method: 'POST',
-        body: payload,
-      });
-      if (res?.ok) {
-        const names = (res.spaces || [])
-          .slice(0, 4)
-          .map((s) => s.name)
-          .filter(Boolean)
-          .join('、');
-        setTestBanner({
-          tone: 'brand',
-          text: `连通成功（${res.latency_ms} ms）：该令牌有权访问 ${res.space_count || 0} 个知识空间${names ? `（${names}）` : ''}。`,
-        });
-      } else {
-        setTestBanner({ tone: 'danger', text: `连通失败：${res?.error || '请检查令牌是否有效'}` });
-      }
-    } catch (err) {
-      setTestBanner({ tone: 'danger', text: `连通失败：${err?.message || '请求异常'}` });
-    } finally {
-      setTestingId('');
-    }
-  };
-
-  const handleDeleteToken = async (tok) => {
-    const ok = confirm
-      ? await confirm({
-          title: `移除个人令牌「${tok.name}」？`,
-          body: '移除后该专属令牌关联的部门/项目知识空间将不再出现在您的知识库列表中。',
-          confirmText: '确认移除',
-          cancelText: '取消',
-          tone: 'danger',
-        })
-      : window.confirm(`确认移除个人令牌「${tok.name}」？`);
-    if (!ok) return;
-    try {
-      await platformFetch('/services/platform', `/api/library/kb/tokens/${encodeURIComponent(tok.id)}`, {
-        method: 'DELETE',
-      });
-      toast?.(`已移除令牌「${tok.name}」`);
-      await Promise.all([loadPersonalTokens(), loadSpaces(true)]);
-    } catch (err) {
-      toast?.(err?.message || '移除令牌失败', 'danger');
-    }
   };
 
   return (
@@ -315,6 +204,7 @@ export function CompanyKbPanel({ onCiteSpace, onAskWithSnippet, onSpacesCountCha
           >
             {spaces.map((sp) => {
               const isPersonal = sp.source === 'personal';
+              const isAssigned = sp.source === 'assigned';
               const isSelected = selectedSpaceId === sp.space_id;
               return (
                 <div
@@ -353,8 +243,12 @@ export function CompanyKbPanel({ onCiteSpace, onAskWithSnippet, onSpacesCountCha
                       >
                         {sp.name}
                       </span>
-                      <Tag tone={isPersonal ? 'brand' : undefined}>
-                        {isPersonal ? `专属 · ${sp.token_label || '个人令牌'}` : '公共'}
+                      <Tag tone={isPersonal || isAssigned ? 'brand' : undefined}>
+                        {isPersonal
+                          ? `专属 · ${sp.token_label || '个人令牌'}`
+                          : isAssigned
+                            ? `场景共享 · ${sp.token_label || '平台托管'}`
+                            : '公共'}
                       </Tag>
                     </div>
                     <div
@@ -419,8 +313,12 @@ export function CompanyKbPanel({ onCiteSpace, onAskWithSnippet, onSpacesCountCha
             >
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flexWrap: 'wrap' }}>
-                  <Tag tone={h.scope === 'personal' ? 'brand' : undefined}>
-                    {h.scope === 'personal' ? `专属 · ${h.token_label || ''}` : h.public_space_name || '公共知识库'}
+                  <Tag tone={h.scope === 'personal' || h.scope === 'assigned' ? 'brand' : undefined}>
+                    {h.scope === 'personal'
+                      ? `专属 · ${h.token_label || ''}`
+                      : h.scope === 'assigned'
+                        ? `场景共享 · ${h.token_label || ''}`
+                        : h.public_space_name || '公共知识库'}
                   </Tag>
                   <span style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--q-text-1)' }}>{h.title}</span>
                   {h.page_label ? <span className="q-subtle">{h.page_label}</span> : null}
@@ -461,143 +359,11 @@ export function CompanyKbPanel({ onCiteSpace, onAskWithSnippet, onSpacesCountCha
         </div>
       ) : null}
 
-      <Modal
+      <PersonalKbTokensModal
         open={tokenModalOpen}
-        size="m"
-        title="管理个人专属知识底座 Token（支持绑定多个）"
         onClose={() => setTokenModalOpen(false)}
-        testId="personal-kb-tokens-modal"
-        footer={
-          <Button variant="secondary" onClick={() => setTokenModalOpen(false)}>
-            完成
-          </Button>
-        }
-      >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <InlineNotice tone="brand" title="个人令牌加密隔离说明">
-            当部分部门或专项知识库未对全员开放时，可在此绑定您本人申请的知识服务底座 Bearer Token（支持同时绑定多个）。令牌采用服务端主密钥加密存储，仅您本人会话可见与调用。
-          </InlineNotice>
-
-          <form
-            onSubmit={handleCreateToken}
-            style={{
-              display: 'grid',
-              gridTemplateColumns: '180px 1fr auto',
-              gap: 8,
-              alignItems: 'end',
-              padding: 12,
-              borderRadius: 'var(--q-r-md)',
-              border: '1px solid var(--q-line)',
-              background: 'var(--q-surface-2)',
-            }}
-          >
-            <Field label="备注名称" required>
-              <Input
-                value={newTokName}
-                onChange={(e) => setNewTokName(e.target.value)}
-                placeholder="如：运检部专库"
-                data-testid="personal-kb-token-name"
-              />
-            </Field>
-            <Field label="Bearer Token" required>
-              <Input
-                type="password"
-                value={newTokSecret}
-                onChange={(e) => setNewTokSecret(e.target.value)}
-                placeholder="粘贴知识底座分配的专属 Token"
-                autoComplete="new-password"
-                data-testid="personal-kb-token-secret"
-              />
-            </Field>
-            <div style={{ display: 'flex', gap: 6 }}>
-              <Button
-                type="button"
-                variant="secondary"
-                busy={testingId === '__new__'}
-                disabled={!newTokSecret.trim()}
-                onClick={() => void handleTestToken({ token: newTokSecret.trim() }, '__new__')}
-              >
-                测试
-              </Button>
-              <Button
-                type="submit"
-                variant="primary"
-                busy={addingTok}
-                data-testid="personal-kb-token-add-btn"
-              >
-                添加绑定
-              </Button>
-            </div>
-          </form>
-
-          {testBanner ? (
-            <InlineNotice tone={testBanner.tone === 'danger' ? 'danger' : 'brand'}>{testBanner.text}</InlineNotice>
-          ) : null}
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--q-text-2)' }}>
-              {`已绑定的个人专属令牌（${tokens.length}）`}
-            </div>
-            {tokensLoading ? (
-              <div className="q-subtle" style={{ padding: 12 }}>
-                正在读取个人知识令牌…
-              </div>
-            ) : tokens.length === 0 ? (
-              <div
-                className="q-subtle"
-                style={{
-                  padding: '18px 12px',
-                  textAlign: 'center',
-                  border: '1px solid var(--q-line)',
-                  borderRadius: 'var(--q-r-md)',
-                }}
-              >
-                暂未绑定个人专属知识令牌
-              </div>
-            ) : (
-              tokens.map((tok) => (
-                <div
-                  key={tok.id}
-                  data-testid={`personal-kb-token-row-${tok.id}`}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 10,
-                    padding: '10px 12px',
-                    borderRadius: 'var(--q-r-md)',
-                    border: '1px solid var(--q-line)',
-                    background: 'var(--q-surface-1)',
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                    <Icon name="key" size={15} style={{ color: 'var(--q-brand)', flexShrink: 0 }} />
-                    <span style={{ fontWeight: 600, fontSize: 13.5 }}>{tok.name}</span>
-                    <Tag>{tok.token_preview || '******'}</Tag>
-                    <Tag tone={tok.enabled ? 'brand' : undefined}>{tok.enabled ? '已启用' : '已停用'}</Tag>
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      busy={testingId === tok.id}
-                      onClick={() => void handleTestToken({ token_id: tok.id }, tok.id)}
-                    >
-                      测试
-                    </Button>
-                    <Button size="sm" variant="secondary" onClick={() => void handleToggleToken(tok)}>
-                      {tok.enabled ? '停用' : '启用'}
-                    </Button>
-                    <Button size="sm" variant="danger" onClick={() => void handleDeleteToken(tok)}>
-                      移除
-                    </Button>
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-        </div>
-      </Modal>
+        onChanged={() => loadSpaces(true)}
+      />
     </div>
   );
 }

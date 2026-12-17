@@ -4848,7 +4848,12 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
         if (!ok) return;
         const r = await api(`/admin/publish-requests/${id}/approve`, { method: 'POST', body: {} });
         if (r.ok) {
-          toast('已批准并发布至能力目录');
+          const promotedN = Array.isArray(r.data?.promoted_kb_tokens) ? r.data.promoted_kb_tokens.length : 0;
+          toast(
+            promotedN > 0
+              ? `已批准并发布至能力目录（同时已安全托管 ${promotedN} 个知识底座令牌供获权成员零配置共享）`
+              : '已批准并发布至能力目录',
+          );
           void renderCatalog(view, toolsEl, { tab: subTab });
         } else {
           toast(r.error || '审批失败', 'danger');

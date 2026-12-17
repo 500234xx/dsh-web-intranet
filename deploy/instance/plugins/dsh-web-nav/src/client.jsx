@@ -18,7 +18,7 @@ import { OnboardingTour } from './OnboardingTour.jsx';
 import { SettingsRoot, createSettingsShellStore } from './SettingsPanel.jsx';
 import { ToolboxFlyout } from './ToolboxFlyout.jsx';
 import { WorkbenchTopBanners } from './WorkbenchTopBanners.jsx';
-import { ensureHostCleanupStyles } from './hostCleanupCss.js';
+import { enhanceThinkingHeaders, ensureHostCleanupStyles } from './hostCleanupCss.js';
 
 const FOREIGN_HERO_TAGLINE = /into the unknown/i;
 
@@ -207,6 +207,10 @@ function stripForeignHeroTagline() {
     const labelKeys = labelMap ? Object.keys(labelMap) : [];
     for (const node of nodes) {
       scrubNodeSubtree(node, labelMap, labelKeys);
+      const thinkRoot = node && node.nodeType === 3 ? node.parentElement : node;
+      if (thinkRoot && thinkRoot.nodeType === 1) {
+        enhanceThinkingHeaders(thinkRoot);
+      }
     }
   };
 

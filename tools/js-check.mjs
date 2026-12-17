@@ -27,7 +27,7 @@ const SCAN_ROOTS = [
 ];
 
 const SKIP_DIRS = new Set(['node_modules', '.git', '.venv', 'dist', 'lib', 'vendor', '__pycache__', 'public']);
-const SKIP_FILES = new Set(['generatedStyles.js', 'collab-client.js']);
+const SKIP_FILES = new Set(['generatedStyles.js', 'collab-docs.js', 'collab-sheets.js']);
 
 const CORDIS_CORE_KEYS = new Set([
   'then',

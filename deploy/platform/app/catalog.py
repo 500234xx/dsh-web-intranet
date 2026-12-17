@@ -1032,6 +1032,7 @@ class CatalogStore:
                 )
 
             # 双向同源写回 catalog_items.usernames，确保能力目录视图与用户权限表零漂移
+            synced_acl_updates: list[tuple[str, str, list[str]]] = []
             for iid in affected_items:
                 synced_users = [
                     str(r.username)
@@ -1045,6 +1046,22 @@ class CatalogStore:
                     text("UPDATE catalog_items SET usernames = :unames WHERE item = :i"),
                     {"unames": json.dumps(synced_users, ensure_ascii=False), "i": iid},
                 )
+                vis_mode = cat_rows[iid][0]
+                synced_acl_updates.append((iid, vis_mode, synced_users))
+        if synced_acl_updates:
+            try:
+                from app.kb_bridge import sync_hosted_kb_tokens_acl_for_preset
+
+                for iid, vis_mode, synced_users in synced_acl_updates:
+                    sync_hosted_kb_tokens_acl_for_preset(
+                        self.engine,
+                        iid,
+                        visibility_mode=vis_mode,
+                        allowed_users=synced_users,
+                        actor=by,
+                    )
+            except Exception as exc:
+                logger.warning("同步用户 %s 关联数字员工托管知识令牌 ACL 失败: %s", uname, exc)
         return sorted(self.list_user_grants(uname))
 
     def _sync_item_grants(self, conn, actor: str, item_id: str, usernames: list[str]) -> None:
@@ -1314,7 +1331,21 @@ class CatalogStore:
             )
             if usernames is not None or (visibility_mode is not None and vis == "public") or (vis == "assigned" and unames):
                 self._sync_item_grants(conn, actor, item, unames)
-        return self.get_item(item)
+        updated = self.get_item(item)
+        if updated and updated.get("category") == "preset" and (visibility_mode is not None or usernames is not None):
+            try:
+                from app.kb_bridge import sync_hosted_kb_tokens_acl_for_preset
+
+                sync_hosted_kb_tokens_acl_for_preset(
+                    self.engine,
+                    item,
+                    visibility_mode=updated["visibility_mode"],
+                    allowed_users=updated["usernames"],
+                    actor=actor,
+                )
+            except Exception as exc:
+                logger.warning("同步数字员工 %s 托管知识令牌 ACL 失败: %s", item, exc)
+        return updated
 
     def remove_item(self, item: str) -> dict | None:
         cur = self.get_item(item)
@@ -1324,6 +1355,13 @@ class CatalogStore:
             conn.execute(text("DELETE FROM catalog_items WHERE item = :i"), {"i": item})
             conn.execute(text("DELETE FROM user_enables WHERE item = :i"), {"i": item})
             conn.execute(text("DELETE FROM user_capability_grants WHERE item_id = :i"), {"i": item})
+        if cur.get("category") == "preset":
+            try:
+                from app.kb_bridge import remove_hosted_kb_tokens_for_preset
+
+                remove_hosted_kb_tokens_for_preset(self.engine, item, actor="admin")
+            except Exception as exc:
+                logger.warning("清理已删除数字员工 %s 的托管知识令牌失败: %s", item, exc)
         return cur
 
     @staticmethod
@@ -2753,6 +2791,34 @@ def _normalize_inline_skill_files(raw_files) -> list[dict]:
     return cleaned
 
 
+def _decode_zip_entry_name(info: zipfile.ZipInfo) -> str:
+    """解码 ZIP 条目文件名：自动兼容 UTF-8（flag_bits & 0x800）与 Windows 中文压缩包 GB18030/CP936，并拦截预损坏 U+FFFD 乱码名。"""
+    raw_name = info.filename
+    if not (info.flag_bits & 0x800):
+        try:
+            raw_bytes = raw_name.encode("cp437")
+        except UnicodeEncodeError:
+            decoded = raw_name
+        else:
+            decoded = None
+            for enc in ("utf-8", "gb18030", "cp936"):
+                try:
+                    decoded = raw_bytes.decode(enc)
+                    break
+                except UnicodeDecodeError:
+                    continue
+            if decoded is None:
+                decoded = raw_name
+    else:
+        decoded = raw_name
+    if "\ufffd" in decoded:
+        raise ValueError(
+            f"压缩包内存在文件名已损坏（包含乱码替换字符 U+FFFD）的条目：{decoded}。"
+            "该压缩包在打包前中文文件名即已损坏，请在本地修复为正常 UTF-8 文件名后重新压缩上传。"
+        )
+    return decoded.replace("\\", "/")
+
+
 def parse_uploaded_skill_archive(raw_bytes: bytes, filename: str = "") -> tuple[str, list[dict]]:
     """解析严格符合 agentskills.io 标准的技能文件（仅接受单文件 .md 或含 SKILL.md 与 scripts/references/assets 的 .zip，拒绝 .tgz）。"""
     if not raw_bytes:
@@ -2776,16 +2842,16 @@ def parse_uploaded_skill_archive(raw_bytes: bytes, filename: str = "") -> tuple[
         all_infos = zf.infolist()
         valid_entries: list[tuple[str, zipfile.ZipInfo]] = []
         for info in all_infos:
-            norm_name = info.filename.replace("\\", "/")
+            norm_name = _decode_zip_entry_name(info)
             if "\x00" in norm_name or norm_name.startswith("/"):
-                raise ValueError(f"压缩包内存在非法绝对路径: {info.filename}")
+                raise ValueError(f"压缩包内存在非法绝对路径: {norm_name}")
             parts = [p for p in norm_name.split("/") if p]
             if ".." in parts or (parts and ":" in parts[0]):
-                raise ValueError(f"压缩包内存在非法越界路径: {info.filename}")
+                raise ValueError(f"压缩包内存在非法越界路径: {norm_name}")
             # 拦截 ZIP 内 UNIX 符号链接（S_IFLNK = 0o120000）与特殊设备文件
             unix_ftype = (info.external_attr >> 16) & 0o170000
             if unix_ftype == 0o120000 or unix_ftype in (0o020000, 0o060000, 0o010000):
-                raise ValueError(f"压缩包内禁止包含符号链接或特殊设备文件: {info.filename}")
+                raise ValueError(f"压缩包内禁止包含符号链接或特殊设备文件: {norm_name}")
             if norm_name.endswith("/") or norm_name.startswith("__MACOSX") or "/__MACOSX/" in norm_name:
                 continue
             valid_entries.append((norm_name, info))
@@ -2810,7 +2876,7 @@ def parse_uploaded_skill_archive(raw_bytes: bytes, filename: str = "") -> tuple[
             rel = rel.strip().lstrip("/")
             rel_segs = rel.split("/") if rel else []
             if not rel or rel.endswith("/") or any(s in ("", ".", "..") for s in rel_segs):
-                raise ValueError(f"压缩包内存在非法路径: {info.filename}")
+                raise ValueError(f"压缩包内存在非法路径: {norm_name}")
             rel_key = rel.lower() if rel.lower() == "skill.md" else rel
             if rel_key in seen_rel_paths:
                 raise ValueError(f"压缩包内存在重复文件路径: {rel}")
@@ -3719,6 +3785,7 @@ def register_catalog_routes(
             "skills": _parse_json_list(body.get("skills")),
             "mcps": _parse_json_list(body.get("mcps")),
             "kb_space_ids": _parse_json_list(body.get("kb_space_ids")),
+            "kb_token_ids": _parse_json_list(body.get("kb_token_ids")),
             "playwright": bool(body.get("playwright")),
             "ptc_enabled": bool(body.get("ptc_enabled") if "ptc_enabled" in body else body.get("ptcEnabled")),
         }
@@ -4456,6 +4523,7 @@ def register_catalog_routes(
                 skills_val = list(prev_spec.get("skills") or [])
                 mcps_list = list(prev_spec.get("mcps") or ["platform"])
                 kb_val = list(prev_spec.get("kb_space_ids") or [])
+                kb_tok_val = list(prev_spec.get("kb_token_ids") or [])
                 pw_val = bool(prev_spec.get("playwright", False))
             else:
                 skills_val = _parse_json_list(body.get("skills")) if "skills" in body else list(prev_spec.get("skills") or [])
@@ -4463,6 +4531,7 @@ def register_catalog_routes(
                 if "platform" not in mcps_list:
                     mcps_list = ["platform", *mcps_list]
                 kb_val = _parse_json_list(body.get("kb_space_ids")) if "kb_space_ids" in body else list(prev_spec.get("kb_space_ids") or [])
+                kb_tok_val = _parse_json_list(body.get("kb_token_ids")) if "kb_token_ids" in body else list(prev_spec.get("kb_token_ids") or [])
                 pw_val = bool(body["playwright"]) if "playwright" in body else bool(prev_spec.get("playwright", False))
             spec_payload = {
                 **prev_spec,
@@ -4479,6 +4548,7 @@ def register_catalog_routes(
                 "skills": skills_val,
                 "mcps": mcps_list,
                 "kb_space_ids": kb_val,
+                "kb_token_ids": kb_tok_val,
                 "playwright": pw_val,
             }
         elif cat == "skill":
@@ -6447,6 +6517,7 @@ def register_catalog_routes(
             else None
         )
 
+        # 先落库能力目录，确认上架记录持久化成功后再执行个人知识令牌托管，防止 upsert 失败留下孤立托管令牌
         saved_cat = catalog.upsert_item(
             actor,
             item=pkg_name,
@@ -6470,16 +6541,69 @@ def register_catalog_routes(
             source="workshop",
             replace_spec=(req_row["category"] in ("skill", "mcp")),
         )
+
+        promoted_kb_tokens: list[dict] = []
+        if req_row["category"] == "preset":
+            p_space_ids = _parse_json_list(req_payload.get("kb_space_ids"))
+            p_token_ids = _parse_json_list(req_payload.get("kb_token_ids"))
+            if p_space_ids or p_token_ids:
+                from app.kb_bridge import promote_user_kb_tokens_for_preset, remove_hosted_kb_tokens_for_preset
+
+                promoted_kb_tokens = await asyncio.to_thread(
+                    promote_user_kb_tokens_for_preset,
+                    catalog.engine,
+                    owner_username=req_row["username"],
+                    kb_space_ids=p_space_ids,
+                    explicit_token_ids=p_token_ids,
+                    preset_item=pkg_name,
+                    preset_title=req_row["title"],
+                    visibility_mode=vis_mode,
+                    allowed_users=usernames_grant if vis_mode == "assigned" else [],
+                    actor=actor,
+                )
+                if promoted_kb_tokens and approved_preset is not None:
+                    approved_preset["hosted_kb_token_ids"] = [t["id"] for t in promoted_kb_tokens]
+                    saved_cat = catalog.upsert_item(
+                        actor,
+                        item=pkg_name,
+                        category=req_row["category"],
+                        kind=req_row["category"],
+                        title=req_row["title"],
+                        description=req_desc,
+                        version=version,
+                        visibility_mode=vis_mode,
+                        usernames=usernames_grant if vis_mode == "assigned" else [],
+                        default_enabled=bool(body.get("default_enabled", False)),
+                        ptc_enabled=bool(req_payload.get("ptc_enabled")),
+                        spec={
+                            "version": version,
+                            "author": req_row["username"],
+                            "preset": approved_preset,
+                        },
+                        source="workshop",
+                    )
+                elif not promoted_kb_tokens:
+                    await asyncio.to_thread(remove_hosted_kb_tokens_for_preset, catalog.engine, pkg_name, actor=actor)
+            else:
+                from app.kb_bridge import remove_hosted_kb_tokens_for_preset
+
+                await asyncio.to_thread(remove_hosted_kb_tokens_for_preset, catalog.engine, pkg_name, actor=actor)
         audit.record(
             actor,
             "publish_request_approve",
             pkg_name,
-            {"request_id": req_id, "submitter": req_row["username"], "visibility": vis_mode},
+            {
+                "request_id": req_id,
+                "submitter": req_row["username"],
+                "visibility": vis_mode,
+                "promoted_kb_tokens": len(promoted_kb_tokens),
+            },
         )
         return {
             "ok": True,
             "request": _mask_pub_req_for_browser(updated_req),
             "catalog_item": _mask_catalog_item_for_browser(saved_cat),
+            "promoted_kb_tokens": promoted_kb_tokens,
         }
 
     async def admin_reject_publish_request(req_id: int, request: Request):

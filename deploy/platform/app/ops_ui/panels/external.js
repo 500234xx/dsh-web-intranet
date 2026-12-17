@@ -580,7 +580,7 @@ export async function renderExternal(view, toolsEl, opts = {}) {
               </select>
             </div>
             <div class="q-field">
-              <label class="q-field__label">上下文窗口</label>
+              <label class="q-field__label">上下文窗口 ${helpTip('唯一需要填写的窗口参数：单次最大输出（默认按 12.5% 自动推导，可经 DSH_MODEL_MAX_OUTPUT_RATIO 动态调）、平台网关超限裁剪上限与对话自动压缩阈值（默认 72%）均按此窗口自动适配，无需重复配置 max_tokens。')}</label>
               <input class="q-input" type="number" name="contextWindow" min="4096" step="1024" value="${esc(existingNode?.contextWindow ?? 128000)}" />
             </div>
           </div>

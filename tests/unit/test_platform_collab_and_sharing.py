@@ -161,6 +161,7 @@ def collab_env(tmp_path, monkeypatch):
 
 def test_collab_codec_docx_and_xlsx_lossless_roundtrip():
     from app.collab_codec import (
+        SCHEMA_VERSION,
         bytes_to_collab_state,
         collab_state_to_bytes,
         docx_bytes_to_state,
@@ -170,31 +171,100 @@ def test_collab_codec_docx_and_xlsx_lossless_roundtrip():
     raw_docx = _make_sample_docx()
     state = bytes_to_collab_state(raw_docx, "docx", "月报.docx")
     assert state["kind"] == "docx"
-    assert state["blocks"][0]["type"] == "heading"
-    assert state["blocks"][0]["text"] == "2026年12月重点工作月报"
-    tbl_blocks = [b for b in state["blocks"] if b["type"] == "table"]
-    assert len(tbl_blocks) == 1
-    assert tbl_blocks[0]["rows"][2][2] == "待填报"
+    assert state["schemaVersion"] == SCHEMA_VERSION
+    ds = state["univerDoc"]["body"]["dataStream"]
+    assert "2026年12月重点工作月报" in ds
+    assert "待填报" in ds
+    assert len(state["univerDoc"].get("tableSource") or {}) == 1
 
-    # 模拟多人修改表格单元格后导出回 .docx
-    tbl_blocks[0]["rows"][2][2] = "已完成核查并归档"
+    # 模拟多人修改表格单元格文本后导出回 .docx（Schema v2 高保真往返）
+    state["univerDoc"]["body"]["dataStream"] = ds.replace("待填报", "已完成核查并归档", 1)
+    # 同步调整段落/表格索引偏移量：使用同长度或重新解析验证
+    orig_len = len("待填报")
+    new_len = len("已完成核查并归档")
+    delta = new_len - orig_len
+    pos = ds.index("待填报")
+    for p in state["univerDoc"]["body"].get("paragraphs") or []:
+        if p["startIndex"] > pos:
+            p["startIndex"] += delta
+    for sr in state["univerDoc"]["body"].get("sectionBreaks") or []:
+        if sr["startIndex"] > pos:
+            sr["startIndex"] += delta
+    for tr in state["univerDoc"]["body"].get("textRuns") or []:
+        if tr["st"] > pos:
+            tr["st"] += delta
+        if tr["ed"] > pos:
+            tr["ed"] += delta
+    for tb in state["univerDoc"]["body"].get("tables") or []:
+        if tb["startIndex"] > pos:
+            tb["startIndex"] += delta
+        if tb["endIndex"] > pos:
+            tb["endIndex"] += delta
+
     exported = collab_state_to_bytes(state, "docx")
-    re_parsed = docx_bytes_to_state(exported, "月报.docx")
-    re_tbl = [b for b in re_parsed["blocks"] if b["type"] == "table"][0]
-    assert re_tbl["rows"][1][1] == "核心平台升级"
-    assert re_tbl["rows"][2][2] == "已完成核查并归档"
+    re_doc = DocxDocument(io.BytesIO(exported))
+    assert re_doc.tables[0].cell(1, 1).text == "核心平台升级"
+    assert re_doc.tables[0].cell(2, 2).text == "已完成核查并归档"
 
-    # .xlsx 多工作表 + 公式往返
+    # 合并单元格（w:gridSpan）高保真往返与跨列列宽之和保真
+    from docx.shared import Pt
+
+    m_doc = DocxDocument()
+    m_doc.add_heading("月度重点工作附表测试", level=1)
+    m_tbl = m_doc.add_table(rows=2, cols=3)
+    for col_i, w_pt in enumerate((80, 120, 100)):
+        m_tbl.columns[col_i].width = Pt(w_pt)
+        for row_o in m_tbl.rows:
+            row_o.cells[col_i].width = Pt(w_pt)
+    merged_hdr = m_tbl.cell(0, 0).merge(m_tbl.cell(0, 2))
+    merged_hdr.text = "附表 1 重点任务汇总"
+    merged_hdr.width = Pt(300)
+    m_tbl.cell(1, 0).text = "综合管理部"
+    m_tbl.cell(1, 1).text = "按期推进"
+    m_tbl.cell(1, 2).text = "正常"
+    m_buf = io.BytesIO()
+    m_doc.save(m_buf)
+    m_state = docx_bytes_to_state(m_buf.getvalue(), "附表.docx")
+    m_out = collab_state_to_bytes(m_state, "docx")
+    m_re = DocxDocument(io.BytesIO(m_out))
+    assert m_re.tables[0].cell(0, 0)._tc is m_re.tables[0].cell(0, 2)._tc
+    assert m_re.tables[0].cell(0, 0).text == "附表 1 重点任务汇总"
+    assert m_re.tables[0].cell(1, 0).text == "综合管理部"
+    # 合并表头单元格宽度须为三列之和（~300pt），不可被压缩成末列单列宽度
+    assert m_re.tables[0].cell(0, 0).width is not None
+    assert m_re.tables[0].cell(0, 0).width.pt >= 250
+
+    # 旧版 Schema v1 blocks 状态兼容导出
+    v1_out = collab_state_to_bytes(
+        {
+            "kind": "docx",
+            "title": "旧版兼容.docx",
+            "blocks": [
+                {"id": "h1", "type": "heading", "level": 1, "text": "旧版标题"},
+                {"id": "t1", "type": "table", "rows": [["列A", "列B"], ["值1", "值2"]]},
+            ],
+        },
+        "docx",
+    )
+    v1_re = DocxDocument(io.BytesIO(v1_out))
+    assert v1_re.tables[0].cell(1, 1).text == "值2"
+
+    # .xlsx 多工作表 + 公式 + 合并单元格 Schema v2 往返
     raw_xlsx = _make_sample_xlsx()
     x_state = bytes_to_collab_state(raw_xlsx, "xlsx", "统计.xlsx")
-    assert len(x_state["sheets"]) == 2
-    assert x_state["sheets"][0]["rows"][3][1] == "=SUM(B2:B3)"
-    x_state["sheets"][0]["rows"][2][1] = 15
+    assert x_state["schemaVersion"] == SCHEMA_VERSION
+    wb_data = x_state["univerWorkbook"]
+    assert len(wb_data["sheetOrder"]) == 2
+    s0 = wb_data["sheets"][wb_data["sheetOrder"][0]]
+    assert s0["cellData"]["3"]["1"]["f"] == "=SUM(B2:B3)"
+    s0["cellData"]["2"]["1"]["v"] = 15
     x_out = collab_state_to_bytes(x_state, "xlsx")
     re_x = xlsx_bytes_to_state(x_out, "统计.xlsx")
-    assert re_x["sheets"][0]["rows"][2][1] == 15
-    assert re_x["sheets"][0]["rows"][3][1] == "=SUM(B2:B3)"
-    assert re_x["sheets"][1]["name"] == "明细"
+    re_s0 = re_x["univerWorkbook"]["sheets"][re_x["univerWorkbook"]["sheetOrder"][0]]
+    re_s1 = re_x["univerWorkbook"]["sheets"][re_x["univerWorkbook"]["sheetOrder"][1]]
+    assert re_s0["cellData"]["2"]["1"]["v"] == 15
+    assert re_s0["cellData"]["3"]["1"]["f"] == "=SUM(B2:B3)"
+    assert re_s1["name"] == "明细"
 
     # 损坏文件必须 Fail-Loud
     with pytest.raises(ValueError):
@@ -271,8 +341,13 @@ def test_open_collab_app_isolated_acl_lock_export_rollback_and_save_to_library(c
     assert r_snap1.status_code == 200
     snap1_id = r_snap1.json()["snapshot"]["snapshot_id"]
 
-    edited_state = collab_env["mod"].collab_store.get_doc(cid, include_state=True)["state"]
-    edited_state["blocks"][2]["rows"][2][2] = "已完成全部合规复核"
+    edited_doc = DocxDocument(io.BytesIO(raw_docx))
+    edited_doc.tables[0].cell(2, 2).text = "已完成全部合规复核"
+    edited_buf = io.BytesIO()
+    edited_doc.save(edited_buf)
+    from app.collab_codec import docx_bytes_to_state as _docx_to_state
+
+    edited_state = _docx_to_state(edited_buf.getvalue(), "研发部-2026-12月报.docx")
     r_edit = tc.post(
         f"/services/platform/api/open/v1/collab/docs/{cid}/state",
         headers=cookie_for("alice"),
@@ -398,7 +473,27 @@ def test_library_in_place_sharing_folder_upload_collab_and_immediate_revoke(coll
     )
     assert r_bob_edit.status_code == 200
 
-    # 3. viewer charlie 可列出和下载，不可上传/删除（403）
+    # 3. viewer charlie 可列出和下载，不可上传/删除（403）；共享目录 .html 即使传 ?inline=1 也强制 attachment + octet-stream + nosniff 防同源 XSS
+    r_up_html = tc.post(
+        f"/services/platform/api/library/shares/{share_id}/files",
+        headers=cookie_for("bob"),
+        json={
+            "mode": "upload",
+            "title": "巡检报告.html",
+            "content_b64": base64.b64encode(b"<html><body><script>alert(1)</script></body></html>").decode("ascii"),
+        },
+    )
+    assert r_up_html.status_code == 200
+    html_file_id = r_up_html.json()["file"]["file_id"]
+    r_dl_html = tc.get(
+        f"/services/platform/api/library/shares/{share_id}/files/{html_file_id}/download?inline=1",
+        headers=cookie_for("charlie"),
+    )
+    assert r_dl_html.status_code == 200
+    assert r_dl_html.headers.get("content-type", "").startswith("application/octet-stream")
+    assert "attachment" in (r_dl_html.headers.get("content-disposition") or "").lower()
+    assert (r_dl_html.headers.get("x-content-type-options") or "").lower() == "nosniff"
+
     assert tc.get(f"/services/platform/api/library/shares/{share_id}/files", headers=cookie_for("charlie")).status_code == 200
     assert tc.get(f"/services/platform/api/library/shares/{share_id}/files/{md_file_id}/download", headers=cookie_for("charlie")).status_code == 200
     assert tc.post(
@@ -424,7 +519,7 @@ def test_library_in_place_sharing_folder_upload_collab_and_immediate_revoke(coll
     # alice 仍完整保留 bob 上传的文件与协同编辑内容
     r_alice_files = tc.get(f"/services/platform/api/library/shares/{share_id}/files", headers=cookie_for("alice"))
     assert r_alice_files.status_code == 200
-    assert len(r_alice_files.json()["files"]) == 2
+    assert len(r_alice_files.json()["files"]) == 3
     r_alice_exp = tc.get(f"/services/platform/api/open/v1/collab/docs/{docx_cid}/export", headers=cookie_for("alice"))
     assert r_alice_exp.status_code == 200
     assert "Bob 已补充协同内容" in "\n".join(p.text for p in DocxDocument(io.BytesIO(r_alice_exp.content)).paragraphs)

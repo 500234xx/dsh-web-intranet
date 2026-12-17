@@ -51,3 +51,10 @@ deploy/tls/*.srl
 
 # Local machine-only deployment ledgers & runtime notes (never commit private IPs/topologies)
 .local/
+
+# Built open-source Univer Core collab bundles (generated deterministically during Docker/npm build)
+deploy/univer-collab/public/collab-docs.js
+deploy/univer-collab/public/collab-docs.css
+deploy/univer-collab/public/collab-sheets.js
+deploy/univer-collab/public/collab-sheets.css
+deploy/univer-collab/public/build-manifest.json

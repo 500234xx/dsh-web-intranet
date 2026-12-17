@@ -2452,7 +2452,9 @@ def register_library_routes(
             found = next((t for t in (cur.get("kb_public_tokens") or []) if t.get("id") == tok_id), None)
             if found:
                 tok = str(found.get("token") or "")
-        if not tok:
+            if not tok:
+                return _err(400, "请先填写待测试的 Bearer Token")
+        if not tok and not tok_id:
             tok = cur["kb_bearer_token"]
         kb_id = str((body or {}).get("kb_knowledge_base_id") or cur["kb_knowledge_base_id"] or "").strip()
         if not base_url:

@@ -487,17 +487,33 @@ def _clamp_float(val: Any, lo: float, hi: float, default: float) -> float:
         return default
 
 
+def _decode_hosted_token_info(item: dict[str, Any]) -> tuple[str, str, bool]:
+    """返回 (plain_token, preserved_cipher, decrypt_ok)。若密文无法解密则保留原密文并标 decrypt_ok=False，防保存时静默丢失。"""
+    raw_plain = str(item.get("token") or "").strip()
+    if raw_plain and raw_plain != TOKEN_MASK:
+        return raw_plain, "", True
+    cipher = str(item.get("token_cipher") or "").strip()
+    if cipher:
+        try:
+            return decrypt_kb_token(cipher), cipher, True
+        except Exception as exc:
+            logger.warning("解密平台托管知识令牌 %s 失败: %s", item.get("id") or "", exc)
+            return "", cipher, False
+    return "", "", True
+
+
 def normalize_public_tokens(
     raw_list: Any,
     *,
     prev_tokens: list[dict[str, Any]] | None = None,
     fallback_single_token: str = "",
 ) -> list[dict[str, Any]]:
-    prev_by_id = {
-        str(x.get("id") or "").strip(): str(x.get("token") or "").strip()
-        for x in (prev_tokens or [])
-        if isinstance(x, dict) and str(x.get("id") or "").strip()
-    }
+    prev_by_id: dict[str, dict[str, Any]] = {}
+    for x in prev_tokens or []:
+        if isinstance(x, dict):
+            pid = str(x.get("id") or "").strip()
+            if pid:
+                prev_by_id[pid] = x
     out: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
     if isinstance(raw_list, list):
@@ -508,18 +524,50 @@ def normalize_public_tokens(
             if tid in seen_ids:
                 tid = f"{tid}-{idx}"
             seen_ids.add(tid)
-            name = str(item.get("name") or f"公共令牌 {idx}").strip()[:120] or f"公共令牌 {idx}"
-            raw_tok = str(item.get("token") or "").strip()
-            if (not raw_tok or raw_tok == TOKEN_MASK) and not item.get("clear_token"):
-                raw_tok = prev_by_id.get(tid, "")
-            if not raw_tok:
+            prev = prev_by_id.get(tid) or {}
+            name = str(item.get("name") or prev.get("name") or f"托管令牌 {idx}").strip()[:120] or f"托管令牌 {idx}"
+            raw_tok, preserved_cipher, decrypt_ok = _decode_hosted_token_info(item)
+            if not raw_tok and not preserved_cipher and not item.get("clear_token"):
+                raw_tok, preserved_cipher, decrypt_ok = _decode_hosted_token_info(prev)
+            if not raw_tok and not preserved_cipher:
                 continue
+            access_mode = str(item.get("access_mode") or prev.get("access_mode") or "all").strip().lower()
+            if access_mode not in ("all", "assigned"):
+                access_mode = "all"
+            raw_allowed = item["allowed_users"] if "allowed_users" in item else prev.get("allowed_users")
+            allowed_users = (
+                sorted({str(u).strip() for u in (raw_allowed or []) if str(u or "").strip()})
+                if access_mode == "assigned"
+                else []
+            )
+            raw_depts = item["dept_labels"] if "dept_labels" in item else prev.get("dept_labels")
+            dept_labels = (
+                [str(d).strip()[:80] for d in (raw_depts or []) if str(d or "").strip()]
+                if access_mode == "assigned"
+                else []
+            )
+            raw_bound = item["bound_space_ids"] if "bound_space_ids" in item else prev.get("bound_space_ids")
+            bound_space_ids = sorted({str(s).strip() for s in (raw_bound or []) if str(s or "").strip()})
+            source_owner = str(
+                item["source_owner"] if "source_owner" in item else (prev.get("source_owner") or "")
+            ).strip()[:128]
+            source_preset_id = str(
+                item["source_preset_id"] if "source_preset_id" in item else (prev.get("source_preset_id") or "")
+            ).strip()[:160]
             out.append(
                 {
                     "id": tid,
                     "name": name,
                     "token": raw_tok,
+                    "token_cipher": preserved_cipher if not raw_tok else "",
+                    "decrypt_ok": decrypt_ok,
                     "enabled": bool(item.get("enabled", True)),
+                    "access_mode": access_mode,
+                    "allowed_users": allowed_users,
+                    "dept_labels": dept_labels,
+                    "bound_space_ids": bound_space_ids,
+                    "source_owner": source_owner,
+                    "source_preset_id": source_preset_id,
                 }
             )
     if not out and fallback_single_token and fallback_single_token != TOKEN_MASK:
@@ -528,7 +576,15 @@ def normalize_public_tokens(
                 "id": "pub-default",
                 "name": "默认公共令牌",
                 "token": fallback_single_token,
+                "token_cipher": "",
+                "decrypt_ok": True,
                 "enabled": True,
+                "access_mode": "all",
+                "allowed_users": [],
+                "dept_labels": [],
+                "bound_space_ids": [],
+                "source_owner": "",
+                "source_preset_id": "",
             }
         )
     return out
@@ -590,14 +646,25 @@ def load_collab_kb_settings(engine, *, mask_secret: bool = False) -> dict[str, A
     cfg["kb_enabled"] = bool(cfg.get("kb_enabled"))
     cfg["kb_mock_enabled"] = bool(cfg.get("kb_mock_enabled"))
     cfg["kb_base_url"] = str(cfg.get("kb_base_url") or "").strip().rstrip("/")
-    single_tok = str(cfg.get("kb_bearer_token") or "").strip()
+    single_tok = ""
+    if cfg.get("kb_bearer_token_cipher"):
+        try:
+            single_tok = decrypt_kb_token(str(cfg.get("kb_bearer_token_cipher")))
+        except Exception as exc:
+            logger.warning("解密平台主知识令牌失败: %s", exc)
+    if not single_tok:
+        raw_single = str(cfg.get("kb_bearer_token") or "").strip()
+        single_tok = "" if raw_single == TOKEN_MASK else raw_single
     pub_tokens = normalize_public_tokens(
         cfg.get("kb_public_tokens"),
         fallback_single_token=single_tok,
     )
     cfg["kb_public_tokens"] = pub_tokens
-    active_first_tok = next((t["token"] for t in pub_tokens if t.get("enabled") and t.get("token")), "")
-    cfg["kb_bearer_token"] = active_first_tok or (pub_tokens[0]["token"] if pub_tokens else single_tok)
+    # 仅从全员公共（access_mode == "all"）令牌中选取平台默认令牌，严禁将定向授权令牌兜底暴露为公共令牌
+    all_scope_tokens = [t for t in pub_tokens if (t.get("access_mode") or "all") == "all" and t.get("token")]
+    active_first_tok = next((t["token"] for t in all_scope_tokens if t.get("enabled")), "")
+    cfg["kb_bearer_token"] = active_first_tok or (all_scope_tokens[0]["token"] if all_scope_tokens else "")
+    cfg.pop("kb_bearer_token_cipher", None)
     cfg["kb_knowledge_base_id"] = str(cfg.get("kb_knowledge_base_id") or "").strip()
     cfg["kb_recall_num"] = _clamp_int(cfg.get("kb_recall_num"), 1, 50, 10)
     cfg["kb_rerank_score"] = _clamp_float(cfg.get("kb_rerank_score"), 0.0, 1.0, 0.35)
@@ -623,10 +690,17 @@ def load_collab_kb_settings(engine, *, mask_secret: bool = False) -> dict[str, A
             {
                 "id": t["id"],
                 "name": t["name"],
-                "token": TOKEN_MASK if t.get("token") else "",
-                "has_token": bool(t.get("token")),
+                "token": TOKEN_MASK if (t.get("token") or t.get("token_cipher")) else "",
+                "has_token": bool(t.get("token") or t.get("token_cipher")),
+                "decrypt_ok": bool(t.get("decrypt_ok", True)),
                 "token_preview": mask_kb_token_preview(t.get("token") or ""),
                 "enabled": bool(t.get("enabled", True)),
+                "access_mode": t.get("access_mode") or "all",
+                "allowed_users": list(t.get("allowed_users") or []),
+                "dept_labels": list(t.get("dept_labels") or []),
+                "bound_space_ids": list(t.get("bound_space_ids") or []),
+                "source_owner": t.get("source_owner") or "",
+                "source_preset_id": t.get("source_preset_id") or "",
             }
             for t in pub_tokens
         ]
@@ -664,10 +738,10 @@ def save_collab_kb_settings(engine, updates: dict[str, Any], *, actor: str = "")
             updates.get("kb_public_tokens"),
             prev_tokens=prev_pub_tokens,
         )
-        first_tok = next(
-            (t["token"] for t in merged["kb_public_tokens"] if t.get("enabled") and t.get("token")),
-            merged["kb_public_tokens"][0]["token"] if merged["kb_public_tokens"] else "",
-        )
+        all_scope = [
+            t for t in merged["kb_public_tokens"] if (t.get("access_mode") or "all") == "all" and t.get("token")
+        ]
+        first_tok = next((t["token"] for t in all_scope if t.get("enabled")), all_scope[0]["token"] if all_scope else "")
         merged["kb_bearer_token"] = first_tok
     elif "kb_bearer_token" in updates:
         raw_tok = str(updates.get("kb_bearer_token") or "").strip()
@@ -703,11 +777,218 @@ def save_collab_kb_settings(engine, updates: dict[str, Any], *, actor: str = "")
     merged["index_max_concurrency"] = _clamp_int(merged.get("index_max_concurrency"), 1, 8, 2)
     merged["univer_collab_url"] = str(merged.get("univer_collab_url") or "").strip().rstrip("/")
 
+    # 平台托管令牌一律经服务端主密钥加密后落库（token_cipher），绝不明文存储 Bearer Token；解密失败的旧密文原样保留防误丢
+    persisted_tokens: list[dict[str, Any]] = []
+    for t in merged.get("kb_public_tokens") or []:
+        raw_t = str(t.get("token") or "").strip()
+        preserved_cipher = str(t.get("token_cipher") or "").strip()
+        if not raw_t and not preserved_cipher:
+            continue
+        persisted_tokens.append(
+            {
+                "id": t["id"],
+                "name": t["name"],
+                "token_cipher": encrypt_kb_token(raw_t) if raw_t else preserved_cipher,
+                "enabled": bool(t.get("enabled", True)),
+                "access_mode": t.get("access_mode") or "all",
+                "allowed_users": list(t.get("allowed_users") or []),
+                "dept_labels": list(t.get("dept_labels") or []),
+                "bound_space_ids": list(t.get("bound_space_ids") or []),
+                "source_owner": t.get("source_owner") or "",
+                "source_preset_id": t.get("source_preset_id") or "",
+            }
+        )
+    persisted = dict(merged)
+    persisted["kb_public_tokens"] = persisted_tokens
+    first_plain = str(merged.get("kb_bearer_token") or "").strip()
+    persisted["kb_bearer_token"] = ""
+    persisted["kb_bearer_token_cipher"] = encrypt_kb_token(first_plain) if first_plain else ""
+
     cfg_store = ConfigStore(engine)
-    cfg_store.set(actor or "admin", SETTINGS_CONFIG_KEY, json.dumps(merged, ensure_ascii=False))
+    cfg_store.set(actor or "admin", SETTINGS_CONFIG_KEY, json.dumps(persisted, ensure_ascii=False))
     cfg_store.set(actor or "admin", "univer_collab_url", merged["univer_collab_url"])
     invalidate_kb_space_cache()
     return load_collab_kb_settings(engine, mask_secret=True)
+
+
+def promote_user_kb_tokens_for_preset(
+    engine,
+    *,
+    owner_username: str,
+    kb_space_ids: list[str] | None = None,
+    explicit_token_ids: list[str] | None = None,
+    preset_item: str,
+    preset_title: str,
+    visibility_mode: str = "public",
+    allowed_users: list[str] | None = None,
+    actor: str = "admin",
+) -> list[dict[str, Any]]:
+    """数字员工上架审批通过时，将发起人绑定的个人专属知识底座令牌自动安全托管进平台令牌池，实现同组获权同事零配置直接使用。"""
+    owner = str(owner_username or "").strip()
+    p_item = str(preset_item or "").strip()
+    p_title = str(preset_title or p_item).strip() or "共享数字员工"
+    req_spaces = [str(s).strip() for s in (kb_space_ids or []) if str(s or "").strip()]
+    req_tok_ids = {str(t).strip() for t in (explicit_token_ids or []) if str(t or "").strip()}
+    if not owner or not p_item or (not req_spaces and not req_tok_ids):
+        return []
+
+    personal_tokens = [
+        t for t in UserKbTokenStore(engine).list_tokens(owner, include_secret=True) if t.get("enabled") and t.get("token")
+    ]
+    if not personal_tokens:
+        return []
+
+    cfg = load_collab_kb_settings(engine, mask_secret=False)
+    base_url = cfg["kb_base_url"]
+    timeout_sec = cfg["kb_timeout_sec"]
+
+    # 先识别已被全员公共令牌覆盖的空间，避免对本来全员可见的空间重复托管个人令牌
+    public_all_spaces: set[str] = set()
+    if base_url:
+        for pt in cfg.get("kb_public_tokens") or []:
+            if pt.get("enabled") and pt.get("token") and str(pt.get("access_mode") or "all") == "all":
+                try:
+                    for sp in _fetch_spaces_for_token_cached(base_url, pt["token"], timeout_sec):
+                        public_all_spaces.add(sp["space_id"])
+                except Exception as exc:
+                    logger.warning("上架托管探测全员公共令牌 [%s] 空间失败: %s", pt.get("name") or pt.get("id"), exc)
+
+    req_space_set = set(req_spaces)
+    uncovered_spaces = req_space_set - public_all_spaces
+
+    matched: list[tuple[dict[str, Any], list[str]]] = []
+    for ut in personal_tokens:
+        is_explicit = ut["id"] in req_tok_ids
+        owned_sids: list[str] = []
+        if base_url and (uncovered_spaces or is_explicit):
+            try:
+                u_sps = _fetch_spaces_for_token_cached(base_url, ut["token"], timeout_sec)
+                if req_space_set:
+                    owned_sids = [sp["space_id"] for sp in u_sps if sp["space_id"] in req_space_set]
+                else:
+                    owned_sids = [sp["space_id"] for sp in u_sps]
+            except Exception as exc:
+                logger.warning("上架托管探测用户 %s 个人令牌 [%s] 失败: %s", owner, ut.get("name"), exc)
+        if is_explicit or any(sid in uncovered_spaces for sid in owned_sids):
+            bound = sorted(set(owned_sids)) if owned_sids else sorted(uncovered_spaces or req_space_set)
+            if not bound:
+                logger.warning(
+                    "跳过托管用户 %s 个人知识令牌 [%s]：未绑定任何明确知识空间（最小权限护栏）",
+                    owner,
+                    ut.get("name"),
+                )
+                continue
+            matched.append((ut, bound))
+
+    if not matched:
+        return []
+
+    target_mode = "all" if str(visibility_mode or "public").strip().lower() in ("public", "all") else "assigned"
+    target_users = (
+        sorted({str(u).strip() for u in (allowed_users or []) if str(u or "").strip()})
+        if target_mode == "assigned"
+        else []
+    )
+
+    # 先剔除该数字员工历史版本遗留的已不再勾选的托管令牌，再写入本轮新托管集合
+    next_hosted_ids = {
+        "hosted-" + hashlib.sha256(f"{p_item}:{ut['id']}".encode("utf-8")).hexdigest()[:10]
+        for ut, _ in matched
+    }
+    existing_tokens = [
+        dict(t)
+        for t in (cfg.get("kb_public_tokens") or [])
+        if str(t.get("source_preset_id") or "").strip() != p_item or str(t.get("id") or "") in next_hosted_ids
+    ]
+    by_id = {str(t.get("id") or ""): idx for idx, t in enumerate(existing_tokens)}
+    promoted_summary: list[dict[str, Any]] = []
+
+    for ut, bound_sids in matched:
+        fp = hashlib.sha256(f"{p_item}:{ut['id']}".encode("utf-8")).hexdigest()[:10]
+        hosted_id = f"hosted-{fp}"
+        entry = {
+            "id": hosted_id,
+            "name": f"{p_title} · {ut['name']}"[:120],
+            "token": ut["token"],
+            "enabled": True,
+            "access_mode": target_mode,
+            "allowed_users": list(target_users),
+            "dept_labels": [],
+            "bound_space_ids": bound_sids,
+            "source_owner": owner,
+            "source_preset_id": p_item,
+        }
+        if hosted_id in by_id:
+            existing_tokens[by_id[hosted_id]] = entry
+        else:
+            by_id[hosted_id] = len(existing_tokens)
+            existing_tokens.append(entry)
+        promoted_summary.append(
+            {
+                "id": hosted_id,
+                "name": entry["name"],
+                "access_mode": target_mode,
+                "bound_space_ids": bound_sids,
+            }
+        )
+
+    updates: dict[str, Any] = {"kb_public_tokens": existing_tokens}
+    if base_url and not cfg.get("kb_enabled"):
+        updates["kb_enabled"] = True
+    save_collab_kb_settings(engine, updates, actor=actor)
+    return promoted_summary
+
+
+def sync_hosted_kb_tokens_acl_for_preset(
+    engine,
+    preset_item: str,
+    *,
+    visibility_mode: str,
+    allowed_users: list[str],
+    actor: str = "admin",
+) -> int:
+    """当数字员工可见范围或定向授权人员变更时，同步更新由该数字员工上架托管的知识令牌 ACL。"""
+    p_item = str(preset_item or "").strip()
+    if not p_item:
+        return 0
+    cfg = load_collab_kb_settings(engine, mask_secret=False)
+    tokens = [dict(t) for t in (cfg.get("kb_public_tokens") or [])]
+    target_mode = "all" if str(visibility_mode or "public").strip().lower() in ("public", "all") else "assigned"
+    target_users = (
+        sorted({str(u).strip() for u in (allowed_users or []) if str(u or "").strip()})
+        if target_mode == "assigned"
+        else []
+    )
+    changed = 0
+    for t in tokens:
+        if str(t.get("source_preset_id") or "").strip() != p_item:
+            continue
+        if t.get("access_mode") != target_mode or list(t.get("allowed_users") or []) != target_users:
+            t["access_mode"] = target_mode
+            t["allowed_users"] = list(target_users)
+            changed += 1
+    if changed:
+        save_collab_kb_settings(engine, {"kb_public_tokens": tokens}, actor=actor)
+    return changed
+
+
+def remove_hosted_kb_tokens_for_preset(
+    engine,
+    preset_item: str,
+    *,
+    actor: str = "admin",
+) -> int:
+    """当数字员工被下架/删除或移除全部个人知识空间绑定时，同步清除其上架托管的知识令牌，避免权限泄漏。"""
+    p_item = str(preset_item or "").strip()
+    if not p_item:
+        return 0
+    cfg = load_collab_kb_settings(engine, mask_secret=False)
+    prev_tokens = list(cfg.get("kb_public_tokens") or [])
+    kept = [dict(t) for t in prev_tokens if str(t.get("source_preset_id") or "").strip() != p_item]
+    removed = len(prev_tokens) - len(kept)
+    if removed > 0:
+        save_collab_kb_settings(engine, {"kb_public_tokens": kept}, actor=actor)
+    return removed
 
 
 def is_within_night_window(window_str: str, *, now_hhmm: str | None = None) -> bool:
@@ -1197,25 +1478,36 @@ def _collect_resolved_spaces_for_user(
             logger.warning("X-KB-Token 在线探测知识空间失败: %s", exc)
         return list(merged_by_id.values())
 
-    # 1) 平台公共多 Token 池（当 kb_enabled 开启且配置了 Base URL）
+    # 1) 平台托管多 Token 池（支持全员公共 all 与场景/部门定向授权 assigned；当 kb_enabled 开启且配置了 Base URL）
     if cfg["kb_enabled"] and base_url:
         active_pub_tokens = [
             t for t in (cfg.get("kb_public_tokens") or []) if t.get("enabled") and t.get("token")
         ]
-        # 若显式配置了 kb_public_spaces，则优先按显式空间与 ACL 规则开放，同时自动合并在线探测到的未受限空间
+        # 优先处理全员公共令牌，再处理定向授权托管令牌
+        ordered_pub_tokens = sorted(
+            active_pub_tokens,
+            key=lambda t: 0 if str(t.get("access_mode") or "all") == "all" else 1,
+        )
         discovered_from_pub = False
-        for pt in active_pub_tokens:
+        for pt in ordered_pub_tokens:
+            tok_mode = str(pt.get("access_mode") or "all").strip().lower()
+            tok_allowed = set(pt.get("allowed_users") or [])
+            if tok_mode == "assigned" and (not u or u not in tok_allowed):
+                continue
+            bound_sids = {str(s).strip() for s in (pt.get("bound_space_ids") or []) if str(s or "").strip()}
             try:
                 remote_sps = _fetch_spaces_for_token_cached(
                     base_url, pt["token"], timeout_sec, refresh=refresh
                 )
                 discovered_from_pub = True
             except Exception as exc:
-                logger.warning("公共知识令牌 [%s] 探测 spacePage 失败: %s", pt.get("name"), exc)
+                logger.warning("平台托管知识令牌 [%s] 探测 spacePage 失败: %s", pt.get("name"), exc)
                 remote_sps = []
 
             for sp in remote_sps:
                 sid = sp["space_id"]
+                if bound_sids and sid not in bound_sids:
+                    continue
                 acl_ov = explicit_acl_map.get(sid)
                 if acl_ov is not None:
                     if acl_ov.get("access_mode") == "assigned" and (
@@ -1225,8 +1517,8 @@ def _collect_resolved_spaces_for_user(
                     rag_id = acl_ov.get("rag_id", "")
                     sp_name = acl_ov.get("name") or sp["name"]
                 else:
-                    # 若管理员在旧版显式配置了 kb_public_spaces 白名单且含 assigned 管控，仅开放白名单或无白名单时全开放
-                    if explicit_acl_map:
+                    # 旧版显式 kb_public_spaces 白名单仅约束未绑定空间的公共令牌，不拦截定向托管令牌
+                    if explicit_acl_map and tok_mode == "all" and not bound_sids:
                         continue
                     rag_id = ""
                     sp_name = sp["name"]
@@ -1238,14 +1530,17 @@ def _collect_resolved_spaces_for_user(
                         "rag_id": rag_id,
                         "synopsis": sp.get("synopsis", ""),
                         "doc_num": sp.get("doc_num", ""),
-                        "source": "public",
+                        "source": "assigned" if tok_mode == "assigned" else "public",
+                        "token_id": pt["id"],
                         "token_label": pt["name"],
+                        "source_preset_id": pt.get("source_preset_id") or "",
                         "_owner_token": pt["token"],
                     }
 
-        # 兜底：若显式登记了 kb_public_spaces 但在线探测未返回，仍按显式表与第一个激活公共 Token 暴露
-        if explicit_acl_map and active_pub_tokens and not discovered_from_pub:
-            primary_tok = active_pub_tokens[0]
+        # 兜底：若显式登记了 kb_public_spaces 但在线探测未返回，仍按显式表与第一个激活全员公共 Token 暴露
+        all_mode_tokens = [t for t in ordered_pub_tokens if str(t.get("access_mode") or "all") == "all"]
+        if explicit_acl_map and all_mode_tokens and not discovered_from_pub:
+            primary_tok = all_mode_tokens[0]
             for sid, sp_cfg in explicit_acl_map.items():
                 if sp_cfg.get("access_mode") == "all" or (u and u in (sp_cfg.get("allowed_users") or [])):
                     merged_by_id.setdefault(
@@ -1257,6 +1552,7 @@ def _collect_resolved_spaces_for_user(
                             "synopsis": sp_cfg.get("synopsis", ""),
                             "doc_num": sp_cfg.get("doc_num", ""),
                             "source": "public",
+                            "token_id": primary_tok["id"],
                             "token_label": primary_tok["name"],
                             "_owner_token": primary_tok["token"],
                         },
@@ -1393,11 +1689,16 @@ def search_merged_kb_for_user(
         pg = f" {ch['page_label']}" if ch.get("page_label") else ""
         if src_scope == "personal":
             cite_prefix = f"专属知识库（{tok_lbl}）" if tok_lbl else "专属知识库"
+            src_type = "personal_kb"
+        elif src_scope == "assigned":
+            cite_prefix = f"场景共享知识库（{tok_lbl}）" if tok_lbl else "场景共享知识库"
+            src_type = "assigned_kb"
         else:
             cite_prefix = "公司公共知识库"
+            src_type = "public_kb"
         sp_part = f"{sp_name} · " if sp_name else ""
         return {
-            "source_type": "personal_kb" if src_scope == "personal" else "public_kb",
+            "source_type": src_type,
             "scope": src_scope,
             "token_label": tok_lbl,
             "public_space_id": sp_id,

@@ -39,7 +39,7 @@ __export(client_exports, {
   inject: () => inject
 });
 module.exports = __toCommonJS(client_exports);
-var import_react22 = __toESM(require("react"), 1);
+var import_react23 = __toESM(require("react"), 1);
 
 // deploy/instance/ui-kit/src/index.js
 var src_exports = {};
@@ -66,6 +66,7 @@ __export(src_exports, {
   MetricStrip: () => MetricStrip,
   Modal: () => Modal,
   PersonPicker: () => PersonPicker,
+  PersonalKbTokensModal: () => PersonalKbTokensModal,
   PolishDiffView: () => PolishDiffView,
   QinghengRoot: () => QinghengRoot,
   SIDEBAR_PINNED_APPS_KEY: () => SIDEBAR_PINNED_APPS_KEY,
@@ -2886,6 +2887,7 @@ var UNIVER_EXTS = /* @__PURE__ */ new Set([".docx", ".xlsx", ".csv", ".tsv", ".u
 var PAGE_PREVIEW_EXTS = /* @__PURE__ */ new Set([".ofd", ".pdf", ".pptx", ".doc", ".xls", ".ppt"]);
 var LEGACY_OFFICE_EXTS = /* @__PURE__ */ new Set([".doc", ".xls", ".ppt"]);
 var IMAGE_EXTS = /* @__PURE__ */ new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"]);
+var HTML_EXTS = /* @__PURE__ */ new Set([".html", ".htm"]);
 var TEXT_EXTS = /* @__PURE__ */ new Set([
   ".md",
   ".markdown",
@@ -3015,6 +3017,8 @@ function DocumentSurface({
   const [legacyErr, setLegacyErr] = (0, import_react4.useState)("");
   const [textContent, setTextContent] = (0, import_react4.useState)(null);
   const [textErr, setTextErr] = (0, import_react4.useState)("");
+  const [htmlViewMode, setHtmlViewMode] = (0, import_react4.useState)("preview");
+  const [htmlTruncated, setHtmlTruncated] = (0, import_react4.useState)(false);
   const [blobImgUrl, setBlobImgUrl] = (0, import_react4.useState)("");
   (0, import_react4.useEffect)(() => {
     if (!isUniverBytes || !bufferHostRef.current) return void 0;
@@ -3259,10 +3263,14 @@ function DocumentSurface({
     };
   }, [bytes, ext]);
   (0, import_react4.useEffect)(() => {
-    if (!TEXT_EXTS.has(ext) || !bytes && !cleanPath) return void 0;
+    const isHtml = HTML_EXTS.has(ext);
+    if (!TEXT_EXTS.has(ext) && !isHtml || !bytes && !cleanPath) return void 0;
     let cancelled = false;
     setTextContent(null);
     setTextErr("");
+    setHtmlTruncated(false);
+    if (isHtml) setHtmlViewMode("preview");
+    const maxBytes = isHtml ? 2 * 1024 * 1024 : 512 * 1024;
     const run = async () => {
       try {
         let buf;
@@ -3274,13 +3282,18 @@ function DocumentSurface({
             instanceApiUrl(`api/dsh-web-library/download?path=${encodeURIComponent(cleanPath)}`),
             { credentials: "same-origin" }
           );
-          if (!resp.ok) throw new Error("读取文本文件内容失败");
+          if (!resp.ok) throw new Error(isHtml ? "读取 HTML 网页文件失败" : "读取文本文件内容失败");
           buf = await resp.arrayBuffer();
         }
-        const slice = buf.byteLength > 512 * 1024 ? buf.slice(0, 512 * 1024) : buf;
+        const slice = buf.byteLength > maxBytes ? buf.slice(0, maxBytes) : buf;
         const decoded = new TextDecoder("utf-8", { fatal: false }).decode(slice);
-        const suffix = buf.byteLength > 512 * 1024 ? "\n\n…（文件较大，仅展示前 512 KB 内容）" : "";
-        if (!cancelled) setTextContent(decoded + suffix);
+        const suffix = buf.byteLength > maxBytes && !isHtml ? `
+
+…（文件较大，仅展示前 ${Math.round(maxBytes / 1024)} KB 内容）` : "";
+        if (!cancelled) {
+          setHtmlTruncated(isHtml && buf.byteLength > maxBytes);
+          setTextContent(decoded + suffix);
+        }
       } catch (err) {
         if (!cancelled) setTextErr(err && err.message || "读取文本失败");
       }
@@ -3291,7 +3304,7 @@ function DocumentSurface({
     };
   }, [bytes, cleanPath, ext]);
   if (cleanCollabId) {
-    const collabSrc = `${cleanCollabBase}/collab/view/${encodeURIComponent(cleanCollabId)}?readOnly=${effectiveReadOnly ? "1" : "0"}`;
+    const collabSrc = `${cleanCollabBase}/collab/view/${encodeURIComponent(cleanCollabId)}?readOnly=${effectiveReadOnly ? "1" : "0"}&embedded=1`;
     const isReadOnlyCollab = effectiveReadOnly || collabMeta.locked;
     const collabTone = collabErr ? "danger" : isReadOnlyCollab ? "idle" : "active";
     const onlineCount = collabMeta.users.length;
@@ -3643,6 +3656,64 @@ function DocumentSurface({
     );
     return /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: `q-doc-surface ${className}`.trim(), "data-testid": testId, children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "q-doc-stage q-doc-stage--image", children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("img", { className: "q-doc-image", src: imgSrc, alt: displayTitle }) }) });
   }
+  if (HTML_EXTS.has(ext)) {
+    return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: `q-doc-surface ${className}`.trim(), "data-testid": testId, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "q-doc-bar", "data-testid": "q-doc-status-bar", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+          StatusDot,
+          {
+            tone: "active",
+            label: htmlViewMode === "preview" ? "沙箱网页预览 · 隔离运行脚本" : "HTML 源码只读视图"
+          }
+        ),
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "q-doc-bar__actions", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+            Button,
+            {
+              size: "sm",
+              variant: htmlViewMode === "preview" ? "primary" : "ghost",
+              onClick: () => setHtmlViewMode("preview"),
+              "data-testid": "q-doc-html-preview-btn",
+              children: "网页预览"
+            }
+          ),
+          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+            Button,
+            {
+              size: "sm",
+              variant: htmlViewMode === "source" ? "primary" : "ghost",
+              onClick: () => setHtmlViewMode("source"),
+              "data-testid": "q-doc-html-source-btn",
+              children: "查看源码"
+            }
+          )
+        ] })
+      ] }),
+      htmlTruncated ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+        InlineNotice,
+        {
+          tone: "warning",
+          title: "网页体积超过 2 MB，已截断显示前 2 MB 内容，完整查看请点击下载后本地打开。"
+        }
+      ) : null,
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: `q-doc-stage ${htmlViewMode === "source" ? "q-doc-stage--scroll" : ""}`.trim(), children: textErr ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(EmptyState, { icon: "alert", title: "读取 HTML 文件失败", desc: textErr }) : textContent === null ? /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "q-doc-skel", children: [
+        "正在加载网页《",
+        displayTitle,
+        "》…"
+      ] }) : htmlViewMode === "source" ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("pre", { className: "q-doc-text", "data-testid": "q-doc-html-source-pre", children: textContent }) : /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+        "iframe",
+        {
+          className: "q-doc-frame q-doc-frame--ready",
+          sandbox: "allow-scripts",
+          referrerPolicy: "no-referrer",
+          srcDoc: textContent,
+          title: displayTitle,
+          "data-testid": "q-doc-html-sandbox-iframe",
+          style: { background: "var(--q-bg)", colorScheme: "light" }
+        }
+      ) })
+    ] });
+  }
   if (TEXT_EXTS.has(ext)) {
     return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: `q-doc-surface ${className}`.trim(), "data-testid": testId, children: [
       /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "q-doc-bar", "data-testid": "q-doc-status-bar", children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(StatusDot, { tone: "idle", label: "纯文本只读预览" }) }),
@@ -3661,6 +3732,261 @@ function DocumentSurface({
       desc: "您可以点击右上角「下载原件」在本地专用工具中打开，或将其挂载至对话让智能体辅助解析。"
     }
   ) });
+}
+
+// deploy/instance/ui-kit/src/kbTokensModal.jsx
+var import_react5 = __toESM(require("react"), 1);
+var import_jsx_runtime3 = require("react/jsx-runtime");
+function PersonalKbTokensModal({
+  open,
+  onClose,
+  onChanged,
+  platformBase = "/services/platform",
+  title = "管理个人专属知识底座 Token（支持绑定多个）",
+  noticeTitle = "个人令牌加密隔离与团队零配置共享说明",
+  noticeBody = "当部分部门或专项知识库未对全员开放时，可在此绑定您本人申请的知识服务底座 Bearer Token（支持同时绑定多个）。令牌采用服务端主密钥加密存储；绑定至数字员工并经管理员审批上架后，平台会自动加密托管对应令牌供获权同事零配置共享。",
+  testId = "personal-kb-tokens-modal"
+}) {
+  const toast = useToast();
+  const confirm = useConfirm();
+  const [tokens, setTokens] = (0, import_react5.useState)([]);
+  const [loading, setLoading] = (0, import_react5.useState)(false);
+  const [newName, setNewName] = (0, import_react5.useState)("");
+  const [newSecret, setNewSecret] = (0, import_react5.useState)("");
+  const [adding, setAdding] = (0, import_react5.useState)(false);
+  const [testingId, setTestingId] = (0, import_react5.useState)("");
+  const [testBanner, setTestBanner] = (0, import_react5.useState)(null);
+  const loadTokens = (0, import_react5.useCallback)(async () => {
+    setLoading(true);
+    try {
+      const res = await platformFetch(platformBase, "/api/library/kb/tokens");
+      setTokens(Array.isArray(res?.tokens) ? res.tokens : []);
+    } catch (err) {
+      toast?.(err?.message || "读取个人专属知识令牌失败", "danger");
+    } finally {
+      setLoading(false);
+    }
+  }, [platformBase, toast]);
+  (0, import_react5.useEffect)(() => {
+    if (!open) return;
+    setTestBanner(null);
+    void loadTokens();
+  }, [open, loadTokens]);
+  const notifyChanged = async () => {
+    await loadTokens();
+    if (typeof onChanged === "function") {
+      await onChanged();
+    }
+  };
+  const handleCreate = async (e) => {
+    if (e && e.preventDefault) e.preventDefault();
+    if (!newName.trim() || !newSecret.trim()) {
+      toast?.("请同时填写备注名称与知识底座 Bearer Token", "warn");
+      return;
+    }
+    setAdding(true);
+    try {
+      await platformFetch(platformBase, "/api/library/kb/tokens", {
+        method: "POST",
+        body: { name: newName.trim(), token: newSecret.trim(), enabled: true }
+      });
+      setNewName("");
+      setNewSecret("");
+      toast?.("个人专属知识令牌已加密保存");
+      await notifyChanged();
+    } catch (err) {
+      toast?.(err?.message || "绑定个人知识令牌失败", "danger");
+    } finally {
+      setAdding(false);
+    }
+  };
+  const handleToggle = async (tok) => {
+    try {
+      await platformFetch(platformBase, `/api/library/kb/tokens/${encodeURIComponent(tok.id)}`, {
+        method: "PUT",
+        body: { enabled: !tok.enabled }
+      });
+      await notifyChanged();
+    } catch (err) {
+      toast?.(err?.message || "切换令牌状态失败", "danger");
+    }
+  };
+  const handleTest = async (payload, labelId) => {
+    setTestingId(labelId);
+    setTestBanner(null);
+    try {
+      const res = await platformFetch(platformBase, "/api/library/kb/tokens/test", {
+        method: "POST",
+        body: payload
+      });
+      if (res?.ok) {
+        const names = (res.spaces || []).slice(0, 4).map((s) => s.name).filter(Boolean).join("、");
+        setTestBanner({
+          tone: "brand",
+          text: `连通成功（${res.latency_ms} ms）：该令牌有权访问 ${res.space_count || 0} 个知识空间${names ? `（${names}）` : ""}。`
+        });
+      } else {
+        setTestBanner({ tone: "danger", text: `连通失败：${res?.error || "请检查令牌是否有效"}` });
+      }
+    } catch (err) {
+      setTestBanner({ tone: "danger", text: `连通失败：${err?.message || "请求异常"}` });
+    } finally {
+      setTestingId("");
+    }
+  };
+  const handleDelete = async (tok) => {
+    const ok = confirm ? await confirm({
+      title: `移除个人令牌「${tok.name}」？`,
+      body: "移除后该专属令牌关联的部门/项目知识空间将不再出现在您的知识库列表中。",
+      confirmText: "确认移除",
+      cancelText: "取消",
+      tone: "danger"
+    }) : window.confirm(`确认移除个人令牌「${tok.name}」？`);
+    if (!ok) return;
+    try {
+      await platformFetch(platformBase, `/api/library/kb/tokens/${encodeURIComponent(tok.id)}`, {
+        method: "DELETE"
+      });
+      toast?.(`已移除令牌「${tok.name}」`);
+      await notifyChanged();
+    } catch (err) {
+      toast?.(err?.message || "移除令牌失败", "danger");
+    }
+  };
+  return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+    Modal,
+    {
+      open,
+      size: "m",
+      title,
+      onClose,
+      testId,
+      footer: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Button, { variant: "secondary", onClick: onClose, children: "完成" }),
+      children: /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 14 }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(InlineNotice, { tone: "brand", title: noticeTitle, children: noticeBody }),
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
+          "form",
+          {
+            onSubmit: handleCreate,
+            style: {
+              display: "grid",
+              gridTemplateColumns: "170px 1fr auto",
+              gap: 8,
+              alignItems: "end",
+              padding: 12,
+              borderRadius: "var(--q-r-md)",
+              border: "1px solid var(--q-line)",
+              background: "var(--q-surface-2)"
+            },
+            children: [
+              /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Field, { label: "备注名称", required: true, style: { marginBottom: 0 }, children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+                Input,
+                {
+                  size: "sm",
+                  value: newName,
+                  onChange: (e) => setNewName(e.target.value),
+                  placeholder: "如：运检部专库",
+                  "data-testid": "personal-kb-token-name"
+                }
+              ) }),
+              /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Field, { label: "Bearer Token", required: true, style: { marginBottom: 0 }, children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+                Input,
+                {
+                  size: "sm",
+                  type: "password",
+                  value: newSecret,
+                  onChange: (e) => setNewSecret(e.target.value),
+                  placeholder: "粘贴知识底座分配的专属 Token",
+                  autoComplete: "new-password",
+                  "data-testid": "personal-kb-token-secret"
+                }
+              ) }),
+              /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { style: { display: "flex", gap: 6 }, children: [
+                /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+                  Button,
+                  {
+                    type: "button",
+                    size: "sm",
+                    variant: "secondary",
+                    busy: testingId === "__new__",
+                    disabled: !newSecret.trim(),
+                    onClick: () => void handleTest({ token: newSecret.trim() }, "__new__"),
+                    children: "测试"
+                  }
+                ),
+                /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+                  Button,
+                  {
+                    type: "submit",
+                    size: "sm",
+                    variant: "primary",
+                    busy: adding,
+                    "data-testid": "personal-kb-token-add-btn",
+                    children: "添加绑定"
+                  }
+                )
+              ] })
+            ]
+          }
+        ),
+        testBanner ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(InlineNotice, { tone: testBanner.tone === "danger" ? "danger" : "brand", children: testBanner.text }) : null,
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 8 }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { style: { fontSize: 12.5, fontWeight: 600, color: "var(--q-text-2)" }, children: `已绑定的个人专属令牌（${tokens.length}）` }),
+          loading ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "q-subtle", style: { padding: 12 }, children: "正在读取个人知识令牌…" }) : tokens.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+            "div",
+            {
+              className: "q-subtle",
+              style: {
+                padding: "18px 12px",
+                textAlign: "center",
+                border: "1px solid var(--q-line)",
+                borderRadius: "var(--q-r-md)"
+              },
+              children: "暂未绑定个人专属知识令牌"
+            }
+          ) : tokens.map((tok) => /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
+            "div",
+            {
+              "data-testid": `personal-kb-token-row-${tok.id}`,
+              style: {
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 10,
+                padding: "10px 12px",
+                borderRadius: "var(--q-r-md)",
+                border: "1px solid var(--q-line)",
+                background: "var(--q-surface-1)"
+              },
+              children: [
+                /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, minWidth: 0 }, children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Icon, { name: "key", size: 15, style: { color: "var(--q-brand)", flexShrink: 0 } }),
+                  /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { style: { fontWeight: 600, fontSize: 13.5 }, children: tok.name }),
+                  /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Tag, { children: tok.token_preview || "******" }),
+                  /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Tag, { tone: tok.enabled ? "brand" : void 0, children: tok.enabled ? "已启用" : "已停用" })
+                ] }),
+                /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }, children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+                    Button,
+                    {
+                      size: "sm",
+                      variant: "ghost",
+                      busy: testingId === tok.id,
+                      onClick: () => void handleTest({ token_id: tok.id }, tok.id),
+                      children: "测试"
+                    }
+                  ),
+                  /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Button, { size: "sm", variant: "secondary", onClick: () => void handleToggle(tok), children: tok.enabled ? "停用" : "启用" }),
+                  /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Button, { size: "sm", variant: "danger", onClick: () => void handleDelete(tok), children: "移除" })
+                ] })
+              ]
+            },
+            tok.id
+          ))
+        ] })
+      ] })
+    }
+  );
 }
 
 // deploy/instance/plugins/dsh-web-market/src/apps/hotAppsManager.jsx
@@ -3888,7 +4214,7 @@ function resolvePresetToolBadges(presetMeta, { skills = [], mcps = [], workbench
 }
 
 // deploy/instance/plugins/dsh-web-market/src/runtimeBus.js
-var import_react5 = require("react");
+var import_react6 = require("react");
 var BUILTIN_GENERAL_PRESET_IDS = /* @__PURE__ */ new Set(["cordis"]);
 function resolvePresetTierRank(p) {
   if (!p) return 9;
@@ -4012,8 +4338,8 @@ var runtimeBus = {
   }
 };
 function useRuntimeRoster() {
-  const [, setTick] = (0, import_react5.useState)(0);
-  (0, import_react5.useEffect)(() => {
+  const [, setTick] = (0, import_react6.useState)(0);
+  (0, import_react6.useEffect)(() => {
     const off = runtimeBus.subscribe(() => setTick((n) => n + 1));
     if (!runtimeBus.loaded && !runtimeBus.loading) {
       void runtimeBus.refresh(false);
@@ -4596,8 +4922,8 @@ var plugins_manifest_default = {
 };
 
 // deploy/instance/plugins/dsh-web-market/src/apps/hotAppsManager.jsx
-var import_jsx_runtime3 = require("react/jsx-runtime");
-var React4 = ReactModule.default || ReactModule;
+var import_jsx_runtime4 = require("react/jsx-runtime");
+var React5 = ReactModule.default || ReactModule;
 var BUILTIN_PANEL_IDS = /* @__PURE__ */ new Set([
   "library",
   "schedules",
@@ -4672,8 +4998,8 @@ function normalizeAppRecord(raw) {
   };
 }
 function PendingRestartAppView({ appMeta, reasonText }) {
-  const [restarting, setRestarting] = React4.useState(false);
-  const [errMsg, setErrMsg] = React4.useState("");
+  const [restarting, setRestarting] = React5.useState(false);
+  const [errMsg, setErrMsg] = React5.useState("");
   const handleRestart = async () => {
     if (restarting) return;
     setRestarting(true);
@@ -4688,7 +5014,7 @@ function PendingRestartAppView({ appMeta, reasonText }) {
       setErrMsg(String(err && err.message || "重启请求失败，请稍后重试"));
     }
   };
-  return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(QinghengRoot, { children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+  return /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(QinghengRoot, { children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
     "div",
     {
       "data-testid": `pending-restart-app-${appMeta.item}`,
@@ -4701,7 +5027,7 @@ function PendingRestartAppView({ appMeta, reasonText }) {
         background: "var(--q-bg)",
         color: "var(--q-text-1)"
       },
-      children: /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
+      children: /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
         "div",
         {
           style: {
@@ -4713,14 +5039,14 @@ function PendingRestartAppView({ appMeta, reasonText }) {
             border: "1px solid var(--q-line)"
           },
           children: [
-            /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: "10px", marginBottom: "12px" }, children: [
-              /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Icon, { name: "layers", size: 20 }),
-              /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("h2", { style: { margin: 0, fontSize: "18px", fontWeight: 600, color: "var(--q-text-1)" }, children: appMeta.title })
+            /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: "10px", marginBottom: "12px" }, children: [
+              /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Icon, { name: "layers", size: 20 }),
+              /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("h2", { style: { margin: 0, fontSize: "18px", fontWeight: 600, color: "var(--q-text-1)" }, children: appMeta.title })
             ] }),
-            appMeta.description ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("p", { style: { margin: "0 0 12px 0", fontSize: "14px", color: "var(--q-text-2)", lineHeight: 1.6 }, children: appMeta.description }) : null,
-            /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("p", { style: { margin: "0 0 20px 0", fontSize: "14px", color: "var(--q-text-2)", lineHeight: 1.6 }, children: reasonText || "管理员已为您开通该业务应用权限。该应用包含工作台文档处理服务组件，重启个人工作台后即可完整启用全部功能（历史对话与资料库文件均完整保留）。" }),
-            errMsg ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("p", { style: { margin: "0 0 16px 0", fontSize: "13px", color: "var(--q-danger)" }, children: errMsg }) : null,
-            /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { style: { display: "flex", gap: "12px" }, children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Button, { variant: "primary", disabled: restarting, onClick: handleRestart, children: restarting ? "正在重启个人工作台..." : "立即重启工作台启用" }) })
+            appMeta.description ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("p", { style: { margin: "0 0 12px 0", fontSize: "14px", color: "var(--q-text-2)", lineHeight: 1.6 }, children: appMeta.description }) : null,
+            /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("p", { style: { margin: "0 0 20px 0", fontSize: "14px", color: "var(--q-text-2)", lineHeight: 1.6 }, children: reasonText || "管理员已为您开通该业务应用权限。该应用包含工作台文档处理服务组件，重启个人工作台后即可完整启用全部功能（历史对话与资料库文件均完整保留）。" }),
+            errMsg ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("p", { style: { margin: "0 0 16px 0", fontSize: "13px", color: "var(--q-danger)" }, children: errMsg }) : null,
+            /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { style: { display: "flex", gap: "12px" }, children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Button, { variant: "primary", disabled: restarting, onClick: handleRestart, children: restarting ? "正在重启个人工作台..." : "立即重启工作台启用" }) })
           ]
         }
       )
@@ -4730,7 +5056,7 @@ function PendingRestartAppView({ appMeta, reasonText }) {
 var CachedSlotErrorBoundary = null;
 function getDynamicSlotErrorBoundary() {
   if (CachedSlotErrorBoundary) return CachedSlotErrorBoundary;
-  const BaseComp = React4 && React4.Component || ReactModule.Component;
+  const BaseComp = React5 && React5.Component || ReactModule.Component;
   if (typeof BaseComp !== "function") return null;
   class DynamicSlotErrorBoundary extends BaseComp {
     constructor(props) {
@@ -4745,7 +5071,7 @@ function getDynamicSlotErrorBoundary() {
     render() {
       if (this.state.hasError) {
         if (this.props.slotName === "main") {
-          return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+          return /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
             PendingRestartAppView,
             {
               appMeta: this.props.appMeta,
@@ -4754,7 +5080,7 @@ function getDynamicSlotErrorBoundary() {
           );
         }
         if (this.props.slotName === "sidebar.panellist") {
-          return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { style: { display: "inline-flex" }, children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Icon, { name: "layers", size: 16 }) });
+          return /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { style: { display: "inline-flex" }, children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Icon, { name: "layers", size: 16 }) });
         }
         return null;
       }
@@ -4771,7 +5097,7 @@ function wrapDynamicSlotComponent(Component2, slotName, appMeta) {
   const Boundary = getDynamicSlotErrorBoundary();
   if (!Boundary) return Component2;
   function SafeDynamicSlotWrapper(props) {
-    return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Boundary, { slotName, appMeta, children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Component2, { ...props }) });
+    return /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Boundary, { slotName, appMeta, children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Component2, { ...props }) });
   }
   SafeDynamicSlotWrapper.displayName = `SafeDynamicSlot(${appMeta.item}:${slotName || "slot"})`;
   return SafeDynamicSlotWrapper;
@@ -4904,10 +5230,10 @@ function mountGatewayIframeFallback(ctx, appMeta) {
   });
   const t = scopedCtx.locale.bind(ns);
   function FallbackIcon() {
-    return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { style: { display: "inline-flex" }, children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Icon, { name: "layers", size: 16 }) });
+    return /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { style: { display: "inline-flex" }, children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Icon, { name: "layers", size: 16 }) });
   }
   function FallbackPanel() {
-    return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "q-app-iframe-panel", "data-testid": `dynamic-app-panel-${panelId}`, children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+    return /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: "q-app-iframe-panel", "data-testid": `dynamic-app-panel-${panelId}`, children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
       "iframe",
       {
         title: appMeta.title,
@@ -4942,10 +5268,10 @@ function mountPendingHostRestartFallback(ctx, appMeta) {
   });
   const t = scopedCtx.locale.bind(ns);
   function PendingIcon() {
-    return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { style: { display: "inline-flex" }, children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Icon, { name: "layers", size: 16 }) });
+    return /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { style: { display: "inline-flex" }, children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Icon, { name: "layers", size: 16 }) });
   }
   function PendingPanel() {
-    return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(PendingRestartAppView, { appMeta });
+    return /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(PendingRestartAppView, { appMeta });
   }
   scopedCtx.slots.register({ name: "main", key: panelId, locale: ns }, PendingPanel);
   scopedCtx.slots.inject(
@@ -5476,7 +5802,7 @@ function installHotAppsManager(ctx) {
 }
 
 // deploy/instance/plugins/dsh-web-market/src/composer/ComposerCitationStrip.jsx
-var import_react7 = __toESM(require("react"), 1);
+var import_react8 = __toESM(require("react"), 1);
 
 // deploy/instance/plugins/dsh-web-market/src/composer/citationBus.js
 var equipmentBySession = /* @__PURE__ */ new Map();
@@ -5670,7 +5996,7 @@ if (typeof window !== "undefined") {
 }
 
 // deploy/instance/plugins/dsh-web-market/src/composer/EquipmentBar.jsx
-var import_react6 = __toESM(require("react"), 1);
+var import_react7 = __toESM(require("react"), 1);
 var import_react_dom2 = require("react-dom");
 
 // deploy/instance/plugins/dsh-web-market/src/session/startPresetSession.js
@@ -5926,7 +6252,7 @@ async function ensureBlankSessionWithPreset({ sessions, uiWorkspace, remote, lay
 }
 
 // deploy/instance/plugins/dsh-web-market/src/composer/EquipmentBar.jsx
-var import_jsx_runtime4 = require("react/jsx-runtime");
+var import_jsx_runtime5 = require("react/jsx-runtime");
 function isThinkingLikeTier(tier) {
   if (!tier || typeof tier !== "object") return false;
   const effort = String(tier.reasoning_effort || "").trim().toLowerCase();
@@ -6055,44 +6381,44 @@ function EquipmentBarInner({
   const toast = useToast();
   const { presets, skills, mcps, loaded: rosterLoaded } = useRuntimeRoster();
   const sessionKey = sessionId || "draft";
-  const [equip, setEquip] = (0, import_react6.useState)(() => getSessionEquipment(sessionKey));
-  const [activePresetId, setActivePresetId] = (0, import_react6.useState)(() => readActivePresetId(sessions, sessionId));
+  const [equip, setEquip] = (0, import_react7.useState)(() => getSessionEquipment(sessionKey));
+  const [activePresetId, setActivePresetId] = (0, import_react7.useState)(() => readActivePresetId(sessions, sessionId));
   const useInputHook = typeof useInput === "function" ? useInput : useFallbackInput;
   const inputDraft = useInputHook((s) => s && typeof s.draft === "string" ? s.draft : "");
   const inputPhase = useInputHook((s) => s && s.phase ? s.phase : "plain");
-  const inputSnapshotRef = (0, import_react6.useRef)({ draft: inputDraft, phase: inputPhase });
+  const inputSnapshotRef = (0, import_react7.useRef)({ draft: inputDraft, phase: inputPhase });
   inputSnapshotRef.current = { draft: inputDraft, phase: inputPhase };
-  const [modelMode, setModelMode] = (0, import_react6.useState)(() => getCurrentModelMode());
-  const [modelTiers, setModelTiers] = (0, import_react6.useState)(() => {
+  const [modelMode, setModelMode] = (0, import_react7.useState)(() => getCurrentModelMode());
+  const [modelTiers, setModelTiers] = (0, import_react7.useState)(() => {
     const snap = getCurrentModelTierState();
     return Array.isArray(snap.tiers) && snap.tiers.length > 0 ? snap.tiers : FALLBACK_CHAT_TIERS;
   });
-  const [activeTierId, setActiveTierId] = (0, import_react6.useState)(() => getCurrentModelTierState().tierId || "dsh-fast");
-  const [modeMenuOpen, setModeMenuOpen] = (0, import_react6.useState)(false);
-  const [modeMenuPos, setModeMenuPos] = (0, import_react6.useState)({
+  const [activeTierId, setActiveTierId] = (0, import_react7.useState)(() => getCurrentModelTierState().tierId || "dsh-fast");
+  const [modeMenuOpen, setModeMenuOpen] = (0, import_react7.useState)(false);
+  const [modeMenuPos, setModeMenuPos] = (0, import_react7.useState)({
     left: 0,
     top: void 0,
     bottom: 80,
     maxHeight: 368,
     openUp: true
   });
-  const [moreOpen, setMoreOpen] = (0, import_react6.useState)(false);
-  const [morePos, setMorePos] = (0, import_react6.useState)({
+  const [moreOpen, setMoreOpen] = (0, import_react7.useState)(false);
+  const [morePos, setMorePos] = (0, import_react7.useState)({
     left: 0,
     top: void 0,
     bottom: 80,
     maxHeight: 368,
     openUp: true
   });
-  const [ssoStatus, setSsoStatus] = (0, import_react6.useState)(() => readSgccSsoStatus());
-  const [density, setDensity] = (0, import_react6.useState)("normal");
-  const prevKeyRef = (0, import_react6.useRef)(sessionKey);
-  const barRef = (0, import_react6.useRef)(null);
-  const modeBtnRef = (0, import_react6.useRef)(null);
-  const modeMenuRef = (0, import_react6.useRef)(null);
-  const moreBtnRef = (0, import_react6.useRef)(null);
-  const moreMenuRef = (0, import_react6.useRef)(null);
-  (0, import_react6.useEffect)(() => {
+  const [ssoStatus, setSsoStatus] = (0, import_react7.useState)(() => readSgccSsoStatus());
+  const [density, setDensity] = (0, import_react7.useState)("normal");
+  const prevKeyRef = (0, import_react7.useRef)(sessionKey);
+  const barRef = (0, import_react7.useRef)(null);
+  const modeBtnRef = (0, import_react7.useRef)(null);
+  const modeMenuRef = (0, import_react7.useRef)(null);
+  const moreBtnRef = (0, import_react7.useRef)(null);
+  const moreMenuRef = (0, import_react7.useRef)(null);
+  (0, import_react7.useEffect)(() => {
     setActivePresetId(readActivePresetId(sessions, sessionId));
     if (!sessions || !sessions.list || !sessions.list.subscribe) return void 0;
     return sessions.list.subscribe(() => {
@@ -6100,18 +6426,18 @@ function EquipmentBarInner({
       setActivePresetId((prev) => prev === next ? prev : next);
     });
   }, [sessions, sessionId]);
-  const activePresetMeta = (0, import_react6.useMemo)(
+  const activePresetMeta = (0, import_react7.useMemo)(
     () => resolveActivePresetMeta(activePresetId, presets),
     [activePresetId, presets]
   );
-  const presetHasMail = (0, import_react6.useMemo)(
+  const presetHasMail = (0, import_react7.useMemo)(
     () => Boolean(
       activePresetMeta && Array.isArray(activePresetMeta.skills) && activePresetMeta.skills.includes("sgcc-intranet-mail")
     ),
     [activePresetMeta]
   );
   const presetHasBrowser = Boolean(activePresetMeta && activePresetMeta.playwright);
-  (0, import_react6.useEffect)(() => {
+  (0, import_react7.useEffect)(() => {
     if (typeof window === "undefined" || !inputActions) return void 0;
     const bridge = {
       sessionId: sessionId || "",
@@ -6126,10 +6452,10 @@ function EquipmentBarInner({
       }
     };
   }, [sessionId, inputActions]);
-  (0, import_react6.useEffect)(() => () => {
+  (0, import_react7.useEffect)(() => () => {
     applyComposerPlaceholder("");
   }, []);
-  (0, import_react6.useEffect)(() => {
+  (0, import_react7.useEffect)(() => {
     if (typeof document === "undefined") return void 0;
     const syncSso = () => {
       const next = readSgccSsoStatus();
@@ -6166,7 +6492,7 @@ function EquipmentBarInner({
       window.removeEventListener("focus", syncSso);
     };
   }, []);
-  (0, import_react6.useEffect)(() => {
+  (0, import_react7.useEffect)(() => {
     const barEl = barRef.current;
     if (!barEl || typeof window === "undefined") return void 0;
     const cardEl = barEl.closest("[data-composer-card]") || barEl.closest("[data-composer-seat]") || barEl.parentElement;
@@ -6207,7 +6533,7 @@ function EquipmentBarInner({
       window.removeEventListener("resize", updateDensity);
     };
   }, []);
-  (0, import_react6.useEffect)(() => {
+  (0, import_react7.useEffect)(() => {
     let cancelled = false;
     fetch(instanceApiUrl("api/dsh-web-market/model-mode"), { credentials: "same-origin" }).then((r) => r.ok ? r.json() : null).then((data) => {
       if (cancelled || !data) return;
@@ -6230,7 +6556,7 @@ function EquipmentBarInner({
       cancelled = true;
     };
   }, [sessions, remote]);
-  const handleSwitchModelTier = (0, import_react6.useCallback)(
+  const handleSwitchModelTier = (0, import_react7.useCallback)(
     async (tierOrId) => {
       setModeMenuOpen(false);
       const targetTier = typeof tierOrId === "object" && tierOrId !== null ? tierOrId : modelTiers.find(
@@ -6288,7 +6614,7 @@ function EquipmentBarInner({
     },
     [activeTierId, modelMode, modelTiers, remote, sessions, toast]
   );
-  (0, import_react6.useEffect)(() => {
+  (0, import_react7.useEffect)(() => {
     setActiveEquipmentSession(sessionKey);
     const migrated = migrateDraftEquipmentIfNeeded(prevKeyRef.current, sessionKey);
     prevKeyRef.current = sessionKey;
@@ -6315,11 +6641,11 @@ function EquipmentBarInner({
     });
   }, [sessionKey, sessionId]);
   const mailSkillArmed = equip.skills.includes("sgcc-intranet-mail");
-  (0, import_react6.useEffect)(() => {
+  (0, import_react7.useEffect)(() => {
     const mailTool = COMPOSER_QUICK_TOOLS.find((t) => t.id === "mail");
     applyComposerPlaceholder(mailSkillArmed ? mailTool && mailTool.placeholder || "" : "");
   }, [mailSkillArmed, inputDraft]);
-  (0, import_react6.useEffect)(() => {
+  (0, import_react7.useEffect)(() => {
     if (!modeMenuOpen && !moreOpen) return void 0;
     const syncFloatingPos = () => {
       if (modeMenuOpen && modeBtnRef.current) {
@@ -6455,13 +6781,13 @@ function EquipmentBarInner({
     setMorePos(computeUpwardPopoverPos(moreBtnRef.current, 264));
     setMoreOpen(true);
   };
-  const mailSkillEntry = (0, import_react6.useMemo)(
+  const mailSkillEntry = (0, import_react7.useMemo)(
     () => (skills || []).find((s) => s && s.id === "sgcc-intranet-mail") || null,
     [skills]
   );
   const mailSkillAvailable = Boolean(mailSkillEntry && mailSkillEntry.enabled !== false);
   const mailAvailable = mailSkillAvailable || Boolean(presetHasMail && mailSkillEntry);
-  (0, import_react6.useEffect)(() => {
+  (0, import_react7.useEffect)(() => {
     if (!rosterLoaded || mailAvailable) return;
     if (!equip.skills.includes("sgcc-intranet-mail")) return;
     const cur = getSessionEquipment(sessionKey);
@@ -6472,13 +6798,13 @@ function EquipmentBarInner({
       });
     }
   }, [rosterLoaded, mailAvailable, equip.skills, sessionKey]);
-  const selectableSkills = (0, import_react6.useMemo)(
+  const selectableSkills = (0, import_react7.useMemo)(
     () => (skills || []).filter(
       (s) => s && (s.enabled !== false || equip.skills.includes(s.id) && (s.id !== "sgcc-intranet-mail" || mailAvailable))
     ),
     [skills, equip.skills, mailAvailable]
   );
-  const nonBrowserTools = (0, import_react6.useMemo)(
+  const nonBrowserTools = (0, import_react7.useMemo)(
     () => (mcps || []).filter(
       (m) => m && m.id !== "platform" && m.id !== "browser" && (m.enabled !== false || equip.mcps.includes(m.id))
     ),
@@ -6492,7 +6818,7 @@ function EquipmentBarInner({
   const citeCount = equip.citations.length;
   const hasAllScope = equip.citations.some((c) => c.scope === "all" || c.id === "__library_all__");
   const hasToolsDropdown = selectableSkills.length > 0 || nonBrowserTools.length > 0;
-  const isQuickToolActive = (0, import_react6.useCallback)(
+  const isQuickToolActive = (0, import_react7.useCallback)(
     (toolId) => {
       if (toolId === "library") return citeCount > 0;
       if (toolId === "browser") return browserArmed;
@@ -6501,32 +6827,32 @@ function EquipmentBarInner({
     },
     [citeCount, browserArmed, mailArmed]
   );
-  const availableQuickTools = (0, import_react6.useMemo)(
+  const availableQuickTools = (0, import_react7.useMemo)(
     () => COMPOSER_QUICK_TOOLS.filter((tool) => tool.id !== "mail" || mailAvailable),
     [mailAvailable]
   );
-  const visibleInlineTools = (0, import_react6.useMemo)(() => {
+  const visibleInlineTools = (0, import_react7.useMemo)(() => {
     if (density === "normal") return availableQuickTools;
     if (density === "compact") {
       return availableQuickTools.filter((tool, idx) => idx < 2 || isQuickToolActive(tool.id));
     }
     return availableQuickTools.filter((tool) => isQuickToolActive(tool.id)).slice(0, 1);
   }, [density, isQuickToolActive, availableQuickTools]);
-  const collapsedQuickTools = (0, import_react6.useMemo)(() => {
+  const collapsedQuickTools = (0, import_react7.useMemo)(() => {
     const inlineIds = new Set(visibleInlineTools.map((t) => t.id));
     return availableQuickTools.filter((t) => !inlineIds.has(t.id));
   }, [visibleInlineTools, availableQuickTools]);
   const collapsedActiveCount = collapsedQuickTools.filter((t) => isQuickToolActive(t.id)).length;
   const extraActiveCount = collapsedActiveCount + activeToolsCount;
-  const activeTier = (0, import_react6.useMemo)(
+  const activeTier = (0, import_react7.useMemo)(
     () => modelTiers.find((t) => t && t.id === activeTierId) || modelTiers.find((t) => t && t.is_default) || modelTiers[0] || FALLBACK_CHAT_TIERS[0],
     [modelTiers, activeTierId]
   );
   const activeTierThinking = isThinkingLikeTier(activeTier);
   const showModelTierSwitcher = modelTiers.length >= 2;
   const portalHost = resolvePortalHost();
-  return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(import_jsx_runtime4.Fragment, { children: [
-    /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
+  return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(import_jsx_runtime5.Fragment, { children: [
+    /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(
       "div",
       {
         ref: barRef,
@@ -6534,7 +6860,7 @@ function EquipmentBarInner({
         "data-density": density,
         "data-testid": "composer-equipment-bar",
         children: [
-          showModelTierSwitcher ? /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
+          showModelTierSwitcher ? /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(
             "button",
             {
               ref: modeBtnRef,
@@ -6546,9 +6872,9 @@ function EquipmentBarInner({
               title: activeTier.description ? `当前：${activeTier.name}（${activeTier.description}），点击切换` : `当前：${activeTier.name}，点击切换`,
               onClick: openModeMenu,
               children: [
-                /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Icon, { name: activeTierThinking ? "spark" : "bolt", size: 13 }),
-                /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { children: activeTier.name }),
-                /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Icon, { name: "chevronRight", size: 12, className: "q-mode-trigger__chev" })
+                /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: activeTierThinking ? "spark" : "bolt", size: 13 }),
+                /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { children: activeTier.name }),
+                /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: "chevronRight", size: 12, className: "q-mode-trigger__chev" })
               ]
             }
           ) : null,
@@ -6556,7 +6882,7 @@ function EquipmentBarInner({
             const isActive = isQuickToolActive(tool.id);
             const isToggle = tool.id === "browser" || tool.id === "mail";
             const pillTitle = tool.id === "mail" ? ssoStatus.loggedIn ? `${tool.title}（当前内网账号已认证）` : `${tool.title}（当前未登录内网账号）` : tool.title;
-            return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
+            return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(
               "button",
               {
                 type: "button",
@@ -6566,16 +6892,16 @@ function EquipmentBarInner({
                 title: pillTitle,
                 onClick: () => handleQuickToolClick(tool.id),
                 children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Icon, { name: tool.icon, size: 13 }),
-                  /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { children: tool.label }),
-                  tool.id === "library" && citeCount > 0 ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "q-equip-count", children: hasAllScope ? "全库" : citeCount }) : null,
-                  tool.id === "mail" && ssoStatus.loggedIn ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "q-sso-dot is-on", "aria-hidden": "true" }) : null
+                  /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: tool.icon, size: 13 }),
+                  /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { children: tool.label }),
+                  tool.id === "library" && citeCount > 0 ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-equip-count", children: hasAllScope ? "全库" : citeCount }) : null,
+                  tool.id === "mail" && ssoStatus.loggedIn ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-sso-dot is-on", "aria-hidden": "true" }) : null
                 ]
               },
               tool.id
             );
           }),
-          hasToolsDropdown || collapsedQuickTools.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
+          hasToolsDropdown || collapsedQuickTools.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(
             "button",
             {
               ref: moreBtnRef,
@@ -6587,9 +6913,9 @@ function EquipmentBarInner({
               title: "为当前会话按需勾选技能与 MCP 连接器",
               onClick: openMoreMenu,
               children: [
-                /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Icon, { name: "layers", size: 13 }),
-                /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { children: "技能与连接器" }),
-                extraActiveCount > 0 ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "q-equip-count", children: extraActiveCount }) : null
+                /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: "layers", size: 13 }),
+                /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { children: "技能与连接器" }),
+                extraActiveCount > 0 ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-equip-count", children: extraActiveCount }) : null
               ]
             }
           ) : null
@@ -6597,7 +6923,7 @@ function EquipmentBarInner({
       }
     ),
     showModelTierSwitcher && modeMenuOpen && portalHost ? (0, import_react_dom2.createPortal)(
-      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
+      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
         "div",
         {
           ref: modeMenuRef,
@@ -6618,7 +6944,7 @@ function EquipmentBarInner({
             const selected = tier.id === activeTier.id;
             const thinkingIcon = isThinkingLikeTier(tier);
             const optTestId = tier.id === "dsh-fast" ? "model-mode-fast-btn" : tier.id === "dsh-default" ? "model-mode-thinking-btn" : `model-mode-tier-${tier.id}-btn`;
-            return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
+            return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(
               "button",
               {
                 type: "button",
@@ -6628,12 +6954,12 @@ function EquipmentBarInner({
                 "data-testid": optTestId,
                 onClick: () => void handleSwitchModelTier(tier),
                 children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "q-mode-pop__icon", children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Icon, { name: thinkingIcon ? "spark" : "bolt", size: 15 }) }),
-                  /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("span", { className: "q-mode-pop__body", children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "q-mode-pop__title", children: tier.name }),
-                    tier.description ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "q-mode-pop__desc", children: tier.description }) : null
+                  /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-mode-pop__icon", children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: thinkingIcon ? "spark" : "bolt", size: 15 }) }),
+                  /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("span", { className: "q-mode-pop__body", children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-mode-pop__title", children: tier.name }),
+                    tier.description ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-mode-pop__desc", children: tier.description }) : null
                   ] }),
-                  /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "q-mode-pop__check", children: selected ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Icon, { name: "check", size: 15 }) : null })
+                  /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-mode-pop__check", children: selected ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: "check", size: 15 }) : null })
                 ]
               },
               tier.id
@@ -6644,7 +6970,7 @@ function EquipmentBarInner({
       portalHost
     ) : null,
     moreOpen && portalHost ? (0, import_react_dom2.createPortal)(
-      /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
+      /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(
         "div",
         {
           ref: moreMenuRef,
@@ -6661,9 +6987,9 @@ function EquipmentBarInner({
             zIndex: 960
           },
           children: [
-            collapsedQuickTools.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: "q-more-pop__sec", children: collapsedQuickTools.map((tool) => {
+            collapsedQuickTools.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("div", { className: "q-more-pop__sec", children: collapsedQuickTools.map((tool) => {
               const on = isQuickToolActive(tool.id);
-              return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
+              return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(
                 "button",
                 {
                   type: "button",
@@ -6671,50 +6997,50 @@ function EquipmentBarInner({
                   "data-testid": tool.testId,
                   onClick: () => handleQuickToolClick(tool.id),
                   children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Icon, { name: tool.icon, size: 15 }),
-                    /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "q-more-pop__label", children: tool.label }),
-                    tool.id === "library" && citeCount > 0 ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "q-equip-count", children: hasAllScope ? "全库" : citeCount }) : tool.id === "mail" ? /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("span", { className: "q-more-pop__right", children: [
-                      ssoStatus.loggedIn ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "q-sso-dot is-on", "aria-hidden": "true" }) : null,
-                      on ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Icon, { name: "check", size: 14 }) : /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "q-more-pop__meta", children: tool.meta })
-                    ] }) : on ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Icon, { name: "check", size: 14 }) : /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "q-more-pop__meta", children: tool.meta })
+                    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: tool.icon, size: 15 }),
+                    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-more-pop__label", children: tool.label }),
+                    tool.id === "library" && citeCount > 0 ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-equip-count", children: hasAllScope ? "全库" : citeCount }) : tool.id === "mail" ? /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("span", { className: "q-more-pop__right", children: [
+                      ssoStatus.loggedIn ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-sso-dot is-on", "aria-hidden": "true" }) : null,
+                      on ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: "check", size: 14 }) : /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-more-pop__meta", children: tool.meta })
+                    ] }) : on ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: "check", size: 14 }) : /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-more-pop__meta", children: tool.meta })
                   ]
                 },
                 tool.id
               );
             }) }) : null,
-            /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "q-equip-menu__inner", children: [
-              selectableSkills.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "q-equip-menu__sec", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: "q-equip-menu__hd", children: "技能" }),
+            /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "q-equip-menu__inner", children: [
+              selectableSkills.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "q-equip-menu__sec", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("div", { className: "q-equip-menu__hd", children: "技能" }),
                 selectableSkills.map((s) => {
                   const checked = equip.skills.includes(s.id);
-                  return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
+                  return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(
                     "button",
                     {
                       type: "button",
                       className: `q-equip-menu__item${checked ? " is-checked" : ""}`,
                       onClick: () => s.id === "sgcc-intranet-mail" ? handleMailQuickClick() : toggleSkill(s.id),
                       children: [
-                        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "q-equip-menu__box", children: checked ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Icon, { name: "check", size: 12 }) : null }),
-                        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "q-equip-menu__name", children: s.title || s.id })
+                        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-equip-menu__box", children: checked ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: "check", size: 12 }) : null }),
+                        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-equip-menu__name", children: s.title || s.id })
                       ]
                     },
                     s.id
                   );
                 })
               ] }) : null,
-              nonBrowserTools.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "q-equip-menu__sec", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: "q-equip-menu__hd", children: "MCP 连接器" }),
+              nonBrowserTools.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "q-equip-menu__sec", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("div", { className: "q-equip-menu__hd", children: "MCP 连接器" }),
                 nonBrowserTools.map((m) => {
                   const checked = equip.mcps.includes(m.id);
-                  return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
+                  return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(
                     "button",
                     {
                       type: "button",
                       className: `q-equip-menu__item${checked ? " is-checked" : ""}`,
                       onClick: () => toggleConnector(m.id),
                       children: [
-                        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "q-equip-menu__box", children: checked ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Icon, { name: "check", size: 12 }) : null }),
-                        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "q-equip-menu__name", children: cleanToolTitle(m) })
+                        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-equip-menu__box", children: checked ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: "check", size: 12 }) : null }),
+                        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-equip-menu__name", children: cleanToolTitle(m) })
                       ]
                     },
                     m.id
@@ -6730,11 +7056,11 @@ function EquipmentBarInner({
   ] });
 }
 function EquipmentBar(props) {
-  return /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(QinghengRoot, { children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(EquipmentBarInner, { ...props }) });
+  return /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(QinghengRoot, { children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(EquipmentBarInner, { ...props }) });
 }
 
 // deploy/instance/plugins/dsh-web-market/src/composer/ComposerCitationStrip.jsx
-var import_jsx_runtime5 = require("react/jsx-runtime");
+var import_jsx_runtime6 = require("react/jsx-runtime");
 var HIDDEN_CORE_SKILLS2 = /* @__PURE__ */ new Set([
   "office",
   "office-docx",
@@ -6757,10 +7083,10 @@ function resolveCitationIcon(c) {
   return "book";
 }
 function CitePill({ icon, kind, title, onRemove, children }) {
-  return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("span", { className: "q-cite-chip", "data-kind": kind, title: title || void 0, children: [
-    icon ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: icon, size: 13 }) : null,
-    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-cite-chip__text", children }),
-    onRemove ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
+  return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("span", { className: "q-cite-chip", "data-kind": kind, title: title || void 0, children: [
+    icon ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: icon, size: 13 }) : null,
+    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-cite-chip__text", children }),
+    onRemove ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
       "button",
       {
         type: "button",
@@ -6770,7 +7096,7 @@ function CitePill({ icon, kind, title, onRemove, children }) {
           e.stopPropagation();
           onRemove();
         },
-        children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: "x", size: 11 })
+        children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: "x", size: 11 })
       }
     ) : null
   ] });
@@ -6778,10 +7104,10 @@ function CitePill({ icon, kind, title, onRemove, children }) {
 function ComposerCitationStrip({ sessionId, sessions }) {
   const { presets, skills, mcps } = useRuntimeRoster();
   const sessionKey = sessionId || "draft";
-  const [equip, setEquip] = (0, import_react7.useState)(() => getSessionEquipment(sessionKey));
-  const [activePresetId, setActivePresetId] = (0, import_react7.useState)(() => readActivePresetId2(sessions, sessionId));
-  const prevKeyRef = (0, import_react7.useRef)(sessionKey);
-  (0, import_react7.useEffect)(() => {
+  const [equip, setEquip] = (0, import_react8.useState)(() => getSessionEquipment(sessionKey));
+  const [activePresetId, setActivePresetId] = (0, import_react8.useState)(() => readActivePresetId2(sessions, sessionId));
+  const prevKeyRef = (0, import_react8.useRef)(sessionKey);
+  (0, import_react8.useEffect)(() => {
     setActivePresetId(readActivePresetId2(sessions, sessionId));
     if (!sessions || !sessions.list || !sessions.list.subscribe) return void 0;
     return sessions.list.subscribe(() => {
@@ -6789,7 +7115,7 @@ function ComposerCitationStrip({ sessionId, sessions }) {
       setActivePresetId((prev) => prev === next ? prev : next);
     });
   }, [sessions, sessionId]);
-  (0, import_react7.useEffect)(() => {
+  (0, import_react8.useEffect)(() => {
     setActiveEquipmentSession(sessionKey);
     const migrated = migrateDraftEquipmentIfNeeded(prevKeyRef.current, sessionKey);
     prevKeyRef.current = sessionKey;
@@ -6798,36 +7124,36 @@ function ComposerCitationStrip({ sessionId, sessions }) {
       setEquip(next);
     });
   }, [sessionKey]);
-  const activePresetMeta = (0, import_react7.useMemo)(
+  const activePresetMeta = (0, import_react8.useMemo)(
     () => resolveActivePresetMeta(activePresetId, presets),
     [activePresetId, presets]
   );
-  const nonBrowserTools = (0, import_react7.useMemo)(
+  const nonBrowserTools = (0, import_react8.useMemo)(
     () => (mcps || []).filter((m) => m && m.id !== "platform" && m.id !== "browser"),
     [mcps]
   );
-  const skillTitleMap = (0, import_react7.useMemo)(() => {
+  const skillTitleMap = (0, import_react8.useMemo)(() => {
     const map = /* @__PURE__ */ new Map();
     for (const s of skills || []) map.set(s.id, s.title || s.id);
     return map;
   }, [skills]);
-  const toolTitleMap = (0, import_react7.useMemo)(() => {
+  const toolTitleMap = (0, import_react8.useMemo)(() => {
     const map = /* @__PURE__ */ new Map();
     for (const m of nonBrowserTools) map.set(m.id, cleanToolTitle(m, "扩展工具"));
     return map;
   }, [nonBrowserTools]);
-  const hiddenSkillIds = (0, import_react7.useMemo)(
+  const hiddenSkillIds = (0, import_react8.useMemo)(
     () => /* @__PURE__ */ new Set([
       ...HIDDEN_CORE_SKILLS2,
       ...activePresetMeta && Array.isArray(activePresetMeta.skills) && activePresetMeta.skills || []
     ]),
     [activePresetMeta]
   );
-  const visibleSkills = (0, import_react7.useMemo)(
+  const visibleSkills = (0, import_react8.useMemo)(
     () => equip.skills.filter((sid) => sid && !hiddenSkillIds.has(sid)),
     [equip.skills, hiddenSkillIds]
   );
-  const activeNonBrowserMcps = (0, import_react7.useMemo)(
+  const activeNonBrowserMcps = (0, import_react8.useMemo)(
     () => equip.mcps.filter((id) => id && id !== "browser" && id !== "platform"),
     [equip.mcps]
   );
@@ -6867,7 +7193,7 @@ function ComposerCitationStrip({ sessionId, sessions }) {
     (c) => c.scope === "all" || c.scope === "folder"
   );
   const labelText = equip.citations.length > 0 ? hasScopeCitation ? "问答范围" : "引用" : "已加挂";
-  return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(
+  return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
     "div",
     {
       className: "q-cite-strip",
@@ -6875,12 +7201,12 @@ function ComposerCitationStrip({ sessionId, sessions }) {
       role: "region",
       "aria-label": "会话附加引用与扩展能力",
       children: [
-        /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("span", { className: "q-cite-strip__label", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: equip.citations.length > 0 ? "book" : "layers", size: 13 }),
-          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { children: labelText })
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("span", { className: "q-cite-strip__label", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: equip.citations.length > 0 ? "book" : "layers", size: 13 }),
+          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { children: labelText })
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "q-cite-strip__items", children: [
-          equip.citations.map((c) => /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "q-cite-strip__items", children: [
+          equip.citations.map((c) => /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
             CitePill,
             {
               icon: resolveCitationIcon(c),
@@ -6890,7 +7216,7 @@ function ComposerCitationStrip({ sessionId, sessions }) {
             },
             `cite-${c.id}`
           )),
-          visibleSkills.map((sid) => /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
+          visibleSkills.map((sid) => /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
             CitePill,
             {
               icon: "layers",
@@ -6900,7 +7226,7 @@ function ComposerCitationStrip({ sessionId, sessions }) {
             },
             `skill-${sid}`
           )),
-          activeNonBrowserMcps.map((mid) => /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
+          activeNonBrowserMcps.map((mid) => /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
             CitePill,
             {
               icon: "plug",
@@ -6911,7 +7237,7 @@ function ComposerCitationStrip({ sessionId, sessions }) {
             `tool-${mid}`
           ))
         ] }),
-        extraCount >= 2 ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
+        extraCount >= 2 ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
           "button",
           {
             type: "button",
@@ -6927,9 +7253,9 @@ function ComposerCitationStrip({ sessionId, sessions }) {
 }
 
 // deploy/instance/plugins/dsh-web-market/src/hero/HeroPresetGrid.jsx
-var import_react8 = __toESM(require("react"), 1);
+var import_react9 = __toESM(require("react"), 1);
 var import_react_dom3 = require("react-dom");
-var import_jsx_runtime6 = require("react/jsx-runtime");
+var import_jsx_runtime7 = require("react/jsx-runtime");
 var cachedDisplayName = "";
 function readSharedCachedName() {
   if (cachedDisplayName) return cachedDisplayName;
@@ -6939,8 +7265,8 @@ function readSharedCachedName() {
   return cachedDisplayName;
 }
 function useDisplayName() {
-  const [name, setName] = (0, import_react8.useState)(readSharedCachedName);
-  (0, import_react8.useEffect)(() => {
+  const [name, setName] = (0, import_react9.useState)(readSharedCachedName);
+  (0, import_react9.useEffect)(() => {
     const existing = readSharedCachedName();
     if (existing) {
       if (existing !== name) setName(existing);
@@ -6980,12 +7306,12 @@ function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
   const hostTheme = useHostTheme();
   const showSkel = useDelayedLoading(loading, 300);
   const displayName = useDisplayName();
-  const [heroTarget, setHeroTarget] = (0, import_react8.useState)(() => resolveHeroSessionTarget(sessions, sessionId));
-  const [capMount, setCapMount] = (0, import_react8.useState)(null);
-  const [belowMount, setBelowMount] = (0, import_react8.useState)(null);
-  const [menuOpen, setMenuOpen] = (0, import_react8.useState)(false);
-  const pickerRef = (0, import_react8.useRef)(null);
-  (0, import_react8.useEffect)(() => {
+  const [heroTarget, setHeroTarget] = (0, import_react9.useState)(() => resolveHeroSessionTarget(sessions, sessionId));
+  const [capMount, setCapMount] = (0, import_react9.useState)(null);
+  const [belowMount, setBelowMount] = (0, import_react9.useState)(null);
+  const [menuOpen, setMenuOpen] = (0, import_react9.useState)(false);
+  const pickerRef = (0, import_react9.useRef)(null);
+  (0, import_react9.useEffect)(() => {
     setHeroTarget(resolveHeroSessionTarget(sessions, sessionId));
     if (!sessions || !sessions.list || !sessions.list.subscribe) return void 0;
     return sessions.list.subscribe(() => {
@@ -6995,7 +7321,7 @@ function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
       );
     });
   }, [sessions, sessionId]);
-  (0, import_react8.useEffect)(() => {
+  (0, import_react9.useEffect)(() => {
     if (!menuOpen || typeof document === "undefined") return void 0;
     const onPointerDown = (ev) => {
       if (pickerRef.current && pickerRef.current.contains(ev.target)) return;
@@ -7014,7 +7340,7 @@ function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
       document.removeEventListener("keydown", onKeyDown, true);
     };
   }, [menuOpen]);
-  (0, import_react8.useEffect)(() => {
+  (0, import_react9.useEffect)(() => {
     if (typeof document === "undefined" || !heroTarget.isBlank) {
       setCapMount(null);
       setBelowMount(null);
@@ -7078,7 +7404,7 @@ function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
       setBelowMount(null);
     };
   }, [heroTarget.isBlank]);
-  (0, import_react8.useEffect)(() => {
+  (0, import_react9.useEffect)(() => {
     if (capMount) {
       capMount.setAttribute("data-theme", hostTheme);
     }
@@ -7091,7 +7417,7 @@ function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
   const activeMeta = matchedActiveMeta || presets[0] || DEFAULT_PRESETS[0];
   const fallbackPreset = DEFAULT_PRESETS.find((p) => p.presetId === activePresetId) || DEFAULT_PRESETS[0];
   const activeStarters = activeMeta && Array.isArray(activeMeta.starterPrompts) && activeMeta.starterPrompts.length > 0 ? activeMeta.starterPrompts : fallbackPreset.starterPrompts || [];
-  (0, import_react8.useEffect)(() => {
+  (0, import_react9.useEffect)(() => {
     if (loading || activePresetId === "standard" || matchedActiveMeta || presets.length === 0) {
       return;
     }
@@ -7113,7 +7439,7 @@ function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
     inspectCtx && inspectCtx.active || typeof window !== "undefined" && /[#&?]inspect_session=/.test(String(window.location.hash || ""))
   );
   const greetingText = isInspectMode ? `只读巡检视图 · 成员 ${targetOwner || "当前实例"}` : displayName ? `${greetingNow()}，${displayName}` : greetingNow();
-  const { generalPresets, extendedPresets } = (0, import_react8.useMemo)(() => {
+  const { generalPresets, extendedPresets } = (0, import_react9.useMemo)(() => {
     const general = [];
     const extended = [];
     for (const p of presets || []) {
@@ -7124,13 +7450,13 @@ function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
     return { generalPresets: general, extendedPresets: extended };
   }, [presets]);
   const activeChar = resolveEmployeeChar(activeMeta);
-  const presetToolBadges = (0, import_react8.useMemo)(
+  const presetToolBadges = (0, import_react9.useMemo)(
     () => resolvePresetToolBadges(activeMeta, { skills, mcps, workbenchPluginIds }),
     [activeMeta, skills, mcps, workbenchPluginIds]
   );
   const visiblePresetTools = presetToolBadges.slice(0, 4);
   const overflowPresetTools = presetToolBadges.slice(4);
-  const startersList = heroTarget.isBlank && activeStarters.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("div", { className: "q-hero-starters-below", "data-testid": "hero-starter-prompts", children: activeStarters.slice(0, 4).map((sp, i) => /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
+  const startersList = heroTarget.isBlank && activeStarters.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "q-hero-starters-below", "data-testid": "hero-starter-prompts", children: activeStarters.slice(0, 4).map((sp, i) => /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(
     "button",
     {
       type: "button",
@@ -7139,8 +7465,8 @@ function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
       title: sp,
       onClick: () => fillComposerStarter(sp),
       children: [
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-hero-starter__text", children: sp }),
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-hero-starter__arrow", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: "arrowUpRight", size: 14 }) })
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "q-hero-starter__text", children: sp }),
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "q-hero-starter__arrow", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Icon, { name: "arrowUpRight", size: 14 }) })
       ]
     },
     i
@@ -7148,7 +7474,7 @@ function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
   const renderMenuOption = (p) => {
     const isSel = p.presetId === activePresetId;
     const char = resolveEmployeeChar(p);
-    return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
+    return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(
       "button",
       {
         type: "button",
@@ -7158,25 +7484,25 @@ function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
         "data-testid": `hero-preset-option-${p.presetId}`,
         onClick: () => onPickPreset(p.presetId),
         children: [
-          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Avatar, { kind: "employee", char, seed: p.presetId, size: "sm" }),
-          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-hero-picker__name", children: p.title }),
-          isSel ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-hero-picker__check", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: "check", size: 14 }) }) : null
+          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Avatar, { kind: "employee", char, seed: p.presetId, size: "sm" }),
+          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "q-hero-picker__name", children: p.title }),
+          isSel ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "q-hero-picker__check", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Icon, { name: "check", size: 14 }) }) : null
         ]
       },
       p.presetId
     );
   };
-  const composerCap = heroTarget.isBlank ? /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
+  const composerCap = heroTarget.isBlank ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(
     "div",
     {
       className: "q-composer-cap",
       "data-testid": "composer-integrated-header",
       onMouseDown: (e) => e.stopPropagation(),
       children: [
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "q-composer-cap__info", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Avatar, { kind: "employee", char: activeChar, seed: activeMeta.presetId, size: "sm" }),
-          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-composer-cap__title", children: activeMeta.title }),
-          presetToolBadges.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "q-composer-cap__info", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Avatar, { kind: "employee", char: activeChar, seed: activeMeta.presetId, size: "sm" }),
+          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "q-composer-cap__title", children: activeMeta.title }),
+          presetToolBadges.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(
             "span",
             {
               className: "q-composer-cap__tools",
@@ -7191,8 +7517,8 @@ function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
             }
           ) : null
         ] }),
-        showSkel && (!presets || presets.length === 0) ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("div", { style: { width: 88, flexShrink: 0 }, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Skeleton, { width: "100%", height: 26 }) }) : /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "q-hero-picker", ref: pickerRef, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
+        showSkel && (!presets || presets.length === 0) ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { style: { width: 88, flexShrink: 0 }, children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Skeleton, { width: "100%", height: 26 }) }) : /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "q-hero-picker", ref: pickerRef, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(
             "button",
             {
               type: "button",
@@ -7206,12 +7532,12 @@ function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
                 if (!isInspectMode) setMenuOpen((v) => !v);
               },
               children: [
-                /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { children: "切换助手" }),
-                /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-hero-picker__caret", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: "chevronDown", size: 13 }) })
+                /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { children: "切换助手" }),
+                /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "q-hero-picker__caret", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Icon, { name: "chevronDown", size: 13 }) })
               ]
             }
           ),
-          menuOpen ? /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
+          menuOpen ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(
             "div",
             {
               className: "q-hero-picker__menu",
@@ -7220,7 +7546,7 @@ function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
               "data-testid": "hero-preset-menu",
               children: [
                 generalPresets.map(renderMenuOption),
-                extendedPresets.length > 0 && generalPresets.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("div", { className: "q-hero-picker__divider", role: "separator" }) : null,
+                extendedPresets.length > 0 && generalPresets.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "q-hero-picker__divider", role: "separator" }) : null,
                 extendedPresets.map(renderMenuOption)
               ]
             }
@@ -7229,8 +7555,8 @@ function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
       ]
     }
   ) : null;
-  return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(import_jsx_runtime6.Fragment, { children: [
-    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("div", { className: "q-hero-wrap", "data-theme": hostTheme, "data-testid": "digital-employee-hero-cards", children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("div", { className: "q-hero-greeting", "data-testid": "hero-greeting", children: greetingText }) }),
+  return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(import_jsx_runtime7.Fragment, { children: [
+    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "q-hero-wrap", "data-theme": hostTheme, "data-testid": "digital-employee-hero-cards", children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "q-hero-greeting", "data-testid": "hero-greeting", children: greetingText }) }),
     composerCap ? capMount ? (0, import_react_dom3.createPortal)(composerCap, capMount) : composerCap : null,
     startersList ? belowMount ? (0, import_react_dom3.createPortal)(startersList, belowMount) : startersList : null
   ] });
@@ -9013,7 +9339,7 @@ function ensureMarketStyles() {
 }
 
 // deploy/instance/plugins/dsh-web-market/src/meetings/MeetingWorkbenchPage.jsx
-var import_react9 = __toESM(require("react"), 1);
+var import_react10 = __toESM(require("react"), 1);
 
 // deploy/instance/plugins/dsh-web-market/src/composer/audioUtils.js
 function fmtSec(sec) {
@@ -9045,7 +9371,7 @@ function canUseLiveMic() {
 }
 
 // deploy/instance/plugins/dsh-web-market/src/meetings/MeetingWorkbenchPage.jsx
-var import_jsx_runtime7 = require("react/jsx-runtime");
+var import_jsx_runtime8 = require("react/jsx-runtime");
 var STANDARD_MEETING_TEMPLATE_ID = "gbt9704";
 function emptySummaryData(participants = []) {
   const today = new Intl.DateTimeFormat("en-CA", {
@@ -9080,43 +9406,43 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
   const toast = useToast();
   const confirm = useConfirm();
   const inspectReadOnly = Boolean(globalThis.__dshInspectContext?.active);
-  const [meetings, setMeetings] = (0, import_react9.useState)([]);
-  const [loadingList, setLoadingList] = (0, import_react9.useState)(true);
-  const [searchQuery, setSearchQuery] = (0, import_react9.useState)("");
-  const [activeId, setActiveId] = (0, import_react9.useState)("");
-  const [folderRelPath, setFolderRelPath] = (0, import_react9.useState)("");
-  const [meetingTitle, setMeetingTitle] = (0, import_react9.useState)("");
-  const [audioRelPath, setAudioRelPath] = (0, import_react9.useState)("");
-  const [audioFilename, setAudioFilename] = (0, import_react9.useState)("");
-  const [localAudioBlob, setLocalAudioBlob] = (0, import_react9.useState)(null);
-  const [rawSegments, setRawSegments] = (0, import_react9.useState)([]);
-  const [rawFullText, setRawFullText] = (0, import_react9.useState)("");
-  const [speakerMap, setSpeakerMap] = (0, import_react9.useState)({});
-  const [editingSegIdx, setEditingSegIdx] = (0, import_react9.useState)(-1);
-  const [activeTimeSec, setActiveTimeSec] = (0, import_react9.useState)(0);
-  const [recState, setRecState] = (0, import_react9.useState)("idle");
-  const [elapsedSec, setElapsedSec] = (0, import_react9.useState)(0);
-  const [savedChunks, setSavedChunks] = (0, import_react9.useState)(0);
-  const [savedBytes, setSavedBytes] = (0, import_react9.useState)(0);
-  const [noticeErr, setNoticeErr] = (0, import_react9.useState)("");
-  const [diarizing, setDiarizing] = (0, import_react9.useState)(false);
-  const [savingMeta, setSavingMeta] = (0, import_react9.useState)(false);
-  const [summaryData, setSummaryData] = (0, import_react9.useState)(() => emptySummaryData([]));
-  const [synthesizing, setSynthesizing] = (0, import_react9.useState)(false);
-  const [exportingFmt, setExportingFmt] = (0, import_react9.useState)("");
-  const [docxRelPath, setDocxRelPath] = (0, import_react9.useState)("");
-  const [xlsxRelPath, setXlsxRelPath] = (0, import_react9.useState)("");
-  const [directoryUsers, setDirectoryUsers] = (0, import_react9.useState)([]);
-  const audioRef = (0, import_react9.useRef)(null);
-  const fileInputRef = (0, import_react9.useRef)(null);
-  const recorderRef = (0, import_react9.useRef)(null);
-  const streamRef = (0, import_react9.useRef)(null);
-  const chunksMemRef = (0, import_react9.useRef)([]);
-  const recordingIdRef = (0, import_react9.useRef)("");
-  const recExtRef = (0, import_react9.useRef)(".webm");
-  const appendChainRef = (0, import_react9.useRef)(Promise.resolve());
-  const timerRef = (0, import_react9.useRef)(null);
-  const stopTracksAndTimer = (0, import_react9.useCallback)(() => {
+  const [meetings, setMeetings] = (0, import_react10.useState)([]);
+  const [loadingList, setLoadingList] = (0, import_react10.useState)(true);
+  const [searchQuery, setSearchQuery] = (0, import_react10.useState)("");
+  const [activeId, setActiveId] = (0, import_react10.useState)("");
+  const [folderRelPath, setFolderRelPath] = (0, import_react10.useState)("");
+  const [meetingTitle, setMeetingTitle] = (0, import_react10.useState)("");
+  const [audioRelPath, setAudioRelPath] = (0, import_react10.useState)("");
+  const [audioFilename, setAudioFilename] = (0, import_react10.useState)("");
+  const [localAudioBlob, setLocalAudioBlob] = (0, import_react10.useState)(null);
+  const [rawSegments, setRawSegments] = (0, import_react10.useState)([]);
+  const [rawFullText, setRawFullText] = (0, import_react10.useState)("");
+  const [speakerMap, setSpeakerMap] = (0, import_react10.useState)({});
+  const [editingSegIdx, setEditingSegIdx] = (0, import_react10.useState)(-1);
+  const [activeTimeSec, setActiveTimeSec] = (0, import_react10.useState)(0);
+  const [recState, setRecState] = (0, import_react10.useState)("idle");
+  const [elapsedSec, setElapsedSec] = (0, import_react10.useState)(0);
+  const [savedChunks, setSavedChunks] = (0, import_react10.useState)(0);
+  const [savedBytes, setSavedBytes] = (0, import_react10.useState)(0);
+  const [noticeErr, setNoticeErr] = (0, import_react10.useState)("");
+  const [diarizing, setDiarizing] = (0, import_react10.useState)(false);
+  const [savingMeta, setSavingMeta] = (0, import_react10.useState)(false);
+  const [summaryData, setSummaryData] = (0, import_react10.useState)(() => emptySummaryData([]));
+  const [synthesizing, setSynthesizing] = (0, import_react10.useState)(false);
+  const [exportingFmt, setExportingFmt] = (0, import_react10.useState)("");
+  const [docxRelPath, setDocxRelPath] = (0, import_react10.useState)("");
+  const [xlsxRelPath, setXlsxRelPath] = (0, import_react10.useState)("");
+  const [directoryUsers, setDirectoryUsers] = (0, import_react10.useState)([]);
+  const audioRef = (0, import_react10.useRef)(null);
+  const fileInputRef = (0, import_react10.useRef)(null);
+  const recorderRef = (0, import_react10.useRef)(null);
+  const streamRef = (0, import_react10.useRef)(null);
+  const chunksMemRef = (0, import_react10.useRef)([]);
+  const recordingIdRef = (0, import_react10.useRef)("");
+  const recExtRef = (0, import_react10.useRef)(".webm");
+  const appendChainRef = (0, import_react10.useRef)(Promise.resolve());
+  const timerRef = (0, import_react10.useRef)(null);
+  const stopTracksAndTimer = (0, import_react10.useCallback)(() => {
     if (timerRef.current) {
       clearInterval(timerRef.current);
       timerRef.current = null;
@@ -9129,8 +9455,8 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
       streamRef.current = null;
     }
   }, []);
-  (0, import_react9.useEffect)(() => () => stopTracksAndTimer(), [stopTracksAndTimer]);
-  (0, import_react9.useEffect)(() => {
+  (0, import_react10.useEffect)(() => () => stopTracksAndTimer(), [stopTracksAndTimer]);
+  (0, import_react10.useEffect)(() => {
     let cancelled = false;
     platformFetch(PBASE, "/api/idp/directory").then((res) => {
       if (cancelled) return;
@@ -9142,7 +9468,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
       cancelled = true;
     };
   }, []);
-  const colleagueOptions = (0, import_react9.useMemo)(
+  const colleagueOptions = (0, import_react10.useMemo)(
     () => directoryUsers.map((u) => {
       const displayName = String(u.display_name || u.real_name || u.name || u.username || "").trim();
       const dept = String(u.dept_name || u.org_name || "").trim();
@@ -9156,7 +9482,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
     }),
     [directoryUsers]
   );
-  const hydrateMeetingRecord = (0, import_react9.useCallback)((m) => {
+  const hydrateMeetingRecord = (0, import_react10.useCallback)((m) => {
     if (!m) {
       setActiveId("");
       setFolderRelPath("");
@@ -9196,7 +9522,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
     setXlsxRelPath(m.xlsxRelPath || "");
     setNoticeErr("");
   }, []);
-  const loadMeetings = (0, import_react9.useCallback)(
+  const loadMeetings = (0, import_react10.useCallback)(
     async (preferSelectId = "") => {
       setLoadingList(true);
       try {
@@ -9217,7 +9543,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
     },
     [activeId, hydrateMeetingRecord]
   );
-  (0, import_react9.useEffect)(() => {
+  (0, import_react10.useEffect)(() => {
     void loadMeetings();
     const onFilesChanged = () => void loadMeetings();
     if (typeof window !== "undefined") {
@@ -9226,7 +9552,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
     }
     return void 0;
   }, [loadMeetings]);
-  const persistCurrentMeeting = (0, import_react9.useCallback)(
+  const persistCurrentMeeting = (0, import_react10.useCallback)(
     async (overrides = {}) => {
       if (inspectReadOnly) return null;
       setSavingMeta(true);
@@ -9284,7 +9610,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
       toast
     ]
   );
-  const distinctSpeakers = (0, import_react9.useMemo)(() => {
+  const distinctSpeakers = (0, import_react10.useMemo)(() => {
     const seen = [];
     if (rawSegments.length > 0) {
       for (const seg of rawSegments) {
@@ -9302,7 +9628,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
     }
     return seen;
   }, [rawSegments, rawFullText]);
-  const renamedSegments = (0, import_react9.useMemo)(
+  const renamedSegments = (0, import_react10.useMemo)(
     () => rawSegments.map((seg) => {
       const orig = String(seg?.speaker || "发言人 1").trim();
       const mapped = String(speakerMap[orig] || "").trim() || orig;
@@ -9314,7 +9640,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
     }),
     [rawSegments, speakerMap]
   );
-  const formattedDialogueText = (0, import_react9.useMemo)(() => {
+  const formattedDialogueText = (0, import_react10.useMemo)(() => {
     if (renamedSegments.length > 0) {
       return renamedSegments.map((s) => `[${fmtSec(s.start)} - ${fmtSec(s.end)}] ${s.speaker}：${String(s.text || "").trim()}`).join("\n");
     }
@@ -9327,7 +9653,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
     }
     return out;
   }, [renamedSegments, rawFullText, speakerMap]);
-  const audioPlaybackUrl = (0, import_react9.useMemo)(() => {
+  const audioPlaybackUrl = (0, import_react10.useMemo)(() => {
     if (!audioRelPath) return "";
     return instanceApiUrl(
       `api/dsh-web-library/download?path=${encodeURIComponent(audioRelPath)}&inline=1`
@@ -9344,7 +9670,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
     } catch {
     }
   };
-  const enqueueChunkAppend = (0, import_react9.useCallback)(
+  const enqueueChunkAppend = (0, import_react10.useCallback)(
     (blobChunk, targetDir) => {
       if (!blobChunk || blobChunk.size === 0 || !recordingIdRef.current) return Promise.resolve();
       const recId = recordingIdRef.current;
@@ -9735,7 +10061,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
       toast?.(err?.message || "移入回收站失败", "danger");
     }
   };
-  const filteredMeetings = (0, import_react9.useMemo)(() => {
+  const filteredMeetings = (0, import_react10.useMemo)(() => {
     const kw = searchQuery.trim().toLowerCase();
     if (!kw) return meetings;
     return meetings.filter((m) => {
@@ -9748,7 +10074,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
       return hay.includes(kw);
     });
   }, [meetings, searchQuery]);
-  return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(
+  return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(
     "div",
     {
       "data-testid": "meeting-workbench-page",
@@ -9762,7 +10088,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
         fontFamily: "var(--q-font-sans)"
       },
       children: [
-        /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(
           "aside",
           {
             style: {
@@ -9773,7 +10099,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
               minHeight: 0
             },
             children: [
-              /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(
+              /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(
                 "div",
                 {
                   style: {
@@ -9784,12 +10110,12 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                     gap: 8
                   },
                   children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { style: { display: "inline-flex", alignItems: "center", gap: 6 }, children: [
-                      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Icon, { name: "recordCircle", size: 16, style: { color: "var(--q-brand)" } }),
-                      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { style: { fontSize: 15, fontWeight: 600 }, children: "会议纪要" }),
-                      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(HelpTip, { title: "会议纪要工作台说明", children: "所有会议录音、转写实录、国标 Word 纪要与 Excel 待办台账统一归档于个人资料库「会议纪要/」目录；删除会议自动进入 7 天回收站。" })
+                    /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "inline-flex", alignItems: "center", gap: 6 }, children: [
+                      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Icon, { name: "recordCircle", size: 16, style: { color: "var(--q-brand)" } }),
+                      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { style: { fontSize: 15, fontWeight: 600 }, children: "会议纪要" }),
+                      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(HelpTip, { title: "会议纪要工作台说明", children: "所有会议录音、转写实录、国标 Word 纪要与 Excel 待办台账统一归档于个人资料库「会议纪要/」目录；删除会议自动进入 7 天回收站。" })
                     ] }),
-                    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+                    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                       Button,
                       {
                         size: "sm",
@@ -9804,7 +10130,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                   ]
                 }
               ),
-              /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { style: { padding: "0 12px 10px" }, children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+              /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { style: { padding: "0 12px 10px" }, children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                 SearchInput,
                 {
                   value: searchQuery,
@@ -9813,10 +10139,10 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                   testId: "meeting-wb-search"
                 }
               ) }),
-              /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { style: { flex: 1, overflowY: "auto", padding: "0 8px 12px", display: "flex", flexDirection: "column", gap: 4 }, children: loadingList ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "q-subtle", style: { padding: 18, textAlign: "center", fontSize: 12.5 }, children: "正在读取会议台账…" }) : filteredMeetings.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "q-subtle", style: { padding: "28px 12px", textAlign: "center", fontSize: 12.5 }, children: "暂无历史会议记录，点击右上角「新建会议」开始实时录音或上传音频。" }) : filteredMeetings.map((item) => {
+              /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { style: { flex: 1, overflowY: "auto", padding: "0 8px 12px", display: "flex", flexDirection: "column", gap: 4 }, children: loadingList ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "q-subtle", style: { padding: 18, textAlign: "center", fontSize: 12.5 }, children: "正在读取会议台账…" }) : filteredMeetings.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "q-subtle", style: { padding: "28px 12px", textAlign: "center", fontSize: 12.5 }, children: "暂无历史会议记录，点击右上角「新建会议」开始实时录音或上传音频。" }) : filteredMeetings.map((item) => {
                 const isAct = activeId && item.id === activeId || folderRelPath && item.folderRelPath && item.folderRelPath === folderRelPath;
                 const segCnt = Array.isArray(item.rawSegments) ? item.rawSegments.length : 0;
-                return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(
+                return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(
                   "div",
                   {
                     role: "button",
@@ -9840,8 +10166,8 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                       cursor: "pointer"
                     },
                     children: [
-                      /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }, children: [
-                        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+                      /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }, children: [
+                        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                           "span",
                           {
                             style: {
@@ -9857,7 +10183,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                             children: item.title || "未命名会议"
                           }
                         ),
-                        !inspectReadOnly ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+                        !inspectReadOnly ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                           IconButton,
                           {
                             icon: "trash",
@@ -9870,10 +10196,10 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                           }
                         ) : null
                       ] }),
-                      /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }, children: [
-                        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "q-subtle", style: { fontSize: 11.5 }, children: fmtTime(item.updatedAt) }),
-                        segCnt > 0 ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Tag, { children: `${segCnt} 段发言` }) : null,
-                        item.docxRelPath ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Tag, { tone: "brand", children: "已出纪要" }) : null
+                      /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }, children: [
+                        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "q-subtle", style: { fontSize: 11.5 }, children: fmtTime(item.updatedAt) }),
+                        segCnt > 0 ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Tag, { children: `${segCnt} 段发言` }) : null,
+                        item.docxRelPath ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Tag, { tone: "brand", children: "已出纪要" }) : null
                       ] })
                     ]
                   },
@@ -9883,7 +10209,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
             ]
           }
         ),
-        /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(
           "section",
           {
             style: {
@@ -9894,7 +10220,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
               overflow: "hidden"
             },
             children: [
-              /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(
+              /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(
                 "div",
                 {
                   style: {
@@ -9906,8 +10232,8 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                     background: "var(--q-surface-1)"
                   },
                   children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8 }, children: [
-                      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+                    /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8 }, children: [
+                      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                         Input,
                         {
                           value: meetingTitle,
@@ -9923,9 +10249,9 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                           style: { fontWeight: 600, fontSize: 14.5 }
                         }
                       ),
-                      savingMeta ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Tag, { children: "保存中…" }) : folderRelPath ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Tag, { children: "已归档至资料库" }) : null
+                      savingMeta ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Tag, { children: "保存中…" }) : folderRelPath ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Tag, { children: "已归档至资料库" }) : null
                     ] }),
-                    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+                    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                       "input",
                       {
                         ref: fileInputRef,
@@ -9935,8 +10261,8 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                         onChange: handleUploadAudio
                       }
                     ),
-                    /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
-                      recState === "idle" ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+                    /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
+                      recState === "idle" ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                         Button,
                         {
                           size: "sm",
@@ -9947,8 +10273,8 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                           onClick: () => void handleStartRecording(),
                           children: "开始实时录音"
                         }
-                      ) : /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(import_jsx_runtime7.Fragment, { children: [
-                        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+                      ) : /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(import_jsx_runtime8.Fragment, { children: [
+                        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                           Button,
                           {
                             size: "sm",
@@ -9959,7 +10285,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                             children: recState === "paused" ? `继续 (${fmtSec(elapsedSec)})` : `暂停 (${fmtSec(elapsedSec)})`
                           }
                         ),
-                        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+                        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                           Button,
                           {
                             size: "sm",
@@ -9971,7 +10297,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                           }
                         )
                       ] }),
-                      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+                      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                         Button,
                         {
                           size: "sm",
@@ -9983,7 +10309,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                           children: "上传录音文件"
                         }
                       ),
-                      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+                      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                         Button,
                         {
                           size: "sm",
@@ -9996,11 +10322,11 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                           children: diarizing ? "声纹分离转写中…" : "多人声纹分离转写"
                         }
                       ),
-                      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(HelpTip, { title: "30 秒防丢分片与点击跳播说明", children: "实时录音每 30 秒自动切片落入「资料库 → 会议纪要」，意外关闭网页不丢已录音频；转写完成后点击下方任意发言时间戳即可定位回放原声。" })
+                      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(HelpTip, { title: "30 秒防丢分片与点击跳播说明", children: "实时录音每 30 秒自动切片落入「资料库 → 会议纪要」，意外关闭网页不丢已录音频；转写完成后点击下方任意发言时间戳即可定位回放原声。" })
                     ] }),
-                    savedChunks > 0 || audioPlaybackUrl ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 6 }, children: [
-                      savedChunks > 0 && recState !== "idle" ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "q-subtle", style: { fontSize: 12 }, children: `已自动落盘保存 ${savedChunks} 个分片（${formatBytes(savedBytes)}）` }) : null,
-                      audioPlaybackUrl ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+                    savedChunks > 0 || audioPlaybackUrl ? /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 6 }, children: [
+                      savedChunks > 0 && recState !== "idle" ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "q-subtle", style: { fontSize: 12 }, children: `已自动落盘保存 ${savedChunks} 个分片（${formatBytes(savedBytes)}）` }) : null,
+                      audioPlaybackUrl ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                         "audio",
                         {
                           ref: audioRef,
@@ -10016,9 +10342,9 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                   ]
                 }
               ),
-              /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { style: { flex: 1, overflowY: "auto", padding: "12px 16px", display: "flex", flexDirection: "column", gap: 12 }, children: [
-                noticeErr ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(InlineNotice, { tone: "warn", title: "会议录音与转写提示", children: noticeErr }) : null,
-                distinctSpeakers.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(
+              /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { flex: 1, overflowY: "auto", padding: "12px 16px", display: "flex", flexDirection: "column", gap: 12 }, children: [
+                noticeErr ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(InlineNotice, { tone: "warn", title: "会议录音与转写提示", children: noticeErr }) : null,
+                distinctSpeakers.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(
                   "div",
                   {
                     style: {
@@ -10032,11 +10358,11 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                     },
                     "data-testid": "meeting-wb-speaker-mapper",
                     children: [
-                      /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between" }, children: [
-                        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { style: { fontSize: 12.5, fontWeight: 600, color: "var(--q-text-2)" }, children: "参会人声纹实名映射（点选单位名录同事或直接输入姓名）" }),
-                        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Tag, { children: `${distinctSpeakers.length} 位发言人` })
+                      /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between" }, children: [
+                        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { style: { fontSize: 12.5, fontWeight: 600, color: "var(--q-text-2)" }, children: "参会人声纹实名映射（点选单位名录同事或直接输入姓名）" }),
+                        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Tag, { children: `${distinctSpeakers.length} 位发言人` })
                       ] }),
-                      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { style: { display: "flex", flexDirection: "column", gap: 6 }, children: distinctSpeakers.map((origSp) => /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(
+                      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { style: { display: "flex", flexDirection: "column", gap: 6 }, children: distinctSpeakers.map((origSp) => /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(
                         "div",
                         {
                           style: {
@@ -10046,9 +10372,9 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                             gap: 6
                           },
                           children: [
-                            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Tag, { children: origSp }),
-                            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "q-subtle", style: { textAlign: "center" }, children: "→" }),
-                            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+                            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Tag, { children: origSp }),
+                            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "q-subtle", style: { textAlign: "center" }, children: "→" }),
+                            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                               Combobox,
                               {
                                 value: colleagueOptions.some((o) => o.value === speakerMap[origSp]) ? speakerMap[origSp] : "",
@@ -10063,7 +10389,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                                 searchPlaceholder: "搜姓名或部门…"
                               }
                             ),
-                            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+                            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                               Input,
                               {
                                 size: "sm",
@@ -10082,12 +10408,12 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                     ]
                   }
                 ) : null,
-                renamedSegments.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { style: { display: "flex", flexDirection: "column", gap: 8 }, "data-testid": "meeting-wb-segments", children: renamedSegments.map((seg, idx) => {
+                renamedSegments.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { style: { display: "flex", flexDirection: "column", gap: 8 }, "data-testid": "meeting-wb-segments", children: renamedSegments.map((seg, idx) => {
                   const startN = Number(seg.start) || 0;
                   const endN = Number(seg.end) || startN + 3;
                   const isPlayingSeg = audioPlaybackUrl && activeTimeSec >= startN && activeTimeSec <= endN;
                   const isEditing = editingSegIdx === idx && !inspectReadOnly;
-                  return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(
+                  return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(
                     "div",
                     {
                       style: {
@@ -10100,9 +10426,9 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                         gap: 5
                       },
                       children: [
-                        /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }, children: [
-                          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { style: { fontSize: 13, fontWeight: 600, color: "var(--q-text-1)" }, children: seg.speaker }),
-                          /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(
+                        /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }, children: [
+                          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { style: { fontSize: 13, fontWeight: 600, color: "var(--q-text-1)" }, children: seg.speaker }),
+                          /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(
                             "button",
                             {
                               type: "button",
@@ -10123,13 +10449,13 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                                 fontFamily: "var(--q-font-mono)"
                               },
                               children: [
-                                /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Icon, { name: "play", size: 11 }),
+                                /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Icon, { name: "play", size: 11 }),
                                 `${fmtSec(startN)} - ${fmtSec(endN)}`
                               ]
                             }
                           )
                         ] }),
-                        isEditing ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+                        isEditing ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                           Textarea,
                           {
                             rows: 2,
@@ -10141,7 +10467,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                             },
                             autoFocus: true
                           }
-                        ) : /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+                        ) : /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                           "div",
                           {
                             onClick: () => {
@@ -10161,7 +10487,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                     },
                     idx
                   );
-                }) }) : rawFullText.trim() ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Field, { label: "会议转写实录（可直接修订错别字）", children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+                }) }) : rawFullText.trim() ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Field, { label: "会议转写实录（可直接修订错别字）", children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                   Textarea,
                   {
                     rows: 14,
@@ -10170,13 +10496,13 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                     onChange: (e) => setRawFullText(e.target.value),
                     onBlur: () => void persistCurrentMeeting()
                   }
-                ) }) : /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+                ) }) : /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                   EmptyState,
                   {
                     icon: "waveform",
                     title: "等待开始录音或上传会议音频",
                     description: "支持实时麦克风分片防丢录音或上传 .mp3 / .m4a / .wav / .webm 音频；也可直接在下方粘贴速记文稿后由右侧一键提炼国标纪要与待办台账。",
-                    action: !inspectReadOnly ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+                    action: !inspectReadOnly ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                       Button,
                       {
                         size: "sm",
@@ -10193,7 +10519,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
             ]
           }
         ),
-        /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(
           "section",
           {
             style: {
@@ -10204,7 +10530,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
               background: "var(--q-surface-1)"
             },
             children: [
-              /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+              /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                 "div",
                 {
                   style: {
@@ -10214,9 +10540,9 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                     flexDirection: "column",
                     gap: 10
                   },
-                  children: /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }, children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { style: { fontSize: 14, fontWeight: 600 }, children: "会议纪要与行动待办台账" }),
-                    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+                  children: /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }, children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { style: { fontSize: 14, fontWeight: 600 }, children: "会议纪要与行动待办台账" }),
+                    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                       Button,
                       {
                         size: "sm",
@@ -10232,9 +10558,9 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                   ] })
                 }
               ),
-              /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { style: { flex: 1, overflowY: "auto", padding: "12px 16px", display: "flex", flexDirection: "column", gap: 14 }, children: [
-                /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { style: { display: "grid", gridTemplateColumns: "130px 120px 1fr", gap: 8 }, children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Field, { label: "会议日期", children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+              /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { flex: 1, overflowY: "auto", padding: "12px 16px", display: "flex", flexDirection: "column", gap: 14 }, children: [
+                /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "grid", gridTemplateColumns: "130px 120px 1fr", gap: 8 }, children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Field, { label: "会议日期", children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                     Input,
                     {
                       size: "sm",
@@ -10244,7 +10570,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                       onBlur: () => void persistCurrentMeeting()
                     }
                   ) }),
-                  /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Field, { label: "主持人", children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+                  /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Field, { label: "主持人", children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                     Input,
                     {
                       size: "sm",
@@ -10255,7 +10581,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                       placeholder: "姓名"
                     }
                   ) }),
-                  /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Field, { label: "参会人员", children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+                  /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Field, { label: "参会人员", children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                     Input,
                     {
                       size: "sm",
@@ -10267,7 +10593,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                     }
                   ) })
                 ] }),
-                /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Field, { label: "会议总体概况与核心结论", children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+                /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Field, { label: "会议总体概况与核心结论", children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                   Textarea,
                   {
                     rows: 2,
@@ -10278,10 +10604,10 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                     placeholder: "概述本次会议背景与总体部署要求…"
                   }
                 ) }),
-                /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 6 }, children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between" }, children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { style: { fontSize: 12.5, fontWeight: 600, color: "var(--q-text-2)" }, children: "会议议题与议定事项" }),
-                    !inspectReadOnly ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+                /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 6 }, children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between" }, children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { style: { fontSize: 12.5, fontWeight: 600, color: "var(--q-text-2)" }, children: "会议议题与议定事项" }),
+                    !inspectReadOnly ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                       Button,
                       {
                         size: "sm",
@@ -10295,7 +10621,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                       }
                     ) : null
                   ] }),
-                  /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { style: { display: "flex", flexDirection: "column", gap: 8 }, children: (summaryData.topics || []).map((tp, idx) => /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(
+                  /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { style: { display: "flex", flexDirection: "column", gap: 8 }, children: (summaryData.topics || []).map((tp, idx) => /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(
                     "div",
                     {
                       style: {
@@ -10308,9 +10634,9 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                         gap: 6
                       },
                       children: [
-                        /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 6 }, children: [
-                          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Tag, { children: `议题 ${idx + 1}` }),
-                          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+                        /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 6 }, children: [
+                          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Tag, { children: `议题 ${idx + 1}` }),
+                          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                             Input,
                             {
                               size: "sm",
@@ -10327,7 +10653,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                               style: { flex: 1 }
                             }
                           ),
-                          !inspectReadOnly && (summaryData.topics || []).length > 1 ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+                          !inspectReadOnly && (summaryData.topics || []).length > 1 ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                             IconButton,
                             {
                               icon: "trash",
@@ -10340,7 +10666,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                             }
                           ) : null
                         ] }),
-                        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+                        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                           Textarea,
                           {
                             rows: 2,
@@ -10356,7 +10682,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                             placeholder: "讨论要点与事实陈述…"
                           }
                         ),
-                        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+                        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                           Input,
                           {
                             size: "sm",
@@ -10377,10 +10703,10 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                     idx
                   )) })
                 ] }),
-                /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 6 }, children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between" }, children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { style: { fontSize: 12.5, fontWeight: 600, color: "var(--q-text-2)" }, children: "行动待办责任台账（可一键导出 Excel 跟进表）" }),
-                    !inspectReadOnly ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+                /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 6 }, children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between" }, children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { style: { fontSize: 12.5, fontWeight: 600, color: "var(--q-text-2)" }, children: "行动待办责任台账（可一键导出 Excel 跟进表）" }),
+                    !inspectReadOnly ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                       Button,
                       {
                         size: "sm",
@@ -10398,7 +10724,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                       }
                     ) : null
                   ] }),
-                  /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+                  /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                     "div",
                     {
                       style: {
@@ -10406,16 +10732,16 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                         borderRadius: "var(--q-r-md)",
                         overflow: "hidden"
                       },
-                      children: /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("table", { className: "q-table", style: { width: "100%", fontSize: 12.5 }, children: [
-                        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("thead", { children: /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("tr", { children: [
-                          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("th", { children: "待办事项" }),
-                          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("th", { style: { width: 92 }, children: "责任人" }),
-                          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("th", { style: { width: 96 }, children: "部门" }),
-                          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("th", { style: { width: 88 }, children: "完成时限" }),
-                          !inspectReadOnly ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("th", { style: { width: 38 } }) : null
+                      children: /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("table", { className: "q-table", style: { width: "100%", fontSize: 12.5 }, children: [
+                        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("thead", { children: /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("tr", { children: [
+                          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("th", { children: "待办事项" }),
+                          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("th", { style: { width: 92 }, children: "责任人" }),
+                          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("th", { style: { width: 96 }, children: "部门" }),
+                          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("th", { style: { width: 88 }, children: "完成时限" }),
+                          !inspectReadOnly ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("th", { style: { width: 38 } }) : null
                         ] }) }),
-                        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("tbody", { children: (summaryData.action_items || []).map((act, idx) => /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("tr", { children: [
-                          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("td", { children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+                        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("tbody", { children: (summaryData.action_items || []).map((act, idx) => /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("tr", { children: [
+                          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("td", { children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                             Input,
                             {
                               size: "sm",
@@ -10431,7 +10757,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                               placeholder: "具体待办动作"
                             }
                           ) }),
-                          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("td", { children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+                          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("td", { children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                             Input,
                             {
                               size: "sm",
@@ -10451,7 +10777,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                               placeholder: "姓名"
                             }
                           ) }),
-                          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("td", { children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+                          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("td", { children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                             Input,
                             {
                               size: "sm",
@@ -10467,7 +10793,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                               placeholder: "部门"
                             }
                           ) }),
-                          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("td", { children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+                          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("td", { children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                             Input,
                             {
                               size: "sm",
@@ -10483,7 +10809,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                               placeholder: "时限"
                             }
                           ) }),
-                          !inspectReadOnly ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("td", { children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+                          !inspectReadOnly ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("td", { children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                             IconButton,
                             {
                               icon: "trash",
@@ -10500,7 +10826,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                     }
                   )
                 ] }),
-                docxRelPath || xlsxRelPath ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(
+                docxRelPath || xlsxRelPath ? /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(
                   "div",
                   {
                     style: {
@@ -10514,16 +10840,16 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                     },
                     "data-testid": "meeting-wb-exported-files",
                     children: [
-                      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { style: { fontSize: 12.5, fontWeight: 600 }, children: "已归档成品（点击可在右侧在线打开精修）：" }),
-                      /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { style: { display: "flex", gap: 8, flexWrap: "wrap" }, children: [
-                        docxRelPath ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Button, { size: "sm", variant: "secondary", icon: "fileText", onClick: () => void handleOpenInUniver(docxRelPath), children: `打开 Word 纪要（${docxRelPath.split("/").pop()}）` }) : null,
-                        xlsxRelPath ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Button, { size: "sm", variant: "secondary", icon: "table", onClick: () => void handleOpenInUniver(xlsxRelPath), children: `打开待办台账（${xlsxRelPath.split("/").pop()}）` }) : null
+                      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { style: { fontSize: 12.5, fontWeight: 600 }, children: "已归档成品（点击可在右侧在线打开精修）：" }),
+                      /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "flex", gap: 8, flexWrap: "wrap" }, children: [
+                        docxRelPath ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Button, { size: "sm", variant: "secondary", icon: "fileText", onClick: () => void handleOpenInUniver(docxRelPath), children: `打开 Word 纪要（${docxRelPath.split("/").pop()}）` }) : null,
+                        xlsxRelPath ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Button, { size: "sm", variant: "secondary", icon: "table", onClick: () => void handleOpenInUniver(xlsxRelPath), children: `打开待办台账（${xlsxRelPath.split("/").pop()}）` }) : null
                       ] })
                     ]
                   }
                 ) : null
               ] }),
-              /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(
+              /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(
                 "div",
                 {
                   style: {
@@ -10537,7 +10863,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                     background: "var(--q-surface-1)"
                   },
                   children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+                    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                       Button,
                       {
                         size: "sm",
@@ -10548,8 +10874,8 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                         children: "带入对话"
                       }
                     ),
-                    /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
-                      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+                    /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
+                      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                         Button,
                         {
                           size: "sm",
@@ -10562,7 +10888,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                           children: "导出待办 (.xlsx)"
                         }
                       ),
-                      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+                      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                         Button,
                         {
                           size: "sm",
@@ -10587,12 +10913,12 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
   );
 }
 function MeetingWorkbenchPage(props) {
-  return /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(QinghengRoot, { children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(MeetingWorkbenchInner, { ...props }) });
+  return /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(QinghengRoot, { children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(MeetingWorkbenchInner, { ...props }) });
 }
 
 // deploy/instance/plugins/dsh-web-market/src/session/TurnFollowUps.jsx
-var import_react10 = __toESM(require("react"), 1);
-var import_jsx_runtime8 = require("react/jsx-runtime");
+var import_react11 = __toESM(require("react"), 1);
+var import_jsx_runtime9 = require("react/jsx-runtime");
 var FOLLOWUP_MEM_CACHE = /* @__PURE__ */ new Map();
 var FOLLOWUP_INFLIGHT = /* @__PURE__ */ new Map();
 var STORAGE_PREFIX = "dsh:followups:v1:";
@@ -10718,7 +11044,7 @@ function selectEncodedTurnState(snapshot, turnLoc) {
   return `1|1|${userText}\0${assistantText}`;
 }
 var useFallbackTurnChat = () => "0|0||";
-var TurnFollowUps = (0, import_react10.memo)(function TurnFollowUps2({
+var TurnFollowUps = (0, import_react11.memo)(function TurnFollowUps2({
   turn,
   seq,
   sessionId,
@@ -10726,10 +11052,10 @@ var TurnFollowUps = (0, import_react10.memo)(function TurnFollowUps2({
   useChat
 }) {
   const { presets } = useRuntimeRoster();
-  const markerRef = (0, import_react10.useRef)(null);
+  const markerRef = (0, import_react11.useRef)(null);
   const useChatHook = typeof useChat === "function" ? useChat : useFallbackTurnChat;
   const encoded = useChatHook((snapshot) => selectEncodedTurnState(snapshot, turn));
-  const parsed = (0, import_react10.useMemo)(() => {
+  const parsed = (0, import_react11.useMemo)(() => {
     const firstSep = encoded.indexOf("|");
     const secondSep = encoded.indexOf("|", firstSep + 1);
     const isLatestReal = encoded.slice(0, firstSep) === "1";
@@ -10743,8 +11069,8 @@ var TurnFollowUps = (0, import_react10.memo)(function TurnFollowUps2({
   const turnNum = turn && typeof turn.turn === "number" ? turn.turn : -1;
   const endSeq = turn && turn.end && turn.end.seq || seq || 0;
   const cacheKey = sessionId && turnNum >= 0 && endSeq ? `${sessionId}:${turnNum}:${endSeq}` : "";
-  const [suggestions, setSuggestions] = (0, import_react10.useState)(() => readCachedSuggestions(cacheKey) || []);
-  (0, import_react10.useLayoutEffect)(() => {
+  const [suggestions, setSuggestions] = (0, import_react11.useState)(() => readCachedSuggestions(cacheKey) || []);
+  (0, import_react11.useLayoutEffect)(() => {
     const el = markerRef.current;
     const tailEl = el && el.closest ? el.closest("[data-turn-tail]") : null;
     if (!tailEl) return void 0;
@@ -10761,7 +11087,7 @@ var TurnFollowUps = (0, import_react10.memo)(function TurnFollowUps2({
   const isInspectMode = Boolean(
     inspectCtx && inspectCtx.active || typeof window !== "undefined" && /[#&?]inspect_session=/.test(String(window.location.hash || ""))
   );
-  (0, import_react10.useEffect)(() => {
+  (0, import_react11.useEffect)(() => {
     if (!parsed.isLatestReal || !parsed.closedOk || !cacheKey || parsed.assistantText.length < 4) {
       setSuggestions([]);
       return void 0;
@@ -10818,9 +11144,9 @@ var TurnFollowUps = (0, import_react10.memo)(function TurnFollowUps2({
   ]);
   if (!parsed.isLatestReal) return null;
   if (!suggestions || suggestions.length === 0) {
-    return /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { ref: markerRef, style: { display: "none" }, "aria-hidden": "true" });
+    return /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { ref: markerRef, style: { display: "none" }, "aria-hidden": "true" });
   }
-  return /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+  return /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
     "div",
     {
       ref: markerRef,
@@ -10828,7 +11154,7 @@ var TurnFollowUps = (0, import_react10.memo)(function TurnFollowUps2({
       "data-testid": "turn-followup-suggestions",
       role: "group",
       "aria-label": "继续追问建议",
-      children: suggestions.map((item, idx) => /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(
+      children: suggestions.map((item, idx) => /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(
         "button",
         {
           type: "button",
@@ -10842,8 +11168,8 @@ var TurnFollowUps = (0, import_react10.memo)(function TurnFollowUps2({
             }
           },
           children: [
-            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "q-turn-followup-chip__text", children: item }),
-            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "q-turn-followup-chip__arrow", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Icon, { name: "arrowUpRight", size: 13 }) })
+            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { className: "q-turn-followup-chip__text", children: item }),
+            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { className: "q-turn-followup-chip__arrow", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Icon, { name: "arrowUpRight", size: 13 }) })
           ]
         },
         `${idx}-${item}`
@@ -10853,8 +11179,8 @@ var TurnFollowUps = (0, import_react10.memo)(function TurnFollowUps2({
 });
 
 // deploy/instance/plugins/dsh-web-market/src/session/TurnSpeaker.jsx
-var import_react11 = __toESM(require("react"), 1);
-var import_jsx_runtime9 = require("react/jsx-runtime");
+var import_react12 = __toESM(require("react"), 1);
+var import_jsx_runtime10 = require("react/jsx-runtime");
 function readSessionPresetId2(sessions, sessionId) {
   if (!sessionId || !sessions || !sessions.list || !sessions.list.getSnapshot) {
     return "standard";
@@ -10863,10 +11189,10 @@ function readSessionPresetId2(sessions, sessionId) {
   const raw = s && s.projectionValues && s.projectionValues.agentPreset || "standard";
   return stripPtcSuffix(raw);
 }
-var TurnSpeaker = (0, import_react11.memo)(function TurnSpeaker2({ sessionId, sessions }) {
+var TurnSpeaker = (0, import_react12.memo)(function TurnSpeaker2({ sessionId, sessions }) {
   const { presets } = useRuntimeRoster();
-  const [presetId, setPresetId] = (0, import_react11.useState)(() => readSessionPresetId2(sessions, sessionId));
-  (0, import_react11.useEffect)(() => {
+  const [presetId, setPresetId] = (0, import_react12.useState)(() => readSessionPresetId2(sessions, sessionId));
+  (0, import_react12.useEffect)(() => {
     setPresetId(readSessionPresetId2(sessions, sessionId));
     if (!sessions || !sessions.list || !sessions.list.subscribe) return void 0;
     return sessions.list.subscribe(() => {
@@ -10876,15 +11202,15 @@ var TurnSpeaker = (0, import_react11.memo)(function TurnSpeaker2({ sessionId, se
   }, [sessions, sessionId]);
   const meta = resolveActivePresetMeta(presetId, presets);
   const char = resolveEmployeeChar(meta);
-  return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(
+  return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(
     "div",
     {
       className: "q-turn-speaker",
       "data-testid": "dsh-turn-speaker",
       "data-preset-id": meta.presetId,
       children: [
-        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Avatar, { kind: "employee", char, seed: meta.presetId, size: "sm" }),
-        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { className: "q-turn-speaker__name", children: meta.title })
+        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Avatar, { kind: "employee", char, seed: meta.presetId, size: "sm" }),
+        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "q-turn-speaker__name", children: meta.title })
       ]
     }
   );
@@ -11467,9 +11793,9 @@ function installSidebarEmployeeGrouping(ctx) {
 }
 
 // deploy/instance/plugins/dsh-web-market/src/sidebar/NewSessionPicker.jsx
-var import_react12 = __toESM(require("react"), 1);
+var import_react13 = __toESM(require("react"), 1);
 var import_react_dom4 = require("react-dom");
-var import_jsx_runtime10 = require("react/jsx-runtime");
+var import_jsx_runtime11 = require("react/jsx-runtime");
 function isInspectModeActive() {
   const inspectCtx = getInspectContext();
   return Boolean(
@@ -11496,10 +11822,10 @@ function computeAnchorStyle(anchorRect) {
 }
 function NewSessionPickerOverlay({ ctx }) {
   const { presets } = useRuntimeRoster();
-  const [openState, setOpenState] = (0, import_react12.useState)(null);
-  const [busyId, setBusyId] = (0, import_react12.useState)("");
-  const panelRef = (0, import_react12.useRef)(null);
-  (0, import_react12.useEffect)(() => {
+  const [openState, setOpenState] = (0, import_react13.useState)(null);
+  const [busyId, setBusyId] = (0, import_react13.useState)("");
+  const panelRef = (0, import_react13.useRef)(null);
+  (0, import_react13.useEffect)(() => {
     if (typeof document === "undefined" || typeof window === "undefined") return void 0;
     const onCaptureClick = (ev) => {
       if (ev.defaultPrevented || ev.button !== 0) return;
@@ -11531,7 +11857,7 @@ function NewSessionPickerOverlay({ ctx }) {
       window.removeEventListener("dsh:open-new-session-picker", onCustomOpen);
     };
   }, []);
-  (0, import_react12.useEffect)(() => {
+  (0, import_react13.useEffect)(() => {
     if (!openState || typeof document === "undefined") return void 0;
     const onKeyDown = (ev) => {
       if (ev.key === "Escape") {
@@ -11556,7 +11882,7 @@ function NewSessionPickerOverlay({ ctx }) {
       window.removeEventListener("resize", onResize);
     };
   }, [openState]);
-  const { generalPresets, extendedPresets } = (0, import_react12.useMemo)(() => {
+  const { generalPresets, extendedPresets } = (0, import_react13.useMemo)(() => {
     const general = [];
     const extended = [];
     for (const p of presets || []) {
@@ -11595,7 +11921,7 @@ function NewSessionPickerOverlay({ ctx }) {
   };
   const renderEmployeeRow = (p) => {
     const char = resolveEmployeeChar(p);
-    return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(
+    return /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(
       "button",
       {
         type: "button",
@@ -11603,16 +11929,16 @@ function NewSessionPickerOverlay({ ctx }) {
         "data-testid": `new-session-preset-${p.presetId}`,
         onClick: () => handleChoose(p.presetId),
         children: [
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Avatar, { kind: "employee", char, seed: p.presetId, size: "sm" }),
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "q-nsp__name", children: p.title }),
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "q-nsp__arrow", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Icon, { name: "arrowRight", size: 13 }) })
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Avatar, { kind: "employee", char, seed: p.presetId, size: "sm" }),
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: "q-nsp__name", children: p.title }),
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: "q-nsp__arrow", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Icon, { name: "arrowRight", size: 13 }) })
         ]
       },
       p.presetId
     );
   };
   return (0, import_react_dom4.createPortal)(
-    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(QinghengRoot, { overlay: true, children: /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(
+    /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(QinghengRoot, { overlay: true, children: /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(
       "div",
       {
         ref: panelRef,
@@ -11622,22 +11948,22 @@ function NewSessionPickerOverlay({ ctx }) {
         "aria-label": "选择数字员工开始新会话",
         "data-testid": "new-session-employee-picker",
         children: [
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "q-nsp__head", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "q-nsp__title", children: "选择数字员工" }),
-            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "q-nsp__head", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: "q-nsp__title", children: "选择数字员工" }),
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
               "button",
               {
                 type: "button",
                 className: "q-nsp__close",
                 "aria-label": "关闭",
                 onClick: () => setOpenState(null),
-                children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Icon, { name: "x", size: 14 })
+                children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Icon, { name: "x", size: 14 })
               }
             )
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "q-nsp__list", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "q-nsp__list", children: [
             generalPresets.map(renderEmployeeRow),
-            extendedPresets.length > 0 && generalPresets.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: "q-nsp__divider", role: "separator" }) : null,
+            extendedPresets.length > 0 && generalPresets.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { className: "q-nsp__divider", role: "separator" }) : null,
             extendedPresets.map(renderEmployeeRow)
           ] })
         ]
@@ -11656,14 +11982,14 @@ function installNewSessionPicker(ctx) {
         id: "dsh-new-session-picker",
         locale: NS
       },
-      () => /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(NewSessionPickerOverlay, { ctx })
+      () => /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(NewSessionPickerOverlay, { ctx })
     )
   );
 }
 
 // deploy/instance/plugins/dsh-web-market/src/sidebar/SessionDeleteAction.jsx
-var import_react13 = __toESM(require("react"), 1);
-var import_jsx_runtime11 = require("react/jsx-runtime");
+var import_react14 = __toESM(require("react"), 1);
+var import_jsx_runtime12 = require("react/jsx-runtime");
 var pendingDeleteTarget = null;
 var modalListeners = /* @__PURE__ */ new Set();
 function setPendingDeleteTarget(target) {
@@ -11706,7 +12032,7 @@ function SessionMenuDeleteItem({ sessionId, displayTitle, useMenuOpenState }) {
   const menuState = useMenuOpenHook();
   const setMenuOpen = Array.isArray(menuState) ? menuState[1] : null;
   if (!sessionId) return null;
-  return /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(
+  return /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(
     "button",
     {
       type: "button",
@@ -11719,15 +12045,15 @@ function SessionMenuDeleteItem({ sessionId, displayTitle, useMenuOpenState }) {
         requestSessionDelete(sessionId, displayTitle);
       },
       children: [
-        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Icon, { name: "trash", size: 14 }),
-        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { children: "删除会话" })
+        /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Icon, { name: "trash", size: 14 }),
+        /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { children: "删除会话" })
       ]
     }
   );
 }
 function SessionRowDeleteButton({ sessionId, displayTitle }) {
   if (!sessionId) return null;
-  return /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+  return /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
     "button",
     {
       type: "button",
@@ -11739,17 +12065,17 @@ function SessionRowDeleteButton({ sessionId, displayTitle }) {
         ev.stopPropagation();
         requestSessionDelete(sessionId, displayTitle);
       },
-      children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Icon, { name: "trash", size: 14 })
+      children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Icon, { name: "trash", size: 14 })
     }
   );
 }
 function SessionDeleteConfirmOverlay({ ctx }) {
   ensureQinghengStyles();
   const hostTheme = useHostTheme();
-  const [target, setTarget] = (0, import_react13.useState)(() => pendingDeleteTarget);
-  const [busy, setBusy] = (0, import_react13.useState)(false);
-  const [errMsg, setErrMsg] = (0, import_react13.useState)("");
-  (0, import_react13.useEffect)(() => {
+  const [target, setTarget] = (0, import_react14.useState)(() => pendingDeleteTarget);
+  const [busy, setBusy] = (0, import_react14.useState)(false);
+  const [errMsg, setErrMsg] = (0, import_react14.useState)("");
+  (0, import_react14.useEffect)(() => {
     const onChange = (next) => {
       setTarget(next);
       setBusy(false);
@@ -11758,7 +12084,7 @@ function SessionDeleteConfirmOverlay({ ctx }) {
     modalListeners.add(onChange);
     return () => modalListeners.delete(onChange);
   }, []);
-  (0, import_react13.useEffect)(() => {
+  (0, import_react14.useEffect)(() => {
     if (typeof document === "undefined") return;
     const host = document.getElementById("q-portal-host");
     if (host) host.setAttribute("data-theme", hostTheme);
@@ -11814,7 +12140,7 @@ function SessionDeleteConfirmOverlay({ ctx }) {
       setErrMsg(String(err && err.message || err || "删除会话失败，请重试"));
     }
   };
-  return /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(
+  return /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(
     Modal,
     {
       open: true,
@@ -11822,9 +12148,9 @@ function SessionDeleteConfirmOverlay({ ctx }) {
       title: "确认删除会话",
       onClose: close,
       testId: "session-delete-confirm-modal",
-      footer: /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(import_jsx_runtime11.Fragment, { children: [
-        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Button, { variant: "secondary", disabled: busy, onClick: close, children: "取消" }),
-        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+      footer: /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(import_jsx_runtime12.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Button, { variant: "secondary", disabled: busy, onClick: close, children: "取消" }),
+        /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
           Button,
           {
             variant: "danger",
@@ -11836,12 +12162,12 @@ function SessionDeleteConfirmOverlay({ ctx }) {
         )
       ] }),
       children: [
-        /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { style: { fontSize: "var(--q-fs-body)", color: "var(--q-text-2)", lineHeight: "22px" }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { style: { fontSize: "var(--q-fs-body)", color: "var(--q-text-2)", lineHeight: "22px" }, children: [
           "确定要删除会话「",
-          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("strong", { style: { color: "var(--q-text-1)" }, children: target.displayTitle }),
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("strong", { style: { color: "var(--q-text-1)" }, children: target.displayTitle }),
           "」吗？删除后该对话记录将从左侧列表移除，对话中已保存至个人「资料库」的文件不受影响。"
         ] }),
-        errMsg ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+        errMsg ? /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
           "div",
           {
             role: "alert",
@@ -11883,7 +12209,7 @@ function installSessionDeleteActions(ctx) {
       SessionRowDeleteButton
     )
   );
-  const BoundOverlay = () => /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(SessionDeleteConfirmOverlay, { ctx });
+  const BoundOverlay = () => /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(SessionDeleteConfirmOverlay, { ctx });
   ctx.slots.inject(
     "shell.overlay",
     () => ctx.slots.register(
@@ -11897,15 +12223,15 @@ function installSessionDeleteActions(ctx) {
 }
 
 // deploy/instance/plugins/dsh-web-market/src/toolbox/ToolboxPage.jsx
-var import_react21 = __toESM(require("react"), 1);
+var import_react22 = __toESM(require("react"), 1);
 var SlotsModule2 = __toESM(require("@deepseek-ai/dsh-client-ui-slots"), 1);
 
 // deploy/instance/plugins/dsh-web-market/src/workshop/WorkshopEditorPage.jsx
-var import_react17 = __toESM(require("react"), 1);
+var import_react18 = __toESM(require("react"), 1);
 
 // deploy/instance/plugins/dsh-web-market/src/workshop/ConnectorForm.jsx
-var import_react14 = __toESM(require("react"), 1);
-var import_jsx_runtime12 = require("react/jsx-runtime");
+var import_react15 = __toESM(require("react"), 1);
+var import_jsx_runtime13 = require("react/jsx-runtime");
 function ConnectorForm({
   mode = "remote_mcp",
   onModeChange,
@@ -11935,9 +12261,9 @@ function ConnectorForm({
   connectorTitle = "mcp-server"
 }) {
   const toast = useToast();
-  const [importOpen, setImportOpen] = (0, import_react14.useState)(false);
-  const [rawImportText, setRawImportText] = (0, import_react14.useState)("");
-  const [expandedEpIdx, setExpandedEpIdx] = (0, import_react14.useState)(-1);
+  const [importOpen, setImportOpen] = (0, import_react15.useState)(false);
+  const [rawImportText, setRawImportText] = (0, import_react15.useState)("");
+  const [expandedEpIdx, setExpandedEpIdx] = (0, import_react15.useState)(-1);
   const addHeaderRow = (presetKey = "") => {
     onHeadersChange([
       ...headers,
@@ -11974,14 +12300,14 @@ function ConnectorForm({
   };
   const hasAuthHeader = headers.some((r) => String(r.key || "").toLowerCase() === "authorization");
   const isStdio = mode !== "http_compile" && transport === "stdio";
-  return /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 14 }, children: [
-    onModeChange ? /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 6 }, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("span", { className: "q-field__label", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { children: "接入模式" }),
-          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(HelpTip, { text: "标准 MCP 服务遵循 MCP 2025-03-26 协议（支持 Streamable HTTP / SSE / stdio）；若需接入未实现 MCP 的旧业务 REST 接口，请切至「HTTP 接口转 MCP」。" })
+  return /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 14 }, children: [
+    onModeChange ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 6 }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { className: "q-field__label", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { children: "接入模式" }),
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(HelpTip, { text: "标准 MCP 服务遵循 MCP 2025-03-26 协议（支持 Streamable HTTP / SSE / stdio）；若需接入未实现 MCP 的旧业务 REST 接口，请切至「HTTP 接口转 MCP」。" })
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { style: { display: "flex", gap: 4 }, children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { style: { display: "flex", gap: 4 }, children: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
           Button,
           {
             size: "sm",
@@ -11992,7 +12318,7 @@ function ConnectorForm({
           }
         ) })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+      /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
         Segmented,
         {
           value: mode,
@@ -12008,7 +12334,7 @@ function ConnectorForm({
         }
       )
     ] }) : null,
-    importOpen && onImportSpec ? /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(
+    importOpen && onImportSpec ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
       "div",
       {
         style: {
@@ -12022,7 +12348,7 @@ function ConnectorForm({
         },
         "data-testid": "ws-connector-import-box",
         children: [
-          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
             Textarea,
             {
               rows: 4,
@@ -12036,7 +12362,7 @@ function ConnectorForm({
               "data-testid": "ws-connector-import-textarea"
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { style: { display: "flex", justifyContent: "flex-end", gap: 6 }, children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { style: { display: "flex", justifyContent: "flex-end", gap: 6 }, children: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
             Button,
             {
               size: "sm",
@@ -12057,7 +12383,7 @@ function ConnectorForm({
         ]
       }
     ) : null,
-    Array.isArray(importedServers) && importedServers.length > 1 ? /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(
+    Array.isArray(importedServers) && importedServers.length > 1 ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
       "div",
       {
         "data-testid": "ws-mcp-multi-server-picker",
@@ -12071,11 +12397,11 @@ function ConnectorForm({
           gap: 8
         },
         children: [
-          /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { style: { fontSize: 12.5, fontWeight: 600 }, children: `已解析到 ${importedServers.length} 个 MCP 服务，可点选载入或批量保存` }),
-            onBatchImportServers ? /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Button, { size: "sm", variant: "primary", onClick: () => onBatchImportServers(importedServers), children: `全部保存 (${importedServers.length})` }) : null
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { style: { fontSize: 12.5, fontWeight: 600 }, children: `已解析到 ${importedServers.length} 个 MCP 服务，可点选载入或批量保存` }),
+            onBatchImportServers ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Button, { size: "sm", variant: "primary", onClick: () => onBatchImportServers(importedServers), children: `全部保存 (${importedServers.length})` }) : null
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { style: { display: "flex", gap: 6, flexWrap: "wrap" }, children: importedServers.map((srv) => /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { style: { display: "flex", gap: 6, flexWrap: "wrap" }, children: importedServers.map((srv) => /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
             Button,
             {
               size: "sm",
@@ -12088,14 +12414,14 @@ function ConnectorForm({
         ]
       }
     ) : null,
-    mode === "http_compile" ? /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(import_jsx_runtime12.Fragment, { children: [
-      /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+    mode === "http_compile" ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(import_jsx_runtime13.Fragment, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
         Field,
         {
           label: "业务系统基础地址 (Base URL)",
           required: true,
           helpTip: "填写内网业务系统 HTTP/HTTPS 根地址；可在右侧 MCP Inspector 直接预览编译后的工具并在线试调。",
-          children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+          children: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
             Input,
             {
               value: baseUrl,
@@ -12106,13 +12432,13 @@ function ConnectorForm({
           )
         }
       ),
-      /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 6 }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between" }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("span", { className: "q-field__label", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { children: "HTTP 端点列表" }),
-            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(HelpTip, { text: "每行对应 1 个自动暴露给智能体的 MCP 工具；支持 GET / POST / PUT / PATCH / DELETE，点击「参数」可配置 Query/Path 参数与请求体样例。" })
+      /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 6 }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between" }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { className: "q-field__label", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { children: "HTTP 端点列表" }),
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(HelpTip, { text: "每行对应 1 个自动暴露给智能体的 MCP 工具；支持 GET / POST / PUT / PATCH / DELETE，点击「参数」可配置 Query/Path 参数与请求体样例。" })
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
             Button,
             {
               size: "sm",
@@ -12133,11 +12459,11 @@ function ConnectorForm({
             }
           )
         ] }),
-        (endpoints || []).length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { className: "q-subtle", style: { fontSize: 12.5 }, children: "暂未添加接口端点，请点击「导入 cURL / OpenAPI」或「添加端点」。" }) : /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { style: { display: "flex", flexDirection: "column", gap: 6 }, children: (endpoints || []).map((ep, idx) => {
+        (endpoints || []).length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "q-subtle", style: { fontSize: 12.5 }, children: "暂未添加接口端点，请点击「导入 cURL / OpenAPI」或「添加端点」。" }) : /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { style: { display: "flex", flexDirection: "column", gap: 6 }, children: (endpoints || []).map((ep, idx) => {
           const paramsList = Array.isArray(ep.parameters) ? ep.parameters : [];
           const isExp = expandedEpIdx === idx;
           const patchEp = (patch) => onEndpointsChange?.(endpoints.map((x, i) => i === idx ? { ...x, ...patch } : x));
-          return /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(
+          return /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
             "div",
             {
               style: {
@@ -12150,23 +12476,23 @@ function ConnectorForm({
                 gap: 6
               },
               children: [
-                /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { style: { display: "grid", gridTemplateColumns: "84px minmax(0, 1fr) auto 28px", gap: 6, alignItems: "center" }, children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(
+                /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { display: "grid", gridTemplateColumns: "84px minmax(0, 1fr) auto 28px", gap: 6, alignItems: "center" }, children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
                     "select",
                     {
                       className: "q-input q-input--sm",
                       value: ep.method || "GET",
                       onChange: (e) => patchEp({ method: e.target.value }),
                       children: [
-                        /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("option", { value: "GET", children: "GET" }),
-                        /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("option", { value: "POST", children: "POST" }),
-                        /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("option", { value: "PUT", children: "PUT" }),
-                        /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("option", { value: "PATCH", children: "PATCH" }),
-                        /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("option", { value: "DELETE", children: "DELETE" })
+                        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("option", { value: "GET", children: "GET" }),
+                        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("option", { value: "POST", children: "POST" }),
+                        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("option", { value: "PUT", children: "PUT" }),
+                        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("option", { value: "PATCH", children: "PATCH" }),
+                        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("option", { value: "DELETE", children: "DELETE" })
                       ]
                     }
                   ),
-                  /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+                  /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
                     Input,
                     {
                       size: "sm",
@@ -12175,7 +12501,7 @@ function ConnectorForm({
                       placeholder: "/v1/items/{id}"
                     }
                   ),
-                  /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+                  /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
                     Button,
                     {
                       size: "sm",
@@ -12184,7 +12510,7 @@ function ConnectorForm({
                       children: isExp ? "收起" : `参数(${paramsList.length})`
                     }
                   ),
-                  /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+                  /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
                     IconButton,
                     {
                       icon: "trash",
@@ -12194,8 +12520,8 @@ function ConnectorForm({
                     }
                   )
                 ] }),
-                /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { style: { display: "grid", gridTemplateColumns: "110px minmax(0, 1fr)", gap: 6, alignItems: "center" }, children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+                /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { display: "grid", gridTemplateColumns: "110px minmax(0, 1fr)", gap: 6, alignItems: "center" }, children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
                     Input,
                     {
                       size: "sm",
@@ -12204,7 +12530,7 @@ function ConnectorForm({
                       placeholder: "工具标识"
                     }
                   ),
-                  /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+                  /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
                     Input,
                     {
                       size: "sm",
@@ -12214,7 +12540,7 @@ function ConnectorForm({
                     }
                   )
                 ] }),
-                isExp ? /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(
+                isExp ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
                   "div",
                   {
                     style: {
@@ -12225,9 +12551,9 @@ function ConnectorForm({
                       gap: 6
                     },
                     children: [
-                      /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between" }, children: [
-                        /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { className: "q-subtle", style: { fontSize: 12 }, children: "输入参数（Query / Path / Header）" }),
-                        /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+                      /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between" }, children: [
+                        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "q-subtle", style: { fontSize: 12 }, children: "输入参数（Query / Path / Header）" }),
+                        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
                           Button,
                           {
                             size: "sm",
@@ -12242,12 +12568,12 @@ function ConnectorForm({
                           }
                         )
                       ] }),
-                      paramsList.map((prm, pIdx) => /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(
+                      paramsList.map((prm, pIdx) => /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
                         "div",
                         {
                           style: { display: "grid", gridTemplateColumns: "90px 76px minmax(0, 1fr) 28px", gap: 6, alignItems: "center" },
                           children: [
-                            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+                            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
                               Input,
                               {
                                 size: "sm",
@@ -12260,7 +12586,7 @@ function ConnectorForm({
                                 })
                               }
                             ),
-                            /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(
+                            /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
                               "select",
                               {
                                 className: "q-input q-input--sm",
@@ -12271,13 +12597,13 @@ function ConnectorForm({
                                   )
                                 }),
                                 children: [
-                                  /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("option", { value: "query", children: "query" }),
-                                  /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("option", { value: "path", children: "path" }),
-                                  /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("option", { value: "header", children: "header" })
+                                  /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("option", { value: "query", children: "query" }),
+                                  /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("option", { value: "path", children: "path" }),
+                                  /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("option", { value: "header", children: "header" })
                                 ]
                               }
                             ),
-                            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+                            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
                               Input,
                               {
                                 size: "sm",
@@ -12290,7 +12616,7 @@ function ConnectorForm({
                                 })
                               }
                             ),
-                            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+                            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
                               IconButton,
                               {
                                 icon: "trash",
@@ -12305,9 +12631,9 @@ function ConnectorForm({
                         },
                         pIdx
                       )),
-                      ["POST", "PUT", "PATCH"].includes(String(ep.method || "").toUpperCase()) ? /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 4 }, children: [
-                        /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { className: "q-subtle", style: { fontSize: 12 }, children: "请求体 JSON 示例（可选）" }),
-                        /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+                      ["POST", "PUT", "PATCH"].includes(String(ep.method || "").toUpperCase()) ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 4 }, children: [
+                        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "q-subtle", style: { fontSize: 12 }, children: "请求体 JSON 示例（可选）" }),
+                        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
                           Textarea,
                           {
                             rows: 2,
@@ -12334,13 +12660,13 @@ function ConnectorForm({
           );
         }) })
       ] })
-    ] }) : /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(import_jsx_runtime12.Fragment, { children: [
-      /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 6 }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("span", { className: "q-field__label", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { children: "传输协议 (Transport)" }),
-          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(HelpTip, { text: "Streamable HTTP 为 MCP 2025-03-26 推荐远程单端点协议；SSE 为传统事件流双端点协议；stdio 在您本人的独立隔离容器内按需拉起本地进程并自动剥离平台控制密钥。" })
+    ] }) : /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(import_jsx_runtime13.Fragment, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 6 }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { className: "q-field__label", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { children: "传输协议 (Transport)" }),
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(HelpTip, { text: "Streamable HTTP 为 MCP 2025-03-26 推荐远程单端点协议；SSE 为传统事件流双端点协议；stdio 在您本人的独立隔离容器内按需拉起本地进程并自动剥离平台控制密钥。" })
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
           Segmented,
           {
             value: transport,
@@ -12354,14 +12680,14 @@ function ConnectorForm({
           }
         )
       ] }),
-      isStdio ? /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(import_jsx_runtime12.Fragment, { children: [
-        /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+      isStdio ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(import_jsx_runtime13.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
           Field,
           {
             label: "启动命令 (command)",
             required: true,
             helpTip: "在您本人隔离容器内执行的命令（如 python3、node、npx、uvx 或绝对路径），禁止包含 Shell 元字符。",
-            children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+            children: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
               Input,
               {
                 value: command,
@@ -12373,13 +12699,13 @@ function ConnectorForm({
             )
           }
         ),
-        /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 6 }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between" }, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("span", { className: "q-field__label", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { children: "命令参数 (args)" }),
-              /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(HelpTip, { text: "逐行添加传给启动命令的参数数组，与 mcp.json 中的 args 一一对应。" })
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 6 }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between" }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { className: "q-field__label", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { children: "命令参数 (args)" }),
+              /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(HelpTip, { text: "逐行添加传给启动命令的参数数组，与 mcp.json 中的 args 一一对应。" })
             ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
               Button,
               {
                 size: "sm",
@@ -12391,12 +12717,12 @@ function ConnectorForm({
               }
             )
           ] }),
-          (args || []).length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { className: "q-subtle", style: { fontSize: 12.5 }, children: "暂无启动参数" }) : (args || []).map((argVal, idx) => /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(
+          (args || []).length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "q-subtle", style: { fontSize: 12.5 }, children: "暂无启动参数" }) : (args || []).map((argVal, idx) => /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
             "div",
             {
               style: { display: "grid", gridTemplateColumns: "minmax(0, 1fr) 28px", gap: 6, alignItems: "center" },
               children: [
-                /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+                /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
                   Input,
                   {
                     size: "sm",
@@ -12406,7 +12732,7 @@ function ConnectorForm({
                     style: { fontFamily: "var(--q-font-mono)" }
                   }
                 ),
-                /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+                /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
                   IconButton,
                   {
                     icon: "trash",
@@ -12420,12 +12746,12 @@ function ConnectorForm({
             idx
           ))
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
           Field,
           {
             label: "工作目录 (cwd)",
             helpTip: "可选，默认为您的个人工作空间目录。",
-            children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+            children: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
               Input,
               {
                 size: "sm",
@@ -12437,17 +12763,17 @@ function ConnectorForm({
             )
           }
         ),
-        /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 6 }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between" }, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("span", { className: "q-field__label", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { children: "环境变量 (env)" }),
-              /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(HelpTip, { text: "注入给 stdio 子进程的环境变量；含 TOKEN/KEY/SECRET/PASSWORD 的变量保存后服务端单向掩码保护。" })
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 6 }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between" }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { className: "q-field__label", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { children: "环境变量 (env)" }),
+              /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(HelpTip, { text: "注入给 stdio 子进程的环境变量；含 TOKEN/KEY/SECRET/PASSWORD 的变量保存后服务端单向掩码保护。" })
             ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Button, { size: "sm", variant: "secondary", icon: "plus", onClick: addEnvRow, children: "添加变量" })
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Button, { size: "sm", variant: "secondary", icon: "plus", onClick: addEnvRow, children: "添加变量" })
           ] }),
-          (env || []).length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { className: "q-subtle", style: { fontSize: 12.5 }, children: "暂未配置环境变量" }) : (env || []).map((row) => {
+          (env || []).length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "q-subtle", style: { fontSize: 12.5 }, children: "暂未配置环境变量" }) : (env || []).map((row) => {
             const isSecret = /(token|secret|key|password|pwd|auth)/i.test(String(row.key || ""));
-            return /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(
+            return /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
               "div",
               {
                 style: {
@@ -12457,7 +12783,7 @@ function ConnectorForm({
                   alignItems: "center"
                 },
                 children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+                  /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
                     Input,
                     {
                       size: "sm",
@@ -12467,7 +12793,7 @@ function ConnectorForm({
                       style: { fontFamily: "var(--q-font-mono)" }
                     }
                   ),
-                  /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+                  /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
                     Input,
                     {
                       size: "sm",
@@ -12478,20 +12804,20 @@ function ConnectorForm({
                       placeholder: row.hasStoredSecret ? "已设置，留空保持不变" : "变量值"
                     }
                   ),
-                  /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(IconButton, { icon: "trash", size: "sm", label: "移除变量", onClick: () => removeEnvRow(row.id) })
+                  /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(IconButton, { icon: "trash", size: "sm", label: "移除变量", onClick: () => removeEnvRow(row.id) })
                 ]
               },
               row.id
             );
           })
         ] })
-      ] }) : /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+      ] }) : /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
         Field,
         {
           label: transport === "sse" ? "SSE 事件流地址 (URL)" : "MCP 服务端点地址 (URL)",
           required: true,
           helpTip: "填写符合平台联网访问策略的内网 MCP 服务地址。",
-          children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+          children: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
             Input,
             {
               value: url,
@@ -12503,18 +12829,18 @@ function ConnectorForm({
         }
       )
     ] }),
-    !isStdio ? /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 8 }, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("span", { className: "q-field__label", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { children: mode === "http_compile" ? "上游认证请求头" : "认证请求头" }),
-          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(HelpTip, { text: "无需额外鉴权头时可留空；密钥保存后仅在服务端单向掩码保护存储，浏览器端不会回显明文。" })
+    !isStdio ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 8 }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { className: "q-field__label", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { children: mode === "http_compile" ? "上游认证请求头" : "认证请求头" }),
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(HelpTip, { text: "无需额外鉴权头时可留空；密钥保存后仅在服务端单向掩码保护存储，浏览器端不会回显明文。" })
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { style: { display: "flex", gap: 6 }, children: [
-          !hasAuthHeader ? /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Button, { size: "sm", variant: "ghost", onClick: () => addHeaderRow("Authorization"), children: "+ Authorization" }) : null,
-          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Button, { size: "sm", variant: "secondary", icon: "plus", onClick: () => addHeaderRow(""), children: "添加请求头" })
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { display: "flex", gap: 6 }, children: [
+          !hasAuthHeader ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Button, { size: "sm", variant: "ghost", onClick: () => addHeaderRow("Authorization"), children: "+ Authorization" }) : null,
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Button, { size: "sm", variant: "secondary", icon: "plus", onClick: () => addHeaderRow(""), children: "添加请求头" })
         ] })
       ] }),
-      headers.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { className: "q-subtle", children: "暂未配置认证请求头" }) : headers.map((hdr) => /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(
+      headers.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "q-subtle", children: "暂未配置认证请求头" }) : headers.map((hdr) => /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
         "div",
         {
           style: {
@@ -12524,7 +12850,7 @@ function ConnectorForm({
             alignItems: "center"
           },
           children: [
-            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
               Input,
               {
                 size: "sm",
@@ -12533,7 +12859,7 @@ function ConnectorForm({
                 placeholder: "请求头名称"
               }
             ),
-            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
               Input,
               {
                 size: "sm",
@@ -12544,7 +12870,7 @@ function ConnectorForm({
                 placeholder: hdr.hasStoredSecret ? "已设置，留空则不修改" : "输入令牌或密钥值"
               }
             ),
-            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(IconButton, { icon: "trash", size: "sm", label: "移除该请求头", onClick: () => removeHeaderRow(hdr.id) })
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(IconButton, { icon: "trash", size: "sm", label: "移除该请求头", onClick: () => removeHeaderRow(hdr.id) })
           ]
         },
         hdr.id
@@ -12554,8 +12880,8 @@ function ConnectorForm({
 }
 
 // deploy/instance/plugins/dsh-web-market/src/workshop/McpInspectorPane.jsx
-var import_react15 = __toESM(require("react"), 1);
-var import_jsx_runtime13 = require("react/jsx-runtime");
+var import_react16 = __toESM(require("react"), 1);
+var import_jsx_runtime14 = require("react/jsx-runtime");
 function buildDefaultArgsFromSchema(schema) {
   const props = schema && schema.properties && typeof schema.properties === "object" ? schema.properties : {};
   const obj = {};
@@ -12642,40 +12968,40 @@ function McpInspectorPane({
   onGetPrompt
 }) {
   const toast = useToast();
-  const [activeTab, setActiveTab] = (0, import_react15.useState)("tools");
-  const [selectedToolName, setSelectedToolName] = (0, import_react15.useState)("");
-  const [argInputMode, setArgInputMode] = (0, import_react15.useState)("form");
-  const [formValues, setFormValues] = (0, import_react15.useState)({});
-  const [rawJsonArgs, setRawJsonArgs] = (0, import_react15.useState)("{}");
-  const [selectedPromptName, setSelectedPromptName] = (0, import_react15.useState)("");
-  const [promptArgs, setPromptArgs] = (0, import_react15.useState)({});
-  const toolSchemas = (0, import_react15.useMemo)(
+  const [activeTab, setActiveTab] = (0, import_react16.useState)("tools");
+  const [selectedToolName, setSelectedToolName] = (0, import_react16.useState)("");
+  const [argInputMode, setArgInputMode] = (0, import_react16.useState)("form");
+  const [formValues, setFormValues] = (0, import_react16.useState)({});
+  const [rawJsonArgs, setRawJsonArgs] = (0, import_react16.useState)("{}");
+  const [selectedPromptName, setSelectedPromptName] = (0, import_react16.useState)("");
+  const [promptArgs, setPromptArgs] = (0, import_react16.useState)({});
+  const toolSchemas = (0, import_react16.useMemo)(
     () => Array.isArray(testResult?.toolSchemas) ? testResult.toolSchemas : [],
     [testResult]
   );
-  const resources = (0, import_react15.useMemo)(
+  const resources = (0, import_react16.useMemo)(
     () => Array.isArray(testResult?.resources) ? testResult.resources : [],
     [testResult]
   );
-  const prompts = (0, import_react15.useMemo)(
+  const prompts = (0, import_react16.useMemo)(
     () => Array.isArray(testResult?.prompts) ? testResult.prompts : [],
     [testResult]
   );
-  const activeTool = (0, import_react15.useMemo)(
+  const activeTool = (0, import_react16.useMemo)(
     () => toolSchemas.find((t) => t.name === selectedToolName) || toolSchemas[0] || null,
     [toolSchemas, selectedToolName]
   );
-  const activePrompt = (0, import_react15.useMemo)(
+  const activePrompt = (0, import_react16.useMemo)(
     () => prompts.find((p) => p.name === selectedPromptName) || prompts[0] || null,
     [prompts, selectedPromptName]
   );
-  (0, import_react15.useEffect)(() => {
+  (0, import_react16.useEffect)(() => {
     if (!activeTool) return;
     const defaults = buildDefaultArgsFromSchema(activeTool.inputSchema);
     setFormValues(defaults);
     setRawJsonArgs(JSON.stringify(defaults, null, 2));
   }, [activeTool?.name]);
-  (0, import_react15.useEffect)(() => {
+  (0, import_react16.useEffect)(() => {
     if (!activePrompt) return;
     const next = {};
     for (const a of activePrompt.arguments || []) {
@@ -12683,7 +13009,7 @@ function McpInspectorPane({
     }
     setPromptArgs(next);
   }, [activePrompt?.name]);
-  const mcpJsonText = (0, import_react15.useMemo)(
+  const mcpJsonText = (0, import_react16.useMemo)(
     () => buildMcpServersConfigJson({
       title,
       mode,
@@ -12699,11 +13025,11 @@ function McpInspectorPane({
     [title, mode, transport, url, baseUrl, headers, command, args, env, cwd]
   );
   const canProbe = mode === "http_compile" ? Boolean(String(baseUrl || "").trim() && Array.isArray(endpoints) && endpoints.length > 0) : transport === "stdio" ? Boolean(String(command || "").trim()) : Boolean(String(url || "").trim());
-  const schemaProps = (0, import_react15.useMemo)(() => {
+  const schemaProps = (0, import_react16.useMemo)(() => {
     const props = activeTool?.inputSchema?.properties;
     return props && typeof props === "object" ? Object.entries(props) : [];
   }, [activeTool]);
-  const requiredSet = (0, import_react15.useMemo)(
+  const requiredSet = (0, import_react16.useMemo)(
     () => new Set(Array.isArray(activeTool?.inputSchema?.required) ? activeTool.inputSchema.required : []),
     [activeTool]
   );
@@ -12743,13 +13069,13 @@ function McpInspectorPane({
     }
     onCallTool(activeTool.name, parsedArgs);
   };
-  return /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
+  return /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(
     "div",
     {
       "data-testid": "ws-mcp-inspector",
       style: { display: "flex", flexDirection: "column", gap: 14 },
       children: [
-        /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
+        /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(
           "div",
           {
             style: {
@@ -12764,19 +13090,19 @@ function McpInspectorPane({
               background: "var(--q-surface-1)"
             },
             children: [
-              /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
-                /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { style: { fontWeight: 600, fontSize: 14, color: "var(--q-text-1)" }, children: "MCP Inspector" }),
-                /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(HelpTip, { text: "遵循 MCP 2025-03-26 开放标准：支持对 Streamable HTTP、SSE、stdio 与 HTTP 转 MCP 连接器执行握手探测，发现并实时调试 Tools / Resources / Prompts。" }),
-                testResult ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+              /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
+                /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { style: { fontWeight: 600, fontSize: 14, color: "var(--q-text-1)" }, children: "MCP Inspector" }),
+                /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(HelpTip, { text: "遵循 MCP 2025-03-26 开放标准：支持对 Streamable HTTP、SSE、stdio 与 HTTP 转 MCP 连接器执行握手探测，发现并实时调试 Tools / Resources / Prompts。" }),
+                testResult ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
                   StatusDot,
                   {
                     tone: testResult.ok ? "ok" : "danger",
                     label: testResult.ok ? `已连通 · ${testResult.latencyMs ?? 0}ms${testResult.protocolVersion ? ` · ${testResult.protocolVersion}` : ""}` : "探测未通过"
                   }
-                ) : /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Tag, { children: "待探测" }),
-                testResult?.serverInfo?.name ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Tag, { children: `${testResult.serverInfo.name}${testResult.serverInfo.version ? ` v${testResult.serverInfo.version}` : ""}` }) : null
+                ) : /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Tag, { children: "待探测" }),
+                testResult?.serverInfo?.name ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Tag, { children: `${testResult.serverInfo.name}${testResult.serverInfo.version ? ` v${testResult.serverInfo.version}` : ""}` }) : null
               ] }),
-              /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+              /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
                 Button,
                 {
                   size: "sm",
@@ -12792,9 +13118,9 @@ function McpInspectorPane({
             ]
           }
         ),
-        testResult ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(InlineNotice, { tone: testResult.ok ? "brand" : "danger", testId: "ws-connector-test-result", children: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { style: { fontSize: 13 }, children: testResult.message }) }) : null,
-        /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+        testResult ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(InlineNotice, { tone: testResult.ok ? "brand" : "danger", testId: "ws-connector-test-result", children: /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { style: { fontSize: 13 }, children: testResult.message }) }) : null,
+        /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
             Segmented,
             {
               value: activeTab,
@@ -12808,7 +13134,7 @@ function McpInspectorPane({
               ]
             }
           ),
-          activeTab === "json" ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+          activeTab === "json" ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
             Button,
             {
               size: "sm",
@@ -12822,7 +13148,7 @@ function McpInspectorPane({
             }
           ) : null
         ] }),
-        activeTab === "tools" ? toolSchemas.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
+        activeTab === "tools" ? toolSchemas.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(
           "div",
           {
             style: {
@@ -12833,11 +13159,11 @@ function McpInspectorPane({
               textAlign: "center"
             },
             children: [
-              /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { style: { fontSize: 13.5, fontWeight: 500, color: "var(--q-text-1)", marginBottom: 4 }, children: "尚未发现可调试工具" }),
-              /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "q-subtle", style: { fontSize: 12.5 }, children: "在左侧完成连接参数配置后，点击右上角「连接探测」自动拉取工具列表与参数 Schema。" })
+              /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { style: { fontSize: 13.5, fontWeight: 500, color: "var(--q-text-1)", marginBottom: 4 }, children: "尚未发现可调试工具" }),
+              /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { className: "q-subtle", style: { fontSize: 12.5 }, children: "在左侧完成连接参数配置后，点击右上角「连接探测」自动拉取工具列表与参数 Schema。" })
             ]
           }
-        ) : /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
+        ) : /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(
           "div",
           {
             style: {
@@ -12848,7 +13174,7 @@ function McpInspectorPane({
             },
             "data-testid": "ws-connector-live-caller",
             children: [
-              /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+              /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
                 "div",
                 {
                   style: {
@@ -12861,7 +13187,7 @@ function McpInspectorPane({
                   },
                   children: toolSchemas.map((t) => {
                     const isSel = activeTool && activeTool.name === t.name;
-                    return /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
+                    return /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(
                       "button",
                       {
                         type: "button",
@@ -12881,7 +13207,7 @@ function McpInspectorPane({
                           gap: 2
                         },
                         children: [
-                          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+                          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
                             "span",
                             {
                               style: {
@@ -12893,7 +13219,7 @@ function McpInspectorPane({
                               children: t.name
                             }
                           ),
-                          t.description ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+                          t.description ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
                             "span",
                             {
                               className: "q-subtle",
@@ -12913,7 +13239,7 @@ function McpInspectorPane({
                   })
                 }
               ),
-              activeTool ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
+              activeTool ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(
                 "div",
                 {
                   style: {
@@ -12926,9 +13252,9 @@ function McpInspectorPane({
                     gap: 10
                   },
                   children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }, children: [
-                      /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { style: { fontFamily: "var(--q-font-mono)", fontWeight: 600, fontSize: 13.5 }, children: activeTool.name }),
-                      schemaProps.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+                    /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }, children: [
+                      /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { style: { fontFamily: "var(--q-font-mono)", fontWeight: 600, fontSize: 13.5 }, children: activeTool.name }),
+                      schemaProps.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
                         Segmented,
                         {
                           value: argInputMode,
@@ -12951,32 +13277,32 @@ function McpInspectorPane({
                         }
                       ) : null
                     ] }),
-                    activeTool.description ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "q-muted", style: { fontSize: 12.5, lineHeight: 1.5 }, children: activeTool.description }) : null,
-                    argInputMode === "form" && schemaProps.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { style: { display: "flex", flexDirection: "column", gap: 8 }, children: schemaProps.map(([key, def]) => {
+                    activeTool.description ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { className: "q-muted", style: { fontSize: 12.5, lineHeight: 1.5 }, children: activeTool.description }) : null,
+                    argInputMode === "form" && schemaProps.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { style: { display: "flex", flexDirection: "column", gap: 8 }, children: schemaProps.map(([key, def]) => {
                       const isReq = requiredSet.has(key);
                       const typeLabel = def?.type || "string";
                       const curVal = formValues[key];
-                      return /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 4 }, children: [
-                        /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 6 }, children: [
-                          /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { style: { fontFamily: "var(--q-font-mono)", fontSize: 12, fontWeight: 500 }, children: [
+                      return /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 4 }, children: [
+                        /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 6 }, children: [
+                          /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("span", { style: { fontFamily: "var(--q-font-mono)", fontSize: 12, fontWeight: 500 }, children: [
                             key,
-                            isReq ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { style: { color: "var(--q-danger)" }, children: " *" }) : null
+                            isReq ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { style: { color: "var(--q-danger)" }, children: " *" }) : null
                           ] }),
-                          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Tag, { children: typeLabel }),
-                          def?.description ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(HelpTip, { text: def.description }) : null
+                          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Tag, { children: typeLabel }),
+                          def?.description ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(HelpTip, { text: def.description }) : null
                         ] }),
-                        typeLabel === "boolean" ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
+                        typeLabel === "boolean" ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(
                           "select",
                           {
                             className: "q-input",
                             value: curVal ? "true" : "false",
                             onChange: (e) => setFormValues((prev) => ({ ...prev, [key]: e.target.value === "true" })),
                             children: [
-                              /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("option", { value: "false", children: "false" }),
-                              /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("option", { value: "true", children: "true" })
+                              /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("option", { value: "false", children: "false" }),
+                              /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("option", { value: "true", children: "true" })
                             ]
                           }
-                        ) : typeLabel === "array" || typeLabel === "object" ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+                        ) : typeLabel === "array" || typeLabel === "object" ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
                           Textarea,
                           {
                             rows: 2,
@@ -12984,7 +13310,7 @@ function McpInspectorPane({
                             onChange: (e) => setFormValues((prev) => ({ ...prev, [key]: e.target.value })),
                             style: { fontFamily: "var(--q-font-mono)", fontSize: 12 }
                           }
-                        ) : /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+                        ) : /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
                           Input,
                           {
                             size: "sm",
@@ -12995,7 +13321,7 @@ function McpInspectorPane({
                           }
                         )
                       ] }, key);
-                    }) }) : /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+                    }) }) : /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
                       Textarea,
                       {
                         rows: 4,
@@ -13005,7 +13331,7 @@ function McpInspectorPane({
                         style: { fontFamily: "var(--q-font-mono)", fontSize: 12 }
                       }
                     ),
-                    /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { style: { display: "flex", justifyContent: "flex-end" }, children: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+                    /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { style: { display: "flex", justifyContent: "flex-end" }, children: /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
                       Button,
                       {
                         size: "sm",
@@ -13016,7 +13342,7 @@ function McpInspectorPane({
                         children: "执行 tools/call"
                       }
                     ) }),
-                    testResult?.callOutput ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+                    testResult?.callOutput ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
                       "pre",
                       {
                         "data-testid": "ws-connector-call-output",
@@ -13042,8 +13368,8 @@ function McpInspectorPane({
               ) : null
             ]
           }
-        ) : activeTab === "resources" ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 10 }, children: [
-          resources.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "q-subtle", style: { padding: "20px 12px", textAlign: "center", fontSize: 13 }, children: "当前 MCP 服务未暴露 Resources，或尚未执行「连接探测」。" }) : resources.map((r) => /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
+        ) : activeTab === "resources" ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 10 }, children: [
+          resources.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { className: "q-subtle", style: { padding: "20px 12px", textAlign: "center", fontSize: 13 }, children: "当前 MCP 服务未暴露 Resources，或尚未执行「连接探测」。" }) : resources.map((r) => /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(
             "div",
             {
               style: {
@@ -13057,19 +13383,19 @@ function McpInspectorPane({
                 gap: 10
               },
               children: [
-                /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { minWidth: 0 }, children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { style: { fontWeight: 500, fontSize: 13 }, children: r.name || r.uri }),
-                  /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-subtle", style: { fontFamily: "var(--q-font-mono)", fontSize: 11.5, wordBreak: "break-all" }, children: [
+                /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { style: { minWidth: 0 }, children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { style: { fontWeight: 500, fontSize: 13 }, children: r.name || r.uri }),
+                  /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "q-subtle", style: { fontFamily: "var(--q-font-mono)", fontSize: 11.5, wordBreak: "break-all" }, children: [
                     r.uri,
                     r.mimeType ? ` · ${r.mimeType}` : ""
                   ] })
                 ] }),
-                onReadResource ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Button, { size: "sm", variant: "secondary", busy: calling, onClick: () => onReadResource(r.uri), children: "读取" }) : null
+                onReadResource ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Button, { size: "sm", variant: "secondary", busy: calling, onClick: () => onReadResource(r.uri), children: "读取" }) : null
               ]
             },
             r.uri
           )),
-          testResult?.resourceOutput ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+          testResult?.resourceOutput ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
             "pre",
             {
               "data-testid": "ws-connector-resource-output",
@@ -13090,9 +13416,9 @@ function McpInspectorPane({
               children: testResult.resourceOutput.text
             }
           ) : null
-        ] }) : activeTab === "prompts" ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 10 }, children: [
-          prompts.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "q-subtle", style: { padding: "20px 12px", textAlign: "center", fontSize: 13 }, children: "当前 MCP 服务未暴露 Prompts，或尚未执行「连接探测」。" }) : /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(import_jsx_runtime13.Fragment, { children: [
-            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { style: { display: "flex", gap: 6, flexWrap: "wrap" }, children: prompts.map((p) => /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+        ] }) : activeTab === "prompts" ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 10 }, children: [
+          prompts.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { className: "q-subtle", style: { padding: "20px 12px", textAlign: "center", fontSize: 13 }, children: "当前 MCP 服务未暴露 Prompts，或尚未执行「连接探测」。" }) : /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(import_jsx_runtime14.Fragment, { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { style: { display: "flex", gap: 6, flexWrap: "wrap" }, children: prompts.map((p) => /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
               Button,
               {
                 size: "sm",
@@ -13102,7 +13428,7 @@ function McpInspectorPane({
               },
               p.name
             )) }),
-            activePrompt ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
+            activePrompt ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(
               "div",
               {
                 style: {
@@ -13115,13 +13441,13 @@ function McpInspectorPane({
                   gap: 8
                 },
                 children: [
-                  activePrompt.description ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "q-muted", style: { fontSize: 12.5 }, children: activePrompt.description }) : null,
-                  (activePrompt.arguments || []).map((a) => /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 4 }, children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { style: { fontFamily: "var(--q-font-mono)", fontSize: 12 }, children: [
+                  activePrompt.description ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { className: "q-muted", style: { fontSize: 12.5 }, children: activePrompt.description }) : null,
+                  (activePrompt.arguments || []).map((a) => /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 4 }, children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("span", { style: { fontFamily: "var(--q-font-mono)", fontSize: 12 }, children: [
                       a.name,
-                      a.required ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { style: { color: "var(--q-danger)" }, children: " *" }) : null
+                      a.required ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { style: { color: "var(--q-danger)" }, children: " *" }) : null
                     ] }),
-                    /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+                    /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
                       Input,
                       {
                         size: "sm",
@@ -13131,7 +13457,7 @@ function McpInspectorPane({
                       }
                     )
                   ] }, a.name)),
-                  onGetPrompt ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { style: { display: "flex", justifyContent: "flex-end" }, children: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+                  onGetPrompt ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { style: { display: "flex", justifyContent: "flex-end" }, children: /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
                     Button,
                     {
                       size: "sm",
@@ -13145,7 +13471,7 @@ function McpInspectorPane({
               }
             ) : null
           ] }),
-          testResult?.promptOutput ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+          testResult?.promptOutput ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
             "pre",
             {
               "data-testid": "ws-connector-prompt-output",
@@ -13166,7 +13492,7 @@ function McpInspectorPane({
               children: testResult.promptOutput.text
             }
           ) : null
-        ] }) : /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+        ] }) : /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
           "pre",
           {
             "data-testid": "ws-mcp-json-preview",
@@ -13191,8 +13517,8 @@ function McpInspectorPane({
 }
 
 // deploy/instance/plugins/dsh-web-market/src/workshop/SkillWorkspacePane.jsx
-var import_react16 = __toESM(require("react"), 1);
-var import_jsx_runtime14 = require("react/jsx-runtime");
+var import_react17 = __toESM(require("react"), 1);
+var import_jsx_runtime15 = require("react/jsx-runtime");
 var EDITABLE_TEXT_EXT_RE = /\.(py|mjs|js|cjs|ts|tsx|sh|json|txt|csv|tsv|md|yml|yaml|toml|xml|html|css|sql|jinja2|j2|ini|cfg)$/i;
 var RUNNABLE_SCRIPT_EXT_RE = /\.(py|mjs|js|cjs|sh)$/i;
 function textToB64(str) {
@@ -13285,13 +13611,13 @@ function SkillWorkspacePane({
   onRunScript
 }) {
   const toast = useToast();
-  const [creatingDir, setCreatingDir] = (0, import_react16.useState)("");
-  const [newFileName, setNewFileName] = (0, import_react16.useState)("");
-  const [renamingPath, setRenamingPath] = (0, import_react16.useState)("");
-  const [renameDraft, setRenameDraft] = (0, import_react16.useState)("");
-  const uploadInputRef = (0, import_react16.useRef)(null);
-  const uploadTargetDirRef = (0, import_react16.useRef)("assets/");
-  const groupedFiles = (0, import_react16.useMemo)(() => {
+  const [creatingDir, setCreatingDir] = (0, import_react17.useState)("");
+  const [newFileName, setNewFileName] = (0, import_react17.useState)("");
+  const [renamingPath, setRenamingPath] = (0, import_react17.useState)("");
+  const [renameDraft, setRenameDraft] = (0, import_react17.useState)("");
+  const uploadInputRef = (0, import_react17.useRef)(null);
+  const uploadTargetDirRef = (0, import_react17.useRef)("assets/");
+  const groupedFiles = (0, import_react17.useMemo)(() => {
     const groups = { "scripts/": [], "references/": [], "assets/": [], other: [] };
     for (const f of files || []) {
       const p = String(f && f.path || "");
@@ -13302,7 +13628,7 @@ function SkillWorkspacePane({
     }
     return groups;
   }, [files]);
-  const activeFileObj = (0, import_react16.useMemo)(
+  const activeFileObj = (0, import_react17.useMemo)(
     () => activeFile !== "SKILL.md" ? (files || []).find((f) => f.path === activeFile) || null : null,
     [files, activeFile]
   );
@@ -13376,7 +13702,7 @@ function SkillWorkspacePane({
     onFilesChange((files || []).filter((f) => f.path !== relPath));
     if (activeFile === relPath) onActiveFileChange("SKILL.md");
   };
-  return /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(
+  return /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(
     "div",
     {
       "data-testid": "ws-skill-workbench",
@@ -13387,7 +13713,7 @@ function SkillWorkspacePane({
         alignItems: "start"
       },
       children: [
-        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+        /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
           "input",
           {
             ref: uploadInputRef,
@@ -13397,7 +13723,7 @@ function SkillWorkspacePane({
             onChange: handleUploadFilesToDir
           }
         ),
-        /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(
+        /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(
           "aside",
           {
             "data-testid": "ws-skill-file-tree",
@@ -13411,11 +13737,11 @@ function SkillWorkspacePane({
               gap: 10
             },
             children: [
-              /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }, children: [
-                /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { style: { fontSize: 12.5, fontWeight: 600, color: "var(--q-text-1)" }, children: "技能目录树" }),
-                /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(HelpTip, { text: "严格遵循 agentskills.io 开放标准：根目录必需 SKILL.md，按需在 scripts/、references/、assets/ 中组织脚本、参考资料与模板资源。" })
+              /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }, children: [
+                /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("span", { style: { fontSize: 12.5, fontWeight: 600, color: "var(--q-text-1)" }, children: "技能目录树" }),
+                /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(HelpTip, { text: "严格遵循 agentskills.io 开放标准：根目录必需 SKILL.md，按需在 scripts/、references/、assets/ 中组织脚本、参考资料与模板资源。" })
               ] }),
-              /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(
+              /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(
                 "button",
                 {
                   type: "button",
@@ -13438,18 +13764,18 @@ function SkillWorkspacePane({
                     fontWeight: activeFile === "SKILL.md" ? 600 : 500
                   },
                   children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("span", { style: { display: "inline-flex", alignItems: "center", gap: 6 }, children: [
-                      /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Icon, { name: "fileText", size: 14 }),
-                      /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { children: "SKILL.md" })
+                    /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("span", { style: { display: "inline-flex", alignItems: "center", gap: 6 }, children: [
+                      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Icon, { name: "fileText", size: 14 }),
+                      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("span", { children: "SKILL.md" })
                     ] }),
-                    /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Tag, { children: "必需" })
+                    /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Tag, { children: "必需" })
                   ]
                 }
               ),
               STANDARD_DIRS.map((dir) => {
                 const list = groupedFiles[dir.prefix] || [];
                 const isCreating = creatingDir === dir.prefix;
-                return /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(
+                return /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(
                   "div",
                   {
                     "data-testid": `ws-skill-dir-${dir.prefix.replace("/", "")}`,
@@ -13461,8 +13787,8 @@ function SkillWorkspacePane({
                       gap: 4
                     },
                     children: [
-                      /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 4 }, children: [
-                        /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(
+                      /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 4 }, children: [
+                        /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(
                           "span",
                           {
                             style: {
@@ -13475,13 +13801,13 @@ function SkillWorkspacePane({
                               color: "var(--q-text-2)"
                             },
                             children: [
-                              /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { children: dir.label }),
-                              /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(HelpTip, { text: dir.hint })
+                              /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("span", { children: dir.label }),
+                              /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(HelpTip, { text: dir.hint })
                             ]
                           }
                         ),
-                        /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { style: { display: "inline-flex", gap: 2 }, children: [
-                          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+                        /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { style: { display: "inline-flex", gap: 2 }, children: [
+                          /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
                             Button,
                             {
                               size: "sm",
@@ -13494,7 +13820,7 @@ function SkillWorkspacePane({
                               children: "+ 新建"
                             }
                           ),
-                          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+                          /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
                             Button,
                             {
                               size: "sm",
@@ -13509,8 +13835,8 @@ function SkillWorkspacePane({
                           )
                         ] })
                       ] }),
-                      isCreating ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { style: { display: "flex", gap: 4, alignItems: "center", padding: "4px 0" }, children: [
-                        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+                      isCreating ? /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { style: { display: "flex", gap: 4, alignItems: "center", padding: "4px 0" }, children: [
+                        /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
                           Input,
                           {
                             size: "sm",
@@ -13529,7 +13855,7 @@ function SkillWorkspacePane({
                             }
                           }
                         ),
-                        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+                        /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
                           Button,
                           {
                             size: "sm",
@@ -13540,10 +13866,10 @@ function SkillWorkspacePane({
                           }
                         )
                       ] }) : null,
-                      list.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { className: "q-subtle", style: { fontSize: 11.5, padding: "2px 4px" }, children: "空目录" }) : list.map((f) => {
+                      list.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("div", { className: "q-subtle", style: { fontSize: 11.5, padding: "2px 4px" }, children: "空目录" }) : list.map((f) => {
                         const shortName = f.path.slice(dir.prefix.length);
                         const isAct = activeFile === f.path;
-                        return /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+                        return /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
                           "button",
                           {
                             type: "button",
@@ -13575,11 +13901,11 @@ function SkillWorkspacePane({
                   dir.prefix
                 );
               }),
-              groupedFiles.other.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { style: { borderTop: "1px solid var(--q-line)", paddingTop: 8, display: "flex", flexDirection: "column", gap: 4 }, children: [
-                /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { style: { fontSize: 12, fontWeight: 600, color: "var(--q-text-2)" }, children: "其他附属文件" }),
+              groupedFiles.other.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { style: { borderTop: "1px solid var(--q-line)", paddingTop: 8, display: "flex", flexDirection: "column", gap: 4 }, children: [
+                /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("span", { style: { fontSize: 12, fontWeight: 600, color: "var(--q-text-2)" }, children: "其他附属文件" }),
                 groupedFiles.other.map((f) => {
                   const isAct = activeFile === f.path;
-                  return /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+                  return /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
                     "button",
                     {
                       type: "button",
@@ -13609,13 +13935,13 @@ function SkillWorkspacePane({
             ]
           }
         ),
-        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { style: { display: "flex", flexDirection: "column", gap: 12, minWidth: 0 }, children: activeFile === "SKILL.md" ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+        /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("div", { style: { display: "flex", flexDirection: "column", gap: 12, minWidth: 0 }, children: activeFile === "SKILL.md" ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
           Field,
           {
             label: "技能主规范（SKILL.md）",
             required: !archiveB64,
             helpTip: "保存时自动以 PyYAML 无损同步顶部 YAML Frontmatter（name / description / license / compatibility / allowed-tools / metadata），正文写明触发时机、标准步骤与输出格式。",
-            children: /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+            children: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
               Textarea,
               {
                 mode: "doc",
@@ -13630,8 +13956,8 @@ function SkillWorkspacePane({
           const editable = EDITABLE_TEXT_EXT_RE.test(activeFileObj.path);
           const runnable = RUNNABLE_SCRIPT_EXT_RE.test(activeFileObj.path);
           const isRenaming = renamingPath === activeFileObj.path;
-          return /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 12 }, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(
+          return /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 12 }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(
               "div",
               {
                 style: {
@@ -13642,9 +13968,9 @@ function SkillWorkspacePane({
                   flexWrap: "wrap"
                 },
                 children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flex: 1, minWidth: 200 }, children: [
-                    isRenaming ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(import_jsx_runtime14.Fragment, { children: [
-                      /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+                  /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flex: 1, minWidth: 200 }, children: [
+                    isRenaming ? /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(import_jsx_runtime15.Fragment, { children: [
+                      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
                         Input,
                         {
                           size: "sm",
@@ -13662,11 +13988,11 @@ function SkillWorkspacePane({
                           style: { maxWidth: 240, fontFamily: "var(--q-font-mono)" }
                         }
                       ),
-                      /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Button, { size: "sm", variant: "primary", onClick: () => handleRenameConfirm(activeFileObj.path), children: "保存路径" }),
-                      /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Button, { size: "sm", variant: "ghost", onClick: () => setRenamingPath(""), children: "取消" })
-                    ] }) : /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(import_jsx_runtime14.Fragment, { children: [
-                      /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Tag, { children: activeFileObj.path }),
-                      /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+                      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Button, { size: "sm", variant: "primary", onClick: () => handleRenameConfirm(activeFileObj.path), children: "保存路径" }),
+                      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Button, { size: "sm", variant: "ghost", onClick: () => setRenamingPath(""), children: "取消" })
+                    ] }) : /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(import_jsx_runtime15.Fragment, { children: [
+                      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Tag, { children: activeFileObj.path }),
+                      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
                         IconButton,
                         {
                           size: "sm",
@@ -13679,7 +14005,7 @@ function SkillWorkspacePane({
                         }
                       )
                     ] }),
-                    runnable ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { style: { flex: 1, maxWidth: 300 }, children: /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+                    runnable ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("div", { style: { flex: 1, maxWidth: 300 }, children: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
                       Input,
                       {
                         size: "sm",
@@ -13690,8 +14016,8 @@ function SkillWorkspacePane({
                       }
                     ) }) : null
                   ] }),
-                  /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 6 }, children: [
-                    runnable ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+                  /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 6 }, children: [
+                    runnable ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
                       Button,
                       {
                         size: "sm",
@@ -13702,7 +14028,7 @@ function SkillWorkspacePane({
                         children: "在沙箱中试运行"
                       }
                     ) : null,
-                    /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+                    /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
                       Button,
                       {
                         size: "sm",
@@ -13716,7 +14042,7 @@ function SkillWorkspacePane({
                 ]
               }
             ),
-            editable ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+            editable ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
               Textarea,
               {
                 rows: 16,
@@ -13732,7 +14058,7 @@ function SkillWorkspacePane({
                 style: { fontFamily: "var(--q-font-mono)", fontSize: 13, lineHeight: 1.6 },
                 "data-testid": "ws-script-code-editor"
               }
-            ) : /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(
+            ) : /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(
               "div",
               {
                 style: {
@@ -13746,11 +14072,11 @@ function SkillWorkspacePane({
                   gap: 12
                 },
                 children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { style: { fontWeight: 500, fontSize: 13.5 }, children: activeFileObj.path }),
-                    /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { className: "q-subtle", style: { fontSize: 12.5, marginTop: 2 }, children: `二进制模板/资源文件（约 ${formatBytes(b64ByteLength(activeFileObj.content_b64))}），对话执行时脚本可通过相对路径直接读取。` })
+                  /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("div", { style: { fontWeight: 500, fontSize: 13.5 }, children: activeFileObj.path }),
+                    /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("div", { className: "q-subtle", style: { fontSize: 12.5, marginTop: 2 }, children: `二进制模板/资源文件（约 ${formatBytes(b64ByteLength(activeFileObj.content_b64))}），对话执行时脚本可通过相对路径直接读取。` })
                   ] }),
-                  /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+                  /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
                     Button,
                     {
                       size: "sm",
@@ -13763,7 +14089,7 @@ function SkillWorkspacePane({
                 ]
               }
             ),
-            runResult ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(
+            runResult ? /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(
               "div",
               {
                 "data-testid": "ws-script-run-output",
@@ -13777,7 +14103,7 @@ function SkillWorkspacePane({
                   gap: 8
                 },
                 children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }, children: /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+                  /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }, children: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
                     "span",
                     {
                       style: {
@@ -13788,7 +14114,7 @@ function SkillWorkspacePane({
                       children: runResult.ok ? `沙箱试运行通过 · 耗时 ${runResult.durationMs} ms` : `沙箱试运行未通过 · 耗时 ${runResult.durationMs} ms`
                     }
                   ) }),
-                  runResult.stdout ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+                  runResult.stdout ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
                     "pre",
                     {
                       style: {
@@ -13806,10 +14132,10 @@ function SkillWorkspacePane({
                       },
                       children: sanitizeSandboxText(runResult.stdout)
                     }
-                  ) : runResult.ok && (!runResult.generatedFiles || runResult.generatedFiles.length === 0) ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { className: "q-subtle", children: "脚本已顺利执行完毕（无控制台文本输出）。" }) : null,
-                  Array.isArray(runResult.generatedFiles) && runResult.generatedFiles.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 6 }, children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { className: "q-subtle", style: { fontSize: 12 }, children: "试运行生成文件（仅沙箱内验证，不写入正式资料库）：" }),
-                    runResult.generatedFiles.map((gf) => /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(
+                  ) : runResult.ok && (!runResult.generatedFiles || runResult.generatedFiles.length === 0) ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("div", { className: "q-subtle", children: "脚本已顺利执行完毕（无控制台文本输出）。" }) : null,
+                  Array.isArray(runResult.generatedFiles) && runResult.generatedFiles.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 6 }, children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("span", { className: "q-subtle", style: { fontSize: 12 }, children: "试运行生成文件（仅沙箱内验证，不写入正式资料库）：" }),
+                    runResult.generatedFiles.map((gf) => /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(
                       "div",
                       {
                         style: {
@@ -13819,8 +14145,8 @@ function SkillWorkspacePane({
                           background: "var(--q-surface-0)"
                         },
                         children: [
-                          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { style: { display: "flex", alignItems: "center", gap: 6 }, children: /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Tag, { icon: "fileText", children: `${gf.name} (${formatBytes(gf.sizeBytes)})` }) }),
-                          gf.preview ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+                          /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("div", { style: { display: "flex", alignItems: "center", gap: 6 }, children: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Tag, { icon: "fileText", children: `${gf.name} (${formatBytes(gf.sizeBytes)})` }) }),
+                          gf.preview ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
                             "pre",
                             {
                               style: {
@@ -13843,7 +14169,7 @@ function SkillWorkspacePane({
                       gf.name
                     ))
                   ] }) : null,
-                  runResult.stderr ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+                  runResult.stderr ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
                     "pre",
                     {
                       style: {
@@ -13867,14 +14193,14 @@ function SkillWorkspacePane({
               }
             ) : null
           ] });
-        })() : /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(InlineNotice, { tone: "info", children: "请在左侧目录树选择要编辑的文件。" }) })
+        })() : /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(InlineNotice, { tone: "info", children: "请在左侧目录树选择要编辑的文件。" }) })
       ]
     }
   );
 }
 
 // deploy/instance/plugins/dsh-web-market/src/workshop/WorkshopEditorPage.jsx
-var import_jsx_runtime15 = require("react/jsx-runtime");
+var import_jsx_runtime16 = require("react/jsx-runtime");
 function nowHHmm() {
   const parts = {};
   for (const p of new Intl.DateTimeFormat("en-CA", {
@@ -13939,10 +14265,10 @@ function WorkshopEditorPage({
   const toast = useToast();
   const { skills: runtimeSkills, mcps: runtimeMcps } = useRuntimeRoster();
   const isCloneSeed = Boolean(initialItem && (!initialItem.id || initialItem.isCloneSeed));
-  const [savedItem, setSavedItem] = (0, import_react17.useState)(() => initialItem && initialItem.id ? initialItem : null);
+  const [savedItem, setSavedItem] = (0, import_react18.useState)(() => initialItem && initialItem.id ? initialItem : null);
   const editSpec = initialItem && initialItem.spec || {};
   const draftKey = `dsh.ws.draft.${category}.${savedItem && savedItem.id || "new"}`;
-  const savedDraft = (0, import_react17.useMemo)(() => {
+  const savedDraft = (0, import_react18.useMemo)(() => {
     if (isCloneSeed || typeof localStorage === "undefined") return null;
     try {
       const raw = localStorage.getItem(draftKey);
@@ -13951,94 +14277,96 @@ function WorkshopEditorPage({
       return null;
     }
   }, [draftKey, isCloneSeed]);
-  const initialFm = (0, import_react17.useMemo)(
+  const initialFm = (0, import_react18.useMemo)(
     () => extractSimpleFrontmatter((savedDraft && savedDraft.skillMd) ?? (editSpec.skill_md || "")),
     []
     // eslint-disable-line react-hooks/exhaustive-deps
   );
-  const [title, setTitle] = (0, import_react17.useState)(
+  const [title, setTitle] = (0, import_react18.useState)(
     () => (savedDraft && savedDraft.title) ?? (initialItem && initialItem.title || "")
   );
-  const [skillSlug, setSkillSlug] = (0, import_react17.useState)(
+  const [skillSlug, setSkillSlug] = (0, import_react18.useState)(
     () => (savedDraft && savedDraft.skillSlug) ?? (initialItem && initialItem.slug || initialFm.name || "")
   );
-  const [desc, setDesc] = (0, import_react17.useState)(
+  const [desc, setDesc] = (0, import_react18.useState)(
     () => (savedDraft && savedDraft.desc) ?? (initialItem && initialItem.description || "")
   );
-  const [skillLicense, setSkillLicense] = (0, import_react17.useState)(
+  const [skillLicense, setSkillLicense] = (0, import_react18.useState)(
     () => (savedDraft && savedDraft.skillLicense) ?? (initialFm.license || "")
   );
-  const [skillCompatibility, setSkillCompatibility] = (0, import_react17.useState)(
+  const [skillCompatibility, setSkillCompatibility] = (0, import_react18.useState)(
     () => (savedDraft && savedDraft.skillCompatibility) ?? (initialFm.compatibility || "")
   );
-  const [skillAllowedTools, setSkillAllowedTools] = (0, import_react17.useState)(
+  const [skillAllowedTools, setSkillAllowedTools] = (0, import_react18.useState)(
     () => (savedDraft && savedDraft.skillAllowedTools) ?? (initialFm.allowedTools || "")
   );
-  const [skillMetadataRows, setSkillMetadataRows] = (0, import_react17.useState)(
+  const [skillMetadataRows, setSkillMetadataRows] = (0, import_react18.useState)(
     () => Array.isArray(savedDraft && savedDraft.skillMetadataRows) ? savedDraft.skillMetadataRows : Array.isArray(initialFm.metadataRows) ? initialFm.metadataRows : []
   );
-  const [avatarChar, setAvatarChar] = (0, import_react17.useState)(
+  const [avatarChar, setAvatarChar] = (0, import_react18.useState)(
     () => (savedDraft && savedDraft.avatarChar) ?? (editSpec.avatarChar || editSpec.avatar || initialItem && initialItem.title && initialItem.title[0] || "专")
   );
-  const [roleTitle, setRoleTitle] = (0, import_react17.useState)(
+  const [roleTitle, setRoleTitle] = (0, import_react18.useState)(
     () => (savedDraft && savedDraft.roleTitle) ?? (editSpec.roleTitle || "业务专员")
   );
-  const [jobPrompt, setJobPrompt] = (0, import_react17.useState)(
+  const [jobPrompt, setJobPrompt] = (0, import_react18.useState)(
     () => (savedDraft && savedDraft.jobPrompt) ?? (editSpec.systemPrompt || "")
   );
-  const [starterPrompts, setStarterPrompts] = (0, import_react17.useState)(
+  const [starterPrompts, setStarterPrompts] = (0, import_react18.useState)(
     () => Array.isArray(savedDraft && savedDraft.starterPrompts) ? savedDraft.starterPrompts : Array.isArray(editSpec.starterPrompts) ? editSpec.starterPrompts : []
   );
-  const [selectedSkills, setSelectedSkills] = (0, import_react17.useState)(
+  const [selectedSkills, setSelectedSkills] = (0, import_react18.useState)(
     () => Array.isArray(savedDraft && savedDraft.selectedSkills) ? savedDraft.selectedSkills : Array.isArray(editSpec.skills) ? editSpec.skills : []
   );
-  const [selectedMcps, setSelectedMcps] = (0, import_react17.useState)(
+  const [selectedMcps, setSelectedMcps] = (0, import_react18.useState)(
     () => Array.isArray(savedDraft && savedDraft.selectedMcps) ? savedDraft.selectedMcps : Array.isArray(editSpec.mcps) && editSpec.mcps.length > 0 ? editSpec.mcps : ["platform"]
   );
-  const [selectedKbSpaces, setSelectedKbSpaces] = (0, import_react17.useState)(
+  const [selectedKbSpaces, setSelectedKbSpaces] = (0, import_react18.useState)(
     () => Array.isArray(savedDraft && savedDraft.selectedKbSpaces) ? savedDraft.selectedKbSpaces : Array.isArray(editSpec.kb_space_ids) ? editSpec.kb_space_ids : []
   );
-  const [availableKbSpaces, setAvailableKbSpaces] = (0, import_react17.useState)([]);
-  const [playwright, setPlaywright] = (0, import_react17.useState)(
+  const [availableKbSpaces, setAvailableKbSpaces] = (0, import_react18.useState)([]);
+  const [kbSpacesLoaded, setKbSpacesLoaded] = (0, import_react18.useState)(false);
+  const [kbTokenModalOpen, setKbTokenModalOpen] = (0, import_react18.useState)(false);
+  const [playwright, setPlaywright] = (0, import_react18.useState)(
     () => savedDraft && typeof savedDraft.playwright === "boolean" ? savedDraft.playwright : Boolean(editSpec.playwright)
   );
-  const [ptcEnabled, setPtcEnabled] = (0, import_react17.useState)(
+  const [ptcEnabled, setPtcEnabled] = (0, import_react18.useState)(
     () => savedDraft && typeof savedDraft.ptcEnabled === "boolean" ? savedDraft.ptcEnabled : Boolean(editSpec.ptcEnabled ?? editSpec.ptc_enabled)
   );
-  const [skillMd, setSkillMd] = (0, import_react17.useState)(
+  const [skillMd, setSkillMd] = (0, import_react18.useState)(
     () => (savedDraft && savedDraft.skillMd) ?? (editSpec.skill_md || "")
   );
-  const [skillFiles, setSkillFiles] = (0, import_react17.useState)(
+  const [skillFiles, setSkillFiles] = (0, import_react18.useState)(
     () => Array.isArray(savedDraft && savedDraft.skillFiles) ? savedDraft.skillFiles : Array.isArray(editSpec.files) ? editSpec.files : []
   );
-  const [activeFileTab, setActiveFileTab] = (0, import_react17.useState)("SKILL.md");
-  const [runArgs, setRunArgs] = (0, import_react17.useState)("");
-  const [runningScript, setRunningScript] = (0, import_react17.useState)(false);
-  const [runResult, setRunResult] = (0, import_react17.useState)(null);
-  const [archiveB64, setArchiveB64] = (0, import_react17.useState)("");
-  const [archiveName, setArchiveName] = (0, import_react17.useState)("");
-  const folderInputRef = (0, import_react17.useRef)(null);
-  const metaTouchedRef = (0, import_react17.useRef)(false);
-  const [mcpMode, setMcpMode] = (0, import_react17.useState)(
+  const [activeFileTab, setActiveFileTab] = (0, import_react18.useState)("SKILL.md");
+  const [runArgs, setRunArgs] = (0, import_react18.useState)("");
+  const [runningScript, setRunningScript] = (0, import_react18.useState)(false);
+  const [runResult, setRunResult] = (0, import_react18.useState)(null);
+  const [archiveB64, setArchiveB64] = (0, import_react18.useState)("");
+  const [archiveName, setArchiveName] = (0, import_react18.useState)("");
+  const folderInputRef = (0, import_react18.useRef)(null);
+  const metaTouchedRef = (0, import_react18.useRef)(false);
+  const [mcpMode, setMcpMode] = (0, import_react18.useState)(
     () => (savedDraft && savedDraft.mcpMode) ?? (editSpec.mode || "remote_mcp")
   );
-  const [mcpTransport, setMcpTransport] = (0, import_react17.useState)(() => {
+  const [mcpTransport, setMcpTransport] = (0, import_react18.useState)(() => {
     const rawT = String((savedDraft && savedDraft.mcpTransport) ?? (editSpec.transport || "streamable-http")).toLowerCase();
     return rawT === "stdio" ? "stdio" : rawT === "sse" ? "sse" : "streamable-http";
   });
-  const [mcpUrl, setMcpUrl] = (0, import_react17.useState)(
+  const [mcpUrl, setMcpUrl] = (0, import_react18.useState)(
     () => (savedDraft && savedDraft.mcpUrl) ?? (editSpec.url || "")
   );
-  const [mcpCommand, setMcpCommand] = (0, import_react17.useState)(
+  const [mcpCommand, setMcpCommand] = (0, import_react18.useState)(
     () => (savedDraft && savedDraft.mcpCommand) ?? (editSpec.command || "")
   );
-  const [mcpArgs, setMcpArgs] = (0, import_react17.useState)(
+  const [mcpArgs, setMcpArgs] = (0, import_react18.useState)(
     () => Array.isArray(savedDraft && savedDraft.mcpArgs) ? savedDraft.mcpArgs : Array.isArray(editSpec.args) ? editSpec.args : []
   );
-  const [mcpCwd, setMcpCwd] = (0, import_react17.useState)(
+  const [mcpCwd, setMcpCwd] = (0, import_react18.useState)(
     () => (savedDraft && savedDraft.mcpCwd) ?? (editSpec.cwd || "")
   );
-  const [mcpEnv, setMcpEnv] = (0, import_react17.useState)(() => {
+  const [mcpEnv, setMcpEnv] = (0, import_react18.useState)(() => {
     if (Array.isArray(savedDraft && savedDraft.mcpEnv) && savedDraft.mcpEnv.length > 0) {
       return savedDraft.mcpEnv;
     }
@@ -14053,13 +14381,13 @@ function WorkshopEditorPage({
       };
     });
   });
-  const [mcpBaseUrl, setMcpBaseUrl] = (0, import_react17.useState)(
+  const [mcpBaseUrl, setMcpBaseUrl] = (0, import_react18.useState)(
     () => (savedDraft && savedDraft.mcpBaseUrl) ?? (editSpec.base_url || "")
   );
-  const [mcpEndpoints, setMcpEndpoints] = (0, import_react17.useState)(
+  const [mcpEndpoints, setMcpEndpoints] = (0, import_react18.useState)(
     () => Array.isArray(savedDraft && savedDraft.mcpEndpoints) ? savedDraft.mcpEndpoints : Array.isArray(editSpec.endpoints) ? editSpec.endpoints : []
   );
-  const [mcpHeaders, setMcpHeaders] = (0, import_react17.useState)(() => {
+  const [mcpHeaders, setMcpHeaders] = (0, import_react18.useState)(() => {
     if (Array.isArray(savedDraft && savedDraft.mcpHeaders) && savedDraft.mcpHeaders.length > 0) {
       return savedDraft.mcpHeaders.map((h, idx) => ({
         id: h && h.id || `hdr-${idx}-${h && h.key || ""}`,
@@ -14077,44 +14405,64 @@ function WorkshopEditorPage({
       hasStoredSecret: Boolean(v)
     }));
   });
-  const [importedMcpServers, setImportedMcpServers] = (0, import_react17.useState)([]);
-  const [aiIdea, setAiIdea] = (0, import_react17.useState)("");
-  const [aiDrafting, setAiDrafting] = (0, import_react17.useState)(false);
-  const [testingMcp, setTestingMcp] = (0, import_react17.useState)(false);
-  const [callingMcpTool, setCallingMcpTool] = (0, import_react17.useState)(false);
-  const [importingMcpSpec, setImportingMcpSpec] = (0, import_react17.useState)(false);
-  const [mcpTestResult, setMcpTestResult] = (0, import_react17.useState)(null);
-  const [dirty, setDirty] = (0, import_react17.useState)(Boolean(savedDraft || isCloneSeed));
-  const [autoSaveAt, setAutoSaveAt] = (0, import_react17.useState)("");
-  const [saving, setSaving] = (0, import_react17.useState)(false);
-  const [errText, setErrText] = (0, import_react17.useState)("");
-  const [publishOpen, setPublishOpen] = (0, import_react17.useState)(false);
-  const [publishScope, setPublishScope] = (0, import_react17.useState)("public");
-  const [publishNote, setPublishNote] = (0, import_react17.useState)("");
-  const [publishing, setPublishing] = (0, import_react17.useState)(false);
+  const [importedMcpServers, setImportedMcpServers] = (0, import_react18.useState)([]);
+  const [aiIdea, setAiIdea] = (0, import_react18.useState)("");
+  const [aiDrafting, setAiDrafting] = (0, import_react18.useState)(false);
+  const [testingMcp, setTestingMcp] = (0, import_react18.useState)(false);
+  const [callingMcpTool, setCallingMcpTool] = (0, import_react18.useState)(false);
+  const [importingMcpSpec, setImportingMcpSpec] = (0, import_react18.useState)(false);
+  const [mcpTestResult, setMcpTestResult] = (0, import_react18.useState)(null);
+  const [dirty, setDirty] = (0, import_react18.useState)(Boolean(savedDraft || isCloneSeed));
+  const [autoSaveAt, setAutoSaveAt] = (0, import_react18.useState)("");
+  const [saving, setSaving] = (0, import_react18.useState)(false);
+  const [errText, setErrText] = (0, import_react18.useState)("");
+  const [publishOpen, setPublishOpen] = (0, import_react18.useState)(false);
+  const [publishScope, setPublishScope] = (0, import_react18.useState)("public");
+  const [publishNote, setPublishNote] = (0, import_react18.useState)("");
+  const [publishing, setPublishing] = (0, import_react18.useState)(false);
   useDirtyGuard(dirty);
-  (0, import_react17.useEffect)(() => {
-    if (category !== "preset") return void 0;
-    let cancelled = false;
-    platformFetch(PBASE, "/api/library/kb/spaces").then((res) => {
-      if (cancelled) return;
+  const loadAvailableKbSpaces = (0, import_react18.useCallback)(async (forceRefresh = false, silent = true) => {
+    try {
+      const res = await platformFetch(
+        PBASE,
+        forceRefresh ? "/api/library/kb/spaces?refresh=1" : "/api/library/kb/spaces"
+      );
       const spaces = Array.isArray(res?.spaces) ? res.spaces : [];
       setAvailableKbSpaces(spaces);
-    }).catch(() => {
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [category]);
-  const kbSpaceOptions = (0, import_react17.useMemo)(
+      setKbSpacesLoaded(true);
+    } catch (err) {
+      if (!silent && toast) {
+        toast(err && err.message || "刷新知识空间失败，请稍后重试", "danger");
+      }
+    }
+  }, [toast]);
+  (0, import_react18.useEffect)(() => {
+    if (category !== "preset") return void 0;
+    void loadAvailableKbSpaces(false);
+    return void 0;
+  }, [category, loadAvailableKbSpaces]);
+  const kbSpaceOptions = (0, import_react18.useMemo)(
     () => availableKbSpaces.map((sp) => ({
       value: String(sp.space_id),
       label: String(sp.name || sp.space_id),
-      sub: sp.source === "personal" ? "个人专属令牌空间" : "公司公共知识库"
+      sub: sp.source === "personal" ? `个人专属令牌（${sp.token_label || "个人令牌"}，上架审批后自动安全托管共享）` : sp.source === "assigned" ? `场景共享（${sp.token_label || "平台托管"}）` : "公司公共知识库"
     })),
     [availableKbSpaces]
   );
-  const persistDraftSnapshot = (0, import_react17.useCallback)(() => {
+  const selectedPersonalKbTokens = (0, import_react18.useMemo)(() => {
+    if (!kbSpacesLoaded) {
+      return Array.isArray(editSpec.kb_token_ids) ? editSpec.kb_token_ids : [];
+    }
+    const idSet = new Set(selectedKbSpaces || []);
+    const tokIds = /* @__PURE__ */ new Set();
+    for (const sp of availableKbSpaces || []) {
+      if (sp && sp.source === "personal" && sp.token_id && idSet.has(String(sp.space_id))) {
+        tokIds.add(String(sp.token_id));
+      }
+    }
+    return Array.from(tokIds);
+  }, [availableKbSpaces, editSpec.kb_token_ids, kbSpacesLoaded, selectedKbSpaces]);
+  const persistDraftSnapshot = (0, import_react18.useCallback)(() => {
     if (getInspectContext().active || typeof localStorage === "undefined") return;
     try {
       const draftHeaders = Array.isArray(mcpHeaders) ? mcpHeaders.map((h, idx) => {
@@ -14207,9 +14555,9 @@ function WorkshopEditorPage({
     mcpEndpoints,
     mcpHeaders
   ]);
-  const mountedRef = (0, import_react17.useRef)(false);
-  const skipNextDirtyRef = (0, import_react17.useRef)(false);
-  (0, import_react17.useEffect)(() => {
+  const mountedRef = (0, import_react18.useRef)(false);
+  const skipNextDirtyRef = (0, import_react18.useRef)(false);
+  (0, import_react18.useEffect)(() => {
     if (!mountedRef.current) {
       mountedRef.current = true;
       return void 0;
@@ -14224,7 +14572,7 @@ function WorkshopEditorPage({
     }, 1500);
     return () => clearTimeout(timer);
   }, [persistDraftSnapshot]);
-  const skillOptions = (0, import_react17.useMemo)(() => {
+  const skillOptions = (0, import_react18.useMemo)(() => {
     const map = /* @__PURE__ */ new Map();
     for (const s of runtimeSkills || []) {
       if (s && s.id) map.set(s.id, { value: s.id, label: s.title || s.id });
@@ -14242,7 +14590,7 @@ function WorkshopEditorPage({
     }
     return Array.from(map.values());
   }, [runtimeSkills, catalogItems, workshopItems]);
-  const connectorOptions = (0, import_react17.useMemo)(() => {
+  const connectorOptions = (0, import_react18.useMemo)(() => {
     const map = /* @__PURE__ */ new Map();
     map.set("platform", { value: "platform", label: "个人资料库检索" });
     for (const m of runtimeMcps || []) {
@@ -14263,7 +14611,7 @@ function WorkshopEditorPage({
     }
     return Array.from(map.values());
   }, [runtimeMcps, catalogItems, workshopItems]);
-  const scopeOptions = (0, import_react17.useMemo)(
+  const scopeOptions = (0, import_react18.useMemo)(
     () => [
       {
         value: "public",
@@ -14730,6 +15078,7 @@ function WorkshopEditorPage({
           skills: selectedSkills,
           mcps: selectedMcps,
           kb_space_ids: selectedKbSpaces,
+          kb_token_ids: selectedPersonalKbTokens,
           playwright,
           ptcEnabled,
           ptc_enabled: ptcEnabled
@@ -14901,17 +15250,17 @@ function WorkshopEditorPage({
       setPublishing(false);
     }
   };
-  return /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { className: "q-ws-editor", "data-testid": `workshop-editor-${category}`, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("header", { className: "q-ws-topbar", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 10, minWidth: 0 }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Button, { variant: "ghost", size: "sm", icon: "chevronLeft", onClick: handleBack, "data-testid": "ws-back-btn", children: "返回工具箱" }),
-        /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("span", { className: "q-sep", children: "·" }),
-        /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("span", { style: { fontWeight: 600, fontSize: 15 }, className: "q-nowrap", children: title.trim() || `新建${categoryTitle(category)}` }),
-        /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Tag, { children: categoryTitle(category) })
+  return /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { className: "q-ws-editor", "data-testid": `workshop-editor-${category}`, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("header", { className: "q-ws-topbar", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 10, minWidth: 0 }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Button, { variant: "ghost", size: "sm", icon: "chevronLeft", onClick: handleBack, "data-testid": "ws-back-btn", children: "返回工具箱" }),
+        /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { className: "q-sep", children: "·" }),
+        /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { style: { fontWeight: 600, fontSize: 15 }, className: "q-nowrap", children: title.trim() || `新建${categoryTitle(category)}` }),
+        /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Tag, { children: categoryTitle(category) })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 10, flexShrink: 0 }, children: [
-        autoSaveAt ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("span", { className: "q-subtle", children: `已自动保存 ${autoSaveAt}` }) : null,
-        category === "skill" && savedItem && savedItem.id ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 10, flexShrink: 0 }, children: [
+        autoSaveAt ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { className: "q-subtle", children: `已自动保存 ${autoSaveAt}` }) : null,
+        category === "skill" && savedItem && savedItem.id ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
           Button,
           {
             variant: "ghost",
@@ -14924,7 +15273,7 @@ function WorkshopEditorPage({
             children: "导出 .zip 技能包"
           }
         ) : null,
-        /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+        /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
           Button,
           {
             variant: "secondary",
@@ -14935,7 +15284,7 @@ function WorkshopEditorPage({
             children: "申请上架"
           }
         ),
-        /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+        /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
           Button,
           {
             variant: "primary",
@@ -14948,9 +15297,9 @@ function WorkshopEditorPage({
         )
       ] })
     ] }),
-    category === "preset" || category === "skill" ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("form", { className: "q-ws-ai-bar", onSubmit: handleAiDraft, "data-testid": "ws-ai-draft-bar", children: /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { className: "q-ws-ai-bar__inner", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("span", { className: "q-ws-ai-bar__label", children: category === "skill" ? "一句话智能生成标准技能包" : "一句话智能生成配置" }),
-      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("div", { style: { flex: 1, minWidth: 240 }, children: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+    category === "preset" || category === "skill" ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("form", { className: "q-ws-ai-bar", onSubmit: handleAiDraft, "data-testid": "ws-ai-draft-bar", children: /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { className: "q-ws-ai-bar__inner", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { className: "q-ws-ai-bar__label", children: category === "skill" ? "一句话智能生成标准技能包" : "一句话智能生成配置" }),
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("div", { style: { flex: 1, minWidth: 240 }, children: /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
         Input,
         {
           value: aiIdea,
@@ -14959,7 +15308,7 @@ function WorkshopEditorPage({
           placeholder: category === "skill" ? "例如：核对两份 Excel 台账金额差异并输出高亮异常清单工作簿" : "例如：帮我做一个每周核对机房巡检表并生成隐患通报的助手"
         }
       ) }),
-      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
         Button,
         {
           type: "submit",
@@ -14971,12 +15320,12 @@ function WorkshopEditorPage({
         }
       )
     ] }) }) : null,
-    errText ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("div", { style: { padding: "12px 24px 0" }, children: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(InlineNotice, { tone: "danger", testId: "workshop-editor-error", children: errText }) }) : null,
-    /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { className: "q-ws-columns", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("aside", { className: "q-ws-meta", children: [
-        category === "preset" ? /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { style: { display: "flex", alignItems: "flex-end", gap: 12 }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Avatar, { kind: "employee", char: avatarChar || "专", seed: title || "preset" }),
-          /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("div", { style: { flex: 1 }, children: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Field, { label: "单字头像", helpTip: "用于数字员工卡片与会话发言人头像显示，默认取名称首字。", style: { marginBottom: 0 }, children: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+    errText ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("div", { style: { padding: "12px 24px 0" }, children: /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(InlineNotice, { tone: "danger", testId: "workshop-editor-error", children: errText }) }) : null,
+    /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { className: "q-ws-columns", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("aside", { className: "q-ws-meta", children: [
+        category === "preset" ? /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { style: { display: "flex", alignItems: "flex-end", gap: 12 }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Avatar, { kind: "employee", char: avatarChar || "专", seed: title || "preset" }),
+          /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("div", { style: { flex: 1 }, children: /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Field, { label: "单字头像", helpTip: "用于数字员工卡片与会话发言人头像显示，默认取名称首字。", style: { marginBottom: 0 }, children: /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
             Input,
             {
               size: "sm",
@@ -14987,7 +15336,7 @@ function WorkshopEditorPage({
             }
           ) }) })
         ] }) : null,
-        /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Field, { label: `${categoryTitle(category)}名称`, required: true, children: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+        /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Field, { label: `${categoryTitle(category)}名称`, required: true, children: /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
           Input,
           {
             value: title,
@@ -14996,12 +15345,12 @@ function WorkshopEditorPage({
             placeholder: category === "preset" ? "例如：运检周报审核专员" : category === "skill" ? "例如：双台账金额差异核对" : "例如：会议室与值班查询连接器"
           }
         ) }),
-        category === "skill" ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+        category === "skill" ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
           Field,
           {
             label: "技能规范标识 (name)",
             helpTip: "agentskills.io 唯一目录名：仅限小写字母、数字与单连字符（如 weekly-ledger-audit），导出 .zip 时将用作顶层目录名。",
-            children: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+            children: /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
               Input,
               {
                 size: "sm",
@@ -15015,7 +15364,7 @@ function WorkshopEditorPage({
             )
           }
         ) : null,
-        category === "preset" ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Field, { label: "职责头衔", helpTip: "显示在数字员工卡片副标题处，简要概括专业方向。", children: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+        category === "preset" ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Field, { label: "职责头衔", helpTip: "显示在数字员工卡片副标题处，简要概括专业方向。", children: /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
           Input,
           {
             value: roleTitle,
@@ -15023,12 +15372,12 @@ function WorkshopEditorPage({
             placeholder: "例如：运维管理 · 台账核验"
           }
         ) }) : null,
-        /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+        /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
           Field,
           {
             label: category === "skill" ? `触发条件与职责描述 (${desc.length}/1024)` : "职责简介",
             helpTip: category === "skill" ? "同步写入 SKILL.md 顶部 description 字段（最高 1024 字），模型依据该描述决定何时自动激活本技能。" : "简要说明主要用途与适用场景，展示在工具箱卡片摘要处。",
-            children: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+            children: /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
               Textarea,
               {
                 rows: category === "skill" ? 3 : 2,
@@ -15040,8 +15389,8 @@ function WorkshopEditorPage({
             )
           }
         ),
-        category === "preset" ? /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(import_jsx_runtime15.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Field, { label: "技能", helpTip: "按需勾选该数字员工默认挂载的技能（含平台提供与个人自建）。", children: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+        category === "preset" ? /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(import_jsx_runtime16.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Field, { label: "技能", helpTip: "按需勾选该数字员工默认挂载的技能（含平台提供与个人自建）。", children: /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
             Combobox,
             {
               multiple: true,
@@ -15052,7 +15401,7 @@ function WorkshopEditorPage({
               placeholder: "按需勾选配套技能"
             }
           ) }),
-          /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Field, { label: "MCP 连接器", helpTip: "按需勾选该数字员工可调用的资料库或业务 MCP 连接器。", children: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Field, { label: "MCP 连接器", helpTip: "按需勾选该数字员工可调用的资料库或业务 MCP 连接器。", children: /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
             Combobox,
             {
               multiple: true,
@@ -15063,26 +15412,51 @@ function WorkshopEditorPage({
               placeholder: "按需勾选配套 MCP 连接器"
             }
           ) }),
-          kbSpaceOptions.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
             Field,
             {
               label: "绑定知识库空间",
-              helpTip: "绑定后，该数字员工回答制度或专业问题时将优先定向检索所选的公司公共或个人授权知识库空间。",
-              children: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
-                Combobox,
-                {
-                  multiple: true,
-                  searchable: true,
-                  value: selectedKbSpaces,
-                  onChange: setSelectedKbSpaces,
-                  options: kbSpaceOptions,
-                  placeholder: "可选：绑定定向检索的知识库空间",
-                  testId: "ws-kb-spaces-combobox"
-                }
-              )
+              helpTip: "绑定后，该数字员工回答制度或专业问题时将优先定向检索所选的公司公共、场景共享或个人专属知识库空间；如绑定个人专属空间，上架审批通过后将由平台加密托管，同组获权同事无需单独配 Token。",
+              children: /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 8 }, children: [
+                /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
+                  Combobox,
+                  {
+                    multiple: true,
+                    searchable: true,
+                    value: selectedKbSpaces,
+                    onChange: setSelectedKbSpaces,
+                    options: kbSpaceOptions,
+                    placeholder: kbSpaceOptions.length > 0 ? "可选：绑定定向检索的知识库空间" : "暂无可见知识空间，可点下方管理我的专属知识令牌",
+                    testId: "ws-kb-spaces-combobox"
+                  }
+                ),
+                /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }, children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
+                    Button,
+                    {
+                      size: "sm",
+                      variant: "secondary",
+                      icon: "key",
+                      "data-testid": "ws-manage-kb-tokens-btn",
+                      onClick: () => setKbTokenModalOpen(true),
+                      children: "管理我的专属知识令牌"
+                    }
+                  ),
+                  /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
+                    Button,
+                    {
+                      size: "sm",
+                      variant: "ghost",
+                      icon: "refresh",
+                      onClick: () => void loadAvailableKbSpaces(true, false),
+                      children: "刷新空间"
+                    }
+                  )
+                ] })
+              ] })
             }
-          ) : null,
-          /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(
+          ),
+          /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(
             "div",
             {
               style: {
@@ -15094,11 +15468,11 @@ function WorkshopEditorPage({
                 borderTop: "1px solid var(--q-line)"
               },
               children: [
-                /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { style: { display: "inline-flex", alignItems: "center", gap: 6 }, children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("span", { style: { fontSize: 13, fontWeight: 500, color: "var(--q-text-1)" }, children: "网页操作" }),
-                  /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(HelpTip, { text: "开启后可打开受控浏览器查资料或巡检门户并留存关键画面；遇到业务登录页时自动暂停由本人接管。" })
+                /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { style: { display: "inline-flex", alignItems: "center", gap: 6 }, children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { style: { fontSize: 13, fontWeight: 500, color: "var(--q-text-1)" }, children: "网页操作" }),
+                  /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(HelpTip, { text: "开启后可打开受控浏览器查资料或巡检门户并留存关键画面；遇到业务登录页时自动暂停由本人接管。" })
                 ] }),
-                /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+                /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
                   Switch,
                   {
                     checked: playwright,
@@ -15110,7 +15484,7 @@ function WorkshopEditorPage({
               ]
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(
+          /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(
             "div",
             {
               style: {
@@ -15122,11 +15496,11 @@ function WorkshopEditorPage({
                 borderTop: "1px solid var(--q-line)"
               },
               children: [
-                /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { style: { display: "inline-flex", alignItems: "center", gap: 6 }, children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("span", { style: { fontSize: 13, fontWeight: 500, color: "var(--q-text-1)" }, children: "多工具并行加速" }),
-                  /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(HelpTip, { text: "开启后可在单轮对话内并行调度多步文档核对与数据计算，显著提速批量办公任务。" })
+                /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { style: { display: "inline-flex", alignItems: "center", gap: 6 }, children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { style: { fontSize: 13, fontWeight: 500, color: "var(--q-text-1)" }, children: "多工具并行加速" }),
+                  /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(HelpTip, { text: "开启后可在单轮对话内并行调度多步文档核对与数据计算，显著提速批量办公任务。" })
                 ] }),
-                /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+                /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
                   Switch,
                   {
                     checked: ptcEnabled,
@@ -15139,8 +15513,8 @@ function WorkshopEditorPage({
             }
           )
         ] }) : null,
-        category === "skill" ? /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(import_jsx_runtime15.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(
+        category === "skill" ? /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(import_jsx_runtime16.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(
             "details",
             {
               "data-testid": "ws-skill-frontmatter-adv",
@@ -15151,9 +15525,9 @@ function WorkshopEditorPage({
                 background: "var(--q-surface-1)"
               },
               children: [
-                /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("summary", { style: { cursor: "pointer", fontSize: 12.5, fontWeight: 600, color: "var(--q-text-2)" }, children: "高级标准元数据 (agentskills.io)" }),
-                /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 10, paddingTop: 10 }, children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Field, { label: "license", helpTip: "开源或内部许可声明（如 MIT、Apache-2.0、Internal）。", children: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+                /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("summary", { style: { cursor: "pointer", fontSize: 12.5, fontWeight: 600, color: "var(--q-text-2)" }, children: "高级标准元数据 (agentskills.io)" }),
+                /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 10, paddingTop: 10 }, children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Field, { label: "license", helpTip: "开源或内部许可声明（如 MIT、Apache-2.0、Internal）。", children: /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
                     Input,
                     {
                       size: "sm",
@@ -15165,7 +15539,7 @@ function WorkshopEditorPage({
                       placeholder: "例如：MIT"
                     }
                   ) }),
-                  /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Field, { label: "compatibility", helpTip: "运行环境与依赖说明（不超过 500 字）。", children: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+                  /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Field, { label: "compatibility", helpTip: "运行环境与依赖说明（不超过 500 字）。", children: /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
                     Input,
                     {
                       size: "sm",
@@ -15177,7 +15551,7 @@ function WorkshopEditorPage({
                       placeholder: "例如：需要 Python 3.11 + openpyxl"
                     }
                   ) }),
-                  /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Field, { label: "allowed-tools", helpTip: "可选：预授权使用的工具列表（空格分隔）。", children: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+                  /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Field, { label: "allowed-tools", helpTip: "可选：预授权使用的工具列表（空格分隔）。", children: /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
                     Input,
                     {
                       size: "sm",
@@ -15190,10 +15564,10 @@ function WorkshopEditorPage({
                       style: { fontFamily: "var(--q-font-mono)" }
                     }
                   ) }),
-                  /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 6 }, children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between" }, children: [
-                      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("span", { className: "q-subtle", style: { fontSize: 12 }, children: "metadata 键值" }),
-                      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+                  /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 6 }, children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between" }, children: [
+                      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { className: "q-subtle", style: { fontSize: 12 }, children: "metadata 键值" }),
+                      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
                         Button,
                         {
                           size: "sm",
@@ -15209,12 +15583,12 @@ function WorkshopEditorPage({
                         }
                       )
                     ] }),
-                    skillMetadataRows.map((row) => /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(
+                    skillMetadataRows.map((row) => /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(
                       "div",
                       {
                         style: { display: "grid", gridTemplateColumns: "96px minmax(0, 1fr) 28px", gap: 6, alignItems: "center" },
                         children: [
-                          /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+                          /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
                             Input,
                             {
                               size: "sm",
@@ -15228,7 +15602,7 @@ function WorkshopEditorPage({
                               }
                             }
                           ),
-                          /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+                          /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
                             Input,
                             {
                               size: "sm",
@@ -15242,7 +15616,7 @@ function WorkshopEditorPage({
                               }
                             }
                           ),
-                          /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+                          /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
                             IconButton,
                             {
                               icon: "trash",
@@ -15263,13 +15637,13 @@ function WorkshopEditorPage({
               ]
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
             Field,
             {
               label: "导入标准技能包",
               helpTip: "支持单文件 SKILL.md、标准 .zip 压缩包或直接选择本地技能文件夹（自动识别 SKILL.md 与 scripts/references/assets）。",
-              children: /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 8 }, children: [
-                /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+              children: /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 8 }, children: [
+                /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
                   FileDropzone,
                   {
                     label: archiveName ? `已选择：${archiveName}` : "拖拽或选择技能文件（.md / .zip）",
@@ -15277,7 +15651,7 @@ function WorkshopEditorPage({
                     onFiles: handleSkillArchiveFiles
                   }
                 ),
-                /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+                /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
                   "input",
                   {
                     ref: folderInputRef,
@@ -15288,7 +15662,7 @@ function WorkshopEditorPage({
                     onChange: handleImportSkillFolder
                   }
                 ),
-                /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+                /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
                   Button,
                   {
                     size: "sm",
@@ -15303,7 +15677,7 @@ function WorkshopEditorPage({
             }
           )
         ] }) : null,
-        category === "mcp" ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+        category === "mcp" ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
           ConnectorForm,
           {
             mode: mcpMode,
@@ -15374,14 +15748,14 @@ function WorkshopEditorPage({
           }
         ) : null
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("section", { className: "q-ws-canvas", children: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("div", { className: "q-ws-canvas-inner", children: category === "preset" ? /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(import_jsx_runtime15.Fragment, { children: [
-        /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("section", { className: "q-ws-canvas", children: /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("div", { className: "q-ws-canvas-inner", children: category === "preset" ? /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(import_jsx_runtime16.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
           Field,
           {
             label: "岗位职责说明",
             required: true,
             helpTip: "用清晰自然的日常语言写明工作目标、参考依据、输出格式与数据核对要求。",
-            children: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+            children: /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
               Textarea,
               {
                 mode: "doc",
@@ -15393,13 +15767,13 @@ function WorkshopEditorPage({
             )
           }
         ),
-        /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 8 }, "data-testid": "ws-starter-prompts", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("span", { className: "q-field__label", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("span", { children: `典型开场 (${starterPrompts.length}/4)` }),
-              /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(HelpTip, { text: "配置典型任务开场提问（最多 4 条，新建空白会话时在输入框下方 2×2 卡片呈现），点击即可一键填入。" })
+        /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 8 }, "data-testid": "ws-starter-prompts", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("span", { className: "q-field__label", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { children: `典型开场 (${starterPrompts.length}/4)` }),
+              /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(HelpTip, { text: "配置典型任务开场提问（最多 4 条，新建空白会话时在输入框下方 2×2 卡片呈现），点击即可一键填入。" })
             ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+            /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
               Button,
               {
                 size: "sm",
@@ -15411,15 +15785,15 @@ function WorkshopEditorPage({
               }
             )
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("div", { className: "q-ws-starter-table-wrap", children: /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("table", { className: "q-table", "aria-label": "典型开场提问列表", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("thead", { children: /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("tr", { children: [
-              /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("th", { style: { width: 56 }, children: "序号" }),
-              /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("th", { children: "开场提问内容" }),
-              /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("th", { style: { width: 116, textAlign: "right" }, children: "操作" })
+          /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("div", { className: "q-ws-starter-table-wrap", children: /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("table", { className: "q-table", "aria-label": "典型开场提问列表", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("thead", { children: /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("tr", { children: [
+              /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("th", { style: { width: 56 }, children: "序号" }),
+              /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("th", { children: "开场提问内容" }),
+              /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("th", { style: { width: 116, textAlign: "right" }, children: "操作" })
             ] }) }),
-            /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("tbody", { children: starterPrompts.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("tr", { children: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("td", { colSpan: 3, className: "q-subtle", style: { textAlign: "center", padding: "14px 12px" }, children: "暂未配置典型开场提问，点击右上角「+ 添加开场提问」新增" }) }) : starterPrompts.map((sp, idx) => /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("tr", { className: "q-row", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("td", { className: "q-subtle", style: { fontFamily: "var(--q-font-mono)" }, children: String(idx + 1).padStart(2, "0") }),
-              /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("td", { children: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+            /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("tbody", { children: starterPrompts.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("tr", { children: /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("td", { colSpan: 3, className: "q-subtle", style: { textAlign: "center", padding: "14px 12px" }, children: "暂未配置典型开场提问，点击右上角「+ 添加开场提问」新增" }) }) : starterPrompts.map((sp, idx) => /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("tr", { className: "q-row", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("td", { className: "q-subtle", style: { fontFamily: "var(--q-font-mono)" }, children: String(idx + 1).padStart(2, "0") }),
+              /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("td", { children: /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
                 Input,
                 {
                   size: "sm",
@@ -15434,8 +15808,8 @@ function WorkshopEditorPage({
                   }
                 }
               ) }),
-              /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("td", { style: { textAlign: "right" }, children: /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { style: { display: "inline-flex", alignItems: "center", gap: 4 }, children: [
-                /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+              /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("td", { style: { textAlign: "right" }, children: /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { style: { display: "inline-flex", alignItems: "center", gap: 4 }, children: [
+                /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
                   IconButton,
                   {
                     size: "sm",
@@ -15451,7 +15825,7 @@ function WorkshopEditorPage({
                     })
                   }
                 ),
-                /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+                /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
                   IconButton,
                   {
                     size: "sm",
@@ -15467,7 +15841,7 @@ function WorkshopEditorPage({
                     })
                   }
                 ),
-                /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+                /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
                   IconButton,
                   {
                     size: "sm",
@@ -15481,7 +15855,7 @@ function WorkshopEditorPage({
             ] }, idx)) })
           ] }) })
         ] })
-      ] }) : category === "skill" ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+      ] }) : category === "skill" ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
         SkillWorkspacePane,
         {
           skillMd,
@@ -15503,7 +15877,7 @@ function WorkshopEditorPage({
           runResult,
           onRunScript: handleRunScript
         }
-      ) : /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+      ) : /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
         McpInspectorPane,
         {
           title: title || "mcp-server",
@@ -15527,7 +15901,7 @@ function WorkshopEditorPage({
         }
       ) }) })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+    /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
       Modal,
       {
         open: publishOpen,
@@ -15535,9 +15909,9 @@ function WorkshopEditorPage({
         title: "申请上架至平台工具箱",
         onClose: () => setPublishOpen(false),
         testId: "ws-publish-modal",
-        footer: /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(import_jsx_runtime15.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Button, { variant: "ghost", onClick: () => setPublishOpen(false), children: "取消" }),
-          /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+        footer: /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(import_jsx_runtime16.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Button, { variant: "ghost", onClick: () => setPublishOpen(false), children: "取消" }),
+          /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
             Button,
             {
               variant: "primary",
@@ -15548,8 +15922,9 @@ function WorkshopEditorPage({
             }
           )
         ] }),
-        children: /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 14 }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Field, { label: "拟发布可见范围", required: true, helpTip: "管理员审批通过后，将按所选可见范围发布至平台工具箱。", children: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+        children: /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 14 }, children: [
+          category === "preset" && selectedPersonalKbTokens.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(InlineNotice, { tone: "brand", title: "个人专属知识令牌将自动托管共享", children: `该数字员工绑定了 ${selectedPersonalKbTokens.length} 个个人专属知识底座令牌下的空间。管理员批准上架后，平台将在服务端加密托管对应令牌并按可见范围开放检索，获权同事零配置即可直接使用。` }) : null,
+          /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Field, { label: "拟发布可见范围", required: true, helpTip: "管理员审批通过后，将按所选可见范围发布至平台工具箱。", children: /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
             Combobox,
             {
               value: publishScope,
@@ -15559,7 +15934,7 @@ function WorkshopEditorPage({
               testId: "ws-publish-scope"
             }
           ) }),
-          /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Field, { label: "场景与自测说明", children: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Field, { label: "场景与自测说明", children: /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
             Textarea,
             {
               rows: 3,
@@ -15570,13 +15945,26 @@ function WorkshopEditorPage({
           ) })
         ] })
       }
+    ),
+    /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
+      PersonalKbTokensModal,
+      {
+        open: kbTokenModalOpen,
+        platformBase: PBASE,
+        title: "管理我的专属知识底座令牌",
+        noticeTitle: "零配置团队共享机制",
+        noticeBody: "在此绑定的个人/部门专属知识底座 Token 采用服务端加密存储，添加后可立即在左侧「绑定知识库空间」中勾选；当该数字员工申请上架并获管理员批准后，平台会自动加密托管对应令牌供授权成员零配置直接使用。",
+        testId: "ws-kb-tokens-modal",
+        onClose: () => setKbTokenModalOpen(false),
+        onChanged: () => loadAvailableKbSpaces(true)
+      }
     )
   ] });
 }
 
 // deploy/instance/plugins/dsh-web-market/src/toolbox/CatalogGrid.jsx
-var import_react18 = __toESM(require("react"), 1);
-var import_jsx_runtime16 = require("react/jsx-runtime");
+var import_react19 = __toESM(require("react"), 1);
+var import_jsx_runtime17 = require("react/jsx-runtime");
 function resolveBundledPresetNames(item) {
   const spec = item && item.spec || {};
   const raw = Array.isArray(spec.nativePresets) ? spec.nativePresets : [];
@@ -15610,16 +15998,16 @@ function CatalogGrid({
 }) {
   const totalCount = items.length + workshopItems.length;
   if (loading && totalCount === 0) {
-    return /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("div", { className: "q-tb-grid", children: Array.from({ length: 6 }).map((_, i) => /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("div", { className: "q-tb-item", style: { cursor: "default" }, children: /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { style: { flex: 1, display: "grid", gap: 8 }, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Skeleton, { width: "55%", height: 15 }),
-      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Skeleton, { width: "85%", height: 12 })
+    return /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("div", { className: "q-tb-grid", children: Array.from({ length: 6 }).map((_, i) => /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("div", { className: "q-tb-item", style: { cursor: "default" }, children: /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { style: { flex: 1, display: "grid", gap: 8 }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Skeleton, { width: "55%", height: 15 }),
+      /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Skeleton, { width: "85%", height: 12 })
     ] }) }, i)) });
   }
   if (!loading && totalCount === 0) {
     if (!showEmpty) return null;
-    return /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(EmptyState, { icon: "toolbox", title: emptyTitle, desc: emptyDesc, action: emptyAction });
+    return /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(EmptyState, { icon: "toolbox", title: emptyTitle, desc: emptyDesc, action: emptyAction });
   }
-  return /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { className: "q-tb-grid", "data-testid": gridTestId, children: [
+  return /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "q-tb-grid", "data-testid": gridTestId, children: [
     items.map((it) => {
       const spec = it.spec || {};
       const p = spec.preset && typeof spec.preset === "object" ? { ...spec, ...spec.preset } : spec;
@@ -15633,7 +16021,7 @@ function CatalogGrid({
       const sourceAppTitle = sourceAppId && appTitleByItem && appTitleByItem.get(sourceAppId) ? appTitleByItem.get(sourceAppId) : sourceAppId ? "业务应用" : "";
       const mcpFormTag = it.category === "mcp" ? resolveMcpFormTag(it) : "";
       const bundledPresets = it.category === "app" ? resolveBundledPresetNames(it) : [];
-      return /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(
+      return /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(
         "div",
         {
           role: "button",
@@ -15649,7 +16037,7 @@ function CatalogGrid({
             }
           },
           children: [
-            /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
+            /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
               Avatar,
               {
                 kind: it.category === "preset" ? "employee" : "person",
@@ -15657,11 +16045,11 @@ function CatalogGrid({
                 seed: it.item
               }
             ),
-            /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { className: "q-tb-item__body", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { className: "q-tb-item__head", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { className: "q-tb-item__title", children: it.title }),
-                hasVideo ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { className: "q-tb-video-pill", title: "含实机演示视频", children: /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Icon, { name: "video", size: 12 }) }) : null,
-                sourceAppTitle ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
+            /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "q-tb-item__body", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "q-tb-item__head", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "q-tb-item__title", children: it.title }),
+                hasVideo ? /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "q-tb-video-pill", title: "含实机演示视频", children: /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Icon, { name: "video", size: 12 }) }) : null,
+                sourceAppTitle ? /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
                   "span",
                   {
                     className: "q-tb-origin-tag",
@@ -15670,14 +16058,14 @@ function CatalogGrid({
                     children: `来自：${sourceAppTitle}`
                   }
                 ) : null,
-                isLockedCore ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { className: "q-tb-core-tag", title: "平台核心底座能力，常驻开启", children: "核心默认" }) : null
+                isLockedCore ? /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "q-tb-core-tag", title: "平台核心底座能力，常驻开启", children: "核心默认" }) : null
               ] }),
-              /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("div", { className: "q-muted q-tb-item__desc", title: it.description || "", children: it.description || "点击查看详细说明" }),
-              /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { className: "q-tb-meta-row", children: [
-                mcpFormTag ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { className: "q-tb-form-tag", children: mcpFormTag }) : null,
-                ownerDept ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { className: "q-tb-dept-tag", children: ownerDept }) : null,
-                it.category === "app" && it.version ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { className: "q-tb-count-text", children: `v${it.version}` }) : null,
-                bundledPresets.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
+              /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("div", { className: "q-muted q-tb-item__desc", title: it.description || "", children: it.description || "点击查看详细说明" }),
+              /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "q-tb-meta-row", children: [
+                mcpFormTag ? /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "q-tb-form-tag", children: mcpFormTag }) : null,
+                ownerDept ? /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "q-tb-dept-tag", children: ownerDept }) : null,
+                it.category === "app" && it.version ? /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "q-tb-count-text", children: `v${it.version}` }) : null,
+                bundledPresets.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
                   "span",
                   {
                     className: "q-tb-form-tag",
@@ -15685,16 +16073,16 @@ function CatalogGrid({
                     children: `含专员：${bundledPresets[0]}${bundledPresets.length > 1 ? ` +${bundledPresets.length - 1}` : ""}`
                   }
                 ) : null,
-                hasEnabledCount ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { className: "q-tb-count-text", children: `${enabledCount} 人已启用` }) : null
+                hasEnabledCount ? /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "q-tb-count-text", children: `${enabledCount} 人已启用` }) : null
               ] })
             ] }),
-            it.category === "app" ? /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(
+            it.category === "app" ? /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(
               "div",
               {
                 style: { display: "inline-flex", alignItems: "center", gap: 8, flexShrink: 0 },
                 onClick: (e) => e.stopPropagation(),
                 children: [
-                  Boolean(it.enabled) ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
+                  Boolean(it.enabled) ? /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
                     Button,
                     {
                       size: "sm",
@@ -15706,7 +16094,7 @@ function CatalogGrid({
                       children: "打开"
                     }
                   ) : null,
-                  /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
+                  /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
                     Switch,
                     {
                       checked: Boolean(it.enabled),
@@ -15721,7 +16109,7 @@ function CatalogGrid({
                   )
                 ]
               }
-            ) : /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
+            ) : /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
               Switch,
               {
                 checked: Boolean(it.enabled),
@@ -15756,7 +16144,7 @@ function CatalogGrid({
           onEditWorkshop(ws);
         }
       };
-      return /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(
+      return /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(
         "div",
         {
           role: "button",
@@ -15772,7 +16160,7 @@ function CatalogGrid({
             }
           },
           children: [
-            /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
+            /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
               Avatar,
               {
                 kind: ws.category === "preset" ? "employee" : "person",
@@ -15780,11 +16168,11 @@ function CatalogGrid({
                 seed: `ws-${ws.id}`
               }
             ),
-            /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { className: "q-tb-item__body", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { className: "q-tb-item__head", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { className: "q-tb-item__title", children: ws.title }),
-                /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { className: "q-tb-mine-tag", children: "自建" }),
-                banned ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(StatusDot, { tone: "danger", label: "已停用" }) : pubReq ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
+            /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "q-tb-item__body", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "q-tb-item__head", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "q-tb-item__title", children: ws.title }),
+                /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "q-tb-mine-tag", children: "自建" }),
+                banned ? /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(StatusDot, { tone: "danger", label: "已停用" }) : pubReq ? /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
                   StatusDot,
                   {
                     tone: pubReq.status === "approved" ? "ok" : pubReq.status === "rejected" ? "danger" : "warn",
@@ -15792,7 +16180,7 @@ function CatalogGrid({
                   }
                 ) : null
               ] }),
-              /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
+              /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
                 "div",
                 {
                   className: "q-muted q-tb-item__desc",
@@ -15800,19 +16188,19 @@ function CatalogGrid({
                   children: banned ? `原因：${ws.ban_reason || "合规管控"}` : ws.description || (isBundle ? "点击查看包详情与预检报告" : "点击进入编辑")
                 }
               ),
-              /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { className: "q-tb-meta-row", children: [
-                wsFormTag ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { className: "q-tb-form-tag", children: wsFormTag }) : null,
-                isBundle && wsSpec.version ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { className: "q-tb-count-text", children: `v${wsSpec.version}` }) : null,
-                /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { className: "q-tb-count-text", children: bundleStatusHint })
+              /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "q-tb-meta-row", children: [
+                wsFormTag ? /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "q-tb-form-tag", children: wsFormTag }) : null,
+                isBundle && wsSpec.version ? /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "q-tb-count-text", children: `v${wsSpec.version}` }) : null,
+                /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "q-tb-count-text", children: bundleStatusHint })
               ] })
             ] }),
-            !inspectActive ? /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(
+            !inspectActive ? /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(
               "div",
               {
                 style: { alignSelf: "center", flexShrink: 0, display: "inline-flex", alignItems: "center", gap: 6 },
                 onClick: (e) => e.stopPropagation(),
                 children: [
-                  canDirectOpenApp && onOpenApp ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
+                  canDirectOpenApp && onOpenApp ? /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
                     Button,
                     {
                       size: "sm",
@@ -15826,7 +16214,7 @@ function CatalogGrid({
                       children: "打开"
                     }
                   ) : null,
-                  !banned && isBundle && onPublishWorkshop && (!pubReq || pubReq.status === "rejected") ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
+                  !banned && isBundle && onPublishWorkshop && (!pubReq || pubReq.status === "rejected") ? /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
                     Button,
                     {
                       size: "sm",
@@ -15837,7 +16225,7 @@ function CatalogGrid({
                       children: pubReq && pubReq.status === "rejected" ? "重新申请上架" : "申请上架"
                     }
                   ) : null,
-                  /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
+                  /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
                     DropdownMenu,
                     {
                       label: `操作 ${ws.title}`,
@@ -15881,8 +16269,8 @@ function CatalogGrid({
 }
 
 // deploy/instance/plugins/dsh-web-market/src/toolbox/CatalogItemDrawer.jsx
-var import_react19 = __toESM(require("react"), 1);
-var import_jsx_runtime17 = require("react/jsx-runtime");
+var import_react20 = __toESM(require("react"), 1);
+var import_jsx_runtime18 = require("react/jsx-runtime");
 function categoryLabel(cat) {
   if (cat === "app") return "业务应用";
   if (cat === "preset") return "数字员工";
@@ -15954,7 +16342,7 @@ function CatalogItemDrawer({
   onToggle
 }) {
   const productName = resolveProductName();
-  const catalogTitleMap = (0, import_react19.useMemo)(() => {
+  const catalogTitleMap = (0, import_react20.useMemo)(() => {
     const map = /* @__PURE__ */ new Map();
     for (const c of catalogItems || []) {
       const cid = String(c && (c.item || c.id || c.slug) || "").trim();
@@ -15965,12 +16353,12 @@ function CatalogItemDrawer({
     }
     return map;
   }, [catalogItems]);
-  const [activeSkillFile, setActiveSkillFile] = (0, import_react19.useState)("SKILL.md");
+  const [activeSkillFile, setActiveSkillFile] = (0, import_react20.useState)("SKILL.md");
   const itemKey = item ? String(item.item || "") : "";
-  (0, import_react19.useEffect)(() => {
+  (0, import_react20.useEffect)(() => {
     setActiveSkillFile("SKILL.md");
   }, [itemKey]);
-  const skillMeta = (0, import_react19.useMemo)(() => {
+  const skillMeta = (0, import_react20.useMemo)(() => {
     if (!item || item.category !== "skill") return {};
     const sp = item.spec || {};
     return parseSkillFrontmatterBrief(sp.skill_md || "");
@@ -15993,7 +16381,7 @@ function CatalogItemDrawer({
   const ownerContact = String(item.owner_contact || "").trim();
   const enabledCount = Number(item.enabled_count);
   const hasEnabledCount = Number.isFinite(enabledCount) && enabledCount >= 0;
-  return /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
+  return /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
     Drawer,
     {
       open: Boolean(item),
@@ -16002,8 +16390,8 @@ function CatalogItemDrawer({
       title: item.title,
       onClose,
       testId: "catalog-item-drawer",
-      footer: /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(import_jsx_runtime17.Fragment, { children: [
-        isApp && item.enabled && onOpenApp ? /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
+      footer: /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(import_jsx_runtime18.Fragment, { children: [
+        isApp && item.enabled && onOpenApp ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
           Button,
           {
             variant: "primary",
@@ -16016,7 +16404,7 @@ function CatalogItemDrawer({
             children: "打开工作台"
           }
         ) : null,
-        (item.category === "plugin" || isApp && Boolean(spec.hasHostService || spec.requiresHostBoot)) && pluginPendingRestart && onRestartInstance ? /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
+        (item.category === "plugin" || isApp && Boolean(spec.hasHostService || spec.requiresHostBoot)) && pluginPendingRestart && onRestartInstance ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
           Button,
           {
             variant: "primary",
@@ -16027,10 +16415,10 @@ function CatalogItemDrawer({
             children: restartingInstance ? "正在重启…" : "立即重启工作台生效"
           }
         ) : null,
-        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Button, { variant: "ghost", onClick: onClose, children: "关闭" })
+        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Button, { variant: "ghost", onClick: onClose, children: "关闭" })
       ] }),
-      children: /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 20 }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(
+      children: /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 20 }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(
           "div",
           {
             style: {
@@ -16042,8 +16430,8 @@ function CatalogItemDrawer({
               borderBottom: "1px solid var(--q-line)"
             },
             children: [
-              /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 12, minWidth: 0 }, children: [
-                /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
+              /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 12, minWidth: 0 }, children: [
+                /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
                   Avatar,
                   {
                     kind: item.category === "preset" ? "employee" : "person",
@@ -16051,22 +16439,22 @@ function CatalogItemDrawer({
                     seed: item.item
                   }
                 ),
-                /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { style: { minWidth: 0 }, children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { style: { fontWeight: 600, fontSize: 15, color: "var(--q-text-1)" }, children: item.title }),
-                    item.category === "mcp" ? /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Tag, { children: resolveMcpFormTag(item) }) : null,
-                    item.ptc_enabled || p.ptcEnabled ? /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Tag, { children: "多工具并行加速" }) : null
+                /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { style: { minWidth: 0 }, children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { style: { fontWeight: 600, fontSize: 15, color: "var(--q-text-1)" }, children: item.title }),
+                    item.category === "mcp" ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Tag, { children: resolveMcpFormTag(item) }) : null,
+                    item.ptc_enabled || p.ptcEnabled ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Tag, { children: "多工具并行加速" }) : null
                   ] }),
-                  /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "q-subtle", children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "q-subtle", children: [
                     isApp ? "独立业务应用 · 可按需开启或隐藏" : isLockedCore ? "核心底座能力 · 常驻开启" : item.source === "builtin" ? "平台预置" : item.source === "workshop" ? "个人共享" : "组织分发",
                     !isLockedCore && item.default_enabled ? " · 默认开启" : "",
                     hasEnabledCount ? ` · ${enabledCount} 人已启用` : ""
                   ] })
                 ] })
               ] }),
-              /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }, children: [
-                /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "q-subtle", children: item.enabled ? "已开启" : "已关闭" }),
-                /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
+              /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }, children: [
+                /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "q-subtle", children: item.enabled ? "已开启" : "已关闭" }),
+                /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
                   Switch,
                   {
                     checked: Boolean(item.enabled),
@@ -16082,12 +16470,12 @@ function CatalogItemDrawer({
             ]
           }
         ),
-        demoVideoUrl ? /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { "data-testid": "catalog-drawer-video-section", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "q-section-title", style: { marginBottom: 8, display: "flex", alignItems: "center", gap: 6 }, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Icon, { name: "video", size: 15 }),
-            /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { children: "实机操作演示视频" })
+        demoVideoUrl ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { "data-testid": "catalog-drawer-video-section", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "q-section-title", style: { marginBottom: 8, display: "flex", alignItems: "center", gap: 6 }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Icon, { name: "video", size: 15 }),
+            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { children: "实机操作演示视频" })
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
             "video",
             {
               controls: true,
@@ -16098,13 +16486,13 @@ function CatalogItemDrawer({
             }
           )
         ] }) : null,
-        manualUrl ? /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "q-tb-manual-bar", "data-testid": "catalog-drawer-manual-bar", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8 }, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Icon, { name: "fileText", size: 16 }),
-            /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { style: { fontWeight: 500, color: "var(--q-text-1)", fontSize: 13.5 }, children: "配套使用操作手册" })
+        manualUrl ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "q-tb-manual-bar", "data-testid": "catalog-drawer-manual-bar", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8 }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Icon, { name: "fileText", size: 16 }),
+            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { style: { fontWeight: 500, color: "var(--q-text-1)", fontSize: 13.5 }, children: "配套使用操作手册" })
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8 }, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8 }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
               Button,
               {
                 size: "sm",
@@ -16115,7 +16503,7 @@ function CatalogItemDrawer({
                 children: "在线预览手册"
               }
             ),
-            /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
+            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
               Button,
               {
                 size: "sm",
@@ -16135,20 +16523,20 @@ function CatalogItemDrawer({
             )
           ] })
         ] }) : null,
-        /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "q-prose", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("p", { children: item.description || p.welcomePrompt || "暂无详细说明。" }),
-          item.category === "plugin" ? /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { style: { marginTop: 12 }, className: "q-subtle", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("div", { children: `离线软件包标识：${item.item}` }),
-            /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("div", { style: { marginTop: 4 }, children: "切换工作台插件开关后，点击顶部「立即重启工作台生效」即可完成个人工作台底层加载或卸载；涉及办公预览、文档编辑与流程图生成的插件统一与个人「资料库」无缝衔接。" })
+        /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "q-prose", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("p", { children: item.description || p.welcomePrompt || "暂无详细说明。" }),
+          item.category === "plugin" ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { style: { marginTop: 12 }, className: "q-subtle", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { children: `离线软件包标识：${item.item}` }),
+            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { style: { marginTop: 4 }, children: "切换工作台插件开关后，点击顶部「立即重启工作台生效」即可完成个人工作台底层加载或卸载；涉及办公预览、文档编辑与流程图生成的插件统一与个人「资料库」无缝衔接。" })
           ] }) : null,
-          item.category === "skill" && (skillMeta.license || skillMeta.compatibility || skillMeta.allowedTools) ? /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { style: { display: "flex", gap: 6, flexWrap: "wrap", marginTop: 10 }, children: [
-            skillMeta.license ? /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Tag, { children: `许可证：${skillMeta.license}` }) : null,
-            skillMeta.compatibility ? /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Tag, { children: `环境要求：${skillMeta.compatibility}` }) : null,
-            skillMeta.allowedTools ? /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Tag, { children: `建议工具：${skillMeta.allowedTools}` }) : null
+          item.category === "skill" && (skillMeta.license || skillMeta.compatibility || skillMeta.allowedTools) ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { style: { display: "flex", gap: 6, flexWrap: "wrap", marginTop: 10 }, children: [
+            skillMeta.license ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Tag, { children: `许可证：${skillMeta.license}` }) : null,
+            skillMeta.compatibility ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Tag, { children: `环境要求：${skillMeta.compatibility}` }) : null,
+            skillMeta.allowedTools ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Tag, { children: `建议工具：${skillMeta.allowedTools}` }) : null
           ] }) : null,
-          item.category === "skill" && (typeof spec.skill_md === "string" && spec.skill_md.trim() || skillExtraFiles.length > 0) ? /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("details", { className: "q-skill-md-fold", "data-testid": "catalog-skill-md-fold", style: { marginTop: 14 }, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("summary", { className: "q-skill-md-fold__sum", children: skillExtraFiles.length > 0 ? `查看技能包文件（SKILL.md + ${skillExtraFiles.length} 个随包文件）` : "查看技能底层执行说明（SKILL.md）" }),
-            skillExtraFiles.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(
+          item.category === "skill" && (typeof spec.skill_md === "string" && spec.skill_md.trim() || skillExtraFiles.length > 0) ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("details", { className: "q-skill-md-fold", "data-testid": "catalog-skill-md-fold", style: { marginTop: 14 }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("summary", { className: "q-skill-md-fold__sum", children: skillExtraFiles.length > 0 ? `查看技能包文件（SKILL.md + ${skillExtraFiles.length} 个随包文件）` : "查看技能底层执行说明（SKILL.md）" }),
+            skillExtraFiles.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(
               "div",
               {
                 style: {
@@ -16158,7 +16546,7 @@ function CatalogItemDrawer({
                   marginTop: 10
                 },
                 children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
+                  /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
                     Button,
                     {
                       size: "sm",
@@ -16167,7 +16555,7 @@ function CatalogItemDrawer({
                       children: "SKILL.md"
                     }
                   ),
-                  skillExtraFiles.map((f) => /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
+                  skillExtraFiles.map((f) => /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
                     Button,
                     {
                       size: "sm",
@@ -16180,7 +16568,7 @@ function CatalogItemDrawer({
                 ]
               }
             ) : null,
-            activeExtraFileObj ? EDITABLE_TEXT_EXT_RE.test(activeExtraFileObj.path) ? /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
+            activeExtraFileObj ? EDITABLE_TEXT_EXT_RE.test(activeExtraFileObj.path) ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
               "pre",
               {
                 style: {
@@ -16199,7 +16587,7 @@ function CatalogItemDrawer({
                 },
                 children: b64ToText(activeExtraFileObj.content_b64 || "") || "（空文件）"
               }
-            ) : /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
+            ) : /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
               "div",
               {
                 style: {
@@ -16213,7 +16601,7 @@ function CatalogItemDrawer({
                 },
                 children: `二进制静态资源：${activeExtraFileObj.path}（${formatBytes(b64ByteLength(activeExtraFileObj.content_b64 || ""))}）`
               }
-            ) : /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
+            ) : /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
               "pre",
               {
                 style: {
@@ -16235,9 +16623,9 @@ function CatalogItemDrawer({
             )
           ] }) : null
         ] }),
-        screenshots.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { "data-testid": "catalog-drawer-screenshots", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("div", { className: "q-section-title", style: { marginBottom: 8 }, children: "界面与成果截图画廊" }),
-          /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("div", { className: "q-tb-gallery", children: screenshots.map((src, idx) => /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
+        screenshots.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { "data-testid": "catalog-drawer-screenshots", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "q-section-title", style: { marginBottom: 8 }, children: "界面与成果截图画廊" }),
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "q-tb-gallery", children: screenshots.map((src, idx) => /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
             "a",
             {
               href: src,
@@ -16245,14 +16633,14 @@ function CatalogItemDrawer({
               rel: "noopener noreferrer",
               className: "q-tb-gallery__card",
               title: "点击在新标签页查看高清原图",
-              children: /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("img", { src, alt: `${item.title} 截图 ${idx + 1}`, className: "q-tb-gallery__img", loading: "lazy" })
+              children: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("img", { src, alt: `${item.title} 截图 ${idx + 1}`, className: "q-tb-gallery__img", loading: "lazy" })
             },
             `${src}-${idx}`
           )) })
         ] }) : null,
-        Array.isArray(p.starterPrompts) && p.starterPrompts.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("div", { className: "q-section-title", style: { marginBottom: 8 }, children: "常见任务示例" }),
-          /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("div", { style: { display: "flex", flexDirection: "column", gap: 6 }, children: p.starterPrompts.map((sp, idx) => /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
+        Array.isArray(p.starterPrompts) && p.starterPrompts.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "q-section-title", style: { marginBottom: 8 }, children: "常见任务示例" }),
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { style: { display: "flex", flexDirection: "column", gap: 6 }, children: p.starterPrompts.map((sp, idx) => /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
             "div",
             {
               style: {
@@ -16267,19 +16655,19 @@ function CatalogItemDrawer({
             idx
           )) })
         ] }) : null,
-        isApp && nativePresets.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("div", { className: "q-section-title", style: { marginBottom: 8 }, children: "随包数字员工" }),
-          /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("div", { style: { display: "flex", gap: 6, flexWrap: "wrap" }, children: nativePresets.map((np, idx) => /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Tag, { icon: "spark", children: np.title || np.name || np.id }, np.id || np.title || idx)) })
+        isApp && nativePresets.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "q-section-title", style: { marginBottom: 8 }, children: "随包数字员工" }),
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { style: { display: "flex", gap: 6, flexWrap: "wrap" }, children: nativePresets.map((np, idx) => /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Tag, { icon: "spark", children: np.title || np.name || np.id }, np.id || np.title || idx)) })
         ] }) : null,
-        skills.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("div", { className: "q-section-title", style: { marginBottom: 8 }, children: "已配技能" }),
-          /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("div", { style: { display: "flex", gap: 6, flexWrap: "wrap" }, children: skills.map((s) => /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Tag, { icon: "layers", children: resolveCapabilityDisplayTitle(s, catalogTitleMap, productName) }, s)) })
+        skills.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "q-section-title", style: { marginBottom: 8 }, children: "已配技能" }),
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { style: { display: "flex", gap: 6, flexWrap: "wrap" }, children: skills.map((s) => /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Tag, { icon: "layers", children: resolveCapabilityDisplayTitle(s, catalogTitleMap, productName) }, s)) })
         ] }) : null,
-        mcps.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("div", { className: "q-section-title", style: { marginBottom: 8 }, children: "已配 MCP 连接器" }),
-          /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("div", { style: { display: "flex", gap: 6, flexWrap: "wrap" }, children: mcps.map((m) => /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Tag, { icon: "plug", children: resolveCapabilityDisplayTitle(m, catalogTitleMap, productName) }, m)) })
+        mcps.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "q-section-title", style: { marginBottom: 8 }, children: "已配 MCP 连接器" }),
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { style: { display: "flex", gap: 6, flexWrap: "wrap" }, children: mcps.map((m) => /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Tag, { icon: "plug", children: resolveCapabilityDisplayTitle(m, catalogTitleMap, productName) }, m)) })
         ] }) : null,
-        /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(
+        /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(
           "div",
           {
             style: {
@@ -16291,10 +16679,10 @@ function CatalogItemDrawer({
             },
             className: "q-subtle",
             children: [
-              /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { children: `当前版本：v${item.version || "1.0.0"}` }),
-              /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { children: `开放范围：${item.systemAgent || item.visibility_mode === "public" ? "全员可用" : "指定成员可用"}` }),
-              ownerDept ? /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { children: `归口部门：${ownerDept}` }) : null,
-              ownerContact ? /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { children: `责任联系人：${ownerContact}` }) : null
+              /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { children: `当前版本：v${item.version || "1.0.0"}` }),
+              /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { children: `开放范围：${item.systemAgent || item.visibility_mode === "public" ? "全员可用" : "指定成员可用"}` }),
+              ownerDept ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { children: `归口部门：${ownerDept}` }) : null,
+              ownerContact ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { children: `责任联系人：${ownerContact}` }) : null
             ]
           }
         )
@@ -16304,8 +16692,8 @@ function CatalogItemDrawer({
 }
 
 // deploy/instance/plugins/dsh-web-market/src/toolbox/IntranetMirrorsPanel.jsx
-var import_react20 = __toESM(require("react"), 1);
-var import_jsx_runtime18 = require("react/jsx-runtime");
+var import_react21 = __toESM(require("react"), 1);
+var import_jsx_runtime19 = require("react/jsx-runtime");
 var PYPI_CATEGORIES = [
   { value: "all", label: "全部" },
   { value: "data", label: "数据分析与表格" },
@@ -16397,50 +16785,50 @@ function resolvePkgDownloadHref(rawUrl) {
 }
 function IntranetMirrorsPanel() {
   const toast = useToast();
-  const [subTab, setSubTab] = (0, import_react20.useState)("pypi");
-  const [guideOpen, setGuideOpen] = (0, import_react20.useState)(false);
-  const [guideMode, setGuideMode] = (0, import_react20.useState)("terminal");
-  const [osMode, setOsMode] = (0, import_react20.useState)("win");
-  const [pypiCat, setPypiCat] = (0, import_react20.useState)("all");
-  const [npmCat, setNpmCat] = (0, import_react20.useState)("all");
-  const [artifactCat, setArtifactCat] = (0, import_react20.useState)("all");
-  const [showDeps, setShowDeps] = (0, import_react20.useState)(false);
-  const depsFoldResolved = (0, import_react20.useRef)(false);
-  const [keyword, setKeyword] = (0, import_react20.useState)("");
-  const [selectedPypi, setSelectedPypi] = (0, import_react20.useState)([]);
-  const [selectedNpm, setSelectedNpm] = (0, import_react20.useState)([]);
-  const [copiedKey, setCopiedKey] = (0, import_react20.useState)("");
-  const copiedTimerRef = (0, import_react20.useRef)(null);
-  const [pypiData, setPypiData] = (0, import_react20.useState)({
+  const [subTab, setSubTab] = (0, import_react21.useState)("pypi");
+  const [guideOpen, setGuideOpen] = (0, import_react21.useState)(false);
+  const [guideMode, setGuideMode] = (0, import_react21.useState)("terminal");
+  const [osMode, setOsMode] = (0, import_react21.useState)("win");
+  const [pypiCat, setPypiCat] = (0, import_react21.useState)("all");
+  const [npmCat, setNpmCat] = (0, import_react21.useState)("all");
+  const [artifactCat, setArtifactCat] = (0, import_react21.useState)("all");
+  const [showDeps, setShowDeps] = (0, import_react21.useState)(false);
+  const depsFoldResolved = (0, import_react21.useRef)(false);
+  const [keyword, setKeyword] = (0, import_react21.useState)("");
+  const [selectedPypi, setSelectedPypi] = (0, import_react21.useState)([]);
+  const [selectedNpm, setSelectedNpm] = (0, import_react21.useState)([]);
+  const [copiedKey, setCopiedKey] = (0, import_react21.useState)("");
+  const copiedTimerRef = (0, import_react21.useRef)(null);
+  const [pypiData, setPypiData] = (0, import_react21.useState)({
     public_index_url: "",
     mirror_public_origin: "",
     stats: {},
     projects: []
   });
-  const [npmData, setNpmData] = (0, import_react20.useState)({
+  const [npmData, setNpmData] = (0, import_react21.useState)({
     public_registry_url: "",
     mirror_public_origin: "",
     stats: {},
     packages: []
   });
-  const [artData, setArtData] = (0, import_react20.useState)({
+  const [artData, setArtData] = (0, import_react21.useState)({
     public_base_url: "",
     mirror_public_origin: "",
     categories: [],
     stats: {},
     items: []
   });
-  const [loading, setLoading] = (0, import_react20.useState)(true);
-  const [errors, setErrors] = (0, import_react20.useState)({ pypi: "", npm: "", artifacts: "" });
-  const [reqDrawerOpen, setReqDrawerOpen] = (0, import_react20.useState)(false);
-  const [myRequests, setMyRequests] = (0, import_react20.useState)([]);
-  const [myPendingCount, setMyPendingCount] = (0, import_react20.useState)(0);
-  const [reqEco, setReqEco] = (0, import_react20.useState)("pypi");
-  const [reqPkgName, setReqPkgName] = (0, import_react20.useState)("");
-  const [reqVerHint, setReqVerHint] = (0, import_react20.useState)("");
-  const [reqReason, setReqReason] = (0, import_react20.useState)("");
-  const [reqSubmitting, setReqSubmitting] = (0, import_react20.useState)(false);
-  const loadMyRequests = (0, import_react20.useCallback)(async () => {
+  const [loading, setLoading] = (0, import_react21.useState)(true);
+  const [errors, setErrors] = (0, import_react21.useState)({ pypi: "", npm: "", artifacts: "" });
+  const [reqDrawerOpen, setReqDrawerOpen] = (0, import_react21.useState)(false);
+  const [myRequests, setMyRequests] = (0, import_react21.useState)([]);
+  const [myPendingCount, setMyPendingCount] = (0, import_react21.useState)(0);
+  const [reqEco, setReqEco] = (0, import_react21.useState)("pypi");
+  const [reqPkgName, setReqPkgName] = (0, import_react21.useState)("");
+  const [reqVerHint, setReqVerHint] = (0, import_react21.useState)("");
+  const [reqReason, setReqReason] = (0, import_react21.useState)("");
+  const [reqSubmitting, setReqSubmitting] = (0, import_react21.useState)(false);
+  const loadMyRequests = (0, import_react21.useCallback)(async () => {
     try {
       const res = await platformFetch(PBASE, "/api/mirrors/requests");
       if (res && typeof res === "object") {
@@ -16450,7 +16838,7 @@ function IntranetMirrorsPanel() {
     } catch {
     }
   }, []);
-  const loadMirrors = (0, import_react20.useCallback)(
+  const loadMirrors = (0, import_react21.useCallback)(
     async (silent = false) => {
       if (!silent) setLoading(true);
       const nextErr = { pypi: "", npm: "", artifacts: "" };
@@ -16506,13 +16894,13 @@ function IntranetMirrorsPanel() {
     },
     [loadMyRequests]
   );
-  (0, import_react20.useEffect)(() => {
+  (0, import_react21.useEffect)(() => {
     void loadMirrors(false);
     return () => {
       if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
     };
   }, [loadMirrors]);
-  const handleCopy = (0, import_react20.useCallback)(
+  const handleCopy = (0, import_react21.useCallback)(
     async (cmdText, keyId = "cmd") => {
       const ok = await copyToClipboard(cmdText);
       if (ok) {
@@ -16528,7 +16916,7 @@ function IntranetMirrorsPanel() {
     },
     [toast]
   );
-  const openRequestDrawer = (0, import_react20.useCallback)(
+  const openRequestDrawer = (0, import_react21.useCallback)(
     (prefillPkg = "") => {
       setReqEco(subTab === "npm" ? "npm" : subTab === "artifacts" ? "artifacts" : "pypi");
       if (prefillPkg) setReqPkgName(prefillPkg);
@@ -16537,7 +16925,7 @@ function IntranetMirrorsPanel() {
     },
     [subTab, loadMyRequests]
   );
-  const handleSubmitRequest = (0, import_react20.useCallback)(
+  const handleSubmitRequest = (0, import_react21.useCallback)(
     async (e) => {
       if (e && e.preventDefault) e.preventDefault();
       const pkg = reqPkgName.trim();
@@ -16574,15 +16962,15 @@ function IntranetMirrorsPanel() {
     },
     [reqEco, reqPkgName, reqVerHint, reqReason, loadMyRequests, toast]
   );
-  const { origin, hostname, isHttp } = (0, import_react20.useMemo)(() => getBrowserLocationInfo(), []);
-  const mirrorOverride = (0, import_react20.useMemo)(
+  const { origin, hostname, isHttp } = (0, import_react21.useMemo)(() => getBrowserLocationInfo(), []);
+  const mirrorOverride = (0, import_react21.useMemo)(
     () => String(
       pypiData.mirror_public_origin || npmData.mirror_public_origin || artData.mirror_public_origin || ""
     ).trim().replace(/\/+$/, ""),
     [pypiData.mirror_public_origin, npmData.mirror_public_origin, artData.mirror_public_origin]
   );
   const effectiveOrigin = mirrorOverride || origin;
-  const { effectiveHostname, effectiveIsHttp } = (0, import_react20.useMemo)(() => {
+  const { effectiveHostname, effectiveIsHttp } = (0, import_react21.useMemo)(() => {
     if (mirrorOverride) {
       try {
         const u = new URL(mirrorOverride);
@@ -16598,7 +16986,7 @@ function IntranetMirrorsPanel() {
   const pypiIndexUrl = effectiveOrigin ? `${effectiveOrigin}/pypi/simple/` : pypiData.public_index_url || "/pypi/simple/";
   const npmRegistryUrl = effectiveOrigin ? `${effectiveOrigin}/npm/` : npmData.public_registry_url || "/npm/";
   const artifactsBaseUrl = effectiveOrigin ? `${effectiveOrigin}/artifacts/` : artData.public_base_url || "/artifacts/";
-  const pypiPersistCmd = (0, import_react20.useMemo)(() => {
+  const pypiPersistCmd = (0, import_react21.useMemo)(() => {
     if (osMode === "win") {
       if (effectiveIsHttp) {
         return `pip config set global.index-url "${pypiIndexUrl}"
@@ -16612,11 +17000,11 @@ pip config set global.trusted-host ${effectiveHostname}`;
     }
     return `pip config set global.index-url ${pypiIndexUrl}`;
   }, [osMode, effectiveIsHttp, pypiIndexUrl, effectiveHostname]);
-  const samplePypiPkg = (0, import_react20.useMemo)(() => {
+  const samplePypiPkg = (0, import_react21.useMemo)(() => {
     const firstFeatured = pypiData.projects.find((p) => p.featured !== false);
     return firstFeatured?.name || pypiData.projects[0]?.name || "pandas";
   }, [pypiData.projects]);
-  const pypiSingleCmd = (0, import_react20.useMemo)(() => {
+  const pypiSingleCmd = (0, import_react21.useMemo)(() => {
     const trustArg = effectiveIsHttp ? ` --trusted-host ${effectiveHostname}` : "";
     if (osMode === "win") {
       return `pip install ${samplePypiPkg} -i "${pypiIndexUrl}"${trustArg}`;
@@ -16626,7 +17014,7 @@ pip config set global.trusted-host ${effectiveHostname}`;
   const npmConfigCmd = `npm config set registry ${npmRegistryUrl}
 pnpm config set registry ${npmRegistryUrl}`;
   const uiKitInstallCmd = `npm install @dsh-web/ui --registry ${npmRegistryUrl}`;
-  const artifactTerminalCmd = (0, import_react20.useMemo)(() => {
+  const artifactTerminalCmd = (0, import_react21.useMemo)(() => {
     if (artData.items.length > 0) {
       const { fullUrl } = resolveArtifactUrls(artData.items[0], effectiveOrigin);
       if (osMode === "win") {
@@ -16639,16 +17027,16 @@ pnpm config set registry ${npmRegistryUrl}`;
     }
     return `curl -fsSLO ${artifactsBaseUrl}db-drivers/<驱动或工具包文件名>`;
   }, [artData.items, effectiveOrigin, artifactsBaseUrl, osMode]);
-  const pypiDepCount = (0, import_react20.useMemo)(
+  const pypiDepCount = (0, import_react21.useMemo)(
     () => pypiData.projects.filter((p) => p.featured === false).length,
     [pypiData.projects]
   );
-  const npmDepCount = (0, import_react20.useMemo)(
+  const npmDepCount = (0, import_react21.useMemo)(
     () => npmData.packages.filter((p) => p.featured === false).length,
     [npmData.packages]
   );
   const hasKeyword = keyword.trim().length > 0;
-  const pypiCountsByCat = (0, import_react20.useMemo)(() => {
+  const pypiCountsByCat = (0, import_react21.useMemo)(() => {
     const basePool = showDeps || hasKeyword ? pypiData.projects : pypiData.projects.filter((p) => p.featured !== false);
     const counts = { all: basePool.length };
     for (const c of PYPI_CATEGORIES) {
@@ -16660,13 +17048,13 @@ pnpm config set registry ${npmRegistryUrl}`;
     }
     return counts;
   }, [pypiData.projects, showDeps, hasKeyword]);
-  const npmCategoryItems = (0, import_react20.useMemo)(() => {
+  const npmCategoryItems = (0, import_react21.useMemo)(() => {
     if (showDeps || hasKeyword || npmCat === "deps") {
       return [...NPM_CATEGORIES_BASE, { value: "deps", label: "底层依赖库" }];
     }
     return NPM_CATEGORIES_BASE;
   }, [showDeps, hasKeyword, npmCat]);
-  const npmCountsByCat = (0, import_react20.useMemo)(() => {
+  const npmCountsByCat = (0, import_react21.useMemo)(() => {
     const basePool = showDeps || hasKeyword ? npmData.packages : npmData.packages.filter((p) => p.featured !== false);
     const counts = { all: basePool.length, deps: 0 };
     for (const c of NPM_CATEGORIES_BASE) {
@@ -16678,7 +17066,7 @@ pnpm config set registry ${npmRegistryUrl}`;
     }
     return counts;
   }, [npmData.packages, showDeps, hasKeyword]);
-  const filteredPypiResult = (0, import_react20.useMemo)(() => {
+  const filteredPypiResult = (0, import_react21.useMemo)(() => {
     const q = keyword.trim().toLowerCase();
     let matchedDeps = 0;
     const rows = pypiData.projects.filter((p) => {
@@ -16695,7 +17083,7 @@ pnpm config set registry ${npmRegistryUrl}`;
     });
     return { rows, matchedDeps };
   }, [pypiData.projects, keyword, showDeps, pypiCat]);
-  const filteredNpmResult = (0, import_react20.useMemo)(() => {
+  const filteredNpmResult = (0, import_react21.useMemo)(() => {
     const q = keyword.trim().toLowerCase();
     let matchedDeps = 0;
     const rows = npmData.packages.filter((p) => {
@@ -16712,7 +17100,7 @@ pnpm config set registry ${npmRegistryUrl}`;
     });
     return { rows, matchedDeps };
   }, [npmData.packages, keyword, showDeps, npmCat]);
-  const artifactCountsByCat = (0, import_react20.useMemo)(() => {
+  const artifactCountsByCat = (0, import_react21.useMemo)(() => {
     const counts = { all: artData.items.length };
     for (const c of ARTIFACT_CATEGORIES) {
       if (c.value !== "all") counts[c.value] = 0;
@@ -16723,7 +17111,7 @@ pnpm config set registry ${npmRegistryUrl}`;
     }
     return counts;
   }, [artData.items]);
-  const filteredArtifacts = (0, import_react20.useMemo)(() => {
+  const filteredArtifacts = (0, import_react21.useMemo)(() => {
     const q = keyword.trim().toLowerCase();
     return artData.items.filter((it) => {
       if (artifactCat !== "all" && it.category !== artifactCat) return false;
@@ -16732,20 +17120,20 @@ pnpm config set registry ${npmRegistryUrl}`;
       return `${it.filename || ""} ${it.description || ""} ${it.version || ""} ${catLabel}`.toLowerCase().includes(q);
     });
   }, [artData.items, artifactCat, keyword]);
-  const selectedPypiSet = (0, import_react20.useMemo)(() => new Set(selectedPypi), [selectedPypi]);
-  const selectedNpmSet = (0, import_react20.useMemo)(() => new Set(selectedNpm), [selectedNpm]);
-  const toggleSelectPypi = (0, import_react20.useCallback)((pkgName) => {
+  const selectedPypiSet = (0, import_react21.useMemo)(() => new Set(selectedPypi), [selectedPypi]);
+  const selectedNpmSet = (0, import_react21.useMemo)(() => new Set(selectedNpm), [selectedNpm]);
+  const toggleSelectPypi = (0, import_react21.useCallback)((pkgName) => {
     setSelectedPypi(
       (prev) => prev.includes(pkgName) ? prev.filter((x) => x !== pkgName) : [...prev, pkgName]
     );
   }, []);
-  const toggleSelectNpm = (0, import_react20.useCallback)((pkgName) => {
+  const toggleSelectNpm = (0, import_react21.useCallback)((pkgName) => {
     setSelectedNpm(
       (prev) => prev.includes(pkgName) ? prev.filter((x) => x !== pkgName) : [...prev, pkgName]
     );
   }, []);
   const activeSelectedList = subTab === "pypi" ? selectedPypi : subTab === "npm" ? selectedNpm : [];
-  const batchInstallCmd = (0, import_react20.useMemo)(() => {
+  const batchInstallCmd = (0, import_react21.useMemo)(() => {
     if (subTab === "pypi" && selectedPypi.length > 0) {
       const trustFlag = effectiveIsHttp ? ` --trusted-host ${effectiveHostname}` : "";
       return `pip install ${selectedPypi.join(" ")} -i ${pypiIndexUrl}${trustFlag}`;
@@ -16755,7 +17143,7 @@ pnpm config set registry ${npmRegistryUrl}`;
     }
     return "";
   }, [subTab, selectedPypi, selectedNpm, effectiveIsHttp, effectiveHostname, pypiIndexUrl, npmRegistryUrl]);
-  const batchSnippetPayload = (0, import_react20.useMemo)(() => {
+  const batchSnippetPayload = (0, import_react21.useMemo)(() => {
     const productName = resolveProductName();
     if (subTab === "pypi" && selectedPypi.length > 0) {
       const byName = new Map(pypiData.projects.map((p) => [p.name, p]));
@@ -16803,7 +17191,7 @@ pnpm config set registry ${npmRegistryUrl}`;
     effectiveIsHttp,
     effectiveHostname
   ]);
-  const handleBatchExport = (0, import_react20.useCallback)(() => {
+  const handleBatchExport = (0, import_react21.useCallback)(() => {
     if (!batchSnippetPayload) return;
     triggerTextDownload(
       batchSnippetPayload.filename,
@@ -16816,9 +17204,9 @@ pnpm config set registry ${npmRegistryUrl}`;
   const filteredPypi = filteredPypiResult.rows;
   const filteredNpm = filteredNpmResult.rows;
   const penetratedDepCount = !showDeps && hasKeyword ? subTab === "pypi" ? filteredPypiResult.matchedDeps : subTab === "npm" ? filteredNpmResult.matchedDeps : 0 : 0;
-  return /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "q-mirror-panel", "data-testid": "intranet-mirrors-panel", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "q-mirror-subbar", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+  return /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "q-mirror-panel", "data-testid": "intranet-mirrors-panel", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "q-mirror-subbar", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
         Segmented,
         {
           value: subTab,
@@ -16846,8 +17234,8 @@ pnpm config set registry ${npmRegistryUrl}`;
           ]
         }
       ),
-      /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+      /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
           SearchInput,
           {
             value: keyword,
@@ -16857,7 +17245,7 @@ pnpm config set registry ${npmRegistryUrl}`;
             style: { width: 280 }
           }
         ),
-        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+        /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
           Button,
           {
             size: "sm",
@@ -16869,7 +17257,7 @@ pnpm config set registry ${npmRegistryUrl}`;
             children: "接入说明"
           }
         ),
-        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+        /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
           Button,
           {
             size: "sm",
@@ -16880,7 +17268,7 @@ pnpm config set registry ${npmRegistryUrl}`;
             children: "刷新"
           }
         ),
-        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+        /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
           Button,
           {
             size: "sm",
@@ -16893,11 +17281,11 @@ pnpm config set registry ${npmRegistryUrl}`;
         )
       ] })
     ] }),
-    guideOpen ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("section", { className: "q-mirror-guide", "data-testid": "mirrors-guide-card", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "q-mirror-guide__head", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "q-mirror-guide__title", children: "接入说明" }),
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+    guideOpen ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("section", { className: "q-mirror-guide", "data-testid": "mirrors-guide-card", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "q-mirror-guide__head", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "q-mirror-guide__title", children: "接入说明" }),
+          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
             Segmented,
             {
               value: guideMode,
@@ -16910,10 +17298,10 @@ pnpm config set registry ${npmRegistryUrl}`;
               ]
             }
           ),
-          effectiveOrigin ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Tag, { children: mirrorOverride ? `固定源地址 · ${effectiveOrigin}` : `当前源地址 · ${effectiveOrigin}` }) : null
+          effectiveOrigin ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Tag, { children: mirrorOverride ? `固定源地址 · ${effectiveOrigin}` : `当前源地址 · ${effectiveOrigin}` }) : null
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
-          guideMode === "terminal" ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+        /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
+          guideMode === "terminal" ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
             Segmented,
             {
               value: osMode,
@@ -16925,7 +17313,7 @@ pnpm config set registry ${npmRegistryUrl}`;
               ]
             }
           ) : null,
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
             Button,
             {
               size: "sm",
@@ -16938,15 +17326,15 @@ pnpm config set registry ${npmRegistryUrl}`;
           )
         ] })
       ] }),
-      guideMode === "terminal" ? subTab === "pypi" ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "q-mirror-cmds", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "q-mirror-cmd-box", "data-testid": "mirrors-pypi-config-box", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "q-mirror-cmd-box__top", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("span", { className: "q-mirror-cmd-box__label", children: [
+      guideMode === "terminal" ? subTab === "pypi" ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "q-mirror-cmds", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "q-mirror-cmd-box", "data-testid": "mirrors-pypi-config-box", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "q-mirror-cmd-box__top", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("span", { className: "q-mirror-cmd-box__label", children: [
               "本机永久配源（",
               osMode === "win" ? "Windows PowerShell" : "Linux",
               "）"
             ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+            /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
               Button,
               {
                 size: "sm",
@@ -16958,12 +17346,12 @@ pnpm config set registry ${npmRegistryUrl}`;
               }
             )
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("pre", { className: "q-mirror-cmd-box__code", children: pypiPersistCmd })
+          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("pre", { className: "q-mirror-cmd-box__code", children: pypiPersistCmd })
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "q-mirror-cmd-box", "data-testid": "mirrors-pypi-once-box", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "q-mirror-cmd-box__top", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "q-mirror-cmd-box__label", children: "单次指定源安装示例" }),
-            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+        /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "q-mirror-cmd-box", "data-testid": "mirrors-pypi-once-box", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "q-mirror-cmd-box__top", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "q-mirror-cmd-box__label", children: "单次指定源安装示例" }),
+            /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
               Button,
               {
                 size: "sm",
@@ -16975,17 +17363,17 @@ pnpm config set registry ${npmRegistryUrl}`;
               }
             )
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("pre", { className: "q-mirror-cmd-box__code", children: pypiSingleCmd })
+          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("pre", { className: "q-mirror-cmd-box__code", children: pypiSingleCmd })
         ] })
-      ] }) : subTab === "npm" ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "q-mirror-cmds", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "q-mirror-cmd-box", "data-testid": "mirrors-npm-config-box", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "q-mirror-cmd-box__top", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("span", { className: "q-mirror-cmd-box__label", children: [
+      ] }) : subTab === "npm" ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "q-mirror-cmds", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "q-mirror-cmd-box", "data-testid": "mirrors-npm-config-box", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "q-mirror-cmd-box__top", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("span", { className: "q-mirror-cmd-box__label", children: [
               "npm / pnpm 本机永久配源（",
               osMode === "win" ? "Windows PowerShell" : "Linux",
               "）"
             ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+            /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
               Button,
               {
                 size: "sm",
@@ -16997,12 +17385,12 @@ pnpm config set registry ${npmRegistryUrl}`;
               }
             )
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("pre", { className: "q-mirror-cmd-box__code", children: npmConfigCmd })
+          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("pre", { className: "q-mirror-cmd-box__code", children: npmConfigCmd })
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "q-mirror-cmd-box", "data-testid": "mirrors-pnpm-config-box", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "q-mirror-cmd-box__top", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "q-mirror-cmd-box__label", children: "青衡设计系统组件库 @dsh-web/ui 安装示例" }),
-            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+        /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "q-mirror-cmd-box", "data-testid": "mirrors-pnpm-config-box", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "q-mirror-cmd-box__top", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "q-mirror-cmd-box__label", children: "青衡设计系统组件库 @dsh-web/ui 安装示例" }),
+            /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
               Button,
               {
                 size: "sm",
@@ -17014,16 +17402,16 @@ pnpm config set registry ${npmRegistryUrl}`;
               }
             )
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("pre", { className: "q-mirror-cmd-box__code", children: uiKitInstallCmd })
+          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("pre", { className: "q-mirror-cmd-box__code", children: uiKitInstallCmd })
         ] })
-      ] }) : /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "q-mirror-cmd-box", "data-testid": "mirrors-artifacts-curl-box", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "q-mirror-cmd-box__top", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("span", { className: "q-mirror-cmd-box__label", children: [
+      ] }) : /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "q-mirror-cmd-box", "data-testid": "mirrors-artifacts-curl-box", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "q-mirror-cmd-box__top", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("span", { className: "q-mirror-cmd-box__label", children: [
             "终端免密直链拉取示例（",
             osMode === "win" ? "Windows PowerShell" : "Linux",
             "）"
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
             Button,
             {
               size: "sm",
@@ -17035,8 +17423,8 @@ pnpm config set registry ${npmRegistryUrl}`;
             }
           )
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("pre", { className: "q-mirror-cmd-box__code", children: artifactTerminalCmd })
-      ] }) : guideMode === "sandbox" ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+        /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("pre", { className: "q-mirror-cmd-box__code", children: artifactTerminalCmd })
+      ] }) : guideMode === "sandbox" ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
         "div",
         {
           style: {
@@ -17050,7 +17438,7 @@ pnpm config set registry ${npmRegistryUrl}`;
             lineHeight: 1.6
           },
           "data-testid": "mirrors-guide-sandbox-body",
-          children: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { children: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+          children: /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { children: /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
             StatusDot,
             {
               tone: "ok",
@@ -17058,7 +17446,7 @@ pnpm config set registry ${npmRegistryUrl}`;
             }
           ) })
         }
-      ) : /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(
+      ) : /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(
         "div",
         {
           style: {
@@ -17072,9 +17460,9 @@ pnpm config set registry ${npmRegistryUrl}`;
           },
           "data-testid": "mirrors-guide-direct-body",
           children: [
-            /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("span", { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("span", { children: [
               "当前只读软件源同源地址：",
-              /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+              /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
                 "code",
                 {
                   style: {
@@ -17091,7 +17479,7 @@ pnpm config set registry ${npmRegistryUrl}`;
               ),
               "（下方每款包均支持直接点击「离线包」下载标准归档文件，导入隔离环境离线安装）"
             ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+            /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
               Button,
               {
                 size: "sm",
@@ -17109,8 +17497,8 @@ pnpm config set registry ${npmRegistryUrl}`;
         }
       )
     ] }) : null,
-    /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "q-mirror-catbar", children: subTab === "pypi" ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(import_jsx_runtime18.Fragment, { children: [
-      /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+    /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { className: "q-mirror-catbar", children: subTab === "pypi" ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(import_jsx_runtime19.Fragment, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
         Segmented,
         {
           value: pypiCat,
@@ -17124,7 +17512,7 @@ pnpm config set registry ${npmRegistryUrl}`;
           }))
         }
       ),
-      /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(
+      /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(
         "label",
         {
           style: {
@@ -17138,7 +17526,7 @@ pnpm config set registry ${npmRegistryUrl}`;
           },
           "data-testid": "mirrors-pypi-deps-switch-wrap",
           children: [
-            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+            /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
               Switch,
               {
                 checked: showDeps,
@@ -17147,7 +17535,7 @@ pnpm config set registry ${npmRegistryUrl}`;
                 testId: "mirrors-toggle-deps"
               }
             ),
-            /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("span", { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("span", { children: [
               "显示底层依赖包（",
               pypiDepCount,
               "）"
@@ -17155,8 +17543,8 @@ pnpm config set registry ${npmRegistryUrl}`;
           ]
         }
       )
-    ] }) : subTab === "npm" ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(import_jsx_runtime18.Fragment, { children: [
-      /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+    ] }) : subTab === "npm" ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(import_jsx_runtime19.Fragment, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
         Segmented,
         {
           value: npmCat,
@@ -17170,7 +17558,7 @@ pnpm config set registry ${npmRegistryUrl}`;
           }))
         }
       ),
-      /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(
+      /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(
         "label",
         {
           style: {
@@ -17184,7 +17572,7 @@ pnpm config set registry ${npmRegistryUrl}`;
           },
           "data-testid": "mirrors-npm-deps-switch-wrap",
           children: [
-            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+            /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
               Switch,
               {
                 checked: showDeps,
@@ -17193,7 +17581,7 @@ pnpm config set registry ${npmRegistryUrl}`;
                 testId: "mirrors-toggle-deps"
               }
             ),
-            /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("span", { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("span", { children: [
               "显示底层依赖包（",
               npmDepCount,
               "）"
@@ -17201,7 +17589,7 @@ pnpm config set registry ${npmRegistryUrl}`;
           ]
         }
       )
-    ] }) : /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+    ] }) : /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
       Segmented,
       {
         value: artifactCat,
@@ -17215,12 +17603,12 @@ pnpm config set registry ${npmRegistryUrl}`;
         }))
       }
     ) }),
-    penetratedDepCount > 0 ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(
+    penetratedDepCount > 0 ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(
       InlineNotice,
       {
         tone: "brand",
         testId: "mirrors-search-deps-notice",
-        action: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Button, { size: "sm", variant: "secondary", onClick: () => setShowDeps(true), children: "保持展开全部依赖" }),
+        action: /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { size: "sm", variant: "secondary", onClick: () => setShowDeps(true), children: "保持展开全部依赖" }),
         children: [
           "已自动穿透检索全量软件源，当前结果包含 ",
           penetratedDepCount,
@@ -17228,7 +17616,7 @@ pnpm config set registry ${npmRegistryUrl}`;
         ]
       }
     ) : null,
-    (subTab === "pypi" || subTab === "npm") && activeSelectedList.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(
+    (subTab === "pypi" || subTab === "npm") && activeSelectedList.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(
       "div",
       {
         "data-testid": "mirrors-batch-bar",
@@ -17244,8 +17632,8 @@ pnpm config set registry ${npmRegistryUrl}`;
           background: "var(--q-brand-subtle)"
         },
         children: [
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", minWidth: 0 }, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(
+          /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", minWidth: 0 }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(
               "span",
               {
                 style: {
@@ -17262,7 +17650,7 @@ pnpm config set registry ${npmRegistryUrl}`;
                 ]
               }
             ),
-            activeSelectedList.slice(0, 6).map((pkgName) => /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+            activeSelectedList.slice(0, 6).map((pkgName) => /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
               Tag,
               {
                 onRemove: () => subTab === "pypi" ? toggleSelectPypi(pkgName) : toggleSelectNpm(pkgName),
@@ -17270,14 +17658,14 @@ pnpm config set registry ${npmRegistryUrl}`;
               },
               pkgName
             )),
-            activeSelectedList.length > 6 ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("span", { className: "q-subtle", children: [
+            activeSelectedList.length > 6 ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("span", { className: "q-subtle", children: [
               "等共 ",
               activeSelectedList.length,
               " 项"
             ] }) : null
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
               Button,
               {
                 size: "sm",
@@ -17288,7 +17676,7 @@ pnpm config set registry ${npmRegistryUrl}`;
                 children: copiedKey === "batch-cmd" ? "已复制" : "复制合并安装命令"
               }
             ),
-            batchSnippetPayload ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+            batchSnippetPayload ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
               Button,
               {
                 size: "sm",
@@ -17299,7 +17687,7 @@ pnpm config set registry ${npmRegistryUrl}`;
                 children: copiedKey === "batch-snippet" ? "已复制" : "复制依赖片段"
               }
             ) : null,
-            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+            /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
               Button,
               {
                 size: "sm",
@@ -17310,7 +17698,7 @@ pnpm config set registry ${npmRegistryUrl}`;
                 children: subTab === "pypi" ? "下载 requirements.txt" : "下载 package.json 片段"
               }
             ),
-            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+            /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
               Button,
               {
                 size: "sm",
@@ -17324,33 +17712,33 @@ pnpm config set registry ${npmRegistryUrl}`;
         ]
       }
     ) : null,
-    activeError ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+    activeError ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
       EmptyState,
       {
         icon: "alert",
         title: "加载内网软件源清单失败",
         desc: activeError,
-        action: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Button, { size: "sm", onClick: () => loadMirrors(false), children: "重试" })
+        action: /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { size: "sm", onClick: () => loadMirrors(false), children: "重试" })
       }
-    ) : loading ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "q-mirror-list", "aria-hidden": "true", children: Array.from({ length: 5 }).map((_, idx) => /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "q-mirror-row", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { style: { flex: 1, display: "grid", gap: 8 }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Skeleton, { width: "32%", height: 15 }),
-        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Skeleton, { width: "68%", height: 12 })
+    ) : loading ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { className: "q-mirror-list", "aria-hidden": "true", children: Array.from({ length: 5 }).map((_, idx) => /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "q-mirror-row", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { style: { flex: 1, display: "grid", gap: 8 }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Skeleton, { width: "32%", height: 15 }),
+        /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Skeleton, { width: "68%", height: 12 })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Skeleton, { width: 116, height: 30 })
-    ] }, idx)) }) : subTab === "pypi" ? filteredPypi.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+      /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Skeleton, { width: 116, height: 30 })
+    ] }, idx)) }) : subTab === "pypi" ? filteredPypi.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
       EmptyState,
       {
         icon: "inbox",
         title: hasKeyword ? "未找到匹配的 Python 软件包" : "当前分类暂无推荐主包",
         desc: hasKeyword ? "如果内网软件源暂未收录您所需的依赖库，可点击下方按钮提交补包申请，由平台管理员统一审核入库。" : pypiDepCount > 0 && !showDeps ? `已收折 ${pypiDepCount} 个底层依赖轮子，您可开启右上角「显示底层依赖包」查看，或申请补充新包。` : "管理员可在「运营管理台 → 运维与安全 → 离线源与备份」上传离线轮子包供全员复用。",
-        action: /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { style: { display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }, children: [
-          !hasKeyword && pypiDepCount > 0 && !showDeps ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(Button, { size: "sm", variant: "secondary", onClick: () => setShowDeps(true), children: [
+        action: /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { style: { display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }, children: [
+          !hasKeyword && pypiDepCount > 0 && !showDeps ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Button, { size: "sm", variant: "secondary", onClick: () => setShowDeps(true), children: [
             "展开底层依赖包（",
             pypiDepCount,
             "）"
           ] }) : null,
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
             Button,
             {
               size: "sm",
@@ -17362,7 +17750,7 @@ pnpm config set registry ${npmRegistryUrl}`;
           )
         ] })
       }
-    ) : /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "q-mirror-list", "data-testid": "mirrors-pypi-list", children: filteredPypi.map((proj) => {
+    ) : /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { className: "q-mirror-list", "data-testid": "mirrors-pypi-list", children: filteredPypi.map((proj) => {
       const ver = proj.latest_version || proj.version || "";
       const sizeStr = formatBytes(proj.total_bytes ?? proj.size, { emptyOnZero: true });
       const fileCount = proj.file_count ?? (Array.isArray(proj.files) ? proj.files.length : 0);
@@ -17374,14 +17762,14 @@ pnpm config set registry ${npmRegistryUrl}`;
         proj.latest_download_url || Array.isArray(proj.files) && proj.files[0]?.download_url || ""
       );
       const latestFn = Array.isArray(proj.files) && proj.files[0]?.filename || "";
-      return /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(
+      return /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(
         "div",
         {
           className: "q-mirror-row",
           "data-testid": `mirror-pypi-row-${proj.name}`,
           children: [
-            /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { style: { display: "flex", alignItems: "flex-start", gap: 12, flex: 1, minWidth: 0 }, children: [
-              /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+            /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { style: { display: "flex", alignItems: "flex-start", gap: 12, flex: 1, minWidth: 0 }, children: [
+              /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
                 "input",
                 {
                   type: "checkbox",
@@ -17399,40 +17787,40 @@ pnpm config set registry ${npmRegistryUrl}`;
                   }
                 }
               ),
-              /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "q-mirror-row__main", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "q-mirror-row__head", children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "q-mirror-row__name", children: proj.name }),
-                  ver ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(Tag, { children: [
+              /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "q-mirror-row__main", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "q-mirror-row__head", children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "q-mirror-row__name", children: proj.name }),
+                  ver ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Tag, { children: [
                     "v",
                     ver
                   ] }) : null,
-                  /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Tag, { children: catLabel }),
-                  proj.featured === false ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Tag, { children: "底层依赖" }) : null,
-                  proj.requires_python ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(Tag, { children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Tag, { children: catLabel }),
+                  proj.featured === false ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Tag, { children: "底层依赖" }) : null,
+                  proj.requires_python ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Tag, { children: [
                     "Python ",
                     proj.requires_python
                   ] }) : null
                 ] }),
-                /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "q-mirror-row__desc", children: proj.summary_zh || proj.summary || proj.description || "平台托管离线 Python 依赖库" }),
-                /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "q-mirror-row__meta", children: [
-                  sizeStr ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("span", { children: [
+                /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { className: "q-mirror-row__desc", children: proj.summary_zh || proj.summary || proj.description || "平台托管离线 Python 依赖库" }),
+                /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "q-mirror-row__meta", children: [
+                  sizeStr ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("span", { children: [
                     "体积：",
                     sizeStr
                   ] }) : null,
-                  fileCount > 0 ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("span", { children: [
+                  fileCount > 0 ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("span", { children: [
                     "轮子文件：",
                     fileCount,
                     " 个"
                   ] }) : null,
-                  proj.updated_at ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("span", { children: [
+                  proj.updated_at ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("span", { children: [
                     "更新于 ",
                     fmtTime(proj.updated_at)
                   ] }) : null
                 ] })
               ] })
             ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "q-mirror-row__actions", children: [
-              dlHref ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(
+            /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "q-mirror-row__actions", children: [
+              dlHref ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(
                 "a",
                 {
                   href: dlHref,
@@ -17441,12 +17829,12 @@ pnpm config set registry ${npmRegistryUrl}`;
                   "data-testid": `mirror-dl-pypi-${proj.name}`,
                   style: { textDecoration: "none" },
                   children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Icon, { name: "download", size: 14 }),
-                    /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { children: "离线包" })
+                    /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Icon, { name: "download", size: 14 }),
+                    /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { children: "离线包" })
                   ]
                 }
               ) : null,
-              /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+              /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
                 Button,
                 {
                   size: "sm",
@@ -17462,19 +17850,19 @@ pnpm config set registry ${npmRegistryUrl}`;
         },
         proj.name
       );
-    }) }) : subTab === "npm" ? filteredNpm.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+    }) }) : subTab === "npm" ? filteredNpm.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
       EmptyState,
       {
         icon: "inbox",
         title: hasKeyword ? "未找到匹配的 Node (npm) 软件包" : "当前分类暂无推荐前端包",
         desc: hasKeyword ? "如果内网软件源暂未收录您所需的前端或 Node 开发包，可点击下方按钮提交补包申请（DSH 工作台增强插件请切至「工作台插件」栏目启停）。" : npmDepCount > 0 && !showDeps ? `已收折 ${npmDepCount} 个底层支撑子包，您可开启右上角「显示底层依赖包」查看，或申请补充新包。` : "管理员可在「运营管理台 → 运维与安全 → 离线源与备份」上传标准 npm .tgz 包供全员安装。",
-        action: /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { style: { display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }, children: [
-          !hasKeyword && npmDepCount > 0 && !showDeps ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(Button, { size: "sm", variant: "secondary", onClick: () => setShowDeps(true), children: [
+        action: /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { style: { display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }, children: [
+          !hasKeyword && npmDepCount > 0 && !showDeps ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Button, { size: "sm", variant: "secondary", onClick: () => setShowDeps(true), children: [
             "展开底层依赖包（",
             npmDepCount,
             "）"
           ] }) : null,
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
             Button,
             {
               size: "sm",
@@ -17486,7 +17874,7 @@ pnpm config set registry ${npmRegistryUrl}`;
           )
         ] })
       }
-    ) : /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "q-mirror-list", "data-testid": "mirrors-npm-list", children: filteredNpm.map((pkg) => {
+    ) : /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { className: "q-mirror-list", "data-testid": "mirrors-npm-list", children: filteredNpm.map((pkg) => {
       const ver = pkg.latest_version || pkg.version || (Array.isArray(pkg.versions) && pkg.versions.length > 0 ? pkg.versions[pkg.versions.length - 1] : "");
       const verCount = Array.isArray(pkg.versions) ? pkg.versions.length : 0;
       const sizeStr = formatBytes(pkg.total_bytes ?? pkg.size, { emptyOnZero: true });
@@ -17494,14 +17882,14 @@ pnpm config set registry ${npmRegistryUrl}`;
       const catLabel = pkg.category_label || NPM_CATEGORY_LABEL[pkg.category] || "底层依赖库";
       const isChecked = selectedNpmSet.has(pkg.name);
       const dlHref = resolvePkgDownloadHref(pkg.download_url);
-      return /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(
+      return /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(
         "div",
         {
           className: "q-mirror-row",
           "data-testid": `mirror-npm-row-${pkg.name}`,
           children: [
-            /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { style: { display: "flex", alignItems: "flex-start", gap: 12, flex: 1, minWidth: 0 }, children: [
-              /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+            /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { style: { display: "flex", alignItems: "flex-start", gap: 12, flex: 1, minWidth: 0 }, children: [
+              /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
                 "input",
                 {
                   type: "checkbox",
@@ -17519,36 +17907,36 @@ pnpm config set registry ${npmRegistryUrl}`;
                   }
                 }
               ),
-              /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "q-mirror-row__main", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "q-mirror-row__head", children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "q-mirror-row__name", children: pkg.name }),
-                  ver ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(Tag, { children: [
+              /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "q-mirror-row__main", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "q-mirror-row__head", children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "q-mirror-row__name", children: pkg.name }),
+                  ver ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Tag, { children: [
                     "v",
                     ver
                   ] }) : null,
-                  /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Tag, { children: catLabel }),
-                  pkg.name === "@dsh-web/ui" ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Tag, { children: "青衡 UI 组件库" }) : pkg.featured === false ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Tag, { children: "底层依赖" }) : null
+                  /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Tag, { children: catLabel }),
+                  pkg.name === "@dsh-web/ui" ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Tag, { children: "青衡 UI 组件库" }) : pkg.featured === false ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Tag, { children: "底层依赖" }) : null
                 ] }),
-                /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "q-mirror-row__desc", children: pkg.summary_zh || pkg.description || "平台内网托管前端与 Node 依赖包" }),
-                /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "q-mirror-row__meta", children: [
-                  verCount > 0 ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("span", { children: [
+                /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { className: "q-mirror-row__desc", children: pkg.summary_zh || pkg.description || "平台内网托管前端与 Node 依赖包" }),
+                /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "q-mirror-row__meta", children: [
+                  verCount > 0 ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("span", { children: [
                     "共 ",
                     verCount,
                     " 个版本"
                   ] }) : null,
-                  sizeStr ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("span", { children: [
+                  sizeStr ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("span", { children: [
                     "体积：",
                     sizeStr
                   ] }) : null,
-                  pkg.updated_at ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("span", { children: [
+                  pkg.updated_at ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("span", { children: [
                     "更新于 ",
                     fmtTime(pkg.updated_at)
                   ] }) : null
                 ] })
               ] })
             ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "q-mirror-row__actions", children: [
-              dlHref ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(
+            /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "q-mirror-row__actions", children: [
+              dlHref ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(
                 "a",
                 {
                   href: dlHref,
@@ -17557,12 +17945,12 @@ pnpm config set registry ${npmRegistryUrl}`;
                   "data-testid": `mirror-dl-npm-${pkg.name}`,
                   style: { textDecoration: "none" },
                   children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Icon, { name: "download", size: 14 }),
-                    /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { children: "离线包" })
+                    /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Icon, { name: "download", size: 14 }),
+                    /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { children: "离线包" })
                   ]
                 }
               ) : null,
-              /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+              /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
                 Button,
                 {
                   size: "sm",
@@ -17578,13 +17966,13 @@ pnpm config set registry ${npmRegistryUrl}`;
         },
         pkg.name
       );
-    }) }) : filteredArtifacts.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+    }) }) : filteredArtifacts.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
       EmptyState,
       {
         icon: "inbox",
         title: hasKeyword || artifactCat !== "all" ? "当前筛选条件下暂无匹配工具包" : "暂未收录离线驱动与工具包",
         desc: "管理员可在「运营管理台 → 运维与安全 → 离线源与备份」上传数据库客户端驱动（如达梦 DM8）、开发运行时、编辑器插件与办公字体供全员直链下载。",
-        action: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+        action: /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
           Button,
           {
             size: "sm",
@@ -17595,46 +17983,46 @@ pnpm config set registry ${npmRegistryUrl}`;
           }
         )
       }
-    ) : /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "q-mirror-list", "data-testid": "mirrors-artifacts-list", children: filteredArtifacts.map((item) => {
+    ) : /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { className: "q-mirror-list", "data-testid": "mirrors-artifacts-list", children: filteredArtifacts.map((item) => {
       const catLabel = item.category_label || ARTIFACT_CATEGORY_LABEL[item.category] || item.category || "通用工具";
       const sizeStr = formatBytes(item.size ?? item.total_bytes, { emptyOnZero: true });
       const { href, fullUrl } = resolveArtifactUrls(item, effectiveOrigin);
       const curlCmd = `curl -fsSLO ${fullUrl}`;
       const rowKey = `${item.category}-${item.filename}`;
-      return /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(
+      return /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(
         "div",
         {
           className: "q-mirror-row",
           "data-testid": `mirror-artifact-row-${rowKey}`,
           children: [
-            /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "q-mirror-row__main", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "q-mirror-row__head", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "q-mirror-row__name", children: item.filename }),
-                /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Tag, { children: catLabel }),
-                item.version ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(Tag, { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "q-mirror-row__main", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "q-mirror-row__head", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "q-mirror-row__name", children: item.filename }),
+                /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Tag, { children: catLabel }),
+                item.version ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Tag, { children: [
                   "v",
                   item.version
                 ] }) : null
               ] }),
-              item.description ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "q-mirror-row__desc", children: item.description }) : null,
-              /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "q-mirror-row__meta", children: [
-                sizeStr ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("span", { children: [
+              item.description ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { className: "q-mirror-row__desc", children: item.description }) : null,
+              /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "q-mirror-row__meta", children: [
+                sizeStr ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("span", { children: [
                   "体积：",
                   sizeStr
                 ] }) : null,
-                item.sha256 ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("span", { title: `SHA256: ${item.sha256}`, style: { fontFamily: "var(--q-font-mono)" }, children: [
+                item.sha256 ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("span", { title: `SHA256: ${item.sha256}`, style: { fontFamily: "var(--q-font-mono)" }, children: [
                   "SHA256: ",
                   String(item.sha256).slice(0, 12),
                   "…"
                 ] }) : null,
-                item.updated_at ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("span", { children: [
+                item.updated_at ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("span", { children: [
                   "更新于 ",
                   fmtTime(item.updated_at)
                 ] }) : null
               ] })
             ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "q-mirror-row__actions", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(
+            /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "q-mirror-row__actions", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(
                 "a",
                 {
                   href,
@@ -17643,12 +18031,12 @@ pnpm config set registry ${npmRegistryUrl}`;
                   "data-testid": `mirror-download-${rowKey}`,
                   style: { textDecoration: "none" },
                   children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Icon, { name: "download", size: 14 }),
-                    /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { children: "下载" })
+                    /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Icon, { name: "download", size: 14 }),
+                    /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { children: "下载" })
                   ]
                 }
               ),
-              /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+              /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
                 Button,
                 {
                   size: "sm",
@@ -17665,7 +18053,7 @@ pnpm config set registry ${npmRegistryUrl}`;
         rowKey
       );
     }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+    /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
       Drawer,
       {
         open: reqDrawerOpen,
@@ -17674,9 +18062,9 @@ pnpm config set registry ${npmRegistryUrl}`;
         title: "申请补充内网软件包或驱动",
         testId: "mirrors-request-drawer",
         onClose: () => setReqDrawerOpen(false),
-        footer: /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(import_jsx_runtime18.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Button, { variant: "ghost", onClick: () => setReqDrawerOpen(false), children: "关闭" }),
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+        footer: /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(import_jsx_runtime19.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { variant: "ghost", onClick: () => setReqDrawerOpen(false), children: "关闭" }),
+          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
             Button,
             {
               variant: "primary",
@@ -17687,10 +18075,10 @@ pnpm config set registry ${npmRegistryUrl}`;
             }
           )
         ] }),
-        children: /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 18 }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("form", { onSubmit: handleSubmitRequest, style: { display: "flex", flexDirection: "column", gap: 14 }, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "q-subtle", children: "内网软件源实行纯离线安全准入。提交所需包名与用途后，平台管理员将在外网完成安全核验并导入内网源。" }),
-            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Field, { label: "所属软件生态", required: true, children: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+        children: /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 18 }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("form", { onSubmit: handleSubmitRequest, style: { display: "flex", flexDirection: "column", gap: 14 }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { className: "q-subtle", children: "内网软件源实行纯离线安全准入。提交所需包名与用途后，平台管理员将在外网完成安全核验并导入内网源。" }),
+            /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Field, { label: "所属软件生态", required: true, children: /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
               Segmented,
               {
                 value: reqEco,
@@ -17703,7 +18091,7 @@ pnpm config set registry ${npmRegistryUrl}`;
                 ]
               }
             ) }),
-            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Field, { label: "软件包或驱动名称", required: true, children: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+            /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Field, { label: "软件包或驱动名称", required: true, children: /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
               Input,
               {
                 value: reqPkgName,
@@ -17713,7 +18101,7 @@ pnpm config set registry ${npmRegistryUrl}`;
                 "data-testid": "mirror-req-pkg-input"
               }
             ) }),
-            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Field, { label: "期望版本范围（可选）", children: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+            /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Field, { label: "期望版本范围（可选）", children: /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
               Input,
               {
                 value: reqVerHint,
@@ -17723,7 +18111,7 @@ pnpm config set registry ${npmRegistryUrl}`;
                 "data-testid": "mirror-req-ver-input"
               }
             ) }),
-            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Field, { label: "业务场景与用途说明", required: true, children: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+            /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Field, { label: "业务场景与用途说明", required: true, children: /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
               Textarea,
               {
                 rows: 3,
@@ -17735,7 +18123,7 @@ pnpm config set registry ${npmRegistryUrl}`;
               }
             ) })
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(
+          /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(
             "section",
             {
               style: {
@@ -17746,15 +18134,15 @@ pnpm config set registry ${npmRegistryUrl}`;
                 gap: 10
               },
               children: [
-                /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between" }, children: /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("span", { style: { fontWeight: 600, fontSize: "var(--q-fs-body)" }, children: [
+                /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between" }, children: /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("span", { style: { fontWeight: 600, fontSize: "var(--q-fs-body)" }, children: [
                   "我的申请记录（",
                   myRequests.length,
                   "）"
                 ] }) }),
-                myRequests.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "q-subtle", style: { padding: "12px 0" }, children: "暂无历史补包申请记录" }) : /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { style: { display: "flex", flexDirection: "column" }, "data-testid": "mirror-my-requests-list", children: myRequests.map((req) => {
+                myRequests.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { className: "q-subtle", style: { padding: "12px 0" }, children: "暂无历史补包申请记录" }) : /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { style: { display: "flex", flexDirection: "column" }, "data-testid": "mirror-my-requests-list", children: myRequests.map((req) => {
                   const stTone = req.status === "fulfilled" ? "ok" : req.status === "rejected" ? "danger" : "warn";
                   const stLabel = req.status === "fulfilled" ? "已上线" : req.status === "rejected" ? "已驳回" : "待处理";
-                  return /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(
+                  return /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(
                     "div",
                     {
                       "data-testid": `mirror-my-req-${req.id}`,
@@ -17766,7 +18154,7 @@ pnpm config set registry ${npmRegistryUrl}`;
                         borderBottom: "1px solid var(--q-line)"
                       },
                       children: [
-                        /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(
+                        /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(
                           "div",
                           {
                             style: {
@@ -17777,20 +18165,20 @@ pnpm config set registry ${npmRegistryUrl}`;
                               flexWrap: "wrap"
                             },
                             children: [
-                              /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }, children: [
-                                /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { style: { fontFamily: "var(--q-font-mono)", fontWeight: 600 }, children: req.pkg_name }),
-                                req.version_hint ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Tag, { children: req.version_hint }) : null,
-                                /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Tag, { children: ECOSYSTEM_LABEL[req.ecosystem] || req.ecosystem })
+                              /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }, children: [
+                                /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { style: { fontFamily: "var(--q-font-mono)", fontWeight: 600 }, children: req.pkg_name }),
+                                req.version_hint ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Tag, { children: req.version_hint }) : null,
+                                /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Tag, { children: ECOSYSTEM_LABEL[req.ecosystem] || req.ecosystem })
                               ] }),
-                              /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(StatusDot, { tone: stTone, label: stLabel })
+                              /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(StatusDot, { tone: stTone, label: stLabel })
                             ]
                           }
                         ),
-                        /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "q-muted", style: { fontSize: "var(--q-fs-caption)" }, children: [
+                        /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "q-muted", style: { fontSize: "var(--q-fs-caption)" }, children: [
                           "用途：",
                           req.reason
                         ] }),
-                        req.admin_note ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(
+                        req.admin_note ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(
                           "div",
                           {
                             style: {
@@ -17803,7 +18191,7 @@ pnpm config set registry ${npmRegistryUrl}`;
                             ]
                           }
                         ) : null,
-                        /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "q-subtle", style: { fontSize: "var(--q-fs-caption)" }, children: [
+                        /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "q-subtle", style: { fontSize: "var(--q-fs-caption)" }, children: [
                           "提交于 ",
                           fmtTime(req.created_at)
                         ] })
@@ -17822,7 +18210,7 @@ pnpm config set registry ${npmRegistryUrl}`;
 }
 
 // deploy/instance/plugins/dsh-web-market/src/toolbox/ToolboxPage.jsx
-var import_jsx_runtime19 = require("react/jsx-runtime");
+var import_jsx_runtime20 = require("react/jsx-runtime");
 var DRAFT_KEY_PREFIX = "dsh.ws.draft.";
 var STARTER_KIT_HREF = `${PBASE}/api/public/extension-starter-kit.zip`;
 var VALID_CAT_TABS = /* @__PURE__ */ new Set(["app", "preset", "skill", "mcp", "plugin"]);
@@ -17937,18 +18325,18 @@ function ToolboxPageInner({ layout, slots }) {
   const toast = useToast();
   const hostTheme = useHostTheme();
   const productName = resolveProductName();
-  const [devMode, setDevMode] = (0, import_react21.useState)(false);
-  const [catTab, setCatTab] = (0, import_react21.useState)("preset");
-  const [sourceFilter, setSourceFilter] = (0, import_react21.useState)("all");
-  const [devSection, setDevSection] = (0, import_react21.useState)("openapi");
-  const [searchQ, setSearchQ] = (0, import_react21.useState)("");
-  const [foundationOpenByCat, setFoundationOpenByCat] = (0, import_react21.useState)({ skill: false, plugin: false });
-  const [docsReady, setDocsReady] = (0, import_react21.useState)(false);
-  const docsWarmStartedRef = (0, import_react21.useRef)(false);
-  const [loadError, setLoadError] = (0, import_react21.useState)("");
-  const [preflightBusy, setPreflightBusy] = (0, import_react21.useState)(false);
-  const [preflightResult, setPreflightResult] = (0, import_react21.useState)(null);
-  const openDevCenter = (0, import_react21.useCallback)((section = "openapi") => {
+  const [devMode, setDevMode] = (0, import_react22.useState)(false);
+  const [catTab, setCatTab] = (0, import_react22.useState)("preset");
+  const [sourceFilter, setSourceFilter] = (0, import_react22.useState)("all");
+  const [devSection, setDevSection] = (0, import_react22.useState)("openapi");
+  const [searchQ, setSearchQ] = (0, import_react22.useState)("");
+  const [foundationOpenByCat, setFoundationOpenByCat] = (0, import_react22.useState)({ skill: false, plugin: false });
+  const [docsReady, setDocsReady] = (0, import_react22.useState)(false);
+  const docsWarmStartedRef = (0, import_react22.useRef)(false);
+  const [loadError, setLoadError] = (0, import_react22.useState)("");
+  const [preflightBusy, setPreflightBusy] = (0, import_react22.useState)(false);
+  const [preflightResult, setPreflightResult] = (0, import_react22.useState)(null);
+  const openDevCenter = (0, import_react22.useCallback)((section = "openapi") => {
     setDevMode(true);
     setDevSection(section);
     if (!docsWarmStartedRef.current) {
@@ -17956,13 +18344,13 @@ function ToolboxPageInner({ layout, slots }) {
       void warmSession(PBASE).finally(() => setDocsReady(true));
     }
   }, []);
-  const handleCatTabChange = (0, import_react21.useCallback)((nextCat) => {
+  const handleCatTabChange = (0, import_react22.useCallback)((nextCat) => {
     if (!VALID_CAT_TABS.has(nextCat)) return;
     setDevMode(false);
     setCatTab(nextCat);
     setSourceFilter("all");
   }, []);
-  const handleRunPreflightFile = (0, import_react21.useCallback)(
+  const handleRunPreflightFile = (0, import_react22.useCallback)(
     async (e) => {
       const file = e.target && e.target.files && e.target.files[0];
       if (!file) return;
@@ -17993,37 +18381,37 @@ function ToolboxPageInner({ layout, slots }) {
   );
   const initialCat = peekSwrCache("toolbox:catalog");
   const initialWs = peekSwrCache("toolbox:workshop");
-  const [catalogItems, setCatalogItems] = (0, import_react21.useState)(
+  const [catalogItems, setCatalogItems] = (0, import_react22.useState)(
     () => Array.isArray(initialCat?.items) ? initialCat.items : []
   );
-  const [workshopItems, setWorkshopItems] = (0, import_react21.useState)(
+  const [workshopItems, setWorkshopItems] = (0, import_react22.useState)(
     () => Array.isArray(initialWs?.items) ? initialWs.items : []
   );
-  const [pubRequests, setPubRequests] = (0, import_react21.useState)(
+  const [pubRequests, setPubRequests] = (0, import_react22.useState)(
     () => Array.isArray(initialWs?.publish_requests) ? initialWs.publish_requests : []
   );
-  const [loading, setLoading] = (0, import_react21.useState)(() => !initialCat);
-  const [drawerItemId, setDrawerItemId] = (0, import_react21.useState)(null);
-  const [editorState, setEditorState] = (0, import_react21.useState)(null);
-  const [localDrafts, setLocalDrafts] = (0, import_react21.useState)(() => scanWorkshopLocalDrafts());
-  const [inspectActive, setInspectActive] = (0, import_react21.useState)(() => Boolean(getInspectContext().active));
-  const [togglingSet, setTogglingSet] = (0, import_react21.useState)(() => /* @__PURE__ */ new Set());
-  const [pluginPendingRestart, setPluginPendingRestart] = (0, import_react21.useState)(false);
-  const [restartingInstance, setRestartingInstance] = (0, import_react21.useState)(false);
-  const [bundleModalCat, setBundleModalCat] = (0, import_react21.useState)(null);
-  const [bundleFile, setBundleFile] = (0, import_react21.useState)(null);
-  const [bundleTitle, setBundleTitle] = (0, import_react21.useState)("");
-  const [bundleDesc, setBundleDesc] = (0, import_react21.useState)("");
-  const [bundleUploading, setBundleUploading] = (0, import_react21.useState)(false);
-  const [bundleError, setBundleError] = (0, import_react21.useState)("");
-  const [bundlePreflight, setBundlePreflight] = (0, import_react21.useState)(null);
-  const [bundleUploadedItem, setBundleUploadedItem] = (0, import_react21.useState)(null);
-  const [inspectBundleItem, setInspectBundleItem] = (0, import_react21.useState)(null);
-  const [publishTarget, setPublishTarget] = (0, import_react21.useState)(null);
-  const [publishScope, setPublishScope] = (0, import_react21.useState)("public");
-  const [publishNote, setPublishNote] = (0, import_react21.useState)("");
-  const [publishing, setPublishing] = (0, import_react21.useState)(false);
-  const openBundleUpload = (0, import_react21.useCallback)((targetCat, seedItem = null) => {
+  const [loading, setLoading] = (0, import_react22.useState)(() => !initialCat);
+  const [drawerItemId, setDrawerItemId] = (0, import_react22.useState)(null);
+  const [editorState, setEditorState] = (0, import_react22.useState)(null);
+  const [localDrafts, setLocalDrafts] = (0, import_react22.useState)(() => scanWorkshopLocalDrafts());
+  const [inspectActive, setInspectActive] = (0, import_react22.useState)(() => Boolean(getInspectContext().active));
+  const [togglingSet, setTogglingSet] = (0, import_react22.useState)(() => /* @__PURE__ */ new Set());
+  const [pluginPendingRestart, setPluginPendingRestart] = (0, import_react22.useState)(false);
+  const [restartingInstance, setRestartingInstance] = (0, import_react22.useState)(false);
+  const [bundleModalCat, setBundleModalCat] = (0, import_react22.useState)(null);
+  const [bundleFile, setBundleFile] = (0, import_react22.useState)(null);
+  const [bundleTitle, setBundleTitle] = (0, import_react22.useState)("");
+  const [bundleDesc, setBundleDesc] = (0, import_react22.useState)("");
+  const [bundleUploading, setBundleUploading] = (0, import_react22.useState)(false);
+  const [bundleError, setBundleError] = (0, import_react22.useState)("");
+  const [bundlePreflight, setBundlePreflight] = (0, import_react22.useState)(null);
+  const [bundleUploadedItem, setBundleUploadedItem] = (0, import_react22.useState)(null);
+  const [inspectBundleItem, setInspectBundleItem] = (0, import_react22.useState)(null);
+  const [publishTarget, setPublishTarget] = (0, import_react22.useState)(null);
+  const [publishScope, setPublishScope] = (0, import_react22.useState)("public");
+  const [publishNote, setPublishNote] = (0, import_react22.useState)("");
+  const [publishing, setPublishing] = (0, import_react22.useState)(false);
+  const openBundleUpload = (0, import_react22.useCallback)((targetCat, seedItem = null) => {
     setBundleModalCat(targetCat === "plugin" ? "plugin" : "app");
     setBundleFile(null);
     setBundleTitle(seedItem && seedItem.title || "");
@@ -18033,29 +18421,29 @@ function ToolboxPageInner({ layout, slots }) {
     setBundlePreflight(null);
     setBundleUploadedItem(null);
   }, []);
-  const closeBundleUpload = (0, import_react21.useCallback)(() => {
+  const closeBundleUpload = (0, import_react22.useCallback)(() => {
     setBundleModalCat(null);
     setBundleFile(null);
     setBundleError("");
     setBundlePreflight(null);
     setBundleUploadedItem(null);
   }, []);
-  const openPublishModal = (0, import_react21.useCallback)((wsItem) => {
+  const openPublishModal = (0, import_react22.useCallback)((wsItem) => {
     if (!wsItem || !wsItem.id) return;
     setPublishTarget(wsItem);
     setPublishScope("public");
     setPublishNote("");
     setPublishing(false);
   }, []);
-  const refreshLocalDrafts = (0, import_react21.useCallback)(() => {
+  const refreshLocalDrafts = (0, import_react22.useCallback)(() => {
     setLocalDrafts(scanWorkshopLocalDrafts());
   }, []);
-  (0, import_react21.useEffect)(() => {
+  (0, import_react22.useEffect)(() => {
     if (!devMode && !editorState) {
       refreshLocalDrafts();
     }
   }, [devMode, editorState, catTab, refreshLocalDrafts]);
-  (0, import_react21.useEffect)(() => {
+  (0, import_react22.useEffect)(() => {
     if (typeof window === "undefined") return void 0;
     const syncInspect = () => setInspectActive(Boolean(getInspectContext().active));
     syncInspect();
@@ -18066,7 +18454,7 @@ function ToolboxPageInner({ layout, slots }) {
       window.removeEventListener("storage", refreshLocalDrafts);
     };
   }, [refreshLocalDrafts]);
-  const handleResumeDraft = (0, import_react21.useCallback)(
+  const handleResumeDraft = (0, import_react22.useCallback)(
     (draft) => {
       if (!draft || getInspectContext().active) return;
       const matched = draft.targetId === "new" ? null : workshopItems.find((w) => String(w.id) === String(draft.targetId)) || {
@@ -18082,7 +18470,7 @@ function ToolboxPageInner({ layout, slots }) {
     },
     [workshopItems]
   );
-  const handleDiscardDraft = (0, import_react21.useCallback)(
+  const handleDiscardDraft = (0, import_react22.useCallback)(
     (draft) => {
       if (!draft || getInspectContext().active) return;
       try {
@@ -18096,7 +18484,7 @@ function ToolboxPageInner({ layout, slots }) {
     },
     [refreshLocalDrafts, toast]
   );
-  const handleDiscardAllDrafts = (0, import_react21.useCallback)(
+  const handleDiscardAllDrafts = (0, import_react22.useCallback)(
     (draftList) => {
       const targets = Array.isArray(draftList) ? draftList : localDrafts;
       if (getInspectContext().active || !targets.length) return;
@@ -18113,17 +18501,17 @@ function ToolboxPageInner({ layout, slots }) {
     },
     [localDrafts, refreshLocalDrafts, toast]
   );
-  const applyCatalogPayload = (0, import_react21.useCallback)((catRes) => {
+  const applyCatalogPayload = (0, import_react22.useCallback)((catRes) => {
     const items = Array.isArray(catRes?.items) ? catRes.items : [];
     setCatalogItems(items);
     runtimeBus.workbenchPluginIds = items.filter((x) => x && x.category === "plugin" && x.item).map((x) => x.item);
   }, []);
-  const applyWorkshopPayload = (0, import_react21.useCallback)((wsRes) => {
+  const applyWorkshopPayload = (0, import_react22.useCallback)((wsRes) => {
     if (!wsRes) return;
     setWorkshopItems(Array.isArray(wsRes.items) ? wsRes.items : []);
     setPubRequests(Array.isArray(wsRes.publish_requests) ? wsRes.publish_requests : []);
   }, []);
-  const loadAll = (0, import_react21.useCallback)(
+  const loadAll = (0, import_react22.useCallback)(
     async (silent = false) => {
       const hasWarm = Boolean(peekSwrCache("toolbox:catalog"));
       if (!silent && !hasWarm) setLoading(true);
@@ -18166,7 +18554,7 @@ function ToolboxPageInner({ layout, slots }) {
     },
     [applyCatalogPayload, applyWorkshopPayload]
   );
-  (0, import_react21.useEffect)(() => {
+  (0, import_react22.useEffect)(() => {
     void loadAll(false);
     if (typeof window === "undefined") return void 0;
     let lastRefreshAt = 0;
@@ -18231,7 +18619,7 @@ function ToolboxPageInner({ layout, slots }) {
       }
     };
   }, [loadAll, openDevCenter]);
-  const handleOpenApp = (0, import_react21.useCallback)(
+  const handleOpenApp = (0, import_react22.useCallback)(
     (appItem) => {
       if (!appItem || !appItem.item) return;
       const targetPanelId = resolveMountedAppPanelId(slots, appItem);
@@ -18242,7 +18630,7 @@ function ToolboxPageInner({ layout, slots }) {
     },
     [layout, slots, toast]
   );
-  const handleRestartInstance = (0, import_react21.useCallback)(async () => {
+  const handleRestartInstance = (0, import_react22.useCallback)(async () => {
     const ok = confirm ? await confirm({
       title: "重启个人工作台？",
       body: "正在执行的临时任务将中断，已保存的历史会话与资料库文件不受影响。重启后最新勾选的工作台插件配置将立即加载生效。",
@@ -18262,7 +18650,7 @@ function ToolboxPageInner({ layout, slots }) {
       if (toast) toast(err.message || "重启请求失败，请稍后重试", "danger");
     }
   }, [confirm, toast]);
-  const handleToggleItem = (0, import_react21.useCallback)(
+  const handleToggleItem = (0, import_react22.useCallback)(
     async (item, nextEnabled) => {
       if (!item || item.systemAgent || item.core_protected || togglingSet.has(item.item)) {
         return;
@@ -18319,7 +18707,7 @@ function ToolboxPageInner({ layout, slots }) {
     },
     [confirm, toast, togglingSet]
   );
-  const handleDeleteWorkshop = (0, import_react21.useCallback)(
+  const handleDeleteWorkshop = (0, import_react22.useCallback)(
     async (ws) => {
       const ok = confirm ? await confirm({
         title: `删除「${ws.title}」？`,
@@ -18352,7 +18740,7 @@ function ToolboxPageInner({ layout, slots }) {
     },
     [confirm, inspectBundleItem, loadAll, toast]
   );
-  const handleUploadPersonalBundle = (0, import_react21.useCallback)(async () => {
+  const handleUploadPersonalBundle = (0, import_react22.useCallback)(async () => {
     if (!bundleModalCat) return;
     if (!bundleFile) {
       setBundleError("请先选择标准 .tgz 扩展包文件");
@@ -18401,7 +18789,7 @@ function ToolboxPageInner({ layout, slots }) {
       setBundleUploading(false);
     }
   }, [bundleDesc, bundleFile, bundleModalCat, bundleTitle, loadAll, toast]);
-  const handleSubmitDirectPublish = (0, import_react21.useCallback)(async () => {
+  const handleSubmitDirectPublish = (0, import_react22.useCallback)(async () => {
     if (!publishTarget || !publishTarget.id) return;
     setPublishing(true);
     try {
@@ -18423,7 +18811,7 @@ function ToolboxPageInner({ layout, slots }) {
       setPublishing(false);
     }
   }, [loadAll, publishNote, publishScope, publishTarget, toast]);
-  const triggerCreateAction = (0, import_react21.useCallback)(
+  const triggerCreateAction = (0, import_react22.useCallback)(
     (targetCat) => {
       const meta = CREATE_ACTION_META[targetCat];
       if (!meta) return;
@@ -18435,8 +18823,8 @@ function ToolboxPageInner({ layout, slots }) {
     },
     [openBundleUpload]
   );
-  const visibleCatalog = (0, import_react21.useMemo)(() => withSystemAssistant(catalogItems), [catalogItems]);
-  const appTitleByItem = (0, import_react21.useMemo)(() => {
+  const visibleCatalog = (0, import_react22.useMemo)(() => withSystemAssistant(catalogItems), [catalogItems]);
+  const appTitleByItem = (0, import_react22.useMemo)(() => {
     const map = /* @__PURE__ */ new Map();
     for (const it of visibleCatalog) {
       if (it && it.category === "app" && it.item) {
@@ -18445,7 +18833,7 @@ function ToolboxPageInner({ layout, slots }) {
     }
     return map;
   }, [visibleCatalog]);
-  const countsByCat = (0, import_react21.useMemo)(() => {
+  const countsByCat = (0, import_react22.useMemo)(() => {
     const catCount = (cat) => visibleCatalog.filter((x) => x.category === cat).length;
     const wsCount = (cat) => workshopItems.filter((x) => x.category === cat).length;
     return {
@@ -18456,11 +18844,11 @@ function ToolboxPageInner({ layout, slots }) {
       plugin: catCount("plugin") + wsCount("plugin")
     };
   }, [visibleCatalog, workshopItems]);
-  const myCountInTab = (0, import_react21.useMemo)(
+  const myCountInTab = (0, import_react22.useMemo)(
     () => workshopItems.filter((x) => x.category === catTab).length,
     [workshopItems, catTab]
   );
-  const filteredPlatform = (0, import_react21.useMemo)(() => {
+  const filteredPlatform = (0, import_react22.useMemo)(() => {
     const q = searchQ.trim().toLowerCase();
     return visibleCatalog.filter((it) => {
       if (it.category !== catTab) return false;
@@ -18468,7 +18856,7 @@ function ToolboxPageInner({ layout, slots }) {
       return `${it.title || ""} ${it.description || ""} ${it.item || ""} ${it.owner_dept || ""}`.toLowerCase().includes(q);
     });
   }, [visibleCatalog, catTab, searchQ]);
-  const filteredWorkshop = (0, import_react21.useMemo)(() => {
+  const filteredWorkshop = (0, import_react22.useMemo)(() => {
     const q = searchQ.trim().toLowerCase();
     return workshopItems.filter((w) => {
       if (w.category !== catTab) return false;
@@ -18476,7 +18864,7 @@ function ToolboxPageInner({ layout, slots }) {
       return `${w.title || ""} ${w.description || ""} ${w.slug || ""}`.toLowerCase().includes(q);
     });
   }, [workshopItems, catTab, searchQ]);
-  const { mainPlatformItems, foldedFoundationItems, shownWorkshopItems } = (0, import_react21.useMemo)(() => {
+  const { mainPlatformItems, foldedFoundationItems, shownWorkshopItems } = (0, import_react22.useMemo)(() => {
     const rawPlatform = sourceFilter !== "mine" ? filteredPlatform : [];
     const rawWorkshop = sourceFilter !== "platform" ? filteredWorkshop : [];
     if (catTab === "skill") {
@@ -18499,16 +18887,16 @@ function ToolboxPageInner({ layout, slots }) {
       shownWorkshopItems: rawWorkshop
     };
   }, [catTab, sourceFilter, filteredPlatform, filteredWorkshop]);
-  const enabledPluginStats = (0, import_react21.useMemo)(() => {
+  const enabledPluginStats = (0, import_react22.useMemo)(() => {
     const allPlugins = visibleCatalog.filter((x) => x.category === "plugin");
     const enabledCount = allPlugins.filter((x) => x.enabled).length;
     return { enabledCount, totalCount: allPlugins.length };
   }, [visibleCatalog]);
-  const drawerItem = (0, import_react21.useMemo)(
+  const drawerItem = (0, import_react22.useMemo)(
     () => drawerItemId ? visibleCatalog.find((x) => x.item === drawerItemId) || null : null,
     [drawerItemId, visibleCatalog]
   );
-  const pubStatusByWorkshopKey = (0, import_react21.useMemo)(() => {
+  const pubStatusByWorkshopKey = (0, import_react22.useMemo)(() => {
     const map = /* @__PURE__ */ new Map();
     for (const r of pubRequests) {
       const k = r.workshop_item_id ? `id:${r.workshop_item_id}` : `${r.category}:${r.slug}`;
@@ -18516,7 +18904,7 @@ function ToolboxPageInner({ layout, slots }) {
     }
     return map;
   }, [pubRequests]);
-  const activePubRequestsInTab = (0, import_react21.useMemo)(() => {
+  const activePubRequestsInTab = (0, import_react22.useMemo)(() => {
     if (sourceFilter === "platform") return [];
     const wsIdSet = new Set(workshopItems.map((w) => String(w.id)));
     const wsSlugSet = new Set(
@@ -18529,12 +18917,12 @@ function ToolboxPageInner({ layout, slots }) {
       return wsSlugSet.has(`${r.category}:${r.slug || ""}`);
     });
   }, [pubRequests, workshopItems, catTab, sourceFilter]);
-  const localDraftsInTab = (0, import_react21.useMemo)(() => {
+  const localDraftsInTab = (0, import_react22.useMemo)(() => {
     if (!EDITOR_DRAFT_CATEGORIES.has(catTab) || sourceFilter === "platform") return [];
     return localDrafts.filter((d) => d.category === catTab);
   }, [localDrafts, catTab, sourceFilter]);
   if (editorState) {
-    return /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { style: { height: "100%", overflowY: "auto", overscrollBehavior: "contain" }, children: /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+    return /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("div", { style: { height: "100%", overflowY: "auto", overscrollBehavior: "contain" }, children: /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
       WorkshopEditorPage,
       {
         category: editorState.category,
@@ -18558,11 +18946,11 @@ function ToolboxPageInner({ layout, slots }) {
   const isFoundationOpen = Boolean(foundationOpenByCat[catTab]) || hasSearch && foldedFoundationItems.length > 0;
   const foundationEnabledCount = foldedFoundationItems.filter((it) => it.enabled).length;
   const foundationLabel = catTab === "skill" ? `平台默认基础技能（已启用 ${foundationEnabledCount} / ${foldedFoundationItems.length} 项）` : `平台默认基础组件（已启用 ${foundationEnabledCount} / ${foldedFoundationItems.length} 项）`;
-  return /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "q-tb-page", "data-testid": "dsh-toolbox-page", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { className: "q-tb-inner", children: devMode ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { "data-testid": "toolbox-developer-center-view", style: { display: "flex", flexDirection: "column", gap: 20 }, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, flexWrap: "wrap" }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { style: { display: "inline-flex", alignItems: "center", gap: 8 }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+  return /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { className: "q-tb-page", "data-testid": "dsh-toolbox-page", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("div", { className: "q-tb-inner", children: devMode ? /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { "data-testid": "toolbox-developer-center-view", style: { display: "flex", flexDirection: "column", gap: 20 }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, flexWrap: "wrap" }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { style: { display: "inline-flex", alignItems: "center", gap: 8 }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
             Button,
             {
               variant: "ghost",
@@ -18573,11 +18961,11 @@ function ToolboxPageInner({ layout, slots }) {
               children: "返回工具箱"
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("h1", { style: { margin: 0, fontSize: 20, lineHeight: "28px", fontWeight: 600 }, "data-testid": "developer-center-title", children: "开发者中心" }),
-          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(HelpTip, { text: "面向脚本与扩展研发人员：查阅开放接口手册、拉取内网离线依赖包或执行扩展包 8 项离线与容器形态兼容性自测。" })
+          /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("h1", { style: { margin: 0, fontSize: 20, lineHeight: "28px", fontWeight: 600 }, "data-testid": "developer-center-title", children: "开发者中心" }),
+          /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(HelpTip, { text: "面向脚本与扩展研发人员：查阅开放接口手册、拉取内网离线依赖包或执行扩展包 8 项离线与容器形态兼容性自测。" })
         ] }),
-        devSection === "openapi" ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { style: { display: "flex", gap: 8, flexWrap: "wrap" }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+        devSection === "openapi" ? /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { style: { display: "flex", gap: 8, flexWrap: "wrap" }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
             Button,
             {
               variant: "secondary",
@@ -18589,7 +18977,7 @@ function ToolboxPageInner({ layout, slots }) {
               children: "下载接口规范 (openapi.json)"
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
             Button,
             {
               variant: "primary",
@@ -18603,7 +18991,7 @@ function ToolboxPageInner({ layout, slots }) {
           )
         ] }) : null
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { className: "q-tb-toolbar", children: /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+      /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("div", { className: "q-tb-toolbar", children: /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
         Segmented,
         {
           value: devSection,
@@ -18616,7 +19004,7 @@ function ToolboxPageInner({ layout, slots }) {
           ]
         }
       ) }),
-      devSection === "mirrors" ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(IntranetMirrorsPanel, {}) : devSection === "preflight" ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(
+      devSection === "mirrors" ? /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(IntranetMirrorsPanel, {}) : devSection === "preflight" ? /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)(
         "section",
         {
           "data-testid": "developer-preflight-panel",
@@ -18630,12 +19018,12 @@ function ToolboxPageInner({ layout, slots }) {
             gap: 16
           },
           children: [
-            /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }, children: [
-              /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { children: [
-                /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { style: { fontSize: 16, fontWeight: 600, color: "var(--q-text-1)" }, children: "扩展脚手架下载与离线兼容性自测（零副作用内存沙箱）" }),
-                /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { className: "q-muted", style: { fontSize: 13, marginTop: 4, lineHeight: 1.6 }, children: `支持下载${productName}标准扩展样板包，或上传原生 DSH 插件/业务应用包（.tgz）与技能包（.zip / .md），在内存沙箱一次性执行全部 8 项离线与容器形态准入核验（不写入平台数据库或内网软件源）。` })
+            /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }, children: [
+              /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { children: [
+                /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("div", { style: { fontSize: 16, fontWeight: 600, color: "var(--q-text-1)" }, children: "扩展脚手架下载与离线兼容性自测（零副作用内存沙箱）" }),
+                /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("div", { className: "q-muted", style: { fontSize: 13, marginTop: 4, lineHeight: 1.6 }, children: `支持下载${productName}标准扩展样板包，或上传原生 DSH 插件/业务应用包（.tgz）与技能包（.zip / .md），在内存沙箱一次性执行全部 8 项离线与容器形态准入核验（不写入平台数据库或内网软件源）。` })
               ] }),
-              /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(
+              /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)(
                 "a",
                 {
                   href: STARTER_KIT_HREF,
@@ -18644,18 +19032,18 @@ function ToolboxPageInner({ layout, slots }) {
                   "data-testid": "workshop-starter-kit-btn",
                   style: { textDecoration: "none" },
                   children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Icon, { name: "download", size: 16 }),
-                    /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { children: "下载标准扩展脚手架包 (.zip)" })
+                    /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Icon, { name: "download", size: 16 }),
+                    /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("span", { children: "下载标准扩展脚手架包 (.zip)" })
                   ]
                 }
               )
             ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { className: "q-preflight-checks-grid", "data-testid": "workshop-preflight-8checks", children: PREFLIGHT_CHECKS_SPEC.map((itemText) => /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "q-preflight-check-pill", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Icon, { name: "checkCircle", size: 14 }),
-              /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { children: itemText })
+            /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("div", { className: "q-preflight-checks-grid", "data-testid": "workshop-preflight-8checks", children: PREFLIGHT_CHECKS_SPEC.map((itemText) => /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { className: "q-preflight-check-pill", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Icon, { name: "checkCircle", size: 14 }),
+              /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("span", { children: itemText })
             ] }, itemText)) }),
-            /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { style: { display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }, children: /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("label", { style: { display: "inline-block" }, children: [
-              /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+            /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("div", { style: { display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }, children: /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("label", { style: { display: "inline-block" }, children: [
+              /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
                 "input",
                 {
                   type: "file",
@@ -18665,7 +19053,7 @@ function ToolboxPageInner({ layout, slots }) {
                   onChange: handleRunPreflightFile
                 }
               ),
-              /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+              /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
                 "span",
                 {
                   className: "q-btn q-btn--primary q-btn--md",
@@ -18675,7 +19063,7 @@ function ToolboxPageInner({ layout, slots }) {
                 }
               )
             ] }) }),
-            preflightResult ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(
+            preflightResult ? /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)(
               "div",
               {
                 "data-testid": "workshop-preflight-report",
@@ -18689,12 +19077,12 @@ function ToolboxPageInner({ layout, slots }) {
                   gap: 8
                 },
                 children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }, children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("span", { style: { fontWeight: 600, fontSize: 13.5 }, children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }, children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("span", { style: { fontWeight: 600, fontSize: 13.5 }, children: [
                       preflightResult.artifact_name || preflightResult.filename || "待检制品",
                       preflightResult.detected_kind ? ` · ${preflightResult.detected_kind}` : ""
                     ] }),
-                    /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+                    /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
                       StatusDot,
                       {
                         tone: preflightResult.passed ? "ok" : "danger",
@@ -18702,7 +19090,7 @@ function ToolboxPageInner({ layout, slots }) {
                       }
                     )
                   ] }),
-                  (preflightResult.checks || []).map((chk) => /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(
+                  (preflightResult.checks || []).map((chk) => /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)(
                     "div",
                     {
                       style: {
@@ -18713,9 +19101,9 @@ function ToolboxPageInner({ layout, slots }) {
                         fontSize: 12.5
                       },
                       children: [
-                        /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }, children: [
-                          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { style: { fontWeight: 500 }, children: chk.title }),
-                          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+                        /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }, children: [
+                          /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("span", { style: { fontWeight: 500 }, children: chk.title }),
+                          /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
                             StatusDot,
                             {
                               tone: chk.status === "pass" ? "ok" : chk.status === "warn" ? "warn" : "danger",
@@ -18723,7 +19111,7 @@ function ToolboxPageInner({ layout, slots }) {
                             }
                           )
                         ] }),
-                        chk.detail ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { className: "q-muted", style: { marginTop: 4, lineHeight: 1.5 }, children: chk.detail }) : null
+                        chk.detail ? /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("div", { className: "q-muted", style: { marginTop: 4, lineHeight: 1.5 }, children: chk.detail }) : null
                       ]
                     },
                     chk.id
@@ -18733,7 +19121,7 @@ function ToolboxPageInner({ layout, slots }) {
             ) : null
           ]
         }
-      ) : /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { "data-testid": "toolbox-service-center-panel", style: { marginTop: 4 }, children: docsReady ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+      ) : /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("div", { "data-testid": "toolbox-service-center-panel", style: { marginTop: 4 }, children: docsReady ? /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
         "iframe",
         {
           src: `${PBASE}/api-docs?theme=${encodeURIComponent(hostTheme)}`,
@@ -18748,15 +19136,15 @@ function ToolboxPageInner({ layout, slots }) {
             background: "var(--q-surface-0)"
           }
         }
-      ) : /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { className: "q-muted", style: { padding: "32px 0", textAlign: "center", fontSize: 13 }, children: "正在准备同源接口手册会话…" }) })
-    ] }) : /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(import_jsx_runtime19.Fragment, { children: [
-      /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, flexWrap: "wrap" }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { style: { display: "inline-flex", alignItems: "center", gap: 6 }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("h1", { style: { margin: 0, fontSize: 20, lineHeight: "28px", fontWeight: 600 }, "data-testid": "toolbox-page-title", children: "工具箱" }),
-          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(HelpTip, { text: CATEGORY_HELP_TEXT[catTab] || CATEGORY_HELP_TEXT.preset })
+      ) : /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("div", { className: "q-muted", style: { padding: "32px 0", textAlign: "center", fontSize: 13 }, children: "正在准备同源接口手册会话…" }) })
+    ] }) : /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)(import_jsx_runtime20.Fragment, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, flexWrap: "wrap" }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { style: { display: "inline-flex", alignItems: "center", gap: 6 }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("h1", { style: { margin: 0, fontSize: 20, lineHeight: "28px", fontWeight: 600 }, "data-testid": "toolbox-page-title", children: "工具箱" }),
+          /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(HelpTip, { text: CATEGORY_HELP_TEXT[catTab] || CATEGORY_HELP_TEXT.preset })
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
-          createAction && !inspectActive ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+        /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
+          createAction && !inspectActive ? /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
             Button,
             {
               variant: "primary",
@@ -18766,7 +19154,7 @@ function ToolboxPageInner({ layout, slots }) {
               children: createAction.label
             }
           ) : null,
-          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
             Button,
             {
               variant: "secondary",
@@ -18778,7 +19166,7 @@ function ToolboxPageInner({ layout, slots }) {
           )
         ] })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+      /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
         Tabs,
         {
           value: catTab,
@@ -18793,9 +19181,9 @@ function ToolboxPageInner({ layout, slots }) {
           ]
         }
       ),
-      /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "q-tb-toolbar", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+      /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { className: "q-tb-toolbar", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
             Segmented,
             {
               value: sourceFilter,
@@ -18813,10 +19201,10 @@ function ToolboxPageInner({ layout, slots }) {
               ]
             }
           ),
-          catTab === "plugin" && !loading ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "q-subtle", style: { fontSize: 12.5 }, children: `平台插件已启用 ${enabledPluginStats.enabledCount} / ${enabledPluginStats.totalCount}` }) : null
+          catTab === "plugin" && !loading ? /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("span", { className: "q-subtle", style: { fontSize: 12.5 }, children: `平台插件已启用 ${enabledPluginStats.enabledCount} / ${enabledPluginStats.totalCount}` }) : null
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8 }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+        /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8 }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
             SearchInput,
             {
               value: searchQ,
@@ -18826,7 +19214,7 @@ function ToolboxPageInner({ layout, slots }) {
               "data-testid": "toolbox-search-input"
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
             Button,
             {
               size: "sm",
@@ -18842,13 +19230,13 @@ function ToolboxPageInner({ layout, slots }) {
           )
         ] })
       ] }),
-      loadError ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+      loadError ? /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
         InlineNotice,
         {
           tone: "danger",
           testId: "toolbox-load-error",
           title: "加载工具箱数据失败",
-          action: /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+          action: /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
             Button,
             {
               size: "sm",
@@ -18863,13 +19251,13 @@ function ToolboxPageInner({ layout, slots }) {
           children: loadError
         }
       ) : null,
-      (catTab === "plugin" || catTab === "app") && pluginPendingRestart ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+      (catTab === "plugin" || catTab === "app") && pluginPendingRestart ? /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
         InlineNotice,
         {
           tone: "brand",
           testId: "plugin-restart-notice",
           title: "工作台扩展插件变更已保存，将在重启工作台后加载或卸载生效",
-          action: /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+          action: /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
             Button,
             {
               variant: "primary",
@@ -18884,16 +19272,16 @@ function ToolboxPageInner({ layout, slots }) {
           children: "已保存的历史对话与资料库文档不受影响；您可按需继续调整扩展后再统一重启。"
         }
       ) : null,
-      localDraftsInTab.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("section", { className: "q-ws-drafts-card", "data-testid": "workshop-local-drafts-banner", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "q-ws-drafts-head", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Icon, { name: "penLine", size: 16 }),
-            /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "q-ws-drafts-title", children: "未提交本地草稿" }),
-            /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Tag, { children: `${localDraftsInTab.length} 份` })
+      localDraftsInTab.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("section", { className: "q-ws-drafts-card", "data-testid": "workshop-local-drafts-banner", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { className: "q-ws-drafts-head", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Icon, { name: "penLine", size: 16 }),
+            /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("span", { className: "q-ws-drafts-title", children: "未提交本地草稿" }),
+            /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Tag, { children: `${localDraftsInTab.length} 份` })
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "q-subtle", children: "以下修改仅暂存于本地浏览器，点击「继续编辑」并保存后正式生效" }),
-            localDraftsInTab.length > 1 && !(inspectActive || getInspectContext().active) ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("span", { className: "q-subtle", children: "以下修改仅暂存于本地浏览器，点击「继续编辑」并保存后正式生效" }),
+            localDraftsInTab.length > 1 && !(inspectActive || getInspectContext().active) ? /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
               Button,
               {
                 size: "sm",
@@ -18906,24 +19294,24 @@ function ToolboxPageInner({ layout, slots }) {
             ) : null
           ] })
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { className: "q-ws-drafts-list", children: localDraftsInTab.map((d) => {
+        /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("div", { className: "q-ws-drafts-list", children: localDraftsInTab.map((d) => {
           const matched = d.targetId === "new" ? null : workshopItems.find((w) => String(w.id) === String(d.targetId)) || null;
           const catLabel = WORKSHOP_CAT_LABELS[d.category] || d.category;
           const displayTitle = d.title || matched && matched.title || (d.targetId === "new" ? `未命名${catLabel}` : `${catLabel}草稿`);
           const isReadOnlyInspect = Boolean(inspectActive || getInspectContext().active);
-          return /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(
+          return /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)(
             "div",
             {
               className: "q-ws-draft-row",
               "data-testid": `workshop-draft-row-${d.category}-${d.targetId}`,
               children: [
-                /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, minWidth: 0, flexWrap: "wrap" }, children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "q-ws-draft-name", title: displayTitle, children: displayTitle }),
-                  /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Tag, { children: catLabel }),
-                  /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "q-subtle", children: d.updatedAt ? `暂存时间：${fmtTime(d.updatedAt)}` : "本地自动暂存" })
+                /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, minWidth: 0, flexWrap: "wrap" }, children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("span", { className: "q-ws-draft-name", title: displayTitle, children: displayTitle }),
+                  /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Tag, { children: catLabel }),
+                  /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("span", { className: "q-subtle", children: d.updatedAt ? `暂存时间：${fmtTime(d.updatedAt)}` : "本地自动暂存" })
                 ] }),
-                !isReadOnlyInspect ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { style: { display: "inline-flex", alignItems: "center", gap: 8, flexShrink: 0 }, children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+                !isReadOnlyInspect ? /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { style: { display: "inline-flex", alignItems: "center", gap: 8, flexShrink: 0 }, children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
                     Button,
                     {
                       size: "sm",
@@ -18934,7 +19322,7 @@ function ToolboxPageInner({ layout, slots }) {
                       children: "继续编辑"
                     }
                   ),
-                  /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+                  /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
                     Button,
                     {
                       size: "sm",
@@ -18952,7 +19340,7 @@ function ToolboxPageInner({ layout, slots }) {
           );
         }) })
       ] }) : null,
-      /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+      /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
         CatalogGrid,
         {
           items: mainPlatformItems,
@@ -18965,7 +19353,7 @@ function ToolboxPageInner({ layout, slots }) {
           showEmpty: foldedFoundationItems.length === 0,
           emptyTitle: sourceFilter === "mine" ? `暂无自建${WORKSHOP_CAT_LABELS[catTab] || "能力"}` : catTab === "app" ? "暂未授权独立业务应用" : "暂无匹配能力",
           emptyDesc: sourceFilter === "mine" ? catTab === "app" || catTab === "plugin" ? "点击右上角上传符合 8 项离线预检的标准 .tgz 扩展包，纯实例包可立即在本人工作台试用，成熟后可申请上架共享。" : "点击右上角按钮创建个人专属能力，保存后在本人对话中立即可用；试用成熟后可申报共享给同事。" : catTab === "app" ? "管理员在运营管理台为您授权业务应用后将展示在此处；您也可点击右上角上传个人 .tgz 应用包试用。" : "您可以调整搜索关键字或切换来源筛选。",
-          emptyAction: createAction && sourceFilter === "mine" && !inspectActive ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+          emptyAction: createAction && sourceFilter === "mine" && !inspectActive ? /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
             Button,
             {
               variant: "primary",
@@ -18989,14 +19377,14 @@ function ToolboxPageInner({ layout, slots }) {
           onDeleteWorkshop: handleDeleteWorkshop
         }
       ),
-      foldedFoundationItems.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(
+      foldedFoundationItems.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)(
         "div",
         {
           className: "q-tb-fold",
           "data-open": isFoundationOpen ? "true" : "false",
           "data-testid": `toolbox-foundation-fold-${catTab}`,
           children: [
-            /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(
+            /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)(
               "button",
               {
                 type: "button",
@@ -19008,12 +19396,12 @@ function ToolboxPageInner({ layout, slots }) {
                   setFoundationOpenByCat((prev) => ({ ...prev, [catTab]: !prev[catTab] }));
                 },
                 children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "q-tb-fold__chev", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Icon, { name: "chevronRight", size: 14 }) }),
-                  /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { children: foundationLabel })
+                  /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("span", { className: "q-tb-fold__chev", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Icon, { name: "chevronRight", size: 14 }) }),
+                  /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("span", { children: foundationLabel })
                 ]
               }
             ),
-            isFoundationOpen ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { className: "q-tb-fold__body", children: /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+            isFoundationOpen ? /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("div", { className: "q-tb-fold__body", children: /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
               CatalogGrid,
               {
                 items: foldedFoundationItems,
@@ -19032,14 +19420,14 @@ function ToolboxPageInner({ layout, slots }) {
           ]
         }
       ) : null,
-      activePubRequestsInTab.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(
+      activePubRequestsInTab.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)(
         "section",
         {
           "data-testid": "toolbox-publish-requests",
           style: { marginTop: 12, paddingTop: 16, borderTop: "1px solid var(--q-line)" },
           children: [
-            /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { className: "q-section-title", style: { marginBottom: 10 }, children: "上架审核记录" }),
-            /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { style: { display: "flex", flexDirection: "column" }, children: activePubRequestsInTab.map((r) => /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(
+            /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("div", { className: "q-section-title", style: { marginBottom: 10 }, children: "上架审核记录" }),
+            /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("div", { style: { display: "flex", flexDirection: "column" }, children: activePubRequestsInTab.map((r) => /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)(
               "div",
               {
                 style: {
@@ -19052,11 +19440,11 @@ function ToolboxPageInner({ layout, slots }) {
                   fontSize: 13
                 },
                 children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, minWidth: 0 }, children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { style: { fontWeight: 500 }, className: "q-nowrap", children: r.title }),
-                    /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Tag, { children: r.target_scope === "public" || r.target_scope === "company" ? "全员公开" : "指定人员可用" })
+                  /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, minWidth: 0 }, children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("span", { style: { fontWeight: 500 }, className: "q-nowrap", children: r.title }),
+                    /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Tag, { children: r.target_scope === "public" || r.target_scope === "company" ? "全员公开" : "指定人员可用" })
                   ] }),
-                  /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+                  /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
                     StatusDot,
                     {
                       tone: r.status === "approved" ? "ok" : r.status === "rejected" ? "danger" : "warn",
@@ -19071,7 +19459,7 @@ function ToolboxPageInner({ layout, slots }) {
         }
       ) : null
     ] }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+    /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
       CatalogItemDrawer,
       {
         item: drawerItem,
@@ -19085,7 +19473,7 @@ function ToolboxPageInner({ layout, slots }) {
         onToggle: handleToggleItem
       }
     ),
-    /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+    /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
       Modal,
       {
         open: Boolean(bundleModalCat),
@@ -19093,9 +19481,9 @@ function ToolboxPageInner({ layout, slots }) {
         title: bundleModalCat === "plugin" ? "上传个人工作台插件 (.tgz)" : "上传个人业务应用 (.tgz)",
         onClose: closeBundleUpload,
         testId: "ws-bundle-upload-modal",
-        footer: bundleUploadedItem ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(import_jsx_runtime19.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { variant: "ghost", onClick: closeBundleUpload, children: "完成关闭" }),
-          bundleModalCat === "app" && bundleUploadedItem.spec && !bundleUploadedItem.spec.has_service && !bundleUploadedItem.spec.has_host_service && !bundleUploadedItem.spec.requires_host_boot ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+        footer: bundleUploadedItem ? /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)(import_jsx_runtime20.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Button, { variant: "ghost", onClick: closeBundleUpload, children: "完成关闭" }),
+          bundleModalCat === "app" && bundleUploadedItem.spec && !bundleUploadedItem.spec.has_service && !bundleUploadedItem.spec.has_host_service && !bundleUploadedItem.spec.requires_host_boot ? /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
             Button,
             {
               variant: "secondary",
@@ -19113,7 +19501,7 @@ function ToolboxPageInner({ layout, slots }) {
               children: "立即打开试用"
             }
           ) : null,
-          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
             Button,
             {
               variant: "primary",
@@ -19127,9 +19515,9 @@ function ToolboxPageInner({ layout, slots }) {
               children: "立即申请上架"
             }
           )
-        ] }) : /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(import_jsx_runtime19.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { variant: "ghost", onClick: closeBundleUpload, children: "取消" }),
-          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+        ] }) : /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)(import_jsx_runtime20.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Button, { variant: "ghost", onClick: closeBundleUpload, children: "取消" }),
+          /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
             Button,
             {
               variant: "primary",
@@ -19142,14 +19530,14 @@ function ToolboxPageInner({ layout, slots }) {
             }
           )
         ] }),
-        children: /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 14 }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+        children: /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 14 }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
             Field,
             {
               label: "标准 DSH 扩展包 (.tgz)",
               required: true,
               helpTip: "必须遵循标准 package.json（dsh.kind='plugin'）与 cordis.patch.yml 规范，并一次性通过全部 8 项离线与容器形态预检。纯前端/纯实例包立即在本人工作台隔离私有使用；含独立后端容器（service/）的全栈应用需管理员审批上架后启动。",
-              children: /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(
+              children: /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)(
                 "div",
                 {
                   style: {
@@ -19164,12 +19552,12 @@ function ToolboxPageInner({ layout, slots }) {
                     flexWrap: "wrap"
                   },
                   children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, minWidth: 0 }, children: [
-                      /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Icon, { name: "file", size: 16 }),
-                      /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { style: { fontSize: 13, fontWeight: 500 }, className: "q-nowrap", children: bundleFile ? bundleFile.name : "请选择标准 .tgz / .tar.gz 压缩包" })
+                    /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, minWidth: 0 }, children: [
+                      /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Icon, { name: "file", size: 16 }),
+                      /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("span", { style: { fontSize: 13, fontWeight: 500 }, className: "q-nowrap", children: bundleFile ? bundleFile.name : "请选择标准 .tgz / .tar.gz 压缩包" })
                     ] }),
-                    /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("label", { style: { display: "inline-block" }, children: [
-                      /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+                    /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("label", { style: { display: "inline-block" }, children: [
+                      /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
                         "input",
                         {
                           type: "file",
@@ -19189,15 +19577,15 @@ function ToolboxPageInner({ layout, slots }) {
                           }
                         }
                       ),
-                      /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "q-btn q-btn--secondary q-btn--sm", style: { cursor: "pointer" }, children: bundleFile ? "重新选择" : "选择文件" })
+                      /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("span", { className: "q-btn q-btn--secondary q-btn--sm", style: { cursor: "pointer" }, children: bundleFile ? "重新选择" : "选择文件" })
                     ] })
                   ]
                 }
               )
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "q-form-grid", style: { gridTemplateColumns: "repeat(2, minmax(0, 1fr))" }, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Field, { label: "自定义展示名称（选填）", helpTip: "留空将自动读取包内 package.json / dsh.market.title。", children: /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { className: "q-form-grid", style: { gridTemplateColumns: "repeat(2, minmax(0, 1fr))" }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Field, { label: "自定义展示名称（选填）", helpTip: "留空将自动读取包内 package.json / dsh.market.title。", children: /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
               Input,
               {
                 value: bundleTitle,
@@ -19206,7 +19594,7 @@ function ToolboxPageInner({ layout, slots }) {
                 "data-testid": "ws-bundle-title-input"
               }
             ) }),
-            /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Field, { label: "简介说明（选填）", children: /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+            /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Field, { label: "简介说明（选填）", children: /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
               Input,
               {
                 value: bundleDesc,
@@ -19216,8 +19604,8 @@ function ToolboxPageInner({ layout, slots }) {
               }
             ) })
           ] }),
-          bundleError ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(InlineNotice, { tone: "danger", title: "上传校验未通过", testId: "ws-bundle-error", children: bundleError }) : null,
-          bundleUploadedItem ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+          bundleError ? /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(InlineNotice, { tone: "danger", title: "上传校验未通过", testId: "ws-bundle-error", children: bundleError }) : null,
+          bundleUploadedItem ? /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
             InlineNotice,
             {
               tone: bundleUploadedItem.spec && bundleUploadedItem.spec.has_service ? "warn" : "brand",
@@ -19226,7 +19614,7 @@ function ToolboxPageInner({ layout, slots }) {
               children: bundleUploadedItem.spec && bundleUploadedItem.spec.has_service ? "为保障宿主机容器隔离安全，普通员工不直接启动全栈后端容器。请点击下方「立即申请上架」，由管理员在运营管理台一键审批发布。" : "该扩展包当前仅在您本人的隔离工作台可见，不写入平台共享软件源；试用验证满意后可随时申请上架共享给同事。"
             }
           ) : null,
-          bundlePreflight && Array.isArray(bundlePreflight.checks) ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(
+          bundlePreflight && Array.isArray(bundlePreflight.checks) ? /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)(
             "div",
             {
               "data-testid": "ws-bundle-preflight-report",
@@ -19242,9 +19630,9 @@ function ToolboxPageInner({ layout, slots }) {
                 overflowY: "auto"
               },
               children: [
-                /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 12.5 }, children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { style: { fontWeight: 600 }, children: "8 项离线与容器形态预检诊断" }),
-                  /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+                /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 12.5 }, children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("span", { style: { fontWeight: 600 }, children: "8 项离线与容器形态预检诊断" }),
+                  /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
                     StatusDot,
                     {
                       tone: bundlePreflight.passed ? "ok" : "danger",
@@ -19252,7 +19640,7 @@ function ToolboxPageInner({ layout, slots }) {
                     }
                   )
                 ] }),
-                bundlePreflight.checks.map((chk) => /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(
+                bundlePreflight.checks.map((chk) => /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)(
                   "div",
                   {
                     style: {
@@ -19263,9 +19651,9 @@ function ToolboxPageInner({ layout, slots }) {
                       fontSize: 12
                     },
                     children: [
-                      /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }, children: [
-                        /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { style: { fontWeight: 500 }, children: chk.title }),
-                        /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+                      /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }, children: [
+                        /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("span", { style: { fontWeight: 500 }, children: chk.title }),
+                        /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
                           StatusDot,
                           {
                             tone: chk.status === "pass" ? "ok" : chk.status === "warn" ? "warn" : "danger",
@@ -19273,7 +19661,7 @@ function ToolboxPageInner({ layout, slots }) {
                           }
                         )
                       ] }),
-                      chk.detail ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { className: "q-muted", style: { marginTop: 3, lineHeight: 1.45 }, children: chk.detail }) : null
+                      chk.detail ? /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("div", { className: "q-muted", style: { marginTop: 3, lineHeight: 1.45 }, children: chk.detail }) : null
                     ]
                   },
                   chk.id
@@ -19284,7 +19672,7 @@ function ToolboxPageInner({ layout, slots }) {
         ] })
       }
     ),
-    /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+    /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
       Modal,
       {
         open: Boolean(inspectBundleItem),
@@ -19292,9 +19680,9 @@ function ToolboxPageInner({ layout, slots }) {
         title: inspectBundleItem && inspectBundleItem.title || "个人扩展包详情",
         onClose: () => setInspectBundleItem(null),
         testId: "ws-bundle-detail-modal",
-        footer: inspectBundleItem ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(import_jsx_runtime19.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { variant: "ghost", onClick: () => setInspectBundleItem(null), children: "关闭" }),
-          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+        footer: inspectBundleItem ? /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)(import_jsx_runtime20.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Button, { variant: "ghost", onClick: () => setInspectBundleItem(null), children: "关闭" }),
+          /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
             Button,
             {
               variant: "secondary",
@@ -19307,7 +19695,7 @@ function ToolboxPageInner({ layout, slots }) {
               children: "重新上传新版本"
             }
           ),
-          inspectBundleItem.category === "app" && inspectBundleItem.status !== "banned" && inspectBundleItem.spec && !inspectBundleItem.spec.has_service && !inspectBundleItem.spec.has_host_service && !inspectBundleItem.spec.requires_host_boot ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+          inspectBundleItem.category === "app" && inspectBundleItem.status !== "banned" && inspectBundleItem.spec && !inspectBundleItem.spec.has_service && !inspectBundleItem.spec.has_host_service && !inspectBundleItem.spec.requires_host_boot ? /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
             Button,
             {
               variant: "secondary",
@@ -19324,7 +19712,7 @@ function ToolboxPageInner({ layout, slots }) {
               children: "打开工作台"
             }
           ) : null,
-          inspectBundleItem.status !== "banned" ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+          inspectBundleItem.status !== "banned" ? /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
             Button,
             {
               variant: "primary",
@@ -19338,15 +19726,15 @@ function ToolboxPageInner({ layout, slots }) {
             }
           ) : null
         ] }) : null,
-        children: inspectBundleItem ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 14 }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Tag, { children: WORKSHOP_CAT_LABELS[inspectBundleItem.category] || "扩展包" }),
-            inspectBundleItem.spec && inspectBundleItem.spec.package_name ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Tag, { children: inspectBundleItem.spec.package_name }) : null,
-            inspectBundleItem.spec && inspectBundleItem.spec.version ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Tag, { children: `v${inspectBundleItem.spec.version}` }) : null,
-            /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Tag, { children: inspectBundleItem.spec && inspectBundleItem.spec.has_service ? "含独立后端 · 需审批上架" : inspectBundleItem.category === "plugin" || inspectBundleItem.spec && (inspectBundleItem.spec.has_host_service || inspectBundleItem.spec.requires_host_boot) ? "隔离容器私有安装 · 重启生效" : "纯前端热挂载 · 仅本人可用" })
+        children: inspectBundleItem ? /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 14 }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Tag, { children: WORKSHOP_CAT_LABELS[inspectBundleItem.category] || "扩展包" }),
+            inspectBundleItem.spec && inspectBundleItem.spec.package_name ? /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Tag, { children: inspectBundleItem.spec.package_name }) : null,
+            inspectBundleItem.spec && inspectBundleItem.spec.version ? /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Tag, { children: `v${inspectBundleItem.spec.version}` }) : null,
+            /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Tag, { children: inspectBundleItem.spec && inspectBundleItem.spec.has_service ? "含独立后端 · 需审批上架" : inspectBundleItem.category === "plugin" || inspectBundleItem.spec && (inspectBundleItem.spec.has_host_service || inspectBundleItem.spec.requires_host_boot) ? "隔离容器私有安装 · 重启生效" : "纯前端热挂载 · 仅本人可用" })
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { className: "q-prose", style: { fontSize: 13 }, children: /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("p", { style: { margin: 0 }, children: inspectBundleItem.description || "暂无简介说明。" }) }),
-          Array.isArray(inspectBundleItem.spec && inspectBundleItem.spec.preflight_summary) && inspectBundleItem.spec.preflight_summary.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(
+          /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("div", { className: "q-prose", style: { fontSize: 13 }, children: /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("p", { style: { margin: 0 }, children: inspectBundleItem.description || "暂无简介说明。" }) }),
+          Array.isArray(inspectBundleItem.spec && inspectBundleItem.spec.preflight_summary) && inspectBundleItem.spec.preflight_summary.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)(
             "div",
             {
               style: {
@@ -19361,8 +19749,8 @@ function ToolboxPageInner({ layout, slots }) {
                 overflowY: "auto"
               },
               children: [
-                /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { style: { fontWeight: 600, fontSize: 12.5 }, children: "上传时 8 项预检摘要" }),
-                inspectBundleItem.spec.preflight_summary.map((chk, idx) => /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(
+                /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("div", { style: { fontWeight: 600, fontSize: 12.5 }, children: "上传时 8 项预检摘要" }),
+                inspectBundleItem.spec.preflight_summary.map((chk, idx) => /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)(
                   "div",
                   {
                     style: {
@@ -19377,8 +19765,8 @@ function ToolboxPageInner({ layout, slots }) {
                       fontSize: 12
                     },
                     children: [
-                      /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { children: chk.title }),
-                      /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+                      /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("span", { children: chk.title }),
+                      /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
                         StatusDot,
                         {
                           tone: chk.status === "pass" ? "ok" : chk.status === "warn" ? "warn" : "danger",
@@ -19395,7 +19783,7 @@ function ToolboxPageInner({ layout, slots }) {
         ] }) : null
       }
     ),
-    /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+    /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
       Modal,
       {
         open: Boolean(publishTarget),
@@ -19403,9 +19791,9 @@ function ToolboxPageInner({ layout, slots }) {
         title: "申请上架至平台工具箱",
         onClose: () => setPublishTarget(null),
         testId: "toolbox-publish-modal",
-        footer: /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(import_jsx_runtime19.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { variant: "ghost", onClick: () => setPublishTarget(null), children: "取消" }),
-          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+        footer: /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)(import_jsx_runtime20.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Button, { variant: "ghost", onClick: () => setPublishTarget(null), children: "取消" }),
+          /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
             Button,
             {
               variant: "primary",
@@ -19416,12 +19804,12 @@ function ToolboxPageInner({ layout, slots }) {
             }
           )
         ] }),
-        children: /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 14 }, children: [
-          publishTarget ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { style: { fontWeight: 600, fontSize: 13.5 }, children: publishTarget.title }),
-            /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Tag, { children: WORKSHOP_CAT_LABELS[publishTarget.category] || publishTarget.category })
+        children: /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 14 }, children: [
+          publishTarget ? /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("span", { style: { fontWeight: 600, fontSize: 13.5 }, children: publishTarget.title }),
+            /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Tag, { children: WORKSHOP_CAT_LABELS[publishTarget.category] || publishTarget.category })
           ] }) : null,
-          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Field, { label: "拟发布可见范围", required: true, helpTip: "管理员审批通过后，将按所选可见范围发布至平台工具箱。", children: /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Field, { label: "拟发布可见范围", required: true, helpTip: "管理员审批通过后，将按所选可见范围发布至平台工具箱。", children: /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
             Combobox,
             {
               value: publishScope,
@@ -19431,7 +19819,7 @@ function ToolboxPageInner({ layout, slots }) {
               testId: "toolbox-publish-scope"
             }
           ) }),
-          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Field, { label: "场景与自测说明", children: /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Field, { label: "场景与自测说明", children: /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
             Textarea,
             {
               rows: 3,
@@ -19446,11 +19834,11 @@ function ToolboxPageInner({ layout, slots }) {
   ] });
 }
 function ToolboxPage(props) {
-  return /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(QinghengRoot, { style: { height: "100%" }, children: /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(ToolboxPageInner, { ...props }) });
+  return /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(QinghengRoot, { style: { height: "100%" }, children: /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(ToolboxPageInner, { ...props }) });
 }
 
 // deploy/instance/plugins/dsh-web-market/src/client.jsx
-var import_jsx_runtime20 = require("react/jsx-runtime");
+var import_jsx_runtime21 = require("react/jsx-runtime");
 function resolveSlotSessionId(slotArg, sessions) {
   if (typeof slotArg === "string" && slotArg) return slotArg;
   if (slotArg && typeof slotArg === "object" && typeof slotArg.sessionId === "string" && slotArg.sessionId) {
@@ -19463,10 +19851,10 @@ function resolveSlotSessionId(slotArg, sessions) {
   return mainBlank && mainBlank.id || "";
 }
 function NavPanelIcon() {
-  return /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("span", { style: { display: "inline-flex" }, children: /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Icon, { name: "toolbox", size: 16 }) });
+  return /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { style: { display: "inline-flex" }, children: /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Icon, { name: "toolbox", size: 16 }) });
 }
 function MeetingsNavPanelIcon() {
-  return /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("span", { style: { display: "inline-flex" }, children: /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Icon, { name: "recordCircle", size: 16 }) });
+  return /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { style: { display: "inline-flex" }, children: /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Icon, { name: "recordCircle", size: 16 }) });
 }
 var inject = {
   slots: { required: true },

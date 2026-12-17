@@ -545,6 +545,7 @@ new_content = """# 个人空间协作约定
 - **直接响应优先**：面对日常问答、单次公文/材料咨询、政策解答或寒暄消息，请**直接切入业务主题作答**，严禁无故扫描工作区目录或读取无关文件。
 - **按数字员工目录落盘与办公交付分工（严禁创建 `YYYY-MM` 日期目录）**：个人空间已为每位已启用的数字员工建好同名专属目录；新建国网标准主体版式公文/汇报 `.docx` 时优先使用内置 `skill-sgcc-word` 确定性脚本直接落盘至对应专员目录（落盘后支持在工作台直接预览微调），日常办公表格（`.xlsx`）、常规文档与演示文稿（`.pptx`）可使用内置 Univer 办公工具链（底层 `.univer` 工作文件建在隐藏目录 `/home/dsh/工作空间/.univer-office-cache/` 下，完成后调用 `univer_export` 将标准 `.xlsx` / `.docx` / `.pptx` 成品导出保存在 `/home/dsh/工作空间/<当前数字员工中文名称>/` 下并提交审阅），其他正式交付文件（如 `.md`、`.csv`、`.pdf`）同样直接保存在 `/home/dsh/工作空间/<当前数字员工中文名称>/` 下（默认未选专员时保存在 `/home/dsh/工作空间/通用助手/`，或保存在用户明确指定的业务子目录下）；**严禁创建 `YYYY-MM` 月度日期文件夹**，严禁自行编写网页爬虫、自动化抓取脚本或登录脚本存入个人空间。公文与演示汇报如需参考标准版式说明，可按需查阅 `/opt/dsh-web/templates/` 下的内置规范文件。
 - **内网离线软件源与开放公共服务直连**：运行环境 `pip` 与 `npm` 已默认绑定平台内网离线软件源，如需安装已收录扩展库可直接执行 `pip install <包名>`（自动装入个人空间持久目录），禁止携带公网源地址；遇到旧版 `.doc/.xls/.ppt` 转换、PDF 逐页转高清图或 `.rar/.7z/.zip` 解压提取时，优先直接调用内置公共服务客户端 `dsh-open`（如 `dsh-open convert`、`dsh-open extract`、`dsh-open archive-list`），免配密钥直连平台公共文档服务。
+- **主动图示化呈现**：涉及多期数据对比、趋势监测、业务流程、架构关系或巡检指标汇总时，主动穿插离线交互式图表（`dsh-genui` 代码块）或架构/流程图（`mermaid` 代码块）；需输出独立多模块交互式网页报告时，将纯离线自包含 `.html` 文件保存在对应数字员工目录下（支持右侧安全沙箱预览），勿在单次工具调用内硬塞超大 HTML 源码。
 - **网页受阻止损与登录页人工接管**：调用网页自动操作遇到业务登录页时，系统会自动暂停并提示用户在右侧「网页操作」面板中亲手输入或扫码登录，严禁向用户索取账号密码；遇到人机验证或连接超时最多核实 1 次即停止重试并如实说明原因，如需改用其他权威网站获取公开信息，须在回复开头明确提示用户已切换信源并标注实际来源网址。
 - **路径与底层工具名隔离**：目录与文件均使用清晰中文语义命名；向用户说明文件保存或查阅位置时，**统一表述为「资料库 → <当前数字员工名称>」（或对应文件夹名称）**，严禁在面向用户的回复中暴露 `/home/dsh/...` 或 `/opt/dsh-web/...` 等底层容器路径，也严禁输出 `Browser MCP`、`Playwright`、`Bash` 等底层英文工具名。
 """
@@ -566,6 +567,7 @@ if not should_write:
                     or ("按数字员工目录落盘（严禁创建 `YYYY-MM` 日期目录）" in existing and ".univer-office-cache" not in existing and len(existing) < 2600)
                     or ("Univer 统一办公交付" in existing and "skill-sgcc-word" not in existing and len(existing) < 2800)
                     or ("skill-sgcc-word" in existing and "dsh-open" not in existing and len(existing) < 3200)
+                    or ("dsh-open" in existing and "dsh-genui" not in existing and len(existing) < 1500)
                 ))
             )
             if is_legacy:

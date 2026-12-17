@@ -10,6 +10,7 @@ import {
   InlineNotice,
   Input,
   Modal,
+  PersonalKbTokensModal,
   Switch,
   Tag,
   Textarea,
@@ -192,6 +193,8 @@ export function WorkshopEditorPage({
         : [],
   );
   const [availableKbSpaces, setAvailableKbSpaces] = useState([]);
+  const [kbSpacesLoaded, setKbSpacesLoaded] = useState(false);
+  const [kbTokenModalOpen, setKbTokenModalOpen] = useState(false);
   const [playwright, setPlaywright] = useState(() =>
     savedDraft && typeof savedDraft.playwright === 'boolean'
       ? savedDraft.playwright
@@ -311,30 +314,56 @@ export function WorkshopEditorPage({
 
   useDirtyGuard(dirty);
 
+  const loadAvailableKbSpaces = useCallback(async (forceRefresh = false, silent = true) => {
+    try {
+      const res = await platformFetch(
+        PBASE,
+        forceRefresh ? '/api/library/kb/spaces?refresh=1' : '/api/library/kb/spaces',
+      );
+      const spaces = Array.isArray(res?.spaces) ? res.spaces : [];
+      setAvailableKbSpaces(spaces);
+      setKbSpacesLoaded(true);
+    } catch (err) {
+      if (!silent && toast) {
+        toast((err && err.message) || '刷新知识空间失败，请稍后重试', 'danger');
+      }
+    }
+  }, [toast]);
+
   useEffect(() => {
     if (category !== 'preset') return undefined;
-    let cancelled = false;
-    platformFetch(PBASE, '/api/library/kb/spaces')
-      .then((res) => {
-        if (cancelled) return;
-        const spaces = Array.isArray(res?.spaces) ? res.spaces : [];
-        setAvailableKbSpaces(spaces);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [category]);
+    void loadAvailableKbSpaces(false);
+    return undefined;
+  }, [category, loadAvailableKbSpaces]);
 
   const kbSpaceOptions = useMemo(
     () =>
       availableKbSpaces.map((sp) => ({
         value: String(sp.space_id),
         label: String(sp.name || sp.space_id),
-        sub: sp.source === 'personal' ? '个人专属令牌空间' : '公司公共知识库',
+        sub:
+          sp.source === 'personal'
+            ? `个人专属令牌（${sp.token_label || '个人令牌'}，上架审批后自动安全托管共享）`
+            : sp.source === 'assigned'
+              ? `场景共享（${sp.token_label || '平台托管'}）`
+              : '公司公共知识库',
       })),
     [availableKbSpaces],
   );
+
+  const selectedPersonalKbTokens = useMemo(() => {
+    if (!kbSpacesLoaded) {
+      return Array.isArray(editSpec.kb_token_ids) ? editSpec.kb_token_ids : [];
+    }
+    const idSet = new Set(selectedKbSpaces || []);
+    const tokIds = new Set();
+    for (const sp of availableKbSpaces || []) {
+      if (sp && sp.source === 'personal' && sp.token_id && idSet.has(String(sp.space_id))) {
+        tokIds.add(String(sp.token_id));
+      }
+    }
+    return Array.from(tokIds);
+  }, [availableKbSpaces, editSpec.kb_token_ids, kbSpacesLoaded, selectedKbSpaces]);
 
   const persistDraftSnapshot = useCallback(() => {
     if (getInspectContext().active || typeof localStorage === 'undefined') return;
@@ -1001,6 +1030,7 @@ export function WorkshopEditorPage({
           skills: selectedSkills,
           mcps: selectedMcps,
           kb_space_ids: selectedKbSpaces,
+          kb_token_ids: selectedPersonalKbTokens,
           playwright,
           ptcEnabled,
           ptc_enabled: ptcEnabled,
@@ -1373,22 +1403,45 @@ export function WorkshopEditorPage({
                 />
               </Field>
 
-              {kbSpaceOptions.length > 0 ? (
-                <Field
-                  label="绑定知识库空间"
-                  helpTip="绑定后，该数字员工回答制度或专业问题时将优先定向检索所选的公司公共或个人授权知识库空间。"
-                >
+              <Field
+                label="绑定知识库空间"
+                helpTip="绑定后，该数字员工回答制度或专业问题时将优先定向检索所选的公司公共、场景共享或个人专属知识库空间；如绑定个人专属空间，上架审批通过后将由平台加密托管，同组获权同事无需单独配 Token。"
+              >
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <Combobox
                     multiple
                     searchable
                     value={selectedKbSpaces}
                     onChange={setSelectedKbSpaces}
                     options={kbSpaceOptions}
-                    placeholder="可选：绑定定向检索的知识库空间"
+                    placeholder={
+                      kbSpaceOptions.length > 0
+                        ? '可选：绑定定向检索的知识库空间'
+                        : '暂无可见知识空间，可点下方管理我的专属知识令牌'
+                    }
                     testId="ws-kb-spaces-combobox"
                   />
-                </Field>
-              ) : null}
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      icon="key"
+                      data-testid="ws-manage-kb-tokens-btn"
+                      onClick={() => setKbTokenModalOpen(true)}
+                    >
+                      管理我的专属知识令牌
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      icon="refresh"
+                      onClick={() => void loadAvailableKbSpaces(true, false)}
+                    >
+                      刷新空间
+                    </Button>
+                  </div>
+                </div>
+              </Field>
 
               <div
                 style={{
@@ -1847,6 +1900,11 @@ export function WorkshopEditorPage({
         }
       >
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {category === 'preset' && selectedPersonalKbTokens.length > 0 ? (
+            <InlineNotice tone="brand" title="个人专属知识令牌将自动托管共享">
+              {`该数字员工绑定了 ${selectedPersonalKbTokens.length} 个个人专属知识底座令牌下的空间。管理员批准上架后，平台将在服务端加密托管对应令牌并按可见范围开放检索，获权同事零配置即可直接使用。`}
+            </InlineNotice>
+          ) : null}
           <Field label="拟发布可见范围" required helpTip="管理员审批通过后，将按所选可见范围发布至平台工具箱。">
             <Combobox
               value={publishScope}
@@ -1866,6 +1924,17 @@ export function WorkshopEditorPage({
           </Field>
         </div>
       </Modal>
+
+      <PersonalKbTokensModal
+        open={kbTokenModalOpen}
+        platformBase={PBASE}
+        title="管理我的专属知识底座令牌"
+        noticeTitle="零配置团队共享机制"
+        noticeBody="在此绑定的个人/部门专属知识底座 Token 采用服务端加密存储，添加后可立即在左侧「绑定知识库空间」中勾选；当该数字员工申请上架并获管理员批准后，平台会自动加密托管对应令牌供授权成员零配置直接使用。"
+        testId="ws-kb-tokens-modal"
+        onClose={() => setKbTokenModalOpen(false)}
+        onChanged={() => loadAvailableKbSpaces(true)}
+      />
     </div>
   );
 }

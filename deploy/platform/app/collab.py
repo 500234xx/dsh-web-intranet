@@ -58,6 +58,7 @@ from app.open_gateway import get_shared_async_client, resolve_hub_proxy_base
 logger = logging.getLogger("dsh.platform.collab")
 
 OFFICE_COLLAB_EXTS = frozenset({".docx", ".xlsx"})
+_ACTIVE_WEB_EXTS = frozenset({".html", ".htm", ".xhtml", ".svg", ".xml"})
 VALID_VISIBILITY_SCOPES = frozenset({"library", "app_isolated"})
 VALID_ACL_ROLES = frozenset({"editor", "viewer"})
 MAX_UPLOAD_BYTES = int(os.environ.get("DSH_COLLAB_MAX_BYTES", str(50 * 1024 * 1024)) or (50 * 1024 * 1024))
@@ -2270,6 +2271,7 @@ def register_collab_routes(
             return _err(403, "您不在该协同文档的授权名单内，无权访问")
 
         read_only_param = (request.query_params.get("readOnly") or "").strip().lower() in ("1", "true", "yes")
+        embedded_param = (request.query_params.get("embedded") or "").strip().lower() in ("1", "true", "yes")
         eff_role = "viewer" if (doc["locked"] or read_only_param or role != "editor") else "editor"
         real_name = (await asyncio.to_thread(display_name_fn, user)) or user
 
@@ -2289,6 +2291,7 @@ def register_collab_routes(
                 "X-DSH-Collab-Role": eff_role,
                 "X-DSH-Collab-Locked": "1" if doc["locked"] else "0",
                 "X-DSH-Public-Base": public_base,
+                "X-DSH-Embedded": "1" if embedded_param else "0",
             },
             timeout_sec=10.0,
         )
@@ -2304,21 +2307,55 @@ def register_collab_routes(
         clean_p = str(asset_path or "").strip().lstrip("/")
         if not clean_p or ".." in clean_p or not _SAFE_ASSET_RE.match(clean_p):
             return _err(400, "非法静态资源路径")
-        resp = await _collab_engine_request(
-            engine,
-            service_token,
-            "GET",
-            f"/internal/assets/{clean_p}",
-            timeout_sec=10.0,
-        )
-        if resp is None:
+        base = get_univer_collab_url(engine)
+        token = get_collab_internal_token(service_token)
+        req_hdrs: dict[str, str] = {"X-DSH-Internal-Token": token}
+        inm = (request.headers.get("if-none-match") or "").strip()
+        if inm:
+            req_hdrs["If-None-Match"] = inm
+        client_ae = (request.headers.get("accept-encoding") or "").lower()
+        req_hdrs["Accept-Encoding"] = "gzip" if "gzip" in client_ae else "identity"
+
+        cli = get_shared_async_client()
+        try:
+            async with cli.stream(
+                "GET",
+                f"{base}/internal/assets/{clean_p}",
+                headers=req_hdrs,
+                timeout=15.0,
+            ) as up_resp:
+                status_code = up_resp.status_code
+                etag = (up_resp.headers.get("etag") or "").strip()
+                up_enc = (up_resp.headers.get("content-encoding") or "").strip().lower()
+                ctype = (
+                    up_resp.headers.get("content-type")
+                    or mimetypes.guess_type(clean_p)[0]
+                    or "application/octet-stream"
+                )
+                chunks: list[bytes] = []
+                if status_code != 304:
+                    async for chunk in up_resp.aiter_raw():
+                        chunks.append(chunk)
+                raw_body = b"".join(chunks)
+        except httpx.HTTPError as exc:
+            logger.debug("univer-collab asset %s fetch failed: %s", clean_p, exc)
             return _err(502, "协同画布静态资源服务不可达")
-        ctype = resp.headers.get("content-type") or mimetypes.guess_type(clean_p)[0] or "application/octet-stream"
+
+        resp_hdrs: dict[str, str] = {
+            "Cache-Control": "public, max-age=86400" if status_code in (200, 304) else "no-store",
+            "Vary": "Accept-Encoding",
+        }
+        if etag and status_code in (200, 304):
+            resp_hdrs["ETag"] = etag
+        if status_code == 304:
+            return Response(status_code=304, headers=resp_hdrs)
+        if up_enc == "gzip" and "gzip" in client_ae:
+            resp_hdrs["Content-Encoding"] = "gzip"
         return Response(
-            content=resp.content,
-            status_code=resp.status_code,
+            content=raw_body,
+            status_code=status_code,
             media_type=ctype,
-            headers={"Cache-Control": "public, max-age=300"},
+            headers=resp_hdrs,
         )
 
     async def ws_collab_proxy(websocket: WebSocket, collab_id: str):
@@ -2767,13 +2804,25 @@ def register_collab_routes(
             raw = await asyncio.to_thread(share_store.read_file_bytes, rec)
         except FileNotFoundError:
             return _err(404, "共享文件实体已丢失")
-        ctype = mimetypes.guess_type(rec["title"])[0] or "application/octet-stream"
-        inline = (request.query_params.get("inline") or "").strip().lower() in ("1", "true", "yes")
+        ext = os.path.splitext(str(rec.get("title") or "").lower())[1]
+        is_active_web = ext in _ACTIVE_WEB_EXTS
+        ctype = (
+            "application/octet-stream"
+            if is_active_web
+            else (mimetypes.guess_type(rec["title"])[0] or "application/octet-stream")
+        )
+        inline = (not is_active_web) and (
+            (request.query_params.get("inline") or "").strip().lower() in ("1", "true", "yes")
+        )
         disp = "inline" if inline else _content_disposition_attachment(rec["title"])
         return Response(
             content=raw,
             media_type=ctype,
-            headers={"Content-Disposition": disp, "Cache-Control": "no-store"},
+            headers={
+                "Content-Disposition": disp,
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+            },
         )
 
     async def delete_share_file(request: Request, share_id: str, file_id: str):

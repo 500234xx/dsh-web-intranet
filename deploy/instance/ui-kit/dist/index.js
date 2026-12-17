@@ -2750,6 +2750,7 @@ var UNIVER_EXTS = /* @__PURE__ */ new Set([".docx", ".xlsx", ".csv", ".tsv", ".u
 var PAGE_PREVIEW_EXTS = /* @__PURE__ */ new Set([".ofd", ".pdf", ".pptx", ".doc", ".xls", ".ppt"]);
 var LEGACY_OFFICE_EXTS = /* @__PURE__ */ new Set([".doc", ".xls", ".ppt"]);
 var IMAGE_EXTS = /* @__PURE__ */ new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"]);
+var HTML_EXTS = /* @__PURE__ */ new Set([".html", ".htm"]);
 var TEXT_EXTS = /* @__PURE__ */ new Set([
   ".md",
   ".markdown",
@@ -2879,6 +2880,8 @@ function DocumentSurface({
   const [legacyErr, setLegacyErr] = useState3("");
   const [textContent, setTextContent] = useState3(null);
   const [textErr, setTextErr] = useState3("");
+  const [htmlViewMode, setHtmlViewMode] = useState3("preview");
+  const [htmlTruncated, setHtmlTruncated] = useState3(false);
   const [blobImgUrl, setBlobImgUrl] = useState3("");
   useEffect3(() => {
     if (!isUniverBytes || !bufferHostRef.current) return void 0;
@@ -3123,10 +3126,14 @@ function DocumentSurface({
     };
   }, [bytes, ext]);
   useEffect3(() => {
-    if (!TEXT_EXTS.has(ext) || !bytes && !cleanPath) return void 0;
+    const isHtml = HTML_EXTS.has(ext);
+    if (!TEXT_EXTS.has(ext) && !isHtml || !bytes && !cleanPath) return void 0;
     let cancelled = false;
     setTextContent(null);
     setTextErr("");
+    setHtmlTruncated(false);
+    if (isHtml) setHtmlViewMode("preview");
+    const maxBytes = isHtml ? 2 * 1024 * 1024 : 512 * 1024;
     const run = async () => {
       try {
         let buf;
@@ -3138,13 +3145,18 @@ function DocumentSurface({
             instanceApiUrl(`api/dsh-web-library/download?path=${encodeURIComponent(cleanPath)}`),
             { credentials: "same-origin" }
           );
-          if (!resp.ok) throw new Error("读取文本文件内容失败");
+          if (!resp.ok) throw new Error(isHtml ? "读取 HTML 网页文件失败" : "读取文本文件内容失败");
           buf = await resp.arrayBuffer();
         }
-        const slice = buf.byteLength > 512 * 1024 ? buf.slice(0, 512 * 1024) : buf;
+        const slice = buf.byteLength > maxBytes ? buf.slice(0, maxBytes) : buf;
         const decoded = new TextDecoder("utf-8", { fatal: false }).decode(slice);
-        const suffix = buf.byteLength > 512 * 1024 ? "\n\n…（文件较大，仅展示前 512 KB 内容）" : "";
-        if (!cancelled) setTextContent(decoded + suffix);
+        const suffix = buf.byteLength > maxBytes && !isHtml ? `
+
+…（文件较大，仅展示前 ${Math.round(maxBytes / 1024)} KB 内容）` : "";
+        if (!cancelled) {
+          setHtmlTruncated(isHtml && buf.byteLength > maxBytes);
+          setTextContent(decoded + suffix);
+        }
       } catch (err) {
         if (!cancelled) setTextErr(err && err.message || "读取文本失败");
       }
@@ -3155,7 +3167,7 @@ function DocumentSurface({
     };
   }, [bytes, cleanPath, ext]);
   if (cleanCollabId) {
-    const collabSrc = `${cleanCollabBase}/collab/view/${encodeURIComponent(cleanCollabId)}?readOnly=${effectiveReadOnly ? "1" : "0"}`;
+    const collabSrc = `${cleanCollabBase}/collab/view/${encodeURIComponent(cleanCollabId)}?readOnly=${effectiveReadOnly ? "1" : "0"}&embedded=1`;
     const isReadOnlyCollab = effectiveReadOnly || collabMeta.locked;
     const collabTone = collabErr ? "danger" : isReadOnlyCollab ? "idle" : "active";
     const onlineCount = collabMeta.users.length;
@@ -3507,6 +3519,64 @@ function DocumentSurface({
     );
     return /* @__PURE__ */ jsx2("div", { className: `q-doc-surface ${className}`.trim(), "data-testid": testId, children: /* @__PURE__ */ jsx2("div", { className: "q-doc-stage q-doc-stage--image", children: /* @__PURE__ */ jsx2("img", { className: "q-doc-image", src: imgSrc, alt: displayTitle }) }) });
   }
+  if (HTML_EXTS.has(ext)) {
+    return /* @__PURE__ */ jsxs2("div", { className: `q-doc-surface ${className}`.trim(), "data-testid": testId, children: [
+      /* @__PURE__ */ jsxs2("div", { className: "q-doc-bar", "data-testid": "q-doc-status-bar", children: [
+        /* @__PURE__ */ jsx2(
+          StatusDot,
+          {
+            tone: "active",
+            label: htmlViewMode === "preview" ? "沙箱网页预览 · 隔离运行脚本" : "HTML 源码只读视图"
+          }
+        ),
+        /* @__PURE__ */ jsxs2("div", { className: "q-doc-bar__actions", children: [
+          /* @__PURE__ */ jsx2(
+            Button,
+            {
+              size: "sm",
+              variant: htmlViewMode === "preview" ? "primary" : "ghost",
+              onClick: () => setHtmlViewMode("preview"),
+              "data-testid": "q-doc-html-preview-btn",
+              children: "网页预览"
+            }
+          ),
+          /* @__PURE__ */ jsx2(
+            Button,
+            {
+              size: "sm",
+              variant: htmlViewMode === "source" ? "primary" : "ghost",
+              onClick: () => setHtmlViewMode("source"),
+              "data-testid": "q-doc-html-source-btn",
+              children: "查看源码"
+            }
+          )
+        ] })
+      ] }),
+      htmlTruncated ? /* @__PURE__ */ jsx2(
+        InlineNotice,
+        {
+          tone: "warning",
+          title: "网页体积超过 2 MB，已截断显示前 2 MB 内容，完整查看请点击下载后本地打开。"
+        }
+      ) : null,
+      /* @__PURE__ */ jsx2("div", { className: `q-doc-stage ${htmlViewMode === "source" ? "q-doc-stage--scroll" : ""}`.trim(), children: textErr ? /* @__PURE__ */ jsx2(EmptyState, { icon: "alert", title: "读取 HTML 文件失败", desc: textErr }) : textContent === null ? /* @__PURE__ */ jsxs2("div", { className: "q-doc-skel", children: [
+        "正在加载网页《",
+        displayTitle,
+        "》…"
+      ] }) : htmlViewMode === "source" ? /* @__PURE__ */ jsx2("pre", { className: "q-doc-text", "data-testid": "q-doc-html-source-pre", children: textContent }) : /* @__PURE__ */ jsx2(
+        "iframe",
+        {
+          className: "q-doc-frame q-doc-frame--ready",
+          sandbox: "allow-scripts",
+          referrerPolicy: "no-referrer",
+          srcDoc: textContent,
+          title: displayTitle,
+          "data-testid": "q-doc-html-sandbox-iframe",
+          style: { background: "var(--q-bg)", colorScheme: "light" }
+        }
+      ) })
+    ] });
+  }
   if (TEXT_EXTS.has(ext)) {
     return /* @__PURE__ */ jsxs2("div", { className: `q-doc-surface ${className}`.trim(), "data-testid": testId, children: [
       /* @__PURE__ */ jsx2("div", { className: "q-doc-bar", "data-testid": "q-doc-status-bar", children: /* @__PURE__ */ jsx2(StatusDot, { tone: "idle", label: "纯文本只读预览" }) }),
@@ -3525,6 +3595,261 @@ function DocumentSurface({
       desc: "您可以点击右上角「下载原件」在本地专用工具中打开，或将其挂载至对话让智能体辅助解析。"
     }
   ) });
+}
+
+// deploy/instance/ui-kit/src/kbTokensModal.jsx
+import React4, { useCallback as useCallback3, useEffect as useEffect4, useState as useState4 } from "react";
+import { jsx as jsx3, jsxs as jsxs3 } from "react/jsx-runtime";
+function PersonalKbTokensModal({
+  open,
+  onClose,
+  onChanged,
+  platformBase = "/services/platform",
+  title = "管理个人专属知识底座 Token（支持绑定多个）",
+  noticeTitle = "个人令牌加密隔离与团队零配置共享说明",
+  noticeBody = "当部分部门或专项知识库未对全员开放时，可在此绑定您本人申请的知识服务底座 Bearer Token（支持同时绑定多个）。令牌采用服务端主密钥加密存储；绑定至数字员工并经管理员审批上架后，平台会自动加密托管对应令牌供获权同事零配置共享。",
+  testId = "personal-kb-tokens-modal"
+}) {
+  const toast = useToast();
+  const confirm = useConfirm();
+  const [tokens, setTokens] = useState4([]);
+  const [loading, setLoading] = useState4(false);
+  const [newName, setNewName] = useState4("");
+  const [newSecret, setNewSecret] = useState4("");
+  const [adding, setAdding] = useState4(false);
+  const [testingId, setTestingId] = useState4("");
+  const [testBanner, setTestBanner] = useState4(null);
+  const loadTokens = useCallback3(async () => {
+    setLoading(true);
+    try {
+      const res = await platformFetch(platformBase, "/api/library/kb/tokens");
+      setTokens(Array.isArray(res?.tokens) ? res.tokens : []);
+    } catch (err) {
+      toast?.(err?.message || "读取个人专属知识令牌失败", "danger");
+    } finally {
+      setLoading(false);
+    }
+  }, [platformBase, toast]);
+  useEffect4(() => {
+    if (!open) return;
+    setTestBanner(null);
+    void loadTokens();
+  }, [open, loadTokens]);
+  const notifyChanged = async () => {
+    await loadTokens();
+    if (typeof onChanged === "function") {
+      await onChanged();
+    }
+  };
+  const handleCreate = async (e) => {
+    if (e && e.preventDefault) e.preventDefault();
+    if (!newName.trim() || !newSecret.trim()) {
+      toast?.("请同时填写备注名称与知识底座 Bearer Token", "warn");
+      return;
+    }
+    setAdding(true);
+    try {
+      await platformFetch(platformBase, "/api/library/kb/tokens", {
+        method: "POST",
+        body: { name: newName.trim(), token: newSecret.trim(), enabled: true }
+      });
+      setNewName("");
+      setNewSecret("");
+      toast?.("个人专属知识令牌已加密保存");
+      await notifyChanged();
+    } catch (err) {
+      toast?.(err?.message || "绑定个人知识令牌失败", "danger");
+    } finally {
+      setAdding(false);
+    }
+  };
+  const handleToggle = async (tok) => {
+    try {
+      await platformFetch(platformBase, `/api/library/kb/tokens/${encodeURIComponent(tok.id)}`, {
+        method: "PUT",
+        body: { enabled: !tok.enabled }
+      });
+      await notifyChanged();
+    } catch (err) {
+      toast?.(err?.message || "切换令牌状态失败", "danger");
+    }
+  };
+  const handleTest = async (payload, labelId) => {
+    setTestingId(labelId);
+    setTestBanner(null);
+    try {
+      const res = await platformFetch(platformBase, "/api/library/kb/tokens/test", {
+        method: "POST",
+        body: payload
+      });
+      if (res?.ok) {
+        const names = (res.spaces || []).slice(0, 4).map((s) => s.name).filter(Boolean).join("、");
+        setTestBanner({
+          tone: "brand",
+          text: `连通成功（${res.latency_ms} ms）：该令牌有权访问 ${res.space_count || 0} 个知识空间${names ? `（${names}）` : ""}。`
+        });
+      } else {
+        setTestBanner({ tone: "danger", text: `连通失败：${res?.error || "请检查令牌是否有效"}` });
+      }
+    } catch (err) {
+      setTestBanner({ tone: "danger", text: `连通失败：${err?.message || "请求异常"}` });
+    } finally {
+      setTestingId("");
+    }
+  };
+  const handleDelete = async (tok) => {
+    const ok = confirm ? await confirm({
+      title: `移除个人令牌「${tok.name}」？`,
+      body: "移除后该专属令牌关联的部门/项目知识空间将不再出现在您的知识库列表中。",
+      confirmText: "确认移除",
+      cancelText: "取消",
+      tone: "danger"
+    }) : window.confirm(`确认移除个人令牌「${tok.name}」？`);
+    if (!ok) return;
+    try {
+      await platformFetch(platformBase, `/api/library/kb/tokens/${encodeURIComponent(tok.id)}`, {
+        method: "DELETE"
+      });
+      toast?.(`已移除令牌「${tok.name}」`);
+      await notifyChanged();
+    } catch (err) {
+      toast?.(err?.message || "移除令牌失败", "danger");
+    }
+  };
+  return /* @__PURE__ */ jsx3(
+    Modal,
+    {
+      open,
+      size: "m",
+      title,
+      onClose,
+      testId,
+      footer: /* @__PURE__ */ jsx3(Button, { variant: "secondary", onClick: onClose, children: "完成" }),
+      children: /* @__PURE__ */ jsxs3("div", { style: { display: "flex", flexDirection: "column", gap: 14 }, children: [
+        /* @__PURE__ */ jsx3(InlineNotice, { tone: "brand", title: noticeTitle, children: noticeBody }),
+        /* @__PURE__ */ jsxs3(
+          "form",
+          {
+            onSubmit: handleCreate,
+            style: {
+              display: "grid",
+              gridTemplateColumns: "170px 1fr auto",
+              gap: 8,
+              alignItems: "end",
+              padding: 12,
+              borderRadius: "var(--q-r-md)",
+              border: "1px solid var(--q-line)",
+              background: "var(--q-surface-2)"
+            },
+            children: [
+              /* @__PURE__ */ jsx3(Field, { label: "备注名称", required: true, style: { marginBottom: 0 }, children: /* @__PURE__ */ jsx3(
+                Input,
+                {
+                  size: "sm",
+                  value: newName,
+                  onChange: (e) => setNewName(e.target.value),
+                  placeholder: "如：运检部专库",
+                  "data-testid": "personal-kb-token-name"
+                }
+              ) }),
+              /* @__PURE__ */ jsx3(Field, { label: "Bearer Token", required: true, style: { marginBottom: 0 }, children: /* @__PURE__ */ jsx3(
+                Input,
+                {
+                  size: "sm",
+                  type: "password",
+                  value: newSecret,
+                  onChange: (e) => setNewSecret(e.target.value),
+                  placeholder: "粘贴知识底座分配的专属 Token",
+                  autoComplete: "new-password",
+                  "data-testid": "personal-kb-token-secret"
+                }
+              ) }),
+              /* @__PURE__ */ jsxs3("div", { style: { display: "flex", gap: 6 }, children: [
+                /* @__PURE__ */ jsx3(
+                  Button,
+                  {
+                    type: "button",
+                    size: "sm",
+                    variant: "secondary",
+                    busy: testingId === "__new__",
+                    disabled: !newSecret.trim(),
+                    onClick: () => void handleTest({ token: newSecret.trim() }, "__new__"),
+                    children: "测试"
+                  }
+                ),
+                /* @__PURE__ */ jsx3(
+                  Button,
+                  {
+                    type: "submit",
+                    size: "sm",
+                    variant: "primary",
+                    busy: adding,
+                    "data-testid": "personal-kb-token-add-btn",
+                    children: "添加绑定"
+                  }
+                )
+              ] })
+            ]
+          }
+        ),
+        testBanner ? /* @__PURE__ */ jsx3(InlineNotice, { tone: testBanner.tone === "danger" ? "danger" : "brand", children: testBanner.text }) : null,
+        /* @__PURE__ */ jsxs3("div", { style: { display: "flex", flexDirection: "column", gap: 8 }, children: [
+          /* @__PURE__ */ jsx3("div", { style: { fontSize: 12.5, fontWeight: 600, color: "var(--q-text-2)" }, children: `已绑定的个人专属令牌（${tokens.length}）` }),
+          loading ? /* @__PURE__ */ jsx3("div", { className: "q-subtle", style: { padding: 12 }, children: "正在读取个人知识令牌…" }) : tokens.length === 0 ? /* @__PURE__ */ jsx3(
+            "div",
+            {
+              className: "q-subtle",
+              style: {
+                padding: "18px 12px",
+                textAlign: "center",
+                border: "1px solid var(--q-line)",
+                borderRadius: "var(--q-r-md)"
+              },
+              children: "暂未绑定个人专属知识令牌"
+            }
+          ) : tokens.map((tok) => /* @__PURE__ */ jsxs3(
+            "div",
+            {
+              "data-testid": `personal-kb-token-row-${tok.id}`,
+              style: {
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 10,
+                padding: "10px 12px",
+                borderRadius: "var(--q-r-md)",
+                border: "1px solid var(--q-line)",
+                background: "var(--q-surface-1)"
+              },
+              children: [
+                /* @__PURE__ */ jsxs3("div", { style: { display: "flex", alignItems: "center", gap: 8, minWidth: 0 }, children: [
+                  /* @__PURE__ */ jsx3(Icon, { name: "key", size: 15, style: { color: "var(--q-brand)", flexShrink: 0 } }),
+                  /* @__PURE__ */ jsx3("span", { style: { fontWeight: 600, fontSize: 13.5 }, children: tok.name }),
+                  /* @__PURE__ */ jsx3(Tag, { children: tok.token_preview || "******" }),
+                  /* @__PURE__ */ jsx3(Tag, { tone: tok.enabled ? "brand" : void 0, children: tok.enabled ? "已启用" : "已停用" })
+                ] }),
+                /* @__PURE__ */ jsxs3("div", { style: { display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }, children: [
+                  /* @__PURE__ */ jsx3(
+                    Button,
+                    {
+                      size: "sm",
+                      variant: "ghost",
+                      busy: testingId === tok.id,
+                      onClick: () => void handleTest({ token_id: tok.id }, tok.id),
+                      children: "测试"
+                    }
+                  ),
+                  /* @__PURE__ */ jsx3(Button, { size: "sm", variant: "secondary", onClick: () => void handleToggle(tok), children: tok.enabled ? "停用" : "启用" }),
+                  /* @__PURE__ */ jsx3(Button, { size: "sm", variant: "danger", onClick: () => void handleDelete(tok), children: "移除" })
+                ] })
+              ]
+            },
+            tok.id
+          ))
+        ] })
+      ] })
+    }
+  );
 }
 export {
   AttentionStrip,
@@ -3549,6 +3874,7 @@ export {
   MetricStrip,
   Modal,
   PersonPicker,
+  PersonalKbTokensModal,
   PolishDiffView,
   QinghengRoot,
   SIDEBAR_PINNED_APPS_KEY,

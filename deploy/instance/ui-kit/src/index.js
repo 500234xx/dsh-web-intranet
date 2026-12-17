@@ -91,3 +91,4 @@ export {
   renderOfficeBufferPages,
   resolveUniverViewerUrl,
 } from './document.jsx';
+export { PersonalKbTokensModal } from './kbTokensModal.jsx';

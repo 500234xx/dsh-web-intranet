@@ -39,7 +39,7 @@ __export(client_exports, {
   inject: () => inject
 });
 module.exports = __toCommonJS(client_exports);
-var import_react6 = __toESM(require("react"), 1);
+var import_react7 = __toESM(require("react"), 1);
 
 // deploy/instance/ui-kit/src/icons.js
 var import_react = __toESM(require("react"), 1);
@@ -774,13 +774,17 @@ function EmptyState({ icon = "inbox", title, desc, action, className = "" }) {
 var import_react4 = __toESM(require("react"), 1);
 var import_jsx_runtime2 = require("react/jsx-runtime");
 
+// deploy/instance/ui-kit/src/kbTokensModal.jsx
+var import_react5 = __toESM(require("react"), 1);
+var import_jsx_runtime3 = require("react/jsx-runtime");
+
 // deploy/instance/plugins/dsh-web-browser-sidebar/src/client.jsx
 var P = __toESM(require("@deepseek-ai/dsh-client-ui-primitives"), 1);
 var import_dsh_client_store = require("@deepseek-ai/dsh-client-store");
 
 // deploy/instance/plugins/dsh-web-browser-sidebar/src/LivePanel.jsx
-var import_react5 = __toESM(require("react"), 1);
-var import_jsx_runtime3 = require("react/jsx-runtime");
+var import_react6 = __toESM(require("react"), 1);
+var import_jsx_runtime4 = require("react/jsx-runtime");
 var PBASE = "/services/platform";
 var DEFAULT_VIEWPORT = { width: 1280, height: 800 };
 var STEP_TOOL_LABELS = {
@@ -868,24 +872,24 @@ function frameSrc(step) {
 }
 function InteractiveLoginView({ loginPause, onResumed }) {
   const toast = useToast();
-  const [frame, setFrame] = (0, import_react5.useState)({
+  const [frame, setFrame] = (0, import_react6.useState)({
     imageSrc: "",
     url: loginPause?.url || "",
     title: loginPause?.title || "",
     viewport: loginPause?.viewport || DEFAULT_VIEWPORT
   });
-  const [canvasFocused, setCanvasFocused] = (0, import_react5.useState)(false);
-  const [isDragging, setIsDragging] = (0, import_react5.useState)(false);
-  const [resuming, setResuming] = (0, import_react5.useState)(false);
-  const imgRef = (0, import_react5.useRef)(null);
-  const inputBridgeRef = (0, import_react5.useRef)(null);
-  const frameInflightRef = (0, import_react5.useRef)(false);
-  const composingRef = (0, import_react5.useRef)(false);
-  const pointerDownRef = (0, import_react5.useRef)({ active: false, pointerId: null });
-  const lastMoveAtRef = (0, import_react5.useRef)(0);
-  const lastWheelAtRef = (0, import_react5.useRef)(0);
+  const [canvasFocused, setCanvasFocused] = (0, import_react6.useState)(false);
+  const [isDragging, setIsDragging] = (0, import_react6.useState)(false);
+  const [resuming, setResuming] = (0, import_react6.useState)(false);
+  const imgRef = (0, import_react6.useRef)(null);
+  const inputBridgeRef = (0, import_react6.useRef)(null);
+  const frameInflightRef = (0, import_react6.useRef)(false);
+  const composingRef = (0, import_react6.useRef)(false);
+  const pointerDownRef = (0, import_react6.useRef)({ active: false, pointerId: null });
+  const lastMoveAtRef = (0, import_react6.useRef)(0);
+  const lastWheelAtRef = (0, import_react6.useRef)(0);
   const pauseReason = loginPause?.reason || "login";
-  const pullInteractFrame = (0, import_react5.useCallback)(async () => {
+  const pullInteractFrame = (0, import_react6.useCallback)(async () => {
     if (frameInflightRef.current) return;
     if (typeof document !== "undefined" && document.hidden) return;
     frameInflightRef.current = true;
@@ -910,7 +914,7 @@ function InteractiveLoginView({ loginPause, onResumed }) {
       frameInflightRef.current = false;
     }
   }, []);
-  (0, import_react5.useEffect)(() => {
+  (0, import_react6.useEffect)(() => {
     void pullInteractFrame();
     const intervalMs = isDragging ? 130 : 240;
     const timer = setInterval(() => {
@@ -920,7 +924,7 @@ function InteractiveLoginView({ loginPause, onResumed }) {
       clearInterval(timer);
     };
   }, [pullInteractFrame, isDragging]);
-  const postInteractEvent = (0, import_react5.useCallback)(
+  const postInteractEvent = (0, import_react6.useCallback)(
     async (payload, refreshSoon = false) => {
       try {
         await fetch(instanceApiUrl("api/dsh-web-browser/interact/event"), {
@@ -939,7 +943,7 @@ function InteractiveLoginView({ loginPause, onResumed }) {
     },
     [pullInteractFrame]
   );
-  const mapPointerToViewport = (0, import_react5.useCallback)(
+  const mapPointerToViewport = (0, import_react6.useCallback)(
     (clientX, clientY) => {
       const imgEl = imgRef.current;
       const vp = frame.viewport || DEFAULT_VIEWPORT;
@@ -1174,8 +1178,8 @@ function InteractiveLoginView({ loginPause, onResumed }) {
   const displayUrl = frame.url || loginPause?.url || "";
   const bannerTitle = pauseReason === "challenge" ? "检测到安全人机验证，请直接在下方实时画面中点击或拖动滑块完成验证" : pauseReason === "manual" ? "实时手动操作已开启，可直接在下方画面点击、拖拽滑块、滚动或输入" : "检测到登录页，请直接在下方画面点击输入账号密码或扫码登录";
   const resumeBtnText = pauseReason === "challenge" ? "已完成验证，继续任务" : pauseReason === "manual" ? "完成并继续任务" : "我已登录，继续任务";
-  return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { style: { display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
+  return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { style: { display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
       "div",
       {
         "data-testid": "browser-login-pause-banner",
@@ -1188,8 +1192,8 @@ function InteractiveLoginView({ loginPause, onResumed }) {
           gap: 10
         },
         children: [
-          /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { style: { display: "flex", alignItems: "flex-start", gap: 8 }, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { style: { display: "flex", alignItems: "flex-start", gap: 8 }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
               Icon,
               {
                 name: "alert",
@@ -1197,9 +1201,9 @@ function InteractiveLoginView({ loginPause, onResumed }) {
                 style: { color: "var(--q-warning)", marginTop: 2, flexShrink: 0 }
               }
             ),
-            /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { style: { minWidth: 0, flex: 1, display: "flex", flexDirection: "column", gap: 4 }, children: [
-              /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { style: { fontWeight: 600, color: "var(--q-text-1)", lineHeight: "20px" }, children: bannerTitle }),
-              displayUrl ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+            /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { style: { minWidth: 0, flex: 1, display: "flex", flexDirection: "column", gap: 4 }, children: [
+              /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { style: { fontWeight: 600, color: "var(--q-text-1)", lineHeight: "20px" }, children: bannerTitle }),
+              displayUrl ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
                 "div",
                 {
                   className: "q-subtle",
@@ -1215,8 +1219,8 @@ function InteractiveLoginView({ loginPause, onResumed }) {
               ) : null
             ] })
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
               "span",
               {
                 className: "q-subtle",
@@ -1224,13 +1228,13 @@ function InteractiveLoginView({ loginPause, onResumed }) {
                 children: canvasFocused ? "画布已激活，支持点击/拖拽、输入法与粘贴" : "直接在下方画面点击、拖动滑块或点输入框打字"
               }
             ),
-            /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
+            /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
               "div",
               {
                 style: { display: "inline-flex", alignItems: "center", gap: 6, flexShrink: 0 },
                 onMouseDown: (e) => e.preventDefault(),
                 children: [
-                  pauseReason === "manual" ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+                  pauseReason === "manual" ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
                     Button,
                     {
                       variant: "secondary",
@@ -1241,7 +1245,7 @@ function InteractiveLoginView({ loginPause, onResumed }) {
                       children: "退出手动"
                     }
                   ) : null,
-                  /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+                  /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
                     Button,
                     {
                       variant: "primary",
@@ -1260,7 +1264,7 @@ function InteractiveLoginView({ loginPause, onResumed }) {
         ]
       }
     ),
-    /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
+    /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
       "div",
       {
         style: {
@@ -1276,7 +1280,7 @@ function InteractiveLoginView({ loginPause, onResumed }) {
           gap: 8
         },
         children: [
-          /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
+          /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
             "div",
             {
               "data-testid": "browser-interact-canvas",
@@ -1300,7 +1304,7 @@ function InteractiveLoginView({ loginPause, onResumed }) {
                 touchAction: "none"
               },
               children: [
-                /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+                /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
                   "input",
                   {
                     ref: inputBridgeRef,
@@ -1331,7 +1335,7 @@ function InteractiveLoginView({ loginPause, onResumed }) {
                     }
                   }
                 ),
-                frame.imageSrc ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+                frame.imageSrc ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
                   "img",
                   {
                     ref: imgRef,
@@ -1345,7 +1349,7 @@ function InteractiveLoginView({ loginPause, onResumed }) {
                       userSelect: "none"
                     }
                   }
-                ) : /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+                ) : /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
                   "div",
                   {
                     className: "q-muted",
@@ -1362,7 +1366,7 @@ function InteractiveLoginView({ loginPause, onResumed }) {
               ]
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "q-subtle", style: { textAlign: "center", padding: "2px 8px" }, children: "登录操作仅在您的浏览器与个人隔离容器间实时传输，平台绝不保存或记录任何账号密码。" })
+          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: "q-subtle", style: { textAlign: "center", padding: "2px 8px" }, children: "登录操作仅在您的浏览器与个人隔离容器间实时传输，平台绝不保存或记录任何账号密码。" })
         ]
       }
     )
@@ -1371,8 +1375,8 @@ function InteractiveLoginView({ loginPause, onResumed }) {
 function LivePanel({ sessionId, useStore, actions }) {
   const toast = useToast();
   const selectedStep = useStore((s) => s.selectedStep);
-  const [takingOver, setTakingOver] = (0, import_react5.useState)(false);
-  const [live, setLive] = (0, import_react5.useState)({
+  const [takingOver, setTakingOver] = (0, import_react6.useState)(false);
+  const [live, setLive] = (0, import_react6.useState)({
     status: "idle",
     chromiumRunning: false,
     steps: [],
@@ -1385,11 +1389,11 @@ function LivePanel({ sessionId, useStore, actions }) {
     },
     loading: true
   });
-  const [zoomStep, setZoomStep] = (0, import_react5.useState)(null);
+  const [zoomStep, setZoomStep] = (0, import_react6.useState)(null);
   const inspectActive = Boolean(
     typeof globalThis !== "undefined" && globalThis.__dshInspectContext && globalThis.__dshInspectContext.active
   );
-  const applyStatusData = (0, import_react5.useCallback)((data) => {
+  const applyStatusData = (0, import_react6.useCallback)((data) => {
     const lp = data && data.login_pause || {};
     setLive({
       status: String(data && data.status || "idle"),
@@ -1405,7 +1409,7 @@ function LivePanel({ sessionId, useStore, actions }) {
       loading: false
     });
   }, []);
-  const fetchStatus = (0, import_react5.useCallback)(async () => {
+  const fetchStatus = (0, import_react6.useCallback)(async () => {
     if (typeof document !== "undefined" && document.hidden) return;
     try {
       const q = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : "";
@@ -1422,7 +1426,7 @@ function LivePanel({ sessionId, useStore, actions }) {
     }
     setLive((prev) => ({ ...prev, loading: false }));
   }, [sessionId, applyStatusData]);
-  (0, import_react5.useEffect)(() => {
+  (0, import_react6.useEffect)(() => {
     if (sessionId) {
       fetch(instanceApiUrl("api/dsh-web-browser/active-session"), {
         method: "POST",
@@ -1434,7 +1438,7 @@ function LivePanel({ sessionId, useStore, actions }) {
     }
     void fetchStatus();
   }, [sessionId, fetchStatus]);
-  (0, import_react5.useEffect)(() => {
+  (0, import_react6.useEffect)(() => {
     const intervalMs = live.chromiumRunning || live.loginPause.active ? 1500 : 6e3;
     const timer = setInterval(() => {
       if (typeof document === "undefined" || !document.hidden) {
@@ -1456,7 +1460,7 @@ function LivePanel({ sessionId, useStore, actions }) {
       }
     };
   }, [live.chromiumRunning, live.loginPause.active, fetchStatus]);
-  const handleResumed = (0, import_react5.useCallback)(
+  const handleResumed = (0, import_react6.useCallback)(
     (resumePayload) => {
       actions.selectStep(null);
       if (resumePayload && Array.isArray(resumePayload.steps)) {
@@ -1473,7 +1477,7 @@ function LivePanel({ sessionId, useStore, actions }) {
   );
   const steps = live.steps;
   const isWaitingLogin = Boolean(live.loginPause && live.loginPause.active);
-  const handleStartManualTakeover = (0, import_react5.useCallback)(
+  const handleStartManualTakeover = (0, import_react6.useCallback)(
     async (targetUrlHint = "") => {
       if (inspectActive || takingOver) return;
       setTakingOver(true);
@@ -1498,7 +1502,7 @@ function LivePanel({ sessionId, useStore, actions }) {
     },
     [inspectActive, takingOver, toast, applyStatusData]
   );
-  const switchedHostByStep = (0, import_react5.useMemo)(() => {
+  const switchedHostByStep = (0, import_react6.useMemo)(() => {
     const map = /* @__PURE__ */ new Map();
     let prevHost = "";
     for (const st of steps) {
@@ -1527,7 +1531,7 @@ function LivePanel({ sessionId, useStore, actions }) {
     }
   };
   const orderedSteps = steps.slice().reverse();
-  return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(QinghengRoot, { style: { height: "100%" }, children: /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
+  return /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(QinghengRoot, { style: { height: "100%" }, children: /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
     "div",
     {
       "data-testid": "controlled-browser-live-panel",
@@ -1542,7 +1546,7 @@ function LivePanel({ sessionId, useStore, actions }) {
         fontSize: 13
       },
       children: [
-        /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
           "div",
           {
             style: {
@@ -1555,15 +1559,15 @@ function LivePanel({ sessionId, useStore, actions }) {
               borderBottom: "1px solid var(--q-line)"
             },
             children: [
-              /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+              /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
                 StatusDot,
                 {
                   tone: isWaitingLogin ? "warn" : live.chromiumRunning ? "ok" : "idle",
                   label: isWaitingLogin ? live.loginPause.reason === "challenge" ? "等待人工验证 · 实时交互已开启" : live.loginPause.reason === "manual" ? "实时手动操作中" : "等待人工登录 · 实时交互已开启" : live.chromiumRunning ? steps.length > 0 ? "网页操作就绪 · 实时同步" : "网页操作环境已就绪" : "网页操作待命中"
                 }
               ),
-              /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { style: { display: "inline-flex", alignItems: "center", gap: 6 }, children: [
-                !isWaitingLogin && !inspectActive && (live.chromiumRunning || steps.length > 0) ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+              /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { style: { display: "inline-flex", alignItems: "center", gap: 6 }, children: [
+                !isWaitingLogin && !inspectActive && (live.chromiumRunning || steps.length > 0) ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
                   Button,
                   {
                     size: "sm",
@@ -1574,13 +1578,13 @@ function LivePanel({ sessionId, useStore, actions }) {
                     children: "手动操作网页"
                   }
                 ) : null,
-                /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Button, { size: "sm", variant: "secondary", icon: "refresh", onClick: fetchStatus, children: "刷新" })
+                /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Button, { size: "sm", variant: "secondary", icon: "refresh", onClick: fetchStatus, children: "刷新" })
               ] })
             ]
           }
         ),
-        isWaitingLogin ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(InteractiveLoginView, { loginPause: live.loginPause, onResumed: handleResumed }) : current ? /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(import_jsx_runtime3.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
+        isWaitingLogin ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(InteractiveLoginView, { loginPause: live.loginPause, onResumed: handleResumed }) : current ? /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(import_jsx_runtime4.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
             "div",
             {
               style: {
@@ -1592,14 +1596,14 @@ function LivePanel({ sessionId, useStore, actions }) {
                 gap: 6
               },
               children: [
-                /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }, children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Tag, { children: `步骤 #${current.step}` }),
-                  current.waiting_login ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Tag, { icon: "lock", children: "等待人工登录" }) : null,
-                  current.blocked ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Tag, { icon: "alert", children: "访问范围已拦截" }) : null,
-                  currentSwitchedHost ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Tag, { icon: "globe", children: `已切换至 ${currentSwitchedHost}` }) : null,
-                  /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { style: { fontWeight: 600, color: "var(--q-text-1)" }, children: currentLabel })
+                /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }, children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Tag, { children: `步骤 #${current.step}` }),
+                  current.waiting_login ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Tag, { icon: "lock", children: "等待人工登录" }) : null,
+                  current.blocked ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Tag, { icon: "alert", children: "访问范围已拦截" }) : null,
+                  currentSwitchedHost ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Tag, { icon: "globe", children: `已切换至 ${currentSwitchedHost}` }) : null,
+                  /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { style: { fontWeight: 600, color: "var(--q-text-1)" }, children: currentLabel })
                 ] }),
-                current.target_url ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+                current.target_url ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
                   "div",
                   {
                     className: "q-subtle",
@@ -1616,7 +1620,7 @@ function LivePanel({ sessionId, useStore, actions }) {
               ]
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
             "div",
             {
               style: {
@@ -1630,7 +1634,7 @@ function LivePanel({ sessionId, useStore, actions }) {
                 maxHeight: "50%",
                 overflow: "hidden"
               },
-              children: curImg ? /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
+              children: curImg ? /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
                 "div",
                 {
                   style: {
@@ -1640,7 +1644,7 @@ function LivePanel({ sessionId, useStore, actions }) {
                     maxHeight: "100%"
                   },
                   children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+                    /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
                       "img",
                       {
                         src: curImg,
@@ -1663,7 +1667,7 @@ function LivePanel({ sessionId, useStore, actions }) {
                         }
                       }
                     ),
-                    /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
+                    /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
                       "div",
                       {
                         style: {
@@ -1675,7 +1679,7 @@ function LivePanel({ sessionId, useStore, actions }) {
                           gap: 6
                         },
                         children: [
-                          !inspectActive && (live.chromiumRunning || current && current.target_url) ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+                          !inspectActive && (live.chromiumRunning || current && current.target_url) ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
                             Button,
                             {
                               size: "sm",
@@ -1689,7 +1693,7 @@ function LivePanel({ sessionId, useStore, actions }) {
                               children: "点击进入实时操作"
                             }
                           ) : null,
-                          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+                          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
                             Button,
                             {
                               size: "sm",
@@ -1707,12 +1711,12 @@ function LivePanel({ sessionId, useStore, actions }) {
                     )
                   ]
                 }
-              ) : /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "q-muted", style: { textAlign: "center", padding: 16 }, children: current.blocked ? currentLabel : "当前步骤暂无截图" })
+              ) : /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: "q-muted", style: { textAlign: "center", padding: 16 }, children: current.blocked ? currentLabel : "当前步骤暂无截图" })
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { style: { flex: 1, minHeight: 0, overflowY: "auto", overscrollBehavior: "contain", padding: "10px 12px 16px" }, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "q-subtle", style: { fontWeight: 500, padding: "2px 4px 8px" }, children: `操作时间线 · 共 ${steps.length} 步` }),
-            /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { style: { flex: 1, minHeight: 0, overflowY: "auto", overscrollBehavior: "contain", padding: "10px 12px 16px" }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: "q-subtle", style: { fontWeight: 500, padding: "2px 4px 8px" }, children: `操作时间线 · 共 ${steps.length} 步` }),
+            /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
               "div",
               {
                 role: "listbox",
@@ -1722,7 +1726,7 @@ function LivePanel({ sessionId, useStore, actions }) {
                   const isSel = current && current.step === st.step;
                   const stepLabel = localizeStepLabel(st);
                   const switchedHost = switchedHostByStep.get(st.step) || "";
-                  return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
+                  return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
                     "button",
                     {
                       type: "button",
@@ -1746,9 +1750,9 @@ function LivePanel({ sessionId, useStore, actions }) {
                         color: st.blocked ? "var(--q-danger)" : "var(--q-text-1)"
                       },
                       children: [
-                        /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { style: { minWidth: 0, flex: 1, display: "flex", flexDirection: "column", gap: 2 }, children: [
-                          /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }, children: [
-                            /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+                        /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { style: { minWidth: 0, flex: 1, display: "flex", flexDirection: "column", gap: 2 }, children: [
+                          /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }, children: [
+                            /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
                               "span",
                               {
                                 style: {
@@ -1761,9 +1765,9 @@ function LivePanel({ sessionId, useStore, actions }) {
                                 children: `#${st.step} ${stepLabel}`
                               }
                             ),
-                            switchedHost ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Tag, { icon: "globe", children: `已切换至 ${switchedHost}` }) : null
+                            switchedHost ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Tag, { icon: "globe", children: `已切换至 ${switchedHost}` }) : null
                           ] }),
-                          st.target_url ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+                          st.target_url ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
                             "div",
                             {
                               className: "q-subtle",
@@ -1776,7 +1780,7 @@ function LivePanel({ sessionId, useStore, actions }) {
                             }
                           ) : null
                         ] }),
-                        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "q-subtle", style: { flexShrink: 0, fontVariantNumeric: "tabular-nums" }, children: st.created_at ? fmtTime(st.created_at) : "" })
+                        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "q-subtle", style: { flexShrink: 0, fontVariantNumeric: "tabular-nums" }, children: st.created_at ? fmtTime(st.created_at) : "" })
                       ]
                     },
                     st.step
@@ -1785,7 +1789,7 @@ function LivePanel({ sessionId, useStore, actions }) {
               }
             )
           ] })
-        ] }) : /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { style: { flex: 1, display: "flex", alignItems: "center", justifyContent: "center", padding: 24 }, children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+        ] }) : /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { style: { flex: 1, display: "flex", alignItems: "center", justifyContent: "center", padding: 24 }, children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
           EmptyState,
           {
             icon: "globe",
@@ -1793,7 +1797,7 @@ function LivePanel({ sessionId, useStore, actions }) {
             desc: "在左侧对话框输入如“打开百度帮我搜索……”后，此处将实时展示每一步网页画面与操作标记；遇到需要登录的系统时可在此直接手动登录。"
           }
         ) }),
-        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
           Modal,
           {
             open: Boolean(zoomStep),
@@ -1801,7 +1805,7 @@ function LivePanel({ sessionId, useStore, actions }) {
             title: zoomStep ? `步骤 #${zoomStep.step} · ${localizeStepLabel(zoomStep)}` : "画面检视",
             dismissible: true,
             onClose: () => setZoomStep(null),
-            children: zoomStep && frameSrc(zoomStep) ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { style: { display: "flex", justifyContent: "center" }, children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+            children: zoomStep && frameSrc(zoomStep) ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { style: { display: "flex", justifyContent: "center" }, children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
               "img",
               {
                 src: frameSrc(zoomStep),
@@ -1823,7 +1827,7 @@ function LivePanel({ sessionId, useStore, actions }) {
 }
 
 // deploy/instance/plugins/dsh-web-browser-sidebar/src/client.jsx
-var import_jsx_runtime4 = require("react/jsx-runtime");
+var import_jsx_runtime5 = require("react/jsx-runtime");
 var NS = "dsh-web-browser-sidebar";
 var BROWSER_ID = "dsh-web-browser-sidebar";
 var store = (0, import_dsh_client_store.defineStore)({
@@ -1835,7 +1839,7 @@ var store = (0, import_dsh_client_store.defineStore)({
   }
 });
 function LiveTitle() {
-  return /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
+  return /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
     "span",
     {
       style: {
