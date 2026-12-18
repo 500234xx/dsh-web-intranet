@@ -106,8 +106,11 @@ def _load_hub_isc_cas():
 
 _isc_cas = _load_hub_isc_cas()
 CasDirectError = _isc_cas.CasDirectError
+CasMfaRequiredError = _isc_cas.CasMfaRequiredError
 CasValidationError = _isc_cas.CasValidationError
 authenticate_cas_direct = _isc_cas.authenticate_cas_direct
+cas_direct_send_sms = _isc_cas.cas_direct_send_sms
+cas_direct_verify_sms_and_login = _isc_cas.cas_direct_verify_sms_and_login
 build_cas_login_url = _isc_cas.build_cas_login_url
 build_cas_logout_url = _isc_cas.build_cas_logout_url
 build_cas_validate_url = _isc_cas.build_cas_validate_url
@@ -1391,10 +1394,194 @@ def _extract_client_ip(handler) -> str:
     return str(getattr(req, "remote_ip", "") or "").strip()
 
 
-class CasDirectLoginHandler(_JHubBaseHandler):
-    """青衡风格 ISC 直连登录页（仅路线 B 过渡期启用；密码零落盘、风控码透传即停）。"""
+class _CasMfaPendingStore:
+    """短期内存 MFA 断点表（仅存无密码 CAS 预检状态，5 分钟过期，含 55 秒服务端发短信冷却与线程锁）。"""
 
-    async def _render_form(self, *, username: str = "", error: str = "", next_url: str = ""):
+    def __init__(self, ttl_seconds: int = 300, max_entries: int = 200, sms_cooldown_seconds: int = 55):
+        import threading as _threading
+
+        self.ttl_seconds = max(30, int(ttl_seconds))
+        self.max_entries = max(16, int(max_entries))
+        self.sms_cooldown_seconds = max(1, int(sms_cooldown_seconds))
+        self._items: dict[str, dict] = {}
+        self._lock = _threading.Lock()
+
+    def _prune_unlocked(self, now: float) -> None:
+        cutoff = now - self.ttl_seconds
+        expired = [k for k, v in self._items.items() if v.get("created_at", 0.0) < cutoff]
+        for k in expired:
+            self._items.pop(k, None)
+        while len(self._items) > self.max_entries:
+            oldest = min(self._items.items(), key=lambda kv: kv[1].get("created_at", 0.0))[0]
+            self._items.pop(oldest, None)
+
+    def create(self, *, username: str, tel: str, login_ip: str, pending_state: dict) -> str:
+        import secrets as _secrets
+
+        now = time.monotonic()
+        with self._lock:
+            self._prune_unlocked(now)
+            token = _secrets.token_urlsafe(24)
+            self._items[token] = {
+                "username": username,
+                "tel": tel,
+                "login_ip": login_ip,
+                "pending_state": pending_state,
+                "created_at": now,
+                "last_sms_sent_at": 0.0,
+                "sms_inflight": False,
+            }
+            return token
+
+    def get(self, token: str) -> dict | None:
+        tok = str(token or "").strip()
+        if not tok:
+            return None
+        with self._lock:
+            self._prune_unlocked(time.monotonic())
+            return self._items.get(tok)
+
+    def try_begin_sms_send(self, token: str) -> tuple[dict | None, int, bool]:
+        """原子校验发短信冷却与并发重入；返回 `(state_snapshot, wait_seconds, inflight)`。"""
+        tok = str(token or "").strip()
+        if not tok:
+            return None, 0, False
+        now = time.monotonic()
+        with self._lock:
+            self._prune_unlocked(now)
+            entry = self._items.get(tok)
+            if not entry:
+                return None, 0, False
+            if entry.get("sms_inflight"):
+                return entry, 1, True
+            elapsed = now - float(entry.get("last_sms_sent_at") or 0.0)
+            if entry.get("last_sms_sent_at", 0.0) > 0 and elapsed < self.sms_cooldown_seconds:
+                wait = max(1, int(self.sms_cooldown_seconds - elapsed + 0.999))
+                return entry, wait, False
+            entry["sms_inflight"] = True
+            snap = dict(entry["pending_state"])
+            snap["cookies"] = list(entry["pending_state"].get("cookies") or [])
+            return {"username": entry["username"], "pending_state": snap}, 0, False
+
+    def finish_sms_send(self, token: str, *, cookies: list[dict] | None = None, mark_sent: bool = False) -> None:
+        tok = str(token or "").strip()
+        if not tok:
+            return
+        with self._lock:
+            entry = self._items.get(tok)
+            if not entry:
+                return
+            entry["sms_inflight"] = False
+            if mark_sent:
+                entry["last_sms_sent_at"] = time.monotonic()
+            if cookies is not None:
+                entry["pending_state"]["cookies"] = list(cookies)
+
+    def snapshot_state(self, token: str) -> dict | None:
+        tok = str(token or "").strip()
+        if not tok:
+            return None
+        with self._lock:
+            self._prune_unlocked(time.monotonic())
+            entry = self._items.get(tok)
+            if not entry:
+                return None
+            snap = dict(entry["pending_state"])
+            snap["cookies"] = list(entry["pending_state"].get("cookies") or [])
+            return {
+                "username": entry["username"],
+                "tel": entry["tel"],
+                "login_ip": entry["login_ip"],
+                "pending_state": snap,
+            }
+
+    def pop(self, token: str) -> dict | None:
+        tok = str(token or "").strip()
+        if not tok:
+            return None
+        with self._lock:
+            self._prune_unlocked(time.monotonic())
+            return self._items.pop(tok, None)
+
+
+class CasDirectMfaSendHandler(_JHubBaseHandler):
+    """POST /hub/isc_mfa_send：路线 B 触发 L-100514 后由用户主动点击下发短信验证码（服务端强制冷却与防滥用）。"""
+
+    async def post(self):
+        self.set_header("Content-Type", "application/json; charset=utf-8")
+        mfa_token = str(self.get_body_argument("mfa_token", "") or "").strip()
+        store = getattr(self.authenticator, "_mfa_store", None)
+        limiter = getattr(self.authenticator, "_rate_limiter", None)
+        client_ip = _extract_client_ip(self)
+        if store is None:
+            self.set_status(400)
+            self.finish(_json.dumps({"ok": False, "error": "短信验证服务未启用"}, ensure_ascii=False))
+            return
+        entry, wait_sec, inflight = store.try_begin_sms_send(mfa_token)
+        if not entry:
+            self.set_status(400)
+            self.finish(_json.dumps({"ok": False, "error": "短信验证会话已过期，请返回重新输入账号密码"}, ensure_ascii=False))
+            return
+        if inflight or wait_sec > 0:
+            self.set_status(429)
+            self.finish(
+                _json.dumps(
+                    {
+                        "ok": False,
+                        "rate_limited": True,
+                        "error": f"请勿重复触发短信下发，请在 {wait_sec} 秒后再试",
+                    },
+                    ensure_ascii=False,
+                )
+            )
+            return
+        if limiter is not None and limiter.is_blocked(entry["username"], client_ip):
+            store.finish_sms_send(mfa_token, mark_sent=False)
+            self.set_status(429)
+            self.finish(
+                _json.dumps(
+                    {
+                        "ok": False,
+                        "rate_limited": True,
+                        "error": "该账号短时间内失败次数过多，已触发防锁号保护（5 分钟后再试）",
+                    },
+                    ensure_ascii=False,
+                )
+            )
+            return
+        pending_snap = entry["pending_state"]
+        try:
+            res = await asyncio.to_thread(cas_direct_send_sms, pending_snap)
+            store.finish_sms_send(
+                mfa_token,
+                cookies=pending_snap.get("cookies"),
+                mark_sent=bool(res.get("ok") or res.get("rate_limited")),
+            )
+            self.set_status(200 if res.get("ok") else (429 if res.get("rate_limited") else 400))
+            self.finish(_json.dumps(res, ensure_ascii=False))
+        except CasDirectError as exc:
+            store.finish_sms_send(mfa_token, mark_sent=False)
+            self.set_status(400)
+            self.finish(_json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
+        except Exception:
+            store.finish_sms_send(mfa_token, mark_sent=False)
+            self.set_status(502)
+            self.finish(_json.dumps({"ok": False, "error": "连接统一身份认证中心下发短信失败，请稍后重试"}, ensure_ascii=False))
+
+
+class CasDirectLoginHandler(_JHubBaseHandler):
+    """青衡风格 ISC 直连登录页（仅路线 B 过渡期启用；密码零落盘、支持 L-100514 原地短信二次认证）。"""
+
+    async def _render_form(
+        self,
+        *,
+        username: str = "",
+        error: str = "",
+        next_url: str = "",
+        mfa_token: str = "",
+        mfa_tel: str = "",
+        mfa_login_ip: str = "",
+    ):
         html = await self.render_template(
             "cas_login.html",
             username=username,
@@ -1402,6 +1589,10 @@ class CasDirectLoginHandler(_JHubBaseHandler):
             next_url=_safe_next_url(next_url),
             product_name=_product_brand_name(),
             login_notice=os.environ.get("DSH_LOGIN_NOTICE", ""),
+            mfa_mode=bool(mfa_token),
+            mfa_token=mfa_token,
+            mfa_tel=mfa_tel,
+            mfa_login_ip=mfa_login_ip,
         )
         self.finish(html)
 
@@ -1417,10 +1608,34 @@ class CasDirectLoginHandler(_JHubBaseHandler):
     async def post(self):
         username = str(self.get_body_argument("username", "") or "").strip()
         password = str(self.get_body_argument("password", "") or "")
+        mfa_token = str(self.get_body_argument("mfa_token", "") or "").strip()
+        sms_code = str(self.get_body_argument("sms_code", "") or "").strip()
         raw_next = _safe_next_url(
             self.get_body_argument("next", "") or self.get_argument("next", "")
         )
-        if not username or not password:
+        if mfa_token:
+            store = getattr(self.authenticator, "_mfa_store", None)
+            entry = store.get(mfa_token) if store is not None else None
+            if not entry:
+                self.set_status(400)
+                await self._render_form(
+                    username=username,
+                    error="短信验证会话已过期，请重新输入账号与口令",
+                    next_url=raw_next,
+                )
+                return
+            if not sms_code or not password:
+                self.set_status(400)
+                await self._render_form(
+                    username=entry["username"],
+                    error="请输入手机收到的短信验证码并确认登录口令",
+                    next_url=raw_next,
+                    mfa_token=mfa_token,
+                    mfa_tel=entry.get("tel", ""),
+                    mfa_login_ip=entry.get("login_ip", ""),
+                )
+                return
+        elif not username or not password:
             self.set_status(400)
             await self._render_form(
                 username=username,
@@ -1430,16 +1645,49 @@ class CasDirectLoginHandler(_JHubBaseHandler):
             return
 
         try:
-            user = await self.login_user({"username": username, "password": password})
+            user = await self.login_user(
+                {
+                    "username": username,
+                    "password": password,
+                    "mfa_token": mfa_token,
+                    "sms_code": sms_code,
+                }
+            )
+        except CasMfaRequiredError as mfa_exc:
+            store = getattr(self.authenticator, "_mfa_store", None)
+            tok = (
+                store.create(
+                    username=username,
+                    tel=mfa_exc.tel,
+                    login_ip=mfa_exc.login_ip,
+                    pending_state=mfa_exc.pending_state,
+                )
+                if store is not None
+                else ""
+            )
+            self.set_status(200)
+            await self._render_form(
+                username=username,
+                next_url=raw_next,
+                mfa_token=tok,
+                mfa_tel=mfa_exc.tel,
+                mfa_login_ip=mfa_exc.login_ip,
+            )
+            return
         except web.HTTPError as exc:
             if exc.status_code == 403:
                 await _render_403_access_denied(self, exc.log_message or "")
                 return
             self.set_status(exc.status_code if exc.status_code in (400, 401, 429) else 401)
+            store = getattr(self.authenticator, "_mfa_store", None)
+            still_entry = store.get(mfa_token) if (mfa_token and store is not None) else None
             await self._render_form(
-                username=username,
+                username=(still_entry["username"] if still_entry else username),
                 error=exc.log_message or "ISC 登录未通过，请核对后重试",
                 next_url=raw_next,
+                mfa_token=(mfa_token if still_entry else ""),
+                mfa_tel=(still_entry.get("tel", "") if still_entry else ""),
+                mfa_login_ip=(still_entry.get("login_ip", "") if still_entry else ""),
             )
             return
         finally:
@@ -1460,7 +1708,7 @@ class CasDirectLoginHandler(_JHubBaseHandler):
 
 
 class IscCasDirectAuthenticator(_JHubAuthenticator):
-    """路线 B：CAS 账号密码表单直连认证器（无白名单过渡专用；口令仅瞬时内存按前端规则加密提交，零落盘零重试）。"""
+    """路线 B：CAS 账号密码表单直连认证器（无白名单过渡专用；口令仅瞬时内存按前端规则加密提交，支持 L-100514 原地短信二次认证）。"""
 
     cas_base_url = _T_Unicode("", config=True)
     verify_service = _T_Unicode("", config=True)
@@ -1478,9 +1726,13 @@ class IscCasDirectAuthenticator(_JHubAuthenticator):
             max_failures=int(getattr(self, "rate_limit_max_failures", 5) or 5),
             window_seconds=int(getattr(self, "rate_limit_window_seconds", 300) or 300),
         )
+        self._mfa_store = _CasMfaPendingStore(ttl_seconds=300, max_entries=200)
 
     def get_handlers(self, app):
-        return [(r"/login", CasDirectLoginHandler)]
+        return [
+            (r"/login", CasDirectLoginHandler),
+            (r"/isc_mfa_send", CasDirectMfaSendHandler),
+        ]
 
     async def _run_cas_direct(self, username: str, password: str) -> tuple[str, dict]:
         return await asyncio.to_thread(
@@ -1489,6 +1741,14 @@ class IscCasDirectAuthenticator(_JHubAuthenticator):
             self.verify_service,
             username,
             password,
+        )
+
+    async def _run_cas_direct_mfa(self, pending_state: dict, password: str, sms_code: str) -> tuple[str, dict]:
+        return await asyncio.to_thread(
+            cas_direct_verify_sms_and_login,
+            pending_state,
+            password,
+            sms_code,
         )
 
     async def _platform_jit_upsert(self, profile: dict) -> bool:
@@ -1501,24 +1761,53 @@ class IscCasDirectAuthenticator(_JHubAuthenticator):
         payload = data or {}
         username = str(payload.get("username") or "").strip()
         password = str(payload.get("password") or "")
+        mfa_token = str(payload.get("mfa_token") or "").strip()
+        sms_code = str(payload.get("sms_code") or "").strip()
         client_ip = _extract_client_ip(handler)
 
-        if not username or not password:
-            raise web.HTTPError(400, "请输入 ISC 域账号与登录口令")
+        if mfa_token:
+            entry = self._mfa_store.snapshot_state(mfa_token)
+            if not entry:
+                raise web.HTTPError(400, "短信二次认证会话已失效，请重新登录")
+            username = str(entry.get("username") or username).strip()
+            if not password or not sms_code:
+                raise web.HTTPError(400, "请输入短信验证码并确认登录口令")
+            if self._rate_limiter.is_blocked(username, client_ip):
+                raise web.HTTPError(
+                    429,
+                    "该账号短时间内登录失败次数过多，已触发防锁号保护（5 分钟后再试）",
+                )
+            try:
+                resolved_user, clean_profile = await self._run_cas_direct_mfa(
+                    entry["pending_state"], password, sms_code
+                )
+            except CasDirectError as exc:
+                self._rate_limiter.record_failure(username, client_ip)
+                if exc.code != "MFA_VERIFY_FAILED":
+                    self._mfa_store.pop(mfa_token)
+                raise web.HTTPError(401, str(exc)) from exc
+            finally:
+                password = ""
+            self._mfa_store.pop(mfa_token)
+        else:
+            if not username or not password:
+                raise web.HTTPError(400, "请输入 ISC 域账号与登录口令")
 
-        if self._rate_limiter.is_blocked(username, client_ip):
-            raise web.HTTPError(
-                429,
-                "该账号短时间内登录失败次数过多，已触发防锁号保护（5 分钟后再试）",
-            )
+            if self._rate_limiter.is_blocked(username, client_ip):
+                raise web.HTTPError(
+                    429,
+                    "该账号短时间内登录失败次数过多，已触发防锁号保护（5 分钟后再试）",
+                )
 
-        try:
-            resolved_user, clean_profile = await self._run_cas_direct(username, password)
-        except CasDirectError as exc:
-            self._rate_limiter.record_failure(username, client_ip)
-            raise web.HTTPError(401, str(exc)) from exc
-        finally:
-            password = ""
+            try:
+                resolved_user, clean_profile = await self._run_cas_direct(username, password)
+            except CasMfaRequiredError:
+                raise
+            except CasDirectError as exc:
+                self._rate_limiter.record_failure(username, client_ip)
+                raise web.HTTPError(401, str(exc)) from exc
+            finally:
+                password = ""
 
         self._rate_limiter.reset_user(username)
         self._rate_limiter.reset_user(resolved_user)

@@ -34,7 +34,6 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 import httpx
 from sqlalchemy import text
-from starlette.background import BackgroundTask
 
 from app.catalog import CatalogStore, record_usage_daily
 from app.foundation import (
@@ -4116,7 +4115,7 @@ def register_open_gateway_routes(
         _AUDIT_BG_TASKS.add(task)
         task.add_done_callback(_AUDIT_BG_TASKS.discard)
 
-    def _json_with_audit(
+    async def _json_with_audit(
         content: Any,
         caller: dict,
         service_id: str,
@@ -4127,8 +4126,8 @@ def register_open_gateway_routes(
         target_user: str = "",
         headers: dict[str, str] | None = None,
     ) -> JSONResponse:
-        """返回 JSONResponse 并将同步审计挂至 Starlette BackgroundTask（响应发出后线程池执行，零阻塞事件循环）。"""
-        bg = BackgroundTask(
+        """在工作线程完成审计落库后再返回 JSONResponse（零阻塞事件循环，且在 Starlette 0.41/1.x 全版本严格 Fail-Loud）。"""
+        await asyncio.to_thread(
             _record_open_audit,
             caller,
             service_id,
@@ -4136,7 +4135,7 @@ def register_open_gateway_routes(
             ok,
             target_user=target_user,
         )
-        return JSONResponse(content, status_code=status_code, headers=headers, background=bg)
+        return JSONResponse(content, status_code=status_code, headers=headers)
 
     async def open_catalog(request: Request):
         caller, err = await asyncio.to_thread(_authenticate_caller, request, None)
@@ -5049,7 +5048,7 @@ def register_open_gateway_routes(
                 hits = await asyncio.to_thread(library.search_personal, target_u, q_kw, limit=30)
                 if safe_path:
                     hits = [h for h in hits if _matches_lib_prefix(h.get("rel_path"))]
-                return _json_with_audit(
+                return await _json_with_audit(
                     {"ok": True, "username": target_u, "instance_running": False, "items": hits},
                     caller,
                     "library",
@@ -5061,7 +5060,7 @@ def register_open_gateway_routes(
             docs = await asyncio.to_thread(library.search_personal, target_u, "", limit=100)
             if safe_path:
                 docs = [d for d in docs if _matches_lib_prefix(d.get("rel_path"))]
-            return _json_with_audit(
+            return await _json_with_audit(
                 {"ok": True, "username": target_u, "path": safe_path, "instance_running": False, "items": docs},
                 caller,
                 "library",
@@ -5340,7 +5339,7 @@ def register_open_gateway_routes(
                 _, u_err = _resolve_target_user_with_subjects(caller, job_row["username"])
                 if u_err is not None:
                     return u_err
-                return _json_with_audit(
+                return await _json_with_audit(
                     job_row, caller, "agent", "job_status", target_user=job_row["username"]
                 )
 
@@ -5357,7 +5356,7 @@ def register_open_gateway_routes(
                 sessions = await asyncio.to_thread(
                     audit.list_sessions, actor=target_u, preset_id=pid, limit=lim, q=q
                 )
-                return _json_with_audit(
+                return await _json_with_audit(
                     {"ok": True, "username": target_u, "sessions": sessions},
                     caller,
                     "agent",
@@ -5374,7 +5373,7 @@ def register_open_gateway_routes(
                     sid_val = rest_parts[0]
                     payload = await asyncio.to_thread(_build_session_messages_payload, target_u, sid_val)
                     if not payload.get("found", False):
-                        return _json_with_audit(
+                        return await _json_with_audit(
                             {"error": "会话不存在或无权访问", "code": "session_not_found"},
                             caller,
                             "agent",
@@ -5384,7 +5383,7 @@ def register_open_gateway_routes(
                             target_user=target_u,
                         )
                     payload.pop("found", None)
-                    return _json_with_audit(
+                    return await _json_with_audit(
                         payload,
                         caller,
                         "agent",
@@ -5412,7 +5411,7 @@ def register_open_gateway_routes(
             code, res_obj = await _evaluate_decision_pool(
                 registry, defn, state=body.get("state"), questions=qs
             )
-            return _json_with_audit(res_obj, caller, "decision", "evaluate", status_code=code, ok=code < 400)
+            return await _json_with_audit(res_obj, caller, "decision", "evaluate", status_code=code, ok=code < 400)
 
         if sid == "kb":
             from app.kb_bridge import list_merged_kb_spaces_for_user, search_merged_kb_for_user
@@ -5435,7 +5434,7 @@ def register_open_gateway_routes(
                     refresh=refresh,
                     override_token=ov_tok,
                 )
-                return _json_with_audit(
+                return await _json_with_audit(
                     {"ok": True, "spaces": spaces},
                     caller,
                     "kb",
@@ -5470,7 +5469,7 @@ def register_open_gateway_routes(
                     top_k=top_k,
                     override_token=ov_tok,
                 )
-                return _json_with_audit(
+                return await _json_with_audit(
                     {"ok": True, "query": q_str, "hits": hits},
                     caller,
                     "kb",
@@ -5527,7 +5526,7 @@ def register_open_gateway_routes(
                     for x in all_rows
                     if x["visibility_mode"] == "public"
                 ]
-            return _json_with_audit(
+            return await _json_with_audit(
                 {"ok": True, "category": cat_filter, "items": filtered},
                 caller,
                 "directory",
@@ -5543,7 +5542,7 @@ def register_open_gateway_routes(
                 return JSONResponse({"error": "Method Not Allowed"}, status_code=405)
             if sub == "directory":
                 data = await asyncio.to_thread(_idp_directory_payload, bool(caller.get("privileged_idp")))
-                return _json_with_audit(data, caller, "idp", "directory")
+                return await _json_with_audit(data, caller, "idp", "directory")
             if sub == "user_groups":
                 def _load_groups():
                     rs = RoleStore(engine)
@@ -5551,7 +5550,7 @@ def register_open_gateway_routes(
                     return rs.all_groups()
 
                 groups = await asyncio.to_thread(_load_groups)
-                return _json_with_audit({"groups": groups}, caller, "idp", "user_groups")
+                return await _json_with_audit({"groups": groups}, caller, "idp", "user_groups")
             return JSONResponse({"error": f"未知的 idp 接口路径：{sub}"}, status_code=404)
 
         if sid == "llm":
@@ -5559,7 +5558,7 @@ def register_open_gateway_routes(
                 snap = await asyncio.to_thread(model_tiers_snapshot_fn)
                 is_adm_llm = await asyncio.to_thread(_is_llm_admin_caller, caller)
                 payload_out = _public_llm_models_payload(snap, is_admin=is_adm_llm)
-                return _json_with_audit(payload_out, caller, "llm", sub)
+                return await _json_with_audit(payload_out, caller, "llm", sub)
             if request.method == "POST" and sub in ("chat/completions", "v1/chat/completions"):
                 raw_body = await request.body()
                 try:

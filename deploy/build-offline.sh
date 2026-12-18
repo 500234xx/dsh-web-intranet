@@ -4,11 +4,11 @@
 #
 # 用法：
 #   ROLE=split bash deploy/build-offline.sh                     # 生产推荐：一次构建镜像，同时产出 control / doc / worker 三套分角色包
-#   ROLE=control bash deploy/build-offline.sh                   # 仅打节点 1 主控与网关包（9 镜像，不含本地 doc-service）
+#   ROLE=control bash deploy/build-offline.sh                   # 仅打节点 1 主控与网关包（10 镜像，不含本地 doc-service）
 #   ROLE=doc bash deploy/build-offline.sh                       # 仅打节点 2 公共文档引擎包（1 镜像：dsh-web-doc-service）
 #   ROLE=worker bash deploy/build-offline.sh                    # 仅打节点 3~5 员工隔离容器计算包（1 镜像：dsh-web-instance）
 #   ROLE=core bash deploy/build-offline.sh                      # 仅打节点 1 控制面轻量热更包（4 镜像：hub + platform + univer-collab + egress-proxy）
-#   bash deploy/build-offline.sh                                # 默认 ROLE=all：打 10 镜像合一全量包（兼容单机演练与归档）
+#   bash deploy/build-offline.sh                                # 默认 ROLE=all：打 11 镜像合一全量包（兼容单机演练与归档）
 #   SKIP_BUILD=1 ROLE=split bash deploy/build-offline.sh        # 本地镜像已就绪时跳过构建，直接按角色分包导出
 #   EXTRA_BUNDLES_DIR=/path/to/bundles ROLE=split bash deploy/build-offline.sh
 #   IDP=isc ISC_MODE=cas_direct ACCESS_MODE=open ROLE=split bash deploy/build-offline.sh

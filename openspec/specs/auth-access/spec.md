@@ -7,7 +7,11 @@
 ## Requirements
 
 ### Requirement: ISC Tri-Mode Authentication and Credential Zero-Retention
-The platform SHALL support `oauth2`, `cas_direct`, and `cas_sso` ISC authentication modes without coupling access control to an organization tree, SHALL anchor `username` to `iscAdCode`, and SHALL strip all password-bearing fields at entry without storing user business passwords in database tables, auth state, or logs.
+The platform SHALL support `oauth2`, `cas_direct`, and `cas_sso` ISC modes without org-tree coupling, anchor `username` to `iscAdCode`, support pure-API `L-100514` SMS MFA (`sendSms` + `validateSmsCode`) under `cas_direct` using ephemeral zero-password breakpoints, and strip all password-bearing fields at entry without storing user passwords in DB, auth state, or logs.
+
+#### Scenario: CAS direct login triggers L-100514 SMS secondary verification
+- **WHEN** `DSH_ISC_MODE=cas_direct` receives `preLoginValidate/check` code `L-100514` with `sendSms=true`
+- **THEN** the Hub saves an ephemeral password-free MFA breakpoint in memory, renders an inline SMS verification step on `/hub/login` (with `/hub/isc_mfa_send`), validates the user's code via `validateSmsCode(typeMode="unchecked")`, and completes login using the same CAS session without storing any password
 
 #### Scenario: CAS profile payload contains password digest
 - **WHEN** the Hub receives an ISC authentication callback or profile payload containing `password` or `pwd` keys (case-insensitive)

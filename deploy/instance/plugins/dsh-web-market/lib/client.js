@@ -4638,15 +4638,15 @@ var plugins_manifest_default = {
     {
       id: "dsh-sgcc-sso-auth",
       npm_name: "dsh-sgcc-sso-auth",
-      version: "2.1.0",
+      version: "2.2.0",
       source: "community",
       license: "MIT",
       default_enabled: true,
       foundation: true,
       capability_domain: "intranet-sso-mail-auth",
-      local_tarball: "vendor-plugins/dsh-sgcc-sso-auth-2.1.0.tgz",
+      local_tarball: "vendor-plugins/dsh-sgcc-sso-auth-2.2.0.tgz",
       title: "国网内网邮箱（含安全登录）",
-      description: "一体化国网内网邮箱插件：内置安全密码弹窗完成国网 ISC 认证（SM2/SM3）与邮箱会话同步，支持短信二次认证（SMS MFA）/验证码场景一键跳转受控浏览器完成登录并自动同步会话，并随包提供纯 API 邮件收发、搜索、附件自动归档至资料库等技能，全程零密码进对话。",
+      description: "一体化国网内网邮箱插件：内置安全密码弹窗完成国网 ISC 认证（SM2/SM3）与邮箱会话同步，支持 L-100514 短信二次认证（SMS MFA）弹窗内纯 API 直发与校验（零浏览器零密码落盘）、复用 TGC 为其他内网业务系统签发 ST 票据，并在遇图形验证码等特殊场景保留受控浏览器一键同步兜底，随包提供纯 API 邮件收发、搜索、附件自动归档至资料库等技能，全程零密码进对话。",
       surfaces: {
         ui_slots: [
           "multi:conversation.input.left#dsh-sgcc-sso-auth-btn"
@@ -4654,6 +4654,8 @@ var plugins_manifest_default = {
         http_routes: [
           "/api/dsh-sgcc-sso/status",
           "/api/dsh-sgcc-sso/login",
+          "/api/dsh-sgcc-sso/mfa-send",
+          "/api/dsh-sgcc-sso/mfa-verify",
           "/api/dsh-sgcc-sso/refresh",
           "/api/dsh-sgcc-sso/import-browser-session",
           "/api/dsh-sgcc-sso/logout"
@@ -5461,6 +5463,11 @@ function syncSidebarDataPanelAttributes(ctx, revokedStaticIds, knownStaticTitles
           if (rowWrap.getAttribute("data-nav-rank") !== baseRank) {
             rowWrap.setAttribute("data-nav-rank", baseRank);
           }
+          rowWrap.removeAttribute("data-nav-pinned");
+          rowWrap.removeAttribute("data-nav-pinned-first");
+        } else if (pid === "dsh-web-sample") {
+          rowWrap.removeAttribute("data-nav-group");
+          rowWrap.removeAttribute("data-nav-rank");
           rowWrap.removeAttribute("data-nav-pinned");
           rowWrap.removeAttribute("data-nav-pinned-first");
         } else {

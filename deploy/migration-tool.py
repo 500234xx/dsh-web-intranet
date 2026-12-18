@@ -34,7 +34,7 @@ from typing import Any
 SCHEMA_VERSION = "2.2.0"
 PROJECT_NAME = os.environ.get("DSH_COMPOSE_PROJECT", "dsh-web")
 
-# 按外键/业务依赖拓扑排序的 32 张平台核心逻辑表
+# 按外键/业务依赖拓扑排序的 36 张平台核心逻辑表
 CORE_TABLES: tuple[str, ...] = (
     "isc_bizorgs",
     "isc_users",

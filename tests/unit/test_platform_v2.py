@@ -953,7 +953,7 @@ def test_plugins_manifest_seed_purge_and_market_index_filtering(tmp_path, monkey
         ("dsh-genui", "0.3.4"),
         ("@showin2333/dsh-plugin-share-image", "1.1.3"),
         ("meow-memory", "0.33.4"),
-        ("dsh-sgcc-sso-auth", "2.1.0"),
+        ("dsh-sgcc-sso-auth", "2.2.0"),
         ("dsh-ppt", "1.2.2"),
         ("dsh-kill-ai-slop", "0.8.2"),
         ("dsh-message-rewind", "1.4.1"),

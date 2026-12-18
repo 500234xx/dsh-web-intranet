@@ -6,6 +6,26 @@
 
 ---
 
+## [1.2.12] - 2026-12-18
+
+**会话轨迹一键脱敏导出（Markdown / JSON）、国网 ISC `L-100514` 纯 API 短信二次认证直通（邮箱插件 `2.2.0` + 平台 `cas_direct` 登录双闭环）、复用 TGC 票据签发器及全链路 CI/E2E 回归修复**
+
+### 新增与优化 (Added & Changed)
+- **会话诊断轨迹一键脱敏导出（员工自助排障 + 管理员只读巡检通用）**：
+  - 新增 `deploy/instance/trace-export.mjs`（随 `Dockerfile` 装入 `/opt/dsh-web/`），安全定位并解压 DSH 原生两级会话轨迹（`sessions/<workspace-encoded>/<sessionId>/session.v4.jsonl.zstd` / `.jsonl`），对密码、Cookie、`TGC`、`JSESSIONID`、`EMPHPSID`、`gZid`、`Bearer`/API Key、`modifyTicket` 及超大 Base64 二进制载荷执行确定性脱敏，支持导出结构化 Markdown 诊断报告（概览表、错误摘要、上下文压缩统计、按轮次时间线）与可机读脱敏 JSON（`dsh-trace-export/v1`）；
+  - `dsh-web-nav` 宿主侧新增纯只读路由 `GET /api/dsh-web-nav/session-trace/export?session_id=<id>&format=md|json`（在管理员只读巡检模式下天然放行且维持 100% 只读隔离），前端通过原生槽位 `conversation.session.header.utilities` 渲染 **`导出轨迹`** 按钮与青衡下拉菜单（`导出诊断报告 (.md)` / `导出原始事件 (.json)` + 脱敏说明）。
+- **国网重庆 ISC `L-100514` 纯 API 短信二次认证（SMS MFA）直通与统一 TGC 票据签发器**：
+  - 升级内置 `deploy/platform/app/builtin_scripts/sgcc_mail/sgcc_auth.py` 并重打原生插件 **`dsh-sgcc-sso-auth@2.2.0`**（同步清退 `2.1.0.tgz`）：
+    - 完整实装国网重庆 ISC 实测协议：`preLoginValidate/check` 命中 `code="L-100514"` 且 `sendSms=false` 时自动直行提交；`sendSms=true` 时保存无密码 0600 断点（`mfa_pending.json` + 同源 CAS `SESSION` Cookie，退出码 `6`），经 `POST /api/dsh-sgcc-sso/mfa-send`（`/isc_sso/preLoginValidate/sendSms`，精准处理 `100001` 与 `L-100001` 60 秒限频）和 `POST /api/dsh-sgcc-sso/mfa-verify`（`/isc_sso/preLoginValidate/validateSmsCode`，固定 `typeMode="unchecked"`，兼容 `100001/100002`）在「内网邮箱」弹窗内零浏览器一步完成短信校验并同步邮箱会话，同时保留受控浏览器 CDP 导入作为图形验证码兜底；
+    - 新增可复用统一 TGC 票据签发接口 `issue_service_ticket()` 与 CLI `--json-ticket --service <URL> [--follow]`，供后续其他内网业务系统按需复用已签发 TGC 换取 ST 票据；同步修复 `preLogin/check` URL 编码与毫秒时间戳解析；
+  - 平台入口 `deploy/hub/isc_cas.py`、`isc_auth.py` 与 `templates/cas_login.html` 同步支持 `cas_direct` 模式下 `L-100514` 短信二次认证页内直通（内存 TTL 无密码断点库 + `POST /hub/isc_mfa_send` + 60 秒倒计时），并向后兼容不提供 `preLoginValidate/check` 的 `mock-isc` 测试环境。
+
+### 修复与加固 (Fixed & Hardened)
+- **开放网关 Fail-Loud 审计兼容 Starlette 0.41 / 1.x**：将 `open_gateway.py` `_json_with_audit` 由 `BackgroundTask` 改为响应前 `await asyncio.to_thread(_record_open_audit, ...)`，既保持零阻塞事件循环，又根治生产与 CI（Starlette 0.41.3 + `BaseHTTPMiddleware`）吞掉审计落库异常的问题；
+- **运维滚动发版与 CI/E2E 门禁对齐**：`dshctl.sh rollout --prewarm` 触发预热前新增 Hub `/hub/api/info` 就绪探测与瞬断重试，消除 Hub 刚重启时的 `Hub HTTP -1` 假失败；`hotAppsManager.jsx` 保留 E2E 专用 `dsh-web-sample` 侧栏可见性；同步修正 `tools/verify.py` `CORE_TABLES` 数量断言（`34 → 36`）及 `test_offline_packaging.py` / `build-offline.ps1` `control` 角色镜像数（`9 → 10`）。
+
+---
+
 ## [1.2.11] - 2026-12-18
 
 **LLM 网关思考耗尽空内容自愈、四层中文上下文工程与极速 PTC 兼容桥、受控迷你浏览器与国网 SSO 短信二次认证同步、零耗时临时文件隔离及目录级联授权**

@@ -111,7 +111,7 @@ The platform SHALL provide a standalone `会议纪要` workbench launched from t
 - **THEN** audio seeks to the segment timestamp, speaker names update across segments, standard `.docx` minutes or `.xlsx` action items save independently to `/home/dsh/工作空间/会议纪要/`, and deleting a meeting moves it to 7-day `.trash/`
 
 ### Requirement: Pure General Office Skills, dsh-open CLI, and Onboarding UX
-The base platform SHALL ship 6 default-enabled general office skills plus 1 opt-in extension spec skill, unify `sgcc-intranet-mail` inside `dsh-sgcc-sso-auth@2.1.0` (with SMS MFA browser takeover and local CDP cookie sync), register `browser` in `BUILTIN_GENERAL_MCPS`, isolate scratch files to `/tmp/dsh-scratch/`, expose `dsh-open --json`, and provide a 30-second tour, banner, and feedback carrying `session_id`.
+The base platform SHALL ship 6 default-enabled general office skills plus 1 opt-in extension spec skill, unify `sgcc-intranet-mail` inside `dsh-sgcc-sso-auth@2.2.0` (with pure-API `L-100514` SMS MFA, reusable `TGC` service-ticket broker, and CDP browser fallback), register `browser` in `BUILTIN_GENERAL_MCPS`, isolate scratch files to `/tmp/dsh-scratch/`, expose `dsh-open --json`, and provide a tour, banner, and feedback.
 
 #### Scenario: Skill invokes platform capability via dsh-open
 - **WHEN** an agent skill executes `dsh-open image --input <file> --json` or `dsh-open decide --json`
@@ -131,6 +131,13 @@ The workbench SHALL keep PTC enabled in fast mode with `ptc-syntax-guard.mjs` (c
 #### Scenario: Agent in PTC mode loads skills and generates a large HTML report
 - **WHEN** a user runs an agent in `极速` (PTC) mode to load multiple skills and produce an HTML inspection report
 - **THEN** the system guardrail directs all `skill`/`read`/`bash`/`mcp_*` calls inside `run_code` via `await tools.*({...})` and instructs staging large HTML outputs via script or chunked writes rather than oversized JSON arguments, while any long error banner scrolls cleanly inside a bounded container without overlapping the bottom metrics bar
+
+### Requirement: Redacted Diagnostic Trace Export
+The workbench SHALL expose a session-header `导出轨迹` action (`GET /api/dsh-web-nav/session-trace/export?session_id=<id>&format=md|json`) that reads the native durable session log (`session.v4.jsonl.zstd`/`.jsonl`), redacts credentials, cookies, tokens, and large binary/base64 payloads deterministically, and downloads a Markdown diagnostic report or structured JSON bundle in both user and admin read-only inspect modes.
+
+#### Scenario: User or inspecting admin exports a session trace for troubleshooting
+- **WHEN** a user or an inspecting `platform-admin` clicks `导出轨迹` on an active conversation header and chooses Markdown or JSON
+- **THEN** the instance downloads a redacted trace containing turns, errors, tool calls, PTC code snippets, timings, and compaction events with zero cookies, passwords, API keys, or raw base64 image payloads
 
 ### Requirement: Collapsible Single-Line Dynamic Thinking Header and Quiet Chinese Process Flow
 The chat workbench SHALL collapse reasoning blocks by default into a single-line dynamic header (expanding on click and preserving manual expansion), SHALL hide routine system context-injection rows (`time-context`, system reminders, standalone `已注入上下文`) in `compact` mode while preserving `跨会话召回`, `工具已更新`, and full `轨迹`/`详细` visibility, and SHALL localize English source/error strings and constrain verbose narration via `dsh-language-guard` `extraRules`.

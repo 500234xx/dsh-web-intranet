@@ -78,7 +78,7 @@ def test_community_and_market_bundles_sanitization_and_closure(tmp_path):
     assert dockerfile_txt.index("market-bundles.py") < dockerfile_txt.index("community-bundles.py")
 
     assert (REPO_ROOT / "deploy/instance/vendor-plugins/dsh-univer-office-0.6.2.tgz").is_file()
-    assert (REPO_ROOT / "deploy/instance/vendor-plugins/dsh-sgcc-sso-auth-2.1.0.tgz").is_file()
+    assert (REPO_ROOT / "deploy/instance/vendor-plugins/dsh-sgcc-sso-auth-2.2.0.tgz").is_file()
 
     verdaccio_cfg = (REPO_ROOT / "deploy/verdaccio/config.yaml").read_text("utf-8")
     assert "max_body_size: 150mb" in verdaccio_cfg
@@ -117,7 +117,7 @@ def test_community_and_market_bundles_sanitization_and_closure(tmp_path):
         ("dsh-message-rewind", "1.4.1"),
         ("@showin2333/dsh-plugin-share-image", "1.1.3"),
         ("meow-memory", "0.33.4"),
-        ("dsh-sgcc-sso-auth", "2.1.0"),
+        ("dsh-sgcc-sso-auth", "2.2.0"),
         ("dsh-ask-selection", "0.2.1"),
         ("dsh-xmind-excel", "1.0.6"),
         ("dsh-ppt", "1.2.2"),

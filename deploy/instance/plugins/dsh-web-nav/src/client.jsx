@@ -17,6 +17,7 @@ import { MemorySection } from './MemorySection.jsx';
 import { OnboardingTour } from './OnboardingTour.jsx';
 import { SettingsRoot, createSettingsShellStore } from './SettingsPanel.jsx';
 import { ToolboxFlyout } from './ToolboxFlyout.jsx';
+import { TraceExportAction } from './TraceExportAction.jsx';
 import { WorkbenchTopBanners } from './WorkbenchTopBanners.jsx';
 import { enhanceThinkingHeaders, ensureHostCleanupStyles } from './hostCleanupCss.js';
 
@@ -871,6 +872,30 @@ export function apply(ctx) {
       document.body,
     );
   }
+
+  ctx.slots.inject('conversation.session.header.utilities', () =>
+    ctx.slots.register(
+      {
+        name: 'conversation.session.header.utilities',
+        id: 'dsh-web-nav.trace-export',
+        order: 10,
+        locale: NS_NAV,
+        inject: (slotArg) => {
+          const sid =
+            typeof slotArg === 'string'
+              ? slotArg.trim()
+              : slotArg && typeof slotArg === 'object'
+                ? String(slotArg.sessionId || slotArg.id || '').trim()
+                : '';
+          return {
+            sessionId: sid,
+            sessions: ctx.sessions,
+          };
+        },
+      },
+      TraceExportAction,
+    ),
+  );
 
   ctx.slots.inject('shell.overlay', () =>
     ctx.slots.register(

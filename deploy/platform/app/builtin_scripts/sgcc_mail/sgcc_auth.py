@@ -91,12 +91,26 @@ def _write_private_json(path: Path, obj: dict) -> None:
     _chmod_private(path, 0o600)
 
 
+def _mfa_pending_path() -> Path:
+    return resolve_state_dir() / "mfa_pending.json"
+
+
 class AuthError(RuntimeError):
     """认证失败、协议结构变更或被风控拦截。"""
 
 
 class RiskBlockedError(AuthError):
-    """命中 CAS 风控拦截（MFA/网段/验证码/锁号），严禁自动重试。"""
+    """命中 CAS 风控拦截（网段/实名/验证码/锁号），严禁自动重试。"""
+
+
+class MfaRequiredError(AuthError):
+    """命中非常用 IP 短信二次认证（L-100514, sendSms=true），断点已保存，等待人工收码验证。"""
+
+    def __init__(self, message: str, *, tel: str = "", login_ip: str = "", pending_file: str = ""):
+        super().__init__(message)
+        self.tel = tel
+        self.login_ip = login_ip
+        self.pending_file = pending_file
 
 
 class NeedCredentials(AuthError):
@@ -122,7 +136,10 @@ def _parse_tgc_exp(cookies: list[dict]) -> tuple[int | None, str]:
         seg = tgc_val.split(".")[1]
         pad = "=" * (-len(seg) % 4)
         payload = json.loads(base64.urlsafe_b64decode(seg + pad).decode("utf-8", "replace"))
-        exp = int(payload.get("exp") or 0)
+        raw_exp = payload.get("exp") or payload.get("expiresAt") or payload.get("endTime") or 0
+        exp = int(float(raw_exp)) if raw_exp else 0
+        if exp > 10_000_000_000:
+            exp = int(exp / 1000)
         if exp > 0:
             return exp, time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(exp))
     except Exception:
@@ -146,16 +163,19 @@ def read_credentials(
 ) -> tuple[str, str]:
     env_u = (os.environ.get("SSU_USER") or "").strip()
     env_p = os.environ.get("SSU_PASS") or ""
-    if cli_user and cli_pass:
-        return cli_user.strip(), cli_pass
-    if cli_user and env_p:
-        return cli_user.strip(), env_p
-    if env_u and env_p:
+    clean_cli_u = (cli_user or "").strip()
+    if clean_cli_u and cli_pass:
+        return clean_cli_u, cli_pass
+    if clean_cli_u and env_p and (not env_u or env_u == clean_cli_u):
+        return clean_cli_u, env_p
+    if not clean_cli_u and env_u and env_p:
         return env_u, env_p
     _, cred_file, _, _ = _paths()
     d = _read_json(cred_file)
     if d and d.get("user") and d.get("pass"):
-        return str(d["user"]).strip(), str(d["pass"])
+        saved_u = str(d["user"]).strip()
+        if not clean_cli_u or saved_u == clean_cli_u:
+            return saved_u, str(d["pass"])
     raise NeedCredentials(
         "当前尚未登录内网统一认证（ISC / 邮箱）。请点击输入框下方的「内网邮箱」按钮在安全弹窗中输入账号密码（密码不经过对话记录）。"
     )
@@ -177,7 +197,7 @@ def write_credentials(user: str, pwd: str) -> str:
 def clear_state(*, clear_credentials: bool = False) -> dict:
     st, cred_file, mail_file, sso_file = _paths()
     removed = []
-    targets = [mail_file, st / "session.json", sso_file]
+    targets = [mail_file, st / "session.json", sso_file, _mfa_pending_path()]
     if clear_credentials:
         targets.append(cred_file)
     for f in targets:
@@ -377,8 +397,110 @@ def _assert_cas_clear_code_from_html(st: int, hint_match) -> None:
     raise AuthError("账号或密码错误，或 CAS 未签发票据(HTTP %d) %s" % (st, hint))
 
 
+def _finish_cas_login(
+    op,
+    jar: http.cookiejar.CookieJar,
+    user: str,
+    pwd: str,
+    pp: dict,
+    *,
+    verbose: bool = True,
+) -> dict:
+    """免 MFA 或短信二次认证放行后，复用同一 CAS 会话执行 preLogin/check -> 表单 302 签 ST/TGC -> 落门户。"""
+    app_id = str(pp.get("app_id") or "")
+    execu = str(pp.get("execution") or "e1s1")
+    enckey = str(pp.get("key") or "")
+    red_uri = str(pp.get("redirect_uri") or PORTAL_SVC)
+    login_url = str(pp.get("login_url") or "")
+    enc_p = sm.encrypt_field(pwd, enckey)
+
+    ts = str(int(time.time() * 1000))
+    nonce = _uuid4_hex()
+    sign = sm.sm3_hex(ts + "," + nonce)
+    quoted_u = urllib.parse.quote(user)
+    user_ticket = None
+    try:
+        body2 = {
+            "appId": app_id,
+            "authMode": "ACCOUNT_PASSWORD",
+            "username": quoted_u,
+            "password": enc_p,
+            "captchaPattern": "popup",
+            "execution": execu,
+            "_eventId": "submit",
+            "messageCode": "",
+            "requestTime": ts,
+            "nonce": nonce,
+            "sign": sign,
+            "redirectUri": red_uri,
+        }
+        _st2, hdr2, rb2 = _fetch(
+            op,
+            "%s/preLogin/check?%s" % (SSO, _replay_qs()),
+            json.dumps(body2).encode("utf-8"),
+            referer=login_url,
+            ctype="application/json;charset=UTF-8",
+        )
+        pdata = (json.loads(_decode_body(rb2, hdr2)) or {}).get("data") or {}
+        if isinstance(pdata, dict):
+            user_ticket = pdata.get("userTicket")
+    except (OSError, ValueError, AuthError):
+        pass
+
+    form = {
+        "appId": app_id,
+        "authMode": "ACCOUNT_PASSWORD",
+        "username": quoted_u,
+        "password": enc_p,
+        "captchaPattern": "popup",
+        "execution": execu,
+        "_eventId": "submit",
+        "messageCode": "",
+        "requestTime": ts,
+        "nonce": nonce,
+        "sign": sign,
+    }
+    if user_ticket:
+        form["userTicket"] = str(user_ticket)
+    data = urllib.parse.urlencode(form).encode("utf-8")
+    st, hdr, rb = _fetch(
+        op,
+        login_url,
+        data,
+        referer=login_url,
+        ctype="application/x-www-form-urlencoded",
+    )
+    loc = (hdr.get("Location") or "") if hdr else ""
+    if not (st in (301, 302, 303, 307, 308) and "ticket=" in loc):
+        hm = re.search(
+            r"(用户名或密码错误|密码[^\n<]{0,12}错误|锁定|验证码)",
+            _decode_body(rb, hdr),
+        )
+        _assert_cas_clear_code_from_html(st, hm)
+
+    nxt = urllib.parse.urljoin(login_url, loc)
+    st, fin_url, _, _ = _follow(op, nxt, max_hop=10)
+    if verbose:
+        _log("[3] CAS 登录成功，已落门户")
+    sso_meta = _save_sso_session(jar, fin_url)
+    mfa_f = _mfa_pending_path()
+    if mfa_f.exists():
+        try:
+            mfa_f.unlink()
+        except OSError:
+            pass
+    return {
+        "op": op,
+        "jar": jar,
+        "final_url": fin_url,
+        "cookies": sso_meta["cookies"],
+        "tgc_exp": sso_meta["tgc_exp"],
+        "tgc_exp_str": sso_meta["tgc_exp_str"],
+    }
+
+
 def cas_login_portal(user: str, pwd: str, verbose: bool = True) -> dict:
-    """SM2/SM3 加密表单登录 CAS -> 落门户拿 JSESSIONID + 跨系统 TGC。"""
+    """SM2/SM3 加密表单登录 CAS -> 落门户拿 JSESSIONID + 跨系统 TGC（支持 L-100514 纯 API 短信二次认证断点）。"""
     jar, op = _new_state()
     svc = PORTAL_SVC
     st, hdr, _ = _fetch(op, svc)
@@ -404,6 +526,14 @@ def cas_login_portal(user: str, pwd: str, verbose: bool = True) -> dict:
     if 'id="picture_code"' in html:
         raise RiskBlockedError("登录页触发图形验证码，已中止且禁止重试。")
 
+    pp = {
+        "app_id": app_id,
+        "execution": execu,
+        "key": enckey,
+        "redirect_uri": red_uri,
+        "service": svc,
+        "login_url": login_url,
+    }
     enc_u = sm.encrypt_field(user, enckey)
     enc_p = sm.encrypt_field(pwd, enckey)
 
@@ -426,83 +556,205 @@ def cas_login_portal(user: str, pwd: str, verbose: bool = True) -> dict:
     except Exception as exc:
         raise AuthError("preLoginValidate 返回非 JSON (HTTP %d)" % st) from exc
     code = pre.get("code")
+    cdata = pre.get("data") if isinstance(pre.get("data"), dict) else {}
     if verbose:
         _log("[2] preLoginValidate -> %s" % code)
-    _assert_cas_clear(code, pre)
+    if code == "L-100514":
+        msg_txt = str(pre.get("message") or "").strip()
+        if cdata.get("sendSms") and cdata.get("modifyTicket"):
+            # 仅保存无密码断点与预检期 CAS SESSION Cookie 至 mfa_pending.json（绝不污染 sso_session.json）
+            mfa_file = _mfa_pending_path()
+            pend = {
+                **pp,
+                "user": user,
+                "check_data": cdata,
+                "cookies": _jar_to_list(jar),
+                "created_at": int(time.time()),
+            }
+            _write_private_json(mfa_file, pend)
+            tel = str(cdata.get("tel") or "")
+            login_ip = str(cdata.get("loginIp") or "")
+            raise MfaRequiredError(
+                f"当前为非常用 IP 登录，需完成短信二次认证（绑定手机：{tel or '已绑定手机'}）",
+                tel=tel,
+                login_ip=login_ip,
+                pending_file=str(mfa_file),
+            )
+        if cdata.get("sendSms") or msg_txt:
+            raise RiskBlockedError(
+                "登录被风控拦截: 短信二次认证(SMS MFA) — %s" % (msg_txt or "缺少 modifyTicket")
+            )
+        if verbose:
+            _log("    L-100514 且 sendSms=false，直接继续提交登录")
+    else:
+        _assert_cas_clear(code, pre)
 
-    ts = str(int(time.time() * 1000))
-    nonce = _uuid4_hex()
-    user_ticket = None
-    try:
-        body2 = {
-            "appId": app_id,
-            "authMode": "ACCOUNT_PASSWORD",
-            "username": user,
-            "password": enc_p,
-            "captchaPattern": "popup",
-            "execution": execu,
-            "_eventId": "submit",
-            "messageCode": "",
-            "requestTime": ts,
-            "nonce": nonce,
-            "sign": sm.sm3_hex(ts + "," + nonce),
-            "redirectUri": red_uri,
-        }
-        _st2, hdr2, rb2 = _fetch(
-            op,
-            "%s/preLogin/check?%s" % (SSO, _replay_qs()),
-            json.dumps(body2).encode("utf-8"),
-            referer=login_url,
-            ctype="application/json;charset=UTF-8",
-        )
-        pdata = (json.loads(_decode_body(rb2, hdr2)) or {}).get("data") or {}
-        user_ticket = pdata.get("userTicket")
-    except Exception:
-        pass
+    return _finish_cas_login(op, jar, user, pwd, pp, verbose=verbose)
 
-    form = {
-        "appId": app_id,
-        "authMode": "ACCOUNT_PASSWORD",
-        "username": urllib.parse.quote(user),
-        "password": enc_p,
-        "captchaPattern": "popup",
-        "execution": execu,
-        "_eventId": "submit",
-        "messageCode": "",
-        "requestTime": ts,
-        "nonce": nonce,
-        "sign": sm.sm3_hex(ts + "," + nonce),
+
+def _load_mfa_pending_state() -> tuple[dict, http.cookiejar.CookieJar, urllib.request.OpenerDirector]:
+    mfa_file = _mfa_pending_path()
+    pend = _read_json(mfa_file)
+    if not pend or not pend.get("key") or not isinstance(pend.get("check_data"), dict):
+        raise AuthError("当前没有有效的短信二次认证会话，请重新点击登录获取。")
+    created_at = int(pend.get("created_at") or 0)
+    if created_at <= 0 or (int(time.time()) - created_at) > 600:
+        try:
+            mfa_file.unlink()
+        except OSError:
+            pass
+        raise AuthError("短信二次认证会话已超时（超过 10 分钟），请重新提交账号密码。")
+    pend_cookies = pend.get("cookies") if isinstance(pend.get("cookies"), list) else []
+    if not pend_cookies:
+        raise AuthError("未找到统一认证会话 Cookie，请重新提交账号密码。")
+    jar, op = _new_state()
+    _load_cookies_into_jar(jar, pend_cookies)
+    return pend, jar, op
+
+
+def mfa_send_sms(cli_user: str | None = None, verbose: bool = True) -> dict:
+    """L-100514 短信二次认证第 1 步：向绑定手机下发短信验证码（严禁自动循环重发）。"""
+    pend, jar, op = _load_mfa_pending_state()
+    user = str(cli_user or os.environ.get("SSU_USER") or pend.get("user") or "").strip()
+    if not user:
+        raise NeedCredentials("缺少 ISC 域账号，请重新提交登录。")
+    d = pend.get("check_data") or {}
+    key = str(pend["key"])
+    body = {
+        "loginAccount": sm.encrypt_field(user, key),
+        "modifyTicket": sm.encrypt_field(str(d.get("modifyTicket") or ""), key),
     }
-    if user_ticket:
-        form["userTicket"] = str(user_ticket)
-    data = urllib.parse.urlencode(form).encode("utf-8")
     st, hdr, rb = _fetch(
         op,
-        login_url,
-        data,
-        referer=login_url,
-        ctype="application/x-www-form-urlencoded",
+        "%s/preLoginValidate/sendSms?%s" % (SSO, _replay_qs()),
+        json.dumps(body).encode("utf-8"),
+        referer=str(pend.get("login_url") or ""),
+        ctype="application/json;charset=UTF-8",
     )
-    loc = (hdr.get("Location") or "") if hdr else ""
-    if not (st in (301, 302, 303, 307, 308) and "ticket=" in loc):
-        hm = re.search(
-            r"(用户名或密码错误|密码[^\n<]{0,12}错误|锁定|验证码)",
-            _decode_body(rb, hdr),
-        )
-        _assert_cas_clear_code_from_html(st, hm)
-
-    nxt = urllib.parse.urljoin(login_url, loc)
-    st, fin_url, _, _ = _follow(op, nxt, max_hop=10)
+    try:
+        r = json.loads(_decode_body(rb, hdr))
+    except Exception as exc:
+        raise AuthError("sendSms 接口返回非 JSON (HTTP %d)" % st) from exc
+    code = str(r.get("code") or "")
+    msg = str(r.get("message") or "")
+    ok = code == "100001"
     if verbose:
-        _log("[3] CAS 登录成功，已落门户")
-    sso_meta = _save_sso_session(jar, fin_url)
+        _log("[%s] sendSms code=%s message=%s" % ("+" if ok else "X", code, msg))
+    pend["cookies"] = _jar_to_list(jar)
+    _write_private_json(_mfa_pending_path(), pend)
     return {
-        "op": op,
-        "jar": jar,
-        "final_url": fin_url,
-        "cookies": sso_meta["cookies"],
-        "tgc_exp": sso_meta["tgc_exp"],
-        "tgc_exp_str": sso_meta["tgc_exp_str"],
+        "ok": ok,
+        "code": code,
+        "rate_limited": code == "L-100001",
+        "message": msg or ("短信验证码已发送" if ok else "短信发送未通过"),
+        "tel": str(d.get("tel") or ""),
+        "login_ip": str(d.get("loginIp") or ""),
+    }
+
+
+def mfa_verify_and_login(
+    sms_code: str,
+    *,
+    cli_user: str | None = None,
+    cli_pass: str | None = None,
+    verbose: bool = True,
+    save_creds: bool | None = None,
+) -> dict:
+    """L-100514 短信二次认证第 2 步：校验人工输入的短信验证码并复用同一 CAS 会话完成邮箱登录。"""
+    clean_code = str(sms_code or "").strip()
+    if not clean_code:
+        raise AuthError("请输入手机收到的短信验证码")
+    pend, jar, op = _load_mfa_pending_state()
+    user, pwd = read_credentials(cli_user or str(pend.get("user") or ""), cli_pass)
+    d = pend.get("check_data") or {}
+    key = str(pend["key"])
+    body = {
+        "loginAccount": sm.encrypt_field(user, key),
+        "smsCode": sm.encrypt_field(clean_code, key),
+        "modifyTicket": sm.encrypt_field(str(d.get("modifyTicket") or ""), key),
+        "typeMode": "unchecked",
+        "modifyIp": sm.encrypt_field(str(d.get("loginIp") or ""), key),
+        "existIps": sm.encrypt_field("", key),
+    }
+    st, hdr, rb = _fetch(
+        op,
+        "%s/preLoginValidate/validateSmsCode?%s" % (SSO, _replay_qs()),
+        json.dumps(body).encode("utf-8"),
+        referer=str(pend.get("login_url") or ""),
+        ctype="application/json;charset=UTF-8",
+    )
+    try:
+        r = json.loads(_decode_body(rb, hdr))
+    except Exception as exc:
+        raise AuthError("validateSmsCode 接口返回非 JSON (HTTP %d)" % st) from exc
+    code = str(r.get("code") or "")
+    msg = str(r.get("message") or "")
+    if verbose:
+        _log("[MFA] validateSmsCode -> %s %s" % (code, msg))
+    if code not in ("100001", "100002"):
+        raise AuthError(msg or f"短信验证码校验未通过（{code or 'unknown'}），请核对验证码后重试，切勿连续盲试")
+
+    cas_res = _finish_cas_login(op, jar, user, pwd, pend, verbose=verbose)
+    _, cred_file, mail_file, _ = _paths()
+    sess = acquire_mailgw_session((cas_res["op"], cas_res["jar"]), verbose=verbose)
+    sess["source"] = "api-mfa-login"
+    _write_private_json(mail_file, sess)
+
+    if save_creds is None:
+        env_flag = (os.environ.get("SGCC_SAVE_CREDS") or "").strip().lower()
+        if env_flag in ("1", "true", "yes"):
+            save_creds = True
+        elif env_flag in ("0", "false", "no"):
+            save_creds = False
+        else:
+            save_creds = not cred_file.exists() and not (
+                os.environ.get("SSU_USER") and os.environ.get("SSU_PASS")
+            )
+    if save_creds:
+        try:
+            write_credentials(user, pwd)
+        except Exception:
+            pass
+    return sess
+
+
+def issue_service_ticket(service_url: str, *, follow: bool = False, verbose: bool = True) -> dict:
+    """复用本人已认证的跨系统 TGC 免密签发任意已注册重庆 ISC 业务系统服务票据（ST），供底座与业务场景共享。"""
+    svc = str(service_url or "").strip()
+    if not svc or not re.match(r"^https?://", svc, re.I):
+        raise AuthError("请输入合法的 http:// 或 https:// 业务系统 service 地址")
+    _, _, _, sso_file = _paths()
+    sso_data = _read_json(sso_file)
+    if not sso_data or not sso_data.get("cookies"):
+        raise NeedCredentials("尚未登录内网统一认证，请先点击底栏「内网邮箱」完成认证。")
+    jar, op = _new_state()
+    _load_cookies_into_jar(jar, sso_data.get("cookies") or [])
+    if not any(c.name == "TGC" and c.value for c in jar):
+        raise NeedCredentials("当前统一认证会话不含有效 TGC，请重新登录后再签票。")
+    url = "%s/login?service=%s" % (SSO, urllib.parse.quote(svc, safe=""))
+    st, hdr, rb = _fetch(op, url)
+    loc = (hdr.get("Location") or "") if hdr else ""
+    tickets = urllib.parse.parse_qs(urllib.parse.urlparse(loc).query).get("ticket") or []
+    ticket = str(tickets[0]).strip() if tickets else ""
+    if not (st in (301, 302, 303, 307, 308) and ticket):
+        if "isc_sso/login" in loc:
+            raise NeedCredentials("统一认证 TGC 已失效，请重新登录。")
+        raise AuthError(f"未能为目标系统签发 ST（HTTP {st}，可能尚未在 CAS 白名单注册）")
+    cb = urllib.parse.urljoin(url, loc)
+    final_url = cb
+    final_status = st
+    if follow:
+        final_status, final_url, _, _ = _follow(op, cb, max_hop=8)
+        _save_sso_session(jar, final_url)
+    if verbose:
+        _log("[+] 已免密签发 ST: %s.." % ticket[:24])
+    return {
+        "ok": True,
+        "service": svc,
+        "st_ticket": ticket,
+        "followed": bool(follow),
+        "final_url": final_url,
+        "status": final_status,
     }
 
 
@@ -655,14 +907,27 @@ def status_summary() -> dict:
     mail = _read_json(mail_file) or {}
     sso = _read_json(sso_file) or {}
 
+    sso_cookies = sso.get("cookies") if isinstance(sso.get("cookies"), list) else []
+    has_auth_sso_cookie = any(
+        isinstance(c, dict) and c.get("name") in ("TGC", "JSESSIONID") and c.get("value")
+        for c in sso_cookies
+    )
     tgc_exp = sso.get("tgc_exp")
     tgc_exp_str = str(sso.get("tgc_exp_str") or "")
-    if not tgc_exp and sso.get("cookies"):
-        tgc_exp, tgc_exp_str = _parse_tgc_exp(sso.get("cookies") or [])
+    if not tgc_exp and sso_cookies:
+        tgc_exp, tgc_exp_str = _parse_tgc_exp(sso_cookies)
     now_ts = int(time.time())
     tgc_valid = bool(tgc_exp and int(tgc_exp) > now_ts + 30)
-    sso_ready = bool(sso.get("cookies")) and (tgc_valid or not tgc_exp)
-    mail_ready = bool(mail.get("cookies") and mail.get("zid"))
+
+    mfa_pend = _read_json(_mfa_pending_path()) or {}
+    mfa_cd = mfa_pend.get("check_data") if isinstance(mfa_pend.get("check_data"), dict) else {}
+    mfa_created = int(mfa_pend.get("created_at") or 0)
+    mfa_active = bool(mfa_pend.get("key") and mfa_cd.get("modifyTicket")) and (
+        mfa_created > 0 and (now_ts - mfa_created) <= 600
+    )
+
+    sso_ready = (not mfa_active) and has_auth_sso_cookie and (tgc_valid or not tgc_exp)
+    mail_ready = (not mfa_active) and bool(mail.get("cookies") and mail.get("zid"))
     has_creds = bool(cred.get("user") and cred.get("pass"))
 
     return {
@@ -670,7 +935,7 @@ def status_summary() -> dict:
         "mail_ready": mail_ready,
         "sso_ready": sso_ready,
         "has_saved_credentials": has_creds,
-        "user": str(cred.get("user") or ""),
+        "user": str(cred.get("user") or mfa_pend.get("user") or ""),
         "addr": str(mail.get("addr") or ""),
         "display": str(mail.get("display") or ""),
         "tgc_valid": tgc_valid,
@@ -678,6 +943,9 @@ def status_summary() -> dict:
         "exported_at": str(mail.get("exported_at") or ""),
         "sso_saved_at": str(sso.get("saved_at") or ""),
         "portal_url": PORTAL_SVC,
+        "mfa_pending": mfa_active,
+        "mfa_tel": str(mfa_cd.get("tel") or "") if mfa_active else "",
+        "mfa_login_ip": str(mfa_cd.get("loginIp") or "") if mfa_active else "",
     }
 
 
@@ -907,6 +1175,11 @@ def _main() -> int:
     ap = argparse.ArgumentParser(description="国网重庆 ISC 统一认证与邮箱会话管理")
     ap.add_argument("--json-status", action="store_true", help="输出安全状态 JSON")
     ap.add_argument("--json-login", action="store_true", help="从环境变量 SSU_USER/SSU_PASS 登录并输出 JSON")
+    ap.add_argument("--json-mfa-send", action="store_true", help="L-100514 短信二次认证：向绑定手机下发验证码")
+    ap.add_argument("--json-mfa-verify", action="store_true", help="L-100514 短信二次认证：从环境变量 SGCC_SMS_CODE 校验并完成登录")
+    ap.add_argument("--json-ticket", action="store_true", help="复用已认证 TGC 免密签发业务系统服务票据 ST")
+    ap.add_argument("--service", default="", help="与 --json-ticket 联用：目标业务系统已注册 service URL")
+    ap.add_argument("--follow", action="store_true", help="与 --json-ticket 联用：跟随 302 链消费 ST")
     ap.add_argument("--json-refresh", action="store_true", help="优先 TGC/门户免密续签，必要时用已存凭据重登")
     ap.add_argument("--json-import-cookies", action="store_true", help="从本机受控浏览器（CDP）导入已完成 MFA/验证码登录的内网会话")
     ap.add_argument("--json-logout", action="store_true", help="清理会话并输出 JSON")
@@ -931,6 +1204,50 @@ def _main() -> int:
         print(json.dumps({"ok": True, **res, **status_summary()}, ensure_ascii=False))
         return 0
 
+    if args.json_mfa_send:
+        try:
+            res = mfa_send_sms(verbose=False)
+            if not res["ok"]:
+                res["error"] = res.get("message") or "短信发送失败"
+            print(json.dumps(res, ensure_ascii=False))
+            return 0 if res["ok"] else 3
+        except NeedCredentials as exc:
+            print(json.dumps({"ok": False, "code": "need_credentials", "error": str(exc)}, ensure_ascii=False))
+            return 2
+        except AuthError as exc:
+            print(json.dumps({"ok": False, "code": "mfa_send_error", "error": str(exc)}, ensure_ascii=False))
+            return 1
+
+    if args.json_mfa_verify:
+        try:
+            sms_code = (os.environ.get("SGCC_SMS_CODE") or "").strip()
+            env_save = (os.environ.get("SGCC_SAVE_CREDS") or "1").strip().lower()
+            save_flag = env_save not in ("0", "false", "no")
+            mfa_verify_and_login(sms_code, verbose=False, save_creds=save_flag)
+            print(json.dumps({"ok": True, **status_summary()}, ensure_ascii=False))
+            return 0
+        except NeedCredentials as exc:
+            print(json.dumps({"ok": False, "code": "need_credentials", "error": str(exc)}, ensure_ascii=False))
+            return 2
+        except RiskBlockedError as exc:
+            print(json.dumps({"ok": False, "code": "risk_blocked", "error": str(exc)}, ensure_ascii=False))
+            return 3
+        except AuthError as exc:
+            print(json.dumps({"ok": False, "code": "mfa_verify_error", "error": str(exc)}, ensure_ascii=False))
+            return 1
+
+    if args.json_ticket:
+        try:
+            res = issue_service_ticket(args.service, follow=bool(args.follow), verbose=False)
+            print(json.dumps(res, ensure_ascii=False))
+            return 0
+        except NeedCredentials as exc:
+            print(json.dumps({"ok": False, "code": "need_credentials", "error": str(exc)}, ensure_ascii=False))
+            return 2
+        except AuthError as exc:
+            print(json.dumps({"ok": False, "code": "ticket_error", "error": str(exc)}, ensure_ascii=False))
+            return 3
+
     if args.json_login:
         try:
             env_save = (os.environ.get("SGCC_SAVE_CREDS") or "1").strip().lower()
@@ -938,6 +1255,21 @@ def _main() -> int:
             login_and_save(verbose=False, save_creds=save_flag)
             print(json.dumps({"ok": True, **status_summary()}, ensure_ascii=False))
             return 0
+        except MfaRequiredError as exc:
+            print(
+                json.dumps(
+                    {
+                        "ok": False,
+                        "code": "mfa_required",
+                        "mfa_required": True,
+                        "tel": exc.tel,
+                        "login_ip": exc.login_ip,
+                        "error": str(exc),
+                    },
+                    ensure_ascii=False,
+                )
+            )
+            return 6
         except RiskBlockedError as exc:
             print(json.dumps({"ok": False, "code": "risk_blocked", "error": str(exc)}, ensure_ascii=False))
             return 3
@@ -955,6 +1287,21 @@ def _main() -> int:
                 login_and_save(verbose=False)
             print(json.dumps({"ok": True, **status_summary()}, ensure_ascii=False))
             return 0
+        except MfaRequiredError as exc:
+            print(
+                json.dumps(
+                    {
+                        "ok": False,
+                        "code": "mfa_required",
+                        "mfa_required": True,
+                        "tel": exc.tel,
+                        "login_ip": exc.login_ip,
+                        "error": str(exc),
+                    },
+                    ensure_ascii=False,
+                )
+            )
+            return 6
         except RiskBlockedError as exc:
             print(json.dumps({"ok": False, "code": "risk_blocked", "error": str(exc)}, ensure_ascii=False))
             return 3

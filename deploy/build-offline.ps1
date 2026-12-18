@@ -6,11 +6,11 @@
 
     用法：
       pwsh -File deploy\build-offline.ps1 -Role split         # 生产推荐：一次构建镜像，同时产出 control / doc / worker 三套分角色包
-      pwsh -File deploy\build-offline.ps1 -Role control       # 仅打节点 1 主控与网关包（9 镜像，不含本地 doc-service）
+      pwsh -File deploy\build-offline.ps1 -Role control       # 仅打节点 1 主控与网关包（10 镜像，不含本地 doc-service）
       pwsh -File deploy\build-offline.ps1 -Role doc           # 仅打节点 2 公共文档引擎包（1 镜像：dsh-web-doc-service）
       pwsh -File deploy\build-offline.ps1 -Role worker        # 仅打节点 3~5 员工隔离容器计算包（1 镜像：dsh-web-instance）
       pwsh -File deploy\build-offline.ps1 -Role core          # 仅打节点 1 控制面轻量热更包（4 镜像：hub + platform + univer-collab + egress-proxy）
-      pwsh -File deploy\build-offline.ps1                     # 默认 -Role all：打 10 镜像全量包
+      pwsh -File deploy\build-offline.ps1                     # 默认 -Role all：打 11 镜像全量包
       pwsh -File deploy\build-offline.ps1 -Role split -SkipBuild
       pwsh -File deploy\build-offline.ps1 -Role split -ExtraBundlesDir .\dist-bundles -Idp isc -IscMode cas_direct -AccessMode all -PlatformAdmins <管理员域账号>
 #>

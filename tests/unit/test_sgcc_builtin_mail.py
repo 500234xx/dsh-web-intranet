@@ -20,7 +20,7 @@ pytestmark = pytest.mark.unit
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BUILTIN_MAIL_SCRIPTS = REPO_ROOT / "deploy" / "platform" / "app" / "builtin_scripts" / "sgcc_mail"
-SSO_AUTH_TGZ = REPO_ROOT / "deploy" / "instance" / "vendor-plugins" / "dsh-sgcc-sso-auth-2.1.0.tgz"
+SSO_AUTH_TGZ = REPO_ROOT / "deploy" / "instance" / "vendor-plugins" / "dsh-sgcc-sso-auth-2.2.0.tgz"
 
 
 def test_default_intranet_egress_allow_rules_seeded_idempotently():
@@ -96,7 +96,7 @@ def test_builtin_mail_skill_preset_and_sso_auth_plugin_parity(tmp_path: Path):
             assert req in names, f"missing {req} in {SSO_AUTH_TGZ}"
         meta = json.loads(tf.extractfile("package/package.json").read().decode("utf-8"))
         assert meta["name"] == "dsh-sgcc-sso-auth"
-        assert meta["version"] == "2.1.0"
+        assert meta["version"] == "2.2.0"
         assert meta["dsh"]["kind"] == "plugin"
         assert meta["dsh"]["category"] == "plugin"
         for shared_py in ("sm_crypto.py", "sgcc_auth.py", "sgcc_mail_api.py", "sgcc_mail_cli.py"):

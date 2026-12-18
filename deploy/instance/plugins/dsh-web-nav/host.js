@@ -14,8 +14,13 @@ const { isCrossSiteWrite } = await import(
     ? '/opt/dsh-web/host-csrf.mjs'
     : new URL('../../host-csrf.mjs', import.meta.url).href
 )
+const { buildRedactedTraceExport } = await import(
+  fs.existsSync('/opt/dsh-web/trace-export.mjs')
+    ? '/opt/dsh-web/trace-export.mjs'
+    : new URL('../../trace-export.mjs', import.meta.url).href
+)
 
-export { isCrossSiteWrite }
+export { isCrossSiteWrite, buildRedactedTraceExport }
 
 export const MEMORY_CATEGORIES = [
   { key: 'user', label: '个人画像', desc: '关于我的身份、岗位与长期背景', hasProject: false, hasGoal: false },
@@ -631,5 +636,44 @@ export function apply(ctx) {
         },
       }),
     'dsh-web-nav: GET /api/dsh-web-nav/memory/timeline',
+  )
+
+  ctx.effect(
+    () =>
+      ctx.connection.fetch.register({
+        path: '/api/dsh-web-nav/session-trace/export',
+        methods: ['GET'],
+        requestBody: 'buffered',
+        fetch: async (req) => {
+          try {
+            const u = new URL(req.url || '/', 'http://127.0.0.1')
+            const sid = String(u.searchParams.get('session_id') || '').trim()
+            const fmt = String(u.searchParams.get('format') || 'md').trim().toLowerCase()
+            if (!sid) {
+              return jsonResp({ ok: false, error: '缺少 session_id 参数' }, 400)
+            }
+            const res = buildRedactedTraceExport({ sessionId: sid, format: fmt })
+            if (!res.ok) {
+              return jsonResp({ ok: false, error: res.error || '导出轨迹失败' }, res.status || 404)
+            }
+            return new Response(res.body, {
+              status: 200,
+              headers: {
+                'content-type': res.contentType,
+                'content-disposition': `attachment; filename="${res.filename}"`,
+                'cache-control': 'no-store',
+                'x-dsh-trace-redacted-secrets': String(res.summary?.redaction?.secrets_redacted || 0),
+                'x-dsh-trace-stripped-binaries': String(res.summary?.redaction?.binaries_stripped || 0),
+              },
+            })
+          } catch (err) {
+            return jsonResp(
+              { ok: false, error: String(err?.message || '导出诊断轨迹失败') },
+              500,
+            )
+          }
+        },
+      }),
+    'dsh-web-nav: GET /api/dsh-web-nav/session-trace/export',
   )
 }

@@ -343,7 +343,7 @@ cd /path/to/dsh-web/deploy
 # 若迁移全站数据：./dshctl.sh import ./backups/dsh-backup-20261208.tar.gz
 ```
 
-#### 存量生产集群（如 `v1.1.1` → `v1.2.11+`）无损升级操作规程与存量场景兼容性
+#### 存量生产集群（如 `v1.1.1` → `v1.2.12+`）无损升级操作规程与存量场景兼容性
 
 1. **存量场景与用户数据 100% 平滑保留**：Alembic `0034 → 0039+` 均为增量表结构与策略收敛，升级期间**完整保留**已上架的自定义技能、MCP 连接器、数字员工、业务应用（`.tgz` 托管容器与独立数据库）、人员授权及 NFS `/data/users` 全部用户资料与会话；**无需重新迁入历史场景**（仅审计/督办业务应用可按需热上传新版 `.tgz` 享受最新特性）。
 2. **共享 K8s/CCE 生产集群升级三条现场红线（如 `28xxx` 专段 + EulerOS `5.10` + 0-Swap + 外部 ELB 终结 HTTPS）**：
@@ -363,8 +363,9 @@ cd /path/to/dsh-web/deploy
 5. **验收后旧部署包与悬空镜像安全清理（务必在浏览器验收全绿后再执行）**：
    - **节点 1**：清零 `/data` 下遗留的历史离线包目录/压缩包、`<UPLOAD_DIR>` 残留包及旧备份目录内的大镜像归档（`/opt/dsh-web.bak-<日期>` 仅留 `< 10 MB` 观察 3~7 天后再删），执行 `docker image prune -f` 回收旧版本悬空层；**严禁触碰 `/data/pgdata`、`/data/users`、`/data/fonts`、`/data/docker`、现网 `/opt/dsh-web/deploy/.env` 与备份包**；
    - **节点 2 & 节点 3~5**：清理 `<UPLOAD_DIR>` 残留 `.tar`、历史 `dsh-web-offline-*` 临时目录并执行 `docker image prune -f`（严禁删除 `/opt/dsh-web-doc/.env` 与 `/mnt/paas/docker`）。
-6. **升级后 `/ops` 必做配置与内网异构模型协议自适应核验（`v1.2.11+`）**：
-   - `v1.2.11+` 同步落地 4 项现场运维与运行时改进：`dshctl.sh doctor` 优先检测 `.env` 中 `DSH_EXTRA_FONTS_DIR`（如 NFS `/data/fonts`）消除字体误报；`dshctl.sh rollout` 按容器标签解析真实 Hub 用户名并在兜底回收前自动清除 `restart_policy` 防旧容器自动复活；`./dshctl.sh preload <dir> --dry-run` 干跑即提前拦截 `presets/*.json` 缺失 `title`/`systemPrompt` 与 JSON 语法错误；受控浏览器已内置 Chromium 159 `HttpsUpgrades` 禁用标志与迷你地址栏/多标签，国网内网邮箱（`dsh-sgcc-sso-auth@2.1.0`）遇短信二次认证可直接一键跳右侧浏览器登录并经本机 CDP 同步会话；
+6. **升级后 `/ops` 必做配置与内网异构模型协议自适应核验（`v1.2.12+`）**：
+   - `v1.2.12+` 新增 **会话轨迹一键脱敏导出**（顶栏 `导出轨迹` 导出 `.md` / `.json`，员工端与管理员只读巡检通用）、**国网重庆 ISC `L-100514` 纯 API 短信二次认证直通**（`dsh-sgcc-sso-auth@2.2.0` 邮箱弹窗与平台 `cas_direct` 登录页均支持零浏览器页内发送并校验短信码，同时提供可复用 `sgcc_auth.py --json-ticket` TGC 票据签发器，保留受控浏览器 CDP 导入作图形验证码兜底），并同步加固 `dshctl.sh rollout --prewarm` Hub 就绪探测与瞬断重试；
+   - `v1.2.11+` 同步落地 4 项现场运维与运行时改进：`dshctl.sh doctor` 优先检测 `.env` 中 `DSH_EXTRA_FONTS_DIR`（如 NFS `/data/fonts`）消除字体误报；`dshctl.sh rollout` 按容器标签解析真实 Hub 用户名并在兜底回收前自动清除 `restart_policy` 防旧容器自动复活；`./dshctl.sh preload <dir> --dry-run` 干跑即提前拦截 `presets/*.json` 缺失 `title`/`systemPrompt` 与 JSON 语法错误；受控浏览器已内置 Chromium 159 `HttpsUpgrades` 禁用标志与迷你地址栏/多标签；
    - `v1.2.9+` 起 `start.sh` 已将 `attachments` 纳入 `DSH_PERSIST_STATE_DIR` 共享 NFS 软链（与 `sessions / storages / custom-presets / skills` 同源漫游），并内置 `dsh-web-attachment-guard.mjs` 缺失图片自动 offload 自愈，彻底消除跨 Worker 重建导致的 `ATTACHMENT_NOT_FOUND`；
    - **异构模型一键协议探测（`v1.2.10+` 必做）**：升级后进入 `/ops → 服务与模型 → 大模型服务`，依次点开内网各主力推理节点（如 `qwen38-flash-next`、`glm` 等），核对真实 `contextWindow` 并点击 **「自动探测协议」**，让平台自动学习并持久化该节点的 `thinking_map`（含 `off` 实测有效参数与失效档位映射）、响应思考字段（`reasoning` / `reasoning_content`）、最小 `min_thinking_max_tokens`、网关包装 401 识别与引擎指纹，点击保存即时生效；
    - **路由、韧性与上下文/PTC 预算核对**：在 `/ops → 路由与编排` 核对单次请求超时（默认 `180s`，内置非流式思考耗尽空内容自动降档扩容重试）、PTC 单次执行超时（默认 `300s`）及上下文压缩阈值/保留占比（默认 `82% / 12%`，配套 CJK 精准计费与步前微压缩），将 `思考 (dsh-default)` 按需设为推荐默认 **`中度 (medium)`**（可配 `思考预算上限`），确认主力 vLLM/SGLang 节点已开启 `--enable-prefix-caching`；

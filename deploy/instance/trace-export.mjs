@@ -1,0 +1,622 @@
+// 原生会话诊断轨迹一键脱敏导出模块（trace-export.mjs）：
+// 1. 直接读取 DSH 原生 durable 会话日志（session.v4.jsonl.zstd / .jsonl），严禁复制/伪造状态；
+// 2. 出网安全强脱敏：确定性剔除密码、Cookie、TGC、JSESSIONID、EMPHPSID、gZid、Bearer/API Token、
+//    modifyTicket 以及超大 base64 二进制载荷，附带脱敏统计清单，放心拷出内网用于深度排障；
+// 3. 同时支持面向人工/AI 快速排障的结构化 Markdown（.md）与面向回放分析的结构化事件 JSON（.json）。
+import { spawnSync } from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
+
+const SAFE_SESSION_ID_RE = /^[a-zA-Z0-9._-]{1,128}$/
+const MAX_JSONL_BYTES = 64 * 1024 * 1024
+const DATA_URI_B64_RE = /data:([a-zA-Z0-9.+/-]+);base64,([A-Za-z0-9+/=\r\n]{120,})/g
+const LONG_B64_BLOB_RE = /(?<![A-Za-z0-9+/=])[A-Za-z0-9+/]{1024,}={0,2}(?![A-Za-z0-9+/=])/g
+
+const SECRET_PATTERNS = [
+  // PEM private keys
+  { re: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, rep: '[REDACTED_PRIVATE_KEY]' },
+  // HTTP headers & cookies
+  { re: /(Authorization\s*[:=]\s*(?:Bearer|Token|Basic)\s+)([^\s"',;\r\n]+)/gi, rep: '$1[REDACTED]' },
+  { re: /((?:Set-Cookie|Cookie)\s*[:=]\s*)([^\r\n"']+)/gi, rep: '$1[REDACTED_COOKIE]' },
+  { re: /((?:X-Api-Key|TSAK-Authorization|X-Kb-Token|x-auth-token)\s*[:=]\s*)([^\s"',;\r\n]+)/gi, rep: '$1[REDACTED]' },
+  // SGCC / CAS / eYou / JupyterHub / Platform session identifiers
+  {
+    re: /\b(TGC|JSESSIONID|EMPHPSID|SESSION|gZid|zid|modifyTicket|userTicket|_xsrf|dsh-platform-session|jupyterhub-[a-zA-Z0-9_-]+)\s*[:=]\s*["']?([^"',;&\s}\r\n]{4,})["']?/gi,
+    rep: '$1=[REDACTED]',
+  },
+  // JSON string secret fields ("password": "...", "pass": "...", "cookies": "...", "zid": "...", etc.)
+  {
+    re: /("(?:password|passwd|pass|pwd|ssu_pass|secret|api_key|apikey|access_token|refresh_token|client_secret|private_key|authorization|cookie|cookies|set-cookie|tgc|gzid|zid|modifyticket|userticket|smscode|sms_code|st_ticket|_xsrf|token)"\s*:\s*")([^"\\]*(?:\\.[^"\\]*)*)(")/gi,
+    rep: '$1[REDACTED]$3',
+  },
+  // Shell env assignments & URL query params for secrets
+  {
+    re: /\b(SSU_PASS|LITELLM_MASTER_KEY|DSH_PLATFORM_API_TOKEN|DSH_PLATFORM_SECRET|JUPYTERHUB_API_TOKEN|DSH_MODEL_API_KEY|SGCC_SMS_CODE|password|passwd|pwd|secret|smsCode|sms_code|access_token|api_key|token)\s*=\s*("[^"]*"|'[^']*'|[^\s&;,\]\r\n]+)/gi,
+    rep: '$1=[REDACTED]',
+  },
+  // Standalone JWTs (e.g., ISC TGC JWT inside JSON arrays)
+  { re: /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\b/g, rep: '[REDACTED_JWT]' },
+  // Platform automation keys & OpenAI/CAS ticket prefixes
+  { re: /\b(ak-[A-Za-z0-9_-]{12,}|sk-[A-Za-z0-9_-]{16,}|TGT-[A-Za-z0-9._-]{8,}|ST-[A-Za-z0-9._-]{8,}|AT-[A-Za-z0-9._-]{8,})\b/g, rep: '[REDACTED_TOKEN]' },
+]
+
+const SECRET_KEY_RE = /^(?:password|passwd|pass|pwd|ssu_pass|secret|api_key|apikey|access_token|refresh_token|client_secret|private_key|authorization|cookie|cookies|set-cookie|tgc|gzid|zid|modifyticket|userticket|smscode|sms_code|st_ticket|_xsrf|x-api-key|x-kb-token|tsak-authorization)$/i
+
+export function createRedactionStats() {
+  return { secretsRedacted: 0, binariesStripped: 0 }
+}
+
+export function redactTraceText(input, stats = createRedactionStats()) {
+  if (typeof input !== 'string' || !input) return ''
+  let out = input
+
+  out = out.replace(DATA_URI_B64_RE, (_m, mime, b64) => {
+    stats.binariesStripped += 1
+    const kb = Math.max(1, Math.round((b64.length * 3) / 4 / 1024))
+    return `[已脱敏二进制载荷: ${mime}, 约 ${kb} KB]`
+  })
+
+  for (const { re, rep } of SECRET_PATTERNS) {
+    re.lastIndex = 0
+    out = out.replace(re, (...args) => {
+      stats.secretsRedacted += 1
+      return rep.replace(/\$(\d)/g, (_, idx) => args[Number(idx)] ?? '')
+    })
+  }
+
+  out = out.replace(LONG_B64_BLOB_RE, (m) => {
+    stats.binariesStripped += 1
+    const kb = Math.max(1, Math.round((m.length * 3) / 4 / 1024))
+    return `[已脱敏长 Base64 载荷, 约 ${kb} KB]`
+  })
+
+  return out
+}
+
+export function redactTraceValue(value, stats = createRedactionStats(), { maxStringLen = 12000, depth = 0 } = {}) {
+  if (value === null || value === undefined) return value
+  if (depth > 16) return '[深度截断]'
+  if (typeof value === 'string') {
+    const clean = redactTraceText(value, stats)
+    if (clean.length > maxStringLen) {
+      return `${clean.slice(0, maxStringLen)}\n...[已截断，原长 ${clean.length} 字符]`
+    }
+    return clean
+  }
+  if (typeof value !== 'object') return value
+  if (Array.isArray(value)) {
+    return value.map((item) => redactTraceValue(item, stats, { maxStringLen, depth: depth + 1 }))
+  }
+  const out = {}
+  for (const [k, v] of Object.entries(value)) {
+    if (SECRET_KEY_RE.test(String(k))) {
+      stats.secretsRedacted += 1
+      out[k] = '[REDACTED]'
+      continue
+    }
+    if (k === 'data' && typeof v === 'string' && v.length > 512 && value.type === 'image') {
+      stats.binariesStripped += 1
+      const kb = Math.max(1, Math.round((v.length * 3) / 4 / 1024))
+      out[k] = `[已脱敏图片 Base64, 约 ${kb} KB]`
+      continue
+    }
+    out[k] = redactTraceValue(v, stats, { maxStringLen, depth: depth + 1 })
+  }
+  return out
+}
+
+function resolveTraceFilenameInDir(dirPath) {
+  for (const name of ['session.v4.jsonl.zstd', 'session.v4.jsonl', 'session.jsonl']) {
+    const full = path.join(dirPath, name)
+    if (fs.existsSync(full) && fs.statSync(full).isFile()) return full
+  }
+  return ''
+}
+
+export function findSessionTraceFile(sessionId, dshHome = process.env.DSH_HOME || '/home/dsh/.dsh') {
+  const rawSid = String(sessionId || '').trim()
+  if (!rawSid || rawSid === '.' || !SAFE_SESSION_ID_RE.test(rawSid) || rawSid.includes('..')) {
+    return ''
+  }
+  const sessionsRoot = path.resolve(dshHome, 'sessions')
+  if (!fs.existsSync(sessionsRoot)) return ''
+  let realRoot = ''
+  try {
+    realRoot = fs.realpathSync(sessionsRoot)
+  } catch {
+    return ''
+  }
+
+  const candidateDirNames = new Set([rawSid])
+  if (!rawSid.startsWith('session-')) candidateDirNames.add(`session-${rawSid}`)
+  else candidateDirNames.add(rawSid.slice('session-'.length))
+
+  const verifyInside = (fp) => {
+    try {
+      const rp = fs.realpathSync(fp)
+      return rp === realRoot || rp.startsWith(`${realRoot}${path.sep}`) ? rp : ''
+    } catch {
+      return ''
+    }
+  }
+
+  // 1) 直查 sessions/<sessionId>/
+  for (const cand of candidateDirNames) {
+    const directDir = path.join(realRoot, cand)
+    if (fs.existsSync(directDir) && fs.statSync(directDir).isDirectory()) {
+      const f = resolveTraceFilenameInDir(directDir)
+      if (f) return verifyInside(f)
+    }
+  }
+
+  // 2) 扫描 DSH 原生两层目录 sessions/<workspace-encoded>/<sessionId>/session.v4.jsonl.zstd
+  let wsDirs = []
+  try {
+    wsDirs = fs.readdirSync(realRoot, { withFileTypes: true })
+  } catch {
+    return ''
+  }
+  for (const entry of wsDirs) {
+    if (!entry.isDirectory()) continue
+    const wsPath = path.join(realRoot, entry.name)
+    for (const cand of candidateDirNames) {
+      const targetDir = path.join(wsPath, cand)
+      if (fs.existsSync(targetDir) && fs.statSync(targetDir).isDirectory()) {
+        const f = resolveTraceFilenameInDir(targetDir)
+        if (f) return verifyInside(f)
+      }
+    }
+  }
+  return ''
+}
+
+export function readSessionEvents(filePath) {
+  let rawText = ''
+  if (filePath.endsWith('.zstd') || filePath.endsWith('.zst')) {
+    const res = spawnSync('zstd', ['-dc', '--', filePath], {
+      encoding: 'utf8',
+      maxBuffer: 64 * 1024 * 1024,
+      timeout: 15000,
+    })
+    if (res.status !== 0) {
+      throw new Error(`解压原生会话轨迹失败: ${(res.stderr || res.error?.message || 'zstd error').slice(0, 200)}`)
+    }
+    rawText = res.stdout || ''
+  } else {
+    const fsize = fs.statSync(filePath).size
+    if (fsize > MAX_JSONL_BYTES) {
+      throw new Error(`会话轨迹文件体积超限（${Math.round(fsize / (1024 * 1024))} MB > 64 MB）`)
+    }
+    rawText = fs.readFileSync(filePath, 'utf8')
+  }
+
+  const events = []
+  for (const line of rawText.split(/\r?\n/)) {
+    const trimmed = line.trim()
+    if (!trimmed) continue
+    try {
+      const obj = JSON.parse(trimmed)
+      if (obj && typeof obj === 'object') events.push(obj)
+    } catch {
+      // 忽略写入中的半行残帧
+    }
+  }
+  return events
+}
+
+function isoTime(ts) {
+  if (typeof ts !== 'number' || !Number.isFinite(ts) || ts <= 0) return ''
+  try {
+    return new Date(ts).toISOString()
+  } catch {
+    return ''
+  }
+}
+
+function clipText(text, limit) {
+  const s = String(text || '')
+  if (s.length <= limit) return s
+  return `${s.slice(0, limit)}\n...[已截断，原长 ${s.length} 字符]`
+}
+
+function extractBlocksSummary(content, stats, { textLimit = 4000 } = {}) {
+  if (typeof content === 'string') {
+    return { text: clipText(redactTraceText(content, stats), textLimit), reasoning: '', toolCalls: [], images: 0 }
+  }
+  if (!Array.isArray(content)) {
+    return { text: '', reasoning: '', toolCalls: [], images: 0 }
+  }
+  const texts = []
+  const reasonings = []
+  const toolCalls = []
+  let images = 0
+  for (const b of content) {
+    if (!b || typeof b !== 'object') continue
+    if (b.type === 'text' && typeof b.text === 'string') {
+      texts.push(redactTraceText(b.text, stats))
+    } else if ((b.type === 'reasoning' || b.type === 'thinking') && typeof (b.text || b.thinking) === 'string') {
+      reasonings.push(redactTraceText(b.text || b.thinking, stats))
+    } else if (b.type === 'tool-call' || b.type === 'tool_use' || b.type === 'tool_call') {
+      toolCalls.push({
+        id: String(b.id || b.callId || ''),
+        name: String(b.name || 'tool'),
+        arguments: redactTraceValue(b.arguments ?? b.input ?? {}, stats, { maxStringLen: 5000 }),
+      })
+    } else if (b.type === 'image' || b.type === 'image_url') {
+      images += 1
+      stats.binariesStripped += 1
+    }
+  }
+  return {
+    text: clipText(texts.join('\n').trim(), textLimit),
+    reasoning: clipText(reasonings.join('\n').trim(), 2000),
+    toolCalls,
+    images,
+  }
+}
+
+function isErrorResult(ev, text) {
+  const data = ev?.data || {}
+  const msg = data.message || {}
+  if (data.isError === true || data.error || msg.isError === true) return true
+  if (typeof data.exitCode === 'number' && data.exitCode !== 0) return true
+  if (/^\s*(?:Error:|ToolCallError:|TypeError:|SyntaxError:|exit:\s*[1-9]|{"ok":\s*false)/m.test(text)) return true
+  return false
+}
+
+export function buildRedactedTraceExport({
+  sessionId,
+  dshHome = process.env.DSH_HOME || '/home/dsh/.dsh',
+  format = 'md',
+  platformVersion = process.env.DSH_PLATFORM_VERSION || '',
+} = {}) {
+  const normFmt = String(format || 'md').trim().toLowerCase() === 'json' ? 'json' : 'md'
+  const traceFile = findSessionTraceFile(sessionId, dshHome)
+  if (!traceFile) {
+    return { ok: false, status: 404, error: '未找到该会话的原生轨迹文件（可能尚未产生对话事件）' }
+  }
+
+  const rawEvents = readSessionEvents(traceFile)
+  const stats = createRedactionStats()
+
+  let header = {}
+  const modelsUsed = new Set()
+  const errors = []
+  const compactions = []
+  const timeline = []
+  const callIndex = new Map()
+  let userTurns = 0
+  let assistantSteps = 0
+  let toolCallCount = 0
+
+  for (const ev of rawEvents) {
+    const type = String(ev.type || '')
+    const seq = ev.seq ?? null
+    const at = isoTime(ev.time || ev.createdAt)
+
+    if (type === 'session') {
+      header = {
+        id: String(ev.id || sessionId),
+        version: ev.version ?? 4,
+        createdAt: isoTime(ev.createdAt),
+        agentPreset: String(ev.agentPreset || ''),
+      }
+      continue
+    }
+
+    if (type === 'request/context') {
+      const m = String(ev.data?.model || '')
+      if (m) modelsUsed.add(m)
+      continue
+    }
+
+    if (type === 'agent/inbox/spliced' && Array.isArray(ev.data?.inserted)) {
+      for (const item of ev.data.inserted) {
+        if (!item || typeof item !== 'object') continue
+        const isUser = item.role === 'user' || item.source?.kind === 'user'
+        if (!isUser) continue
+        const parts = extractBlocksSummary(item.content ?? item.text ?? '', stats, { textLimit: 4000 })
+        if (!parts.text && parts.images === 0) continue
+        userTurns += 1
+        timeline.push({ kind: 'user', seq, at, turn: userTurns, text: parts.text, images: parts.images })
+      }
+      continue
+    }
+
+    if (type === 'user/message') {
+      userTurns += 1
+      const msg = ev.data?.message || ev.data || {}
+      const parts = extractBlocksSummary(msg.content ?? msg.text ?? '', stats, { textLimit: 4000 })
+      timeline.push({ kind: 'user', seq, at, turn: userTurns, text: parts.text, images: parts.images })
+      continue
+    }
+
+    if (type === 'assistant/message') {
+      assistantSteps += 1
+      const msg = ev.data?.message || ev.data || {}
+      const model = String(
+        ev.data?.model ||
+          msg.source?.model ||
+          msg.source?.replayState?.response?.model ||
+          msg.model ||
+          '',
+      )
+      if (model) modelsUsed.add(model)
+      const finishReason = String(ev.data?.finishReason || msg.finishReason || ev.data?.finish_reason || '')
+      const usage = ev.data?.usage || msg.usage || null
+      const parts = extractBlocksSummary(msg.content ?? '', stats, { textLimit: 5000 })
+      for (const tc of parts.toolCalls) {
+        toolCallCount += 1
+        if (tc.id) callIndex.set(tc.id, { name: tc.name, seq, time: ev.time || 0, arguments: tc.arguments })
+      }
+      const emptyFinishLength =
+        finishReason.toLowerCase() === 'length' && !parts.text && parts.toolCalls.length === 0
+      if (emptyFinishLength) {
+        errors.push({
+          seq,
+          at,
+          kind: 'empty_content_finish_length',
+          tool: model || 'llm',
+          summary: '模型思考耗尽输出预算导致正文为空（finish_reason=length）',
+        })
+      }
+      timeline.push({
+        kind: 'assistant',
+        seq,
+        at,
+        model,
+        finishReason,
+        usage: usage ? redactTraceValue(usage, stats, { maxStringLen: 500 }) : null,
+        reasoning: parts.reasoning,
+        text: parts.text,
+        toolCalls: parts.toolCalls,
+      })
+      continue
+    }
+
+    if (type === 'tool/call') {
+      const data = ev.data || {}
+      const callId = String(data.callId || data.id || '')
+      const toolName = String(data.name || data.tool || 'tool')
+      const args = redactTraceValue(data.arguments ?? data.input ?? data.args ?? {}, stats, { maxStringLen: 5000 })
+      if (!callId || !callIndex.has(callId)) {
+        toolCallCount += 1
+      }
+      if (callId) callIndex.set(callId, { name: toolName, seq, time: ev.time || 0, arguments: args })
+      timeline.push({ kind: 'tool_call', seq, at, callId, toolName, arguments: args, ptc: false })
+      continue
+    }
+
+    if (type === 'tool/ptc-dispatch') {
+      const data = ev.data || {}
+      const callId = String(data.subCallId || data.parentCallId || '')
+      const toolName = String(data.name || 'ptc_tool')
+      const args = redactTraceValue(data.arguments ?? {}, stats, { maxStringLen: 5000 })
+      const errFlag = Boolean(data.isError || data.error)
+      toolCallCount += 1
+      if (errFlag) {
+        errors.push({
+          seq,
+          at,
+          kind: 'ptc_dispatch_error',
+          tool: toolName,
+          summary: clipText(typeof data.error === 'string' ? data.error : JSON.stringify(redactTraceValue(data.error || {}, stats)), 600),
+        })
+      }
+      timeline.push({ kind: 'tool_call', seq, at, callId, toolName, arguments: args, ptc: true, isError: errFlag })
+      continue
+    }
+
+    if (type === 'tool/result') {
+      const msg = ev.data?.message || ev.data || {}
+      const src = msg.source || {}
+      const callId = String(msg.toolCallId || src.callId || ev.data?.callId || '')
+      const matchedCall = callId ? callIndex.get(callId) : null
+      const toolName = String(msg.toolName || src.toolName || src.name || ev.data?.toolName || matchedCall?.name || 'tool')
+      const durationMs =
+        matchedCall && matchedCall.time && ev.time ? Math.max(0, Number(ev.time) - Number(matchedCall.time)) : null
+      const rawParts = extractBlocksSummary(msg.content ?? '', stats, { textLimit: 8000 })
+      const errFlag = isErrorResult(ev, rawParts.text)
+      const outText = errFlag ? rawParts.text : clipText(rawParts.text, 3500)
+      if (errFlag) {
+        errors.push({
+          seq,
+          at,
+          kind: 'tool_error',
+          tool: toolName,
+          durationMs,
+          summary: clipText(outText.split(/\r?\n/).slice(0, 6).join(' | '), 600),
+        })
+      }
+      timeline.push({
+        kind: 'tool_result',
+        seq,
+        at,
+        toolName,
+        callId,
+        durationMs,
+        isError: errFlag,
+        text: outText,
+        images: rawParts.images,
+      })
+      continue
+    }
+
+    if (type === 'turn/end') {
+      const reasonKind = String(ev.data?.reason?.kind || '')
+      if (reasonKind === 'error' || reasonKind === 'aborted') {
+        const detail = redactTraceValue(ev.data?.reason || {}, stats, { maxStringLen: 1500 })
+        errors.push({
+          seq,
+          at,
+          kind: `turn_${reasonKind}`,
+          tool: 'runtime',
+          summary: clipText(typeof detail === 'string' ? detail : JSON.stringify(detail), 600),
+        })
+        timeline.push({ kind: 'error', seq, at, type: `turn/end:${reasonKind}`, detail })
+      }
+      continue
+    }
+
+    if (type.startsWith('compaction/')) {
+      const detail = redactTraceValue(ev.data || {}, stats, { maxStringLen: 1500 })
+      compactions.push({ seq, at, type, detail })
+      timeline.push({ kind: 'compaction', seq, at, type, detail })
+      continue
+    }
+
+    if (type.includes('error') || type.includes('fail')) {
+      const detail = redactTraceValue(ev.data || {}, stats, { maxStringLen: 3000 })
+      errors.push({
+        seq,
+        at,
+        kind: type,
+        tool: 'runtime',
+        summary: clipText(typeof detail === 'string' ? detail : JSON.stringify(detail), 600),
+      })
+      timeline.push({ kind: 'error', seq, at, type, detail })
+    }
+  }
+
+  const exportedAt = new Date().toISOString()
+  const safeShortId =
+    String(header.id || sessionId)
+      .replace(/^session-/, '')
+      .replace(/[^a-zA-Z0-9._-]/g, '')
+      .slice(0, 12) || 'session'
+  const stamp = exportedAt.replace(/[-:]/g, '').replace(/\..+$/, '').replace('T', '-')
+  const summary = {
+    session_id: header.id || sessionId,
+    agent_preset: header.agentPreset || 'standard',
+    models: Array.from(modelsUsed),
+    platform_version: platformVersion || undefined,
+    created_at: header.createdAt || '',
+    exported_at: exportedAt,
+    total_events: rawEvents.length,
+    user_turns: userTurns,
+    assistant_steps: assistantSteps,
+    tool_calls: toolCallCount,
+    error_count: errors.length,
+    compaction_count: compactions.length,
+    redaction: {
+      secrets_redacted: stats.secretsRedacted,
+      binaries_stripped: stats.binariesStripped,
+    },
+  }
+
+  if (normFmt === 'json') {
+    const jsonStats = createRedactionStats()
+    const redactedEvents = rawEvents.map((ev) => redactTraceValue(ev, jsonStats, { maxStringLen: 12000 }))
+    summary.redaction = {
+      secrets_redacted: jsonStats.secretsRedacted,
+      binaries_stripped: jsonStats.binariesStripped,
+    }
+    const payload = {
+      format: 'dsh-trace-export/v1',
+      summary,
+      errors,
+      compactions,
+      events: redactedEvents,
+    }
+    return {
+      ok: true,
+      status: 200,
+      format: 'json',
+      filename: `trace-${safeShortId}-${stamp}.json`,
+      contentType: 'application/json; charset=utf-8',
+      body: JSON.stringify(payload, null, 2),
+      summary,
+    }
+  }
+
+  // Markdown 诊断报告
+  const productName = (process.env.DSH_PRODUCT_NAME || '渝电小信').trim() || '渝电小信'
+  const lines = [
+    `# ${productName} · 会话诊断轨迹报告（已自动脱敏）`,
+    '',
+    '| 字段 | 值 |',
+    '| --- | --- |',
+    `| 会话 ID | \`${summary.session_id}\` |`,
+    `| 助手 / 预设 | \`${summary.agent_preset}\` |`,
+    `| 模型 | ${summary.models.length ? summary.models.map((m) => `\`${m}\``).join('、') : '未记录'} |`,
+    `| 统计 | ${summary.user_turns} 轮对话 · ${summary.assistant_steps} 步推理 · ${summary.tool_calls} 次工具调用 · **${summary.error_count} 处异常** · ${summary.compaction_count} 次压缩（总事件 ${summary.total_events}） |`,
+    `| 创建 / 导出时间 | ${summary.created_at || '-'} / ${summary.exported_at} |`,
+    `| 自动脱敏清单 | 已抹除敏感凭据/令牌 **${stats.secretsRedacted}** 处，剥离二进制/图片载荷 **${stats.binariesStripped}** 处 |`,
+    '',
+  ]
+
+  if (errors.length > 0) {
+    lines.push(`## 报错与异常速览（共 ${errors.length} 处）`, '')
+    for (const e of errors) {
+      const dur = typeof e.durationMs === 'number' ? ` · ${e.durationMs}ms` : ''
+      lines.push(`- **[seq ${e.seq ?? '-'} · ${e.tool}${dur}]** \`${e.kind}\`: ${e.summary}`)
+    }
+    lines.push('')
+  } else {
+    lines.push('## 报错与异常速览', '', '- 本会话未检测到工具报错或模型异常事件。', '')
+  }
+
+  if (compactions.length > 0) {
+    lines.push(`## 上下文压缩与微压缩记录（共 ${compactions.length} 次）`, '')
+    for (const c of compactions) {
+      lines.push(`- **[seq ${c.seq ?? '-'} · ${c.at || '-'}]** \`${c.type}\`: \`${clipText(JSON.stringify(c.detail), 400)}\``)
+    }
+    lines.push('')
+  }
+
+  lines.push('## 完整执行时间线', '')
+  for (const item of timeline) {
+    if (item.kind === 'user') {
+      lines.push(`### 第 ${item.turn} 轮 · 用户输入（seq ${item.seq ?? '-'} · ${item.at || '-'}）`, '')
+      if (item.images > 0) lines.push(`> 附带 ${item.images} 张图片（二进制载荷已脱敏剥离）`, '')
+      lines.push(item.text || '（空消息）', '')
+    } else if (item.kind === 'assistant') {
+      const meta = [
+        item.model ? `model=${item.model}` : '',
+        item.finishReason ? `finish=${item.finishReason}` : '',
+        item.usage ? `usage=${JSON.stringify(item.usage)}` : '',
+      ]
+        .filter(Boolean)
+        .join(' · ')
+      lines.push(`#### 助手步骤（seq ${item.seq ?? '-'}${meta ? ` · ${meta}` : ''}）`, '')
+      if (item.reasoning) {
+        lines.push('<details><summary>思考过程摘要</summary>', '', '```text', item.reasoning, '```', '', '</details>', '')
+      }
+      if (item.toolCalls && item.toolCalls.length > 0) {
+        for (const tc of item.toolCalls) {
+          lines.push(`- **调用工具 \`${tc.name}\`**${tc.id ? ` (\`${tc.id}\`)` : ''}:`)
+          const argStr = typeof tc.arguments === 'string' ? tc.arguments : JSON.stringify(tc.arguments, null, 2)
+          lines.push('```json', clipText(argStr, 4500), '```')
+        }
+        lines.push('')
+      }
+      if (item.text) {
+        lines.push(item.text, '')
+      }
+    } else if (item.kind === 'tool_call') {
+      const prefix = item.ptc ? 'PTC 子调用' : '调用工具'
+      lines.push(`- **${prefix} \`${item.toolName}\`**${item.callId ? ` (\`${item.callId}\`)` : ''}（seq ${item.seq ?? '-'}）:`)
+      const argStr = typeof item.arguments === 'string' ? item.arguments : JSON.stringify(item.arguments, null, 2)
+      lines.push('```json', clipText(argStr, 4500), '```', '')
+    } else if (item.kind === 'tool_result') {
+      const badge = item.isError ? 'ERROR 报错' : 'OK 返回'
+      const dur = typeof item.durationMs === 'number' ? ` · ${item.durationMs}ms` : ''
+      lines.push(`- **工具结果 \`${item.toolName}\` [${badge}${dur}]**（seq ${item.seq ?? '-'}）:`)
+      lines.push('```text', item.text || '（空输出）', '```', '')
+    } else if (item.kind === 'compaction') {
+      lines.push(`- **上下文事件 \`${item.type}\`**（seq ${item.seq ?? '-'}）: \`${clipText(JSON.stringify(item.detail), 500)}\``, '')
+    } else if (item.kind === 'error') {
+      lines.push(`- **运行时异常 \`${item.type}\`**（seq ${item.seq ?? '-'}）: \`${clipText(JSON.stringify(item.detail), 600)}\``, '')
+    }
+  }
+
+  return {
+    ok: true,
+    status: 200,
+    format: 'md',
+    filename: `trace-${safeShortId}-${stamp}.md`,
+    contentType: 'text/markdown; charset=utf-8',
+    body: lines.join('\n'),
+    summary,
+  }
+}

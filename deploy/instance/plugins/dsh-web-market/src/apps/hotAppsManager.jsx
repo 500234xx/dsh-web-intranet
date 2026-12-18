@@ -640,6 +640,12 @@ function syncSidebarDataPanelAttributes(ctx, revokedStaticIds, knownStaticTitles
           }
           rowWrap.removeAttribute('data-nav-pinned');
           rowWrap.removeAttribute('data-nav-pinned-first');
+        } else if (pid === 'dsh-web-sample') {
+          // 仅在 E2E 测试栈显式挂载的示例验证插件保持侧栏直达可见（生产默认不安装）
+          rowWrap.removeAttribute('data-nav-group');
+          rowWrap.removeAttribute('data-nav-rank');
+          rowWrap.removeAttribute('data-nav-pinned');
+          rowWrap.removeAttribute('data-nav-pinned-first');
         } else {
           if (rowWrap.getAttribute('data-nav-group') !== 'app-shelf') {
             rowWrap.setAttribute('data-nav-group', 'app-shelf');

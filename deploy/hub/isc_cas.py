@@ -49,7 +49,6 @@ _sm_crypto = _load_hub_sibling("sm_crypto.py", "_dsh_hub_sm_crypto")
 _rsa_isc = _load_hub_sibling("rsa_isc.py", "_dsh_hub_rsa_isc")
 encrypt_isc_field = _sm_crypto.encrypt_isc_field
 sm3_hex = _sm_crypto.sm3_hex
-rsa_encrypted_string = _rsa_isc.rsa_encrypted_string
 
 # 实测重庆 ISC 预检风控码停手表（零重试红线）
 RISK_CODE_MESSAGES: dict[str, str] = {
@@ -95,6 +94,23 @@ class CasDirectError(RuntimeError):
         super().__init__(message)
         self.code = code
         self.retryable = retryable
+
+
+class CasMfaRequiredError(CasDirectError):
+    """路线 B 触发非常用 IP 短信二次认证（L-100514, sendSms=true），携带无密码临时断点等待人工收码。"""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        tel: str = "",
+        login_ip: str = "",
+        pending_state: dict[str, Any] | None = None,
+    ):
+        super().__init__(message, code="L-100514", retryable=False)
+        self.tel = tel
+        self.login_ip = login_ip
+        self.pending_state = pending_state or {}
 
 
 def _is_secret_key(key: Any) -> bool:
@@ -176,15 +192,23 @@ def parse_cas_validate_xml(xml_body: str) -> tuple[str, dict[str, Any]]:
     return username, clean_prof
 
 
+def _cas_sso_base(isc_base: str) -> str:
+    """规范化重庆 ISC CAS 根路径为单一 `/isc_sso` 前缀（兼容带或不带 `/isc_sso` 的 DSH_ISC_BASE）。"""
+    clean = str(isc_base or "").strip().rstrip("/")
+    if not clean:
+        return ""
+    return clean if clean.endswith("/isc_sso") else f"{clean}/isc_sso"
+
+
 def build_cas_login_url(isc_public_base: str, service_url: str) -> str:
-    base = isc_public_base.rstrip("/")
-    return f"{base}/isc_sso/login?service={urllib.parse.quote(service_url, safe='')}"
+    sso_base = _cas_sso_base(isc_public_base)
+    return f"{sso_base}/login?service={urllib.parse.quote(service_url, safe='')}"
 
 
 def build_cas_validate_url(isc_base: str, ticket: str, service_url: str) -> str:
-    base = isc_base.rstrip("/")
+    sso_base = _cas_sso_base(isc_base)
     qs = urllib.parse.urlencode({"ticket": ticket, "service": service_url, "format": "XML"})
-    return f"{base}/isc_sso/p3/serviceValidate?{qs}"
+    return f"{sso_base}/p3/serviceValidate?{qs}"
 
 
 def build_cas_logout_url(
@@ -193,11 +217,11 @@ def build_cas_logout_url(
     *,
     param_name: str = "service",
 ) -> str:
-    base = isc_public_base.rstrip("/")
+    sso_base = _cas_sso_base(isc_public_base)
     pname = (param_name or "service").strip()
     if pname not in ("service", "redirect_uri"):
         pname = "service"
-    return f"{base}/isc_sso/logout?{pname}={urllib.parse.quote(target_url, safe='')}"
+    return f"{sso_base}/logout?{pname}={urllib.parse.quote(target_url, safe='')}"
 
 
 def extract_cas_login_fields(html_body: str) -> dict[str, Any]:
@@ -306,6 +330,12 @@ def _http_call(
             pass
         hdrs = {k.lower(): v for k, v in exc.headers.items()} if exc.headers else {}
         return int(exc.code), hdrs, _decode_http_body(raw, exc.headers)
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise CasDirectError(
+            "无法连接统一身份认证中心（网络超时或连接异常），请稍后重试",
+            code="NETWORK_ERROR",
+            retryable=False,
+        ) from exc
 
 
 def _replay_params() -> tuple[str, str, str]:
@@ -390,6 +420,134 @@ def validate_cas_ticket_sync(
     return parse_cas_validate_xml(body)
 
 
+def _replay_qs() -> str:
+    ts, nonce, sign = _replay_params()
+    return f"requestTime={ts}&nonce={nonce}&sign={sign}"
+
+
+def _serialize_jar(jar: http.cookiejar.CookieJar) -> list[dict[str, str]]:
+    return [
+        {"name": c.name, "value": c.value, "domain": c.domain, "path": c.path}
+        for c in jar
+    ]
+
+
+def _restore_jar(cookies: list[dict[str, str]]) -> http.cookiejar.CookieJar:
+    jar = http.cookiejar.CookieJar()
+    for it in cookies or []:
+        dom = str(it.get("domain") or "")
+        name = str(it.get("name") or "")
+        if not dom or not name:
+            continue
+        jar.set_cookie(
+            http.cookiejar.Cookie(
+                version=0,
+                name=name,
+                value=str(it.get("value") or ""),
+                port=None,
+                port_specified=False,
+                domain=dom,
+                domain_specified=True,
+                domain_initial_dot=dom.startswith("."),
+                path=str(it.get("path") or "/"),
+                path_specified=True,
+                secure=False,
+                expires=None,
+                discard=True,
+                comment=None,
+                comment_url=None,
+                rest={},
+            )
+        )
+    return jar
+
+
+def _submit_cas_direct_form(
+    opener: urllib.request.OpenerDirector,
+    *,
+    base: str,
+    service: str,
+    login_url: str,
+    fields: dict[str, Any],
+    user: str,
+    pwd: str,
+    ua: str,
+    timeout: float,
+) -> tuple[str, dict[str, Any]]:
+    """可选 preLogin/check 取 userTicket -> POST /isc_sso/login 签 ST -> p3/serviceValidate 验票脱敏。"""
+    origin = _origin_of(base)
+    request_time, nonce, sign = _replay_params()
+    enc_user_form = _aostarit_encrypt(_enc_uri_component(user), fields, force=fields["smPass"])
+    enc_pwd_form = _aostarit_encrypt(pwd, fields, force=True)
+    form_fields: dict[str, str] = {
+        "appId": fields["appId"],
+        "authMode": fields["authMode"],
+        "username": enc_user_form,
+        "password": enc_pwd_form,
+        "captchaPattern": fields["captchaPattern"],
+        "execution": fields["execution"],
+        "_eventId": "submit",
+        "messageCode": "",
+        "requestTime": request_time,
+        "nonce": nonce,
+        "sign": sign,
+    }
+    sso_base = _cas_sso_base(base)
+    try:
+        pre_login_body = dict(
+            form_fields,
+            redirectUri=fields.get("theRedirectUri") or service,
+        )
+        s_pl, _h_pl, r_pl = _http_call(
+            opener,
+            f"{sso_base}/preLogin/check?{_replay_qs()}",
+            method="POST",
+            data=json.dumps(pre_login_body).encode("utf-8"),
+            headers={
+                "User-Agent": ua,
+                "Origin": origin,
+                "Referer": login_url,
+                "Content-Type": "application/json;charset=UTF-8",
+                "Accept-Encoding": "gzip",
+            },
+            timeout=timeout,
+        )
+        if s_pl == 200 and r_pl.strip().startswith("{"):
+            pl_data = (json.loads(r_pl) or {}).get("data")
+            if isinstance(pl_data, dict) and pl_data.get("userTicket"):
+                form_fields["userTicket"] = str(pl_data["userTicket"])
+    except (CasDirectError, ValueError, OSError):
+        pass
+
+    encoded_form = urllib.parse.urlencode(form_fields).encode("utf-8")
+    s3, h3, resp3 = _http_call(
+        opener,
+        login_url,
+        method="POST",
+        data=encoded_form,
+        headers={
+            "User-Agent": ua,
+            "Origin": origin,
+            "Referer": login_url,
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Content-Type": "application/x-www-form-urlencoded",
+            "Accept-Encoding": "gzip",
+        },
+        timeout=timeout,
+    )
+    if s3 not in (301, 302, 303, 307):
+        _raise_direct_block(resp3)
+
+    ticket = _extract_ticket_from_location(h3.get("location", ""))
+    if not ticket:
+        raise CasDirectError("ISC 重定向未返回有效票据（ST），已中止", retryable=False)
+
+    try:
+        return validate_cas_ticket_sync(base, ticket, service, timeout=timeout)
+    except CasValidationError as exc:
+        raise CasDirectError(str(exc), code=exc.code, retryable=False) from exc
+
+
 def authenticate_cas_direct(
     isc_base: str,
     verify_service: str,
@@ -402,15 +560,13 @@ def authenticate_cas_direct(
 
     流程（实测 `cas.cq.sgcc.com.cn/isc_sso`）：
     1. `GET /isc_sso/login?service=...` 取登录页，解析 `aostaritEncrypt` 参数与 `fm1` 字段；
-    2. `password` 按 `aostaritEncrypt(pwd, force=true)` 加密（`isIE8` → Dave-Shapiro RSA），
-       `username` = `encodeURIComponent(user)`；追加 `requestTime`/`nonce`/`sign` 防重放三元组；
+    2. `POST /isc_sso/preLoginValidate/check` 预检风控与非常用 IP 短信二次认证（`L-100514`）：
+       - 服务端未实现该接口（404/405/非 JSON）时平滑直走表单提交；
+       - `L-100514` 且 `sendSms=true` 时抛 `CasMfaRequiredError`（仅携无密码临时断点）；
+       - `L-100514` 且 `sendSms=false` 时免短信直走表单提交；
+       - `L-100515/516/517` 立即停手抛 `CasDirectError`；
     3. `POST /isc_sso/login`（禁止自动跟随 302）→ 从 `Location` 取 `ticket`；
     4. `GET /isc_sso/p3/serviceValidate` 本地同步验票并脱敏。
-
-    安全红线：
-    - 每次登录使用独立内存 CookieJar，函数退出即销毁，不落盘 TGC、不访问第三方业务回调；
-    - 密码仅存在于本函数栈帧局部变量，严禁打印或写入异常文本；
-    - 命中图形/行为验证码、`L-100514`..`L-100517` 或登录提交非 302 时立即抛错中止，零重试。
     """
     base = isc_base.rstrip("/")
     service = str(verify_service or "").strip()
@@ -459,51 +615,218 @@ def authenticate_cas_direct(
         if not fields["encryptKey"]:
             raise CasDirectError("ISC 登录页未返回加密公钥（encryptKey）", retryable=False)
 
-        # Step 2: 组装 fm1 表单（password 强制加密，username 仅 encodeURIComponent）
-        request_time, nonce, sign = _replay_params()
-        form_fields: dict[str, str] = {
-            "appId": fields["appId"],
-            "authMode": fields["authMode"],
-            "username": _aostarit_encrypt(_enc_uri_component(user), fields, force=fields["smPass"]),
+        # Step 1.5: POST /isc_sso/preLoginValidate/check（实测非常用 IP 短信二次认证 L-100514 检测入口）
+        sso_base = _cas_sso_base(base)
+        pre_payload = {
+            "loginAccount": _aostarit_encrypt(user, fields, force=True),
             "password": _aostarit_encrypt(pwd, fields, force=True),
-            "captchaPattern": fields["captchaPattern"],
-            "execution": fields["execution"],
-            "_eventId": "submit",
-            "messageCode": "",
-            "requestTime": request_time,
-            "nonce": nonce,
-            "sign": sign,
+            "typeMode": "",
+            "authMode": "",
+            "redirectUri": fields.get("theRedirectUri") or service,
         }
-        encoded_form = urllib.parse.urlencode(form_fields).encode("utf-8")
-
-        # Step 3: POST /isc_sso/login?service=...（禁止自动跟随 302）
-        s3, h3, resp3 = _http_call(
+        s_pre, _h_pre, r_pre = _http_call(
             opener,
-            login_url,
+            f"{sso_base}/preLoginValidate/check?{_replay_qs()}",
             method="POST",
-            data=encoded_form,
+            data=json.dumps(pre_payload).encode("utf-8"),
             headers={
                 "User-Agent": ua,
                 "Origin": origin,
                 "Referer": login_url,
-                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-                "Content-Type": "application/x-www-form-urlencoded",
+                "Content-Type": "application/json;charset=UTF-8",
                 "Accept-Encoding": "gzip",
             },
             timeout=timeout,
         )
-        if s3 not in (301, 302, 303, 307):
-            _raise_direct_block(resp3)
+        if s_pre == 200 and r_pre.strip().startswith("{"):
+            try:
+                pre_obj = json.loads(r_pre)
+            except ValueError:
+                pre_obj = None
+            if isinstance(pre_obj, dict):
+                pre_code = str(pre_obj.get("code") or "")
+                pre_msg = str(pre_obj.get("message") or "").strip()
+                pre_data = pre_obj.get("data") if isinstance(pre_obj.get("data"), dict) else {}
+                if pre_code in ("L-100515", "L-100516", "L-100517"):
+                    raise CasDirectError(
+                        RISK_CODE_MESSAGES.get(pre_code, f"ISC 风控拦截（{pre_code}）"),
+                        code=pre_code,
+                        retryable=False,
+                    )
+                if pre_code == "L-100514":
+                    if pre_data.get("sendSms") and pre_data.get("modifyTicket"):
+                        tel = str(pre_data.get("tel") or "")
+                        login_ip = str(pre_data.get("loginIp") or "")
+                        pending = {
+                            "isc_base": base,
+                            "verify_service": service,
+                            "login_url": login_url,
+                            "fields": fields,
+                            "check_data": pre_data,
+                            "cookies": _serialize_jar(jar),
+                            "username": user,
+                        }
+                        raise CasMfaRequiredError(
+                            f"当前为非常用 IP 登录，需完成短信二次认证（绑定手机：{tel or '已绑定手机'}）",
+                            tel=tel,
+                            login_ip=login_ip,
+                            pending_state=pending,
+                        )
+                    if pre_data.get("sendSms") or pre_msg:
+                        raise CasDirectError(
+                            f"{RISK_CODE_MESSAGES['L-100514']}（{pre_msg or '缺少 modifyTicket'}）",
+                            code="L-100514",
+                            retryable=False,
+                        )
 
-        ticket = _extract_ticket_from_location(h3.get("location", ""))
-        if not ticket:
-            raise CasDirectError("ISC 重定向未返回有效票据（ST），已中止", retryable=False)
-
-        # Step 4: GET /isc_sso/p3/serviceValidate?ticket=<ST>&service=<verify_service>&format=XML
-        try:
-            return validate_cas_ticket_sync(base, ticket, service, timeout=timeout)
-        except CasValidationError as exc:
-            raise CasDirectError(str(exc), code=exc.code, retryable=False) from exc
+        return _submit_cas_direct_form(
+            opener,
+            base=base,
+            service=service,
+            login_url=login_url,
+            fields=fields,
+            user=user,
+            pwd=pwd,
+            ua=ua,
+            timeout=timeout,
+        )
     finally:
         # 显式清空内存 CookieJar（不保留任何 TGC / SESSION）
+        jar.clear()
+
+
+def cas_direct_send_sms(pending_state: dict[str, Any], *, timeout: float = 12.0) -> dict[str, Any]:
+    """路线 B 短信二次认证第 1 步：复用无密码临时断点向绑定手机发送短信验证码。"""
+    base = str(pending_state.get("isc_base") or "").rstrip("/")
+    login_url = str(pending_state.get("login_url") or "")
+    fields = pending_state.get("fields") if isinstance(pending_state.get("fields"), dict) else {}
+    cdata = pending_state.get("check_data") if isinstance(pending_state.get("check_data"), dict) else {}
+    user = str(pending_state.get("username") or "").strip()
+    if not base or not fields or not user:
+        raise CasDirectError("短信二次认证会话无效，请重新提交登录", retryable=False)
+
+    jar = _restore_jar(pending_state.get("cookies") or [])
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}),
+        urllib.request.HTTPCookieProcessor(jar),
+        _NoRedirectHandler(),
+    )
+    origin = _origin_of(base)
+    ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) dsh-web-intranet/1.0"
+    sso_base = _cas_sso_base(base)
+    try:
+        body = {
+            "loginAccount": _aostarit_encrypt(user, fields, force=True),
+            "modifyTicket": _aostarit_encrypt(str(cdata.get("modifyTicket") or ""), fields, force=True),
+        }
+        st, _h, resp = _http_call(
+            opener,
+            f"{sso_base}/preLoginValidate/sendSms?{_replay_qs()}",
+            method="POST",
+            data=json.dumps(body).encode("utf-8"),
+            headers={
+                "User-Agent": ua,
+                "Origin": origin,
+                "Referer": login_url,
+                "Content-Type": "application/json;charset=UTF-8",
+                "Accept-Encoding": "gzip",
+            },
+            timeout=timeout,
+        )
+        try:
+            obj = json.loads(resp)
+        except ValueError as exc:
+            raise CasDirectError(f"发送短信接口返回非 JSON（HTTP {st}）", retryable=False) from exc
+        code = str(obj.get("code") or "")
+        msg = str(obj.get("message") or "")
+        ok = code == "100001"
+        pending_state["cookies"] = _serialize_jar(jar)
+        return {
+            "ok": ok,
+            "code": code,
+            "rate_limited": code == "L-100001",
+            "message": msg or ("短信验证码已发送" if ok else "短信发送失败"),
+            "tel": str(cdata.get("tel") or ""),
+        }
+    finally:
+        jar.clear()
+
+
+def cas_direct_verify_sms_and_login(
+    pending_state: dict[str, Any],
+    password: str,
+    sms_code: str,
+    *,
+    timeout: float = 12.0,
+) -> tuple[str, dict[str, Any]]:
+    """路线 B 短信二次认证第 2 步：校验人工输入的短信验证码并复用同一 CAS 会话完成验票脱敏。"""
+    base = str(pending_state.get("isc_base") or "").rstrip("/")
+    service = str(pending_state.get("verify_service") or "").strip()
+    login_url = str(pending_state.get("login_url") or "")
+    fields = pending_state.get("fields") if isinstance(pending_state.get("fields"), dict) else {}
+    cdata = pending_state.get("check_data") if isinstance(pending_state.get("check_data"), dict) else {}
+    user = str(pending_state.get("username") or "").strip()
+    pwd = str(password or "")
+    clean_code = str(sms_code or "").strip()
+    if not base or not service or not fields or not user:
+        raise CasDirectError("短信二次认证会话已失效，请重新登录", retryable=False)
+    if not pwd or not clean_code:
+        raise CasDirectError("请输入短信验证码并确认登录口令", retryable=False)
+
+    jar = _restore_jar(pending_state.get("cookies") or [])
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}),
+        urllib.request.HTTPCookieProcessor(jar),
+        _NoRedirectHandler(),
+    )
+    origin = _origin_of(base)
+    ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) dsh-web-intranet/1.0"
+    sso_base = _cas_sso_base(base)
+    try:
+        body = {
+            "loginAccount": _aostarit_encrypt(user, fields, force=True),
+            "smsCode": _aostarit_encrypt(clean_code, fields, force=True),
+            "modifyTicket": _aostarit_encrypt(str(cdata.get("modifyTicket") or ""), fields, force=True),
+            "typeMode": "unchecked",
+            "modifyIp": _aostarit_encrypt(str(cdata.get("loginIp") or ""), fields, force=True),
+            "existIps": _aostarit_encrypt("", fields, force=True),
+        }
+        st, _h, resp = _http_call(
+            opener,
+            f"{sso_base}/preLoginValidate/validateSmsCode?{_replay_qs()}",
+            method="POST",
+            data=json.dumps(body).encode("utf-8"),
+            headers={
+                "User-Agent": ua,
+                "Origin": origin,
+                "Referer": login_url,
+                "Content-Type": "application/json;charset=UTF-8",
+                "Accept-Encoding": "gzip",
+            },
+            timeout=timeout,
+        )
+        try:
+            obj = json.loads(resp)
+        except ValueError as exc:
+            raise CasDirectError(f"短信校验接口返回非 JSON（HTTP {st}）", retryable=False) from exc
+        code = str(obj.get("code") or "")
+        msg = str(obj.get("message") or "")
+        if code not in ("100001", "100002"):
+            raise CasDirectError(
+                msg or f"短信验证码校验未通过（{code or 'unknown'}），请核对验证码后重试",
+                code="MFA_VERIFY_FAILED",
+                retryable=False,
+            )
+        return _submit_cas_direct_form(
+            opener,
+            base=base,
+            service=service,
+            login_url=login_url,
+            fields=fields,
+            user=user,
+            pwd=pwd,
+            ua=ua,
+            timeout=timeout,
+        )
+    finally:
         jar.clear()

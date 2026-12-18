@@ -196,13 +196,14 @@ def test_v1210_unified_mail_plugin_and_27_builtin_catalog():
     assert len(BUILTIN_DIGITAL_EMPLOYEES) + len(skill_ids) + len(mcp_ids) + len(plugins) == 27
 
     sso_entry = next(p for p in plugins if p["id"] == "dsh-sgcc-sso-auth")
-    assert sso_entry["version"] == "2.1.0"
+    assert sso_entry["version"] == "2.2.0"
     assert "skill:sgcc-intranet-mail" in ((sso_entry.get("surfaces") or {}).get("agent_tools") or [])
 
-    tgz_path = REPO_ROOT / "deploy/instance/vendor-plugins/dsh-sgcc-sso-auth-2.1.0.tgz"
+    tgz_path = REPO_ROOT / "deploy/instance/vendor-plugins/dsh-sgcc-sso-auth-2.2.0.tgz"
     assert tgz_path.is_file()
     assert not (REPO_ROOT / "deploy/instance/vendor-plugins/dsh-sgcc-sso-auth-1.0.0.tgz").exists()
     assert not (REPO_ROOT / "deploy/instance/vendor-plugins/dsh-sgcc-sso-auth-2.0.0.tgz").exists()
+    assert not (REPO_ROOT / "deploy/instance/vendor-plugins/dsh-sgcc-sso-auth-2.1.0.tgz").exists()
     with tarfile.open(tgz_path, "r:gz") as tf:
         names = set(tf.getnames())
         assert "package/package.json" in names
@@ -211,9 +212,11 @@ def test_v1210_unified_mail_plugin_and_27_builtin_catalog():
         assert "package/skills/sgcc-intranet-mail/SKILL.md" in names
         assert "package/scripts/sgcc_mail_cli.py" in names
         pkg = json.loads(tf.extractfile("package/package.json").read().decode("utf-8"))
-        assert pkg["version"] == "2.1.0"
+        assert pkg["version"] == "2.2.0"
         host_src = tf.extractfile("package/host.js").read().decode("utf-8")
         assert "skills.registerProvider" in host_src
+        assert "/api/dsh-sgcc-sso/mfa-send" in host_src
+        assert "/api/dsh-sgcc-sso/mfa-verify" in host_src
         assert "/api/dsh-sgcc-sso/import-browser-session" in host_src
         assert "ctx.inject(['skills']" in host_src
 

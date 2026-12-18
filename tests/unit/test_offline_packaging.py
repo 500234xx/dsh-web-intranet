@@ -772,7 +772,7 @@ def test_powershell_build_offline_split_and_core_parity(tmp_path):
     )
     assert r_ps.returncode == 0, f"build-offline.ps1 -Role split failed:\n{r_ps.stdout}\n{r_ps.stderr}"
 
-    for role_name, expected_count in (("control", 9), ("doc", 1), ("worker", 1)):
+    for role_name, expected_count in (("control", 10), ("doc", 1), ("worker", 1)):
         tar_file = ps_out / f"dsh-web-offline-{role_name}-1.0.0-ps-amd64.tar"
         assert tar_file.is_file(), f"missing {tar_file}"
         prefix = f"dsh-web-offline-{role_name}-1.0.0-ps-amd64"

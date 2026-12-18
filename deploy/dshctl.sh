@@ -1018,16 +1018,36 @@ if recycled_entries:
 elif mode != "none" and not errors:
     print("  [recycle] 当前所有在线用户容器均已运行在最新实例镜像上，无需回收")
 
+def hub_req_retry(method: str, path: str, body: bytes | None = None, attempts: int = 3) -> tuple[int, str]:
+    code, detail = -1, ""
+    for _ in range(max(1, attempts)):
+        code, detail = hub_req(method, path, body)
+        if code not in (-1, 502, 503, 504):
+            return code, detail
+        time.sleep(2)
+    return code, detail
+
+
 prewarm_list = [u.strip() for u in prewarm_raw.split(",") if u.strip()]
+if prewarm_list:
+    hub_ready = False
+    for _ in range(15):
+        c_info, _ = hub_req("GET", "/info")
+        if c_info == 200:
+            hub_ready = True
+            break
+        time.sleep(1.5)
+    if not hub_ready:
+        print("  [prewarm] 等待 Hub API 就绪超时，继续尝试触发预热", file=sys.stderr)
 for u in prewarm_list:
     q_u = urllib.parse.quote(u, safe="")
-    code, detail = hub_req("POST", f"/users/{q_u}/server")
+    code, detail = hub_req_retry("POST", f"/users/{q_u}/server")
     if code == 404:
-        c_create, d_create = hub_req("POST", f"/users/{q_u}", b"{}")
+        c_create, d_create = hub_req_retry("POST", f"/users/{q_u}", b"{}")
         if c_create not in (200, 201, 409):
             errors.append(f"预热创建 Hub 用户 {u} 失败 (HTTP {c_create}: {d_create[:120]})")
             continue
-        code, detail = hub_req("POST", f"/users/{q_u}/server")
+        code, detail = hub_req_retry("POST", f"/users/{q_u}/server")
     print(f"  [prewarm] 触发热实例预热 {u} -> Hub HTTP {code}")
     if code not in (201, 202, 400):
         errors.append(f"预热用户 {u} 失败 (HTTP {code}: {detail[:160]})")

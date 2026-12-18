@@ -524,8 +524,8 @@ console.log('BROWSER_NAV_OK');
     assert "cas.cq.sgcc.com.cn" in saved_domains
     assert "unrelated.example.com" not in saved_domains
 
-    # 5. 验证 dsh-sgcc-sso-auth-2.1.0.tgz 包含浏览器 MFA 引导与会话导入
-    tgz = REPO_ROOT / "deploy/instance/vendor-plugins/dsh-sgcc-sso-auth-2.1.0.tgz"
+    # 5. 验证 dsh-sgcc-sso-auth-2.2.0.tgz 包含浏览器 MFA 兜底与会话导入
+    tgz = REPO_ROOT / "deploy/instance/vendor-plugins/dsh-sgcc-sso-auth-2.2.0.tgz"
     assert tgz.is_file()
     with tarfile.open(tgz, "r:gz") as tf:
         client_js = tf.extractfile("package/lib/client.js").read().decode("utf-8")

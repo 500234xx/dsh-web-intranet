@@ -40,8 +40,8 @@ __export(client_exports, {
   shouldAdoptChineseDefault: () => shouldAdoptChineseDefault
 });
 module.exports = __toCommonJS(client_exports);
-var import_react17 = __toESM(require("react"), 1);
-var import_react_dom3 = require("react-dom");
+var import_react18 = __toESM(require("react"), 1);
+var import_react_dom4 = require("react-dom");
 
 // deploy/instance/ui-kit/src/icons.js
 var import_react = __toESM(require("react"), 1);
@@ -4609,9 +4609,272 @@ function ToolboxFlyout({ slots, layout, locale }) {
   ) });
 }
 
-// deploy/instance/plugins/dsh-web-nav/src/WorkbenchTopBanners.jsx
+// deploy/instance/plugins/dsh-web-nav/src/TraceExportAction.jsx
 var import_react16 = __toESM(require("react"), 1);
+var import_react_dom3 = require("react-dom");
 var import_jsx_runtime13 = require("react/jsx-runtime");
+function resolveCurrentSessionId(explicitSessionId, sessions) {
+  if (explicitSessionId && String(explicitSessionId).trim()) {
+    return String(explicitSessionId).trim();
+  }
+  try {
+    const snap = sessions && sessions.list && typeof sessions.list.getSnapshot === "function" ? sessions.list.getSnapshot() : null;
+    if (snap && snap.byId && typeof snap.byId === "object") {
+      const mainActive = Object.values(snap.byId).find(
+        (s) => s && (s.retainedBy && s.retainedBy.mainView || 0) > 0
+      );
+      if (mainActive && mainActive.id) return String(mainActive.id);
+    }
+    if (snap && snap.activeId) return String(snap.activeId);
+  } catch {
+  }
+  if (typeof window !== "undefined") {
+    const hash = String(window.location.hash || "");
+    const hm = hash.match(/inspect_session=([^&]+)/);
+    if (hm && hm[1]) return decodeURIComponent(hm[1]);
+    const search = new URLSearchParams(String(window.location.search || ""));
+    const qsSid = search.get("session_id") || search.get("inspect_session");
+    if (qsSid && qsSid.trim()) return qsSid.trim();
+    const pm = String(window.location.pathname || "").match(/\/sessions?\/([^/?#]+)/);
+    if (pm && pm[1]) return decodeURIComponent(pm[1]);
+  }
+  return "";
+}
+function TraceExportAction({ sessionId: propSessionId, sessions }) {
+  const [open, setOpen] = import_react16.default.useState(false);
+  const [busyFmt, setBusyFmt] = import_react16.default.useState("");
+  const [errMsg, setErrMsg] = import_react16.default.useState("");
+  const [menuPos, setMenuPos] = import_react16.default.useState(null);
+  const [, setListRev] = import_react16.default.useState(0);
+  const btnRef = import_react16.default.useRef(null);
+  const menuRef = import_react16.default.useRef(null);
+  import_react16.default.useEffect(() => {
+    if (!sessions || !sessions.list || typeof sessions.list.subscribe !== "function") {
+      return void 0;
+    }
+    return sessions.list.subscribe(() => setListRev((v) => v + 1));
+  }, [sessions]);
+  const sid = resolveCurrentSessionId(propSessionId, sessions);
+  import_react16.default.useEffect(() => {
+    setOpen(false);
+    setErrMsg("");
+  }, [sid]);
+  import_react16.default.useEffect(() => {
+    if (!open) return void 0;
+    const onDown = (e) => {
+      if (btnRef.current && btnRef.current.contains(e.target)) return;
+      if (menuRef.current && menuRef.current.contains(e.target)) return;
+      setOpen(false);
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+  if (!sid) return null;
+  const toggleMenu = () => {
+    setErrMsg("");
+    if (open) {
+      setOpen(false);
+      return;
+    }
+    if (btnRef.current && typeof btnRef.current.getBoundingClientRect === "function") {
+      const rect = btnRef.current.getBoundingClientRect();
+      const vw = typeof window !== "undefined" ? window.innerWidth : 1280;
+      const right = Math.max(12, vw - rect.right);
+      setMenuPos({ top: rect.bottom + 6, right });
+    }
+    setOpen(true);
+  };
+  const handleDownload = async (fmt) => {
+    if (busyFmt) return;
+    setBusyFmt(fmt);
+    setErrMsg("");
+    try {
+      const url = instanceApiUrl(
+        `api/dsh-web-nav/session-trace/export?session_id=${encodeURIComponent(sid)}&format=${encodeURIComponent(fmt)}`
+      );
+      const r = await fetch(url, { credentials: "same-origin", cache: "no-store" });
+      if (!r.ok) {
+        const d = await r.json().catch(() => ({}));
+        setErrMsg(d && d.error || `导出失败（HTTP ${r.status}）`);
+        return;
+      }
+      const blob = await r.blob();
+      const disp = r.headers.get("content-disposition") || "";
+      const fnMatch = disp.match(/filename\*?=(?:UTF-8''|")?([^";\r\n"]+)/i);
+      const filename = fnMatch && fnMatch[1] ? decodeURIComponent(fnMatch[1].replace(/"/g, "")) : `trace-${sid.slice(0, 8)}.${fmt === "json" ? "json" : "md"}`;
+      const objUrl = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = objUrl;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(objUrl), 5e3);
+      setOpen(false);
+    } catch (err) {
+      setErrMsg(`导出失败：${err && err.message ? err.message : String(err)}`);
+    } finally {
+      setBusyFmt("");
+    }
+  };
+  const portalHost = typeof document !== "undefined" ? document.getElementById("q-portal-host") || document.body : null;
+  return /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(import_jsx_runtime13.Fragment, { children: [
+    /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
+      "button",
+      {
+        ref: btnRef,
+        type: "button",
+        "data-testid": "session-export-trace-btn",
+        title: "导出当前会话脱敏诊断轨迹（自动抹除口令、Cookie 与密钥，便于排查问题）",
+        "aria-label": "导出轨迹",
+        "aria-expanded": open,
+        onClick: toggleMenu,
+        style: {
+          display: "inline-flex",
+          alignItems: "center",
+          gap: "5px",
+          height: "28px",
+          padding: "0 9px",
+          borderRadius: "var(--q-radius-sm)",
+          border: "1px solid var(--q-line)",
+          background: open ? "var(--q-surface-2)" : "transparent",
+          color: "var(--q-text-2)",
+          fontSize: "12px",
+          fontWeight: 500,
+          cursor: "pointer",
+          whiteSpace: "nowrap",
+          flexShrink: 0
+        },
+        children: [
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Icon, { name: "download", size: 13 }),
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { children: "导出轨迹" })
+        ]
+      }
+    ),
+    open && menuPos && portalHost ? (0, import_react_dom3.createPortal)(
+      /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
+        "div",
+        {
+          ref: menuRef,
+          role: "menu",
+          "data-testid": "session-export-trace-menu",
+          style: {
+            position: "fixed",
+            top: `${menuPos.top}px`,
+            right: `${menuPos.right}px`,
+            zIndex: 9998,
+            width: "256px",
+            background: "var(--q-overlay, var(--q-bg))",
+            color: "var(--q-text-1)",
+            border: "1px solid var(--q-line)",
+            borderRadius: "var(--q-radius-md)",
+            boxShadow: "var(--q-shadow-pop)",
+            padding: "6px",
+            fontFamily: "var(--q-font)"
+          },
+          children: [
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
+              "button",
+              {
+                type: "button",
+                role: "menuitem",
+                "data-testid": "session-export-trace-md",
+                disabled: Boolean(busyFmt),
+                onClick: () => handleDownload("md"),
+                style: {
+                  width: "100%",
+                  textAlign: "left",
+                  padding: "8px 10px",
+                  border: "none",
+                  borderRadius: "var(--q-radius-sm, 6px)",
+                  background: "transparent",
+                  color: "var(--q-text-1)",
+                  cursor: busyFmt ? "not-allowed" : "pointer",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "2px"
+                },
+                children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { style: { fontSize: "13px", fontWeight: 500 }, children: busyFmt === "md" ? "正在生成诊断报告…" : "导出诊断报告 (.md)" }),
+                  /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { style: { fontSize: "11.5px", color: "var(--q-text-3)" }, children: "含报错速览、压缩记录与执行时间线（推荐）" })
+                ]
+              }
+            ),
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
+              "button",
+              {
+                type: "button",
+                role: "menuitem",
+                "data-testid": "session-export-trace-json",
+                disabled: Boolean(busyFmt),
+                onClick: () => handleDownload("json"),
+                style: {
+                  width: "100%",
+                  textAlign: "left",
+                  padding: "8px 10px",
+                  border: "none",
+                  borderRadius: "var(--q-radius-sm, 6px)",
+                  background: "transparent",
+                  color: "var(--q-text-1)",
+                  cursor: busyFmt ? "not-allowed" : "pointer",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "2px"
+                },
+                children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { style: { fontSize: "13px", fontWeight: 500 }, children: busyFmt === "json" ? "正在打包事件数据…" : "导出原始事件 (.json)" }),
+                  /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { style: { fontSize: "11.5px", color: "var(--q-text-3)" }, children: "完整结构化事件流，便于深度回放排障" })
+                ]
+              }
+            ),
+            errMsg ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+              "div",
+              {
+                role: "alert",
+                style: {
+                  marginTop: "4px",
+                  padding: "6px 8px",
+                  borderRadius: "var(--q-radius-sm, 6px)",
+                  background: "var(--q-danger-subtle)",
+                  color: "var(--q-danger)",
+                  fontSize: "12px",
+                  lineHeight: 1.45
+                },
+                children: errMsg
+              }
+            ) : null,
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+              "div",
+              {
+                style: {
+                  marginTop: "6px",
+                  padding: "6px 8px 4px",
+                  borderTop: "1px solid var(--q-line)",
+                  fontSize: "11px",
+                  lineHeight: 1.45,
+                  color: "var(--q-text-3)"
+                },
+                children: "导出时已自动抹除密码、Cookie、TGC、API 密钥与大体积图片载荷。"
+              }
+            )
+          ]
+        }
+      ),
+      portalHost
+    ) : null
+  ] });
+}
+
+// deploy/instance/plugins/dsh-web-nav/src/WorkbenchTopBanners.jsx
+var import_react17 = __toESM(require("react"), 1);
+var import_jsx_runtime14 = require("react/jsx-runtime");
 var NOTICE_STORAGE_KEY = "dsh.notice.dismissed";
 function parseInspectSessionFromHash() {
   if (typeof window === "undefined") return "";
@@ -4707,9 +4970,9 @@ async function openSessionAndActivateTrajectory(targetSid, { layout, uiWorkspace
 }
 function WorkbenchTopBanners({ layout, uiWorkspace, uiSession, sessions }) {
   const { me, publicConfig, inspectCtx } = useIdentity();
-  const wrapRef = (0, import_react16.useRef)(null);
-  const locatedSidRef = (0, import_react16.useRef)("");
-  const [hashInspectSid, setHashInspectSid] = (0, import_react16.useState)(() => parseInspectSessionFromHash());
+  const wrapRef = (0, import_react17.useRef)(null);
+  const locatedSidRef = (0, import_react17.useRef)("");
+  const [hashInspectSid, setHashInspectSid] = (0, import_react17.useState)(() => parseInspectSessionFromHash());
   const curUrlUser = expectedUrlUser();
   const inspectActive = Boolean(
     inspectCtx?.active && (!curUrlUser || !inspectCtx?.targetOwner || inspectCtx.targetOwner === curUrlUser)
@@ -4717,11 +4980,11 @@ function WorkbenchTopBanners({ layout, uiWorkspace, uiSession, sessions }) {
   const announcement = me && me.announcement || publicConfig && publicConfig.announcement || null;
   const noticeText = String(announcement && (announcement.text || announcement.message) || "").trim();
   const noticeVersion = String(announcement && (announcement.version || announcement.id) || "1");
-  const [dismissedVer, setDismissedVer] = (0, import_react16.useState)(() => readDismissedVersion(inspectActive));
-  (0, import_react16.useEffect)(() => {
+  const [dismissedVer, setDismissedVer] = (0, import_react17.useState)(() => readDismissedVersion(inspectActive));
+  (0, import_react17.useEffect)(() => {
     setDismissedVer(readDismissedVersion(inspectActive));
   }, [inspectActive, noticeVersion]);
-  (0, import_react16.useEffect)(() => {
+  (0, import_react17.useEffect)(() => {
     void loadInspectStatus(true);
     const onHash = () => {
       const sid = parseInspectSessionFromHash();
@@ -4733,14 +4996,14 @@ function WorkbenchTopBanners({ layout, uiWorkspace, uiSession, sessions }) {
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
-  (0, import_react16.useEffect)(() => {
+  (0, import_react17.useEffect)(() => {
     if (!inspectActive || !hashInspectSid) return;
     try {
       sessionStorage.setItem("dsh.inspect.target_session", hashInspectSid);
     } catch {
     }
   }, [inspectActive, hashInspectSid]);
-  (0, import_react16.useEffect)(() => {
+  (0, import_react17.useEffect)(() => {
     if (typeof document === "undefined") return void 0;
     if (!inspectActive) {
       document.documentElement.removeAttribute("data-dsh-inspect-mode");
@@ -4768,7 +5031,7 @@ function WorkbenchTopBanners({ layout, uiWorkspace, uiSession, sessions }) {
       document.removeEventListener("click", blockComposerWrite, true);
     };
   }, [inspectActive]);
-  (0, import_react16.useEffect)(() => {
+  (0, import_react17.useEffect)(() => {
     const targetSid = hashInspectSid || (() => {
       try {
         return inspectActive ? sessionStorage.getItem("dsh.inspect.target_session") || "" : "";
@@ -4784,7 +5047,7 @@ function WorkbenchTopBanners({ layout, uiWorkspace, uiSession, sessions }) {
     announcement && announcement.enabled !== false && noticeText && dismissedVer !== noticeVersion
   );
   const hasAnyBanner = inspectActive || showAnnouncement;
-  (0, import_react16.useEffect)(() => {
+  (0, import_react17.useEffect)(() => {
     if (typeof document === "undefined") return void 0;
     const html = document.documentElement;
     if (!hasAnyBanner) {
@@ -4813,30 +5076,30 @@ function WorkbenchTopBanners({ layout, uiWorkspace, uiSession, sessions }) {
       html.style.setProperty("--q-top-banner-h", "0px");
     };
   }, [hasAnyBanner, inspectActive, showAnnouncement]);
-  const handleDismissAnnouncement = (0, import_react16.useCallback)(() => {
+  const handleDismissAnnouncement = (0, import_react17.useCallback)(() => {
     writeDismissedVersion(noticeVersion, inspectActive);
     setDismissedVer(noticeVersion);
   }, [noticeVersion, inspectActive]);
   if (!hasAnyBanner) return null;
   const ownerLabel = inspectCtx?.targetOwner || expectedUrlUser() || "";
   const noticeTone = String(announcement?.level || "info").toLowerCase();
-  return /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(QinghengRoot, { overlay: true, children: /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { ref: wrapRef, className: "q-wb-top-banners", "data-testid": "workbench-top-banners", children: [
-    inspectActive ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
+  return /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(QinghengRoot, { overlay: true, children: /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { ref: wrapRef, className: "q-wb-top-banners", "data-testid": "workbench-top-banners", children: [
+    inspectActive ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(
       "div",
       {
         className: "q-wb-banner q-wb-banner--inspect",
         role: "status",
         "data-testid": "admin-inspect-readonly-banner",
         children: [
-          /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { className: "q-wb-banner__main", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Icon, { name: "shield", size: 15 }),
-            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { children: "管理员只读巡检模式 · 正在巡检成员实例（已锁定发言、终端与文件修改）" }),
-            ownerLabel ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { className: "q-wb-banner__pill", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("span", { className: "q-wb-banner__main", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Icon, { name: "shield", size: 15 }),
+            /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { children: "管理员只读巡检模式 · 正在巡检成员实例（已锁定发言、终端与文件修改）" }),
+            ownerLabel ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("span", { className: "q-wb-banner__pill", children: [
               "被巡检实例：",
               ownerLabel
             ] }) : null
           ] }),
-          hashInspectSid ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+          hashInspectSid ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
             "button",
             {
               type: "button",
@@ -4856,7 +5119,7 @@ function WorkbenchTopBanners({ layout, uiWorkspace, uiSession, sessions }) {
         ]
       }
     ) : null,
-    showAnnouncement ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
+    showAnnouncement ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(
       "div",
       {
         className: "q-wb-banner q-wb-banner--notice",
@@ -4865,12 +5128,12 @@ function WorkbenchTopBanners({ layout, uiWorkspace, uiSession, sessions }) {
         "aria-label": "系统通知",
         "data-testid": "workbench-announcement-banner",
         children: [
-          /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { className: "q-wb-banner__main", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Icon, { name: "megaphone", size: 15 }),
-            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "q-wb-banner__text", children: noticeText })
+          /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("span", { className: "q-wb-banner__main", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Icon, { name: "megaphone", size: 15 }),
+            /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { className: "q-wb-banner__text", children: noticeText })
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { className: "q-wb-banner__actions", children: [
-            announcement.link_url ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("span", { className: "q-wb-banner__actions", children: [
+            announcement.link_url ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
               "a",
               {
                 className: "q-wb-banner__link",
@@ -4882,7 +5145,7 @@ function WorkbenchTopBanners({ layout, uiWorkspace, uiSession, sessions }) {
                 children: announcement.link_label || "查看详情"
               }
             ) : null,
-            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+            /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
               "button",
               {
                 type: "button",
@@ -4890,7 +5153,7 @@ function WorkbenchTopBanners({ layout, uiWorkspace, uiSession, sessions }) {
                 "aria-label": "关闭公告",
                 "data-testid": "announcement-dismiss-btn",
                 onClick: handleDismissAnnouncement,
-                children: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Icon, { name: "x", size: 14 })
+                children: /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Icon, { name: "x", size: 14 })
               }
             )
           ] })
@@ -7365,7 +7628,7 @@ function ensureHostCleanupStyles() {
 }
 
 // deploy/instance/plugins/dsh-web-nav/src/client.jsx
-var import_jsx_runtime14 = require("react/jsx-runtime");
+var import_jsx_runtime15 = require("react/jsx-runtime");
 var FOREIGN_HERO_TAGLINE = /into the unknown/i;
 function shouldAdoptChineseDefault(snapshot) {
   if (!snapshot || typeof snapshot !== "object") return false;
@@ -8138,9 +8401,9 @@ function apply(ctx) {
   );
   function WorkbenchGlobalOverlays() {
     if (typeof document === "undefined" || !document.body) return null;
-    return (0, import_react_dom3.createPortal)(
-      /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(import_jsx_runtime14.Fragment, { children: [
-        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+    return (0, import_react_dom4.createPortal)(
+      /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(import_jsx_runtime15.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
           WorkbenchTopBanners,
           {
             layout: ctx.layout,
@@ -8149,14 +8412,33 @@ function apply(ctx) {
             sessions: ctx.sessions
           }
         ),
-        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(OnboardingTour, { layout: ctx.layout }),
-        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(ToolboxFlyout, { slots: ctx.slots, layout: ctx.layout, locale: ctx.locale }),
-        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(CommandPalette, { slots: ctx.slots, layout: ctx.layout, shortcuts: ctx.shortcuts }),
-        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(FeedbackModalHost, { sessions: ctx.sessions })
+        /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(OnboardingTour, { layout: ctx.layout }),
+        /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(ToolboxFlyout, { slots: ctx.slots, layout: ctx.layout, locale: ctx.locale }),
+        /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(CommandPalette, { slots: ctx.slots, layout: ctx.layout, shortcuts: ctx.shortcuts }),
+        /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(FeedbackModalHost, { sessions: ctx.sessions })
       ] }),
       document.body
     );
   }
+  ctx.slots.inject(
+    "conversation.session.header.utilities",
+    () => ctx.slots.register(
+      {
+        name: "conversation.session.header.utilities",
+        id: "dsh-web-nav.trace-export",
+        order: 10,
+        locale: NS_NAV,
+        inject: (slotArg) => {
+          const sid = typeof slotArg === "string" ? slotArg.trim() : slotArg && typeof slotArg === "object" ? String(slotArg.sessionId || slotArg.id || "").trim() : "";
+          return {
+            sessionId: sid,
+            sessions: ctx.sessions
+          };
+        }
+      },
+      TraceExportAction
+    )
+  );
   ctx.slots.inject(
     "shell.overlay",
     () => ctx.slots.register(

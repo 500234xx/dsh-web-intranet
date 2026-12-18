@@ -63,6 +63,28 @@
   .login-submit {
     width: 100%; height: 38px; justify-content: center; font-size: 14px;
   }
+  .mfa-box {
+    margin: 0 0 16px; padding: 11px 12px; border-radius: var(--q-r-md);
+    font-size: 12.5px; line-height: 1.55;
+    background: var(--q-brand-subtle); color: var(--q-brand-text, var(--q-text-1));
+    border: 1px solid var(--q-line);
+  }
+  .mfa-code-row {
+    display: flex; gap: 8px; align-items: center;
+  }
+  .mfa-code-row input { flex: 1; min-width: 0; }
+  .mfa-send-btn {
+    flex-shrink: 0; height: 40px; padding: 0 12px;
+    border-radius: var(--q-r-md); border: 1px solid var(--q-line-strong);
+    background: var(--q-surface-0); color: var(--q-text-1);
+    font-size: 12.5px; font-weight: 500; cursor: pointer; white-space: nowrap;
+  }
+  .mfa-send-btn:disabled { opacity: .6; cursor: not-allowed; }
+  .mfa-back-link {
+    display: inline-block; margin-top: 10px; font-size: 12.5px;
+    color: var(--q-text-3); text-decoration: none;
+  }
+  .mfa-back-link:hover { color: var(--q-text-1); text-decoration: underline; }
   .foot {
     margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--q-line);
     font-size: 12px; color: var(--q-text-3); line-height: 1.6;
@@ -130,6 +152,104 @@
   <div class="alert" role="alert">{{ login_error }}</div>
   {% endif %}
 
+  {% if mfa_mode %}
+  <div class="mfa-box" data-testid="cas-mfa-banner">
+    <div><strong>短信二次认证（非常用 IP 安全核验）</strong></div>
+    <div>绑定手机：{{ mfa_tel or '已绑定手机' }}{% if mfa_login_ip %} · 当前 IP：{{ mfa_login_ip }}{% endif %}</div>
+  </div>
+  <div id="cas-mfa-status" class="notice" hidden></div>
+  <form method="post" action="/hub/login" autocomplete="off">
+    <input type="hidden" name="_xsrf" value="{{ xsrf }}">
+    <input type="hidden" name="mfa_token" id="cas-mfa-token" value="{{ mfa_token }}">
+    <input type="hidden" name="username" value="{{ username or '' }}">
+    {% if next_url %}
+    <input type="hidden" name="next" value="{{ next_url }}">
+    {% endif %}
+    <div class="field">
+      <label for="isc-sms-code">短信验证码</label>
+      <div class="mfa-code-row">
+        <input id="isc-sms-code" name="sms_code" type="text" inputmode="numeric" placeholder="请输入 6 位短信验证码" autofocus required>
+        <button id="cas-mfa-send-btn" type="button" class="mfa-send-btn">发送验证码</button>
+      </div>
+    </div>
+    <div class="field">
+      <label for="isc-password">确认登录口令（平台零留存）</label>
+      <input id="isc-password" name="password" type="password" placeholder="请再次输入 ISC 登录口令" required autocomplete="current-password">
+    </div>
+    <button type="submit" class="q-btn q-btn--primary q-btn--md login-submit">验证并登录</button>
+    <div style="text-align:center;">
+      <a class="mfa-back-link" href="/hub/login{% if next_url %}?next={{ next_url | urlencode }}{% endif %}">返回账号密码登录</a>
+    </div>
+  </form>
+  <script>
+    (function () {
+      var btn = document.getElementById('cas-mfa-send-btn');
+      var statusEl = document.getElementById('cas-mfa-status');
+      var tokEl = document.getElementById('cas-mfa-token');
+      var xsrfEl = document.querySelector('input[name="_xsrf"]');
+      if (!btn || !tokEl) return;
+      var countdown = 0;
+      var timer = null;
+      function setStatus(txt, isErr) {
+        if (!statusEl) return;
+        statusEl.textContent = txt;
+        statusEl.hidden = !txt;
+        statusEl.className = isErr ? 'alert' : 'notice';
+      }
+      function startCooldown(sec) {
+        countdown = sec;
+        btn.disabled = true;
+        btn.textContent = countdown + 's 后重发';
+        if (timer) clearInterval(timer);
+        timer = setInterval(function () {
+          countdown -= 1;
+          if (countdown <= 0) {
+            clearInterval(timer);
+            timer = null;
+            btn.disabled = false;
+            btn.textContent = '重新发送';
+          } else {
+            btn.textContent = countdown + 's 后重发';
+          }
+        }, 1000);
+      }
+      btn.addEventListener('click', function () {
+        if (btn.disabled) return;
+        btn.disabled = true;
+        btn.textContent = '发送中…';
+        setStatus('', false);
+        var fd = new URLSearchParams();
+        fd.set('_xsrf', xsrfEl ? xsrfEl.value : '');
+        fd.set('mfa_token', tokEl.value);
+        fetch('/hub/isc_mfa_send', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: fd.toString()
+        }).then(function (r) {
+          return r.json().catch(function () { return { ok: false, error: '服务端响应解析失败' }; });
+        }).then(function (d) {
+          if (d && d.ok) {
+            setStatus(d.message || '短信验证码已发送，请查收手机短信', false);
+            startCooldown(60);
+          } else {
+            setStatus((d && (d.error || d.message)) || '短信发送未通过，请稍后再试', true);
+            if (d && d.rate_limited) {
+              startCooldown(60);
+            } else {
+              btn.disabled = false;
+              btn.textContent = '发送验证码';
+            }
+          }
+        }).catch(function () {
+          setStatus('网络请求失败，请检查内网连通性后重试', true);
+          btn.disabled = false;
+          btn.textContent = '发送验证码';
+        });
+      });
+    })();
+  </script>
+  {% else %}
   <form method="post" action="/hub/login" autocomplete="on">
     <input type="hidden" name="_xsrf" value="{{ xsrf }}">
     {% if next_url %}
@@ -145,6 +265,7 @@
     </div>
     <button type="submit" class="q-btn q-btn--primary q-btn--md login-submit">登 录</button>
   </form>
+  {% endif %}
 
   <div class="foot">
     <div>口令仅在本次认证瞬间经加密通道提交至统一身份认证中心验票，平台严禁留存任何口令凭据。</div>
