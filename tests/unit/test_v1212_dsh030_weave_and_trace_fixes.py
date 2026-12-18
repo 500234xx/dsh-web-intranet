@@ -51,6 +51,15 @@ def test_dsh030_node24_runtime_shim_admin_patch_and_spill_policy(tmp_path: Path)
     missing_showcase = all_builtin_ids - set(showcase_mod.SHOWCASE_PROFILES.keys())
     assert not missing_showcase, f"build_catalog_showcase.py 缺少内置能力配置: {missing_showcase}"
 
+    # 确认 market-publish.py 适配 Node 24 / npm 11 预发布版本（如 0.3.0-rc.4）显式 --tag latest
+    mpub = _load_script("mpub_npm11_check", "deploy/instance/market-publish.py")
+    cmd_pre = mpub.build_publish_cmd(Path("/tmp/a.tgz"), "0.3.0-rc.4", has_higher=False, registry="http://verdaccio:4873", npmrc=Path("/tmp/n"))
+    assert cmd_pre[-2:] == ["--tag", "latest"]
+    cmd_legacy = mpub.build_publish_cmd(Path("/tmp/a.tgz"), "0.3.0-rc.4", has_higher=True, registry="http://verdaccio:4873", npmrc=Path("/tmp/n"))
+    assert cmd_legacy[-2:] == ["--tag", "legacy-0-3-0-rc-4"]
+    cmd_stable = mpub.build_publish_cmd(Path("/tmp/a.tgz"), "0.8.24", has_higher=False, registry="http://verdaccio:4873", npmrc=Path("/tmp/n"))
+    assert "--tag" not in cmd_stable
+
     admin_patch = (REPO_ROOT / "deploy/instance/admin-patch.mjs").read_text("utf-8")
     for disabled_id in (
         "deepseek-auth",

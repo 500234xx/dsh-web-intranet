@@ -119,6 +119,29 @@ def force_unpublish(name: str, ver: str, only_version: bool,
     return False, last_err
 
 
+def build_publish_cmd(tgz: Path, ver: str, *, has_higher: bool, registry: str, npmrc: Path) -> list[str]:
+    """构造 npm 11 兼容的发布命令：已存在更高版本打 legacy tag，预发布版本（含 '-'）显式指定 --tag latest。"""
+    pub_cmd = [
+        "npm", "publish", str(tgz), "--registry", registry,
+        "--userconfig", str(npmrc), "--ignore-scripts",
+    ]
+    if has_higher:
+        safe_tag = "legacy-" + re.sub(r"[^0-9A-Za-z-]+", "-", str(ver)).strip("-")
+        pub_cmd.extend(["--tag", safe_tag])
+    elif "-" in str(ver):
+        pub_cmd.extend(["--tag", "latest"])
+    return pub_cmd
+
+
+def _extract_npm_error(stderr: str, stdout: str) -> str:
+    lines = [
+        ln.strip()
+        for ln in (stderr or stdout or "").splitlines()
+        if ln.strip() and "A complete log of this run can be found in:" not in ln
+    ]
+    return lines[-1] if lines else "?"
+
+
 def _semver_sort_key(ver: str) -> tuple:
     """按 SemVer 语义排序版本号，确保同包多版本（如 semver 7.6.3 与 7.10.0）由低到高依次发布。"""
     clean = str(ver or "0.0.0").strip().lstrip("v")
@@ -196,22 +219,15 @@ def main() -> int:
         has_higher = any(
             _semver_sort_key(ev) > cur_key for ev in (have_cache.get(name) or {}).keys()
         )
-        pub_cmd = [
-            "npm", "publish", str(t), "--registry", REG,
-            "--userconfig", str(npmrc), "--ignore-scripts",
-        ]
-        if has_higher:
-            safe_tag = "legacy-" + re.sub(r"[^0-9A-Za-z-]+", "-", str(ver)).strip("-")
-            pub_cmd.extend(["--tag", safe_tag])
+        pub_cmd = build_publish_cmd(t, ver, has_higher=has_higher, registry=REG, npmrc=npmrc)
         r = subprocess.run(pub_cmd, capture_output=True, text=True)
         if r.returncode == 0:
             ok += 1
             have_cache[name][ver] = meta
             print(f"[market-publish] 发布 {name}@{ver}")
         else:
-            tail = (r.stderr or r.stdout).strip().splitlines()
             print(f"[market-publish] {name}@{ver} 失败:"
-                  f" {tail[-1] if tail else '?'}")
+                  f" {_extract_npm_error(r.stderr, r.stdout)}")
             failed += 1
     print(f"[market-publish] 完成: 新发 {ok}, 已有 {skipped},"
           f" 失败 {failed}")
