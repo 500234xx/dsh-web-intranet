@@ -457,9 +457,11 @@ async def _pipe(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> N
 
 def _write_http_error(writer: asyncio.StreamWriter, status: int, title: str, msg: str) -> None:
     body = json.dumps({"ok": False, "error": msg}, ensure_ascii=False).encode("utf-8")
+    extra_hdr = "X-DSH-Egress-Blocked: 1\r\n" if status == 403 else ""
     hdr = (
         f"HTTP/1.1 {status} {title}\r\n"
         "Content-Type: application/json; charset=utf-8\r\n"
+        f"{extra_hdr}"
         f"Content-Length: {len(body)}\r\n"
         "Connection: close\r\n\r\n"
     ).encode("utf-8")

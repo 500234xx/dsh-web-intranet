@@ -74,10 +74,13 @@ DEFAULT_SYSTEM_ONE_RULE_PROMPT = (
 )
 
 DEFAULT_GATEWAY_RESILIENCE: dict[str, int] = {
-    "timeout_sec": 120,
+    "timeout_sec": 180,
     "num_retries": 2,
     "allowed_fails": 2,
     "cooldown_sec": 15,
+    "ptc_timeout_sec": 300,
+    "compact_threshold_pct": 82,
+    "compact_retain_pct": 12,
 }
 
 
@@ -1277,12 +1280,17 @@ def load_gateway_resilience(engine) -> dict[str, int]:
         ("num_retries", 0, 5),
         ("allowed_fails", 1, 20),
         ("cooldown_sec", 0, 300),
+        ("ptc_timeout_sec", 60, 600),
+        ("compact_threshold_pct", 50, 92),
+        ("compact_retain_pct", 5, 35),
     ):
         if k in saved and saved[k] is not None:
             try:
                 out[k] = max(lo, min(hi, int(saved[k])))
             except (TypeError, ValueError):
                 pass
+    if out["compact_retain_pct"] >= out["compact_threshold_pct"]:
+        out["compact_retain_pct"] = max(5, min(35, out["compact_threshold_pct"] // 2))
     return out
 
 
@@ -1297,6 +1305,9 @@ def save_gateway_resilience(engine, actor: str, payload: dict[str, Any]) -> dict
         "num_retries": (0, 5, "失败重试次数"),
         "allowed_fails": (1, 20, "熔断失败阈值"),
         "cooldown_sec": (0, 300, "熔断冷却秒数"),
+        "ptc_timeout_sec": (60, 600, "PTC 单次执行超时"),
+        "compact_threshold_pct": (50, 92, "自动压缩触发阈值"),
+        "compact_retain_pct": (5, 35, "压缩保留最近占比"),
     }
     for k, (lo, hi, label) in bounds.items():
         try:
@@ -1306,6 +1317,8 @@ def save_gateway_resilience(engine, actor: str, payload: dict[str, Any]) -> dict
         if v < lo or v > hi:
             raise ValueError(f"{label}（{k}）须在 {lo}~{hi} 之间")
         clean[k] = v
+    if clean["compact_retain_pct"] >= clean["compact_threshold_pct"]:
+        raise ValueError("压缩保留最近占比须小于自动压缩触发阈值")
     ConfigStore(engine).set(str(actor or "admin")[:120], GATEWAY_RESILIENCE_KEY, json.dumps(clean, ensure_ascii=False))
     return clean
 
@@ -2070,6 +2083,179 @@ def normalize_llm_error_response(
             return status_code, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json"
 
     return status_code, raw_body, media_type or "application/json"
+
+
+def detect_thinking_exhausted_empty_response(raw_body: bytes) -> dict[str, Any] | None:
+    """检测非流式 HTTP 200 响应是否因思考链耗尽输出预算导致正文 content 为 null/空串（排除正常 tool_calls）。"""
+    if not raw_body:
+        return None
+    try:
+        parsed = json.loads(raw_body.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    choices = parsed.get("choices")
+    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+        return None
+    ch0 = choices[0]
+    msg = ch0.get("message")
+    if not isinstance(msg, dict):
+        return None
+    if msg.get("tool_calls") or msg.get("function_call") or msg.get("images"):
+        return None
+    content = msg.get("content")
+    if isinstance(content, str) and content.strip():
+        return None
+    if isinstance(content, list) and any(
+        isinstance(b, dict)
+        and (
+            str(b.get("text") or "").strip()
+            or str(b.get("type") or "").strip().lower() in ("image_url", "image", "audio", "input_audio")
+        )
+        for b in content
+    ):
+        return None
+    finish_reason = str(ch0.get("finish_reason") or "").strip().lower()
+    has_reasoning = bool(str(msg.get("reasoning_content") or msg.get("reasoning") or "").strip())
+    usage = parsed.get("usage") if isinstance(parsed.get("usage"), dict) else {}
+    details = usage.get("completion_tokens_details") if isinstance(usage.get("completion_tokens_details"), dict) else {}
+    try:
+        reasoning_tokens = int(details.get("reasoning_tokens") or 0)
+    except (TypeError, ValueError):
+        reasoning_tokens = 0
+    if finish_reason != "length" and not has_reasoning and reasoning_tokens <= 0:
+        return None
+    try:
+        prompt_tokens = int(usage.get("prompt_tokens") or 0)
+    except (TypeError, ValueError):
+        prompt_tokens = 0
+    try:
+        completion_tokens = int(usage.get("completion_tokens") or 0)
+    except (TypeError, ValueError):
+        completion_tokens = 0
+    return {
+        "finish_reason": finish_reason or "unknown",
+        "has_reasoning": has_reasoning,
+        "reasoning_tokens": reasoning_tokens,
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+    }
+
+
+def build_thinking_recovery_retry_request(
+    cur_body: dict[str, Any],
+    *,
+    node_obj: dict[str, Any] | None = None,
+    tier_def: dict[str, Any] | None = None,
+    diag: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    """当非流式上游返回思考耗尽空正文（content=null）时，构造 1 次透明自愈重试请求：
+    1) 翻倍/抬高 max_tokens 至安全上限（排除 max_tokens=1 健康探针）；
+    2) 同步将思考强度降一档（优先复用节点实证协议画像 thinking_map，确保重试产出有效正文）。
+    """
+    if not isinstance(cur_body, dict) or cur_body.get("stream"):
+        return None
+    mt_key = (
+        "max_completion_tokens"
+        if (
+            "max_completion_tokens" in cur_body
+            and isinstance(cur_body.get("max_completion_tokens"), int)
+            and not isinstance(cur_body.get("max_completion_tokens"), bool)
+        )
+        else "max_tokens"
+    )
+    raw_mt = cur_body.get(mt_key)
+    cur_mt = raw_mt if (isinstance(raw_mt, int) and not isinstance(raw_mt, bool)) else 0
+    if cur_mt == 1:
+        return None
+
+    retry_body = dict(cur_body)
+    eff_ctx_w = 0
+    for src_obj in (node_obj, tier_def):
+        if isinstance(src_obj, dict):
+            try:
+                cand_w = int(src_obj.get("contextWindow") or src_obj.get("context_window") or 0)
+            except (TypeError, ValueError):
+                cand_w = 0
+            if cand_w >= 4096:
+                eff_ctx_w = cand_w
+                break
+    if eff_ctx_w < 4096:
+        eff_ctx_w = 128000
+
+    prompt_tokens = int((diag or {}).get("prompt_tokens") or 0)
+    base_cap = derive_model_max_tokens(eff_ctx_w)
+    if prompt_tokens > 0:
+        remaining = eff_ctx_w - prompt_tokens - 512
+        if remaining < 256:
+            return None
+        max_safe_out = min(32768, remaining)
+    else:
+        max_safe_out = max(base_cap, 16384)
+    target_mt = min(max(cur_mt * 2, 8192), max_safe_out) if cur_mt > 0 else min(16384, max_safe_out)
+    if target_mt > cur_mt:
+        retry_body[mt_key] = target_mt
+
+    profile = (
+        normalize_protocol_profile(node_obj.get("protocol_profile"))
+        if isinstance(node_obj, dict)
+        else {}
+    )
+    thinking_map = profile.get("thinking_map") if isinstance(profile.get("thinking_map"), dict) else {}
+    rejected_efforts = set(profile.get("rejected_efforts") or ())
+    t_proto = (
+        normalize_thinking_protocol(node_obj.get("thinking_protocol"))
+        if isinstance(node_obj, dict)
+        else "auto"
+    )
+    cur_effort = normalize_reasoning_effort(
+        cur_body.get("reasoning_effort")
+        or (tier_def or {}).get("reasoning_effort")
+        or "",
+        tier_id=str((tier_def or {}).get("id") or ""),
+    )
+    cur_intent = canonical_thinking_intent(cur_effort)
+    already_off = (
+        cur_intent == "off"
+        or cur_body.get("enable_thinking") is False
+        or (
+            isinstance(cur_body.get("chat_template_kwargs"), dict)
+            and cur_body["chat_template_kwargs"].get("enable_thinking") is False
+        )
+        or (
+            isinstance(cur_body.get("thinking"), dict)
+            and str(cur_body["thinking"].get("type") or "").lower() == "disabled"
+        )
+    )
+    if not already_off and t_proto != "none":
+        next_intent = "off" if cur_intent in ("low", "") else ("low" if cur_intent in ("medium", "high") else "off")
+        for tk in THINKING_CONTROL_KEYS:
+            retry_body.pop(tk, None)
+        if next_intent in thinking_map and isinstance(thinking_map[next_intent], dict):
+            for pk, pv in thinking_map[next_intent].items():
+                if pk not in _FORBIDDEN_PROFILE_PATCH_KEYS:
+                    retry_body[pk] = dict(pv) if isinstance(pv, dict) else pv
+        elif "off" in thinking_map and isinstance(thinking_map["off"], dict):
+            for pk, pv in thinking_map["off"].items():
+                if pk not in _FORBIDDEN_PROFILE_PATCH_KEYS:
+                    retry_body[pk] = dict(pv) if isinstance(pv, dict) else pv
+        elif "low" in thinking_map and isinstance(thinking_map["low"], dict):
+            for pk, pv in thinking_map["low"].items():
+                if pk not in _FORBIDDEN_PROFILE_PATCH_KEYS:
+                    retry_body[pk] = dict(pv) if isinstance(pv, dict) else pv
+        elif t_proto == "qwen_chat_template" or is_qwen_model_node(node_obj):
+            retry_body["chat_template_kwargs"] = {"enable_thinking": False}
+        elif t_proto == "qwen_enable_thinking":
+            retry_body["enable_thinking"] = False
+        elif t_proto == "ark_thinking":
+            retry_body["thinking"] = {"type": "disabled"}
+        else:
+            fallback_eff = "low" if "low" not in rejected_efforts else ("none" if "none" not in rejected_efforts else "")
+            if fallback_eff:
+                retry_body["reasoning_effort"] = fallback_eff
+
+    return retry_body if retry_body != cur_body else None
 
 
 def normalize_llm_json_response(

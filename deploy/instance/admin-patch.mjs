@@ -3,6 +3,7 @@ import fs from "node:fs";
 import {
   deriveModelMaxTokens,
   resolvePercentageCompactionConfig,
+  resolvePtcTimeoutMs,
 } from "./compaction-policy.mjs";
 
 const die = (msg) => {
@@ -64,6 +65,15 @@ if (rawPlatformUrl && typeof globalThis.fetch === "function") {
       }
       if (typeof pubCfg.fast_mode_ptc_default === "boolean") {
         instanceConfig.fast_mode_ptc_default = pubCfg.fast_mode_ptc_default;
+      }
+      if (typeof pubCfg.ptc_timeout_ms === "number" && Number.isFinite(pubCfg.ptc_timeout_ms)) {
+        instanceConfig.ptc_timeout_ms = Math.floor(pubCfg.ptc_timeout_ms);
+      }
+      if (typeof pubCfg.compact_threshold_ratio === "number" && Number.isFinite(pubCfg.compact_threshold_ratio)) {
+        instanceConfig.compact_threshold_ratio = pubCfg.compact_threshold_ratio;
+      }
+      if (typeof pubCfg.compact_retain_ratio === "number" && Number.isFinite(pubCfg.compact_retain_ratio)) {
+        instanceConfig.compact_retain_ratio = pubCfg.compact_retain_ratio;
       }
       const knownById = new Map(models.map((m) => [m.id, m]));
       const upsertTierModel = (tier) => {
@@ -195,6 +205,8 @@ const platformManaged = [
 const commonInserts = [
   { id: "dsh-web-activity", name: "/opt/dsh-web/dsh-web-activity.mjs" },
   { id: "dsh-web-mcp", name: "/opt/dsh-web/dsh-web-mcp.mjs" },
+  { id: "dsh-web-token-meter", name: "/opt/dsh-web/dsh-web-token-meter.mjs" },
+  { id: "dsh-web-microcompact", name: "/opt/dsh-web/dsh-web-microcompact.mjs" },
   { id: "dsh-web-ptc-guard", name: "/opt/dsh-web/ptc-syntax-guard.mjs" },
   { id: "dsh-web-attachment-guard", name: "/opt/dsh-web/dsh-web-attachment-guard.mjs" },
   // 默认模型服务的顶替件。web 模式经 DSH_PLUGINS 预装进用户
@@ -285,6 +297,14 @@ function buildBasePatch(inserts) {
       // pnpm 默认源由实例 .npmrc 钉成 DSH_NPM_REGISTRY。
       id: "plugin-manager",
       config: { fallbackRegistries: [] },
+    },
+    {
+      // PTC 沙箱默认执行预算由平台运行时配置 / 环境变量动态驱动（默认 300s），避免长任务 120s 误杀
+      id: "ptc-runtime",
+      config: (() => {
+        const timeoutMs = resolvePtcTimeoutMs();
+        return { timeoutMs, maxTimeoutMs: Math.max(600000, timeoutMs) };
+      })(),
     },
     ...(useUnconfinedSandbox
       ? [

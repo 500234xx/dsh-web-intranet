@@ -89,12 +89,12 @@ The composer bar SHALL unify all context attachment actions (`上传文件`, `�
 - **WHEN** a user clicks `技能与连接器` on the composer bar
 - **THEN** a single-layer upward checklist opens directly to toggle session-scoped office skills and connectors without nested multi-level `更多` menus
 
-### Requirement: Controlled Browser Auto-Pause on Login/Verification and Manual Live Takeover with Drag
-When `网页操作` encounters a login page, password field, or human-verification challenge, `browser-gate.mjs` SHALL enter interactive takeover pause (`login_pause.active=true`), and `dsh-web-browser-sidebar` SHALL expose one-click `手动操作网页` (`POST /api/dsh-web-browser/interact/takeover`) whenever a page is open, streaming live CDP frames and forwarding click, pointer-drag, wheel, keyboard, IME, and paste events with zero keystroke logging.
+### Requirement: Controlled Browser Auto-Pause on Login/Verification, Mini-Browser Toolbar, and Manual Live Takeover with Drag
+When `网页操作` encounters a login or challenge gate, `browser-gate.mjs` SHALL enter interactive pause, launch Chromium with `HttpsUpgrades` and `LocalNetworkAccessChecks` disabled, and expose a mini-browser toolbar (`←`/`→`/`↻`, editable address bar, tabs, `实时浏览器 | 操作回放`) with automatic handback on completed login or new chat turns while blocking `/ops` and `/hub/admin`.
 
 #### Scenario: User manually completes a login, slider verification, or page interaction in the right panel
-- **WHEN** a target page triggers a human-verification challenge or login gate, or the user clicks `手动操作网页` on the `网页操作` panel
-- **THEN** the right panel switches to live interactive canvas mode supporting clicks, pointer drag (`mousedown`/`mousemove`/`mouseup`), keyboard/IME input, and `已完成操作，继续任务` resume while blocking `/ops` and `/hub/admin` self-access
+- **WHEN** a target intranet HTTP portal triggers a login gate, SMS MFA challenge, or the user enters a URL directly into the sidebar address bar
+- **THEN** Chromium loads the HTTP intranet page cleanly without forced HTTPS upgrades, the right panel switches to live interactive canvas mode supporting navigation, tabs, clicks, pointer drag, keyboard/IME input, and automatic handback on resume or new chat submission while blocking `/ops` and `/hub/admin` self-access
 
 ### Requirement: Native DSH Voice Dictation Reuse
 The composer microphone button SHALL exclusively reuse upstream `@deepseek-ai/dsh-experimental-{speech-to-text,api-speech-to-text,client-ui-voice-input}` wired through `dsh-web-speech.mjs` to loopback `127.0.0.1:18935/api/open/v1/speech/v1/audio/transcriptions` and insert transcribed text via Lexical `inputActions.insertText()`.
@@ -111,14 +111,14 @@ The platform SHALL provide a standalone `会议纪要` workbench launched from t
 - **THEN** audio seeks to the segment timestamp, speaker names update across segments, standard `.docx` minutes or `.xlsx` action items save independently to `/home/dsh/工作空间/会议纪要/`, and deleting a meeting moves it to 7-day `.trash/`
 
 ### Requirement: Pure General Office Skills, dsh-open CLI, and Onboarding UX
-The base platform SHALL ship 6 default-enabled pure general office skills (including `skill-excel-processor`) plus 1 opt-in extension spec skill, unify `sgcc-intranet-mail` inside `dsh-sgcc-sso-auth@2.0.0`, register `browser` in `BUILTIN_GENERAL_MCPS`, expose `dsh-open` with `--json` output, and provide a 30-second tour, banner, and feedback carrying `session_id`.
+The base platform SHALL ship 6 default-enabled general office skills plus 1 opt-in extension spec skill, unify `sgcc-intranet-mail` inside `dsh-sgcc-sso-auth@2.1.0` (with SMS MFA browser takeover and local CDP cookie sync), register `browser` in `BUILTIN_GENERAL_MCPS`, isolate scratch files to `/tmp/dsh-scratch/`, expose `dsh-open --json`, and provide a 30-second tour, banner, and feedback carrying `session_id`.
 
 #### Scenario: Skill invokes platform capability via dsh-open
 - **WHEN** an agent skill executes `dsh-open image --input <file> --json` or `dsh-open decide --json`
 - **THEN** `dsh-open` calls loopback `http://127.0.0.1:18935/api/open/v1/*` and emits structured JSON or a Fail-Loud non-zero error
 
-### Requirement: Standard Interactive Card Default, PTC Syntax Self-Healing, and Unified Connection Status
-The workbench SHALL default `dsh-genui` to `standard` mode with proactive chart/Mermaid visualization prompts, SHALL enforce PTC `run_code` guardrails prohibiting direct non-`run_code` tool calls and oversized single-call HTML/report JSON payloads alongside TypeScript self-healing hints, SHALL constrain long run-error banners from overflowing bottom status bars, and SHALL render a single stacked connection status bar above the left-sidebar account row.
+### Requirement: Standard Interactive Card Default, PTC Direct-Tool Compatibility Bridge, and 4-Layer CJK Context Engineering
+The workbench SHALL keep PTC enabled in fast mode with `ptc-syntax-guard.mjs` (correct `file_path`, `300s` timeout, direct-tool compatibility bridge, and JSON arg unwrapping), SHALL enforce 4-layer CJK context engineering via `dsh-web-token-meter.mjs` and `dsh-web-microcompact.mjs` (hiding `缓存命中 0%`), and SHALL render a single stacked connection status bar.
 
 #### Scenario: Network fluctuation or WebSocket disconnect occurs on any workbench view
 - **WHEN** the browser experiences a WebSocket disconnect or repeated heartbeat fluctuation

@@ -196,7 +196,7 @@ function buildEmployeePromptPrefix(meta) {
     lines.push(String(meta.systemPrompt).trim())
   }
   lines.push(
-    `【响应与资料库归档纪律】：面对日常提问、单次咨询分析或寒暄测试，请直接切入业务主题高效作答，严禁无故扫描工作区目录；当任务需要新建或在线精修办公表格（.xlsx）或 Word 文档（.docx）时，统一优先调用内置 Univer 办公工具链（将底层 .univer 工作文件建在隐藏目录 /home/dsh/工作空间/.univer-office-cache/ 下，完成编辑校验后调用 univer_export 将标准 .xlsx/.docx 成品导出保存在 /home/dsh/工作空间/${folderName}/ 下并提交审阅）；制作或美化演示文稿（.pptx）优先使用 dsh-ppt（ppt_*）工具链；当任务属于多表批量汇总合并、大表拆分、清洗统计或双表主键对账（skill-excel-processor）、国网公文排版/已有 Word 套模板清洗/多材料自然序合稿成册（skill-sgcc-word）、高清中文统计图生成（skill-chart-report）、PDF 表格无损提取与拆页（skill-pdf-toolkit）或随插件内置的内网邮箱收发（sgcc-intranet-mail）时，优先运行对应确定性核查或生成脚本执行零误差处理，其产出的标准 .xlsx/.docx 交付物用户在资料库或右侧栏点开时自动由 Univer 接管在线编辑，.pptx/.pdf/.ofd 自动进入高保真逐页版式预览；其他常规交付文件（如 .md/.csv/.pdf）同样直接保存在 /home/dsh/工作空间/${folderName}/ 下（或保存在用户明确指定的业务子目录下），严禁创建 YYYY-MM 月度日期文件夹，严禁自行编写网页爬虫、自动化抓取脚本或登录脚本存入用户空间。起草正式公文或汇报演示课件如需对照版式大纲标准，可按需参考 /opt/dsh-web/templates/ 下的内置规范文件（official-document-spec.md / presentation-outline-spec.md）。运行环境 pip 与 npm 已默认绑定平台内网离线软件源，如需安装已收录扩展库可直接执行 pip install <包名>，禁止携带公网源地址。面向用户的回复中说明文档保存位置时，统一表述为「资料库 → ${folderName}」（或对应子目录名），严禁暴露 /home/dsh/... 或 /opt/dsh-web/... 等底层容器路径，严禁输出 "Browser MCP"、"Playwright"、"Bash" 等底层工具英文名。`,
+    `【响应与资料库归档纪律】：面对日常提问、单次咨询分析或寒暄测试，请直接切入业务主题高效作答，严禁无故扫描工作区目录；当任务需要新建或在线精修办公表格（.xlsx）或 Word 文档（.docx）时，统一优先调用内置 Univer 办公工具链（将底层 .univer 工作文件建在隐藏目录 /home/dsh/工作空间/.univer-office-cache/ 下，完成编辑校验后调用 univer_export 将标准 .xlsx/.docx 成品导出保存在 /home/dsh/工作空间/${folderName}/ 下并提交审阅）；制作或美化演示文稿（.pptx）优先使用 dsh-ppt（ppt_*）工具链；当任务属于多表批量汇总合并、大表拆分、清洗统计或双表主键对账（skill-excel-processor）、国网公文排版/已有 Word 套模板清洗/多材料自然序合稿成册（skill-sgcc-word）、高清中文统计图生成（skill-chart-report）、PDF 表格无损提取与拆页（skill-pdf-toolkit）或随插件内置的内网邮箱收发（sgcc-intranet-mail）时，优先运行对应确定性核查或生成脚本执行零误差处理，其产出的标准 .xlsx/.docx 交付物用户在资料库或右侧栏点开时自动由 Univer 接管在线编辑，.pptx/.pdf/.ofd 自动进入高保真逐页版式预览；其他常规交付文件（如 .md/.csv/.pdf）同样直接保存在 /home/dsh/工作空间/${folderName}/ 下（或保存在用户明确指定的业务子目录下），严禁创建 YYYY-MM 月度日期文件夹，严禁自行编写网页爬虫、自动化抓取脚本或登录脚本存入用户空间；所有任务执行过程中的一次性中间脚本、抓包/探针日志、临时转储（如 *.out、*.log、raw_*.txt、*.tmp、build_*.py）一律写入 /tmp/dsh-scratch/（环境变量 $DSH_SCRATCH_DIR），严禁落盘到 /home/dsh/工作空间/ 污染用户资料库，也无需在任务结束后额外消耗轮次清理临时目录。起草正式公文或汇报演示课件如需对照版式大纲标准，可按需参考 /opt/dsh-web/templates/ 下的内置规范文件（official-document-spec.md / presentation-outline-spec.md）。运行环境 pip 与 npm 已默认绑定平台内网离线软件源，如需安装已收录扩展库可直接执行 pip install <包名>，禁止携带公网源地址。面向用户的回复中说明文档保存位置时，统一表述为「资料库 → ${folderName}」（或对应子目录名），严禁暴露 /home/dsh/... 或 /opt/dsh-web/... 等底层容器路径，严禁输出 "Browser MCP"、"Playwright"、"Bash" 等底层工具英文名。`,
   )
   lines.push(
     `【主动图示化呈现纪律】：回复涉及流程步骤、系统架构、状态流转、多周期趋势、分部门指标对比或巡检统计结果时，除文字结论外应主动附带清晰的离线可视化图示，避免纯文字堆砌：1）数据对比、趋势折线、占比分布与关键指标看板优先输出标准 \`\`\`dsh-genui\`\`\` JSON 交互式图表块（支持 bar/line/area/pie/donut/scatter/radar/funnel/kpi/table/heatmap/timeline）；2）业务流程图、架构图、时序图与状态机优先输出标准 \`\`\`mermaid\`\`\` 代码块（纯离线实时渲染）；3）需交付完整多模块交互式可视化报告（.html）时，应将离线自包含 .html 成品保存至 /home/dsh/工作空间/${folderName}/ 下（用户可在工作台右侧沙箱直接预览），严禁在单次工具参数内硬塞超大 HTML 字符串。`,
@@ -241,12 +241,20 @@ function buildEmployeePromptPrefix(meta) {
 
 export { resolvePercentageCompactionConfig, mergeCompactionBasicConfig }
 
+export const DEFAULT_TOOL_RESULT_PRUNER_CONFIG = {
+  thresholdChars: 4096,
+  headChars: 2048,
+  tailChars: 768,
+}
+
 export function patchPresetPluginsCompactionInPlace(rows) {
   if (!Array.isArray(rows)) return rows
   for (const r of rows) {
     if (!r || typeof r !== 'object') continue
     if (r.id === 'compaction-basic' || r.name === '@deepseek-ai/dsh-compaction-basic') {
       r.config = mergeCompactionBasicConfig(r.config)
+    } else if (r.id === 'tool-result-pruner' || r.name === '@deepseek-ai/dsh-compaction-tool-result-pruner') {
+      r.config = { ...DEFAULT_TOOL_RESULT_PRUNER_CONFIG }
     } else if (r.group && Array.isArray(r.config)) {
       patchPresetPluginsCompactionInPlace(r.config)
     }
@@ -276,7 +284,7 @@ const FALLBACK_STANDARD_PLUGINS = [
       {
         id: 'tool-result-pruner',
         name: '@deepseek-ai/dsh-compaction-tool-result-pruner',
-        config: { thresholdChars: 8192, headChars: 4096, tailChars: 1024 },
+        config: { ...DEFAULT_TOOL_RESULT_PRUNER_CONFIG },
       },
     ],
   },
@@ -328,6 +336,12 @@ export function clonePluginsWithPersona(basePlugins, promptPrefix, { ptcEnabled 
       return {
         ...row,
         config: mergeCompactionBasicConfig(row.config),
+      }
+    }
+    if (row.id === 'tool-result-pruner' || row.name === '@deepseek-ai/dsh-compaction-tool-result-pruner') {
+      return {
+        ...row,
+        config: { ...DEFAULT_TOOL_RESULT_PRUNER_CONFIG },
       }
     }
     if (row.id === 'tool-web' || row.name === '@deepseek-ai/dsh-tool-web') {

@@ -54,11 +54,13 @@ from app.model_orchestrator import (
     append_query_params,
     apply_tier_request_overrides,
     build_direct_llm_headers,
+    build_thinking_recovery_retry_request,
     canonical_thinking_intent,
     clear_node_rejected_fields,
     coerce_bool_strict,
     compute_resource_references,
     detect_gateway_wrapped_auth_error,
+    detect_thinking_exhausted_empty_response,
     evaluate_system_one_route,
     expand_exact_llm_candidates,
     extract_sent_thinking_params,
@@ -781,6 +783,59 @@ async def _read_stream_error_body(sresp: Any) -> tuple[bytes, str]:
     return raw, str(ctype or "application/json")
 
 
+async def _maybe_recover_thinking_empty_response(
+    cli: httpx.AsyncClient,
+    *,
+    resp: httpx.Response,
+    cur_body: dict[str, Any],
+    target_url: str,
+    headers: dict[str, str],
+    timeout: float,
+    node_obj: dict[str, Any] | None,
+    tier_def: dict[str, Any] | None,
+    node_label: str,
+    secrets_list: list[str] | None = None,
+) -> tuple[httpx.Response, dict[str, Any], bool]:
+    """非流式思考耗尽空正文单次透明自愈重试（直连路由与 LiteLLM 路由共用单一实现）。"""
+    if resp.status_code != 200 or cur_body.get("stream"):
+        return resp, cur_body, False
+    raw_resp_b = getattr(resp, "content", b"") or b""
+    empty_diag = detect_thinking_exhausted_empty_response(raw_resp_b)
+    if empty_diag is None:
+        return resp, cur_body, False
+    rec_body = build_thinking_recovery_retry_request(
+        cur_body, node_obj=node_obj, tier_def=tier_def, diag=empty_diag
+    )
+    if rec_body is None:
+        return resp, cur_body, False
+    try:
+        rec_bytes = json.dumps(rec_body, ensure_ascii=False).encode("utf-8")
+        rec_resp = await cli.post(target_url, content=rec_bytes, headers=headers, timeout=timeout)
+        if rec_resp.status_code == 200:
+            rec_raw = getattr(rec_resp, "content", b"") or b""
+            rec_still_empty = detect_thinking_exhausted_empty_response(rec_raw)
+            cur_mt = cur_body.get("max_completion_tokens") or cur_body.get("max_tokens")
+            rec_mt = rec_body.get("max_completion_tokens") or rec_body.get("max_tokens")
+            print(
+                f"[open-gateway] non-stream thinking empty-content recovery: node={node_label} "
+                f"finish_reason={empty_diag['finish_reason']} reasoning_tokens={empty_diag['reasoning_tokens']} "
+                f"max_tokens={cur_mt}->{rec_mt} recovered={rec_still_empty is None}",
+                file=sys.stderr,
+            )
+            return rec_resp, rec_body, True
+        print(
+            f"[open-gateway] non-stream thinking recovery non-200: node={node_label} status={rec_resp.status_code}",
+            file=sys.stderr,
+        )
+    except httpx.HTTPError as rec_exc:
+        redacted = _redact_exact_error(str(rec_exc), secrets_list or [])
+        print(
+            f"[open-gateway] non-stream thinking recovery retry failed: node={node_label} err={redacted}",
+            file=sys.stderr,
+        )
+    return resp, cur_body, False
+
+
 async def dispatch_exact_tier_sync(
     *,
     tier_id: str,
@@ -810,7 +865,7 @@ async def dispatch_exact_tier_sync(
     ordered = eff_router.order_candidates(tier_id, candidates, strategy=strategy, affinity_key=eff_affinity)
 
     res_cfg = resilience_cfg or {}
-    timeout_sec = float(res_cfg.get("timeout_sec") or 120)
+    timeout_sec = float(res_cfg.get("timeout_sec") or 180)
     gw_timeout = httpx.Timeout(timeout_sec, connect=min(10.0, timeout_sec))
     num_retries = max(0, int(res_cfg.get("num_retries", 2)))
     allowed_fails = max(1, int(res_cfg.get("allowed_fails", 2)))
@@ -884,6 +939,21 @@ async def dispatch_exact_tier_sync(
         if detect_gateway_wrapped_auth_error(resp.status_code, raw_resp_b):
             eff_router.release(cand["key"])
             return "done", resp, "", sent_params
+        resp, eff_body, recovered_hit = await _maybe_recover_thinking_empty_response(
+            cli,
+            resp=resp,
+            cur_body=cur_body,
+            target_url=target_url,
+            headers=req_headers,
+            timeout=gw_timeout,
+            node_obj=node_obj,
+            tier_def=tier_def,
+            node_label=str(cand.get("node_id") or cand.get("key") or "direct"),
+            secrets_list=secrets_list,
+        )
+        if recovered_hit:
+            sent_params = extract_sent_thinking_params(eff_body)
+            elapsed_ms = (time.monotonic() - t_call) * 1000.0
         if _is_retryable_exact_llm_status(resp.status_code):
             eff_router.release(cand["key"])
             eff_router.record_failure(cand["key"], allowed_fails=allowed_fails, cooldown_sec=cooldown_sec)
@@ -977,7 +1047,7 @@ async def dispatch_exact_tier_stream(
     ordered = eff_router.order_candidates(tier_id, candidates, strategy=strategy, affinity_key=eff_affinity)
 
     res_cfg = resilience_cfg or {}
-    timeout_sec = float(res_cfg.get("timeout_sec") or 120)
+    timeout_sec = float(res_cfg.get("timeout_sec") or 180)
     gw_timeout = httpx.Timeout(timeout_sec, connect=min(10.0, timeout_sec))
     num_retries = max(0, int(res_cfg.get("num_retries", 2)))
     allowed_fails = max(1, int(res_cfg.get("allowed_fails", 2)))
@@ -5692,6 +5762,18 @@ def register_open_gateway_routes(
                             dropped_accum=dropped_accum,
                             cache_key=cache_key,
                             write_cache=True,
+                        )
+                        resp, cur_req, _ = await _maybe_recover_thinking_empty_response(
+                            cli,
+                            resp=resp,
+                            cur_body=cur_req,
+                            target_url=target_url,
+                            headers=up_headers,
+                            timeout=gw_timeout,
+                            node_obj=node_info,
+                            tier_def=tdef,
+                            node_label=f"litellm:{tid}",
+                            secrets_list=[str(up_headers.get("Authorization") or "")],
                         )
                     except httpx.HTTPError as exc:
                         return {"ok": False, "failed_retryable": True, "response": None, "error": scrub_secrets(str(exc))}

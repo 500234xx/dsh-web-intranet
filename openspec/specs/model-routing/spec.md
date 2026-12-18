@@ -34,12 +34,12 @@ Model nodes SHALL support configurable `thinking_protocol` (`auto`, `openai_effo
 - **WHEN** an administrator clicks「自动探测协议」on a `/llm/glm` node (silently ignoring `chat_template_kwargs` and disabling thinking only on `reasoning_effort="low"`) and a `/llm/qwen38/flash` node (disabling on `chat_template_kwargs` and rejecting `high` in favor of `xhigh`)
 - **THEN** the platform persists distinct per-node `protocol_profile` maps so `极速` and `思考` compile to each node's empirically verified parameters without hardcoding model names
 
-### Requirement: Bidirectional Gateway Request Sanitization and Response Normalization
-The Open Gateway SHALL enforce strict outbound JSON primitive types, parameter guards (`stop` ≤ 4, strip `tool_choice` without `tools`, greedy `n=1`, thinking `max_tokens` floor), intent-isolated `400/422` cascade fallback, and response normalization mapping `reasoning` to `reasoning_content` while translating `400/422 text/plain` and HTTP `500`-wrapped `401` auth errors into OpenAI JSON.
+### Requirement: Bidirectional Gateway Request Sanitization, Empty-Content Thinking Self-Healing, and Response Normalization
+The Open Gateway SHALL enforce outbound type/parameter guards, map `reasoning` to `reasoning_content`, translate `400/422 text/plain` and `500`-wrapped `401` errors to OpenAI JSON, retry thinking-exhausted empty HTTP 200 responses once with larger `max_tokens` and lower effort (`180s` default timeout), and probe `vision_ocr` nodes with a 1×1 PNG payload.
 
-#### Scenario: Upstream emits delta.reasoning, mixed SSE frames, or 500-wrapped 401
-- **WHEN** an upstream endpoint streams mixed `delta.content` + `delta.reasoning` frames or returns HTTP `500` with `{"success":false,"message":"401:..."}`
-- **THEN** the Open Gateway populates `delta.reasoning_content` cleanly in-stream, flags runtime `system_fingerprint` drift if changed, and translates wrapped auth failures to non-retryable HTTP `401` JSON
+#### Scenario: Upstream emits delta.reasoning, mixed SSE frames, 500-wrapped 401, or thinking-exhausted empty content
+- **WHEN** an upstream endpoint streams mixed `delta.content` + `delta.reasoning` frames, returns HTTP `500` with `{"success":false,"message":"401:..."}`, or returns non-streaming HTTP `200` with `content: null` and `finish_reason: "length"` after reasoning exhaustion
+- **THEN** the Open Gateway populates `delta.reasoning_content` cleanly in-stream, translates wrapped auth failures to non-retryable HTTP `401` JSON, and transparently retries thinking-exhausted empty responses once with larger `max_tokens` and reduced thinking effort so callers receive valid assistant content
 
 ### Requirement: Session-Prefix Sticky Load Balancing and Cache Usage Telemetry
 When a logical tier or model node binds multiple upstream endpoints, the Open Gateway SHALL hash the caller and session prefix onto healthy weighted instances by default (failing over across healthy peers on transient errors) to preserve GPU Prefix KV Cache, and SHALL default `stream_options.include_usage=true` on OpenAI streams so `cached_tokens` hit rates report back to workspaces.
@@ -48,8 +48,8 @@ When a logical tier or model node binds multiple upstream endpoints, the Open Ga
 - **WHEN** a multi-step agent session sends consecutive requests to a tier backed by 2 or more healthy upstream endpoints
 - **THEN** requests from the same session stick to the same healthy upstream instance for Prefix KV Cache reuse and fail over automatically if that instance errors or throttles
 
-### Requirement: Pure-Percentage Context Compaction and Window Propagation
-The platform SHALL derive each logical tier's `contextWindow` from bound physical nodes (or cycle-safe `fallbackTier` chains), derive model `maxTokens` proportionally via `DSH_MODEL_MAX_OUTPUT_RATIO` (default `0.125`), hot-sync both values, configure `compaction-basic` in pure-percentage mode (`headroomTokens: 0`, proportional summary budget), and clamp oversize `max_tokens` at the Open Gateway unless overridden.
+### Requirement: Pure-Percentage Context Compaction, Runtime Budget Controls, and Window Propagation
+The platform SHALL derive tier `contextWindow` and proportional `maxTokens` (`0.125`), expose runtime `compact_threshold_pct` (`82%`), `compact_retain_pct` (`12%`), and `ptc_timeout_sec` (`300s`) in `/ops` and `/api/public/config`, run `compaction-basic` with `headroomTokens: 0`, and clamp oversize `max_tokens` at the Open Gateway.
 
 #### Scenario: Running an agent loop across small or 128K intranet models
 - **WHEN** a logical tier routes to any `8K–1M` model node (such as a `32768`-token `32K` or `131072`-token `128K` intranet model)

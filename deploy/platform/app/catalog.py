@@ -1337,7 +1337,7 @@ class CatalogStore:
         oids: list[str] = []
         unames = _parse_json_list(usernames) if usernames is not None else (existing["usernames"] if existing else [])
         if default_enabled is None:
-            def_en = existing["default_enabled"] if existing else (category == "app")
+            def_en = existing["default_enabled"] if existing else (category == "app" or vis == "assigned")
         else:
             def_en = bool(default_enabled)
         next_video = (
@@ -1564,12 +1564,50 @@ class CatalogStore:
             return True
         return False
 
+    @staticmethod
+    def _collect_preset_linked_ids(row: dict) -> set[str]:
+        """收集数字员工（preset）或托管业务应用（app.nativePresets）绑定的全部技能与连接器 ID。"""
+        out: set[str] = set()
+        cat = str(row.get("category") or "")
+        sp = row.get("spec") if isinstance(row.get("spec"), dict) else {}
+
+        def _extract(spec_obj: dict | None) -> None:
+            sdict = spec_obj if isinstance(spec_obj, dict) else {}
+            pr = sdict.get("preset") if isinstance(sdict.get("preset"), dict) else sdict
+            for key in ("skills", "mcps"):
+                for cid in (sdict.get(key) or pr.get(key) or []):
+                    val = str(cid or "").strip()
+                    if val:
+                        out.add(val)
+
+        if cat == "preset":
+            _extract(sp)
+        elif cat == "app":
+            for np in sp.get("nativePresets") or []:
+                if isinstance(np, dict):
+                    _extract(np)
+        return out
+
     def is_user_authorized(self, row: dict, username: str) -> bool:
         uname = str(username or "").strip()
         if not uname:
             return False
         grants = self.list_user_grants(uname)
         return self.is_authorized(row, uname, grants)
+
+    def is_user_effectively_authorized(self, row: dict, username: str) -> bool:
+        """校验用户是否直接获权，或经由已授权且启用的数字员工/业务应用级联放行该技能/MCP。"""
+        if self.is_user_authorized(row, username):
+            return True
+        if str(row.get("category") or "") not in ("skill", "mcp"):
+            return False
+        target_item = str(row.get("item") or "").strip()
+        if not target_item:
+            return False
+        return any(
+            str(r.get("item") or "") == target_item
+            for r in self.list_authorized_for_user(username, include_apps=True)
+        )
 
     def user_prefs(self, username: str) -> dict[str, str]:
         if not username:
@@ -1627,20 +1665,31 @@ class CatalogStore:
                     disabled_by_item.setdefault(it, set()).add(u)
 
         grants_by_item = self.list_all_grants_by_item()
-        counts: dict[str, int] = {}
-        for row in self.list_all():
+        all_rows = self.list_all()
+        eff_by_item: dict[str, set[str]] = {}
+        cascaded_users_by_item: dict[str, set[str]] = {}
+        for row in all_rows:
             item_id = row["item"]
             en_set = enabled_by_item.get(item_id, set())
             dis_set = disabled_by_item.get(item_id, set())
             if row["visibility_mode"] == "public":
                 auth_pool = allowed_users | en_set
+                eff = (auth_pool - dis_set) if row["default_enabled"] else (auth_pool & en_set)
             else:
-                granted_set = set(grants_by_item.get(item_id) or row.get("usernames") or []) - pf_disabled
-                auth_pool = granted_set
-            if row["default_enabled"]:
-                eff = auth_pool - dis_set
-            else:
-                eff = auth_pool & en_set
+                granted_set = (set(grants_by_item.get(item_id) or []) | set(row.get("usernames") or [])) - pf_disabled
+                eff = granted_set - dis_set
+            eff_by_item[item_id] = set(eff)
+            if row["category"] in ("preset", "app") and eff:
+                for linked_id in self._collect_preset_linked_ids(row):
+                    cascaded_users_by_item.setdefault(linked_id, set()).update(eff)
+
+        counts: dict[str, int] = {}
+        for row in all_rows:
+            item_id = row["item"]
+            eff = set(eff_by_item.get(item_id, set()))
+            if row["category"] in ("skill", "mcp") and item_id in cascaded_users_by_item:
+                dis_set = disabled_by_item.get(item_id, set())
+                eff |= cascaded_users_by_item[item_id] - dis_set
             counts[item_id] = len(eff)
         return counts
 
@@ -1650,17 +1699,29 @@ class CatalogStore:
         uname = str(username or "").strip()
         grants = self.list_user_grants(uname) if uname else set()
         prefs = self.user_prefs(uname)
+        all_rows = self.list_all()
         out = []
-        for row in self.list_all():
-            if row["category"] == "app" and not include_apps:
-                continue
+        included_ids: set[str] = set()
+        cascaded_linked_ids: set[str] = set()
+
+        for row in all_rows:
             if not self.is_authorized(row, uname, grants):
                 continue
             pref = prefs.get(row["item"])
             if row["item"] in CORE_FOUNDATION_CATALOG_IDS:
                 effective = True
+            elif row.get("visibility_mode") == "assigned":
+                # 管理员显式指定授权的专属能力（业务应用/数字员工/技能/MCP）默认自动开启，同时尊重员工本人手动关闭偏好
+                effective = pref != "disabled"
             else:
                 effective = (row["default_enabled"] and pref != "disabled") or (pref == "enabled")
+
+            if effective and row["category"] in ("preset", "app"):
+                cascaded_linked_ids.update(self._collect_preset_linked_ids(row))
+
+            if row["category"] == "app" and not include_apps:
+                continue
+            included_ids.add(row["item"])
             out.append(
                 {
                     **row,
@@ -1669,6 +1730,41 @@ class CatalogStore:
                     "user_pref": pref or "",
                 }
             )
+
+        # 专员级联绑定技能与连接器自动放行：
+        # 1) 对已在列表中的公共按需（default_enabled=False）技能/MCP，被已启用专员/应用绑定且用户未手动关闭时自动升级为开启；
+        # 2) 对未直接授权的专属技能/MCP，随所属已启用专员/应用级联放行，无需逐个二次授权。
+        if cascaded_linked_ids:
+            for item_out in out:
+                if (
+                    item_out["category"] in ("skill", "mcp")
+                    and item_out["item"] in cascaded_linked_ids
+                    and not item_out["enabled"]
+                    and item_out.get("user_pref") != "disabled"
+                ):
+                    item_out["enabled"] = True
+                    item_out["mine"] = True
+                    item_out["auto_bundled"] = True
+
+            for row in all_rows:
+                if row["item"] in included_ids:
+                    continue
+                if row["category"] not in ("skill", "mcp"):
+                    continue
+                if row["item"] not in cascaded_linked_ids:
+                    continue
+                pref = prefs.get(row["item"])
+                effective = pref != "disabled"
+                included_ids.add(row["item"])
+                out.append(
+                    {
+                        **row,
+                        "enabled": bool(effective),
+                        "mine": bool(effective),
+                        "auto_bundled": True,
+                        "user_pref": pref or "",
+                    }
+                )
         return out
 
     def list_instance_fulfillment(self, username: str) -> dict:
@@ -1681,15 +1777,8 @@ class CatalogStore:
         authorized = self.list_authorized_for_user(username, include_apps=True)
         preset_linked_ids: set[str] = set()
         for row in authorized:
-            if row["category"] == "preset" and row["enabled"]:
-                sp = row.get("spec") or {}
-                pr = sp.get("preset") if isinstance(sp.get("preset"), dict) else sp
-                for sid in (sp.get("skills") or pr.get("skills") or []):
-                    if sid:
-                        preset_linked_ids.add(str(sid).strip())
-                for mid in (sp.get("mcps") or pr.get("mcps") or []):
-                    if mid:
-                        preset_linked_ids.add(str(mid).strip())
+            if row["category"] in ("preset", "app") and row["enabled"]:
+                preset_linked_ids.update(self._collect_preset_linked_ids(row))
 
         items = []
         for row in authorized:
@@ -1733,7 +1822,7 @@ class CatalogStore:
                         "version": row["version"],
                         "default_enabled": row["default_enabled"],
                         "enabled": bool(row["enabled"]),
-                        "auto_bundled": not bool(row["enabled"]),
+                        "auto_bundled": bool(row.get("auto_bundled")) or (not bool(row["enabled"])),
                         "featured": bool(row.get("featured")),
                         "ptc_enabled": bool(row.get("ptc_enabled")),
                         "demo_video_url": row.get("demo_video_url") or "",
@@ -3264,7 +3353,7 @@ def register_catalog_routes(
         row = catalog.get_item(item_name)
         if not row:
             return _err(404, "not in catalog")
-        if not catalog.is_user_authorized(row, name):
+        if not catalog.is_user_effectively_authorized(row, name):
             return _err(403, "当前账号无权启用该能力，请联系管理员授权")
         enable_val = bool(body.get("enabled", True)) if forced_enable is None else forced_enable
         if not enable_val and (
@@ -3765,7 +3854,7 @@ def register_catalog_routes(
                 or cand_path != bridge_path
             ):
                 return _err(404, "catalog mcp connector not found")
-            if not catalog.is_user_authorized(cand, caller):
+            if not catalog.is_user_effectively_authorized(cand, caller):
                 return _err(403, "当前账号无权调用该 MCP 连接器")
             approved_cat = cand
         elif not (ws_item and ws_item.get("category") == "mcp" and ws_item.get("status") != "banned" and ws_item.get("username") == caller):
@@ -4668,7 +4757,7 @@ def register_catalog_routes(
             resolved_vis = existing["visibility_mode"] if existing else "public"
         org_ids: list[str] = []
         usernames = _parse_json_list(body.get("usernames")) if "usernames" in body else (existing["usernames"] if existing else [])
-        default_def_flag = False if cat == "mcp" else True
+        default_def_flag = True if resolved_vis == "assigned" else (False if cat == "mcp" else True)
         def_enabled = bool(body["default_enabled"]) if "default_enabled" in body else (existing["default_enabled"] if existing else default_def_flag)
         ptc_flag = bool(body["ptc_enabled"]) if "ptc_enabled" in body else (existing["ptc_enabled"] if existing else False)
         if item_id in CORE_FOUNDATION_CATALOG_IDS:

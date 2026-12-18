@@ -109,6 +109,8 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
   const [moveTarget, setMoveTarget] = useState(null);
   const [moveDestDir, setMoveDestDir] = useState('');
   const [moveBusy, setMoveBusy] = useState(false);
+  const [checkedPaths, setCheckedPaths] = useState(() => new Set());
+  const [batchDeleting, setBatchDeleting] = useState(false);
   const [previewDrawer, setPreviewDrawer] = useState(null);
 
   const [sharesData, setSharesData] = useState({ owned: [], shared_with_me: [] });
@@ -1038,10 +1040,77 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
       ) {
         setSelectedFolder('');
       }
+      setCheckedPaths((prev) => {
+        if (!prev.has(item.relPath)) return prev;
+        const next = new Set(prev);
+        next.delete(item.relPath);
+        return next;
+      });
       await Promise.all([loadTree(true, true), loadQuotaAndTrashSummary(true)]);
       if (toast) toast(`已移入回收站：「${displayTitle}」（保留 7 天）`);
     } catch (err) {
       if (toast) toast(err.message || '移入回收站失败', 'danger');
+    }
+  };
+
+  useEffect(() => {
+    setCheckedPaths(new Set());
+  }, [selectedFolder, viewMode]);
+
+  const handleToggleSelectRow = useCallback((relPath) => {
+    if (!relPath) return;
+    setCheckedPaths((prev) => {
+      const next = new Set(prev);
+      if (next.has(relPath)) next.delete(relPath);
+      else next.add(relPath);
+      return next;
+    });
+  }, []);
+
+  const handleToggleSelectAll = useCallback((allPaths, checked) => {
+    if (!checked) {
+      setCheckedPaths(new Set());
+      return;
+    }
+    setCheckedPaths(new Set(Array.isArray(allPaths) ? allPaths.filter(Boolean) : []));
+  }, []);
+
+  const handleBatchDelete = async () => {
+    const targets = [...checkedPaths];
+    if (!targets.length || batchDeleting) return;
+    const ok = confirm
+      ? await confirm({
+          title: `批量将选中的 ${targets.length} 项移入回收站？`,
+          body: '所选文件与文件夹将移入回收站并保留 7 天，期间可随时一键原位恢复。',
+          confirmText: `移入回收站 (${targets.length})`,
+          cancelText: '取消',
+          tone: 'danger',
+        })
+      : window.confirm(`确认将选中的 ${targets.length} 项移入回收站？`);
+    if (!ok) return;
+    setBatchDeleting(true);
+    try {
+      const res = await libraryFetch('batch-delete', {
+        method: 'POST',
+        body: { paths: targets },
+      });
+      setCheckedPaths(new Set());
+      await Promise.all([loadTree(true, true), loadQuotaAndTrashSummary(true)]);
+      const count = Number(res && res.count ? res.count : 0);
+      const failedList = Array.isArray(res && res.failed) ? res.failed : [];
+      if (toast) {
+        if (failedList.length > 0 && count > 0) {
+          toast(`已移入回收站 ${count} 项，另有 ${failedList.length} 项失败（${failedList[0].error || '请检查权限'}）`, 'danger');
+        } else if (failedList.length > 0) {
+          toast(failedList[0].error || '批量移入回收站失败', 'danger');
+        } else {
+          toast(`已批量移入回收站 ${count} 项（保留 7 天）`);
+        }
+      }
+    } catch (err) {
+      if (toast) toast(err.message || '批量移入回收站失败', 'danger');
+    } finally {
+      setBatchDeleting(false);
     }
   };
 
@@ -1605,28 +1674,72 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
               onClear={handleClearSearch}
             />
           ) : (
-            <DocTable
-              items={currentItems}
-              loading={loading}
-              error={loadErr}
-              onRetry={() => void loadTree(false, true)}
-              onOpenRow={(row) =>
-                isArchiveFileRow(row) ? handleOpenDocToolbox(row, 'archive') : handleOpenRow(row)
-              }
-              onOpenToolbox={(row, tab) => handleOpenDocToolbox(row, tab)}
-              onCiteFolder={handleCiteFolderRow}
-              onCiteFile={handleCiteFile}
-              onConvertLegacyFile={handleConvertLegacyRow}
-              onPreviewOfd={handlePreviewOfd}
-              onNewSubfolder={(parentRel) => openMkdirModal(parentRel)}
-              onShareItem={handleOpenShareCreate}
-              onTriggerIndex={(row) => void handleTriggerIndex(row)}
-              onInspectIndex={handleInspectIndex}
-              indexStatusMap={indexStatusMap}
-              onMoveItem={openMoveModal}
-              onRenameItem={openRenameModal}
-              onDeleteItem={handleDeleteItem}
-              emptyAction={
+            <>
+              {checkedPaths.size > 0 ? (
+                <div
+                  data-testid="library-batch-bar"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 12,
+                    padding: '8px 14px',
+                    marginBottom: 8,
+                    borderRadius: 'var(--q-r-md)',
+                    border: '1px solid var(--q-brand)',
+                    background: 'var(--q-brand-subtle)',
+                  }}
+                >
+                  <span style={{ fontSize: 13, fontWeight: 500, color: 'var(--q-text-1)' }}>
+                    {`已选 ${checkedPaths.size} 项`}
+                  </span>
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={batchDeleting}
+                      onClick={() => setCheckedPaths(new Set())}
+                    >
+                      取消选择
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      icon="trash"
+                      busy={batchDeleting}
+                      data-testid="lib-batch-delete-btn"
+                      onClick={() => void handleBatchDelete()}
+                    >
+                      批量移入回收站
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
+              <DocTable
+                items={currentItems}
+                loading={loading}
+                error={loadErr}
+                onRetry={() => void loadTree(false, true)}
+                onOpenRow={(row) =>
+                  isArchiveFileRow(row) ? handleOpenDocToolbox(row, 'archive') : handleOpenRow(row)
+                }
+                onOpenToolbox={(row, tab) => handleOpenDocToolbox(row, tab)}
+                onCiteFolder={handleCiteFolderRow}
+                onCiteFile={handleCiteFile}
+                onConvertLegacyFile={handleConvertLegacyRow}
+                onPreviewOfd={handlePreviewOfd}
+                onNewSubfolder={(parentRel) => openMkdirModal(parentRel)}
+                onShareItem={handleOpenShareCreate}
+                onTriggerIndex={(row) => void handleTriggerIndex(row)}
+                onInspectIndex={handleInspectIndex}
+                indexStatusMap={indexStatusMap}
+                onMoveItem={openMoveModal}
+                onRenameItem={openRenameModal}
+                onDeleteItem={handleDeleteItem}
+                selectedPaths={checkedPaths}
+                onToggleSelect={handleToggleSelectRow}
+                onToggleSelectAll={handleToggleSelectAll}
+                emptyAction={
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
                   {uploadProgress ? (
                     <Button variant="primary" icon="upload" busy disabled>
@@ -1684,6 +1797,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
                 </div>
               }
             />
+            </>
           )}
         </div>
       </section>

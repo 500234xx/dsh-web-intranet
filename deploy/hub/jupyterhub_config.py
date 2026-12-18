@@ -1401,6 +1401,11 @@ class IntranetSpawner(DockerSpawner):
             hc = dict(self.extra_host_config or {})
             hc["port_bindings"] = {self.port: (self.host_ip or "0.0.0.0", alloc_port)}
             self.extra_host_config = hc
+        ck = dict(getattr(self, "extra_create_kwargs", None) or {})
+        lbls = dict(ck.get("labels") or {})
+        lbls["dsh.username"] = self.user.name
+        ck["labels"] = lbls
+        self.extra_create_kwargs = ck
         await asyncio.to_thread(self._apply_seccomp_compat)
         # 回收（stop+remove）还没走完名字仍占用时撞上重建：等尸体被清
         # 或自己强删（同名只会是本实例的旧容器），不能让页面吃 500。

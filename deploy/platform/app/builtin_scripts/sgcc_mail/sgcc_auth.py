@@ -15,7 +15,9 @@ import os
 from pathlib import Path
 import re
 import secrets
+import socket
 import ssl
+import struct
 import sys
 import time
 import urllib.error
@@ -675,7 +677,230 @@ def status_summary() -> dict:
         "tgc_exp_str": tgc_exp_str,
         "exported_at": str(mail.get("exported_at") or ""),
         "sso_saved_at": str(sso.get("saved_at") or ""),
+        "portal_url": PORTAL_SVC,
     }
+
+
+def _cdp_ws_call(ws_url: str, method: str, params: dict | None = None, timeout: float = 8.0) -> dict:
+    """纯标准库本机回环 CDP WebSocket 单次 RPC（RFC 6455，仅允许连接 127.0.0.1 / localhost）。"""
+    parsed = urllib.parse.urlparse(ws_url)
+    if parsed.scheme != "ws":
+        raise AuthError("CDP 会话导入仅支持本机 ws:// 协议")
+    host = parsed.hostname or ""
+    if host not in ("127.0.0.1", "localhost"):
+        raise AuthError("CDP 会话导入仅允许访问本机回环地址")
+    port = parsed.port or 9222
+    path = parsed.path or "/"
+    if parsed.query:
+        path = f"{path}?{parsed.query}"
+    if "\r" in path or "\n" in path:
+        raise AuthError("CDP WebSocket 路径包含非法控制字符")
+
+    key = base64.b64encode(os.urandom(16)).decode("ascii")
+    req_lines = [
+        f"GET {path} HTTP/1.1",
+        f"Host: {host}:{port}",
+        "Upgrade: websocket",
+        "Connection: Upgrade",
+        f"Sec-WebSocket-Key: {key}",
+        "Sec-WebSocket-Version: 13",
+        "",
+        "",
+    ]
+    try:
+        sock = socket.create_connection((host, port), timeout=timeout)
+    except OSError as exc:
+        raise AuthError(f"无法连接本机受控浏览器调试端口 ({host}:{port}): {exc}") from exc
+    sock.settimeout(timeout)
+    try:
+        deadline = time.monotonic() + timeout
+        sock.sendall("\r\n".join(req_lines).encode("ascii"))
+        buf = b""
+        while b"\r\n\r\n" not in buf:
+            rem = deadline - time.monotonic()
+            if rem <= 0:
+                raise AuthError("CDP WebSocket 握手超时")
+            sock.settimeout(max(0.1, rem))
+            chunk = sock.recv(4096)
+            if not chunk:
+                raise AuthError("CDP WebSocket 握手意外中断")
+            buf += chunk
+            if len(buf) > 65536:
+                raise AuthError("CDP WebSocket 握手响应头过大")
+        head, leftover = buf.split(b"\r\n\r\n", 1)
+        if b"101" not in head.split(b"\r\n", 1)[0]:
+            raise AuthError("CDP WebSocket 升级失败")
+
+        def _send_ws_frame(opcode_byte: int, body: bytes) -> None:
+            mask = os.urandom(4)
+            header = bytearray([0x80 | (opcode_byte & 0x0F)])
+            n = len(body)
+            if n < 126:
+                header.append(0x80 | n)
+            elif n < 65536:
+                header.append(0x80 | 126)
+                header.extend(struct.pack("!H", n))
+            else:
+                header.append(0x80 | 127)
+                header.extend(struct.pack("!Q", n))
+            header.extend(mask)
+            masked = bytes(b ^ mask[i & 3] for i, b in enumerate(body))
+            sock.sendall(bytes(header) + masked)
+
+        # 客户端发帧必须加 4 字节掩码
+        payload = json.dumps({"id": 1, "method": method, "params": params or {}}).encode("utf-8")
+        _send_ws_frame(0x1, payload)
+
+        max_frame_bytes = 16 * 1024 * 1024
+
+        def _read_exact(need: int) -> bytes:
+            nonlocal leftover
+            while len(leftover) < need:
+                rem = deadline - time.monotonic()
+                if rem <= 0:
+                    raise AuthError("读取 CDP 响应超时")
+                sock.settimeout(max(0.1, rem))
+                part = sock.recv(max(4096, min(65536, need - len(leftover))))
+                if not part:
+                    raise AuthError("读取 CDP 响应提前结束")
+                leftover += part
+            out, leftover = leftover[:need], leftover[need:]
+            return out
+
+        msg_chunks: list[bytes] = []
+        while time.monotonic() < deadline:
+            b1, b2 = _read_exact(2)
+            fin = bool(b1 & 0x80)
+            opcode = b1 & 0x0F
+            is_masked = bool(b2 & 0x80)
+            length = b2 & 0x7F
+            if length == 126:
+                length = struct.unpack("!H", _read_exact(2))[0]
+            elif length == 127:
+                length = struct.unpack("!Q", _read_exact(8))[0]
+            if length > max_frame_bytes:
+                raise AuthError("CDP 响应帧体积超过安全上限")
+            frame_mask = _read_exact(4) if is_masked else None
+            data = _read_exact(length)
+            if frame_mask is not None:
+                data = bytes(b ^ frame_mask[i & 3] for i, b in enumerate(data))
+            if opcode == 0x8:
+                break
+            if opcode == 0x9:  # ping -> pong (RFC 6455 echo payload)
+                _send_ws_frame(0xA, data[:125])
+                continue
+            if opcode == 0x2:
+                raise AuthError("CDP 返回意外的二进制响应帧")
+            if opcode in (0x1, 0x0):
+                msg_chunks.append(data)
+                if fin:
+                    raw_msg = b"".join(msg_chunks)
+                    msg_chunks.clear()
+                    obj = json.loads(raw_msg.decode("utf-8", "replace"))
+                    if obj.get("id") == 1:
+                        if "error" in obj:
+                            raise AuthError("CDP 调用失败: %s" % obj["error"])
+                        return obj.get("result") or {}
+        raise AuthError("等待 CDP 返回 Cookie 超时")
+    except (OSError, TimeoutError, ValueError) as exc:
+        raise AuthError(f"读取受控浏览器会话失败: {exc}") from exc
+    finally:
+        try:
+            sock.close()
+        except OSError:
+            pass
+
+
+def _cdp_list_targets(ports: tuple[int, ...] = (9222, 9223), timeout: float = 3.0) -> list[dict]:
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    for port in ports:
+        try:
+            req = urllib.request.Request(f"http://127.0.0.1:{port}/json/list", method="GET")
+            with opener.open(req, timeout=timeout) as r:
+                if r.status == 200:
+                    data = json.loads(r.read().decode("utf-8", "replace"))
+                    if isinstance(data, list) and data:
+                        return data
+        except Exception:
+            continue
+    return []
+
+
+def import_cookies_from_cdp(cdp_port: int | None = None, verbose: bool = True) -> dict:
+    """从本机受控浏览器（CDP 127.0.0.1:9222/9223）导入已完成短信/验证码认证的内网 Cookie，同步至 SSO 与邮箱会话。"""
+    env_port = int(os.environ.get("SGCC_CDP_PORT") or 0)
+    ports: tuple[int, ...] = (
+        (cdp_port,)
+        if cdp_port
+        else ((env_port, 9222, 9223) if env_port > 0 else (9222, 9223))
+    )
+    targets = _cdp_list_targets(ports)
+    pages = [t for t in targets if isinstance(t, dict) and t.get("type") == "page" and t.get("webSocketDebuggerUrl")]
+    if not pages:
+        raise AuthError("未检测到已启动的受控浏览器标签页，请先点击「在右侧浏览器完成认证」并登录内网门户。")
+
+    sso_host = (urllib.parse.urlparse(SSO).hostname or "cas.cq.sgcc.com.cn").lower()
+    portal_host = (urllib.parse.urlparse(PORTAL_SVC).hostname or "portalnew.cq.sgcc.com.cn").lower()
+    mail_host = (urllib.parse.urlparse(MAILGW_HOST).hostname or "mailgw.sgcc.com.cn").lower()
+    allowed_suffixes = {
+        "sgcc.com.cn",
+        sso_host,
+        portal_host,
+        mail_host,
+    }
+
+    preferred = next(
+        (p for p in pages if any(h in str(p.get("url") or "").lower() for h in ("sgcc.com.cn", sso_host, portal_host))),
+        pages[0],
+    )
+    res = _cdp_ws_call(str(preferred["webSocketDebuggerUrl"]), "Network.getAllCookies")
+    raw_cookies = res.get("cookies") if isinstance(res, dict) else []
+    if not isinstance(raw_cookies, list):
+        raw_cookies = []
+
+    imported: list[dict] = []
+    for c in raw_cookies:
+        if not isinstance(c, dict):
+            continue
+        dom = str(c.get("domain") or "").strip().lower()
+        cname = str(c.get("name") or "").strip()
+        if not dom or not cname:
+            continue
+        clean_dom = dom.lstrip(".")
+        if not any(clean_dom == suf or clean_dom.endswith("." + suf) for suf in allowed_suffixes if suf):
+            continue
+        imported.append(
+            {
+                "name": cname,
+                "value": str(c.get("value") or ""),
+                "domain": dom,
+                "path": str(c.get("path") or "/"),
+            }
+        )
+
+    if not imported:
+        raise AuthError("受控浏览器中尚未检测到国网内网认证 Cookie，请确认已在右侧浏览器完成短信/验证码登录并进入门户首页后再同步。")
+
+    jar, op = _new_state()
+    _load_cookies_into_jar(jar, imported)
+    _save_sso_session(jar, str(preferred.get("url") or PORTAL_SVC))
+
+    _, _, mail_file, _ = _paths()
+    try:
+        sess = acquire_mailgw_session((op, jar), verbose=verbose)
+        sess["source"] = "cdp-browser-sync"
+        _save_sso_session(jar, str(preferred.get("url") or PORTAL_SVC))
+        _write_private_json(mail_file, sess)
+        if verbose:
+            _log("[OK] 已从受控浏览器同步统一认证与邮箱会话 (%s)" % (sess.get("addr") or "ok"))
+        return sess
+    except AuthError as exc:
+        refreshed = refresh_mail_from_sso(verbose=verbose)
+        if refreshed:
+            return refreshed
+        raise AuthError(
+            "已从浏览器读取到内网 Cookie，但尚未换取到有效邮箱会话：请确认右侧浏览器已完成登录并跳转到内网门户主页后重试。"
+        ) from exc
 
 
 def _main() -> int:
@@ -683,9 +908,19 @@ def _main() -> int:
     ap.add_argument("--json-status", action="store_true", help="输出安全状态 JSON")
     ap.add_argument("--json-login", action="store_true", help="从环境变量 SSU_USER/SSU_PASS 登录并输出 JSON")
     ap.add_argument("--json-refresh", action="store_true", help="优先 TGC/门户免密续签，必要时用已存凭据重登")
+    ap.add_argument("--json-import-cookies", action="store_true", help="从本机受控浏览器（CDP）导入已完成 MFA/验证码登录的内网会话")
     ap.add_argument("--json-logout", action="store_true", help="清理会话并输出 JSON")
     ap.add_argument("--clear-credentials", action="store_true", help="与 --json-logout 联用，同时清除已保存凭据")
     args = ap.parse_args()
+
+    if args.json_import_cookies:
+        try:
+            import_cookies_from_cdp(verbose=False)
+            print(json.dumps({"ok": True, **status_summary()}, ensure_ascii=False))
+            return 0
+        except AuthError as exc:
+            print(json.dumps({"ok": False, "code": "cdp_sync_error", "error": str(exc)}, ensure_ascii=False))
+            return 1
 
     if args.json_status:
         print(json.dumps({"ok": True, **status_summary()}, ensure_ascii=False))

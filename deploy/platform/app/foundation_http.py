@@ -47,6 +47,7 @@ from app.isc_soap import MAX_SOAP_BODY_BYTES, build_soap_response, parse_soap_re
 from app.model_orchestrator import (
     build_public_chat_model_tiers,
     load_dynamic_tier_defs,
+    load_gateway_resilience,
     load_system_one_router_config,
 )
 
@@ -271,6 +272,7 @@ def build_public_config_payload(engine) -> dict:
     else:
         ptc_default = parse_fast_mode_ptc_default(conf.get("fast_mode_ptc_default"))
     auto_upgrade = bool(s1_router.get("enabled"))
+    gw_res = load_gateway_resilience(engine)
     tls_ca_available = _find_tls_ca_file() is not None
     data = {
         "product_name": prod_name,
@@ -278,6 +280,9 @@ def build_public_config_payload(engine) -> dict:
         "announcement": announcement,
         "library_quota_mb": quota_mb,
         "fast_mode_ptc_default": ptc_default,
+        "ptc_timeout_ms": int(gw_res.get("ptc_timeout_sec") or 300) * 1000,
+        "compact_threshold_ratio": round(int(gw_res.get("compact_threshold_pct") or 82) / 100.0, 4),
+        "compact_retain_ratio": round(int(gw_res.get("compact_retain_pct") or 12) / 100.0, 4),
         "auto_thinking_upgrade": auto_upgrade,
         "system_one_enabled": auto_upgrade,
         "default_model": default_model_id,

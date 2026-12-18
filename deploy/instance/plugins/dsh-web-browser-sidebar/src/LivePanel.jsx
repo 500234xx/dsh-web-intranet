@@ -113,7 +113,7 @@ function frameSrc(step) {
   return '';
 }
 
-function InteractiveLoginView({ loginPause, onResumed }) {
+function InteractiveLoginView({ loginPause, onResumed, onFrameUrlChange }) {
   const toast = useToast();
   const [frame, setFrame] = useState({
     imageSrc: '',
@@ -157,13 +157,16 @@ function InteractiveLoginView({ loginPause, onResumed }) {
               ? data.viewport
               : prev.viewport,
         }));
+        if (onFrameUrlChange && data.url) {
+          onFrameUrlChange(data.url, data.title || '');
+        }
       }
     } catch {
       // ignore transient frame error
     } finally {
       frameInflightRef.current = false;
     }
-  }, []);
+  }, [onFrameUrlChange]);
 
   useEffect(() => {
     void pullInteractFrame();
@@ -658,6 +661,13 @@ export function LivePanel({ sessionId, useStore, actions }) {
   const toast = useToast();
   const selectedStep = useStore((s) => s.selectedStep);
   const [takingOver, setTakingOver] = useState(false);
+  const [navBusy, setNavBusy] = useState(false);
+  const [addressDraft, setAddressDraft] = useState('');
+  const [addressFocused, setAddressFocused] = useState(false);
+  const [tabs, setTabs] = useState([]);
+  const [viewMode, setViewMode] = useState('auto'); // 'auto' | 'replay'
+  const addrComposingRef = useRef(false);
+  const prevChatRunningRef = useRef(false);
   const [live, setLive] = useState({
     status: 'idle',
     chromiumRunning: false,
@@ -678,14 +688,32 @@ export function LivePanel({ sessionId, useStore, actions }) {
       globalThis.__dshInspectContext.active,
   );
 
+  const fetchTabs = useCallback(async () => {
+    try {
+      const r = await fetch(instanceApiUrl('api/dsh-web-browser/interact/tabs'), {
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      if (r.ok) {
+        const d = await r.json();
+        if (d && Array.isArray(d.tabs)) {
+          setTabs(d.tabs);
+        }
+      }
+    } catch {
+      // ignore transient tabs error
+    }
+  }, []);
+
   const applyStatusData = useCallback((data) => {
     const lp = (data && data.login_pause) || {};
+    const nextPauseActive = Boolean(lp.active);
     setLive({
       status: String((data && data.status) || 'idle'),
       chromiumRunning: Boolean(data && data.chromiumRunning),
       steps: Array.isArray(data && data.steps) ? data.steps : [],
       loginPause: {
-        active: Boolean(lp.active),
+        active: nextPauseActive,
         reason: String(lp.reason || 'login'),
         url: String(lp.url || ''),
         title: String(lp.title || ''),
@@ -696,6 +724,9 @@ export function LivePanel({ sessionId, useStore, actions }) {
       },
       loading: false,
     });
+    if (nextPauseActive && (lp.reason === 'login' || lp.reason === 'challenge')) {
+      setViewMode('auto');
+    }
   }, []);
 
   const fetchStatus = useCallback(async () => {
@@ -709,13 +740,45 @@ export function LivePanel({ sessionId, useStore, actions }) {
       if (r.ok) {
         const data = await r.json();
         applyStatusData(data);
+        if (data && (data.chromiumRunning || (data.login_pause && data.login_pause.active))) {
+          void fetchTabs();
+        } else {
+          setTabs([]);
+        }
         return;
       }
     } catch {
       // ignore transient poll failure
     }
     setLive((prev) => ({ ...prev, loading: false }));
-  }, [sessionId, applyStatusData]);
+  }, [sessionId, applyStatusData, fetchTabs]);
+
+  // 当用户发起新一轮对话且右侧面板仍停在手动接管（reason=manual）时，静默让回控制权避免死锁新任务（非 manual 态不挂 DOM 观察器）
+  useEffect(() => {
+    if (!live.loginPause.active || live.loginPause.reason !== 'manual') return undefined;
+    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return undefined;
+    prevChatRunningRef.current = Boolean(document.querySelector('[data-chat-running]'));
+    const mo = new MutationObserver(() => {
+      const runningNow = Boolean(document.querySelector('[data-chat-running]'));
+      const started = runningNow && !prevChatRunningRef.current;
+      prevChatRunningRef.current = runningNow;
+      if (started) {
+        fetch(instanceApiUrl('api/dsh-web-browser/interact/resume'), {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ silent: true }),
+        })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((data) => {
+            if (data) applyStatusData(data);
+          })
+          .catch(() => {});
+      }
+    });
+    mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-chat-running'] });
+    return () => mo.disconnect();
+  }, [live.loginPause.active, live.loginPause.reason, applyStatusData]);
 
   useEffect(() => {
     if (sessionId) {
@@ -788,15 +851,131 @@ export function LivePanel({ sessionId, useStore, actions }) {
           if (toast) toast((data && data.error) || '开启实时手动操作失败，请稍后重试', 'danger');
           return;
         }
+        setViewMode('auto');
         applyStatusData(data);
+        void fetchTabs();
       } catch {
         if (toast) toast('连接受控浏览器失败，请稍后重试', 'danger');
       } finally {
         setTakingOver(false);
       }
     },
-    [inspectActive, takingOver, toast, applyStatusData],
+    [inspectActive, takingOver, toast, applyStatusData, fetchTabs],
   );
+
+  const handleNavigateUrl = useCallback(
+    async (rawInput) => {
+      if (inspectActive || navBusy) return;
+      const target = String(rawInput ?? addressDraft).trim();
+      if (!target) return;
+      setNavBusy(true);
+      try {
+        const r = await fetch(instanceApiUrl('api/dsh-web-browser/interact/navigate'), {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ url: target }),
+        });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) {
+          if (toast) toast((data && data.error) || '打开网址失败，请核对地址或白名单范围', 'danger');
+          return;
+        }
+        setViewMode('auto');
+        applyStatusData(data);
+        if (data && data.login_pause && data.login_pause.url) {
+          setAddressDraft(data.login_pause.url);
+        }
+        void fetchTabs();
+      } catch {
+        if (toast) toast('无法连接受控浏览器导航服务', 'danger');
+      } finally {
+        setNavBusy(false);
+      }
+    },
+    [inspectActive, navBusy, addressDraft, toast, applyStatusData, fetchTabs],
+  );
+
+  const handleNavAction = useCallback(
+    async (action) => {
+      if (inspectActive || navBusy || !live.chromiumRunning) return;
+      setNavBusy(true);
+      try {
+        const r = await fetch(instanceApiUrl('api/dsh-web-browser/interact/nav-action'), {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ action }),
+        });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) {
+          if (toast) toast((data && data.error) || '浏览器导航操作失败', 'danger');
+          return;
+        }
+        if (data && data.url && !addressFocused) {
+          setAddressDraft(data.url);
+        }
+        void fetchTabs();
+      } catch {
+        if (toast) toast('浏览器导航请求异常', 'danger');
+      } finally {
+        setNavBusy(false);
+      }
+    },
+    [inspectActive, navBusy, live.chromiumRunning, addressFocused, toast, fetchTabs],
+  );
+
+  const handleTabAction = useCallback(
+    async (action, id = '') => {
+      if (inspectActive || navBusy) return;
+      setNavBusy(true);
+      try {
+        const r = await fetch(instanceApiUrl('api/dsh-web-browser/interact/tab'), {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ action, ...(id ? { id } : {}) }),
+        });
+        const data = await r.json().catch(() => ({}));
+        if (r.ok && data && Array.isArray(data.tabs)) {
+          setTabs(data.tabs);
+          const act = data.tabs.find((t) => t.active);
+          if (act && act.url && !addressFocused) {
+            setAddressDraft(act.url);
+          }
+          if (action === 'new' && !live.loginPause.active) {
+            void handleStartManualTakeover('');
+          }
+        }
+      } catch {
+        // ignore transient tab error
+      } finally {
+        setNavBusy(false);
+      }
+    },
+    [inspectActive, navBusy, addressFocused, live.loginPause.active, handleStartManualTakeover],
+  );
+
+  const handleFrameUrlChange = useCallback(
+    (nextUrl) => {
+      if (!addressFocused && nextUrl) {
+        setAddressDraft((prev) => (prev === nextUrl ? prev : nextUrl));
+      }
+    },
+    [addressFocused],
+  );
+
+  const latestLiveUrl =
+    (live.loginPause && live.loginPause.url) ||
+    (tabs.find((t) => t.active) || {}).url ||
+    (steps.length ? steps[steps.length - 1].target_url : '') ||
+    '';
+
+  useEffect(() => {
+    if (!addressFocused && latestLiveUrl && latestLiveUrl !== 'about:blank') {
+      setAddressDraft(latestLiveUrl);
+    }
+  }, [addressFocused, latestLiveUrl]);
 
   // 计算相邻两步之间的站点域名（hostname）切换，供当前步抬头与时间线高亮提示
   const switchedHostByStep = useMemo(() => {
@@ -877,6 +1056,53 @@ export function LivePanel({ sessionId, useStore, actions }) {
             }
           />
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            {isWaitingLogin && steps.length > 0 ? (
+              <div
+                style={{
+                  display: 'inline-flex',
+                  padding: 2,
+                  borderRadius: 'var(--q-r-md)',
+                  background: 'var(--q-surface-2)',
+                  border: '1px solid var(--q-line)',
+                  gap: 2,
+                }}
+              >
+                <button
+                  type="button"
+                  data-testid="browser-mode-live"
+                  onClick={() => setViewMode('auto')}
+                  style={{
+                    border: 0,
+                    borderRadius: 'var(--q-r-sm)',
+                    padding: '2px 8px',
+                    fontSize: 12,
+                    cursor: 'pointer',
+                    background: viewMode !== 'replay' ? 'var(--q-surface-0)' : 'transparent',
+                    color: viewMode !== 'replay' ? 'var(--q-text-1)' : 'var(--q-text-3)',
+                    fontWeight: viewMode !== 'replay' ? 600 : 400,
+                  }}
+                >
+                  实时浏览器
+                </button>
+                <button
+                  type="button"
+                  data-testid="browser-mode-replay"
+                  onClick={() => setViewMode('replay')}
+                  style={{
+                    border: 0,
+                    borderRadius: 'var(--q-r-sm)',
+                    padding: '2px 8px',
+                    fontSize: 12,
+                    cursor: 'pointer',
+                    background: viewMode === 'replay' ? 'var(--q-surface-0)' : 'transparent',
+                    color: viewMode === 'replay' ? 'var(--q-text-1)' : 'var(--q-text-3)',
+                    fontWeight: viewMode === 'replay' ? 600 : 400,
+                  }}
+                >
+                  操作回放
+                </button>
+              </div>
+            ) : null}
             {!isWaitingLogin && !inspectActive && (live.chromiumRunning || steps.length > 0) ? (
               <Button
                 size="sm"
@@ -894,8 +1120,228 @@ export function LivePanel({ sessionId, useStore, actions }) {
           </div>
         </div>
 
-        {isWaitingLogin ? (
-          <InteractiveLoginView loginPause={live.loginPause} onResumed={handleResumed} />
+        {/* 迷你浏览器导航栏：后退 / 前进 / 刷新 / 可编辑地址栏（支持待命态直接输网址拉起交互） */}
+        {!inspectActive ? (
+          <div
+            data-testid="browser-mini-toolbar"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 6,
+              padding: '7px 10px',
+              background: 'var(--q-surface-0)',
+              borderBottom: '1px solid var(--q-line)',
+            }}
+          >
+            <button
+              type="button"
+              data-testid="browser-nav-back"
+              title="后退"
+              aria-label="后退"
+              disabled={!live.chromiumRunning || navBusy}
+              onClick={() => handleNavAction('back')}
+              style={{
+                width: 26,
+                height: 26,
+                border: '1px solid var(--q-line)',
+                borderRadius: 'var(--q-r-sm)',
+                background: 'var(--q-surface-1)',
+                color: live.chromiumRunning ? 'var(--q-text-1)' : 'var(--q-text-3)',
+                cursor: live.chromiumRunning && !navBusy ? 'pointer' : 'not-allowed',
+                fontSize: 13,
+                flexShrink: 0,
+              }}
+            >
+              ←
+            </button>
+            <button
+              type="button"
+              data-testid="browser-nav-forward"
+              title="前进"
+              aria-label="前进"
+              disabled={!live.chromiumRunning || navBusy}
+              onClick={() => handleNavAction('forward')}
+              style={{
+                width: 26,
+                height: 26,
+                border: '1px solid var(--q-line)',
+                borderRadius: 'var(--q-r-sm)',
+                background: 'var(--q-surface-1)',
+                color: live.chromiumRunning ? 'var(--q-text-1)' : 'var(--q-text-3)',
+                cursor: live.chromiumRunning && !navBusy ? 'pointer' : 'not-allowed',
+                fontSize: 13,
+                flexShrink: 0,
+              }}
+            >
+              →
+            </button>
+            <button
+              type="button"
+              data-testid="browser-nav-reload"
+              title="重新加载当前页"
+              aria-label="重新加载当前页"
+              disabled={!live.chromiumRunning || navBusy}
+              onClick={() => handleNavAction('reload')}
+              style={{
+                width: 26,
+                height: 26,
+                border: '1px solid var(--q-line)',
+                borderRadius: 'var(--q-r-sm)',
+                background: 'var(--q-surface-1)',
+                color: live.chromiumRunning ? 'var(--q-text-1)' : 'var(--q-text-3)',
+                cursor: live.chromiumRunning && !navBusy ? 'pointer' : 'not-allowed',
+                fontSize: 13,
+                flexShrink: 0,
+              }}
+            >
+              ↻
+            </button>
+            <input
+              type="text"
+              data-testid="browser-address-input"
+              aria-label="受控浏览器地址栏"
+              placeholder="输入内网或公开网址后回车打开（如 http://内网业务系统地址/）"
+              value={addressDraft}
+              disabled={navBusy}
+              onFocus={() => setAddressFocused(true)}
+              onBlur={() => setAddressFocused(false)}
+              onCompositionStart={() => {
+                addrComposingRef.current = true;
+              }}
+              onCompositionEnd={() => {
+                addrComposingRef.current = false;
+              }}
+              onChange={(e) => setAddressDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.nativeEvent?.isComposing || addrComposingRef.current || e.keyCode === 229) return;
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  void handleNavigateUrl(addressDraft);
+                }
+              }}
+              style={{
+                flex: 1,
+                minWidth: 0,
+                height: 28,
+                padding: '0 10px',
+                borderRadius: 'var(--q-r-md)',
+                border: addressFocused ? '1px solid var(--q-brand)' : '1px solid var(--q-line-strong)',
+                background: 'var(--q-surface-1)',
+                color: 'var(--q-text-1)',
+                fontFamily: 'var(--q-font-mono)',
+                fontSize: 12,
+                outline: 'none',
+              }}
+            />
+            <Button
+              size="sm"
+              variant="secondary"
+              busy={navBusy}
+              disabled={!addressDraft.trim()}
+              data-testid="browser-address-go-btn"
+              onClick={() => handleNavigateUrl(addressDraft)}
+            >
+              前往
+            </Button>
+          </div>
+        ) : null}
+
+        {/* 多标签页切换条（打开多个页面时显示） */}
+        {!inspectActive && tabs.length > 1 ? (
+          <div
+            data-testid="browser-tab-bar"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 4,
+              padding: '4px 10px',
+              background: 'var(--q-surface-1)',
+              borderBottom: '1px solid var(--q-line)',
+              overflowX: 'auto',
+            }}
+          >
+            {tabs.map((tb) => (
+              <div
+                key={tb.id}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 4,
+                  maxWidth: 168,
+                  padding: '2px 6px 2px 8px',
+                  borderRadius: 'var(--q-r-sm)',
+                  border: tb.active ? '1px solid var(--q-brand)' : '1px solid var(--q-line)',
+                  background: tb.active ? 'var(--q-surface-0)' : 'transparent',
+                  fontSize: 11.5,
+                  flexShrink: 0,
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => handleTabAction('activate', tb.id)}
+                  title={tb.url || tb.title}
+                  style={{
+                    border: 0,
+                    background: 'transparent',
+                    color: tb.active ? 'var(--q-text-1)' : 'var(--q-text-2)',
+                    fontWeight: tb.active ? 600 : 400,
+                    cursor: 'pointer',
+                    padding: 0,
+                    maxWidth: 128,
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                    fontSize: 11.5,
+                  }}
+                >
+                  {tb.title || '新标签页'}
+                </button>
+                <button
+                  type="button"
+                  aria-label="关闭标签页"
+                  onClick={() => handleTabAction('close', tb.id)}
+                  style={{
+                    border: 0,
+                    background: 'transparent',
+                    color: 'var(--q-text-3)',
+                    cursor: 'pointer',
+                    padding: '0 2px',
+                    fontSize: 12,
+                    lineHeight: 1,
+                  }}
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+            <button
+              type="button"
+              title="新建标签页"
+              aria-label="新建标签页"
+              onClick={() => handleTabAction('new')}
+              style={{
+                width: 22,
+                height: 22,
+                border: '1px solid var(--q-line)',
+                borderRadius: 'var(--q-r-sm)',
+                background: 'var(--q-surface-0)',
+                color: 'var(--q-text-2)',
+                cursor: 'pointer',
+                fontSize: 13,
+                flexShrink: 0,
+              }}
+            >
+              +
+            </button>
+          </div>
+        ) : null}
+
+        {isWaitingLogin && viewMode !== 'replay' ? (
+          <InteractiveLoginView
+            loginPause={live.loginPause}
+            onResumed={handleResumed}
+            onFrameUrlChange={handleFrameUrlChange}
+          />
         ) : current ? (
           <>
             <div

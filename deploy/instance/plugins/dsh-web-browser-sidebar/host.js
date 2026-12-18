@@ -162,100 +162,117 @@ export function apply(ctx) {
     'dsh-web-browser-sidebar: GET /api/dsh-web-browser/interact/frame',
   )
 
-  ctx.effect(
-    () =>
-      ctx.connection.fetch.register({
-        path: '/api/dsh-web-browser/interact/event',
-        methods: ['POST'],
-        requestBody: 'buffered',
-        fetch: async (req) => {
-          if (isCrossSiteWrite(req)) {
-            return jsonResp({ error: '禁止跨站调用交互接口' }, 403)
-          }
-          let bodyText = ''
-          try {
-            bodyText = await req.text()
-          } catch {
-            return jsonResp({ error: '请求体读取失败' }, 400)
-          }
-          if (bodyText.length > 8192) {
-            return jsonResp({ error: '输入载荷超出限制' }, 413)
-          }
-          try {
-            return await forwardGateJson('/api/dsh-web-browser/interact/event', {
-              method: 'POST',
-              bodyText,
-              timeoutMs: 5000,
-            })
-          } catch {
-            return jsonResp({ error: '浏览器交互通道暂不可用' }, 503)
-          }
-        },
-      }),
-    'dsh-web-browser-sidebar: POST /api/dsh-web-browser/interact/event',
-  )
+  const registerGatePostProxy = ({
+    routePath,
+    maxBytes,
+    timeoutMs,
+    crossSiteError,
+    unavailableError,
+    strictBody = false,
+  }) => {
+    ctx.effect(
+      () =>
+        ctx.connection.fetch.register({
+          path: routePath,
+          methods: ['POST'],
+          requestBody: 'buffered',
+          fetch: async (req) => {
+            if (isCrossSiteWrite(req)) {
+              return jsonResp({ error: crossSiteError }, 403)
+            }
+            let bodyText = strictBody ? '' : '{}'
+            try {
+              const raw = await req.text()
+              bodyText = strictBody ? raw : raw || '{}'
+            } catch {
+              if (strictBody) return jsonResp({ error: '请求体读取失败' }, 400)
+            }
+            if (bodyText.length > maxBytes) {
+              return jsonResp({ error: strictBody ? '输入载荷超出限制' : '请求载荷超出限制' }, 413)
+            }
+            try {
+              return await forwardGateJson(routePath, {
+                method: 'POST',
+                bodyText,
+                timeoutMs,
+              })
+            } catch {
+              return jsonResp({ error: unavailableError }, 503)
+            }
+          },
+        }),
+      `dsh-web-browser-sidebar: POST ${routePath}`,
+    )
+  }
+
+  registerGatePostProxy({
+    routePath: '/api/dsh-web-browser/interact/event',
+    maxBytes: 8192,
+    timeoutMs: 5000,
+    crossSiteError: '禁止跨站调用交互接口',
+    unavailableError: '浏览器交互通道暂不可用',
+    strictBody: true,
+  })
+
+  registerGatePostProxy({
+    routePath: '/api/dsh-web-browser/interact/takeover',
+    maxBytes: 4096,
+    timeoutMs: 12000,
+    crossSiteError: '禁止跨站调用手动接管接口',
+    unavailableError: '手动接管服务暂不可用',
+  })
+
+  registerGatePostProxy({
+    routePath: '/api/dsh-web-browser/interact/resume',
+    maxBytes: 2048,
+    timeoutMs: 8000,
+    crossSiteError: '禁止跨站调用恢复接口',
+    unavailableError: '恢复任务请求失败，请稍后重试',
+  })
+
+  registerGatePostProxy({
+    routePath: '/api/dsh-web-browser/interact/navigate',
+    maxBytes: 4096,
+    timeoutMs: 15000,
+    crossSiteError: '禁止跨站调用导航接口',
+    unavailableError: '浏览器导航服务暂不可用',
+  })
+
+  registerGatePostProxy({
+    routePath: '/api/dsh-web-browser/interact/nav-action',
+    maxBytes: 1024,
+    timeoutMs: 8000,
+    crossSiteError: '禁止跨站调用导航动作接口',
+    unavailableError: '导航动作请求失败',
+  })
 
   ctx.effect(
     () =>
       ctx.connection.fetch.register({
-        path: '/api/dsh-web-browser/interact/takeover',
-        methods: ['POST'],
+        path: '/api/dsh-web-browser/interact/tabs',
+        methods: ['GET'],
         requestBody: 'buffered',
-        fetch: async (req) => {
-          if (isCrossSiteWrite(req)) {
-            return jsonResp({ error: '禁止跨站调用手动接管接口' }, 403)
-          }
-          let bodyText = '{}'
+        fetch: async () => {
           try {
-            bodyText = (await req.text()) || '{}'
-          } catch {}
-          if (bodyText.length > 4096) {
-            return jsonResp({ error: '请求载荷超出限制' }, 413)
-          }
-          try {
-            return await forwardGateJson('/api/dsh-web-browser/interact/takeover', {
-              method: 'POST',
-              bodyText,
-              timeoutMs: 12000,
+            return await forwardGateJson('/api/dsh-web-browser/interact/tabs', {
+              method: 'GET',
+              timeoutMs: 4000,
             })
           } catch {
-            return jsonResp({ error: '手动接管服务暂不可用' }, 503)
+            return jsonResp({ ok: true, active_id: '', tabs: [] })
           }
         },
       }),
-    'dsh-web-browser-sidebar: POST /api/dsh-web-browser/interact/takeover',
+    'dsh-web-browser-sidebar: GET /api/dsh-web-browser/interact/tabs',
   )
 
-  ctx.effect(
-    () =>
-      ctx.connection.fetch.register({
-        path: '/api/dsh-web-browser/interact/resume',
-        methods: ['POST'],
-        requestBody: 'buffered',
-        fetch: async (req) => {
-          if (isCrossSiteWrite(req)) {
-            return jsonResp({ error: '禁止跨站调用恢复接口' }, 403)
-          }
-          let bodyText = '{}'
-          try {
-            bodyText = (await req.text()) || '{}'
-          } catch {}
-          if (bodyText.length > 2048) {
-            return jsonResp({ error: '请求载荷超出限制' }, 413)
-          }
-          try {
-            return await forwardGateJson('/api/dsh-web-browser/interact/resume', {
-              method: 'POST',
-              bodyText,
-              timeoutMs: 8000,
-            })
-          } catch {
-            return jsonResp({ error: '恢复任务请求失败，请稍后重试' }, 503)
-          }
-        },
-      }),
-    'dsh-web-browser-sidebar: POST /api/dsh-web-browser/interact/resume',
-  )
+  registerGatePostProxy({
+    routePath: '/api/dsh-web-browser/interact/tab',
+    maxBytes: 2048,
+    timeoutMs: 12000,
+    crossSiteError: '禁止跨站调用标签页接口',
+    unavailableError: '标签页操作失败',
+  })
 
   ctx.effect(
     () =>

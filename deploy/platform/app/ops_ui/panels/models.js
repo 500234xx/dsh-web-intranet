@@ -208,7 +208,15 @@ export async function renderModels(view, toolsEl, opts = {}) {
   const fastPtcDefault = md.fast_mode_ptc_default !== false;
   const s1Router = md.system_one_router || {};
   const autoThinkingUpgrade = Boolean(s1Router.enabled ?? md.auto_thinking_upgrade);
-  const gwRes = md.gateway_resilience || { timeout_sec: 120, num_retries: 2, allowed_fails: 3, cooldown_sec: 30 };
+  const gwRes = md.gateway_resilience || {
+    timeout_sec: 180,
+    num_retries: 2,
+    allowed_fails: 2,
+    cooldown_sec: 15,
+    ptc_timeout_sec: 300,
+    compact_threshold_pct: 82,
+    compact_retain_pct: 12,
+  };
   const pool = Array.isArray(md.pool) ? md.pool : [];
   const rawTiers = Array.isArray(md.tiers) ? md.tiers.filter((t) => t && t.id) : [];
   const tiers = [...rawTiers].sort(
@@ -508,8 +516,8 @@ export async function renderModels(view, toolsEl, opts = {}) {
         </div>
         <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;align-items:end;" id="gw-resilience-grid">
           <div class="q-field">
-            <label class="q-field__label">单次请求超时 (秒) ${helpTip('超过阈值主动中断并触发故障重试，默认 120 秒，范围 5–600 秒。')}</label>
-            <input class="q-input q-input--sm" type="number" min="5" max="600" id="gw-timeout-inp" value="${esc(gwRes.timeout_sec ?? 120)}" />
+            <label class="q-field__label">单次请求超时 (秒) ${helpTip('超过阈值主动中断并触发故障重试，默认 180 秒，范围 5–600 秒。')}</label>
+            <input class="q-input q-input--sm" type="number" min="5" max="600" id="gw-timeout-inp" value="${esc(gwRes.timeout_sec ?? 180)}" />
           </div>
           <div class="q-field">
             <label class="q-field__label">失败自动重试次数</label>
@@ -517,11 +525,25 @@ export async function renderModels(view, toolsEl, opts = {}) {
           </div>
           <div class="q-field">
             <label class="q-field__label">熔断阈值 (连续失败次)</label>
-            <input class="q-input q-input--sm" type="number" min="1" max="20" id="gw-fails-inp" value="${esc(gwRes.allowed_fails ?? 3)}" />
+            <input class="q-input q-input--sm" type="number" min="1" max="20" id="gw-fails-inp" value="${esc(gwRes.allowed_fails ?? 2)}" />
           </div>
           <div class="q-field">
             <label class="q-field__label">熔断冷却时间 (秒)</label>
-            <input class="q-input q-input--sm" type="number" min="5" max="300" id="gw-cooldown-inp" value="${esc(gwRes.cooldown_sec ?? 30)}" />
+            <input class="q-input q-input--sm" type="number" min="0" max="300" id="gw-cooldown-inp" value="${esc(gwRes.cooldown_sec ?? 15)}" />
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;align-items:end;margin-top:12px;" id="gw-context-ptc-grid">
+          <div class="q-field">
+            <label class="q-field__label">PTC 单次执行超时 (秒) ${helpTip('代码编排 run_code 单次执行及子工具等待总超时，默认 300 秒（范围 60–600 秒），重启/新拉起实例生效。')}</label>
+            <input class="q-input q-input--sm" type="number" min="60" max="600" id="gw-ptc-timeout-inp" value="${esc(gwRes.ptc_timeout_sec ?? 300)}" />
+          </div>
+          <div class="q-field">
+            <label class="q-field__label">自动压缩触发阈值 (%) ${helpTip('上下文占用达到窗口比例时自动触发宏观摘要压缩，默认 82%（范围 50%–92%）；配合步前微压缩与中文精准计费协同生效。')}</label>
+            <input class="q-input q-input--sm" type="number" min="50" max="92" id="gw-compact-threshold-inp" value="${esc(gwRes.compact_threshold_pct ?? 82)}" />
+          </div>
+          <div class="q-field">
+            <label class="q-field__label">压缩保留最近占比 (%) ${helpTip('触发宏观压缩后原文保留的最近对话窗口占比，默认 12%（范围 5%–35%，须小于触发阈值）。')}</label>
+            <input class="q-input q-input--sm" type="number" min="5" max="35" id="gw-compact-retain-inp" value="${esc(gwRes.compact_retain_pct ?? 12)}" />
           </div>
         </div>
       </section>
@@ -778,10 +800,13 @@ export async function renderModels(view, toolsEl, opts = {}) {
     const r = await api('/admin/gateway-resilience', {
       method: 'PUT',
       body: {
-        timeout_sec: Number(view.querySelector('#gw-timeout-inp')?.value || 120),
+        timeout_sec: Number(view.querySelector('#gw-timeout-inp')?.value || 180),
         num_retries: Number(view.querySelector('#gw-retries-inp')?.value || 2),
-        allowed_fails: Number(view.querySelector('#gw-fails-inp')?.value || 3),
-        cooldown_sec: Number(view.querySelector('#gw-cooldown-inp')?.value || 30),
+        allowed_fails: Number(view.querySelector('#gw-fails-inp')?.value || 2),
+        cooldown_sec: Number(view.querySelector('#gw-cooldown-inp')?.value || 15),
+        ptc_timeout_sec: Number(view.querySelector('#gw-ptc-timeout-inp')?.value || 300),
+        compact_threshold_pct: Number(view.querySelector('#gw-compact-threshold-inp')?.value || 82),
+        compact_retain_pct: Number(view.querySelector('#gw-compact-retain-inp')?.value || 12),
       },
     });
     btn.disabled = false;

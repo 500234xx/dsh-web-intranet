@@ -146,6 +146,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 let cachedInitRpc = null;
 const clientToUpstreamSession = new Map();
+let lastManualInteractAt = 0;
+let preferredActiveTargetId = "";
 
 function closeInteractiveCdp() {
   if (!activeInteractCdp) return;
@@ -158,6 +160,7 @@ function closeInteractiveCdp() {
 
 function resetLoginPause() {
   closeInteractiveCdp();
+  lastManualInteractAt = 0;
   loginPause = {
     active: false,
     reason: "login",
@@ -166,6 +169,59 @@ function resetLoginPause() {
     since: "",
     viewport: { ...DEFAULT_VIEWPORT },
   };
+}
+
+export function isLoopbackNavUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== "string") return false;
+  try {
+    const u = new URL(rawUrl.trim());
+    const h = (u.hostname || "").toLowerCase().replace(/^\[|\]$/g, "");
+    return (
+      !h ||
+      h === "localhost" ||
+      h.endsWith(".localhost") ||
+      h === "0.0.0.0" ||
+      h === "::1" ||
+      h === "::" ||
+      /^127\./.test(h) ||
+      /^::ffff:127\./i.test(h)
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function normalizeUserNavUrl(rawUrl) {
+  const s = String(rawUrl || "").trim();
+  if (!s || /\s/.test(s) || s.startsWith("/")) return "";
+  // 显式 http(s):// 地址
+  if (/^https?:\/\//i.test(s)) {
+    try {
+      const u = new URL(s);
+      return (u.protocol === "http:" || u.protocol === "https:") && u.hostname ? u.href : "";
+    } catch {
+      return "";
+    }
+  }
+  // 允许裸 host:port（如 portalnew.cq.sgcc.com.cn:8080/path 或 10.185.3.151:8080），先于 scheme 判定补齐 http://
+  if (/^[a-zA-Z0-9.-]+:\d+(?:[/?#]|$)/.test(s)) {
+    try {
+      const u = new URL(`http://${s}`);
+      return u.hostname ? u.href : "";
+    } catch {
+      return "";
+    }
+  }
+  // 拒绝任何其他显式协议（javascript:, file:, chrome:, data:, about:, blob:, ftp: 等）
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(s)) {
+    return "";
+  }
+  try {
+    const u = new URL(`http://${s}`);
+    return u.hostname ? u.href : "";
+  } catch {
+    return "";
+  }
 }
 
 export function isLoginGatewayUrl(rawUrl) {
@@ -888,6 +944,11 @@ function selectActivePageTarget(list) {
     ? list.filter((item) => item && item.type === "page" && item.webSocketDebuggerUrl)
     : [];
   if (!pages.length) return null;
+  if (preferredActiveTargetId) {
+    const preferred = pages.find((p) => String(p.id || "") === preferredActiveTargetId);
+    if (preferred) return preferred;
+    preferredActiveTargetId = "";
+  }
   const nonBlank = pages.find((p) => p.url && p.url !== "about:blank");
   return nonBlank || pages[0];
 }
@@ -1765,15 +1826,27 @@ async function handleLocalBrowserControlApi(req, res, parsedUrl, rawBody) {
         await call("Page.navigate", { url: "about:blank" }).catch(() => {});
         return { adminBlockedUrl: st.href };
       }
-      if ((!st.href || st.href === "about:blank") && fallbackUrl && !isPlatformAdminUrl(fallbackUrl) && !isPlatformSelfUrl(fallbackUrl)) {
+      const forceNav = Boolean(bodyObj.forceNavigate);
+      if (
+        (forceNav || !st.href || st.href === "about:blank") &&
+        fallbackUrl &&
+        !isPlatformAdminUrl(fallbackUrl) &&
+        !isPlatformSelfUrl(fallbackUrl) &&
+        !isLoopbackNavUrl(fallbackUrl)
+      ) {
         const allowCheck = await checkUrlAllowed(fallbackUrl);
         if (allowCheck.allowed) {
           await call("Page.navigate", { url: fallbackUrl }).catch(() => {});
-          await sleep(450);
+          await sleep(500);
           st = await probePageStateViaCall(call, pageMeta);
+          if (isPlatformAdminUrl(st.href)) {
+            await call("Page.navigate", { url: "about:blank" }).catch(() => {});
+            return { adminBlockedUrl: st.href };
+          }
         }
       }
       const detectedReason = resolveHumanPauseDecision(st.href, st.hasPw, st.title, st.hasChallenge) || "manual";
+      lastManualInteractAt = Date.now();
       loginPause = {
         active: true,
         reason: detectedReason,
@@ -1897,6 +1970,7 @@ async function handleLocalBrowserControlApi(req, res, parsedUrl, rawBody) {
     const runOne = async () => {
       if (!loginPause.active) return { statusCode: 409, body: { error: "登录接管状态已结束" } };
       lastUse = Date.now();
+      lastManualInteractAt = Date.now();
       const dispatched = await withInteractiveCdp(async (call) => {
         const locEval = await call("Runtime.evaluate", {
           expression: `window.location.href || ""`,
@@ -1992,6 +2066,317 @@ async function handleLocalBrowserControlApi(req, res, parsedUrl, rawBody) {
         since: "",
         viewport: { ...DEFAULT_VIEWPORT },
       },
+    });
+    return;
+  }
+
+  // 迷你浏览器地址栏导航（支持从待命态直接拉起 Chromium 并访问指定 http/https 站点）
+  if (req.method === "POST" && pathname === "/api/dsh-web-browser/interact/navigate") {
+    lastUse = Date.now();
+    let bodyObj = {};
+    try {
+      if (rawBody && rawBody.length > 0 && rawBody.length <= 4096) {
+        bodyObj = JSON.parse(rawBody.toString("utf8")) || {};
+      }
+    } catch {
+      sendJson(res, 400, { error: "无效的导航请求格式" });
+      return;
+    }
+    const navUrl = normalizeUserNavUrl(bodyObj.url);
+    if (!navUrl) {
+      sendJson(res, 400, { error: "请输入合法的 http:// 或 https:// 网址" });
+      return;
+    }
+    if (isPlatformAdminUrl(navUrl) || isPlatformSelfUrl(navUrl) || isLoopbackNavUrl(navUrl)) {
+      sendJson(res, 403, { error: ADMIN_BLOCK_MESSAGE });
+      return;
+    }
+    const allowCheck = await checkUrlAllowed(navUrl);
+    if (!allowCheck.allowed) {
+      sendJson(res, 403, { error: allowCheck.reason || "目标网址不在允许访问范围内" });
+      return;
+    }
+    if (!(await portOpen(CDP_UPSTREAM_PORT))) {
+      const booted = await ensureBoot("all", [CDP_UPSTREAM_PORT]);
+      if (!booted) {
+        sendJson(res, 503, { error: "受控浏览器启动中，请稍后重试" });
+        return;
+      }
+    }
+    const sid = readActiveSessionId();
+    const navRes = await withCdpPage(async (call, pageMeta) => {
+      await call("Page.enable").catch(() => {});
+      await call("Page.navigate", { url: navUrl });
+      await sleep(550);
+      const st = await probePageStateViaCall(call, pageMeta);
+      if (isPlatformAdminUrl(st.href)) {
+        await call("Page.navigate", { url: "about:blank" }).catch(() => {});
+        return { adminBlocked: true };
+      }
+      const detectedReason = resolveHumanPauseDecision(st.href, st.hasPw, st.title, st.hasChallenge) || "manual";
+      lastManualInteractAt = Date.now();
+      loginPause = {
+        active: true,
+        reason: detectedReason,
+        url: st.href || navUrl,
+        title: st.title || "",
+        since: loginPause.since || new Date().toISOString(),
+        viewport: st.viewport || { ...DEFAULT_VIEWPORT },
+      };
+      return { ok: true, url: loginPause.url, title: loginPause.title };
+    });
+    if (navRes?.adminBlocked) {
+      resetLoginPause();
+      sendJson(res, 403, { error: ADMIN_BLOCK_MESSAGE });
+      return;
+    }
+    if (!navRes?.ok) {
+      sendJson(res, 503, { error: "页面导航失败，请稍后重试" });
+      return;
+    }
+    sendJson(res, 200, {
+      ok: true,
+      status: "waiting_user_login",
+      chromiumRunning: true,
+      steps: loadStepsForSession(sid),
+      login_pause: {
+        active: true,
+        reason: loginPause.reason || "manual",
+        url: loginPause.url || navUrl,
+        title: loginPause.title || "",
+        since: loginPause.since || "",
+        viewport: loginPause.viewport || { ...DEFAULT_VIEWPORT },
+      },
+    });
+    return;
+  }
+
+  // 迷你浏览器前进 / 后退 / 刷新控制
+  if (req.method === "POST" && pathname === "/api/dsh-web-browser/interact/nav-action") {
+    lastUse = Date.now();
+    lastManualInteractAt = Date.now();
+    let bodyObj = {};
+    try {
+      if (rawBody && rawBody.length > 0 && rawBody.length <= 1024) {
+        bodyObj = JSON.parse(rawBody.toString("utf8")) || {};
+      }
+    } catch {
+      sendJson(res, 400, { error: "无效的操作请求格式" });
+      return;
+    }
+    const action = String(bodyObj.action || "").trim().toLowerCase();
+    if (!["back", "forward", "reload"].includes(action)) {
+      sendJson(res, 400, { error: "不支持的导航动作" });
+      return;
+    }
+    if (!(await portOpen(CDP_UPSTREAM_PORT))) {
+      sendJson(res, 409, { error: "浏览器尚未启动" });
+      return;
+    }
+    const actRes = await withCdpPage(async (call, pageMeta) => {
+      await call("Page.enable").catch(() => {});
+      if (action === "reload") {
+        await call("Page.reload", { ignoreCache: false }).catch(() => {});
+      } else {
+        const hist = await call("Page.getNavigationHistory").catch(() => null);
+        const curIdx = Number(hist?.currentIndex);
+        const entries = Array.isArray(hist?.entries) ? hist.entries : [];
+        const nextIdx = action === "back" ? curIdx - 1 : curIdx + 1;
+        if (Number.isInteger(nextIdx) && nextIdx >= 0 && nextIdx < entries.length) {
+          const targetEntry = entries[nextIdx];
+          const entryUrl = normalizeUserNavUrl(targetEntry?.url || "");
+          if (
+            targetEntry &&
+            entryUrl &&
+            !isPlatformAdminUrl(entryUrl) &&
+            !isPlatformSelfUrl(entryUrl) &&
+            !isLoopbackNavUrl(entryUrl)
+          ) {
+            const allowCheck = await checkUrlAllowed(entryUrl);
+            if (allowCheck.allowed) {
+              await call("Page.navigateToHistoryEntry", { entryId: targetEntry.id }).catch(() => {});
+            }
+          }
+        }
+      }
+      await sleep(300);
+      const st = await probePageStateViaCall(call, pageMeta);
+      if (isPlatformAdminUrl(st.href)) {
+        await call("Page.navigate", { url: "about:blank" }).catch(() => {});
+        return { adminBlocked: true };
+      }
+      if (loginPause.active) {
+        loginPause.url = st.href || loginPause.url;
+        loginPause.title = st.title || loginPause.title;
+      }
+      return { ok: true, url: st.href || "", title: st.title || "" };
+    });
+    if (actRes?.adminBlocked) {
+      resetLoginPause();
+      sendJson(res, 403, { error: ADMIN_BLOCK_MESSAGE });
+      return;
+    }
+    if (!actRes?.ok) {
+      sendJson(res, 503, { error: "导航操作失败" });
+      return;
+    }
+    sendJson(res, 200, actRes);
+    return;
+  }
+
+  // 迷你浏览器标签页列表查询
+  if (req.method === "GET" && pathname === "/api/dsh-web-browser/interact/tabs") {
+    const chromiumRunning = await portOpen(CDP_UPSTREAM_PORT);
+    if (!chromiumRunning) {
+      sendJson(res, 200, { ok: true, active_id: "", tabs: [] });
+      return;
+    }
+    const list = await fetchCdpTargets(false);
+    const pages = list.filter((it) => it && it.type === "page" && it.id);
+    const active = selectActivePageTarget(pages);
+    const activeId = active ? String(active.id) : "";
+    sendJson(res, 200, {
+      ok: true,
+      active_id: activeId,
+      tabs: pages.map((p) => ({
+        id: String(p.id),
+        title: String(p.title || "").slice(0, 80) || "新标签页",
+        url: String(p.url || ""),
+        active: String(p.id) === activeId,
+      })),
+    });
+    return;
+  }
+
+  // 迷你浏览器标签页切换 / 新建 / 关闭
+  if (req.method === "POST" && pathname === "/api/dsh-web-browser/interact/tab") {
+    lastUse = Date.now();
+    lastManualInteractAt = Date.now();
+    let bodyObj = {};
+    try {
+      if (rawBody && rawBody.length > 0 && rawBody.length <= 2048) {
+        bodyObj = JSON.parse(rawBody.toString("utf8")) || {};
+      }
+    } catch {
+      sendJson(res, 400, { error: "无效的标签页请求" });
+      return;
+    }
+    const action = String(bodyObj.action || "").trim().toLowerCase();
+    if (!["activate", "new", "close"].includes(action)) {
+      sendJson(res, 400, { error: "不支持的标签页动作" });
+      return;
+    }
+    if (!(await portOpen(CDP_UPSTREAM_PORT))) {
+      if (action !== "new") {
+        sendJson(res, 409, { error: "浏览器尚未启动" });
+        return;
+      }
+      const booted = await ensureBoot("all", [CDP_UPSTREAM_PORT]);
+      if (!booted) {
+        sendJson(res, 503, { error: "浏览器启动中，请稍后重试" });
+        return;
+      }
+    }
+    if (action === "activate") {
+      const tid = String(bodyObj.id || "").trim();
+      if (!tid) {
+        sendJson(res, 400, { error: "缺少目标标签页 id" });
+        return;
+      }
+      preferredActiveTargetId = tid;
+      closeInteractiveCdp();
+      await fetch(`http://127.0.0.1:${CDP_UPSTREAM_PORT}/json/activate/${encodeURIComponent(tid)}`, {
+        signal: AbortSignal.timeout(2500),
+      }).catch(() => {});
+    } else if (action === "new") {
+      const rawUrl = String(bodyObj.url || "").trim();
+      let targetUrl = "about:blank";
+      if (rawUrl) {
+        const norm = normalizeUserNavUrl(rawUrl);
+        if (!norm) {
+          sendJson(res, 400, { error: "请输入合法的 http:// 或 https:// 网址" });
+          return;
+        }
+        if (isPlatformAdminUrl(norm) || isPlatformSelfUrl(norm) || isLoopbackNavUrl(norm)) {
+          sendJson(res, 403, { error: ADMIN_BLOCK_MESSAGE });
+          return;
+        }
+        const allowCheck = await checkUrlAllowed(norm);
+        if (!allowCheck.allowed) {
+          sendJson(res, 403, { error: allowCheck.reason || "目标网址不在允许访问范围内" });
+          return;
+        }
+        targetUrl = norm;
+      }
+      closeInteractiveCdp();
+      const created = await fetch(
+        `http://127.0.0.1:${CDP_UPSTREAM_PORT}/json/new`,
+        { method: "PUT", signal: AbortSignal.timeout(3000) },
+      )
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null);
+      if (created && created.id) {
+        preferredActiveTargetId = String(created.id);
+      }
+      if (targetUrl !== "about:blank") {
+        const navRes = await withCdpPage(async (call, pageMeta) => {
+          await call("Page.enable").catch(() => {});
+          await call("Page.navigate", { url: targetUrl });
+          await sleep(450);
+          const st = await probePageStateViaCall(call, pageMeta);
+          if (isPlatformAdminUrl(st.href)) {
+            await call("Page.navigate", { url: "about:blank" }).catch(() => {});
+            return { adminBlocked: true };
+          }
+          return { ok: true };
+        }).catch(() => null);
+        if (navRes?.adminBlocked) {
+          resetLoginPause();
+          sendJson(res, 403, { error: ADMIN_BLOCK_MESSAGE });
+          return;
+        }
+      }
+    } else if (action === "close") {
+      const tid = String(bodyObj.id || "").trim();
+      const list = await fetchCdpTargets(false);
+      const pages = list.filter((it) => it && it.type === "page" && it.id);
+      if (pages.length <= 1) {
+        await withCdpPage(async (call) => {
+          await call("Page.navigate", { url: "about:blank" }).catch(() => {});
+        });
+      } else if (tid) {
+        if (preferredActiveTargetId === tid) preferredActiveTargetId = "";
+        closeInteractiveCdp();
+        await fetch(`http://127.0.0.1:${CDP_UPSTREAM_PORT}/json/close/${encodeURIComponent(tid)}`, {
+          signal: AbortSignal.timeout(2500),
+        }).catch(() => {});
+      }
+    }
+    const listAfter = await fetchCdpTargets(false);
+    const pagesAfter = listAfter.filter((it) => it && it.type === "page" && it.id);
+    const activeAfter = selectActivePageTarget(pagesAfter);
+    if (activeAfter && isPlatformAdminUrl(activeAfter.url || "")) {
+      await withCdpPage(async (call) => {
+        await call("Page.navigate", { url: "about:blank" }).catch(() => {});
+      }).catch(() => {});
+      resetLoginPause();
+      sendJson(res, 403, { error: ADMIN_BLOCK_MESSAGE });
+      return;
+    }
+    const activeIdAfter = activeAfter ? String(activeAfter.id) : "";
+    if (loginPause.active && activeAfter) {
+      loginPause.url = String(activeAfter.url || loginPause.url || "");
+      loginPause.title = String(activeAfter.title || loginPause.title || "");
+    }
+    sendJson(res, 200, {
+      ok: true,
+      active_id: activeIdAfter,
+      tabs: pagesAfter.map((p) => ({
+        id: String(p.id),
+        title: String(p.title || "").slice(0, 80) || "新标签页",
+        url: String(p.url || ""),
+        active: String(p.id) === activeIdAfter,
+      })),
     });
     return;
   }
@@ -2390,14 +2775,49 @@ const mcpServer = http.createServer(async (req, res) => {
     }
   }
 
-  // 4) 若当前正处于 waiting_user_login 人工登录暂停态，暂停后续自动化操作，防止干扰员工输入
+  // 4) 若当前正处于 waiting_user_login 人工接管暂停态：
+  //    - 手动接管（reason=manual）超过 30s 无人工交互时自动让回给新任务，杜绝忘了点「退出手动」死锁；
+  //    - 登录/验证暂停（reason=login/challenge）先静默探活当前页面，优先执行管理端反控拦截，再判定是否已跳离登录页自动放行！
   if (isToolCall && loginPause.active) {
     if (await portOpen(CDP_UPSTREAM_PORT)) {
-      lastUse = Date.now();
-      sendLoginPauseRpcResponse(res, rpc.id, incomingSid);
-      return;
+      let autoReleased = false;
+      if (loginPause.reason === "manual" && Date.now() - lastManualInteractAt > 30000) {
+        resetLoginPause();
+        autoReleased = true;
+      } else if (loginPause.reason === "login" || loginPause.reason === "challenge") {
+        const probe = await withCdpPage(async (call, pageMeta) => {
+          const st = await probePageStateViaCall(call, pageMeta);
+          if (st && st.href && (isPlatformAdminUrl(st.href) || isPlatformSelfUrl(st.href))) {
+            await call("Page.navigate", { url: "about:blank" }).catch(() => {});
+            return { ...st, adminBlocked: true };
+          }
+          return st;
+        }).catch(() => null);
+        if (probe?.adminBlocked) {
+          resetLoginPause();
+          sendBlockedRpcResponse(res, rpc.id, ADMIN_BLOCK_MESSAGE, {
+            toolName: rpc.params?.name || "",
+            targetUrl: probe.href || "",
+          });
+          return;
+        }
+        if (probe && probe.href && probe.href !== "about:blank") {
+          const stillBlocked = resolveHumanPauseDecision(probe.href, probe.hasPw, probe.title, probe.hasChallenge);
+          if (!stillBlocked && probe.href !== loginPause.url) {
+            recordManualLoginApproval(probe.href, probe.hasPw);
+            resetLoginPause();
+            autoReleased = true;
+          }
+        }
+      }
+      if (!autoReleased) {
+        lastUse = Date.now();
+        sendLoginPauseRpcResponse(res, rpc.id, incomingSid);
+        return;
+      }
+    } else {
+      resetLoginPause();
     }
-    resetLoginPause();
   }
 
   const bootUnit = isToolCall ? "all" : "mcp";

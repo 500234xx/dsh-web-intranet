@@ -38,6 +38,13 @@ if [ "$UNIT" != "mcp" ]; then
       --no-default-browser-check --hide-crash-restore-bubble \
       --disable-session-crashed-bubble --disable-infobars --test-type \
       --disable-gpu \
+      --disable-background-networking \
+      --disable-component-update \
+      --disable-default-apps \
+      --disable-extensions \
+      --disable-sync \
+      --ignore-certificate-errors \
+      --disable-features=HttpsUpgrades,HttpsFirstBalancedModeAutoEnable,LocalNetworkAccessChecks,AvoidCorsURLLoaderRestartOnRedirect,OptimizationHints,NetworkTimeServiceQuerying,AimEnabled,PreconnectToSearch,MediaRouter,LensOverlay,PaintHolding \
       --proxy-server="${_PROXY_URL}" \
       --proxy-bypass-list="127.0.0.1;localhost;platform;hub;verdaccio;pypi;model-gateway;mock-isc" \
       --lang=zh-CN \

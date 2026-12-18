@@ -1136,6 +1136,9 @@ span[class*="_hostStatus"]:has(+ [data-presented-files-row]) {
 [data-composer-dock] [data-composer-stat] {
   flex-shrink: 0;
 }
+[data-composer-dock] [data-dsh-zero-cache="1"] {
+  display: none !important;
+}
 @container (max-width: 620px) {
   [data-composer-dock] [data-composer-stat="activity"],
   [data-composer-dock] [data-composer-stat="usage"] {
@@ -2406,6 +2409,19 @@ function installWorkspaceSubtitleScrubber() {
     scrubInternalQueueDock();
     enhanceThinkingHeaders(document);
     enhanceChatProcessChrome(document);
+    // 内网 vLLM 未上报 prompt_tokens_details 时缓存命中恒为 0%：隐藏纯噪音「缓存命中 0%」，一旦 >0% 立即恢复显示
+    const dockNodes = document.querySelectorAll('[data-composer-dock] [data-composer-stat], [data-composer-dock] span, [data-composer-dock] div');
+    for (const el of dockNodes) {
+      if (el.childElementCount > 2) continue;
+      const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
+      if (/^(?:缓存命中|cache\s*hit)\s*[:：]?\s*0(?:\.0+)?%$/i.test(txt)) {
+        if (el.getAttribute('data-dsh-zero-cache') !== '1') {
+          el.setAttribute('data-dsh-zero-cache', '1');
+        }
+      } else if (el.getAttribute('data-dsh-zero-cache') === '1') {
+        el.removeAttribute('data-dsh-zero-cache');
+      }
+    }
     const scopes = document.querySelectorAll(
       'aside, nav, [role="dialog"]:not(.q-drawer):not(.q-modal), [role="listbox"]:not(.q-pop)',
     );
@@ -2475,7 +2491,7 @@ function installViewportScrollClamp() {
   window.addEventListener('scroll', clamp, { passive: true, capture: true });
 }
 
-const HOST_CLEANUP_VER = '23';
+const HOST_CLEANUP_VER = '24';
 
 export function ensureHostCleanupStyles() {
   if (typeof document === 'undefined') return;

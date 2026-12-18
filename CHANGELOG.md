@@ -6,6 +6,30 @@
 
 ---
 
+## [1.2.11] - 2026-12-18
+
+**LLM 网关思考耗尽空内容自愈、四层中文上下文工程与极速 PTC 兼容桥、受控迷你浏览器与国网 SSO 短信二次认证同步、零耗时临时文件隔离及目录级联授权**
+
+### 修复与加固 (Fixed & Hardened)
+- **LLM 网关思考耗尽空正文自动自愈重试 & 视觉 OCR 测速适配**：
+  - 根治内网推理模型非流式调用因内部思考耗尽 `max_tokens` 返回 HTTP 200 但 `content: null` 导致业务脚本报「大模型未返回有效内容」的 P0 缺陷：在 `model_orchestrator.py` 与 `open_gateway.py`（含精确直连与 LiteLLM 双路径）自动识别 `finish_reason="length"` 或含思考内容但无正文与 `tool_calls` 的空回复，自动放大 `max_tokens` 并下调思考强度透明重试一次；默认网关请求超时由 `120s` 提升至 `180s`；
+  - 修复 `/ops` 对 `vision_ocr` / PaddleOCR-VL 节点测速因发纯文本报 400 的问题：自动识别视觉 OCR 节点并发送 32×32 RGB PNG 多模态探针请求。
+- **四层中文上下文工程（根治压缩卡死在 60%~70%）+ 保留极速 PTC 并全面加固**：
+  - **Layer 1（CJK 精准计费 + 按比例重锚）**：通过标准 Cordis `tokenMeter` 接缝新增 `deploy/instance/dsh-web-token-meter.mjs`，修正上游固定 `CHARS_PER_TOKEN=4` 对中文低估 3× 的问题，并在压缩/裁剪后按真实密度比例重锚压力值，使 128K 中文长会话压后真实回落至 `20%~30%`；
+  - **Layer 2（零 LLM 开销步前微压缩）**：新增 `deploy/instance/dsh-web-microcompact.mjs` 挂入 `agent/pre-step`，自动对早期超长工具输出执行确定性首尾摘要瘦身，严格豁免 `skill`、`memory_*`、`present`、`todo_*` 等关键工具，并收紧 `tool-result-pruner` 为 `4096 / 2048 / 768`；
+  - **Layer 3（动态可配策略与 UI 去噪）**：宏观压缩触发线默认调优为 `82%`（保留 `12%`），连同 PTC 单次超时预算（默认 `300s`）接入 `/ops → 路由与编排` 在线动态可配；`dsh-web-nav` 自动隐藏内网 vLLM 恒为 0 的 `缓存命中 0%` 噪音；
+  - **极速模式 PTC 加固（保持开启）**：`ptc-syntax-guard.mjs` 修正提示词 `filePath → file_path` 笔误、增补 `r.stdout.slice` 与 `file_path` 修正提示、新增标准 Cordis `tools` 接缝直调合法已注册工具兼容桥（不再因直调 `present`/`skill` 报错）及双重 JSON 字符串化数组/对象参数自动解包；`dsh-web-market/host.js` 引用资料库文件优先给出直接可读 `file_path`。
+- **受控浏览器根治内网 HTTP 白屏、升级迷你浏览器与国网 SSO 短信二次认证一键同步**：
+  - `deploy/instance/browser-start.sh` 补齐 Chromium 159 `--disable-features=HttpsUpgrades,HttpsFirstBalancedModeAutoEnable,LocalNetworkAccessChecks,...` 与 `--ignore-certificate-errors`，彻底根治内网 HTTP 域名 `307` 强制升级 HTTPS 与 `net::ERR_BLOCKED_BY_CLIENT` 白屏；
+  - `browser-gate.mjs` 与 `dsh-web-browser-sidebar` 升级为真正的侧栏迷你浏览器（`←`/`→`/`↻`、IME 安全可编辑地址栏、多标签切换、`实时浏览器 | 操作回放` 切换），支持待命态直接输网址拉起、发新对话自动让回手动控制权与完成登录后自动解锁（根治手动模式死锁）；
+  - 升级 `dsh-sgcc-sso-auth@2.1.0`（同步清退 `2.0.0.tgz`）：`sgcc_auth.py` 新增本机回环 CDP Cookie 导入（`--json-import-cookies`）与 `POST /api/dsh-sgcc-sso/import-browser-session`，登录弹窗命中短信二次认证（`L-100514`）/图形验证码时提供一键「在右侧浏览器完成认证」+「已登录，同步邮箱会话」。
+- **零耗时中间文件隔离、资料库批量删除、目录级联授权与运维脚本修复**：
+  - `start.sh` 导出 `DSH_SCRATCH_DIR=/tmp/dsh-scratch` 与 `TMPDIR`，`AGENTS.md` 与 `presets.mjs` 约束中间脚本/`*.out`/`*.log` 落入临时目录（零任务后清理耗时）；资料库隐藏 `.scratch/` 并新增多选复选框与「批量移入回收站」（`POST /api/dsh-web-library/batch-delete`）；
+  - `catalog.py` 将 `assigned` 授权能力默认自动启用（尊重员工手动关闭），并实现专员绑定专属技能/MCP 级联自动放行（管理员只需授权数字员工，无需逐项二次勾技能或让员工再去工具箱点开）；
+  - `preload-tool.py --dry-run` 提前静态强校验 `presets/*.json` 必填 `title` / `systemPrompt` 与 JSON 合法性；`security.py` 出站探活自动识别非 443 HTTP 端口并支持 `https→http` 自动回退；`dshctl.sh` `doctor` 优先核验 `.env` 中 `DSH_EXTRA_FONTS_DIR` 消除 NFS 字体误报，`rollout` 按容器标签解析真实 Hub 用户名并在兜底回收前清除 `restart_policy` 杜绝旧容器自动复活。
+
+---
+
 ## [1.2.10] - 2026-12-17
 
 **「办公助手」更名与 27 项内置能力正交收口、国网内网邮箱单插件合一（`dsh-sgcc-sso-auth@2.0.0`）、通用 Excel 批处理升级、大厂协议级思考控制与工具箱全内页弹窗预览**

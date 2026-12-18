@@ -7,9 +7,37 @@
 // 2. 上下文压缩（@deepseek-ai/dsh-compaction-basic）：
 //      thresholdTokens = floor(min(W * thresholdRatio, W - O - headroomTokens))
 //      retainTokens    = floor((W - O) * retainRatio)
-//      摘要最大输出 O   = max(512, floor(deriveModelMaxTokens(refW) * 0.5))（默认 headroomTokens=0、thresholdRatio=0.72、retainRatio=0.12）
+//      摘要最大输出 O   = max(512, floor(deriveModelMaxTokens(refW) * 0.5))（默认 headroomTokens=0、thresholdRatio=0.82、retainRatio=0.12）
+// 3. 参数来源优先级：环境变量 > /tmp/dsh-platform-config.json（/ops 在线可配热同步）> 合理缺省值，杜绝硬编码。
+import fs from 'node:fs'
 
 export const DEFAULT_MODEL_MAX_OUTPUT_RATIO = 0.125
+export const DEFAULT_COMPACT_THRESHOLD_RATIO = 0.82
+export const DEFAULT_COMPACT_RETAIN_RATIO = 0.12
+export const DEFAULT_PTC_TIMEOUT_MS = 300000
+
+function readRuntimePlatformConfig() {
+  const cfgPath = process.env.PLATFORM_CONFIG_PATH || '/tmp/dsh-platform-config.json'
+  try {
+    const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8'))
+    return parsed && typeof parsed === 'object' ? parsed : {}
+  } catch {
+    return {}
+  }
+}
+
+export function resolvePtcTimeoutMs() {
+  const envRaw = Number.parseInt(process.env.DSH_PTC_TIMEOUT_MS || '', 10)
+  if (Number.isInteger(envRaw) && envRaw >= 30000 && envRaw <= 600000) {
+    return envRaw
+  }
+  const cfg = readRuntimePlatformConfig()
+  const cfgRaw = Number.parseInt(String(cfg.ptc_timeout_ms ?? ''), 10)
+  if (Number.isInteger(cfgRaw) && cfgRaw >= 30000 && cfgRaw <= 600000) {
+    return cfgRaw
+  }
+  return DEFAULT_PTC_TIMEOUT_MS
+}
 
 export function resolveModelMaxOutputRatio() {
   const raw = Number(process.env.DSH_MODEL_MAX_OUTPUT_RATIO)
@@ -41,16 +69,23 @@ function resolveReferenceContextWindow(explicitWindow = null) {
 }
 
 export function resolvePercentageCompactionConfig(contextWindow = null) {
-  const thresholdRatioRaw = Number(process.env.DSH_COMPACT_THRESHOLD_RATIO)
+  const runtimeCfg = readRuntimePlatformConfig()
+  const thresholdEnv = Number(process.env.DSH_COMPACT_THRESHOLD_RATIO)
+  const thresholdCfg = Number(runtimeCfg.compact_threshold_ratio)
   const thresholdRatio =
-    Number.isFinite(thresholdRatioRaw) && thresholdRatioRaw > 0.2 && thresholdRatioRaw <= 0.95
-      ? thresholdRatioRaw
-      : 0.72
-  const retainRatioRaw = Number(process.env.DSH_COMPACT_RETAIN_RATIO)
+    Number.isFinite(thresholdEnv) && thresholdEnv > 0.2 && thresholdEnv <= 0.95
+      ? thresholdEnv
+      : Number.isFinite(thresholdCfg) && thresholdCfg > 0.2 && thresholdCfg <= 0.95
+        ? thresholdCfg
+        : DEFAULT_COMPACT_THRESHOLD_RATIO
+  const retainEnv = Number(process.env.DSH_COMPACT_RETAIN_RATIO)
+  const retainCfg = Number(runtimeCfg.compact_retain_ratio)
   const retainRatio =
-    Number.isFinite(retainRatioRaw) && retainRatioRaw > 0 && retainRatioRaw < thresholdRatio
-      ? retainRatioRaw
-      : Math.min(0.12, thresholdRatio * 0.5)
+    Number.isFinite(retainEnv) && retainEnv > 0 && retainEnv < thresholdRatio
+      ? retainEnv
+      : Number.isFinite(retainCfg) && retainCfg > 0 && retainCfg < thresholdRatio
+        ? retainCfg
+        : Math.min(DEFAULT_COMPACT_RETAIN_RATIO, thresholdRatio * 0.5)
   const headroomRaw = Number.parseInt(process.env.DSH_COMPACT_HEADROOM_TOKENS || '', 10)
   const headroomTokens = Number.isInteger(headroomRaw) && headroomRaw >= 0 ? headroomRaw : 0
   const maxRaw = Number.parseInt(process.env.DSH_COMPACT_SUMMARY_MAX_TOKENS || '', 10)

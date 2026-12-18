@@ -3275,11 +3275,55 @@ function DocTable({
   onMoveItem,
   onRenameItem,
   onDeleteItem,
+  selectedPaths = null,
+  onToggleSelect,
+  onToggleSelectAll,
   emptyTitle = "当前目录暂无文件",
   emptyDesc = "可点击上方「新建文件夹」「上传」，或直接将本地文件或文件夹拖拽到此区域上传。",
   emptyAction
 }) {
+  const allRowPaths = items.map((it) => it && it.relPath).filter(Boolean);
+  const selectedCount = selectedPaths && typeof selectedPaths.has === "function" ? allRowPaths.filter((p) => selectedPaths.has(p)).length : 0;
+  const allChecked = allRowPaths.length > 0 && selectedCount === allRowPaths.length;
+  const someChecked = selectedCount > 0 && selectedCount < allRowPaths.length;
   const columns = [
+    onToggleSelect ? {
+      key: "__select",
+      width: "38px",
+      align: "center",
+      title: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
+        "input",
+        {
+          type: "checkbox",
+          "aria-label": "全选当前目录项目",
+          "data-testid": "lib-select-all-checkbox",
+          checked: allChecked,
+          ref: (el) => {
+            if (el) el.indeterminate = someChecked;
+          },
+          onClick: (e) => e.stopPropagation(),
+          onChange: (e) => {
+            if (onToggleSelectAll) onToggleSelectAll(allRowPaths, e.target.checked);
+          },
+          style: { cursor: "pointer", accentColor: "var(--q-brand)" }
+        }
+      ),
+      render: (row) => {
+        const isChecked = Boolean(selectedPaths && selectedPaths.has(row.relPath));
+        return /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
+          "input",
+          {
+            type: "checkbox",
+            "aria-label": `选择 ${row.title}`,
+            "data-testid": `lib-row-check-${row.relPath}`,
+            checked: isChecked,
+            onClick: (e) => e.stopPropagation(),
+            onChange: () => onToggleSelect(row.relPath),
+            style: { cursor: "pointer", accentColor: "var(--q-brand)" }
+          }
+        );
+      }
+    } : null,
     {
       key: "title",
       title: "名称",
@@ -6702,6 +6746,8 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
   const [moveTarget, setMoveTarget] = (0, import_react13.useState)(null);
   const [moveDestDir, setMoveDestDir] = (0, import_react13.useState)("");
   const [moveBusy, setMoveBusy] = (0, import_react13.useState)(false);
+  const [checkedPaths, setCheckedPaths] = (0, import_react13.useState)(() => /* @__PURE__ */ new Set());
+  const [batchDeleting, setBatchDeleting] = (0, import_react13.useState)(false);
   const [previewDrawer, setPreviewDrawer] = (0, import_react13.useState)(null);
   const [sharesData, setSharesData] = (0, import_react13.useState)({ owned: [], shared_with_me: [] });
   const [sharesLoading, setSharesLoading] = (0, import_react13.useState)(false);
@@ -7514,10 +7560,71 @@ ${previewLines}${more}` : "",
       if (item.is_folder && selectedFolder && (selectedFolder === item.relPath || selectedFolder.startsWith(`${item.relPath}/`))) {
         setSelectedFolder("");
       }
+      setCheckedPaths((prev) => {
+        if (!prev.has(item.relPath)) return prev;
+        const next = new Set(prev);
+        next.delete(item.relPath);
+        return next;
+      });
       await Promise.all([loadTree(true, true), loadQuotaAndTrashSummary(true)]);
       if (toast) toast(`已移入回收站：「${displayTitle}」（保留 7 天）`);
     } catch (err) {
       if (toast) toast(err.message || "移入回收站失败", "danger");
+    }
+  };
+  (0, import_react13.useEffect)(() => {
+    setCheckedPaths(/* @__PURE__ */ new Set());
+  }, [selectedFolder, viewMode]);
+  const handleToggleSelectRow = (0, import_react13.useCallback)((relPath) => {
+    if (!relPath) return;
+    setCheckedPaths((prev) => {
+      const next = new Set(prev);
+      if (next.has(relPath)) next.delete(relPath);
+      else next.add(relPath);
+      return next;
+    });
+  }, []);
+  const handleToggleSelectAll = (0, import_react13.useCallback)((allPaths, checked) => {
+    if (!checked) {
+      setCheckedPaths(/* @__PURE__ */ new Set());
+      return;
+    }
+    setCheckedPaths(new Set(Array.isArray(allPaths) ? allPaths.filter(Boolean) : []));
+  }, []);
+  const handleBatchDelete = async () => {
+    const targets = [...checkedPaths];
+    if (!targets.length || batchDeleting) return;
+    const ok = confirm ? await confirm({
+      title: `批量将选中的 ${targets.length} 项移入回收站？`,
+      body: "所选文件与文件夹将移入回收站并保留 7 天，期间可随时一键原位恢复。",
+      confirmText: `移入回收站 (${targets.length})`,
+      cancelText: "取消",
+      tone: "danger"
+    }) : window.confirm(`确认将选中的 ${targets.length} 项移入回收站？`);
+    if (!ok) return;
+    setBatchDeleting(true);
+    try {
+      const res = await libraryFetch("batch-delete", {
+        method: "POST",
+        body: { paths: targets }
+      });
+      setCheckedPaths(/* @__PURE__ */ new Set());
+      await Promise.all([loadTree(true, true), loadQuotaAndTrashSummary(true)]);
+      const count = Number(res && res.count ? res.count : 0);
+      const failedList = Array.isArray(res && res.failed) ? res.failed : [];
+      if (toast) {
+        if (failedList.length > 0 && count > 0) {
+          toast(`已移入回收站 ${count} 项，另有 ${failedList.length} 项失败（${failedList[0].error || "请检查权限"}）`, "danger");
+        } else if (failedList.length > 0) {
+          toast(failedList[0].error || "批量移入回收站失败", "danger");
+        } else {
+          toast(`已批量移入回收站 ${count} 项（保留 7 天）`);
+        }
+      }
+    } catch (err) {
+      if (toast) toast(err.message || "批量移入回收站失败", "danger");
+    } finally {
+      setBatchDeleting(false);
     }
   };
   const handleRestoreTrashItem = async (trashRow) => {
@@ -8041,85 +8148,134 @@ ${previewLines}${more}` : "",
               onCiteHit: handleCiteFile,
               onClear: handleClearSearch
             }
-          ) : /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
-            DocTable,
-            {
-              items: currentItems,
-              loading,
-              error: loadErr,
-              onRetry: () => void loadTree(false, true),
-              onOpenRow: (row) => isArchiveFileRow(row) ? handleOpenDocToolbox(row, "archive") : handleOpenRow(row),
-              onOpenToolbox: (row, tab) => handleOpenDocToolbox(row, tab),
-              onCiteFolder: handleCiteFolderRow,
-              onCiteFile: handleCiteFile,
-              onConvertLegacyFile: handleConvertLegacyRow,
-              onPreviewOfd: handlePreviewOfd,
-              onNewSubfolder: (parentRel) => openMkdirModal(parentRel),
-              onShareItem: handleOpenShareCreate,
-              onTriggerIndex: (row) => void handleTriggerIndex(row),
-              onInspectIndex: handleInspectIndex,
-              indexStatusMap,
-              onMoveItem: openMoveModal,
-              onRenameItem: openRenameModal,
-              onDeleteItem: handleDeleteItem,
-              emptyAction: /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { style: { display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }, children: [
-                uploadProgress ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Button, { variant: "primary", icon: "upload", busy: true, disabled: true, children: `上传中 ${uploadProgress.done}/${uploadProgress.total}…` }) : /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "q-split-btn", children: [
+          ) : /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(import_jsx_runtime11.Fragment, { children: [
+            checkedPaths.size > 0 ? /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(
+              "div",
+              {
+                "data-testid": "library-batch-bar",
+                style: {
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 12,
+                  padding: "8px 14px",
+                  marginBottom: 8,
+                  borderRadius: "var(--q-r-md)",
+                  border: "1px solid var(--q-brand)",
+                  background: "var(--q-brand-subtle)"
+                },
+                children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { style: { fontSize: 13, fontWeight: 500, color: "var(--q-text-1)" }, children: `已选 ${checkedPaths.size} 项` }),
+                  /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { style: { display: "inline-flex", alignItems: "center", gap: 8 }, children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+                      Button,
+                      {
+                        size: "sm",
+                        variant: "ghost",
+                        disabled: batchDeleting,
+                        onClick: () => setCheckedPaths(/* @__PURE__ */ new Set()),
+                        children: "取消选择"
+                      }
+                    ),
+                    /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+                      Button,
+                      {
+                        size: "sm",
+                        variant: "danger",
+                        icon: "trash",
+                        busy: batchDeleting,
+                        "data-testid": "lib-batch-delete-btn",
+                        onClick: () => void handleBatchDelete(),
+                        children: "批量移入回收站"
+                      }
+                    )
+                  ] })
+                ]
+              }
+            ) : null,
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+              DocTable,
+              {
+                items: currentItems,
+                loading,
+                error: loadErr,
+                onRetry: () => void loadTree(false, true),
+                onOpenRow: (row) => isArchiveFileRow(row) ? handleOpenDocToolbox(row, "archive") : handleOpenRow(row),
+                onOpenToolbox: (row, tab) => handleOpenDocToolbox(row, tab),
+                onCiteFolder: handleCiteFolderRow,
+                onCiteFile: handleCiteFile,
+                onConvertLegacyFile: handleConvertLegacyRow,
+                onPreviewOfd: handlePreviewOfd,
+                onNewSubfolder: (parentRel) => openMkdirModal(parentRel),
+                onShareItem: handleOpenShareCreate,
+                onTriggerIndex: (row) => void handleTriggerIndex(row),
+                onInspectIndex: handleInspectIndex,
+                indexStatusMap,
+                onMoveItem: openMoveModal,
+                onRenameItem: openRenameModal,
+                onDeleteItem: handleDeleteItem,
+                selectedPaths: checkedPaths,
+                onToggleSelect: handleToggleSelectRow,
+                onToggleSelectAll: handleToggleSelectAll,
+                emptyAction: /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { style: { display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }, children: [
+                  uploadProgress ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Button, { variant: "primary", icon: "upload", busy: true, disabled: true, children: `上传中 ${uploadProgress.done}/${uploadProgress.total}…` }) : /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "q-split-btn", children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+                      Button,
+                      {
+                        variant: "primary",
+                        icon: "upload",
+                        className: "q-split-btn__main",
+                        title: "上传文件（点击右侧箭头可上传整个文件夹）",
+                        onClick: () => uploadInputRef.current && uploadInputRef.current.click(),
+                        children: "上传"
+                      }
+                    ),
+                    /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+                      DropdownMenu,
+                      {
+                        label: "更多上传方式",
+                        align: "right",
+                        footer: "支持直接拖拽文件或文件夹",
+                        trigger: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+                          Button,
+                          {
+                            variant: "primary",
+                            className: "q-split-btn__caret",
+                            "aria-label": "选择上传文件或文件夹",
+                            title: "上传文件或文件夹",
+                            children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Icon, { name: "chevronDown", size: 14 })
+                          }
+                        ),
+                        items: [
+                          {
+                            key: "empty-upload-files",
+                            icon: "file",
+                            label: "上传文件",
+                            onClick: () => uploadInputRef.current && uploadInputRef.current.click()
+                          },
+                          {
+                            key: "empty-upload-folder",
+                            icon: "folder",
+                            label: "上传文件夹",
+                            onClick: () => uploadFolderInputRef.current && uploadFolderInputRef.current.click()
+                          }
+                        ]
+                      }
+                    )
+                  ] }),
                   /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
                     Button,
                     {
-                      variant: "primary",
-                      icon: "upload",
-                      className: "q-split-btn__main",
-                      title: "上传文件（点击右侧箭头可上传整个文件夹）",
-                      onClick: () => uploadInputRef.current && uploadInputRef.current.click(),
-                      children: "上传"
-                    }
-                  ),
-                  /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
-                    DropdownMenu,
-                    {
-                      label: "更多上传方式",
-                      align: "right",
-                      footer: "支持直接拖拽文件或文件夹",
-                      trigger: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
-                        Button,
-                        {
-                          variant: "primary",
-                          className: "q-split-btn__caret",
-                          "aria-label": "选择上传文件或文件夹",
-                          title: "上传文件或文件夹",
-                          children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Icon, { name: "chevronDown", size: 14 })
-                        }
-                      ),
-                      items: [
-                        {
-                          key: "empty-upload-files",
-                          icon: "file",
-                          label: "上传文件",
-                          onClick: () => uploadInputRef.current && uploadInputRef.current.click()
-                        },
-                        {
-                          key: "empty-upload-folder",
-                          icon: "folder",
-                          label: "上传文件夹",
-                          onClick: () => uploadFolderInputRef.current && uploadFolderInputRef.current.click()
-                        }
-                      ]
+                      variant: "secondary",
+                      icon: "plus",
+                      onClick: () => openMkdirModal(selectedFolder),
+                      children: "新建子文件夹"
                     }
                   )
-                ] }),
-                /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
-                  Button,
-                  {
-                    variant: "secondary",
-                    icon: "plus",
-                    onClick: () => openMkdirModal(selectedFolder),
-                    children: "新建子文件夹"
-                  }
-                )
-              ] })
-            }
-          ) })
+                ] })
+              }
+            )
+          ] }) })
         ]
       }
     ),

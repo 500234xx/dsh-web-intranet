@@ -393,7 +393,10 @@ class EgressWhitelistStore:
         if parsed.scheme not in ("http", "https") or not parsed.hostname:
             return False, "仅支持合法的 http:// 或 https:// 远程服务地址"
         host = parsed.hostname.strip().lower().rstrip(".")
-        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        try:
+            port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        except ValueError:
+            return False, "目标地址端口号无效"
 
         if not host or host == "localhost" or host.endswith(".localhost"):
             return False, f"安全策略禁止访问本地回环地址 {host or parsed.hostname}"
@@ -736,8 +739,19 @@ def register_security_routes(
         test_url = str((body or {}).get("url") or "").strip()
         if not test_url:
             return _err(400, "请输入要测试的目标网址")
-        if "://" not in test_url:
-            test_url = "https://" + test_url
+        explicit_scheme = "://" in test_url
+        explicit_port: int | None = None
+        if not explicit_scheme:
+            # 裸域名/IP:端口未带协议时：显式非 443 端口（如 :80 / :8080 / :3000）优先 http://，其余先试 https:// 失败自动回退 http://
+            probe_parsed = urllib.parse.urlparse("http://" + test_url)
+            try:
+                explicit_port = probe_parsed.port
+            except ValueError:
+                return _err(400, "目标地址端口号无效")
+            if explicit_port is not None and explicit_port != 443:
+                test_url = "http://" + test_url
+            else:
+                test_url = "https://" + test_url
         allowed, detail = egress.is_url_allowed(test_url)
         mode = egress.get_mode()
         if not allowed:
@@ -748,21 +762,77 @@ def register_security_routes(
         import time as _time
         import httpx as _httpx
         t0 = _time.monotonic()
+        probed_url = test_url
+        scheme_fallback = False
         try:
             async with _httpx.AsyncClient(proxy=proxy_url, verify=False, timeout=6.0, follow_redirects=True) as cli:
-                resp = await cli.get(test_url)
+                try:
+                    resp = await cli.get(probed_url)
+                except Exception as first_exc:
+                    is_timeout = isinstance(first_exc, (_httpx.ConnectTimeout, _httpx.ReadTimeout, _httpx.TimeoutException))
+                    is_proxy_err = isinstance(first_exc, _httpx.ProxyError)
+                    if (
+                        not explicit_scheme
+                        and explicit_port != 443
+                        and probed_url.startswith("https://")
+                        and not is_timeout
+                        and not is_proxy_err
+                    ):
+                        http_url = "http://" + probed_url[len("https://"):]
+                        http_allowed, http_detail = egress.is_url_allowed(http_url)
+                        if http_allowed:
+                            resp = await cli.get(http_url)
+                            probed_url = http_url
+                            detail = http_detail
+                            scheme_fallback = True
+                        else:
+                            raise
+                    else:
+                        raise
             ms = int((_time.monotonic() - t0) * 1000)
+            if str(resp.headers.get("x-dsh-egress-blocked") or "").strip() == "1":
+                proxy_reason = ""
+                try:
+                    p_body = resp.json()
+                    if isinstance(p_body, dict):
+                        proxy_reason = str(p_body.get("error") or "").strip()
+                except Exception:
+                    pass
+                return {
+                    "ok": True,
+                    "allowed": False,
+                    "reachable": False,
+                    "mode": mode,
+                    "matched": detail,
+                    "probed_url": probed_url,
+                    "status_code": resp.status_code,
+                    "ms": ms,
+                    "reason": proxy_reason or "已被出口代理拦截（HTTP 403）",
+                }
             return {
                 "ok": True,
                 "allowed": True,
                 "reachable": True,
                 "mode": mode,
                 "matched": detail,
+                "probed_url": probed_url,
+                "scheme_fallback": scheme_fallback,
                 "status_code": resp.status_code,
                 "ms": ms,
             }
         except Exception as exc:
             ms = int((_time.monotonic() - t0) * 1000)
+            if isinstance(exc, _httpx.ProxyError) and "403" in str(exc):
+                return {
+                    "ok": True,
+                    "allowed": False,
+                    "reachable": False,
+                    "mode": mode,
+                    "matched": detail,
+                    "probed_url": probed_url,
+                    "ms": ms,
+                    "reason": f"出口代理拒绝转发（HTTP 403）：{exc}",
+                }
             if isinstance(exc, (_httpx.ConnectTimeout, _httpx.ReadTimeout, _httpx.TimeoutException)):
                 err_detail = f"{type(exc).__name__}（连接超时，多为宿主机安全组或内网防火墙未放通平台出口节点至目标端口）"
             else:
@@ -773,6 +843,7 @@ def register_security_routes(
                 "reachable": False,
                 "mode": mode,
                 "matched": detail,
+                "probed_url": probed_url,
                 "ms": ms,
                 "reason": f"策略已放行，但网络探测异常：{err_detail}",
             }

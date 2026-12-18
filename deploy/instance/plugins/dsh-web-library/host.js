@@ -29,6 +29,11 @@ const { readHostHubToken } = await import(
     ? '/opt/dsh-web/host-token.mjs'
     : new URL('../../host-token.mjs', import.meta.url).href
 )
+const { isCrossSiteWrite } = await import(
+  fs.existsSync('/opt/dsh-web/host-csrf.mjs')
+    ? '/opt/dsh-web/host-csrf.mjs'
+    : new URL('../../host-csrf.mjs', import.meta.url).href
+)
 
 const PLATFORM = (process.env.DSH_PLATFORM_URL || 'http://platform:8000').replace(/\/$/, '')
 const TOKEN = readHostHubToken()
@@ -86,6 +91,7 @@ const HIDDEN_DIR_NAMES = new Set([
   '__pycache__',
   '资料库引用',
   '.trash',
+  '.scratch',
   '.sgcc-sso-state',
   '.univer-office-cache',
   '.univer-cache',
@@ -2368,6 +2374,13 @@ export async function apply(ctx) {
             methods,
             requestBody: 'buffered',
             fetch: async (req) => {
+              const reqMethod = String(req?.method || methods[0] || 'GET').toUpperCase()
+              if (
+                ['POST', 'PUT', 'PATCH', 'DELETE'].includes(reqMethod) &&
+                isCrossSiteWrite(req)
+              ) {
+                return jsonResp({ ok: false, error: '禁止跨站调用资料库写入接口' }, 403)
+              }
               try {
                 return await handler(req)
               } catch (err) {
@@ -2851,24 +2864,33 @@ export async function apply(ctx) {
       return jsonResp({ ok: true, relPath: newRel, name: desiredBase, is_folder: isDir })
     })
 
+    const permanentDeletePath = (targetRaw) => {
+      const normalized = normalizeClientWorkspaceInput(WS_ROOT, targetRaw)
+      const { fullPath, relPath } = resolveSafeWorkspacePath(WS_ROOT, normalized)
+      if (!fs.existsSync(fullPath)) {
+        return { found: false, relPath }
+      }
+      const isTopDir = !relPath.includes('/') && fs.lstatSync(fullPath).isDirectory()
+      const origTopName = path.basename(fullPath)
+      fs.rmSync(fullPath, { recursive: true, force: false })
+      if (isTopDir) {
+        updateDismissedTopFolders(WS_ROOT, (s) => s.add(origTopName))
+        updateUserCreatedTopFolders(WS_ROOT, (s) => s.delete(origTopName))
+      }
+      return { found: true, relPath }
+    }
+
     reg('/api/dsh-web-library/delete', ['POST'], async (req) => {
       const body = await req.json().catch(() => ({}))
       const targetRaw = String(body.path || '').trim()
       if (body.permanent === true) {
-        const { fullPath, relPath } = resolveSafeWorkspacePath(WS_ROOT, targetRaw)
-        if (!fs.existsSync(fullPath)) {
+        const res = permanentDeletePath(targetRaw)
+        if (!res.found) {
           return jsonResp({ ok: false, error: '目标文件或文件夹不存在' }, 404)
-        }
-        const isTopDir = !relPath.includes('/') && fs.lstatSync(fullPath).isDirectory()
-        const origTopName = path.basename(fullPath)
-        fs.rmSync(fullPath, { recursive: true, force: false })
-        if (isTopDir) {
-          updateDismissedTopFolders(WS_ROOT, (s) => s.add(origTopName))
-          updateUserCreatedTopFolders(WS_ROOT, (s) => s.delete(origTopName))
         }
         invalidateQuotaCache()
         scheduleIndexSync(600)
-        return jsonResp({ ok: true, deleted: relPath, permanent: true })
+        return jsonResp({ ok: true, deleted: res.relPath, permanent: true })
       }
       const trashed = moveToTrash(WS_ROOT, targetRaw)
       invalidateQuotaCache()
@@ -2877,6 +2899,69 @@ export async function apply(ctx) {
         ok: true,
         deleted: trashed.origPath,
         trashed,
+      })
+    })
+
+    reg('/api/dsh-web-library/batch-delete', ['POST'], async (req) => {
+      const body = await req.json().catch(() => ({}))
+      const rawPaths = Array.isArray(body.paths) ? body.paths : []
+      const uniquePaths = []
+      const seen = new Set()
+      for (const p of rawPaths) {
+        const s = String(p || '').trim()
+        if (!s || seen.has(s)) continue
+        seen.add(s)
+        uniquePaths.push(s)
+      }
+      if (uniquePaths.length === 0) {
+        return jsonResp({ ok: false, error: '请选择至少一项文件或文件夹' }, 400)
+      }
+      if (uniquePaths.length > 200) {
+        return jsonResp({ ok: false, error: '单次批量操作最多支持 200 项' }, 400)
+      }
+      const permanent = body.permanent === true
+      const deleted = []
+      const failed = []
+      for (const rawTarget of uniquePaths) {
+        try {
+          if (permanent) {
+            const res = permanentDeletePath(rawTarget)
+            if (!res.found) {
+              failed.push({ path: rawTarget, error: '目标文件或文件夹不存在' })
+              continue
+            }
+            deleted.push(res.relPath)
+          } else {
+            const trashed = moveToTrash(WS_ROOT, rawTarget)
+            deleted.push(trashed.origPath)
+          }
+        } catch (err) {
+          failed.push({ path: rawTarget, error: String(err && err.message ? err.message : err) })
+        }
+      }
+      if (deleted.length > 0) {
+        invalidateQuotaCache()
+        scheduleIndexSync(600)
+      }
+      if (deleted.length === 0 && failed.length > 0) {
+        return jsonResp(
+          {
+            ok: false,
+            error: failed[0].error || '批量删除失败',
+            deleted,
+            failed,
+            count: 0,
+            permanent,
+          },
+          400,
+        )
+      }
+      return jsonResp({
+        ok: true,
+        deleted,
+        failed,
+        count: deleted.length,
+        permanent,
       })
     })
 

@@ -349,7 +349,7 @@ import {
   enrichPtcSyntaxErrorMessage,
 } from './deploy/instance/ptc-syntax-guard.mjs';
 
-assert.ok(PTC_PROMPT_SYNTAX_DISCIPLINE.includes('run_code 是唯一可直接发起的工具调用'));
+assert.ok(PTC_PROMPT_SYNTAX_DISCIPLINE.includes('await tools.read({ file_path:'));
 assert.ok(PTC_PROMPT_SYNTAX_DISCIPLINE.includes('6KB'));
 
 const e1 = enrichPtcSyntaxErrorMessage("Tool 'skill' cannot be invoked: only 'run_code' is callable directly in PTC mode");

@@ -2947,22 +2947,32 @@ export async function apply(ctx) {
                 }
 
                 if (docCites.length) {
+                  const isUnsafeCitedPath = (raw) => {
+                    const s = String(raw || '').trim()
+                    if (!s) return false
+                    if (s.startsWith('/') || s.includes('\\')) return true
+                    return s.split('/').some((seg) => seg === '..' || seg === '.')
+                  }
                   const refs = docCites
-                    .map((c) =>
-                      c.relPath
-                        ? `${c.title} (rel_path=${c.relPath})`
-                        : `${c.title} (doc_id=${c.id})`,
-                    )
+                    .map((c) => {
+                      if (!c) return ''
+                      if (isUnsafeCitedPath(c.relPath) || isUnsafeCitedPath(c.id)) return ''
+                      const safeRel = String(c.relPath || '').trim()
+                      const safeStaged = isUnsafeCitedPath(c.stagedFile) ? '' : String(c.stagedFile || '').trim()
+                      const stagedPath = safeStaged ? `资料库引用/${safeStaged}` : ''
+                      const readablePath = stagedPath || safeRel
+                      if (readablePath) {
+                        const altHint = stagedPath && safeRel && safeRel !== stagedPath ? `，原路径="${safeRel}"` : ''
+                        return `《${c.title}》→ 直接读取 file_path="${readablePath}"${altHint}`
+                      }
+                      return `《${c.title}》(doc_id=${c.id})`
+                    })
+                    .filter(Boolean)
                     .join('；')
-                  activeLines.push(
-                    `[本轮引用的个人资料库文件]：${refs}。可直接读取工作空间对应文件或调用 platform 工具的 library_read_document 读取正文；生成的新文件请直接保存在 /home/dsh/工作空间/${resolvedTurnRole.folderName}/ 下（严禁创建 YYYY-MM 日期文件夹），面向用户回复时统一表述为「资料库 → ${resolvedTurnRole.folderName}」，严禁暴露 /home/dsh 等底层容器路径。`,
-                  )
-                  for (const c of docCites) {
-                    if (c && c.stagedFile) {
-                      activeLines.push(
-                        `已在工作区 \`资料库引用/${c.stagedFile}\` 备好原文件工作副本；如需读取或基于原件加工生成新文档/表格/流程图，请读取该工作副本并将新产物保存至 \`/home/dsh/工作空间/${resolvedTurnRole.folderName}/\`（用户可在「资料库」或对话右侧栏直接单人看改一体编辑），切勿直接覆盖 \`资料库引用/\` 下的原件副本，且回复中切勿暴露 \`/home/dsh\` 路径。`,
-                      )
-                    }
+                  if (refs) {
+                    activeLines.push(
+                      `[本轮引用的个人资料库文件]：${refs}。请直接传入上述相对工作空间的完整 file_path 读取（切勿只传裸文件名以免 not found），或调用 platform 工具的 library_read_document 读取正文；生成的新文件请直接保存在 /home/dsh/工作空间/${resolvedTurnRole.folderName}/ 下（严禁创建 YYYY-MM 日期文件夹，临时脚本与中间输出统一写入 /tmp/dsh-scratch/），切勿覆盖 \`资料库引用/\` 下的原件副本，面向用户回复时统一表述为「资料库 → ${resolvedTurnRole.folderName}」，严禁暴露 /home/dsh 等底层容器路径。`,
+                    )
                   }
                 }
               }

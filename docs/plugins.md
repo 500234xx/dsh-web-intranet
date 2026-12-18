@@ -9,9 +9,9 @@
    - **全栈后端托管与自动分库**：若包内含 `package/service/Dockerfile`，`guardian` 在 `32200~32299` 固定端口段自动构建拉起容器 `dsh-app-<名>`，自动创建独立 PostgreSQL 数据库并注入 `DSH_APP_DB_URL`、持久目录与平台服务令牌，前端经 `/services/platform/apps/<名>/*` 同源反代（剥外部伪造头、注实名 `X-DSH-User`）访问。
 3. **对话与工作台增强能力（`preset | skill | mcp | plugin` + 开发辅助）**：
    - **数字员工（`preset`）**：支持在线可视化组装或由业务应用 `.tgz` 原生提取；同时按需开放去联网版原生 **`preset-cordis`（「DSH 扩展开发助手」）**，自带官方 `dsh-doc` 与内网规范技能 `skill-dsh-intranet-spec` 双知识库；
-   - **技能（`skill`）**：遵循 `agentskills.io` 标准 `.md`、文件夹或多文件 `.zip`（顶层含 `SKILL.md` 及可选 `scripts/`、`references/`、`assets/`），支持顶栏 `+ 导入技能 (.zip / .md)` 批量直传、在线多文件树编辑及每行 `导出 (.zip)`；内置 6 项默认开启的正交通用技能（含升级版 `skill-excel-processor` 通用批处理分析引擎）与 1 项按需扩展研发规范技能（原 `skill-sgcc-writing` 已合并进 `skill-sgcc-word`，`sgcc-intranet-mail` 已随 `dsh-sgcc-sso-auth@2.0.0` 单插件合一）；
+   - **技能（`skill`）**：遵循 `agentskills.io` 标准 `.md`、文件夹或多文件 `.zip`（顶层含 `SKILL.md` 及可选 `scripts/`、`references/`、`assets/`），支持顶栏 `+ 导入技能 (.zip / .md)` 批量直传、在线多文件树编辑及每行 `导出 (.zip)`；内置 6 项默认开启的正交通用技能（含升级版 `skill-excel-processor` 通用批处理分析引擎）与 1 项按需扩展研发规范技能（原 `skill-sgcc-writing` 已合并进 `skill-sgcc-word`，`sgcc-intranet-mail` 已随 `dsh-sgcc-sso-auth@2.1.0` 单插件合一）；
    - **MCP 连接器（`mcp`）**：遵循 MCP `2025-03-26` 协议，内置 3 款默认开启的标准连接器（`browser` 网页操作［受控浏览器］、`mcp-pdf`、`mcp-fetch`，已精简退役 `mcp-sqlite`），并在员工工具箱与 `/ops → 能力目录 → MCP 连接器` 全面支持标准三传输模式（**`Streamable HTTP`**、**真实 Legacy `SSE`**、**容器隔离 `stdio`** 及多服务 `mcpServers` JSON 导入导出）与 **`OpenAPI / cURL / Postman 转 MCP`**，配实时 `Tools / Resources / Prompts` 调试；
-   - **工作台插件（`plugin`）**：单一事实清单 `deploy/plugins-manifest.json` 维护 15 款正交纯离线插件（13 默认开启［含 `dsh-sgcc-sso-auth@2.0.0` 国网内网邮箱单插件合一］+ 2 思维导图按需开启），同时支持管理员发布至内网 `Verdaccio` 与普通员工上传标准 `.tgz` 在本人隔离容器私有安装试用或申报共享（展陈视频、手册与截图在工具箱详情抽屉全部页内弹窗预览，零私有必填字段）。除 `preset-standard`、`dsh-univer-office`、`dsh-ppt` 与 `skill-platform-help` 四项核心底座能力外，其余内置与扩展项均支持全品类真实下架且不自动复活。
+   - **工作台插件（`plugin`）**：单一事实清单 `deploy/plugins-manifest.json` 维护 15 款正交纯离线插件（13 默认开启［含 `dsh-sgcc-sso-auth@2.1.0` 国网内网邮箱单插件合一］+ 2 思维导图按需开启），同时支持管理员发布至内网 `Verdaccio` 与普通员工上传标准 `.tgz` 在本人隔离容器私有安装试用或申报共享（展陈视频、手册与截图在工具箱详情抽屉全部页内弹窗预览，零私有必填字段）。除 `preset-standard`、`dsh-univer-office`、`dsh-ppt` 与 `skill-platform-help` 四项核心底座能力外，其余内置与扩展项均支持全品类真实下架且不自动复活。
 
 ## 原生 DSH Bundle 目录结构示例
 

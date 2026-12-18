@@ -306,6 +306,31 @@ def apply_preload_bundle(
     if dry_run:
         for k in ("apps", "skills", "mcps", "presets", "services"):
             report[k] = [{"file": p.name, "status": "planned"} for p in plan[k]]
+        # 静态结构强校验：dry-run 即提前拦截 JSON 语法错与 presets/*.json 缺失 title / systemPrompt，杜绝真正执行时才炸
+        for pre_path in plan["presets"]:
+            try:
+                raw_obj = json.loads(pre_path.read_text(encoding="utf-8"))
+            except Exception as exc:
+                report["errors"].append(f"数字员工配置 {pre_path.name} JSON 解析失败: {exc}")
+                continue
+            entries = raw_obj if isinstance(raw_obj, list) else [raw_obj]
+            for idx, entry in enumerate(entries):
+                if not isinstance(entry, dict):
+                    report["errors"].append(f"数字员工配置 {pre_path.name}[{idx}] 必须是 JSON 对象")
+                    continue
+                if not str(entry.get("title") or "").strip():
+                    report["errors"].append(f"数字员工配置 {pre_path.name}[{idx}] 缺少必填字段 title")
+                if not str(entry.get("systemPrompt") or entry.get("prompt") or "").strip():
+                    report["errors"].append(f"数字员工配置 {pre_path.name}[{idx}] 缺少必填字段 systemPrompt")
+        for cfg_kind, key_name in (("MCP", "mcps"), ("服务", "services")):
+            for cfg_path in plan[key_name]:
+                try:
+                    parsed = json.loads(cfg_path.read_text(encoding="utf-8"))
+                    if key_name == "services" and not isinstance(parsed, dict):
+                        report["errors"].append(f"{cfg_kind}配置 {cfg_path.name} 顶层必须是 JSON 对象")
+                except Exception as exc:
+                    report["errors"].append(f"{cfg_kind}配置 {cfg_path.name} JSON 解析失败: {exc}")
+        report["ok"] = len(report["errors"]) == 0
         return report
 
     # 预查询既有能力目录，确保重复执行时绝不覆写管理员在 /ops 中已调整的可见性与默认开关
@@ -358,7 +383,7 @@ def apply_preload_bundle(
         }
         if item_id not in existing_items:
             body["visibility_mode"] = default_visibility
-            body["default_enabled"] = False
+            body["default_enabled"] = default_visibility == "assigned"
         st, data = http_request("POST", "/services/platform/api/admin/catalog/visual", json_body=body)
         if st == 200:
             saved = data.get("item") if isinstance(data.get("item"), dict) else {}
@@ -394,7 +419,7 @@ def apply_preload_bundle(
                 payload.pop("default_enabled", None)
             else:
                 payload.setdefault("visibility_mode", default_visibility)
-                payload.setdefault("default_enabled", False)
+                payload.setdefault("default_enabled", default_visibility == "assigned")
             st, data = http_request("POST", "/services/platform/api/admin/catalog/visual", json_body=payload)
             if st == 200:
                 saved = data.get("item") if isinstance(data.get("item"), dict) else {}
@@ -430,7 +455,7 @@ def apply_preload_bundle(
                 payload.pop("default_enabled", None)
             else:
                 payload.setdefault("visibility_mode", default_visibility)
-                payload.setdefault("default_enabled", False)
+                payload.setdefault("default_enabled", default_visibility == "assigned")
             st, data = http_request("POST", "/services/platform/api/admin/catalog/visual", json_body=payload)
             if st == 200:
                 saved = data.get("item") if isinstance(data.get("item"), dict) else {}

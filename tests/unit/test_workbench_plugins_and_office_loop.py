@@ -78,7 +78,7 @@ def test_community_and_market_bundles_sanitization_and_closure(tmp_path):
     assert dockerfile_txt.index("market-bundles.py") < dockerfile_txt.index("community-bundles.py")
 
     assert (REPO_ROOT / "deploy/instance/vendor-plugins/dsh-univer-office-0.6.2.tgz").is_file()
-    assert (REPO_ROOT / "deploy/instance/vendor-plugins/dsh-sgcc-sso-auth-2.0.0.tgz").is_file()
+    assert (REPO_ROOT / "deploy/instance/vendor-plugins/dsh-sgcc-sso-auth-2.1.0.tgz").is_file()
 
     verdaccio_cfg = (REPO_ROOT / "deploy/verdaccio/config.yaml").read_text("utf-8")
     assert "max_body_size: 150mb" in verdaccio_cfg
@@ -117,7 +117,7 @@ def test_community_and_market_bundles_sanitization_and_closure(tmp_path):
         ("dsh-message-rewind", "1.4.1"),
         ("@showin2333/dsh-plugin-share-image", "1.1.3"),
         ("meow-memory", "0.33.4"),
-        ("dsh-sgcc-sso-auth", "2.0.0"),
+        ("dsh-sgcc-sso-auth", "2.1.0"),
         ("dsh-ask-selection", "0.2.1"),
         ("dsh-xmind-excel", "1.0.6"),
         ("dsh-ppt", "1.2.2"),
@@ -1638,15 +1638,15 @@ console.log(JSON.stringify({{ equipJson, promptText }}));
     assert not (ws_root / "资料库引用" / "outside_secret.docx").exists()
 
     prompt_text = res_market["promptText"]
-    assert "已在工作区 `资料库引用/项目进度与预算跟踪表.xlsx` 备好原文件工作副本" in prompt_text
-    assert "已在工作区 `资料库引用/工单审批流程图.drawio` 备好原文件工作副本" in prompt_text
+    assert 'file_path="资料库引用/项目进度与预算跟踪表.xlsx"' in prompt_text
+    assert 'file_path="资料库引用/工单审批流程图.drawio"' in prompt_text
     assert "/home/dsh/工作空间/项目周报汇总助手/" in prompt_text
     assert "严禁创建 YYYY-MM 日期文件夹" in prompt_text
     assert "资料库 → 项目周报汇总助手" in prompt_text
-    assert "切勿直接覆盖 `资料库引用/` 下的原件副本" in prompt_text
+    assert "切勿覆盖 `资料库引用/` 下的原件副本" in prompt_text
     assert "OnlyOffice" not in prompt_text
     assert "我的空间" not in prompt_text
-    assert "outside_secret.docx` 备好原文件工作副本" not in prompt_text
+    assert "outside_secret.docx" not in prompt_text
 
     # 2. 模拟在 通用助手/ 下产出新 .drawio 与 .mm 导图，验证 dsh-web-library/host.js 严格跳过 资料库引用/ 并同步至平台个人检索库
     out_dir = ws_root / "通用助手"

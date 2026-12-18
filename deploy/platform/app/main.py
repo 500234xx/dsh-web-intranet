@@ -5156,6 +5156,63 @@ async def _probe_llm_instance_once(
     }
 
 
+_TINY_VISION_PROBE_PNG_B64 = (
+    "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAJklEQVR42u3NMQ0AAAwDoPo33arYsQQMkB6LQCAQCAQCgUAg+BIMi1X0ptsIcT0AAAAASUVORK5CYII="
+)
+
+
+def _is_vision_ocr_probe_node(pool_id: str, upstream_name: str = "") -> bool:
+    """判断节点是否绑定了 vision_ocr 能力槽位或属于专用视觉 OCR 模型（此类模型测速须携带合法 32×32 RGB PNG 图片载荷）。"""
+    pid = str(pool_id or "").strip()
+    up = str(upstream_name or "").strip().lower()
+    if any(tok in f"{pid.lower()} {up}" for tok in ("paddleocr", "vision_ocr", "vision-ocr", "ocr-vl", "ocr_vl")):
+        return True
+    if pid:
+        try:
+            for b in CapabilityBindingStore(engine).list_bindings():
+                if (
+                    str(b.get("slot_id") or "").strip().lower() == "vision_ocr"
+                    and str(b.get("target_type") or "").strip().lower() == "model_node"
+                    and str(b.get("model_node_id") or "").strip() == pid
+                ):
+                    return True
+        except Exception as exc:
+            logger.warning("查询 vision_ocr 能力槽绑定失败: %s", exc)
+    return False
+
+
+def _build_vision_ocr_probe_messages(protocol: str = "openai") -> list[dict]:
+    if normalize_protocol(protocol) == "anthropic":
+        return [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "识别图片文字"},
+                    {
+                        "type": "image",
+                        "source": {
+                            "type": "base64",
+                            "media_type": "image/png",
+                            "data": _TINY_VISION_PROBE_PNG_B64,
+                        },
+                    },
+                ],
+            }
+        ]
+    return [
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "识别图片文字"},
+                {
+                    "type": "image_url",
+                    "image_url": {"url": f"data:image/png;base64,{_TINY_VISION_PROBE_PNG_B64}"},
+                },
+            ],
+        }
+    ]
+
+
 async def ops_model_test(tier_id: str, request: Request):
     """在线拨测与沙箱实测：支持逻辑模型池（经 LiteLLM）或候选节点，支持传入自定义 prompt/messages 与返回思考正文。"""
     _name, err = await asyncio.to_thread(_require_admin, request)
@@ -5197,10 +5254,16 @@ async def ops_model_test(tier_id: str, request: Request):
     custom_prompt = str(req_body.get("prompt") or "").strip()
     custom_msgs = req_body.get("messages") if isinstance(req_body.get("messages"), list) and req_body.get("messages") else None
     is_playground = bool(custom_prompt or custom_msgs)
+    is_ocr_node = (not is_playground) and _is_vision_ocr_probe_node(pool_id, upstream_name)
+    probe_proto = normalize_protocol(m.get("protocol")) if (is_candidate_node and _node_endpoints(m)) else "openai"
     probe_messages = (
         custom_msgs
         if custom_msgs is not None
-        else ([{"role": "user", "content": custom_prompt}] if custom_prompt else [{"role": "user", "content": "回复一个字：ok"}])
+        else (
+            [{"role": "user", "content": custom_prompt}]
+            if custom_prompt
+            else (_build_vision_ocr_probe_messages(protocol=probe_proto) if is_ocr_node else [{"role": "user", "content": "回复一个字：ok"}])
+        )
     )
     try:
         max_toks = max(1, min(4096, int(req_body.get("max_tokens") or (1024 if is_playground else 16))))
@@ -5659,6 +5722,14 @@ async def ops_probe_draft_pool_model(request: Request):
 
     started = time.time()
     inst_results: list[dict] = []
+    is_draft_ocr = _is_vision_ocr_probe_node(params["lookup_id"], params["upstream"])
+    draft_probe_proto = "openai" if params["via_litellm"] else params["proto"]
+    draft_probe_msgs = (
+        _build_vision_ocr_probe_messages(protocol=draft_probe_proto)
+        if is_draft_ocr
+        else [{"role": "user", "content": "hi"}]
+    )
+    draft_max_toks = 16 if is_draft_ocr else 1
     async with httpx.AsyncClient(timeout=20.0, follow_redirects=False) as client:
         if params["via_litellm"]:
             gw_url = f"{_LITELLM}/chat/completions"
@@ -5673,8 +5744,8 @@ async def ops_probe_draft_pool_model(request: Request):
                 inst_key="",
                 auth_mode="bearer" if _LITELLM_KEY else "none",
                 q_params={},
-                probe_messages=[{"role": "user", "content": "hi"}],
-                max_toks=1,
+                probe_messages=draft_probe_msgs,
+                max_toks=draft_max_toks,
                 thinking_protocol=params["thinking_proto"],
                 protocol_profile=params["protocol_profile"],
                 default_body=params["default_body"],
@@ -5697,8 +5768,8 @@ async def ops_probe_draft_pool_model(request: Request):
                     inst_key="",
                     auth_mode="bearer" if _LITELLM_KEY else "none",
                     q_params={},
-                    probe_messages=[{"role": "user", "content": "hi"}],
-                    max_toks=1,
+                    probe_messages=draft_probe_msgs,
+                    max_toks=draft_max_toks,
                     thinking_protocol=params["thinking_proto"],
                     protocol_profile=params["protocol_profile"],
                     default_body=params["default_body"],
@@ -5725,8 +5796,8 @@ async def ops_probe_draft_pool_model(request: Request):
                     inst_key=str(ep.get("api_key") or ""),
                     auth_mode=params["auth_mode"],
                     q_params=params["q_params"],
-                    probe_messages=[{"role": "user", "content": "hi"}],
-                    max_toks=1,
+                    probe_messages=draft_probe_msgs,
+                    max_toks=draft_max_toks,
                     thinking_protocol=params["thinking_proto"],
                     protocol_profile=params["protocol_profile"],
                     default_body=params["default_body"],

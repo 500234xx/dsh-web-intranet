@@ -173,7 +173,7 @@ def test_adaptive_compaction_headroom_and_tier_window_propagation(tmp_path):
     assert len(headless_compaction_entries) == 1
     c_cfg = headless_compaction_entries[0]["config"]
     assert c_cfg == {
-        "thresholdRatio": 0.72,
+        "thresholdRatio": 0.82,
         "headroomTokens": 0,
         "retainRatio": 0.12,
         "maxTokens": 512,
@@ -183,9 +183,9 @@ def test_adaptive_compaction_headroom_and_tier_window_propagation(tmp_path):
     assert derive_model_max_tokens(128000) == 16000
     assert derive_model_max_tokens(131072) == 16384
     assert derive_model_max_tokens(262144) == 32768
-    # 纯比例零硬编码余量：对 8K / 32K / 128K / 256K / 1M 任意窗口均严格按 floor(min(W * 0.72, W - O)) 计算
+    # 纯比例零硬编码余量：对 8K / 32K / 128K / 256K / 1M 任意窗口均严格按 floor(min(W * 0.82, W - O)) 计算
     for win in (8192, 32768, 128000, 131072, 262144, 1048576):
-        assert min(int(win * c_cfg["thresholdRatio"]), win - c_cfg["headroomTokens"]) == int(win * 0.72)
+        assert min(int(win * c_cfg["thresholdRatio"]), win - c_cfg["headroomTokens"]) == int(win * 0.82)
 
     check_js = """
 import assert from 'node:assert/strict';
@@ -202,19 +202,19 @@ assert.equal(deriveModelMaxTokens(131072), 16384);
 assert.equal(deriveModelMaxTokens(262144), 32768);
 
 assert.deepEqual(resolvePercentageCompactionConfig(), {
-  thresholdRatio: 0.72,
+  thresholdRatio: 0.82,
   headroomTokens: 0,
   retainRatio: 0.12,
   maxTokens: 8000,
 });
 assert.deepEqual(resolvePercentageCompactionConfig(131072), {
-  thresholdRatio: 0.72,
+  thresholdRatio: 0.82,
   headroomTokens: 0,
   retainRatio: 0.12,
   maxTokens: 8192,
 });
 assert.deepEqual(resolvePercentageCompactionConfig(32768), {
-  thresholdRatio: 0.72,
+  thresholdRatio: 0.82,
   headroomTokens: 0,
   retainRatio: 0.12,
   maxTokens: 2048,
@@ -224,7 +224,7 @@ const cloned = clonePluginsWithPersona(undefined, '你是助手', { ptcEnabled: 
 const compGroup = cloned.find((r) => r.id === 'compaction');
 const compBasic = compGroup.config.find((r) => r.id === 'compaction-basic');
 assert.deepEqual(compBasic.config, {
-  thresholdRatio: 0.72,
+  thresholdRatio: 0.82,
   headroomTokens: 0,
   retainRatio: 0.12,
   maxTokens: 8000,
@@ -236,7 +236,7 @@ const nativeTree = [
 const nativeNorm = patchPresetPluginsCompactionInPlace(nativeTree);
 assert.equal(nativeNorm, nativeTree);
 assert.deepEqual(nativeNorm[0].config[0].config, {
-  thresholdRatio: 0.72,
+  thresholdRatio: 0.82,
   headroomTokens: 0,
   retainRatio: 0.12,
   maxTokens: 8000,

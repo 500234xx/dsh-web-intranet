@@ -566,18 +566,34 @@ if clean_hub_api.lower().endswith(("/hub/api", "/hub")):
 
 emit(tls_level, "TLS 证书与入口协议检查", "；".join(tls_details))
 
-# 5) deploy/fonts font file count (PASS >= 49 .ttf/.otf/.ttc files)
-fonts_dir = deploy_dir / "fonts"
+# 5) 离线公文字体核验：优先检测 .env 中显式配置的 DSH_EXTRA_FONTS_DIR（如 NFS /data/fonts），再回退 deploy/fonts
+extra_fonts_raw = cfg("DSH_EXTRA_FONTS_DIR", "").strip()
+extra_fonts_dir = Path(extra_fonts_raw) if extra_fonts_raw else None
+if extra_fonts_dir and not extra_fonts_dir.is_absolute():
+    extra_fonts_dir = (deploy_dir / extra_fonts_dir).resolve()
+local_fonts_dir = deploy_dir / "fonts"
+if extra_fonts_dir and extra_fonts_dir.is_dir():
+    fonts_dir = extra_fonts_dir
+    fonts_label = f"离线字体库核验 ({extra_fonts_dir})"
+else:
+    fonts_dir = local_fonts_dir
+    fonts_label = "离线字体库核验 (deploy/fonts)"
 font_files = (
     [p for p in fonts_dir.rglob("*") if p.is_file() and p.suffix.lower() in (".ttf", ".otf", ".ttc")]
     if fonts_dir.is_dir()
     else []
 )
 min_fonts = int(cfg("DSH_MIN_FONT_COUNT", "49") or "49")
-if len(font_files) >= min_fonts:
-    emit("PASS", "离线字体库核验 (deploy/fonts)", f"已检测到 {len(font_files)} 个字体文件 (>={min_fonts})")
+if extra_fonts_dir and not extra_fonts_dir.is_dir():
+    emit(
+        "WARN",
+        f"离线字体库核验 ({extra_fonts_dir})",
+        f"已配置 DSH_EXTRA_FONTS_DIR={extra_fonts_dir} 但宿主机目录不存在，已回退检查 deploy/fonts（当前 {len(font_files)} 个字体文件）",
+    )
+elif len(font_files) >= min_fonts:
+    emit("PASS", fonts_label, f"已检测到 {len(font_files)} 个字体文件 (>={min_fonts})")
 else:
-    emit("WARN", "离线字体库核验 (deploy/fonts)", f"当前检测到 {len(font_files)} 个 .ttf/.otf/.ttc 字体文件 (<{min_fonts}，建议补齐离线公文字体包)")
+    emit("WARN", fonts_label, f"当前检测到 {len(font_files)} 个 .ttf/.otf/.ttc 字体文件 (<{min_fonts}，建议补齐离线公文字体包或在 .env 配置 DSH_EXTRA_FONTS_DIR)")
 
 # 6) platform-db PostgreSQL container health / pg_isready (if stack running)
 db_ctr = next(
@@ -852,7 +868,36 @@ if raw_hosts:
 else:
     clients.append(("local", docker.from_env(timeout=10)))
 
-to_recycle: list[tuple[str, str]] = []
+import re as _re
+
+def _resolve_hub_username(ctr_obj, cname: str) -> str:
+    labels = ctr_obj.labels or {}
+    for lk in ("hub.jupyter.org/username", "dsh.username"):
+        lv = str(labels.get(lk) or "").strip()
+        if lv:
+            return lv
+    raw_u = cname.removeprefix("dsh-web-")
+    # 兼容 JupyterHub escapism 规则（仅大写 -XX 十六进制转义，避免误改 dev-01 等合法小写连字符账号）
+    try:
+        return _re.sub(r"-([0-9A-F]{2})", lambda m: chr(int(m.group(1), 16)), raw_u)
+    except Exception:
+        return raw_u
+
+def _unpause_if_paused(ctr_obj, cname: str) -> None:
+    try:
+        ctr_obj.reload()
+    except Exception:
+        pass
+    attrs = getattr(ctr_obj, "attrs", None) or {}
+    is_paused = bool(((attrs.get("State") or {}).get("Paused")) or getattr(ctr_obj, "status", "") == "paused")
+    if is_paused:
+        try:
+            ctr_obj.unpause()
+            print(f"  [recycle] 已唤醒暂停态旧容器 {cname} 以允许优雅停止")
+        except Exception:
+            pass
+
+to_recycle: list[tuple[str, str, str, object, str]] = []
 if mode != "none":
     for node_label, cli in clients:
         node_img_id = ""
@@ -884,7 +929,7 @@ if mode != "none":
                 continue
             if (ctr.labels or {}).get("com.docker.compose.container-number"):
                 continue
-            user = cname.removeprefix("dsh-web-")
+            user = _resolve_hub_username(ctr, cname)
             ctr_attrs = getattr(ctr, "attrs", None) or {}
             ctr_img_id = str(ctr_attrs.get("ImageID") or ctr_attrs.get("Image") or "")
             if not ctr_img_id.startswith("sha256:"):
@@ -895,45 +940,81 @@ if mode != "none":
             if mode == "all" or (expected_img_id and ctr_img_id != expected_img_id):
                 is_paused_ctr = bool(((ctr_attrs.get("State") or {}).get("Paused")) or getattr(ctr, "status", "") == "paused")
                 state_tag = " [paused]" if is_paused_ctr else ""
-                to_recycle.append((user, f"{node_label}:{ctr_img_id[:19] or 'unknown'}{state_tag}"))
+                to_recycle.append((user, cname, node_label, ctr, f"{node_label}:{ctr_img_id[:19] or 'unknown'}{state_tag}"))
 
-seen_users: set[str] = set()
-recycled: list[str] = []
-for user, reason in to_recycle:
-    if user in seen_users:
+seen_cnames: set[str] = set()
+recycled_entries: list[tuple[str, str, str, object]] = []
+for user, cname, node_label, ctr_obj, reason in to_recycle:
+    if cname in seen_cnames:
         continue
-    seen_users.add(user)
+    seen_cnames.add(cname)
+    _unpause_if_paused(ctr_obj, cname)
     q_u = urllib.parse.quote(user, safe="")
     code, detail = hub_req("DELETE", f"/users/{q_u}/server")
-    print(f"  [recycle] 优雅停止旧容器 dsh-web-{user} ({reason}) -> Hub HTTP {code}")
-    if code not in (200, 202, 204, 404):
-        errors.append(f"停止 dsh-web-{user} 失败 (HTTP {code}: {detail[:160]})")
+    print(f"  [recycle] 优雅停止旧容器 {cname} (user={user}, {reason}) -> Hub HTTP {code}")
+    if code in (400, 404):
+        # 孤儿容器、Hub 认为未运行(400)或用户名映射变化(404)：关闭重启策略后直接安全停止并移除，杜绝 RestartPolicy 自动复活
+        try:
+            ctr_obj.update(restart_policy={"Name": "no"})
+        except Exception:
+            pass
+        try:
+            _unpause_if_paused(ctr_obj, cname)
+            ctr_obj.stop(timeout=10)
+            ctr_obj.remove(force=True)
+            print(f"  [recycle] Hub 状态 HTTP {code}，已禁用重启策略并直接清理旧容器 {cname}")
+            recycled_entries.append((user, cname, node_label, ctr_obj))
+        except Exception as exc:
+            errors.append(f"直接清理孤儿容器 {cname} 失败: {exc}")
+    elif code not in (200, 202, 204):
+        errors.append(f"停止 {cname} 失败 (HTTP {code}: {detail[:160]})")
     else:
-        recycled.append(user)
+        recycled_entries.append((user, cname, node_label, ctr_obj))
 
-if recycled:
+if recycled_entries:
     deadline = time.time() + 25.0
-    still_alive_users: list[str] = []
+    still_alive: list[tuple[str, str, object]] = []
+    last_poll_err = ""
     while time.time() < deadline:
-        still_alive_users = []
+        still_alive = []
+        alive_by_node: dict[str, set[str]] = {}
         for node_label, cli in clients:
             try:
-                alive_names = {c.name for c in cli.containers.list()}
+                alive_by_node[node_label] = {c.name for c in cli.containers.list()}
             except Exception as exc:
-                errors.append(f"轮询节点 {node_label} 容器退出状态失败: {exc}")
-                continue
-            for u in recycled:
-                if f"dsh-web-{u}" in alive_names and u not in still_alive_users:
-                    still_alive_users.append(u)
-        if not still_alive_users:
+                last_poll_err = f"轮询节点 {node_label} 容器退出状态失败: {exc}"
+                alive_by_node[node_label] = {cname for _, cname, nl, _ in recycled_entries if nl == node_label}
+        for u, cname, node_label, ctr_obj in recycled_entries:
+            if cname in alive_by_node.get(node_label, set()):
+                still_alive.append((u, cname, ctr_obj))
+        if not still_alive:
             break
         time.sleep(1.0)
-    if still_alive_users:
-        msg = f"等待旧容器退出超时 (25s): {', '.join(still_alive_users)}"
-        print(f"  [FAIL] {msg}", file=sys.stderr)
-        errors.append(msg)
+    if still_alive:
+        # 兜底清理：若旧容器含 RestartPolicy 或处于 paused 导致 Hub stop 后仍存活，先唤醒并置 restart_policy=no 再停删
+        final_stuck: list[str] = []
+        for u, cname, ctr_obj in still_alive:
+            try:
+                ctr_obj.update(restart_policy={"Name": "no"})
+            except Exception:
+                pass
+            try:
+                _unpause_if_paused(ctr_obj, cname)
+                ctr_obj.stop(timeout=10)
+                ctr_obj.remove(force=True)
+                print(f"  [recycle] 已兜底禁用重启策略并强制回收滞留旧容器 {cname}")
+            except Exception as exc:
+                final_stuck.append(f"{cname}({exc})")
+        if final_stuck:
+            msg = f"等待旧容器退出超时且兜底清理失败: {', '.join(final_stuck)}"
+            if last_poll_err:
+                msg = f"{msg}（最近轮询异常: {last_poll_err}）"
+            print(f"  [FAIL] {msg}", file=sys.stderr)
+            errors.append(msg)
+        else:
+            print(f"  [recycle] 已完成 {len(recycled_entries)} 个在线用户容器回收: {', '.join(u for u, _, _, _ in recycled_entries)}")
     else:
-        print(f"  [recycle] 已完成 {len(recycled)} 个在线用户容器优雅回收: {', '.join(recycled)}")
+        print(f"  [recycle] 已完成 {len(recycled_entries)} 个在线用户容器优雅回收: {', '.join(u for u, _, _, _ in recycled_entries)}")
 elif mode != "none" and not errors:
     print("  [recycle] 当前所有在线用户容器均已运行在最新实例镜像上，无需回收")
 
