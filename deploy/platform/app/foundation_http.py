@@ -294,6 +294,7 @@ def build_public_config_payload(engine) -> dict:
         "ptc_timeout_ms": int(gw_res.get("ptc_timeout_sec") or 300) * 1000,
         "compact_threshold_ratio": round(int(gw_res.get("compact_threshold_pct") or 82) / 100.0, 4),
         "compact_retain_ratio": round(int(gw_res.get("compact_retain_pct") or 12) / 100.0, 4),
+        "spill_max_inline_tokens": int(gw_res.get("spill_max_inline_tokens") or 0),
         "auto_thinking_upgrade": auto_upgrade,
         "system_one_enabled": auto_upgrade,
         "default_model": default_model_id,

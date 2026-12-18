@@ -810,7 +810,7 @@ EOF
     else
       local inst_image_tag
       inst_image_tag="$(grep -E '^DSH_INSTANCE_IMAGE=' "${env_file}" 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d '"' | tr -d "'" || true)"
-      inst_image_tag="${inst_image_tag:-${DSH_INSTANCE_IMAGE:-dsh-web-instance:0.2.2-rc.2}}"
+      inst_image_tag="${inst_image_tag:-${DSH_INSTANCE_IMAGE:-dsh-web-instance:0.3.0-rc.4}}"
       local control_img_id=""
       control_img_id="$(docker image inspect "${inst_image_tag}" --format '{{.Id}}' 2>/dev/null || true)"
 
@@ -830,7 +830,7 @@ import docker
 
 api_base = "http://127.0.0.1:8081/hub/api"
 token = (os.environ.get("DSH_PLATFORM_API_TOKEN") or "").strip()
-target_image_tag = (os.environ.get("DSH_INSTANCE_IMAGE") or "dsh-web-instance:0.2.2-rc.2").strip()
+target_image_tag = (os.environ.get("DSH_INSTANCE_IMAGE") or "dsh-web-instance:0.3.0-rc.4").strip()
 control_img_id = (os.environ.get("DSH_ROLLOUT_CONTROL_IMG_ID") or "").strip()
 mode = (os.environ.get("DSH_ROLLOUT_RECYCLE_MODE") or "stale").strip()
 prewarm_raw = (os.environ.get("DSH_ROLLOUT_PREWARM") or "").strip()

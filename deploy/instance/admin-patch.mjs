@@ -4,6 +4,7 @@ import {
   deriveModelMaxTokens,
   resolvePercentageCompactionConfig,
   resolvePtcTimeoutMs,
+  resolveSpillMaxInlineTokens,
 } from "./compaction-policy.mjs";
 
 const die = (msg) => {
@@ -75,6 +76,9 @@ if (rawPlatformUrl && typeof globalThis.fetch === "function") {
       if (typeof pubCfg.compact_retain_ratio === "number" && Number.isFinite(pubCfg.compact_retain_ratio)) {
         instanceConfig.compact_retain_ratio = pubCfg.compact_retain_ratio;
       }
+      if (typeof pubCfg.spill_max_inline_tokens === "number" && Number.isFinite(pubCfg.spill_max_inline_tokens)) {
+        instanceConfig.spill_max_inline_tokens = Math.floor(pubCfg.spill_max_inline_tokens);
+      }
       const knownById = new Map(models.map((m) => [m.id, m]));
       const upsertTierModel = (tier) => {
         const tid = tier && typeof tier.id === "string" ? tier.id.trim() : "";
@@ -133,9 +137,13 @@ fs.writeFileSync(
 
 const internetOnly = [
   "deepseek-account",
+  "deepseek-auth",
   "llm-deepseek-account",
   "llm-deepseek",
   "deepseek-llm-api-extensions",
+  "cli-account",
+  "mcp-account",
+  "ui-connector-account",
   "ui-settings-account",
   "ui-account-notifications",
   "web-search-deepseek",
@@ -149,8 +157,11 @@ const internetOnly = [
   "webhook-github",
   "otel",
   "session-telemetry-otel",
+  "desktop-product-telemetry",
   "session-log-deepseek",
+  "deepseek-chat-import",
   "plugin-package-inventory-deepseek",
+  "upstream-skills",
 ];
 
 // 平台接管后失效的原生面：模型由管理运营平台分档下发、凭据是虚拟密钥、
@@ -159,8 +170,12 @@ const platformManaged = [
   "office-kit",                  // 内核旧 LibreOffice-WASM 转换服务 → 全量办公文档预览与在线编辑统一归口去水印版 dsh-univer-office
   "skill-office",                // 内核旧 Office 技能 → 停用避免与 dsh-univer-office 内置 univer 技能双轨打架
   "tool-office",                 // 内核旧 Office 工具（headless 顶层条目；web 预设内条目由 presets.mjs 同步剥离）
+  "tool-document",               // DSH 0.3.0-rc.4 新增的依赖 office-kit 的文档转换工具（与 dsh-univer-office 重叠）
   "ui-settings-models",          // 模型提供方配置页 → 档位由网关统一下发
   "ui-open-in-app",              // 跳桌面端
+  "open-in-app",                 // DSH 0.3.0-rc.4 桌面深链宿主
+  "action-cards",                // DSH 0.3.0-rc.4 动作卡宿主（与平台卡片体系正交裁剪）
+  "client-ui-action-cards",      // DSH 0.3.0-rc.4 动作卡客户端（避免在 turnTail/设置页注入空槽）
   "ui-message-feedback",         // 云端反馈通道（平台审计已有 action_log）
   "message-feedback",            // 随云端反馈面板同步停用宿主反馈服务
   "command-feedback",            // 停用指向已禁用反馈弹窗的 /feedback 斜杠命令
@@ -176,8 +191,11 @@ const platformManaged = [
   // 留在清单防上游以后把它们加进 web bundle：
   "experimental-liveshare",      // 会话共享链接 → 内网不该有
   "ui-plugin-recommendations",   // 公网生态推荐
+  "client-ui-plugin-recommendations", // DSH 0.3.0-rc.4 重命名的公网插件推荐客户端
   "plugin-recommendations",
   "ui-creation-recommendations",
+  "creation-recommendations",    // DSH 0.3.0-rc.4 创作推荐宿主
+  "client-ui-creation-recommendations", // DSH 0.3.0-rc.4 创作推荐客户端
   "experimental-cot-translation-bundle",
   "experimental-ralph-bundle",
   "ui-plugin-manager",           // 上游插件管理整页 → dsh-web-market「工具箱」整页顶替
@@ -189,8 +207,9 @@ const platformManaged = [
   "ui-settings-agent-loop",      // 同上
   "ui-settings-subagent",        // 同上
   "ui-agent-preset",             // 原生开发者预设页与芯片 → dsh-web-market 三幕式「数字员工」顶替
-  "preset-ptc",                  // 隐藏上游开发者向 PTC/Minimal 技术预设；preset-cordis 保留供按需启用「DSH 扩展开发助手」
+  "preset-ptc",                  // 隐藏上游开发者向 PTC/Minimal/Chat（含 DeepSeek 品牌与联网搜索）预设；preset-cordis 保留供按需启用「DSH 扩展开发助手」
   "preset-minimal",
+  "preset-chat",
   "ui-model-selection",          // 员工端对用户隐藏底层模型下拉菜单，由操控条「极速 | 思考」双态胶囊接管
   "ui-permission",               // 权限模式选择器（仅可查看/工作区内修改/完全权限）→ 单一受控工作空间下固定默认工作区内修改，无需向业务用户暴露底层沙箱开关
   "ui-settings-session-log",     // 公网 Session Log 上传开关 → 内网无用
@@ -207,7 +226,6 @@ const commonInserts = [
   { id: "dsh-web-activity", name: "/opt/dsh-web/dsh-web-activity.mjs" },
   { id: "dsh-web-mcp", name: "/opt/dsh-web/dsh-web-mcp.mjs" },
   { id: "dsh-web-token-meter", name: "/opt/dsh-web/dsh-web-token-meter.mjs" },
-  { id: "dsh-web-microcompact", name: "/opt/dsh-web/dsh-web-microcompact.mjs" },
   { id: "dsh-web-ptc-guard", name: "/opt/dsh-web/ptc-syntax-guard.mjs" },
   { id: "dsh-web-attachment-guard", name: "/opt/dsh-web/dsh-web-attachment-guard.mjs" },
   // 默认模型服务的顶替件。web 模式经 DSH_PLUGINS 预装进用户
@@ -300,6 +318,15 @@ function buildBasePatch(inserts) {
       config: { fallbackRegistries: [] },
     },
     {
+      // 工具单次输出溢写阈值按窗口比例派生（默认 clamp(1500, 6000, floor(W * 0.02))，128K 为 2560），避免上游 12500 启发式阈值在中文下撑爆约 36K 真实 Token
+      id: "spill-policy",
+      config: {
+        maxInlineTokens: resolveSpillMaxInlineTokens(
+          Number.isFinite(minModelContextWindow) ? minModelContextWindow : null,
+        ),
+      },
+    },
+    {
       // PTC 沙箱默认执行预算由平台运行时配置 / 环境变量动态驱动（默认 300s），避免长任务 120s 误杀
       id: "ptc-runtime",
       config: (() => {
@@ -332,12 +359,12 @@ function buildBasePatch(inserts) {
   return patch;
 }
 
-const adminPatch = buildBasePatch([...commonInserts, ...webOnlyInserts]);
-
 const minModelContextWindow = models.reduce(
   (acc, m) => (typeof m.contextWindow === "number" && m.contextWindow >= 4096 ? Math.min(acc, m.contextWindow) : acc),
   Infinity,
 );
+
+const adminPatch = buildBasePatch([...commonInserts, ...webOnlyInserts]);
 
 const headlessPatch = buildBasePatch(commonInserts).concat([
   {

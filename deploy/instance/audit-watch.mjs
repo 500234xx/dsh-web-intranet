@@ -12,7 +12,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { readHostHubToken } from './host-token.mjs'
 
-const roots = ['/home/dsh/.dsh/sessions', '/home/dsh/.dsh']
+const roots = ['/home/dsh/.dsh/sessions']
 const cursorFile = process.env.DSH_AUDIT_CURSOR || path.join(process.env.DSH_PERSIST_STATE_DIR || '/home/dsh/.dsh', '.audit-cursor.json')
 const endpoint = `${(process.env.DSH_PLATFORM_URL || '').replace(/\/$/, '')}/api/audit`
 const token = readHostHubToken()
@@ -607,6 +607,17 @@ export function collectBatch(lines, file) {
     }))
 }
 
+const SKIP_DIRS = new Set([
+    'node_modules',
+    'browser-profile',
+    'storages',
+    'memory',
+    'profiles',
+    'attachments',
+    'skills',
+    '.cache',
+])
+
 function filesUnder(dir, out, depth, visited) {
     if (depth > 6) return
     let entries
@@ -616,7 +627,7 @@ function filesUnder(dir, out, depth, visited) {
         return
     }
     for (const ent of entries) {
-        if (ent.name === 'node_modules' || ent.name === 'browser-profile') continue
+        if (SKIP_DIRS.has(ent.name)) continue
         const full = path.join(dir, ent.name)
         if (visited.has(full)) continue
         visited.add(full)

@@ -216,6 +216,7 @@ export async function renderModels(view, toolsEl, opts = {}) {
     ptc_timeout_sec: 300,
     compact_threshold_pct: 82,
     compact_retain_pct: 12,
+    spill_max_inline_tokens: 0,
   };
   const pool = Array.isArray(md.pool) ? md.pool : [];
   const rawTiers = Array.isArray(md.tiers) ? md.tiers.filter((t) => t && t.id) : [];
@@ -532,18 +533,22 @@ export async function renderModels(view, toolsEl, opts = {}) {
             <input class="q-input q-input--sm" type="number" min="0" max="300" id="gw-cooldown-inp" value="${esc(gwRes.cooldown_sec ?? 15)}" />
           </div>
         </div>
-        <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;align-items:end;margin-top:12px;" id="gw-context-ptc-grid">
+        <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;align-items:end;margin-top:12px;" id="gw-context-ptc-grid">
           <div class="q-field">
             <label class="q-field__label">PTC 单次执行超时 (秒) ${helpTip('代码编排 run_code 单次执行及子工具等待总超时，默认 300 秒（范围 60–600 秒），重启/新拉起实例生效。')}</label>
             <input class="q-input q-input--sm" type="number" min="60" max="600" id="gw-ptc-timeout-inp" value="${esc(gwRes.ptc_timeout_sec ?? 300)}" />
           </div>
           <div class="q-field">
-            <label class="q-field__label">自动压缩触发阈值 (%) ${helpTip('上下文占用达到窗口比例时自动触发宏观摘要压缩，默认 82%（范围 50%–92%）；配合步前微压缩与中文精准计费协同生效。')}</label>
+            <label class="q-field__label">自动压缩触发阈值 (%) ${helpTip('上下文占用达到窗口比例时自动触发宏观摘要压缩，默认 82%（范围 50%–92%）；与 Weave 分层压缩引擎协同生效。')}</label>
             <input class="q-input q-input--sm" type="number" min="50" max="92" id="gw-compact-threshold-inp" value="${esc(gwRes.compact_threshold_pct ?? 82)}" />
           </div>
           <div class="q-field">
             <label class="q-field__label">压缩保留最近占比 (%) ${helpTip('触发宏观压缩后原文保留的最近对话窗口占比，默认 12%（范围 5%–35%，须小于触发阈值）。')}</label>
             <input class="q-input q-input--sm" type="number" min="5" max="35" id="gw-compact-retain-inp" value="${esc(gwRes.compact_retain_pct ?? 12)}" />
+          </div>
+          <div class="q-field">
+            <label class="q-field__label">大输出溢出上限 (tok) ${helpTip('单次工具输出内联保留上限：填 0 表示按模型窗口 2% 自动推导并限制在 1500–6000（如 128K 为 2560），如需手工覆写可填 500–25000。')}</label>
+            <input class="q-input q-input--sm" type="number" min="0" max="25000" id="gw-spill-max-inline-inp" value="${esc(gwRes.spill_max_inline_tokens ?? 0)}" />
           </div>
         </div>
       </section>
@@ -807,6 +812,7 @@ export async function renderModels(view, toolsEl, opts = {}) {
         ptc_timeout_sec: Number(view.querySelector('#gw-ptc-timeout-inp')?.value || 300),
         compact_threshold_pct: Number(view.querySelector('#gw-compact-threshold-inp')?.value || 82),
         compact_retain_pct: Number(view.querySelector('#gw-compact-retain-inp')?.value || 12),
+        spill_max_inline_tokens: Number(view.querySelector('#gw-spill-max-inline-inp')?.value || 0),
       },
     });
     btn.disabled = false;

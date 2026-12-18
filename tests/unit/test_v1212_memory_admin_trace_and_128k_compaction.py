@@ -371,9 +371,11 @@ console.log('HOST_PERF_SUMMARY_OK');
 
 
 @pytest.mark.unit
-def test_128k_context_pressure_projection_reanchor_and_pressure_gated_microcompact():
+def test_128k_context_pressure_projection_reanchor_and_pressure_gated_microcompact(tmp_path: Path):
     meter_mod = (REPO_ROOT / "deploy/instance/dsh-web-token-meter.mjs").as_uri()
-    micro_mod = (REPO_ROOT / "deploy/instance/dsh-web-microcompact.mjs").as_uri()
+    policy_mod = (REPO_ROOT / "deploy/instance/compaction-policy.mjs").as_uri()
+    runtime_cfg_path = tmp_path / "platform-config.json"
+    runtime_cfg_path.write_text(json.dumps({"spill_max_inline_tokens": 4500}), encoding="utf-8")
 
     js = f"""
 import assert from 'node:assert/strict';
@@ -382,13 +384,9 @@ import {{
   patchContextPressureProjection,
 }} from {json.dumps(meter_mod)};
 import {{
-  microcompactSession,
-  resolveRuntimeContextWindow,
-  DEFAULT_MICROCOMPACT_TRIGGER_RATIO,
-  DEFAULT_MICROCOMPACT_CRITICAL_RATIO,
-  DEFAULT_MICROCOMPACT_MODERATE_BATCH_CHARS,
-  DEFAULT_MICROCOMPACT_MIN_RECLAIM_CHARS,
-}} from {json.dumps(micro_mod)};
+  resolveSpillMaxInlineTokens,
+  mergeCompactionBasicConfig,
+}} from {json.dumps(policy_mod)};
 
 // 1. 复现真实 128K 中文会话压缩后上游 UI 百分比卡死在 53%~61% 的根因并验证修复后立即回落至 ~24%
 const postCompactState72 = {{ pressureTokens: 91086, sampledSurfaceTokens: 29799, surfaceTokens: 6527 }};
@@ -425,89 +423,34 @@ restore();
 const restoredPct = wire.view(postCompactState82).projectedTokens / 128000;
 assert.ok(restoredPct > 0.58, 'dispose restore must bring back original wire.view');
 
-// 3. 验证压力门控批量微压缩：默认阈值 55% / 75% / 8,000 / 20,000 字符 + 动态窗口解析
-assert.equal(DEFAULT_MICROCOMPACT_TRIGGER_RATIO, 0.55);
-assert.equal(DEFAULT_MICROCOMPACT_CRITICAL_RATIO, 0.75);
-assert.equal(DEFAULT_MICROCOMPACT_MODERATE_BATCH_CHARS, 8000);
-assert.equal(DEFAULT_MICROCOMPACT_MIN_RECLAIM_CHARS, 20000);
+// 3. 验证按模型窗口比例自动推导 spill-policy maxInlineTokens（2% 并钳位 [1500, 6000]）与 Weave 配置保留合并
+delete process.env.DSH_SPILL_MAX_INLINE_TOKENS;
+process.env.PLATFORM_CONFIG_PATH = {json.dumps(str(tmp_path / 'absent.json'))};
+assert.equal(resolveSpillMaxInlineTokens(32768), 1500);
+assert.equal(resolveSpillMaxInlineTokens(128000), 2560);
+assert.equal(resolveSpillMaxInlineTokens(200000), 4000);
+assert.equal(resolveSpillMaxInlineTokens(1000000), 6000);
+process.env.PLATFORM_CONFIG_PATH = {json.dumps(str(runtime_cfg_path))};
+assert.equal(resolveSpillMaxInlineTokens(128000), 4500);
+process.env.DSH_SPILL_MAX_INLINE_TOKENS = '3200';
+assert.equal(resolveSpillMaxInlineTokens(128000), 3200);
+delete process.env.DSH_SPILL_MAX_INLINE_TOKENS;
 
-const winFromPressure = await resolveRuntimeContextWindow({{
-  session: {{}},
-  meter: {{ contextPressure: () => ({{ contextWindow: 200000 }}) }},
-}});
-assert.equal(winFromPressure, 200000);
-const winFromLlm = await resolveRuntimeContextWindow({{
-  session: {{}},
-  modelSelection: {{ provider: 'intranet', model: 'dsh-fast' }},
-  llm: {{ resolveModelInfo: async () => ({{ context: {{ contextWindow: 32768 }} }}) }},
-}});
-assert.equal(winFromLlm, 32768);
+process.env.DSH_COMPACT_THRESHOLD_RATIO = '0.80';
+process.env.DSH_COMPACT_RETAIN_RATIO = '0.15';
+const mergedWeave = mergeCompactionBasicConfig(
+  {{ language: 'zh', summaryCjkTokensPerChar: 0.75, sessionMemoryMode: 'jit' }},
+  128000,
+);
+assert.equal(mergedWeave.language, 'zh');
+assert.equal(mergedWeave.summaryCjkTokensPerChar, 0.75);
+assert.equal(mergedWeave.sessionMemoryMode, 'jit');
+assert.equal(mergedWeave.thresholdRatio, 0.8);
+assert.equal(mergedWeave.retainRatio, 0.15);
+assert.equal(mergedWeave.headroomTokens, 0);
 
-function makeSession(oldCount, charsEach) {{
-  let seq = 0;
-  const events = new Map();
-  const nodes = [];
-  const append = (type, data, opts = {{}}) => {{
-    seq += 1;
-    const ev = {{ seq, type, data }};
-    events.set(seq, ev);
-    if (opts.surfaceOp?.op === 'replace') {{
-      const idx = nodes.indexOf(opts.surfaceOp.startSeq);
-      if (idx >= 0) nodes.splice(idx, 1, seq);
-    }} else if (type !== 'compaction/prune') {{
-      nodes.push(seq);
-    }}
-    return ev;
-  }};
-  const big = '电'.repeat(charsEach);
-  for (let i = 0; i < oldCount; i++) {{
-    append('tool/result', {{ message: {{ role: 'tool', source: {{ toolName: 'bash' }}, content: [{{ type: 'text', text: big }}] }} }});
-  }}
-  for (let i = 0; i < 6; i++) {{
-    append('tool/result', {{ message: {{ role: 'tool', source: {{ toolName: 'bash' }}, content: [{{ type: 'text', text: big }}] }} }});
-  }}
-  return {{
-    surface: {{ nodes }},
-    eventAt: (s) => events.get(s),
-    deriveEventMessage: (ev) => ev.data.message,
-    append,
-  }};
-}}
-
-// 低占用（25%）+ 小可回收量（~6,000 字符）-> 跳过微压缩，保护 KV 缓存
-const lowSess = makeSession(2, 4000);
-const lowMeter = {{ measure: () => ({{ totalTokens: 32000 }}), estimateMessage: () => 1000 }};
-const rLow = microcompactSession(lowSess, lowMeter, {{ contextWindow: 128000 }});
-assert.equal(rLow.prunedCount, 0);
-assert.equal(rLow.skippedByGate, true);
-
-// 中等占用（60%，处于 55%~75% 之间）但仅有 1 条小输出（~3,000 字符 < 8,000）-> 仍跳过避免每步破坏前缀 KV 缓存
-const tinyModSess = makeSession(1, 4000);
-const modMeter = {{ measure: () => ({{ totalTokens: 76800 }}), estimateMessage: () => 1000 }};
-const rModSkip = microcompactSession(tinyModSess, modMeter, {{ contextWindow: 128000 }});
-assert.equal(rModSkip.prunedCount, 0);
-assert.equal(rModSkip.skippedByGate, true);
-
-// 中等占用（60%）且累积达到批量底线（3 条或 >=8,000 字符）-> 一次性批量裁剪
-const modBatchSess = makeSession(3, 4000);
-const rModBatch = microcompactSession(modBatchSess, modMeter, {{ contextWindow: 128000 }});
-assert.equal(rModBatch.prunedCount, 3);
-assert.equal(rModBatch.skippedByGate, false);
-
-// 临界高占用（78% >= 75%）-> 立即裁剪避免临门一脚爆窗
-const critMeter = {{ measure: () => ({{ totalTokens: 100000 }}), estimateMessage: () => 1000 }};
-const rCrit = microcompactSession(tinyModSess, critMeter, {{ contextWindow: 128000 }});
-assert.equal(rCrit.prunedCount, 1);
-assert.equal(rCrit.skippedByGate, false);
-
-// 低占用但可回收量 >= 20,000 字符（4 条 x 8,000 字符）-> 触发批量回收
-const bigSess = makeSession(4, 8000);
-const rBatch = microcompactSession(bigSess, lowMeter, {{ contextWindow: 128000 }});
-assert.equal(rBatch.prunedCount, 4);
-assert.ok(rBatch.charsSaved >= 20000);
-
-console.log('CONTEXT_128K_AND_MICROCOMPACT_OK');
+console.log('CONTEXT_128K_AND_WEAVE_POLICY_OK');
 """
     proc = subprocess.run(["node", "--input-type=module", "-e", js], capture_output=True, text=True, check=False)
     assert proc.returncode == 0, proc.stderr + proc.stdout
-    assert "CONTEXT_128K_AND_MICROCOMPACT_OK" in proc.stdout
+    assert "CONTEXT_128K_AND_WEAVE_POLICY_OK" in proc.stdout

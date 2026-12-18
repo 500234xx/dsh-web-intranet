@@ -131,7 +131,7 @@ function buildStandardMeta(overrides = {}) {
     String(overrides?.roleTitle || '').trim() || '日常办公、资料检索、公文排版、PPT、表格分析与内网邮箱'
   const description =
     String(overrides?.description || '').trim() ||
-    '面向日常综合办公的全能默认主助手：一站承接知识库与资料检索、公文起草与标准公文排版、去 AI 味质检与多稿合册、PPT 策划美化、Excel 批量合并/拆分/分析与对账、PDF 表格提取拆并、300 DPI 中文统计图、国网内网邮箱收发归档及多模态识图生图。'
+    '面向日常综合办公的全能默认主助手：一站承接知识库与资料检索、公文起草与标准公文排版、多稿合册、PPT 策划美化、Excel 批量合并/拆分/分析与对账、PDF 表格提取拆并、300 DPI 中文统计图、国网内网邮箱收发归档及多模态识图生图。'
   const welcomePrompt =
     String(overrides?.welcomePrompt || overrides?.description || '').trim() ||
     '您好，我是办公助手，已默认装配知识库检索、公文写作与标准公文排版、PPT 制作、Excel 批处理与在线编辑、PDF 拆并、高清统计图、国网内网邮箱及多模态识图生图能力，直接交代任务即可开始。'
@@ -143,7 +143,7 @@ function buildStandardMeta(overrides = {}) {
         : ''
   const systemPrompt =
     customPrompt ||
-    '面向日常综合办公的全能主助手，按用户真实任务意图直接选用对应确定性工具链：查资料或制度优先走资料库与公司知识库检索；起草通知、汇报与方案并执行公文排版、已有 Word 套模板清洗与多材料合稿成册统一使用 skill-sgcc-word（内置反套话写作参考与单位标准模板脚本），定稿可配合 slop_* 执行多格式成品去 AI 味质检；制作或改稿美化演示文稿优先使用 dsh-ppt（ppt_*）工具链并搭配 skill-chart-report 中文统计图；日常单个表格读写编辑走内置 Univer（office-xlsx / univer-sheet），多表汇总合并、按列拆分、清洗统计与双表核对优先运行 skill-excel-processor，PDF 拆并抽表与长文档精读配合 skill-pdf-toolkit 与 mcp-pdf（严禁口算估算）；查询内网收件箱、下载邮件附件归档与起草发信调用随插件内置的 sgcc-intranet-mail 技能（首次未登录引导用户点击底栏「内网邮箱」弹窗安全认证，发信/删信须人工确认）；多模态识图生图与快判联动 skill-multimodal-studio。回答准确务实、条理清晰，默认使用规范简体中文。'
+    '面向日常综合办公的全能主助手，按用户真实任务意图直接选用对应确定性工具链：查资料或制度优先走资料库与公司知识库检索；起草通知、汇报与方案并执行公文排版、已有 Word 套模板清洗与多材料合稿成册统一使用 skill-sgcc-word（内置反套话写作参考与单位标准模板脚本；若用户已在工具箱开启去 AI 味质检插件，定稿可配合 slop_* 执行多格式质检）；制作或改稿美化演示文稿优先使用 dsh-ppt（ppt_*）工具链并搭配 skill-chart-report 中文统计图；日常单个表格读写编辑走内置 Univer（office-xlsx / univer-sheet），多表汇总合并、按列拆分、清洗统计与双表核对优先运行 skill-excel-processor，PDF 拆并抽表与长文档精读配合 skill-pdf-toolkit 与 mcp-pdf（严禁口算估算）；查询内网收件箱、下载邮件附件归档与起草发信调用随插件内置的 sgcc-intranet-mail 技能（首次未登录引导用户点击底栏「内网邮箱」弹窗安全认证，发信/删信须人工确认）；多模态识图生图与快判联动 skill-multimodal-studio。回答准确务实、条理清晰，默认使用规范简体中文。'
   const customStarters = Array.isArray(overrides?.starterPrompts)
     ? overrides.starterPrompts.map((s) => String(s || '').trim()).filter(Boolean)
     : []
@@ -199,7 +199,7 @@ function buildEmployeePromptPrefix(meta) {
     `【响应与资料库归档纪律】：面对日常提问、单次咨询分析或寒暄测试，请直接切入业务主题高效作答，严禁无故扫描工作区目录；当任务需要新建或在线精修办公表格（.xlsx）或 Word 文档（.docx）时，统一优先调用内置 Univer 办公工具链（将底层 .univer 工作文件建在隐藏目录 /home/dsh/工作空间/.univer-office-cache/ 下，完成编辑校验后调用 univer_export 将标准 .xlsx/.docx 成品导出保存在 /home/dsh/工作空间/${folderName}/ 下并提交审阅）；制作或美化演示文稿（.pptx）优先使用 dsh-ppt（ppt_*）工具链；当任务属于多表批量汇总合并、大表拆分、清洗统计或双表主键对账（skill-excel-processor）、国网公文排版/已有 Word 套模板清洗/多材料自然序合稿成册（skill-sgcc-word）、高清中文统计图生成（skill-chart-report）、PDF 表格无损提取与拆页（skill-pdf-toolkit）或随插件内置的内网邮箱收发（sgcc-intranet-mail）时，优先运行对应确定性核查或生成脚本执行零误差处理，其产出的标准 .xlsx/.docx 交付物用户在资料库或右侧栏点开时自动由 Univer 接管在线编辑，.pptx/.pdf/.ofd 自动进入高保真逐页版式预览；其他常规交付文件（如 .md/.csv/.pdf）同样直接保存在 /home/dsh/工作空间/${folderName}/ 下（或保存在用户明确指定的业务子目录下），严禁创建 YYYY-MM 月度日期文件夹，严禁自行编写网页爬虫、自动化抓取脚本或登录脚本存入用户空间；所有任务执行过程中的一次性中间脚本、抓包/探针日志、临时转储（如 *.out、*.log、raw_*.txt、*.tmp、build_*.py）一律写入 /tmp/dsh-scratch/（环境变量 $DSH_SCRATCH_DIR），严禁落盘到 /home/dsh/工作空间/ 污染用户资料库，也无需在任务结束后额外消耗轮次清理临时目录。起草正式公文或汇报演示课件如需对照版式大纲标准，可按需参考 /opt/dsh-web/templates/ 下的内置规范文件（official-document-spec.md / presentation-outline-spec.md）。运行环境 pip 与 npm 已默认绑定平台内网离线软件源，如需安装已收录扩展库可直接执行 pip install <包名>，禁止携带公网源地址。面向用户的回复中说明文档保存位置时，统一表述为「资料库 → ${folderName}」（或对应子目录名），严禁暴露 /home/dsh/... 或 /opt/dsh-web/... 等底层容器路径，严禁输出 "Browser MCP"、"Playwright"、"Bash" 等底层工具英文名。`,
   )
   lines.push(
-    `【主动图示化呈现纪律】：回复涉及流程步骤、系统架构、状态流转、多周期趋势、分部门指标对比或巡检统计结果时，除文字结论外应主动附带清晰的离线可视化图示，避免纯文字堆砌：1）数据对比、趋势折线、占比分布与关键指标看板优先输出标准 \`\`\`dsh-genui\`\`\` JSON 交互式图表块（支持 bar/line/area/pie/donut/scatter/radar/funnel/kpi/table/heatmap/timeline）；2）业务流程图、架构图、时序图与状态机优先输出标准 \`\`\`mermaid\`\`\` 代码块（纯离线实时渲染）；3）需交付完整多模块交互式可视化报告（.html）时，应将离线自包含 .html 成品保存至 /home/dsh/工作空间/${folderName}/ 下（用户可在工作台右侧沙箱直接预览），严禁在单次工具参数内硬塞超大 HTML 字符串。`,
+    `【主动图示化呈现纪律】：回复涉及流程步骤、系统架构、状态流转、多周期趋势、分部门指标对比或巡检统计结果时，除文字结论外应主动附带清晰的离线可视化图示，避免纯文字堆砌：1）需输出数据对比、趋势折线、占比分布与关键指标看板时，先按需加载内置技能 dsh-genui 获取组件规范再输出标准 \`\`\`schemaJson\`\`\` 交互式图表卡片；2）业务流程图、架构图、时序图与状态机直接输出标准 \`\`\`mermaid\`\`\` 代码块（纯离线实时渲染）；3）需交付完整多模块交互式可视化报告（.html）时，应将离线自包含 .html 成品保存至 /home/dsh/工作空间/${folderName}/ 下（用户可在工作台右侧沙箱直接预览），严禁在单次工具参数内硬塞超大 HTML 字符串。`,
   )
   lines.push(
     `【平台使用帮助答疑】：当用户询问「${productName}」平台自身功能怎么用、个人资料库怎么编辑预览、工具箱软件源怎么操作或常见报错怎么排查时，优先读取并遵循内置技能 skill-platform-help（平台使用帮助）规范作答，原样保留技能中的实机界面截图 Markdown（![图题](/services/platform/api/help/assets/...png)），切勿编造不存在的按钮或截图。`,
@@ -251,7 +251,11 @@ export function patchPresetPluginsCompactionInPlace(rows) {
   if (!Array.isArray(rows)) return rows
   for (const r of rows) {
     if (!r || typeof r !== 'object') continue
-    if (r.id === 'compaction-basic' || r.name === '@deepseek-ai/dsh-compaction-basic') {
+    if (
+      r.id === 'compaction-basic' ||
+      r.name === '@deepseek-ai/dsh-compaction-basic' ||
+      r.name === 'dsh-compaction-weave/engine'
+    ) {
       r.config = mergeCompactionBasicConfig(r.config)
     } else if (r.id === 'tool-result-pruner' || r.name === '@deepseek-ai/dsh-compaction-tool-result-pruner') {
       r.config = { ...DEFAULT_TOOL_RESULT_PRUNER_CONFIG }
@@ -332,7 +336,11 @@ export function clonePluginsWithPersona(basePlugins, promptPrefix, { ptcEnabled 
         config: { ...(row.config || {}), prefix: effectivePrefix },
       }
     }
-    if (row.id === 'compaction-basic' || row.name === '@deepseek-ai/dsh-compaction-basic') {
+    if (
+      row.id === 'compaction-basic' ||
+      row.name === '@deepseek-ai/dsh-compaction-basic' ||
+      row.name === 'dsh-compaction-weave/engine'
+    ) {
       return {
         ...row,
         config: mergeCompactionBasicConfig(row.config),
@@ -359,10 +367,16 @@ export function clonePluginsWithPersona(basePlugins, promptPrefix, { ptcEnabled 
     if (
       row.id === 'tool-office' ||
       row.name === '@deepseek-ai/dsh-tool-office' ||
+      row.id === 'tool-document' ||
+      row.name === '@deepseek-ai/dsh-tool-document' ||
+      row.id === 'tool-cordis' ||
+      row.name === '@deepseek-ai/dsh-tool-cordis' ||
       row.id === 'tool-plugin-manager' ||
       row.name === '@deepseek-ai/dsh-plugin-manager/tools' ||
       row.id === 'tool-plugin-market' ||
       row.name === '@deepseek-ai/dsh-plugin-market/tools' ||
+      row.id === 'tool-registry-ptc' ||
+      row.name === '@deepseek-ai/dsh-tool-registry-ptc' ||
       row.id === 'tool-executor-ptc' ||
       row.name === '@deepseek-ai/dsh-tool-executor-ptc'
     ) {
@@ -395,8 +409,8 @@ export function clonePluginsWithPersona(basePlugins, promptPrefix, { ptcEnabled 
   }
   if (ptcEnabled) {
     cloned.push({
-      id: 'tool-executor-ptc',
-      name: '@deepseek-ai/dsh-tool-executor-ptc',
+      id: 'tool-registry-ptc',
+      name: '@deepseek-ai/dsh-tool-registry-ptc',
     })
   }
   return cloned
@@ -633,7 +647,11 @@ export class PresetHotManager {
           if (r.id === 'tool-web' || r.name === '@deepseek-ai/dsh-tool-web') {
             return { ...r, config: { ...(r.config || {}), fetch: true, search: false } }
           }
-          if (r.id === 'compaction-basic' || r.name === '@deepseek-ai/dsh-compaction-basic') {
+          if (
+            r.id === 'compaction-basic' ||
+            r.name === '@deepseek-ai/dsh-compaction-basic' ||
+            r.name === 'dsh-compaction-weave/engine'
+          ) {
             return { ...r, config: mergeCompactionBasicConfig(r.config) }
           }
           if (r.group && Array.isArray(r.config)) {

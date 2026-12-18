@@ -49,7 +49,7 @@ $Dist = if ($OutDir) { [IO.Directory]::CreateDirectory($OutDir).FullName } else 
 
 # 读取默认实例镜像名（与 deploy/.env.example 保持单一事实源，支持 -InstanceImage 覆盖）
 if ([string]::IsNullOrWhiteSpace($InstanceImage)) {
-    $InstanceImage = "dsh-web-instance:0.2.2-rc.2"
+    $InstanceImage = "dsh-web-instance:0.3.0-rc.4"
     $envEx = Get-Content -LiteralPath (Join-Path $Deploy '.env.example') -Encoding UTF8
     foreach ($line in $envEx) {
         if ($line -match '^DSH_INSTANCE_IMAGE=(.+)$') {

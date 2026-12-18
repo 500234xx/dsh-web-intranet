@@ -934,7 +934,7 @@ def test_plugins_manifest_seed_purge_and_market_index_filtering(tmp_path, monkey
     assert len(all_items["skill-sgcc-word"]["spec"]["files"]) == 11
     assert {m["item"] for m in mcps} == {"browser", "mcp-pdf", "mcp-fetch"}
     assert all(m["default_enabled"] is True for m in mcps)
-    assert len(plugins) == len(manifest["plugins"]) == 15
+    assert len(plugins) == len(manifest["plugins"]) == 18
 
     # 3 条重庆内网核心出站白名单由 _seed_internal_roles() 幂等预设且支持管理员停用不被重启覆盖
     seeded_egress = {r["target"]: r for r in main_mod.egress_store.list_rules()}
@@ -948,20 +948,25 @@ def test_plugins_manifest_seed_purge_and_market_index_filtering(tmp_path, monkey
     main_mod.egress_store.set_enabled(seeded_egress["mailgw.sgcc.com.cn"]["id"], True)
 
     for must_on, ver in (
+        ("@deepseek-ai/dsh-experimental-session-titles-bundle", "0.3.0-rc.4"),
+        ("@deepseek-ai/dsh-experimental-session-search", "0.3.0-rc.4"),
+        ("@deepseek-ai/dsh-session-auto-resume", "0.3.0-rc.4"),
+        ("dsh-compaction-weave", "0.8.24"),
         ("dsh-univer-office", "0.6.2"),
         ("dsh-md-plus", "0.6.2"),
-        ("dsh-genui", "0.3.4"),
+        ("dsh-genui", "0.3.6"),
         ("@showin2333/dsh-plugin-share-image", "1.1.3"),
-        ("dsh-prime-memory", "0.35.0-rc.1"),
+        ("dsh-prime-memory", "0.36.0"),
         ("dsh-sgcc-sso-auth", "2.2.0"),
-        ("dsh-ppt", "1.2.2"),
-        ("dsh-kill-ai-slop", "0.8.2"),
-        ("dsh-message-rewind", "1.4.1"),
+        ("dsh-ppt", "1.3.2"),
+        ("dsh-message-rewind", "1.7.8"),
         ("dsh-language-guard", "0.4.1"),
     ):
         assert all_items[must_on]["default_enabled"] is True
         assert all_items[must_on]["version"] == ver
     for opt_market, ver in (
+        ("@deepseek-ai/dsh-timeline", "0.3.0-rc.4"),
+        ("dsh-kill-ai-slop", "0.8.2"),
         ("@jeffreylong/dsh-mindmap", "0.2.1"),
         ("dsh-xmind-excel", "1.0.6"),
     ):

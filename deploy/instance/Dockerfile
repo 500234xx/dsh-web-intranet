@@ -1,4 +1,7 @@
-FROM node:22-slim
+FROM node:24-slim
+
+# 构建期硬校验 Node >= 24.22.3（@deepseek-ai/dsh@0.3.0-rc.4 engines 最低版本，防止离线机命中过期 node:24-slim 缓存）
+RUN node -e 'const [ma,mi,pa]=process.versions.node.split(".").map(Number); if (ma < 24 || (ma === 24 && (mi < 22 || (mi === 22 && pa < 3)))) { console.error("Node >= 24.22.3 required for @deepseek-ai/dsh@0.3.0-rc.4, got " + process.versions.node); process.exit(1); }'
 
 ENV LANG=C.UTF-8 \
     LC_ALL=C.UTF-8 \
@@ -62,8 +65,8 @@ RUN pip3 install --no-cache-dir --break-system-packages \
     "psycopg2-binary>=2.9.9" \
     "mcp-server-fetch==2026.8.18"
 
-# DSH 官方版本，锁定 0.2.2-rc.2，不修改
-RUN npm install -g @deepseek-ai/dsh@0.2.2-rc.2
+# DSH 官方版本，锁定 0.3.0-rc.4（Node 24），不修改
+RUN npm install -g @deepseek-ai/dsh@0.3.0-rc.4
 
 ENV PLAYWRIGHT_BROWSERS_PATH=/root/.cache/ms-playwright \
     NODE_PATH=/usr/local/lib/node_modules
@@ -190,7 +193,7 @@ RUN mkdir -p /tmp/dsh-compat-build \
     && rm -rf /tmp/dsh-compat-build
 
 # 运行期宿主脚本、开放公共服务 CLI、内置帮助静态配图、参考模板与平台骨架插件
-COPY start.sh run-standaloneproxy.py preinstall-plugins.sh fulfill-plugins.sh bake-golden-profile.py admin-patch.mjs compaction-policy.mjs dsh-web-token-meter.mjs dsh-web-microcompact.mjs ptc-syntax-guard.mjs dsh-web-attachment-guard.mjs trace-export.mjs host-token.mjs host-csrf.mjs browser-start.sh browser-stop.sh browser-gate.mjs front-proxy.cjs playwright-mcp.json market-publish.py dsh-web-compat.mjs dsh-web-activity.mjs dsh-web-recover.mjs dsh-web-branding.mjs dsh-web-workspace.mjs dsh-web-mcp.mjs dsh-web-speech.mjs audit-watch.mjs /opt/dsh-web/
+COPY start.sh run-standaloneproxy.py preinstall-plugins.sh fulfill-plugins.sh bake-golden-profile.py admin-patch.mjs compaction-policy.mjs dsh-web-token-meter.mjs ptc-syntax-guard.mjs dsh-web-attachment-guard.mjs trace-export.mjs host-token.mjs host-csrf.mjs browser-start.sh browser-stop.sh browser-gate.mjs front-proxy.cjs playwright-mcp.json market-publish.py dsh-web-compat.mjs dsh-web-activity.mjs dsh-web-recover.mjs dsh-web-branding.mjs dsh-web-workspace.mjs dsh-web-mcp.mjs dsh-web-speech.mjs audit-watch.mjs /opt/dsh-web/
 COPY dsh-open.py /usr/local/bin/dsh-open
 COPY --from=deploy_root platform/assets/help/ /opt/dsh-web/help-assets/
 RUN mkdir -p /services/platform/api/help && ln -sfn /opt/dsh-web/help-assets /services/platform/api/help/assets

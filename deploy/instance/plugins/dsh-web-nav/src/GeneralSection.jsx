@@ -17,17 +17,17 @@ const APPEARANCE_ITEMS = [
 ];
 
 const GENUI_MODE_ITEMS = [
-  { value: 'plus', label: '全量', testId: 'genui-opt-plus' },
-  { value: 'standard', label: '标准', testId: 'genui-opt-standard' },
+  { value: 'off', label: '按需', testId: 'genui-opt-off' },
   { value: 'mini', label: '精简', testId: 'genui-opt-mini' },
-  { value: 'off', label: '关闭', testId: 'genui-opt-off' },
+  { value: 'standard', label: '标准', testId: 'genui-opt-standard' },
+  { value: 'plus', label: '全量', testId: 'genui-opt-plus' },
 ];
 
 const GENUI_MODE_HINTS = {
-  plus: '包含全部交互图表、数据看板与低代码扩展表单控件',
-  standard: '完整支持 12 类统计图表、数据看板、对比卡与筛选测算组件（默认）',
-  mini: '仅启用基础表格、表单与轻量数据概览卡，保持回答紧凑',
-  off: '仅输出纯文本与标准 Markdown 排版，不生成交互卡片',
+  off: '按需省流（默认）：卡片渲染器常驻就绪，仅在绘制交互图表/数据看板时自动加载规范，日常问答零上下文占用',
+  mini: '每轮常驻注入基础表格、表单与轻量数据概览卡规范，保持回答紧凑',
+  standard: '每轮常驻注入 12 类统计图表、数据看板、对比卡与筛选测算规范',
+  plus: '每轮常驻注入全部交互图表、数据看板与低代码扩展表单控件规范',
 };
 
 export function readRawThemePreference(themeSvc, snapOverride) {
@@ -101,7 +101,7 @@ function AppearancePreferenceRow({ themeService, subscribeTheme }) {
 
 function GenuiCardsPreferenceRow() {
   const [available, setAvailable] = useState(false);
-  const [mode, setMode] = useState('standard');
+  const [mode, setMode] = useState('off');
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
@@ -118,7 +118,7 @@ function GenuiCardsPreferenceRow() {
       })
       .then((data) => {
         if (!alive || !data || typeof data !== 'object') return;
-        const m = typeof data.mode === 'string' && GENUI_MODE_HINTS[data.mode] ? data.mode : 'standard';
+        const m = typeof data.mode === 'string' && GENUI_MODE_HINTS[data.mode] ? data.mode : 'off';
         setMode(m);
         setAvailable(true);
       })
@@ -134,7 +134,7 @@ function GenuiCardsPreferenceRow() {
   if (!available) return null;
 
   const handleChange = async (nextVal) => {
-    const target = GENUI_MODE_HINTS[nextVal] ? nextVal : 'standard';
+    const target = GENUI_MODE_HINTS[nextVal] ? nextVal : 'off';
     const prev = mode;
     setMode(target);
     setSaving(true);

@@ -1,6 +1,6 @@
 {
     "name": "@deepseek-ai/dsh-official-bundles",
-    "version": "0.2.2-rc.2-intranet.1",
+    "version": "0.3.0-rc.4-intranet.1",
     "description": "Intranet shadow of @deepseek-ai/dsh-official-bundles: same export surface, empty on-demand catalog",
     "type": "module",
     "main": "index.js"

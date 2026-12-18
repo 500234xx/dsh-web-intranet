@@ -21,7 +21,9 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 
 import {
+    CONNECTOR_BUNDLES,
     DEFAULT_PROFILE_BUNDLES,
+    DESKTOP_ONLY_BUNDLES,
     EXPERIMENTAL_BUNDLES,
     EXTENSION_BUNDLES,
     HIDDEN_BUNDLES,
@@ -35,7 +37,9 @@ import {
 } from "file:///usr/local/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-official-bundles/lib/index.js";
 
 export {
+    CONNECTOR_BUNDLES,
     DEFAULT_PROFILE_BUNDLES,
+    DESKTOP_ONLY_BUNDLES,
     EXPERIMENTAL_BUNDLES,
     EXTENSION_BUNDLES,
     HIDDEN_BUNDLES,
@@ -48,6 +52,7 @@ export {
 };
 
 export const OFFICIAL_ON_DEMAND_CATALOG = [];
+export const OFFICIAL_CONNECTOR_CATALOG = [];
 
 // @deepseek-ai 安装树 scope 目录（上游 dsh 全局安装的 node_modules）。
 const SCOPE_DIR = "/usr/local/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai";

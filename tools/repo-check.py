@@ -463,8 +463,8 @@ def check_r5_plugins_manifest_sync(root: Path) -> list[str]:
     if not isinstance(plugins, list):
         return ["deploy/plugins-manifest.json: `plugins` 字段缺失或非数组"]
 
-    if len(plugins) != 15:
-        errors.append(f"deploy/plugins-manifest.json: 插件数量应为 15，当前 {len(plugins)}")
+    if len(plugins) != 18:
+        errors.append(f"deploy/plugins-manifest.json: 插件数量应为 18，当前 {len(plugins)}")
 
     enabled_ids: set[str] = set()
     disabled_ids: set[str] = set()
@@ -665,9 +665,9 @@ def check_r5_plugins_manifest_sync(root: Path) -> list[str]:
             else:
                 seen_commands[cmd_name] = pid
 
-    if len(enabled_ids) != 13 or len(disabled_ids) != 2:
+    if len(enabled_ids) != 14 or len(disabled_ids) != 4:
         errors.append(
-            "deploy/plugins-manifest.json: default_enabled 分布应为 13 true / 2 false，"
+            "deploy/plugins-manifest.json: default_enabled 分布应为 14 true / 4 false，"
             f"当前 {len(enabled_ids)} true / {len(disabled_ids)} false"
         )
 
@@ -734,7 +734,9 @@ def check_r5_plugins_manifest_sync(root: Path) -> list[str]:
                 )
 
     forbidden_plugin_drifts = (
-        "18 款纯离线插件",
+        "15 款纯离线插件",
+        "15 款正交纯离线插件",
+        "13默认+2按需",
         "11 款默认开启插件",
         "11默认插件预烘焙",
         "dsh-doc-outline",
@@ -743,11 +745,13 @@ def check_r5_plugins_manifest_sync(root: Path) -> list[str]:
     )
     drift_scan_targets = (
         "README.md",
+        "GLOSSARY.md",
         "docs/architecture.md",
         "docs/plugins.md",
         "docs/user-manual.md",
         "docs/admin-manual.md",
         "docs/scenario-onboarding.md",
+        "deploy/offline/部署说明.md",
         "deploy/platform/app/help_kb.py",
     )
     for rel_target in drift_scan_targets:

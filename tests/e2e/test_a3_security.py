@@ -175,7 +175,7 @@ def test_landlock_refuses_when_syscall_blocked(tmp_path):
     r = subprocess.run(
         ["docker", "run", "--rm",
          "--security-opt", f"seccomp={prof}",
-         "dsh-web-instance:0.2.2-rc.2"],
+         "dsh-web-instance:0.3.0-rc.4"],
         capture_output=True, text=True, timeout=60,
     )
     assert r.returncode != 0, "Landlock 被屏蔽时实例居然起来了"

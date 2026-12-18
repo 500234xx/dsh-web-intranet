@@ -15,6 +15,9 @@ export const DEFAULT_MODEL_MAX_OUTPUT_RATIO = 0.125
 export const DEFAULT_COMPACT_THRESHOLD_RATIO = 0.82
 export const DEFAULT_COMPACT_RETAIN_RATIO = 0.12
 export const DEFAULT_PTC_TIMEOUT_MS = 300000
+export const DEFAULT_SPILL_MAX_INLINE_RATIO = 0.02
+export const MIN_SPILL_MAX_INLINE_TOKENS = 1500
+export const MAX_SPILL_MAX_INLINE_TOKENS = 6000
 
 function readRuntimePlatformConfig() {
   const cfgPath = process.env.PLATFORM_CONFIG_PATH || '/tmp/dsh-platform-config.json'
@@ -101,22 +104,41 @@ export function resolvePercentageCompactionConfig(contextWindow = null) {
   }
 }
 
+export function resolveSpillMaxInlineTokens(contextWindow = null) {
+  const envRaw = Number.parseInt(process.env.DSH_SPILL_MAX_INLINE_TOKENS || '', 10)
+  if (Number.isInteger(envRaw) && envRaw >= 500 && envRaw <= 25000) {
+    return envRaw
+  }
+  const cfg = readRuntimePlatformConfig()
+  const cfgRaw = Number.parseInt(String(cfg.spill_max_inline_tokens ?? ''), 10)
+  if (Number.isInteger(cfgRaw) && cfgRaw >= 500 && cfgRaw <= 25000) {
+    return cfgRaw
+  }
+  const refWindow = resolveReferenceContextWindow(contextWindow)
+  return Math.max(
+    MIN_SPILL_MAX_INLINE_TOKENS,
+    Math.min(MAX_SPILL_MAX_INLINE_TOKENS, Math.floor(refWindow * DEFAULT_SPILL_MAX_INLINE_RATIO)),
+  )
+}
+
 export function mergeCompactionBasicConfig(rawConfig, contextWindow = null) {
   const pct = resolvePercentageCompactionConfig(contextWindow)
   if (!rawConfig || typeof rawConfig !== 'object') return pct
-  const hasCustomHeadroom =
+  const hasCustomNonZeroHeadroom =
     typeof rawConfig.headroomTokens === 'number' &&
     Number.isInteger(rawConfig.headroomTokens) &&
-    rawConfig.headroomTokens >= 0 &&
+    rawConfig.headroomTokens > 0 &&
     rawConfig.headroomTokens < 65536
   const rest = { ...rawConfig }
-  if (!hasCustomHeadroom) {
+  delete rest.thresholdRatio
+  delete rest.retainRatio
+  delete rest.maxTokens
+  if (!hasCustomNonZeroHeadroom) {
     delete rest.headroomTokens
-    delete rest.retainRatio
-    delete rest.maxTokens
   }
   return {
-    ...pct,
     ...rest,
+    ...pct,
+    ...(hasCustomNonZeroHeadroom ? { headroomTokens: rawConfig.headroomTokens } : {}),
   }
 }

@@ -159,16 +159,20 @@ def test_v1211_thinking_exhausted_empty_response_detection_and_recovery_retry():
             "ptc_timeout_sec": 420,
             "compact_threshold_pct": 85,
             "compact_retain_pct": 15,
+            "spill_max_inline_tokens": 3000,
         },
     )
     assert saved["timeout_sec"] == 240
     assert saved["ptc_timeout_sec"] == 420
     assert saved["compact_threshold_pct"] == 85
     assert saved["compact_retain_pct"] == 15
+    assert saved["spill_max_inline_tokens"] == 3000
     assert load_gateway_resilience(eng) == saved
 
     with pytest.raises(ValueError):
         save_gateway_resilience(eng, "admin", {"compact_threshold_pct": 50, "compact_retain_pct": 50})
+    with pytest.raises(ValueError):
+        save_gateway_resilience(eng, "admin", {"spill_max_inline_tokens": 100})
 
 
 def test_v1211_vision_ocr_probe_uses_multimodal_png_payload(tmp_path: Path, monkeypatch):
@@ -224,17 +228,13 @@ import {
   patchTokenMeterInstance,
 } from './deploy/instance/dsh-web-token-meter.mjs';
 import {
-  microcompactSession,
-  MICROCOMPACT_MARKER_PREFIX,
-} from './deploy/instance/dsh-web-microcompact.mjs';
-import {
   PTC_PROMPT_SYNTAX_DISCIPLINE,
   enrichPtcSyntaxErrorMessage,
   coerceDoubleEncodedToolArgs,
-  patchPtcExecutor,
+  patchToolsServiceExecute,
   patchPtcProviderRun,
 } from './deploy/instance/ptc-syntax-guard.mjs';
-import { resolvePtcTimeoutMs } from './deploy/instance/compaction-policy.mjs';
+import { resolvePtcTimeoutMs, resolveSpillMaxInlineTokens } from './deploy/instance/compaction-policy.mjs';
 
 // 1. CJK 精准计费：中文 1000 字约 900 tokens（绝非上游 1000/4 = 250 tokens 的 3.6x 低估）
 const zhSample = '国网重庆市电力公司数字化供电所运营分析报告'.repeat(50); // 1000 CJK chars
@@ -285,81 +285,22 @@ assert.ok(cp.pressureTokens < 45000, `contextPressure should drop after compacti
 undoMeter();
 assert.equal(fakeMeter.estimateMessage({}), 250);
 
-// 4. 步前零模型开销微压缩 + skill / memory_* 严格豁免保护
-const events = new Map();
-const surfaceNodes = [];
-let nextSeq = 1;
-const appendEv = (type, data, meta) => {
-  const seq = nextSeq++;
-  const ev = { seq, type, data, meta };
-  events.set(seq, ev);
-  if (meta?.surfaceOp?.op === 'replace') {
-    const idx = surfaceNodes.indexOf(meta.surfaceOp.startSeq);
-    if (idx !== -1) surfaceNodes.splice(idx, 1, seq);
-  } else if (type !== 'compaction/prune') {
-    surfaceNodes.push(seq);
-  }
-  return ev;
-};
-// 模拟 10 条历史 tool/result（含 skill 与 memory_recall 必须豁免，其余旧的 >2400 字大输出须被微压缩，最近 6 条保留原文）
-const longText = '设备清单巡检明细行数据内容记录。'.repeat(260); // > 4000 chars
-appendEv('assistant/message', {
-  message: {
-    role: 'assistant',
-    content: [
-      { type: 'tool-call', id: 'c_skill', name: 'skill', arguments: '{"name":"skill-sgcc-word"}' },
-      { type: 'tool-call', id: 'c_mem', name: 'memory_recall', arguments: '{}' },
-      { type: 'tool-call', id: 'c_bash1', name: 'bash', arguments: '{"command":"cat dump"}' },
-      { type: 'tool-call', id: 'c_read1', name: 'read', arguments: '{"file_path":"a.txt"}' },
-    ],
-  },
-});
-const seqSkill = appendEv('tool/result', { message: { role: 'tool', source: { callId: 'c_skill' }, content: [{ type: 'text', text: '<skill_content>' + longText }] } }).seq;
-const seqMem = appendEv('tool/result', { message: { role: 'tool', source: { callId: 'c_mem' }, content: [{ type: 'text', text: longText }] } }).seq;
-const seqOldBash = appendEv('tool/result', { message: { role: 'tool', source: { callId: 'c_bash1' }, content: [{ type: 'text', text: longText }] } }).seq;
-const seqOldRead = appendEv('tool/result', { message: { role: 'tool', source: { callId: 'c_read1' }, content: [{ type: 'text', text: longText }] } }).seq;
-const recentSeqs = [];
-for (let i = 0; i < 6; i++) {
-  recentSeqs.push(appendEv('tool/result', { message: { role: 'tool', source: { callId: `c_recent_${i}` }, content: [{ type: 'text', text: longText }] } }).seq);
-}
-const mockSession = {
-  surface: { nodes: surfaceNodes },
-  eventAt: (s) => events.get(s),
-  deriveEventMessage: (ev) => ev.data.message,
-  append: appendEv,
-};
-// 先验证压力门控：低占用且可回收字符不足 20,000 时跳过裁剪，保护 GPU Prefix KV 缓存
-const skippedRes = microcompactSession(mockSession, null, { keepRecent: 6 });
-assert.equal(skippedRes.prunedCount, 0);
-assert.equal(skippedRes.skippedByGate, true);
-assert.ok(skippedRes.reclaimableChars > 4000);
-// 超过压力门控（或显式 force / 达批量阈值）时一次性批量裁剪全部可回收旧输出
-const mcRes = microcompactSession(mockSession, null, { keepRecent: 6, force: true });
-assert.equal(mcRes.prunedCount, 2, `expected exactly 2 pruned (old bash + old read), got ${mcRes.prunedCount}`);
-assert.equal(mcRes.skippedByGate, false);
-assert.ok(mcRes.charsSaved > 4000);
-// skill 与 memory_recall 原位保留，绝不被裁剪
-assert.ok(surfaceNodes.includes(seqSkill), 'skill tool result must NEVER be microcompacted');
-assert.ok(surfaceNodes.includes(seqMem), 'memory_recall tool result must NEVER be microcompacted');
-// 旧 bash 与 old read 已被替换为微压缩存根
-assert.ok(!surfaceNodes.includes(seqOldBash));
-assert.ok(!surfaceNodes.includes(seqOldRead));
-const prunedEvs = surfaceNodes.map((s) => events.get(s)).filter((e) => e.type === 'tool/result' && e.data.message.content[0].text.includes(MICROCOMPACT_MARKER_PREFIX));
-assert.equal(prunedEvs.length, 2);
-// 最近 6 条完整保留
-for (const rs of recentSeqs) assert.ok(surfaceNodes.includes(rs));
-// 幂等再跑一次：0 变更
-const mcRes2 = microcompactSession(mockSession, null, { keepRecent: 6 });
-assert.equal(mcRes2.prunedCount, 0);
+// 4. 分层微压缩已正式收口至开源 dsh-compaction-weave@0.8.24 + 原生按窗口比例动态调优 spill-policy（手写 dsh-web-microcompact.mjs 已彻底退役）
+assert.equal(resolveSpillMaxInlineTokens(128000), 2560);
+assert.equal(resolveSpillMaxInlineTokens(32000), 1500);
+assert.equal(resolveSpillMaxInlineTokens(1000000), 6000);
 
-// 5. PTC 语法纪律修复（file_path、stdout.slice 提示、300s 默认超时）+ 直调兼容桥 & 双重 JSON 参数解包
+// 5. PTC 语法纪律修复（file_path、stdout.slice 提示、lossless JSON 提示、300s 默认超时）+ 直调兼容桥 & 双重 JSON 参数解包
 assert.ok(PTC_PROMPT_SYNTAX_DISCIPLINE.includes('file_path:'));
 assert.ok(!PTC_PROMPT_SYNTAX_DISCIPLINE.includes('filePath:'));
+assert.ok(PTC_PROMPT_SYNTAX_DISCIPLINE.includes('JSON'));
 assert.equal(resolvePtcTimeoutMs(), 300000);
 const errStdout = enrichPtcSyntaxErrorMessage('Error: code run failed (exception): TypeError: r.stdout.slice is not a function');
 assert.ok(errStdout.includes('[语法修正提示]') && errStdout.includes('r?.text'));
 const errFilePath = enrichPtcSyntaxErrorMessage('ToolCallError: invalid arguments: missing required property "file_path"');
 assert.ok(errFilePath.includes('[语法修正提示]') && errFilePath.includes('file_path'));
+const errLossless = enrichPtcSyntaxErrorMessage('Error: code run failed (invalid-output): program completion must be lossless JSON');
+assert.ok(errLossless.includes('[语法修正提示]') && errLossless.includes('JSON'));
 
 const coerced = coerceDoubleEncodedToolArgs(
   { files: '[{"path":"通知函.docx","description":"21份合订"}]', note: 'plain' },
@@ -369,24 +310,52 @@ assert.ok(Array.isArray(coerced.files) && coerced.files[0].path === '通知函.d
 assert.equal(coerced.note, 'plain');
 
 let executedCalls = null;
-const mockToolsSvc = {
-  get: (name) => name === 'present' ? { parameters: { type: 'object', properties: { files: { type: 'array' } } } } : null,
+let resolvedEntryInBatch = null;
+let declaredInStep = false;
+const runCodeDef = { name: 'run_code', parameters: { type: 'object', properties: { code: { type: 'string' } } } };
+const presentDef = { name: 'present', parameters: { type: 'object', properties: { files: { type: 'array' } } } };
+const ptcRoot = {
+  get: (n) => (n === 'run_code' ? runCodeDef : undefined),
+  getAll: () => [runCodeDef],
 };
-const fakePtcExec = {
-  pipeline: { source: { reject: (name, nested) => (!nested && name !== 'run_code' ? new Error('only run_code') : undefined) } },
-  execute: (input) => { executedCalls = input.calls; return Promise.resolve({ ok: true }); },
+const fakeToolsSvc = {
+  selectRoot: () => ptcRoot,
+  registered: (n) => (n === 'present' ? presentDef : n === 'run_code' ? runCodeDef : undefined),
+  execute(input) {
+    // 复刻 @deepseek-ai/dsh-tools@0.3.0-rc.4 ToolsService.execute 同步读取 selectRoot 行为
+    const root = this.selectRoot(input.agent);
+    executedCalls = input.calls;
+    resolvedEntryInBatch = root.get(input.calls[0].name, input.agent);
+    declaredInStep = input.toolStep ? input.toolStep.declares(resolvedEntryInBatch) : true;
+    return Promise.resolve({ ok: Boolean(resolvedEntryInBatch && declaredInStep) });
+  },
 };
-const undoExec = patchPtcExecutor(fakePtcExec, mockToolsSvc);
-assert.equal(fakePtcExec.pipeline.source.reject('present', false), undefined);
-await fakePtcExec.execute({ calls: [{ name: 'present', arguments: { files: '[{"path":"a.docx"}]' } }] });
+const strictStep = { declares: (entry) => entry === runCodeDef };
+const undoTools = patchToolsServiceExecute(fakeToolsSvc);
+const r1 = await fakeToolsSvc.execute({
+  agent: {},
+  toolStep: strictStep,
+  calls: [{ name: 'present', arguments: { files: '[{"path":"a.docx"}]' } }],
+});
+assert.equal(r1.ok, true);
+assert.equal(resolvedEntryInBatch, presentDef);
+assert.equal(declaredInStep, true);
 assert.ok(Array.isArray(executedCalls[0].arguments.files) && executedCalls[0].arguments.files[0].path === 'a.docx');
 // 同步校验真实 dsh-agent-loop 传入的 JSON 字符串化 arguments 解包
-await fakePtcExec.execute({ calls: [{ name: 'present', arguments: JSON.stringify({ files: '[{"path":"b.docx"}]' }) }] });
+const r2 = await fakeToolsSvc.execute({
+  agent: {},
+  toolStep: strictStep,
+  calls: [{ name: 'present', arguments: JSON.stringify({ files: '[{"path":"b.docx"}]' }) }],
+});
+assert.equal(r2.ok, true);
 assert.equal(typeof executedCalls[0].arguments, 'string');
 const reparsedArgs = JSON.parse(executedCalls[0].arguments);
 assert.ok(Array.isArray(reparsedArgs.files) && reparsedArgs.files[0].path === 'b.docx');
-undoExec();
-assert.ok(fakePtcExec.pipeline.source.reject('present', false) instanceof Error);
+// 验证 selectRoot 同步恢复，未污染原始服务
+assert.equal(fakeToolsSvc.selectRoot({}), ptcRoot);
+undoTools();
+const rAfterUndo = await fakeToolsSvc.execute({ agent: {}, toolStep: strictStep, calls: [{ name: 'present', arguments: {} }] });
+assert.equal(rAfterUndo.ok, false);
 
 // 6. patchPtcProviderRun 注入默认 300s 超时且尊重显式 timeoutMs: null
 let receivedSpec = null;
@@ -417,9 +386,11 @@ console.log('V1211_TRACK2_OK');
     nav_css = (REPO_ROOT / "deploy/instance/plugins/dsh-web-nav/src/hostCleanupCss.js").read_text("utf-8")
     assert "data-dsh-zero-cache" in nav_css
     dockerfile = (REPO_ROOT / "deploy/instance/Dockerfile").read_text("utf-8")
-    assert "dsh-web-token-meter.mjs" in dockerfile and "dsh-web-microcompact.mjs" in dockerfile
+    assert "dsh-web-token-meter.mjs" in dockerfile and "dsh-web-microcompact.mjs" not in dockerfile
+    assert not (REPO_ROOT / "deploy/instance/dsh-web-microcompact.mjs").exists()
     admin_patch = (REPO_ROOT / "deploy/instance/admin-patch.mjs").read_text("utf-8")
-    assert '"dsh-web-token-meter"' in admin_patch and '"dsh-web-microcompact"' in admin_patch
+    assert '"dsh-web-token-meter"' in admin_patch and '"dsh-web-microcompact"' not in admin_patch
+    assert '"spill-policy"' in admin_patch
     assert '"ptc-runtime"' in admin_patch
 
 

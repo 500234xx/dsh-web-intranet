@@ -86,7 +86,7 @@ OUT_DIR="${OUT_DIR:-${SCRIPT_DIR}/offline-dist}"
 ENV_EXAMPLE_FILE="${ENV_EXAMPLE_FILE:-${SCRIPT_DIR}/.env.example}"
 if [ -z "${INSTANCE_IMAGE:-}" ]; then
   INSTANCE_IMAGE="$(grep -E '^DSH_INSTANCE_IMAGE=' "${ENV_EXAMPLE_FILE}" 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' || true)"
-  INSTANCE_IMAGE="${INSTANCE_IMAGE:-dsh-web-instance:0.2.2-rc.2}"
+  INSTANCE_IMAGE="${INSTANCE_IMAGE:-dsh-web-instance:0.3.0-rc.4}"
 fi
 
 IDP="${IDP:-isc}"

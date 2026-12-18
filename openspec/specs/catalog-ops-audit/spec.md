@@ -2,7 +2,7 @@
 
 ## Purpose
 
-定义工具箱单层五分类（用造合一、与 `/ops` 100% 同构、右上角收纳「开发者中心」及折叠平台默认基础组件）、15 款纯离线标准插件（13 默认开启 + 2 按需开启）与六维防撞车门禁、唯一国网公文排版与合稿引擎、`user_enables` 个人偏好尊重与邮箱动态显隐、`/ops` 7 大扁平治理台与三 Sheet 成效报表、企业级后台表单交互红线，以及管理员跨实例原生轨迹只读巡检契约。
+定义工具箱单层五分类（用造合一、与 `/ops` 100% 同构、右上角收纳「开发者中心」及折叠平台默认基础组件）、18 款纯离线标准插件（14 默认开启 + 4 按需开启）与六维防撞车门禁、唯一国网公文排版与合稿引擎、`user_enables` 个人偏好尊重与邮箱动态显隐、`/ops` 7 大扁平治理台与三 Sheet 成效报表、企业级后台表单交互红线，以及管理员跨实例原生轨迹只读巡检契约。
 
 ## Requirements
 
@@ -44,8 +44,8 @@ The `工具箱` page SHALL fold platform-default foundation skills and workbench
 - **WHEN** an employee opens `工具箱 → 工作台插件` and searches for a platform-default foundation component such as `Univer` or `PPT`
 - **THEN** the bottom `平台默认基础组件` fold auto-expands to reveal the matching card while keeping core-protected switches locked ON
 
-### Requirement: Fifteen Orthogonal Offline Plugins, Unified Official-Doc Engine, and Six-Dimension Collision Gate
-The platform SHALL manage 15 pure-offline plugins (13 default-enabled including sanitized `dsh-language-guard` locking reasoning/narration/tool descriptions to Simplified Chinese without sidebar clutter, plus 2 on-demand mindmap) via `deploy/plugins-manifest.json`, SHALL converge official Word generation, cleaning, and merging into `skill-sgcc-word`, and SHALL block duplicate office engines.
+### Requirement: Eighteen Orthogonal Offline Plugins, Unified Official-Doc Engine, and Six-Dimension Collision Gate
+The platform SHALL manage 18 pure-offline plugins on Node 24 + `@deepseek-ai/dsh@0.3.0-rc.4` (14 default-enabled including `dsh-compaction-weave@0.8.24`, `@deepseek-ai/dsh-session-auto-resume`, `dsh-prime-memory@0.36.0`, on-demand-skill `dsh-genui@0.3.6`, `dsh-ppt@1.3.2`, `dsh-message-rewind@1.7.8`, and `dsh-language-guard`, plus 4 on-demand including `dsh-kill-ai-slop` and `@deepseek-ai/dsh-timeline`) via `deploy/plugins-manifest.json`, blocking duplicate office engines.
 
 #### Scenario: Extension bundle contains a conflicting spreadsheet engine or overlapping route
 - **WHEN** an administrator runs offline preflight on a `.tgz` package bundling `@fortune-sheet/*` or claiming an occupied plugin HTTP prefix
@@ -53,7 +53,7 @@ The platform SHALL manage 15 pure-offline plugins (13 default-enabled including 
 
 #### Scenario: New user launches a fresh workspace from Golden Profile
 - **WHEN** an authorized user boots their isolated instance for the first time
-- **THEN** all 13 default-enabled orthogonal general and workbench-foundation plugins (including `dsh-univer-office`, `dsh-ppt`, `dsh-sgcc-sso-auth`, `dsh-kill-ai-slop`, `dsh-prime-memory`, `dsh-message-rewind`, and `dsh-language-guard`) are active immediately offline while the 2 on-demand mindmap plugins remain opt-in and retired plugins (`gongwen-skill`, `@deepwhale-cn/dsh-doc-merge`, `dsh-prompt-bar`, `meow-memory`) are pruned automatically
+- **THEN** all 14 default-enabled orthogonal general and workbench-foundation plugins (including `dsh-univer-office`, `dsh-compaction-weave`, `@deepseek-ai/dsh-session-auto-resume`, `dsh-ppt`, `dsh-sgcc-sso-auth`, `dsh-prime-memory`, `dsh-genui`, `dsh-message-rewind`, and `dsh-language-guard`) are active immediately offline while the 4 on-demand plugins (`@deepseek-ai/dsh-timeline`, `dsh-kill-ai-slop`, `@jeffreylong/dsh-mindmap`, `dsh-xmind-excel`) remain opt-in and retired items (`dsh-web-microcompact`, `meow-memory`, `gongwen-skill`) are pruned automatically
 
 ### Requirement: Mode A Managed App Online Config and Hot Rebuild
 The platform SHALL allow administrators to edit default logical model tier, container resource quotas, and masked environment variables for Mode A managed `.tgz` apps (`dsh-app-*`) in `/ops → 能力目录`, applying changes via `guardian` `< 1s` hot container rebuild without repackaging or losing app databases and persistent volumes.

@@ -163,26 +163,32 @@ def test_market_detail_metadata_rides_through():
 
 
 def test_retired_builtin_ids_filtered_and_manifest_10_plugins_loaded():
-    """已列入 plugins-manifest.json retired_builtin_ids 的清退插件与历史旧包一律剔除，15 款纯离线在役插件（13 通用默认开启 + 2 思维导图按需开启）保留。"""
+    """已列入 plugins-manifest.json retired_builtin_ids 的清退插件与历史旧包一律剔除，18 款纯离线在役插件（14 通用默认开启 + 4 按需开启）保留。"""
     manifest_plugins = load_workbench_plugins_from_manifest()
-    assert len(manifest_plugins) == 15
-    assert sum(1 for p in manifest_plugins if p["default_enabled"]) == 13
-    assert sum(1 for p in manifest_plugins if not p["default_enabled"]) == 2
+    assert len(manifest_plugins) == 18
+    assert sum(1 for p in manifest_plugins if p["default_enabled"]) == 14
+    assert sum(1 for p in manifest_plugins if not p["default_enabled"]) == 4
+    assert any(p["item"] == "dsh-compaction-weave" and p["version"] == "0.8.24" and p["default_enabled"] is True for p in manifest_plugins)
+    assert any(p["item"] == "@deepseek-ai/dsh-session-auto-resume" and p["version"] == "0.3.0-rc.4" and p["default_enabled"] is True for p in manifest_plugins)
+    assert any(p["item"] == "@deepseek-ai/dsh-timeline" and p["version"] == "0.3.0-rc.4" and p["default_enabled"] is False for p in manifest_plugins)
     assert any(p["item"] == "dsh-univer-office" and p["version"] == "0.6.2" and p["default_enabled"] is True for p in manifest_plugins)
     assert any(p["item"] == "dsh-sgcc-sso-auth" and p["version"] == "2.2.0" and p["default_enabled"] is True for p in manifest_plugins)
-    assert any(p["item"] == "dsh-kill-ai-slop" and p["version"] == "0.8.2" and p["default_enabled"] is True for p in manifest_plugins)
-    assert any(p["item"] == "dsh-message-rewind" and p["version"] == "1.4.1" and p["default_enabled"] is True for p in manifest_plugins)
+    assert any(p["item"] == "dsh-kill-ai-slop" and p["version"] == "0.8.2" and p["default_enabled"] is False for p in manifest_plugins)
+    assert any(p["item"] == "dsh-message-rewind" and p["version"] == "1.7.8" and p["default_enabled"] is True for p in manifest_plugins)
     assert any(p["item"] == "dsh-language-guard" and p["version"] == "0.4.1" and p["default_enabled"] is True for p in manifest_plugins)
-    assert not any(p["item"] in {"dsh-prompt-bar", "gongwen-skill", "@deepwhale-cn/dsh-doc-merge"} for p in manifest_plugins)
+    assert any(p["item"] == "dsh-prime-memory" and p["version"] == "0.36.0" and p["default_enabled"] is True for p in manifest_plugins)
+    assert not any(p["item"] in {"dsh-prompt-bar", "gongwen-skill", "@deepwhale-cn/dsh-doc-merge", "dsh-web-microcompact"} for p in manifest_plugins)
     assert any(p["item"] == "@jeffreylong/dsh-mindmap" and p["version"] == "0.2.1" and p["default_enabled"] is False for p in manifest_plugins)
     assert any(p["item"] == "dsh-xmind-excel" and p["version"] == "1.0.6" and p["default_enabled"] is False for p in manifest_plugins)
-    assert any(p["item"] == "dsh-ppt" and p["version"] == "1.2.2" and p["default_enabled"] is True for p in manifest_plugins)
+    assert any(p["item"] == "dsh-ppt" and p["version"] == "1.3.2" and p["default_enabled"] is True for p in manifest_plugins)
     assert any(p["item"] == "dsh-md-plus" and p["version"] == "0.6.2" and p["default_enabled"] is True for p in manifest_plugins)
-    assert any(p["item"] == "dsh-genui" and p["version"] == "0.3.4" and p["default_enabled"] is True for p in manifest_plugins)
+    assert any(p["item"] == "dsh-genui" and p["version"] == "0.3.6" and p["default_enabled"] is True for p in manifest_plugins)
 
     retired = retired_builtin_ids()
     assert "dsh-univer-office" not in retired
     assert "dsh-language-guard" not in retired
+    assert "dsh-compaction-weave" not in retired
+    assert "dsh-web-microcompact" in retired
     for expected_retired in (
         "dsh-prompt-bar",
         "gongwen-skill",

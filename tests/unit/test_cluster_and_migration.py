@@ -297,7 +297,7 @@ def test_five_stacks_structure_paths_and_include_wrapper():
     inst_build = worker_svcs["instance-image"]["build"]
     assert inst_build["context"] == "../../instance"
     assert inst_build["additional_contexts"] == {"deploy_root": "../.."}
-    assert "dsh-web-instance:0.2.2-rc.2" in worker_svcs["instance-image"]["image"]
+    assert "dsh-web-instance:0.3.0-rc.4" in worker_svcs["instance-image"]["image"]
     assert "MARKET_BOT_PASSWORD" in worker_svcs["market-sync"]["environment"]
 
     # Verdaccio 离线零公网穿透与 market-bot 唯一账号锁死发布策略核验

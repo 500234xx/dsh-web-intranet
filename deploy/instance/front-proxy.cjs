@@ -422,6 +422,7 @@ function checkInspectGuardrail(methodRaw, rawPath, subPath) {
       "/api/dsh-genui",
       "/message-rewind",
       "/dsh-memory",
+      "/plugins/dsh-compaction-weave",
     ];
     if (
       protectedPrefixes.some((p) => subPath === p || subPath.startsWith(`${p}/`)) ||

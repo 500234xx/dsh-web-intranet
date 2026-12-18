@@ -169,7 +169,7 @@ def test_offline_scripts_shell_syntax_and_single_source_guards():
 
     assert "dsh-web-instance:local" not in build_src
     assert "dsh-web-instance:latest" not in export_src
-    assert "DSH_INSTANCE_IMAGE=dsh-web-instance:0.2.2-rc.2" in env_example_src
+    assert "DSH_INSTANCE_IMAGE=dsh-web-instance:0.3.0-rc.4" in env_example_src
 
     for script_name, src in (("build-offline.sh", build_src), ("offline-export.sh", export_src)):
         for ln in src.splitlines():
@@ -230,7 +230,7 @@ exit 0
     sample_tgz = _build_fullstack_tgz(version="2.2.0")
     (bundles_in / "dsh-web-demo-portal-2.2.0.tgz").write_bytes(sample_tgz)
 
-    # 1) 默认从真实 deploy/.env.example 提取 dsh-web-instance:0.2.2-rc.2 并附带 bundles/*.tgz
+    # 1) 默认从真实 deploy/.env.example 提取 dsh-web-instance:0.3.0-rc.4 并附带 bundles/*.tgz
     out_default = tmp_path / "out-default"
     r1 = subprocess.run(
         [bash_bin, _bash_path(DEPLOY_DIR / "build-offline.sh")],
@@ -254,7 +254,7 @@ exit 0
         packed_bdl = tf.extractfile(
             "dsh-web-offline-3.0.0-test-amd64/bundles/dsh-web-demo-portal-2.2.0.tgz"
         ).read()
-    assert "dsh-web-instance:0.2.2-rc.2" in imgs_txt.splitlines()
+    assert "dsh-web-instance:0.3.0-rc.4" in imgs_txt.splitlines()
     assert "dsh-web-instance:local" not in imgs_txt
     assert packed_bdl == sample_tgz
     expected_bdl_sha = hashlib.sha256(sample_tgz).hexdigest()
@@ -287,7 +287,7 @@ exit 0
         imgs2 = tf.extractfile("dsh-web-offline-3.0.1-test-amd64/images.txt").read().decode("utf-8")
     assert "dsh-web-instance:0.9.5-rc.1" in imgs2.splitlines()
 
-    # 3) .env.example 不含 DSH_INSTANCE_IMAGE= 时在 set -euo pipefail 下不崩溃，回退 dsh-web-instance:0.2.2-rc.2
+    # 3) .env.example 不含 DSH_INSTANCE_IMAGE= 时在 set -euo pipefail 下不崩溃，回退 dsh-web-instance:0.3.0-rc.4
     empty_env_ex = tmp_path / "empty.env.example"
     empty_env_ex.write_text("DSH_PUBLIC_PORT=31081\n", encoding="utf-8")
     out_fallback = tmp_path / "out-fallback"
@@ -307,7 +307,7 @@ exit 0
     assert r3.returncode == 0, r3.stderr
     with tarfile.open(out_fallback / "dsh-web-offline-3.0.2-test-amd64.tar", "r") as tf:
         imgs3 = tf.extractfile("dsh-web-offline-3.0.2-test-amd64/images.txt").read().decode("utf-8")
-    assert "dsh-web-instance:0.2.2-rc.2" in imgs3.splitlines()
+    assert "dsh-web-instance:0.3.0-rc.4" in imgs3.splitlines()
 
     # 4) 显式环境变量 INSTANCE_IMAGE 覆盖，并同步写入包内 deploy/.env.example
     out_override = tmp_path / "out-override"
@@ -334,7 +334,7 @@ exit 0
     assert "DSH_ISC_MODE=cas_direct" in stage_env4.splitlines()
     assert "DSH_DEFAULT_ACCESS_MODE=all" in stage_env4.splitlines()
 
-    # 5) 验证 offline-export.sh 在无 .env 时同样从 .env.example 提取 dsh-web-instance:0.2.2-rc.2
+    # 5) 验证 offline-export.sh 在无 .env 时同样从 .env.example 提取 dsh-web-instance:0.3.0-rc.4
     export_ws = tmp_path / "export-ws"
     export_ws.mkdir()
     shutil.copy2(DEPLOY_DIR / "offline-export.sh", export_ws / "offline-export.sh")
@@ -349,7 +349,7 @@ exit 0
     )
     assert r_exp.returncode == 0, f"offline-export.sh failed:\n{r_exp.stdout}\n{r_exp.stderr}"
     exp_imgs = (export_out / "images.txt").read_text(encoding="utf-8").splitlines()
-    assert "dsh-web-instance:0.2.2-rc.2" in exp_imgs
+    assert "dsh-web-instance:0.3.0-rc.4" in exp_imgs
     assert "dsh-web-instance:latest" not in exp_imgs
 
 
@@ -399,7 +399,7 @@ exit 0
     (stage / "deploy" / "verdaccio" / "config.yaml").write_text("storage: /verdaccio\n", encoding="utf-8")
     (stage / "deploy" / "plugins-manifest.json").write_text("{}", encoding="utf-8")
     (stage / "deploy" / "migration-tool.py").write_text("", encoding="utf-8")
-    (stage / "images.txt").write_text("dsh-web-instance:0.2.2-rc.2\n", encoding="utf-8")
+    (stage / "images.txt").write_text("dsh-web-instance:0.3.0-rc.4\n", encoding="utf-8")
 
     b1 = b"bundle-demo-bytes"
     b2 = b"bundle-tools-bytes"
@@ -544,7 +544,7 @@ exit 0
     assert len(ctrl_imgs) == 10
     assert "dsh-web-univer-collab:local" in ctrl_imgs
     assert "dsh-web-doc-service:local" not in ctrl_imgs
-    assert "dsh-web-instance:0.2.2-rc.2" in ctrl_imgs
+    assert "dsh-web-instance:0.3.0-rc.4" in ctrl_imgs
     assert (ctrl_dir / "bundles" / "dsh-web-demo-portal-1.2.0.tgz").read_bytes() == sample_tgz
     core_comp = yaml.safe_load((ctrl_dir / "deploy" / "stacks" / "04-core" / "compose.yml").read_text(encoding="utf-8"))
     assert core_comp["services"]["doc-service"]["profiles"] == ["local-doc"]
@@ -560,13 +560,13 @@ exit 0
     assert (doc_dir / "docker-compose.yml").is_file() and (doc_dir / ".env.example").is_file()
     assert not (doc_dir / "deploy").exists()
 
-    # 核验 worker 包：仅 1 个镜像 (dsh-web-instance:0.2.2-rc.2)，零主控冗余
+    # 核验 worker 包：仅 1 个镜像 (dsh-web-instance:0.3.0-rc.4)，零主控冗余
     worker_extract = tmp_path / "run-worker"
     with tarfile.open(worker_tar, "r") as tf:
         tf.extractall(worker_extract, **extract_kw)
     worker_dir = worker_extract / "dsh-web-offline-worker-1.0.0-split-amd64"
     assert (worker_dir / "ROLE.txt").read_text(encoding="utf-8").strip() == "worker"
-    assert (worker_dir / "images.txt").read_text(encoding="utf-8").splitlines() == ["dsh-web-instance:0.2.2-rc.2"]
+    assert (worker_dir / "images.txt").read_text(encoding="utf-8").splitlines() == ["dsh-web-instance:0.3.0-rc.4"]
     assert not (worker_dir / "deploy").exists() and not (worker_dir / "bundles").exists()
 
     # 2) ROLE=core 控制面轻量热更包：仅检验并打包 3 个控制面镜像

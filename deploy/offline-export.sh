@@ -22,7 +22,7 @@ if [ -z "${INSTANCE_IMAGE:-}" ]; then
     if [ -z "${INSTANCE_IMAGE}" ] && [ "${ENV_SOURCE_FILE}" != ".env.example" ] && [ -f ".env.example" ]; then
         INSTANCE_IMAGE="$(grep -E '^DSH_INSTANCE_IMAGE=' ".env.example" 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' || true)"
     fi
-    INSTANCE_IMAGE="${INSTANCE_IMAGE:-dsh-web-instance:0.2.2-rc.2}"
+    INSTANCE_IMAGE="${INSTANCE_IMAGE:-dsh-web-instance:0.3.0-rc.4}"
 fi
 
 # compose 声明的镜像 + 实例镜像（instance-image 服务一般已覆盖，

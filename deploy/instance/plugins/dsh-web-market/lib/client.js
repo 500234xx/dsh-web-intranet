@@ -4375,13 +4375,13 @@ if (typeof window !== "undefined" && typeof window.addEventListener === "functio
 var plugins_manifest_default = {
   schema_version: "1.1.0",
   description: "渝电小信（dsh-web-intranet）工作台纯离线通用插件与内网黄金前端包唯一事实清单。镜像构建脚本（market-bundles.py / community-bundles.py）、平台能力目录（catalog.py）与防撞车巡检门禁（tools/repo-check.py）共用本清单，后期升级或增删插件仅需维护此文件并通过 P-CHECK-1 ~ P-CHECK-6 六维校验。",
-  dsh_version: "0.2.2-rc.2",
+  dsh_version: "0.3.0-rc.4",
   plugins: [
     {
       id: "@deepseek-ai/dsh-experimental-session-titles-bundle",
       npm_name: "@deepseek-ai/dsh-experimental-session-titles-bundle",
       bundle_seed: "dsh-experimental-session-titles-bundle",
-      version: "0.2.2-rc.2",
+      version: "0.3.0-rc.4",
       source: "official",
       default_enabled: true,
       foundation: true,
@@ -4403,7 +4403,7 @@ var plugins_manifest_default = {
       id: "@deepseek-ai/dsh-experimental-session-search",
       npm_name: "@deepseek-ai/dsh-experimental-session-search",
       bundle_seed: "dsh-experimental-session-search",
-      version: "0.2.2-rc.2",
+      version: "0.3.0-rc.4",
       source: "official",
       default_enabled: true,
       foundation: true,
@@ -4420,6 +4420,94 @@ var plugins_manifest_default = {
         commands: []
       },
       conflicts_resolved: []
+    },
+    {
+      id: "@deepseek-ai/dsh-session-auto-resume",
+      npm_name: "@deepseek-ai/dsh-session-auto-resume",
+      bundle_seed: "dsh-session-auto-resume",
+      version: "0.3.0-rc.4",
+      source: "official",
+      default_enabled: true,
+      foundation: true,
+      capability_domain: "session-interruption-auto-resume",
+      title: "断电与重启中断会话自动恢复",
+      description: "当个人容器重启、升级或异常中断打断进行中的长任务时，重连后自动弹出恢复确认并从断点续跑，避免长程任务前功尽弃。",
+      surfaces: {
+        ui_slots: [
+          "multi:shell.overlay#session-auto-resume"
+        ],
+        http_routes: [],
+        subpath_mode: "none",
+        agent_tools: [],
+        commands: []
+      },
+      conflicts_resolved: []
+    },
+    {
+      id: "@deepseek-ai/dsh-timeline",
+      npm_name: "@deepseek-ai/dsh-timeline",
+      bundle_seed: "dsh-timeline",
+      version: "0.3.0-rc.4",
+      source: "official",
+      default_enabled: false,
+      capability_domain: "session-task-timeline",
+      title: "多步骤任务时间线视图",
+      description: "按需开启后在右侧栏与输入框提供可视化任务树与阶段推进时间线（支持 /timeline 唤起），便于复盘复杂多代理协作与长链路执行进度。",
+      surfaces: {
+        ui_slots: [
+          "multi:sidebar.right.pane.tab#timeline",
+          "multi:conversation.input.dock#timeline",
+          "multi:tool.call.toolview#timeline_tasks",
+          "multi:plugins.bundle.config#timeline"
+        ],
+        http_routes: [],
+        subpath_mode: "none",
+        agent_tools: [
+          "timeline_tasks"
+        ],
+        commands: [
+          "/timeline"
+        ]
+      },
+      conflicts_resolved: []
+    },
+    {
+      id: "dsh-compaction-weave",
+      npm_name: "dsh-compaction-weave",
+      version: "0.8.24",
+      source: "community",
+      license: "MIT",
+      default_enabled: true,
+      foundation: true,
+      capability_domain: "layered-context-compaction",
+      title: "分层长上下文压缩与原文归档回查",
+      description: "纯离线多层上下文工程引擎（零外部依赖）：结合 Stage-1 零模型开销微压缩/观察遮蔽/重复读去重/Snip 兜底与 Stage-2 中文增量结构化摘要、约束与数值防漏审计、zstd 完整原文归档及 history_search / history_read 原文按需回查，长程办公对话久聊不失忆。",
+      surfaces: {
+        ui_slots: [
+          "multi:conversation.input.dock#compaction-weave-progress"
+        ],
+        http_routes: [
+          "/plugins/dsh-compaction-weave/rpc"
+        ],
+        subpath_mode: "jhub_patched",
+        agent_tools: [
+          "history_list",
+          "history_search",
+          "history_read",
+          "context_compact"
+        ],
+        commands: [
+          "/weave-status"
+        ]
+      },
+      conflicts_resolved: [
+        "dsh-web-microcompact"
+      ],
+      sanitize: {
+        strip_engines: true,
+        neutralize_public_net: true,
+        compaction_weave_intranet_defaults: true
+      }
     },
     {
       id: "dsh-univer-office",
@@ -4452,8 +4540,7 @@ var plugins_manifest_default = {
           "univer_cli",
           "skill:univer",
           "skill:office-xlsx",
-          "skill:office-docx",
-          "skill:office-pptx"
+          "skill:office-docx"
         ],
         commands: []
       },
@@ -4461,6 +4548,7 @@ var plugins_manifest_default = {
         "office-kit",
         "skill-office",
         "tool-office",
+        "tool-document",
         "dsh-office-kit",
         "dsh-office-tools",
         "dsh-excel-chat"
@@ -4506,14 +4594,14 @@ var plugins_manifest_default = {
     {
       id: "dsh-genui",
       npm_name: "dsh-genui",
-      version: "0.3.4",
+      version: "0.3.6",
       source: "community",
       license: "MIT",
       default_enabled: true,
       foundation: true,
       capability_domain: "inline-interactive-data-cards",
       title: "对话内联交互图表看板",
-      description: "在对话回复中直接渲染可交互的数据统计图表、指标看板、结构化对比卡与测算视图，默认开启标准档（完整覆盖全部 12 类统计图表与交互看板）并可在「设置 → 偏好设置」中按需切换档位。",
+      description: "在对话回复中直接渲染可交互的数据统计图表、指标看板与结构化对比卡（卡片渲染器常驻就绪，作者规范改为按需技能 skill:dsh-genui 零首轮 Token 占用，亦可在设置中按需切回常驻档）。",
       surfaces: {
         ui_slots: [
           "conversation.chat.node#assistant-step",
@@ -4525,7 +4613,9 @@ var plugins_manifest_default = {
           "/dsh-genui/runtime.js.map"
         ],
         subpath_mode: "jhub_patched",
-        agent_tools: [],
+        agent_tools: [
+          "skill:dsh-genui"
+        ],
         commands: []
       },
       conflicts_resolved: [],
@@ -4537,7 +4627,7 @@ var plugins_manifest_default = {
     {
       id: "dsh-message-rewind",
       npm_name: "dsh-message-rewind",
-      version: "1.4.1",
+      version: "1.7.8",
       source: "community",
       license: "MIT",
       default_enabled: true,
@@ -4594,7 +4684,7 @@ var plugins_manifest_default = {
     {
       id: "dsh-prime-memory",
       npm_name: "dsh-prime-memory",
-      version: "0.35.0-rc.1",
+      version: "0.36.0",
       source: "community",
       license: "MIT",
       default_enabled: true,
@@ -4721,7 +4811,7 @@ var plugins_manifest_default = {
     {
       id: "dsh-ppt",
       npm_name: "dsh-ppt",
-      version: "1.2.2",
+      version: "1.3.2",
       source: "community",
       license: "MIT",
       default_enabled: true,
@@ -4802,7 +4892,7 @@ var plugins_manifest_default = {
       version: "0.8.2",
       source: "community",
       license: "MIT",
-      default_enabled: true,
+      default_enabled: false,
       capability_domain: "document-quality-anti-slop-audit",
       title: "成品材料质检与引文核查（去 AI 味）",
       description: "面向已成稿的 Word / PPT / Excel / PDF / Markdown 材料执行表达、执行、决策三维体检打分、空转套话排查与引文逐条回溯原文核查，与「国网公文写作与排版合稿」技能分工互补。",
@@ -4864,6 +4954,7 @@ var plugins_manifest_default = {
     }
   ],
   retired_builtin_ids: [
+    "dsh-web-microcompact",
     "meow-memory",
     "sgcc-intranet-mail",
     "skill-excel-reconcile",

@@ -60,6 +60,7 @@ _SUBPATH_PATCHED_PLUGINS = frozenset(
         "dsh-univer-office",
         "dsh-md-plus",
         "dsh-genui",
+        "dsh-compaction-weave",
         "@jeffreylong/dsh-mindmap",
     }
 )
@@ -72,8 +73,9 @@ _SANITIZE_REV_RULE_KEYS = (
     "neutralize_public_net",
     "ppt_intranet_defaults",
     "language_guard_intranet_defaults",
+    "compaction_weave_intranet_defaults",
 )
-_INTRANET_SANITIZE_REV = 24
+_INTRANET_SANITIZE_REV = 25
 
 # Univer Viewer（同源 iframe）按需复用实例宿主 /dsh-compat/polyfill.js 离线兼容包（纯 ES5，现代浏览器零开销直通）
 _UNIVER_VIEWER_COMPAT_TAG = (
@@ -185,7 +187,7 @@ def sanitize_package_meta(
     sanitize_rules: dict | None = None,
     available_pkg_names: set[str] | None = None,
 ) -> dict:
-    """对社区插件及传递依赖的 package.json 执行 DSH 0.2.2-rc.2 离线兼容性清洗。"""
+    """对社区插件及传递依赖的 package.json 执行 DSH 0.3.0-rc.4 离线兼容性清洗。"""
     out = json.loads(json.dumps(meta))
     pkg_name = str(out.get("name") or "").strip()
     if is_seed_plugin is None:
@@ -1246,6 +1248,43 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
             "        unitContentCommitTimeoutMs: 15000\n",
             encoding="utf-8",
         )
+
+    # 1b. 精简与 dsh-ppt 重叠及低频冷门技能目录（保留 univer / univer-doc / univer-sheet / office-docx / office-xlsx 5 项核心 Word/Excel 编辑技能），显著压减首轮 <available_skills> Token 开销
+    skills_root = pkg_dir / "skills"
+    if skills_root.is_dir():
+        for redundant_skill in (
+            "office",
+            "office-pptx",
+            "univer-slide",
+            "univer-base",
+            "univer-board",
+            "univer-cross-unit-formula",
+            "univer-embed",
+        ):
+            target_skill_dir = skills_root / redundant_skill
+            if target_skill_dir.is_dir():
+                shutil.rmtree(target_skill_dir, ignore_errors=True)
+        # 同步清理总览技能 skills/univer/SKILL.md 中指向已裁剪 5 个技能及 .pptx 导出的断链引用，避免模型误调 SKILL_NOT_FOUND
+        univer_skill_md = skills_root / "univer" / "SKILL.md"
+        if univer_skill_md.is_file():
+            md_txt = univer_skill_md.read_text("utf-8")
+            md_txt = md_txt.replace(
+                "presentations or .pptx slides, .docx documents, Base databases, Board canvases, cross-Unit content, or exact Univer Facade API authoring",
+                ".docx documents, or exact Univer Facade API authoring",
+            )
+            md_txt = md_txt.replace(
+                "- Office source (`.xlsx`, `.csv`, `.tsv`, `.docx`, `.pptx`): create the target `.univer` and draft worktree, then call `univer_import`.",
+                "- Office source (`.xlsx`, `.csv`, `.tsv`, `.docx`): create the target `.univer` and draft worktree, then call `univer_import`. (For `.pptx` slides, use `dsh-ppt` instead.)",
+            )
+            md_txt = md_txt.replace(
+                "- Before authoring content, load the matching Unit skill: `univer-sheet`, `univer-doc`, `univer-slide`, `univer-base`, or `univer-board`.",
+                "- Before authoring content, load the matching Unit skill: `univer-sheet` or `univer-doc`.",
+            )
+            md_txt = md_txt.replace(
+                "- For an Embed or a Chart backed by another Unit's data, also load `univer-embed`. For formulas that read another Unit, also load `univer-cross-unit-formula`.\n",
+                "",
+            )
+            univer_skill_md.write_text(md_txt, encoding="utf-8")
 
     # 2. lib/index.js: 默认 telemetry 强制 false + 超时基线扩容 + 注入 Word/Excel 在线直编自动回写与 PPT/旧版逐页版式预览桥接
     def _patch_univer_host(src: str) -> str:
@@ -3462,27 +3501,76 @@ def _strip_genui_external_assets(src: str) -> str:
 
 
 def _patch_dsh_genui(pkg_dir: Path) -> None:
-    """将 dsh-genui 收口为内网默认标准模式（standard，保留全部 12 类统计图表与交互看板并剔除后台低代码控件冗余）、隐藏输入框费解 `✨` 按钮、清理公网物料示例图并适配 JupyterHub 子路径。"""
+    """将 dsh-genui 收口为内网零首轮开销按需技能模式（promptMode: off + 按需注册 skill:dsh-genui 含完整 12 类图表规范，卡片渲染器常驻就绪）、隐藏输入框费解 `✨` 按钮、清理公网物料示例图并适配 JupyterHub 子路径。"""
     cordis_path = pkg_dir / "cordis.patch.yml"
     if cordis_path.is_file():
         cordis_path.write_text(
-            "# GenUI prompt + card rendering for intranet DSH Web (default standard, hidden composer toggle).\n"
+            "# GenUI card renderer (always on) + on-demand authoring skill for intranet DSH Web (zero Turn-1 systemPrompt bloat).\n"
             "- insert:\n"
             "    - id: genui\n"
             "      name: dsh-genui\n"
             "      config:\n"
             "        sectionOrder: 80\n"
             "        sectionName: genui:cards\n"
-            "        promptMode: standard\n"
+            "        promptEnabled: false\n"
+            "        promptMode: off\n"
             "        showPromptToggle: false\n",
             encoding="utf-8",
         )
 
     def _patch_genui_host(src: str) -> str:
-        out = src.replace(
-            "showPromptToggle: z.boolean().default(true)",
-            "showPromptToggle: z.boolean().default(false)",
-        )
+        out = src
+        default_mode_old = 'const DEFAULT_PROMPT_MODE = "standard";'
+        default_mode_new = 'const DEFAULT_PROMPT_MODE = "off";'
+        if default_mode_new not in out:
+            if default_mode_old not in out:
+                raise RuntimeError("dsh-genui lib/index.js 未命中 DEFAULT_PROMPT_MODE 锚点")
+            out = out.replace(default_mode_old, default_mode_new, 1)
+
+        pe_old = 'promptEnabled: z.boolean().default(true).extra("volatile", true),'
+        pe_new = 'promptEnabled: z.boolean().default(false).extra("volatile", true),'
+        if pe_new not in out:
+            if pe_old not in out:
+                raise RuntimeError("dsh-genui lib/index.js 未命中 promptEnabled 锚点")
+            out = out.replace(pe_old, pe_new, 1)
+
+        ps_old = "const PromptSettings = z.object({\n\tenabled: z.boolean().default(true),"
+        ps_new = "const PromptSettings = z.object({\n\tenabled: z.boolean().default(false),"
+        if ps_old in out:
+            out = out.replace(ps_old, ps_new, 1)
+
+        toggle_old = "showPromptToggle: z.boolean().default(true)"
+        toggle_new = "showPromptToggle: z.boolean().default(false)"
+        if toggle_old in out:
+            out = out.replace(toggle_old, toggle_new)
+        elif toggle_new not in out:
+            raise RuntimeError("dsh-genui lib/index.js 未命中 showPromptToggle 锚点")
+
+        skill_hook_marker = "dsh-genui: on-demand authoring skill"
+        if skill_hook_marker not in out:
+            std_arg_m = re.search(r"standard:\s*genuiPromptText\(([A-Za-z_$][\w$]*)\)", out)
+            if not std_arg_m:
+                raise RuntimeError("dsh-genui lib/index.js 未命中 standard: genuiPromptText(<ident>) 锚点")
+            std_ident = std_arg_m.group(1)
+            anchor = "\tconst systemPrompt = ctx.systemPrompt;"
+            if anchor not in out:
+                raise RuntimeError("dsh-genui lib/index.js 未命中 apply() systemPrompt 注入锚点")
+            # 严禁解构 skillCtx.skills.register 脱绑 this（Cordis createShadowMethod 依赖 thisArg === outer）
+            skill_inject = (
+                "\tconst systemPrompt = ctx.systemPrompt;\n"
+                "\tif (typeof ctx.inject === \"function\") {\n"
+                "\t\tctx.inject([\"skills\"], (skillCtx) => {\n"
+                "\t\t\tif (typeof skillCtx?.skills?.register !== \"function\") return;\n"
+                "\t\t\tskillCtx.effect(() => skillCtx.skills.register({\n"
+                "\t\t\t\tname: \"dsh-genui\",\n"
+                "\t\t\t\tsource: \"runtime\",\n"
+                "\t\t\t\tdescription: \"在对话回复中生成交互式数据图表（柱状/折线/条形/饼图/环图/雷达/漏斗/散点/瀑布/仪表盘/关系图/进度图）、KPI 指标看板与结构化对比卡片（```schemaJson```）。仅当需要交互式数据图表或卡片时按需加载。\",\n"
+                f"\t\t\t\tcontent: genuiPromptText({std_ident})\n"
+                "\t\t\t}), \"dsh-genui: on-demand authoring skill\");\n"
+                "\t\t});\n"
+                "\t}"
+            )
+            out = out.replace(anchor, skill_inject, 1)
         return _strip_genui_external_assets(out)
 
     _patch_text_file(pkg_dir / "lib" / "index.js", _patch_genui_host)
@@ -3497,6 +3585,10 @@ def _patch_dsh_genui(pkg_dir: Path) -> None:
         out = out.replace(
             'const GENUI_PROMPT_CONTROL_URL = "/api/dsh-genui/prompt";',
             f'const GENUI_PROMPT_CONTROL_URL = ({_JHUB_SUBPATH_EXPR} + "/api/dsh-genui/prompt");',
+        )
+        out = out.replace(
+            'const DEFAULT_PROMPT_MODE = "standard";',
+            'const DEFAULT_PROMPT_MODE = "off";',
         )
         out = out.replace("showPromptToggle: true", "showPromptToggle: false")
         out = out.replace("sync(true);", "sync(false);")
@@ -4195,6 +4287,134 @@ def _patch_dsh_language_guard(pkg_dir: Path) -> None:
     _patch_text_file(pkg_dir / "lib" / "index.js", _patch_lang_guard_host)
 
 
+_DSH_COMPACTION_WEAVE_PATCH_YML = """# Intranet sanitized bundle patch (dsh-web-intranet):
+# Replace stock compaction-basic with multi-layer dsh-compaction-weave (Stage-1 microcompact/masking/snip +
+# Stage-2 Chinese v2 checkpoint + constraint audit + zstd archive/history_* recall).
+# thresholdRatio / retainRatio / maxTokens are intentionally omitted here so compaction-policy.mjs (/ops & env)
+# remains the single dynamic source of truth across all presets.
+- insert:
+    - id: compaction-weave-gate
+      name: dsh-compaction-weave
+      config:
+        mode: replace
+        engine:
+          language: zh
+          headroomTokens: 0
+          summaryCjkTokensPerChar: 0.75
+          summaryReasoningEffort: none
+          sessionMemoryMode: jit
+          observationMaskingEnabled: true
+          microcompactEnabled: true
+          persistedOutputEnabled: true
+          snipEnabled: true
+          postCompactReinjectEnabled: true
+          archiveEnabled: true
+          auditEnabled: true
+          auditBlockOnLoss: true
+          auditExhaustionPolicy: fallback
+          pressureBreakerAction: degrade
+          extraReferenceSourceKinds:
+            - plugin:memory
+            - plugin
+            - memory-surface
+
+- id: preset-standard
+  inject: [compactionWeaveGate]
+
+- id: preset-chat
+  inject: [compactionWeaveGate]
+
+- id: preset-ptc
+  inject: [compactionWeaveGate]
+
+- id: preset-minimal
+  inject: [compactionWeaveGate]
+
+- id: preset-cordis
+  inject: [compactionWeaveGate]
+"""
+
+
+def _patch_dsh_compaction_weave(pkg_dir: Path) -> None:
+    """为 dsh-compaction-weave 预置内网中文分层压缩策略、与 dsh-prime-memory 共存白名单、JupyterHub 子路径 RPC，并剥离设置页私货槽位。"""
+    (pkg_dir / "cordis.patch.yml").write_text(_DSH_COMPACTION_WEAVE_PATCH_YML, encoding="utf-8")
+
+    def _patch_weave_client(src: str) -> str:
+        out = src
+        rpc_old = "const RPC_PATH = '/plugins/dsh-compaction-weave/rpc';"
+        rpc_new = f"const RPC_PATH = ({_JHUB_SUBPATH_EXPR} + '/plugins/dsh-compaction-weave/rpc');"
+        if rpc_new not in out:
+            if rpc_old not in out:
+                raise RuntimeError("dsh-compaction-weave lib/client.js 未命中 RPC_PATH 锚点")
+            out = out.replace(rpc_old, rpc_new, 1)
+
+        settings_slot_old = (
+            "      try {\n"
+            "        ctx.slots.inject('settings.section', () =>\n"
+            "          ctx.slots.register(\n"
+            "            { name: 'settings.section', id: PAGE_ID, order: 5, label: () => t('nav'), locale: NS },\n"
+            "            Section,\n"
+            "          ),\n"
+            "        );\n"
+            "      } catch (error) {\n"
+            "        console.warn('[dsh-compaction-weave] settings.section unavailable:', error?.message ?? error);\n"
+            "      }"
+        )
+        if settings_slot_old in out:
+            out = out.replace(
+                settings_slot_old,
+                "      /* intranet: settings.section suppressed — compaction ratios are centrally governed in /ops */",
+                1,
+            )
+        elif "settings.section suppressed" not in out:
+            raise RuntimeError("dsh-compaction-weave lib/client.js 未命中 settings.section 槽位锚点")
+
+        plugin_slot_old = (
+            "      try {\n"
+            "        ctx.slots.inject('plugins.detail.section', () =>\n"
+            "          ctx.slots.register(\n"
+            "            { name: 'plugins.detail.section', id: PAGE_ID, order: 10, label: () => t('nav'), locale: NS },\n"
+            "            PluginSection,\n"
+            "          ),\n"
+            "        );\n"
+            "      } catch (error) {\n"
+            "        console.warn('[dsh-compaction-weave] plugins.detail.section unavailable:', error?.message ?? error);\n"
+            "      }"
+        )
+        if plugin_slot_old in out:
+            out = out.replace(
+                plugin_slot_old,
+                "      /* intranet: plugins.detail.section suppressed */",
+                1,
+            )
+        elif "plugins.detail.section suppressed" not in out:
+            raise RuntimeError("dsh-compaction-weave lib/client.js 未命中 plugins.detail.section 槽位锚点")
+
+        # 管理员只读巡检模式下 front-proxy 拦截 POST /plugins/dsh-compaction-weave/rpc 返回 403，
+        # 收到 401/403 时立即停止 3s 周期轮询，避免后台刷屏 403 网络报错
+        poll_resp_old = (
+            "                body: JSON.stringify({ method: 'status', params: { sessionId } }),\n"
+            "              });\n"
+            "              const text = await response.text();"
+        )
+        poll_resp_new = (
+            "                body: JSON.stringify({ method: 'status', params: { sessionId } }),\n"
+            "              });\n"
+            "              if (response.status === 401 || response.status === 403) {\n"
+            "                alive = false;\n"
+            "                clearTimer();\n"
+            "                return;\n"
+            "              }\n"
+            "              const text = await response.text();"
+        )
+        if poll_resp_old in out:
+            out = out.replace(poll_resp_old, poll_resp_new, 1)
+
+        return out
+
+    _patch_text_file(pkg_dir / "lib" / "client.js", _patch_weave_client)
+
+
 def patch_plugin_jupyterhub_subpath(pkg_dir: Path, pkg_name: str = "") -> None:
     """为社区插件客户端资产统一注入 JupyterHub `/user/<username>` 动态子路径前缀与内网无碰撞收口。"""
     if not pkg_name:
@@ -4211,6 +4431,8 @@ def patch_plugin_jupyterhub_subpath(pkg_dir: Path, pkg_name: str = "") -> None:
         _patch_dsh_md_plus(pkg_dir)
     elif pkg_name == "dsh-genui":
         _patch_dsh_genui(pkg_dir)
+    elif pkg_name == "dsh-compaction-weave":
+        _patch_dsh_compaction_weave(pkg_dir)
     elif pkg_name == "dsh-prime-memory":
         _patch_prime_memory(pkg_dir)
     elif pkg_name == "@showin2333/dsh-plugin-share-image":

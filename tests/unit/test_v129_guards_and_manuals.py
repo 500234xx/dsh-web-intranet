@@ -275,7 +275,7 @@ console.log('QUIET_CHROME_OK');
     assert "QUIET_CHROME_OK" in proc.stdout
 
     cb_py = (REPO_ROOT / "deploy/instance/community-bundles.py").read_text("utf-8")
-    assert "_INTRANET_SANITIZE_REV = 24" in cb_py
+    assert "_INTRANET_SANITIZE_REV = 25" in cb_py
     assert "_DSH_LANGUAGE_GUARD_EXTRA_RULES" in cb_py
     assert "extraRules:" in cb_py
 
@@ -368,7 +368,7 @@ def test_builtin_showcase_triads_and_generic_preload_engine(monkeypatch, tmp_pat
 
     all_items = main_mod.catalog_store.list_all()
     builtins = [r for r in all_items if r.get("source") == "builtin"]
-    assert len(builtins) == 27
+    assert len(builtins) == 30
     for row in builtins:
         assert not row["demo_video_url"].startswith("/services/platform/api/catalog-media/builtin/"), row["item"]
         assert not row["manual_url"].startswith("/services/platform/api/catalog-media/builtin/"), row["item"]

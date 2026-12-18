@@ -262,7 +262,7 @@ def test_instance_fails_fast_on_bad_models():
          "-e", "DSH_MODEL_BASE_URL=http://x/v1",
          "-e", "DSH_MODEL_API_KEY=sk-x",
          "-e", "DSH_MODEL_LIST=not-json",
-         "dsh-web-instance:0.2.2-rc.2"],
+         "dsh-web-instance:0.3.0-rc.4"],
         capture_output=True, text=True, timeout=60,
     )
     assert bad.returncode != 0

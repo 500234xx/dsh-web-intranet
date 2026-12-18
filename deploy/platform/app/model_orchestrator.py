@@ -82,6 +82,7 @@ DEFAULT_GATEWAY_RESILIENCE: dict[str, int] = {
     "ptc_timeout_sec": 300,
     "compact_threshold_pct": 82,
     "compact_retain_pct": 12,
+    "spill_max_inline_tokens": 0,
 }
 
 
@@ -1331,6 +1332,12 @@ def load_gateway_resilience(engine) -> dict[str, int]:
                 out[k] = max(lo, min(hi, int(saved[k])))
             except (TypeError, ValueError):
                 pass
+    if "spill_max_inline_tokens" in saved and saved["spill_max_inline_tokens"] is not None:
+        try:
+            sv = int(saved["spill_max_inline_tokens"])
+            out["spill_max_inline_tokens"] = 0 if sv <= 0 else max(500, min(25000, sv))
+        except (TypeError, ValueError):
+            pass
     if out["compact_retain_pct"] >= out["compact_threshold_pct"]:
         out["compact_retain_pct"] = max(5, min(35, out["compact_threshold_pct"] // 2))
     return out
@@ -1359,6 +1366,13 @@ def save_gateway_resilience(engine, actor: str, payload: dict[str, Any]) -> dict
         if v < lo or v > hi:
             raise ValueError(f"{label}（{k}）须在 {lo}~{hi} 之间")
         clean[k] = v
+    try:
+        spill_v = int(merged.get("spill_max_inline_tokens") or 0)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("单次工具回传溢出阈值（spill_max_inline_tokens）必须是整数") from exc
+    if spill_v != 0 and (spill_v < 500 or spill_v > 25000):
+        raise ValueError("单次工具回传溢出阈值（spill_max_inline_tokens）须为 0（按窗口 2% 自动推导）或 500~25000 之间")
+    clean["spill_max_inline_tokens"] = spill_v
     if clean["compact_retain_pct"] >= clean["compact_threshold_pct"]:
         raise ValueError("压缩保留最近占比须小于自动压缩触发阈值")
     ConfigStore(engine).set(str(actor or "admin")[:120], GATEWAY_RESILIENCE_KEY, json.dumps(clean, ensure_ascii=False))

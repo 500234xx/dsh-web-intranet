@@ -354,6 +354,31 @@ export function buildRedactedTraceExport({
     return null
   }
 
+  const assistantEmittedCallIds = new Set()
+  const pendingUserMatches = []
+
+  const pushUserTurn = ({ seq, at, evTime, sourceType, text, images }) => {
+    const normKey = `${String(text || '').trim()}|${Number(images) || 0}`
+    // DSH v4 日志会在同一用户轮次（含一次 splice 批量插多条消息）同时落盘 agent/inbox/spliced 与 user/message，
+    // 使用有界队列按 10s 窗口严格去重保留首条
+    const matchIdx = pendingUserMatches.findIndex(
+      (rec) =>
+        rec.sourceType !== sourceType &&
+        rec.normKey === normKey &&
+        (evTime === 0 || rec.evTime === 0 || Math.abs(evTime - rec.evTime) <= 10_000),
+    )
+    if (matchIdx >= 0) {
+      pendingUserMatches.splice(matchIdx, 1)
+      return
+    }
+    userTurns += 1
+    timeline.push({ kind: 'user', seq, at, turn: userTurns, text, images })
+    pendingUserMatches.push({ sourceType, normKey, evTime })
+    if (pendingUserMatches.length > 8) {
+      pendingUserMatches.shift()
+    }
+  }
+
   for (const ev of rawEvents) {
     const type = String(ev.type || '')
     const seq = ev.seq ?? null
@@ -387,26 +412,29 @@ export function buildRedactedTraceExport({
       continue
     }
 
-    if (type === 'agent/inbox/spliced' && Array.isArray(ev.data?.inserted)) {
-      if (evTime > 0) lastStepAnchorMs = evTime
-      for (const item of ev.data.inserted) {
+    if (type === 'agent/inbox/spliced') {
+      const splicedItems = Array.isArray(ev.data?.inserted)
+        ? ev.data.inserted
+        : ev.data?.message && typeof ev.data.message === 'object'
+          ? [ev.data.message]
+          : []
+      if (splicedItems.length > 0 && evTime > 0) lastStepAnchorMs = evTime
+      for (const item of splicedItems) {
         if (!item || typeof item !== 'object') continue
         const isUser = item.role === 'user' || item.source?.kind === 'user'
         if (!isUser) continue
         const parts = extractBlocksSummary(item.content ?? item.text ?? '', stats, { textLimit: 4000 })
         if (!parts.text && parts.images === 0) continue
-        userTurns += 1
-        timeline.push({ kind: 'user', seq, at, turn: userTurns, text: parts.text, images: parts.images })
+        pushUserTurn({ seq, at, evTime, sourceType: 'spliced', text: parts.text, images: parts.images })
       }
       continue
     }
 
     if (type === 'user/message') {
       if (evTime > 0) lastStepAnchorMs = evTime
-      userTurns += 1
       const msg = ev.data?.message || ev.data || {}
       const parts = extractBlocksSummary(msg.content ?? msg.text ?? '', stats, { textLimit: 4000 })
-      timeline.push({ kind: 'user', seq, at, turn: userTurns, text: parts.text, images: parts.images })
+      pushUserTurn({ seq, at, evTime, sourceType: 'user_message', text: parts.text, images: parts.images })
       continue
     }
 
@@ -451,7 +479,10 @@ export function buildRedactedTraceExport({
       const parts = extractBlocksSummary(msg.content ?? '', stats, { textLimit: 5000 })
       for (const tc of parts.toolCalls) {
         toolCallCount += 1
-        if (tc.id) callIndex.set(tc.id, { name: tc.name, seq, time: evTime, arguments: tc.arguments })
+        if (tc.id) {
+          callIndex.set(tc.id, { name: tc.name, seq, time: evTime, arguments: tc.arguments })
+          assistantEmittedCallIds.add(tc.id)
+        }
       }
       const emptyFinishLength =
         finishReason.toLowerCase() === 'length' && !parts.text && parts.toolCalls.length === 0
@@ -482,13 +513,27 @@ export function buildRedactedTraceExport({
     if (type === 'tool/call') {
       const data = ev.data || {}
       const callId = String(data.callId || data.id || '')
-      const toolName = String(data.name || data.tool || 'tool')
-      const args = redactTraceValue(data.arguments ?? data.input ?? data.args ?? {}, stats, { maxStringLen: 5000 })
-      if (!callId || !callIndex.has(callId)) {
+      const prev = callId ? callIndex.get(callId) : null
+      const toolName = String(data.name || data.toolName || data.tool || prev?.name || 'tool')
+      const hasRawArgs = data.arguments !== undefined || data.input !== undefined || data.args !== undefined
+      const args = hasRawArgs
+        ? redactTraceValue(data.arguments ?? data.input ?? data.args ?? {}, stats, { maxStringLen: 5000 })
+        : (prev?.arguments ?? {})
+      const alreadyInAssistant = Boolean(callId && assistantEmittedCallIds.has(callId))
+      if (!callId || !prev) {
         toolCallCount += 1
       }
-      if (callId) callIndex.set(callId, { name: toolName, seq, time: evTime, arguments: args })
-      timeline.push({ kind: 'tool_call', seq, at, callId, toolName, arguments: args, ptc: false })
+      if (callId) {
+        callIndex.set(callId, {
+          name: toolName,
+          seq,
+          time: evTime || prev?.time || 0,
+          arguments: args,
+        })
+      }
+      if (!alreadyInAssistant) {
+        timeline.push({ kind: 'tool_call', seq, at, callId, toolName, arguments: args, ptc: false })
+      }
       continue
     }
 
@@ -581,8 +626,13 @@ export function buildRedactedTraceExport({
 
     if (type.startsWith('compaction/')) {
       const detail = redactTraceValue(ev.data || {}, stats, { maxStringLen: 1500 })
-      if (type === 'compaction/prune') microcompactCount += 1
-      else fullCompactionCount += 1
+      const isMicro =
+        type === 'compaction/prune' ||
+        ev.data?.stage === 1 ||
+        ev.data?.tier === 'micro' ||
+        ev.data?.mode === 'snip'
+      if (isMicro) microcompactCount += 1
+      else if (type !== 'compaction/start') fullCompactionCount += 1
       compactions.push({ seq, at, type, detail })
       timeline.push({ kind: 'compaction', seq, at, type, detail })
       continue

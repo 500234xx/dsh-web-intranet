@@ -7,14 +7,14 @@ services:
       context: ../../instance
       additional_contexts:
         deploy_root: ../..
-    image: ${DSH_INSTANCE_IMAGE:-dsh-web-instance:0.2.2-rc.2}
+    image: ${DSH_INSTANCE_IMAGE:-dsh-web-instance:0.3.0-rc.4}
     pull_policy: build
     entrypoint: ["true"]
     restart: "no"
 
   # 离线能力与共享 UI 包同步器：凭 market-bot 将镜像内置预打包插件与 @dsh-web/ui 幂等发布至 verdaccio
   market-sync:
-    image: ${DSH_INSTANCE_IMAGE:-dsh-web-instance:0.2.2-rc.2}
+    image: ${DSH_INSTANCE_IMAGE:-dsh-web-instance:0.3.0-rc.4}
     depends_on:
       instance-image:
         condition: service_completed_successfully

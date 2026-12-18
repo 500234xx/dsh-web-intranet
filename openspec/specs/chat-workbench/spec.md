@@ -90,7 +90,7 @@ The composer bar SHALL unify all context attachment actions (`上传文件`, `�
 - **THEN** a single-layer upward checklist opens directly to toggle session-scoped office skills and connectors without nested multi-level `更多` menus
 
 ### Requirement: Controlled Browser Auto-Pause on Login/Verification, Mini-Browser Toolbar, and Manual Live Takeover with Drag
-When `网页操作` encounters a login or challenge gate, `browser-gate.mjs` SHALL enter interactive pause, launch Chromium with `HttpsUpgrades` and `LocalNetworkAccessChecks` disabled, and expose a mini-browser toolbar (`←`/`→`/`↻`, editable address bar, tabs, `实时浏览器 | 操作回放`) with automatic handback on completed login or new chat turns while blocking `/ops` and `/hub/admin`.
+When `网页操作` encounters a login or challenge gate, `browser-gate.mjs` SHALL enter interactive pause, launch Chromium with `HttpsUpgrades` and `LocalNetworkAccessChecks` disabled, alias Playwright MCP `0.0.86` `ref -> target` arguments for element-interaction tools, and expose a mini-browser toolbar (`←`/`→`/`↻`, editable address bar, tabs, `实时浏览器 | 操作回放`) with automatic handback on completed login or new chat turns while blocking `/ops` and `/hub/admin`.
 
 #### Scenario: User manually completes a login, slider verification, or page interaction in the right panel
 - **WHEN** a target intranet HTTP portal triggers a login gate, SMS MFA challenge, or the user enters a URL directly into the sidebar address bar
@@ -117,8 +117,8 @@ The base platform SHALL ship 6 default-enabled general office skills plus 1 opt-
 - **WHEN** an agent skill executes `dsh-open image --input <file> --json` or `dsh-open decide --json`
 - **THEN** `dsh-open` calls loopback `http://127.0.0.1:18935/api/open/v1/*` and emits structured JSON or a Fail-Loud non-zero error
 
-### Requirement: Standard Interactive Card Default, PTC Direct-Tool Compatibility Bridge, and 4-Layer CJK Context Engineering
-The workbench SHALL keep PTC enabled in fast mode with `ptc-syntax-guard.mjs` (`file_path`, `300s` timeout, direct-tool bridge, JSON arg unwrapping), SHALL run 4-layer CJK context engineering via `dsh-web-token-meter.mjs` (including `contextPressure` projection re-anchoring) and pressure-gated batch `dsh-web-microcompact.mjs` (`>= 55%` or `>= 20,000` chars), and SHALL render a single stacked connection status bar.
+### Requirement: On-Demand Interactive Cards, PTC Compatibility Bridge, and Weave Multi-Layer Context Engineering
+The workbench SHALL keep PTC enabled in fast mode with `ptc-syntax-guard.mjs` (`file_path`, `300s` timeout, lossless-JSON return guidance, direct-tool bridge, JSON arg unwrapping), run `dsh-compaction-weave@0.8.24` (`mode: replace`, retiring `dsh-web-microcompact.mjs`) with `dsh-web-token-meter.mjs` CJK re-anchoring and tuned `spill-policy`, load `dsh-genui@0.3.6` authoring schema on demand via `skill:dsh-genui` while keeping card rendering always on, and render a single stacked connection bar.
 
 #### Scenario: Network fluctuation or WebSocket disconnect occurs on any workbench view
 - **WHEN** the browser experiences a WebSocket disconnect or repeated heartbeat fluctuation
@@ -133,7 +133,7 @@ The workbench SHALL keep PTC enabled in fast mode with `ptc-syntax-guard.mjs` (`
 - **THEN** the system guardrail directs all `skill`/`read`/`bash`/`mcp_*` calls inside `run_code` via `await tools.*({...})` and instructs staging large HTML outputs via script or chunked writes rather than oversized JSON arguments, while any long error banner scrolls cleanly inside a bounded container without overlapping the bottom metrics bar
 
 ### Requirement: Redacted Diagnostic Trace Export
-The workbench SHALL restrict `导出轨迹` (`GET /api/dsh-web-nav/session-trace/export?session_id=<id>&format=md|json`) strictly to `platform-admin` (hidden for non-admins and enforced with HTTP `403` in `front-proxy.cjs` and `dsh-web-nav/host.js`), reading native durable logs, deterministically redacting secrets and binary payloads, and prepending an automated performance health summary.
+The workbench SHALL restrict `导出轨迹` (`GET /api/dsh-web-nav/session-trace/export?session_id=<id>&format=md|json`) strictly to `platform-admin` (hidden for non-admins and enforced with HTTP `403` in `front-proxy.cjs` and `dsh-web-nav/host.js`), reading native durable logs, deduplicating `agent/inbox/spliced` vs `user/message` turns and `assistant/message.toolCalls` vs `tool/call` rows, redacting secrets and binary payloads, and prepending an automated performance health summary.
 
 #### Scenario: Platform administrator exports a session trace while non-admins are blocked
 - **WHEN** a `platform-admin` clicks `导出轨迹` on their own session or an inspected employee's session and chooses Markdown or JSON, whereas a regular employee accesses the session or calls `/api/dsh-web-nav/session-trace/export` directly

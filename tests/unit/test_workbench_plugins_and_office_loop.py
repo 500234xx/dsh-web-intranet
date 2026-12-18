@@ -83,14 +83,18 @@ def test_community_and_market_bundles_sanitization_and_closure(tmp_path):
     verdaccio_cfg = (REPO_ROOT / "deploy/verdaccio/config.yaml").read_text("utf-8")
     assert "max_body_size: 150mb" in verdaccio_cfg
 
-    # 1. 官方种子严格收敛为 2 款，剔除 7 款僵尸实验包
+    # 1. 官方种子严格收敛为 4 款（0.3.0-rc.4 新增 session-auto-resume 与 timeline），剔除僵尸实验包
     assert mb.SEEDS == [
         "dsh-experimental-session-titles-bundle",
         "dsh-experimental-session-search",
+        "dsh-session-auto-resume",
+        "dsh-timeline",
     ]
     for official_name in (
         "@deepseek-ai/dsh-experimental-session-titles-bundle",
         "@deepseek-ai/dsh-experimental-session-search",
+        "@deepseek-ai/dsh-session-auto-resume",
+        "@deepseek-ai/dsh-timeline",
     ):
         seed_dir = tmp_path / official_name.split("/")[-1]
         seed_dir.mkdir(parents=True)
@@ -98,7 +102,7 @@ def test_community_and_market_bundles_sanitization_and_closure(tmp_path):
             json.dumps(
                 {
                     "name": official_name,
-                    "version": "0.2.2-rc.2",
+                    "version": "0.3.0-rc.4",
                     "dsh": {"bundle": {"patch": "./cordis.patch.yml"}},
                 }
             ),
@@ -109,23 +113,24 @@ def test_community_and_market_bundles_sanitization_and_closure(tmp_path):
         assert enriched["dsh"]["kind"] == "plugin"
         assert enriched["dsh"]["market"]["title"]
 
-    # 2. 社区/定制插件严格对齐 plugins-manifest.json 的 13 款纯离线版本（叠加 2 款官方扩展共 15 款）
-    expected_13_community = [
+    # 2. 社区/定制插件严格对齐 plugins-manifest.json 的 14 款纯离线版本（叠加 4 款官方扩展共 18 款）
+    expected_14_community = [
+        ("dsh-compaction-weave", "0.8.24"),
         ("dsh-univer-office", "0.6.2"),
         ("dsh-md-plus", "0.6.2"),
-        ("dsh-genui", "0.3.4"),
-        ("dsh-message-rewind", "1.4.1"),
+        ("dsh-genui", "0.3.6"),
+        ("dsh-message-rewind", "1.7.8"),
         ("@showin2333/dsh-plugin-share-image", "1.1.3"),
-        ("dsh-prime-memory", "0.35.0-rc.1"),
+        ("dsh-prime-memory", "0.36.0"),
         ("dsh-sgcc-sso-auth", "2.2.0"),
         ("dsh-ask-selection", "0.2.1"),
         ("dsh-xmind-excel", "1.0.6"),
-        ("dsh-ppt", "1.2.2"),
+        ("dsh-ppt", "1.3.2"),
         ("@jeffreylong/dsh-mindmap", "0.2.1"),
         ("dsh-kill-ai-slop", "0.8.2"),
         ("dsh-language-guard", "0.4.1"),
     ]
-    assert cb.COMMUNITY_PLUGINS == expected_13_community
+    assert cb.COMMUNITY_PLUGINS == expected_14_community
 
     # 2a. 验证 dsh-language-guard 内网净化：剥离客户端侧栏快切、写入 zh-CN / manual / C 档配置、清洗公网链接
     lg_dir = tmp_path / "sample-dsh-language-guard"
@@ -826,7 +831,7 @@ assert.equal(explicitSheet.cellData[2][2].v, "国家电网数〔2026〕157号");
     assert mdp_js.count("window.location.pathname.match") == 2
     assert "function ensureSettingsButton() { return;" in mdp_js
 
-    # 3. dsh-genui: 默认标准模式 (standard，完整保留 12 类统计图表与交互看板)、showPromptToggle: false、隐藏底栏按钮、公网示例图离线替换 + 子路径适配
+    # 3. dsh-genui: 按需技能模式 (promptMode: off + 按需注册 skill:dsh-genui 含完整 12 类统计图表，卡片渲染器常驻)、showPromptToggle: false、隐藏底栏按钮、公网示例图离线替换 + 子路径适配
     gen_dir = tmp_path / "dsh-genui"
     (gen_dir / "lib").mkdir(parents=True)
     (gen_dir / "cordis.patch.yml").write_text("- insert:\n  - id: genui\n    name: dsh-genui\n", encoding="utf-8")
@@ -840,7 +845,16 @@ assert.equal(explicitSheet.cellData[2][2].v, "国家电网数〔2026〕157号");
     )
     (gen_dir / "lib" / "index.js").write_text(
         'const DEFAULT_PROMPT_MODE = "standard";\n'
-        'const schema = { showPromptToggle: z.boolean().default(true) };\n'
+        'const D = { tier: "standard-12-charts" };\n'
+        'function genuiPromptText(meta) { return "GENUI_SPEC:" + meta.tier; }\n'
+        'const z = { boolean: () => ({ default: () => ({ extra: () => ({}) }) }), object: (o) => o };\n'
+        'const Config = z.object({\n\tpromptEnabled: z.boolean().default(true).extra("volatile", true),\n\tshowPromptToggle: z.boolean().default(true)\n});\n'
+        'const PromptSettings = z.object({\n\tenabled: z.boolean().default(true),\n\tshowPromptToggle: z.boolean().default(true)\n});\n'
+        'export function apply(ctx) {\n'
+        '\tconst systemPrompt = ctx.systemPrompt;\n'
+        '\tconst texts = { standard: genuiPromptText(D) };\n'
+        '\treturn { systemPrompt, texts };\n'
+        '}\n'
         'const demoImg = "https://res.hc-cdn.com/tiny-vue-web-doc/3.26.1/static/images/dsj.png";\n'
         'const pkgMeta = {"script":"https://registry.npmmirror.com/element-plus/2.4.2/files/dist/index.full.mjs","css":"https://registry.npmmirror.com/element-plus/2.4.2/files/dist/index.css"};\n',
         encoding="utf-8",
@@ -854,15 +868,55 @@ assert.equal(explicitSheet.cellData[2][2].v, "国家电网数〔2026〕157号");
     gen_client = (gen_dir / "lib" / "client.js").read_text("utf-8")
     gen_host = (gen_dir / "lib" / "index.js").read_text("utf-8")
     gen_runtime = (gen_dir / "lib" / "genui-runtime.js").read_text("utf-8")
-    assert "promptMode: standard" in gen_cordis and "showPromptToggle: false" in gen_cordis
+    assert "promptMode: off" in gen_cordis and "promptEnabled: false" in gen_cordis and "showPromptToggle: false" in gen_cordis
     assert "window.location.pathname.match" in gen_client
-    assert 'DEFAULT_PROMPT_MODE = "standard"' in gen_client
+    assert 'DEFAULT_PROMPT_MODE = "off"' in gen_client
     assert "showPromptToggle: false" in gen_client
     assert "sync(true)" not in gen_client and "sync(state.showPromptToggle)" not in gen_client
-    assert 'DEFAULT_PROMPT_MODE = "standard"' in gen_host
+    assert 'DEFAULT_PROMPT_MODE = "off"' in gen_host
     assert "showPromptToggle: z.boolean().default(false)" in gen_host
+    assert 'ctx.inject(["skills"]' in gen_host and 'skillCtx.skills.register({' in gen_host and 'source: "runtime"' in gen_host
     assert "res.hc-cdn.com" not in gen_host and "registry.npmmirror.com" not in gen_host
     assert "myhuaweicloud.com" not in gen_runtime and "data:image/svg+xml" in gen_runtime
+    subprocess.run(["node", "--check", str(gen_dir / "lib" / "index.js")], check=True)
+    # 实机执行打补丁后的 apply()：验证 ESM 严格模式下 skillCtx.skills.register 完整保留 this 绑定（模拟 Cordis createShadowMethod）
+    gen_exec = subprocess.run(
+        [
+            "node",
+            "--input-type=module",
+            "-e",
+            f"""
+import assert from 'node:assert/strict';
+import {{ apply }} from {json.dumps((gen_dir / "lib" / "index.js").as_uri())};
+const registered = [];
+class StrictSkillsService {{
+  constructor() {{ this.ctx = 'cordis-live-ctx'; }}
+  register(def) {{
+    assert.equal(this.ctx, 'cordis-live-ctx', 'this binding must be preserved for Cordis shadow method');
+    registered.push(def);
+    return () => {{}};
+  }}
+}}
+const fakeSkills = new StrictSkillsService();
+apply({{
+  systemPrompt: {{}},
+  inject(deps, cb) {{
+    if (deps.includes('skills')) cb({{ skills: fakeSkills, effect: (fn) => fn() }});
+  }},
+}});
+assert.equal(registered.length, 1);
+assert.equal(registered[0].name, 'dsh-genui');
+assert.equal(registered[0].source, 'runtime');
+assert.equal(registered[0].content, 'GENUI_SPEC:standard-12-charts');
+console.log('GENUI_SKILL_THIS_BINDING_OK');
+""",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert gen_exec.returncode == 0, gen_exec.stderr + gen_exec.stdout
+    assert "GENUI_SKILL_THIS_BINDING_OK" in gen_exec.stdout
 
     # 3b. @showin2333/dsh-plugin-share-image: 替换鲸鱼与 HARNESS 字标为「渝电小信」六角脉冲棱镜品牌 (#006b5b)
     sh_dir = tmp_path / "share-image"
@@ -1162,15 +1216,17 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
         "@deepwhale-cn/dsh-doc-merge",
     ):
         assert newly_retired in RETIRED_BUILTIN_IDS
-    assert len(BUILTIN_WORKBENCH_PLUGINS) == 15
+    assert len(BUILTIN_WORKBENCH_PLUGINS) == 18
     plugin_rows = catalog.list_all(category="plugin")
-    assert len(plugin_rows) == 15
+    assert len(plugin_rows) == 18
 
     default_on = {r["item"] for r in plugin_rows if r["default_enabled"]}
     optional_off = {r["item"] for r in plugin_rows if not r["default_enabled"]}
     assert default_on == {
         "@deepseek-ai/dsh-experimental-session-titles-bundle",
         "@deepseek-ai/dsh-experimental-session-search",
+        "@deepseek-ai/dsh-session-auto-resume",
+        "dsh-compaction-weave",
         "dsh-prime-memory",
         "dsh-md-plus",
         "dsh-genui",
@@ -1178,12 +1234,13 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
         "@showin2333/dsh-plugin-share-image",
         "dsh-univer-office",
         "dsh-ppt",
-        "dsh-kill-ai-slop",
         "dsh-sgcc-sso-auth",
         "dsh-message-rewind",
         "dsh-language-guard",
     }
     assert optional_off == {
+        "@deepseek-ai/dsh-timeline",
+        "dsh-kill-ai-slop",
         "@jeffreylong/dsh-mindmap",
         "dsh-xmind-excel",
     }
@@ -1291,7 +1348,7 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
     for item_name in optional_off:
         assert item_name not in inst_mkt_1
 
-    # 员工在工具箱开启按需插件 dsh-xmind-excel，关闭默认插件 dsh-kill-ai-slop
+    # 员工在工具箱开启按需插件 dsh-xmind-excel，关闭默认插件 dsh-ask-selection
     r_on = client.post(
         "/api/catalog/toggle",
         headers=alice_brw,
@@ -1301,7 +1358,7 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
     r_off = client.post(
         "/api/catalog/toggle",
         headers=alice_brw,
-        json={"name": "dsh-kill-ai-slop", "enabled": False},
+        json={"name": "dsh-ask-selection", "enabled": False},
     )
     assert r_off.status_code == 200
 
@@ -1312,11 +1369,11 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
         "npm_name": "dsh-xmind-excel",
         "registry": "http://verdaccio:4873",
     }
-    assert "dsh-kill-ai-slop" not in inst_mkt_2
+    assert "dsh-ask-selection" not in inst_mkt_2
 
     # 管理员在 /ops 按类别查询并更新带 @scope 的工作台插件按用户可见范围
     adm_plugins = client.get("/api/admin/catalog?category=plugin", headers=adm_brw).json()["items"]
-    assert len(adm_plugins) == 15
+    assert len(adm_plugins) == 18
     r_patch = client.patch(
         "/api/admin/catalog/%40showin2333/dsh-plugin-share-image",
         headers=adm_brw,

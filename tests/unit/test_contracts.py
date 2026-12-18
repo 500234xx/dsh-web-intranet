@@ -55,7 +55,7 @@ def test_plugins_manifest_catalog_and_tarballs_contract():
     manifest = json.loads((DEPLOY_DIR / "plugins-manifest.json").read_text(encoding="utf-8"))
     assert manifest["schema_version"] and manifest["dsh_version"]
     plugins = manifest["plugins"]
-    assert isinstance(plugins, list) and len(plugins) == 15
+    assert isinstance(plugins, list) and len(plugins) == 18
 
     seen_ids: set[str] = set()
     default_on: list[str] = []
@@ -80,7 +80,7 @@ def test_plugins_manifest_catalog_and_tarballs_contract():
             assert pkg_meta["name"] == entry["npm_name"]
             assert pkg_meta["version"] == entry["version"]
 
-    assert len(default_on) == 13 and len(default_off) == 2
+    assert len(default_on) == 14 and len(default_off) == 4
     assert len(BUILTIN_WORKBENCH_PLUGINS) == len(plugins)
     catalog_by_id = {p["item"]: p for p in BUILTIN_WORKBENCH_PLUGINS}
     for entry in plugins:
@@ -139,34 +139,45 @@ def test_plugins_manifest_catalog_and_tarballs_contract():
         # 1) capability_domain 重复 -> P-CHECK-1 报错
         errs_dom = _run_mutated_r5(
             troot / "c1",
-            lambda m: m["plugins"][3].__setitem__("capability_domain", m["plugins"][2]["capability_domain"]),
+            lambda m: next(p for p in m["plugins"] if p["id"] == "dsh-md-plus").__setitem__(
+                "capability_domain",
+                next(p for p in m["plugins"] if p["id"] == "dsh-univer-office")["capability_domain"],
+            ),
         )
         assert any("[P-CHECK-1]" in e and "capability_domain" in e for e in errs_dom), errs_dom
 
         # 2) conflicts_resolved 声明未实际关停的虚构残留包 -> P-CHECK-1 报错
         errs_conf = _run_mutated_r5(
             troot / "c2",
-            lambda m: m["plugins"][2]["conflicts_resolved"].append("unretired-ghost-plugin"),
+            lambda m: next(p for p in m["plugins"] if p["id"] == "dsh-univer-office")["conflicts_resolved"].append(
+                "unretired-ghost-plugin"
+            ),
         )
         assert any("[P-CHECK-1]" in e and "unretired-ghost-plugin" in e for e in errs_conf), errs_conf
 
         # 3) 独占 UI 槽位或文件预览后缀撞车 -> P-CHECK-2 报错
         errs_slot = _run_mutated_r5(
             troot / "c3",
-            lambda m: m["plugins"][3]["surfaces"]["ui_slots"].append("sidebar.right.pane.tab#dup-exts:docx"),
+            lambda m: next(p for p in m["plugins"] if p["id"] == "dsh-md-plus")["surfaces"]["ui_slots"].append(
+                "sidebar.right.pane.tab#dup-exts:docx"
+            ),
         )
         assert any("[P-CHECK-2]" in e and ".docx" in e for e in errs_slot), errs_slot
 
         # 4) HTTP 路由重叠或漏配 JupyterHub 子路径模式 -> P-CHECK-3 报错
         errs_route = _run_mutated_r5(
             troot / "c4",
-            lambda m: m["plugins"][5]["surfaces"]["http_routes"].append("/univer-api/conflict"),
+            lambda m: next(p for p in m["plugins"] if p["id"] == "dsh-md-plus")["surfaces"]["http_routes"].append(
+                "/univer-api/conflict"
+            ),
         )
         assert any("[P-CHECK-3]" in e and "/univer-api/conflict" in e for e in errs_route), errs_route
 
         errs_subpath = _run_mutated_r5(
             troot / "c5",
-            lambda m: m["plugins"][5]["surfaces"].__setitem__("subpath_mode", "none"),
+            lambda m: next(p for p in m["plugins"] if p["id"] == "dsh-md-plus")["surfaces"].__setitem__(
+                "subpath_mode", "none"
+            ),
         )
         assert any("[P-CHECK-3]" in e and "subpath_mode" in e for e in errs_subpath), errs_subpath
 

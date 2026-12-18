@@ -10,7 +10,6 @@
 import { resolvePtcTimeoutMs } from './compaction-policy.mjs'
 
 const GUARD_PATCHED_SYM = Symbol.for('dsh.ptcSyntaxGuardInstalled')
-const EXECUTOR_PATCHED_SYM = Symbol.for('dsh.ptcDirectBridgeInstalled')
 const TOOLS_PATCHED_SYM = Symbol.for('dsh.ptcToolsBridgeInstalled')
 const CORDIS_ORIGINAL_SYM = Symbol.for('cordis.original')
 
@@ -21,7 +20,7 @@ export const inject = {
 }
 
 export const PTC_PROMPT_SYNTAX_DISCIPLINE =
-  '【代码编排（run_code）语法纪律】：1）启用代码编排时，优先使用 run_code 在一次调用中并行编排多个工具（await Promise.all(...)），在 run_code 代码块内统一通过 await tools.<工具名>({ ... }) 调度；2）run_code 运行在标准 TypeScript/JavaScript 异步函数环境中（非 Python），调用任何工具必须传入单个对象花括号（如 await tools.read({ file_path: "..." })，严禁漏掉花括号写成 tools.read(file_path: "...")），数组与字符串截取统一使用 .slice(a, b)（严禁 Python 切片 arr[a:b]、推导式或 True/False/None）；3）tools.bash/tools.read 等工具返回结果可能为字符串或含 text/output 字段的对象（切勿盲目假定 r.stdout 为字符串，应先用 const txt = typeof r === "string" ? r : (r?.text ?? r?.stdout ?? JSON.stringify(r))）；4）严禁在单次 run_code 参数中硬塞超过 6KB 的大段 HTML、长文本或完整报告源码（易触发 JSON 字符串截断导致 MALFORMED_RESPONSE），生成长文档或 HTML 可视化报告时应先落盘紧凑 JSON 数据再调用脚本渲染，或分片追加写入。'
+  '【代码编排（run_code）语法纪律】：1）启用代码编排时，优先使用 run_code 在一次调用中并行编排多个工具（await Promise.all(...)），在 run_code 代码块内统一通过 await tools.<工具名>({ ... }) 调度；2）run_code 运行在标准 TypeScript/JavaScript 异步函数环境中（非 Python），调用任何工具必须传入单个对象花括号（如 await tools.read({ file_path: "..." })，严禁漏掉花括号写成 tools.read(file_path: "...")），数组与字符串截取统一使用 .slice(a, b)（严禁 Python 切片 arr[a:b]、推导式或 True/False/None）；3）tools.bash/tools.read 等工具返回结果可能为字符串或含 text/output 字段的对象（切勿盲目假定 r.stdout 为字符串，应先用 const txt = typeof r === "string" ? r : (r?.text ?? r?.stdout ?? JSON.stringify(r))）；4）严禁在单次 run_code 参数中硬塞超过 6KB 的大段 HTML、长文本或完整报告源码（易触发 JSON 字符串截断导致 MALFORMED_RESPONSE），生成长文档或 HTML 可视化报告时应先落盘紧凑 JSON 数据再调用脚本渲染，或分片追加写入；5）run_code 的最终返回值（return）必须为严格无损 JSON 可序列化数据（严禁含 undefined、NaN、Infinity、函数、Map/Set 或循环引用，缺省字段统一用 null 或省略）。'
 
 export function appendPtcPromptGuardrail(promptPrefix) {
   const base = String(promptPrefix || '').trim()
@@ -60,6 +59,9 @@ export function enrichPtcSyntaxErrorMessage(rawMessage) {
   }
   if (/missing\s+required\s+property\s+["']file_path["']/i.test(msg)) {
     return `${msg}\n[语法修正提示] tools.read / tools.write / tools.edit 的路径参数名为 snake_case 的 file_path（不是 filePath），例如 await tools.read({ file_path: "资料库引用/文件名.xlsx" })。`
+  }
+  if (/program\s+completion\s+must\s+be\s+lossless\s+JSON|invalid[-_ ]output/i.test(msg)) {
+    return `${msg}\n[语法修正提示] run_code 最终 return 返回值必须为严格无损 JSON（不能含 undefined、NaN、Infinity、函数、Map/Set 或循环引用）：请改为 return JSON.parse(JSON.stringify(result)) 或直接返回纯字符串/纯对象（缺省字段用 null 或省略）。`
   }
   return msg
 }
@@ -102,85 +104,171 @@ export function coerceDoubleEncodedToolArgs(args, parameterSchema) {
   return changed ? next : args
 }
 
-function getToolParameterSchema(toolsService, toolName, scope, toolSet) {
-  if (!toolsService || typeof toolsService.get !== 'function') return null
+function getToolParameterSchema(toolsService, toolName, scope) {
+  if (!toolsService || typeof toolsService !== 'object') return null
   try {
-    const def = toolsService.get(toolName, scope, toolSet)
+    const def =
+      typeof toolsService.registered === 'function'
+        ? toolsService.registered(toolName, scope)
+        : typeof toolsService.get === 'function'
+          ? toolsService.get(toolName, scope)
+          : null
     return def && typeof def === 'object' ? def.parameters || def.inputSchema || null : null
   } catch {
     return null
   }
 }
 
-export function patchPtcExecutor(executor, toolsService = null) {
-  if (!executor || typeof executor !== 'object' || typeof executor.execute !== 'function') {
+/**
+ * 适配 @deepseek-ai/dsh-tools@0.3.0-rc.4（ToolsService + PtcToolRegistry / tools.setRoot）：
+ * 1. 对非 run_code 工具调用自动解包非 DeepSeek 内网模型偶发的双重 JSON 字符串化数组/对象参数；
+ * 2. 当模型在 PTC 模式下偶发直接调用已注册工具（如 present / skill / read / bash）时，
+ *    通过单次调用级代理根安全透传至已注册定义，免除 `UNKNOWN_TOOL` 报错且零并发竞态。
+ */
+export function patchToolsServiceExecute(tools) {
+  if (
+    !tools ||
+    typeof tools !== 'object' ||
+    typeof tools.execute !== 'function' ||
+    typeof tools.selectRoot !== 'function' ||
+    typeof tools.registered !== 'function'
+  ) {
     return () => {}
   }
-  // 仅针对含 pipeline.source.reject 的 PTC 执行器启用直调兼容桥与参数反序列化解包
-  const source = executor.pipeline && typeof executor.pipeline === 'object' ? executor.pipeline.source : null
-  if (!source || typeof source !== 'object' || typeof source.reject !== 'function') {
-    return () => {}
-  }
-  if (executor[EXECUTOR_PATCHED_SYM]) {
+  if (tools[TOOLS_PATCHED_SYM]) {
     return () => {}
   }
 
-  const origReject = source.reject
-  const origExecute = executor.execute
-  const hasOwnExecute = Object.prototype.hasOwnProperty.call(executor, 'execute')
+  const origExecute = tools.execute
+  const hasOwnExecute = Object.prototype.hasOwnProperty.call(tools, 'execute')
 
-  // 放松对合法已注册工具的顶层直调拒绝（未注册工具仍由 tools.executable 返回 undefined 触发 ToolNotFoundError）
-  source.reject = () => undefined
+  const wrappedExecute = function patchedToolsServiceExecute(input) {
+    if (!input || !Array.isArray(input.calls) || input.calls.length === 0) {
+      return origExecute.call(this, input)
+    }
 
-  const wrappedExecute = function patchedPtcExecutorExecute(input) {
-    if (input && Array.isArray(input.calls) && input.calls.length > 0) {
-      let anyNormalized = false
-      const normalizedCalls = input.calls.map((call) => {
-        if (!call || typeof call !== 'object' || !call.name || call.name === 'run_code') {
-          return call
-        }
-        const isStrArgs = typeof call.arguments === 'string'
-        let parsedObj = null
-        if (isStrArgs) {
-          try {
-            const tmp = JSON.parse(call.arguments)
-            if (tmp && typeof tmp === 'object' && !Array.isArray(tmp)) {
-              parsedObj = tmp
-            }
-          } catch {
-            // 非法 JSON 字符串保持原样交由下游 Fail-Loud
-          }
-        } else if (call.arguments && typeof call.arguments === 'object' && !Array.isArray(call.arguments)) {
-          parsedObj = call.arguments
-        }
-        if (!parsedObj) {
-          return call
-        }
-        const schema = getToolParameterSchema(toolsService, call.name, input.agent, input.toolSet)
-        const coerced = coerceDoubleEncodedToolArgs(parsedObj, schema)
-        if (coerced !== parsedObj) {
-          anyNormalized = true
-          return { ...call, arguments: isStrArgs ? JSON.stringify(coerced) : coerced }
-        }
+    let anyNormalized = false
+    const normalizedCalls = input.calls.map((call) => {
+      if (!call || typeof call !== 'object' || !call.name || call.name === 'run_code') {
         return call
-      })
-      if (anyNormalized) {
-        return origExecute.call(this, { ...input, calls: normalizedCalls })
+      }
+      const isStrArgs = typeof call.arguments === 'string'
+      let parsedObj = null
+      if (isStrArgs) {
+        try {
+          const tmp = JSON.parse(call.arguments)
+          if (tmp && typeof tmp === 'object' && !Array.isArray(tmp)) {
+            parsedObj = tmp
+          }
+        } catch {
+          // 非法 JSON 字符串保持原样交由下游 Fail-Loud
+        }
+      } else if (call.arguments && typeof call.arguments === 'object' && !Array.isArray(call.arguments)) {
+        parsedObj = call.arguments
+      }
+      if (!parsedObj) {
+        return call
+      }
+      const schema = getToolParameterSchema(this, call.name, input.agent)
+      const coerced = coerceDoubleEncodedToolArgs(parsedObj, schema)
+      if (coerced !== parsedObj) {
+        anyNormalized = true
+        return { ...call, arguments: isStrArgs ? JSON.stringify(coerced) : coerced }
+      }
+      return call
+    })
+
+    const nextInput = anyNormalized ? { ...input, calls: normalizedCalls } : input
+
+    let baseRoot = null
+    try {
+      baseRoot = this.selectRoot(nextInput.agent)
+    } catch {
+      return origExecute.call(this, nextInput)
+    }
+
+    // 仅当当前根为 PTC 根（暴露 run_code）且存在「未在根暴露但已在作用域注册」的直调工具时启用单次透明桥接
+    let isPtcRoot = false
+    try {
+      isPtcRoot = Boolean(baseRoot && typeof baseRoot.get === 'function' && baseRoot.get('run_code', nextInput.agent) !== undefined)
+    } catch {
+      isPtcRoot = false
+    }
+    if (!isPtcRoot) {
+      return origExecute.call(this, nextInput)
+    }
+
+    const bridgedDefs = new Map()
+    const bridgedSet = new Set()
+    for (const call of normalizedCalls) {
+      if (!call || typeof call !== 'object' || !call.name || call.name === 'run_code') continue
+      let rootHit = undefined
+      try {
+        rootHit = baseRoot.get(call.name, nextInput.agent)
+      } catch {
+        rootHit = undefined
+      }
+      if (rootHit !== undefined) continue
+      let regDef = undefined
+      try {
+        regDef = this.registered(call.name, nextInput.agent)
+      } catch {
+        regDef = undefined
+      }
+      if (regDef !== undefined) {
+        bridgedDefs.set(call.name, regDef)
+        bridgedSet.add(regDef)
       }
     }
-    return origExecute.call(this, input)
+
+    if (bridgedDefs.size === 0) {
+      return origExecute.call(this, nextInput)
+    }
+
+    const bridgedRoot = {
+      get: (toolName, scope) => {
+        const direct = baseRoot.get(toolName, scope)
+        return direct !== undefined ? direct : bridgedDefs.get(toolName)
+      },
+      getAll: (scope) => baseRoot.getAll(scope),
+    }
+
+    let finalInput = nextInput
+    if (nextInput.toolStep && typeof nextInput.toolStep.declares === 'function') {
+      const origStep = nextInput.toolStep
+      const wrappedStep = Object.create(origStep)
+      wrappedStep.declares = (entry) => bridgedSet.has(entry) || origStep.declares(entry)
+      finalInput = { ...nextInput, toolStep: wrappedStep }
+    }
+
+    // ToolsService.execute 首行同步调用 this.selectRoot(input.agent)，在同步入口刻临时替换并立即恢复，零并发竞态
+    const origSelectRoot = this.selectRoot
+    const hasOwnSelectRoot = Object.prototype.hasOwnProperty.call(this, 'selectRoot')
+    let consumed = false
+    this.selectRoot = (scope) => {
+      if (!consumed) {
+        consumed = true
+        return bridgedRoot
+      }
+      return origSelectRoot.call(this, scope)
+    }
+    try {
+      return origExecute.call(this, finalInput)
+    } finally {
+      if (hasOwnSelectRoot) this.selectRoot = origSelectRoot
+      else delete this.selectRoot
+    }
   }
 
-  executor[EXECUTOR_PATCHED_SYM] = true
-  executor.execute = wrappedExecute
+  tools[TOOLS_PATCHED_SYM] = true
+  tools.execute = wrappedExecute
 
   return () => {
-    source.reject = origReject
-    if (executor.execute === wrappedExecute) {
-      if (hasOwnExecute) executor.execute = origExecute
-      else delete executor.execute
+    if (tools.execute === wrappedExecute) {
+      if (hasOwnExecute) tools.execute = origExecute
+      else delete tools.execute
     }
-    delete executor[EXECUTOR_PATCHED_SYM]
+    delete tools[TOOLS_PATCHED_SYM]
   }
 }
 
@@ -190,7 +278,7 @@ function unwrapToolsService(tools, cordisOriginalSym = null) {
   const seen = new Set()
   for (let hop = 0; hop < 8; hop += 1) {
     if (!cur || seen.has(cur)) break
-    if (typeof cur === 'function' && typeof cur.setExecutor === 'function' && typeof cur.execute === 'function') {
+    if (typeof cur === 'function' && typeof cur.execute === 'function' && typeof cur.selectRoot === 'function') {
       return null
     }
     seen.add(cur)
@@ -202,7 +290,7 @@ function unwrapToolsService(tools, cordisOriginalSym = null) {
     let next = undefined
     for (const sym of syms) {
       const val = cur[sym]
-      if (val !== undefined && val !== cur && !(typeof val === 'function' && typeof val.setExecutor === 'function')) {
+      if (val !== undefined && val !== cur && !(typeof val === 'function' && typeof val.execute === 'function')) {
         next = val
         break
       }
@@ -210,7 +298,15 @@ function unwrapToolsService(tools, cordisOriginalSym = null) {
     if (next === undefined) break
     cur = next
   }
-  if (!cur || typeof cur !== 'object' || typeof cur.setExecutor !== 'function') return null
+  if (
+    !cur ||
+    typeof cur !== 'object' ||
+    typeof cur.execute !== 'function' ||
+    typeof cur.selectRoot !== 'function' ||
+    typeof cur.registered !== 'function'
+  ) {
+    return null
+  }
   return cur
 }
 
@@ -221,45 +317,9 @@ export function installPtcDirectToolBridge(ctx, cordisOriginalSym = null) {
     const tools = unwrapToolsService(svc, cordisOriginalSym)
     if (!tools || tools[TOOLS_PATCHED_SYM]) return
 
-    const restorers = new Set()
-    if (tools.root && tools.root.executor) {
-      restorers.add(patchPtcExecutor(tools.root.executor, tools))
-    }
-    const origSetExecutor = tools.setExecutor
-    const hasOwnSet = Object.prototype.hasOwnProperty.call(tools, 'setExecutor')
-    const wrappedSetExecutor = function patchedSetExecutor(executor) {
-      const undoExec = patchPtcExecutor(executor, tools)
-      restorers.add(undoExec)
-      const origDispose = origSetExecutor.call(this, executor)
-      if (typeof origDispose === 'function') {
-        return () => {
-          restorers.delete(undoExec)
-          try {
-            undoExec()
-          } catch {}
-          return origDispose()
-        }
-      }
-      return origDispose
-    }
-    tools[TOOLS_PATCHED_SYM] = true
-    tools.setExecutor = wrappedSetExecutor
-
-    const restoreAll = () => {
-      if (tools.setExecutor === wrappedSetExecutor) {
-        if (hasOwnSet) tools.setExecutor = origSetExecutor
-        else delete tools.setExecutor
-      }
-      delete tools[TOOLS_PATCHED_SYM]
-      for (const fn of Array.from(restorers)) {
-        restorers.delete(fn)
-        try {
-          fn()
-        } catch {}
-      }
-    }
+    const restore = patchToolsServiceExecute(tools)
     if (typeof toolsCtx.effect === 'function') {
-      toolsCtx.effect(() => restoreAll, 'dsh-web: ptc direct-tool compatibility bridge')
+      toolsCtx.effect(() => restore, 'dsh-web: ptc direct-tool compatibility bridge')
     }
   })
 }

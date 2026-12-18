@@ -39,10 +39,10 @@
 
 - **数字员工（Preset）**：`1` 位全能默认主助手 **「办公助手（`preset-standard`）」**（默认装配全部 6 项核心办公技能、3 款标准 MCP 与国网内网邮箱插件，一站承接综合问答、公文写作排版合稿、PPT、表格批处理与多模态任务，支持在 `/ops` 在线修改名称、头像、简介、开场提问表、职责准则与绑定工具且重启不覆写） + `1` 个按需研发专员 **「扩展开发助手（`preset-cordis`）」** + 已授权独立业务应用随包专员与个人自建数字员工。
 - **内置通用技能（7 项：6 默认 + 1 按需）**：涵盖平台使用帮助（内置图文技能 `skill-platform-help`，与 [普通员工办公使用手册](docs/user-manual.md) 保持口径一致）、**国网公文写作与排版合稿**（`skill-sgcc-word`，合并写作反套话规范与单位模板 `build/clean/merge` 为唯一引擎）、**Excel 表格批处理与数据分析**（`skill-excel-processor`，支持多表汇总/按列拆分/清洗统计/双表对账）、PDF 表格提取与拆并（`skill-pdf-toolkit`）、Word/PPT 高清中文配图生成（`skill-chart-report`）、识图 OCR/语音转写与图像生成（`skill-multimodal-studio`），以及平台扩展与业务场景研发规范 `skill-dsh-intranet-spec`（按需开启）。
-- **内置标准连接器（3 款，全部默认开启）**：**网页操作（受控浏览器，`browser`）**、**PDF 长文档分页精读（`mcp-pdf`）**、**受控网页正文速抓（`mcp-fetch`）**；**全部 27 项内置能力均随镜像预置真机操作视频（MP4）+ 单页图文手册（PDF）+ 实机截图（全部支持页内弹窗预览），并在 `/ops` 支持随时覆盖与多选 `.zip` 批量导入**。
-- **纯离线工作台插件（[plugins-manifest.json](deploy/plugins-manifest.json) 纳管 15 款：13 默认 + 2 按需）**：
-  - **13 款默认开启**：`dsh-univer-office@0.6.2`（在线办公编辑）、`dsh-ppt@1.2.2`（PPT 工作台与制作）、`dsh-kill-ai-slop@0.8.2`（文档去 AI 味三维质检）、`dsh-sgcc-sso-auth@2.2.0`（国网内网邮箱［含安全登录、弹窗内纯 API `L-100514` 短信二次认证、复用 TGC 票据签发、受控浏览器兜底同步与随包 `sgcc-intranet-mail` 技能］，单插件合一）、`dsh-prime-memory@0.35.0-rc.1`（纯后台异步批量蒸馏跨会话长期记忆，独立 `dsh-memory` 档位与 8 类密钥脱敏，支持在「设置 → 个人记忆」可视化管理并自动迁移旧库）、`dsh-md-plus@0.6.2`（流程图与排版）、`dsh-genui@0.3.4`（内联交互图表看板）、`dsh-ask-selection@0.2.1`（划词追问改稿）、`@showin2333/dsh-plugin-share-image@1.1.3`（分享长图）、`@deepseek-ai/dsh-experimental-session-titles-bundle`（动态标题）、`@deepseek-ai/dsh-experimental-session-search`（跨会话检索）、`dsh-message-rewind@1.4.1`（历史消息编辑与回滚）、`dsh-language-guard@0.4.1`（中文思考与过程语言锁定）。
-  - **2 款按需开启**：`@jeffreylong/dsh-mindmap@0.2.1`（思维导图查看编辑）、`dsh-xmind-excel@1.0.6`（思维导图转推进台账）。
+- **内置标准连接器（3 款，全部默认开启）**：**网页操作（受控浏览器，`browser`）**、**PDF 长文档分页精读（`mcp-pdf`）**、**受控网页正文速抓（`mcp-fetch`）**；**全部 30 项内置能力均支持展陈视频（MP4）+ 单页图文手册（PDF）+ 实机截图（全部支持页内弹窗预览），并在 `/ops` 支持随时覆盖与多选 `.zip` 批量导入**。
+- **纯离线工作台插件（[plugins-manifest.json](deploy/plugins-manifest.json) 纳管 18 款：14 默认 + 4 按需，底座基于 Node 24 + `@deepseek-ai/dsh@0.3.0-rc.4`）**：
+  - **14 款默认开启**：`dsh-univer-office@0.6.2`（在线办公编辑）、`dsh-compaction-weave@0.8.24`（分层长上下文压缩与 `zstd` 原文归档回查）、`@deepseek-ai/dsh-session-auto-resume`（重启中断任务断点恢复）、`dsh-ppt@1.3.2`（PPT 工作台与制作）、`dsh-sgcc-sso-auth@2.2.0`（国网内网邮箱［含安全登录、弹窗内纯 API `L-100514` 短信二次认证、复用 TGC 票据签发、受控浏览器兜底同步与随包 `sgcc-intranet-mail` 技能］，单插件合一）、`dsh-prime-memory@0.36.0`（纯后台异步批量蒸馏跨会话长期记忆，独立 `dsh-memory` 档位与 8 类密钥脱敏，支持在「设置 → 个人记忆」可视化管理并自动迁移旧库）、`dsh-md-plus@0.6.2`（流程图与排版）、`dsh-genui@0.3.6`（内联交互图表看板，按需技能 `skill:dsh-genui` 零首轮 Token 占用）、`dsh-ask-selection@0.2.1`（划词追问改稿）、`@showin2333/dsh-plugin-share-image@1.1.3`（分享长图）、`@deepseek-ai/dsh-experimental-session-titles-bundle`（动态标题）、`@deepseek-ai/dsh-experimental-session-search`（跨会话检索）、`dsh-message-rewind@1.7.8`（历史消息编辑与回滚）、`dsh-language-guard@0.4.1`（中文思考与过程语言锁定）。
+  - **4 款按需开启**：`@deepseek-ai/dsh-timeline`（多步骤任务时间线视图）、`dsh-kill-ai-slop@0.8.2`（文档去 AI 味三维质检）、`@jeffreylong/dsh-mindmap@0.2.1`（思维导图查看编辑）、`dsh-xmind-excel@1.0.6`（思维导图转推进台账）。
 - **双向流式开放公共能力网关（`/api/open/v1/*`）+ 容器免密工具 `dsh-open`**：向在线容器、业务应用与外部 `ak-*` 调用方统一提供 `llm`、System-One `decision`（`/v1/systemone`）、`doc`（`/v1/convert` & `/v1/extract` & 解压）、`vision`、`speech`（ASR / Diarize / TTS）、`image`、`embedding`、`library`、`catalog`、`idp` 与异步 `agent/chat` / `automation/trigger`（睡眠容器自动冷唤醒并续跑）。
 
 ### 2. 五类标准扩展能力接入速览（公网生态 100% 同构兼容）
@@ -133,7 +133,7 @@
   - [deploy/offline/部署说明.md](deploy/offline/部署说明.md) — 离线镜像交付包内容清单与跨节点分栈导入说明
 - **4. 准备研发或迁入业务场景（纯技能 / RPA 技能 / 外部系统+MCP / 全栈 `.tgz` 业务应用）**：
   - [docs/scenario-onboarding.md](docs/scenario-onboarding.md) — **业务场景开发与迁入手册**（含 4 大业务场景分类选型与财务 8+4、i6000 监控与审计/督办 `.tgz` 真实改造实操、开放公共能力网关、自动化唤醒与十条安全合规红线；配套 Word 版 [docs/渝电小信-业务场景开发与迁入手册.docx](docs/渝电小信-业务场景开发与迁入手册.docx) 与开箱即用脚手架包 `docs/渝电小信底座扩展开发手册与脚手架包.zip`）
-  - [docs/plugins.md](docs/plugins.md) — Golden Profile 6 个系统必须件、15 款离线插件分层契约与 `P-CHECK-1~6` 预检门禁
+  - [docs/plugins.md](docs/plugins.md) — Golden Profile 6 个系统必须件、18 款离线插件分层契约与 `P-CHECK-1~6` 预检门禁
   - [docs/agents/customization.md](docs/agents/customization.md) — 上游 `@deepseek-ai/dsh` 零手术定制维护账本
 - **5. 底座工程规范、版本账本与验收清单**：
   - [CHANGELOG.md](CHANGELOG.md) — 平台底座语义化版本演进与发行变更账本

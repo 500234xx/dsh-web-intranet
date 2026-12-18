@@ -86,7 +86,7 @@ def test_watchdog_js_behaviors():
     r = subprocess.run(
         ["docker", "run", "--rm", "--entrypoint", "node",
          "-v", f"{E2E_DIR}:/t:ro",
-         os.environ.get("DSH_INSTANCE_IMAGE", "dsh-web-instance:0.2.2-rc.2"),
+         os.environ.get("DSH_INSTANCE_IMAGE", "dsh-web-instance:0.3.0-rc.4"),
          "/t/watchdog_cases.mjs"],
         capture_output=True, text=True, timeout=60,
     )

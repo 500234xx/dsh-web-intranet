@@ -47,7 +47,7 @@ def stack():
             "DSH_PUBLIC_ORIGIN=http://127.0.0.1:8000\n"
             "DSH_PUBLIC_PORT=8000\n"
             f"DSH_ADMIN_USER={ADMIN}\nDSH_ADMIN_PASSWORD={ADMIN_PW}\n"
-            "DSH_INSTANCE_IMAGE=dsh-web-instance:0.2.2-rc.2\n"
+            "DSH_INSTANCE_IMAGE=dsh-web-instance:0.3.0-rc.4\n"
             # 故意用非默认值：测试断言绑这些值，证明上限真从部署配置传入
             "DSH_INSTANCE_CPU_LIMIT=1.5\nDSH_INSTANCE_MEM_LIMIT=3g\n"
             # CI 冷机上实例应用就绪远慢于真机（A9 实测 20 并发 180s 够用），

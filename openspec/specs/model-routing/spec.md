@@ -49,11 +49,11 @@ When a logical tier or model node binds multiple upstream endpoints, the Open Ga
 - **THEN** requests from the same session stick to the same healthy upstream instance for Prefix KV Cache reuse and fail over automatically if that instance errors or throttles
 
 ### Requirement: Pure-Percentage Context Compaction, Runtime Budget Controls, and Window Propagation
-The platform SHALL derive tier `contextWindow` and proportional `maxTokens` (`0.125`), expose runtime `compact_threshold_pct` (`82%`), `compact_retain_pct` (`12%`), and `ptc_timeout_sec` (`300s`) in `/ops` and `/api/public/config`, run `compaction-basic` with `headroomTokens: 0`, and clamp oversize `max_tokens` at the Open Gateway.
+The platform SHALL derive tier `contextWindow`, proportional `maxTokens` (`0.125`), and proportional `spill-policy` `maxInlineTokens` (`clamp(1500, 6000, floor(W * 0.02))`, env/runtime overridable), expose `compact_threshold_pct` (`82%`), `compact_retain_pct` (`12%`), and `ptc_timeout_sec` (`300s`) in `/ops`, propagate pure-percentage settings (`headroomTokens: 0`) to `dsh-compaction-weave`, and clamp oversize `max_tokens`.
 
 #### Scenario: Running an agent loop across small or 128K intranet models
 - **WHEN** a logical tier routes to any `8K–1M` model node (such as a `32768`-token `32K` or `131072`-token `128K` intranet model)
-- **THEN** the workspace receives both the derived `contextWindow` and proportionally derived `maxTokens` (`4096` for `32K`, `16384` for `128K`), `compaction-basic` scales trigger, retention, and summary output purely by window percentage (`headroomTokens: 0`), and the Open Gateway clamps oversize caller `max_tokens` down to the derived limit unless explicitly overridden by `extra_body` or `default_body`
+- **THEN** the workspace receives the derived `contextWindow`, proportional `maxTokens` (`4096` for `32K`, `16384` for `128K`), and proportional `spill-policy` inline cap (`2560` for `128000` / `2621` for `131072`), `dsh-compaction-weave` (and headless `compaction-basic`) scales trigger, retention, and summary output purely by window percentage (`headroomTokens: 0`), and the Open Gateway clamps oversize caller `max_tokens` down to the derived limit unless explicitly overridden by `extra_body` or `default_body`
 
 ### Requirement: Native System-One Jev Pre-Routing
 The platform SHALL support optional millisecond pre-routing escalation by invoking the native Jev `System-One` `/v1/systemone` engine under configurable gateway timeouts and circuit breakers.

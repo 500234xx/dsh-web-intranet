@@ -192,8 +192,8 @@ def test_v1210_unified_mail_plugin_and_27_builtin_catalog():
     assert "mcp-sqlite" not in mcp_ids
 
     plugins = manifest.get("plugins") or []
-    assert len(plugins) == 15
-    assert len(BUILTIN_DIGITAL_EMPLOYEES) + len(skill_ids) + len(mcp_ids) + len(plugins) == 27
+    assert len(plugins) == 18
+    assert len(BUILTIN_DIGITAL_EMPLOYEES) + len(skill_ids) + len(mcp_ids) + len(plugins) == 30
 
     sso_entry = next(p for p in plugins if p["id"] == "dsh-sgcc-sso-auth")
     assert sso_entry["version"] == "2.2.0"

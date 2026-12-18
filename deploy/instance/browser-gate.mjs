@@ -451,9 +451,83 @@ function cleanElementDescriptor(raw) {
   return shortText(s, 24);
 }
 
+const TARGET_ALIAS_TOOLS = new Set([
+  "browser_click",
+  "browser_dblclick",
+  "browser_type",
+  "browser_hover",
+  "browser_select_option",
+  "browser_snapshot",
+  "browser_take_screenshot",
+  "browser_evaluate",
+  "browser_check",
+  "browser_uncheck",
+  "browser_drop",
+  "browser_generate_locator",
+  "browser_highlight",
+  "browser_verify_list_visible",
+  "browser_verify_value",
+]);
+
+export function normalizePlaywrightToolArgs(cleanToolName, rawArgs) {
+  if (!rawArgs || typeof rawArgs !== "object" || Array.isArray(rawArgs)) {
+    return { args: rawArgs, mutated: false };
+  }
+  let mutated = false;
+  const next = { ...rawArgs };
+  const nonEmptyStr = (v) => (v !== undefined && v !== null ? String(v).trim() : "");
+
+  if (TARGET_ALIAS_TOOLS.has(cleanToolName)) {
+    if (Object.prototype.hasOwnProperty.call(next, "ref")) {
+      if (!nonEmptyStr(next.target) && nonEmptyStr(next.ref)) {
+        next.target = nonEmptyStr(next.ref);
+      }
+      delete next.ref;
+      mutated = true;
+    }
+  } else if (cleanToolName === "browser_fill_form" && Array.isArray(next.fields)) {
+    let fieldsMutated = false;
+    const mappedFields = next.fields.map((field) => {
+      if (!field || typeof field !== "object") return field;
+      if (Object.prototype.hasOwnProperty.call(field, "ref")) {
+        fieldsMutated = true;
+        const copy = { ...field };
+        if (!nonEmptyStr(copy.target) && nonEmptyStr(copy.ref)) {
+          copy.target = nonEmptyStr(copy.ref);
+        }
+        delete copy.ref;
+        return copy;
+      }
+      return field;
+    });
+    if (fieldsMutated) {
+      next.fields = mappedFields;
+      mutated = true;
+    }
+  } else if (cleanToolName === "browser_drag") {
+    if (Object.prototype.hasOwnProperty.call(next, "startRef")) {
+      if (!nonEmptyStr(next.startTarget) && nonEmptyStr(next.startRef)) {
+        next.startTarget = nonEmptyStr(next.startRef);
+      }
+      delete next.startRef;
+      mutated = true;
+    }
+    if (Object.prototype.hasOwnProperty.call(next, "endRef")) {
+      if (!nonEmptyStr(next.endTarget) && nonEmptyStr(next.endRef)) {
+        next.endTarget = nonEmptyStr(next.endRef);
+      }
+      delete next.endRef;
+      mutated = true;
+    }
+  }
+
+  return { args: mutated ? next : rawArgs, mutated };
+}
+
 function resolveElementLabel(toolArgs) {
   if (!toolArgs || typeof toolArgs !== "object") return "";
-  const refKey = toolArgs.ref != null ? String(toolArgs.ref).trim() : "";
+  const rawRef = toolArgs.target != null ? toolArgs.target : toolArgs.ref;
+  const refKey = rawRef != null ? String(rawRef).trim() : "";
   const fromRef = refKey && latestRefBoxes.has(refKey) ? latestRefBoxes.get(refKey)?.label || "" : "";
   const raw = toolArgs.element || toolArgs.label || fromRef || toolArgs.selector || "";
   return cleanElementDescriptor(raw);
@@ -499,7 +573,12 @@ export function formatChineseStepSummary(toolName, toolArgs = {}, pageTitle = ""
     case "browser_fill_form": {
       const fields = Array.isArray(toolArgs?.fields) ? toolArgs.fields : [];
       const names = fields
-        .map((f) => cleanElementDescriptor(f?.name || f?.label || (f?.ref && latestRefBoxes.get(String(f.ref))?.label) || ""))
+        .map((f) => {
+          const fKey = f?.target != null ? f.target : f?.ref;
+          return cleanElementDescriptor(
+            f?.name || f?.label || (fKey != null && latestRefBoxes.get(String(fKey))?.label) || ""
+          );
+        })
         .filter(Boolean)
         .slice(0, 2);
       return names.length ? `填写表单 · ${names.join("、")}` : "填写表单";
@@ -1480,7 +1559,7 @@ async function captureStepFrame(toolName, toolArgs = {}, { hintBox = null, summa
   const cleanTool = normalizeToolName(toolName);
   const elementHint = resolveElementLabel(toolArgs);
   const selectorHint = String(
-    elementHint || toolArgs?.selector || toolArgs?.ref || toolArgs?.url || ""
+    elementHint || toolArgs?.selector || toolArgs?.target || toolArgs?.ref || toolArgs?.url || ""
   ).slice(0, 160);
 
   const sweep = await sweepAllPageTargetsForForbiddenUrls();
@@ -2497,19 +2576,26 @@ function sendLoginPauseRpcResponse(res, rpcId, incomingSid = "") {
   );
 }
 
-async function detectAdminActionAttempt(toolName, toolArgs) {
+export async function detectAdminActionAttempt(toolName, toolArgs) {
+  const formFields = Array.isArray(toolArgs?.fields)
+    ? toolArgs.fields.flatMap((f) => (f && typeof f === "object" ? [f.target, f.ref, f.name, f.label] : []))
+    : [];
   const fields = [
     toolArgs.url,
     toolArgs.href,
     toolArgs.element,
     toolArgs.text,
     toolArgs.selector,
+    toolArgs.target,
+    toolArgs.startTarget,
+    toolArgs.endTarget,
     toolArgs.label,
     toolArgs.name,
     toolArgs.code,
     toolArgs.function,
     toolArgs.script,
     toolArgs.expression,
+    ...formFields,
   ]
     .filter((v) => typeof v === "string" && v.trim())
     .map((v) => v.trim());
@@ -2666,9 +2752,23 @@ const mcpServer = http.createServer(async (req, res) => {
   const isToolCall = Boolean(rpc && rpc.method === "tools/call");
   const toolName = isToolCall ? String(rpc.params?.name || "") : "";
   const cleanToolName = normalizeToolName(toolName);
-  const toolArgs = isToolCall && rpc.params?.arguments && typeof rpc.params.arguments === "object"
+  const rawToolArgs = isToolCall && rpc.params?.arguments && typeof rpc.params.arguments === "object"
     ? rpc.params.arguments
     : {};
+  const normalizedCallArgs = isToolCall
+    ? normalizePlaywrightToolArgs(cleanToolName, rawToolArgs)
+    : { args: rawToolArgs, mutated: false };
+  const toolArgs = normalizedCallArgs.args;
+  const forwardBody =
+    isToolCall && normalizedCallArgs.mutated && rpc?.params
+      ? Buffer.from(
+          JSON.stringify({
+            ...rpc,
+            params: { ...rpc.params, arguments: toolArgs },
+          }),
+          "utf8",
+        )
+      : rawBody;
   const incomingSid = String(req.headers["mcp-session-id"] || "").trim();
 
   // 1) 硬性阻断受控浏览器访问或点击平台自身管理后台与管理接口
@@ -2936,11 +3036,16 @@ const mcpServer = http.createServer(async (req, res) => {
       let preUrl = "";
       let preCaptured = false;
       if (isToolCall && PRE_INTERACT_TOOLS.has(cleanToolName)) {
+        const directRef = toolArgs?.target != null ? toolArgs.target : toolArgs?.ref;
+        const firstFieldRef =
+          Array.isArray(toolArgs?.fields) && toolArgs.fields[0]
+            ? (toolArgs.fields[0].target != null ? toolArgs.fields[0].target : toolArgs.fields[0].ref)
+            : null;
         const refId =
-          toolArgs?.ref != null
-            ? String(toolArgs.ref).trim()
-            : Array.isArray(toolArgs?.fields) && toolArgs.fields[0]?.ref != null
-              ? String(toolArgs.fields[0].ref).trim()
+          directRef != null
+            ? String(directRef).trim()
+            : firstFieldRef != null
+              ? String(firstFieldRef).trim()
               : "";
         const refEntry = refId && latestRefBoxes.has(refId) ? latestRefBoxes.get(refId) : null;
         const hintBox =
@@ -2966,13 +3071,13 @@ const mcpServer = http.createServer(async (req, res) => {
       let needFullRestart = false;
 
       try {
-        upstreamRes = await singleUpstreamPost(reqPath, buildHeadersForBody(rawBody), rawBody);
+        upstreamRes = await singleUpstreamPost(reqPath, buildHeadersForBody(forwardBody), forwardBody);
         if (isStaleMcpSessionResponse(upstreamRes.statusCode, incomingSid, rpc)) {
           try {
             const freshSid = await ensureFreshUpstreamSession(reqPath, req.headers);
             if (freshSid) {
               clientToUpstreamSession.set(incomingSid, freshSid);
-              upstreamRes = await singleUpstreamPost(reqPath, buildHeadersForBody(rawBody), rawBody);
+              upstreamRes = await singleUpstreamPost(reqPath, buildHeadersForBody(forwardBody), forwardBody);
             } else {
               needFullRestart = true;
             }
@@ -3037,7 +3142,7 @@ const mcpServer = http.createServer(async (req, res) => {
               if (freshSid) clientToUpstreamSession.set(incomingSid, freshSid);
             } catch {}
           }
-          upstreamRes = await singleUpstreamPost(reqPath, buildHeadersForBody(rawBody), rawBody);
+          upstreamRes = await singleUpstreamPost(reqPath, buildHeadersForBody(forwardBody), forwardBody);
         }
       }
 
