@@ -448,7 +448,7 @@ mkdir -p "$DSH_HOME" "$HOME/.config/pip" "$HOME/.local/bin" "$_WS_DIR" "$DSH_SCR
 # 跨节点热冷存储分置：当挂载了 DSH_PERSIST_STATE_DIR（如 NFSv4 下的用户 state 目录）时，
 # 将轻量会话轨迹、附件实体、记忆存储、自建数字员工与技能软链至共享存储，让 node_modules 与浏览器锁保留在本机高速盘
 if [ -n "${DSH_PERSIST_STATE_DIR:-}" ] && [ -d "${DSH_PERSIST_STATE_DIR}" ]; then
-    for _sub in sessions storages custom-presets skills attachments; do
+    for _sub in sessions storages custom-presets skills attachments memory; do
         _persist_target="${DSH_PERSIST_STATE_DIR}/${_sub}"
         _local_path="${DSH_HOME}/${_sub}"
         mkdir -p "${_persist_target}" || continue

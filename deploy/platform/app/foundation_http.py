@@ -225,6 +225,17 @@ def _find_tls_ca_file() -> Path | None:
 _DEFAULT_PUBLIC_SEED_TIERS = [
     {"id": "dsh-fast", "name": "渝电小信 · 极速模式", "fallbackTier": "dsh-default", "contextWindow": 128000},
     {"id": "dsh-default", "name": "渝电小信 · 思考模式", "default": "intranet-chat", "contextWindow": 200000},
+    {
+        "id": "dsh-memory",
+        "name": "渝电小信 · 记忆模型",
+        "short_name": "记忆",
+        "description": "后台异步跨会话记忆提取与整合专用档位（不出现在员工对话开关，未单独绑定节点时自动复用极速模式）",
+        "fallbackTier": "dsh-fast",
+        "reasoning_effort": "none",
+        "visible_in_chat": False,
+        "ptc_enabled": False,
+        "contextWindow": 128000,
+    },
 ]
 
 

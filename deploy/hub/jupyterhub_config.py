@@ -38,6 +38,7 @@ _PRODUCT_NAME = os.environ.get("DSH_PRODUCT_NAME", "渝电小信").strip() or "�
 _DEFAULT_LOGIC_TIERS = [
     {"id": "dsh-fast", "name": f"{_PRODUCT_NAME} · 极速模式", "contextWindow": 128000},
     {"id": "dsh-default", "name": f"{_PRODUCT_NAME} · 思考模式", "contextWindow": 200000},
+    {"id": "dsh-memory", "name": f"{_PRODUCT_NAME} · 记忆模型", "contextWindow": 128000},
 ]
 try:
     _tiers = [
@@ -1598,20 +1599,27 @@ try:
     with urllib.request.urlopen(f"{PLATFORM_INTERNAL_URL}/api/public/config", timeout=2) as _pub_resp:
         _pub_cfg = json.loads(_pub_resp.read())
     _merged_models = list(json.loads(DSH_MODEL_LIST))
-    _known_ids = {m["id"] for m in _merged_models if isinstance(m, dict) and m.get("id")}
-    for _ct in (_pub_cfg.get("chat_model_tiers") or []):
-        if isinstance(_ct, dict) and _ct.get("id") and _ct["id"] not in _known_ids:
-            _merged_models.append({
-                "id": str(_ct["id"]),
-                "name": str(_ct.get("full_name") or _ct.get("name") or _ct["id"]),
-                "contextWindow": int(_ct.get("contextWindow") or _ct.get("context_window") or 128000),
-            })
-            _known_ids.add(str(_ct["id"]))
+    _by_id = {m["id"]: m for m in _merged_models if isinstance(m, dict) and m.get("id")}
+    for _ct in (_pub_cfg.get("chat_model_tiers") or []) + (_pub_cfg.get("all_enabled_model_tiers") or []):
+        if isinstance(_ct, dict) and _ct.get("id"):
+            _cid = str(_ct["id"])
+            _cwin = int(_ct.get("contextWindow") or _ct.get("context_window") or 128000)
+            _cname = str(_ct.get("full_name") or _ct.get("name") or _cid)
+            if _cid in _by_id:
+                if _cwin >= 4096:
+                    _by_id[_cid]["contextWindow"] = _cwin
+                if _cname:
+                    _by_id[_cid]["name"] = _cname
+            else:
+                _item = {"id": _cid, "name": _cname, "contextWindow": _cwin}
+                _merged_models.append(_item)
+                _by_id[_cid] = _item
     for _tid in (_pub_cfg.get("all_enabled_model_tier_ids") or []):
         _clean_tid = str(_tid or "").strip()
-        if _clean_tid and _clean_tid not in _known_ids:
-            _merged_models.append({"id": _clean_tid, "name": _clean_tid, "contextWindow": 128000})
-            _known_ids.add(_clean_tid)
+        if _clean_tid and _clean_tid not in _by_id:
+            _item = {"id": _clean_tid, "name": _clean_tid, "contextWindow": 128000}
+            _merged_models.append(_item)
+            _by_id[_clean_tid] = _item
     _inst_model_list = json.dumps(_merged_models, ensure_ascii=False)
 except Exception:
     _inst_model_list = DSH_MODEL_LIST

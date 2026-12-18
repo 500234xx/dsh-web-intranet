@@ -352,22 +352,6 @@ iframe[src*="legacy-preview-pdf"],
   gap: 8px;
 }
 
-/* 隐藏 meow-memory 在侧栏会话行注入的黄色月亮图标，并在对话流内静默隐藏「已注入记忆」胶囊与「记忆梦境任务/反思」后台卡片（后台自动记忆照常落库，统一归口「设置 → 个人记忆」查看） */
-[data-meow-dreamed],
-[data-meow-dreaming],
-[data-meow-skip-dream],
-[data-meow-memory-anchor],
-[data-meow-memory-body],
-[data-meow-injection-anchor],
-[data-meow-injection-body],
-[data-meow-injection-prompt],
-[data-meow-inj-bar],
-[data-meow-bar],
-[data-chat-flow-key]:has(> [data-meow-inj-bar]),
-[data-chat-flow-key]:has(> [data-meow-delegate-text]) {
-  display: none !important;
-}
-
 /* 进行中/已完成会话单行 48px 极简顶栏：左侧仅留加粗会话标题，「对话 / 轨迹」合并至顶栏右侧紧凑胶囊切换 */
 header[data-window-drag]:not([class*="_headerBlank"]) {
   min-height: 48px !important;
@@ -2023,25 +2007,6 @@ button[aria-disabled="true"],
   filter: grayscale(0.35);
 }
 
-/* 静默隐藏插件后台内部排队消息（如 meow-memory-reflect / meow-memory-dream），100% 保留用户真实排队消息 */
-[data-queue-dock] li[data-dsh-internal-queue="1"],
-[data-queue-dock][data-dsh-queue-all-internal="1"] {
-  display: none !important;
-}
-[data-composer-placeholder][data-dsh-mask-internal-queue="1"]:not([data-scene-placeholder]) {
-  color: transparent !important;
-}
-[data-composer-placeholder][data-dsh-mask-internal-queue="1"]:not([data-scene-placeholder])::before {
-  content: attr(data-dsh-fallback-placeholder);
-  position: absolute;
-  inset: 0;
-  color: var(--q-text-3);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  pointer-events: none;
-}
-
 /* 默认单行动态折叠思考抬头：不论流式思考中或已完成态，未展开时始终显示单行当前思考步骤摘要，点击展开后完整展示并保持手动展开态 */
 [data-variant="think"] {
   max-width: 100%;
@@ -2137,78 +2102,6 @@ html[data-dsh-transcript-view="compact"] [data-dsh-routine-ctx="1"] {
 }
 `;
 
-const INTERNAL_QUEUE_MARKERS = ['[meow-memory-reflect]', '[meow-memory-dream]'];
-const DEFAULT_CLEAN_COMPOSER_PLACEHOLDER = '发消息或交代任务，/ 调用指令，@ 引用资料或对话';
-
-function isInternalQueueText(raw) {
-  const txt = String(raw || '');
-  for (const marker of INTERNAL_QUEUE_MARKERS) {
-    if (txt.includes(marker)) return true;
-  }
-  return false;
-}
-
-function scrubInternalQueueDock() {
-  const docks = document.querySelectorAll('[data-queue-dock]');
-  let pureInternalQueueActive = false;
-  for (const dock of docks) {
-    const rows = dock.querySelectorAll('li');
-    if (rows.length > 0) {
-      let internalCount = 0;
-      let userCount = 0;
-      for (const li of rows) {
-        if (isInternalQueueText(li.textContent)) {
-          internalCount += 1;
-          if (li.getAttribute('data-dsh-internal-queue') !== '1') {
-            li.setAttribute('data-dsh-internal-queue', '1');
-          }
-        } else {
-          userCount += 1;
-          if (li.hasAttribute('data-dsh-internal-queue')) {
-            li.removeAttribute('data-dsh-internal-queue');
-          }
-        }
-      }
-      if (internalCount > 0 && userCount === 0) {
-        pureInternalQueueActive = true;
-        if (dock.getAttribute('data-dsh-queue-all-internal') !== '1') {
-          dock.setAttribute('data-dsh-queue-all-internal', '1');
-        }
-      } else if (dock.hasAttribute('data-dsh-queue-all-internal')) {
-        dock.removeAttribute('data-dsh-queue-all-internal');
-      }
-    } else if (isInternalQueueText(dock.textContent)) {
-      pureInternalQueueActive = true;
-      if (dock.getAttribute('data-dsh-queue-all-internal') !== '1') {
-        dock.setAttribute('data-dsh-queue-all-internal', '1');
-      }
-    } else if (dock.hasAttribute('data-dsh-queue-all-internal')) {
-      dock.removeAttribute('data-dsh-queue-all-internal');
-    }
-  }
-
-  const placeholders = document.querySelectorAll('[data-composer-placeholder]');
-  for (const ph of placeholders) {
-    const txt = String(ph.textContent || '');
-    const shouldMask = pureInternalQueueActive && (txt.includes('插话') || txt.includes('排队'));
-    if (shouldMask) {
-      if (ph.getAttribute('data-dsh-mask-internal-queue') !== '1') {
-        ph.setAttribute('data-dsh-mask-internal-queue', '1');
-      }
-      if (ph.getAttribute('data-dsh-fallback-placeholder') !== DEFAULT_CLEAN_COMPOSER_PLACEHOLDER) {
-        ph.setAttribute('data-dsh-fallback-placeholder', DEFAULT_CLEAN_COMPOSER_PLACEHOLDER);
-      }
-    } else {
-      if (ph.hasAttribute('data-dsh-mask-internal-queue')) {
-        ph.removeAttribute('data-dsh-mask-internal-queue');
-      }
-      if (ph.hasAttribute('data-dsh-fallback-placeholder')) {
-        ph.removeAttribute('data-dsh-fallback-placeholder');
-      }
-    }
-  }
-}
-
 function cleanThinkingHeadline(raw) {
   const cleaned = String(raw || '')
     .replace(/[\r\n]+/g, ' ')
@@ -2277,6 +2170,9 @@ const CONTEXT_SOURCE_ZH_MAP = {
   'runtime-context': '运行环境',
   'system-reminder': '系统约定',
   memory: '个人记忆',
+  'plugin:memory': '个人记忆',
+  'dsh-prime-memory': '个人记忆',
+  'dsh-memory': '个人记忆',
   'meow-memory': '个人记忆',
 };
 
@@ -2406,7 +2302,6 @@ function installWorkspaceSubtitleScrubber() {
   let rafId = 0;
   const scrub = () => {
     rafId = 0;
-    scrubInternalQueueDock();
     enhanceThinkingHeaders(document);
     enhanceChatProcessChrome(document);
     // 内网 vLLM 未上报 prompt_tokens_details 时缓存命中恒为 0%：隐藏纯噪音「缓存命中 0%」，一旦 >0% 立即恢复显示
@@ -2491,7 +2386,7 @@ function installViewportScrollClamp() {
   window.addEventListener('scroll', clamp, { passive: true, capture: true });
 }
 
-const HOST_CLEANUP_VER = '24';
+const HOST_CLEANUP_VER = '25';
 
 export function ensureHostCleanupStyles() {
   if (typeof document === 'undefined') return;

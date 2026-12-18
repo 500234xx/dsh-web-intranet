@@ -54,15 +54,15 @@ The chat composer bar SHALL synchronize visible logical tiers (`enabled && visib
 - **THEN** the integrated composer top header cap updates to show that employee's avatar, title, and active plain-Chinese tools without floating duplicate tool tags outside the composer card
 
 ### Requirement: Account-Level Personal Memory Management and Compact Work Steps Default
-The workbench SHALL expose a `个人记忆` tab in Settings backed by `meow-memory`'s SQLite store (without duplicate jump buttons in `账号信息`, blocking writes during read-only inspect). It SHALL suppress session moons, transcript memory cards, and plugin-internal `[meow-memory-*]` rows/placeholders in `QueueDock` (preserving user-queued messages), and SHALL seed and serialize `ui-chat.transcriptView` to `compact` by default.
+The workbench SHALL expose a `个人记忆` tab in Settings backed by `dsh-prime-memory` (`$DSH_HOME/memory/memory.db` with idempotent legacy migration and multi-node symlink, blocking writes in inspect mode). Distillation SHALL run out-of-band on `dsh-memory` with secret redaction and stripped upstream client UI, while seeding `ui-chat.transcriptView` to `compact`.
 
 #### Scenario: Employee edits or deletes a personal memory in Settings
 - **WHEN** an employee opens `设置 → 个人记忆`, adds or edits a memory entry, and switches to `记忆时间线`
-- **THEN** changes persist directly in `/home/dsh/工作空间/.dsh-meow/memory.db` shared across all digital employees without noisy injection/dream cards in the chat transcript, while read-only admin inspection returns HTTP `403` on mutating requests
+- **THEN** changes persist directly in `$DSH_HOME/memory/memory.db` (and JSONL truth source, with any legacy `.dsh-meow/memory.db` entries migrated automatically once) shared across all digital employees without foreground reflection interruptions in the chat transcript, while read-only admin inspection returns HTTP `403` on mutating requests
 
-#### Scenario: Background memory reflection queues silently without hijacking QueueDock
-- **WHEN** `meow-memory` enqueues an internal `[meow-memory-reflect]` or `[meow-memory-dream]` task after a turn
-- **THEN** `QueueDock` hides internal memory rows (and hides the dock plus restores the normal composer placeholder when no real user message is queued) while keeping genuine user-queued messages visible
+#### Scenario: Background memory distillation runs out-of-band on the dedicated memory tier
+- **WHEN** an employee completes conversation turns while `dsh-prime-memory` is enabled
+- **THEN** L0 capture and L1/L2/L3 distillation execute asynchronously in the background via the `dsh-memory` logical tier (falling back to `dsh-fast` when unbound) with 8-category secret redaction and pure-offline SQLite FTS5 + jieba retrieval, never injecting foreground reflection turns into the user's active conversation window
 
 ### Requirement: Minimalist Active Conversation Chrome and Post-Turn Follow-Up Chips
 Active conversations SHALL render a single-row 48px header with a bold session title on the left (without duplicate employee badges) and a compact right-aligned `对话 / 轨迹` switcher, soft neutral user bubbles, avatar+name-only turn speakers, borderless turn-duration rows, and 3 asynchronous contextual follow-up chips (`↗`) below the latest completed turn's action bar while keeping bottom `tok/s` and context indicators intact.
@@ -118,7 +118,7 @@ The base platform SHALL ship 6 default-enabled general office skills plus 1 opt-
 - **THEN** `dsh-open` calls loopback `http://127.0.0.1:18935/api/open/v1/*` and emits structured JSON or a Fail-Loud non-zero error
 
 ### Requirement: Standard Interactive Card Default, PTC Direct-Tool Compatibility Bridge, and 4-Layer CJK Context Engineering
-The workbench SHALL keep PTC enabled in fast mode with `ptc-syntax-guard.mjs` (correct `file_path`, `300s` timeout, direct-tool compatibility bridge, and JSON arg unwrapping), SHALL enforce 4-layer CJK context engineering via `dsh-web-token-meter.mjs` and `dsh-web-microcompact.mjs` (hiding `缓存命中 0%`), and SHALL render a single stacked connection status bar.
+The workbench SHALL keep PTC enabled in fast mode with `ptc-syntax-guard.mjs` (`file_path`, `300s` timeout, direct-tool bridge, JSON arg unwrapping), SHALL run 4-layer CJK context engineering via `dsh-web-token-meter.mjs` (including `contextPressure` projection re-anchoring) and pressure-gated batch `dsh-web-microcompact.mjs` (`>= 55%` or `>= 20,000` chars), and SHALL render a single stacked connection status bar.
 
 #### Scenario: Network fluctuation or WebSocket disconnect occurs on any workbench view
 - **WHEN** the browser experiences a WebSocket disconnect or repeated heartbeat fluctuation
@@ -133,11 +133,11 @@ The workbench SHALL keep PTC enabled in fast mode with `ptc-syntax-guard.mjs` (c
 - **THEN** the system guardrail directs all `skill`/`read`/`bash`/`mcp_*` calls inside `run_code` via `await tools.*({...})` and instructs staging large HTML outputs via script or chunked writes rather than oversized JSON arguments, while any long error banner scrolls cleanly inside a bounded container without overlapping the bottom metrics bar
 
 ### Requirement: Redacted Diagnostic Trace Export
-The workbench SHALL expose a session-header `导出轨迹` action (`GET /api/dsh-web-nav/session-trace/export?session_id=<id>&format=md|json`) that reads the native durable session log (`session.v4.jsonl.zstd`/`.jsonl`), redacts credentials, cookies, tokens, and large binary/base64 payloads deterministically, and downloads a Markdown diagnostic report or structured JSON bundle in both user and admin read-only inspect modes.
+The workbench SHALL restrict `导出轨迹` (`GET /api/dsh-web-nav/session-trace/export?session_id=<id>&format=md|json`) strictly to `platform-admin` (hidden for non-admins and enforced with HTTP `403` in `front-proxy.cjs` and `dsh-web-nav/host.js`), reading native durable logs, deterministically redacting secrets and binary payloads, and prepending an automated performance health summary.
 
-#### Scenario: User or inspecting admin exports a session trace for troubleshooting
-- **WHEN** a user or an inspecting `platform-admin` clicks `导出轨迹` on an active conversation header and chooses Markdown or JSON
-- **THEN** the instance downloads a redacted trace containing turns, errors, tool calls, PTC code snippets, timings, and compaction events with zero cookies, passwords, API keys, or raw base64 image payloads
+#### Scenario: Platform administrator exports a session trace while non-admins are blocked
+- **WHEN** a `platform-admin` clicks `导出轨迹` on their own session or an inspected employee's session and chooses Markdown or JSON, whereas a regular employee accesses the session or calls `/api/dsh-web-nav/session-trace/export` directly
+- **THEN** the `platform-admin` downloads a redacted trace with performance health metrics, slowest steps, errors, tool calls, and compaction breakdown (zero cookies, passwords, API keys, or raw base64 images), while regular employees do not see the button and receive HTTP `403` on direct API access
 
 ### Requirement: Collapsible Single-Line Dynamic Thinking Header and Quiet Chinese Process Flow
 The chat workbench SHALL collapse reasoning blocks by default into a single-line dynamic header (expanding on click and preserving manual expansion), SHALL hide routine system context-injection rows (`time-context`, system reminders, standalone `已注入上下文`) in `compact` mode while preserving `跨会话召回`, `工具已更新`, and full `轨迹`/`详细` visibility, and SHALL localize English source/error strings and constrain verbose narration via `dsh-language-guard` `extraRules`.

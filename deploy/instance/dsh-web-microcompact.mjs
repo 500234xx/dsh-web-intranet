@@ -1,13 +1,14 @@
-// 零模型开销步前确定性微压缩模块（dsh-web-microcompact.mjs）：
-// 借鉴 Claude Code microcompact 与 Manus 上下文工程最佳实践：
-// 在每步 agent/pre-step 钩子中（先于 compaction-basic 触发 LLM 摘要前），对距离当前较远的旧 tool/result
-// 节点执行零 LLM 开销的确定性瘦身（保留首尾关键上下文 + 明确存根提示），同时严格排除
-// skill / memory_* / present / todo_* 等需要长驻上下文的指令与记忆工具，避免无谓消耗 128K 窗口。
-// 所有替换严格复用 DSH 原生 durable session 协议（compaction/prune + surfaceOp: replace），可回放可审计。
+// 零模型开销步前压力门控批量微压缩模块（dsh-web-microcompact.mjs）：
+// 借鉴 Claude Code microcompact 与 Manus KV-Cache 友好型上下文工程最佳实践：
+// 1. 不在每步机械改写旧工具输出（避免破坏大模型前缀 KV 缓存命中率）；
+// 2. 仅当上下文真实占用率 >= triggerRatio（默认 55%）或可回收旧工具文本总量 >= minReclaimChars（默认 20,000 字符）时，
+//    一次性批量瘦身全部早于最近 keepRecent（默认 6）条的冗长 tool/result 节点，随后多个连续步重新享受稳定前缀 KV 缓存；
+// 3. 严格排除 skill / memory_* / present / todo_* 等须长驻上下文的指令与记忆工具，所有替换走 DSH 原生 durable 协议。
 
 export const name = 'dsh-web-microcompact'
 export const inject = {
   tokenMeter: { required: false },
+  llm: { required: false },
 }
 
 export const MICROCOMPACT_MARKER_PREFIX = '[已微压缩旧工具输出'
@@ -15,15 +16,18 @@ export const DEFAULT_KEEP_RECENT_TOOL_RESULTS = 6
 export const DEFAULT_MICROCOMPACT_THRESHOLD_CHARS = 2400
 export const DEFAULT_MICROCOMPACT_HEAD_CHARS = 600
 export const DEFAULT_MICROCOMPACT_TAIL_CHARS = 300
+export const DEFAULT_MICROCOMPACT_TRIGGER_RATIO = 0.55
+export const DEFAULT_MICROCOMPACT_CRITICAL_RATIO = 0.75
+export const DEFAULT_MICROCOMPACT_MODERATE_BATCH_CHARS = 8000
+export const DEFAULT_MICROCOMPACT_MIN_RECLAIM_CHARS = 20000
+export const DEFAULT_MICROCOMPACT_CONTEXT_WINDOW = 128000
 
 // 绝对禁止微压缩的工具白名单：已加载的技能规范、长期记忆、交付卡片确认与任务清单须保持完整
 export const MICROCOMPACT_EXCLUDED_TOOLS = new Set([
   'skill',
-  'memory_remember',
-  'memory_recall',
-  'memory_list',
-  'memory_forget',
   'memory_search',
+  'memory_read_scene',
+  'memory_write',
   'present',
   'todo_write',
   'todo_read',
@@ -161,6 +165,13 @@ function parsePositiveIntEnv(envName, fallback, minVal = 0) {
   return Number.isInteger(n) && n >= minVal ? n : fallback
 }
 
+function parseRatioEnv(envName, fallback, minVal = 0.05, maxVal = 0.95) {
+  const raw = process.env[envName]
+  if (raw === undefined || raw === '') return fallback
+  const n = Number.parseFloat(String(raw))
+  return Number.isFinite(n) && n >= minVal && n <= maxVal ? n : fallback
+}
+
 export function resolveMicrocompactConfig(opts = {}) {
   const keepRecent = Number.isInteger(opts.keepRecent) && opts.keepRecent >= 0
     ? opts.keepRecent
@@ -174,11 +185,95 @@ export function resolveMicrocompactConfig(opts = {}) {
   const tailChars = Number.isInteger(opts.tailChars) && opts.tailChars >= 0
     ? opts.tailChars
     : parsePositiveIntEnv('DSH_MICROCOMPACT_TAIL_CHARS', DEFAULT_MICROCOMPACT_TAIL_CHARS, 0)
-  return { keepRecent, thresholdChars, headChars, tailChars }
+  const triggerRatio =
+    typeof opts.triggerRatio === 'number' && Number.isFinite(opts.triggerRatio) && opts.triggerRatio >= 0.05 && opts.triggerRatio <= 0.95
+      ? opts.triggerRatio
+      : parseRatioEnv('DSH_MICROCOMPACT_TRIGGER_RATIO', DEFAULT_MICROCOMPACT_TRIGGER_RATIO)
+  const criticalRatio =
+    typeof opts.criticalRatio === 'number' && Number.isFinite(opts.criticalRatio) && opts.criticalRatio >= triggerRatio && opts.criticalRatio <= 0.98
+      ? opts.criticalRatio
+      : Math.max(triggerRatio, parseRatioEnv('DSH_MICROCOMPACT_CRITICAL_RATIO', DEFAULT_MICROCOMPACT_CRITICAL_RATIO, 0.1, 0.98))
+  const moderateBatchChars =
+    Number.isInteger(opts.moderateBatchChars) && opts.moderateBatchChars >= 0
+      ? opts.moderateBatchChars
+      : parsePositiveIntEnv('DSH_MICROCOMPACT_MODERATE_BATCH_CHARS', DEFAULT_MICROCOMPACT_MODERATE_BATCH_CHARS, 0)
+  const minReclaimChars =
+    Number.isInteger(opts.minReclaimChars) && opts.minReclaimChars >= 0
+      ? opts.minReclaimChars
+      : parsePositiveIntEnv('DSH_MICROCOMPACT_MIN_RECLAIM_CHARS', DEFAULT_MICROCOMPACT_MIN_RECLAIM_CHARS, 0)
+  const contextWindow =
+    Number.isInteger(opts.contextWindow) && opts.contextWindow >= 4096
+      ? opts.contextWindow
+      : parsePositiveIntEnv('DSH_MICROCOMPACT_CONTEXT_WINDOW', DEFAULT_MICROCOMPACT_CONTEXT_WINDOW, 4096)
+  return {
+    keepRecent,
+    thresholdChars,
+    headChars,
+    tailChars,
+    triggerRatio,
+    criticalRatio,
+    moderateBatchChars,
+    minReclaimChars,
+    contextWindow,
+  }
+}
+
+export async function resolveRuntimeContextWindow({ session, agent, meter, llm, modelSelection, signal } = {}) {
+  try {
+    const pWin = Number(meter?.contextPressure?.(session)?.contextWindow || 0)
+    if (Number.isFinite(pWin) && pWin >= 4096) return Math.round(pWin)
+  } catch {
+    // 忽略尚未采样 contextPressure 时的回退
+  }
+  try {
+    const st = typeof agent?.model?.readState === 'function' ? agent.model.readState() : null
+    const sel =
+      modelSelection ||
+      (typeof agent?.model?.current === 'function' ? agent.model.current() : null) ||
+      st?.pending ||
+      st?.lastUsed ||
+      null
+    if (sel?.provider && sel?.model && typeof llm?.resolveModelInfo === 'function') {
+      const info = await llm.resolveModelInfo(sel.provider, sel.model, signal)
+      const infoWin = Number(info?.context?.contextWindow || info?.contextWindow || 0)
+      if (Number.isFinite(infoWin) && infoWin >= 4096) return Math.round(infoWin)
+    }
+  } catch {
+    // 模型元数据解析失败时回落默认窗口
+  }
+  const directWin = Number(agent?.model?.contextWindow || agent?.contextWindow || session?.contextWindow || 0)
+  if (Number.isFinite(directWin) && directWin >= 4096) return Math.round(directWin)
+  return 0
+}
+
+function measureSessionOccupancyRatio(session, tokenMeter, contextWindow) {
+  if (!tokenMeter || typeof tokenMeter.measure !== 'function' || !contextWindow || contextWindow <= 0) {
+    return null
+  }
+  try {
+    const measured = tokenMeter.measure(session)
+    const total = Number(measured?.totalTokens)
+    if (Number.isFinite(total) && total >= 0) {
+      return total / contextWindow
+    }
+  } catch (err) {
+    console.warn(`[dsh-web-microcompact] tokenMeter.measure failed: ${err instanceof Error ? err.message : String(err)}`)
+  }
+  return null
 }
 
 export function microcompactSession(session, tokenMeter = null, opts = {}) {
-  const { keepRecent, thresholdChars, headChars, tailChars } = resolveMicrocompactConfig(opts)
+  const {
+    keepRecent,
+    thresholdChars,
+    headChars,
+    tailChars,
+    triggerRatio,
+    criticalRatio,
+    moderateBatchChars,
+    minReclaimChars,
+    contextWindow,
+  } = resolveMicrocompactConfig(opts)
 
   if (
     !session ||
@@ -187,7 +282,7 @@ export function microcompactSession(session, tokenMeter = null, opts = {}) {
     typeof session.eventAt !== 'function' ||
     typeof session.append !== 'function'
   ) {
-    return { prunedCount: 0, charsSaved: 0 }
+    return { prunedCount: 0, charsSaved: 0, skippedByGate: false, reclaimableChars: 0, occupancyRatio: null }
   }
 
   const toolResults = []
@@ -204,13 +299,13 @@ export function microcompactSession(session, tokenMeter = null, opts = {}) {
   }
 
   if (toolResults.length <= keepRecent) {
-    return { prunedCount: 0, charsSaved: 0 }
+    return { prunedCount: 0, charsSaved: 0, skippedByGate: false, reclaimableChars: 0, occupancyRatio: null }
   }
 
   const callIdMap = buildCallIdToToolNameMap(session)
   const candidates = toolResults.slice(0, toolResults.length - keepRecent)
-  let prunedCount = 0
-  let charsSaved = 0
+  const eligible = []
+  let reclaimableChars = 0
 
   for (const { seq, event } of candidates) {
     let original
@@ -235,6 +330,38 @@ export function microcompactSession(session, tokenMeter = null, opts = {}) {
 
     const beforeChars = measureTextChars(original.content)
     const afterChars = measureTextChars(nextContent)
+    const saved = Math.max(0, beforeChars - afterChars)
+    if (saved <= 0) continue
+    eligible.push({ seq, event, original, nextContent, beforeChars, saved })
+    reclaimableChars += saved
+  }
+
+  if (eligible.length === 0) {
+    return { prunedCount: 0, charsSaved: 0, skippedByGate: false, reclaimableChars: 0, occupancyRatio: null }
+  }
+
+  const occupancyRatio = measureSessionOccupancyRatio(session, tokenMeter, contextWindow)
+  const forceRun = Boolean(opts.force)
+  const hitCriticalGate = occupancyRatio !== null && occupancyRatio >= criticalRatio
+  const hitModerateBatchGate =
+    occupancyRatio !== null &&
+    occupancyRatio >= triggerRatio &&
+    (reclaimableChars >= moderateBatchChars || eligible.length >= 3)
+  const hitBatchGate = reclaimableChars >= minReclaimChars
+  if (!forceRun && !hitCriticalGate && !hitModerateBatchGate && !hitBatchGate) {
+    return {
+      prunedCount: 0,
+      charsSaved: 0,
+      skippedByGate: true,
+      reclaimableChars,
+      occupancyRatio,
+    }
+  }
+
+  let prunedCount = 0
+  let charsSaved = 0
+
+  for (const { seq, event, original, nextContent, beforeChars, saved } of eligible) {
     // 严格对齐上游 foldSurfaceProjection 的 CHARS_PER_TOKEN=4 单位，绝不令 shadowedTokenCount 超过表面累计量触发负值投影
     let shadowedTokens = Math.max(1, Math.ceil(beforeChars / 4) + 8)
     try {
@@ -266,10 +393,10 @@ export function microcompactSession(session, tokenMeter = null, opts = {}) {
       },
     )
     prunedCount += 1
-    charsSaved += Math.max(0, beforeChars - afterChars)
+    charsSaved += saved
   }
 
-  return { prunedCount, charsSaved }
+  return { prunedCount, charsSaved, skippedByGate: false, reclaimableChars, occupancyRatio }
 }
 
 export function apply(ctx) {
@@ -278,14 +405,28 @@ export function apply(ctx) {
   const register = () =>
     ctx.on(
       'agent/pre-step',
-      async ({ agent, signal } = {}, next) => {
+      async ({ agent, signal, modelSelection } = {}, next) => {
         if (!signal?.aborted && agent && agent.session) {
           try {
             const meter = ctx.tokenMeter || (typeof ctx.get === 'function' ? ctx.get('tokenMeter') : null)
-            const res = microcompactSession(agent.session, meter)
+            const llm = ctx.llm || (typeof ctx.get === 'function' ? ctx.get('llm') : null)
+            const modelWindow = await resolveRuntimeContextWindow({
+              session: agent.session,
+              agent,
+              meter,
+              llm,
+              modelSelection,
+              signal,
+            })
+            const res = microcompactSession(
+              agent.session,
+              meter,
+              modelWindow >= 4096 ? { contextWindow: modelWindow } : {},
+            )
             if (res.prunedCount > 0) {
+              const occ = res.occupancyRatio !== null ? `, occ=${(res.occupancyRatio * 100).toFixed(1)}%` : ''
               log?.info?.(
-                `dsh-web-microcompact: pruned ${res.prunedCount} stale tool results (~${res.charsSaved} chars saved)`,
+                `dsh-web-microcompact: batch-pruned ${res.prunedCount} stale tool results (~${res.charsSaved} chars saved${occ})`,
               )
             }
           } catch (err) {
@@ -297,7 +438,7 @@ export function apply(ctx) {
       { prepend: true },
     )
   if (typeof ctx.effect === 'function') {
-    ctx.effect(register, 'dsh-web: deterministic pre-step microcompact')
+    ctx.effect(register, 'dsh-web: pressure-gated batch pre-step microcompact')
   } else {
     register()
   }

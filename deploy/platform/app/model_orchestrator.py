@@ -34,6 +34,7 @@ from app.foundation import (
 )
 
 MODEL_TIER_DEFS_KEY = "model_tier_defs"
+MODEL_TIER_SEED_TOMBSTONES_KEY = "model_tier_seed_tombstones"
 SYSTEM_ONE_ROUTER_KEY = "system_one_router"
 GATEWAY_RESILIENCE_KEY = "gateway_resilience"
 
@@ -498,7 +499,7 @@ def normalize_reasoning_effort(raw_val: Any, *, tier_id: str = "", legacy_thinki
     if legacy in ("auto", "passthrough"):
         return ""
     if raw_val is None and not legacy:
-        if tier_id == "dsh-fast":
+        if tier_id in ("dsh-fast", "dsh-memory"):
             return "none"
         if tier_id == "dsh-default":
             return "medium"
@@ -860,6 +861,8 @@ def _derive_short_name(tier_id: str, full_name: str, explicit_short: str = "") -
         return "极速"
     if tier_id == "dsh-default":
         return "思考"
+    if tier_id == "dsh-memory":
+        return "记忆"
     return tier_id[:24]
 
 
@@ -887,6 +890,18 @@ def _seed_tier_metadata(tier_id: str, fast_ptc_default: bool, default_env_model:
             "reasoning_effort": "medium",
             "ptc_enabled": False,
             "routing_strategy": "prefix-affinity",
+        }
+    if tier_id == "dsh-memory":
+        return {
+            "short_name": "记忆",
+            "description": "后台异步跨会话记忆提取与整合专用档位（不出现在员工对话开关，未单独绑定节点时自动复用极速模式）",
+            "sort_order": 25,
+            "enabled": True,
+            "visible_in_chat": False,
+            "is_default": False,
+            "reasoning_effort": "none",
+            "ptc_enabled": False,
+            "routing_strategy": "simple-shuffle",
         }
     return {
         "short_name": "",
@@ -1043,7 +1058,7 @@ def _inherit_fallback_context_windows(tiers: list[dict[str, Any]]) -> None:
             fb = by_id.get(cur_fb_id)
             if not fb:
                 break
-            if fb.get("nodes") and int(fb.get("contextWindow") or 0) >= 4096:
+            if fb.get("enabled", True) and fb.get("nodes") and int(fb.get("contextWindow") or 0) >= 4096:
                 resolved_win = int(fb["contextWindow"])
                 break
             cur_fb_id = str(fb.get("fallbackTier") or "").strip()
@@ -1066,6 +1081,16 @@ def load_dynamic_tier_defs(
     conf_all = ConfigStore(engine).get_all()
     fast_ptc_default = parse_fast_mode_ptc_default(conf_all.get("fast_mode_ptc_default"))
 
+    raw_tombstones = conf_all.get(MODEL_TIER_SEED_TOMBSTONES_KEY)
+    tombstones: set[str] = set()
+    if raw_tombstones:
+        try:
+            parsed_ts = json.loads(raw_tombstones)
+            if isinstance(parsed_ts, list):
+                tombstones = {str(x).strip().lower() for x in parsed_ts if str(x).strip()}
+        except Exception:
+            tombstones = set()
+
     raw_saved = conf_all.get(MODEL_TIER_DEFS_KEY)
     if raw_saved:
         try:
@@ -1083,6 +1108,23 @@ def load_dynamic_tier_defs(
                         seen.add(norm["id"])
                         out.append(norm)
                 if out:
+                    # 存量升级平滑补种后台专用内置档位（如 dsh-memory）：仅当未显式删除墓碑时自动补齐
+                    for idx_s, bt in enumerate(default_seed_tiers or ()):
+                        bt_id = str(bt.get("id") or "").strip().lower()
+                        if not bt_id or bt_id in seen or bt_id in tombstones:
+                            continue
+                        if bt.get("visible_in_chat") is False:
+                            meta = _seed_tier_metadata(bt_id, fast_ptc_default, default_env_model, idx_s)
+                            merged_bt = {**meta, **bt, "nodes": []}
+                            out.append(
+                                normalize_tier_def_entry(
+                                    merged_bt,
+                                    prod_name=prod,
+                                    pool_map=pool_map,
+                                    fallback_sort=meta["sort_order"],
+                                )
+                            )
+                            seen.add(bt_id)
                     out.sort(key=lambda x: (x["sort_order"], x["id"]))
                     _inherit_fallback_context_windows(out)
                     _ensure_single_default_chat_tier(out, default_env_model)

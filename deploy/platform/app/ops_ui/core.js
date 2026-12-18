@@ -443,6 +443,7 @@ export function toolNameLabel(rawTool) {
   if (!raw) return '';
   if (raw === 'dsh-default') return `${currentProductName}思考模型`;
   if (raw === 'dsh-fast') return `${currentProductName}极速模型`;
+  if (raw === 'dsh-memory') return `${currentProductName}记忆模型`;
   if (TOOL_NAME_MAP[raw]) return TOOL_NAME_MAP[raw];
   const stripped = raw.replace(/^mcp__[^_]+__/, '');
   if (TOOL_NAME_MAP[stripped]) return TOOL_NAME_MAP[stripped];

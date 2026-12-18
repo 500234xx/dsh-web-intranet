@@ -173,7 +173,7 @@ def test_plugins_manifest_catalog_and_tarballs_contract():
         # 5) 智能体工具名或斜杠命令撞车 -> P-CHECK-4 报错
         errs_tool = _run_mutated_r5(
             troot / "c6",
-            lambda m: next(p for p in m["plugins"] if p["id"] == "meow-memory")["surfaces"]["agent_tools"].append("ppt_create"),
+            lambda m: next(p for p in m["plugins"] if p["id"] == "dsh-prime-memory")["surfaces"]["agent_tools"].append("ppt_create"),
         )
         assert any("[P-CHECK-4]" in e and "ppt_create" in e for e in errs_tool), errs_tool
 

@@ -472,7 +472,7 @@ export function MemorySection() {
   return (
     <div className="q-mem-root" data-testid="settings-memory-section">
       <div className="q-mem-subtitle">
-        查看和编辑账号级跨会话长期记忆，支持按类别与数字员工筛选并浏览沉淀时间线。
+        查看和编辑账号级跨会话长期记忆，对话结束后由后台自动静默蒸馏沉淀，不打断当前对话。
       </div>
 
       {inspectActive ? (
@@ -613,7 +613,7 @@ export function MemorySection() {
               title={total === 0 ? '暂无个人长期记忆' : '当前筛选条件下无匹配记忆'}
               description={
                 total === 0
-                  ? '正常对话中助手会自动沉淀您的偏好与常用事实，也可以手动添加固定口径或规范。'
+                  ? '正常对话结束后系统会在后台自动蒸馏沉淀您的偏好与常用事实，也可以手动添加固定口径或规范。'
                   : '尝试切换分类、适用范围或清空搜索关键词。'
               }
               action={
@@ -748,7 +748,7 @@ export function MemorySection() {
                       <div className="q-mem-card__tags">
                         <Tag tone={ev.kind === 'dream' ? 'neutral' : 'brand'}>
                           {ev.kind === 'dream'
-                            ? '自动整理'
+                            ? '后台蒸馏'
                             : ev.kind === 'create'
                               ? '新增记忆'
                               : '更新记忆'}

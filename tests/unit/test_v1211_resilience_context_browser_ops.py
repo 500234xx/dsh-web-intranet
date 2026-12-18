@@ -328,8 +328,15 @@ const mockSession = {
   deriveEventMessage: (ev) => ev.data.message,
   append: appendEv,
 };
-const mcRes = microcompactSession(mockSession, null, { keepRecent: 6 });
+// 先验证压力门控：低占用且可回收字符不足 20,000 时跳过裁剪，保护 GPU Prefix KV 缓存
+const skippedRes = microcompactSession(mockSession, null, { keepRecent: 6 });
+assert.equal(skippedRes.prunedCount, 0);
+assert.equal(skippedRes.skippedByGate, true);
+assert.ok(skippedRes.reclaimableChars > 4000);
+// 超过压力门控（或显式 force / 达批量阈值）时一次性批量裁剪全部可回收旧输出
+const mcRes = microcompactSession(mockSession, null, { keepRecent: 6, force: true });
 assert.equal(mcRes.prunedCount, 2, `expected exactly 2 pruned (old bash + old read), got ${mcRes.prunedCount}`);
+assert.equal(mcRes.skippedByGate, false);
 assert.ok(mcRes.charsSaved > 4000);
 // skill 与 memory_recall 原位保留，绝不被裁剪
 assert.ok(surfaceNodes.includes(seqSkill), 'skill tool result must NEVER be microcompacted');

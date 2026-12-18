@@ -10,11 +10,13 @@
 //      卸载时完整还原，绝不修改 node_modules。
 
 const METER_PATCHED_SYM = Symbol.for('dsh.cjkTokenMeterInstalled')
+const PROJECTION_PATCHED_SYM = Symbol.for('dsh.cjkContextPressureWirePatched')
 const CORDIS_ORIGINAL_SYM = Symbol.for('cordis.original')
 
 export const name = 'dsh-web-token-meter'
 export const inject = {
   tokenMeter: { required: false },
+  sessionProjections: { required: false },
 }
 
 export const CJK_TOKEN_WEIGHT = 0.9
@@ -128,6 +130,82 @@ export function reanchorMeasuredPressure({ raw, cjkNodes, cjkSurfaceTokens }) {
   })
 }
 
+/**
+ * 修正前端底部百分比环所依赖的 contextPressure 投影（wire.view）：
+ * 上游公式 `pressureTokens + (surfaceTokens - sampledSurfaceTokens)` 在中文会话压缩后会把
+ * 真实 LLM tokens 与 CHARS_PER_TOKEN=4 的启发式差值直接相减，导致压缩完进度条仍卡在 55%~70%。
+ * 此处用锚点密度比 `densityScale = clamp(1.0, 4.0, (pressureTokens * 0.85) / sampledSurfaceTokens)`
+ * 对 surfaceDelta 做同量纲放缩，令压完后的 UI 百分比立即回落至真实占用（~15%~30%）。
+ */
+export function computeReanchoredProjectedTokens(state, baseProjected = null) {
+  if (!state || typeof state !== 'object') return baseProjected
+  const pressure = Number(state.pressureTokens)
+  const sampled = Number(state.sampledSurfaceTokens)
+  const surface = Number(state.surfaceTokens)
+  if (!Number.isFinite(pressure) || pressure <= 0 || !Number.isFinite(sampled) || sampled <= 0 || !Number.isFinite(surface)) {
+    return baseProjected
+  }
+  const delta = surface - sampled
+  if (delta === 0) {
+    return baseProjected !== null ? baseProjected : Math.max(0, Math.round(pressure))
+  }
+  if (delta < 0) {
+    const densityScale = Math.min(4.0, Math.max(1.0, (pressure * 0.85) / sampled))
+    const scaledDelta = Math.round(delta * densityScale)
+    const floorTokens = Math.max(0, Math.round(surface * densityScale))
+    const nextTokens = Math.max(floorTokens, Math.max(0, Math.round(pressure + scaledDelta)))
+    return Math.min(Math.round(pressure), nextTokens)
+  }
+  // 新增表面消息时仅在已有足够表面样本（>=2000 启发式 token）下做受控密度放缩，避免首轮工具 Schema 主导时高估纯英文粘贴
+  const densityScale =
+    sampled >= 2000 ? Math.min(2.6, Math.max(1.0, (pressure * 0.85) / sampled)) : 1.0
+  return Math.max(0, Math.round(pressure + delta * densityScale))
+}
+
+export function patchContextPressureProjection(sessionProjections) {
+  if (!sessionProjections || !sessionProjections.registrations || typeof sessionProjections.registrations.get !== 'function') {
+    return () => {}
+  }
+  const reg = sessionProjections.registrations.get('contextPressure')
+  const wire = reg && reg.def && reg.def.wire
+  if (!wire || typeof wire.view !== 'function') {
+    return () => {}
+  }
+  if (wire[PROJECTION_PATCHED_SYM]) {
+    return () => {}
+  }
+  const origView = wire.view
+  const hasOwnView = Object.prototype.hasOwnProperty.call(wire, 'view')
+  const wrappedView = function patchedContextPressureWireView(state) {
+    const baseView = origView.call(this, state)
+    if (baseView && typeof baseView === 'object') {
+      const baseProj = typeof baseView.projectedTokens === 'number' ? baseView.projectedTokens : null
+      const nextProj = computeReanchoredProjectedTokens(state, baseProj)
+      if (typeof nextProj === 'number' && Number.isFinite(nextProj) && nextProj !== baseProj) {
+        return {
+          ...baseView,
+          projectedTokens: nextProj,
+        }
+      }
+      return baseView
+    }
+    if (typeof baseView === 'number') {
+      const nextProj = computeReanchoredProjectedTokens(state, baseView)
+      return typeof nextProj === 'number' && Number.isFinite(nextProj) ? nextProj : baseView
+    }
+    return baseView
+  }
+  wire[PROJECTION_PATCHED_SYM] = true
+  wire.view = wrappedView
+  return () => {
+    if (wire.view === wrappedView) {
+      if (hasOwnView) wire.view = origView
+      else delete wire.view
+    }
+    delete wire[PROJECTION_PATCHED_SYM]
+  }
+}
+
 export function unwrapCordisService(service, cordisOriginalSym = null) {
   if (!service || (typeof service !== 'object' && typeof service !== 'function')) {
     return null
@@ -136,7 +214,7 @@ export function unwrapCordisService(service, cordisOriginalSym = null) {
   const seen = new Set()
   for (let hop = 0; hop < 8; hop += 1) {
     if (!cur || seen.has(cur)) break
-    if (typeof cur === 'function' && typeof cur.measure === 'function' && typeof cur.estimateMessage === 'function') {
+    if (typeof cur === 'function' && (typeof cur.measure === 'function' || typeof cur.registrations === 'function')) {
       // 跳过 js-check 无状态 Callable Proxy 桩
       return null
     }
@@ -157,7 +235,7 @@ export function unwrapCordisService(service, cordisOriginalSym = null) {
     if (next === undefined) break
     cur = next
   }
-  if (!cur || typeof cur !== 'object' || typeof cur.measure !== 'function' || typeof cur.estimateMessage !== 'function') {
+  if (!cur || typeof cur !== 'object') {
     return null
   }
   return cur
@@ -240,13 +318,35 @@ export function patchTokenMeterInstance(meter) {
 
 export function apply(ctx) {
   if (!ctx || typeof ctx.inject !== 'function') return
-  ctx.inject(['tokenMeter'], (meterCtx) => {
-    const svc = meterCtx.tokenMeter || (typeof meterCtx.get === 'function' ? meterCtx.get('tokenMeter') : null)
+  const log = typeof ctx.logger === 'function' ? ctx.logger(name) : ctx.logger
+  // 联合注入 tokenMeter + sessionProjections，确保 TokenMeter[Service.init]() 的异步注册完成后再包装 contextPressure wire.view（彻底消除启动竞态）
+  ctx.inject(['tokenMeter', 'sessionProjections'], (scopeCtx) => {
+    const svc =
+      scopeCtx.tokenMeter ||
+      (typeof scopeCtx.get === 'function' ? scopeCtx.get('tokenMeter') : null)
     const meter = unwrapCordisService(svc)
-    if (!meter) return
-    const restore = patchTokenMeterInstance(meter)
-    if (typeof meterCtx.effect === 'function') {
-      meterCtx.effect(() => restore, 'dsh-web: cjk-aware token meter & compaction re-anchor')
+    const cleanups = []
+    if (meter && typeof meter.measure === 'function' && typeof meter.estimateMessage === 'function') {
+      cleanups.push(patchTokenMeterInstance(meter))
+    }
+    const rawProj =
+      scopeCtx.sessionProjections ||
+      (typeof scopeCtx.get === 'function' ? scopeCtx.get('sessionProjections') : null)
+    const proj = unwrapCordisService(rawProj)
+    if (proj && proj.registrations && typeof proj.registrations.get === 'function') {
+      if (!proj.registrations.get('contextPressure')) {
+        log?.warn?.('dsh-web-token-meter: contextPressure projection not registered after tokenMeter init')
+      } else {
+        cleanups.push(patchContextPressureProjection(proj))
+      }
+    }
+    if (cleanups.length > 0 && typeof scopeCtx.effect === 'function') {
+      scopeCtx.effect(
+        () => () => {
+          for (const fn of cleanups) fn()
+        },
+        'dsh-web: cjk-aware token meter & contextPressure wire.view re-anchor',
+      )
     }
   })
 }

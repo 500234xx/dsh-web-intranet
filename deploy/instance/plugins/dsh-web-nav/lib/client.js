@@ -3519,7 +3519,7 @@ function MemorySection() {
     }
   };
   return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "q-mem-root", "data-testid": "settings-memory-section", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "q-mem-subtitle", children: "查看和编辑账号级跨会话长期记忆，支持按类别与数字员工筛选并浏览沉淀时间线。" }),
+    /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "q-mem-subtitle", children: "查看和编辑账号级跨会话长期记忆，对话结束后由后台自动静默蒸馏沉淀，不打断当前对话。" }),
     inspectActive ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(InlineNotice, { tone: "warn", children: "当前为管理员只读巡检模式，仅可查看成员个人记忆，不可新增、编辑或删除。" }) : null,
     /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "q-mem-tabs-bar", children: [
       /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "q-mem-tabs", role: "tablist", "aria-label": "个人记忆视图", children: [
@@ -3662,7 +3662,7 @@ function MemorySection() {
         {
           icon: "spark",
           title: total === 0 ? "暂无个人长期记忆" : "当前筛选条件下无匹配记忆",
-          description: total === 0 ? "正常对话中助手会自动沉淀您的偏好与常用事实，也可以手动添加固定口径或规范。" : "尝试切换分类、适用范围或清空搜索关键词。",
+          description: total === 0 ? "正常对话结束后系统会在后台自动蒸馏沉淀您的偏好与常用事实，也可以手动添加固定口径或规范。" : "尝试切换分类、适用范围或清空搜索关键词。",
           action: total === 0 && !inspectActive ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
             Button,
             {
@@ -3781,7 +3781,7 @@ function MemorySection() {
       /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "q-mem-tl-card", children: [
         /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "q-mem-tl-head", children: [
           /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "q-mem-card__tags", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Tag, { tone: ev.kind === "dream" ? "neutral" : "brand", children: ev.kind === "dream" ? "自动整理" : ev.kind === "create" ? "新增记忆" : "更新记忆" }),
+            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Tag, { tone: ev.kind === "dream" ? "neutral" : "brand", children: ev.kind === "dream" ? "后台蒸馏" : ev.kind === "create" ? "新增记忆" : "更新记忆" }),
             ev.category !== "dream" ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Tag, { tone: "neutral", children: ev.category_label }) : null,
             ev.project ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Tag, { tone: "neutral", children: ev.project }) : null
           ] }),
@@ -4641,6 +4641,7 @@ function resolveCurrentSessionId(explicitSessionId, sessions) {
   return "";
 }
 function TraceExportAction({ sessionId: propSessionId, sessions }) {
+  const { me, publicConfig, inspectCtx } = useIdentity();
   const [open, setOpen] = import_react16.default.useState(false);
   const [busyFmt, setBusyFmt] = import_react16.default.useState("");
   const [errMsg, setErrMsg] = import_react16.default.useState("");
@@ -4648,6 +4649,9 @@ function TraceExportAction({ sessionId: propSessionId, sessions }) {
   const [, setListRev] = import_react16.default.useState(0);
   const btnRef = import_react16.default.useRef(null);
   const menuRef = import_react16.default.useRef(null);
+  const isAdmin = Boolean(
+    me && (me.is_admin || Array.isArray(me.roles) && me.roles.includes("platform-admin")) || publicConfig && publicConfig.is_admin || inspectCtx && inspectCtx.active
+  );
   import_react16.default.useEffect(() => {
     if (!sessions || !sessions.list || typeof sessions.list.subscribe !== "function") {
       return void 0;
@@ -4676,7 +4680,7 @@ function TraceExportAction({ sessionId: propSessionId, sessions }) {
       document.removeEventListener("keydown", onKey);
     };
   }, [open]);
-  if (!sid) return null;
+  if (!isAdmin || !sid) return null;
   const toggleMenu = () => {
     setErrMsg("");
     if (open) {
@@ -4803,7 +4807,7 @@ function TraceExportAction({ sessionId: propSessionId, sessions }) {
                 },
                 children: [
                   /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { style: { fontSize: "13px", fontWeight: 500 }, children: busyFmt === "md" ? "正在生成诊断报告…" : "导出诊断报告 (.md)" }),
-                  /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { style: { fontSize: "11.5px", color: "var(--q-text-3)" }, children: "含报错速览、压缩记录与执行时间线（推荐）" })
+                  /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { style: { fontSize: "11.5px", color: "var(--q-text-3)" }, children: "含性能体检摘要、报错速览与执行时间线（推荐）" })
                 ]
               }
             ),
@@ -5515,22 +5519,6 @@ iframe[src*="legacy-preview-pdf"],
   display: inline-flex;
   align-items: center;
   gap: 8px;
-}
-
-/* 隐藏 meow-memory 在侧栏会话行注入的黄色月亮图标，并在对话流内静默隐藏「已注入记忆」胶囊与「记忆梦境任务/反思」后台卡片（后台自动记忆照常落库，统一归口「设置 → 个人记忆」查看） */
-[data-meow-dreamed],
-[data-meow-dreaming],
-[data-meow-skip-dream],
-[data-meow-memory-anchor],
-[data-meow-memory-body],
-[data-meow-injection-anchor],
-[data-meow-injection-body],
-[data-meow-injection-prompt],
-[data-meow-inj-bar],
-[data-meow-bar],
-[data-chat-flow-key]:has(> [data-meow-inj-bar]),
-[data-chat-flow-key]:has(> [data-meow-delegate-text]) {
-  display: none !important;
 }
 
 /* 进行中/已完成会话单行 48px 极简顶栏：左侧仅留加粗会话标题，「对话 / 轨迹」合并至顶栏右侧紧凑胶囊切换 */
@@ -7188,25 +7176,6 @@ button[aria-disabled="true"],
   filter: grayscale(0.35);
 }
 
-/* 静默隐藏插件后台内部排队消息（如 meow-memory-reflect / meow-memory-dream），100% 保留用户真实排队消息 */
-[data-queue-dock] li[data-dsh-internal-queue="1"],
-[data-queue-dock][data-dsh-queue-all-internal="1"] {
-  display: none !important;
-}
-[data-composer-placeholder][data-dsh-mask-internal-queue="1"]:not([data-scene-placeholder]) {
-  color: transparent !important;
-}
-[data-composer-placeholder][data-dsh-mask-internal-queue="1"]:not([data-scene-placeholder])::before {
-  content: attr(data-dsh-fallback-placeholder);
-  position: absolute;
-  inset: 0;
-  color: var(--q-text-3);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  pointer-events: none;
-}
-
 /* 默认单行动态折叠思考抬头：不论流式思考中或已完成态，未展开时始终显示单行当前思考步骤摘要，点击展开后完整展示并保持手动展开态 */
 [data-variant="think"] {
   max-width: 100%;
@@ -7301,74 +7270,6 @@ html[data-dsh-transcript-view="compact"] [data-dsh-routine-ctx="1"] {
   padding-right: 4px;
 }
 `;
-var INTERNAL_QUEUE_MARKERS = ["[meow-memory-reflect]", "[meow-memory-dream]"];
-var DEFAULT_CLEAN_COMPOSER_PLACEHOLDER = "发消息或交代任务，/ 调用指令，@ 引用资料或对话";
-function isInternalQueueText(raw) {
-  const txt = String(raw || "");
-  for (const marker of INTERNAL_QUEUE_MARKERS) {
-    if (txt.includes(marker)) return true;
-  }
-  return false;
-}
-function scrubInternalQueueDock() {
-  const docks = document.querySelectorAll("[data-queue-dock]");
-  let pureInternalQueueActive = false;
-  for (const dock of docks) {
-    const rows = dock.querySelectorAll("li");
-    if (rows.length > 0) {
-      let internalCount = 0;
-      let userCount = 0;
-      for (const li of rows) {
-        if (isInternalQueueText(li.textContent)) {
-          internalCount += 1;
-          if (li.getAttribute("data-dsh-internal-queue") !== "1") {
-            li.setAttribute("data-dsh-internal-queue", "1");
-          }
-        } else {
-          userCount += 1;
-          if (li.hasAttribute("data-dsh-internal-queue")) {
-            li.removeAttribute("data-dsh-internal-queue");
-          }
-        }
-      }
-      if (internalCount > 0 && userCount === 0) {
-        pureInternalQueueActive = true;
-        if (dock.getAttribute("data-dsh-queue-all-internal") !== "1") {
-          dock.setAttribute("data-dsh-queue-all-internal", "1");
-        }
-      } else if (dock.hasAttribute("data-dsh-queue-all-internal")) {
-        dock.removeAttribute("data-dsh-queue-all-internal");
-      }
-    } else if (isInternalQueueText(dock.textContent)) {
-      pureInternalQueueActive = true;
-      if (dock.getAttribute("data-dsh-queue-all-internal") !== "1") {
-        dock.setAttribute("data-dsh-queue-all-internal", "1");
-      }
-    } else if (dock.hasAttribute("data-dsh-queue-all-internal")) {
-      dock.removeAttribute("data-dsh-queue-all-internal");
-    }
-  }
-  const placeholders = document.querySelectorAll("[data-composer-placeholder]");
-  for (const ph of placeholders) {
-    const txt = String(ph.textContent || "");
-    const shouldMask = pureInternalQueueActive && (txt.includes("插话") || txt.includes("排队"));
-    if (shouldMask) {
-      if (ph.getAttribute("data-dsh-mask-internal-queue") !== "1") {
-        ph.setAttribute("data-dsh-mask-internal-queue", "1");
-      }
-      if (ph.getAttribute("data-dsh-fallback-placeholder") !== DEFAULT_CLEAN_COMPOSER_PLACEHOLDER) {
-        ph.setAttribute("data-dsh-fallback-placeholder", DEFAULT_CLEAN_COMPOSER_PLACEHOLDER);
-      }
-    } else {
-      if (ph.hasAttribute("data-dsh-mask-internal-queue")) {
-        ph.removeAttribute("data-dsh-mask-internal-queue");
-      }
-      if (ph.hasAttribute("data-dsh-fallback-placeholder")) {
-        ph.removeAttribute("data-dsh-fallback-placeholder");
-      }
-    }
-  }
-}
 function cleanThinkingHeadline(raw) {
   const cleaned = String(raw || "").replace(/[\r\n]+/g, " ").replace(/^\s*(?:#{1,6}\s+|[-*+•]\s+|>\s+|\d+[.)、]\s+)+/, "").replace(/\*\*(.+?)\*\*/g, "$1").replace(/__(.+?)__/g, "$1").replace(/`([^`]+)`/g, "$1").replace(/\s+/g, " ").trim();
   if (!cleaned) return "";
@@ -7427,6 +7328,9 @@ var CONTEXT_SOURCE_ZH_MAP = {
   "runtime-context": "运行环境",
   "system-reminder": "系统约定",
   memory: "个人记忆",
+  "plugin:memory": "个人记忆",
+  "dsh-prime-memory": "个人记忆",
+  "dsh-memory": "个人记忆",
   "meow-memory": "个人记忆"
 };
 var ROUTINE_CONTEXT_SOURCES = /* @__PURE__ */ new Set([
@@ -7534,7 +7438,6 @@ function installWorkspaceSubtitleScrubber() {
   let rafId = 0;
   const scrub = () => {
     rafId = 0;
-    scrubInternalQueueDock();
     enhanceThinkingHeaders(document);
     enhanceChatProcessChrome(document);
     const dockNodes = document.querySelectorAll("[data-composer-dock] [data-composer-stat], [data-composer-dock] span, [data-composer-dock] div");
@@ -7609,7 +7512,7 @@ function installViewportScrollClamp() {
   };
   window.addEventListener("scroll", clamp, { passive: true, capture: true });
 }
-var HOST_CLEANUP_VER = "24";
+var HOST_CLEANUP_VER = "25";
 function ensureHostCleanupStyles() {
   if (typeof document === "undefined") return;
   installWorkspaceSubtitleScrubber();

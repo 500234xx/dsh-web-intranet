@@ -1,6 +1,7 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { Icon, instanceApiUrl } from '@dsh-web/ui';
+import { useIdentity } from './identity.js';
 
 function resolveCurrentSessionId(explicitSessionId, sessions) {
   if (explicitSessionId && String(explicitSessionId).trim()) {
@@ -35,6 +36,7 @@ function resolveCurrentSessionId(explicitSessionId, sessions) {
 }
 
 export function TraceExportAction({ sessionId: propSessionId, sessions }) {
+  const { me, publicConfig, inspectCtx } = useIdentity();
   const [open, setOpen] = React.useState(false);
   const [busyFmt, setBusyFmt] = React.useState('');
   const [errMsg, setErrMsg] = React.useState('');
@@ -42,6 +44,12 @@ export function TraceExportAction({ sessionId: propSessionId, sessions }) {
   const [, setListRev] = React.useState(0);
   const btnRef = React.useRef(null);
   const menuRef = React.useRef(null);
+
+  const isAdmin = Boolean(
+    (me && (me.is_admin || (Array.isArray(me.roles) && me.roles.includes('platform-admin')))) ||
+      (publicConfig && publicConfig.is_admin) ||
+      (inspectCtx && inspectCtx.active),
+  );
 
   React.useEffect(() => {
     if (!sessions || !sessions.list || typeof sessions.list.subscribe !== 'function') {
@@ -75,7 +83,7 @@ export function TraceExportAction({ sessionId: propSessionId, sessions }) {
     };
   }, [open]);
 
-  if (!sid) return null;
+  if (!isAdmin || !sid) return null;
 
   const toggleMenu = () => {
     setErrMsg('');
@@ -208,7 +216,7 @@ export function TraceExportAction({ sessionId: propSessionId, sessions }) {
                   {busyFmt === 'md' ? '正在生成诊断报告…' : '导出诊断报告 (.md)'}
                 </span>
                 <span style={{ fontSize: '11.5px', color: 'var(--q-text-3)' }}>
-                  含报错速览、压缩记录与执行时间线（推荐）
+                  含性能体检摘要、报错速览与执行时间线（推荐）
                 </span>
               </button>
               <button

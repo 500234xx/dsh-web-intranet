@@ -266,7 +266,7 @@ export async function renderModels(view, toolsEl, opts = {}) {
         <form id="tier-def-form" style="display:flex;flex-direction:column;gap:14px;">
           <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:end;">
             <div class="q-field">
-              <label class="q-field__label">档位英文标识 ${helpTip('唯一逻辑模型名，如 dsh-fast、dsh-default。创建后不可更改。')}</label>
+              <label class="q-field__label">档位英文标识 ${helpTip('唯一逻辑模型名，如 dsh-fast、dsh-default、dsh-memory。创建后不可更改。')}</label>
               <input class="q-input" name="id" value="${esc(editTier?.id || '')}" placeholder="例如：dsh-code" ${isEdit ? 'disabled' : 'required'} style="font-family:var(--q-font-mono);" />
             </div>
             <div class="q-field">

@@ -952,7 +952,7 @@ def test_plugins_manifest_seed_purge_and_market_index_filtering(tmp_path, monkey
         ("dsh-md-plus", "0.6.2"),
         ("dsh-genui", "0.3.4"),
         ("@showin2333/dsh-plugin-share-image", "1.1.3"),
-        ("meow-memory", "0.33.4"),
+        ("dsh-prime-memory", "0.35.0-rc.1"),
         ("dsh-sgcc-sso-auth", "2.2.0"),
         ("dsh-ppt", "1.2.2"),
         ("dsh-kill-ai-slop", "0.8.2"),
@@ -2012,7 +2012,7 @@ def test_ops_model_pool_clone_probe_and_three_tiers(tmp_path, monkeypatch):
     import app.main as main_mod
 
     importlib.reload(main_mod)
-    assert [t["id"] for t in main_mod._tier_defs()] == ["dsh-fast", "dsh-default"]
+    assert [t["id"] for t in main_mod._tier_defs()] == ["dsh-fast", "dsh-default", "dsh-memory"]
     assert main_mod._normalize_model_api_base("http://10.0.0.18:8000/v1/models") == "http://10.0.0.18:8000/v1"
     assert main_mod._normalize_model_api_base("http://10.0.0.18:8000/v1/chat/completions") == "http://10.0.0.18:8000/v1"
 

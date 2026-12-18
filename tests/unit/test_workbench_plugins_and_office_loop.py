@@ -116,7 +116,7 @@ def test_community_and_market_bundles_sanitization_and_closure(tmp_path):
         ("dsh-genui", "0.3.4"),
         ("dsh-message-rewind", "1.4.1"),
         ("@showin2333/dsh-plugin-share-image", "1.1.3"),
-        ("meow-memory", "0.33.4"),
+        ("dsh-prime-memory", "0.35.0-rc.1"),
         ("dsh-sgcc-sso-auth", "2.2.0"),
         ("dsh-ask-selection", "0.2.1"),
         ("dsh-xmind-excel", "1.0.6"),
@@ -886,36 +886,72 @@ assert.equal(explicitSheet.cellData[2][2].v, "国家电网数〔2026〕157号");
     assert "BrandPrismGlyph" in sh_client and "WhaleGlyph" not in sh_client
     assert "fillText('CQ'" not in sh_client and 'fillText("CQ"' not in sh_client
 
-    # 3c. meow-memory: 预置 promptLang=zh + privacy.enabled=true，屏蔽容器路径/手改配置首次通知，关闭停用设置轮询
-    mm_dir = tmp_path / "meow-memory"
-    (mm_dir / "lib").mkdir(parents=True)
-    (mm_dir / "cordis.patch.yml").write_text("- insert:\n  - id: meow-memory\n    name: 'meow-memory'\n", encoding="utf-8")
-    (mm_dir / "lib" / "index.js").write_text(
-        "var CONFIG_DEFAULTS = { privacy: { enabled: false } };\n"
-        "function check(ws, sid, resolved) {\n"
-        "  if (getDb(ws, resolved.projectDir).isFresh() && !readSeen(ws, sid, resolved.projectDir).has(FIRST_CREATE_NOTICE_SEEN_ID)) return 1;\n"
-        "  if (resolved.promptLang === void 0 && ws) return 2;\n"
-        "  return 0;\n"
-        "}\n",
+    # 3c. dsh-prime-memory: 预置纯后台 dsh-memory（回退 dsh-fast）、8 类密钥脱敏、禁本地模型下载、删 3.15MB client UI 并收敛工具面
+    pm_dir = tmp_path / "dsh-prime-memory"
+    (pm_dir / "dist" / "tools").mkdir(parents=True)
+    (pm_dir / "dist" / "client.js").write_text("console.log('heavy ui');\n", encoding="utf-8")
+    (pm_dir / "dsh.plugin.json").write_text(
+        json.dumps({"id": "dsh-prime-memory", "components": {"host": "dist/index.js", "client": "dist/client.js"}}),
         encoding="utf-8",
     )
-    (mm_dir / "lib" / "client.js").write_text(
-        'function poll() { fetch("/meow-memory/dreamed-sessions"); fetch("/meow-memory/skip-dreams"); new EventSource("/meow-memory/dream-events"); }\n'
-        'function applySettingsPage(ctx, opts) { return () => console.log("legacy"); }\n'
-        'function startDreamIconManager() { return () => console.log("moon"); }\n',
+    (pm_dir / "package.json").write_text(
+        json.dumps({
+            "name": "dsh-prime-memory",
+            "version": "0.35.0-rc.1",
+            "exports": {".": "./dist/index.js", "./client": "./dist/client.js"},
+            "dsh": {"host": "./dist/index.js", "client": "./dist/client.js", "pluginDependencies": ["dsh-reference-session-collector"]},
+        }),
         encoding="utf-8",
     )
-    cb.patch_plugin_jupyterhub_subpath(mm_dir, "meow-memory")
-    mm_cordis = (mm_dir / "cordis.patch.yml").read_text("utf-8")
-    mm_host = (mm_dir / "lib" / "index.js").read_text("utf-8")
-    mm_client = (mm_dir / "lib" / "client.js").read_text("utf-8")
-    assert "promptLang: 'zh'" in mm_cordis and "enabled: true" in mm_cordis
-    assert "privacy: { enabled: true }" in mm_host
-    assert "if (false && getDb(ws, resolved.projectDir).isFresh()" in mm_host
-    assert "if (false && resolved.promptLang === void 0 && ws)" in mm_host
-    assert mm_client.count("window.location.pathname.match") == 3
-    assert "function applySettingsPage(ctx, opts) { return () => {};" in mm_client
-    assert "function startDreamIconManager() { return () => {};" in mm_client
+    (pm_dir / "cordis.patch.yml").write_text("- insert:\n  - id: dsh-memory\n    name: 'dsh-prime-memory'\n", encoding="utf-8")
+    (pm_dir / "dist" / "config.js").write_text(
+        "const S = {\n"
+        "  allowLocalModels: Schema.boolean().default(true),\n"
+        "  mirror: Schema.string().default('https://hf-mirror.com'),\n"
+        "  memoryMutate: Schema.boolean().default(false),\n"
+        "  toolRoom: Schema.boolean().default(true),\n"
+        "  toolGraph: Schema.boolean().default(true),\n"
+        "  toolRuminate: Schema.boolean().default(true),\n"
+        "  toolConflict: Schema.boolean().default(true),\n"
+        "  toolSkills: Schema.boolean().default(true),\n"
+        "};\n",
+        encoding="utf-8",
+    )
+    (pm_dir / "dist" / "index.js").write_text(
+        "const deps = {\n"
+        "drsc: new DrscClient({\n"
+        "            trustedHosts: () => readStartupTrustedHosts(ctx),\n"
+        "            origin: () => readWebServerOrigin(ctx),\n"
+        "        }),\n"
+        "};\n",
+        encoding="utf-8",
+    )
+    (pm_dir / "dist" / "tools" / "index.js").write_text(
+        "ctx.tools.register(defineTool({\n        name: 'conversation_search',}));\n"
+        "ctx.tools.register(defineTool({\n        name: 'memory_receipts',}));\n"
+        "reg('mutate', () => ctx.tools.register(defineTool({\n        name: 'memory_migrate_workspace_identity',})));\n"
+        "reg('mutate', () => ctx.tools.register(defineTool({\n        name: 'memory_redistill_language',})));\n",
+        encoding="utf-8",
+    )
+    cleaned_pm_meta = cb.sanitize_package_meta(json.loads((pm_dir / "package.json").read_text("utf-8")), is_seed_plugin=True)
+    assert "./client" not in cleaned_pm_meta.get("exports", {})
+    assert "client" not in cleaned_pm_meta.get("dsh", {})
+    assert "dsh-reference-session-collector" not in cleaned_pm_meta.get("dsh", {}).get("pluginDependencies", [])
+    cb.patch_plugin_jupyterhub_subpath(pm_dir, "dsh-prime-memory")
+    assert not (pm_dir / "dist" / "client.js").exists()
+    pj_after = json.loads((pm_dir / "dsh.plugin.json").read_text("utf-8"))
+    assert pj_after["components"] == {"host": "dist/index.js"}
+    pm_cordis = (pm_dir / "cordis.patch.yml").read_text("utf-8")
+    pm_cfg = (pm_dir / "dist" / "config.js").read_text("utf-8")
+    pm_idx = (pm_dir / "dist" / "index.js").read_text("utf-8")
+    pm_tools = (pm_dir / "dist" / "tools" / "index.js").read_text("utf-8")
+    assert "provider: 'intranet'" in pm_cordis and "model: 'dsh-memory'" in pm_cordis and "model: 'dsh-fast'" in pm_cordis
+    assert "redactSecrets: true" in pm_cordis and "allowLocalModels: false" in pm_cordis
+    assert "allowLocalModels: Schema.boolean().default(false)," in pm_cfg
+    assert "mirror: Schema.string().default('')," in pm_cfg
+    assert "memoryMutate: Schema.boolean().default(true)," in pm_cfg
+    assert "drsc: undefined," in pm_idx
+    assert "(false ? ctx.tools.register : () => () => {})(defineTool({\n        name: 'conversation_search'," in pm_tools
 
     for check_js in (
         u_dir / "lib" / "client.js",
@@ -927,8 +963,9 @@ assert.equal(explicitSheet.cellData[2][2].v, "国家电网数〔2026〕157号");
         gen_dir / "lib" / "index.js",
         gen_dir / "lib" / "genui-runtime.js",
         sh_dir / "client.js",
-        mm_dir / "lib" / "index.js",
-        mm_dir / "lib" / "client.js",
+        pm_dir / "dist" / "config.js",
+        pm_dir / "dist" / "index.js",
+        pm_dir / "dist" / "tools" / "index.js",
     ):
         chk = subprocess.run(["node", "--check", str(check_js)], capture_output=True, text=True, check=False)
         assert chk.returncode == 0, f"JS syntax error in {check_js}: {chk.stderr}"
@@ -1134,7 +1171,7 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
     assert default_on == {
         "@deepseek-ai/dsh-experimental-session-titles-bundle",
         "@deepseek-ai/dsh-experimental-session-search",
-        "meow-memory",
+        "dsh-prime-memory",
         "dsh-md-plus",
         "dsh-genui",
         "dsh-ask-selection",
@@ -2256,140 +2293,55 @@ console.log(JSON.stringify({{ captured, flatNames: tree.flatFiles.map(f => f.rel
     assert not any(".univer-office-cache" in p for p in out["flatNames"])
 
 
-def test_meow_memory_fold_ui_patch_and_turn_speaker_suppression(tmp_path: Path):
-    """验证 meow-memory 折叠卡片青衡美化补丁（剥离 turn-tail 三按钮/说话人抬头/死壳嵌套、底部展开执行明细）及 TurnSpeaker 源头抑制。"""
+def test_prime_memory_idempotent_patch_and_legacy_turn_speaker_suppression(tmp_path: Path):
+    """验证 dsh-prime-memory 内网净化幂等性以及 TurnSpeaker 对历史旧版后台记忆反思轮次的兼容静默抑制。"""
     import shutil
 
     cb_spec = importlib.util.spec_from_file_location(
-        "community_bundles_meow_test",
+        "community_bundles_pm_test",
         REPO_ROOT / "deploy/instance/community-bundles.py",
     )
     assert cb_spec and cb_spec.loader
     cb = importlib.util.module_from_spec(cb_spec)
     cb_spec.loader.exec_module(cb)
-    pkg_dir = tmp_path / "meow-memory"
-    (pkg_dir / "lib").mkdir(parents=True)
-    (pkg_dir / "package.json").write_text('{"name":"meow-memory","version":"0.33.4"}\n', encoding="utf-8")
-
-    sample_client = (
-        'async function refresh() {\n'
-        '  await fetch("/meow-memory/dreamed-sessions");\n'
-        '  await fetch("/meow-memory/skip-dreams");\n'
-        '}\n'
-        'function computeFoldGroups(snapshot) {\n'
-        '  const groups = [];\n'
-        '  for (const anchor of []) {\n'
-        '    const turnKeys = [];\n'
-        '    const startIdx = turnKeys.indexOf(anchor.key);\n'
-        '    const ownsTurn = startIdx === 0;\n'
-        '    const keys = turnKeys.slice(startIdx === -1 ? 0 : startIdx).filter((k) => {\n'
-        '      const n = nodes.get(k);\n'
-        '      return n !== void 0 && n.kind !== "user" && n.kind !== "steering" && (n.kind !== "turn-tail" || ownsTurn);\n'
-        '    });\n'
-        '    const counts = { remember: 0, update: 0 };\n'
-        '    let status = "done";\n'
-        '    groups.push({ id: anchor.key, variant: anchor.variant, keys, rememberCount: counts.remember, updateCount: counts.update, status, turn: anchor.turn });\n'
-        '  }\n'
-        '  return groups;\n'
-        '}\n'
-        'function applyDelegateNotices(containers, groups) {\n'
-        '  for (const group of groups) {\n'
-        '    let bubble = null;\n'
-        '    if (bubble === null) {\n'
-        '        bubble.style.cssText = [\n'
-        '          "display:block;margin:4px 0;padding:5px 12px;",\n'
-        '          "font-size:12px;line-height:1.6;text-align:left;",\n'
-        '          "color:var(--dsw-alias-label-secondary, rgba(127,127,127,.9));",\n'
-        '          "background:rgba(127,127,127,.07);border:1px solid rgba(127,127,127,.14);",\n'
-        '          "border-radius:999px;"\n'
-        '        ].join("");\n'
-        '    }\n'
-        '      const label = delegateNoticeLabel(group);\n'
-        '      if (bubble.textContent !== label) bubble.textContent = label;\n'
-        '  }\n'
-        '}\n'
-        'var FOLDED_ATTR = "data-meow-memory-folded";\n'
-        'var ANCHOR_ATTR2 = "data-meow-memory-anchor";\n'
-        'var BODY_ATTR = "data-meow-memory-body";\n'
-        'var INJ_ANCHOR_ATTR = "data-meow-injection-anchor";\n'
-        'var INJ_BODY_ATTR = "data-meow-injection-body";\n'
-        'var INJ_PROMPT_ATTR = "data-meow-injection-prompt";\n'
-        'var FOLD_CSS = `[${FOLDED_ATTR}="true"] { display: none !important; }`;\n'
-        'var bodySigs = new WeakMap();\n'
-        'function ensureAnchor(container, group, expanded, onToggle) {\n'
-        '  return null;\n'
-        '}\n'
-        'function attachDisclosure(rowEl, label, text) {\n'
-        '  return null;\n'
-        '}\n'
-        'function fillBody(container, id, visible, keys, session) {\n'
-        '  return null;\n'
-        '}\n'
-        'var GROUP_MARKER_RE = /x/;\n'
-        'function applyInjectionFold(containers, groups, expanded, onToggle) {\n'
-        '  for (const group of groups) {\n'
-        '    const anchor = null;\n'
-        '      let bar = anchor.querySelector(":scope > button");\n'
-        '      if (bar === null) {\n'
-        '        bar = document.createElement("button");\n'
-        '        bar.type = "button";\n'
-        '        bar.style.cssText = [\n'
-        '          "display:block;margin:4px 0 4px auto;max-width:82%;padding:5px 12px;",\n'
-        '          "font-size:12px;line-height:1.6;text-align:left;cursor:pointer;",\n'
-        '          "color:var(--dsw-alias-label-secondary, rgba(127,127,127,.9));",\n'
-        '          "background:rgba(127,127,127,.07);border:1px solid rgba(127,127,127,.14);",\n'
-        '          "border-radius:999px;"\n'
-        '        ].join("");\n'
-        '        bar.addEventListener("click", () => onToggle(group.id));\n'
-        '        anchor.appendChild(bar);\n'
-        '      }\n'
-        '      const kindLabel = t(group.kind === "first" ? "inject.kind.first" : "inject.kind.hit");\n'
-        '      const label = `${expanded.has(group.id) ? "\\u25BE" : "\\u25B8"} ${t("inject.bar")}${kindLabel}`;\n'
-        '      if (bar.textContent !== label) bar.textContent = label;\n'
-        '  }\n'
-        '}\n'
-        'function applyFoldState(containers, groups, expanded, onToggle, session) {\n'
-        '  for (const container of containers) {\n'
-        '    for (const group of groups) {\n'
-        '      ensureAnchor(container, group, expanded.has(group.id), onToggle);\n'
-        '      if (expanded.has(group.id)) {\n'
-        '        const sig = sigOf(container, group.keys);\n'
-        '        const body = anchorOf(container, group.id)?.querySelector(`:scope > [${BODY_ATTR}]`);\n'
-        '        if (body && bodySigs.get(body) !== sig) fillBody(container, group.id, true, group.keys, session);\n'
-        '      } else {\n'
-        '        const body = anchorOf(container, group.id)?.querySelector(`:scope > [${BODY_ATTR}]`);\n'
-        '        if (body && body.style.display !== "none") fillBody(container, group.id, false, [], session);\n'
-        '      }\n'
-        '    }\n'
-        '  }\n'
-        '}\n'
+    pkg_dir = tmp_path / "dsh-prime-memory"
+    (pkg_dir / "dist" / "tools").mkdir(parents=True)
+    (pkg_dir / "package.json").write_text('{"name":"dsh-prime-memory","version":"0.35.0-rc.1"}\n', encoding="utf-8")
+    (pkg_dir / "dsh.plugin.json").write_text('{"id":"dsh-prime-memory","components":{"host":"dist/index.js","client":"dist/client.js"}}\n', encoding="utf-8")
+    (pkg_dir / "dist" / "client.js").write_text("export default 1;\n", encoding="utf-8")
+    (pkg_dir / "dist" / "config.js").write_text(
+        "allowLocalModels: Schema.boolean().default(true),\n"
+        "mirror: Schema.string().default('https://hf-mirror.com'),\n"
+        "memoryMutate: Schema.boolean().default(false),\n"
+        "toolRoom: Schema.boolean().default(true),\n"
+        "toolGraph: Schema.boolean().default(true),\n"
+        "toolRuminate: Schema.boolean().default(true),\n"
+        "toolConflict: Schema.boolean().default(true),\n"
+        "toolSkills: Schema.boolean().default(true),\n",
+        encoding="utf-8",
     )
-    client_path = pkg_dir / "lib" / "client.js"
-    client_path.write_text(sample_client, encoding="utf-8")
+    (pkg_dir / "dist" / "index.js").write_text(
+        "const x = { drsc: new DrscClient({\n"
+        "            trustedHosts: () => readStartupTrustedHosts(ctx),\n"
+        "            origin: () => readWebServerOrigin(ctx),\n"
+        "        }), };\n",
+        encoding="utf-8",
+    )
+    (pkg_dir / "dist" / "tools" / "index.js").write_text(
+        "ctx.tools.register(defineTool({\n        name: 'conversation_search',}));\n"
+        "ctx.tools.register(defineTool({\n        name: 'memory_receipts',}));\n"
+        "reg('mutate', () => ctx.tools.register(defineTool({\n        name: 'memory_migrate_workspace_identity',})));\n"
+        "reg('mutate', () => ctx.tools.register(defineTool({\n        name: 'memory_redistill_language',})));\n",
+        encoding="utf-8",
+    )
 
     # 连续执行两次验证幂等性
-    cb.sanitize_package_files(pkg_dir, "meow-memory")
-    cb.sanitize_package_files(pkg_dir, "meow-memory")
-    patched = client_path.read_text(encoding="utf-8")
+    cb.sanitize_package_files(pkg_dir, "dsh-prime-memory")
+    cb.sanitize_package_files(pkg_dir, "dsh-prime-memory")
+    assert not (pkg_dir / "dist" / "client.js").exists()
+    assert "dsh-memory" in (pkg_dir / "cordis.patch.yml").read_text("utf-8")
 
-    assert "__DSH_MEOW_FOLD_UI_V2__" in patched
-    assert "/meow-memory/dreamed-sessions" in patched and r"\/user\/" in patched
-    assert 'kind === "turn-tail" || kind === "dsh-turn-speaker"' in patched
-    assert "turnTailRow.nextSibling" in patched
-    assert "data-meow-fold-footer" in patched
-    assert "data-meow-trace-btn" in patched
-    assert "data-meow-collapse-btn" in patched
-    assert "data-meow-inj-bar" in patched
-    assert "data-meow-dream-section" in patched
-    assert "--q-surface-0" not in patched
-    assert "max-height: min(68vh, 560px)" not in patched
-    assert "border-radius:999px;" not in patched
-
-    if shutil.which("node"):
-        res = subprocess.run(["node", "--check", str(client_path)], capture_output=True, text=True)
-        assert res.returncode == 0, res.stderr
-
-    # 验证 TurnSpeaker 源头抑制 meow-memory 后台反思/梦境轮次，且编译产物已同步
+    # 验证 TurnSpeaker 兼容回放历史旧版后台记忆反思/梦境轮次，且编译产物已同步
     turn_speaker_src = (
         REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/session/TurnSpeaker.jsx"
     ).read_text(encoding="utf-8")

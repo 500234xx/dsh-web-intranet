@@ -21,7 +21,7 @@ The platform SHALL probe LLM endpoint health via direct `max_tokens=1` requests 
 - **THEN** a `_deleted` tombstone persists in storage so the deleted seed does not resurrect on restart
 
 ### Requirement: Dynamic Logical Model Tiers and Loopback Isolation
-The platform SHALL manage configurable logical tiers (seeding `dsh-fast` with `ptc_enabled=true` and `reasoning_effort="none"`, and `dsh-default` with `ptc_enabled=false` and `reasoning_effort="medium"`) supporting weighted/prefix-sticky routing, fallback, optional protocol-level `thinking_budget`, `extra_body` JSON, and `visible_in_chat`, hot-syncing edits via `127.0.0.1:18935/api/open/v1/llm/v1`.
+The platform SHALL manage configurable logical tiers (seeding `dsh-fast`, `dsh-default`, and background-only `dsh-memory` with `visible_in_chat=false` and multi-hop fallback to `dsh-fast`) supporting weighted/prefix-sticky routing, multi-hop fallback, `thinking_budget`, `extra_body`, and `visible_in_chat`, hot-syncing edits via `127.0.0.1:18935/api/open/v1/llm/v1`.
 
 #### Scenario: Editing a logical tier weight or protocol-level thinking parameter
 - **WHEN** an administrator updates tier weights, `reasoning_effort`, `thinking_budget`, `ptc_enabled`, or a model node's `thinking_protocol` in `/ops`

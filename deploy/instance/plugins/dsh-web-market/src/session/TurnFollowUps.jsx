@@ -57,6 +57,7 @@ function readSessionPresetId(sessions, sessionId) {
   return stripPtcSuffix(raw);
 }
 
+// 仅用于兼容回放旧版历史会话中的后台记忆反思轮次（现役 dsh-prime-memory 纯后台零前台插队）
 function isMemoryBackgroundTurn(snapshot, turnNum) {
   if (!snapshot || !snapshot.locations || !snapshot.nodes) return false;
   const keys =

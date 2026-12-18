@@ -288,10 +288,82 @@ export function buildRedactedTraceExport({
   let userTurns = 0
   let assistantSteps = 0
   let toolCallCount = 0
+  let firstEventMs = 0
+  let lastEventMs = 0
+  let lastStepAnchorMs = 0
+  let llmTotalMs = 0
+  let llmTimedSteps = 0
+  let toolTotalMs = 0
+  let toolTimedCount = 0
+  let toolErrorCount = 0
+  let totalInputTokens = 0
+  let totalCachedInputTokens = 0
+  let totalOutputTokens = 0
+  let totalReasoningTokens = 0
+  let microcompactCount = 0
+  let fullCompactionCount = 0
+  const stepTimings = []
+  const toolTimings = []
+
+  const nonNeg = (v) => {
+    const n = Number(v)
+    return Number.isFinite(n) && n > 0 ? n : 0
+  }
+
+  const extractUsageNumbers = (usage) => {
+    if (!usage || typeof usage !== 'object') return null
+    const hasDisjointCacheBuckets =
+      usage.cacheReadTokens !== undefined || usage.cacheWriteTokens !== undefined
+    let input = 0
+    let cached = 0
+    if (hasDisjointCacheBuckets) {
+      // DSH v4 原生 usage：inputTokens、cacheReadTokens、cacheWriteTokens 为互斥分桶
+      const uncachedIn = nonNeg(usage.inputTokens)
+      const cacheRead = nonNeg(usage.cacheReadTokens)
+      const cacheWrite = nonNeg(usage.cacheWriteTokens)
+      input = uncachedIn + cacheRead + cacheWrite
+      cached = cacheRead
+    } else {
+      input = nonNeg(usage.inputTokens ?? usage.prompt_tokens ?? usage.input_tokens)
+      cached = Math.min(
+        input,
+        nonNeg(
+          usage.cachedInputTokens ??
+            usage.cacheReadInputTokens ??
+            usage.cached_tokens ??
+            usage.prompt_tokens_details?.cached_tokens,
+        ),
+      )
+    }
+    const rawOutput = nonNeg(usage.outputTokens ?? usage.completion_tokens ?? usage.output_tokens)
+    const reasoning = nonNeg(
+      usage.reasoningTokens ??
+        usage.reasoning_tokens ??
+        usage.completion_tokens_details?.reasoning_tokens,
+    )
+    const output = rawOutput > 0 ? rawOutput : reasoning
+    return { input, cached, output, reasoning: Math.min(output, reasoning) }
+  }
+
+  const parseExplicitDurationMs = (...cands) => {
+    for (const raw of cands) {
+      if (typeof raw === 'number' && Number.isFinite(raw) && raw >= 0) {
+        return Math.round(raw)
+      }
+    }
+    return null
+  }
 
   for (const ev of rawEvents) {
     const type = String(ev.type || '')
     const seq = ev.seq ?? null
+    const evTime = typeof ev.time === 'number' && Number.isFinite(ev.time) && ev.time > 0
+      ? ev.time
+      : (typeof ev.createdAt === 'number' && Number.isFinite(ev.createdAt) && ev.createdAt > 0 ? ev.createdAt : 0)
+    if (evTime > 0) {
+      if (!firstEventMs || evTime < firstEventMs) firstEventMs = evTime
+      if (evTime > lastEventMs) lastEventMs = evTime
+    }
     const at = isoTime(ev.time || ev.createdAt)
 
     if (type === 'session') {
@@ -304,6 +376,11 @@ export function buildRedactedTraceExport({
       continue
     }
 
+    if (type === 'request/header' || type === 'step/start') {
+      if (evTime > 0) lastStepAnchorMs = evTime
+      continue
+    }
+
     if (type === 'request/context') {
       const m = String(ev.data?.model || '')
       if (m) modelsUsed.add(m)
@@ -311,6 +388,7 @@ export function buildRedactedTraceExport({
     }
 
     if (type === 'agent/inbox/spliced' && Array.isArray(ev.data?.inserted)) {
+      if (evTime > 0) lastStepAnchorMs = evTime
       for (const item of ev.data.inserted) {
         if (!item || typeof item !== 'object') continue
         const isUser = item.role === 'user' || item.source?.kind === 'user'
@@ -324,6 +402,7 @@ export function buildRedactedTraceExport({
     }
 
     if (type === 'user/message') {
+      if (evTime > 0) lastStepAnchorMs = evTime
       userTurns += 1
       const msg = ev.data?.message || ev.data || {}
       const parts = extractBlocksSummary(msg.content ?? msg.text ?? '', stats, { textLimit: 4000 })
@@ -344,10 +423,35 @@ export function buildRedactedTraceExport({
       if (model) modelsUsed.add(model)
       const finishReason = String(ev.data?.finishReason || msg.finishReason || ev.data?.finish_reason || '')
       const usage = ev.data?.usage || msg.usage || null
+      const usageNums = extractUsageNumbers(usage)
+      if (usageNums) {
+        totalInputTokens += usageNums.input
+        totalCachedInputTokens += usageNums.cached
+        totalOutputTokens += usageNums.output
+        totalReasoningTokens += usageNums.reasoning
+      }
+      let stepDurationMs = parseExplicitDurationMs(ev.data?.durationMs, ev.data?.latencyMs, msg.durationMs)
+      if (stepDurationMs === null && evTime > 0 && lastStepAnchorMs > 0 && evTime >= lastStepAnchorMs) {
+        const diff = evTime - lastStepAnchorMs
+        if (diff <= 15 * 60 * 1000) stepDurationMs = diff
+      }
+      if (stepDurationMs !== null) {
+        llmTotalMs += stepDurationMs
+        llmTimedSteps += 1
+        stepTimings.push({
+          seq,
+          model: model || 'llm',
+          duration_ms: stepDurationMs,
+          input_tokens: usageNums ? usageNums.input : 0,
+          output_tokens: usageNums ? usageNums.output : 0,
+          reasoning_tokens: usageNums ? usageNums.reasoning : 0,
+        })
+      }
+      if (evTime > 0) lastStepAnchorMs = evTime
       const parts = extractBlocksSummary(msg.content ?? '', stats, { textLimit: 5000 })
       for (const tc of parts.toolCalls) {
         toolCallCount += 1
-        if (tc.id) callIndex.set(tc.id, { name: tc.name, seq, time: ev.time || 0, arguments: tc.arguments })
+        if (tc.id) callIndex.set(tc.id, { name: tc.name, seq, time: evTime, arguments: tc.arguments })
       }
       const emptyFinishLength =
         finishReason.toLowerCase() === 'length' && !parts.text && parts.toolCalls.length === 0
@@ -366,6 +470,7 @@ export function buildRedactedTraceExport({
         at,
         model,
         finishReason,
+        durationMs: stepDurationMs,
         usage: usage ? redactTraceValue(usage, stats, { maxStringLen: 500 }) : null,
         reasoning: parts.reasoning,
         text: parts.text,
@@ -382,7 +487,7 @@ export function buildRedactedTraceExport({
       if (!callId || !callIndex.has(callId)) {
         toolCallCount += 1
       }
-      if (callId) callIndex.set(callId, { name: toolName, seq, time: ev.time || 0, arguments: args })
+      if (callId) callIndex.set(callId, { name: toolName, seq, time: evTime, arguments: args })
       timeline.push({ kind: 'tool_call', seq, at, callId, toolName, arguments: args, ptc: false })
       continue
     }
@@ -395,12 +500,18 @@ export function buildRedactedTraceExport({
       const errFlag = Boolean(data.isError || data.error)
       toolCallCount += 1
       if (errFlag) {
+        toolErrorCount += 1
         errors.push({
           seq,
           at,
           kind: 'ptc_dispatch_error',
           tool: toolName,
-          summary: clipText(typeof data.error === 'string' ? data.error : JSON.stringify(redactTraceValue(data.error || {}, stats)), 600),
+          summary: clipText(
+            typeof data.error === 'string'
+              ? redactTraceText(data.error, stats)
+              : JSON.stringify(redactTraceValue(data.error || {}, stats)),
+            600,
+          ),
         })
       }
       timeline.push({ kind: 'tool_call', seq, at, callId, toolName, arguments: args, ptc: true, isError: errFlag })
@@ -408,17 +519,27 @@ export function buildRedactedTraceExport({
     }
 
     if (type === 'tool/result') {
+      if (evTime > 0) lastStepAnchorMs = evTime
       const msg = ev.data?.message || ev.data || {}
       const src = msg.source || {}
       const callId = String(msg.toolCallId || src.callId || ev.data?.callId || '')
       const matchedCall = callId ? callIndex.get(callId) : null
       const toolName = String(msg.toolName || src.toolName || src.name || ev.data?.toolName || matchedCall?.name || 'tool')
-      const durationMs =
-        matchedCall && matchedCall.time && ev.time ? Math.max(0, Number(ev.time) - Number(matchedCall.time)) : null
+      let durationMs = parseExplicitDurationMs(ev.data?.durationMs, msg.durationMs)
+      if (durationMs === null && matchedCall && matchedCall.time > 0 && evTime > 0 && evTime >= matchedCall.time) {
+        const diff = evTime - matchedCall.time
+        if (diff <= 30 * 60 * 1000) durationMs = diff
+      }
       const rawParts = extractBlocksSummary(msg.content ?? '', stats, { textLimit: 8000 })
       const errFlag = isErrorResult(ev, rawParts.text)
       const outText = errFlag ? rawParts.text : clipText(rawParts.text, 3500)
+      if (durationMs !== null) {
+        toolTotalMs += durationMs
+        toolTimedCount += 1
+        toolTimings.push({ seq, tool: toolName, duration_ms: durationMs, is_error: errFlag })
+      }
       if (errFlag) {
+        toolErrorCount += 1
         errors.push({
           seq,
           at,
@@ -460,6 +581,8 @@ export function buildRedactedTraceExport({
 
     if (type.startsWith('compaction/')) {
       const detail = redactTraceValue(ev.data || {}, stats, { maxStringLen: 1500 })
+      if (type === 'compaction/prune') microcompactCount += 1
+      else fullCompactionCount += 1
       compactions.push({ seq, at, type, detail })
       timeline.push({ kind: 'compaction', seq, at, type, detail })
       continue
@@ -476,6 +599,69 @@ export function buildRedactedTraceExport({
       })
       timeline.push({ kind: 'error', seq, at, type, detail })
     }
+  }
+
+  const totalWallMs = firstEventMs > 0 && lastEventMs >= firstEventMs ? lastEventMs - firstEventMs : 0
+  const kvCacheHitRatio =
+    totalInputTokens > 0 ? Number((totalCachedInputTokens / totalInputTokens).toFixed(4)) : null
+  const reasoningRatio =
+    totalOutputTokens > 0 ? Number((totalReasoningTokens / totalOutputTokens).toFixed(4)) : null
+  const slowestSteps = [...stepTimings]
+    .sort((a, b) => b.duration_ms - a.duration_ms)
+    .slice(0, 3)
+  const slowestTools = [...toolTimings]
+    .sort((a, b) => b.duration_ms - a.duration_ms)
+    .slice(0, 3)
+
+  const perfHints = []
+  if (kvCacheHitRatio !== null && kvCacheHitRatio < 0.25 && assistantSteps >= 3) {
+    perfHints.push(
+      `KV 缓存命中率偏低（${(kvCacheHitRatio * 100).toFixed(1)}%），建议排查是否频繁改写历史消息前缀或上游网关未透传缓存统计`,
+    )
+  }
+  if (reasoningRatio !== null && reasoningRatio > 0.7 && totalOutputTokens >= 1500) {
+    perfHints.push(
+      `思考 Token 占比偏高（${(reasoningRatio * 100).toFixed(1)}%），极速/日常场景建议核查 reasoning_effort 档位配置`,
+    )
+  }
+  if (slowestSteps.length > 0 && slowestSteps[0].duration_ms >= 30000) {
+    perfHints.push(
+      `存在慢推理步骤（seq ${slowestSteps[0].seq ?? '-'} · ${slowestSteps[0].model} 耗时 ${(slowestSteps[0].duration_ms / 1000).toFixed(1)}s），建议核查模型首字延迟与输入上下文规模`,
+    )
+  }
+  if (slowestTools.length > 0 && slowestTools[0].duration_ms >= 20000) {
+    perfHints.push(
+      `存在慢工具调用（seq ${slowestTools[0].seq ?? '-'} · ${slowestTools[0].tool} 耗时 ${(slowestTools[0].duration_ms / 1000).toFixed(1)}s），建议检查外部依赖响应或脚本超时`,
+    )
+  }
+  if (toolErrorCount >= 2) {
+    perfHints.push(`工具调用累计报错 ${toolErrorCount} 次，建议优先排查下方「报错与异常速览」中的重复失败步骤`)
+  }
+  if (fullCompactionCount > 0 && microcompactCount === 0) {
+    perfHints.push('会话触发了整段摘要压缩但未见微压缩，建议核对工具输出大小或受保护工具白名单')
+  }
+  if (perfHints.length === 0) {
+    perfHints.push('未发现明显性能瓶颈，推理与工具耗时分布正常。')
+  }
+
+  const perfSummary = {
+    total_wall_ms: totalWallMs,
+    llm_total_ms: llmTotalMs,
+    llm_timed_steps: llmTimedSteps,
+    tool_total_ms: toolTotalMs,
+    tool_timed_count: toolTimedCount,
+    tool_error_count: toolErrorCount,
+    input_tokens: totalInputTokens,
+    cached_input_tokens: totalCachedInputTokens,
+    output_tokens: totalOutputTokens,
+    reasoning_tokens: totalReasoningTokens,
+    kv_cache_hit_ratio: kvCacheHitRatio,
+    reasoning_ratio: reasoningRatio,
+    microcompact_count: microcompactCount,
+    full_compaction_count: fullCompactionCount,
+    slowest_steps: slowestSteps,
+    slowest_tools: slowestTools,
+    hints: perfHints,
   }
 
   const exportedAt = new Date().toISOString()
@@ -498,6 +684,7 @@ export function buildRedactedTraceExport({
     tool_calls: toolCallCount,
     error_count: errors.length,
     compaction_count: compactions.length,
+    perf: perfSummary,
     redaction: {
       secrets_redacted: stats.secretsRedacted,
       binaries_stripped: stats.binariesStripped,
@@ -544,6 +731,45 @@ export function buildRedactedTraceExport({
     `| 自动脱敏清单 | 已抹除敏感凭据/令牌 **${stats.secretsRedacted}** 处，剥离二进制/图片载荷 **${stats.binariesStripped}** 处 |`,
     '',
   ]
+
+  const fmtSec = (ms) => (ms >= 1000 ? `${(ms / 1000).toFixed(2)}s` : `${ms}ms`)
+  const cachePct =
+    perfSummary.kv_cache_hit_ratio !== null
+      ? `${(perfSummary.kv_cache_hit_ratio * 100).toFixed(1)}%（${perfSummary.cached_input_tokens}/${perfSummary.input_tokens} tokens）`
+      : '未上报'
+  const reasonPct =
+    perfSummary.reasoning_ratio !== null
+      ? `${(perfSummary.reasoning_ratio * 100).toFixed(1)}%（${perfSummary.reasoning_tokens}/${perfSummary.output_tokens} tokens）`
+      : '未上报'
+  lines.push(
+    '## 性能与排错体检摘要',
+    '',
+    '| 指标 | 数值 |',
+    '| --- | --- |',
+    `| 会话跨度 / 推理耗时 / 工具耗时 | ${fmtSec(perfSummary.total_wall_ms)} / ${fmtSec(perfSummary.llm_total_ms)}（${perfSummary.llm_timed_steps} 步） / ${fmtSec(perfSummary.tool_total_ms)}（${perfSummary.tool_timed_count} 次） |`,
+    `| KV 缓存命中率 | ${cachePct} |`,
+    `| 思考 Token 占比 | ${reasonPct} |`,
+    `| 上下文压缩拆分 | 零模型微压缩 **${perfSummary.microcompact_count}** 次 · 整段摘要压缩 **${perfSummary.full_compaction_count}** 次 |`,
+    '',
+  )
+  if (perfSummary.slowest_steps.length > 0) {
+    lines.push(
+      `- **最慢推理 Top-${perfSummary.slowest_steps.length}**：${perfSummary.slowest_steps
+        .map((s) => `seq ${s.seq ?? '-'} (${s.model}, ${fmtSec(s.duration_ms)}, in=${s.input_tokens}/out=${s.output_tokens})`)
+        .join('；')}`,
+    )
+  }
+  if (perfSummary.slowest_tools.length > 0) {
+    lines.push(
+      `- **最慢工具 Top-${perfSummary.slowest_tools.length}**：${perfSummary.slowest_tools
+        .map((t) => `seq ${t.seq ?? '-'} (${t.tool}, ${fmtSec(t.duration_ms)}${t.is_error ? ', ERROR' : ''})`)
+        .join('；')}`,
+    )
+  }
+  for (const hint of perfSummary.hints) {
+    lines.push(`- **诊断建议**：${hint}`)
+  }
+  lines.push('')
 
   if (errors.length > 0) {
     lines.push(`## 报错与异常速览（共 ${errors.length} 处）`, '')

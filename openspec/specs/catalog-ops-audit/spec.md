@@ -53,7 +53,7 @@ The platform SHALL manage 15 pure-offline plugins (13 default-enabled including 
 
 #### Scenario: New user launches a fresh workspace from Golden Profile
 - **WHEN** an authorized user boots their isolated instance for the first time
-- **THEN** all 13 default-enabled orthogonal general and workbench-foundation plugins (including `dsh-univer-office`, `dsh-ppt`, `dsh-sgcc-sso-auth`, `dsh-kill-ai-slop`, `meow-memory`, `dsh-message-rewind`, and `dsh-language-guard`) are active immediately offline while the 2 on-demand mindmap plugins remain opt-in and retired plugins (`gongwen-skill`, `@deepwhale-cn/dsh-doc-merge`, `dsh-prompt-bar`) are pruned automatically
+- **THEN** all 13 default-enabled orthogonal general and workbench-foundation plugins (including `dsh-univer-office`, `dsh-ppt`, `dsh-sgcc-sso-auth`, `dsh-kill-ai-slop`, `dsh-prime-memory`, `dsh-message-rewind`, and `dsh-language-guard`) are active immediately offline while the 2 on-demand mindmap plugins remain opt-in and retired plugins (`gongwen-skill`, `@deepwhale-cn/dsh-doc-merge`, `dsh-prompt-bar`, `meow-memory`) are pruned automatically
 
 ### Requirement: Mode A Managed App Online Config and Hot Rebuild
 The platform SHALL allow administrators to edit default logical model tier, container resource quotas, and masked environment variables for Mode A managed `.tgz` apps (`dsh-app-*`) in `/ops → 能力目录`, applying changes via `guardian` `< 1s` hot container rebuild without repackaging or losing app databases and persistent volumes.

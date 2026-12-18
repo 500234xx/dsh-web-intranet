@@ -2,6 +2,7 @@ const crypto = require("crypto");
 const fs = require("fs");
 const http = require("http");
 const https = require("https");
+const path = require("path");
 
 let httpProxy = null;
 try {
@@ -82,6 +83,20 @@ function isAllowedOrigin(req) {
   }
 }
 
+function normalizeSubPath(rawSub) {
+  let decoded = String(rawSub || "/");
+  try {
+    decoded = decodeURIComponent(decoded);
+  } catch {
+    // 非法百分号编码保留原样供后续归一化拦截
+  }
+  let norm = path.posix.normalize(decoded.startsWith("/") ? decoded : `/${decoded}`);
+  if (norm.length > 1 && norm.endsWith("/")) {
+    norm = norm.replace(/\/+$/, "") || "/";
+  }
+  return norm;
+}
+
 function splitUrlPath(rawUrl) {
   const full = String(rawUrl || "/");
   const pathname = full.split("?")[0] || "/";
@@ -90,13 +105,13 @@ function splitUrlPath(rawUrl) {
     return {
       pathname,
       userPrefix: m[1],
-      subPath: m[2] || "/",
+      subPath: normalizeSubPath(m[2] || "/"),
     };
   }
   return {
     pathname,
     userPrefix: "",
-    subPath: pathname.startsWith("/") ? pathname : `/${pathname}`,
+    subPath: normalizeSubPath(pathname),
   };
 }
 
@@ -406,7 +421,7 @@ function checkInspectGuardrail(methodRaw, rawPath, subPath) {
       "/api/dsh-web-nav",
       "/api/dsh-genui",
       "/message-rewind",
-      "/meow-memory",
+      "/dsh-memory",
     ];
     if (
       protectedPrefixes.some((p) => subPath === p || subPath.startsWith(`${p}/`)) ||
@@ -423,6 +438,45 @@ function checkInspectGuardrail(methodRaw, rawPath, subPath) {
   }
 
   return { blocked: false, reason: "", message: "" };
+}
+
+const TRACE_EXPORT_SUBPATH = "/api/dsh-web-nav/session-trace/export";
+const INTERNAL_VISITOR_HEADERS = [
+  "x-dsh-visitor-admin",
+  "x-dsh-visitor-user",
+  "x-dsh-inspect-mode",
+];
+
+function stripSpoofedVisitorHeaders(headers) {
+  if (!headers || typeof headers !== "object") return;
+  for (const key of Object.keys(headers)) {
+    if (INTERNAL_VISITOR_HEADERS.includes(String(key).toLowerCase())) {
+      delete headers[key];
+    }
+  }
+}
+
+function checkTraceExportAccess(subPath, identity) {
+  if (subPath !== TRACE_EXPORT_SUBPATH) {
+    return { allowed: true, status: 200, code: "", error: "" };
+  }
+  if (!identity || !identity.authenticated) {
+    return {
+      allowed: false,
+      status: 401,
+      code: "unauthorized",
+      error: "请先登录后再导出会话诊断轨迹",
+    };
+  }
+  if (!identity.isAdmin) {
+    return {
+      allowed: false,
+      status: 403,
+      code: "admin_only_trace_export",
+      error: "会话诊断轨迹导出仅对平台管理员开放",
+    };
+  }
+  return { allowed: true, status: 200, code: "", error: "" };
 }
 
 function verifyInstanceSession(req) {
@@ -471,6 +525,7 @@ function verifyInstanceSession(req) {
 }
 
 const server = http.createServer(async (req, res) => {
+  stripSpoofedVisitorHeaders(req.headers);
   const { pathname, subPath } = splitUrlPath(req.url);
 
   // 屏蔽内部身份探针被外部直接访问
@@ -507,7 +562,38 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  const identity = await resolveVisitorIdentity(req);
+  let identity = await resolveVisitorIdentity(req);
+
+  // 对轨迹导出接口：若仅通过本机 Hub Cookie 认证但尚未判定管理员，向平台补充核验一次管理员角色，避免自身容器误拒（严禁原地修改共享缓存对象）
+  if (
+    subPath === TRACE_EXPORT_SUBPATH &&
+    identity.authenticated &&
+    !identity.isAdmin &&
+    PLATFORM_URL &&
+    identity.username
+  ) {
+    const hdrs = {};
+    if (req.headers.cookie) hdrs.cookie = req.headers.cookie;
+    if (HUB_TOKEN) hdrs.authorization = `token ${HUB_TOKEN}`;
+    const checkUrl =
+      `${PLATFORM_URL}/api/internal/verify-inspector?owner=${encodeURIComponent(OWNER_USER || identity.username)}` +
+      `&inspector=${encodeURIComponent(identity.username)}&username=${encodeURIComponent(identity.username)}`;
+    const pCheck = await fetchInternalJson(checkUrl, hdrs, 2000);
+    if (pCheck && pCheck.is_admin === true) {
+      identity = { ...identity, isAdmin: true };
+    }
+  }
+
+  const traceAccess = checkTraceExportAccess(subPath, identity);
+  if (!traceAccess.allowed) {
+    sendJson(res, traceAccess.status, {
+      ok: false,
+      code: traceAccess.code,
+      error: traceAccess.error,
+    });
+    return;
+  }
+
   if (
     identity.authenticated &&
     OWNER_USER &&
@@ -584,6 +670,14 @@ const server = http.createServer(async (req, res) => {
     recordHumanActivity();
   }
 
+  if (identity.authenticated) {
+    req.headers["x-dsh-visitor-user"] = identity.username;
+    req.headers["x-dsh-visitor-admin"] = identity.isAdmin ? "1" : "0";
+    if (inspectMode) {
+      req.headers["x-dsh-inspect-mode"] = "1";
+    }
+  }
+
   proxy.web(req, res, { target: "http://127.0.0.1:8889" });
 });
 
@@ -650,6 +744,7 @@ function startSupervisedPidMonitor(rawSpec, opts = {}) {
 server.on("upgrade", async (req, socket, head) => {
   socket.on("error", () => {});
   try {
+    stripSpoofedVisitorHeaders(req.headers);
     const { pathname, subPath } = splitUrlPath(req.url);
     if (/\/browser\//.test(pathname)) {
       if (!socket.destroyed && socket.writable) {
@@ -725,6 +820,8 @@ if (require.main === module) {
 module.exports = {
   server,
   splitUrlPath,
+  stripSpoofedVisitorHeaders,
+  checkTraceExportAccess,
   checkInspectGuardrail,
   resolveVisitorIdentity,
   parseSupervisedPids,

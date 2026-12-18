@@ -3261,6 +3261,9 @@ export async function apply(ctx) {
       if (Array.isArray(pubCfg.chat_model_tiers)) {
         diskPatch.chat_model_tiers = pubCfg.chat_model_tiers
       }
+      if (Array.isArray(pubCfg.all_enabled_model_tiers)) {
+        diskPatch.all_enabled_model_tiers = pubCfg.all_enabled_model_tiers
+      }
       if (Array.isArray(pubCfg.all_enabled_model_tier_ids)) {
         diskPatch.all_enabled_model_tier_ids = pubCfg.all_enabled_model_tier_ids
       }

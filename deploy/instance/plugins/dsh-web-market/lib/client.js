@@ -4592,47 +4592,41 @@ var plugins_manifest_default = {
       }
     },
     {
-      id: "meow-memory",
-      npm_name: "meow-memory",
-      version: "0.33.4",
+      id: "dsh-prime-memory",
+      npm_name: "dsh-prime-memory",
+      version: "0.35.0-rc.1",
       source: "community",
       license: "MIT",
       default_enabled: true,
       foundation: true,
       capability_domain: "cross-session-personal-memory",
       title: "跨会话个人长期记忆",
-      description: "在个人隔离空间内记录常用写作偏好、统计口径与高频专业术语，跨新开会话自动延续个人办公习惯，可在「设置 → 个人记忆」中统一查看、编辑与回溯时间线。",
+      description: "在个人隔离空间内后台异步批量完成 L0→L3 分层记忆蒸馏（走独立记忆模型档位不阻断主对话、内置 8 类密钥写前脱敏与纯离线中文分词检索），跨新开会话自动延续个人写作偏好、统计口径与高频术语，并在「设置 → 个人记忆」统一查看、编辑与回溯时间线。",
       surfaces: {
-        ui_slots: [
-          "multi:conversation.composer.dock#meow-memory",
-          "multi:conversation.session.header.actions#meow-memory"
-        ],
+        ui_slots: [],
         http_routes: [
-          "/meow-memory/dreamed-sessions",
-          "/meow-memory/dream-events",
-          "/meow-memory/skip-dreams"
+          "/dsh-memory"
         ],
-        subpath_mode: "jhub_patched",
+        subpath_mode: "native_subpath",
         agent_tools: [
-          "memory_remember",
-          "memory_update",
           "memory_search",
-          "memory_read",
-          "memory_project",
-          "memory_dream",
-          "memory_home"
+          "memory_read_scene",
+          "memory_write"
         ],
-        commands: [
-          "/dream",
-          "/meow-trust"
-        ]
+        commands: []
       },
       conflicts_resolved: [
-        "dsh-context"
+        "dsh-context",
+        "meow-memory"
       ],
       sanitize: {
+        drop_client: true,
+        drop_dependencies: [
+          "dsh-reference-session-collector"
+        ],
         strip_engines: true,
-        meow_intranet_defaults: true
+        neutralize_public_net: true,
+        prime_memory_intranet_defaults: true
       }
     },
     {
@@ -4870,6 +4864,7 @@ var plugins_manifest_default = {
     }
   ],
   retired_builtin_ids: [
+    "meow-memory",
     "sgcc-intranet-mail",
     "skill-excel-reconcile",
     "mcp-sqlite",

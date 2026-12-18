@@ -275,7 +275,7 @@ console.log('QUIET_CHROME_OK');
     assert "QUIET_CHROME_OK" in proc.stdout
 
     cb_py = (REPO_ROOT / "deploy/instance/community-bundles.py").read_text("utf-8")
-    assert "_INTRANET_SANITIZE_REV = 23" in cb_py
+    assert "_INTRANET_SANITIZE_REV = 24" in cb_py
     assert "_DSH_LANGUAGE_GUARD_EXTRA_RULES" in cb_py
     assert "extraRules:" in cb_py
 
@@ -287,7 +287,7 @@ def test_cross_node_attachments_symlink_and_four_role_manuals():
     dockerfile = (REPO_ROOT / "deploy/instance/Dockerfile").read_text("utf-8")
     nav_client = (REPO_ROOT / "deploy/instance/plugins/dsh-web-nav/src/client.jsx").read_text("utf-8")
 
-    assert "for _sub in sessions storages custom-presets skills attachments; do" in start_sh
+    assert "for _sub in sessions storages custom-presets skills attachments memory; do" in start_sh
     assert "直接响应优先与过程静噪" in start_sh
     assert "dsh-web-attachment-guard.mjs" in admin_patch
     assert "dsh-web-attachment-guard.mjs" in dockerfile

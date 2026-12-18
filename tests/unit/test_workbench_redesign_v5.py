@@ -47,6 +47,7 @@ def test_personal_memory_sqlite_crud_timeline_csrf_and_inspect_guard(tmp_path: P
     node_script = f"""
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import path from 'node:path';
 import {{ DatabaseSync }} from 'node:sqlite';
 import {{
   listMemories,
@@ -122,15 +123,14 @@ const afterMove = listMemories({{ dbPath }});
 assert.equal(afterMove.counts.fact, 0);
 assert.equal(afterMove.counts.rules, 1);
 
-// 5. 写入 dream_log 并在记忆时间线中与人工变更一起按时间倒序呈现
-const rawDb = new DatabaseSync(dbPath);
-rawDb.prepare('INSERT INTO dream_log (run_at, summary, changes, note) VALUES (?, ?, ?, ?)').run(
-  Date.now() + 5000,
-  'groups=3 stamped=2',
-  JSON.stringify({{ groups: 3, stamped: 2 }}),
-  '夜间整理完成',
+// 5. 写入 dsh-prime-memory 后台蒸馏 trace JSONL 并在记忆时间线中与人工变更一起按时间倒序呈现
+const traceDir = path.join(path.dirname(dbPath), 'trace');
+fs.mkdirSync(traceDir, {{ recursive: true }});
+fs.writeFileSync(
+  path.join(traceDir, 'trace-2026-12-19.jsonl'),
+  JSON.stringify({{ kind: 'distill', ts: Date.now() + 5000, added: 3, updated: 2 }}) + '\\n',
+  'utf8',
 );
-rawDb.close();
 
 const tl = listMemoryTimeline({{ dbPath }});
 assert.equal(tl.ok, true);
@@ -237,7 +237,7 @@ console.log('SORT_OK');
     assert "/api/chat/followups" in followups_src and "turn-followup-suggestions" in followups_src
     assert "turn-followup-suggestions" in market_bundle
     assert "'schedules'" in cmd_src and "定时任务" in nav_src
-    assert "[data-meow-dreamed]" in cleanup_css and "[data-meow-memory-anchor]" in cleanup_css
+    assert "[data-meow-dreamed]" not in cleanup_css and "'dsh-prime-memory': '个人记忆'" in cleanup_css
     assert "header[data-window-drag]:has([data-conversation-tabs])" in cleanup_css
     assert "button[data-turn-process]" in cleanup_css and '[data-chat-flow-kind="user"] [data-message-bubble]' in cleanup_css
     assert '[data-nav-group-first="1"]' not in cleanup_css
@@ -833,15 +833,14 @@ def test_univer_compact_card_right_split_sidebar_and_queue_dock_memory_filter(tm
     assert 'props.surface === "sidebar-right"' in client_js
     assert "自动在右侧分屏打开实时预览" in client_js
 
-    # 4. dsh-web-nav 静默隐藏 QueueDock 中 [meow-memory-reflect] / [meow-memory-dream] 并恢复正常输入框占位语
+    # 4. dsh-web-nav 清除已退役的 meow-memory QueueDock DOM 遮罩补丁（现役 dsh-prime-memory 纯后台零前台插队）
     cleanup_src = (REPO_ROOT / "deploy/instance/plugins/dsh-web-nav/src/hostCleanupCss.js").read_text("utf-8")
     nav_bundle = (REPO_ROOT / "deploy/instance/plugins/dsh-web-nav/lib/client.js").read_text("utf-8")
     lib_bundle = (REPO_ROOT / "deploy/instance/plugins/dsh-web-library/lib/client.js").read_text("utf-8")
     _hc_m = re.search(r"HOST_CLEANUP_VER = '(\d+)'", cleanup_src)
     assert _hc_m and int(_hc_m.group(1)) >= 18
-    assert "[meow-memory-reflect]" in cleanup_src and "[meow-memory-dream]" in cleanup_src
-    assert 'data-dsh-internal-queue="1"' in cleanup_src and 'data-dsh-queue-all-internal="1"' in cleanup_src
-    assert "data-dsh-mask-internal-queue" in cleanup_src
-    assert "scrubInternalQueueDock" in nav_bundle
+    assert "scrubInternalQueueDock" not in cleanup_src
+    assert "scrubInternalQueueDock" not in nav_bundle
+    assert "'plugin:memory': '个人记忆'" in cleanup_src
     assert "options.sessionId" in lib_bundle
 

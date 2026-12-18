@@ -166,6 +166,7 @@ const platformManaged = [
   "command-feedback",            // 停用指向已禁用反馈弹窗的 /feedback 斜杠命令
   "ui-brand-official",           // 官方品牌位 → 我们自己的 branding 补丁
   "product-analytics",           // 产品埋点（真实条目 id；不要写成 client-product-analytics）
+  "session-log-download",        // 上游未脱敏 /export 与 /api/session.export → 统一收口至管理员专属脱敏轨迹导出（dsh-web-nav + front-proxy 双层 403）
   // 固定保留的核心与原生文档预览文件树能力（严禁加入下方禁用列表）：
   //   - api-remotes / remote-access：web 客户端 remote.* 服务桥提供者，禁了整个 UI 起不来；
   //   - ui-schedule：原生「定时任务」管理界面与工具，联动平台休眠按时唤醒、执行完成自动关闭闭环；

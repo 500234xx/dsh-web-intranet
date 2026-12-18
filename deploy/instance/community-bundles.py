@@ -13,12 +13,12 @@
    - strip_engines：移除过严的 engines 字段（如 node >= 24.9 / engines.dsh），确保 Node 22 零告警安装；
    - 剔除当前构建架构未安装的跨平台 optionalDependencies，防止离线 pnpm 查询 404；
    - 将全部 peerDependencies 中 @deepseek-ai/* 放宽为 "*" 并标记 peerDependenciesMeta[*].optional = true；
-   - 为 dsh-univer-office / dsh-md-plus / dsh-genui / meow-memory 注入 JupyterHub `/user/<username>` 子路径适配；
+   - 为 dsh-univer-office / dsh-md-plus / dsh-genui / @jeffreylong/dsh-mindmap 注入 JupyterHub `/user/<username>` 子路径适配；
    - 为 dsh-univer-office 禁用公网遥测、绑定容器内置 `/usr/bin/chromium`，并注入 Word/Excel 实时可视化预览即编辑与 1.2s 自动回存，以及 PPT、PDF、OFD 与旧版 .doc/.xls/.ppt 高保真逐页版式预览桥接；
    - 为 dsh-md-plus 移除右下角脱离壳层的悬浮齿轮按钮（防遮挡右侧 Univer / 网页操作面板）；
    - 为 dsh-genui 设置默认标准模式（standard，完整覆盖全部 12 类统计图表与交互看板）、隐藏输入框底栏费解的 `✨` 档位按钮并替换物料元数据中的公网示例图 URL；
    - 为 @showin2333/dsh-plugin-share-image 移除官方鲸鱼与 HARNESS 字标，统一替换为「渝电小信」青衡品牌印记（#006b5b）；
-   - 为 meow-memory 预置中文提示包（promptLang: 'zh'）与敏感凭据拒记红线（privacy.enabled: true），屏蔽暴露容器路径与引导手改配置的首次通知及无效设置轮询；
+   - 为 dsh-prime-memory 预置纯离线后台批量蒸馏默认配置（路由至独立后台逻辑档位 intranet/dsh-memory 并回退 intranet/dsh-fast、关闭思考与本地模型下载、开启 8 类密钥写前脱敏、中文蒸馏输出、剥离 3.15MB 冗余客户端 UI 与重复/实验工具，仅保留 memory_search / memory_read_scene / memory_write）；
    - 为 dsh-language-guard 预置内网默认配置（languageMode: 'manual'、targetLanguage: 'zh-CN'、strength: 'C'、preserveCodeTerms: true、showQuickSwitch: false）并剥离侧栏底部快切与冗余客户端入口，零 UI 噪音锁定中文思考、中间过程与工具调用描述；
    - 为社区插件浏览器端 client.js 执行 esbuild --target=chrome88 语法降级（跳过已降级或纯宿主包），兼容国网安全浏览器；
    - 对顶层社区插件确保 dsh.kind = "plugin"（绝不设 appKind = "business-app"），黄金前端包剥离 dsh 字段；
@@ -60,7 +60,6 @@ _SUBPATH_PATCHED_PLUGINS = frozenset(
         "dsh-univer-office",
         "dsh-md-plus",
         "dsh-genui",
-        "meow-memory",
         "@jeffreylong/dsh-mindmap",
     }
 )
@@ -69,12 +68,12 @@ _SANITIZE_REV_RULE_KEYS = (
     "univer_intranet_defaults",
     "md_plus_intranet_defaults",
     "rebrand_intranet",
-    "meow_intranet_defaults",
+    "prime_memory_intranet_defaults",
     "neutralize_public_net",
     "ppt_intranet_defaults",
     "language_guard_intranet_defaults",
 )
-_INTRANET_SANITIZE_REV = 23
+_INTRANET_SANITIZE_REV = 24
 
 # Univer Viewer（同源 iframe）按需复用实例宿主 /dsh-compat/polyfill.js 离线兼容包（纯 ES5，现代浏览器零开销直通）
 _UNIVER_VIEWER_COMPAT_TAG = (
@@ -218,9 +217,12 @@ def sanitize_package_meta(
         if not out["engines"]:
             out.pop("engines", None)
 
-    # 2. 按清单 drop_client 移除指向已停用设置槽位的死客户端入口
-    if spec_rules.get("drop_client") and isinstance(out.get("dsh"), dict):
-        out["dsh"].pop("client", None)
+    # 2. 按清单 drop_client 移除指向已停用设置槽位或重复客户端页面的死客户端入口
+    if spec_rules.get("drop_client"):
+        if isinstance(out.get("dsh"), dict):
+            out["dsh"].pop("client", None)
+        if isinstance(out.get("exports"), dict):
+            out["exports"].pop("./client", None)
 
     # 3. 从 dsh.client.inject 剥离已被平台停用的客户端模块（含默认停用集与清单 strip_client_inject）
     strip_inject_set = set(_DEFAULT_DISABLED_CLIENT_INJECTS)
@@ -234,11 +236,21 @@ def sanitize_package_meta(
                 dep for dep in raw_inject if str(dep).strip() not in strip_inject_set
             ]
 
-    # 4. 按清单 drop_dependencies 移除误声明的冗余依赖
+    # 4. 按清单 drop_dependencies 移除误声明或已替代的冗余依赖（同步清理 dsh.pluginDependencies）
     drop_deps = spec_rules.get("drop_dependencies") or []
-    if drop_deps and isinstance(out.get("dependencies"), dict):
-        for dep_name in drop_deps:
-            out["dependencies"].pop(str(dep_name), None)
+    if drop_deps:
+        drop_dep_set = {str(d).strip() for d in drop_deps if str(d).strip()}
+        if isinstance(out.get("dependencies"), dict):
+            for dep_name in drop_dep_set:
+                out["dependencies"].pop(dep_name, None)
+        if isinstance(out.get("dsh"), dict) and isinstance(out["dsh"].get("pluginDependencies"), list):
+            kept_pdeps = [
+                p for p in out["dsh"]["pluginDependencies"] if str(p).strip() not in drop_dep_set
+            ]
+            if kept_pdeps:
+                out["dsh"]["pluginDependencies"] = kept_pdeps
+            else:
+                out["dsh"].pop("pluginDependencies", None)
 
     # 4b. 剔除当前构建架构未落盘的异构 optionalDependencies（如 darwin/win32 原生绑定），
     #     防止运行期离线 pnpm 向内网 Verdaccio 查询未发布的跨平台包报 404
@@ -3494,780 +3506,6 @@ def _patch_dsh_genui(pkg_dir: Path) -> None:
     _patch_text_file(pkg_dir / "lib" / "client.js", _patch_genui_client)
 
 
-_MEOW_FOLD_CSS_V2 = r'''var FOLD_CSS = `[${FOLDED_ATTR}="true"] { display: none !important; }
-@keyframes meowPulseDot {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: .45; transform: scale(.82); }
-}
-[${ANCHOR_ATTR2}] {
-  box-sizing: border-box;
-  width: 100%;
-  margin: 12px 0 8px;
-  border-radius: var(--q-radius-lg, 12px);
-  border: 1px solid var(--q-line, var(--dsw-alias-border-l3, rgba(20, 26, 25, .09)));
-  background: var(--q-surface-1, var(--dsw-alias-bg-layer-1, #FAFBFB));
-  font-family: var(--q-font, inherit);
-  overflow: hidden;
-  transition: border-color var(--q-dur-1, 140ms) var(--q-ease, ease),
-              background-color var(--q-dur-1, 140ms) var(--q-ease, ease),
-              box-shadow var(--q-dur-1, 140ms) var(--q-ease, ease);
-}
-[${ANCHOR_ATTR2}] *,
-[${ANCHOR_ATTR2}] *::before,
-[${ANCHOR_ATTR2}] *::after {
-  box-sizing: border-box;
-}
-[${ANCHOR_ATTR2}]:hover {
-  border-color: var(--q-line-strong, var(--dsw-alias-border-l2, rgba(20, 26, 25, .16)));
-}
-[${ANCHOR_ATTR2}][data-meow-expanded="true"] {
-  background: var(--q-bg, var(--dsw-alias-bg-base, #FFFFFF));
-  border-color: var(--q-line-strong, var(--dsw-alias-border-l2, rgba(20, 26, 25, .14)));
-  box-shadow: 0 1px 4px rgba(20, 26, 25, .04);
-}
-[${ANCHOR_ATTR2}] > [data-meow-bar] {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  width: 100%;
-  margin: 0;
-  padding: 10px 16px;
-  border: 0;
-  background: transparent;
-  cursor: pointer;
-  text-align: left;
-  color: var(--q-text-2, var(--dsw-alias-label-secondary, #566160));
-  font: inherit;
-  transition: background-color var(--q-dur-1, 120ms) var(--q-ease, ease);
-}
-[${ANCHOR_ATTR2}] > [data-meow-bar]:hover {
-  background: var(--q-surface-2, var(--dsw-alias-bg-layer-2, #F5F7F7));
-}
-[${ANCHOR_ATTR2}][data-meow-expanded="true"] > [data-meow-bar] {
-  background: var(--q-surface-1, var(--dsw-alias-bg-layer-1, #FAFBFB));
-}
-[${ANCHOR_ATTR2}][data-meow-expanded="true"] > [data-meow-bar]:hover {
-  background: var(--q-surface-2, var(--dsw-alias-bg-layer-2, #F5F7F7));
-}
-[data-meow-bar-left] {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  flex: 1 1 auto;
-}
-[data-meow-bar-icon] {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 6px;
-  flex-shrink: 0;
-  background: var(--q-brand-subtle, #EDF6F4);
-  color: var(--q-brand-text, #006B5B);
-  border: 1px solid rgba(0, 107, 91, .16);
-}
-[data-meow-bar-icon] svg,
-[data-meow-chevron],
-[data-meow-collapse-btn] svg,
-[data-meow-inj-icon] svg {
-  display: block;
-}
-[${ANCHOR_ATTR2}][data-meow-status="updated"] [data-meow-bar-icon] {
-  background: var(--q-warning-subtle, #FDF6EA);
-  color: var(--q-warning, #A8650A);
-  border-color: rgba(168, 101, 10, .18);
-}
-[${ANCHOR_ATTR2}][data-meow-status="interrupted"] [data-meow-bar-icon] {
-  background: var(--q-danger-subtle, #FDF3F2);
-  color: var(--q-danger, #C8372D);
-  border-color: rgba(200, 55, 45, .18);
-}
-[data-meow-dot] {
-  width: 7px;
-  height: 7px;
-  border-radius: 999px;
-  background: var(--q-brand, #006B5B);
-  animation: meowPulseDot 1.5s ease-in-out infinite;
-}
-[data-meow-bar-title] {
-  display: inline-flex;
-  align-items: center;
-  height: 22px;
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 1;
-  color: var(--q-text-1, var(--dsw-alias-label-primary, #141A19));
-  white-space: nowrap;
-}
-[data-meow-badge] {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 22px;
-  padding: 0 9px;
-  border-radius: 999px;
-  font-size: 11.5px;
-  font-weight: 500;
-  line-height: 1;
-  white-space: nowrap;
-  background: var(--q-bg, var(--dsw-alias-bg-base, #FFFFFF));
-  color: var(--q-text-2, var(--dsw-alias-label-secondary, #566160));
-  border: 1px solid var(--q-line-strong, var(--dsw-alias-border-l2, rgba(20, 26, 25, .14)));
-}
-[${ANCHOR_ATTR2}][data-meow-status="added"] [data-meow-badge],
-[${ANCHOR_ATTR2}][data-meow-status="running"] [data-meow-badge] {
-  background: var(--q-brand-subtle, #EDF6F4);
-  color: var(--q-brand-text, #006B5B);
-  border-color: rgba(0, 107, 91, .20);
-}
-[${ANCHOR_ATTR2}][data-meow-status="updated"] [data-meow-badge] {
-  background: var(--q-warning-subtle, #FDF6EA);
-  color: var(--q-warning, #A8650A);
-  border-color: rgba(168, 101, 10, .20);
-}
-[${ANCHOR_ATTR2}][data-meow-status="interrupted"] [data-meow-badge] {
-  background: var(--q-danger-subtle, #FDF3F2);
-  color: var(--q-danger, #C8372D);
-  border-color: rgba(200, 55, 45, .20);
-}
-[data-meow-bar-right] {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  flex-shrink: 0;
-}
-[data-meow-meta] {
-  display: inline-flex;
-  align-items: center;
-  height: 22px;
-  font-size: 12px;
-  line-height: 1;
-  color: var(--q-text-3, var(--dsw-alias-label-tertiary, #727D7B));
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-[data-meow-toggle] {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  height: 22px;
-  font-size: 12px;
-  line-height: 1;
-  color: var(--q-text-3, var(--dsw-alias-label-tertiary, #727D7B));
-  white-space: nowrap;
-}
-[data-meow-toggle-text] {
-  display: inline-flex;
-  align-items: center;
-  line-height: 1;
-}
-[${ANCHOR_ATTR2}] > [data-meow-bar]:hover [data-meow-toggle] {
-  color: var(--q-brand-text, #006B5B);
-}
-[data-meow-chevron] {
-  width: 14px;
-  height: 14px;
-  flex-shrink: 0;
-  transition: transform var(--q-dur-2, 180ms) var(--q-ease, ease);
-}
-[${ANCHOR_ATTR2}][data-meow-expanded="true"] > [data-meow-bar] [data-meow-chevron] {
-  transform: rotate(180deg);
-}
-[${BODY_ATTR}] {
-  display: none;
-  border-top: 1px solid var(--q-line, var(--dsw-alias-border-l3, rgba(20, 26, 25, .08)));
-  padding: 14px 16px 12px;
-  background: var(--q-bg, var(--dsw-alias-bg-base, #FFFFFF));
-}
-[${BODY_ATTR}] [data-turn-tail],
-[${BODY_ATTR}] [data-chat-flow-kind="turn-tail"],
-[${BODY_ATTR}] [data-chat-flow-kind="dsh-turn-speaker"],
-[${BODY_ATTR}] .q-turn-speaker {
-  display: none !important;
-}
-[data-meow-content] {
-  font-size: 13.5px;
-  line-height: 1.72;
-  color: var(--q-text-1, var(--dsw-alias-label-primary, #141A19));
-}
-[data-meow-content] [data-meow-dream-section] {
-  display: flex !important;
-  align-items: center !important;
-  gap: 8px !important;
-  margin: 16px 0 8px !important;
-  padding: 14px 0 0 !important;
-  border-top: 1px dashed var(--q-line-strong, var(--dsw-alias-border-l2, rgba(20, 26, 25, .12))) !important;
-  font-size: 12.5px !important;
-  font-weight: 600 !important;
-  line-height: 1.4 !important;
-  color: var(--q-brand-text, #006B5B) !important;
-  letter-spacing: 0.01em !important;
-}
-[data-meow-content] [data-meow-dream-section]::before {
-  content: "";
-  display: inline-block;
-  width: 3px;
-  height: 12px;
-  border-radius: 2px;
-  background: var(--q-brand, #006B5B);
-  flex-shrink: 0;
-}
-[data-meow-content] [data-meow-dream-section]:first-child {
-  margin-top: 0 !important;
-  padding-top: 0 !important;
-  border-top: 0 !important;
-}
-[data-meow-content] p {
-  margin: 0 0 8px;
-}
-[data-meow-content] p:last-child {
-  margin-bottom: 0;
-}
-[data-meow-content] ul,
-[data-meow-content] ol {
-  margin: 6px 0 10px;
-  padding-left: 18px;
-}
-[data-meow-content] li {
-  margin: 4px 0;
-}
-[data-meow-content] li::marker {
-  color: var(--q-brand, #006B5B);
-}
-[data-meow-content] code {
-  font-family: var(--q-font-mono, ui-monospace, Consolas, monospace);
-  font-size: 12.5px;
-  padding: 1px 6px;
-  border-radius: 5px;
-  background: var(--q-surface-2, var(--dsw-alias-bg-layer-2, #F5F7F7));
-  color: var(--q-text-1, var(--dsw-alias-label-primary, #141A19));
-  border: 1px solid var(--q-line, var(--dsw-alias-border-l3, rgba(20, 26, 25, .09)));
-}
-[data-meow-empty-note] {
-  font-size: 12.5px;
-  line-height: 1.6;
-  color: var(--q-text-3, var(--dsw-alias-label-tertiary, #727D7B));
-}
-[data-meow-fold-footer] {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: 14px;
-  padding-top: 10px;
-  border-top: 1px solid var(--q-line, var(--dsw-alias-border-l3, rgba(20, 26, 25, .08)));
-}
-[data-meow-fold-footer-row] {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-[data-meow-trace-btn],
-[data-meow-collapse-btn] {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  height: 26px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: var(--q-radius-sm, 6px);
-  background: transparent;
-  color: var(--q-text-3, var(--dsw-alias-label-tertiary, #727D7B));
-  font: 500 12px/1 var(--q-font, inherit);
-  cursor: pointer;
-  transition: background-color var(--q-dur-1, 120ms) var(--q-ease, ease),
-              color var(--q-dur-1, 120ms) var(--q-ease, ease);
-}
-[data-meow-trace-btn] {
-  margin-left: -8px;
-}
-[data-meow-collapse-btn] {
-  margin-right: -8px;
-}
-[data-meow-trace-btn]:hover,
-[data-meow-collapse-btn]:hover {
-  background: var(--q-brand-subtle, #EDF6F4);
-  color: var(--q-brand-text, #006B5B);
-}
-[data-meow-trace-btn][data-open="true"] [data-meow-chevron] {
-  transform: rotate(180deg);
-}
-[data-meow-trace-panel] {
-  display: none;
-  flex-direction: column;
-  gap: 8px;
-  padding: 10px 12px;
-  border-radius: var(--q-radius-md, 8px);
-  background: var(--q-surface-1, var(--dsw-alias-bg-layer-1, #FAFBFB));
-  border: 1px solid var(--q-line, var(--dsw-alias-border-l3, rgba(20, 26, 25, .08)));
-}
-[data-meow-trace-panel][data-open="true"] {
-  display: flex;
-}
-[data-meow-trace-item] {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-[data-meow-trace-item] + [data-meow-trace-item] {
-  padding-top: 8px;
-  border-top: 1px solid var(--q-line, var(--dsw-alias-border-l3, rgba(20, 26, 25, .08)));
-}
-[data-meow-trace-title] {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--q-text-2, var(--dsw-alias-label-secondary, #566160));
-}
-[data-meow-trace-body] {
-  margin: 0;
-  padding: 6px 8px;
-  border-radius: 6px;
-  background: var(--q-surface-2, var(--dsw-alias-bg-layer-2, #F5F7F7));
-  font-family: var(--q-font-mono, ui-monospace, Consolas, monospace);
-  font-size: 11.5px;
-  line-height: 1.6;
-  white-space: pre-wrap;
-  word-break: break-word;
-  color: var(--q-text-2, var(--dsw-alias-label-secondary, #566160));
-  max-height: 220px;
-  overflow-y: auto;
-}
-[data-meow-trace-item="think"] [data-meow-trace-body] {
-  font-family: var(--q-font, inherit);
-}
-[data-meow-detail-body] {
-  display: none;
-  margin: 4px 0 8px 16px;
-  padding: 8px 10px;
-  font-size: 12.5px;
-  line-height: 1.65;
-  white-space: pre-wrap;
-  word-break: break-word;
-  color: var(--q-text-2, var(--dsw-alias-label-secondary, #566160));
-  background: var(--q-surface-1, var(--dsw-alias-bg-layer-1, #FAFBFB));
-  border: 1px solid var(--q-line, var(--dsw-alias-border-l3, rgba(20, 26, 25, .08)));
-  border-radius: var(--q-radius-md, 8px);
-  font-family: var(--q-font-mono, ui-monospace, Consolas, monospace);
-}
-[data-meow-detail-body="think"] {
-  font-family: inherit;
-  font-style: italic;
-}
-[data-meow-delegate-bubble] {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  margin: 8px 0 4px;
-  padding: 7px 12px;
-  border-radius: var(--q-radius-md, 8px);
-  font-size: 12.5px;
-  line-height: 1.5;
-  color: var(--q-text-2, var(--dsw-alias-label-secondary, #566160));
-  background: var(--q-surface-1, var(--dsw-alias-bg-layer-1, #FAFBFB));
-  border: 1px solid var(--q-line, var(--dsw-alias-border-l3, rgba(20, 26, 25, .09)));
-}
-[${INJ_ANCHOR_ATTR}] > [data-meow-inj-bar] {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin: 4px 0 6px auto;
-  float: right;
-  clear: both;
-  max-width: 82%;
-  padding: 4px 10px;
-  border-radius: 999px;
-  border: 1px solid var(--q-line, var(--dsw-alias-border-l3, rgba(20, 26, 25, .09)));
-  background: var(--q-surface-1, var(--dsw-alias-bg-layer-1, #FAFBFB));
-  color: var(--q-text-2, var(--dsw-alias-label-secondary, #566160));
-  font: 500 12px/1.5 var(--q-font, inherit);
-  cursor: pointer;
-  transition: border-color var(--q-dur-1, 120ms) var(--q-ease, ease),
-              background-color var(--q-dur-1, 120ms) var(--q-ease, ease);
-}
-[${INJ_ANCHOR_ATTR}] > [data-meow-inj-bar]:hover {
-  background: var(--q-surface-2, var(--dsw-alias-bg-layer-2, #F5F7F7));
-  border-color: var(--q-line-strong, var(--dsw-alias-border-l2, rgba(20, 26, 25, .16)));
-}
-[${INJ_ANCHOR_ATTR}] > [data-meow-inj-bar] [data-meow-inj-icon] {
-  color: var(--q-brand-text, #006B5B);
-  display: inline-flex;
-}
-[${INJ_ANCHOR_ATTR}] > [data-meow-inj-bar][data-open="true"] [data-meow-chevron] {
-  transform: rotate(180deg);
-}
-[${INJ_BODY_ATTR}] {
-  display: none;
-  clear: both;
-  margin: 2px 0 10px;
-  padding: 10px 12px;
-  font-size: 12px;
-  line-height: 1.65;
-  white-space: pre-wrap;
-  word-break: break-word;
-  color: var(--q-text-2, var(--dsw-alias-label-secondary, #566160));
-  background: var(--q-surface-1, var(--dsw-alias-bg-layer-1, #FAFBFB));
-  border: 1px solid var(--q-line, var(--dsw-alias-border-l3, rgba(20, 26, 25, .09)));
-  border-radius: var(--q-radius-md, 8px);
-  font-family: var(--q-font-mono, ui-monospace, Consolas, monospace);
-}
-[${INJ_PROMPT_ATTR}] {
-  clear: both;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 6px;
-}
-[${INJ_PROMPT_ATTR}] > [data-meow-inj-bubble] {
-  max-width: min(525px, 82%);
-  padding: 10px 16px;
-  border-radius: 22px;
-  background: var(--dsw-specific-bubble);
-  color: var(--dsw-alias-label-primary);
-  font-size: 16px;
-  line-height: 24px;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-[data-meow-inj-actions] {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  height: 28px;
-  background: transparent;
-}
-[data-meow-inj-time] {
-  padding-right: 12px;
-  font-size: 14px;
-  line-height: 24px;
-  color: var(--dsw-alias-label-tertiary);
-  white-space: nowrap;
-  background: transparent;
-}
-@media (hover: hover) {
-  [data-meow-inj-time] {
-    opacity: 0;
-    transition: opacity 80ms ease;
-  }
-  [${INJ_PROMPT_ATTR}]:hover [data-meow-inj-time],
-  [${INJ_PROMPT_ATTR}]:focus-within [data-meow-inj-time] {
-    opacity: 1;
-  }
-}
-[data-meow-inj-copy] {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  padding: 6px;
-  border: none;
-  border-radius: 28px;
-  background: transparent;
-  color: var(--dsw-alias-label-tertiary);
-  cursor: pointer;
-}
-[data-meow-inj-copy]:hover {
-  background: var(--dsw-alias-interactive-bg-hover);
-  color: var(--dsw-alias-label-secondary);
-}`;'''
-
-_MEOW_FOLD_RENDER_V2 = r'''/* __DSH_MEOW_FOLD_UI_V2__ */
-var MEOW_MEMORY_ICON_SVG = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.2 13.6 5.2 8 8.2 2.4 5.2 8 2.2Z"/><path d="M2.4 8.2 8 11.2 13.6 8.2"/><path d="M2.4 11 8 14 13.6 11"/></svg>';
-var MEOW_CHEVRON_SVG = '<svg data-meow-chevron="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.2 6.2 8 10 11.8 6.2"/></svg>';
-var MEOW_CHEVRON_UP_SVG = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.2 9.8 8 6 11.8 9.8"/></svg>';
-function _meowToolDisplayName(name) {
-  const map = {
-    memory_remember: "写入新记忆",
-    memory_update: "更新已有记忆",
-    memory_forget: "归档旧记忆",
-    memory_search: "检索历史记忆",
-    memory_read: "读取记忆详情",
-    memory_list: "浏览记忆目录"
-  };
-  return map[name] ? `${map[name]} (${name})` : (name || "工具调用");
-}
-function _meowStatusSpec(group) {
-  const title = t(group.variant === "dream" ? "fold.title.dream" : "fold.title.reflect");
-  if (group.status === "running") {
-    return { kind: "running", title, badge: "反思中…", running: true };
-  }
-  if (group.status === "interrupted") {
-    return { kind: "interrupted", title, badge: "已中断", running: false };
-  }
-  if (group.rememberCount > 0 && group.updateCount > 0) {
-    return { kind: "added", title, badge: `新增 ${group.rememberCount} 条 · 更新 ${group.updateCount} 条`, running: false };
-  }
-  if (group.rememberCount > 0) {
-    return { kind: "added", title, badge: `新增记忆 ${group.rememberCount} 条`, running: false };
-  }
-  if (group.updateCount > 0) {
-    return { kind: "updated", title, badge: `已更新 ${group.updateCount} 条`, running: false };
-  }
-  return { kind: "empty", title, badge: "无需新增", running: false };
-}
-function _meowExtractMeta(container, group, session) {
-  let duration = "";
-  let clock = typeof group.time === "number" ? formatInjectionClock(group.time) : "";
-  const nodes = session?.chat?.nodes;
-  for (const key of group.keys) {
-    const node = nodes?.get(key);
-    const row = flowRow(container, key);
-    const kind = node?.kind ?? row?.getAttribute("data-chat-flow-kind") ?? "";
-    const txt = (row?.textContent ?? "").replace(/\s+/g, " ").trim();
-    if (!duration && kind === "turn-process" && txt) {
-      const m = txt.match(/(用时\s*\d+(?:\.\d+)?\s*[秒分时ms]+|\d+(?:\.\d+)?\s*(?:s|sec|min|m)\b)/i);
-      if (m) duration = m[1].trim();
-    }
-    if (!clock && (kind === "turn-tail" || kind === "turn-trigger" || kind === "context") && txt) {
-      const cm = txt.match(/\b(\d{1,2}:\d{2})\b/);
-      if (cm) clock = cm[1];
-    }
-  }
-  return [duration, clock].filter(Boolean).join(" · ");
-}
-function _meowTurnTailRow(container, group) {
-  if (typeof group.turn !== "number") return null;
-  return flowElements(container, `[data-chat-turn="${group.turn}"][data-chat-flow-kind="turn-tail"]`)
-    .find((row) => row.closest(`[${BODY_ATTR}]`) === null) ?? null;
-}
-function ensureAnchor(container, group, expanded, onToggle, session) {
-  let anchor = anchorOf(container, group.id);
-  const startRow = foldAnchorRow(container, group);
-  const turnTailRow = group.ownsTurn === false ? _meowTurnTailRow(container, group) : null;
-  if (anchor === null) {
-    const refParent = turnTailRow?.parentElement ?? startRow?.parentElement ?? null;
-    if (refParent === null) return;
-    anchor = document.createElement("div");
-    anchor.setAttribute(ANCHOR_ATTR2, group.id);
-    if (turnTailRow !== null && turnTailRow.parentElement === refParent) {
-      refParent.insertBefore(anchor, turnTailRow.nextSibling);
-    } else if (startRow !== null && startRow.parentElement === refParent) {
-      refParent.insertBefore(anchor, startRow);
-    } else {
-      refParent.appendChild(anchor);
-    }
-  } else if (turnTailRow !== null && turnTailRow.parentElement === anchor.parentElement) {
-    // 轮内反思兜底：确保反思卡片始终位于真实回复底部三按钮（turn-tail）下方
-    if (turnTailRow.nextSibling !== anchor) {
-      turnTailRow.parentElement.insertBefore(anchor, turnTailRow.nextSibling);
-    }
-  }
-  const spec = _meowStatusSpec(group);
-  anchor.setAttribute("data-meow-expanded", expanded ? "true" : "false");
-  anchor.setAttribute("data-meow-status", spec.kind);
-
-  let bar = anchor.querySelector(":scope > [data-meow-bar]");
-  if (bar === null) {
-    bar = document.createElement("button");
-    bar.type = "button";
-    bar.setAttribute("data-meow-bar", "true");
-    bar.innerHTML = [
-      '<span data-meow-bar-left="true">',
-      '  <span data-meow-bar-icon="true"></span>',
-      '  <span data-meow-bar-title="true"></span>',
-      '  <span data-meow-badge="true"></span>',
-      '</span>',
-      '<span data-meow-bar-right="true">',
-      '  <span data-meow-meta="true"></span>',
-      '  <span data-meow-toggle="true"><span data-meow-toggle-text="true"></span>' + MEOW_CHEVRON_SVG + '</span>',
-      '</span>'
-    ].join("");
-    bar.addEventListener("click", () => onToggle(group.id));
-    anchor.appendChild(bar);
-  }
-  const iconEl = bar.querySelector("[data-meow-bar-icon]");
-  if (iconEl !== null) {
-    const wantIcon = spec.running ? '<span data-meow-dot="true"></span>' : MEOW_MEMORY_ICON_SVG;
-    if (iconEl.dataset.state !== (spec.running ? "run" : "idle")) {
-      iconEl.dataset.state = spec.running ? "run" : "idle";
-      iconEl.innerHTML = wantIcon;
-    }
-  }
-  const titleEl = bar.querySelector("[data-meow-bar-title]");
-  if (titleEl !== null && titleEl.textContent !== spec.title) titleEl.textContent = spec.title;
-  const badgeEl = bar.querySelector("[data-meow-badge]");
-  if (badgeEl !== null && badgeEl.textContent !== spec.badge) badgeEl.textContent = spec.badge;
-  const metaEl = bar.querySelector("[data-meow-meta]");
-  if (metaEl !== null) {
-    const metaText = _meowExtractMeta(container, group, session);
-    if (metaEl.textContent !== metaText) metaEl.textContent = metaText;
-    metaEl.style.display = metaText ? "" : "none";
-  }
-  const toggleTextEl = bar.querySelector("[data-meow-toggle-text]");
-  const toggleLabel = expanded ? "收起" : "展开";
-  if (toggleTextEl !== null && toggleTextEl.textContent !== toggleLabel) toggleTextEl.textContent = toggleLabel;
-  const hint = t(expanded ? "inject.collapse" : "inject.expand");
-  if (bar.title !== hint) bar.title = hint;
-  bar.setAttribute("aria-expanded", expanded ? "true" : "false");
-
-  let body = anchor.querySelector(`:scope > [${BODY_ATTR}]`);
-  if (body === null) {
-    body = document.createElement("div");
-    body.setAttribute(BODY_ATTR, "true");
-    body.style.display = "none";
-    anchor.appendChild(body);
-  }
-}'''
-
-_MEOW_FILL_BODY_V2 = r'''function fillBody(container, id, visible, keys, session, group, onToggle) {
-  const anchor = anchorOf(container, id);
-  if (anchor === null) return;
-  const body = anchor.querySelector(`:scope > [${BODY_ATTR}]`);
-  if (body === null) return;
-  body.replaceChildren();
-  if (!visible) {
-    body.style.display = "none";
-    bodySigs.delete(body);
-    return;
-  }
-  body.style.display = "block";
-  const contentWrap = document.createElement("div");
-  contentWrap.setAttribute("data-meow-content", "true");
-  const traceItems = [];
-  const nodes = session?.chat?.nodes;
-
-  for (const key of keys) {
-    const node = nodes?.get(key);
-    const row = flowRow(container, key);
-    const kind = node?.kind ?? row?.getAttribute("data-chat-flow-kind") ?? "";
-
-    // 绝不把底部三按钮（turn-tail）和数字员工说话人抬头（dsh-turn-speaker）克隆进反思卡片
-    if (kind === "turn-tail" || kind === "dsh-turn-speaker") continue;
-    if (row !== null && (row.querySelector("[data-turn-tail]") !== null || row.querySelector(".q-turn-speaker") !== null)) {
-      if (kind !== "assistant-step" && kind !== "assistant") continue;
-    }
-
-    // 触发指令与过程条不再以无交互死壳堆叠在顶部，收拢至底部可展开的执行明细
-    if (kind === "turn-trigger" || kind === "context") {
-      const promptText = blocksToText(node?.data?.content ?? []);
-      if (promptText.length > 0) {
-        traceItems.push({ kind: "context", title: "触发反思上下文", body: promptText });
-      }
-      continue;
-    }
-    if (kind === "turn-process") {
-      continue;
-    }
-    if (kind === "tool-call") {
-      const root = node?.data?.root;
-      if (root !== void 0) {
-        const name = "name" in root ? root.name : root.call?.name ?? root.callId ?? "";
-        const detail = toolCallDetail({ name, root });
-        const resultText = "content" in root ? blocksToText(root.content) : "";
-        traceItems.push({
-          kind: "tool",
-          title: _meowToolDisplayName(name),
-          body: resultText.length > 0 ? `${detail}\n\n${t("inject.result")}\n${resultText}` : detail
-        });
-      }
-      continue;
-    }
-
-    if (node?.kind === "assistant-step") {
-      const blocks = node.data?.blocks ?? [];
-      for (const b of blocks) {
-        if (b?.kind === "reasoning" && typeof b.text === "string" && b.text.trim()) {
-          traceItems.push({ kind: "think", title: "反思思考过程", body: b.text.trim() });
-        } else if (b?.kind === "tool-call") {
-          traceItems.push({ kind: "tool", title: _meowToolDisplayName(b.name), body: toolCallDetail(b) });
-        }
-      }
-    }
-
-    if (row === null) continue;
-    const clone = row.cloneNode(true);
-    clone.removeAttribute(FOLDED_ATTR);
-    clone.removeAttribute("data-chat-flow-key");
-    clone.removeAttribute("data-chat-anchor-key");
-    clone.removeAttribute("data-chat-flow-kind");
-    for (const bad of Array.from(clone.querySelectorAll('[data-turn-tail], [data-chat-flow-kind="turn-tail"], [data-chat-flow-kind="dsh-turn-speaker"], .q-turn-speaker, [data-variant="think"], [data-disclosure-row]'))) {
-      const host = bad.closest('[data-variant="think"]') ?? bad.parentElement;
-      if (bad.hasAttribute("data-disclosure-row") && host !== null && host !== clone) host.remove();
-      else bad.remove();
-    }
-    for (const el2 of Array.from(clone.querySelectorAll("[data-chat-call-id]"))) {
-      const host = el2.parentElement;
-      if (host !== null && host !== clone) host.remove();
-      else el2.remove();
-    }
-    for (const child of Array.from(clone.children)) {
-      if (child.textContent?.trim() === "" && child.querySelector("img, svg, table, pre, code") === null) {
-        child.remove();
-      }
-    }
-    if (clone.textContent?.trim() !== "" || clone.querySelector("table, pre, ul, ol") !== null) {
-      contentWrap.appendChild(clone);
-    }
-  }
-
-  segmentDreamGroups(contentWrap);
-  if (contentWrap.childElementCount === 0) {
-    const hint = document.createElement("div");
-    hint.setAttribute("data-meow-empty-note", "true");
-    hint.textContent = group?.status === "running"
-      ? "正在梳理本轮对话要点并沉淀跨会话记忆…"
-      : (traceItems.length > 0 ? "本轮记忆操作已完成，可点击下方「执行明细」查看详情。" : t("fold.body.unloaded"));
-    contentWrap.appendChild(hint);
-  }
-  body.appendChild(contentWrap);
-
-  const footer = document.createElement("div");
-  footer.setAttribute("data-meow-fold-footer", "true");
-  const footerRow = document.createElement("div");
-  footerRow.setAttribute("data-meow-fold-footer-row", "true");
-
-  if (traceItems.length > 0) {
-    const traceBtn = document.createElement("button");
-    traceBtn.type = "button";
-    traceBtn.setAttribute("data-meow-trace-btn", "true");
-    traceBtn.setAttribute("data-open", "false");
-    traceBtn.innerHTML = `<span>执行明细（${traceItems.length} 项）</span>${MEOW_CHEVRON_SVG}`;
-    const tracePanel = document.createElement("div");
-    tracePanel.setAttribute("data-meow-trace-panel", "true");
-    tracePanel.setAttribute("data-open", "false");
-    for (const item of traceItems) {
-      const itemEl = document.createElement("div");
-      itemEl.setAttribute("data-meow-trace-item", item.kind);
-      const tEl = document.createElement("div");
-      tEl.setAttribute("data-meow-trace-title", "true");
-      tEl.textContent = item.title;
-      const bEl = document.createElement("pre");
-      bEl.setAttribute("data-meow-trace-body", "true");
-      bEl.textContent = item.body;
-      itemEl.appendChild(tEl);
-      itemEl.appendChild(bEl);
-      tracePanel.appendChild(itemEl);
-    }
-    traceBtn.addEventListener("click", () => {
-      const nextOpen = tracePanel.getAttribute("data-open") !== "true";
-      tracePanel.setAttribute("data-open", nextOpen ? "true" : "false");
-      traceBtn.setAttribute("data-open", nextOpen ? "true" : "false");
-    });
-    footerRow.appendChild(traceBtn);
-    footer.appendChild(footerRow);
-    footer.appendChild(tracePanel);
-  } else {
-    footerRow.appendChild(document.createElement("span"));
-    footer.appendChild(footerRow);
-  }
-
-  if (typeof onToggle === "function") {
-    const collapseBtn = document.createElement("button");
-    collapseBtn.type = "button";
-    collapseBtn.setAttribute("data-meow-collapse-btn", "true");
-    collapseBtn.innerHTML = `<span>收起</span>${MEOW_CHEVRON_UP_SVG}`;
-    collapseBtn.addEventListener("click", () => onToggle(id));
-    footerRow.appendChild(collapseBtn);
-  }
-
-  body.appendChild(footer);
-  bodySigs.set(body, sigOf(container, keys));
-}'''
-
-
 def _patch_dsh_md_plus(pkg_dir: Path) -> None:
     """适配 dsh-md-plus 子路径，并移除右下角脱离壳层的悬浮齿轮按钮（防遮挡右侧 Univer / 网页操作面板）。"""
     def _patch_md_plus_client(src: str) -> str:
@@ -4408,220 +3646,141 @@ def _patch_share_image(pkg_dir: Path) -> None:
     _patch_text_file(pkg_dir / "client.js", _patch_share_client)
 
 
-def _patch_meow_memory(pkg_dir: Path) -> None:
-    """为 meow-memory 预置中文提示包与敏感信息拒记红线，适配 JupyterHub 子路径，屏蔽容器路径暴露提示与无效设置轮询，并按青衡设计系统重构记忆反思/注入折叠卡片。"""
+def _patch_prime_memory(pkg_dir: Path) -> None:
+    """为 dsh-prime-memory 预置内网纯离线默认配置：后台批量 L0→L3 蒸馏直走独立 dsh-memory（回退 dsh-fast）、
+    8 类密钥写前脱敏、中文输出、纯离线 FTS5+jieba 禁用本地模型下载，剥离 3.15MB 冗余客户端 UI 与多余实验工具。"""
+    # 1. 移除冗余客户端包、文档图片与 BDD 夹具，瘦身离线包体积并杜绝公网示例外链
+    for stale_rel in ("dist/client.js", "assets/img", "assets/readme", "bdd"):
+        target = pkg_dir / stale_rel
+        if target.is_dir():
+            shutil.rmtree(target, ignore_errors=True)
+        elif target.is_file():
+            target.unlink(missing_ok=True)
+
+    # 1b. 同步剥离 dsh.plugin.json 中已删除的 components.client 入口，避免宿主尝试加载缺失文件
+    dsh_plugin_json = pkg_dir / "dsh.plugin.json"
+    if dsh_plugin_json.is_file():
+        try:
+            pj = json.loads(dsh_plugin_json.read_text("utf-8"))
+            if isinstance(pj, dict) and isinstance(pj.get("components"), dict):
+                pj["components"].pop("client", None)
+                dsh_plugin_json.write_text(
+                    json.dumps(pj, ensure_ascii=False, indent=2) + "\n",
+                    encoding="utf-8",
+                )
+        except Exception as exc:
+            raise RuntimeError(f"dsh-prime-memory dsh.plugin.json patch failed: {exc}") from exc
+
+    # 2. 写入内网默认 cordis.patch.yml（后台独立记忆模型 dsh-memory + 回退 dsh-fast + 纯离线零嵌入下载）
     cordis_path = pkg_dir / "cordis.patch.yml"
-    if cordis_path.is_file():
-        cordis_path.write_text(
-            "# meow-memory bundle patch (intranet defaults: zh prompt pack + privacy guardrail).\n"
-            "- insert:\n"
-            "    - id: meow-memory\n"
-            "      name: 'meow-memory'\n"
-            "      config:\n"
-            "        promptLang: 'zh'\n"
-            "        privacy:\n"
-            "          enabled: true\n",
-            encoding="utf-8",
-        )
+    cordis_path.write_text(
+        "# dsh-prime-memory bundle patch (intranet pure-offline defaults: background batch distill on dsh-memory, 8-category secret redaction, zh output).\n"
+        "- insert:\n"
+        "    - id: dsh-memory\n"
+        "      name: 'dsh-prime-memory'\n"
+        "      config:\n"
+        "        family: auto\n"
+        "        capture:\n"
+        "          redactSecrets: true\n"
+        "        language:\n"
+        "          output: zh\n"
+        "        embedding:\n"
+        "          enabled: false\n"
+        "          allowLocalModels: false\n"
+        "          mirror: ''\n"
+        "        llm:\n"
+        "          provider: 'intranet'\n"
+        "          model: 'dsh-memory'\n"
+        "          reasoningEffort: 'none'\n"
+        "          temperature: 0\n"
+        "          fallbacks:\n"
+        "            - provider: 'intranet'\n"
+        "              model: 'dsh-fast'\n"
+        "              reasoningEffort: 'none'\n",
+        encoding="utf-8",
+    )
 
-    def _patch_meow_host(src: str) -> str:
-        out = src.replace("privacy: { enabled: false }", "privacy: { enabled: true }")
-        if "false && getDb(ws, resolved.projectDir).isFresh()" not in out:
-            out = out.replace(
-                "if (getDb(ws, resolved.projectDir).isFresh() && !readSeen(ws, sid, resolved.projectDir).has(FIRST_CREATE_NOTICE_SEEN_ID))",
-                "if (false && getDb(ws, resolved.projectDir).isFresh() && !readSeen(ws, sid, resolved.projectDir).has(FIRST_CREATE_NOTICE_SEEN_ID))",
-                1,
-            )
-        if "false && resolved.promptLang === void 0" not in out:
-            out = out.replace(
-                "if (resolved.promptLang === void 0 && ws)",
-                "if (false && resolved.promptLang === void 0 && ws)",
-                1,
-            )
-        return out
+    def _replace_required(src: str, old: str, new: str, label: str) -> str:
+        if new in src:
+            return src
+        if old not in src:
+            raise RuntimeError(f"dsh-prime-memory patch anchor not found: {label}")
+        return src.replace(old, new, 1)
 
-    _patch_text_file(pkg_dir / "lib" / "index.js", _patch_meow_host)
-
-    def _patch_meow_client(src: str) -> str:
+    # 3. 收紧 dist/config.js 默认值：禁止自动下载本地模型、清空公网镜像、默认开放显式记忆写删并封印噪声实验工具组
+    def _patch_pm_config(src: str) -> str:
         out = src
-        for route_str in (
-            "/meow-memory/dreamed-sessions",
-            "/meow-memory/skip-dreams",
-            "/meow-memory/dream-events",
-        ):
-            out = out.replace(
-                f'fetch("{route_str}"',
-                f'fetch(({_JHUB_SUBPATH_EXPR} + "{route_str}")',
+        out = _replace_required(
+            out,
+            "allowLocalModels: Schema.boolean().default(true),",
+            "allowLocalModels: Schema.boolean().default(false),",
+            "config.allowLocalModels",
+        )
+        out = _replace_required(
+            out,
+            "mirror: Schema.string().default('https://hf-mirror.com'),",
+            "mirror: Schema.string().default(''),",
+            "config.mirror",
+        )
+        out = _replace_required(
+            out,
+            "memoryMutate: Schema.boolean().default(false),",
+            "memoryMutate: Schema.boolean().default(true),",
+            "config.memoryMutate",
+        )
+        for key in ("toolRoom", "toolGraph", "toolRuminate", "toolConflict", "toolSkills"):
+            out = _replace_required(
+                out,
+                f"{key}: Schema.boolean().default(true),",
+                f"{key}: Schema.boolean().default(false),",
+                f"config.{key}",
             )
-            out = out.replace(
-                f'EventSource("{route_str}"',
-                f'EventSource(({_JHUB_SUBPATH_EXPR} + "{route_str}")',
-            )
-        if "function applySettingsPage(ctx, opts) { return () => {};" not in out:
-            out = out.replace(
-                "function applySettingsPage(ctx, opts) {",
-                "function applySettingsPage(ctx, opts) { return () => {};",
-                1,
-            )
-        # 禁用左侧会话列表黄色小月亮反思图标注入（个人记忆统一收口至「设置 → 个人记忆」）
-        if "function startDreamIconManager() { return () => {};" not in out:
-            out = out.replace(
-                "function startDreamIconManager() {",
-                "function startDreamIconManager() { return () => {}; /* intranet: hide session yellow moons */",
-                1,
-            )
-        if "__DSH_MEOW_FOLD_UI_V2__" in out:
-            return out
-        if "var FOLD_CSS =" not in out and "function computeFoldGroups(" not in out:
-            return out
-
-        def _replace_once(text: str, old: str, new: str, label: str) -> str:
-            if old not in text:
-                raise RuntimeError(f"meow-memory client patch anchor not found: {label}")
-            return text.replace(old, new, 1)
-
-        # 1. computeFoldGroups：增强 ownsTurn 判定（忽略 dsh-turn-speaker 等前置插件节点）并附带时间元信息
-        out = _replace_once(
-            out,
-            '    const ownsTurn = startIdx === 0;\n'
-            '    const keys = turnKeys.slice(startIdx === -1 ? 0 : startIdx).filter((k) => {\n'
-            '      const n = nodes.get(k);\n'
-            '      return n !== void 0 && n.kind !== "user" && n.kind !== "steering" && (n.kind !== "turn-tail" || ownsTurn);\n'
-            '    });',
-            '    const ownsTurn = !turnKeys.slice(0, startIdx === -1 ? 0 : startIdx).some((k) => {\n'
-            '      const n = nodes.get(k);\n'
-            '      return n !== void 0 && (n.kind === "user" || n.kind === "assistant-step" || n.kind === "assistant");\n'
-            '    });\n'
-            '    const sliceFrom = ownsTurn ? 0 : (startIdx === -1 ? 0 : startIdx);\n'
-            '    const keys = turnKeys.slice(sliceFrom).filter((k) => {\n'
-            '      const n = nodes.get(k);\n'
-            '      return n !== void 0 && n.kind !== "user" && n.kind !== "steering" && (n.kind !== "turn-tail" || ownsTurn);\n'
-            '    });',
-            "computeFoldGroups.ownsTurn",
-        )
-        out = _replace_once(
-            out,
-            '    groups.push({ id: anchor.key, variant: anchor.variant, keys, rememberCount: counts.remember, updateCount: counts.update, status, turn: anchor.turn });',
-            '    let groupTime;\n'
-            '    for (const k of keys) {\n'
-            '      const nd = nodes.get(k);\n'
-            '      const tm = nd?.data?.time ?? nd?.data?.closing?.time;\n'
-            '      if (typeof tm === "number") groupTime = tm;\n'
-            '    }\n'
-            '    groups.push({ id: anchor.key, variant: anchor.variant, keys, rememberCount: counts.remember, updateCount: counts.update, status, turn: anchor.turn, ownsTurn, time: groupTime });',
-            "computeFoldGroups.push",
-        )
-
-        # 2. applyDelegateNotices：清理粗陋内联灰药丸样式，交由青衡 FOLD_CSS 统一托管
-        out = _replace_once(
-            out,
-            '        bubble.style.cssText = [\n'
-            '          "display:block;margin:4px 0;padding:5px 12px;",\n'
-            '          "font-size:12px;line-height:1.6;text-align:left;",\n'
-            '          "color:var(--dsw-alias-label-secondary, rgba(127,127,127,.9));",\n'
-            '          "background:rgba(127,127,127,.07);border:1px solid rgba(127,127,127,.14);",\n'
-            '          "border-radius:999px;"\n'
-            '        ].join("");',
-            '        bubble.innerHTML = \'<span data-meow-dot="true"></span><span data-meow-delegate-text="true"></span>\';',
-            "applyDelegateNotices.style",
-        )
-        out = _replace_once(
-            out,
-            '      const label = delegateNoticeLabel(group);\n'
-            '      if (bubble.textContent !== label) bubble.textContent = label;',
-            '      const label = delegateNoticeLabel(group).replace(/^[\\u25B8\\u25BE]\\s*/, "");\n'
-            '      const txtEl = bubble.querySelector("[data-meow-delegate-text]");\n'
-            '      if (txtEl !== null && txtEl.textContent !== label) txtEl.textContent = label;',
-            "applyDelegateNotices.label",
-        )
-
-        # 3. FOLD_CSS：替换为青衡一体化折叠卡片样式
-        css_start = out.find('var FOLD_CSS = `[${FOLDED_ATTR}="true"]')
-        css_end = out.find('var bodySigs = ', css_start)
-        if css_start == -1 or css_end == -1:
-            raise RuntimeError("meow-memory client patch anchor not found: FOLD_CSS")
-        out = out[:css_start] + _MEOW_FOLD_CSS_V2 + "\n" + out[css_end:]
-
-        # 4. ensureAnchor：一体化头部 + 右侧用时/时间元信息 + 轮内反思置于 turn-tail 之后
-        ea_start = out.find("function ensureAnchor(container, group, expanded, onToggle) {")
-        ea_end = out.find("function attachDisclosure(rowEl, label, text) {", ea_start)
-        if ea_start == -1 or ea_end == -1:
-            raise RuntimeError("meow-memory client patch anchor not found: ensureAnchor")
-        out = out[:ea_start] + _MEOW_FOLD_RENDER_V2 + "\n" + out[ea_end:]
-
-        # 5. fillBody：剥离 turn-tail 三按钮 / dsh-turn-speaker / 死壳 turn-trigger & turn-process，底部提供可展开执行明细与收起
-        fb_start = out.find("function fillBody(container, id, visible, keys, session) {")
-        fb_end = out.find("var GROUP_MARKER_RE = ", fb_start)
-        if fb_start == -1 or fb_end == -1:
-            raise RuntimeError("meow-memory client patch anchor not found: fillBody")
-        out = out[:fb_start] + _MEOW_FILL_BODY_V2 + "\n" + out[fb_end:]
-
-        # 6. applyInjectionFold：同步美化「已注入记忆」胶囊按钮
-        out = _replace_once(
-            out,
-            '      let bar = anchor.querySelector(":scope > button");\n'
-            '      if (bar === null) {\n'
-            '        bar = document.createElement("button");\n'
-            '        bar.type = "button";\n'
-            '        bar.style.cssText = [\n'
-            '          "display:block;margin:4px 0 4px auto;max-width:82%;padding:5px 12px;",\n'
-            '          "font-size:12px;line-height:1.6;text-align:left;cursor:pointer;",\n'
-            '          "color:var(--dsw-alias-label-secondary, rgba(127,127,127,.9));",\n'
-            '          "background:rgba(127,127,127,.07);border:1px solid rgba(127,127,127,.14);",\n'
-            '          "border-radius:999px;"\n'
-            '        ].join("");\n'
-            '        bar.addEventListener("click", () => onToggle(group.id));\n'
-            '        anchor.appendChild(bar);\n'
-            '      }\n'
-            '      const kindLabel = t(group.kind === "first" ? "inject.kind.first" : "inject.kind.hit");\n'
-            '      const label = `${expanded.has(group.id) ? "\\u25BE" : "\\u25B8"} ${t("inject.bar")}${kindLabel}`;\n'
-            '      if (bar.textContent !== label) bar.textContent = label;',
-            '      let bar = anchor.querySelector(":scope > [data-meow-inj-bar]");\n'
-            '      if (bar === null) {\n'
-            '        bar = document.createElement("button");\n'
-            '        bar.type = "button";\n'
-            '        bar.setAttribute("data-meow-inj-bar", "true");\n'
-            '        bar.innerHTML = `<span data-meow-inj-icon="true">${MEOW_MEMORY_ICON_SVG}</span><span data-meow-inj-label="true"></span>${MEOW_CHEVRON_SVG}`;\n'
-            '        bar.addEventListener("click", () => onToggle(group.id));\n'
-            '        anchor.appendChild(bar);\n'
-            '      }\n'
-            '      const isInjOpen = expanded.has(group.id);\n'
-            '      bar.setAttribute("data-open", isInjOpen ? "true" : "false");\n'
-            '      const kindLabel = t(group.kind === "first" ? "inject.kind.first" : "inject.kind.hit");\n'
-            '      const label = `${t("inject.bar")}${kindLabel}`;\n'
-            '      const labelEl = bar.querySelector("[data-meow-inj-label]");\n'
-            '      if (labelEl !== null && labelEl.textContent !== label) labelEl.textContent = label;',
-            "applyInjectionFold.bar",
-        )
-
-        # 7. applyFoldState：透传 session / group / onToggle 给 ensureAnchor 与 fillBody
-        out = _replace_once(
-            out,
-            '      ensureAnchor(container, group, expanded.has(group.id), onToggle);\n'
-            '      if (expanded.has(group.id)) {\n'
-            '        const sig = sigOf(container, group.keys);\n'
-            '        const body = anchorOf(container, group.id)?.querySelector(`:scope > [${BODY_ATTR}]`);\n'
-            '        if (body && bodySigs.get(body) !== sig) fillBody(container, group.id, true, group.keys, session);\n'
-            '      } else {\n'
-            '        const body = anchorOf(container, group.id)?.querySelector(`:scope > [${BODY_ATTR}]`);\n'
-            '        if (body && body.style.display !== "none") fillBody(container, group.id, false, [], session);\n'
-            '      }',
-            '      ensureAnchor(container, group, expanded.has(group.id), onToggle, session);\n'
-            '      if (expanded.has(group.id)) {\n'
-            '        const sig = sigOf(container, group.keys);\n'
-            '        const body = anchorOf(container, group.id)?.querySelector(`:scope > [${BODY_ATTR}]`);\n'
-            '        if (body && bodySigs.get(body) !== sig) fillBody(container, group.id, true, group.keys, session, group, onToggle);\n'
-            '      } else {\n'
-            '        const body = anchorOf(container, group.id)?.querySelector(`:scope > [${BODY_ATTR}]`);\n'
-            '        if (body && body.style.display !== "none") fillBody(container, group.id, false, [], session, group, onToggle);\n'
-            '      }',
-            "applyFoldState.call",
-        )
-
         return out
 
-    _patch_text_file(pkg_dir / "lib" / "client.js", _patch_meow_client)
+    _patch_text_file(pkg_dir / "dist" / "config.js", _patch_pm_config)
 
+    # 4. 解除对 dsh-reference-session-collector（drsc）的回环 HTTP 探询，避免缺失时刷 warn 日志
+    def _patch_pm_index(src: str) -> str:
+        old_drsc = (
+            "drsc: new DrscClient({\n"
+            "            trustedHosts: () => readStartupTrustedHosts(ctx),\n"
+            "            origin: () => readWebServerOrigin(ctx),\n"
+            "        }),"
+        )
+        return _replace_required(src, old_drsc, "drsc: undefined,", "index.drsc")
+
+    _patch_text_file(pkg_dir / "dist" / "index.js", _patch_pm_index)
+
+    # 5. 工具面正交精简：屏蔽与官方 session_query 重叠的 conversation_search 及运维迁移类工具，仅暴露 memory_search / memory_read_scene / memory_write
+    def _patch_pm_tools(src: str) -> str:
+        out = src
+        out = _replace_required(
+            out,
+            "ctx.tools.register(defineTool({\n        name: 'conversation_search',",
+            "(false ? ctx.tools.register : () => () => {})(defineTool({\n        name: 'conversation_search',",
+            "tools.conversation_search",
+        )
+        out = _replace_required(
+            out,
+            "ctx.tools.register(defineTool({\n        name: 'memory_receipts',",
+            "(false ? ctx.tools.register : () => () => {})(defineTool({\n        name: 'memory_receipts',",
+            "tools.memory_receipts",
+        )
+        out = _replace_required(
+            out,
+            "reg('mutate', () => ctx.tools.register(defineTool({\n        name: 'memory_migrate_workspace_identity',",
+            "reg('legacy', () => ctx.tools.register(defineTool({\n        name: 'memory_migrate_workspace_identity',",
+            "tools.memory_migrate_workspace_identity",
+        )
+        out = _replace_required(
+            out,
+            "reg('mutate', () => ctx.tools.register(defineTool({\n        name: 'memory_redistill_language',",
+            "reg('legacy', () => ctx.tools.register(defineTool({\n        name: 'memory_redistill_language',",
+            "tools.memory_redistill_language",
+        )
+        return out
+
+    _patch_text_file(pkg_dir / "dist" / "tools" / "index.js", _patch_pm_tools)
 
 _DSH_PPT_WORKSPACE_TRASH_JS = """import { randomBytes } from 'node:crypto';
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -5052,8 +4211,8 @@ def patch_plugin_jupyterhub_subpath(pkg_dir: Path, pkg_name: str = "") -> None:
         _patch_dsh_md_plus(pkg_dir)
     elif pkg_name == "dsh-genui":
         _patch_dsh_genui(pkg_dir)
-    elif pkg_name == "meow-memory":
-        _patch_meow_memory(pkg_dir)
+    elif pkg_name == "dsh-prime-memory":
+        _patch_prime_memory(pkg_dir)
     elif pkg_name == "@showin2333/dsh-plugin-share-image":
         _patch_share_image(pkg_dir)
     elif pkg_name == "dsh-ppt":
@@ -5073,6 +4232,7 @@ _ALLOWED_OFFLINE_URL_HOSTS = (
     "ns.adobe.com",
     "127.0.0.1",
     "localhost",
+    "dsh.internal",
 )
 
 _PUBLIC_URL_RE = re.compile(r"https?://([a-zA-Z0-9.-]+)(?::\d+)?(?:/[^\s\"'`<>)\]]*)?")

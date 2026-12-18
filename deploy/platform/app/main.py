@@ -78,6 +78,7 @@ from app.model_orchestrator import (
     AUTH_MODES,
     LLM_PROTOCOLS,
     MODEL_TIER_DEFS_KEY,
+    MODEL_TIER_SEED_TOMBSTONES_KEY,
     NO_BEARER_SENTINEL,
     REASONING_EFFORTS,
     ROUTING_STRATEGIES,
@@ -3547,6 +3548,17 @@ _DEFAULT_MODEL_TIERS = [
         "reasoning_effort": "medium",
         "contextWindow": 200000,
     },
+    {
+        "id": "dsh-memory",
+        "name": "渝电小信 · 记忆模型",
+        "short_name": "记忆",
+        "description": "后台异步跨会话记忆提取与整合专用档位（不出现在员工对话开关，未单独绑定节点时自动复用极速模式）",
+        "fallbackTier": "dsh-fast",
+        "reasoning_effort": "none",
+        "visible_in_chat": False,
+        "ptc_enabled": False,
+        "contextWindow": 128000,
+    },
 ]
 
 _normalize_model_api_base = normalize_model_api_base
@@ -3649,7 +3661,7 @@ def _tier_routes() -> dict[str, list[str]]:
 
 
 def _effective_tier_routes() -> tuple[dict[str, list[str]], dict[str, str]]:
-    """计算各启用逻辑模型档位实际生效的节点列表（未单独配节点时按 fallbackTier 或主池回退）。"""
+    """计算各启用逻辑模型档位实际生效的节点列表（未单独配节点时沿 fallbackTier 多跳无环回退，再回退主池）。"""
     defs = _tier_defs()
     by_id = {t["id"]: t for t in defs}
     explicit = _tier_routes()
@@ -3665,15 +3677,28 @@ def _effective_tier_routes() -> tuple[dict[str, list[str]], dict[str, str]]:
         own = explicit.get(tid) or []
         if own:
             effective[tid] = list(own)
-        else:
-            fb = str(t.get("fallbackTier") or primary_id).strip() or primary_id
-            fb_nodes = explicit.get(fb) or ([] if fb in by_id and fb != primary_id else primary_nodes)
-            if not fb_nodes:
-                fb_nodes = list(primary_nodes)
-                fb = primary_id
-            effective[tid] = list(fb_nodes)
-            if tid != fb and effective[tid]:
-                inherited_from[tid] = fb
+            continue
+        visited = {tid}
+        cur_fb = str(t.get("fallbackTier") or "").strip()
+        resolved_nodes: list[str] = []
+        resolved_from = ""
+        while cur_fb and cur_fb not in visited:
+            visited.add(cur_fb)
+            fb_def = by_id.get(cur_fb)
+            cand_nodes = explicit.get(cur_fb) or []
+            if cand_nodes and (fb_def is None or fb_def.get("enabled", True)):
+                resolved_nodes = list(cand_nodes)
+                resolved_from = cur_fb
+                break
+            if not fb_def:
+                break
+            cur_fb = str(fb_def.get("fallbackTier") or "").strip()
+        if not resolved_nodes:
+            resolved_nodes = list(primary_nodes)
+            resolved_from = primary_id
+        effective[tid] = resolved_nodes
+        if tid != resolved_from and effective[tid]:
+            inherited_from[tid] = resolved_from
     return effective, inherited_from
 
 
@@ -6162,6 +6187,22 @@ async def ops_save_model_tier_defs(request: Request):
 
     conf_store = ConfigStore(engine)
     conf_store.set(name, MODEL_TIER_DEFS_KEY, json.dumps(prepared, ensure_ascii=False))
+    seed_bg_ids = {
+        str(bt.get("id") or "").strip().lower()
+        for bt in _DEFAULT_MODEL_TIERS
+        if bt.get("visible_in_chat") is False and bt.get("id")
+    }
+    if seed_bg_ids:
+        prepared_ids = {t["id"] for t in prepared}
+        try:
+            prev_ts = json.loads(conf_store.get_all().get(MODEL_TIER_SEED_TOMBSTONES_KEY) or "[]")
+            ts_set = {str(x).strip().lower() for x in prev_ts if str(x).strip()} if isinstance(prev_ts, list) else set()
+        except Exception:
+            ts_set = set()
+        ts_set -= prepared_ids
+        if isinstance(raw_tiers, list):
+            ts_set |= (seed_bg_ids - prepared_ids)
+        conf_store.set(name, MODEL_TIER_SEED_TOMBSTONES_KEY, json.dumps(sorted(ts_set), ensure_ascii=False))
     explicit_routes = {
         t["id"]: [n["id"] for n in (t.get("nodes") or []) if isinstance(n, dict) and n.get("id")]
         for t in prepared
@@ -6213,6 +6254,14 @@ async def ops_delete_model_tier_def(tier_id: str, request: Request):
 
     conf_store = ConfigStore(engine)
     conf_store.set(name, MODEL_TIER_DEFS_KEY, json.dumps(prepared, ensure_ascii=False))
+    if clean_id in {str(bt.get("id") or "").strip().lower() for bt in _DEFAULT_MODEL_TIERS if bt.get("id")}:
+        try:
+            prev_ts = json.loads(conf_store.get_all().get(MODEL_TIER_SEED_TOMBSTONES_KEY) or "[]")
+            ts_set = {str(x).strip().lower() for x in prev_ts if str(x).strip()} if isinstance(prev_ts, list) else set()
+        except Exception:
+            ts_set = set()
+        ts_set.add(clean_id)
+        conf_store.set(name, MODEL_TIER_SEED_TOMBSTONES_KEY, json.dumps(sorted(ts_set), ensure_ascii=False))
     explicit_routes = {
         t["id"]: [n["id"] for n in (t.get("nodes") or []) if isinstance(n, dict) and n.get("id")]
         for t in prepared
