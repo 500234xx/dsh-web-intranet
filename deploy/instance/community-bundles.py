@@ -75,7 +75,7 @@ _SANITIZE_REV_RULE_KEYS = (
     "language_guard_intranet_defaults",
     "compaction_weave_intranet_defaults",
 )
-_INTRANET_SANITIZE_REV = 25
+_INTRANET_SANITIZE_REV = 26
 
 # Univer Viewer（同源 iframe）按需复用实例宿主 /dsh-compat/polyfill.js 离线兼容包（纯 ES5，现代浏览器零开销直通）
 _UNIVER_VIEWER_COMPAT_TAG = (
@@ -1320,6 +1320,127 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
             "unitContentCommitTimeoutMs: config.unitContentCommitTimeoutMs ?? 5e3",
             "unitContentCommitTimeoutMs: config.unitContentCommitTimeoutMs ?? 15e3",
         )
+        # 裁剪 lib/index.js 内置硬编码的 7 个冗余技能声明（与 skills/ 目录物理裁剪严格对齐，根治模型调 skill("univer-slide") 报 ENOENT 并节省首轮 <available_skills> Token）
+        orig_act_skills = (
+            "var DEFAULT_ACTIVATION_SKILLS = [\n"
+            '  "office",\n'
+            '  "office-docx",\n'
+            '  "office-pptx",\n'
+            '  "office-xlsx",\n'
+            '  "univer",\n'
+            '  "univer-base",\n'
+            '  "univer-board",\n'
+            '  "univer-cross-unit-formula",\n'
+            '  "univer-doc",\n'
+            '  "univer-embed",\n'
+            '  "univer-sheet",\n'
+            '  "univer-slide"\n'
+            "];"
+        )
+        pruned_act_skills = (
+            "var DEFAULT_ACTIVATION_SKILLS = [\n"
+            '  "office-docx",\n'
+            '  "office-xlsx",\n'
+            '  "univer",\n'
+            '  "univer-doc",\n'
+            '  "univer-sheet"\n'
+            "];"
+        )
+        if orig_act_skills in out:
+            out = out.replace(orig_act_skills, pruned_act_skills, 1)
+        elif "DEFAULT_ACTIVATION_SKILLS" in out and pruned_act_skills not in out:
+            raise RuntimeError("dsh-univer-office lib/index.js: DEFAULT_ACTIVATION_SKILLS anchor not found")
+
+        orig_defs = (
+            "var DEFINITIONS = [\n"
+            "  {\n"
+            '    name: "univer",\n'
+            '    description: "Create, inspect, edit, import, export, and hand off multi-Unit .univer files through DSH tools and isolated worktrees. Use proactively for any task involving .univer files, spreadsheets or .xlsx/.csv/.tsv data, presentations or .pptx slides, .docx documents, Base databases, Board canvases, cross-Unit content, or exact Univer Facade API authoring; load this before the matching Unit skill."\n'
+            "  },\n"
+            "  {\n"
+            '    name: "univer-sheet",\n'
+            '    description: "Read, write, format, calculate, and verify Univer Sheet Units through DSH tools and the Lite Interface. Use proactively for spreadsheet values, formulas, ranges, tables, charts, images, formatting, validation, filters, pivots, rich text, xlsx/csv/tsv import or export, and any Sheet Unit task."\n'
+            "  },\n"
+            "  {\n"
+            '    name: "univer-doc",\n'
+            '    description: "Read, create, edit, paginate, chart, inspect, export, and review Univer Doc Units through DSH tools and the Lite Interface. Use proactively for paragraphs, rich text, lists, tasks, tables, images, charts, headers, footers, page layout, Traditional or Modern documents, docx import/export, and any Doc Unit task."\n'
+            "  },\n"
+            "  {\n"
+            '    name: "univer-slide",\n'
+            '    description: "Create, redesign, edit, inspect, lint, export, and review Univer Slide Units through DSH tools and the Lite Interface. Use proactively for presentations, slide decks, pages, SVG-authored layouts, shapes, text, images, tables, charts, transitions, pptx import/export, or any request whose deliverable is a presentation; generated pages should use univer_compile_svg and every changed page should use univer_lint."\n'
+            "  },\n"
+            "  {\n"
+            '    name: "univer-base",\n'
+            '    description: "Create, edit, calculate, inspect, export, and review Univer Base database Units through DSH tools and the Lite Interface. Use proactively for Base tables, fields, records, views, Formula fields, structured references, Sheet-backed external references, Base import/export, or any Base Unit task."\n'
+            "  },\n"
+            "  {\n"
+            '    name: "univer-board",\n'
+            '    description: "Create, edit, chart, inspect, and review Univer Board canvas Units through DSH tools and the Lite Interface. Use proactively for Board shapes, text, connectors, routing, images, native charts, diagrams, canvas layout, or any Board Unit task."\n'
+            "  },\n"
+            "  {\n"
+            '    name: "univer-embed",\n'
+            '    description: "Embed one Univer Unit inside another through DSH tools and the Lite Interface. Use proactively when a Sheet, Doc, Slide, Base, Board, dashboard, report, presentation, database, or canvas should display or interact with content from another Unit in the same .univer file."\n'
+            "  },\n"
+            "  {\n"
+            '    name: "univer-cross-unit-formula",\n'
+            '    description: "Author, calculate, update, inspect, and verify cross-Unit formulas through DSH tools and the Lite Interface. Use proactively when a Sheet cell or formula-driven Shape in a Sheet, Doc, Slide, or Board reads a Sheet range or Base table column from another Unit in the same .univer file."\n'
+            "  },\n"
+            "  {\n"
+            '    name: "office",\n'
+            '    description: "Create, edit, inspect, or convert Office documents, spreadsheets, and presentations through Univer and the structured univer_* tools. Load to choose the relevant workflow."\n'
+            "  },\n"
+            "  {\n"
+            '    name: "office-docx",\n'
+            '    description: "Create, read, edit, and validate Word documents (.docx) through Univer Doc Units and the structured univer_* tools."\n'
+            "  },\n"
+            "  {\n"
+            '    name: "office-pptx",\n'
+            '    description: "Create, read, edit, and validate PowerPoint presentations (.pptx) through Univer Slide Units and the structured univer_* tools."\n'
+            "  },\n"
+            "  {\n"
+            '    name: "office-xlsx",\n'
+            '    description: "Read, create, edit, and validate Excel workbooks, data, and formulas (.xlsx) through Univer Sheet Units and the structured univer_* tools."\n'
+            "  }\n"
+            "];\n"
+            "var OFFICE_ROUTES = /* @__PURE__ */ new Set([\n"
+            '  "office",\n'
+            '  "office-docx",\n'
+            '  "office-pptx",\n'
+            '  "office-xlsx"\n'
+            "]);"
+        )
+        pruned_defs = (
+            "var DEFINITIONS = [\n"
+            "  {\n"
+            '    name: "univer",\n'
+            '    description: "Create, inspect, edit, import, export, and hand off .univer files through DSH tools and isolated worktrees. Use proactively for spreadsheets (.xlsx/.csv/.tsv), Word documents (.docx), or exact Univer Facade API authoring; load this before univer-sheet or univer-doc."\n'
+            "  },\n"
+            "  {\n"
+            '    name: "univer-sheet",\n'
+            '    description: "Read, write, format, calculate, and verify Univer Sheet Units through DSH tools and the Lite Interface. Use proactively for spreadsheet values, formulas, ranges, tables, charts, images, formatting, validation, filters, pivots, rich text, xlsx/csv/tsv import or export, and any Sheet Unit task."\n'
+            "  },\n"
+            "  {\n"
+            '    name: "univer-doc",\n'
+            '    description: "Read, create, edit, paginate, chart, inspect, export, and review Univer Doc Units through DSH tools and the Lite Interface. Use proactively for paragraphs, rich text, lists, tasks, tables, images, charts, headers, footers, page layout, Traditional or Modern documents, docx import/export, and any Doc Unit task."\n'
+            "  },\n"
+            "  {\n"
+            '    name: "office-docx",\n'
+            '    description: "Create, read, edit, and validate Word documents (.docx) through Univer Doc Units and the structured univer_* tools."\n'
+            "  },\n"
+            "  {\n"
+            '    name: "office-xlsx",\n'
+            '    description: "Read, create, edit, and validate Excel workbooks, data, and formulas (.xlsx) through Univer Sheet Units and the structured univer_* tools."\n'
+            "  }\n"
+            "];\n"
+            "var OFFICE_ROUTES = /* @__PURE__ */ new Set([\n"
+            '  "office-docx",\n'
+            '  "office-xlsx"\n'
+            "]);"
+        )
+        if orig_defs in out:
+            out = out.replace(orig_defs, pruned_defs, 1)
+        elif "var DEFINITIONS =" in out and pruned_defs not in out:
+            raise RuntimeError("dsh-univer-office lib/index.js: DEFINITIONS/OFFICE_ROUTES anchor not found")
         if "__obEnsureShadow" not in out:
             out = out.replace(
                 "async function resolveAuthorizedFile(value, sessionId, sessions, resolvePath, sandbox) {\n"

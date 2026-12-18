@@ -256,6 +256,20 @@ console.log('WEAVE_GUARDRAIL_OK');
     univer_md = (u_pkg / "skills" / "univer" / "SKILL.md").read_text("utf-8")
     for pruned_ref in ("univer-slide", "univer-base", "univer-board", "univer-cross-unit-formula", "univer-embed"):
         assert pruned_ref not in univer_md, f"univer SKILL.md still references pruned skill {pruned_ref}"
+    univer_js = (u_pkg / "lib" / "index.js").read_text("utf-8")
+    for pruned_name in (
+        "univer-slide",
+        "univer-base",
+        "univer-board",
+        "univer-cross-unit-formula",
+        "univer-embed",
+        "office-pptx",
+    ):
+        assert f'"{pruned_name}"' not in univer_js, f"univer lib/index.js still registers pruned skill {pruned_name}"
+    assert 'name: "office",' not in univer_js
+    for kept_name in ("univer", "univer-doc", "univer-sheet", "office-docx", "office-xlsx"):
+        assert f'name: "{kept_name}"' in univer_js
+    subprocess.run(["node", "--check", str(u_pkg / "lib" / "index.js")], check=True)
 
     # 4. 验证 presets.mjs 适配 0.3.0-rc.4 tool-registry-ptc、剥离 tool-document/tool-cordis、绑定 dsh-compaction-weave/engine 并按需引导 dsh-genui
     presets_src = (REPO_ROOT / "deploy/instance/plugins/dsh-web-market/presets.mjs").read_text("utf-8")
