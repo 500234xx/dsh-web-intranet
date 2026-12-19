@@ -31,6 +31,7 @@ proxy.on("error", (error, req, res) => {
 const OWNER_USER = String(process.env.JUPYTERHUB_USER || "").trim();
 const PLATFORM_URL = String(process.env.DSH_PLATFORM_URL || "").trim().replace(/\/+$/, "");
 const PUBLIC_ORIGIN = String(process.env.DSH_PUBLIC_ORIGIN || "").trim().replace(/\/+$/, "");
+const UPSTREAM_AUTHORITY = PUBLIC_ORIGIN.replace(/^https?:\/\//i, "").split("/")[0];
 
 function loadAndUnlinkProxyHubToken() {
   const tokFile = String(process.env.DSH_PROXY_HUB_TOKEN_FILE || "").trim();
@@ -442,6 +443,37 @@ function checkInspectGuardrail(methodRaw, rawPath, subPath) {
 }
 
 const TRACE_EXPORT_SUBPATH = "/api/dsh-web-nav/session-trace/export";
+const DSH_UPSTREAM_PORT =
+  Number.parseInt(String(process.env.DSH_UPSTREAM_PORT || "3080"), 10) || 3080;
+const UPSTREAM_COOKIE_FILE =
+  String(process.env.DSH_UPSTREAM_COOKIE_FILE || "").trim() || "/tmp/.dsh-upstream-cookie";
+let cachedUpstreamCookie = "";
+
+function readUpstreamCookie(cookieFile = UPSTREAM_COOKIE_FILE) {
+  const target = String(cookieFile || "").trim();
+  if (!target) return "";
+  if (target === UPSTREAM_COOKIE_FILE && cachedUpstreamCookie) {
+    return cachedUpstreamCookie;
+  }
+  try {
+    const val = fs.readFileSync(target, "utf8").trim();
+    if (val) {
+      if (target === UPSTREAM_COOKIE_FILE) {
+        cachedUpstreamCookie = val;
+      }
+      return val;
+    }
+  } catch {}
+  return "";
+}
+
+function buildUpstreamTraceUrl(rawUrl) {
+  const full = String(rawUrl || "");
+  const qIdx = full.indexOf("?");
+  const query = qIdx >= 0 ? full.slice(qIdx) : "";
+  return `${TRACE_EXPORT_SUBPATH}${query}`;
+}
+
 const INTERNAL_VISITOR_HEADERS = [
   "x-dsh-visitor-admin",
   "x-dsh-visitor-user",
@@ -679,6 +711,40 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
+  // 已通过 front-proxy 严格管理员验权的会话轨迹导出请求直连本容器 DSH 上游，
+  // 避免管理员首次从 /ops#audit 跨人导出时被 standaloneproxy 302 导向 Hub OAuth 导致 fetch 失败。
+  // 重要：上游 BrowserAuth 将 cookie 名与签名绑定到 req.headers.host（即 start.sh 签发 /tmp/.dsh-upstream-cookie 时的 AUTHORITY），
+  // 因此必须显式保持 Host=UPSTREAM_AUTHORITY 且 changeOrigin: false，防止 http-proxy 改写成 127.0.0.1:3080 导致 401。
+  if (subPath === TRACE_EXPORT_SUBPATH) {
+    const method = String(req.method || "GET").toUpperCase();
+    if (method !== "GET") {
+      sendJson(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    const upstreamCookie = readUpstreamCookie();
+    if (!upstreamCookie) {
+      sendJson(res, 503, {
+        ok: false,
+        code: "upstream_not_ready",
+        error: "成员工作台服务尚未就绪，请稍后重试",
+      });
+      return;
+    }
+    req.url = buildUpstreamTraceUrl(req.url);
+    if (UPSTREAM_AUTHORITY) {
+      req.headers.host = UPSTREAM_AUTHORITY;
+    }
+    req.headers.cookie = upstreamCookie;
+    delete req.headers.authorization;
+    delete req.headers.origin;
+    delete req.headers.referer;
+    proxy.web(req, res, {
+      target: `http://127.0.0.1:${DSH_UPSTREAM_PORT}`,
+      changeOrigin: false,
+    });
+    return;
+  }
+
   proxy.web(req, res, { target: "http://127.0.0.1:8889" });
 });
 
@@ -823,6 +889,9 @@ module.exports = {
   splitUrlPath,
   stripSpoofedVisitorHeaders,
   checkTraceExportAccess,
+  buildUpstreamTraceUrl,
+  readUpstreamCookie,
+  UPSTREAM_AUTHORITY,
   checkInspectGuardrail,
   resolveVisitorIdentity,
   parseSupervisedPids,

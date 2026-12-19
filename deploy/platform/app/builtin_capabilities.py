@@ -1,8 +1,8 @@
 """「渝电小信」内置真实能力矩阵（零空壳提示词、零假接口、零虚构垂直业务人设）：
 
 1. 底座仅内置统一的「办公助手」（`standard`）与按需开启的「扩展开发助手」（`preset-cordis`），不虚构或拆散垂直业务专员（真实业务场景专员由对应独立业务包随包同源提供）
-2. 7 项内置确定性 Python 脚本包与开放网关编排的通用技能（Skill，6 项全员默认开启 + 1 项研发规范按需开启；国网内网邮箱技能已直接并入唯一插件 dsh-sgcc-sso-auth v2.2.0）
-3. 3 款核心受控连接器（MCP，全员默认开启：网页操作受控浏览器 + PDF 长文档分页精读 + 受控网页正文速抓）
+2. 7 项内置确定性 Python 脚本包与开放网关编排的通用技能（Skill，6 项全员默认开启 + 1 项研发规范按需开启；国网内网邮箱技能已直接并入唯一插件 dsh-sgcc-sso-auth v2.2.0，PDF 目录探查与按页分页精读已并入 skill-pdf-toolkit）
+3. 1 款核心受控连接器（MCP，网页操作受控浏览器，仅在底栏点亮「网页操作」或专员声明 playwright: true 时按需挂载；免登录网页速抓统一使用 DSH 原生 web_fetch）
 """
 
 from __future__ import annotations
@@ -54,22 +54,38 @@ from pypdf import PdfReader, PdfWriter
 
 
 def parse_page_spec(spec: str, total_pages: int) -> list[int]:
-    if not spec.strip():
+    if total_pages <= 0:
+        raise ValueError("PDF 文件不包含任何页面")
+    if not str(spec or "").strip():
         return list(range(1, total_pages + 1))
     pages: list[int] = []
-    for part in spec.split(","):
+    for part in str(spec).split(","):
         part = part.strip()
         if not part:
             continue
         if "-" in part:
             s_str, e_str = part.split("-", 1)
-            s, e = max(1, int(s_str)), min(total_pages, int(e_str))
-            pages.extend(range(s, e + 1))
+            s_str, e_str = s_str.strip(), e_str.strip()
+            if not s_str.isdigit() or not e_str.isdigit():
+                raise ValueError(f"页码区间格式非法：{part!r}（示例：1-5 或 1,3-4）")
+            s_raw, e_raw = int(s_str), int(e_str)
+            if s_raw < 1 or e_raw < s_raw:
+                raise ValueError(f"页码区间起止无效：{part!r}（起始页必须 >= 1 且 <= 结束页）")
+            s, e = max(1, s_raw), min(total_pages, e_raw)
+            if s <= e:
+                pages.extend(range(s, e + 1))
         else:
+            if not part.isdigit():
+                raise ValueError(f"页码格式非法：{part!r}（须为正整数）")
             p = int(part)
-            if 1 <= p <= total_pages:
+            if p < 1:
+                raise ValueError(f"页码必须 >= 1：{part!r}")
+            if p <= total_pages:
                 pages.append(p)
-    return sorted(set(pages))
+    result = sorted(set(pages))
+    if not result:
+        raise ValueError(f"页码规格 {spec!r} 超出文档总页数（1-{total_pages}）")
+    return result
 
 
 def cmd_inspect(pdf_path: str) -> dict:
@@ -150,12 +166,114 @@ def cmd_merge(inputs: list[str], out_pdf: str) -> dict:
     return {"合并源文件数": len(inputs), "合并后总页数": total_pages, "输出PDF": str(out_p)}
 
 
+def cmd_toc(pdf_path: str) -> dict:
+    reader = PdfReader(pdf_path)
+    total = len(reader.pages)
+    entries: list[dict] = []
+
+    def _walk(items, level: int = 1) -> None:
+        for item in items:
+            if len(entries) >= 200:
+                return
+            if isinstance(item, list):
+                _walk(item, level + 1)
+                continue
+            title = str(getattr(item, "title", "") or "").strip()
+            if not title:
+                continue
+            page_no = None
+            try:
+                page_no = reader.get_destination_page_number(item) + 1
+            except Exception:
+                page_no = None
+            entries.append({"层级": level, "标题": title, "页码": page_no})
+
+    try:
+        outline = getattr(reader, "outline", None) or []
+        if outline:
+            _walk(outline, 1)
+    except Exception:
+        entries = []
+
+    source = "pdf_outline"
+    if not entries:
+        source = "page_head_fallback"
+        for idx in range(min(total, 30)):
+            raw = (reader.pages[idx].extract_text() or "").strip()
+            first = next((ln.strip() for ln in raw.splitlines() if ln.strip()), "")
+            if first:
+                entries.append({"层级": 1, "标题": first[:80], "页码": idx + 1})
+    return {"文件": pdf_path, "总页数": total, "目录来源": source, "目录条目": entries}
+
+
+def cmd_read_pages(pdf_path: str, pages_spec: str, max_chars: int = 24000) -> dict:
+    reader = PdfReader(pdf_path)
+    total = len(reader.pages)
+    target_pages = parse_page_spec(pages_spec or f"1-{min(total, 5)}", total)
+    limit = max(2000, min(120000, int(max_chars or 24000)))
+    chunks: list[str] = []
+    used = 0
+    read_pages: list[int] = []
+    truncated = False
+    next_page = None
+    plumber_doc = None
+    try:
+        for idx, pno in enumerate(target_pages):
+            txt = (reader.pages[pno - 1].extract_text() or "").strip()
+            if len(txt) < 20:
+                try:
+                    if plumber_doc is None:
+                        plumber_doc = pdfplumber.open(pdf_path)
+                    alt = (plumber_doc.pages[pno - 1].extract_text() or "").strip()
+                    if len(alt) > len(txt):
+                        txt = alt
+                except Exception:
+                    pass
+            block = f"--- 第 {pno}/{total} 页 ---\\n{txt or '(本页无可提取文字层，疑似扫描页，可用 dsh-open ocr 识别)'}"
+            if used > 0 and used + len(block) > limit:
+                truncated = True
+                next_page = pno
+                break
+            if used == 0 and len(block) > limit:
+                chunks.append(block[:limit])
+                used = limit
+                read_pages.append(pno)
+                truncated = True
+                next_page = target_pages[idx + 1] if idx + 1 < len(target_pages) else None
+                break
+            chunks.append(block)
+            used += len(block)
+            read_pages.append(pno)
+    finally:
+        if plumber_doc is not None:
+            try:
+                plumber_doc.close()
+            except Exception:
+                pass
+    return {
+        "文件": pdf_path,
+        "总页数": total,
+        "已读页码": read_pages,
+        "是否截断": truncated,
+        "建议续读起始页": next_page,
+        "正文": "\\n\\n".join(chunks),
+    }
+
+
 def main() -> None:
-    ap = argparse.ArgumentParser(description="PDF 表格提取与拆并工具箱")
+    ap = argparse.ArgumentParser(description="PDF 目录探查、分页精读、表格提取与拆并工具箱")
     sub = ap.add_subparsers(dest="subcmd", required=True)
 
     p_ins = sub.add_parser("inspect")
     p_ins.add_argument("--input", required=True)
+
+    p_toc = sub.add_parser("toc")
+    p_toc.add_argument("--input", required=True)
+
+    p_read = sub.add_parser("read-pages")
+    p_read.add_argument("--input", required=True)
+    p_read.add_argument("--pages", default="1-5", help="例如 1-5 或 12,15-18")
+    p_read.add_argument("--max-chars", type=int, default=24000)
 
     p_ext = sub.add_parser("extract-tables")
     p_ext.add_argument("--input", required=True)
@@ -174,6 +292,10 @@ def main() -> None:
     args = ap.parse_args()
     if args.subcmd == "inspect":
         res = cmd_inspect(args.input)
+    elif args.subcmd == "toc":
+        res = cmd_toc(args.input)
+    elif args.subcmd == "read-pages":
+        res = cmd_read_pages(args.input, args.pages, args.max_chars)
     elif args.subcmd == "extract-tables":
         res = cmd_extract_tables(args.input, args.out, args.pages)
     elif args.subcmd == "split":
@@ -219,27 +341,32 @@ BUILTIN_GENERAL_SKILLS = [
     },
     {
         "item": "skill-pdf-toolkit",
-        "title": "PDF 表格提取与拆并",
-        "description": "内置 pdfplumber 与 pypdf 确定性脚本，将 PDF 跨页数据表无损提取为电子表格，或按页码拆分、合并与检查文字层（长篇阅读原文请配合「PDF 长文档分页精读」连接器）。",
-        "version": "1.0.2",
+        "title": "PDF 精读、表格提取与拆并",
+        "description": "内置 pypdf 与 pdfplumber 确定性脚本，一站完成百页 PDF 目录探查（toc）、按页分页精读原文（read-pages）、跨页数据表无损提取为电子表格（extract-tables）以及按页拆分合并，避免整篇倒灌撑爆上下文。",
+        "version": "2.0.0",
         "default_enabled": True,
         "skill_md": (
             "---\n"
             "name: skill-pdf-toolkit\n"
-            'description: "将 PDF 中的数据表格无损提取为电子表格 (.xlsx)，或按页码拆分、合并 PDF 文档。"\n'
+            'description: "一站完成 PDF 目录探查、按页分页精读原文、数据表格无损提取为 Excel (.xlsx) 及按页拆分合并。"\n'
             "---\n\n"
-            "# PDF 表格提取与拆并技能（确定性脚本）\n\n"
-            "处理 `.pdf` 表格提取、拆页或合并任务时，直接调用本技能内置脚本：\n\n"
+            "# PDF 精读、表格提取与拆并技能（确定性脚本）\n\n"
+            "处理长篇 `.pdf`（制度、规范、标书）阅读或表格提取/拆并时，直接调用本技能内置脚本（先查总页数与目录，再按需分页精读，避免一次全篇倒灌上下文）：\n\n"
             "```bash\n"
             "# 1. 检查 PDF 页数与文字层情况\n"
             'python3 ~/.dsh/skills/skill-pdf-toolkit/scripts/pdf_toolkit.py inspect --input "<文件.pdf>"\n\n'
-            "# 2. 提取 PDF 表格为工作簿（可选 --pages 1-5）\n"
+            "# 2. 提取 PDF 书签目录（无书签时自动提取前 30 页首行概览）\n"
+            'python3 ~/.dsh/skills/skill-pdf-toolkit/scripts/pdf_toolkit.py toc --input "<文件.pdf>"\n\n'
+            "# 3. 按页码分页精读原文（默认单次上限 24000 字，自动返回是否截断与续读页码）\n"
+            'python3 ~/.dsh/skills/skill-pdf-toolkit/scripts/pdf_toolkit.py read-pages --input "<文件.pdf>" --pages "1-5"\n\n'
+            "# 4. 提取 PDF 表格为工作簿（可选 --pages 1-5）\n"
             'python3 ~/.dsh/skills/skill-pdf-toolkit/scripts/pdf_toolkit.py extract-tables --input "<文件.pdf>" --out "<输出表.xlsx>"\n\n'
-            "# 3. 按页码范围拆分 PDF\n"
+            "# 5. 按页码范围拆分 PDF\n"
             'python3 ~/.dsh/skills/skill-pdf-toolkit/scripts/pdf_toolkit.py split --input "<文件.pdf>" --ranges "1-3,4-6" --out-dir "<输出目录>"\n\n'
-            "# 4. 合并多份 PDF\n"
+            "# 6. 合并多份 PDF\n"
             'python3 ~/.dsh/skills/skill-pdf-toolkit/scripts/pdf_toolkit.py merge --inputs a.pdf b.pdf --out "<合并结果.pdf>"\n'
-            "```\n"
+            "```\n\n"
+            "若 `inspect` 显示疑似扫描图片版 PDF（文字层极少），请联动 `skill-multimodal-studio` 调用 `dsh-open ocr` 识别。\n"
         ),
         "files": [
             {"path": "scripts/pdf_toolkit.py", "content_b64": _b64_py(PDF_TOOLKIT_PY)},
@@ -299,45 +426,19 @@ BUILTIN_GENERAL_SKILLS = [
 
 
 # ---------------------------------------------------------------------------
-# 3. 核心受控 MCP 连接器（3 款通用刚需能力全员默认开启，零假数据接口）
+# 3. 核心受控 MCP 连接器（网页操作受控浏览器按底栏开关按需挂载，零常驻冗余）
 # ---------------------------------------------------------------------------
 
 BUILTIN_GENERAL_MCPS = [
     {
         "item": "browser",
         "title": "网页操作（受控浏览器）",
-        "description": "在个人隔离容器内按需拉起持久会话受控浏览器，自动浏览已放行的内网门户与业务系统；遇登录页或人机验证自动暂停并切换右侧实时画布由本人手登，全程零密码进对话（底栏「网页操作」一键开关，停用后即时隐去）。",
+        "description": "在个人隔离容器内按需拉起持久会话受控浏览器，自动浏览已放行的内网门户与业务系统；遇登录页或人机验证自动暂停并切换右侧实时画布由本人手登，全程零密码进对话（底栏「网页操作」一键开关，未点亮时不占用上下文，停用后即时隐去）。",
         "version": "1.0.0",
         "default_enabled": True,
         "mcp": {
             "transport": "streamable-http",
             "url": "http://127.0.0.1:8931/mcp",
-        },
-    },
-    {
-        "item": "mcp-pdf",
-        "title": "PDF 长文档分页精读",
-        "description": "基于官方 @modelcontextprotocol/server-pdf，对百页制度、招标文件与技术规范书按页精准分块读取原文，不撑爆会话上下文（表格提取与拆并由「PDF 表格提取与拆并」技能承接）。",
-        "version": "2.0.4",
-        "default_enabled": True,
-        "mcp": {
-            "transport": "stdio",
-            "command": "mcp-pdf-server",
-            "args": ["--stdio", "file:///home/dsh/工作空间"],
-            "cwd": "/home/dsh/工作空间",
-        },
-    },
-    {
-        "item": "mcp-fetch",
-        "title": "受控网页正文速抓",
-        "description": "基于官方 mcp-server-fetch（严格遵守平台出站白名单策略），秒级抓取免登录公开门户与内网公告正文并清洗为结构化 Markdown。",
-        "version": "2026.8.18",
-        "default_enabled": True,
-        "mcp": {
-            "transport": "stdio",
-            "command": "python3",
-            "args": ["-m", "mcp_server_fetch", "--ignore-robots-txt"],
-            "cwd": "/home/dsh/工作空间",
         },
     },
 ]
@@ -355,7 +456,7 @@ _DEFAULT_STANDARD_SKILLS = [
     "skill-pdf-toolkit",
     "skill-chart-report",
 ]
-_DEFAULT_STANDARD_MCPS = ["platform", "mcp-pdf", "mcp-fetch"]
+_DEFAULT_STANDARD_MCPS = ["platform"]
 
 BUILTIN_DIGITAL_EMPLOYEES = [
     {
@@ -379,7 +480,7 @@ BUILTIN_DIGITAL_EMPLOYEES = [
                 "查资料或制度优先走资料库与公司知识库检索；"
                 "起草通知、汇报与方案并执行公文排版、已有 Word 套模板清洗与多材料合稿成册统一使用 skill-sgcc-word（内置反套话写作参考与单位标准模板脚本；若用户已在工具箱开启去 AI 味质检插件，定稿可配合 slop_* 执行多格式质检）；"
                 "制作或改稿美化演示文稿优先使用 dsh-ppt（ppt_*）工具链并搭配 skill-chart-report 中文统计图；"
-                "日常单个表格读写编辑走内置 Univer（office-xlsx / univer-sheet），多表汇总合并、按列拆分、清洗统计与双表核对优先运行 skill-excel-processor，PDF 拆并抽表与长文档精读配合 skill-pdf-toolkit 与 mcp-pdf（严禁口算估算）；"
+                "日常单个表格读写编辑走内置 Univer（office-xlsx / univer-sheet），多表汇总合并、按列拆分、清洗统计与双表核对优先运行 skill-excel-processor，PDF 目录探查、分页精读原文、抽表与拆并统一使用 skill-pdf-toolkit（严禁口算估算）；"
                 "查询内网收件箱、下载邮件附件归档与起草发信调用随插件内置的 sgcc-intranet-mail 技能（首次未登录引导用户点击底栏「内网邮箱」弹窗安全认证，发信/删信须人工确认）；"
                 "多模态识图生图与快判联动 skill-multimodal-studio。回答准确务实、条理清晰，默认使用规范简体中文。"
             ),

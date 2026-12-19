@@ -30,7 +30,7 @@ export const DEFAULT_PRESETS = [
       'skill-pdf-toolkit',
       'skill-chart-report',
     ],
-    mcps: ['platform', 'mcp-pdf', 'mcp-fetch'],
+    mcps: ['platform'],
     playwright: false,
     systemAgent: true,
     source: 'system',
@@ -187,11 +187,9 @@ const BUILTIN_TOOL_SHORT_LABELS = {
   'skill-sgcc-word': '公文写作排版',
   'skill-chart-report': '统计图表',
   'skill-excel-processor': 'Excel 批处理分析',
-  'skill-pdf-toolkit': 'PDF 表格拆并',
+  'skill-pdf-toolkit': 'PDF 精读与拆并',
   'skill-dsh-intranet-spec': '内网扩展规范',
   platform: '资料库检索',
-  'mcp-fetch': '网页速抓',
-  'mcp-pdf': 'PDF 分页精读',
   browser: '网页操作',
 };
 

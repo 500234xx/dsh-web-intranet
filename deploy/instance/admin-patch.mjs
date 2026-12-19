@@ -76,6 +76,9 @@ if (rawPlatformUrl && typeof globalThis.fetch === "function") {
       if (typeof pubCfg.compact_retain_ratio === "number" && Number.isFinite(pubCfg.compact_retain_ratio)) {
         instanceConfig.compact_retain_ratio = pubCfg.compact_retain_ratio;
       }
+      if (typeof pubCfg.compact_summary_tier === "string") {
+        instanceConfig.compact_summary_tier = pubCfg.compact_summary_tier.trim();
+      }
       if (typeof pubCfg.spill_max_inline_tokens === "number" && Number.isFinite(pubCfg.spill_max_inline_tokens)) {
         instanceConfig.spill_max_inline_tokens = Math.floor(pubCfg.spill_max_inline_tokens);
       }

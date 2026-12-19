@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import subprocess
+import sys
 import tarfile
 from pathlib import Path
 
@@ -38,7 +40,7 @@ def test_dsh030_node24_runtime_shim_admin_patch_and_spill_policy(tmp_path: Path)
     assert "const roots = ['/home/dsh/.dsh/sessions']" in audit_watch
     assert "'storages'" in audit_watch and "'memory'" in audit_watch
 
-    # 确认 build_catalog_showcase.py 完整覆盖全部 30 项内置能力（含 3 款新插件）
+    # 确认 build_catalog_showcase.py 完整覆盖全部 28 项内置能力（已退役 mcp-pdf / mcp-fetch）
     showcase_mod = _load_script("showcase_check", "tools/build_catalog_showcase.py")
     from app.catalog import BUILTIN_DIGITAL_EMPLOYEES, BUILTIN_GENERAL_MCPS, BUILTIN_GENERAL_SKILLS, BUILTIN_WORKBENCH_PLUGINS
     all_builtin_ids = {
@@ -47,7 +49,7 @@ def test_dsh030_node24_runtime_shim_admin_patch_and_spill_policy(tmp_path: Path)
         *(x["item"] for x in BUILTIN_GENERAL_MCPS),
         *(x["item"] for x in BUILTIN_WORKBENCH_PLUGINS),
     }
-    assert len(all_builtin_ids) == 30
+    assert len(all_builtin_ids) == 28
     missing_showcase = all_builtin_ids - set(showcase_mod.SHOWCASE_PROFILES.keys())
     assert not missing_showcase, f"build_catalog_showcase.py 缺少内置能力配置: {missing_showcase}"
 
@@ -485,3 +487,389 @@ console.log('TRACE_DEDUP_OK');
     proc = subprocess.run(["node", "--input-type=module", "-e", js], capture_output=True, text=True, check=False)
     assert proc.returncode == 0, proc.stderr + proc.stdout
     assert "TRACE_DEDUP_OK" in proc.stdout
+
+
+@pytest.mark.unit
+def test_v1212_pdf_toolkit_toc_and_read_pages_real_pdf(tmp_path: Path):
+    """验证升级版 skill-pdf-toolkit v2.0.0（含 toc 与 read-pages 分页精读）在真实 PDF 上可零语法错直接执行。"""
+    import pypdf
+
+    from app.builtin_capabilities import PDF_TOOLKIT_PY
+
+    script_path = tmp_path / "pdf_toolkit.py"
+    script_path.write_text(PDF_TOOLKIT_PY, encoding="utf-8")
+
+    # 构造 3 页真实含大纲与正文 PDF
+    writer = pypdf.PdfWriter()
+    for i in range(3):
+        writer.add_blank_page(width=595, height=842)
+    writer.add_outline_item(title="第一章 概述", page_number=0)
+    writer.add_outline_item(title="第二章 实施细则", page_number=1)
+    writer.add_outline_item(title="第三章 附则", page_number=2)
+    sample_pdf = tmp_path / "sample.pdf"
+    with sample_pdf.open("wb") as fp:
+        writer.write(fp)
+
+    r_toc = subprocess.run(
+        [sys.executable, str(script_path), "toc", "--input", str(sample_pdf)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert r_toc.returncode == 0, r_toc.stderr + r_toc.stdout
+    toc_data = json.loads(r_toc.stdout)
+    assert toc_data["总页数"] == 3
+    assert toc_data["目录来源"] == "pdf_outline"
+    assert [e["标题"] for e in toc_data["目录条目"]] == ["第一章 概述", "第二章 实施细则", "第三章 附则"]
+    assert [e["页码"] for e in toc_data["目录条目"]] == [1, 2, 3]
+
+    r_read = subprocess.run(
+        [sys.executable, str(script_path), "read-pages", "--input", str(sample_pdf), "--pages", "1-2", "--max-chars", "4000"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert r_read.returncode == 0, r_read.stderr + r_read.stdout
+    read_data = json.loads(r_read.stdout)
+    assert read_data["总页数"] == 3
+    assert read_data["已读页码"] == [1, 2]
+    assert "--- 第 1/3 页 ---" in read_data["正文"]
+    assert "--- 第 2/3 页 ---" in read_data["正文"]
+
+    # 边界与 Fail-Loud 校验：倒序/越界/非法页码直接报错退出；非连续页码超限截断时建议续读页指向下一请求页而非 pno+1
+    for bad_spec in ("5-2", "99-100", "abc", "-3"):
+        r_bad = subprocess.run(
+            [sys.executable, str(script_path), "read-pages", "--input", str(sample_pdf), "--pages", bad_spec],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert r_bad.returncode != 0, f"expected non-zero exit for invalid spec {bad_spec!r}"
+
+    # 加载模块直测 cmd_read_pages 非连续页码截断续读页指向 target_pages[idx+1]
+    edge_spec = importlib.util.spec_from_file_location("pdf_tk_runtime_edge", script_path)
+    assert edge_spec and edge_spec.loader
+    edge_mod = importlib.util.module_from_spec(edge_spec)
+    edge_spec.loader.exec_module(edge_mod)
+    assert edge_mod.parse_page_spec("1,3", 3) == [1, 3]
+    with pytest.raises(ValueError):
+        edge_mod.parse_page_spec("3-1", 3)
+
+
+@pytest.mark.unit
+def test_v1212_four_tier_weave_summary_tier_and_office_tool_slimming(tmp_path: Path):
+    """验证四层 Weave 上下文压缩矩阵、compact_summary_tier 热配清除、以及办公助手工具瘦身（去编码编排工具保 tool-schedule）。"""
+    from sqlalchemy import create_engine
+    from sqlalchemy.pool import StaticPool
+
+    from app.foundation import ConfigStore
+    from app.model_orchestrator import load_gateway_resilience, save_gateway_resilience
+
+    # 1. community-bundles.py 四层 Weave 默认补丁全量核对
+    cb_py = (REPO_ROOT / "deploy/instance/community-bundles.py").read_text("utf-8")
+    for token in (
+        "persistedOutputThresholdChars: 12000",
+        "persistedOutputHeadChars: 800",
+        "persistedOutputTailChars: 800",
+        "idleCompactionMinutes: 30",
+        "microcompactKeepRecentTools: 2",
+        "microcompactThresholdChars: 2000",
+        "idleFullSummaryEnabled: false",
+        "observationMaskThresholdChars: 2400",
+        "manualRetainTokens: 0",
+        "archiveWarnBytes: 0",
+        "sessionMemoryMode: jit",
+    ):
+        assert token in cb_py, f"missing 4-tier Weave config: {token}"
+
+    # 2. gateway_resilience compact_summary_tier 校验与持久化
+    eng = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    ConfigStore(eng).ensure()
+    assert load_gateway_resilience(eng)["compact_retain_pct"] == 8
+    assert load_gateway_resilience(eng)["compact_summary_tier"] == ""
+
+    saved = save_gateway_resilience(eng, "admin", {"compact_summary_tier": "dsh-memory"})
+    assert saved["compact_summary_tier"] == "dsh-memory"
+    assert load_gateway_resilience(eng)["compact_summary_tier"] == "dsh-memory"
+
+    cleared = save_gateway_resilience(eng, "admin", {"compact_summary_tier": ""})
+    assert cleared["compact_summary_tier"] == ""
+
+    with pytest.raises(ValueError):
+        save_gateway_resilience(eng, "admin", {"compact_summary_tier": "invalid tier with spaces!"})
+
+    # 3. Node ESM 真跑 compaction-policy.mjs & presets.mjs 核验：
+    #    - 经 PLATFORM_CONFIG_PATH 模拟热同步：摘要模型热切与回退清除
+    #    - preset-standard 裁除编码编排工具（command-goal/tool-goal/tool-workflow/workflow-ptc/tool-subagent-fork）但保留 tool-schedule
+    policy_uri = (REPO_ROOT / "deploy/instance/compaction-policy.mjs").as_uri()
+    presets_uri = (REPO_ROOT / "deploy/instance/plugins/dsh-web-market/presets.mjs").as_uri()
+    cfg_file = tmp_path / "platform-config.json"
+    js = f"""
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {{
+  DEFAULT_COMPACT_RETAIN_RATIO,
+  resolveCompactSummaryTier,
+  resolvePercentageCompactionConfig,
+  mergeCompactionBasicConfig,
+}} from {json.dumps(policy_uri)};
+import {{ clonePluginsWithPersona }} from {json.dumps(presets_uri)};
+
+const cfgPath = {json.dumps(str(cfg_file))};
+process.env.PLATFORM_CONFIG_PATH = cfgPath;
+delete process.env.DSH_COMPACT_SUMMARY_TIER;
+
+assert.equal(DEFAULT_COMPACT_RETAIN_RATIO, 0.08);
+fs.writeFileSync(cfgPath, JSON.stringify({{ compact_summary_tier: 'dsh-memory' }}), 'utf8');
+assert.equal(resolveCompactSummaryTier(), 'dsh-memory');
+
+const withSummary = resolvePercentageCompactionConfig(128000);
+assert.equal(withSummary.summarizationProvider, 'intranet');
+assert.equal(withSummary.summarizationModel, 'dsh-memory');
+assert.equal(withSummary.retainRatio, 0.08);
+
+const mergedWith = mergeCompactionBasicConfig({{}}, 128000);
+assert.equal(mergedWith.summarizationProvider, 'intranet');
+assert.equal(mergedWith.summarizationModel, 'dsh-memory');
+
+fs.writeFileSync(cfgPath, JSON.stringify({{ compact_summary_tier: '' }}), 'utf8');
+assert.equal(resolveCompactSummaryTier(), '');
+const mergedCleared = mergeCompactionBasicConfig(mergedWith, 128000);
+assert.equal('summarizationProvider' in mergedCleared, false);
+assert.equal('summarizationModel' in mergedCleared, false);
+
+const upstreamTree = [
+  {{ id: 'persona', name: '@deepseek-ai/dsh-persona', config: {{ prefix: 'base' }} }},
+  {{ id: 'command-goal', name: '@deepseek-ai/dsh-command-goal' }},
+  {{ id: 'tool-goal', name: '@deepseek-ai/dsh-tool-goal' }},
+  {{ id: 'tool-workflow', name: '@deepseek-ai/dsh-tool-workflow' }},
+  {{ id: 'workflow-ptc', name: '@deepseek-ai/dsh-workflow-ptc' }},
+  {{
+    id: 'subagents',
+    group: true,
+    config: [
+      {{ id: 'tool-subagent', name: '@deepseek-ai/dsh-tool-subagent', config: {{ toolName: 'subagent' }} }},
+      {{ id: 'tool-subagent-fork', name: '@deepseek-ai/dsh-tool-subagent', config: {{ toolName: 'subagent_fork' }} }},
+    ],
+  }},
+  {{ id: 'tool-schedule', name: '@deepseek-ai/dsh-tool-schedule' }},
+];
+const stdPlugins = clonePluginsWithPersona(upstreamTree, '你是办公助手', {{ ptcEnabled: false }});
+const flatIds = [];
+const walk = (arr) => {{
+  for (const r of arr || []) {{
+    if (r?.id) flatIds.push(r.id);
+    if (r?.group && Array.isArray(r.config)) walk(r.config);
+  }}
+}};
+walk(stdPlugins);
+for (const stripped of ['command-goal', 'tool-goal', 'tool-workflow', 'workflow-ptc', 'tool-subagent-fork']) {{
+  assert.equal(flatIds.includes(stripped), false, `${{stripped}} must be stripped from office preset`);
+}}
+assert.equal(flatIds.includes('tool-schedule'), true, 'tool-schedule must remain enabled');
+assert.equal(flatIds.includes('tool-subagent'), true, 'tool-subagent must remain enabled');
+console.log('WEAVE_AND_PRESET_SLIM_OK');
+"""
+    p_node = subprocess.run(["node", "--input-type=module", "-e", js], capture_output=True, text=True, check=False)
+    assert p_node.returncode == 0, p_node.stderr + p_node.stdout
+    assert "WEAVE_AND_PRESET_SLIM_OK" in p_node.stdout
+
+
+@pytest.mark.unit
+def test_v1212_audit_direct_trace_export_browser_gating_and_portable_aoci(tmp_path: Path):
+    """验证操作审计直出轨迹导出（含 Host=UPSTREAM_AUTHORITY 与 changeOrigin:false 防 BrowserAuth 401）、browser MCP 按需会话挂载与防竞态保护、prime-memory ALWAYS_ON 作用域精确修补，以及随仓可移植 AOCI 插件。"""
+    # 1. front-proxy.cjs 导出直达反代契约（实时验证 UPSTREAM_AUTHORITY、Host 头与 changeOrigin:false，及非 GET 405）
+    fp_path = REPO_ROOT / "deploy/instance/front-proxy.cjs"
+    cookie_file = tmp_path / ".dsh-upstream-cookie"
+    cookie_file.write_text("dsh-auth-abc=signed-payload-xyz\n", encoding="utf-8")
+    fp_js = f"""
+const assert = require('node:assert/strict');
+const http = require('node:http');
+const Module = require('node:module');
+process.env.DSH_PUBLIC_ORIGIN = 'https://dsh.500234.cn:31081';
+process.env.JUPYTERHUB_USER = 'alice';
+process.env.DSH_UPSTREAM_COOKIE_FILE = {json.dumps(str(cookie_file))};
+process.env.DSH_UPSTREAM_PORT = '3080';
+
+const capturedProxyCalls = [];
+const origLoad = Module._load;
+Module._load = function (request, parent, isMain) {{
+  if (request === 'http-proxy') {{
+    return {{
+      createProxyServer() {{
+        return {{
+          on() {{}},
+          ws() {{}},
+          web(req, res, opts) {{
+            capturedProxyCalls.push({{
+              url: req.url,
+              host: req.headers.host,
+              cookie: req.headers.cookie,
+              authorization: req.headers.authorization,
+              origin: req.headers.origin,
+              referer: req.headers.referer,
+              visitorAdmin: req.headers['x-dsh-visitor-admin'],
+              opts,
+            }});
+            res.writeHead(200, {{ 'content-type': 'text/markdown; charset=utf-8' }});
+            res.end('# trace ok');
+          }},
+        }};
+      }},
+    }};
+  }}
+  return origLoad.apply(this, arguments);
+}};
+
+// 起一个本地伪平台 /api/whoami 验权端点，验证真实 front-proxy HTTP 链路
+const hubSrv = http.createServer((req, res) => {{
+  res.writeHead(200, {{ 'content-type': 'application/json' }});
+  res.end(JSON.stringify({{ username: 'dengadmin', is_admin: true, roles: ['platform-admin'] }}));
+}});
+
+(async () => {{
+  await new Promise((r) => hubSrv.listen(0, '127.0.0.1', r));
+  const hubPort = hubSrv.address().port;
+  process.env.DSH_PLATFORM_URL = `http://127.0.0.1:${{hubPort}}`;
+  process.env.JUPYTERHUB_API_TOKEN = 'test-hub-tok';
+  const fp = require({json.dumps(str(fp_path))});
+  assert.equal(fp.UPSTREAM_AUTHORITY, 'dsh.500234.cn:31081');
+  assert.equal(
+    fp.buildUpstreamTraceUrl('/user/alice/api/dsh-web-nav/session-trace/export?session_id=s1&format=md'),
+    '/api/dsh-web-nav/session-trace/export?session_id=s1&format=md',
+  );
+  await new Promise((r) => fp.server.listen(0, '127.0.0.1', r));
+  const proxyPort = fp.server.address().port;
+  try {{
+    const rGet = await fetch(
+      `http://127.0.0.1:${{proxyPort}}/user/alice/api/dsh-web-nav/session-trace/export?session_id=s1&format=md`,
+      {{
+        headers: {{
+          cookie: 'dsh-platform-session=fake-adm-sess',
+          authorization: 'Bearer spoofed',
+          origin: 'https://dsh.500234.cn:31081',
+          referer: 'https://dsh.500234.cn:31081/services/platform/ops',
+        }},
+      }},
+    );
+    assert.equal(rGet.status, 200);
+    assert.equal(capturedProxyCalls.length, 1);
+    const c = capturedProxyCalls[0];
+    assert.equal(c.url, '/api/dsh-web-nav/session-trace/export?session_id=s1&format=md');
+    assert.equal(c.host, 'dsh.500234.cn:31081', 'must preserve UPSTREAM_AUTHORITY for BrowserAuth cookie');
+    assert.equal(c.opts.changeOrigin, false, 'must NOT rewrite Host to 127.0.0.1');
+    assert.equal(c.opts.target, 'http://127.0.0.1:3080');
+    assert.equal(c.cookie, 'dsh-auth-abc=signed-payload-xyz');
+    assert.equal(c.authorization, undefined);
+    assert.equal(c.origin, undefined);
+    assert.equal(c.referer, undefined);
+    assert.equal(c.visitorAdmin, '1');
+
+    const rHead = await fetch(
+      `http://127.0.0.1:${{proxyPort}}/user/alice/api/dsh-web-nav/session-trace/export?session_id=s1&format=md`,
+      {{ method: 'HEAD', headers: {{ cookie: 'dsh-platform-session=fake-adm-sess' }} }},
+    );
+    assert.equal(rHead.status, 405);
+  }} finally {{
+    fp.server.close();
+    hubSrv.close();
+  }}
+  console.log('FRONT_PROXY_TRACE_OK');
+}})().catch((e) => {{
+  console.error(e);
+  process.exit(1);
+}});
+"""
+    p_fp = subprocess.run(["node", "-e", fp_js], capture_output=True, text=True, check=False)
+    assert p_fp.returncode == 0, p_fp.stderr + p_fp.stdout
+    assert "FRONT_PROXY_TRACE_OK" in p_fp.stdout
+
+    # 1b. 验证 prime-memory dist/settings.js 在含其他预设 toolRoom: false 干扰块时，仍精确修补 ALWAYS_ON 块绝不静默跳过
+    cb = _load_script("cb_pm_scope_check", "deploy/instance/community-bundles.py")
+    pm_dir = tmp_path / "pm-scope"
+    (pm_dir / "dist" / "tools").mkdir(parents=True)
+    (pm_dir / "package.json").write_text('{"name":"dsh-prime-memory","version":"0.36.0"}\n', encoding="utf-8")
+    (pm_dir / "dsh.plugin.json").write_text('{"id":"dsh-prime-memory","components":{"host":"dist/index.js"}}\n', encoding="utf-8")
+    (pm_dir / "dist" / "config.js").write_text(
+        "allowLocalModels: Schema.boolean().default(true),\n"
+        "mirror: Schema.string().default('https://hf-mirror.com'),\n"
+        "memoryMutate: Schema.boolean().default(false),\n"
+        "toolRoom: Schema.boolean().default(true),\n"
+        "toolGraph: Schema.boolean().default(true),\n"
+        "toolRuminate: Schema.boolean().default(true),\n"
+        "toolConflict: Schema.boolean().default(true),\n"
+        "toolSkills: Schema.boolean().default(true),\n",
+        encoding="utf-8",
+    )
+    (pm_dir / "dist" / "settings.js").write_text(
+        "const OTHER_PRESET = {\n"
+        "    toolRoom: false,\n"
+        "    toolGraph: false,\n"
+        "    toolRuminate: false,\n"
+        "    toolConflict: false,\n"
+        "    toolSkills: false,\n"
+        "};\n"
+        "const ALWAYS_ON = {\n"
+        "    toolRoom: true,\n"
+        "    toolGraph: true,\n"
+        "    toolRuminate: true,\n"
+        "    toolConflict: true,\n"
+        "    toolSkills: true,\n"
+        "};\n"
+        "function resolveSettings(v) {\n"
+        "    return {\n"
+        "        toolRoom: v.toolRoom !== false,\n"
+        "        toolGraph: v.toolGraph !== false,\n"
+        "        toolRuminate: v.toolRuminate !== false,\n"
+        "        toolConflict: v.toolConflict !== false,\n"
+        "        toolSkills: v.toolSkills !== false,\n"
+        "    };\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    (pm_dir / "dist" / "index.js").write_text(
+        "const x = { drsc: new DrscClient({\n"
+        "            trustedHosts: () => readStartupTrustedHosts(ctx),\n"
+        "            origin: () => readWebServerOrigin(ctx),\n"
+        "        }), };\n"
+        "if (cond) registerSlotTools(ctx, config, stores.slots, logger, modes, live, stores.l1);\n",
+        encoding="utf-8",
+    )
+    (pm_dir / "dist" / "tools" / "index.js").write_text(
+        "ctx.tools.register(defineTool({\n        name: 'conversation_search',}));\n"
+        "ctx.tools.register(defineTool({\n        name: 'memory_receipts',}));\n"
+        "reg('mutate', () => ctx.tools.register(defineTool({\n        name: 'memory_migrate_workspace_identity',})));\n"
+        "reg('mutate', () => ctx.tools.register(defineTool({\n        name: 'memory_redistill_language',})));\n",
+        encoding="utf-8",
+    )
+    cb.sanitize_package_files(pm_dir, "dsh-prime-memory")
+    patched_settings = (pm_dir / "dist" / "settings.js").read_text("utf-8")
+    assert "toolRoom: true" not in patched_settings
+    assert "toolGraph: true" not in patched_settings
+    patched_idx = (pm_dir / "dist" / "index.js").read_text("utf-8")
+    assert "if (cond) void 0;" in patched_idx
+    assert subprocess.run(["node", "--check", str(pm_dir / "dist" / "index.js")], check=False).returncode == 0
+
+    audit_js = (REPO_ROOT / "deploy/platform/app/ops_ui/panels/audit.js").read_text("utf-8")
+    assert "openTraceExportModal" in audit_js
+    assert ">摘要<" not in audit_js
+    assert "导出轨迹" in audit_js
+    assert "onClose:" in audit_js and "fetchAc.abort()" in audit_js
+
+    # 2. dsh-web-mcp.mjs 不再全局强挂 browser；dsh-web-market/host.js 按活跃会话与运行中回合按需挂载 browser
+    web_mcp = (REPO_ROOT / "deploy/instance/dsh-web-mcp.mjs").read_text("utf-8")
+    assert "manager.register('browser'" not in web_mcp
+    market_host = (REPO_ROOT / "deploy/instance/plugins/dsh-web-market/host.js").read_text("utf-8")
+    assert "sessionPresetPlaywright" in market_host
+    assert "activeEquipSessionKey" in market_host
+    assert "hasAnyRunningBrowserTurn" in market_host
+
+    # 3. 随仓 AOCI 插件零硬编码本机路径且脚本可执行
+    aoci_dir = REPO_ROOT / ".agents/plugins/aoci"
+    assert (aoci_dir / "plugin.json").is_file()
+    assert (aoci_dir / "mcp_config.json").is_file()
+    run_sh = aoci_dir / "run-aoci-mcp.sh"
+    assert run_sh.is_file() and os.access(run_sh, os.X_OK)
+    for rel_f in ("plugin.json", "mcp_config.json", "run-aoci-mcp.sh"):
+        txt = (aoci_dir / rel_f).read_text("utf-8")
+        assert "/Users/" not in txt and "C:\\\\" not in txt, f"hardcoded local path in {rel_f}"

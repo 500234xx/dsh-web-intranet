@@ -432,8 +432,6 @@ def test_personal_library_sync_search_prune_and_mcp_strict_isolation(v2_env):
         "library_browse_index",
         "library_hybrid_search",
         "library_read_section",
-        "library_search_chunks",
-        "library_read_document",
     }
 
     # 非法路径穿越 rel_path 严格返回 400
@@ -489,36 +487,38 @@ def test_personal_library_sync_search_prune_and_mcp_strict_isolation(v2_env):
     assert client.get("/api/library/personal/search?q=双路由", headers=bob_brw).json()["items"] == []
     assert client.get("/api/library/personal/search?q=双路由", headers=adm_brw).json()["items"] == []
 
-    # 3. MCP 工具校验：library_search_chunks 与按 doc_id / rel_path 调用 library_read_document，且禁跨人读取
+    # 3. MCP 工具校验：library_hybrid_search 与按 doc_id + section_id 调用 library_read_section，且禁跨人读取
     alice_search = handle_library_mcp_call(
-        library, audit, "alice", "library_search_chunks", {"query": "双路由"}
+        library, audit, "alice", "library_hybrid_search", {"query": "双路由"}
     )
     assert alice_search["isError"] is False
     hits = json.loads(alice_search["content"][0]["text"])["hits"]
     assert len(hits) >= 1
     assert hits[0]["rel_path"] == "公文拟稿专员/2026-11/迎峰度冬通信保障方案.md"
     assert "双路由" in hits[0]["snippet"]
+    sec_id = hits[0]["section_id"]
+    assert sec_id
 
-    bob_search = handle_library_mcp_call(library, audit, "bob", "library_search_chunks", {"query": "双路由"})
+    bob_search = handle_library_mcp_call(library, audit, "bob", "library_hybrid_search", {"query": "双路由"})
     assert json.loads(bob_search["content"][0]["text"])["hits"] == []
 
-    read_by_id = handle_library_mcp_call(library, audit, "alice", "library_read_document", {"doc_id": doc_id})
-    assert read_by_id["isError"] is False
-    assert "尾部结论" in json.loads(read_by_id["content"][0]["text"])["content_markdown"]
+    read_sec = handle_library_mcp_call(library, audit, "alice", "library_read_section", {"doc_id": doc_id, "section_id": sec_id})
+    assert read_sec["isError"] is False
+    assert "尾部结论" in json.loads(read_sec["content"][0]["text"])["section_content"]
 
-    read_by_rel = handle_library_mcp_call(
+    browse_res = handle_library_mcp_call(
         library,
         audit,
         "alice",
-        "library_read_document",
-        {"rel_path": "公文拟稿专员/2026-11/迎峰度冬通信保障方案.md"},
+        "library_browse_index",
+        {"path_prefix": "公文拟稿专员/2026-11"},
     )
-    assert read_by_rel["isError"] is False
-    assert json.loads(read_by_rel["content"][0]["text"])["doc_id"] == doc_id
+    assert browse_res["isError"] is False
+    assert any(d["doc_id"] == doc_id for d in json.loads(browse_res["content"][0]["text"])["documents"])
 
     # bob 或管理员 admin 尝试读取 alice 的 doc_id 必须返回 isError=True
-    assert handle_library_mcp_call(library, audit, "bob", "library_read_document", {"doc_id": doc_id})["isError"] is True
-    assert handle_library_mcp_call(library, audit, "admin", "library_read_document", {"doc_id": doc_id})["isError"] is True
+    assert handle_library_mcp_call(library, audit, "bob", "library_read_section", {"doc_id": doc_id, "section_id": sec_id})["isError"] is True
+    assert handle_library_mcp_call(library, audit, "admin", "library_read_section", {"doc_id": doc_id, "section_id": sec_id})["isError"] is True
 
     # 4. prune_missing=True 自动清退工作空间已删除的旧草稿
     r_prune = client.post(
@@ -713,24 +713,39 @@ def test_main_mcp_jsonrpc_and_ops_model_endpoints(tmp_path, monkeypatch):
         "library_browse_index",
         "library_hybrid_search",
         "library_read_section",
-        "library_search_chunks",
-        "library_read_document",
     }
-    # 已退役的 library_list_templates 必须返回 JSON-RPC -32601
-    old_tpl_r = tc.post(
+    # 已退役的 library_list_templates / library_search_chunks / library_read_document 必须返回 JSON-RPC -32601
+    for retired_name in ("library_list_templates", "library_search_chunks", "library_read_document"):
+        old_tpl_r = tc.post(
+            "/services/platform/mcp",
+            headers=inst_headers,
+            json={"jsonrpc": "2.0", "id": 99, "method": "tools/call", "params": {"name": retired_name, "arguments": {}}},
+        )
+        assert old_tpl_r.json()["error"]["code"] == -32601
+
+    search_mcp_r = tc.post(
         "/services/platform/mcp",
         headers=inst_headers,
-        json={"jsonrpc": "2.0", "id": 99, "method": "tools/call", "params": {"name": "library_list_templates", "arguments": {}}},
+        json={
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "library_hybrid_search", "arguments": {"query": "行文"}},
+        },
     )
-    assert old_tpl_r.json()["error"]["code"] == -32601
+    assert search_mcp_r.status_code == 200, search_mcp_r.text
+    search_res_obj = search_mcp_r.json()["result"]
+    assert search_res_obj["isError"] is False, search_res_obj
+    assert "GB/T 9704" in search_res_obj["content"][0]["text"]
+    first_hit = json.loads(search_res_obj["content"][0]["text"])["hits"][0]
 
     for idx, (tool_name, tool_args, expected_kw) in enumerate(
         [
             ("whoami", {}, "alice"),
-            ("library_search_chunks", {"query": "行文"}, "GB/T 9704"),
-            ("library_read_document", {"rel_path": "公文拟稿专员/公文行文要点.md"}, "公文版式规范"),
+            ("library_browse_index", {"path_prefix": "公文拟稿专员"}, "公文行文要点.md"),
+            ("library_read_section", {"doc_id": first_hit["doc_id"], "section_id": first_hit["section_id"]}, "公文版式规范"),
         ],
-        start=1,
+        start=2,
     ):
         mcp_r = tc.post(
             "/services/platform/mcp",
@@ -932,7 +947,9 @@ def test_plugins_manifest_seed_purge_and_market_index_filtering(tmp_path, monkey
     assert all(s["default_enabled"] is True for s in skills if s["item"] != "skill-dsh-intranet-spec")
     assert len(all_items["skill-excel-processor"]["spec"]["files"]) >= 1
     assert len(all_items["skill-sgcc-word"]["spec"]["files"]) == 11
-    assert {m["item"] for m in mcps} == {"browser", "mcp-pdf", "mcp-fetch"}
+    assert {m["item"] for m in mcps} == {"browser"}
+    assert "mcp-pdf" not in all_items and "mcp-pdf" in retired
+    assert "mcp-fetch" not in all_items and "mcp-fetch" in retired
     assert all(m["default_enabled"] is True for m in mcps)
     assert len(plugins) == len(manifest["plugins"]) == 18
 
@@ -949,7 +966,6 @@ def test_plugins_manifest_seed_purge_and_market_index_filtering(tmp_path, monkey
 
     for must_on, ver in (
         ("@deepseek-ai/dsh-experimental-session-titles-bundle", "0.3.0-rc.4"),
-        ("@deepseek-ai/dsh-experimental-session-search", "0.3.0-rc.4"),
         ("@deepseek-ai/dsh-session-auto-resume", "0.3.0-rc.4"),
         ("dsh-compaction-weave", "0.8.24"),
         ("dsh-univer-office", "0.6.2"),
@@ -965,6 +981,7 @@ def test_plugins_manifest_seed_purge_and_market_index_filtering(tmp_path, monkey
         assert all_items[must_on]["default_enabled"] is True
         assert all_items[must_on]["version"] == ver
     for opt_market, ver in (
+        ("@deepseek-ai/dsh-experimental-session-search", "0.3.0-rc.4"),
         ("@deepseek-ai/dsh-timeline", "0.3.0-rc.4"),
         ("dsh-kill-ai-slop", "0.8.2"),
         ("@jeffreylong/dsh-mindmap", "0.2.1"),

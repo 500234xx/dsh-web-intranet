@@ -2316,8 +2316,45 @@ export async function apply(ctx) {
   }
 
   let browserCatalogEnabled = true
-  const syncBrowserMcp = () => {
-    const wantBrowser = process.env.DSH_GLOBAL_BROWSER_MCP !== '0' && browserCatalogEnabled
+  let activeEquipSessionKey = 'draft'
+  const sessionPresetPlaywright = new Map()
+  const isBrowserArmedForKey = (key) => {
+    const k = String(key || activeEquipSessionKey || 'draft')
+    const eq = sessionEquipment.get(k)
+    if (eq && Array.isArray(eq.mcps) && eq.mcps.includes('browser')) return true
+    if (sessionPresetPlaywright.get(k) === true) return true
+    return false
+  }
+  const hasAnyRunningBrowserTurn = () => {
+    const turnsMap = globalThis[RECENT_TURNS_SYM]
+    if (!(turnsMap instanceof Map)) return false
+    for (const entry of turnsMap.values()) {
+      if (entry && entry.running && isBrowserArmedForKey(entry.sessionId)) return true
+    }
+    return false
+  }
+  const waitForBrowserMcpConnected = async (timeoutMs = 8000) => {
+    if (!ctx.mcpManager || typeof ctx.mcpManager.watch !== 'function') return
+    const ac = new AbortController()
+    const timer = setTimeout(() => ac.abort(), timeoutMs)
+    try {
+      for await (const list of ctx.mcpManager.watch(ac.signal)) {
+        const status = list.find((e) => e && e.name === 'browser')?.status
+        if (status?.state === 'connected' || status?.state === 'failed') return
+      }
+    } catch {
+      // timeout or aborted
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+  const syncBrowserMcp = (forceWant = null) => {
+    const wantBrowser =
+      process.env.DSH_GLOBAL_BROWSER_MCP !== '0' &&
+      browserCatalogEnabled &&
+      (forceWant === true ||
+        (forceWant !== false &&
+          (isBrowserArmedForKey(activeEquipSessionKey) || hasAnyRunningBrowserTurn())))
     if (wantBrowser && !mcpHandles.has('browser')) {
       try {
         const dispose = ctx.mcpManager.register('browser', {
@@ -2325,6 +2362,7 @@ export async function apply(ctx) {
           url: 'http://127.0.0.1:8931/mcp',
         })
         mcpHandles.set('browser', { dispose, sig: 'browser' })
+        return true
       } catch {}
     } else if (!wantBrowser && mcpHandles.has('browser')) {
       const entry = mcpHandles.get('browser')
@@ -2333,6 +2371,7 @@ export async function apply(ctx) {
         entry?.dispose?.()
       } catch {}
     }
+    return false
   }
 
   const hotSyncAll = async () => {
@@ -2825,6 +2864,9 @@ export async function apply(ctx) {
       const st = payload?.status
       if (ag?.id && (st === 'running' || st === 'idle')) {
         recordAgentTurnActivity(String(ag.id), ag, st)
+        if (st === 'idle') {
+          syncBrowserMcp()
+        }
       }
     })
   }
@@ -2848,7 +2890,7 @@ export async function apply(ctx) {
             )
             let eq = sid ? sessionEquipment.get(sid) : null
             if (!eq && sid && !seenAgentSessions.has(sid)) {
-              // 空白新会话首轮发出瞬间：把草稿态（draft）预挂的胶囊迁移至该新建会话并清空草稿态
+              // 空白新会话首轮发出瞬间：把草稿态（draft）预挂的胶囊与专员网页权限迁移至该新建会话并清空草稿态
               const draftEq = sessionEquipment.get('draft')
               if (
                 draftEq &&
@@ -2860,9 +2902,21 @@ export async function apply(ctx) {
                 sessionEquipment.set(sid, draftEq)
                 sessionEquipment.delete('draft')
               }
+              if (sessionPresetPlaywright.has('draft') && !sessionPresetPlaywright.has(sid)) {
+                sessionPresetPlaywright.set(sid, sessionPresetPlaywright.get('draft'))
+                sessionPresetPlaywright.delete('draft')
+              }
+              if (activeEquipSessionKey === 'draft') {
+                activeEquipSessionKey = sid
+              }
             }
             const resolvedTurnRole = resolveAgentFolderName(assemblyCtx?.agent || assemblyCtx)
             if (sid) {
+              const turnBasePresetId = String(resolvedTurnRole?.presetId || '').replace(/--ptc$/, '')
+              const rosterHit = presetManager.getRoster().find((p) => p && p.id === turnBasePresetId)
+              if (rosterHit?.playwright === true && !sessionPresetPlaywright.has(sid)) {
+                sessionPresetPlaywright.set(sid, true)
+              }
               seenAgentSessions.add(sid)
               persistActiveBrowserSession(sid)
               recordAgentTurnActivity(sid, assemblyCtx?.agent || assemblyCtx, 'running')
@@ -2928,7 +2982,7 @@ export async function apply(ctx) {
                     ? `当前个人资料库已有文件概览：${summaryPaths.join('、')}`
                     : '当前个人资料库暂无文件或正待同步'
                   activeLines.push(
-                    `[本轮问答范围：全量个人与共享资料库]：用户已开启全库检索问答（${indexHint}）。请严格遵循「先看地图 → 双路精排 → 按章深读」三步法：先调用 \`mcp__platform__library_browse_index\` 浏览 L0 目录导览与 L1 文档大纲，再调用 \`mcp__platform__library_hybrid_search\` 混合精排召回命中段落，最后对命中的核心章节调用 \`mcp__platform__library_read_section\`（避免整篇倒灌）；亦兼容 \`mcp__platform__library_search_chunks\` / \`library_read_document\`；每项关键结论须标注 \`[出处：《文档标题》（所属路径）· 章节]\`；严禁编造或暴露 \`/home/dsh\` 等底层路径。`,
+                    `[本轮问答范围：全量个人与共享资料库]：用户已开启全库检索问答（${indexHint}）。请严格遵循「先看地图 → 双路精排 → 按章深读」三步法：先调用 \`mcp__platform__library_browse_index\` 浏览 L0 目录导览与 L1 文档大纲，再调用 \`mcp__platform__library_hybrid_search\` 混合精排召回命中段落，最后对命中的核心章节调用 \`mcp__platform__library_read_section\`（避免整篇倒灌）；每项关键结论须标注 \`[出处：《文档标题》（所属路径）· 章节]\`；严禁编造或暴露 \`/home/dsh\` 等底层路径。`,
                   )
                 }
 
@@ -2971,13 +3025,19 @@ export async function apply(ctx) {
                     .join('；')
                   if (refs) {
                     activeLines.push(
-                      `[本轮引用的个人资料库文件]：${refs}。请直接传入上述相对工作空间的完整 file_path 读取（切勿只传裸文件名以免 not found），或调用 platform 工具的 library_read_document 读取正文；生成的新文件请直接保存在 /home/dsh/工作空间/${resolvedTurnRole.folderName}/ 下（严禁创建 YYYY-MM 日期文件夹，临时脚本与中间输出统一写入 /tmp/dsh-scratch/），切勿覆盖 \`资料库引用/\` 下的原件副本，面向用户回复时统一表述为「资料库 → ${resolvedTurnRole.folderName}」，严禁暴露 /home/dsh 等底层容器路径。`,
+                      `[本轮引用的个人资料库文件]：${refs}。请直接传入上述相对工作空间的完整 file_path 读取（切勿只传裸文件名以免 not found），或使用 \`mcp__platform__library_browse_index\` / \`library_read_section\` 按章节精准深读；生成的新文件请直接保存在 /home/dsh/工作空间/${resolvedTurnRole.folderName}/ 下（严禁创建 YYYY-MM 日期文件夹，临时脚本与中间输出统一写入 /tmp/dsh-scratch/），切勿覆盖 \`资料库引用/\` 下的原件副本，面向用户回复时统一表述为「资料库 → ${resolvedTurnRole.folderName}」，严禁暴露 /home/dsh 等底层容器路径。`,
                     )
                   }
                 }
               }
             }
-            if (mcpHandles.has('browser')) {
+            const turnBrowserArmed =
+              Boolean(eq && Array.isArray(eq.mcps) && eq.mcps.includes('browser')) ||
+              Boolean(sessionPresetPlaywright.get(sid || activeEquipSessionKey))
+            if (turnBrowserArmed && !mcpHandles.has('browser')) {
+              syncBrowserMcp(true)
+            }
+            if (turnBrowserArmed && mcpHandles.has('browser')) {
               activeLines.push(
                 '当用户要求打开网页、浏览某网站或用百度等搜索引擎查资料时，请直接调用 mcp__browser__browser_navigate 等网页操作工具执行并汇总页面结果，严禁提及不存在的 web_search 工具；遇到登录页时系统会自动暂停并交由用户在右侧「网页操作」面板中亲手登录，严禁索取密码；若目标网站触发人机验证或连接超时，最多核实 1 次即停止重试并如实说明原因，如需改用其他权威网站获取公开信息，须在回复开头明确提示用户已切换信源并标注实际来源网址。',
               )
@@ -3257,6 +3317,21 @@ export async function apply(ctx) {
       }
       if (typeof pubCfg.fast_mode_ptc_default === 'boolean') {
         diskPatch.fast_mode_ptc_default = pubCfg.fast_mode_ptc_default
+      }
+      if (typeof pubCfg.ptc_timeout_ms === 'number' && Number.isFinite(pubCfg.ptc_timeout_ms)) {
+        diskPatch.ptc_timeout_ms = Math.floor(pubCfg.ptc_timeout_ms)
+      }
+      if (typeof pubCfg.compact_threshold_ratio === 'number' && Number.isFinite(pubCfg.compact_threshold_ratio)) {
+        diskPatch.compact_threshold_ratio = pubCfg.compact_threshold_ratio
+      }
+      if (typeof pubCfg.compact_retain_ratio === 'number' && Number.isFinite(pubCfg.compact_retain_ratio)) {
+        diskPatch.compact_retain_ratio = pubCfg.compact_retain_ratio
+      }
+      if (typeof pubCfg.compact_summary_tier === 'string') {
+        diskPatch.compact_summary_tier = pubCfg.compact_summary_tier.trim()
+      }
+      if (typeof pubCfg.spill_max_inline_tokens === 'number' && Number.isFinite(pubCfg.spill_max_inline_tokens)) {
+        diskPatch.spill_max_inline_tokens = Math.floor(pubCfg.spill_max_inline_tokens)
       }
       if (Array.isArray(pubCfg.chat_model_tiers)) {
         diskPatch.chat_model_tiers = pubCfg.chat_model_tiers
@@ -3636,10 +3711,16 @@ export async function apply(ctx) {
             body = await req.json()
           } catch {}
           const key = String(body.sessionId || 'draft')
+          activeEquipSessionKey = key
+          if (typeof body.presetPlaywright === 'boolean') {
+            sessionPresetPlaywright.set(key, body.presetPlaywright)
+          }
           if (key !== 'draft') {
             persistActiveBrowserSession(key)
           }
           if (body.activeOnly === true) {
+            const justMounted = syncBrowserMcp()
+            if (justMounted || isBrowserArmedForKey(key)) await waitForBrowserMcpConnected()
             return jsonResp({ ok: true })
           }
           const skills = Array.isArray(body.skills) ? body.skills.map(String) : []
@@ -3660,7 +3741,8 @@ export async function apply(ctx) {
           if (equipSeqBySession.get(key) === nextSeq) {
             sessionEquipment.set(key, { skills, mcps, citations: stagedCitations })
           }
-          syncBrowserMcp()
+          const justMounted = syncBrowserMcp()
+          if (justMounted || isBrowserArmedForKey(key)) await waitForBrowserMcpConnected()
           return jsonResp({
             ok: true,
             stagedFiles: stagedCitations

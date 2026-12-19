@@ -805,7 +805,7 @@ node /opt/dsh-web/admin-patch.mjs
 _T_AP_MS="$(_now_ms)"
 
 # 0.4 黄金 Profile 秒级播种与镜像离线插件包指纹对账：
-# 镜像已预烘焙 /opt/dsh-web/golden-profile（含 6 个系统必须件 + 14 款默认开启办公插件）。
+# 镜像已预烘焙 /opt/dsh-web/golden-profile（含 6 个系统必须件 + 13 款默认开启办公插件）。
 # 首启、点击「重置插件运行环境」或镜像离线插件指纹升级时，直接秒级克隆黄金 Profile（< 0.4s，零 pnpm 调用），
 # 保留存量用户额外开启的业务应用/插件声明交由紧随其后的 fulfill-plugins.sh 做极小差量补齐。
 _GOLDEN_DIR="/opt/dsh-web/golden-profile"

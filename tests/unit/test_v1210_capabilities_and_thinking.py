@@ -175,7 +175,7 @@ def test_v1210_unified_mail_plugin_and_27_builtin_catalog():
 
     manifest = json.loads((REPO_ROOT / "deploy/plugins-manifest.json").read_text("utf-8"))
     retired = set(manifest.get("retired_builtin_ids") or [])
-    assert {"sgcc-intranet-mail", "skill-excel-reconcile", "mcp-sqlite"} <= retired
+    assert {"sgcc-intranet-mail", "skill-excel-reconcile", "mcp-sqlite", "mcp-pdf", "mcp-fetch"} <= retired
 
     preset_std = next(x for x in BUILTIN_DIGITAL_EMPLOYEES if x["item"] == "preset-standard")
     assert preset_std["title"] == "办公助手"
@@ -188,12 +188,14 @@ def test_v1210_unified_mail_plugin_and_27_builtin_catalog():
     assert "sgcc-intranet-mail" not in skill_ids
 
     mcp_ids = [x["item"] for x in BUILTIN_GENERAL_MCPS]
-    assert mcp_ids == ["browser", "mcp-pdf", "mcp-fetch"]
+    assert mcp_ids == ["browser"]
     assert "mcp-sqlite" not in mcp_ids
+    assert "mcp-pdf" not in mcp_ids
+    assert "mcp-fetch" not in mcp_ids
 
     plugins = manifest.get("plugins") or []
     assert len(plugins) == 18
-    assert len(BUILTIN_DIGITAL_EMPLOYEES) + len(skill_ids) + len(mcp_ids) + len(plugins) == 30
+    assert len(BUILTIN_DIGITAL_EMPLOYEES) + len(skill_ids) + len(mcp_ids) + len(plugins) == 28
 
     sso_entry = next(p for p in plugins if p["id"] == "dsh-sgcc-sso-auth")
     assert sso_entry["version"] == "2.2.0"

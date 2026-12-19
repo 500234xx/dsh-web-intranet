@@ -80,7 +80,7 @@ def test_plugins_manifest_catalog_and_tarballs_contract():
             assert pkg_meta["name"] == entry["npm_name"]
             assert pkg_meta["version"] == entry["version"]
 
-    assert len(default_on) == 14 and len(default_off) == 4
+    assert len(default_on) == 13 and len(default_off) == 5
     assert len(BUILTIN_WORKBENCH_PLUGINS) == len(plugins)
     catalog_by_id = {p["item"]: p for p in BUILTIN_WORKBENCH_PLUGINS}
     for entry in plugins:

@@ -175,7 +175,7 @@ def test_adaptive_compaction_headroom_and_tier_window_propagation(tmp_path):
     assert c_cfg == {
         "thresholdRatio": 0.82,
         "headroomTokens": 0,
-        "retainRatio": 0.12,
+        "retainRatio": 0.08,
         "maxTokens": 512,
     }
     # Python 与 JS 比例推导公式完全同构（32K→4K、128K→16K、256K→32K）
@@ -204,19 +204,19 @@ assert.equal(deriveModelMaxTokens(262144), 32768);
 assert.deepEqual(resolvePercentageCompactionConfig(), {
   thresholdRatio: 0.82,
   headroomTokens: 0,
-  retainRatio: 0.12,
+  retainRatio: 0.08,
   maxTokens: 8000,
 });
 assert.deepEqual(resolvePercentageCompactionConfig(131072), {
   thresholdRatio: 0.82,
   headroomTokens: 0,
-  retainRatio: 0.12,
+  retainRatio: 0.08,
   maxTokens: 8192,
 });
 assert.deepEqual(resolvePercentageCompactionConfig(32768), {
   thresholdRatio: 0.82,
   headroomTokens: 0,
-  retainRatio: 0.12,
+  retainRatio: 0.08,
   maxTokens: 2048,
 });
 
@@ -226,7 +226,7 @@ const compBasic = compGroup.config.find((r) => r.id === 'compaction-basic');
 assert.deepEqual(compBasic.config, {
   thresholdRatio: 0.82,
   headroomTokens: 0,
-  retainRatio: 0.12,
+  retainRatio: 0.08,
   maxTokens: 8000,
 });
 
@@ -238,7 +238,7 @@ assert.equal(nativeNorm, nativeTree);
 assert.deepEqual(nativeNorm[0].config[0].config, {
   thresholdRatio: 0.82,
   headroomTokens: 0,
-  retainRatio: 0.12,
+  retainRatio: 0.08,
   maxTokens: 8000,
 });
 """

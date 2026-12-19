@@ -187,7 +187,7 @@ def test_community_and_market_bundles_sanitization_and_closure(tmp_path):
     lg_patch_yml = (lg_dir / "cordis.patch.yml").read_text("utf-8")
     assert "languageMode: manual" in lg_patch_yml
     assert "targetLanguage: zh-CN" in lg_patch_yml
-    assert "strength: C" in lg_patch_yml
+    assert "strength: B" in lg_patch_yml
     assert "preserveCodeTerms: true" in lg_patch_yml
     assert "showQuickSwitch: false" in lg_patch_yml
     lg_host_js = (lg_dir / "lib" / "index.js").read_text("utf-8")
@@ -971,13 +971,33 @@ console.log('GENUI_SKILL_THIS_BINDING_OK');
         "};\n",
         encoding="utf-8",
     )
+    (pm_dir / "dist" / "settings.js").write_text(
+        "const ALWAYS_ON = {\n"
+        "    toolRoom: true,\n"
+        "    toolGraph: true,\n"
+        "    toolRuminate: true,\n"
+        "    toolConflict: true,\n"
+        "    toolSkills: true,\n"
+        "};\n"
+        "function resolveSettings(v) {\n"
+        "    return {\n"
+        "        toolRoom: v.toolRoom !== false,\n"
+        "        toolGraph: v.toolGraph !== false,\n"
+        "        toolRuminate: v.toolRuminate !== false,\n"
+        "        toolConflict: v.toolConflict !== false,\n"
+        "        toolSkills: v.toolSkills !== false,\n"
+        "    };\n"
+        "}\n",
+        encoding="utf-8",
+    )
     (pm_dir / "dist" / "index.js").write_text(
         "const deps = {\n"
         "drsc: new DrscClient({\n"
         "            trustedHosts: () => readStartupTrustedHosts(ctx),\n"
         "            origin: () => readWebServerOrigin(ctx),\n"
         "        }),\n"
-        "};\n",
+        "};\n"
+        "registerSlotTools(ctx, config, stores.slots, logger, modes, live, stores.l1);\n",
         encoding="utf-8",
     )
     (pm_dir / "dist" / "tools" / "index.js").write_text(
@@ -997,6 +1017,7 @@ console.log('GENUI_SKILL_THIS_BINDING_OK');
     assert pj_after["components"] == {"host": "dist/index.js"}
     pm_cordis = (pm_dir / "cordis.patch.yml").read_text("utf-8")
     pm_cfg = (pm_dir / "dist" / "config.js").read_text("utf-8")
+    pm_settings = (pm_dir / "dist" / "settings.js").read_text("utf-8")
     pm_idx = (pm_dir / "dist" / "index.js").read_text("utf-8")
     pm_tools = (pm_dir / "dist" / "tools" / "index.js").read_text("utf-8")
     assert "provider: 'intranet'" in pm_cordis and "model: 'dsh-memory'" in pm_cordis and "model: 'dsh-fast'" in pm_cordis
@@ -1004,7 +1025,9 @@ console.log('GENUI_SKILL_THIS_BINDING_OK');
     assert "allowLocalModels: Schema.boolean().default(false)," in pm_cfg
     assert "mirror: Schema.string().default('')," in pm_cfg
     assert "memoryMutate: Schema.boolean().default(true)," in pm_cfg
+    assert "    toolRoom: false," in pm_settings and "toolRoom: v.toolRoom === true," in pm_settings
     assert "drsc: undefined," in pm_idx
+    assert "registerSlotTools(" not in pm_idx
     assert "(false ? ctx.tools.register : () => () => {})(defineTool({\n        name: 'conversation_search'," in pm_tools
 
     for check_js in (
@@ -1018,6 +1041,7 @@ console.log('GENUI_SKILL_THIS_BINDING_OK');
         gen_dir / "lib" / "genui-runtime.js",
         sh_dir / "client.js",
         pm_dir / "dist" / "config.js",
+        pm_dir / "dist" / "settings.js",
         pm_dir / "dist" / "index.js",
         pm_dir / "dist" / "tools" / "index.js",
     ):
@@ -1153,7 +1177,7 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
         assert ret_p in RETIRED_BUILTIN_IDS
         assert all(b["item"] != ret_p for b in BUILTIN_DIGITAL_EMPLOYEES)
     assert all(b["item"] not in ("preset-platform-guide", "preset-office-ops") for b in BUILTIN_DIGITAL_EMPLOYEES)
-    assert [m["item"] for m in BUILTIN_GENERAL_MCPS] == ["browser", "mcp-pdf", "mcp-fetch"]
+    assert [m["item"] for m in BUILTIN_GENERAL_MCPS] == ["browser"]
     assert [s["item"] for s in BUILTIN_GENERAL_SKILLS] == [
         "skill-platform-help",
         "skill-excel-processor",
@@ -1163,7 +1187,7 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
         "skill-multimodal-studio",
         "skill-dsh-intranet-spec",
     ]
-    for ret_sk in ("skill-sgcc-pptx", "skill-audio-minutes", "skill-sgcc-isc-jump", "skill-sgcc-writing", "skill-excel-reconcile", "sgcc-intranet-mail", "mcp-sqlite", "mcp-time"):
+    for ret_sk in ("skill-sgcc-pptx", "skill-audio-minutes", "skill-sgcc-isc-jump", "skill-sgcc-writing", "skill-excel-reconcile", "sgcc-intranet-mail", "mcp-sqlite", "mcp-time", "mcp-pdf", "mcp-fetch"):
         assert ret_sk in RETIRED_BUILTIN_IDS
     assert all(s["default_enabled"] is True for s in BUILTIN_GENERAL_SKILLS if s["item"] != "skill-dsh-intranet-spec")
     assert all(m["default_enabled"] is True for m in BUILTIN_GENERAL_MCPS)
@@ -1224,7 +1248,6 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
     optional_off = {r["item"] for r in plugin_rows if not r["default_enabled"]}
     assert default_on == {
         "@deepseek-ai/dsh-experimental-session-titles-bundle",
-        "@deepseek-ai/dsh-experimental-session-search",
         "@deepseek-ai/dsh-session-auto-resume",
         "dsh-compaction-weave",
         "dsh-prime-memory",
@@ -1239,6 +1262,7 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
         "dsh-language-guard",
     }
     assert optional_off == {
+        "@deepseek-ai/dsh-experimental-session-search",
         "@deepseek-ai/dsh-timeline",
         "dsh-kill-ai-slop",
         "@jeffreylong/dsh-mindmap",
@@ -2156,22 +2180,38 @@ def test_dual_axis_plugin_governance_and_builtin_skill_scripts(plugins_loop_env,
     assert r_vis_mcp_2.status_code == 200
     assert catalog.get_item(mcp_id)["spec"]["mcp"]["headers"]["Authorization"] == "Bearer top-secret-token-888"
 
-    # 在线编辑内置 stdio MCP 的说明与默认开启状态，保留底层 stdio command 不变
-    orig_pdf_cmd = catalog.get_item("mcp-pdf")["spec"]["mcp"]["command"]
+    # 在线创建并编辑 stdio MCP 的说明与默认开启状态，保留底层 stdio command 不变
+    r_vis_stdio_create = client.post(
+        "/api/admin/catalog/visual",
+        headers=adm_brw,
+        json={
+            "category": "mcp",
+            "item": "mcp-custom-stdio-test",
+            "title": "本地脚本连接器",
+            "description": "测试本地 stdio MCP",
+            "transport": "stdio",
+            "command": "python3",
+            "args": ["-m", "http.server"],
+            "default_enabled": False,
+        },
+    )
+    assert r_vis_stdio_create.status_code == 200, r_vis_stdio_create.text
+    orig_stdio_cmd = catalog.get_item("mcp-custom-stdio-test")["spec"]["mcp"]["command"]
+    assert orig_stdio_cmd == "python3"
     r_vis_stdio = client.post(
         "/api/admin/catalog/visual",
         headers=adm_brw,
         json={
             "category": "mcp",
-            "item": "mcp-pdf",
-            "title": "PDF 长文档分页精读",
-            "description": "面向百页 PDF 文档按页精准读取原文与目录结构",
+            "item": "mcp-custom-stdio-test",
+            "title": "本地脚本连接器（更新）",
+            "description": "保留原 command",
             "transport": "stdio",
             "default_enabled": True,
         },
     )
     assert r_vis_stdio.status_code == 200
-    assert catalog.get_item("mcp-pdf")["spec"]["mcp"]["command"] == orig_pdf_cmd
+    assert catalog.get_item("mcp-custom-stdio-test")["spec"]["mcp"]["command"] == orig_stdio_cmd
 
     # 4. POST /api/admin/catalog/test-mcp 在线探测远程 MCP 握手与工具列表（自动复用已存密文请求头）
     seen_probe_auth: list[str] = []
@@ -2377,11 +2417,31 @@ def test_prime_memory_idempotent_patch_and_legacy_turn_speaker_suppression(tmp_p
         "toolSkills: Schema.boolean().default(true),\n",
         encoding="utf-8",
     )
+    (pkg_dir / "dist" / "settings.js").write_text(
+        "const ALWAYS_ON = {\n"
+        "    toolRoom: true,\n"
+        "    toolGraph: true,\n"
+        "    toolRuminate: true,\n"
+        "    toolConflict: true,\n"
+        "    toolSkills: true,\n"
+        "};\n"
+        "function resolveSettings(v) {\n"
+        "    return {\n"
+        "        toolRoom: v.toolRoom !== false,\n"
+        "        toolGraph: v.toolGraph !== false,\n"
+        "        toolRuminate: v.toolRuminate !== false,\n"
+        "        toolConflict: v.toolConflict !== false,\n"
+        "        toolSkills: v.toolSkills !== false,\n"
+        "    };\n"
+        "}\n",
+        encoding="utf-8",
+    )
     (pkg_dir / "dist" / "index.js").write_text(
         "const x = { drsc: new DrscClient({\n"
         "            trustedHosts: () => readStartupTrustedHosts(ctx),\n"
         "            origin: () => readWebServerOrigin(ctx),\n"
-        "        }), };\n",
+        "        }), };\n"
+        "registerSlotTools(ctx, config, stores.slots, logger, modes, live, stores.l1);\n",
         encoding="utf-8",
     )
     (pkg_dir / "dist" / "tools" / "index.js").write_text(
@@ -4180,12 +4240,12 @@ console.log(JSON.stringify({{
         "skill-platform-help",
         "skill-sgcc-word",
         "skill-excel-processor",
+        "skill-pdf-toolkit",
         "dsh-sgcc-sso-auth",
         "browser",
-        "mcp-pdf",
-        "mcp-fetch",
     ):
         assert builtin_slug in cat_drawer
+    assert "mcp-pdf" not in cat_drawer and "mcp-fetch" not in cat_drawer
 
     ws_editor = (
         REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/workshop/WorkshopEditorPage.jsx"

@@ -45,7 +45,7 @@ The `工具箱` page SHALL fold platform-default foundation skills and workbench
 - **THEN** the bottom `平台默认基础组件` fold auto-expands to reveal the matching card while keeping core-protected switches locked ON
 
 ### Requirement: Eighteen Orthogonal Offline Plugins, Unified Official-Doc Engine, and Six-Dimension Collision Gate
-The platform SHALL manage 18 pure-offline plugins on Node 24 + `@deepseek-ai/dsh@0.3.0-rc.4` (14 default-enabled including `dsh-compaction-weave@0.8.24`, `@deepseek-ai/dsh-session-auto-resume`, `dsh-prime-memory@0.36.0`, on-demand-skill `dsh-genui@0.3.6`, `dsh-ppt@1.3.2`, `dsh-message-rewind@1.7.8`, and `dsh-language-guard`, plus 4 on-demand including `dsh-kill-ai-slop` and `@deepseek-ai/dsh-timeline`) via `deploy/plugins-manifest.json`, blocking duplicate office engines.
+The platform SHALL manage 18 pure-offline plugins on Node 24 + `@deepseek-ai/dsh@0.3.0-rc.4` (13 default-enabled including `dsh-compaction-weave`, `dsh-prime-memory`, `dsh-genui`, `dsh-ppt`, `dsh-univer-office`, and `dsh-language-guard`, plus 5 on-demand including `dsh-experimental-session-search`, `dsh-kill-ai-slop`, and `dsh-timeline`) via `deploy/plugins-manifest.json`, blocking duplicate office engines.
 
 #### Scenario: Extension bundle contains a conflicting spreadsheet engine or overlapping route
 - **WHEN** an administrator runs offline preflight on a `.tgz` package bundling `@fortune-sheet/*` or claiming an occupied plugin HTTP prefix
@@ -53,7 +53,7 @@ The platform SHALL manage 18 pure-offline plugins on Node 24 + `@deepseek-ai/dsh
 
 #### Scenario: New user launches a fresh workspace from Golden Profile
 - **WHEN** an authorized user boots their isolated instance for the first time
-- **THEN** all 14 default-enabled orthogonal general and workbench-foundation plugins (including `dsh-univer-office`, `dsh-compaction-weave`, `@deepseek-ai/dsh-session-auto-resume`, `dsh-ppt`, `dsh-sgcc-sso-auth`, `dsh-prime-memory`, `dsh-genui`, `dsh-message-rewind`, and `dsh-language-guard`) are active immediately offline while the 4 on-demand plugins (`@deepseek-ai/dsh-timeline`, `dsh-kill-ai-slop`, `@jeffreylong/dsh-mindmap`, `dsh-xmind-excel`) remain opt-in and retired items (`dsh-web-microcompact`, `meow-memory`, `gongwen-skill`) are pruned automatically
+- **THEN** all 13 default-enabled orthogonal general and workbench-foundation plugins (including `dsh-univer-office`, `dsh-compaction-weave`, `@deepseek-ai/dsh-session-auto-resume`, `dsh-ppt`, `dsh-sgcc-sso-auth`, `dsh-prime-memory`, `dsh-genui`, `dsh-message-rewind`, and `dsh-language-guard`) are active immediately offline while the 5 on-demand plugins (`@deepseek-ai/dsh-experimental-session-search`, `@deepseek-ai/dsh-timeline`, `dsh-kill-ai-slop`, `@jeffreylong/dsh-mindmap`, `dsh-xmind-excel`) remain opt-in and retired items (`dsh-web-microcompact`, `meow-memory`, `gongwen-skill`, `mcp-pdf`, `mcp-fetch`) are pruned automatically
 
 ### Requirement: Mode A Managed App Online Config and Hot Rebuild
 The platform SHALL allow administrators to edit default logical model tier, container resource quotas, and masked environment variables for Mode A managed `.tgz` apps (`dsh-app-*`) in `/ops → 能力目录`, applying changes via `guardian` `< 1s` hot container rebuild without repackaging or losing app databases and persistent volumes.
@@ -77,7 +77,7 @@ All `/ops` and studio UI forms SHALL use structured editable tables for lists an
 - **THEN** the input retains DOM focus and completes IME composition cleanly while filtering the detached result container
 
 ### Requirement: Audit Logging and Server-Enforced Read-Only Trajectory Inspection
-The platform SHALL preserve audit event filtering, multi-term search, red-box keyframe playback, and CSV export, and SHALL let `platform-admin` open another user's native DSH trajectory without redundant OAuth prompts while `front-proxy.cjs` enforces server-side `403` blocks on all write/delete, terminal, managed browser, and SSO endpoints and records `admin_inspect_instance` audit logs.
+The platform SHALL preserve audit filtering, search, red-box keyframe playback, and CSV export, SHALL replace legacy `摘要` on `/ops → 操作审计` session rows with direct `导出轨迹` (`.md`/`.json` across running, paused, and stopped-with-confirm-start containers), and SHALL let `platform-admin` inspect native trajectories under server-enforced `front-proxy.cjs` `403` read-only guardrails recording `admin_inspect_instance`.
 
 #### Scenario: Administrator inspects a user's trajectory and attempts a mutating action
 - **WHEN** a `platform-admin` opens a user's workspace from `/ops → 操作审计` or `问题反馈` and a request targets a write, terminal, or controlled browser endpoint

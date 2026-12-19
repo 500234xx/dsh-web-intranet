@@ -360,12 +360,12 @@ console.log('HOST_PERF_SUMMARY_OK');
     assert p2.returncode == 0, p2.stderr + p2.stdout
     assert "HOST_PERF_SUMMARY_OK" in p2.stdout
 
-    # 3. 前端 TraceExportAction.jsx 仅管理员可见，且 admin-patch.mjs 禁用上游未脱敏 session-log-download
+    # 3. 前端 TraceExportAction.jsx 仅管理员处于只读轨迹巡检态可见，日常对话顶栏不展示；admin-patch.mjs 禁用上游未脱敏 session-log-download
     trace_jsx = (REPO_ROOT / "deploy/instance/plugins/dsh-web-nav/src/TraceExportAction.jsx").read_text("utf-8")
     admin_patch = (REPO_ROOT / "deploy/instance/admin-patch.mjs").read_text("utf-8")
     cb_py = (REPO_ROOT / "deploy/instance/community-bundles.py").read_text("utf-8")
     assert "useIdentity" in trace_jsx
-    assert "if (!isAdmin || !sid) return null;" in trace_jsx
+    assert "if (!isAdmin || !isInspectSession || !sid) return null;" in trace_jsx
     assert '"session-log-download"' in admin_patch
     assert '"dsh.internal"' in cb_py
 

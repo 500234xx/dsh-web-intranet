@@ -1,0 +1,4 @@
+{
+  "name": "aoci",
+  "description": "Repository-scoped AOCI cognition MCP server (auto-resolves repository root via PLUGIN_ROOT, zero hardcoded machine paths)."
+}

@@ -169,9 +169,8 @@ def test_skill_platform_help_seeded_default_enabled_and_guide_preset_retired(hel
         "skill-chart-report",
     ):
         assert req_sk in std_emp["spec"]["skills"]
-    for req_mcp in ("platform", "mcp-pdf", "mcp-fetch"):
-        assert req_mcp in std_emp["spec"]["mcps"]
-    assert [m["item"] for m in BUILTIN_GENERAL_MCPS] == ["browser", "mcp-pdf", "mcp-fetch"]
+    assert std_emp["spec"]["mcps"] == ["platform"]
+    assert [m["item"] for m in BUILTIN_GENERAL_MCPS] == ["browser"]
     assert [s["item"] for s in BUILTIN_GENERAL_SKILLS] == [
         HELP_SKILL_ID,
         "skill-excel-processor",

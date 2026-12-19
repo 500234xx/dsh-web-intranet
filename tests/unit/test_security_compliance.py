@@ -389,7 +389,7 @@ def test_3_cross_org_isolation_4_header_spoofing_5_instance_write_block(sec_plat
     assert tc.get("/services/platform/api/library/personal/search?q=WANGRUI_PRIVATE_DOC_889", headers=cx_h).json()["items"] == []
     assert tc.get("/services/platform/api/library/personal/search?q=WANGRUI_PRIVATE_DOC_889", headers=adm_h).json()["items"] == []
 
-    # MCP 读取同样严格按本人隔离，chengxiao 或管理员 dengjunlin 均不可跨人读取 wangrui 的 doc_id 或 rel_path
+    # MCP 读取同样严格按本人隔离，chengxiao 或管理员 dengjunlin 均不可跨人读取 wangrui 的 doc_id 章节
     for other_inst_h in (cx_inst_h, adm_inst_h):
         mcp_read = tc.post(
             "/services/platform/mcp",
@@ -398,7 +398,7 @@ def test_3_cross_org_isolation_4_header_spoofing_5_instance_write_block(sec_plat
                 "jsonrpc": "2.0",
                 "id": 91,
                 "method": "tools/call",
-                "params": {"name": "library_read_document", "arguments": {"doc_id": wr_doc_id}},
+                "params": {"name": "library_read_section", "arguments": {"doc_id": wr_doc_id, "section_id": "sec_1"}},
             },
         )
         assert mcp_read.status_code == 200

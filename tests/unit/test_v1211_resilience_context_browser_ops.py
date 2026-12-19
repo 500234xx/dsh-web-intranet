@@ -44,7 +44,8 @@ def test_v1211_thinking_exhausted_empty_response_detection_and_recovery_retry():
     assert DEFAULT_GATEWAY_RESILIENCE["timeout_sec"] == 180
     assert DEFAULT_GATEWAY_RESILIENCE["ptc_timeout_sec"] == 300
     assert DEFAULT_GATEWAY_RESILIENCE["compact_threshold_pct"] == 82
-    assert DEFAULT_GATEWAY_RESILIENCE["compact_retain_pct"] == 12
+    assert DEFAULT_GATEWAY_RESILIENCE["compact_retain_pct"] == 8
+    assert DEFAULT_GATEWAY_RESILIENCE["compact_summary_tier"] == ""
 
     # 1. 典型生产报错：非流式 HTTP 200 但思考耗尽 max_tokens 导致 content=null 且 finish_reason="length"
     exhausted = {

@@ -1848,7 +1848,7 @@ class LibraryStore:
         }
 
 
-# ---- 平台 MCP 资料库工具集定义（先看地图 → 双路精排 → 按章深读 + 兼容旧工具） ----
+# ---- 平台 MCP 资料库工具集定义（先看地图 → 双路精排 → 按章深读，正交三件套） ----
 
 LIBRARY_MCP_TOOLS = [
     {
@@ -1902,33 +1902,6 @@ LIBRARY_MCP_TOOLS = [
                 "section_id": {"type": "string", "description": "章节 ID（如 sec_2，来自 browse_index 或 hybrid_search）"},
             },
             "required": ["doc_id", "section_id"],
-        },
-    },
-    {
-        "name": "library_search_chunks",
-        "description": "在本人个人资料库及已授权「与我共享」资料中按关键词执行分块全文检索，返回包含 rel_path、title、section_path 与原文 snippet 的命中段落（向后兼容）。",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "query": {"type": "string", "description": "检索关键词或问题短语"},
-                "path_prefix": {
-                    "type": "string",
-                    "description": "可选限定检索的文件夹相对路径前缀（如 办公助手 或 2026电网迎峰度冬）",
-                },
-                "limit": {"type": "integer", "description": "返回最大分块条数（默认 8）"},
-            },
-            "required": ["query"],
-        },
-    },
-    {
-        "name": "library_read_document",
-        "description": "按 doc_id 或 rel_path 读取本人个人资料库或已授权共享文档的完整正文内容与元信息（向后兼容）。",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "doc_id": {"type": "string", "description": "检索结果返回的文档 ID（与 rel_path 二选一即可）"},
-                "rel_path": {"type": "string", "description": "个人资料库内的相对路径（如 办公助手/通知.docx）"},
-            },
         },
     },
 ]
@@ -2004,63 +1977,6 @@ def handle_library_mcp_call(
             audit.record(username, "library_read", f"{sec['rel_path']}#{section_id}", {"doc_id": doc_id})
             return {
                 "content": [{"type": "text", "text": json.dumps(sec, ensure_ascii=False, indent=2)}],
-                "isError": False,
-            }
-
-        if tool_name == "library_search_chunks":
-            q = str(args.get("query") or "").strip()
-            if not q:
-                return {"content": [{"type": "text", "text": "错误：query 检索词不能为空"}], "isError": True}
-            prefix = str(args.get("path_prefix") or "").strip()
-            hits = library.search_chunks(
-                username,
-                q,
-                limit=int(args.get("limit") or 8),
-                path_prefix=prefix,
-            )
-            audit.record(username, "library_search", q[:200], {"hits": len(hits), "path_prefix": prefix})
-            return {
-                "content": [
-                    {
-                        "type": "text",
-                        "text": json.dumps({"query": q, "hits": hits}, ensure_ascii=False, indent=2),
-                    }
-                ],
-                "isError": False,
-            }
-
-        if tool_name == "library_read_document":
-            doc_id = str(args.get("doc_id") or "").strip()
-            rel_path = str(args.get("rel_path") or "").strip()
-            if not doc_id and not rel_path:
-                return {
-                    "content": [{"type": "text", "text": "错误：请提供 doc_id 或 rel_path"}],
-                    "isError": True,
-                }
-            doc = library.read_personal_doc(username, doc_id=doc_id, rel_path=rel_path)
-            if not doc:
-                target_label = rel_path or doc_id
-                return {
-                    "content": [{"type": "text", "text": f"未在本人个人资料库中找到文档: {target_label}"}],
-                    "isError": True,
-                }
-            audit.record(
-                username,
-                "library_read",
-                doc["rel_path"],
-                {"doc_id": doc["doc_id"], "size_bytes": doc["size_bytes"]},
-            )
-            payload = {
-                "doc_id": doc["doc_id"],
-                "rel_path": doc["rel_path"],
-                "title": doc["title"],
-                "ext": doc["ext"],
-                "size_bytes": doc["size_bytes"],
-                "updated_at": doc["updated_at"],
-                "content_markdown": doc["content_text"],
-            }
-            return {
-                "content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False, indent=2)}],
                 "isError": False,
             }
     except ValueError as exc:

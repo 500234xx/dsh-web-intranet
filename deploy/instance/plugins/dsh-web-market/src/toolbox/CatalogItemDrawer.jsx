@@ -64,7 +64,7 @@ const BUILTIN_CAPABILITY_TITLES = Object.freeze({
   'skill-platform-help': '平台使用帮助与常见问答',
   'skill-sgcc-word': '国网公文写作与排版合稿',
   'skill-excel-processor': 'Excel 表格批处理与数据分析',
-  'skill-pdf-toolkit': 'PDF 表格提取与拆并',
+  'skill-pdf-toolkit': 'PDF 精读、表格提取与拆并',
   'skill-chart-report': 'Word/PPT 高清中文配图生成',
   'skill-multimodal-studio': '识图 OCR、语音转写与图像生成',
   'dsh-sgcc-sso-auth': '国网内网邮箱（含安全登录）',
@@ -74,8 +74,6 @@ const BUILTIN_CAPABILITY_TITLES = Object.freeze({
   univer: 'Office 文档在线直编与预览',
   platform: '个人资料库检索',
   browser: '网页操作（受控浏览器）',
-  'mcp-pdf': 'PDF 长文档分页精读',
-  'mcp-fetch': '受控网页正文速抓',
 });
 
 function resolveCapabilityDisplayTitle(rawId, catalogTitleMap, productName) {

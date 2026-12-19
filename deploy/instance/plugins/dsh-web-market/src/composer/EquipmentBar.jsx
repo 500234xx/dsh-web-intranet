@@ -445,30 +445,40 @@ function EquipmentBarInner({
 
   useEffect(() => {
     setActiveEquipmentSession(sessionKey);
-    const migrated = migrateDraftEquipmentIfNeeded(prevKeyRef.current, sessionKey);
+    const migrated = migrateDraftEquipmentIfNeeded(prevKeyRef.current, sessionKey, {
+      presetPlaywright: presetHasBrowser,
+    });
     prevKeyRef.current = sessionKey;
     const nextEquip = migrated || getSessionEquipment(sessionKey);
     setEquip(nextEquip);
 
-    if (sessionId && !globalThis.__dshInspectContext?.active) {
-      fetch(instanceApiUrl('api/dsh-web-market/session-equip'), {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ sessionId, activeOnly: true }),
-      }).catch(() => {});
-      fetch(instanceApiUrl('api/dsh-web-browser/active-session'), {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ sessionId }),
-      }).catch(() => {});
+    if (!globalThis.__dshInspectContext?.active) {
+      if (!migrated) {
+        fetch(instanceApiUrl('api/dsh-web-market/session-equip'), {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            sessionId: sessionKey,
+            activeOnly: true,
+            presetPlaywright: presetHasBrowser,
+          }),
+        }).catch(() => {});
+      }
+      if (sessionId) {
+        fetch(instanceApiUrl('api/dsh-web-browser/active-session'), {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ sessionId }),
+        }).catch(() => {});
+      }
     }
 
     return subscribeSessionEquipment(sessionKey, (next) => {
       setEquip(next);
     });
-  }, [sessionKey, sessionId]);
+  }, [sessionKey, sessionId, presetHasBrowser]);
 
   const mailPluginEnabled = useMemo(
     () =>

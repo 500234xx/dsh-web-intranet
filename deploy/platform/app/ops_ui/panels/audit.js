@@ -139,32 +139,234 @@ function openFrameZoomModal(frames, startIdx) {
   renderIdx();
 }
 
-async function openBrowserFramesViewer(sid, actorUsername, actorLabel, presetLabel, isRunning, catalogTitleMap) {
+const TRACE_EXPORT_POLL_INTERVAL_MS = 1200;
+const TRACE_EXPORT_WAKE_TIMEOUT_MS = 45000;
+
+async function fetchInstanceState(username) {
+  const uname = String(username || '').trim();
+  if (!uname) return 'stopped';
+  const r = await api('/admin/instances', { noCache: true });
+  if (!r.ok) return null;
+  const list = (r.data && r.data.instances) || [];
+  const hit = list.find((it) => it && it.username === uname);
+  if (!hit) return 'stopped';
+  if (hit.paused) return 'paused';
+  return hit.running ? 'running' : 'stopped';
+}
+
+async function waitForInstanceReady(username, onProgress, isCancelled = null) {
+  const deadline = Date.now() + TRACE_EXPORT_WAKE_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    if (typeof isCancelled === 'function' && isCancelled()) return false;
+    const st = await fetchInstanceState(username);
+    if (typeof isCancelled === 'function' && isCancelled()) return false;
+    if (st === 'running') return true;
+    if (typeof onProgress === 'function') {
+      const remain = Math.max(1, Math.ceil((deadline - Date.now()) / 1000));
+      onProgress(st === 'paused' ? `正在解冻工作台实例…（剩余约 ${remain}s）` : `正在等待工作台实例就绪…（剩余约 ${remain}s）`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, TRACE_EXPORT_POLL_INTERVAL_MS));
+  }
+  return false;
+}
+
+export function openTraceExportModal(actorUsername, sessionId, opts = {}) {
+  const uname = String(actorUsername || '').trim();
+  const sid = String(sessionId || '').trim();
+  if (!uname || !sid) {
+    toast('该记录缺少关联成员账号或原生会话标识', 'warn');
+    return;
+  }
+  const actorLabel = String(opts.actorLabel || uname);
+  const title = String(opts.title || '日常对话会话');
+  const initialState = String(opts.state || 'stopped');
+  let busy = false;
+  let cancelled = false;
+  let fetchAc = null;
+
+  const stateHint =
+    initialState === 'running'
+      ? '成员工作台在线，点击后将直接拉取脱敏诊断轨迹。'
+      : initialState === 'paused'
+        ? '成员工作台当前处于弹性冻结状态，点击导出将自动瞬时解冻并下载脱敏轨迹。'
+        : '成员工作台当前已休眠，点击导出将先唤醒其实例（约 5–20 秒）并自动下载脱敏轨迹。';
+
+  const mdLabel = initialState === 'stopped' ? '唤醒并导出诊断报告 (.md)' : '导出诊断报告 (.md)';
+  const jsonLabel = initialState === 'stopped' ? '唤醒并导出原始事件 (.json)' : '导出原始事件 (.json)';
+
+  openModal({
+    title: '导出会话诊断轨迹',
+    size: 'm',
+    dismissible: true,
+    html: `
+      <div style="display:flex;flex-direction:column;gap:14px;">
+        <div class="ops-card ops-card--subtle" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <span style="font-weight:600;color:var(--q-text-1);">${esc(actorLabel)}</span>
+            <span class="q-tag">${initialState === 'running' ? '工作台在线' : initialState === 'paused' ? '已冻结（自动解冻）' : '已休眠（需唤醒）'}</span>
+          </div>
+          <div class="q-subtle" style="word-break:break-all;">会话：${esc(title)}（<code>${esc(sid)}</code>）</div>
+          <div class="q-subtle">${esc(stateHint)}</div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <button type="button" class="q-btn q-btn--primary q-btn--md" id="aud-trace-export-md" data-testid="ops-trace-export-md" style="height:auto;padding:10px 12px;display:flex;flex-direction:column;align-items:flex-start;gap:3px;text-align:left;">
+            <span style="font-weight:600;">${esc(mdLabel)}</span>
+            <span style="font-size:12px;opacity:0.86;font-weight:400;">含性能体检、压缩记录、报错速览与时间线（推荐）</span>
+          </button>
+          <button type="button" class="q-btn q-btn--secondary q-btn--md" id="aud-trace-export-json" data-testid="ops-trace-export-json" style="height:auto;padding:10px 12px;display:flex;flex-direction:column;align-items:flex-start;gap:3px;text-align:left;">
+            <span style="font-weight:600;">${esc(jsonLabel)}</span>
+            <span style="font-size:12px;color:var(--q-text-3);font-weight:400;">完整脱敏结构化事件流，便于深度回放排障</span>
+          </button>
+        </div>
+        <div id="aud-trace-export-status" class="q-subtle" style="min-height:18px;"></div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;border-top:1px solid var(--q-line);padding-top:10px;">
+          <span class="q-subtle" style="font-size:12px;">导出时自动抹除密码、Cookie、TGC、API 密钥与大体积图片载荷；跨成员巡检导出同步写入管理员审计日志。</span>
+          <button type="button" class="q-btn q-btn--ghost q-btn--sm" id="aud-trace-export-close">取消</button>
+        </div>
+      </div>
+    `,
+    onClose: () => {
+      cancelled = true;
+      if (fetchAc) {
+        try {
+          fetchAc.abort();
+        } catch {}
+        fetchAc = null;
+      }
+    },
+    onMount: (el) => {
+      const btnMd = el.querySelector('#aud-trace-export-md');
+      const btnJson = el.querySelector('#aud-trace-export-json');
+      const btnClose = el.querySelector('#aud-trace-export-close');
+      const statusEl = el.querySelector('#aud-trace-export-status');
+
+      const setStatus = (msg, tone = 'muted') => {
+        if (cancelled || !statusEl || !statusEl.isConnected) return;
+        statusEl.textContent = msg;
+        statusEl.style.color =
+          tone === 'danger'
+            ? 'var(--q-danger)'
+            : tone === 'ok'
+              ? 'var(--q-brand-text)'
+              : 'var(--q-text-3)';
+      };
+
+      const setBusy = (nextBusy) => {
+        busy = nextBusy;
+        if (btnMd) btnMd.disabled = nextBusy;
+        if (btnJson) btnJson.disabled = nextBusy;
+      };
+
+      const doExport = async (fmt) => {
+        if (busy || cancelled) return;
+        setBusy(true);
+        fetchAc = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        try {
+          const liveState = (await fetchInstanceState(uname)) || initialState;
+          if (cancelled) return;
+          if (liveState !== 'running') {
+            setStatus(liveState === 'paused' ? '正在解冻成员工作台实例…' : '正在唤醒成员工作台实例，请稍候…');
+            const startRes = await api(`/admin/instances/${encodeURIComponent(uname)}/start`, {
+              method: 'POST',
+              body: {},
+            });
+            if (cancelled) return;
+            if (!startRes.ok) {
+              setStatus(startRes.error || `唤醒 ${uname} 工作台实例失败`, 'danger');
+              return;
+            }
+            const ready = await waitForInstanceReady(uname, (msg) => setStatus(msg), () => cancelled);
+            if (cancelled) return;
+            if (!ready) {
+              setStatus('唤醒工作台超时，请稍后刷新重试', 'danger');
+              return;
+            }
+          }
+
+          setStatus(fmt === 'json' ? '正在打包脱敏事件数据 (.json)…' : '正在生成脱敏诊断报告 (.md)…');
+          const url = `/user/${encodeURIComponent(uname)}/api/dsh-web-nav/session-trace/export?session_id=${encodeURIComponent(sid)}&format=${encodeURIComponent(fmt)}`;
+          const resp = await fetch(url, {
+            credentials: 'same-origin',
+            cache: 'no-store',
+            ...(fetchAc ? { signal: fetchAc.signal } : {}),
+          });
+          if (cancelled) return;
+          const ctype = String(resp.headers.get('content-type') || '').toLowerCase();
+          if (!resp.ok) {
+            let errText = `导出失败（HTTP ${resp.status}）`;
+            if (ctype.includes('application/json')) {
+              const d = await resp.json().catch(() => null);
+              if (d && d.error) errText = d.error;
+            }
+            setStatus(errText, 'danger');
+            return;
+          }
+          if (ctype.includes('text/html')) {
+            setStatus('导出接口返回异常页面（可能未完成身份认证或实例尚未就绪），请重试', 'danger');
+            return;
+          }
+          const blob = await resp.blob();
+          if (cancelled) return;
+          const disp = resp.headers.get('content-disposition') || '';
+          const fnMatch = disp.match(/filename\*?=(?:UTF-8''|")?([^";\r\n"]+)/i);
+          const filename =
+            fnMatch && fnMatch[1]
+              ? decodeURIComponent(fnMatch[1].replace(/"/g, ''))
+              : `trace-${uname}-${sid.slice(0, 8)}.${fmt === 'json' ? 'json' : 'md'}`;
+          const objUrl = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = objUrl;
+          a.download = filename;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(objUrl), 5000);
+          toast(`已导出 ${filename}`);
+          closeModal();
+        } catch (err) {
+          if (cancelled || (err && err.name === 'AbortError')) return;
+          setStatus(`导出失败：${err && err.message ? err.message : String(err)}`, 'danger');
+        } finally {
+          fetchAc = null;
+          setBusy(false);
+        }
+      };
+
+      if (btnMd) btnMd.onclick = () => void doExport('md');
+      if (btnJson) btnJson.onclick = () => void doExport('json');
+      if (btnClose) btnClose.onclick = () => closeModal();
+    },
+  });
+}
+
+async function openBrowserFramesViewer(sid, actorUsername, actorLabel, presetLabel, instState, catalogTitleMap, sessionTitle = '') {
   const replayRoot = document.getElementById('ops-replay-root');
   if (!replayRoot) return;
+  const isRunning = instState === 'running';
 
   const [evRes, frRes] = await Promise.all([
     api(`/admin/audit?session_id=${encodeURIComponent(sid)}&order=asc&limit=200`),
     api(`/admin/audit/sessions/${encodeURIComponent(sid)}/frames?include_image=0`),
   ]);
   if (!evRes.ok) {
-    toast(evRes.error || '加载会话审计摘要失败', 'danger');
+    toast(evRes.error || '加载会话关键帧记录失败', 'danger');
     return;
   }
   const events = (evRes.data && evRes.data.events) || [];
   const frames = (frRes.data && frRes.data.frames) || [];
 
   replayRoot.innerHTML = `
-    <section class="ops-replay-screen" role="dialog" aria-modal="true" aria-label="受控网页关键帧与审计摘要" data-testid="ops-session-replay">
+    <section class="ops-replay-screen" role="dialog" aria-modal="true" aria-label="受控网页红框关键帧回放" data-testid="ops-session-replay">
       <header class="ops-replay-head">
         <div style="display:flex;align-items:center;gap:10px;min-width:0;flex-wrap:wrap;">
           <button type="button" class="q-btn q-btn--ghost q-btn--sm" id="ops-replay-back">‹ 返回审计列表</button>
           <span class="q-sep">·</span>
-          <span style="font-weight:600;" class="q-nowrap">会话巡检 · ${esc(actorLabel)}</span>
+          <span style="font-weight:600;" class="q-nowrap">网页关键帧 · ${esc(actorLabel)}</span>
           <span class="q-tag">${esc(presetLabel)}</span>
-          <span class="q-subtle">共 ${events.length} 条审计摘要 / ${frames.length} 帧受控浏览器红框画面</span>
+          <span class="q-subtle">共 ${frames.length} 帧受控浏览器红框画面 / ${events.length} 条动作记录</span>
         </div>
         <div style="display:flex;align-items:center;gap:8px;">
+          <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="ops-replay-export-trace">导出轨迹</button>
           <button type="button" class="q-btn q-btn--primary q-btn--sm" id="ops-replay-open-native">新标签页打开原生轨迹巡检</button>
           <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="ops-replay-close">关闭 (Esc)</button>
         </div>
@@ -172,13 +374,7 @@ async function openBrowserFramesViewer(sid, actorUsername, actorLabel, presetLab
       <div class="ops-replay-body">
         <div class="ops-replay-grid">
           <div style="display:flex;flex-direction:column;gap:12px;">
-            <div class="ops-card ops-card--subtle" style="padding:14px 16px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
-              <div>
-                <div style="font-weight:600;color:var(--q-text-1);">完整无截断思维链、工具参数与产出文档预览请使用原生轨迹只读巡检</div>
-                <div class="q-subtle">下方仅展示平台侧轻量脱敏动作索引，点击右上角「新标签页打开原生轨迹巡检」可零失真查看完整原生界面。</div>
-              </div>
-            </div>
-            <div class="q-section-title">轻量动作审计索引 (${events.length})</div>
+            <div class="q-section-title">关联动作记录 (${events.length})</div>
             ${
               events.length
                 ? `<ol class="q-tl">
@@ -231,6 +427,13 @@ async function openBrowserFramesViewer(sid, actorUsername, actorLabel, presetLab
   const closeReplay = () => replayRoot.replaceChildren();
   replayRoot.querySelector('#ops-replay-back').onclick = closeReplay;
   replayRoot.querySelector('#ops-replay-close').onclick = closeReplay;
+  replayRoot.querySelector('#ops-replay-export-trace').onclick = () => {
+    openTraceExportModal(actorUsername, sid, {
+      actorLabel,
+      title: sessionTitle,
+      state: instState,
+    });
+  };
   replayRoot.querySelector('#ops-replay-open-native').onclick = () => {
     void openNativeTrajectoryInspector(actorUsername, sid, isRunning);
   };
@@ -247,13 +450,15 @@ export async function renderAudit(view, toolsEl) {
   ]);
   const catalogTitleMap = buildCatalogTitleMap((catRes.data && catRes.data.items) || []);
   const users = (uRes.data && uRes.data.users) || [];
-  const runningUsers = new Set(
-    ((instRes.data && instRes.data.instances) || [])
-      .filter((it) => it.running)
-      .map((it) => it.username),
-  );
+  const instanceStateMap = new Map();
+  for (const it of (instRes.data && instRes.data.instances) || []) {
+    if (!it || !it.username) continue;
+    instanceStateMap.set(it.username, it.paused ? 'paused' : it.running ? 'running' : 'stopped');
+  }
   for (const u of users) {
-    if (u.running) runningUsers.add(u.username);
+    if (u && u.username && !instanceStateMap.has(u.username) && u.running) {
+      instanceStateMap.set(u.username, 'running');
+    }
   }
   const userNameMap = new Map(
     users.map((u) => [u.username, u.real_name ? `${u.real_name} (${u.username})` : u.username]),
@@ -318,7 +523,7 @@ export async function renderAudit(view, toolsEl) {
                 <th style="width:148px;">选用数字员工</th>
                 <th style="min-width:168px;">会话摘要</th>
                 <th style="width:200px;">交互规模</th>
-                <th class="q-col-actions">巡检与关键帧</th>
+                <th class="q-col-actions">巡检与导出</th>
               </tr>
             </thead>
             <tbody>
@@ -329,22 +534,25 @@ export async function renderAudit(view, toolsEl) {
                         const pid = s.preset_id || 'standard';
                         const pLabel = catalogTitleMap.get(pid) || '办公助手';
                         const actorDisp = auditActorLabel(s.actor, userNameMap);
-                        const isRun = runningUsers.has(s.actor);
+                        const instState = instanceStateMap.get(s.actor) || 'stopped';
+                        const isRun = instState === 'running';
                         const fCnt = Number(s.frame_count || 0);
+                        const sessTitle = s.title || '日常对话会话';
                         return `
                     <tr class="q-row">
                       <td class="q-subtle q-nowrap">${esc(fmtTime(s.last_at))}</td>
                       <td class="q-nowrap" style="font-weight:500;">${esc(actorDisp)}</td>
                       <td class="q-nowrap"><span class="q-tag">${esc(pLabel)}</span></td>
-                      <td style="min-width:168px;">${esc(s.title || '日常对话会话')}</td>
+                      <td style="min-width:168px;">${esc(sessTitle)}</td>
                       <td class="q-muted q-nowrap">${Number(s.max_turn || 0)} 轮 · ${Number(s.tool_count || 0)} 次工具 · ${fCnt} 帧画面</td>
                       <td class="q-col-actions">
                         <div class="q-actions">
                           ${
                             fCnt > 0
-                              ? `<button type="button" class="q-btn q-btn--secondary q-btn--sm" data-open-frames="${esc(s.session_id)}" data-raw-actor="${esc(s.actor)}" data-actor="${esc(actorDisp)}" data-preset="${esc(pLabel)}">红框关键帧 (${fCnt})</button>`
-                              : `<button type="button" class="q-btn q-btn--ghost q-btn--sm" data-open-frames="${esc(s.session_id)}" data-raw-actor="${esc(s.actor)}" data-actor="${esc(actorDisp)}" data-preset="${esc(pLabel)}">摘要</button>`
+                              ? `<button type="button" class="q-btn q-btn--secondary q-btn--sm" data-open-frames="${esc(s.session_id)}" data-raw-actor="${esc(s.actor)}" data-actor="${esc(actorDisp)}" data-preset="${esc(pLabel)}" data-title="${esc(sessTitle)}">红框关键帧 (${fCnt})</button>`
+                              : ''
                           }
+                          <button type="button" class="q-btn q-btn--secondary q-btn--sm" data-export-trace="${esc(s.session_id)}" data-raw-actor="${esc(s.actor)}" data-actor="${esc(actorDisp)}" data-title="${esc(sessTitle)}" data-state="${esc(instState)}">导出轨迹</button>
                           <button type="button" class="q-btn q-btn--primary q-btn--sm" data-inspect-native="${esc(s.session_id)}" data-raw-actor="${esc(s.actor)}" data-running="${isRun ? '1' : '0'}">新标签页打开原生轨迹巡检</button>
                         </div>
                       </td>
@@ -368,6 +576,17 @@ export async function renderAudit(view, toolsEl) {
           );
       });
 
+      box.querySelectorAll('[data-export-trace]').forEach((btn) => {
+        btn.onclick = () => {
+          const rawActor = btn.getAttribute('data-raw-actor') || '';
+          openTraceExportModal(rawActor, btn.getAttribute('data-export-trace'), {
+            actorLabel: btn.getAttribute('data-actor') || rawActor,
+            title: btn.getAttribute('data-title') || '',
+            state: btn.getAttribute('data-state') || instanceStateMap.get(rawActor) || 'stopped',
+          });
+        };
+      });
+
       box.querySelectorAll('[data-open-frames]').forEach((btn) => {
         btn.onclick = () => {
           const rawActor = btn.getAttribute('data-raw-actor') || '';
@@ -376,8 +595,9 @@ export async function renderAudit(view, toolsEl) {
             rawActor,
             btn.getAttribute('data-actor'),
             btn.getAttribute('data-preset'),
-            runningUsers.has(rawActor),
+            instanceStateMap.get(rawActor) || 'stopped',
             catalogTitleMap,
+            btn.getAttribute('data-title') || '',
           );
         };
       });

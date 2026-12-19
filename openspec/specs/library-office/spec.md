@@ -111,7 +111,7 @@ The platform SHALL keep personal and shared chunks strictly local in `library_fo
 - **THEN** `library_doc_index` enters `structural_ready` immediately locally without outbound `batchUpdateChunks`, and the index drawer displays the document's L1 summary, hierarchical section outline, L2 chunks, and one-click single-file refresh
 
 ### Requirement: Upgraded Library MCP Tools and Multi-Token Knowledge Space Retrieval
-The platform SHALL expose `library_browse_index`, `library_hybrid_search`, and `library_read_section` alongside `library_search_chunks` and `library_read_document` across personal, shared, platform-hosted public/assigned tokens (zero personal token setup required for authorized users), and employee personal tokens, grouping concurrent queries by owning token and honoring preset `kb_space_ids`.
+The platform SHALL expose the orthogonal three-step library MCP toolset (`library_browse_index`, `library_hybrid_search`, `library_read_section`, retiring legacy dual-track `library_search_chunks` and `library_read_document`) across personal, shared, platform-hosted public/assigned tokens (zero personal token setup required for authorized users), and employee personal tokens, grouping concurrent queries by owning token and honoring preset `kb_space_ids`.
 
 #### Scenario: Agent queries hybrid search across personal files and multi-token knowledge spaces
 - **WHEN** an agent invokes `library_hybrid_search` during general chat or with explicit/preset-bound `public_space_ids`

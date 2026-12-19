@@ -62,8 +62,7 @@ RUN pip3 install --no-cache-dir --break-system-packages \
     "beautifulsoup4>=4.12.0" \
     "lxml>=5.2.0" \
     "pymysql>=1.1.1" \
-    "psycopg2-binary>=2.9.9" \
-    "mcp-server-fetch==2026.8.18"
+    "psycopg2-binary>=2.9.9"
 
 # DSH 官方版本，锁定 0.3.0-rc.4（Node 24），不修改
 RUN npm install -g @deepseek-ai/dsh@0.3.0-rc.4
@@ -71,9 +70,9 @@ RUN npm install -g @deepseek-ai/dsh@0.3.0-rc.4
 ENV PLAYWRIGHT_BROWSERS_PATH=/root/.cache/ms-playwright \
     NODE_PATH=/usr/local/lib/node_modules
 
-# dsh plugin 安装走 pnpm（profile 是 pnpm workspace）。全局装 pnpm、固定版本 tsx 与官方 PDF MCP 服务；
+# dsh plugin 安装走 pnpm（profile 是 pnpm workspace）。全局装 pnpm、固定版本 tsx 与受控 Playwright MCP；
 # 通过符号链接直接复用 @playwright/mcp@0.0.86 同版本内置 playwright / playwright-core 及单份 Chromium 二进制（零重复下载、零版本漂移，构建期真启动验通）。
-RUN npm install -g pnpm@9.15.9 esbuild@0.25.0 http-proxy@1.18.1 tsx@4.19.3 @playwright/mcp@0.0.86 @modelcontextprotocol/server-pdf@2.0.4 \
+RUN npm install -g pnpm@9.15.9 esbuild@0.25.0 http-proxy@1.18.1 tsx@4.19.3 @playwright/mcp@0.0.86 \
     && ln -sfn /usr/local/lib/node_modules/@playwright/mcp/node_modules/playwright /usr/local/lib/node_modules/playwright \
     && ln -sfn /usr/local/lib/node_modules/@playwright/mcp/node_modules/playwright-core /usr/local/lib/node_modules/playwright-core \
     && /usr/local/lib/node_modules/@playwright/mcp/node_modules/.bin/playwright-core install --with-deps chromium \

@@ -31,11 +31,10 @@
       "bundle_seed": "dsh-experimental-session-search",
       "version": "0.3.0-rc.4",
       "source": "official",
-      "default_enabled": true,
-      "foundation": true,
+      "default_enabled": false,
       "capability_domain": "session-history-search",
       "title": "跨历史会话检索",
-      "description": "支持按关键词跨个人全部历史会话全文检索问答记录与结论，快速定位过往讨论脉络。",
+      "description": "按需开启后支持按关键词跨个人全部历史会话全文检索问答记录与事件轨迹，快速定位过往讨论脉络。",
       "surfaces": {
         "ui_slots": [],
         "http_routes": [],
@@ -557,7 +556,7 @@
       "foundation": true,
       "capability_domain": "response-language-enforcement",
       "title": "中文思考与过程语言锁定",
-      "description": "通过常驻三段提示词约束（不破坏模型 KV Cache），默认锁定模型内部思考、中间过程说明、工具调用描述（含运行命令与 PTC 描述）及正文输出为规范简体中文，同时保持代码、命令、路径与原始报错不翻译，支持 /language 按需临时切换。",
+      "description": "通过精简常驻提示词约束（B 档，不破坏模型 KV Cache），默认锁定模型内部思考、中间过程说明、工具调用描述（含运行命令与 PTC 描述）及正文输出为规范简体中文，同时保持代码、命令、路径与原始报错不翻译，支持 /language 按需临时切换。",
       "surfaces": {
         "ui_slots": [],
         "http_routes": [],
@@ -580,6 +579,8 @@
     }
   ],
   "retired_builtin_ids": [
+    "mcp-pdf",
+    "mcp-fetch",
     "dsh-web-microcompact",
     "meow-memory",
     "sgcc-intranet-mail",

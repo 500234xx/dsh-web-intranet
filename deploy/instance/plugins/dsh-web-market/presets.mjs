@@ -1,7 +1,7 @@
 // 数字员工（Agent Preset）动态组装与热注册模块（presets.mjs）：
 // 1. 基于 DSH 原生 standard 预设插件树（含 shell、filesystem、office、skill 等隔离组）构建数字员工 PresetDefinition，
 //    确保 100% 满足 AgentPresetRegistry 的 isolate 作用域校验且零侵入 node_modules；
-// 2. 对「办公助手（standard）」与全部数字员工统一收口内置 tool-web（{ fetch: true, search: false }）、剥离已退役 tool-office 与容器侧越权插件工具（tool-plugin-manager / tool-plugin-market），保留原生定时任务工具（tool-schedule），并清空上游开发者 dsh-doc 技能目录；
+// 2. 对「办公助手（standard）」与全部数字员工统一收口内置 tool-web（{ fetch: true, search: false }）、剥离已退役 tool-office、编程专用编排工具（tool-goal / command-goal / tool-workflow / workflow-ptc / tool-subagent-fork）与容器侧越权插件工具（tool-plugin-manager / tool-plugin-market），保留原生定时任务工具（tool-schedule）与基础 subagent，并清空上游开发者 dsh-doc 技能目录；
 // 3. 将员工个人自建数字员工 JSON 配置持久化保存于 ~/.dsh/custom-presets/<slug>.json，并维护 unregister 句柄表实现即时热生效。
 import fs from 'node:fs'
 import path from 'node:path'
@@ -83,8 +83,6 @@ export const DEFAULT_STANDARD_SKILLS = [
 
 export const DEFAULT_STANDARD_MCPS = [
   'platform',
-  'mcp-pdf',
-  'mcp-fetch',
 ]
 
 export const DEFAULT_STANDARD_STARTERS = [
@@ -143,7 +141,7 @@ function buildStandardMeta(overrides = {}) {
         : ''
   const systemPrompt =
     customPrompt ||
-    '面向日常综合办公的全能主助手，按用户真实任务意图直接选用对应确定性工具链：查资料或制度优先走资料库与公司知识库检索；起草通知、汇报与方案并执行公文排版、已有 Word 套模板清洗与多材料合稿成册统一使用 skill-sgcc-word（内置反套话写作参考与单位标准模板脚本；若用户已在工具箱开启去 AI 味质检插件，定稿可配合 slop_* 执行多格式质检）；制作或改稿美化演示文稿优先使用 dsh-ppt（ppt_*）工具链并搭配 skill-chart-report 中文统计图；日常单个表格读写编辑走内置 Univer（office-xlsx / univer-sheet），多表汇总合并、按列拆分、清洗统计与双表核对优先运行 skill-excel-processor，PDF 拆并抽表与长文档精读配合 skill-pdf-toolkit 与 mcp-pdf（严禁口算估算）；查询内网收件箱、下载邮件附件归档与起草发信调用随插件内置的 sgcc-intranet-mail 技能（首次未登录引导用户点击底栏「内网邮箱」弹窗安全认证，发信/删信须人工确认）；多模态识图生图与快判联动 skill-multimodal-studio。回答准确务实、条理清晰，默认使用规范简体中文。'
+    '面向日常综合办公的全能主助手，按用户真实任务意图直接选用对应确定性工具链：查资料或制度优先走资料库与公司知识库检索；起草通知、汇报与方案并执行公文排版、已有 Word 套模板清洗与多材料合稿成册统一使用 skill-sgcc-word（内置反套话写作参考与单位标准模板脚本；若用户已在工具箱开启去 AI 味质检插件，定稿可配合 slop_* 执行多格式质检）；制作或改稿美化演示文稿优先使用 dsh-ppt（ppt_*）工具链并搭配 skill-chart-report 中文统计图；日常单个表格读写编辑走内置 Univer（office-xlsx / univer-sheet），多表汇总合并、按列拆分、清洗统计与双表核对优先运行 skill-excel-processor，PDF 目录探查、分页精读原文、抽表与拆并统一使用 skill-pdf-toolkit（严禁口算估算）；查询内网收件箱、下载邮件附件归档与起草发信调用随插件内置的 sgcc-intranet-mail 技能（首次未登录引导用户点击底栏「内网邮箱」弹窗安全认证，发信/删信须人工确认）；多模态识图生图与快判联动 skill-multimodal-studio。回答准确务实、条理清晰，默认使用规范简体中文。'
   const customStarters = Array.isArray(overrides?.starterPrompts)
     ? overrides.starterPrompts.map((s) => String(s || '').trim()).filter(Boolean)
     : []
@@ -211,7 +209,7 @@ function buildEmployeePromptPrefix(meta) {
   }
   if (Array.isArray(meta.mcps) && meta.mcps.length > 0) {
     lines.push(
-      `【已绑定 MCP 连接器】：${meta.mcps.join('、')}。当用户要求在本人资料库、共享资料或公司公共知识库检索历史文档或制度依据时，遵循「先看地图 → 双路精排 → 按章深读」，依次使用 library_browse_index / library_hybrid_search / library_read_section（亦兼容 library_search_chunks / library_read_document）。`,
+      `【已绑定 MCP 连接器】：${meta.mcps.join('、')}。当用户要求在本人资料库、共享资料或公司公共知识库检索历史文档或制度依据时，遵循「先看地图 → 双路精排 → 按章深读」，依次使用 library_browse_index / library_hybrid_search / library_read_section。`,
     )
   }
   const boundKbIds = Array.isArray(meta.kbSpaceIds)
@@ -371,6 +369,16 @@ export function clonePluginsWithPersona(basePlugins, promptPrefix, { ptcEnabled 
       row.name === '@deepseek-ai/dsh-tool-document' ||
       row.id === 'tool-cordis' ||
       row.name === '@deepseek-ai/dsh-tool-cordis' ||
+      row.id === 'command-goal' ||
+      row.name === '@deepseek-ai/dsh-command-goal' ||
+      row.id === 'tool-goal' ||
+      row.name === '@deepseek-ai/dsh-tool-goal' ||
+      row.id === 'tool-workflow' ||
+      row.name === '@deepseek-ai/dsh-tool-workflow' ||
+      row.id === 'workflow-ptc' ||
+      row.name === '@deepseek-ai/dsh-workflow-ptc' ||
+      row.id === 'tool-subagent-fork' ||
+      row.config?.toolName === 'subagent_fork' ||
       row.id === 'tool-plugin-manager' ||
       row.name === '@deepseek-ai/dsh-plugin-manager/tools' ||
       row.id === 'tool-plugin-market' ||
@@ -429,7 +437,9 @@ export class PresetHotManager {
     this._standardPtcUnreg = null
     this._standardSyncedKey = ''
     this._standardCapabilities = null
-    this._cordisSanitized = false
+    this._cordisSanitizedKey = ''
+    this._cordisUnreg = null
+    this._lastCompactionSig = ''
     this._syncChain = Promise.resolve()
   }
 
@@ -550,6 +560,8 @@ export class PresetHotManager {
 
     // 2. 将默认「办公助手（standard）」同步覆写为中文办公提示词，剥离未配置 web_search 与开发者 dsh-doc 技能，并在管理台配置或已启用技能/连接器集合变化时即时热重注册
     const stdMeta = buildStandardMeta(this._standardCapabilities || {})
+    const compactionSig = JSON.stringify(resolvePercentageCompactionConfig())
+    const compactionChanged = this._lastCompactionSig !== compactionSig
     const stdSyncKey = JSON.stringify({
       src: this._rawStandardPlugins ? 'upstream' : 'fallback',
       prod: resolveRuntimeProductName(),
@@ -562,6 +574,7 @@ export class PresetHotManager {
       ptcEnabled: Boolean(stdMeta.ptcEnabled),
       skills: stdMeta.skills,
       mcps: stdMeta.mcps,
+      compactionSig,
     })
     if (this._standardSyncedKey !== stdSyncKey) {
       const stdPrompt = buildEmployeePromptPrefix(stdMeta)
@@ -640,7 +653,7 @@ export class PresetHotManager {
 
     // 2b. 对保留的上游原生 preset-cordis（扩展开发助手）收敛 tool-web 与纯比例 compaction-basic（通过重注册刷新已挂载 generation，保留原生 dsh-doc 与 tool-cordis）
     const cordisRec = registry.definitions?.get?.('cordis')
-    if (cordisRec && Array.isArray(cordisRec.config?.plugins) && !this._cordisSanitized) {
+    if (cordisRec && Array.isArray(cordisRec.config?.plugins) && this._cordisSanitizedKey !== compactionSig) {
       const scrubCordisWeb = (rows) =>
         rows.map((r) => {
           if (!r || typeof r !== 'object') return r
@@ -670,10 +683,19 @@ export class PresetHotManager {
         : regCtx
       const cordisTargetRegistry = cordisRegCtx.agentPresets || targetRegistry
       try {
+        if (typeof this._cordisUnreg === 'function') {
+          try {
+            this._cordisUnreg()
+          } catch {}
+          this._cordisUnreg = null
+        }
         if (registry.definitions && typeof registry.definitions.delete === 'function') {
           registry.definitions.delete('cordis')
         }
-        await cordisTargetRegistry.register(nextCordisDef)
+        const unreg = await cordisTargetRegistry.register(nextCordisDef)
+        if (typeof unreg === 'function') {
+          this._cordisUnreg = unreg
+        }
       } catch {
         cordisRec.config.plugins = nextCordisDef.plugins
         cordisRec.config.name = '扩展开发助手'
@@ -681,7 +703,7 @@ export class PresetHotManager {
           registry.definitions.set('cordis', cordisRec)
         }
       }
-      this._cordisSanitized = true
+      this._cordisSanitizedKey = compactionSig
     }
 
     // 3. 注册或热更新新增/变更的数字员工
@@ -712,7 +734,7 @@ export class PresetHotManager {
         continue
       }
       const prevMeta = this.rosterMeta.get(pid)
-      const sigChanged = JSON.stringify(prevMeta || {}) !== JSON.stringify(meta)
+      const sigChanged = compactionChanged || JSON.stringify(prevMeta || {}) !== JSON.stringify(meta)
       if (this.handles.has(pid) && !sigChanged) continue
 
       if (this.handles.has(pid)) {
@@ -763,6 +785,7 @@ export class PresetHotManager {
         // ignore if ptc variant cannot be registered in minimal test mock
       }
     }
+    this._lastCompactionSig = compactionSig
   }
 }
 

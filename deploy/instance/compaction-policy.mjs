@@ -4,20 +4,22 @@
 //      maxTokens = max(512, floor(W * DSH_MODEL_MAX_OUTPUT_RATIO))（默认比例 0.125 = 12.5%）
 //      - 32K -> 4K；128K -> 16K；256K -> 32K
 //      - 即便长对话中文分词在触发压缩前达到 ~0.85W，0.85W + 0.125W = 0.975W < W，杜绝 CONTEXT_WINDOW_EXCEEDED
-// 2. 上下文压缩（@deepseek-ai/dsh-compaction-basic）：
+// 2. 上下文压缩（@deepseek-ai/dsh-compaction-basic 与 dsh-compaction-weave/engine）：
 //      thresholdTokens = floor(min(W * thresholdRatio, W - O - headroomTokens))
 //      retainTokens    = floor((W - O) * retainRatio)
-//      摘要最大输出 O   = max(512, floor(deriveModelMaxTokens(refW) * 0.5))（默认 headroomTokens=0、thresholdRatio=0.82、retainRatio=0.12）
+//      摘要最大输出 O   = max(512, floor(deriveModelMaxTokens(refW) * 0.5))（默认 headroomTokens=0、thresholdRatio=0.82、retainRatio=0.08）
+//      摘要模型档位     = 空串跟随当前会话（复用前缀 KV 缓存），或由 /ops / env 指定逻辑模型档位（provider='intranet'）
 // 3. 参数来源优先级：环境变量 > /tmp/dsh-platform-config.json（/ops 在线可配热同步）> 合理缺省值，杜绝硬编码。
 import fs from 'node:fs'
 
 export const DEFAULT_MODEL_MAX_OUTPUT_RATIO = 0.125
 export const DEFAULT_COMPACT_THRESHOLD_RATIO = 0.82
-export const DEFAULT_COMPACT_RETAIN_RATIO = 0.12
+export const DEFAULT_COMPACT_RETAIN_RATIO = 0.08
 export const DEFAULT_PTC_TIMEOUT_MS = 300000
 export const DEFAULT_SPILL_MAX_INLINE_RATIO = 0.02
 export const MIN_SPILL_MAX_INLINE_TOKENS = 1500
 export const MAX_SPILL_MAX_INLINE_TOKENS = 6000
+const COMPACT_SUMMARY_TIER_RE = /^[a-zA-Z0-9._-]{1,64}$/
 
 function readRuntimePlatformConfig() {
   const cfgPath = process.env.PLATFORM_CONFIG_PATH || '/tmp/dsh-platform-config.json'
@@ -71,6 +73,16 @@ function resolveReferenceContextWindow(explicitWindow = null) {
   return 128000
 }
 
+export function resolveCompactSummaryTier() {
+  const envRaw = String(process.env.DSH_COMPACT_SUMMARY_TIER || '').trim()
+  if (envRaw && COMPACT_SUMMARY_TIER_RE.test(envRaw)) {
+    return envRaw
+  }
+  const runtimeCfg = readRuntimePlatformConfig()
+  const cfgRaw = String(runtimeCfg.compact_summary_tier || '').trim()
+  return cfgRaw && COMPACT_SUMMARY_TIER_RE.test(cfgRaw) ? cfgRaw : ''
+}
+
 export function resolvePercentageCompactionConfig(contextWindow = null) {
   const runtimeCfg = readRuntimePlatformConfig()
   const thresholdEnv = Number(process.env.DSH_COMPACT_THRESHOLD_RATIO)
@@ -95,12 +107,16 @@ export function resolvePercentageCompactionConfig(contextWindow = null) {
   const refWindow = resolveReferenceContextWindow(contextWindow)
   const derivedSummaryMax = Math.max(512, Math.floor(deriveModelMaxTokens(refWindow) * 0.5))
   const maxTokens = Number.isInteger(maxRaw) && maxRaw > 0 ? maxRaw : derivedSummaryMax
+  const summaryTier = resolveCompactSummaryTier()
 
   return {
     thresholdRatio,
     headroomTokens,
     retainRatio,
     maxTokens,
+    ...(summaryTier
+      ? { summarizationProvider: 'intranet', summarizationModel: summaryTier }
+      : {}),
   }
 }
 
@@ -133,6 +149,8 @@ export function mergeCompactionBasicConfig(rawConfig, contextWindow = null) {
   delete rest.thresholdRatio
   delete rest.retainRatio
   delete rest.maxTokens
+  delete rest.summarizationProvider
+  delete rest.summarizationModel
   if (!hasCustomNonZeroHeadroom) {
     delete rest.headroomTokens
   }

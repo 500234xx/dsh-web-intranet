@@ -74,16 +74,19 @@ DEFAULT_SYSTEM_ONE_RULE_PROMPT = (
     "该请求是否涉及复杂多步逻辑推理、数学财务核算、跨文档综合分析或深度架构方案设计，因而需要升档至深度思考模型处理？"
 )
 
-DEFAULT_GATEWAY_RESILIENCE: dict[str, int] = {
+DEFAULT_GATEWAY_RESILIENCE: dict[str, Any] = {
     "timeout_sec": 180,
     "num_retries": 2,
     "allowed_fails": 2,
     "cooldown_sec": 15,
     "ptc_timeout_sec": 300,
     "compact_threshold_pct": 82,
-    "compact_retain_pct": 12,
+    "compact_retain_pct": 8,
+    "compact_summary_tier": "",
     "spill_max_inline_tokens": 0,
 }
+
+_COMPACT_SUMMARY_TIER_RE = re.compile(r"^[a-zA-Z0-9._-]{1,64}$")
 
 
 def normalize_protocol(raw_proto: Any) -> str:
@@ -1307,7 +1310,7 @@ def build_public_chat_model_tiers(tiers: list[dict[str, Any]]) -> tuple[str, lis
     return default_id, chat_payload, all_enabled_ids
 
 
-def load_gateway_resilience(engine) -> dict[str, int]:
+def load_gateway_resilience(engine) -> dict[str, Any]:
     """读取网关全局超时、重试与熔断韧性参数。"""
     conf_all = ConfigStore(engine).get_all()
     raw = conf_all.get(GATEWAY_RESILIENCE_KEY) or "{}"
@@ -1338,17 +1341,27 @@ def load_gateway_resilience(engine) -> dict[str, int]:
             out["spill_max_inline_tokens"] = 0 if sv <= 0 else max(500, min(25000, sv))
         except (TypeError, ValueError):
             pass
+    raw_summary_tier = str(saved.get("compact_summary_tier") or "").strip()
+    out["compact_summary_tier"] = (
+        raw_summary_tier if raw_summary_tier and _COMPACT_SUMMARY_TIER_RE.match(raw_summary_tier) else ""
+    )
     if out["compact_retain_pct"] >= out["compact_threshold_pct"]:
         out["compact_retain_pct"] = max(5, min(35, out["compact_threshold_pct"] // 2))
     return out
 
 
-def save_gateway_resilience(engine, actor: str, payload: dict[str, Any]) -> dict[str, int]:
+def save_gateway_resilience(
+    engine,
+    actor: str,
+    payload: dict[str, Any],
+    *,
+    valid_tier_ids: set[str] | None = None,
+) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise ValueError("网关韧性配置必须是 JSON 对象")
     cur = load_gateway_resilience(engine)
     merged = {**cur, **payload}
-    clean = {}
+    clean: dict[str, Any] = {}
     bounds = {
         "timeout_sec": (5, 600, "请求超时"),
         "num_retries": (0, 5, "失败重试次数"),
@@ -1373,6 +1386,19 @@ def save_gateway_resilience(engine, actor: str, payload: dict[str, Any]) -> dict
     if spill_v != 0 and (spill_v < 500 or spill_v > 25000):
         raise ValueError("单次工具回传溢出阈值（spill_max_inline_tokens）须为 0（按窗口 2% 自动推导）或 500~25000 之间")
     clean["spill_max_inline_tokens"] = spill_v
+    raw_summary_tier = merged.get("compact_summary_tier")
+    if raw_summary_tier is None:
+        summary_tier = ""
+    elif isinstance(raw_summary_tier, str):
+        summary_tier = raw_summary_tier.strip()
+    else:
+        raise ValueError("压缩摘要模型档位（compact_summary_tier）必须是字符串")
+    if summary_tier:
+        if not _COMPACT_SUMMARY_TIER_RE.match(summary_tier):
+            raise ValueError("压缩摘要模型档位（compact_summary_tier）格式无效")
+        if valid_tier_ids is not None and summary_tier not in valid_tier_ids:
+            raise ValueError(f"压缩摘要模型档位不存在: {summary_tier}")
+    clean["compact_summary_tier"] = summary_tier
     if clean["compact_retain_pct"] >= clean["compact_threshold_pct"]:
         raise ValueError("压缩保留最近占比须小于自动压缩触发阈值")
     ConfigStore(engine).set(str(actor or "admin")[:120], GATEWAY_RESILIENCE_KEY, json.dumps(clean, ensure_ascii=False))

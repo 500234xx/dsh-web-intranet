@@ -4649,8 +4649,9 @@ function TraceExportAction({ sessionId: propSessionId, sessions }) {
   const [, setListRev] = import_react16.default.useState(0);
   const btnRef = import_react16.default.useRef(null);
   const menuRef = import_react16.default.useRef(null);
+  const isInspectSession = Boolean(inspectCtx && inspectCtx.active);
   const isAdmin = Boolean(
-    me && (me.is_admin || Array.isArray(me.roles) && me.roles.includes("platform-admin")) || publicConfig && publicConfig.is_admin || inspectCtx && inspectCtx.active
+    isInspectSession || me && (me.is_admin || Array.isArray(me.roles) && me.roles.includes("platform-admin")) || publicConfig && publicConfig.is_admin
   );
   import_react16.default.useEffect(() => {
     if (!sessions || !sessions.list || typeof sessions.list.subscribe !== "function") {
@@ -4680,7 +4681,7 @@ function TraceExportAction({ sessionId: propSessionId, sessions }) {
       document.removeEventListener("keydown", onKey);
     };
   }, [open]);
-  if (!isAdmin || !sid) return null;
+  if (!isAdmin || !isInspectSession || !sid) return null;
   const toggleMenu = () => {
     setErrMsg("");
     if (open) {

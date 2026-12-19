@@ -49,7 +49,7 @@ When a logical tier or model node binds multiple upstream endpoints, the Open Ga
 - **THEN** requests from the same session stick to the same healthy upstream instance for Prefix KV Cache reuse and fail over automatically if that instance errors or throttles
 
 ### Requirement: Pure-Percentage Context Compaction, Runtime Budget Controls, and Window Propagation
-The platform SHALL derive tier `contextWindow`, proportional `maxTokens` (`0.125`), and proportional `spill-policy` `maxInlineTokens` (`clamp(1500, 6000, floor(W * 0.02))`, env/runtime overridable), expose `compact_threshold_pct` (`82%`), `compact_retain_pct` (`12%`), and `ptc_timeout_sec` (`300s`) in `/ops`, propagate pure-percentage settings (`headroomTokens: 0`) to `dsh-compaction-weave`, and clamp oversize `max_tokens`.
+The platform SHALL derive tier `contextWindow`, proportional `maxTokens` (`0.125`), and `spill-policy` `maxInlineTokens` (`2%` clamped `1500..6000`), expose `compact_threshold_pct` (`82%`), `compact_retain_pct` (`8%`), `compact_summary_tier`, and `ptc_timeout_sec` (`300s`) in `/ops`, propagate four-tier settings (`headroomTokens: 0`, `manualRetainTokens: 0`, `idleCompactionMinutes: 30`) to `dsh-compaction-weave`, and clamp oversize `max_tokens`.
 
 #### Scenario: Running an agent loop across small or 128K intranet models
 - **WHEN** a logical tier routes to any `8K–1M` model node (such as a `32768`-token `32K` or `131072`-token `128K` intranet model)

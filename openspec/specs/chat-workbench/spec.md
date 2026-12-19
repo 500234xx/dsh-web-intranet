@@ -72,7 +72,7 @@ Active conversations SHALL render a single-row 48px header with a bold session t
 - **THEN** the workbench keeps the turn's action icons visible, asynchronously fetches up to 3 contextual follow-up chips via `POST /api/chat/followups`, renders them with `↗` beneath the latest turn's action bar, and submits the chosen prompt immediately upon click
 
 ### Requirement: Native Scheduled Tasks with Sleep/Wake/Auto-Shutdown and Live Spawn Page
-The platform SHALL enable `ui-schedule` (`定时任务`, grouped as a base left-sidebar entry) and keep `tool-schedule` in presets. It SHALL persist per-user schedule state so `guardian` wakes sleeping instances before due runs, protects active runs, and stops schedule-woken instances after post-run idle. The spawn loading page SHALL render 3 QingHeng cards hydrated with live user identity, enabled capabilities, and 5-step progress.
+The platform SHALL enable `ui-schedule` and keep `tool-schedule` in presets while stripping coding-only orchestration tools (`tool-goal`, `command-goal`, `tool-workflow`, `workflow-ptc`, `tool-subagent-fork`) from office presets (preserved in `preset-cordis`). `guardian` SHALL wake sleeping instances before due runs, protect active runs, and stop idle schedule-woken instances. The spawn page SHALL render 3 QingHeng cards with live user identity, enabled capabilities, and 5-step progress.
 
 #### Scenario: Scheduled task fires while a user instance is sleeping
 - **WHEN** an employee has an active scheduled task whose `next_run_at` falls within the wake lead window while their container is stopped
@@ -90,7 +90,7 @@ The composer bar SHALL unify all context attachment actions (`上传文件`, `�
 - **THEN** a single-layer upward checklist opens directly to toggle session-scoped office skills and connectors without nested multi-level `更多` menus
 
 ### Requirement: Controlled Browser Auto-Pause on Login/Verification, Mini-Browser Toolbar, and Manual Live Takeover with Drag
-When `网页操作` encounters a login or challenge gate, `browser-gate.mjs` SHALL enter interactive pause, launch Chromium with `HttpsUpgrades` and `LocalNetworkAccessChecks` disabled, alias Playwright MCP `0.0.86` `ref -> target` arguments for element-interaction tools, and expose a mini-browser toolbar (`←`/`→`/`↻`, editable address bar, tabs, `实时浏览器 | 操作回放`) with automatic handback on completed login or new chat turns while blocking `/ops` and `/hub/admin`.
+`dsh-web-market` SHALL mount `browser` MCP on demand only when `网页操作` is toggled on for the active session or declared `playwright: true` by the active preset. On login or challenge gates, `browser-gate.mjs` SHALL pause interactively, launch Chromium without forced HTTPS upgrades or local-network blocks, alias Playwright `0.0.86` `ref -> target`, and expose a mini-browser toolbar while blocking `/ops` and `/hub/admin`.
 
 #### Scenario: User manually completes a login, slider verification, or page interaction in the right panel
 - **WHEN** a target intranet HTTP portal triggers a login gate, SMS MFA challenge, or the user enters a URL directly into the sidebar address bar
@@ -111,14 +111,14 @@ The platform SHALL provide a standalone `会议纪要` workbench launched from t
 - **THEN** audio seeks to the segment timestamp, speaker names update across segments, standard `.docx` minutes or `.xlsx` action items save independently to `/home/dsh/工作空间/会议纪要/`, and deleting a meeting moves it to 7-day `.trash/`
 
 ### Requirement: Pure General Office Skills, dsh-open CLI, and Onboarding UX
-The base platform SHALL ship 6 default-enabled general office skills plus 1 opt-in extension spec skill, unify `sgcc-intranet-mail` inside `dsh-sgcc-sso-auth@2.2.0` (with pure-API `L-100514` SMS MFA, reusable `TGC` service-ticket broker, and CDP browser fallback), register `browser` in `BUILTIN_GENERAL_MCPS`, isolate scratch files to `/tmp/dsh-scratch/`, expose `dsh-open --json`, and provide a tour, banner, and feedback.
+The base platform SHALL ship 6 default-enabled general office skills (with `skill-pdf-toolkit` unifying PDF `toc`/`read-pages` pagination plus table extraction/split/merge, retiring `mcp-pdf` and `mcp-fetch` in favor of native `web_fetch`) plus 1 opt-in extension spec skill, unify `sgcc-intranet-mail` inside `dsh-sgcc-sso-auth@2.2.0`, register `browser` in `BUILTIN_GENERAL_MCPS`, isolate scratch files to `/tmp/dsh-scratch/`, expose `dsh-open --json`, and provide a tour, banner, and feedback.
 
 #### Scenario: Skill invokes platform capability via dsh-open
 - **WHEN** an agent skill executes `dsh-open image --input <file> --json` or `dsh-open decide --json`
 - **THEN** `dsh-open` calls loopback `http://127.0.0.1:18935/api/open/v1/*` and emits structured JSON or a Fail-Loud non-zero error
 
 ### Requirement: On-Demand Interactive Cards, PTC Compatibility Bridge, and Weave Multi-Layer Context Engineering
-The workbench SHALL keep PTC enabled in fast mode with `ptc-syntax-guard.mjs` (`file_path`, `300s` timeout, lossless-JSON return guidance, direct-tool bridge, JSON arg unwrapping), run `dsh-compaction-weave@0.8.24` (`mode: replace`, retiring `dsh-web-microcompact.mjs`) with `dsh-web-token-meter.mjs` CJK re-anchoring and tuned `spill-policy`, load `dsh-genui@0.3.6` authoring schema on demand via `skill:dsh-genui` while keeping card rendering always on, and render a single stacked connection bar.
+The workbench SHALL keep PTC enabled in fast mode with `ptc-syntax-guard.mjs`, run `dsh-compaction-weave@0.8.24` (`mode: replace`) across all four tiers with `dsh-web-token-meter.mjs`, load `dsh-genui@0.3.6` on demand, seal `dsh-prime-memory` to 3 core tools (`memory_search`/`memory_read_scene`/`memory_write`), keep `dsh-experimental-session-search` opt-in, tune `dsh-language-guard` to `strength: B`, and render one stacked connection bar.
 
 #### Scenario: Network fluctuation or WebSocket disconnect occurs on any workbench view
 - **WHEN** the browser experiences a WebSocket disconnect or repeated heartbeat fluctuation
@@ -133,11 +133,11 @@ The workbench SHALL keep PTC enabled in fast mode with `ptc-syntax-guard.mjs` (`
 - **THEN** the system guardrail directs all `skill`/`read`/`bash`/`mcp_*` calls inside `run_code` via `await tools.*({...})` and instructs staging large HTML outputs via script or chunked writes rather than oversized JSON arguments, while any long error banner scrolls cleanly inside a bounded container without overlapping the bottom metrics bar
 
 ### Requirement: Redacted Diagnostic Trace Export
-The workbench SHALL restrict `导出轨迹` (`GET /api/dsh-web-nav/session-trace/export?session_id=<id>&format=md|json`) strictly to `platform-admin` (hidden for non-admins and enforced with HTTP `403` in `front-proxy.cjs` and `dsh-web-nav/host.js`), reading native durable logs, deduplicating `agent/inbox/spliced` vs `user/message` turns and `assistant/message.toolCalls` vs `tool/call` rows, redacting secrets and binary payloads, and prepending an automated performance health summary.
+The platform SHALL hide `导出轨迹` from everyday chat headers and consolidate it into `/ops → 操作审计` session rows (replacing legacy `摘要`) plus read-only trajectory inspection headers (`inspectCtx.active`). The endpoint (`GET /user/<actor>/api/dsh-web-nav/session-trace/export?session_id=<id>&format=md|json`) SHALL enforce `platform-admin` `403` guards in `front-proxy.cjs` and `dsh-web-nav/host.js`, deduplicate v4 turn/tool events, redact secrets, and prepend a performance health summary.
 
-#### Scenario: Platform administrator exports a session trace while non-admins are blocked
-- **WHEN** a `platform-admin` clicks `导出轨迹` on their own session or an inspected employee's session and chooses Markdown or JSON, whereas a regular employee accesses the session or calls `/api/dsh-web-nav/session-trace/export` directly
-- **THEN** the `platform-admin` downloads a redacted trace with performance health metrics, slowest steps, errors, tool calls, and compaction breakdown (zero cookies, passwords, API keys, or raw base64 images), while regular employees do not see the button and receive HTTP `403` on direct API access
+#### Scenario: Platform administrator exports a session trace from Ops audit or read-only inspection while everyday chat stays clean and non-admins are blocked
+- **WHEN** a regular employee or a `platform-admin` opens an everyday chat session, the `导出轨迹` button is absent from the chat header; when a `platform-admin` clicks `导出轨迹` on a session row in `/ops → 操作审计` (or from the header inside read-only trajectory inspection) and chooses Markdown or JSON, whereas a regular employee calls `/api/dsh-web-nav/session-trace/export` directly
+- **THEN** the `platform-admin` downloads a redacted trace with performance health metrics, slowest steps, errors, tool calls, and compaction breakdown (zero cookies, passwords, API keys, or raw base64 images; transparently waking paused containers or offering confirmation to start stopped ones), while regular employees receive HTTP `403` on direct API access
 
 ### Requirement: Collapsible Single-Line Dynamic Thinking Header and Quiet Chinese Process Flow
 The chat workbench SHALL collapse reasoning blocks by default into a single-line dynamic header (expanding on click and preserving manual expansion), SHALL hide routine system context-injection rows (`time-context`, system reminders, standalone `已注入上下文`) in `compact` mode while preserving `跨会话召回`, `工具已更新`, and full `轨迹`/`详细` visibility, and SHALL localize English source/error strings and constrain verbose narration via `dsh-language-guard` `extraRules`.

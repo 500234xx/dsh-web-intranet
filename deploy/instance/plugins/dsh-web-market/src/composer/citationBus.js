@@ -48,7 +48,7 @@ export function getSessionEquipment(sessionKey) {
   };
 }
 
-export function syncEquipmentToHost(sessionKey, nextEquip) {
+export function syncEquipmentToHost(sessionKey, nextEquip, extra = null) {
   const key = sessionKey || 'draft';
   const normalized = {
     skills: Array.isArray(nextEquip.skills) ? [...nextEquip.skills] : [],
@@ -58,16 +58,18 @@ export function syncEquipmentToHost(sessionKey, nextEquip) {
   equipmentBySession.set(key, normalized);
   notifySession(key);
 
+  const payload = {
+    sessionId: key,
+    skills: normalized.skills,
+    mcps: normalized.mcps,
+    citations: normalized.citations,
+    ...(extra && typeof extra === 'object' ? extra : {}),
+  };
   fetch(instanceApiUrl('api/dsh-web-market/session-equip'), {
     method: 'POST',
     credentials: 'same-origin',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
-      sessionId: key,
-      skills: normalized.skills,
-      mcps: normalized.mcps,
-      citations: normalized.citations,
-    }),
+    body: JSON.stringify(payload),
   }).catch(() => {});
 
   return normalized;
@@ -91,7 +93,7 @@ export function clearSessionEquipment(sessionKey) {
   }).catch(() => {});
 }
 
-export function migrateDraftEquipmentIfNeeded(prevKey, nextKey) {
+export function migrateDraftEquipmentIfNeeded(prevKey, nextKey, extra = null) {
   if (prevKey !== 'draft' || !nextKey || nextKey === 'draft') return null;
   if (equipmentBySession.has(nextKey) || !equipmentBySession.has('draft')) return null;
   const draft = getSessionEquipment('draft');
@@ -99,7 +101,7 @@ export function migrateDraftEquipmentIfNeeded(prevKey, nextKey) {
   notifySession('draft');
   const hasAny = draft.skills.length > 0 || draft.mcps.length > 0 || draft.citations.length > 0;
   if (!hasAny) return null;
-  return syncEquipmentToHost(nextKey, draft);
+  return syncEquipmentToHost(nextKey, draft, extra);
 }
 
 function normalizeCitationEntry(docMeta) {

@@ -75,7 +75,7 @@ _SANITIZE_REV_RULE_KEYS = (
     "language_guard_intranet_defaults",
     "compaction_weave_intranet_defaults",
 )
-_INTRANET_SANITIZE_REV = 26
+_INTRANET_SANITIZE_REV = 27
 
 # Univer Viewer（同源 iframe）按需复用实例宿主 /dsh-compat/polyfill.js 离线兼容包（纯 ES5，现代浏览器零开销直通）
 _UNIVER_VIEWER_COMPAT_TAG = (
@@ -3952,7 +3952,35 @@ def _patch_prime_memory(pkg_dir: Path) -> None:
 
     _patch_text_file(pkg_dir / "dist" / "config.js", _patch_pm_config)
 
-    # 4. 解除对 dsh-reference-session-collector（drsc）的回环 HTTP 探询，避免缺失时刷 warn 日志
+    # 3b. 同步收紧 dist/settings.js ALWAYS_ON 与 resolveSettings 默认值，杜绝上游 !== false 绕过 config.js 泄露 11 个内部管理/图谱/反刍/冲突工具
+    def _patch_pm_settings(src: str) -> str:
+        out = src
+        m_always = re.search(r"(const\s+ALWAYS_ON\s*=\s*\{)([\s\S]*?)(\};)", out)
+        if not m_always:
+            raise RuntimeError("dsh-prime-memory patch anchor not found: settings.ALWAYS_ON")
+        always_body = m_always.group(2)
+        for key in ("toolRoom", "toolGraph", "toolRuminate", "toolConflict", "toolSkills"):
+            always_body = _replace_required(
+                always_body,
+                f"    {key}: true,",
+                f"    {key}: false,",
+                f"settings.ALWAYS_ON.{key}",
+            )
+            if f"{key}: true" in always_body:
+                raise RuntimeError(f"dsh-prime-memory settings.ALWAYS_ON.{key} remained true after patch")
+        out = out[: m_always.start(2)] + always_body + out[m_always.end(2) :]
+        for key in ("toolRoom", "toolGraph", "toolRuminate", "toolConflict", "toolSkills"):
+            out = _replace_required(
+                out,
+                f"        {key}: v.{key} !== false,",
+                f"        {key}: v.{key} === true,",
+                f"settings.resolveSettings.{key}",
+            )
+        return out
+
+    _patch_text_file(pkg_dir / "dist" / "settings.js", _patch_pm_settings)
+
+    # 4. 解除对 dsh-reference-session-collector（drsc）的回环 HTTP 探询，并屏蔽 memory_slot_* 槽位工具（精准保留 3 个核心工具）
     def _patch_pm_index(src: str) -> str:
         old_drsc = (
             "drsc: new DrscClient({\n"
@@ -3960,7 +3988,14 @@ def _patch_prime_memory(pkg_dir: Path) -> None:
             "            origin: () => readWebServerOrigin(ctx),\n"
             "        }),"
         )
-        return _replace_required(src, old_drsc, "drsc: undefined,", "index.drsc")
+        out = _replace_required(src, old_drsc, "drsc: undefined,", "index.drsc")
+        out = _replace_required(
+            out,
+            "registerSlotTools(ctx, config, stores.slots, logger, modes, live, stores.l1);",
+            "void 0; /* intranet: slot tools suppressed — keep 3 core memory tools */",
+            "index.registerSlotTools",
+        )
+        return out
 
     _patch_text_file(pkg_dir / "dist" / "index.js", _patch_pm_index)
 
@@ -4356,7 +4391,7 @@ _DSH_LANGUAGE_GUARD_EXTRA_RULES = (
 
 _DSH_LANGUAGE_GUARD_PATCH_YML = f"""# Intranet sanitized bundle patch (dsh-web-intranet):
 # Lock reasoning/thinking, intermediate narration, final replies and tool-call descriptions to zh-CN
-# at strength C (constant head/mid/tail systemPrompt sections preserving GPU Prefix KV Cache),
+# at strength B (concise constant systemPrompt preserving GPU Prefix KV Cache while cutting ~2KB redundant repeat),
 # keep code/commands/paths/raw errors verbatim, keep planning inside collapsed thinking without
 # verbose step-by-step prose between tool calls, and suppress sidebar footer UI clutter.
 - insert:
@@ -4365,7 +4400,7 @@ _DSH_LANGUAGE_GUARD_PATCH_YML = f"""# Intranet sanitized bundle patch (dsh-web-i
       config:
         languageMode: manual
         targetLanguage: zh-CN
-        strength: C
+        strength: B
         preserveCodeTerms: true
         extraRules: "{_DSH_LANGUAGE_GUARD_EXTRA_RULES}"
         showQuickSwitch: false
@@ -4373,7 +4408,7 @@ _DSH_LANGUAGE_GUARD_PATCH_YML = f"""# Intranet sanitized bundle patch (dsh-web-i
 
 
 def _patch_dsh_language_guard(pkg_dir: Path) -> None:
-    """为 dsh-language-guard 注入内网中文默认配置（manual/zh-CN/C档/过程静噪/保留代码词/禁侧栏快切）。"""
+    """为 dsh-language-guard 注入内网中文默认配置（manual/zh-CN/B档/过程静噪/保留代码词/禁侧栏快切）。"""
     patch_file = pkg_dir / "cordis.patch.yml"
     patch_file.write_text(_DSH_LANGUAGE_GUARD_PATCH_YML, encoding="utf-8")
 
@@ -4409,10 +4444,13 @@ def _patch_dsh_language_guard(pkg_dir: Path) -> None:
 
 
 _DSH_COMPACTION_WEAVE_PATCH_YML = """# Intranet sanitized bundle patch (dsh-web-intranet):
-# Replace stock compaction-basic with multi-layer dsh-compaction-weave (Stage-1 microcompact/masking/snip +
-# Stage-2 Chinese v2 checkpoint + constraint audit + zstd archive/history_* recall).
-# thresholdRatio / retainRatio / maxTokens are intentionally omitted here so compaction-policy.mjs (/ops & env)
-# remains the single dynamic source of truth across all presets.
+# Replace stock compaction-basic with 4-tier dsh-compaction-weave:
+#   L1: 0-LLM hot-cache tail persistedOutput spill (12000 chars -> 800+800 preview)
+#   L2: 0-LLM expired-idle Microcompact (30m idle, keep 2 recent tools, no slow idle LLM summary)
+#   L3: Pressure auto-compaction (Stage-1 masking 2400 chars + Stage-2 Chinese v2 checkpoint + 8% retain + zstd archive)
+#   L4: Manual /compact full fold (manualRetainTokens: 0) + L5 Snip/degrade rescue + archiveWarnBytes: 0
+# thresholdRatio / retainRatio / maxTokens / summarizationProvider / summarizationModel are intentionally
+# omitted here so compaction-policy.mjs (/ops & env) remains the single dynamic source of truth.
 - insert:
     - id: compaction-weave-gate
       name: dsh-compaction-weave
@@ -4424,12 +4462,22 @@ _DSH_COMPACTION_WEAVE_PATCH_YML = """# Intranet sanitized bundle patch (dsh-web-
           summaryCjkTokensPerChar: 0.75
           summaryReasoningEffort: none
           sessionMemoryMode: jit
-          observationMaskingEnabled: true
-          microcompactEnabled: true
           persistedOutputEnabled: true
+          persistedOutputThresholdChars: 12000
+          persistedOutputHeadChars: 800
+          persistedOutputTailChars: 800
+          idleCompactionMinutes: 30
+          microcompactEnabled: true
+          microcompactKeepRecentTools: 2
+          microcompactThresholdChars: 2000
+          idleFullSummaryEnabled: false
+          observationMaskingEnabled: true
+          observationMaskThresholdChars: 2400
+          manualRetainTokens: 0
           snipEnabled: true
           postCompactReinjectEnabled: true
           archiveEnabled: true
+          archiveWarnBytes: 0
           auditEnabled: true
           auditBlockOnLoss: true
           auditExhaustionPolicy: fallback

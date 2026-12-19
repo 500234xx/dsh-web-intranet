@@ -1,5 +1,5 @@
-// dsh-web-mcp：把平台内置 MCP 服务（whoami 身份核验 + 个人层级资料库全文检索 library_search_chunks 与读取 library_read_document）
-// 注册进 mcpManager，按需就绪受控浏览器通道（http://127.0.0.1:8931/mcp），
+// dsh-web-mcp：把平台内置 MCP 服务（whoami + 正交三步资料库检索 library_browse_index / library_hybrid_search / library_read_section）
+// 注册进 mcpManager（受控浏览器 browser MCP 由 dsh-web-market 按会话「网页操作」开关按需挂载，日常对话零上下文占用），
 // 同时在本机回环 127.0.0.1:18935 启动开放公共能力网关安全转发器（仅放行 /api/open/v1/*，内存注入实例令牌，零环境变量泄露）。
 import http from 'node:http'
 import https from 'node:https'
@@ -147,13 +147,7 @@ export async function apply(ctx) {
         headers: { authorization: `token ${token}` },
     })
 
-    // 默认按需就绪受控浏览器（Chromium 仅在实际调用 browser_* 工具时懒启动，闲置 2 分钟自动销毁；可通过 DSH_GLOBAL_BROWSER_MCP=0 显式关闭）
-    if (process.env.DSH_GLOBAL_BROWSER_MCP !== '0') {
-        manager.register('browser', {
-            transport: 'streamable-http',
-            url: 'http://127.0.0.1:8931/mcp',
-        })
-    }
+    // 受控浏览器 browser MCP 不再在容器启动时全局常驻注册，交由 dsh-web-market 按会话底栏「网页操作」开关或专员 playwright 声明按需挂载，避免日常对话无谓注入 25 个浏览器工具 Schema。
 
     const ac = new AbortController()
     const timer = setTimeout(() => ac.abort(), 30_000)

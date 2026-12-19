@@ -215,7 +215,8 @@ export async function renderModels(view, toolsEl, opts = {}) {
     cooldown_sec: 15,
     ptc_timeout_sec: 300,
     compact_threshold_pct: 82,
-    compact_retain_pct: 12,
+    compact_retain_pct: 8,
+    compact_summary_tier: '',
     spill_max_inline_tokens: 0,
   };
   const pool = Array.isArray(md.pool) ? md.pool : [];
@@ -533,18 +534,36 @@ export async function renderModels(view, toolsEl, opts = {}) {
             <input class="q-input q-input--sm" type="number" min="0" max="300" id="gw-cooldown-inp" value="${esc(gwRes.cooldown_sec ?? 15)}" />
           </div>
         </div>
-        <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;align-items:end;margin-top:12px;" id="gw-context-ptc-grid">
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:12px;align-items:end;margin-top:12px;" id="gw-context-ptc-grid">
           <div class="q-field">
             <label class="q-field__label">PTC 单次执行超时 (秒) ${helpTip('代码编排 run_code 单次执行及子工具等待总超时，默认 300 秒（范围 60–600 秒），重启/新拉起实例生效。')}</label>
             <input class="q-input q-input--sm" type="number" min="60" max="600" id="gw-ptc-timeout-inp" value="${esc(gwRes.ptc_timeout_sec ?? 300)}" />
           </div>
           <div class="q-field">
-            <label class="q-field__label">自动压缩触发阈值 (%) ${helpTip('上下文占用达到窗口比例时自动触发宏观摘要压缩，默认 82%（范围 50%–92%）；与 Weave 分层压缩引擎协同生效。')}</label>
+            <label class="q-field__label">自动压缩触发阈值 (%) ${helpTip('上下文占用达到窗口比例时自动触发宏观摘要压缩，默认 82%（范围 50%–92%）；与 Weave 四级分层压缩协同生效。')}</label>
             <input class="q-input q-input--sm" type="number" min="50" max="92" id="gw-compact-threshold-inp" value="${esc(gwRes.compact_threshold_pct ?? 82)}" />
           </div>
           <div class="q-field">
-            <label class="q-field__label">压缩保留最近占比 (%) ${helpTip('触发宏观压缩后原文保留的最近对话窗口占比，默认 12%（范围 5%–35%，须小于触发阈值）。')}</label>
-            <input class="q-input q-input--sm" type="number" min="5" max="35" id="gw-compact-retain-inp" value="${esc(gwRes.compact_retain_pct ?? 12)}" />
+            <label class="q-field__label">压缩保留最近占比 (%) ${helpTip('触发自动宏观压缩后原文保留的最近对话窗口占比，默认 8%（范围 5%–35%，须小于触发阈值）；手动 /compact 固定彻底折叠并归档完整原文。')}</label>
+            <input class="q-input q-input--sm" type="number" min="5" max="35" id="gw-compact-retain-inp" value="${esc(gwRes.compact_retain_pct ?? 8)}" />
+          </div>
+          <div class="q-field">
+            <label class="q-field__label">压缩摘要模型档位 ${helpTip('留空默认跟随当前会话模型（关闭思考，复用前缀 KV 缓存，推荐）；也可指定独立逻辑档位（如极速或记忆专用档）承担宏观摘要压缩。')}</label>
+            <select class="q-input q-input--sm" id="gw-compact-summary-tier-sel">
+              <option value="" ${!gwRes.compact_summary_tier ? 'selected' : ''}>跟随当前会话（推荐，复用 KV 缓存）</option>
+              ${tiers
+                .filter((t) => t && t.enabled !== false)
+                .map(
+                  (t) =>
+                    `<option value="${esc(t.id)}" ${String(gwRes.compact_summary_tier || '') === t.id ? 'selected' : ''}>${esc(t.name || t.short_name || t.id)} (${esc(t.id)})</option>`,
+                )
+                .join('')}
+              ${
+                gwRes.compact_summary_tier && !tiers.some((t) => t && t.enabled !== false && t.id === gwRes.compact_summary_tier)
+                  ? `<option value="${esc(gwRes.compact_summary_tier)}" selected>${esc(gwRes.compact_summary_tier)}（已停用/不可用）</option>`
+                  : ''
+              }
+            </select>
           </div>
           <div class="q-field">
             <label class="q-field__label">大输出溢出上限 (tok) ${helpTip('单次工具输出内联保留上限：填 0 表示按模型窗口 2% 自动推导并限制在 1500–6000（如 128K 为 2560），如需手工覆写可填 500–25000。')}</label>
@@ -811,7 +830,8 @@ export async function renderModels(view, toolsEl, opts = {}) {
         cooldown_sec: Number(view.querySelector('#gw-cooldown-inp')?.value || 15),
         ptc_timeout_sec: Number(view.querySelector('#gw-ptc-timeout-inp')?.value || 300),
         compact_threshold_pct: Number(view.querySelector('#gw-compact-threshold-inp')?.value || 82),
-        compact_retain_pct: Number(view.querySelector('#gw-compact-retain-inp')?.value || 12),
+        compact_retain_pct: Number(view.querySelector('#gw-compact-retain-inp')?.value || 8),
+        compact_summary_tier: String(view.querySelector('#gw-compact-summary-tier-sel')?.value || '').trim(),
         spill_max_inline_tokens: Number(view.querySelector('#gw-spill-max-inline-inp')?.value || 0),
       },
     });

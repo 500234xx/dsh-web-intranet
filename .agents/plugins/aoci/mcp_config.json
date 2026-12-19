@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "aoci": {
+      "command": "sh",
+      "args": [
+        "${PLUGIN_ROOT}/run-aoci-mcp.sh"
+      ]
+    }
+  }
+}

@@ -6301,7 +6301,12 @@ async def ops_put_gateway_resilience(request: Request):
     except Exception:
         return JSONResponse({"error": "bad json"}, 400)
     try:
-        saved = save_gateway_resilience(engine, name, body)
+        valid_tier_ids = {
+            str(t.get("id") or "").strip()
+            for t in _tier_defs()
+            if isinstance(t, dict) and t.get("id") and t.get("enabled", True)
+        }
+        saved = save_gateway_resilience(engine, name, body, valid_tier_ids=valid_tier_ids)
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, 400)
     _EXACT_LLM_ROUTER.reset()

@@ -4028,7 +4028,7 @@ var DEFAULT_PRESETS = [
       "skill-pdf-toolkit",
       "skill-chart-report"
     ],
-    mcps: ["platform", "mcp-pdf", "mcp-fetch"],
+    mcps: ["platform"],
     playwright: false,
     systemAgent: true,
     source: "system",
@@ -4157,11 +4157,9 @@ var BUILTIN_TOOL_SHORT_LABELS = {
   "skill-sgcc-word": "公文写作排版",
   "skill-chart-report": "统计图表",
   "skill-excel-processor": "Excel 批处理分析",
-  "skill-pdf-toolkit": "PDF 表格拆并",
+  "skill-pdf-toolkit": "PDF 精读与拆并",
   "skill-dsh-intranet-spec": "内网扩展规范",
   platform: "资料库检索",
-  "mcp-fetch": "网页速抓",
-  "mcp-pdf": "PDF 分页精读",
   browser: "网页操作"
 };
 var PRESET_WORKBENCH_PLUGINS = {
@@ -4405,11 +4403,10 @@ var plugins_manifest_default = {
       bundle_seed: "dsh-experimental-session-search",
       version: "0.3.0-rc.4",
       source: "official",
-      default_enabled: true,
-      foundation: true,
+      default_enabled: false,
       capability_domain: "session-history-search",
       title: "跨历史会话检索",
-      description: "支持按关键词跨个人全部历史会话全文检索问答记录与结论，快速定位过往讨论脉络。",
+      description: "按需开启后支持按关键词跨个人全部历史会话全文检索问答记录与事件轨迹，快速定位过往讨论脉络。",
       surfaces: {
         ui_slots: [],
         http_routes: [],
@@ -4931,7 +4928,7 @@ var plugins_manifest_default = {
       foundation: true,
       capability_domain: "response-language-enforcement",
       title: "中文思考与过程语言锁定",
-      description: "通过常驻三段提示词约束（不破坏模型 KV Cache），默认锁定模型内部思考、中间过程说明、工具调用描述（含运行命令与 PTC 描述）及正文输出为规范简体中文，同时保持代码、命令、路径与原始报错不翻译，支持 /language 按需临时切换。",
+      description: "通过精简常驻提示词约束（B 档，不破坏模型 KV Cache），默认锁定模型内部思考、中间过程说明、工具调用描述（含运行命令与 PTC 描述）及正文输出为规范简体中文，同时保持代码、命令、路径与原始报错不翻译，支持 /language 按需临时切换。",
       surfaces: {
         ui_slots: [],
         http_routes: [],
@@ -4954,6 +4951,8 @@ var plugins_manifest_default = {
     }
   ],
   retired_builtin_ids: [
+    "mcp-pdf",
+    "mcp-fetch",
     "dsh-web-microcompact",
     "meow-memory",
     "sgcc-intranet-mail",
@@ -5978,7 +5977,7 @@ function getSessionEquipment(sessionKey) {
     citations: [...cur.citations || []]
   };
 }
-function syncEquipmentToHost(sessionKey, nextEquip) {
+function syncEquipmentToHost(sessionKey, nextEquip, extra = null) {
   const key = sessionKey || "draft";
   const normalized = {
     skills: Array.isArray(nextEquip.skills) ? [...nextEquip.skills] : [],
@@ -5987,16 +5986,18 @@ function syncEquipmentToHost(sessionKey, nextEquip) {
   };
   equipmentBySession.set(key, normalized);
   notifySession(key);
+  const payload = {
+    sessionId: key,
+    skills: normalized.skills,
+    mcps: normalized.mcps,
+    citations: normalized.citations,
+    ...extra && typeof extra === "object" ? extra : {}
+  };
   fetch(instanceApiUrl("api/dsh-web-market/session-equip"), {
     method: "POST",
     credentials: "same-origin",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      sessionId: key,
-      skills: normalized.skills,
-      mcps: normalized.mcps,
-      citations: normalized.citations
-    })
+    body: JSON.stringify(payload)
   }).catch(() => {
   });
   return normalized;
@@ -6019,7 +6020,7 @@ function clearSessionEquipment(sessionKey) {
   }).catch(() => {
   });
 }
-function migrateDraftEquipmentIfNeeded(prevKey, nextKey) {
+function migrateDraftEquipmentIfNeeded(prevKey, nextKey, extra = null) {
   if (prevKey !== "draft" || !nextKey || nextKey === "draft") return null;
   if (equipmentBySession.has(nextKey) || !equipmentBySession.has("draft")) return null;
   const draft = getSessionEquipment("draft");
@@ -6027,7 +6028,7 @@ function migrateDraftEquipmentIfNeeded(prevKey, nextKey) {
   notifySession("draft");
   const hasAny = draft.skills.length > 0 || draft.mcps.length > 0 || draft.citations.length > 0;
   if (!hasAny) return null;
-  return syncEquipmentToHost(nextKey, draft);
+  return syncEquipmentToHost(nextKey, draft, extra);
 }
 function normalizeCitationEntry(docMeta) {
   if (!docMeta || typeof docMeta !== "object") return null;
@@ -6728,30 +6729,40 @@ function EquipmentBarInner({
   );
   (0, import_react7.useEffect)(() => {
     setActiveEquipmentSession(sessionKey);
-    const migrated = migrateDraftEquipmentIfNeeded(prevKeyRef.current, sessionKey);
+    const migrated = migrateDraftEquipmentIfNeeded(prevKeyRef.current, sessionKey, {
+      presetPlaywright: presetHasBrowser
+    });
     prevKeyRef.current = sessionKey;
     const nextEquip = migrated || getSessionEquipment(sessionKey);
     setEquip(nextEquip);
-    if (sessionId && !globalThis.__dshInspectContext?.active) {
-      fetch(instanceApiUrl("api/dsh-web-market/session-equip"), {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ sessionId, activeOnly: true })
-      }).catch(() => {
-      });
-      fetch(instanceApiUrl("api/dsh-web-browser/active-session"), {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ sessionId })
-      }).catch(() => {
-      });
+    if (!globalThis.__dshInspectContext?.active) {
+      if (!migrated) {
+        fetch(instanceApiUrl("api/dsh-web-market/session-equip"), {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            sessionId: sessionKey,
+            activeOnly: true,
+            presetPlaywright: presetHasBrowser
+          })
+        }).catch(() => {
+        });
+      }
+      if (sessionId) {
+        fetch(instanceApiUrl("api/dsh-web-browser/active-session"), {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ sessionId })
+        }).catch(() => {
+        });
+      }
     }
     return subscribeSessionEquipment(sessionKey, (next) => {
       setEquip(next);
     });
-  }, [sessionKey, sessionId]);
+  }, [sessionKey, sessionId, presetHasBrowser]);
   const mailPluginEnabled = (0, import_react7.useMemo)(
     () => rosterLoaded && Array.isArray(workbenchPluginIds) ? workbenchPluginIds.includes("dsh-sgcc-sso-auth") : ssoStatus.mounted,
     [rosterLoaded, workbenchPluginIds, ssoStatus.mounted]
@@ -16761,7 +16772,7 @@ var BUILTIN_CAPABILITY_TITLES = Object.freeze({
   "skill-platform-help": "平台使用帮助与常见问答",
   "skill-sgcc-word": "国网公文写作与排版合稿",
   "skill-excel-processor": "Excel 表格批处理与数据分析",
-  "skill-pdf-toolkit": "PDF 表格提取与拆并",
+  "skill-pdf-toolkit": "PDF 精读、表格提取与拆并",
   "skill-chart-report": "Word/PPT 高清中文配图生成",
   "skill-multimodal-studio": "识图 OCR、语音转写与图像生成",
   "dsh-sgcc-sso-auth": "国网内网邮箱（含安全登录）",
@@ -16770,9 +16781,7 @@ var BUILTIN_CAPABILITY_TITLES = Object.freeze({
   "office-xlsx": "Excel 表格建模",
   univer: "Office 文档在线直编与预览",
   platform: "个人资料库检索",
-  browser: "网页操作（受控浏览器）",
-  "mcp-pdf": "PDF 长文档分页精读",
-  "mcp-fetch": "受控网页正文速抓"
+  browser: "网页操作（受控浏览器）"
 });
 function resolveCapabilityDisplayTitle(rawId, catalogTitleMap, productName) {
   const key = String(rawId || "").trim();

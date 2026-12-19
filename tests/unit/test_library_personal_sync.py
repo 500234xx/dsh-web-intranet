@@ -270,7 +270,7 @@ def test_personal_sync_idempotency_prune_missing_and_rich_extraction(lib_env):
 
 
 def test_personal_library_strict_cross_user_isolation_and_mcp_tools(lib_env):
-    """验证平台 MCP 工具集仅保留 library_search_chunks / library_read_document，且严格锁死本人空间（含管理员禁跨读）。"""
+    """验证平台 MCP 工具集收敛为 3 个正交工具（browse_index / hybrid_search / read_section），已退役旧双轨工具，且严格锁死本人空间（含管理员禁跨读）。"""
     library: LibraryStore = lib_env["library"]
     audit: AuditLog = lib_env["audit"]
 
@@ -278,8 +278,6 @@ def test_personal_library_strict_cross_user_isolation_and_mcp_tools(lib_env):
         "library_browse_index",
         "library_hybrid_search",
         "library_read_section",
-        "library_search_chunks",
-        "library_read_document",
     ]
 
     library.sync_personal_items(
@@ -312,13 +310,13 @@ def test_personal_library_strict_cross_user_isolation_and_mcp_tools(lib_env):
         prune_missing=True,
     )
 
-    # 1. alice 调用 library_search_chunks 命中本人章节分块与标准出处格式
+    # 1. alice 调用 library_hybrid_search 命中本人章节分块与标准出处格式
     res_search = handle_library_mcp_call(
         library,
         audit,
         "alice",
-        "library_search_chunks",
-        {"query": "200kVA 模块化 UPS", "limit": 5},
+        "library_hybrid_search",
+        {"query": "200kVA 模块化 UPS", "top_k": 5},
     )
     assert res_search["isError"] is False
     parsed_hits = json.loads(res_search["content"][0]["text"])["hits"]
@@ -328,13 +326,15 @@ def test_personal_library_strict_cross_user_isolation_and_mcp_tools(lib_env):
     assert "二、核心整改指标" in top_hit["heading"]
     assert "出处：《核心机房整改方案.md》（公文拟稿专员/核心机房整改方案.md）" in top_hit["citation"]
     alice_doc_id = top_hit["doc_id"]
+    alice_sec_id = top_hit["section_id"]
+    assert alice_sec_id
 
-    # 2. bob 与管理员（即使平台管理员身份）检索或按 doc_id / rel_path 读取 alice 文档均严格隔离失败
+    # 2. bob 与管理员（即使平台管理员身份）检索或按 doc_id / section_id 读取 alice 文档均严格隔离失败
     bob_search = handle_library_mcp_call(
         library,
         audit,
         "bob",
-        "library_search_chunks",
+        "library_hybrid_search",
         {"query": "200kVA 模块化 UPS"},
     )
     assert json.loads(bob_search["content"][0]["text"])["hits"] == []
@@ -343,52 +343,49 @@ def test_personal_library_strict_cross_user_isolation_and_mcp_tools(lib_env):
         library,
         audit,
         "admin",
-        "library_read_document",
-        {"doc_id": alice_doc_id},
+        "library_read_section",
+        {"doc_id": alice_doc_id, "section_id": alice_sec_id},
     )
     assert admin_cross_read_by_id["isError"] is True
-    assert "未在本人个人资料库中找到文档" in admin_cross_read_by_id["content"][0]["text"]
+    assert "未找到有权访问的文档章节" in admin_cross_read_by_id["content"][0]["text"]
 
-    bob_cross_read_by_path = handle_library_mcp_call(
+    bob_cross_read = handle_library_mcp_call(
         library,
         audit,
         "bob",
-        "library_read_document",
-        {"rel_path": "公文拟稿专员/核心机房整改方案.md"},
+        "library_read_section",
+        {"doc_id": alice_doc_id, "section_id": alice_sec_id},
     )
-    assert bob_cross_read_by_path["isError"] is True
+    assert bob_cross_read["isError"] is True
 
-    # 3. alice 本人支持按 doc_id 或 rel_path 双方式读取全文，且拒绝非法路径穿越
-    alice_read_by_id = handle_library_mcp_call(
+    # 3. alice 本人按 doc_id + section_id 精准读取章节，并通过 browse_index 列出本人目录
+    alice_read_sec = handle_library_mcp_call(
         library,
         audit,
         "alice",
-        "library_read_document",
-        {"doc_id": alice_doc_id},
+        "library_read_section",
+        {"doc_id": alice_doc_id, "section_id": alice_sec_id},
     )
-    assert alice_read_by_id["isError"] is False
-    doc_payload_1 = json.loads(alice_read_by_id["content"][0]["text"])
-    assert "切换时延小于 4 毫秒" in doc_payload_1["content_markdown"]
+    assert alice_read_sec["isError"] is False
+    sec_payload = json.loads(alice_read_sec["content"][0]["text"])
+    assert "切换时延小于 4 毫秒" in sec_payload["section_content"]
 
-    alice_read_by_rel = handle_library_mcp_call(
+    alice_browse = handle_library_mcp_call(
         library,
         audit,
         "alice",
-        "library_read_document",
-        {"rel_path": "公文拟稿专员/核心机房整改方案.md"},
+        "library_browse_index",
+        {"path_prefix": "公文拟稿专员"},
     )
-    assert alice_read_by_rel["isError"] is False
-    assert json.loads(alice_read_by_rel["content"][0]["text"])["doc_id"] == alice_doc_id
+    assert alice_browse["isError"] is False
+    browse_docs = json.loads(alice_browse["content"][0]["text"])["documents"]
+    assert any(d["doc_id"] == alice_doc_id for d in browse_docs)
 
-    bad_mcp_path = handle_library_mcp_call(
-        library,
-        audit,
-        "alice",
-        "library_read_document",
-        {"rel_path": "../../etc/passwd"},
-    )
-    assert bad_mcp_path["isError"] is True
-    assert "参数错误" in bad_mcp_path["content"][0]["text"]
+    # 4. 已退役旧双轨工具（library_search_chunks / library_read_document）直接返回未知工具错误
+    for retired_tool in ("library_search_chunks", "library_read_document"):
+        ret_res = handle_library_mcp_call(library, audit, "alice", retired_tool, {})
+        assert ret_res["isError"] is True
+        assert "未知工具" in ret_res["content"][0]["text"]
 
     assert "library_read" in {ev["action"] for ev in audit.list(20)}
 

@@ -45,10 +45,11 @@ export function TraceExportAction({ sessionId: propSessionId, sessions }) {
   const btnRef = React.useRef(null);
   const menuRef = React.useRef(null);
 
+  const isInspectSession = Boolean(inspectCtx && inspectCtx.active);
   const isAdmin = Boolean(
-    (me && (me.is_admin || (Array.isArray(me.roles) && me.roles.includes('platform-admin')))) ||
-      (publicConfig && publicConfig.is_admin) ||
-      (inspectCtx && inspectCtx.active),
+    isInspectSession ||
+      (me && (me.is_admin || (Array.isArray(me.roles) && me.roles.includes('platform-admin')))) ||
+      (publicConfig && publicConfig.is_admin),
   );
 
   React.useEffect(() => {
@@ -83,7 +84,9 @@ export function TraceExportAction({ sessionId: propSessionId, sessions }) {
     };
   }, [open]);
 
-  if (!isAdmin || !sid) return null;
+  // 日常对话页头零露出：会话诊断轨迹导出统一收纳在 /ops#audit 操作审计表，
+  // 仅在管理员跨实例只读轨迹巡检模式下于顶栏保留快捷导出按钮。
+  if (!isAdmin || !isInspectSession || !sid) return null;
 
   const toggleMenu = () => {
     setErrMsg('');
