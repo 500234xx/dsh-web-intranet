@@ -960,7 +960,13 @@ assert.equal(fp.checkInspectGuardrail('POST', '/user/alice/univer-api/buffer-ope
 assert.equal(fp.checkInspectGuardrail('POST', '/user/alice/univer-api/buffer-open', '/univer-api/buffer-open').blocked, true);
 assert.equal(fp.checkInspectGuardrail('POST', '/user/alice/univer-api/buffer-close', '/univer-api/buffer-close').blocked, false);
 assert.equal(fp.checkInspectGuardrail('POST', '/user/alice/universer-api/authz/-/object/-/batch_allowed', '/universer-api/authz/-/object/-/batch_allowed').blocked, false);
+assert.equal(fp.checkInspectGuardrail('POST', '/user/alice/uf/abc123/universer-api/authz/-/object/-/batch_allowed', '/uf/abc123/universer-api/authz/-/object/-/batch_allowed').blocked, false);
+assert.equal(fp.checkInspectGuardrail('POST', '/user/alice/uf/abc123/universer-api/save', '/uf/abc123/universer-api/save').blocked, true);
 assert.equal(fp.checkInspectGuardrail('POST', '/user/alice/api/dynamicCordisRunner/inventory', '/api/dynamicCordisRunner/inventory').blocked, false);
+assert.equal(fp.checkInspectGuardrail('POST', '/user/alice/api/dynamicCordisRunner/syncInspectManifest', '/api/dynamicCordisRunner/syncInspectManifest').blocked, false);
+assert.equal(fp.checkInspectGuardrail('POST', '/user/alice/api/schedule/catalog', '/api/schedule/catalog').blocked, false);
+assert.equal(fp.checkInspectGuardrail('POST', '/user/alice/api/commands/list', '/api/commands/list').blocked, false);
+assert.equal(fp.checkInspectGuardrail('POST', '/user/alice/api/skills/list', '/api/skills/list').blocked, false);
 assert.equal(fp.checkInspectGuardrail('POST', '/user/alice/api/session/list', '/api/session/list').blocked, false);
 assert.equal(fp.checkInspectGuardrail('POST', '/user/alice/api/settings/describe', '/api/settings/describe').blocked, false);
 assert.equal(fp.checkInspectGuardrail('GET', '/user/alice/plugins/?modules=@deepseek-ai/dsh-api-terminal-controller/client', '/plugins/').blocked, false);

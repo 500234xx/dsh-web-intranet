@@ -364,6 +364,7 @@ function checkInspectGuardrail(methodRaw, rawPath, subPath, isUpgrade = false) {
       "/universer-api/authz/-/object/-/batch_allowed",
       // DSH 0.3.0 客户端只读 Typert RPC（严禁放入 create/prompt/rename/fork/selectModel/cancel/set/unset/mutate/delete/archive 等任何写操作）
       "/api/dynamicCordisRunner/inventory",
+      "/api/dynamicCordisRunner/syncInspectManifest",
       "/api/remoteConnection/status",
       "/api/remoteAccess/follow",
       "/api/session/list",
@@ -378,6 +379,9 @@ function checkInspectGuardrail(methodRaw, rawPath, subPath, isUpgrade = false) {
       "/api/session/attachment",
       "/api/settings/describe",
       "/api/settings/catalog",
+      "/api/schedule/catalog",
+      "/api/commands/list",
+      "/api/skills/list",
       "/api/workspace/list",
       "/api/workspaceFiles/list",
       "/api/workspaceFiles/stat",
@@ -448,6 +452,10 @@ function checkInspectGuardrail(methodRaw, rawPath, subPath, isUpgrade = false) {
       isReadOnlyBufferOpen = false;
     }
   }
+  const isUniverAuthzQuery =
+    method === "POST" &&
+    (subPath === "/universer-api/authz/-/object/-/batch_allowed" ||
+      /^\/uf\/[^/]+\/universer-api\/authz\/-\/object\/-\/batch_allowed$/.test(subPath));
   if (
     subPath === "/univer-api/office-save" ||
     subPath === "/univer-api/worktree-action" ||
@@ -457,6 +465,7 @@ function checkInspectGuardrail(methodRaw, rawPath, subPath, isUpgrade = false) {
     (subPath !== "/univer-api/buffer-pages" &&
       /^\/univer-api\/.*(save|write|import|create|new|delete|remove|patch|put|action)/i.test(subPath)) ||
     (!isReadMethod &&
+      !isUniverAuthzQuery &&
       (subPath === "/uf" ||
         subPath.startsWith("/uf/") ||
         subPath === "/univer-viewer" ||
@@ -473,7 +482,7 @@ function checkInspectGuardrail(methodRaw, rawPath, subPath, isUpgrade = false) {
   if (!isReadMethod) {
     const isInspectSafePost =
       method === "POST" &&
-      (readonlyPostPaths.has(subPath) || isReadOnlyBufferOpen);
+      (readonlyPostPaths.has(subPath) || isReadOnlyBufferOpen || isUniverAuthzQuery);
     if (!isInspectSafePost) {
       return {
         blocked: true,
