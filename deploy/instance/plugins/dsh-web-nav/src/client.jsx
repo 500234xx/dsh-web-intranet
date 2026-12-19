@@ -524,10 +524,17 @@ export function apply(ctx) {
     };
     ctx.effect(() => {
       const unsub = ctx.workspaces.list.subscribe(tryBindDefaultWorkspace);
+      const unsubPanel =
+        ctx.layout && ctx.layout.panelInfo && typeof ctx.layout.panelInfo.subscribe === 'function'
+          ? ctx.layout.panelInfo.subscribe(() => {
+              if (!autoBound) setTimeout(tryBindDefaultWorkspace, 120);
+            })
+          : null;
       timer = setInterval(tryBindDefaultWorkspace, 800);
       const stopTimeout = setTimeout(stopTimer, 12000);
       return () => {
         if (typeof unsub === 'function') unsub();
+        if (typeof unsubPanel === 'function') unsubPanel();
         stopTimer();
         clearTimeout(stopTimeout);
       };

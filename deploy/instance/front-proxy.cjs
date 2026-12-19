@@ -389,9 +389,20 @@ function checkInspectGuardrail(methodRaw, rawPath, subPath) {
     };
   }
 
-  // 4) 拦截 Univer 在线套件一切写保存/动作接口（只读巡检仅放行 editable=false 的瞬态缓冲查看、buffer-pages 瞬态页图与 buffer-close）
-  const isReadOnlyBufferOpen =
-    subPath === "/univer-api/buffer-open" && /[?&]editable=(?:false|0)(?:&|$)/i.test(String(rawPath || ""));
+  // 4) 拦截 Univer 在线套件一切写保存/动作接口（只读巡检仅放行全部 editable 参数均为 false/0 的瞬态缓冲查看、buffer-pages 瞬态页图与 buffer-close）
+  let isReadOnlyBufferOpen = false;
+  if (subPath === "/univer-api/buffer-open") {
+    try {
+      const parsedBufferUrl = new URL(String(rawPath || "/"), "http://localhost");
+      const editableVals = parsedBufferUrl.searchParams
+        .getAll("editable")
+        .map((v) => String(v || "").trim().toLowerCase());
+      isReadOnlyBufferOpen =
+        editableVals.length > 0 && editableVals.every((v) => v === "false" || v === "0");
+    } catch {
+      isReadOnlyBufferOpen = false;
+    }
+  }
   if (
     subPath === "/univer-api/office-save" ||
     subPath === "/univer-api/worktree-action" ||
@@ -413,24 +424,14 @@ function checkInspectGuardrail(methodRaw, rawPath, subPath) {
     };
   }
 
-  // 5) 拦截资料库、工作区、工具箱、个人记忆与对话状态插件一切非 GET/HEAD 写删请求
+  // 5) 管理员只读巡检模式：除极少数显式只读/释放接口外，默认拒绝一切非 GET/HEAD 写删请求（防未登记原生/插件 POST 写逃逸）
   if (!isReadMethod) {
-    const protectedPrefixes = [
-      "/api/dsh-web-library",
-      "/api/dsh-web-workspace",
-      "/api/dsh-web-market",
-      "/api/dsh-web-nav",
-      "/api/dsh-genui",
-      "/message-rewind",
-      "/dsh-memory",
-      "/plugins/dsh-compaction-weave",
-    ];
-    if (
-      protectedPrefixes.some((p) => subPath === p || subPath.startsWith(`${p}/`)) ||
-      method === "PUT" ||
-      method === "PATCH" ||
-      method === "DELETE"
-    ) {
+    const isInspectSafePost =
+      method === "POST" &&
+      (subPath === "/univer-api/buffer-close" ||
+        subPath === "/univer-api/buffer-pages" ||
+        isReadOnlyBufferOpen);
+    if (!isInspectSafePost) {
       return {
         blocked: true,
         reason: "workspace_write_disabled_in_inspect_mode",
@@ -448,18 +449,25 @@ const DSH_UPSTREAM_PORT =
 const UPSTREAM_COOKIE_FILE =
   String(process.env.DSH_UPSTREAM_COOKIE_FILE || "").trim() || "/tmp/.dsh-upstream-cookie";
 let cachedUpstreamCookie = "";
+let cachedUpstreamCookieMtimeMs = -1;
 
 function readUpstreamCookie(cookieFile = UPSTREAM_COOKIE_FILE) {
   const target = String(cookieFile || "").trim();
   if (!target) return "";
-  if (target === UPSTREAM_COOKIE_FILE && cachedUpstreamCookie) {
-    return cachedUpstreamCookie;
-  }
   try {
+    const st = fs.statSync(target);
+    if (
+      target === UPSTREAM_COOKIE_FILE &&
+      cachedUpstreamCookie &&
+      st.mtimeMs === cachedUpstreamCookieMtimeMs
+    ) {
+      return cachedUpstreamCookie;
+    }
     const val = fs.readFileSync(target, "utf8").trim();
     if (val) {
       if (target === UPSTREAM_COOKIE_FILE) {
         cachedUpstreamCookie = val;
+        cachedUpstreamCookieMtimeMs = st.mtimeMs;
       }
       return val;
     }
@@ -683,7 +691,7 @@ const server = http.createServer(async (req, res) => {
 
   if (inspectMode) {
     reportAdminInspectAudit(identity.username, req);
-    const guard = checkInspectGuardrail(req.method, pathname, subPath);
+    const guard = checkInspectGuardrail(req.method, req.url || pathname, subPath);
     if (guard.blocked) {
       sendJson(res, 403, {
         code: "inspect_readonly",
@@ -698,7 +706,7 @@ const server = http.createServer(async (req, res) => {
   } else if (
     identity.authenticated &&
     (!OWNER_USER || identity.username === OWNER_USER) &&
-    subPath !== "/healthz"
+    !BACKGROUND_TELEMETRY_SUBPATHS.has(subPath)
   ) {
     recordHumanActivity();
   }
@@ -747,6 +755,14 @@ const server = http.createServer(async (req, res) => {
 
   proxy.web(req, res, { target: "http://127.0.0.1:8889" });
 });
+
+const BACKGROUND_TELEMETRY_SUBPATHS = new Set([
+  "/healthz",
+  "/plugins/dsh-compaction-weave/rpc",
+  "/api/dsh-web-recover/ping",
+  "/api/dsh-web-inspect/status",
+  "/api/dsh-web-browser/status",
+]);
 
 const HUMAN_ACTIVITY_FILE =
   process.env.DSH_HUMAN_ACTIVITY_FILE || "/tmp/dsh-last-human-activity";
@@ -855,7 +871,7 @@ server.on("upgrade", async (req, socket, head) => {
 
     if (inspectMode) {
       reportAdminInspectAudit(identity.username, req);
-      const guard = checkInspectGuardrail("GET", pathname, subPath);
+      const guard = checkInspectGuardrail("GET", req.url || pathname, subPath);
       if (guard.blocked) {
         rejectSocketJson(socket, 403, "Forbidden", {
           code: "inspect_readonly",
@@ -867,6 +883,14 @@ server.on("upgrade", async (req, socket, head) => {
       }
     } else if (identity.authenticated && (!OWNER_USER || identity.username === OWNER_USER)) {
       recordHumanActivity();
+    }
+
+    if (identity.authenticated) {
+      req.headers["x-dsh-visitor-user"] = identity.username;
+      req.headers["x-dsh-visitor-admin"] = identity.isAdmin ? "1" : "0";
+      if (inspectMode) {
+        req.headers["x-dsh-inspect-mode"] = "1";
+      }
     }
 
     if (socket.destroyed || !socket.writable) return;

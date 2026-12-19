@@ -377,7 +377,9 @@ export async function renderExternal(view, toolsEl, opts = {}) {
       ${
         activeTypeFilter === 'llm'
           ? '<button type="button" class="q-btn q-btn--primary q-btn--sm" id="ext-add-pool-btn">+ 接入大模型</button>'
-          : '<button type="button" class="q-btn q-btn--primary q-btn--sm" id="ext-add-svc-btn">+ 接入 HTTP 服务</button>'
+          : activeTypeFilter === 'api'
+            ? '<button type="button" class="q-btn q-btn--primary q-btn--sm" id="ext-add-svc-btn">+ 接入 HTTP 服务</button>'
+            : ''
       }
     `;
     toolsEl.querySelector('#ext-cats-btn')?.addEventListener('click', openCategoriesModal);
@@ -1057,7 +1059,10 @@ export async function renderExternal(view, toolsEl, opts = {}) {
         return `model_tier:${b.model_tier}`;
       }
       if (cachedPool.length) {
-        const hintRe = sid === 'image' ? /image|flux|sdxl|kolors|cogview|wanx/i : /ocr|vl\b|vision/i;
+        const hintRe =
+          sid === 'image' || sid === 'image_edit'
+            ? /image|flux|sdxl|kolors|cogview|wanx|edit/i
+            : /ocr|vl\b|vision/i;
         const matched = cachedPool.find((n) => hintRe.test(`${n.id || ''} ${n.name || ''} ${n.upstream || ''}`));
         if (matched) return `model_node:${matched.id}`;
         return `model_node:${cachedPool[0].id}`;
@@ -1106,10 +1111,11 @@ export async function renderExternal(view, toolsEl, opts = {}) {
     };
 
     const initVisionBinding = getSlotBinding('vision');
-    const initImageBinding = getSlotBinding('image');
+    const initImageBinding = getSlotBinding(initSid === 'image_edit' ? 'image_edit' : 'image');
     const initSlotBinding = getSlotBinding(initSid);
+    const isReusableCapSid = (s) => s === 'vision' || s === 'image' || s === 'image_edit';
     const initSupplyMode =
-      (initSid === 'vision' || initSid === 'image') &&
+      isReusableCapSid(initSid) &&
       (initSlotBinding.target_type === 'model_node' || initSlotBinding.target_type === 'model_tier')
         ? 'reuse_model'
         : 'service';
@@ -1117,7 +1123,9 @@ export async function renderExternal(view, toolsEl, opts = {}) {
     const initImgBody =
       (initSupplyMode === 'reuse_model'
         ? initImageBinding.default_body
-        : svc?.id === 'image' && svc?.default_body && Object.keys(svc.default_body).length
+        : (svc?.id === 'image' || svc?.id === 'image_edit') &&
+            svc?.default_body &&
+            Object.keys(svc.default_body).length
           ? svc.default_body
           : initImageBinding.default_body) || {};
     const initImgWidth = initImgBody.width ?? DEFAULT_IMAGE_PARAMS.width;
@@ -1491,13 +1499,13 @@ export async function renderExternal(view, toolsEl, opts = {}) {
               ? rawTok || (instances[0].api_key ? instances[0].api_key : svc?.has_auth_token ? '******' : '')
               : '';
           const probeAdapter =
-            sid === 'vision' || sid === 'image'
+            sid === 'vision' || sid === 'image' || sid === 'image_edit'
               ? String(adapterSel?.value || '').trim()
               : sid === 'decision'
                 ? svc?.adapter || activeTemplateAdapter || 'system_one'
                 : svc?.adapter || activeTemplateAdapter || '';
           const probeUpstreamModel =
-            (sid === 'vision' || sid === 'image') && isChatProtocolAdapter(probeAdapter)
+            (sid === 'vision' || sid === 'image' || sid === 'image_edit') && isChatProtocolAdapter(probeAdapter)
               ? (upstreamModelInput?.value || '').trim()
               : '';
           const r = await api('/admin/open-services/probe', {
@@ -1834,8 +1842,8 @@ export async function renderExternal(view, toolsEl, opts = {}) {
 
     openModal({
       title: '工作台内置能力映射',
-      width: '780px',
-      body: `
+      size: 'l',
+      html: `
         <div style="display:flex;flex-direction:column;gap:14px;">
           <div class="q-subtle" style="font-size:13px;line-height:1.5;">
             平台内置语音输入、会议录音分离、语音合成、视觉 OCR、文生图等模块均可按需独立指向任意已接入的 HTTP 服务或模型节点；多个功能也可指向同一个服务复用。服务里填写全量完整 URL 时，网关按原地址直发、不拼接子路径。
@@ -2008,6 +2016,11 @@ export async function renderExternal(view, toolsEl, opts = {}) {
           };
         });
       }
+    }
+
+    const searchInputEl = view.querySelector('#res-search-input');
+    if (searchInputEl) {
+      searchInputEl.hidden = activeTypeFilter === 'collab_kb';
     }
 
     const llmHost = view.querySelector('#res-llm-section');

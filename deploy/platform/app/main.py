@@ -6321,6 +6321,8 @@ async def ops_put_gateway_resilience(request: Request):
                     "num_retries": saved["num_retries"],
                     "allowed_fails": saved["allowed_fails"],
                     "cooldown_time": saved["cooldown_sec"],
+                    "timeout": saved["timeout_sec"],
+                    "stream_timeout": saved["timeout_sec"],
                 }
             },
         )
@@ -6999,7 +7001,13 @@ def ops_recycle(request: Request):
     users = _hub_get("/users")
     if users.status_code != 200:
         return JSONResponse({"error": "hub 不可达"}, status_code=502)
-    keep_alive_set = set(_active_keep_alive_usernames())
+    base_keep_alive = _active_keep_alive_usernames()
+    sched_plan = compute_schedule_plan(
+        schedule_wake_store.list_all(),
+        keep_alive_users=set(base_keep_alive),
+        allowed_fn=_schedule_allowed_user,
+    )
+    keep_alive_set = set(base_keep_alive) | set(sched_plan.get("protected_users") or [])
     for u in users.json():
         uname = u.get("name") or ""
         if uname in keep_alive_set:

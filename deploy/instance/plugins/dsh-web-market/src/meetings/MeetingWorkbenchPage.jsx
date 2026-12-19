@@ -112,6 +112,12 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
   const recExtRef = useRef('.webm');
   const appendChainRef = useRef(Promise.resolve());
   const timerRef = useRef(null);
+  const activeIdRef = useRef('');
+  const audioRelPathRef = useRef('');
+  const sessionAudioRelRef = useRef('');
+  const chunkAppendFailedRef = useRef(false);
+  activeIdRef.current = activeId;
+  audioRelPathRef.current = audioRelPath;
 
   const stopTracksAndTimer = useCallback(() => {
     if (timerRef.current) {
@@ -162,6 +168,8 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
 
   const hydrateMeetingRecord = useCallback((m) => {
     if (!m) {
+      activeIdRef.current = '';
+      audioRelPathRef.current = '';
       setActiveId('');
       setFolderRelPath('');
       setMeetingTitle('');
@@ -178,6 +186,8 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
       setNoticeErr('');
       return;
     }
+    activeIdRef.current = m.id || '';
+    audioRelPathRef.current = m.audioRelPath || '';
     setActiveId(m.id || '');
     setFolderRelPath(m.folderRelPath || '');
     setMeetingTitle(m.title || '');
@@ -210,7 +220,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
   }, []);
 
   const loadMeetings = useCallback(
-    async (preferSelectId = '') => {
+    async (preferSelectId = '', { autoSelectFirst = false } = {}) => {
       setLoadingList(true);
       try {
         const res = await libraryJsonFetch('meetings');
@@ -219,7 +229,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
         if (preferSelectId) {
           const hit = list.find((x) => x.id === preferSelectId || x.folderRelPath === preferSelectId);
           if (hit) hydrateMeetingRecord(hit);
-        } else if (!activeId && list.length > 0) {
+        } else if (autoSelectFirst && !activeIdRef.current && list.length > 0) {
           hydrateMeetingRecord(list[0]);
         }
       } catch (err) {
@@ -228,12 +238,12 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
         setLoadingList(false);
       }
     },
-    [activeId, hydrateMeetingRecord],
+    [hydrateMeetingRecord],
   );
 
   useEffect(() => {
-    void loadMeetings();
-    const onFilesChanged = () => void loadMeetings();
+    void loadMeetings('', { autoSelectFirst: true });
+    const onFilesChanged = () => void loadMeetings('', { autoSelectFirst: false });
     if (typeof window !== 'undefined') {
       window.addEventListener('dsh:library-files-changed', onFilesChanged);
       return () => window.removeEventListener('dsh:library-files-changed', onFilesChanged);
@@ -395,10 +405,25 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
           if (r.ok && data?.ok !== false) {
             setSavedChunks((n) => n + 1);
             if (data.size_bytes) setSavedBytes(Number(data.size_bytes));
-            if (data.relPath) setAudioRelPath(String(data.relPath));
+            if (data.relPath) {
+              const nextRel = String(data.relPath);
+              sessionAudioRelRef.current = nextRel;
+              audioRelPathRef.current = nextRel;
+              setAudioRelPath(nextRel);
+            }
+          } else {
+            chunkAppendFailedRef.current = true;
+            setNoticeErr(
+              `录音分片落盘失败（HTTP ${r.status}：${data?.error || '请检查空间配额或网络连接'}），停止录音时将自动尝试整段补传。`,
+            );
           }
         })
-        .catch(() => {});
+        .catch((err) => {
+          chunkAppendFailedRef.current = true;
+          setNoticeErr(
+            `录音分片保存异常（${err?.message || '网络波动'}），停止录音时将自动尝试整段补传。`,
+          );
+        });
       appendChainRef.current = nextTask;
       return nextTask;
     },
@@ -427,6 +452,8 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
       const { mime, ext } = pickSupportedAudioMime();
       recExtRef.current = ext;
       recordingIdRef.current = `rec_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+      sessionAudioRelRef.current = '';
+      chunkAppendFailedRef.current = false;
       chunksMemRef.current = [];
       setSavedChunks(0);
       setSavedBytes(0);
@@ -491,30 +518,70 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
     });
     chunksMemRef.current = [];
 
-    let finalRel = audioRelPath;
+    let finalRel = sessionAudioRelRef.current || '';
     let finalName = `${meetingTitle.trim() || '现场会议录音'}${ext}`;
-    try {
-      const finData = await libraryJsonFetch('recording/finalize', {
-        method: 'POST',
-        body: {
-          recordingId: recordingIdRef.current,
-          title: meetingTitle.trim(),
-        },
-      });
-      if (finData?.file?.relPath) {
-        finalRel = finData.file.relPath;
-        finalName = finData.file.title || finalName;
-        setAudioRelPath(finalRel);
-        setAudioFilename(finalName);
+    if (!chunkAppendFailedRef.current) {
+      try {
+        const finData = await libraryJsonFetch('recording/finalize', {
+          method: 'POST',
+          body: {
+            recordingId: recordingIdRef.current,
+            title: meetingTitle.trim(),
+          },
+        });
+        if (finData?.file?.relPath) {
+          finalRel = finData.file.relPath;
+          finalName = finData.file.title || finalName;
+          sessionAudioRelRef.current = finalRel;
+          audioRelPathRef.current = finalRel;
+          setAudioRelPath(finalRel);
+          setAudioFilename(finalName);
+        }
+      } catch {
+        // keep existing appended relPath or fall back to fullBlob upload below
       }
-    } catch {
-      // keep existing appended relPath
+    }
+
+    if ((!finalRel || chunkAppendFailedRef.current) && fullBlob.size > 0) {
+      try {
+        const targetFolder = folderRelPath || '会议纪要';
+        const qs = new URLSearchParams({
+          parentPath: targetFolder,
+          filename: finalName,
+        });
+        const up = await fetch(instanceApiUrl(`api/dsh-web-library/upload?${qs.toString()}`), {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'content-type': fullBlob.type || 'application/octet-stream' },
+          body: fullBlob,
+        });
+        const upData = await up.json().catch(() => ({}));
+        if (up.ok && upData?.file?.relPath) {
+          finalRel = String(upData.file.relPath);
+          sessionAudioRelRef.current = finalRel;
+          audioRelPathRef.current = finalRel;
+          chunkAppendFailedRef.current = false;
+          setAudioRelPath(finalRel);
+          setAudioFilename(finalName);
+          setSavedBytes(upData.file.size_bytes || fullBlob.size);
+          setNoticeErr('');
+        } else {
+          setNoticeErr(upData?.error || '录音归档上传失败，请检查个人资料库空间后重试');
+        }
+      } catch (err) {
+        setNoticeErr(err?.message || '录音归档上传失败，请检查网络连接后重试');
+      }
+    }
+    if (!finalRel) {
+      finalRel = audioRelPathRef.current || audioRelPath;
     }
 
     setLocalAudioBlob(fullBlob);
     setRecState('idle');
     await persistCurrentMeeting({ audioRelPath: finalRel, audioFilename: finalName });
-    toast?.('录音已自动归档至「资料库 → 会议纪要」');
+    if (finalRel) {
+      toast?.('录音已自动归档至「资料库 → 会议纪要」');
+    }
   };
 
   const handleUploadAudio = async (e) => {
@@ -524,8 +591,6 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
     setNoticeErr('');
     const inferredTitle = meetingTitle.trim() || file.name.replace(/\.[a-z0-9]{2,5}$/i, '');
     if (!meetingTitle.trim()) setMeetingTitle(inferredTitle);
-    setLocalAudioBlob(file);
-    setAudioFilename(file.name);
 
     try {
       let targetFolder = folderRelPath;
@@ -545,6 +610,9 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
       });
       const upData = await up.json().catch(() => ({}));
       if (up.ok && upData?.file?.relPath) {
+        setLocalAudioBlob(file);
+        setAudioFilename(file.name);
+        audioRelPathRef.current = String(upData.file.relPath);
         setAudioRelPath(upData.file.relPath);
         setSavedBytes(upData.file.size_bytes || file.size);
         await persistCurrentMeeting({
@@ -554,6 +622,8 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
           audioFilename: file.name,
         });
         toast?.(`录音文件已存入「${upData.file.relPath}」`);
+      } else {
+        setNoticeErr(upData?.error || `上传会议录音失败（HTTP ${up.status}），请检查文件大小与资料库配额`);
       }
     } catch (err) {
       setNoticeErr(err?.message || '上传会议录音失败');
@@ -733,7 +803,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
     const fRel = saved?.folderRelPath || folderRelPath;
     const sid = await ensureBlankSessionWithPreset(
       { sessions, uiWorkspace, remote, layout },
-      'writing',
+      'standard',
     );
     const targetKey = sid || 'draft';
     const cites = [];
@@ -1066,7 +1136,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                   {`已自动落盘保存 ${savedChunks} 个分片（${formatBytes(savedBytes)}）`}
                 </span>
               ) : null}
-              {audioPlaybackUrl ? (
+              {recState === 'idle' && audioPlaybackUrl ? (
                 <audio
                   ref={audioRef}
                   controls
@@ -1407,12 +1477,14 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                         icon="trash"
                         size="sm"
                         label="移除议题"
-                        onClick={() =>
-                          setSummaryData((p) => ({
-                            ...p,
-                            topics: p.topics.filter((_, i) => i !== idx),
-                          }))
-                        }
+                        onClick={() => {
+                          const nextSummary = {
+                            ...summaryData,
+                            topics: (summaryData.topics || []).filter((_, i) => i !== idx),
+                          };
+                          setSummaryData(nextSummary);
+                          void persistCurrentMeeting({ summaryData: nextSummary });
+                        }}
                       />
                     ) : null}
                   </div>
@@ -1576,15 +1648,18 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                             icon="trash"
                             size="sm"
                             label="移除待办"
-                            onClick={() =>
-                              setSummaryData((p) => ({
-                                ...p,
+                            onClick={() => {
+                              const prevItems = summaryData.action_items || [];
+                              const nextSummary = {
+                                ...summaryData,
                                 action_items:
-                                  p.action_items.length > 1
-                                    ? p.action_items.filter((_, i) => i !== idx)
+                                  prevItems.length > 1
+                                    ? prevItems.filter((_, i) => i !== idx)
                                     : [{ task: '', owner: '', dept: '', deadline: '', quote: '' }],
-                              }))
-                            }
+                              };
+                              setSummaryData(nextSummary);
+                              void persistCurrentMeeting({ summaryData: nextSummary });
+                            }}
                           />
                         </td>
                       ) : null}

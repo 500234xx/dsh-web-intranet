@@ -60,6 +60,8 @@ const SCOPE_LABELS = {
   speech: '语音与声纹分离 (speech)',
   image: '图像生成 (image)',
   embedding: '向量重排 (embedding)',
+  collab: '多人协同文档 (collab)',
+  kb: '公司与专属知识库 (kb)',
 };
 
 const CHECK_SVG =
@@ -114,6 +116,33 @@ function openCurlExamplesModal(openBase, keyItem) {
   -H "Content-Type: application/json" \\
   -d '{"username":"zhangsan","preset_id":"standard","message":"整理本周工作要点","async":true}'`;
 
+  const snippetBlocks = [
+    {
+      key: 'llm',
+      allowed: scopes.has('*') || scopes.has('llm'),
+      title: 'OpenAI 兼容大模型网关 (/llm/v1)',
+      code: llmSnippet,
+    },
+    {
+      key: 'doc',
+      allowed: scopes.has('*') || scopes.has('doc'),
+      title: '文档转换服务 (/doc/convert)',
+      code: docSnippet,
+    },
+    {
+      key: 'dec',
+      allowed: scopes.has('*') || scopes.has('decision'),
+      title: '快速决策 (/decision/evaluate)',
+      code: decSnippet,
+    },
+    {
+      key: 'agent',
+      allowed: scopes.has('*') || scopes.has('agent'),
+      title: '异步智能体对话 (/agent/chat)',
+      code: agentSnippet,
+    },
+  ].filter((x) => x.allowed);
+
   openModal({
     title: `调用代码示例 · ${keyItem?.name || '开放网关'}`,
     size: 'l',
@@ -121,39 +150,22 @@ function openCurlExamplesModal(openBase, keyItem) {
       <div style="display:flex;flex-direction:column;gap:12px;">
         <div class="q-subtle">已授权范围：${(keyItem?.scopes || ['*']).map((s) => scopeLabel(s)).join('、')} · 速率限制：${keyItem?.rpm_limit ? `${keyItem.rpm_limit} 次/分` : '不限'} · 日配额：${keyItem?.daily_limit ? `${keyItem.daily_limit} 次/日` : '不限'}</div>
         ${
-          scopes.has('*') || scopes.has('llm')
-            ? `
+          snippetBlocks.length
+            ? snippetBlocks
+                .map(
+                  (blk) => `
           <div class="ops-card ops-card--subtle" style="padding:12px;display:flex;flex-direction:column;gap:6px;">
             <div style="display:flex;justify-content:space-between;align-items:center;">
-              <strong>OpenAI 兼容大模型网关 (/llm/v1)</strong>
-              <button type="button" class="q-btn q-btn--ghost q-btn--xs" data-copy-snippet="llm">复制</button>
+              <strong>${esc(blk.title)}</strong>
+              <button type="button" class="q-btn q-btn--ghost q-btn--xs" data-copy-snippet="${esc(blk.key)}">复制</button>
             </div>
-            <pre style="margin:0;font-family:var(--q-font-mono);font-size:12px;white-space:pre-wrap;word-break:break-all;">${esc(llmSnippet)}</pre>
+            <pre style="margin:0;font-family:var(--q-font-mono);font-size:12px;white-space:pre-wrap;word-break:break-all;">${esc(blk.code)}</pre>
           </div>
-        `
-            : ''
+        `,
+                )
+                .join('')
+            : `<div class="q-notice"><div>当前密钥仅授权专项范围（${esc((keyItem?.scopes || []).map((s) => scopeLabel(s)).join('、'))}），请前往「服务中心（接口手册）」查看对应接口的请求报文与在线调试示例。</div></div>`
         }
-        <div class="ops-card ops-card--subtle" style="padding:12px;display:flex;flex-direction:column;gap:6px;">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <strong>文档转换服务 (/doc/convert)</strong>
-            <button type="button" class="q-btn q-btn--ghost q-btn--xs" data-copy-snippet="doc">复制</button>
-          </div>
-          <pre style="margin:0;font-family:var(--q-font-mono);font-size:12px;white-space:pre-wrap;word-break:break-all;">${esc(docSnippet)}</pre>
-        </div>
-        <div class="ops-card ops-card--subtle" style="padding:12px;display:flex;flex-direction:column;gap:6px;">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <strong>快速决策 (/decision/evaluate)</strong>
-            <button type="button" class="q-btn q-btn--ghost q-btn--xs" data-copy-snippet="dec">复制</button>
-          </div>
-          <pre style="margin:0;font-family:var(--q-font-mono);font-size:12px;white-space:pre-wrap;word-break:break-all;">${esc(decSnippet)}</pre>
-        </div>
-        <div class="ops-card ops-card--subtle" style="padding:12px;display:flex;flex-direction:column;gap:6px;">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <strong>异步智能体对话 (/agent/chat)</strong>
-            <button type="button" class="q-btn q-btn--ghost q-btn--xs" data-copy-snippet="agent">复制</button>
-          </div>
-          <pre style="margin:0;font-family:var(--q-font-mono);font-size:12px;white-space:pre-wrap;word-break:break-all;">${esc(agentSnippet)}</pre>
-        </div>
       </div>
     `,
     onMount: (el) => {
@@ -174,6 +186,9 @@ export async function renderModels(view, toolsEl, opts = {}) {
     activeOrchTab = 'tiers';
   }
 
+  let triggerOpenTierDefDrawer = null;
+  let triggerOpenKeyModal = null;
+
   const paintTopbarTools = () => {
     if (!toolsEl) return;
     toolsEl.innerHTML = `
@@ -185,12 +200,10 @@ export async function renderModels(view, toolsEl, opts = {}) {
     toolsEl.querySelector('#btn-models-refresh').onclick = () => void renderModels(view, toolsEl);
     toolsEl.querySelector('#orch-goto-resources').onclick = () => void switchPanel('resources', { pushHistory: true });
     toolsEl.querySelector('#btn-add-tier-def-top')?.addEventListener('click', () => {
-      const trigger = view.querySelector('#btn-add-tier-def');
-      if (trigger) trigger.click();
+      if (triggerOpenTierDefDrawer) triggerOpenTierDefDrawer();
     });
     toolsEl.querySelector('#orch-issue-key-btn-top')?.addEventListener('click', () => {
-      const trigger = view.querySelector('#orch-issue-key-btn');
-      if (trigger) trigger.click();
+      if (triggerOpenKeyModal) triggerOpenKeyModal();
     });
   };
   paintTopbarTools();
@@ -205,7 +218,6 @@ export async function renderModels(view, toolsEl, opts = {}) {
   const md = mRes.data || {};
   const primaryId = md.primary_id || 'dsh-default';
   const defaultChatModel = md.default_model || 'dsh-fast';
-  const fastPtcDefault = md.fast_mode_ptc_default !== false;
   const s1Router = md.system_one_router || {};
   const autoThinkingUpgrade = Boolean(s1Router.enabled ?? md.auto_thinking_upgrade);
   const gwRes = md.gateway_resilience || {
@@ -581,7 +593,6 @@ export async function renderModels(view, toolsEl, opts = {}) {
               ${helpTip('每个逻辑档位面向员工工作台与开放网关提供稳定模型名；所有档位节点原生声明支持图文输入，直接选定具备多模态能力的对话模型即可看图识文。点击卡片右上角「配置」可调整绑定节点、权重配比与工具并发加速。')}
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="btn-add-tier-def">+ 新增模型档位</button>
               <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="btn-probe-primary">拨测默认对话档</button>
             </div>
           </div>
@@ -792,7 +803,6 @@ export async function renderModels(view, toolsEl, opts = {}) {
             <span class="q-section-title">外部调用接入密钥与限流配额</span>
             ${helpTip('工作台内部通过 dsh-open 免密钥直连；第三方业务系统使用 ak-* 分权密钥按授权服务范围、人员边界及分钟/日限流配额受控调用。')}
           </div>
-          <button type="button" class="q-btn q-btn--primary q-btn--sm" id="orch-issue-key-btn">+ 签发接入密钥</button>
         </div>
         <div id="orch-keys-wrap"></div>
       </section>
@@ -844,7 +854,7 @@ export async function renderModels(view, toolsEl, opts = {}) {
   });
 
   // --- Tier drawer / move / delete ---
-  view.querySelector('#btn-add-tier-def')?.addEventListener('click', () => openTierDefDrawer(null));
+  triggerOpenTierDefDrawer = () => openTierDefDrawer(null);
 
   view.querySelectorAll('[data-edit-tier-def]').forEach((btn) => {
     btn.onclick = () => {
@@ -963,16 +973,6 @@ export async function renderModels(view, toolsEl, opts = {}) {
   view.querySelector('#model-map-form')?.addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const subBtn = ev.target.querySelector('button[type="submit"]');
-    const poolRoutes = {};
-    for (const t of tiers) {
-      const explicitList = Array.isArray(explicitRoutes[t.id]) ? explicitRoutes[t.id] : [];
-      const effList = Array.isArray(effectiveRoutes[t.id]) ? effectiveRoutes[t.id] : [];
-      poolRoutes[t.id] = explicitList.length ? explicitList : t.id === primaryId ? effList : [];
-    }
-    if (!poolRoutes[primaryId] || poolRoutes[primaryId].length === 0) {
-      toast(`「${tierTitleById.get(primaryId) || primaryId}」至少需要绑定 1 个模型节点`, 'warn');
-      return;
-    }
     const routerCfg = readRouterDraftFromDom();
     if (!routerCfg) return;
     if (routerCfg.enabled && routerCfg.provider_mode !== 'pool_node' && !decUrls.length) {
@@ -981,21 +981,6 @@ export async function renderModels(view, toolsEl, opts = {}) {
     }
     if (subBtn) subBtn.disabled = true;
 
-    const fastTierPtc = Boolean((tiers.find((t) => t.id === 'dsh-fast') || {}).ptc_enabled ?? fastPtcDefault);
-    const r = await api('/admin/model-tiers', {
-      method: 'POST',
-      body: {
-        pool_routes: poolRoutes,
-        primary_pool: poolRoutes[primaryId][0],
-        fast_mode_ptc_default: fastTierPtc,
-        auto_thinking_upgrade: routerCfg.enabled,
-      },
-    });
-    if (!r.ok) {
-      if (subBtn) subBtn.disabled = false;
-      toast(r.error || '保存模型档位路由失败', 'danger');
-      return;
-    }
     const rr = await api('/admin/model-router', { method: 'PUT', body: routerCfg });
     if (subBtn) subBtn.disabled = false;
     if (rr.ok) {
@@ -1152,7 +1137,7 @@ export async function renderModels(view, toolsEl, opts = {}) {
     const isCustomSubj = !(rawSubjList.length === 1 && rawSubjList[0] === '*');
     const scopeChoices = availableScopes.length
       ? availableScopes
-      : ['agent', 'decision', 'doc', 'library', 'directory', 'idp', 'automation', 'llm', 'vision', 'speech'];
+      : ['agent', 'decision', 'doc', 'library', 'directory', 'idp', 'automation', 'llm', 'vision', 'speech', 'image', 'embedding', 'collab', 'kb'];
 
     openModal({
       title: isEdit ? `调整密钥权限与限流 · ${existingKey.name}` : '签发开放服务分权接入密钥',
@@ -1230,9 +1215,11 @@ export async function renderModels(view, toolsEl, opts = {}) {
             subjWrap.hidden = subjModeSel.value !== 'custom';
           };
         }
+        let usedAllPreset = curScopes.has('*');
         el.querySelectorAll('[data-ak-preset]').forEach((pBtn) => {
           pBtn.onclick = () => {
             const kind = pBtn.getAttribute('data-ak-preset');
+            usedAllPreset = kind === 'all';
             const llmSet = new Set(['llm', 'decision', 'vision', 'speech', 'image', 'embedding']);
             const docSet = new Set(['doc', 'library', 'idp', 'directory']);
             el.querySelectorAll('[data-ak-scope]').forEach((cb) => {
@@ -1262,8 +1249,10 @@ export async function renderModels(view, toolsEl, opts = {}) {
             toast('请至少勾选 1 项允许调用的服务范围', 'warn');
             return;
           }
+          const finalScopes =
+            scopeChoices.length > 0 && picked.length === scopeChoices.length && usedAllPreset ? ['*'] : picked;
           const finalSubjects = subjMode === 'custom' ? Array.from(new Set(customList)) : ['*'];
-          const bodyPayload = { name, scopes: picked, subjects: finalSubjects, rpm_limit: rpmLimit, daily_limit: dailyLimit };
+          const bodyPayload = { name, scopes: finalScopes, subjects: finalSubjects, rpm_limit: rpmLimit, daily_limit: dailyLimit };
           if (isEdit) {
             const r = await api(`/admin/automation-keys/${encodeURIComponent(existingKey.id)}`, { method: 'PUT', body: bodyPayload });
             if (!r.ok) {
@@ -1384,11 +1373,13 @@ export async function renderModels(view, toolsEl, opts = {}) {
     const res = await api('/admin/automation-keys', { noCache: true });
     if (!view.isConnected) return;
     keyItems = Array.isArray(res.data?.items) ? res.data.items : [];
+    const keysTabBtn = view.querySelector('[data-orch-tab="keys"]');
+    if (keysTabBtn) keysTabBtn.textContent = `外部调用密钥 (${keyItems.length})`;
     paintKeys();
   };
 
   paintKeys();
-  view.querySelector('#orch-issue-key-btn')?.addEventListener('click', () => openKeyModal(null));
+  triggerOpenKeyModal = () => openKeyModal(null);
 }
 
 export const renderOrchestration = renderModels;

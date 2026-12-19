@@ -766,6 +766,20 @@ def save_collab_kb_settings(engine, updates: dict[str, Any], *, actor: str = "")
     merged["kb_enabled"] = bool(merged.get("kb_enabled"))
     merged["kb_mock_enabled"] = bool(merged.get("kb_mock_enabled"))
     merged["kb_base_url"] = str(merged.get("kb_base_url") or "").strip().rstrip("/")
+    merged["univer_collab_url"] = str(merged.get("univer_collab_url") or "").strip().rstrip("/")
+    env_collab_url = (os.environ.get("DSH_UNIVER_COLLAB_URL") or "").strip().rstrip("/")
+    validate_collab = (
+        "univer_collab_url" in updates
+        and bool(merged["univer_collab_url"])
+        and merged["univer_collab_url"] != env_collab_url
+    )
+    if merged["kb_base_url"] or validate_collab:
+        from app.open_gateway import validate_upstream_service_url
+
+        if merged["kb_base_url"]:
+            merged["kb_base_url"] = validate_upstream_service_url(merged["kb_base_url"]).rstrip("/")
+        if validate_collab:
+            merged["univer_collab_url"] = validate_upstream_service_url(merged["univer_collab_url"]).rstrip("/")
     merged["kb_knowledge_base_id"] = str(merged.get("kb_knowledge_base_id") or "").strip()
     merged["kb_recall_num"] = _clamp_int(merged.get("kb_recall_num"), 1, 50, 10)
     merged["kb_rerank_score"] = _clamp_float(merged.get("kb_rerank_score"), 0.0, 1.0, 0.35)
@@ -775,7 +789,6 @@ def save_collab_kb_settings(engine, updates: dict[str, Any], *, actor: str = "")
     merged["index_night_window"] = win
     merged["index_llm_tier"] = str(merged.get("index_llm_tier") or "dsh-fast").strip() or "dsh-fast"
     merged["index_max_concurrency"] = _clamp_int(merged.get("index_max_concurrency"), 1, 8, 2)
-    merged["univer_collab_url"] = str(merged.get("univer_collab_url") or "").strip().rstrip("/")
 
     # 平台托管令牌一律经服务端主密钥加密后落库（token_cipher），绝不明文存储 Bearer Token；解密失败的旧密文原样保留防误丢
     persisted_tokens: list[dict[str, Any]] = []

@@ -25,18 +25,6 @@ DEFAULT_INTRANET_EGRESS_ALLOW_RULES: tuple[tuple[str, str], ...] = (
 )
 
 
-def _is_single_label_service(host: str) -> bool:
-    """编排内部服务名：不含点、不是 IP。带点的域名和裸 IP 仍走白名单。"""
-    name = (host or "").strip().lower().strip("[]")
-    if not name or "." in name or "/" in name or ":" in name:
-        return False
-    try:
-        ipaddress.ip_address(name)
-        return False
-    except ValueError:
-        return bool(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?", name))
-
-
 def verify_same_origin_write(request: Request, public_origin: str = "") -> str | None:
     """校验浏览器 Cookie 鉴权写请求的同源性（拦截跨站与同父域兄弟子域 CSRF）。
 
@@ -459,8 +447,6 @@ class EgressWhitelistStore:
             return True, matched_allow
 
         if host_ip is not None and host_ip.is_private:
-            if self.get_mode() == "open" and _is_single_label_service(host):
-                return True, "open_mode_internal_service"
             return False, f"内网私有地址 {host}:{port} 须在「管理后台 → 联网访问控制」显式添加允许规则后方可接入"
 
         if any(_domain_match_with_subdomains(host, bh) for bh in DEFAULT_BLOCKED_EGRESS_HOSTS):
@@ -961,7 +947,10 @@ def register_security_routes(
             return _err(401, "login required")
         sid = (request.query_params.get("session_id") or "").strip()
         inc_img = request.query_params.get("include_image") == "1"
-        limit = int(request.query_params.get("limit", "40") or 40)
+        try:
+            limit = int(request.query_params.get("limit", "40") or 40)
+        except ValueError:
+            return _err(400, "invalid limit")
         return {
             "frames": frames.list_frames(
                 actor=name, session_id=sid, include_image=inc_img, limit=limit

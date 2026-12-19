@@ -2913,7 +2913,9 @@ export async function apply(ctx) {
             const resolvedTurnRole = resolveAgentFolderName(assemblyCtx?.agent || assemblyCtx)
             if (sid) {
               const turnBasePresetId = String(resolvedTurnRole?.presetId || '').replace(/--ptc$/, '')
-              const rosterHit = presetManager.getRoster().find((p) => p && p.id === turnBasePresetId)
+              const rosterHit = presetManager
+                .getRoster()
+                .find((p) => p && (p.presetId || p.id) === turnBasePresetId)
               if (rosterHit?.playwright === true && !sessionPresetPlaywright.has(sid)) {
                 sessionPresetPlaywright.set(sid, true)
               }
@@ -3286,6 +3288,8 @@ export async function apply(ctx) {
     } catch {}
   }
 
+  let lastRuntimePolicySig = ''
+
   async function resolveLiveModelTiers(forceRefresh = false) {
     const now = Date.now()
     if (!forceRefresh && cachedModelTiersSnap && now - cachedModelTiersAt < 5_000) {
@@ -3365,6 +3369,18 @@ export async function apply(ctx) {
       : []
 
     await ensureDynamicTiersRegisteredInLlmAdapter(chatTiers, allEnabledIds, allEnabledTiers)
+
+    const nextPolicySig = JSON.stringify({
+      t: effectiveCfg?.compact_threshold_ratio ?? null,
+      r: effectiveCfg?.compact_retain_ratio ?? null,
+      s: effectiveCfg?.compact_summary_tier ?? '',
+      sp: effectiveCfg?.spill_max_inline_tokens ?? null,
+      ptc: effectiveCfg?.ptc_timeout_ms ?? null,
+    })
+    if (lastRuntimePolicySig && nextPolicySig !== lastRuntimePolicySig && lastBaseDesiredPresets.length > 0) {
+      await reconcilePresetsAndEmployeeFolders(lastBaseDesiredPresets, availableApps, false).catch(() => {})
+    }
+    lastRuntimePolicySig = nextPolicySig
 
     const snap = { chatTiers, defaultTierId, allEnabledIds }
     cachedModelTiersSnap = snap
@@ -3697,6 +3713,32 @@ export async function apply(ctx) {
         },
       }),
     'dsh-web-market: POST /api/dsh-web-market/hot-sync',
+  )
+
+  ctx.effect(
+    () =>
+      ctx.connection.fetch.register({
+        path: '/api/dsh-web-market/session-equip',
+        methods: ['GET'],
+        fetch: async (req) => {
+          let key = activeEquipSessionKey || 'draft'
+          try {
+            const u = new URL(req.url, 'http://127.0.0.1')
+            const qSid = String(u.searchParams.get('sessionId') || '').trim()
+            if (qSid) key = qSid
+          } catch {}
+          const cur = sessionEquipment.get(key) || { skills: [], mcps: [], citations: [] }
+          return jsonResp({
+            ok: true,
+            sessionId: key,
+            skills: Array.isArray(cur.skills) ? cur.skills : [],
+            mcps: Array.isArray(cur.mcps) ? cur.mcps : [],
+            citations: Array.isArray(cur.citations) ? cur.citations : [],
+            presetPlaywright: Boolean(sessionPresetPlaywright.get(key)),
+          })
+        },
+      }),
+    'dsh-web-market: GET /api/dsh-web-market/session-equip',
   )
 
   ctx.effect(

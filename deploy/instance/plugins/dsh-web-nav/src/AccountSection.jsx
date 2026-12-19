@@ -42,16 +42,51 @@ export function AccountSection() {
     return { loaded: false, notFoundFallback: false, plugins: [] };
   });
 
+  const inspectActive = Boolean(inspectCtx?.active);
+
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
+    if (inspectActive) return undefined;
     let alive = true;
-    const syncAuth = () => {
-      if (!alive) return;
-      const next = readSgccSsoStatus();
-      setMailAuth((prev) =>
-        prev.mounted === next.mounted && prev.loggedIn === next.loggedIn ? prev : next,
-      );
+    const syncAuthFromApi = async () => {
+      if (!alive || inspectActive) return;
+      const domSnap = readSgccSsoStatus();
+      if (domSnap.mounted) {
+        setMailAuth((prev) =>
+          prev.mounted === domSnap.mounted && prev.loggedIn === domSnap.loggedIn ? prev : domSnap,
+        );
+      }
+      try {
+        const r = await fetch(instanceApiUrl('api/dsh-sgcc-sso/status'), {
+          credentials: 'same-origin',
+          cache: 'no-store',
+        });
+        if (!alive) return;
+        if (r.status === 404) {
+          if (!domSnap.mounted) {
+            setMailAuth((prev) => (prev.mounted ? { mounted: false, loggedIn: false, label: '' } : prev));
+          }
+          return;
+        }
+        if (!r.ok) return;
+        const data = await r.json().catch(() => null);
+        if (!alive || !data || data.inspect_mode) return;
+        const next = {
+          mounted: true,
+          loggedIn: Boolean(data.logged_in),
+          label: data.logged_in ? '已认证' : '未登录',
+        };
+        setMailAuth((prev) =>
+          prev.mounted === next.mounted && prev.loggedIn === next.loggedIn ? prev : next,
+        );
+      } catch {
+        // fallback to DOM snapshot when status endpoint is transiently unreachable
+      }
     };
+    const syncAuth = () => {
+      void syncAuthFromApi();
+    };
+    syncAuth();
     const onRoster = (ev) => {
       const detail = (ev && ev.detail) || window.__dshRuntimeRosterSnapshot;
       if (!alive || !detail || !detail.loaded) return;
@@ -106,13 +141,12 @@ export function AccountSection() {
       window.removeEventListener('focus', syncAuth);
       if (btnObs) btnObs.disconnect();
     };
-  }, []);
+  }, [inspectActive]);
 
   const hasSsoPlugin = mailRoster.plugins.includes('dsh-sgcc-sso-auth');
   const showMailAuthRow =
     mailAuth.mounted && (mailRoster.notFoundFallback ? true : mailRoster.loaded && hasSsoPlugin);
 
-  const inspectActive = Boolean(inspectCtx?.active);
   const uname = (me && me.username) || expectedUrlUser() || '';
   const dname = (me && me.display_name) || uname || '—';
   const employNo = (me && String(me.employ_no || '').trim()) || '未配置';
@@ -236,7 +270,21 @@ export function AccountSection() {
                     // ignore
                   }
                   setTimeout(() => {
-                    triggerSgccSsoAuthBtn();
+                    if (!triggerSgccSsoAuthBtn()) {
+                      const chatTrigger = document.querySelector(
+                        '[data-testid="nav-new-session"], button[aria-label="新会话"], button[aria-label="New session"]',
+                      );
+                      if (chatTrigger && typeof chatTrigger.click === 'function') {
+                        chatTrigger.click();
+                        setTimeout(() => {
+                          if (!triggerSgccSsoAuthBtn() && toast) {
+                            toast('请返回对话首页点击底栏「内网邮箱」完成认证');
+                          }
+                        }, 240);
+                      } else if (toast) {
+                        toast('请返回对话首页点击底栏「内网邮箱」完成认证');
+                      }
+                    }
                   }, 60);
                 }}
               >

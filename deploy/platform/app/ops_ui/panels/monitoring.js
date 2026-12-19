@@ -136,7 +136,6 @@ async function renderFeedbackTickets(view, toolsEl) {
         <div class="q-seg" role="group">
           <button type="button" class="q-seg__item" aria-pressed="${feedbackStatusFilter === ''}" data-fb-st="">全部</button>
           ${statusItems
-            .filter((s) => s.value !== 'closed')
             .map(
               (s) =>
                 `<button type="button" class="q-seg__item" aria-pressed="${feedbackStatusFilter === s.value}" data-fb-st="${esc(s.value)}">${esc(s.label)}</button>`,
@@ -286,11 +285,7 @@ async function renderDiagnosticsAndLogs(view, toolsEl) {
     logTarget = (externalServices[0] && externalServices[0].name) || '';
   } else if (logScope === 'app' && (!logTarget || !managedApps.some((a) => a.svc === logTarget))) {
     logTarget = (managedApps[0] && managedApps[0].svc) || '';
-  } else if (
-    logScope === 'core' &&
-    !coreServices.some((c) => c.id === logTarget) &&
-    !externalServices.some((s) => `service:${s.name}` === logTarget || s.name === logTarget)
-  ) {
+  } else if (logScope === 'core' && !coreServices.some((c) => c.id === logTarget)) {
     logTarget = 'platform';
   }
 
@@ -397,18 +392,6 @@ async function renderDiagnosticsAndLogs(view, toolsEl) {
                   <optgroup label="核心控制面组件">
                     ${coreServices.map((c) => `<option value="${esc(c.id)}" ${c.id === logTarget ? 'selected' : ''}>${esc(c.label)}</option>`).join('')}
                   </optgroup>
-                  ${
-                    externalServices.length
-                      ? `<optgroup label="已接入外部场景服务">
-                          ${externalServices
-                            .map(
-                              (s) =>
-                                `<option value="service:${esc(s.name)}" ${logTarget === `service:${s.name}` || logTarget === s.name ? 'selected' : ''}>${esc(s.title)} (${esc(s.name)})</option>`,
-                            )
-                            .join('')}
-                        </optgroup>`
-                      : ''
-                  }
                 </select>
               `
               : logScope === 'service'

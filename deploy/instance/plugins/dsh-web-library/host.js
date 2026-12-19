@@ -3581,14 +3581,26 @@ doc.save(sys.argv[1])
           return String(d.markdown || d.text || '').trim()
         }
 
+        const MAX_OCR_PAGES = 20
+        const ocrWarnings = []
         for (const inp of resolvedInputs) {
           const srcBuf = fs.readFileSync(inp.fullPath)
           const pageTexts = []
+          let totalPages = 1
+          let processedPages = 1
           if (['.png', '.jpg', '.jpeg', '.webp', '.bmp'].includes(inp.ext)) {
             pageTexts.push(await runSingleImageOcr(inp.filename, srcBuf))
           } else if (inp.ext === '.pdf' || inp.ext === '.ofd') {
             const pageData = await convertPngPagesViaOpenDocService(inp.filename, srcBuf, 160)
-            const pages = (pageData.pages || []).slice(0, 20)
+            const allPages = Array.isArray(pageData.pages) ? pageData.pages : []
+            totalPages = Number(pageData.total_pages || pageData.page_count || allPages.length || 0)
+            const pages = allPages.slice(0, MAX_OCR_PAGES)
+            processedPages = pages.length
+            if (totalPages > processedPages) {
+              ocrWarnings.push(
+                `《${inp.filename}》共 ${totalPages} 页，单次扫描 OCR 仅识别前 ${processedPages} 页，剩余页请先拆分后分批识别。`,
+              )
+            }
             for (const pg of pages) {
               const pgBuf = Buffer.from(String(pg.content_base64 || ''), 'base64')
               pageTexts.push(await runSingleImageOcr(`page-${pg.page}.png`, pgBuf))
@@ -3600,15 +3612,17 @@ doc.save(sys.argv[1])
           try {
             buildDocxFromMarkdownPages(inp.stem, pageTexts, tmpDocx)
             const dxBuf = fs.readFileSync(tmpDocx)
-            outputs.push(
-              await saveToolboxBufferToWorkspace(targetDir, `${inp.stem}-OCR识别.docx`, dxBuf),
-            )
+            const savedOut = await saveToolboxBufferToWorkspace(targetDir, `${inp.stem}-OCR识别.docx`, dxBuf)
+            outputs.push({ ...savedOut, totalPages, processedPages })
           } finally {
             try {
               if (fs.existsSync(tmpDocx)) fs.unlinkSync(tmpDocx)
             } catch {}
           }
         }
+        invalidateQuotaCache()
+        scheduleIndexSync(800)
+        return jsonResp({ ok: true, action, outputs, warnings: ocrWarnings })
       } else {
         throw new LibraryPathError(`未知的文档处理工具动作：${action}`, 400)
       }

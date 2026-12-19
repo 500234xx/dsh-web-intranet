@@ -62,7 +62,7 @@ function parseSkillFrontmatterBrief(md) {
 
 const BUILTIN_CAPABILITY_TITLES = Object.freeze({
   'skill-platform-help': '平台使用帮助与常见问答',
-  'skill-sgcc-word': '国网公文写作与排版合稿',
+  'skill-sgcc-word': '国网公文写作、去 AI 味审校与排版合稿',
   'skill-excel-processor': 'Excel 表格批处理与数据分析',
   'skill-pdf-toolkit': 'PDF 精读、表格提取与拆并',
   'skill-chart-report': 'Word/PPT 高清中文配图生成',
@@ -95,6 +95,7 @@ export function CatalogItemDrawer({
   item,
   catalogItems = [],
   toggling = false,
+  inspectActive = false,
   pluginPendingRestart = false,
   restartingInstance = false,
   onRestartInstance,
@@ -258,7 +259,8 @@ export function CatalogItemDrawer({
               打开工作台
             </Button>
           ) : null}
-          {(item.category === 'plugin' ||
+          {!inspectActive &&
+          (item.category === 'plugin' ||
             (isApp && Boolean(spec.hasHostService || spec.requiresHostBoot))) &&
           pluginPendingRestart &&
           onRestartInstance ? (
@@ -323,14 +325,14 @@ export function CatalogItemDrawer({
             <span className="q-subtle">{item.enabled ? '已开启' : '已关闭'}</span>
             <Switch
               checked={Boolean(item.enabled)}
-              disabled={isLockedCore || toggling}
+              disabled={inspectActive || isLockedCore || toggling}
               label={
                 isLockedCore
                   ? `${item.title} 为平台核心底座能力，始终开启`
                   : `启用 ${item.title}`
               }
               onChange={(next) => {
-                if (isLockedCore || !onToggle) return;
+                if (inspectActive || isLockedCore || !onToggle) return;
                 onToggle(item, next);
               }}
             />

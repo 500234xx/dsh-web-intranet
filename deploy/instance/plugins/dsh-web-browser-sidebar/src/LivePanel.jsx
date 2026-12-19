@@ -447,6 +447,9 @@ function InteractiveLoginView({ loginPause, onResumed, onFrameUrlChange }) {
           : pauseReason === 'manual'
             ? '我已完成手动网页操作，请基于当前网页状态继续处理。'
             : '我已完成页面登录，请继续执行刚才的网页任务。';
+      if (!silent && !turnRunning && typeof window !== 'undefined' && typeof window.__dshArmBrowserForActiveSession === 'function') {
+        await window.__dshArmBrowserForActiveSession().catch(() => {});
+      }
       const autoSent = !silent && !turnRunning
         ? submitComposerInput(resumePrompt, { onlyIfEmpty: true })
         : false;
@@ -668,6 +671,7 @@ export function LivePanel({ sessionId, useStore, actions }) {
   const [viewMode, setViewMode] = useState('auto'); // 'auto' | 'replay'
   const addrComposingRef = useRef(false);
   const prevChatRunningRef = useRef(false);
+  const statusSeqRef = useRef(0);
   const [live, setLive] = useState({
     status: 'idle',
     chromiumRunning: false,
@@ -731,14 +735,17 @@ export function LivePanel({ sessionId, useStore, actions }) {
 
   const fetchStatus = useCallback(async () => {
     if (typeof document !== 'undefined' && document.hidden) return;
+    const reqSeq = ++statusSeqRef.current;
     try {
       const q = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : '';
       const r = await fetch(instanceApiUrl(`api/dsh-web-browser/status${q}`), {
         credentials: 'same-origin',
         cache: 'no-store',
       });
+      if (reqSeq !== statusSeqRef.current) return;
       if (r.ok) {
         const data = await r.json();
+        if (reqSeq !== statusSeqRef.current) return;
         applyStatusData(data);
         if (data && (data.chromiumRunning || (data.login_pause && data.login_pause.active))) {
           void fetchTabs();
@@ -750,7 +757,9 @@ export function LivePanel({ sessionId, useStore, actions }) {
     } catch {
       // ignore transient poll failure
     }
-    setLive((prev) => ({ ...prev, loading: false }));
+    if (reqSeq === statusSeqRef.current) {
+      setLive((prev) => ({ ...prev, loading: false }));
+    }
   }, [sessionId, applyStatusData, fetchTabs]);
 
   // 当用户发起新一轮对话且右侧面板仍停在手动接管（reason=manual）时，静默让回控制权避免死锁新任务（非 manual 态不挂 DOM 观察器）
@@ -763,6 +772,7 @@ export function LivePanel({ sessionId, useStore, actions }) {
       const started = runningNow && !prevChatRunningRef.current;
       prevChatRunningRef.current = runningNow;
       if (started) {
+        statusSeqRef.current += 1;
         fetch(instanceApiUrl('api/dsh-web-browser/interact/resume'), {
           method: 'POST',
           credentials: 'same-origin',
@@ -771,7 +781,10 @@ export function LivePanel({ sessionId, useStore, actions }) {
         })
           .then((r) => (r.ok ? r.json() : null))
           .then((data) => {
-            if (data) applyStatusData(data);
+            if (data) {
+              statusSeqRef.current += 1;
+              applyStatusData(data);
+            }
           })
           .catch(() => {});
       }
@@ -818,6 +831,7 @@ export function LivePanel({ sessionId, useStore, actions }) {
 
   const handleResumed = useCallback(
     (resumePayload) => {
+      statusSeqRef.current += 1;
       actions.selectStep(null);
       if (resumePayload && Array.isArray(resumePayload.steps)) {
         applyStatusData(resumePayload);
@@ -836,21 +850,25 @@ export function LivePanel({ sessionId, useStore, actions }) {
   const isWaitingLogin = Boolean(live.loginPause && live.loginPause.active);
 
   const handleStartManualTakeover = useCallback(
-    async (targetUrlHint = '') => {
+    async (targetUrlHint = '', opts = {}) => {
       if (inspectActive || takingOver) return;
       setTakingOver(true);
       try {
+        const body = {};
+        if (targetUrlHint) body.url = targetUrlHint;
+        if (opts && opts.skipFallbackNav) body.skipFallbackNav = true;
         const r = await fetch(instanceApiUrl('api/dsh-web-browser/interact/takeover'), {
           method: 'POST',
           credentials: 'same-origin',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(targetUrlHint ? { url: targetUrlHint } : {}),
+          body: JSON.stringify(body),
         });
         const data = await r.json().catch(() => ({}));
         if (!r.ok) {
           if (toast) toast((data && data.error) || '开启实时手动操作失败，请稍后重试', 'danger');
           return;
         }
+        statusSeqRef.current += 1;
         setViewMode('auto');
         applyStatusData(data);
         void fetchTabs();
@@ -881,9 +899,10 @@ export function LivePanel({ sessionId, useStore, actions }) {
           if (toast) toast((data && data.error) || '打开网址失败，请核对地址或白名单范围', 'danger');
           return;
         }
+        statusSeqRef.current += 1;
         setViewMode('auto');
         applyStatusData(data);
-        if (data && data.login_pause && data.login_pause.url) {
+        if (data && data.login_pause && data.login_pause.url && data.login_pause.url !== 'about:blank') {
           setAddressDraft(data.login_pause.url);
         }
         void fetchTabs();
@@ -912,7 +931,7 @@ export function LivePanel({ sessionId, useStore, actions }) {
           if (toast) toast((data && data.error) || '浏览器导航操作失败', 'danger');
           return;
         }
-        if (data && data.url && !addressFocused) {
+        if (data && data.url && data.url !== 'about:blank' && !addressFocused) {
           setAddressDraft(data.url);
         }
         void fetchTabs();
@@ -940,11 +959,13 @@ export function LivePanel({ sessionId, useStore, actions }) {
         if (r.ok && data && Array.isArray(data.tabs)) {
           setTabs(data.tabs);
           const act = data.tabs.find((t) => t.active);
-          if (act && act.url && !addressFocused) {
+          if (act && act.url && act.url !== 'about:blank' && !addressFocused) {
             setAddressDraft(act.url);
+          } else if (action === 'new' && !addressFocused) {
+            setAddressDraft('');
           }
           if (action === 'new' && !live.loginPause.active) {
-            void handleStartManualTakeover('');
+            void handleStartManualTakeover('', { skipFallbackNav: true });
           }
         }
       } catch {
@@ -958,7 +979,7 @@ export function LivePanel({ sessionId, useStore, actions }) {
 
   const handleFrameUrlChange = useCallback(
     (nextUrl) => {
-      if (!addressFocused && nextUrl) {
+      if (!addressFocused && nextUrl && nextUrl !== 'about:blank') {
         setAddressDraft((prev) => (prev === nextUrl ? prev : nextUrl));
       }
     },
@@ -1246,8 +1267,8 @@ export function LivePanel({ sessionId, useStore, actions }) {
           </div>
         ) : null}
 
-        {/* 多标签页切换条（打开多个页面时显示） */}
-        {!inspectActive && tabs.length > 1 ? (
+        {/* 多标签页切换条（受控浏览器已运行或存在多个标签页时展示，含新建标签按钮） */}
+        {!inspectActive && (tabs.length > 1 || (live.chromiumRunning && tabs.length >= 1)) ? (
           <div
             data-testid="browser-tab-bar"
             style={{
@@ -1550,7 +1571,7 @@ export function LivePanel({ sessionId, useStore, actions }) {
             <EmptyState
               icon="globe"
               title="等待网页操作指令"
-              desc="在左侧对话框输入如“打开百度帮我搜索……”后，此处将实时展示每一步网页画面与操作标记；遇到需要登录的系统时可在此直接手动登录。"
+              desc="先在左侧对话框底栏点亮「网页操作」开关再下达指令（或直接在上方地址栏输入网址访问）；此处将实时展示网页画面与操作步骤，遇登录页可直接手动接管。"
             />
           </div>
         )}

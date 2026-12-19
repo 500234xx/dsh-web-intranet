@@ -2224,29 +2224,32 @@ export async function switchPanel(panelKey, opts = {}) {
   if (mySeq !== switchSeq) return;
 }
 
-document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') {
-    const modalRoot = document.getElementById('ops-modal-root');
-    if (modalRoot && modalRoot.children.length > 0) {
-      if (activeModalDismissible) closeModal();
-      return;
+if (!window.__dshOpsKeydownInstalled) {
+  window.__dshOpsKeydownInstalled = true;
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      const modalRoot = document.getElementById('ops-modal-root');
+      if (modalRoot && modalRoot.children.length > 0) {
+        if (activeModalDismissible) closeModal();
+        return;
+      }
+      const replay = document.getElementById('ops-replay-root');
+      if (replay && replay.children.length > 0) {
+        const closeBtn =
+          replay.querySelector('#ops-replay-close') ||
+          replay.querySelector('#oo-ed-close') ||
+          replay.querySelector('#tpl-ed-close');
+        if (closeBtn) closeBtn.click();
+        else replay.replaceChildren();
+        return;
+      }
+      const drawerRoot = document.getElementById('ops-drawer-root');
+      if (drawerRoot && drawerRoot.children.length > 0) {
+        closeDrawer();
+      }
     }
-    const replay = document.getElementById('ops-replay-root');
-    if (replay && replay.children.length > 0) {
-      const closeBtn =
-        replay.querySelector('#ops-replay-close') ||
-        replay.querySelector('#oo-ed-close') ||
-        replay.querySelector('#tpl-ed-close');
-      if (closeBtn) closeBtn.click();
-      else replay.replaceChildren();
-      return;
-    }
-    const drawerRoot = document.getElementById('ops-drawer-root');
-    if (drawerRoot && drawerRoot.children.length > 0) {
-      closeDrawer();
-    }
-  }
-});
+  });
+}
 
 export async function openSystemSettingsModal() {
   const r = await api('/admin/system-settings', { noCache: true });

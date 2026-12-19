@@ -894,7 +894,7 @@ def test_v44_ops_ui_convergence_and_audit_invariant():
 
     arch_md = (REPO_ROOT / "docs" / "architecture.md").read_text(encoding="utf-8")
 
-    assert "20261209a" in index_html and "20261208e" not in index_html and "20261208f" not in index_html
+    assert "20261219a" in index_html and "20261208e" not in index_html and "20261208f" not in index_html
     assert "ops-api-client-iframe" not in core_js and "/api/admin/api-client/frame" not in core_js
     assert "openModelDebugDrawer" in core_js and "openJevDebugDrawer" in core_js and "openHttpDebugDrawer" in core_js
 
@@ -930,13 +930,13 @@ def test_v45_catalog_standards_true_unpublish_and_service_linkage(v4_platform):
         assert r_core.status_code == 400, (core_id, r_core.text)
 
     # 2) 其他内置项真下架，且 seed_builtins() 不会复活
-    for bi_id in ("browser", "skill-chart-report", "dsh-kill-ai-slop", "preset-cordis"):
+    for bi_id in ("browser", "skill-chart-report", "dsh-xmind-excel", "preset-cordis"):
         r_del = client.delete(f"/services/platform/api/admin/catalog/{bi_id}", headers=adm)
         assert r_del.status_code == 200, (bi_id, r_del.text)
 
     catalog_store.seed_builtins()
     live_ids = {it["item"] for it in client.get("/services/platform/api/admin/catalog", headers=adm).json()["items"]}
-    for bi_id in ("browser", "skill-chart-report", "dsh-kill-ai-slop", "preset-cordis"):
+    for bi_id in ("browser", "skill-chart-report", "dsh-xmind-excel", "preset-cordis"):
         assert bi_id not in live_ids
 
     # 重新上架可清除墓碑并恢复可见
@@ -945,14 +945,14 @@ def test_v45_catalog_standards_true_unpublish_and_service_linkage(v4_platform):
         headers=adm,
         json={
             "category": "skill",
-            "item": "dsh-kill-ai-slop",
-            "title": "去 AI 味审稿规范",
+            "item": "dsh-xmind-excel",
+            "title": "思维导图转台账技能",
             "description": "重新引入",
-            "skill_md": "# 去 AI 味\n",
+            "skill_md": "# 思维导图转台账\n",
         },
     )
     assert r_reup.status_code == 200, r_reup.text
-    assert any(it["item"] == "dsh-kill-ai-slop" for it in client.get("/services/platform/api/admin/catalog", headers=adm).json()["items"])
+    assert any(it["item"] == "dsh-xmind-excel" for it in client.get("/services/platform/api/admin/catalog", headers=adm).json()["items"])
 
     # 3) 标准 stdio MCP 接入 + env 敏感键掩码 + 危险变量拦截
     r_bad_env = client.post(

@@ -176,11 +176,11 @@ export function CatalogGrid({
                 ) : null}
                 <Switch
                   checked={Boolean(it.enabled)}
-                  disabled={isLockedCore || Boolean(togglingSet && togglingSet.has(it.item))}
+                  disabled={inspectActive || isLockedCore || Boolean(togglingSet && togglingSet.has(it.item))}
                   label={`启用 ${it.title}`}
                   testId={`catalog-switch-${it.item}`}
                   onChange={(next) => {
-                    if (isLockedCore || !onToggleItem) return;
+                    if (inspectActive || isLockedCore || !onToggleItem) return;
                     onToggleItem(it, next);
                   }}
                 />
@@ -188,7 +188,7 @@ export function CatalogGrid({
             ) : (
               <Switch
                 checked={Boolean(it.enabled)}
-                disabled={isLockedCore || Boolean(togglingSet && togglingSet.has(it.item))}
+                disabled={inspectActive || isLockedCore || Boolean(togglingSet && togglingSet.has(it.item))}
                 label={
                   isLockedCore
                     ? `${it.title} 为平台核心底座能力，始终开启`
@@ -196,7 +196,7 @@ export function CatalogGrid({
                 }
                 testId={`catalog-switch-${it.item}`}
                 onChange={(next) => {
-                  if (isLockedCore || !onToggleItem) return;
+                  if (inspectActive || isLockedCore || !onToggleItem) return;
                   onToggleItem(it, next);
                 }}
               />
@@ -232,7 +232,7 @@ export function CatalogGrid({
               : '本人私有可用 · 可申报共享'
           : '仅本人可见 · 可申报共享';
         const handleCardClick = () => {
-          if (banned) return;
+          if (banned || inspectActive) return;
           if (isBundle && onInspectBundle) {
             onInspectBundle(ws);
           } else if (onEditWorkshop) {

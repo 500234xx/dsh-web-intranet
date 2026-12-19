@@ -620,6 +620,37 @@ var FALLBACK_STANDARD_PRESET = Object.freeze({
   avatarChar: "办",
   roleTitle: ""
 });
+async function copyToClipboard(text) {
+  const value = String(text || "");
+  if (!value) return false;
+  if (typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+    try {
+      await navigator.clipboard.writeText(value);
+      return true;
+    } catch {
+    }
+  }
+  if (typeof document === "undefined" || !document.body) return false;
+  const area = document.createElement("textarea");
+  area.value = value;
+  area.setAttribute("readonly", "readonly");
+  area.style.position = "fixed";
+  area.style.top = "-9999px";
+  area.style.opacity = "0";
+  document.body.appendChild(area);
+  area.focus({ preventScroll: true });
+  area.select();
+  area.setSelectionRange(0, value.length);
+  let ok = false;
+  try {
+    ok = Boolean(document.execCommand("copy"));
+  } catch {
+    ok = false;
+  } finally {
+    area.remove();
+  }
+  return ok;
+}
 var INSPECT_STORAGE_KEYS = [
   "dsh.inspect.active",
   "dsh.inspect.owner",
@@ -968,6 +999,92 @@ function instanceApiUrl(apiPath) {
   const m = String(window.location.pathname || "").match(/^(\/user\/[^/]+)/);
   const prefix = m ? m[1] : "";
   return `${prefix}/${clean}`;
+}
+function findScopedComposerRoot() {
+  if (typeof document === "undefined") return null;
+  const direct = document.querySelector("[data-composer-seat], [data-composer-card]");
+  if (direct) return direct;
+  const equipBar = document.querySelector('[data-testid="composer-equipment-bar"]');
+  if (equipBar) {
+    let p = equipBar.parentElement;
+    for (let i = 0; i < 4 && p; i += 1) {
+      if (p.querySelector('[contenteditable="true"], textarea')) return p;
+      p = p.parentElement;
+    }
+  }
+  return null;
+}
+function getActiveComposerBridge() {
+  if (typeof window === "undefined") return null;
+  const bridge = window.__dshComposerInputBridge;
+  if (!bridge || !bridge.inputActions || typeof bridge.inputActions !== "object") return null;
+  return bridge;
+}
+function readCurrentComposerDraft(bridge, root) {
+  if (bridge && typeof bridge.getDraft === "function") {
+    const d = bridge.getDraft();
+    if (typeof d === "string") return d;
+  }
+  if (!root) return "";
+  const ce = root.querySelector(
+    '[contenteditable="true"][role="textbox"], [data-composer-input="true"], [contenteditable="true"]'
+  );
+  if (ce) return String(ce.textContent || "");
+  const ta = root.querySelector("textarea");
+  if (ta) return String(ta.value || "");
+  return "";
+}
+function fillComposerInput(promptText, { onlyIfEmpty = false } = {}) {
+  const text = String(promptText ?? "");
+  if (!text) return false;
+  const bridge = getActiveComposerBridge();
+  const root = findScopedComposerRoot();
+  if (bridge?.inputActions && typeof bridge.inputActions.setDraft === "function") {
+    if (onlyIfEmpty && readCurrentComposerDraft(bridge, root).trim().length > 0) {
+      return false;
+    }
+    bridge.inputActions.setDraft(text);
+    const ce2 = root?.querySelector('[contenteditable="true"]');
+    if (ce2 && typeof ce2.focus === "function") ce2.focus();
+    return true;
+  }
+  if (!root) return false;
+  const ce = root.querySelector(
+    '[contenteditable="true"][role="textbox"], [data-composer-input="true"], [contenteditable="true"]'
+  );
+  if (ce) {
+    if (onlyIfEmpty && String(ce.textContent || "").trim().length > 0) return false;
+    ce.focus();
+    try {
+      const sel = window.getSelection && window.getSelection();
+      if (sel && document.createRange) {
+        const range = document.createRange();
+        range.selectNodeContents(ce);
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+      const ok = typeof document.execCommand === "function" && document.execCommand("insertText", false, text);
+      if (!ok) {
+        ce.textContent = text;
+        ce.dispatchEvent(
+          typeof InputEvent === "function" ? new InputEvent("input", { bubbles: true, inputType: "insertText", data: text }) : new Event("input", { bubbles: true })
+        );
+      }
+    } catch {
+      ce.textContent = text;
+      ce.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    return true;
+  }
+  const ta = root.querySelector("textarea");
+  if (!ta) return false;
+  if (onlyIfEmpty && String(ta.value || "").trim().length > 0) return false;
+  const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set;
+  if (setter) setter.call(ta, text);
+  else ta.value = text;
+  ta.dispatchEvent(new Event("input", { bubbles: true }));
+  ta.focus();
+  return true;
 }
 
 // deploy/instance/ui-kit/src/components.jsx
@@ -2242,7 +2359,14 @@ function DocumentSurface({
           body: JSON.stringify({ file: cleanPath, sessionId: "__workspace__" })
         });
         const data = await resp.json().catch(() => ({}));
-        if (resp.ok && data && data.viewerUrl) setUniverState(data);
+        if (resp.ok && data && data.viewerUrl) {
+          setUniverErr("");
+          setUniverState(data);
+        } else if (!resp.ok || data?.ok === false) {
+          setUniverErr(data?.error || `手动保存失败（HTTP ${resp.status}），请稍后重试`);
+        }
+      } catch (err) {
+        setUniverErr(err?.message || "手动保存请求失败，请检查网络连接");
       } finally {
         setUniverBusy("");
       }
@@ -2263,7 +2387,16 @@ function DocumentSurface({
           })
         });
         const data = await resp.json().catch(() => ({}));
-        if (resp.ok && data && data.viewerUrl) setUniverState(data);
+        if (resp.ok && data && data.viewerUrl) {
+          setUniverErr("");
+          setUniverState(data);
+        } else {
+          setIframeReady(true);
+          setUniverErr(data?.error || `重新加载失败（HTTP ${resp.status}），请稍后重试`);
+        }
+      } catch (err) {
+        setIframeReady(true);
+        setUniverErr(err?.message || "重新加载文档失败，请检查网络连接");
       } finally {
         setUniverBusy("");
       }
@@ -2502,7 +2635,7 @@ function DocumentSurface({
       htmlTruncated ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
         InlineNotice,
         {
-          tone: "warning",
+          tone: "warn",
           title: "网页体积超过 2 MB，已截断显示前 2 MB 内容，完整查看请点击下载后本地打开。"
         }
       ) : null,
@@ -3259,6 +3392,7 @@ function DocTable({
   items = [],
   loading = false,
   error = null,
+  readOnly = false,
   showParentColumn = false,
   onRetry,
   onOpenRow,
@@ -3287,7 +3421,7 @@ function DocTable({
   const allChecked = allRowPaths.length > 0 && selectedCount === allRowPaths.length;
   const someChecked = selectedCount > 0 && selectedCount < allRowPaths.length;
   const columns = [
-    onToggleSelect ? {
+    !readOnly && onToggleSelect ? {
       key: "__select",
       width: "38px",
       align: "center",
@@ -3430,8 +3564,52 @@ function DocTable({
       alwaysShowActions: true,
       render: (row) => {
         if (row.is_folder) {
+          const folderMenuItems = readOnly ? [] : [
+            ...onShareItem ? [
+              {
+                key: "share",
+                icon: "users",
+                label: "发起共享协同",
+                onClick: () => onShareItem(row)
+              }
+            ] : [],
+            ...onTriggerIndex ? [
+              {
+                key: "reindex",
+                icon: "refresh",
+                label: "立即更新索引",
+                onClick: () => onTriggerIndex(row)
+              }
+            ] : [],
+            ...onMoveItem ? [
+              {
+                key: "move",
+                icon: "folder",
+                label: "移动位置",
+                onClick: () => onMoveItem(row)
+              }
+            ] : [],
+            ...onRenameItem ? [
+              {
+                key: "rename",
+                icon: "pencil",
+                label: "重命名",
+                onClick: () => onRenameItem(row)
+              }
+            ] : [],
+            ...onDeleteItem ? [
+              { divider: true },
+              {
+                key: "del",
+                icon: "trash",
+                label: trashMoveLabel,
+                tone: "danger",
+                onClick: () => onDeleteItem(row)
+              }
+            ] : []
+          ];
           return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "q-actions", children: [
-            onCiteFolder ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
+            !readOnly && onCiteFolder ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
               Button,
               {
                 size: "sm",
@@ -3441,7 +3619,7 @@ function DocTable({
                 children: "提问"
               }
             ) : null,
-            /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
+            !readOnly && onNewSubfolder ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
               Button,
               {
                 size: "sm",
@@ -3449,8 +3627,8 @@ function DocTable({
                 onClick: () => onNewSubfolder(row.relPath),
                 children: "新建子夹"
               }
-            ),
-            /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
+            ) : null,
+            folderMenuItems.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
               DropdownMenu,
               {
                 label: `文件夹操作 ${row.title}`,
@@ -3465,46 +3643,9 @@ function DocTable({
                     children: "⋯"
                   }
                 ),
-                items: [
-                  ...onShareItem ? [
-                    {
-                      key: "share",
-                      icon: "users",
-                      label: "发起共享协同",
-                      onClick: () => onShareItem(row)
-                    }
-                  ] : [],
-                  ...onTriggerIndex ? [
-                    {
-                      key: "reindex",
-                      icon: "refresh",
-                      label: "立即更新索引",
-                      onClick: () => onTriggerIndex(row)
-                    }
-                  ] : [],
-                  {
-                    key: "move",
-                    icon: "folder",
-                    label: "移动位置",
-                    onClick: () => onMoveItem(row)
-                  },
-                  {
-                    key: "rename",
-                    icon: "pencil",
-                    label: "重命名",
-                    onClick: () => onRenameItem(row)
-                  },
-                  { divider: true },
-                  {
-                    key: "del",
-                    icon: "trash",
-                    label: trashMoveLabel,
-                    tone: "danger",
-                    onClick: () => onDeleteItem(row)
-                  }
-                ]
+                items: folderMenuItems
               }
-            )
+            ) : /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Button, { size: "sm", variant: "ghost", onClick: () => onOpenRow(row), children: "打开" })
           ] });
         }
         const downloadHref = libraryDownloadUrl(row.relPath);
@@ -3519,12 +3660,12 @@ function DocTable({
               size: "sm",
               variant: "ghost",
               "data-testid": `doc-open-btn-${row.relPath}`,
-              title: isArchive ? "查看压缩包内部目录并一键解压到资料库" : isOfd ? "在侧栏保真预览（电子公文/发票）" : void 0,
+              title: isArchive ? readOnly ? "查看压缩包文件信息（巡检只读）" : "查看压缩包内部目录并一键解压到资料库" : isOfd ? "在侧栏保真预览（电子公文/发票）" : void 0,
               onClick: () => isArchive && onOpenToolbox ? onOpenToolbox(row, "archive") : isOfd && onPreviewOfd ? onPreviewOfd(row) : onOpenRow(row),
-              children: isArchive ? "查看解压" : isOfd ? "保真预览" : "打开"
+              children: isArchive ? readOnly ? "查看" : "查看解压" : isOfd ? "保真预览" : "打开"
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
+          !readOnly && onCiteFile ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
             Button,
             {
               size: "sm",
@@ -3533,7 +3674,7 @@ function DocTable({
               onClick: () => onCiteFile(row),
               children: "引用"
             }
-          ),
+          ) : null,
           /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
             DropdownMenu,
             {
@@ -3550,7 +3691,7 @@ function DocTable({
                 }
               ),
               items: [
-                ...onOpenToolbox ? [
+                ...!readOnly && onOpenToolbox ? [
                   {
                     key: "toolbox",
                     icon: "layers",
@@ -3558,7 +3699,7 @@ function DocTable({
                     onClick: () => onOpenToolbox(row, isArchive ? "archive" : "")
                   }
                 ] : [],
-                ...isLegacyOffice && onConvertLegacyFile ? [
+                ...!readOnly && isLegacyOffice && onConvertLegacyFile ? [
                   {
                     key: "convertLegacy",
                     icon: "refresh",
@@ -3566,7 +3707,7 @@ function DocTable({
                     onClick: () => onConvertLegacyFile(row)
                   }
                 ] : [],
-                ...onShareItem ? [
+                ...!readOnly && onShareItem ? [
                   {
                     key: "share",
                     icon: "users",
@@ -3582,7 +3723,7 @@ function DocTable({
                     onClick: () => onInspectIndex(row)
                   }
                 ] : [],
-                ...onTriggerIndex ? [
+                ...!readOnly && onTriggerIndex ? [
                   {
                     key: "reindex",
                     icon: "refresh",
@@ -3590,33 +3731,39 @@ function DocTable({
                     onClick: () => onTriggerIndex(row)
                   }
                 ] : [],
-                { divider: true },
-                {
-                  key: "move",
-                  icon: "folder",
-                  label: "移动位置",
-                  onClick: () => onMoveItem(row)
-                },
-                {
-                  key: "rename",
-                  icon: "pencil",
-                  label: "重命名",
-                  onClick: () => onRenameItem(row)
-                },
+                ...!readOnly && (onMoveItem || onRenameItem) ? [{ divider: true }] : [],
+                ...!readOnly && onMoveItem ? [
+                  {
+                    key: "move",
+                    icon: "folder",
+                    label: "移动位置",
+                    onClick: () => onMoveItem(row)
+                  }
+                ] : [],
+                ...!readOnly && onRenameItem ? [
+                  {
+                    key: "rename",
+                    icon: "pencil",
+                    label: "重命名",
+                    onClick: () => onRenameItem(row)
+                  }
+                ] : [],
                 {
                   key: "download",
                   icon: "download",
                   label: "下载文件",
                   onClick: () => window.open(downloadHref, "_blank", "noopener")
                 },
-                { divider: true },
-                {
-                  key: "delete",
-                  icon: "trash",
-                  label: trashMoveLabel,
-                  tone: "danger",
-                  onClick: () => onDeleteItem(row)
-                }
+                ...!readOnly && onDeleteItem ? [
+                  { divider: true },
+                  {
+                    key: "delete",
+                    icon: "trash",
+                    label: trashMoveLabel,
+                    tone: "danger",
+                    onClick: () => onDeleteItem(row)
+                  }
+                ] : []
               ]
             }
           )
@@ -3661,6 +3808,7 @@ function toFolderActionItem(node) {
 function FolderTreeBranch({
   nodes = [],
   depth = 0,
+  readOnly = false,
   selectedPath = "",
   trashActive = false,
   expandedSet,
@@ -3720,7 +3868,7 @@ function FolderTreeBranch({
               }
             ),
             /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(CountOrPending, { value: node.fileCount || 0, pending: false }),
-            /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-lib-tree-actions", onClick: (e) => e.stopPropagation(), children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
+            !readOnly && (onNewSubfolder || onShareFolder || onRenameFolder || onMoveFolder || onDeleteFolder) ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-lib-tree-actions", onClick: (e) => e.stopPropagation(), children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
               DropdownMenu,
               {
                 label: `目录操作 ${node.name}`,
@@ -3770,7 +3918,7 @@ function FolderTreeBranch({
                   } : null
                 ]
               }
-            ) })
+            ) }) : null
           ]
         }
       ),
@@ -3779,6 +3927,7 @@ function FolderTreeBranch({
         {
           nodes: subFolders,
           depth: depth + 1,
+          readOnly,
           selectedPath,
           trashActive,
           expandedSet,
@@ -3803,6 +3952,7 @@ function CountOrPending({ value, pending }) {
 function FolderTreeNav({
   rootNode,
   loading = false,
+  readOnly = false,
   selectedPath = "",
   viewMode = "files",
   trashActive = false,
@@ -3839,7 +3989,7 @@ function FolderTreeNav({
         /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: "book", size: 15 }),
         /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { children: "我的资料" })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
+      !readOnly && onNewSubfolder ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
         IconButton,
         {
           size: "sm",
@@ -3848,7 +3998,7 @@ function FolderTreeNav({
           "data-testid": "tree-new-folder-btn",
           onClick: () => onNewSubfolder("")
         }
-      )
+      ) : null
     ] }),
     /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "q-lib-tree-list", children: [
       /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(
@@ -3879,6 +4029,7 @@ function FolderTreeNav({
         {
           nodes: topFolders,
           depth: 0,
+          readOnly,
           selectedPath: viewMode === "files" ? selectedPath : "__inactive__",
           trashActive: trashActive || viewMode !== "files",
           expandedSet,
@@ -3990,7 +4141,7 @@ function FolderTreeNav({
           }
         )
       ] }) : null,
-      onOpenDocBatch ? /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { style: { marginTop: 12, paddingTop: 10, borderTop: "1px solid var(--q-line)" }, "data-testid": "library-utilities-nav", children: [
+      !readOnly && onOpenDocBatch ? /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { style: { marginTop: 12, paddingTop: 10, borderTop: "1px solid var(--q-line)" }, "data-testid": "library-utilities-nav", children: [
         /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
           "div",
           {
@@ -4608,6 +4759,7 @@ function SharedPanel({
   // 'owned' | 'shared_with_me'
   sharesData = { owned: [], shared_with_me: [] },
   loading = false,
+  readOnly = false,
   onReloadShares,
   onEditShareAcl,
   onOpenCollab,
@@ -4657,7 +4809,7 @@ function SharedPanel({
       onOpenCollab({
         collabId: share.collab_id,
         title: share.title,
-        readOnly: share.my_role === "viewer",
+        readOnly: readOnly || share.my_role === "viewer",
         shareId: share.share_id
       });
       return;
@@ -4668,8 +4820,8 @@ function SharedPanel({
     const ok = await confirm({
       title: `收回「${share.title}」的共享？`,
       body: "收回后其他协作成员将立即失去访问权限，已产生的文档与编辑成果继续完整保留在您的个人资料中。",
-      confirmLabel: "确认收回",
-      tone: "danger"
+      confirmText: "确认收回",
+      danger: true
     });
     if (!ok) return;
     try {
@@ -4777,8 +4929,8 @@ function SharedPanel({
     const ok = await confirm({
       title: `移除共享文件「${fileRec.title}」？`,
       body: "移除后该文件将不再展示于共享文件夹内。",
-      confirmLabel: "确认移除",
-      tone: "danger"
+      confirmText: "确认移除",
+      danger: true
     });
     if (!ok) return;
     try {
@@ -4794,7 +4946,7 @@ function SharedPanel({
     }
   };
   if (activeFolder) {
-    const canWrite = folderRole === "owner" || folderRole === "editor";
+    const canWrite = !readOnly && (folderRole === "owner" || folderRole === "editor");
     return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 12 }, "data-testid": "shared-folder-detail", children: [
       /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(
         "div",
@@ -4864,7 +5016,7 @@ function SharedPanel({
                   }
                 )
               ] }) : null,
-              folderRole === "owner" ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Button, { size: "sm", variant: "ghost", onClick: () => onEditShareAcl?.(activeFolder), children: "调整成员" }) : null
+              !readOnly && folderRole === "owner" ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Button, { size: "sm", variant: "ghost", onClick: () => onEditShareAcl?.(activeFolder), children: "调整成员" }) : null
             ] })
           ]
         }
@@ -4943,7 +5095,7 @@ function SharedPanel({
                       children: "预览/下载"
                     }
                   ),
-                  /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+                  !readOnly ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                     Button,
                     {
                       size: "sm",
@@ -4951,7 +5103,7 @@ function SharedPanel({
                       onClick: () => void handleSaveShareFileToLibrary(activeFolder.share_id, row),
                       children: "另存个人库"
                     }
-                  ),
+                  ) : null,
                   canWrite ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                     Button,
                     {
@@ -5035,8 +5187,8 @@ function SharedPanel({
           isActions: true,
           alwaysShowActions: true,
           render: (row) => /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "q-actions", onClick: (e) => e.stopPropagation(), children: [
-            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Button, { size: "sm", variant: "secondary", onClick: () => handleOpenShare(row), children: row.kind === "folder" ? "打开文件夹" : row.my_role === "viewer" ? "只读查看" : "协同编辑" }),
-            row.collab_id ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Button, { size: "sm", variant: "secondary", onClick: () => handleOpenShare(row), children: row.kind === "folder" ? "打开文件夹" : readOnly || row.my_role === "viewer" ? "只读查看" : "协同编辑" }),
+            !readOnly && row.collab_id ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
               Button,
               {
                 size: "sm",
@@ -5045,7 +5197,7 @@ function SharedPanel({
                 children: "另存个人库"
               }
             ) : null,
-            scope === "owned" ? /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(import_jsx_runtime8.Fragment, { children: [
+            !readOnly && scope === "owned" ? /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(import_jsx_runtime8.Fragment, { children: [
               /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Button, { size: "sm", variant: "ghost", onClick: () => onEditShareAcl?.(row), children: "成员" }),
               /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Button, { size: "sm", variant: "ghost", onClick: () => void handleRevoke(row), children: "收回" })
             ] }) : null
@@ -5059,7 +5211,7 @@ function SharedPanel({
 // deploy/instance/plugins/dsh-web-library/src/kb/CompanyKbPanel.jsx
 var import_react11 = __toESM(require("react"), 1);
 var import_jsx_runtime9 = require("react/jsx-runtime");
-function CompanyKbPanel({ onCiteSpace, onAskWithSnippet, onSpacesCountChange }) {
+function CompanyKbPanel({ readOnly = false, onCiteSpace, onAskWithSnippet, onSpacesCountChange }) {
   const toast = useToast();
   const [spaces, setSpaces] = (0, import_react11.useState)([]);
   const [kbMeta, setKbMeta] = (0, import_react11.useState)({ kb_configured: false, kb_base_configured: false, kb_mock_enabled: false });
@@ -5196,7 +5348,7 @@ function CompanyKbPanel({ onCiteSpace, onAskWithSnippet, onSpacesCountChange }) 
             }
           ),
           /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+            !readOnly ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
               Button,
               {
                 size: "sm",
@@ -5206,7 +5358,7 @@ function CompanyKbPanel({ onCiteSpace, onAskWithSnippet, onSpacesCountChange }) 
                 onClick: handleOpenTokenModal,
                 children: "管理专属 Token"
               }
-            ),
+            ) : null,
             /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
               Button,
               {
@@ -5312,7 +5464,7 @@ function CompanyKbPanel({ onCiteSpace, onAskWithSnippet, onSpacesCountChange }) 
                   ] }),
                   /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }, children: [
                     /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { className: "q-subtle", style: { fontSize: 12 }, children: sp.doc_num ? `收录 ${sp.doc_num} 篇文档` : "在线同步" }),
-                    /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+                    !readOnly && onCiteSpace ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
                       Button,
                       {
                         size: "sm",
@@ -5325,7 +5477,7 @@ function CompanyKbPanel({ onCiteSpace, onAskWithSnippet, onSpacesCountChange }) 
                         },
                         children: "带入对话问答"
                       }
-                    )
+                    ) : null
                   ] })
                 ]
               },
@@ -5365,13 +5517,17 @@ function CompanyKbPanel({ onCiteSpace, onAskWithSnippet, onSpacesCountChange }) 
                     onClick: () => {
                       const textToCopy = `${h.snippet}
 ${h.citation || ""}`.trim();
-                      navigator.clipboard?.writeText(textToCopy);
-                      toast?.("已复制条文与标准引文出处");
+                      void copyToClipboard(textToCopy).then((ok) => {
+                        toast?.(
+                          ok ? "已复制条文与标准引文出处" : "当前浏览器不支持自动复制，请手动选中文本复制",
+                          ok ? void 0 : "warn"
+                        );
+                      });
                     },
                     children: "复制引文"
                   }
                 ),
-                onAskWithSnippet ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+                !readOnly && onAskWithSnippet ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
                   Button,
                   {
                     size: "sm",
@@ -5546,6 +5702,7 @@ function DocToolboxModal({
   const [checkedMembers, setCheckedMembers] = (0, import_react12.useState)(() => /* @__PURE__ */ new Set());
   const [running, setRunning] = (0, import_react12.useState)(false);
   const [lastOutputs, setLastOutputs] = (0, import_react12.useState)([]);
+  const [lastWarnings, setLastWarnings] = (0, import_react12.useState)([]);
   const [runError, setRunError] = (0, import_react12.useState)("");
   const loadWorkspaceFiles = (0, import_react12.useCallback)(async () => {
     setLoadingTree(true);
@@ -5589,6 +5746,7 @@ function DocToolboxModal({
   (0, import_react12.useEffect)(() => {
     if (!open) return;
     setLastOutputs([]);
+    setLastWarnings([]);
     setRunError("");
     setFileFilter("");
     void loadWorkspaceFiles();
@@ -5658,6 +5816,7 @@ function DocToolboxModal({
   const handleRunTool = async () => {
     setRunError("");
     setLastOutputs([]);
+    setLastWarnings([]);
     if (activeTab === "archive") {
       if (!archivePath) {
         setRunError("请先选择一份待解压的 .zip / .rar / .7z 压缩包");
@@ -5721,8 +5880,13 @@ function DocToolboxModal({
         }
       });
       const outs = Array.isArray(res?.outputs) ? res.outputs : [];
+      const warns = Array.isArray(res?.warnings) ? res.warnings.filter(Boolean) : [];
       setLastOutputs(outs);
-      toast?.(`处理完成，已生成 ${outs.length} 份成品文件存入个人资料库`);
+      setLastWarnings(warns);
+      toast?.(
+        warns.length > 0 ? `已生成 ${outs.length} 份成品文件（存在页数截断提示，请查看下方说明）` : `处理完成，已生成 ${outs.length} 份成品文件存入个人资料库`,
+        warns.length > 0 ? "warn" : void 0
+      );
       onCompleted?.(outs);
     } catch (err) {
       setRunError(err?.message || "文档处理执行失败");
@@ -6154,6 +6318,7 @@ function DocToolboxModal({
           }
         ),
         runError ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(InlineNotice, { tone: "danger", title: "处理未能完成", children: runError }) : null,
+        lastWarnings.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(InlineNotice, { tone: "warn", title: "部分页面已截断提示", children: lastWarnings.join(" ") }) : null,
         lastOutputs.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(
           "div",
           {
@@ -6717,6 +6882,7 @@ function ancestorPathsOf(relPath) {
 function LibraryPageInner({ layout, onOpenNativePreview }) {
   const confirm = useConfirm();
   const toast = useToast();
+  const inspectActive = Boolean(getInspectContext().active);
   const initialTree = peekSwrCache(SWR_TREE_KEY);
   const [treeRoot, setTreeRoot] = (0, import_react13.useState)(() => initialTree?.root || null);
   const [allFolders, setAllFolders] = (0, import_react13.useState)(
@@ -6870,7 +7036,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
   );
   const handleAskWithKbSnippet = (0, import_react13.useCallback)(
     (hit) => {
-      if (!hit) return;
+      if (!hit || inspectActive) return;
       if (layout && typeof layout.closePanel === "function") {
         layout.closePanel();
       }
@@ -6882,9 +7048,19 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
           title: `${hit.scope === "personal" ? "专属知识库" : "公司知识库"}：${hit.public_space_name || hit.title}`
         });
       }
-      toast?.("已带入知识空间引用，可在对话框直接追问");
+      const snippetText = String(hit.snippet || "").trim().slice(0, 360);
+      const citeLabel = String(hit.citation || hit.title || "公司知识库").trim();
+      const draftPrompt = snippetText ? `请结合以下制度规程片段解答：
+> ${snippetText}
+（出处：${citeLabel}）
+
+我的问题是：` : `请结合《${citeLabel}》解答：`;
+      setTimeout(() => {
+        fillComposerInput(draftPrompt, { onlyIfEmpty: true });
+      }, 90);
+      toast?.("已带入知识空间引用与条文摘录，请补充问题发送");
     },
-    [layout, toast]
+    [inspectActive, layout, toast]
   );
   const handleSelectSharedScope = (nextMode) => {
     setViewMode(nextMode);
@@ -7183,16 +7359,18 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
       void handlePreviewOfd(row);
       return;
     }
-    void handleOpenNativeSidebar(row, { readOnly: false });
+    void handleOpenNativeSidebar(row, { readOnly: inspectActive });
   };
   const attachScopeOnFreshSession = (0, import_react13.useCallback)(
-    async (citation) => {
+    async (citationOrList) => {
+      const list = (Array.isArray(citationOrList) ? citationOrList : [citationOrList]).filter(Boolean);
+      if (!list.length) return;
       let sessionId = "";
       if (typeof window !== "undefined" && typeof window.__dshStartPresetSession === "function") {
         sessionId = await window.__dshStartPresetSession("standard") || "";
       }
       if (typeof window !== "undefined" && typeof window.__dshInsertLibraryCitation === "function") {
-        window.__dshInsertLibraryCitation(citation, sessionId || void 0);
+        window.__dshInsertLibraryCitation(list, sessionId || void 0);
       }
       if (typeof document !== "undefined") {
         setTimeout(() => {
@@ -7203,7 +7381,19 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
         }, 90);
       }
       if (toast) {
-        const label = citation && citation.scope === "folder" ? `已在新会话关联「${citation.title || citation.relPath}」` : "已在新会话关联「全量个人资料库」";
+        let label = "已在新会话关联「全量个人资料库」";
+        if (list.length > 1) {
+          label = `已在新会话关联 ${list.length} 项资料`;
+        } else {
+          const single = list[0];
+          if (single.scope === "folder") {
+            label = `已在新会话关联「${single.title || single.relPath}」`;
+          } else if (single.scope === "public_kb") {
+            label = `已在新会话关联「${single.title || "公司知识库"}」`;
+          } else if (single.scope === "file" || single.relPath && single.scope !== "all") {
+            label = `已在新会话关联文件「${single.title || single.relPath}」`;
+          }
+        }
         toast(label);
       }
     },
@@ -7214,9 +7404,9 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
       const cleanFolder = String(folderRel || "").trim();
       if (!cleanFolder && typeof window !== "undefined" && typeof window.__dshLibraryPickModal === "function") {
         window.__dshLibraryPickModal((picked) => {
-          const item = Array.isArray(picked) ? picked[0] : picked;
-          if (!item) return;
-          void attachScopeOnFreshSession(item);
+          const items = (Array.isArray(picked) ? picked : [picked]).filter(Boolean);
+          if (!items.length) return;
+          void attachScopeOnFreshSession(items);
         });
         return;
       }
@@ -7710,6 +7900,7 @@ ${previewLines}${more}` : "",
     e.preventDefault();
     dragDepthRef.current = 0;
     setDraggingOver(false);
+    if (inspectActive) return;
     try {
       const batch = await extractDropUploadBatch(e.dataTransfer);
       if (batch.entries && batch.entries.length > 0 || batch.emptyDirs && batch.emptyDirs.length > 0 || batch.ignoredCount > 0) {
@@ -7739,6 +7930,7 @@ ${previewLines}${more}` : "",
       {
         rootNode: treeRoot,
         loading,
+        readOnly: inspectActive,
         selectedPath: selectedFolder,
         viewMode,
         trashActive: viewMode === "trash",
@@ -7752,13 +7944,13 @@ ${previewLines}${more}` : "",
         onSelectFolder: handleSelectFolder,
         onSelectSharedScope: handleSelectSharedScope,
         onSelectCompanyKb: handleSelectCompanyKb,
-        onOpenDocBatch: () => handleOpenDocToolbox(null, ""),
+        onOpenDocBatch: inspectActive ? void 0 : () => handleOpenDocToolbox(null, ""),
         onSelectTrash: handleSelectTrashView,
-        onNewSubfolder: (parentRel) => openMkdirModal(parentRel),
-        onShareFolder: handleOpenShareCreate,
-        onRenameFolder: openRenameModal,
-        onMoveFolder: openMoveModal,
-        onDeleteFolder: handleDeleteItem
+        onNewSubfolder: inspectActive ? void 0 : (parentRel) => openMkdirModal(parentRel),
+        onShareFolder: inspectActive ? void 0 : handleOpenShareCreate,
+        onRenameFolder: inspectActive ? void 0 : openRenameModal,
+        onMoveFolder: inspectActive ? void 0 : openMoveModal,
+        onDeleteFolder: inspectActive ? void 0 : handleDeleteItem
       }
     ),
     /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
@@ -7785,12 +7977,12 @@ ${previewLines}${more}` : "",
       "section",
       {
         className: "q-lib-main",
-        onDragEnter,
-        onDragOver,
-        onDragLeave,
-        onDrop,
+        onDragEnter: inspectActive ? void 0 : onDragEnter,
+        onDragOver: inspectActive ? void 0 : onDragOver,
+        onDragLeave: inspectActive ? void 0 : onDragLeave,
+        onDrop: inspectActive ? void 0 : onDrop,
         children: [
-          draggingOver ? /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "q-lib-drop-overlay", "data-testid": "library-drop-overlay", children: [
+          !inspectActive && draggingOver ? /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "q-lib-drop-overlay", "data-testid": "library-drop-overlay", children: [
             /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Icon, { name: "upload", size: 18 }),
             /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { children: selectedFolder ? `松开鼠标即可上传文件或文件夹至「${selectedFolder}」` : "松开鼠标即可上传文件（存入个人上传与笔记）或整套文件夹至资料库" })
           ] }) : null,
@@ -7822,7 +8014,7 @@ ${previewLines}${more}` : "",
                   ] }, crumb.relPath);
                 })
               ] }),
-              currentFolderItem ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+              !inspectActive && currentFolderItem ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
                 DropdownMenu,
                 {
                   label: `当前目录操作 ${currentFolderItem.title}`,
@@ -7864,7 +8056,7 @@ ${previewLines}${more}` : "",
                   children: "刷新"
                 }
               ),
-              /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+              !inspectActive ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
                 Button,
                 {
                   size: "sm",
@@ -7875,7 +8067,7 @@ ${previewLines}${more}` : "",
                   onClick: handleEmptyAllTrash,
                   children: "清空回收站"
                 }
-              )
+              ) : null
             ] }) : viewMode === "shared-owned" || viewMode === "shared-received" ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
               Button,
               {
@@ -7897,119 +8089,121 @@ ${previewLines}${more}` : "",
                   "data-testid": "library-search-input"
                 }
               ) }),
-              /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
-                Button,
-                {
-                  size: "sm",
-                  variant: "secondary",
-                  icon: "message",
-                  "data-testid": "lib-ask-scope-btn",
-                  onClick: () => handleCiteScope(selectedFolder),
-                  children: selectedFolder ? "基于本目录提问" : "基于全库提问"
-                }
-              ),
-              /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
-                Button,
-                {
-                  size: "sm",
-                  variant: "secondary",
-                  icon: "plus",
-                  "data-testid": "lib-mkdir-btn",
-                  onClick: () => openMkdirModal(selectedFolder),
-                  children: "新建文件夹"
-                }
-              ),
-              uploadProgress ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
-                Button,
-                {
-                  size: "sm",
-                  variant: "primary",
-                  icon: "upload",
-                  busy: true,
-                  disabled: true,
-                  "data-testid": "lib-upload-btn",
-                  children: `上传中 ${uploadProgress.done}/${uploadProgress.total}…`
-                }
-              ) : /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "q-split-btn", "data-testid": "lib-upload-split", children: [
+              !inspectActive ? /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(import_jsx_runtime11.Fragment, { children: [
                 /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+                  Button,
+                  {
+                    size: "sm",
+                    variant: "secondary",
+                    icon: "message",
+                    "data-testid": "lib-ask-scope-btn",
+                    onClick: () => handleCiteScope(selectedFolder),
+                    children: selectedFolder ? "基于本目录提问" : "基于全库提问"
+                  }
+                ),
+                /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+                  Button,
+                  {
+                    size: "sm",
+                    variant: "secondary",
+                    icon: "plus",
+                    "data-testid": "lib-mkdir-btn",
+                    onClick: () => openMkdirModal(selectedFolder),
+                    children: "新建文件夹"
+                  }
+                ),
+                uploadProgress ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
                   Button,
                   {
                     size: "sm",
                     variant: "primary",
                     icon: "upload",
-                    className: "q-split-btn__main",
+                    busy: true,
+                    disabled: true,
                     "data-testid": "lib-upload-btn",
-                    title: "上传文件（点击右侧箭头可上传整个文件夹）",
-                    onClick: () => uploadInputRef.current && uploadInputRef.current.click(),
-                    children: "上传"
+                    children: `上传中 ${uploadProgress.done}/${uploadProgress.total}…`
                   }
-                ),
+                ) : /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "q-split-btn", "data-testid": "lib-upload-split", children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+                    Button,
+                    {
+                      size: "sm",
+                      variant: "primary",
+                      icon: "upload",
+                      className: "q-split-btn__main",
+                      "data-testid": "lib-upload-btn",
+                      title: "上传文件（点击右侧箭头可上传整个文件夹）",
+                      onClick: () => uploadInputRef.current && uploadInputRef.current.click(),
+                      children: "上传"
+                    }
+                  ),
+                  /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+                    DropdownMenu,
+                    {
+                      label: "更多上传方式",
+                      testId: "lib-upload-menu",
+                      footer: "支持直接拖拽文件或文件夹",
+                      trigger: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+                        Button,
+                        {
+                          size: "sm",
+                          variant: "primary",
+                          className: "q-split-btn__caret",
+                          "aria-label": "选择上传文件或文件夹",
+                          title: "上传文件或文件夹",
+                          "data-testid": "lib-upload-more-btn",
+                          children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Icon, { name: "chevronDown", size: 14 })
+                        }
+                      ),
+                      items: [
+                        {
+                          key: "upload-files",
+                          icon: "file",
+                          label: "上传文件",
+                          onClick: () => uploadInputRef.current && uploadInputRef.current.click()
+                        },
+                        {
+                          key: "upload-folder",
+                          icon: "folder",
+                          label: "上传文件夹",
+                          onClick: () => uploadFolderInputRef.current && uploadFolderInputRef.current.click()
+                        }
+                      ]
+                    }
+                  )
+                ] }),
                 /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
                   DropdownMenu,
                   {
-                    label: "更多上传方式",
-                    testId: "lib-upload-menu",
-                    footer: "支持直接拖拽文件或文件夹",
+                    label: "资料库维护操作",
+                    testId: "lib-maint-more-btn",
                     trigger: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
                       Button,
                       {
                         size: "sm",
-                        variant: "primary",
-                        className: "q-split-btn__caret",
-                        "aria-label": "选择上传文件或文件夹",
-                        title: "上传文件或文件夹",
-                        "data-testid": "lib-upload-more-btn",
-                        children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Icon, { name: "chevronDown", size: 14 })
+                        variant: "ghost",
+                        busy: indexingBusy || tidying,
+                        title: "手动刷新语义摘要索引或一键归整根目录散落文件",
+                        children: "⋯"
                       }
                     ),
                     items: [
                       {
-                        key: "upload-files",
-                        icon: "file",
-                        label: "上传文件",
-                        onClick: () => uploadInputRef.current && uploadInputRef.current.click()
+                        key: "reindex",
+                        icon: "refresh",
+                        label: "立即更新语义索引",
+                        onClick: () => void handleTriggerIndex(null)
                       },
                       {
-                        key: "upload-folder",
+                        key: "tidy",
                         icon: "folder",
-                        label: "上传文件夹",
-                        onClick: () => uploadFolderInputRef.current && uploadFolderInputRef.current.click()
+                        label: "一键整理",
+                        onClick: () => void handleTidyNow()
                       }
                     ]
                   }
                 )
-              ] }),
-              /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
-                DropdownMenu,
-                {
-                  label: "资料库维护操作",
-                  testId: "lib-maint-more-btn",
-                  trigger: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
-                    Button,
-                    {
-                      size: "sm",
-                      variant: "ghost",
-                      busy: indexingBusy || tidying,
-                      title: "手动刷新语义摘要索引或一键归整根目录散落文件",
-                      children: "⋯"
-                    }
-                  ),
-                  items: [
-                    {
-                      key: "reindex",
-                      icon: "refresh",
-                      label: "立即更新语义索引",
-                      onClick: () => void handleTriggerIndex(null)
-                    },
-                    {
-                      key: "tidy",
-                      icon: "folder",
-                      label: "一键整理",
-                      onClick: () => void handleTidyNow()
-                    }
-                  ]
-                }
-              )
+              ] }) : /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Tag, { children: "只读巡检视图" })
             ] })
           ] }),
           /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { className: "q-lib-content", children: viewMode === "trash" ? /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(import_jsx_runtime11.Fragment, { children: [
@@ -8095,7 +8289,7 @@ ${previewLines}${more}` : "",
                     minWidth: "172px",
                     isActions: true,
                     alwaysShowActions: true,
-                    render: (row) => /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "q-actions", children: [
+                    render: (row) => inspectActive ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: "q-subtle", children: "只读巡检" }) : /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "q-actions", children: [
                       /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
                         Button,
                         {
@@ -8127,16 +8321,18 @@ ${previewLines}${more}` : "",
               scope: viewMode === "shared-owned" ? "owned" : "shared_with_me",
               sharesData,
               loading: sharesLoading,
+              readOnly: inspectActive,
               onReloadShares: loadShares,
-              onEditShareAcl: (share) => setShareModal({ mode: "edit", target: share }),
-              onOpenCollab: (item) => setCollabDrawer(item),
+              onEditShareAcl: inspectActive ? void 0 : (share) => setShareModal({ mode: "edit", target: share }),
+              onOpenCollab: (item) => setCollabDrawer({ ...item, readOnly: inspectActive || Boolean(item.readOnly) }),
               onSavedToPersonal: () => void loadTree(true, true)
             }
           ) : viewMode === "company-kb" ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
             CompanyKbPanel,
             {
-              onCiteSpace: handleCiteKbSpace,
-              onAskWithSnippet: handleAskWithKbSnippet,
+              readOnly: inspectActive,
+              onCiteSpace: inspectActive ? void 0 : handleCiteKbSpace,
+              onAskWithSnippet: inspectActive ? void 0 : handleAskWithKbSnippet,
               onSpacesCountChange: setCompanyKbCount
             }
           ) : searchHits !== null ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
@@ -8149,7 +8345,7 @@ ${previewLines}${more}` : "",
               onClear: handleClearSearch
             }
           ) : /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(import_jsx_runtime11.Fragment, { children: [
-            checkedPaths.size > 0 ? /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(
+            !inspectActive && checkedPaths.size > 0 ? /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(
               "div",
               {
                 "data-testid": "library-batch-bar",
@@ -8199,25 +8395,26 @@ ${previewLines}${more}` : "",
                 items: currentItems,
                 loading,
                 error: loadErr,
+                readOnly: inspectActive,
                 onRetry: () => void loadTree(false, true),
-                onOpenRow: (row) => isArchiveFileRow(row) ? handleOpenDocToolbox(row, "archive") : handleOpenRow(row),
-                onOpenToolbox: (row, tab) => handleOpenDocToolbox(row, tab),
-                onCiteFolder: handleCiteFolderRow,
-                onCiteFile: handleCiteFile,
-                onConvertLegacyFile: handleConvertLegacyRow,
+                onOpenRow: (row) => !inspectActive && isArchiveFileRow(row) ? handleOpenDocToolbox(row, "archive") : handleOpenRow(row),
+                onOpenToolbox: inspectActive ? void 0 : (row, tab) => handleOpenDocToolbox(row, tab),
+                onCiteFolder: inspectActive ? void 0 : handleCiteFolderRow,
+                onCiteFile: inspectActive ? void 0 : handleCiteFile,
+                onConvertLegacyFile: inspectActive ? void 0 : handleConvertLegacyRow,
                 onPreviewOfd: handlePreviewOfd,
-                onNewSubfolder: (parentRel) => openMkdirModal(parentRel),
-                onShareItem: handleOpenShareCreate,
-                onTriggerIndex: (row) => void handleTriggerIndex(row),
+                onNewSubfolder: inspectActive ? void 0 : (parentRel) => openMkdirModal(parentRel),
+                onShareItem: inspectActive ? void 0 : handleOpenShareCreate,
+                onTriggerIndex: inspectActive ? void 0 : (row) => void handleTriggerIndex(row),
                 onInspectIndex: handleInspectIndex,
                 indexStatusMap,
-                onMoveItem: openMoveModal,
-                onRenameItem: openRenameModal,
-                onDeleteItem: handleDeleteItem,
-                selectedPaths: checkedPaths,
-                onToggleSelect: handleToggleSelectRow,
-                onToggleSelectAll: handleToggleSelectAll,
-                emptyAction: /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { style: { display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }, children: [
+                onMoveItem: inspectActive ? void 0 : openMoveModal,
+                onRenameItem: inspectActive ? void 0 : openRenameModal,
+                onDeleteItem: inspectActive ? void 0 : handleDeleteItem,
+                selectedPaths: inspectActive ? null : checkedPaths,
+                onToggleSelect: inspectActive ? void 0 : handleToggleSelectRow,
+                onToggleSelectAll: inspectActive ? void 0 : handleToggleSelectAll,
+                emptyAction: inspectActive ? void 0 : /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { style: { display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }, children: [
                   uploadProgress ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Button, { variant: "primary", icon: "upload", busy: true, disabled: true, children: `上传中 ${uploadProgress.done}/${uploadProgress.total}…` }) : /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "q-split-btn", children: [
                     /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
                       Button,
@@ -8443,7 +8640,7 @@ ${previewLines}${more}` : "",
         onClose: () => setCollabDrawer(null),
         testId: "library-collab-drawer",
         tools: collabDrawer ? /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(import_jsx_runtime11.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+          !inspectActive ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
             Button,
             {
               size: "sm",
@@ -8463,7 +8660,7 @@ ${previewLines}${more}` : "",
               },
               children: "另存到我的资料库"
             }
-          ),
+          ) : null,
           /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
             Button,
             {
@@ -8500,10 +8697,14 @@ ${previewLines}${more}` : "",
         bodyFlush: true,
         eyebrow: previewDrawer ? `个人资料库 · ${previewDrawer.parentLabel}` : void 0,
         title: previewDrawer ? previewDrawer.title : "在线文档",
-        onClose: () => setPreviewDrawer(null),
+        onClose: () => {
+          const wasWritable = Boolean(previewDrawer && !previewDrawer.readOnly && !inspectActive);
+          setPreviewDrawer(null);
+          if (wasWritable) void loadTree(true, true);
+        },
         testId: "library-document-drawer",
         tools: previewDrawer ? /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(import_jsx_runtime11.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+          !inspectActive ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
             Button,
             {
               size: "sm",
@@ -8520,7 +8721,7 @@ ${previewLines}${more}` : "",
               },
               children: "引用提问"
             }
-          ),
+          ) : null,
           /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
             Button,
             {
@@ -8539,7 +8740,7 @@ ${previewLines}${more}` : "",
           {
             path: previewDrawer.relPath,
             title: previewDrawer.title,
-            readOnly: Boolean(previewDrawer.readOnly),
+            readOnly: inspectActive || Boolean(previewDrawer.readOnly),
             onConverted: async (newFile) => {
               await loadTree(true, true);
               if (newFile && newFile.relPath) {
@@ -8556,12 +8757,12 @@ ${previewLines}${more}` : "",
       Drawer,
       {
         open: Boolean(indexDetailDrawer),
-        size: "lg",
+        size: "l",
         eyebrow: indexDetailDrawer ? `三层树状检索索引 · ${indexDetailDrawer.relPath}` : void 0,
         title: indexDetailDrawer ? `${indexDetailDrawer.title} — 索引结构详情` : "文档索引详情",
         onClose: () => setIndexDetailDrawer(null),
         testId: "library-index-detail-drawer",
-        tools: indexDetailDrawer ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+        tools: !inspectActive && indexDetailDrawer ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
           Button,
           {
             size: "sm",
@@ -8961,26 +9162,72 @@ function installGlobalPickerModal() {
         const treeData = await libraryFetch("tree");
         const folders = Array.isArray(treeData && treeData.folders) ? treeData.folders.filter((f) => f && f.relPath) : [];
         if (!folders.length) return;
-        folderChips.replaceChildren();
-        for (const f of folders.slice(0, 16)) {
-          const chip = document.createElement("button");
-          chip.type = "button";
-          chip.setAttribute("data-testid", `library-pick-folder-${f.relPath}`);
-          chip.style.cssText = "display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:var(--q-r-pill);border:1px solid var(--q-line-strong);background:var(--q-surface-1);color:var(--q-text-1);font-family:var(--q-font-sans);font-size:12.5px;font-weight:500;cursor:pointer;";
-          chip.textContent = `${f.relPath} (${f.fileCount || 0})`;
-          chip.onclick = () => {
-            close();
-            if (onPicked) {
-              onPicked({
-                id: `__folder__:${f.relPath}`,
-                scope: "folder",
-                relPath: f.relPath,
-                title: `文件夹：${f.relPath}`
-              });
-            }
+        let showAllFolders = false;
+        let folderQuery = "";
+        const headerRow = document.createElement("div");
+        headerRow.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;";
+        headerRow.appendChild(folderLabel);
+        let folderFilterInput = null;
+        if (folders.length > 12) {
+          folderFilterInput = document.createElement("input");
+          folderFilterInput.type = "search";
+          folderFilterInput.className = "q-input";
+          folderFilterInput.placeholder = `筛选 ${folders.length} 个文件夹…`;
+          folderFilterInput.style.cssText = "width:180px;height:28px;font-size:12px;padding:2px 8px;";
+          folderFilterInput.setAttribute("data-testid", "library-picker-folder-filter");
+          folderFilterInput.oninput = () => {
+            folderQuery = String(folderFilterInput.value || "").trim().toLowerCase();
+            renderFolderChips();
           };
-          folderChips.appendChild(chip);
+          headerRow.appendChild(folderFilterInput);
         }
+        const renderFolderChips = () => {
+          folderChips.replaceChildren();
+          const matched = folderQuery ? folders.filter((f) => String(f.relPath || "").toLowerCase().includes(folderQuery)) : folders;
+          const visible = showAllFolders || folderQuery ? matched : matched.slice(0, 16);
+          if (!visible.length) {
+            const emptyHint = document.createElement("span");
+            emptyHint.className = "q-subtle";
+            emptyHint.style.fontSize = "12px";
+            emptyHint.textContent = "未找到匹配的文件夹";
+            folderChips.appendChild(emptyHint);
+            return;
+          }
+          for (const f of visible) {
+            const chip = document.createElement("button");
+            chip.type = "button";
+            chip.setAttribute("data-testid", `library-pick-folder-${f.relPath}`);
+            chip.style.cssText = "display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:var(--q-r-pill);border:1px solid var(--q-line-strong);background:var(--q-surface-1);color:var(--q-text-1);font-family:var(--q-font-sans);font-size:12.5px;font-weight:500;cursor:pointer;";
+            chip.textContent = `${f.relPath} (${f.fileCount || 0})`;
+            chip.onclick = () => {
+              close();
+              if (onPicked) {
+                onPicked({
+                  id: `__folder__:${f.relPath}`,
+                  scope: "folder",
+                  relPath: f.relPath,
+                  title: `文件夹：${f.relPath}`
+                });
+              }
+            };
+            folderChips.appendChild(chip);
+          }
+          if (!folderQuery && matched.length > 16) {
+            const moreBtn = document.createElement("button");
+            moreBtn.type = "button";
+            moreBtn.setAttribute("data-testid", "library-picker-folder-expand");
+            moreBtn.style.cssText = "display:inline-flex;align-items:center;gap:4px;padding:5px 10px;border-radius:var(--q-r-pill);border:1px solid var(--q-brand);background:var(--q-brand-subtle);color:var(--q-brand-text,var(--q-brand));font-family:var(--q-font-sans);font-size:12px;font-weight:600;cursor:pointer;";
+            moreBtn.textContent = showAllFolders ? "收起文件夹" : `展开全部（共 ${matched.length} 个）`;
+            moreBtn.onclick = () => {
+              showAllFolders = !showAllFolders;
+              folderChips.style.maxHeight = showAllFolders ? "168px" : "92px";
+              renderFolderChips();
+            };
+            folderChips.appendChild(moreBtn);
+          }
+        };
+        folderWrap.replaceChildren(headerRow, folderChips);
+        renderFolderChips();
         folderWrap.style.display = "flex";
       } catch {
       }

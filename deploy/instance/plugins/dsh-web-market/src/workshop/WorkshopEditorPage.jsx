@@ -511,7 +511,7 @@ export function WorkshopEditorPage({
       }
     }
     for (const c of catalogItems || []) {
-      if (c && c.category === 'mcp' && c.enabled) {
+      if (c && c.category === 'mcp' && c.enabled && c.item !== 'browser') {
         map.set(c.item, { value: c.item, label: String(c.title || c.item) });
       }
     }

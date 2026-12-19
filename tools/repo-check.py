@@ -463,8 +463,8 @@ def check_r5_plugins_manifest_sync(root: Path) -> list[str]:
     if not isinstance(plugins, list):
         return ["deploy/plugins-manifest.json: `plugins` 字段缺失或非数组"]
 
-    if len(plugins) != 18:
-        errors.append(f"deploy/plugins-manifest.json: 插件数量应为 18，当前 {len(plugins)}")
+    if len(plugins) != 17:
+        errors.append(f"deploy/plugins-manifest.json: 插件数量应为 17，当前 {len(plugins)}")
 
     enabled_ids: set[str] = set()
     disabled_ids: set[str] = set()
@@ -665,9 +665,9 @@ def check_r5_plugins_manifest_sync(root: Path) -> list[str]:
             else:
                 seen_commands[cmd_name] = pid
 
-    if len(enabled_ids) != 13 or len(disabled_ids) != 5:
+    if len(enabled_ids) != 13 or len(disabled_ids) != 4:
         errors.append(
-            "deploy/plugins-manifest.json: default_enabled 分布应为 13 true / 5 false，"
+            "deploy/plugins-manifest.json: default_enabled 分布应为 13 true / 4 false，"
             f"当前 {len(enabled_ids)} true / {len(disabled_ids)} false"
         )
 
@@ -734,6 +734,8 @@ def check_r5_plugins_manifest_sync(root: Path) -> list[str]:
                 )
 
     forbidden_plugin_drifts = (
+        "18 款纯离线",
+        "18 款正交纯离线",
         "15 款纯离线插件",
         "15 款正交纯离线插件",
         "13默认+2按需",

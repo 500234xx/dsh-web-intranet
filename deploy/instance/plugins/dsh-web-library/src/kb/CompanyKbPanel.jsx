@@ -5,11 +5,12 @@ import {
   PersonalKbTokensModal,
   SearchInput,
   Tag,
+  copyToClipboard,
   platformFetch,
   useToast,
 } from '@dsh-web/ui';
 
-export function CompanyKbPanel({ onCiteSpace, onAskWithSnippet, onSpacesCountChange }) {
+export function CompanyKbPanel({ readOnly = false, onCiteSpace, onAskWithSnippet, onSpacesCountChange }) {
   const toast = useToast();
 
   const [spaces, setSpaces] = useState([]);
@@ -145,15 +146,17 @@ export function CompanyKbPanel({ onCiteSpace, onAskWithSnippet, onSpacesCountCha
         </form>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <Button
-            size="sm"
-            variant="secondary"
-            icon="key"
-            data-testid="company-kb-manage-tokens-btn"
-            onClick={handleOpenTokenModal}
-          >
-            管理专属 Token
-          </Button>
+          {!readOnly ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              icon="key"
+              data-testid="company-kb-manage-tokens-btn"
+              onClick={handleOpenTokenModal}
+            >
+              管理专属 Token
+            </Button>
+          ) : null}
           <Button
             size="sm"
             variant="ghost"
@@ -271,18 +274,20 @@ export function CompanyKbPanel({ onCiteSpace, onAskWithSnippet, onSpacesCountCha
                     <span className="q-subtle" style={{ fontSize: 12 }}>
                       {sp.doc_num ? `收录 ${sp.doc_num} 篇文档` : '在线同步'}
                     </span>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      icon="message"
-                      data-testid={`company-kb-cite-btn-${sp.space_id}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onCiteSpace?.(sp);
-                      }}
-                    >
-                      带入对话问答
-                    </Button>
+                    {!readOnly && onCiteSpace ? (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        icon="message"
+                        data-testid={`company-kb-cite-btn-${sp.space_id}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onCiteSpace?.(sp);
+                        }}
+                      >
+                        带入对话问答
+                      </Button>
+                    ) : null}
                   </div>
                 </div>
               );
@@ -329,13 +334,17 @@ export function CompanyKbPanel({ onCiteSpace, onAskWithSnippet, onSpacesCountCha
                     variant="ghost"
                     onClick={() => {
                       const textToCopy = `${h.snippet}\n${h.citation || ''}`.trim();
-                      navigator.clipboard?.writeText(textToCopy);
-                      toast?.('已复制条文与标准引文出处');
+                      void copyToClipboard(textToCopy).then((ok) => {
+                        toast?.(
+                          ok ? '已复制条文与标准引文出处' : '当前浏览器不支持自动复制，请手动选中文本复制',
+                          ok ? undefined : 'warn',
+                        );
+                      });
                     }}
                   >
                     复制引文
                   </Button>
-                  {onAskWithSnippet ? (
+                  {!readOnly && onAskWithSnippet ? (
                     <Button
                       size="sm"
                       variant="secondary"

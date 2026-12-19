@@ -3437,7 +3437,14 @@ function DocumentSurface({
           body: JSON.stringify({ file: cleanPath, sessionId: "__workspace__" })
         });
         const data = await resp.json().catch(() => ({}));
-        if (resp.ok && data && data.viewerUrl) setUniverState(data);
+        if (resp.ok && data && data.viewerUrl) {
+          setUniverErr("");
+          setUniverState(data);
+        } else if (!resp.ok || data?.ok === false) {
+          setUniverErr(data?.error || `手动保存失败（HTTP ${resp.status}），请稍后重试`);
+        }
+      } catch (err) {
+        setUniverErr(err?.message || "手动保存请求失败，请检查网络连接");
       } finally {
         setUniverBusy("");
       }
@@ -3458,7 +3465,16 @@ function DocumentSurface({
           })
         });
         const data = await resp.json().catch(() => ({}));
-        if (resp.ok && data && data.viewerUrl) setUniverState(data);
+        if (resp.ok && data && data.viewerUrl) {
+          setUniverErr("");
+          setUniverState(data);
+        } else {
+          setIframeReady(true);
+          setUniverErr(data?.error || `重新加载失败（HTTP ${resp.status}），请稍后重试`);
+        }
+      } catch (err) {
+        setIframeReady(true);
+        setUniverErr(err?.message || "重新加载文档失败，请检查网络连接");
       } finally {
         setUniverBusy("");
       }
@@ -3697,7 +3713,7 @@ function DocumentSurface({
       htmlTruncated ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
         InlineNotice,
         {
-          tone: "warning",
+          tone: "warn",
           title: "网页体积超过 2 MB，已截断显示前 2 MB 内容，完整查看请点击下载后本地打开。"
         }
       ) : null,
@@ -4460,7 +4476,11 @@ var plugins_manifest_default = {
         http_routes: [],
         subpath_mode: "none",
         agent_tools: [
-          "timeline_tasks"
+          "timeline_tree",
+          "timeline_tasks",
+          "timeline_pull",
+          "timeline_read",
+          "timeline_reply"
         ],
         commands: [
           "/timeline"
@@ -4534,8 +4554,16 @@ var plugins_manifest_default = {
           "univer_import",
           "univer_export",
           "univer_worktree",
-          "univer_cli",
+          "univer_unit",
+          "univer_inspect",
+          "univer_execute",
+          "univer_lint",
+          "univer_api",
+          "univer_print_pdf",
+          "univer_screenshot",
           "skill:univer",
+          "skill:univer-doc",
+          "skill:univer-sheet",
           "skill:office-xlsx",
           "skill:office-docx"
         ],
@@ -4884,41 +4912,6 @@ var plugins_manifest_default = {
       }
     },
     {
-      id: "dsh-kill-ai-slop",
-      npm_name: "dsh-kill-ai-slop",
-      version: "0.8.2",
-      source: "community",
-      license: "MIT",
-      default_enabled: false,
-      capability_domain: "document-quality-anti-slop-audit",
-      title: "成品材料质检与引文核查（去 AI 味）",
-      description: "面向已成稿的 Word / PPT / Excel / PDF / Markdown 材料执行表达、执行、决策三维体检打分、空转套话排查与引文逐条回溯原文核查，与「国网公文写作与排版合稿」技能分工互补。",
-      surfaces: {
-        ui_slots: [
-          "multi:settings.section#dsh-kill-ai-slop"
-        ],
-        http_routes: [
-          "/api/dsh-kill-ai-slop"
-        ],
-        subpath_mode: "rpc_relative",
-        agent_tools: [
-          "slop_audit_file",
-          "slop_audit_text",
-          "slop_distill",
-          "slop_engine_info",
-          "slop_obligation_audit",
-          "slop_prepare",
-          "slop_verify_quotes"
-        ],
-        commands: []
-      },
-      conflicts_resolved: [],
-      sanitize: {
-        strip_engines: true,
-        neutralize_public_net: true
-      }
-    },
-    {
       id: "dsh-language-guard",
       npm_name: "dsh-language-guard",
       version: "0.4.1",
@@ -4951,6 +4944,7 @@ var plugins_manifest_default = {
     }
   ],
   retired_builtin_ids: [
+    "dsh-kill-ai-slop",
     "mcp-pdf",
     "mcp-fetch",
     "dsh-web-microcompact",
@@ -6126,8 +6120,63 @@ function subscribeSessionEquipment(sessionKey, listener) {
     if (s.size === 0) listenersBySession.delete(key);
   };
 }
+async function hydrateSessionEquipmentFromHost(sessionKey) {
+  const key = sessionKey || "draft";
+  if (equipmentBySession.has(key)) return getSessionEquipment(key);
+  try {
+    const resp = await fetch(
+      instanceApiUrl(`api/dsh-web-market/session-equip?sessionId=${encodeURIComponent(key)}`),
+      { credentials: "same-origin", cache: "no-store" }
+    );
+    if (!resp.ok) return getSessionEquipment(key);
+    const data = await resp.json().catch(() => null);
+    if (!data || data.ok === false || equipmentBySession.has(key)) {
+      return getSessionEquipment(key);
+    }
+    const hydrated = {
+      skills: Array.isArray(data.skills) ? data.skills.map(String) : [],
+      mcps: Array.isArray(data.mcps) ? data.mcps.map(String) : [],
+      citations: Array.isArray(data.citations) ? data.citations : []
+    };
+    if (hydrated.skills.length > 0 || hydrated.mcps.length > 0 || hydrated.citations.length > 0) {
+      equipmentBySession.set(key, hydrated);
+      notifySession(key);
+    }
+    return hydrated;
+  } catch {
+    return getSessionEquipment(key);
+  }
+}
+async function armBrowserForActiveSession(explicitSessionKey = "") {
+  const key = explicitSessionKey || activeSessionKey || "draft";
+  const cur = getSessionEquipment(key);
+  const nextMcps = cur.mcps.includes("browser") ? cur.mcps : [...cur.mcps, "browser"];
+  const normalized = {
+    skills: [...cur.skills],
+    mcps: nextMcps,
+    citations: [...cur.citations]
+  };
+  equipmentBySession.set(key, normalized);
+  notifySession(key);
+  try {
+    await fetch(instanceApiUrl("api/dsh-web-market/session-equip"), {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        sessionId: key,
+        skills: normalized.skills,
+        mcps: normalized.mcps,
+        citations: normalized.citations
+      })
+    });
+  } catch {
+  }
+  return normalized;
+}
 if (typeof window !== "undefined") {
   window.__dshInsertLibraryCitation = (docMeta, explicitSessionKey) => attachCitationToSession(docMeta, explicitSessionKey);
+  window.__dshArmBrowserForActiveSession = (explicitSessionKey) => armBrowserForActiveSession(explicitSessionKey);
 }
 
 // deploy/instance/plugins/dsh-web-market/src/composer/EquipmentBar.jsx
@@ -6388,6 +6437,20 @@ async function ensureBlankSessionWithPreset({ sessions, uiWorkspace, remote, lay
 
 // deploy/instance/plugins/dsh-web-market/src/composer/EquipmentBar.jsx
 var import_jsx_runtime5 = require("react/jsx-runtime");
+function isInspectModeActiveSync() {
+  try {
+    if (typeof globalThis !== "undefined" && globalThis.__dshInspectContext?.active) return true;
+    if (typeof window !== "undefined") {
+      if (window.location.hash && window.location.hash.includes("inspect_session=")) return true;
+      if (window.location.search && window.location.search.includes("inspect_mode=1")) return true;
+    }
+    if (typeof sessionStorage !== "undefined" && sessionStorage.getItem("dsh_inspect_active") === "1") {
+      return true;
+    }
+  } catch {
+  }
+  return false;
+}
 function isThinkingLikeTier(tier) {
   if (!tier || typeof tier !== "object") return false;
   const effort = String(tier.reasoning_effort || "").trim().toLowerCase();
@@ -6717,6 +6780,13 @@ function EquipmentBarInner({
         setActiveTierId(confirmed.tierId);
         setModelMode(confirmed.mode);
         await syncBlankSessionPtcForMode({ sessions, remote }, confirmed);
+        const byId = sessions && sessions.list && sessions.list.getSnapshot && sessions.list.getSnapshot().byId || {};
+        const curSession = sessionId ? byId[sessionId] : null;
+        const isExistingNonBlank = Boolean(curSession && !curSession.blank);
+        if (isExistingNonBlank && Boolean(confirmed.ptcEnabled) !== Boolean(prevState.ptcEnabled) && toast) {
+          const tierLabel = confirmed.tiers?.find((t) => t.id === confirmed.tierId)?.name || confirmed.tierId;
+          toast(`已切换至「${tierLabel}」；当前历史对话保留原工具调用方式，新建对话将立即生效新模式`);
+        }
       } catch {
         setCurrentModelTierState(prevState);
         setCurrentModelMode(prevMode);
@@ -6735,8 +6805,9 @@ function EquipmentBarInner({
     prevKeyRef.current = sessionKey;
     const nextEquip = migrated || getSessionEquipment(sessionKey);
     setEquip(nextEquip);
-    if (!globalThis.__dshInspectContext?.active) {
+    if (!isInspectModeActiveSync()) {
       if (!migrated) {
+        void hydrateSessionEquipmentFromHost(sessionKey);
         fetch(instanceApiUrl("api/dsh-web-market/session-equip"), {
           method: "POST",
           credentials: "same-origin",
@@ -7433,7 +7504,6 @@ function ComposerCitationStrip({ sessionId, sessions }) {
   const sessionKey = sessionId || "draft";
   const [equip, setEquip] = (0, import_react8.useState)(() => getSessionEquipment(sessionKey));
   const [activePresetId, setActivePresetId] = (0, import_react8.useState)(() => readActivePresetId2(sessions, sessionId));
-  const prevKeyRef = (0, import_react8.useRef)(sessionKey);
   (0, import_react8.useEffect)(() => {
     setActivePresetId(readActivePresetId2(sessions, sessionId));
     if (!sessions || !sessions.list || !sessions.list.subscribe) return void 0;
@@ -7443,10 +7513,7 @@ function ComposerCitationStrip({ sessionId, sessions }) {
     });
   }, [sessions, sessionId]);
   (0, import_react8.useEffect)(() => {
-    setActiveEquipmentSession(sessionKey);
-    const migrated = migrateDraftEquipmentIfNeeded(prevKeyRef.current, sessionKey);
-    prevKeyRef.current = sessionKey;
-    setEquip(migrated || getSessionEquipment(sessionKey));
+    setEquip(getSessionEquipment(sessionKey));
     return subscribeSessionEquipment(sessionKey, (next) => {
       setEquip(next);
     });
@@ -9892,6 +9959,12 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
   const recExtRef = (0, import_react10.useRef)(".webm");
   const appendChainRef = (0, import_react10.useRef)(Promise.resolve());
   const timerRef = (0, import_react10.useRef)(null);
+  const activeIdRef = (0, import_react10.useRef)("");
+  const audioRelPathRef = (0, import_react10.useRef)("");
+  const sessionAudioRelRef = (0, import_react10.useRef)("");
+  const chunkAppendFailedRef = (0, import_react10.useRef)(false);
+  activeIdRef.current = activeId;
+  audioRelPathRef.current = audioRelPath;
   const stopTracksAndTimer = (0, import_react10.useCallback)(() => {
     if (timerRef.current) {
       clearInterval(timerRef.current);
@@ -9934,6 +10007,8 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
   );
   const hydrateMeetingRecord = (0, import_react10.useCallback)((m) => {
     if (!m) {
+      activeIdRef.current = "";
+      audioRelPathRef.current = "";
       setActiveId("");
       setFolderRelPath("");
       setMeetingTitle("");
@@ -9950,6 +10025,8 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
       setNoticeErr("");
       return;
     }
+    activeIdRef.current = m.id || "";
+    audioRelPathRef.current = m.audioRelPath || "";
     setActiveId(m.id || "");
     setFolderRelPath(m.folderRelPath || "");
     setMeetingTitle(m.title || "");
@@ -9973,7 +10050,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
     setNoticeErr("");
   }, []);
   const loadMeetings = (0, import_react10.useCallback)(
-    async (preferSelectId = "") => {
+    async (preferSelectId = "", { autoSelectFirst = false } = {}) => {
       setLoadingList(true);
       try {
         const res = await libraryJsonFetch("meetings");
@@ -9982,7 +10059,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
         if (preferSelectId) {
           const hit = list.find((x) => x.id === preferSelectId || x.folderRelPath === preferSelectId);
           if (hit) hydrateMeetingRecord(hit);
-        } else if (!activeId && list.length > 0) {
+        } else if (autoSelectFirst && !activeIdRef.current && list.length > 0) {
           hydrateMeetingRecord(list[0]);
         }
       } catch (err) {
@@ -9991,11 +10068,11 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
         setLoadingList(false);
       }
     },
-    [activeId, hydrateMeetingRecord]
+    [hydrateMeetingRecord]
   );
   (0, import_react10.useEffect)(() => {
-    void loadMeetings();
-    const onFilesChanged = () => void loadMeetings();
+    void loadMeetings("", { autoSelectFirst: true });
+    const onFilesChanged = () => void loadMeetings("", { autoSelectFirst: false });
     if (typeof window !== "undefined") {
       window.addEventListener("dsh:library-files-changed", onFilesChanged);
       return () => window.removeEventListener("dsh:library-files-changed", onFilesChanged);
@@ -10143,9 +10220,23 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
         if (r.ok && data?.ok !== false) {
           setSavedChunks((n) => n + 1);
           if (data.size_bytes) setSavedBytes(Number(data.size_bytes));
-          if (data.relPath) setAudioRelPath(String(data.relPath));
+          if (data.relPath) {
+            const nextRel = String(data.relPath);
+            sessionAudioRelRef.current = nextRel;
+            audioRelPathRef.current = nextRel;
+            setAudioRelPath(nextRel);
+          }
+        } else {
+          chunkAppendFailedRef.current = true;
+          setNoticeErr(
+            `录音分片落盘失败（HTTP ${r.status}：${data?.error || "请检查空间配额或网络连接"}），停止录音时将自动尝试整段补传。`
+          );
         }
-      }).catch(() => {
+      }).catch((err) => {
+        chunkAppendFailedRef.current = true;
+        setNoticeErr(
+          `录音分片保存异常（${err?.message || "网络波动"}），停止录音时将自动尝试整段补传。`
+        );
       });
       appendChainRef.current = nextTask;
       return nextTask;
@@ -10174,6 +10265,8 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
       const { mime, ext } = pickSupportedAudioMime();
       recExtRef.current = ext;
       recordingIdRef.current = `rec_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+      sessionAudioRelRef.current = "";
+      chunkAppendFailedRef.current = false;
       chunksMemRef.current = [];
       setSavedChunks(0);
       setSavedBytes(0);
@@ -10233,28 +10326,67 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
       type: chunksMemRef.current[0] && chunksMemRef.current[0].type || "audio/webm"
     });
     chunksMemRef.current = [];
-    let finalRel = audioRelPath;
+    let finalRel = sessionAudioRelRef.current || "";
     let finalName = `${meetingTitle.trim() || "现场会议录音"}${ext}`;
-    try {
-      const finData = await libraryJsonFetch("recording/finalize", {
-        method: "POST",
-        body: {
-          recordingId: recordingIdRef.current,
-          title: meetingTitle.trim()
+    if (!chunkAppendFailedRef.current) {
+      try {
+        const finData = await libraryJsonFetch("recording/finalize", {
+          method: "POST",
+          body: {
+            recordingId: recordingIdRef.current,
+            title: meetingTitle.trim()
+          }
+        });
+        if (finData?.file?.relPath) {
+          finalRel = finData.file.relPath;
+          finalName = finData.file.title || finalName;
+          sessionAudioRelRef.current = finalRel;
+          audioRelPathRef.current = finalRel;
+          setAudioRelPath(finalRel);
+          setAudioFilename(finalName);
         }
-      });
-      if (finData?.file?.relPath) {
-        finalRel = finData.file.relPath;
-        finalName = finData.file.title || finalName;
-        setAudioRelPath(finalRel);
-        setAudioFilename(finalName);
+      } catch {
       }
-    } catch {
+    }
+    if ((!finalRel || chunkAppendFailedRef.current) && fullBlob.size > 0) {
+      try {
+        const targetFolder = folderRelPath || "会议纪要";
+        const qs = new URLSearchParams({
+          parentPath: targetFolder,
+          filename: finalName
+        });
+        const up = await fetch(instanceApiUrl(`api/dsh-web-library/upload?${qs.toString()}`), {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "content-type": fullBlob.type || "application/octet-stream" },
+          body: fullBlob
+        });
+        const upData = await up.json().catch(() => ({}));
+        if (up.ok && upData?.file?.relPath) {
+          finalRel = String(upData.file.relPath);
+          sessionAudioRelRef.current = finalRel;
+          audioRelPathRef.current = finalRel;
+          chunkAppendFailedRef.current = false;
+          setAudioRelPath(finalRel);
+          setAudioFilename(finalName);
+          setSavedBytes(upData.file.size_bytes || fullBlob.size);
+          setNoticeErr("");
+        } else {
+          setNoticeErr(upData?.error || "录音归档上传失败，请检查个人资料库空间后重试");
+        }
+      } catch (err) {
+        setNoticeErr(err?.message || "录音归档上传失败，请检查网络连接后重试");
+      }
+    }
+    if (!finalRel) {
+      finalRel = audioRelPathRef.current || audioRelPath;
     }
     setLocalAudioBlob(fullBlob);
     setRecState("idle");
     await persistCurrentMeeting({ audioRelPath: finalRel, audioFilename: finalName });
-    toast?.("录音已自动归档至「资料库 → 会议纪要」");
+    if (finalRel) {
+      toast?.("录音已自动归档至「资料库 → 会议纪要」");
+    }
   };
   const handleUploadAudio = async (e) => {
     const file = e.target?.files?.[0];
@@ -10263,8 +10395,6 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
     setNoticeErr("");
     const inferredTitle = meetingTitle.trim() || file.name.replace(/\.[a-z0-9]{2,5}$/i, "");
     if (!meetingTitle.trim()) setMeetingTitle(inferredTitle);
-    setLocalAudioBlob(file);
-    setAudioFilename(file.name);
     try {
       let targetFolder = folderRelPath;
       if (!targetFolder) {
@@ -10283,6 +10413,9 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
       });
       const upData = await up.json().catch(() => ({}));
       if (up.ok && upData?.file?.relPath) {
+        setLocalAudioBlob(file);
+        setAudioFilename(file.name);
+        audioRelPathRef.current = String(upData.file.relPath);
         setAudioRelPath(upData.file.relPath);
         setSavedBytes(upData.file.size_bytes || file.size);
         await persistCurrentMeeting({
@@ -10292,6 +10425,8 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
           audioFilename: file.name
         });
         toast?.(`录音文件已存入「${upData.file.relPath}」`);
+      } else {
+        setNoticeErr(upData?.error || `上传会议录音失败（HTTP ${up.status}），请检查文件大小与资料库配额`);
       }
     } catch (err) {
       setNoticeErr(err?.message || "上传会议录音失败");
@@ -10452,7 +10587,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
     const fRel = saved?.folderRelPath || folderRelPath;
     const sid = await ensureBlankSessionWithPreset(
       { sessions, uiWorkspace, remote, layout },
-      "writing"
+      "standard"
     );
     const targetKey = sid || "draft";
     const cites = [];
@@ -10776,7 +10911,7 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                     ] }),
                     savedChunks > 0 || audioPlaybackUrl ? /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 6 }, children: [
                       savedChunks > 0 && recState !== "idle" ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "q-subtle", style: { fontSize: 12 }, children: `已自动落盘保存 ${savedChunks} 个分片（${formatBytes(savedBytes)}）` }) : null,
-                      audioPlaybackUrl ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+                      recState === "idle" && audioPlaybackUrl ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                         "audio",
                         {
                           ref: audioRef,
@@ -11109,10 +11244,14 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                               icon: "trash",
                               size: "sm",
                               label: "移除议题",
-                              onClick: () => setSummaryData((p) => ({
-                                ...p,
-                                topics: p.topics.filter((_, i) => i !== idx)
-                              }))
+                              onClick: () => {
+                                const nextSummary = {
+                                  ...summaryData,
+                                  topics: (summaryData.topics || []).filter((_, i) => i !== idx)
+                                };
+                                setSummaryData(nextSummary);
+                                void persistCurrentMeeting({ summaryData: nextSummary });
+                              }
                             }
                           ) : null
                         ] }),
@@ -11265,10 +11404,15 @@ function MeetingWorkbenchInner({ layout, sessions, uiWorkspace, remote }) {
                               icon: "trash",
                               size: "sm",
                               label: "移除待办",
-                              onClick: () => setSummaryData((p) => ({
-                                ...p,
-                                action_items: p.action_items.length > 1 ? p.action_items.filter((_, i) => i !== idx) : [{ task: "", owner: "", dept: "", deadline: "", quote: "" }]
-                              }))
+                              onClick: () => {
+                                const prevItems = summaryData.action_items || [];
+                                const nextSummary = {
+                                  ...summaryData,
+                                  action_items: prevItems.length > 1 ? prevItems.filter((_, i) => i !== idx) : [{ task: "", owner: "", dept: "", deadline: "", quote: "" }]
+                                };
+                                setSummaryData(nextSummary);
+                                void persistCurrentMeeting({ summaryData: nextSummary });
+                              }
                             }
                           ) }) : null
                         ] }, idx)) })
@@ -15049,7 +15193,7 @@ function WorkshopEditorPage({
       }
     }
     for (const c of catalogItems || []) {
-      if (c && c.category === "mcp" && c.enabled) {
+      if (c && c.category === "mcp" && c.enabled && c.item !== "browser") {
         map.set(c.item, { value: c.item, label: String(c.title || c.item) });
       }
     }
@@ -16548,11 +16692,11 @@ function CatalogGrid({
                     Switch,
                     {
                       checked: Boolean(it.enabled),
-                      disabled: isLockedCore || Boolean(togglingSet && togglingSet.has(it.item)),
+                      disabled: inspectActive || isLockedCore || Boolean(togglingSet && togglingSet.has(it.item)),
                       label: `启用 ${it.title}`,
                       testId: `catalog-switch-${it.item}`,
                       onChange: (next) => {
-                        if (isLockedCore || !onToggleItem) return;
+                        if (inspectActive || isLockedCore || !onToggleItem) return;
                         onToggleItem(it, next);
                       }
                     }
@@ -16563,11 +16707,11 @@ function CatalogGrid({
               Switch,
               {
                 checked: Boolean(it.enabled),
-                disabled: isLockedCore || Boolean(togglingSet && togglingSet.has(it.item)),
+                disabled: inspectActive || isLockedCore || Boolean(togglingSet && togglingSet.has(it.item)),
                 label: isLockedCore ? `${it.title} 为平台核心底座能力，始终开启` : `启用 ${it.title}`,
                 testId: `catalog-switch-${it.item}`,
                 onChange: (next) => {
-                  if (isLockedCore || !onToggleItem) return;
+                  if (inspectActive || isLockedCore || !onToggleItem) return;
                   onToggleItem(it, next);
                 }
               }
@@ -16587,7 +16731,7 @@ function CatalogGrid({
       const canDirectOpenApp = ws.category === "app" && !banned && !wsSpec.has_service && !wsSpec.has_host_service && !wsSpec.requires_host_boot;
       const bundleStatusHint = isBundle ? wsSpec.has_service ? "含独立后端 · 需审批上架" : ws.category === "plugin" || wsSpec.has_host_service || wsSpec.requires_host_boot ? "本人私有可用 · 重启生效" : "本人私有可用 · 可申报共享" : "仅本人可见 · 可申报共享";
       const handleCardClick = () => {
-        if (banned) return;
+        if (banned || inspectActive) return;
         if (isBundle && onInspectBundle) {
           onInspectBundle(ws);
         } else if (onEditWorkshop) {
@@ -16770,7 +16914,7 @@ function parseSkillFrontmatterBrief(md) {
 }
 var BUILTIN_CAPABILITY_TITLES = Object.freeze({
   "skill-platform-help": "平台使用帮助与常见问答",
-  "skill-sgcc-word": "国网公文写作与排版合稿",
+  "skill-sgcc-word": "国网公文写作、去 AI 味审校与排版合稿",
   "skill-excel-processor": "Excel 表格批处理与数据分析",
   "skill-pdf-toolkit": "PDF 精读、表格提取与拆并",
   "skill-chart-report": "Word/PPT 高清中文配图生成",
@@ -16801,6 +16945,7 @@ function CatalogItemDrawer({
   item,
   catalogItems = [],
   toggling = false,
+  inspectActive = false,
   pluginPendingRestart = false,
   restartingInstance = false,
   onRestartInstance,
@@ -16942,7 +17087,7 @@ function CatalogItemDrawer({
               children: "打开工作台"
             }
           ) : null,
-          (item.category === "plugin" || isApp && Boolean(spec.hasHostService || spec.requiresHostBoot)) && pluginPendingRestart && onRestartInstance ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+          !inspectActive && (item.category === "plugin" || isApp && Boolean(spec.hasHostService || spec.requiresHostBoot)) && pluginPendingRestart && onRestartInstance ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
             Button,
             {
               variant: "primary",
@@ -16996,10 +17141,10 @@ function CatalogItemDrawer({
                     Switch,
                     {
                       checked: Boolean(item.enabled),
-                      disabled: isLockedCore || toggling,
+                      disabled: inspectActive || isLockedCore || toggling,
                       label: isLockedCore ? `${item.title} 为平台核心底座能力，始终开启` : `启用 ${item.title}`,
                       onChange: (next) => {
-                        if (isLockedCore || !onToggle) return;
+                        if (inspectActive || isLockedCore || !onToggle) return;
                         onToggle(item, next);
                       }
                     }
@@ -19232,7 +19377,7 @@ function ToolboxPageInner({ layout, slots }) {
     setPubRequests(Array.isArray(wsRes.publish_requests) ? wsRes.publish_requests : []);
   }, []);
   const loadAll = (0, import_react22.useCallback)(
-    async (silent = false) => {
+    async (silent = false, forceNetwork = silent) => {
       const hasWarm = Boolean(peekSwrCache("toolbox:catalog"));
       if (!silent && !hasWarm) setLoading(true);
       const errs = [];
@@ -19243,7 +19388,7 @@ function ToolboxPageInner({ layout, slots }) {
             () => platformFetch(PBASE, "/api/catalog"),
             25e3,
             {
-              force: silent,
+              force: Boolean(forceNetwork),
               revalidateOnMount: true,
               onRevalidate: applyCatalogPayload
             }
@@ -19256,7 +19401,7 @@ function ToolboxPageInner({ layout, slots }) {
             () => platformFetch(PBASE, "/api/workshop/items"),
             25e3,
             {
-              force: silent,
+              force: Boolean(forceNetwork),
               revalidateOnMount: true,
               onRevalidate: applyWorkshopPayload
             }
@@ -19267,12 +19412,16 @@ function ToolboxPageInner({ layout, slots }) {
         ]);
         if (catRes) applyCatalogPayload(catRes);
         if (wsRes) applyWorkshopPayload(wsRes);
-        setLoadError(errs.length ? errs.join("；") : "");
+        const errMsg = errs.length ? errs.join("；") : "";
+        setLoadError(errMsg);
+        if (errMsg && !silent && forceNetwork && toast) {
+          toast(errMsg, "danger");
+        }
       } finally {
         setLoading(false);
       }
     },
-    [applyCatalogPayload, applyWorkshopPayload]
+    [applyCatalogPayload, applyWorkshopPayload, toast]
   );
   (0, import_react22.useEffect)(() => {
     void loadAll(false);
@@ -19372,7 +19521,7 @@ function ToolboxPageInner({ layout, slots }) {
   }, [confirm, toast]);
   const handleToggleItem = (0, import_react22.useCallback)(
     async (item, nextEnabled) => {
-      if (!item || item.systemAgent || item.core_protected || togglingSet.has(item.item)) {
+      if (inspectActive || !item || item.systemAgent || item.core_protected || togglingSet.has(item.item)) {
         return;
       }
       if (!nextEnabled && item.default_enabled) {
@@ -19942,7 +20091,7 @@ function ToolboxPageInner({ layout, slots }) {
               icon: "refresh",
               "data-testid": "toolbox-refresh-btn",
               onClick: () => {
-                void loadAll(false);
+                void loadAll(false, true);
                 void runtimeBus.refresh(true);
               },
               children: "刷新"
@@ -20185,6 +20334,7 @@ function ToolboxPageInner({ layout, slots }) {
         item: drawerItem,
         catalogItems: visibleCatalog,
         toggling: Boolean(drawerItem && togglingSet.has(drawerItem.item)),
+        inspectActive,
         pluginPendingRestart,
         restartingInstance,
         onRestartInstance: handleRestartInstance,

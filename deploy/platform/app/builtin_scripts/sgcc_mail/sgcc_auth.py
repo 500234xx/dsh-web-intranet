@@ -387,7 +387,9 @@ def _assert_cas_clear(code, body) -> None:
         "L-100517": "当前登录 IP 不在单位允许网段",
     }
     if code in intercept:
-        raise RiskBlockedError("登录被风控拦截: %s — %s" % (intercept[code], msg or ""))
+        clean_msg = str(msg or "").strip()
+        detail = f"登录被风控拦截: {intercept[code]} — {clean_msg}" if clean_msg else f"登录被风控拦截: {intercept[code]}"
+        raise RiskBlockedError(detail)
 
 
 def _assert_cas_clear_code_from_html(st: int, hint_match) -> None:
@@ -519,7 +521,10 @@ def cas_login_portal(user: str, pwd: str, verbose: bool = True) -> dict:
         raise AuthError("门户登录页返回 HTTP %d" % st)
     app_id = (re.search(r'name="appId"\s+value="([^"]+)"', html) or [None, ""])[1]
     execu = (re.search(r'name="execution"\s+value="([^"]*)"', html) or [None, "e1s1"])[1]
-    enckey = (re.search(r'encryptKey:\s*"([0-9a-fA-F]+)"', html) or [None, ""])[1]
+    enckey = (
+        re.search(r"""encryptKey\s*:\s*['"]([0-9a-fA-F]+)(?:#[0-9a-fA-F]+)?['"]""", html)
+        or [None, ""]
+    )[1]
     red_uri = (re.search(r'id="theRedirectUri"\s+value="([^"]*)"', html) or [None, svc])[1]
     if not enckey:
         raise AuthError("登录页未解析到 encryptKey，页面结构可能已变更")
@@ -580,7 +585,7 @@ def cas_login_portal(user: str, pwd: str, verbose: bool = True) -> dict:
                 login_ip=login_ip,
                 pending_file=str(mfa_file),
             )
-        if cdata.get("sendSms") or msg_txt:
+        if cdata.get("sendSms"):
             raise RiskBlockedError(
                 "登录被风控拦截: 短信二次认证(SMS MFA) — %s" % (msg_txt or "缺少 modifyTicket")
             )

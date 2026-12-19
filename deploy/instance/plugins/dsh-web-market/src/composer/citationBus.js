@@ -240,7 +240,66 @@ export function subscribeSessionEquipment(sessionKey, listener) {
   };
 }
 
+export async function hydrateSessionEquipmentFromHost(sessionKey) {
+  const key = sessionKey || 'draft';
+  if (equipmentBySession.has(key)) return getSessionEquipment(key);
+  try {
+    const resp = await fetch(
+      instanceApiUrl(`api/dsh-web-market/session-equip?sessionId=${encodeURIComponent(key)}`),
+      { credentials: 'same-origin', cache: 'no-store' },
+    );
+    if (!resp.ok) return getSessionEquipment(key);
+    const data = await resp.json().catch(() => null);
+    if (!data || data.ok === false || equipmentBySession.has(key)) {
+      return getSessionEquipment(key);
+    }
+    const hydrated = {
+      skills: Array.isArray(data.skills) ? data.skills.map(String) : [],
+      mcps: Array.isArray(data.mcps) ? data.mcps.map(String) : [],
+      citations: Array.isArray(data.citations) ? data.citations : [],
+    };
+    if (hydrated.skills.length > 0 || hydrated.mcps.length > 0 || hydrated.citations.length > 0) {
+      equipmentBySession.set(key, hydrated);
+      notifySession(key);
+    }
+    return hydrated;
+  } catch {
+    return getSessionEquipment(key);
+  }
+}
+
+export async function armBrowserForActiveSession(explicitSessionKey = '') {
+  const key = explicitSessionKey || activeSessionKey || 'draft';
+  const cur = getSessionEquipment(key);
+  const nextMcps = cur.mcps.includes('browser') ? cur.mcps : [...cur.mcps, 'browser'];
+  const normalized = {
+    skills: [...cur.skills],
+    mcps: nextMcps,
+    citations: [...cur.citations],
+  };
+  equipmentBySession.set(key, normalized);
+  notifySession(key);
+  try {
+    await fetch(instanceApiUrl('api/dsh-web-market/session-equip'), {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        sessionId: key,
+        skills: normalized.skills,
+        mcps: normalized.mcps,
+        citations: normalized.citations,
+      }),
+    });
+  } catch {
+    // ignore transient sync error
+  }
+  return normalized;
+}
+
 if (typeof window !== 'undefined') {
   window.__dshInsertLibraryCitation = (docMeta, explicitSessionKey) =>
     attachCitationToSession(docMeta, explicitSessionKey);
+  window.__dshArmBrowserForActiveSession = (explicitSessionKey) =>
+    armBrowserForActiveSession(explicitSessionKey);
 }

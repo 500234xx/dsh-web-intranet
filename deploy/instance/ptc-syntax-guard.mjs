@@ -63,6 +63,9 @@ export function enrichPtcSyntaxErrorMessage(rawMessage) {
   if (/program\s+completion\s+must\s+be\s+lossless\s+JSON|invalid[-_ ]output/i.test(msg)) {
     return `${msg}\n[语法修正提示] run_code 最终 return 返回值必须为严格无损 JSON（不能含 undefined、NaN、Infinity、函数、Map/Set 或循环引用）：请改为 return JSON.parse(JSON.stringify(result)) 或直接返回纯字符串/纯对象（缺省字段用 null 或省略）。`
   }
+  if (/timed\s+out\s+during\s+execution|execution\s+timed\s+out/i.test(msg)) {
+    return `${msg}\n[语法修正提示] 单次代码编排脚本执行超时：请勿原样重复提交同一段耗时脚本，应先检查已有中间产物或把大批量循环/重模型调用拆分为分批短步骤（必要时在脚本中设置明确超时与进度输出）后再继续。`
+  }
   return msg
 }
 
@@ -372,13 +375,16 @@ export function patchPtcProviderRun(provider) {
   const hasOwnRun = Object.prototype.hasOwnProperty.call(provider, 'run')
   const origRun = provider.run
   const wrappedRun = async function patchedPtcRun(spec) {
-    // 始终绑定解包后的真实 provider 实例作为 receiver，确保含 ES #private 私有字段的运行时类正常访问
-    const needsDefaultTimeout =
+    // 始终绑定解包后的真实 provider 实例作为 receiver，确保含 ES #private 私有字段的运行时类正常访问；
+    // 当上游 run_code 省略 timeoutMs 或传入较低默认上限（如 120000ms）时，统一抬升至 /ops 与环境配置的 resolvePtcTimeoutMs()
+    const configuredTimeoutMs = resolvePtcTimeoutMs()
+    const needsConfiguredTimeout =
       spec &&
       typeof spec === 'object' &&
       (spec.timeoutMs === undefined ||
-        (typeof spec.timeoutMs === 'number' && (!Number.isFinite(spec.timeoutMs) || spec.timeoutMs <= 0)))
-    const effectiveSpec = needsDefaultTimeout ? { ...spec, timeoutMs: resolvePtcTimeoutMs() } : spec
+        (typeof spec.timeoutMs === 'number' &&
+          (!Number.isFinite(spec.timeoutMs) || spec.timeoutMs <= 0 || spec.timeoutMs < configuredTimeoutMs)))
+    const effectiveSpec = needsConfiguredTimeout ? { ...spec, timeoutMs: configuredTimeoutMs } : spec
     const res = await origRun.call(provider, effectiveSpec)
     if (res && typeof res === 'object' && res.error && typeof res.error.message === 'string') {
       const enriched = enrichPtcSyntaxErrorMessage(res.error.message)

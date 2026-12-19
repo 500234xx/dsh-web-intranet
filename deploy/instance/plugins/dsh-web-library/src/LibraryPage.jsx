@@ -13,7 +13,9 @@ import {
   QinghengRoot,
   SearchInput,
   Tag,
+  fillComposerInput,
   fmtTime,
+  getInspectContext,
   instanceApiUrl,
   mutateSwrCache,
   peekSwrCache,
@@ -73,6 +75,7 @@ function ancestorPathsOf(relPath) {
 function LibraryPageInner({ layout, onOpenNativePreview }) {
   const confirm = useConfirm();
   const toast = useToast();
+  const inspectActive = Boolean(getInspectContext().active);
 
   const initialTree = peekSwrCache(SWR_TREE_KEY);
   const [treeRoot, setTreeRoot] = useState(() => initialTree?.root || null);
@@ -248,7 +251,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
 
   const handleAskWithKbSnippet = useCallback(
     (hit) => {
-      if (!hit) return;
+      if (!hit || inspectActive) return;
       if (layout && typeof layout.closePanel === 'function') {
         layout.closePanel();
       }
@@ -264,9 +267,17 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
           title: `${hit.scope === 'personal' ? '专属知识库' : '公司知识库'}：${hit.public_space_name || hit.title}`,
         });
       }
-      toast?.('已带入知识空间引用，可在对话框直接追问');
+      const snippetText = String(hit.snippet || '').trim().slice(0, 360);
+      const citeLabel = String(hit.citation || hit.title || '公司知识库').trim();
+      const draftPrompt = snippetText
+        ? `请结合以下制度规程片段解答：\n> ${snippetText}\n（出处：${citeLabel}）\n\n我的问题是：`
+        : `请结合《${citeLabel}》解答：`;
+      setTimeout(() => {
+        fillComposerInput(draftPrompt, { onlyIfEmpty: true });
+      }, 90);
+      toast?.('已带入知识空间引用与条文摘录，请补充问题发送');
     },
-    [layout, toast],
+    [inspectActive, layout, toast],
   );
 
   const handleSelectSharedScope = (nextMode) => {
@@ -611,17 +622,19 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
       void handlePreviewOfd(row);
       return;
     }
-    void handleOpenNativeSidebar(row, { readOnly: false });
+    void handleOpenNativeSidebar(row, { readOnly: inspectActive });
   };
 
   const attachScopeOnFreshSession = useCallback(
-    async (citation) => {
+    async (citationOrList) => {
+      const list = (Array.isArray(citationOrList) ? citationOrList : [citationOrList]).filter(Boolean);
+      if (!list.length) return;
       let sessionId = '';
       if (typeof window !== 'undefined' && typeof window.__dshStartPresetSession === 'function') {
         sessionId = (await window.__dshStartPresetSession('standard')) || '';
       }
       if (typeof window !== 'undefined' && typeof window.__dshInsertLibraryCitation === 'function') {
-        window.__dshInsertLibraryCitation(citation, sessionId || undefined);
+        window.__dshInsertLibraryCitation(list, sessionId || undefined);
       }
       if (typeof document !== 'undefined') {
         setTimeout(() => {
@@ -632,10 +645,19 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
         }, 90);
       }
       if (toast) {
-        const label =
-          citation && citation.scope === 'folder'
-            ? `已在新会话关联「${citation.title || citation.relPath}」`
-            : '已在新会话关联「全量个人资料库」';
+        let label = '已在新会话关联「全量个人资料库」';
+        if (list.length > 1) {
+          label = `已在新会话关联 ${list.length} 项资料`;
+        } else {
+          const single = list[0];
+          if (single.scope === 'folder') {
+            label = `已在新会话关联「${single.title || single.relPath}」`;
+          } else if (single.scope === 'public_kb') {
+            label = `已在新会话关联「${single.title || '公司知识库'}」`;
+          } else if (single.scope === 'file' || (single.relPath && single.scope !== 'all')) {
+            label = `已在新会话关联文件「${single.title || single.relPath}」`;
+          }
+        }
         toast(label);
       }
     },
@@ -651,9 +673,9 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
         typeof window.__dshLibraryPickModal === 'function'
       ) {
         window.__dshLibraryPickModal((picked) => {
-          const item = Array.isArray(picked) ? picked[0] : picked;
-          if (!item) return;
-          void attachScopeOnFreshSession(item);
+          const items = (Array.isArray(picked) ? picked : [picked]).filter(Boolean);
+          if (!items.length) return;
+          void attachScopeOnFreshSession(items);
         });
         return;
       }
@@ -1207,6 +1229,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
     e.preventDefault();
     dragDepthRef.current = 0;
     setDraggingOver(false);
+    if (inspectActive) return;
     try {
       const batch = await extractDropUploadBatch(e.dataTransfer);
       if ((batch.entries && batch.entries.length > 0) || (batch.emptyDirs && batch.emptyDirs.length > 0) || batch.ignoredCount > 0) {
@@ -1237,6 +1260,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
       <FolderTreeNav
         rootNode={treeRoot}
         loading={loading}
+        readOnly={inspectActive}
         selectedPath={selectedFolder}
         viewMode={viewMode}
         trashActive={viewMode === 'trash'}
@@ -1250,13 +1274,13 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
         onSelectFolder={handleSelectFolder}
         onSelectSharedScope={handleSelectSharedScope}
         onSelectCompanyKb={handleSelectCompanyKb}
-        onOpenDocBatch={() => handleOpenDocToolbox(null, '')}
+        onOpenDocBatch={inspectActive ? undefined : () => handleOpenDocToolbox(null, '')}
         onSelectTrash={handleSelectTrashView}
-        onNewSubfolder={(parentRel) => openMkdirModal(parentRel)}
-        onShareFolder={handleOpenShareCreate}
-        onRenameFolder={openRenameModal}
-        onMoveFolder={openMoveModal}
-        onDeleteFolder={handleDeleteItem}
+        onNewSubfolder={inspectActive ? undefined : (parentRel) => openMkdirModal(parentRel)}
+        onShareFolder={inspectActive ? undefined : handleOpenShareCreate}
+        onRenameFolder={inspectActive ? undefined : openRenameModal}
+        onMoveFolder={inspectActive ? undefined : openMoveModal}
+        onDeleteFolder={inspectActive ? undefined : handleDeleteItem}
       />
 
       <input
@@ -1276,12 +1300,12 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
 
       <section
         className="q-lib-main"
-        onDragEnter={onDragEnter}
-        onDragOver={onDragOver}
-        onDragLeave={onDragLeave}
-        onDrop={onDrop}
+        onDragEnter={inspectActive ? undefined : onDragEnter}
+        onDragOver={inspectActive ? undefined : onDragOver}
+        onDragLeave={inspectActive ? undefined : onDragLeave}
+        onDrop={inspectActive ? undefined : onDrop}
       >
-        {draggingOver ? (
+        {!inspectActive && draggingOver ? (
           <div className="q-lib-drop-overlay" data-testid="library-drop-overlay">
             <Icon name="upload" size={18} />
             <span>
@@ -1333,7 +1357,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
                   );
                 })}
               </nav>
-              {currentFolderItem ? (
+              {!inspectActive && currentFolderItem ? (
                 <DropdownMenu
                   label={`当前目录操作 ${currentFolderItem.title}`}
                   testId="library-current-folder-more"
@@ -1379,16 +1403,18 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
               >
                 刷新
               </Button>
-              <Button
-                size="sm"
-                variant="danger"
-                icon="trash"
-                disabled={!trashItems.length}
-                data-testid="lib-empty-trash-btn"
-                onClick={handleEmptyAllTrash}
-              >
-                清空回收站
-              </Button>
+              {!inspectActive ? (
+                <Button
+                  size="sm"
+                  variant="danger"
+                  icon="trash"
+                  disabled={!trashItems.length}
+                  data-testid="lib-empty-trash-btn"
+                  onClick={handleEmptyAllTrash}
+                >
+                  清空回收站
+                </Button>
+              ) : null}
             </div>
           ) : viewMode === 'shared-owned' || viewMode === 'shared-received' ? (
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -1420,112 +1446,118 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
                 />
               </form>
 
-              <Button
-                size="sm"
-                variant="secondary"
-                icon="message"
-                data-testid="lib-ask-scope-btn"
-                onClick={() => handleCiteScope(selectedFolder)}
-              >
-                {selectedFolder ? '基于本目录提问' : '基于全库提问'}
-              </Button>
-
-              <Button
-                size="sm"
-                variant="secondary"
-                icon="plus"
-                data-testid="lib-mkdir-btn"
-                onClick={() => openMkdirModal(selectedFolder)}
-              >
-                新建文件夹
-              </Button>
-
-              {uploadProgress ? (
-                <Button
-                  size="sm"
-                  variant="primary"
-                  icon="upload"
-                  busy
-                  disabled
-                  data-testid="lib-upload-btn"
-                >
-                  {`上传中 ${uploadProgress.done}/${uploadProgress.total}…`}
-                </Button>
-              ) : (
-                <div className="q-split-btn" data-testid="lib-upload-split">
+              {!inspectActive ? (
+                <>
                   <Button
                     size="sm"
-                    variant="primary"
-                    icon="upload"
-                    className="q-split-btn__main"
-                    data-testid="lib-upload-btn"
-                    title="上传文件（点击右侧箭头可上传整个文件夹）"
-                    onClick={() => uploadInputRef.current && uploadInputRef.current.click()}
+                    variant="secondary"
+                    icon="message"
+                    data-testid="lib-ask-scope-btn"
+                    onClick={() => handleCiteScope(selectedFolder)}
                   >
-                    上传
+                    {selectedFolder ? '基于本目录提问' : '基于全库提问'}
                   </Button>
-                  <DropdownMenu
-                    label="更多上传方式"
-                    testId="lib-upload-menu"
-                    footer="支持直接拖拽文件或文件夹"
-                    trigger={
+
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    icon="plus"
+                    data-testid="lib-mkdir-btn"
+                    onClick={() => openMkdirModal(selectedFolder)}
+                  >
+                    新建文件夹
+                  </Button>
+
+                  {uploadProgress ? (
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      icon="upload"
+                      busy
+                      disabled
+                      data-testid="lib-upload-btn"
+                    >
+                      {`上传中 ${uploadProgress.done}/${uploadProgress.total}…`}
+                    </Button>
+                  ) : (
+                    <div className="q-split-btn" data-testid="lib-upload-split">
                       <Button
                         size="sm"
                         variant="primary"
-                        className="q-split-btn__caret"
-                        aria-label="选择上传文件或文件夹"
-                        title="上传文件或文件夹"
-                        data-testid="lib-upload-more-btn"
+                        icon="upload"
+                        className="q-split-btn__main"
+                        data-testid="lib-upload-btn"
+                        title="上传文件（点击右侧箭头可上传整个文件夹）"
+                        onClick={() => uploadInputRef.current && uploadInputRef.current.click()}
                       >
-                        <Icon name="chevronDown" size={14} />
+                        上传
+                      </Button>
+                      <DropdownMenu
+                        label="更多上传方式"
+                        testId="lib-upload-menu"
+                        footer="支持直接拖拽文件或文件夹"
+                        trigger={
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            className="q-split-btn__caret"
+                            aria-label="选择上传文件或文件夹"
+                            title="上传文件或文件夹"
+                            data-testid="lib-upload-more-btn"
+                          >
+                            <Icon name="chevronDown" size={14} />
+                          </Button>
+                        }
+                        items={[
+                          {
+                            key: 'upload-files',
+                            icon: 'file',
+                            label: '上传文件',
+                            onClick: () => uploadInputRef.current && uploadInputRef.current.click(),
+                          },
+                          {
+                            key: 'upload-folder',
+                            icon: 'folder',
+                            label: '上传文件夹',
+                            onClick: () => uploadFolderInputRef.current && uploadFolderInputRef.current.click(),
+                          },
+                        ]}
+                      />
+                    </div>
+                  )}
+
+                  <DropdownMenu
+                    label="资料库维护操作"
+                    testId="lib-maint-more-btn"
+                    trigger={
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        busy={indexingBusy || tidying}
+                        title="手动刷新语义摘要索引或一键归整根目录散落文件"
+                      >
+                        ⋯
                       </Button>
                     }
                     items={[
                       {
-                        key: 'upload-files',
-                        icon: 'file',
-                        label: '上传文件',
-                        onClick: () => uploadInputRef.current && uploadInputRef.current.click(),
+                        key: 'reindex',
+                        icon: 'refresh',
+                        label: '立即更新语义索引',
+                        onClick: () => void handleTriggerIndex(null),
                       },
                       {
-                        key: 'upload-folder',
+                        key: 'tidy',
                         icon: 'folder',
-                        label: '上传文件夹',
-                        onClick: () => uploadFolderInputRef.current && uploadFolderInputRef.current.click(),
+                        label: '一键整理',
+                        onClick: () => void handleTidyNow(),
                       },
                     ]}
                   />
-                </div>
+                </>
+              ) : (
+                <Tag>只读巡检视图</Tag>
               )}
-
-              <DropdownMenu
-                label="资料库维护操作"
-                testId="lib-maint-more-btn"
-                trigger={
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    busy={indexingBusy || tidying}
-                    title="手动刷新语义摘要索引或一键归整根目录散落文件"
-                  >
-                    ⋯
-                  </Button>
-                }
-                items={[
-                  {
-                    key: 'reindex',
-                    icon: 'refresh',
-                    label: '立即更新语义索引',
-                    onClick: () => void handleTriggerIndex(null),
-                  },
-                  {
-                    key: 'tidy',
-                    icon: 'folder',
-                    label: '一键整理',
-                    onClick: () => void handleTidyNow(),
-                  },
-                ]}
-              />
             </div>
           )}
         </header>
@@ -1621,26 +1653,29 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
                     minWidth: '172px',
                     isActions: true,
                     alwaysShowActions: true,
-                    render: (row) => (
-                      <div className="q-actions">
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          data-testid={`trash-restore-btn-${row.id}`}
-                          onClick={() => void handleRestoreTrashItem(row)}
-                        >
-                          原位恢复
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          data-testid={`trash-purge-btn-${row.id}`}
-                          onClick={() => void handlePermanentDeleteTrashItem(row)}
-                        >
-                          彻底删除
-                        </Button>
-                      </div>
-                    ),
+                    render: (row) =>
+                      inspectActive ? (
+                        <span className="q-subtle">只读巡检</span>
+                      ) : (
+                        <div className="q-actions">
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            data-testid={`trash-restore-btn-${row.id}`}
+                            onClick={() => void handleRestoreTrashItem(row)}
+                          >
+                            原位恢复
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            data-testid={`trash-purge-btn-${row.id}`}
+                            onClick={() => void handlePermanentDeleteTrashItem(row)}
+                          >
+                            彻底删除
+                          </Button>
+                        </div>
+                      ),
                   },
                 ]}
               />
@@ -1650,15 +1685,17 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
               scope={viewMode === 'shared-owned' ? 'owned' : 'shared_with_me'}
               sharesData={sharesData}
               loading={sharesLoading}
+              readOnly={inspectActive}
               onReloadShares={loadShares}
-              onEditShareAcl={(share) => setShareModal({ mode: 'edit', target: share })}
-              onOpenCollab={(item) => setCollabDrawer(item)}
+              onEditShareAcl={inspectActive ? undefined : (share) => setShareModal({ mode: 'edit', target: share })}
+              onOpenCollab={(item) => setCollabDrawer({ ...item, readOnly: inspectActive || Boolean(item.readOnly) })}
               onSavedToPersonal={() => void loadTree(true, true)}
             />
           ) : viewMode === 'company-kb' ? (
             <CompanyKbPanel
-              onCiteSpace={handleCiteKbSpace}
-              onAskWithSnippet={handleAskWithKbSnippet}
+              readOnly={inspectActive}
+              onCiteSpace={inspectActive ? undefined : handleCiteKbSpace}
+              onAskWithSnippet={inspectActive ? undefined : handleAskWithKbSnippet}
               onSpacesCountChange={setCompanyKbCount}
             />
           ) : searchHits !== null ? (
@@ -1675,7 +1712,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
             />
           ) : (
             <>
-              {checkedPaths.size > 0 ? (
+              {!inspectActive && checkedPaths.size > 0 ? (
                 <div
                   data-testid="library-batch-bar"
                   style={{
@@ -1719,27 +1756,31 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
                 items={currentItems}
                 loading={loading}
                 error={loadErr}
+                readOnly={inspectActive}
                 onRetry={() => void loadTree(false, true)}
                 onOpenRow={(row) =>
-                  isArchiveFileRow(row) ? handleOpenDocToolbox(row, 'archive') : handleOpenRow(row)
+                  !inspectActive && isArchiveFileRow(row)
+                    ? handleOpenDocToolbox(row, 'archive')
+                    : handleOpenRow(row)
                 }
-                onOpenToolbox={(row, tab) => handleOpenDocToolbox(row, tab)}
-                onCiteFolder={handleCiteFolderRow}
-                onCiteFile={handleCiteFile}
-                onConvertLegacyFile={handleConvertLegacyRow}
+                onOpenToolbox={inspectActive ? undefined : (row, tab) => handleOpenDocToolbox(row, tab)}
+                onCiteFolder={inspectActive ? undefined : handleCiteFolderRow}
+                onCiteFile={inspectActive ? undefined : handleCiteFile}
+                onConvertLegacyFile={inspectActive ? undefined : handleConvertLegacyRow}
                 onPreviewOfd={handlePreviewOfd}
-                onNewSubfolder={(parentRel) => openMkdirModal(parentRel)}
-                onShareItem={handleOpenShareCreate}
-                onTriggerIndex={(row) => void handleTriggerIndex(row)}
+                onNewSubfolder={inspectActive ? undefined : (parentRel) => openMkdirModal(parentRel)}
+                onShareItem={inspectActive ? undefined : handleOpenShareCreate}
+                onTriggerIndex={inspectActive ? undefined : (row) => void handleTriggerIndex(row)}
                 onInspectIndex={handleInspectIndex}
                 indexStatusMap={indexStatusMap}
-                onMoveItem={openMoveModal}
-                onRenameItem={openRenameModal}
-                onDeleteItem={handleDeleteItem}
-                selectedPaths={checkedPaths}
-                onToggleSelect={handleToggleSelectRow}
-                onToggleSelectAll={handleToggleSelectAll}
+                onMoveItem={inspectActive ? undefined : openMoveModal}
+                onRenameItem={inspectActive ? undefined : openRenameModal}
+                onDeleteItem={inspectActive ? undefined : handleDeleteItem}
+                selectedPaths={inspectActive ? null : checkedPaths}
+                onToggleSelect={inspectActive ? undefined : handleToggleSelectRow}
+                onToggleSelectAll={inspectActive ? undefined : handleToggleSelectAll}
                 emptyAction={
+                inspectActive ? undefined : (
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
                   {uploadProgress ? (
                     <Button variant="primary" icon="upload" busy disabled>
@@ -1795,6 +1836,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
                     新建子文件夹
                   </Button>
                 </div>
+                )
               }
             />
             </>
@@ -1965,25 +2007,27 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
         tools={
           collabDrawer ? (
             <>
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={async () => {
-                  try {
-                    const res = await platformFetch(
-                      '/services/platform',
-                      `/api/open/v1/collab/docs/${encodeURIComponent(collabDrawer.collabId)}/save-to-library`,
-                      { method: 'POST', body: { filename: collabDrawer.title } },
-                    );
-                    toast?.(`已另存副本至个人资料库：${res?.rel_path || collabDrawer.title}`);
-                    void loadTree(true, true);
-                  } catch (err) {
-                    toast?.(err?.message || '另存个人资料库失败', 'danger');
-                  }
-                }}
-              >
-                另存到我的资料库
-              </Button>
+              {!inspectActive ? (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={async () => {
+                    try {
+                      const res = await platformFetch(
+                        '/services/platform',
+                        `/api/open/v1/collab/docs/${encodeURIComponent(collabDrawer.collabId)}/save-to-library`,
+                        { method: 'POST', body: { filename: collabDrawer.title } },
+                      );
+                      toast?.(`已另存副本至个人资料库：${res?.rel_path || collabDrawer.title}`);
+                      void loadTree(true, true);
+                    } catch (err) {
+                      toast?.(err?.message || '另存个人资料库失败', 'danger');
+                    }
+                  }}
+                >
+                  另存到我的资料库
+                </Button>
+              ) : null}
               <Button
                 size="sm"
                 variant="secondary"
@@ -2018,29 +2062,35 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
         bodyFlush
         eyebrow={previewDrawer ? `个人资料库 · ${previewDrawer.parentLabel}` : undefined}
         title={previewDrawer ? previewDrawer.title : '在线文档'}
-        onClose={() => setPreviewDrawer(null)}
+        onClose={() => {
+          const wasWritable = Boolean(previewDrawer && !previewDrawer.readOnly && !inspectActive);
+          setPreviewDrawer(null);
+          if (wasWritable) void loadTree(true, true);
+        }}
         testId="library-document-drawer"
         tools={
           previewDrawer ? (
             <>
-              <Button
-                size="sm"
-                variant="secondary"
-                icon="message"
-                onClick={() => {
-                  const target = previewDrawer;
-                  setPreviewDrawer(null);
-                  handleCiteFile({
-                    relPath: target.relPath,
-                    title: target.title,
-                    ext: target.relPath.includes('.')
-                      ? `.${target.relPath.split('.').pop()}`
-                      : '',
-                  });
-                }}
-              >
-                引用提问
-              </Button>
+              {!inspectActive ? (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  icon="message"
+                  onClick={() => {
+                    const target = previewDrawer;
+                    setPreviewDrawer(null);
+                    handleCiteFile({
+                      relPath: target.relPath,
+                      title: target.title,
+                      ext: target.relPath.includes('.')
+                        ? `.${target.relPath.split('.').pop()}`
+                        : '',
+                    });
+                  }}
+                >
+                  引用提问
+                </Button>
+              ) : null}
               <Button
                 size="sm"
                 variant="secondary"
@@ -2059,7 +2109,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
           <DocumentSurface
             path={previewDrawer.relPath}
             title={previewDrawer.title}
-            readOnly={Boolean(previewDrawer.readOnly)}
+            readOnly={inspectActive || Boolean(previewDrawer.readOnly)}
             onConverted={async (newFile) => {
               await loadTree(true, true);
               if (newFile && newFile.relPath) {
@@ -2074,13 +2124,13 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
 
       <Drawer
         open={Boolean(indexDetailDrawer)}
-        size="lg"
+        size="l"
         eyebrow={indexDetailDrawer ? `三层树状检索索引 · ${indexDetailDrawer.relPath}` : undefined}
         title={indexDetailDrawer ? `${indexDetailDrawer.title} — 索引结构详情` : '文档索引详情'}
         onClose={() => setIndexDetailDrawer(null)}
         testId="library-index-detail-drawer"
         tools={
-          indexDetailDrawer ? (
+          !inspectActive && indexDetailDrawer ? (
             <Button
               size="sm"
               variant="secondary"

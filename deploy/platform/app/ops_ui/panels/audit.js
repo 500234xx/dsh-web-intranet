@@ -30,20 +30,31 @@ function frameSummaryLabel(f) {
   return raw;
 }
 
-export async function openNativeTrajectoryInspector(actorUsername, sessionId, isCurrentlyRunning = true) {
+export async function openNativeTrajectoryInspector(actorUsername, sessionId, stateOrRunning = 'running') {
   const uname = String(actorUsername || '').trim();
   const sid = String(sessionId || '').trim();
   if (!uname || !sid) {
     toast('该记录缺少关联成员账号或原生会话标识', 'warn');
     return;
   }
+  const instState =
+    typeof stateOrRunning === 'string'
+      ? stateOrRunning
+      : stateOrRunning
+        ? 'running'
+        : 'stopped';
   const targetUrl = `/user/${encodeURIComponent(uname)}/#inspect_session=${encodeURIComponent(sid)}`;
 
-  if (!isCurrentlyRunning) {
+  if (instState !== 'running') {
+    const isPaused = instState === 'paused';
     const okWake = await confirmModal({
-      title: `唤醒「${uname}」的工作台并打开只读轨迹巡检？`,
-      body: '该成员个人工作台当前处于休眠状态。确认后将唤醒其实例并以服务端强制只读护栏模式打开原生对话轨迹（全程记录 admin_inspect_instance 审计，禁止任何写操作）。',
-      confirmText: '唤醒并打开只读巡检',
+      title: isPaused
+        ? `解冻「${uname}」的工作台并打开只读轨迹巡检？`
+        : `唤醒「${uname}」的工作台并打开只读轨迹巡检？`,
+      body: isPaused
+        ? '该成员个人工作台当前处于闲置挂起（热休眠）状态，确认后将秒级解冻并以服务端强制只读护栏模式打开原生对话轨迹（全程记录 admin_inspect_instance 审计，禁止任何写操作）。'
+        : '该成员个人工作台当前处于休眠状态。确认后将唤醒其实例并以服务端强制只读护栏模式打开原生对话轨迹（全程记录 admin_inspect_instance 审计，禁止任何写操作）。',
+      confirmText: isPaused ? '秒级解冻并打开只读巡检' : '唤醒并打开只读巡检',
     });
     if (!okWake) return;
     const startRes = await api(`/admin/instances/${encodeURIComponent(uname)}/start`, {
@@ -51,10 +62,10 @@ export async function openNativeTrajectoryInspector(actorUsername, sessionId, is
       body: {},
     });
     if (!startRes.ok) {
-      toast(startRes.error || `唤醒 ${uname} 工作台实例失败`, 'danger');
+      toast(startRes.error || `${isPaused ? '解冻' : '唤醒'} ${uname} 工作台实例失败`, 'danger');
       return;
     }
-    toast(`已下发 ${uname} 实例唤醒指令，正在新标签页打开原生轨迹巡检…`);
+    toast(`已下发 ${uname} 实例${isPaused ? '解冻' : '唤醒'}指令，正在新标签页打开原生轨迹巡检…`);
     window.open(targetUrl, '_blank', 'noopener');
     return;
   }
@@ -342,7 +353,6 @@ export function openTraceExportModal(actorUsername, sessionId, opts = {}) {
 async function openBrowserFramesViewer(sid, actorUsername, actorLabel, presetLabel, instState, catalogTitleMap, sessionTitle = '') {
   const replayRoot = document.getElementById('ops-replay-root');
   if (!replayRoot) return;
-  const isRunning = instState === 'running';
 
   const [evRes, frRes] = await Promise.all([
     api(`/admin/audit?session_id=${encodeURIComponent(sid)}&order=asc&limit=200`),
@@ -435,7 +445,7 @@ async function openBrowserFramesViewer(sid, actorUsername, actorLabel, presetLab
     });
   };
   replayRoot.querySelector('#ops-replay-open-native').onclick = () => {
-    void openNativeTrajectoryInspector(actorUsername, sid, isRunning);
+    void openNativeTrajectoryInspector(actorUsername, sid, instState);
   };
   replayRoot.querySelectorAll('[data-frame-idx]').forEach((card) => {
     card.onclick = () => openFrameZoomModal(frames, Number(card.getAttribute('data-frame-idx') || 0));
@@ -535,7 +545,6 @@ export async function renderAudit(view, toolsEl) {
                         const pLabel = catalogTitleMap.get(pid) || '办公助手';
                         const actorDisp = auditActorLabel(s.actor, userNameMap);
                         const instState = instanceStateMap.get(s.actor) || 'stopped';
-                        const isRun = instState === 'running';
                         const fCnt = Number(s.frame_count || 0);
                         const sessTitle = s.title || '日常对话会话';
                         return `
@@ -553,7 +562,7 @@ export async function renderAudit(view, toolsEl) {
                               : ''
                           }
                           <button type="button" class="q-btn q-btn--secondary q-btn--sm" data-export-trace="${esc(s.session_id)}" data-raw-actor="${esc(s.actor)}" data-actor="${esc(actorDisp)}" data-title="${esc(sessTitle)}" data-state="${esc(instState)}">导出轨迹</button>
-                          <button type="button" class="q-btn q-btn--primary q-btn--sm" data-inspect-native="${esc(s.session_id)}" data-raw-actor="${esc(s.actor)}" data-running="${isRun ? '1' : '0'}">新标签页打开原生轨迹巡检</button>
+                          <button type="button" class="q-btn q-btn--primary q-btn--sm" data-inspect-native="${esc(s.session_id)}" data-raw-actor="${esc(s.actor)}" data-state="${esc(instState)}">新标签页打开原生轨迹巡检</button>
                         </div>
                       </td>
                     </tr>
@@ -572,7 +581,7 @@ export async function renderAudit(view, toolsEl) {
           void openNativeTrajectoryInspector(
             btn.getAttribute('data-raw-actor'),
             btn.getAttribute('data-inspect-native'),
-            btn.getAttribute('data-running') === '1',
+            btn.getAttribute('data-state') || 'stopped',
           );
       });
 

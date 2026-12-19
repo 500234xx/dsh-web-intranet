@@ -1,4 +1,4 @@
-import { api, confirmModal, esc, fmtTime, toast } from '../core.js';
+import { api, confirmModal, esc, fmtTime, helpTip, toast } from '../core.js';
 
 export async function renderSecurity(view, toolsEl) {
   if (toolsEl) {
@@ -108,7 +108,10 @@ export async function renderSecurity(view, toolsEl) {
   view.innerHTML = `
     <section class="ops-section">
       <div class="q-section-head">
-        <span class="q-section-title">全局联网管控模式（实时切换生效 · 无需重启任何用户工作台）</span>
+        <span class="q-section-title" style="display:inline-flex;align-items:center;gap:6px;">
+          全局联网管控模式
+          ${helpTip('HTTP / HTTPS 代理出站模式与域名规则约 2 秒内自动热同步至全部在线工作台，无需重启；若需容器直连非 HTTP 协议端口或 CIDR 网段（iptables 层），将在对应用户下次启动工作台时生效。')}
+        </span>
       </div>
       <div class="ops-mode-grid">
         <button type="button" class="ops-mode-card" aria-pressed="${curMode === 'open'}" data-pick-mode="open">

@@ -1,10 +1,8 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Icon, resolveActivePresetMeta, stripPtcSuffix } from '@dsh-web/ui';
 import { useRuntimeRoster } from '../runtimeBus.js';
 import {
   getSessionEquipment,
-  migrateDraftEquipmentIfNeeded,
-  setActiveEquipmentSession,
   subscribeSessionEquipment,
   syncEquipmentToHost,
 } from './citationBus.js';
@@ -64,7 +62,6 @@ export function ComposerCitationStrip({ sessionId, sessions }) {
   const sessionKey = sessionId || 'draft';
   const [equip, setEquip] = useState(() => getSessionEquipment(sessionKey));
   const [activePresetId, setActivePresetId] = useState(() => readActivePresetId(sessions, sessionId));
-  const prevKeyRef = useRef(sessionKey);
 
   useEffect(() => {
     setActivePresetId(readActivePresetId(sessions, sessionId));
@@ -76,11 +73,7 @@ export function ComposerCitationStrip({ sessionId, sessions }) {
   }, [sessions, sessionId]);
 
   useEffect(() => {
-    setActiveEquipmentSession(sessionKey);
-    const migrated = migrateDraftEquipmentIfNeeded(prevKeyRef.current, sessionKey);
-    prevKeyRef.current = sessionKey;
-    setEquip(migrated || getSessionEquipment(sessionKey));
-
+    setEquip(getSessionEquipment(sessionKey));
     return subscribeSessionEquipment(sessionKey, (next) => {
       setEquip(next);
     });

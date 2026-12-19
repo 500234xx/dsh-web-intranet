@@ -291,11 +291,13 @@ export function MemorySection() {
   const [query, setQuery] = useState('');
 
   const [timelineLoading, setTimelineLoading] = useState(false);
+  const [timelineError, setTimelineError] = useState('');
   const [timelineEvents, setTimelineEvents] = useState([]);
 
   const [creating, setCreating] = useState(false);
   const [editingKey, setEditingKey] = useState('');
   const [saving, setSaving] = useState(false);
+  const [deletingKey, setDeletingKey] = useState('');
 
   const loadMemories = useCallback(async () => {
     setError('');
@@ -323,16 +325,18 @@ export function MemorySection() {
 
   const loadTimeline = useCallback(async () => {
     setTimelineLoading(true);
+    setTimelineError('');
     try {
       const resp = await fetch(instanceApiUrl('api/dsh-web-nav/memory/timeline?limit=120'), {
         credentials: 'same-origin',
       });
       const data = await resp.json().catch(() => null);
-      if (resp.ok && data && data.ok) {
-        setTimelineEvents(Array.isArray(data.events) ? data.events : []);
+      if (!resp.ok || !data || !data.ok) {
+        throw new Error((data && data.error) || `加载记忆时间线失败 (${resp.status})`);
       }
-    } catch {
-      // ignore timeline transient errors
+      setTimelineEvents(Array.isArray(data.events) ? data.events : []);
+    } catch (err) {
+      setTimelineError(String(err?.message || '无法加载记忆时间线'));
     } finally {
       setTimelineLoading(false);
     }
@@ -439,7 +443,8 @@ export function MemorySection() {
   };
 
   const handleDelete = async (item) => {
-    if (inspectActive) return;
+    const key = `${item.category}:${item.id}`;
+    if (inspectActive || deletingKey) return;
     const ok = confirm
       ? await confirm({
           title: '删除这条长期记忆？',
@@ -451,6 +456,7 @@ export function MemorySection() {
       : window.confirm('确认删除这条长期记忆？');
     if (!ok) return;
 
+    setDeletingKey(key);
     try {
       const qs = new URLSearchParams({ category: item.category, id: item.id }).toString();
       const resp = await fetch(instanceApiUrl(`api/dsh-web-nav/memory?${qs}`), {
@@ -466,6 +472,8 @@ export function MemorySection() {
       if (toast) toast('已删除记忆', 'success');
     } catch (err) {
       if (toast) toast(String(err?.message || '删除记忆失败'), 'danger');
+    } finally {
+      setDeletingKey('');
     }
   };
 
@@ -692,6 +700,7 @@ export function MemorySection() {
                               icon="trash"
                               label="删除记忆"
                               size="sm"
+                              disabled={Boolean(deletingKey)}
                               data-testid={`memory-delete-${item.id}`}
                               onClick={() => handleDelete(item)}
                             />
@@ -732,6 +741,17 @@ export function MemorySection() {
               <Skeleton height={68} />
               <Skeleton height={68} />
             </div>
+          ) : timelineError ? (
+            <InlineNotice
+              tone="danger"
+              action={
+                <Button size="sm" variant="secondary" onClick={() => void loadTimeline()}>
+                  重试
+                </Button>
+              }
+            >
+              {timelineError}
+            </InlineNotice>
           ) : timelineEvents.length === 0 ? (
             <EmptyState
               icon="history"

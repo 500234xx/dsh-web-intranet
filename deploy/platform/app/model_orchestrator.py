@@ -2231,12 +2231,13 @@ def build_thinking_recovery_retry_request(
     node_obj: dict[str, Any] | None = None,
     tier_def: dict[str, Any] | None = None,
     diag: dict[str, Any] | None = None,
+    allow_stream: bool = False,
 ) -> dict[str, Any] | None:
-    """当非流式上游返回思考耗尽空正文（content=null）时，构造 1 次透明自愈重试请求：
+    """当上游返回思考耗尽空正文（finish_reason=length 且无 content/tool_calls）时，构造 1 次透明自愈重试请求：
     1) 翻倍/抬高 max_tokens 至安全上限（排除 max_tokens=1 健康探针）；
     2) 同步将思考强度降一档（优先复用节点实证协议画像 thinking_map，确保重试产出有效正文）。
     """
-    if not isinstance(cur_body, dict) or cur_body.get("stream"):
+    if not isinstance(cur_body, dict) or (cur_body.get("stream") and not allow_stream):
         return None
     mt_key = (
         "max_completion_tokens"
@@ -2375,23 +2376,76 @@ def normalize_llm_json_response(
 class LlmSseNormalizer:
     """流式 SSE 响应零延迟行缓冲归一器：
     - 将 delta.reasoning 自动补齐到标准 delta.reasoning_content（完整兼容单帧同时混发 content 与 reasoning）；
-    - 未命中 reasoning / system_fingerprint 的常规正文帧走零 JSON 解析快路径原样透传；
-    - 监测末帧 system_fingerprint 与已探测画像的漂移。
+    - 已产出有效正文后常规帧走零 JSON 解析快路径原样透传；
+    - 监测末帧 system_fingerprint 与已探测画像的漂移；
+    - 可选启用 hold_done=True，在思考耗尽且全程零正文/零工具调用时暂存末帧 finish_reason=length 与 [DONE] 供流式透明自愈重试。
     """
 
-    def __init__(self, *, node_id: str = "", expected_fingerprint: str = "") -> None:
+    def __init__(
+        self,
+        *,
+        node_id: str = "",
+        expected_fingerprint: str = "",
+        hold_done: bool = False,
+    ) -> None:
         self._buf = bytearray()
         self._node_id = str(node_id or "").strip()
         self._expected_fp = str(expected_fingerprint or "").strip()
+        self._hold_done = bool(hold_done)
+        self.saw_content = False
+        self.saw_tool_calls = False
+        self.saw_reasoning = False
+        self.finish_reason = ""
+        self.prompt_tokens = 0
+        self.completion_tokens = 0
+        self._held_tail: list[bytes] = []
+
+    def needs_thinking_recovery(self) -> bool:
+        return (
+            self._hold_done
+            and self.finish_reason == "length"
+            and not self.saw_content
+            and not self.saw_tool_calls
+            and self.saw_reasoning
+        )
+
+    def release_held(self) -> bytes:
+        if not self._held_tail:
+            return b""
+        out = b"".join(self._held_tail)
+        self._held_tail.clear()
+        return out
 
     def _transform_line(self, raw_line: bytes) -> bytes:
         if not raw_line.startswith(b"data:"):
-            return raw_line
-        if b'"reasoning"' not in raw_line and not (self._expected_fp and b'"system_fingerprint"' in raw_line):
+            if self._held_tail and raw_line in (b"\n", b"\r\n"):
+                self._held_tail.append(raw_line)
+                return b""
             return raw_line
         line_ending = b"\r\n" if raw_line.endswith(b"\r\n") else (b"\n" if raw_line.endswith(b"\n") else b"")
         body = raw_line[5 : len(raw_line) - len(line_ending)].strip()
-        if not body or body == b"[DONE]" or not body.startswith(b"{"):
+        if body == b"[DONE]":
+            if self._hold_done and not self.saw_content and not self.saw_tool_calls:
+                self._held_tail.append(raw_line)
+                return b""
+            return raw_line
+        need_parse = (
+            b'"reasoning"' in raw_line
+            or b'"reasoning_content"' in raw_line
+            or (self._expected_fp and b'"system_fingerprint"' in raw_line)
+            or (
+                self._hold_done
+                and not self.saw_content
+                and not self.saw_tool_calls
+                and (
+                    b'"content"' in raw_line
+                    or b'"tool_calls"' in raw_line
+                    or b'"finish_reason"' in raw_line
+                    or b'"usage"' in raw_line
+                )
+            )
+        )
+        if not need_parse or not body or not body.startswith(b"{"):
             return raw_line
         try:
             obj = json.loads(body.decode("utf-8"))
@@ -2401,19 +2455,58 @@ class LlmSseNormalizer:
             return raw_line
         if self._node_id and self._expected_fp and obj.get("system_fingerprint"):
             record_node_fingerprint_drift(self._node_id, self._expected_fp, str(obj["system_fingerprint"]))
+        usage = obj.get("usage")
+        if isinstance(usage, dict):
+            try:
+                pt = int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0)
+                if pt > 0:
+                    self.prompt_tokens = pt
+            except (TypeError, ValueError):
+                pass
+            try:
+                ct = int(usage.get("completion_tokens") or usage.get("output_tokens") or 0)
+                if ct > 0:
+                    self.completion_tokens = ct
+            except (TypeError, ValueError):
+                pass
         changed = False
+        is_length_finish_chunk = False
         choices = obj.get("choices")
         if isinstance(choices, list):
             for ch in choices:
                 if not isinstance(ch, dict):
                     continue
                 delta = ch.get("delta")
-                if isinstance(delta, dict) and delta.get("reasoning") and not delta.get("reasoning_content"):
-                    delta["reasoning_content"] = delta["reasoning"]
-                    changed = True
-        if not changed:
-            return raw_line
-        return b"data: " + json.dumps(obj, ensure_ascii=False).encode("utf-8") + line_ending
+                if isinstance(delta, dict):
+                    if delta.get("reasoning") and not delta.get("reasoning_content"):
+                        delta["reasoning_content"] = delta["reasoning"]
+                        changed = True
+                    if delta.get("reasoning_content") or delta.get("reasoning"):
+                        self.saw_reasoning = True
+                    c_val = delta.get("content")
+                    if isinstance(c_val, str) and c_val != "":
+                        self.saw_content = True
+                    elif isinstance(c_val, list) and len(c_val) > 0:
+                        self.saw_content = True
+                    if delta.get("tool_calls") or delta.get("function_call"):
+                        self.saw_tool_calls = True
+                fr = str(ch.get("finish_reason") or "").strip().lower()
+                if fr:
+                    self.finish_reason = fr
+                    if fr == "length":
+                        is_length_finish_chunk = True
+        out_line = (
+            (b"data: " + json.dumps(obj, ensure_ascii=False).encode("utf-8") + line_ending)
+            if changed
+            else raw_line
+        )
+        if self._hold_done and is_length_finish_chunk and not self.saw_content and not self.saw_tool_calls:
+            self._held_tail.append(out_line)
+            return b""
+        if self._held_tail and (self.saw_content or self.saw_tool_calls):
+            prefix = self.release_held()
+            return prefix + out_line
+        return out_line
 
     def feed(self, chunk: bytes) -> bytes:
         if not chunk:
@@ -2424,7 +2517,11 @@ class LlmSseNormalizer:
             return b""
         complete = bytes(self._buf[: nl_idx + 1])
         del self._buf[: nl_idx + 1]
-        if b'"reasoning"' not in complete and not (self._expected_fp and b'"system_fingerprint"' in complete):
+        if (
+            not (self._hold_done and not self.saw_content and not self.saw_tool_calls)
+            and b'"reasoning"' not in complete
+            and not (self._expected_fp and b'"system_fingerprint"' in complete)
+        ):
             return complete
         out_parts = [self._transform_line(line) for line in complete.splitlines(keepends=True)]
         return b"".join(out_parts)

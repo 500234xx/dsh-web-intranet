@@ -23,11 +23,28 @@ import {
 import {
   attachCitationToSession,
   getSessionEquipment,
+  hydrateSessionEquipmentFromHost,
   migrateDraftEquipmentIfNeeded,
   setActiveEquipmentSession,
   subscribeSessionEquipment,
   syncEquipmentToHost,
 } from './citationBus.js';
+
+function isInspectModeActiveSync() {
+  try {
+    if (typeof globalThis !== 'undefined' && globalThis.__dshInspectContext?.active) return true;
+    if (typeof window !== 'undefined') {
+      if (window.location.hash && window.location.hash.includes('inspect_session=')) return true;
+      if (window.location.search && window.location.search.includes('inspect_mode=1')) return true;
+    }
+    if (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('dsh_inspect_active') === '1') {
+      return true;
+    }
+  } catch {
+    // ignore
+  }
+  return false;
+}
 
 function isThinkingLikeTier(tier) {
   if (!tier || typeof tier !== 'object') return false;
@@ -432,6 +449,18 @@ function EquipmentBarInner({
         setActiveTierId(confirmed.tierId);
         setModelMode(confirmed.mode);
         await syncBlankSessionPtcForMode({ sessions, remote }, confirmed);
+        const byId =
+          (sessions && sessions.list && sessions.list.getSnapshot && sessions.list.getSnapshot().byId) || {};
+        const curSession = sessionId ? byId[sessionId] : null;
+        const isExistingNonBlank = Boolean(curSession && !curSession.blank);
+        if (
+          isExistingNonBlank &&
+          Boolean(confirmed.ptcEnabled) !== Boolean(prevState.ptcEnabled) &&
+          toast
+        ) {
+          const tierLabel = confirmed.tiers?.find((t) => t.id === confirmed.tierId)?.name || confirmed.tierId;
+          toast(`已切换至「${tierLabel}」；当前历史对话保留原工具调用方式，新建对话将立即生效新模式`);
+        }
       } catch {
         setCurrentModelTierState(prevState);
         setCurrentModelMode(prevMode);
@@ -452,8 +481,9 @@ function EquipmentBarInner({
     const nextEquip = migrated || getSessionEquipment(sessionKey);
     setEquip(nextEquip);
 
-    if (!globalThis.__dshInspectContext?.active) {
+    if (!isInspectModeActiveSync()) {
       if (!migrated) {
+        void hydrateSessionEquipmentFromHost(sessionKey);
         fetch(instanceApiUrl('api/dsh-web-market/session-equip'), {
           method: 'POST',
           credentials: 'same-origin',

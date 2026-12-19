@@ -7,6 +7,7 @@ export function DocTable({
   items = [],
   loading = false,
   error = null,
+  readOnly = false,
   showParentColumn = false,
   onRetry,
   onOpenRow,
@@ -39,7 +40,7 @@ export function DocTable({
   const someChecked = selectedCount > 0 && selectedCount < allRowPaths.length;
 
   const columns = [
-    onToggleSelect
+    !readOnly && onToggleSelect
       ? {
           key: '__select',
           width: '38px',
@@ -203,9 +204,65 @@ export function DocTable({
       alwaysShowActions: true,
       render: (row) => {
         if (row.is_folder) {
+          const folderMenuItems = readOnly
+            ? []
+            : [
+                ...(onShareItem
+                  ? [
+                      {
+                        key: 'share',
+                        icon: 'users',
+                        label: '发起共享协同',
+                        onClick: () => onShareItem(row),
+                      },
+                    ]
+                  : []),
+                ...(onTriggerIndex
+                  ? [
+                      {
+                        key: 'reindex',
+                        icon: 'refresh',
+                        label: '立即更新索引',
+                        onClick: () => onTriggerIndex(row),
+                      },
+                    ]
+                  : []),
+                ...(onMoveItem
+                  ? [
+                      {
+                        key: 'move',
+                        icon: 'folder',
+                        label: '移动位置',
+                        onClick: () => onMoveItem(row),
+                      },
+                    ]
+                  : []),
+                ...(onRenameItem
+                  ? [
+                      {
+                        key: 'rename',
+                        icon: 'pencil',
+                        label: '重命名',
+                        onClick: () => onRenameItem(row),
+                      },
+                    ]
+                  : []),
+                ...(onDeleteItem
+                  ? [
+                      { divider: true },
+                      {
+                        key: 'del',
+                        icon: 'trash',
+                        label: trashMoveLabel,
+                        tone: 'danger',
+                        onClick: () => onDeleteItem(row),
+                      },
+                    ]
+                  : []),
+              ];
           return (
             <div className="q-actions">
-              {onCiteFolder ? (
+              {!readOnly && onCiteFolder ? (
                 <Button
                   size="sm"
                   variant="ghost"
@@ -215,69 +272,36 @@ export function DocTable({
                   提问
                 </Button>
               ) : null}
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => onNewSubfolder(row.relPath)}
-              >
-                新建子夹
-              </Button>
-              <DropdownMenu
-                label={`文件夹操作 ${row.title}`}
-                testId={`doc-more-${row.relPath}`}
-                trigger={
-                  <button
-                    type="button"
-                    className="q-lib-more-btn"
-                    aria-label={`操作 ${row.title}`}
-                    title="更多操作"
-                  >
-                    ⋯
-                  </button>
-                }
-                items={[
-                  ...(onShareItem
-                    ? [
-                        {
-                          key: 'share',
-                          icon: 'users',
-                          label: '发起共享协同',
-                          onClick: () => onShareItem(row),
-                        },
-                      ]
-                    : []),
-                  ...(onTriggerIndex
-                    ? [
-                        {
-                          key: 'reindex',
-                          icon: 'refresh',
-                          label: '立即更新索引',
-                          onClick: () => onTriggerIndex(row),
-                        },
-                      ]
-                    : []),
-                  {
-                    key: 'move',
-                    icon: 'folder',
-                    label: '移动位置',
-                    onClick: () => onMoveItem(row),
-                  },
-                  {
-                    key: 'rename',
-                    icon: 'pencil',
-                    label: '重命名',
-                    onClick: () => onRenameItem(row),
-                  },
-                  { divider: true },
-                  {
-                    key: 'del',
-                    icon: 'trash',
-                    label: trashMoveLabel,
-                    tone: 'danger',
-                    onClick: () => onDeleteItem(row),
-                  },
-                ]}
-              />
+              {!readOnly && onNewSubfolder ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => onNewSubfolder(row.relPath)}
+                >
+                  新建子夹
+                </Button>
+              ) : null}
+              {folderMenuItems.length > 0 ? (
+                <DropdownMenu
+                  label={`文件夹操作 ${row.title}`}
+                  testId={`doc-more-${row.relPath}`}
+                  trigger={
+                    <button
+                      type="button"
+                      className="q-lib-more-btn"
+                      aria-label={`操作 ${row.title}`}
+                      title="更多操作"
+                    >
+                      ⋯
+                    </button>
+                  }
+                  items={folderMenuItems}
+                />
+              ) : (
+                <Button size="sm" variant="ghost" onClick={() => onOpenRow(row)}>
+                  打开
+                </Button>
+              )}
             </div>
           );
         }
@@ -296,7 +320,9 @@ export function DocTable({
               data-testid={`doc-open-btn-${row.relPath}`}
               title={
                 isArchive
-                  ? '查看压缩包内部目录并一键解压到资料库'
+                  ? readOnly
+                    ? '查看压缩包文件信息（巡检只读）'
+                    : '查看压缩包内部目录并一键解压到资料库'
                   : isOfd
                     ? '在侧栏保真预览（电子公文/发票）'
                     : undefined
@@ -309,16 +335,18 @@ export function DocTable({
                     : onOpenRow(row)
               }
             >
-              {isArchive ? '查看解压' : isOfd ? '保真预览' : '打开'}
+              {isArchive ? (readOnly ? '查看' : '查看解压') : isOfd ? '保真预览' : '打开'}
             </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              data-testid={`doc-cite-btn-${row.relPath}`}
-              onClick={() => onCiteFile(row)}
-            >
-              引用
-            </Button>
+            {!readOnly && onCiteFile ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                data-testid={`doc-cite-btn-${row.relPath}`}
+                onClick={() => onCiteFile(row)}
+              >
+                引用
+              </Button>
+            ) : null}
             <DropdownMenu
               label={`操作 ${row.title}`}
               testId={`doc-more-${row.relPath}`}
@@ -333,7 +361,7 @@ export function DocTable({
                 </button>
               }
               items={[
-                ...(onOpenToolbox
+                ...(!readOnly && onOpenToolbox
                   ? [
                       {
                         key: 'toolbox',
@@ -343,7 +371,7 @@ export function DocTable({
                       },
                     ]
                   : []),
-                ...(isLegacyOffice && onConvertLegacyFile
+                ...(!readOnly && isLegacyOffice && onConvertLegacyFile
                   ? [
                       {
                         key: 'convertLegacy',
@@ -353,7 +381,7 @@ export function DocTable({
                       },
                     ]
                   : []),
-                ...(onShareItem
+                ...(!readOnly && onShareItem
                   ? [
                       {
                         key: 'share',
@@ -373,7 +401,7 @@ export function DocTable({
                       },
                     ]
                   : []),
-                ...(onTriggerIndex
+                ...(!readOnly && onTriggerIndex
                   ? [
                       {
                         key: 'reindex',
@@ -383,33 +411,47 @@ export function DocTable({
                       },
                     ]
                   : []),
-                { divider: true },
-                {
-                  key: 'move',
-                  icon: 'folder',
-                  label: '移动位置',
-                  onClick: () => onMoveItem(row),
-                },
-                {
-                  key: 'rename',
-                  icon: 'pencil',
-                  label: '重命名',
-                  onClick: () => onRenameItem(row),
-                },
+                ...(!readOnly && (onMoveItem || onRenameItem)
+                  ? [{ divider: true }]
+                  : []),
+                ...(!readOnly && onMoveItem
+                  ? [
+                      {
+                        key: 'move',
+                        icon: 'folder',
+                        label: '移动位置',
+                        onClick: () => onMoveItem(row),
+                      },
+                    ]
+                  : []),
+                ...(!readOnly && onRenameItem
+                  ? [
+                      {
+                        key: 'rename',
+                        icon: 'pencil',
+                        label: '重命名',
+                        onClick: () => onRenameItem(row),
+                      },
+                    ]
+                  : []),
                 {
                   key: 'download',
                   icon: 'download',
                   label: '下载文件',
                   onClick: () => window.open(downloadHref, '_blank', 'noopener'),
                 },
-                { divider: true },
-                {
-                  key: 'delete',
-                  icon: 'trash',
-                  label: trashMoveLabel,
-                  tone: 'danger',
-                  onClick: () => onDeleteItem(row),
-                },
+                ...(!readOnly && onDeleteItem
+                  ? [
+                      { divider: true },
+                      {
+                        key: 'delete',
+                        icon: 'trash',
+                        label: trashMoveLabel,
+                        tone: 'danger',
+                        onClick: () => onDeleteItem(row),
+                      },
+                    ]
+                  : []),
               ]}
             />
           </div>

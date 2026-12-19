@@ -80,28 +80,37 @@ async function openSessionAndActivateTrajectory(targetSid, { layout, uiWorkspace
     // ignore
   }
 
-  // 2) 多通道尝试打开目标会话（最多重试 10 秒等待会话列表同步完成）
+  // 2) 单通道幂等打开目标会话（成功打开后绝不重复 click 或每轮重调 openSession，避免释放活跃会话引用）
+  let sessionOpened = false;
   for (let attempt = 0; attempt < 45; attempt += 1) {
-    let opened = false;
-    try {
-      if (uiWorkspace && typeof uiWorkspace.openSession === 'function') {
-        await uiWorkspace.openSession(sid);
-        opened = true;
-      } else if (uiWorkspace && typeof uiWorkspace.selectSession === 'function') {
-        await uiWorkspace.selectSession(sid);
-        opened = true;
-      } else if (uiSession && typeof uiSession.open === 'function') {
-        await uiSession.open(sid);
-        opened = true;
-      }
-    } catch {
-      // fallback to sidebar row or retry
-    }
+    const byIdBefore = sessions?.list?.getSnapshot?.()?.byId || {};
+    const snapBefore = byIdBefore[sid];
+    const alreadyMounted =
+      Boolean(snapBefore && ((snapBefore.retainedBy && snapBefore.retainedBy.mainView) || 0) > 0);
+    if (alreadyMounted) sessionOpened = true;
 
-    const rowEl = document.querySelector(`[data-row-key="session:${CSS.escape ? CSS.escape(sid) : sid}"]`);
-    if (rowEl && rowEl.getAttribute('aria-selected') !== 'true') {
-      rowEl.click();
-      opened = true;
+    if (!sessionOpened) {
+      try {
+        if (uiWorkspace && typeof uiWorkspace.openSession === 'function') {
+          await uiWorkspace.openSession(sid);
+          sessionOpened = true;
+        } else if (uiWorkspace && typeof uiWorkspace.selectSession === 'function') {
+          await uiWorkspace.selectSession(sid);
+          sessionOpened = true;
+        } else if (uiSession && typeof uiSession.open === 'function') {
+          await uiSession.open(sid);
+          sessionOpened = true;
+        }
+      } catch {
+        // fallback to sidebar row below
+      }
+      if (!sessionOpened) {
+        const rowEl = document.querySelector(`[data-row-key="session:${CSS.escape ? CSS.escape(sid) : sid}"]`);
+        if (rowEl && rowEl.getAttribute('aria-selected') !== 'true') {
+          rowEl.click();
+          sessionOpened = true;
+        }
+      }
     }
 
     const byId = sessions?.list?.getSnapshot?.()?.byId || {};
@@ -109,13 +118,13 @@ async function openSessionAndActivateTrajectory(targetSid, { layout, uiWorkspace
     const isMountedInMain =
       targetSnap && ((targetSnap.retainedBy && targetSnap.retainedBy.mainView) || 0) > 0;
 
-    if (opened || isMountedInMain || rowEl) {
+    if (sessionOpened || isMountedInMain) {
       // 等待会话头部渲染后切到原生「轨迹」页签
       for (let tabTry = 0; tabTry < 20; tabTry += 1) {
         if (tryClickTrajectoryTab()) return;
         await new Promise((r) => setTimeout(r, 120));
       }
-      if (isMountedInMain) return;
+      if (isMountedInMain || sessionOpened) return;
     }
     await new Promise((r) => setTimeout(r, 220));
   }

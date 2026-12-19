@@ -946,12 +946,13 @@ def test_plugins_manifest_seed_purge_and_market_index_filtering(tmp_path, monkey
     assert "mcp-time" not in all_items and "mcp-time" in retired
     assert all(s["default_enabled"] is True for s in skills if s["item"] != "skill-dsh-intranet-spec")
     assert len(all_items["skill-excel-processor"]["spec"]["files"]) >= 1
-    assert len(all_items["skill-sgcc-word"]["spec"]["files"]) == 11
+    assert len(all_items["skill-sgcc-word"]["spec"]["files"]) == 13
     assert {m["item"] for m in mcps} == {"browser"}
     assert "mcp-pdf" not in all_items and "mcp-pdf" in retired
     assert "mcp-fetch" not in all_items and "mcp-fetch" in retired
+    assert "dsh-kill-ai-slop" not in all_items and "dsh-kill-ai-slop" in retired
     assert all(m["default_enabled"] is True for m in mcps)
-    assert len(plugins) == len(manifest["plugins"]) == 18
+    assert len(plugins) == len(manifest["plugins"]) == 17
 
     # 3 条重庆内网核心出站白名单由 _seed_internal_roles() 幂等预设且支持管理员停用不被重启覆盖
     seeded_egress = {r["target"]: r for r in main_mod.egress_store.list_rules()}
@@ -983,7 +984,6 @@ def test_plugins_manifest_seed_purge_and_market_index_filtering(tmp_path, monkey
     for opt_market, ver in (
         ("@deepseek-ai/dsh-experimental-session-search", "0.3.0-rc.4"),
         ("@deepseek-ai/dsh-timeline", "0.3.0-rc.4"),
-        ("dsh-kill-ai-slop", "0.8.2"),
         ("@jeffreylong/dsh-mindmap", "0.2.1"),
         ("dsh-xmind-excel", "1.0.6"),
     ):

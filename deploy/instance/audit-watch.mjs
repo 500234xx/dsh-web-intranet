@@ -667,6 +667,9 @@ async function tailZstd(file, stat) {
         encoding: 'utf8',
         maxBuffer: 256 * 1024 * 1024,
     })
+    if (r.error || r.status !== 0) {
+        return false
+    }
     const lines = (r.stdout || '').split('\n').filter((l) => l.trim())
     if (lines.length) {
         try {
@@ -676,10 +679,20 @@ async function tailZstd(file, stat) {
     }
     const start = lines.length < prev.lines ? 0 : Math.max(prev.lines, 0)
     const slice = lines.slice(start)
-    const events = collectBatch(slice, file)
-    for (const ev of events) {
-        const ok = await post(ev)
-        if (!ok) return false // 平台短暂不可达：不推进游标，下拍重试
+    let processedLines = start
+    for (let i = 0; i < slice.length; i++) {
+        const events = collectBatch([slice[i]], file)
+        for (const ev of events) {
+            const ok = await post(ev)
+            if (!ok) {
+                if (processedLines > prev.lines) {
+                    seen.set(file, { lines: processedLines, size: prev.size })
+                    return true
+                }
+                return false
+            }
+        }
+        processedLines = start + i + 1
     }
     seen.set(file, { lines: lines.length, size: stat.size })
     return true

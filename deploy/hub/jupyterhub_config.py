@@ -2063,7 +2063,7 @@ def _running_instance_count(spawner) -> int:
             cli = None
             try:
                 cli = _docker_sdk.APIClient(base_url=host_url, timeout=4)
-                items = cli.containers(filters={"ancestor": INSTANCE_IMAGE})
+                items = cli.containers(filters={"label": "dsh.username"})
                 total += sum(
                     1 for item in items
                     if not any(
@@ -2081,7 +2081,7 @@ def _running_instance_count(spawner) -> int:
                         pass
         return total
     try:
-        items = spawner.client.containers(filters={"ancestor": INSTANCE_IMAGE})
+        items = spawner.client.containers(filters={"label": "dsh.username"})
         return sum(
             1 for item in items
             if not any(
@@ -2125,27 +2125,31 @@ def _request_guardian_evict_lru(
         return {}
 
 
+_PRE_SPAWN_QUOTA_LOCK = asyncio.Lock()
+
+
 async def _llm_pre_spawn_hook(spawner):
     quotas = await asyncio.to_thread(_fetch_runtime_quotas)
     pause_on = _is_pause_pool_enabled(quotas=quotas)
     if quotas:
         max_conc = int(quotas.get("max_concurrent_instances") or 0)
         if max_conc > 0:
-            cur = await asyncio.to_thread(_running_instance_count, spawner)
-            if cur >= max_conc and pause_on:
-                await asyncio.to_thread(
-                    _request_guardian_evict_lru,
-                    count=max(1, cur - max_conc + 1),
-                    only_if_low_memory=False,
-                    reason="max_concurrent_instances",
-                )
+            async with _PRE_SPAWN_QUOTA_LOCK:
                 cur = await asyncio.to_thread(_running_instance_count, spawner)
-            if cur >= max_conc:
-                from tornado import web
-                raise web.HTTPError(
-                    503,
-                    f"当前在线实例已达平台上限（{max_conc} 个），请稍后再试或联系管理员调整配额",
-                )
+                if cur >= max_conc and pause_on:
+                    await asyncio.to_thread(
+                        _request_guardian_evict_lru,
+                        count=max(1, cur - max_conc + 1),
+                        only_if_low_memory=False,
+                        reason="max_concurrent_instances",
+                    )
+                    cur = await asyncio.to_thread(_running_instance_count, spawner)
+                if cur >= max_conc:
+                    from tornado import web
+                    raise web.HTTPError(
+                        503,
+                        f"当前在线实例已达平台上限（{max_conc} 个），请稍后再试或联系管理员调整配额",
+                    )
     if pause_on:
         await asyncio.to_thread(
             _request_guardian_evict_lru,

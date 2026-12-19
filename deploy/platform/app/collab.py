@@ -1722,6 +1722,7 @@ def register_collab_routes(
                     "is_service": True,
                     "is_admin": False,
                     "username": (request.headers.get("x-dsh-user") or "").strip(),
+                    "key_record": matched,
                 },
                 None,
             )
@@ -1747,6 +1748,35 @@ def register_collab_routes(
             return None, _err(401, "请先登录平台后再操作共享资料库")
         return user, None
 
+    def _check_api_key_subject(
+        caller: dict[str, Any],
+        subject_user: str,
+        *,
+        allow_empty_wildcard: bool = False,
+        deny_msg: str = "",
+    ) -> JSONResponse | None:
+        if caller.get("source") != "api_key" or not isinstance(caller.get("key_record"), dict):
+            return None
+        key_rec = caller["key_record"]
+        subs = key_rec.get("subjects")
+        is_wildcard = (not isinstance(subs, list)) or (not subs) or ("*" in subs)
+        target = str(subject_user or "").strip()
+        if not target:
+            if allow_empty_wildcard and is_wildcard:
+                return None
+            return _err(
+                403,
+                deny_msg or f"当前接入密钥「{key_rec.get('name') or ''}」受限于指定人员边界，不可执行无属主协同操作",
+                "subject_denied",
+            )
+        if not AutomationKeyStore.allows_subject(key_rec, target):
+            return _err(
+                403,
+                deny_msg or f"当前接入密钥「{key_rec.get('name') or ''}」无权代 {target} 执行协同操作",
+                "subject_denied",
+            )
+        return None
+
     def _check_doc_access(
         caller: dict[str, Any],
         doc: dict[str, Any],
@@ -1755,6 +1785,22 @@ def register_collab_routes(
         require_manage: bool = False,
     ) -> tuple[str | None, JSONResponse | None]:
         if caller["is_service"]:
+            if caller.get("source") == "api_key" and isinstance(caller.get("key_record"), dict):
+                key_rec = caller["key_record"]
+                target_sub = str(doc.get("owner_username") or caller.get("username") or "").strip()
+                sub_err = _check_api_key_subject(
+                    caller,
+                    target_sub,
+                    allow_empty_wildcard=True,
+                    deny_msg=f"当前接入密钥「{key_rec.get('name') or ''}」无权访问该成员的协同文档",
+                )
+                if sub_err is not None:
+                    return None, sub_err
+                req_sub = str(caller.get("username") or "").strip()
+                if req_sub:
+                    req_err = _check_api_key_subject(caller, req_sub)
+                    if req_err is not None:
+                        return None, req_err
             return "service", None
         u = caller["username"]
         is_owner = bool(doc["owner_username"] and doc["owner_username"] == u)
@@ -1854,6 +1900,19 @@ def register_collab_routes(
 
         if not caller["is_service"]:
             owner_username = caller["username"]
+        else:
+            owner_err = _check_api_key_subject(
+                caller,
+                owner_username,
+                allow_empty_wildcard=True,
+            )
+            if owner_err is not None:
+                return owner_err
+            req_sub = str(caller.get("username") or "").strip()
+            if req_sub:
+                req_err = _check_api_key_subject(caller, req_sub)
+                if req_err is not None:
+                    return req_err
 
         try:
             expanded_acl = await asyncio.to_thread(
@@ -2176,6 +2235,10 @@ def register_collab_routes(
         ).strip()
         if not target_user:
             return _err(400, "缺少目标用户账号（请以登录用户调用或提供 username / X-DSH-User）")
+        if caller["is_service"]:
+            save_sub_err = _check_api_key_subject(caller, target_user, allow_empty_wildcard=False)
+            if save_sub_err is not None:
+                return save_sub_err
 
         folder_path = str(body.get("folder_path") or "个人上传与笔记").strip()
         filename = str(body.get("filename") or doc["title"]).strip()

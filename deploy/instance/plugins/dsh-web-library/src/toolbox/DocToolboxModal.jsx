@@ -168,6 +168,7 @@ export function DocToolboxModal({
 
   const [running, setRunning] = useState(false);
   const [lastOutputs, setLastOutputs] = useState([]);
+  const [lastWarnings, setLastWarnings] = useState([]);
   const [runError, setRunError] = useState('');
 
   const loadWorkspaceFiles = useCallback(async () => {
@@ -214,6 +215,7 @@ export function DocToolboxModal({
   useEffect(() => {
     if (!open) return;
     setLastOutputs([]);
+    setLastWarnings([]);
     setRunError('');
     setFileFilter('');
     void loadWorkspaceFiles();
@@ -293,6 +295,7 @@ export function DocToolboxModal({
   const handleRunTool = async () => {
     setRunError('');
     setLastOutputs([]);
+    setLastWarnings([]);
     if (activeTab === 'archive') {
       if (!archivePath) {
         setRunError('请先选择一份待解压的 .zip / .rar / .7z 压缩包');
@@ -359,8 +362,15 @@ export function DocToolboxModal({
         },
       });
       const outs = Array.isArray(res?.outputs) ? res.outputs : [];
+      const warns = Array.isArray(res?.warnings) ? res.warnings.filter(Boolean) : [];
       setLastOutputs(outs);
-      toast?.(`处理完成，已生成 ${outs.length} 份成品文件存入个人资料库`);
+      setLastWarnings(warns);
+      toast?.(
+        warns.length > 0
+          ? `已生成 ${outs.length} 份成品文件（存在页数截断提示，请查看下方说明）`
+          : `处理完成，已生成 ${outs.length} 份成品文件存入个人资料库`,
+        warns.length > 0 ? 'warn' : undefined,
+      );
       onCompleted?.(outs);
     } catch (err) {
       setRunError(err?.message || '文档处理执行失败');
@@ -860,6 +870,12 @@ export function DocToolboxModal({
         {runError ? (
           <InlineNotice tone="danger" title="处理未能完成">
             {runError}
+          </InlineNotice>
+        ) : null}
+
+        {lastWarnings.length > 0 ? (
+          <InlineNotice tone="warn" title="部分页面已截断提示">
+            {lastWarnings.join(' ')}
           </InlineNotice>
         ) : null}
 

@@ -9,6 +9,7 @@ export function SharedPanel({
   scope = 'owned', // 'owned' | 'shared_with_me'
   sharesData = { owned: [], shared_with_me: [] },
   loading = false,
+  readOnly = false,
   onReloadShares,
   onEditShareAcl,
   onOpenCollab,
@@ -62,7 +63,7 @@ export function SharedPanel({
       onOpenCollab({
         collabId: share.collab_id,
         title: share.title,
-        readOnly: share.my_role === 'viewer',
+        readOnly: readOnly || share.my_role === 'viewer',
         shareId: share.share_id,
       });
       return;
@@ -75,8 +76,8 @@ export function SharedPanel({
     const ok = await confirm({
       title: `收回「${share.title}」的共享？`,
       body: '收回后其他协作成员将立即失去访问权限，已产生的文档与编辑成果继续完整保留在您的个人资料中。',
-      confirmLabel: '确认收回',
-      tone: 'danger',
+      confirmText: '确认收回',
+      danger: true,
     });
     if (!ok) return;
     try {
@@ -189,8 +190,8 @@ export function SharedPanel({
     const ok = await confirm({
       title: `移除共享文件「${fileRec.title}」？`,
       body: '移除后该文件将不再展示于共享文件夹内。',
-      confirmLabel: '确认移除',
-      tone: 'danger',
+      confirmText: '确认移除',
+      danger: true,
     });
     if (!ok) return;
     try {
@@ -207,7 +208,7 @@ export function SharedPanel({
   };
 
   if (activeFolder) {
-    const canWrite = folderRole === 'owner' || folderRole === 'editor';
+    const canWrite = !readOnly && (folderRole === 'owner' || folderRole === 'editor');
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }} data-testid="shared-folder-detail">
         <div
@@ -271,7 +272,7 @@ export function SharedPanel({
                 </Button>
               </>
             ) : null}
-            {folderRole === 'owner' ? (
+            {!readOnly && folderRole === 'owner' ? (
               <Button size="sm" variant="ghost" onClick={() => onEditShareAcl?.(activeFolder)}>
                 调整成员
               </Button>
@@ -358,13 +359,15 @@ export function SharedPanel({
                         预览/下载
                       </Button>
                     )}
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => void handleSaveShareFileToLibrary(activeFolder.share_id, row)}
-                    >
-                      另存个人库
-                    </Button>
+                    {!readOnly ? (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => void handleSaveShareFileToLibrary(activeFolder.share_id, row)}
+                      >
+                        另存个人库
+                      </Button>
+                    ) : null}
                     {canWrite ? (
                       <Button
                         size="sm"
@@ -464,9 +467,9 @@ export function SharedPanel({
           render: (row) => (
             <div className="q-actions" onClick={(e) => e.stopPropagation()}>
               <Button size="sm" variant="secondary" onClick={() => handleOpenShare(row)}>
-                {row.kind === 'folder' ? '打开文件夹' : row.my_role === 'viewer' ? '只读查看' : '协同编辑'}
+                {row.kind === 'folder' ? '打开文件夹' : readOnly || row.my_role === 'viewer' ? '只读查看' : '协同编辑'}
               </Button>
-              {row.collab_id ? (
+              {!readOnly && row.collab_id ? (
                 <Button
                   size="sm"
                   variant="ghost"
@@ -475,7 +478,7 @@ export function SharedPanel({
                   另存个人库
                 </Button>
               ) : null}
-              {scope === 'owned' ? (
+              {!readOnly && scope === 'owned' ? (
                 <>
                   <Button size="sm" variant="ghost" onClick={() => onEditShareAcl?.(row)}>
                     成员

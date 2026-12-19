@@ -88,7 +88,11 @@
         "http_routes": [],
         "subpath_mode": "none",
         "agent_tools": [
-          "timeline_tasks"
+          "timeline_tree",
+          "timeline_tasks",
+          "timeline_pull",
+          "timeline_read",
+          "timeline_reply"
         ],
         "commands": [
           "/timeline"
@@ -162,8 +166,16 @@
           "univer_import",
           "univer_export",
           "univer_worktree",
-          "univer_cli",
+          "univer_unit",
+          "univer_inspect",
+          "univer_execute",
+          "univer_lint",
+          "univer_api",
+          "univer_print_pdf",
+          "univer_screenshot",
           "skill:univer",
+          "skill:univer-doc",
+          "skill:univer-sheet",
           "skill:office-xlsx",
           "skill:office-docx"
         ],
@@ -512,41 +524,6 @@
       }
     },
     {
-      "id": "dsh-kill-ai-slop",
-      "npm_name": "dsh-kill-ai-slop",
-      "version": "0.8.2",
-      "source": "community",
-      "license": "MIT",
-      "default_enabled": false,
-      "capability_domain": "document-quality-anti-slop-audit",
-      "title": "成品材料质检与引文核查（去 AI 味）",
-      "description": "面向已成稿的 Word / PPT / Excel / PDF / Markdown 材料执行表达、执行、决策三维体检打分、空转套话排查与引文逐条回溯原文核查，与「国网公文写作与排版合稿」技能分工互补。",
-      "surfaces": {
-        "ui_slots": [
-          "multi:settings.section#dsh-kill-ai-slop"
-        ],
-        "http_routes": [
-          "/api/dsh-kill-ai-slop"
-        ],
-        "subpath_mode": "rpc_relative",
-        "agent_tools": [
-          "slop_audit_file",
-          "slop_audit_text",
-          "slop_distill",
-          "slop_engine_info",
-          "slop_obligation_audit",
-          "slop_prepare",
-          "slop_verify_quotes"
-        ],
-        "commands": []
-      },
-      "conflicts_resolved": [],
-      "sanitize": {
-        "strip_engines": true,
-        "neutralize_public_net": true
-      }
-    },
-    {
       "id": "dsh-language-guard",
       "npm_name": "dsh-language-guard",
       "version": "0.4.1",
@@ -579,6 +556,7 @@
     }
   ],
   "retired_builtin_ids": [
+    "dsh-kill-ai-slop",
     "mcp-pdf",
     "mcp-fetch",
     "dsh-web-microcompact",

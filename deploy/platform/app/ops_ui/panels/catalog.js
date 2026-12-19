@@ -18,6 +18,7 @@ import {
   openOneTimeTokenModal,
   renderChineseFilePickerHtml,
   switchPanel,
+  syncSubTabHash,
   toast,
   updatePendingBadge,
 } from '../core.js';
@@ -324,14 +325,20 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
     }
   }
 
+  const CAP_SLOT_BY_SID = {
+    vision: { slotId: 'vision_ocr', fallbackTitle: '通用视觉与 OCR' },
+    image: { slotId: 'image_gen', fallbackTitle: '图像生成 (文生图)' },
+    image_edit: { slotId: 'image_edit', fallbackTitle: '图像编辑 (图生图)' },
+  };
   const getServiceHealthInfo = (sid) => {
     const svc = serviceMap.get(sid);
-    if (sid === 'vision' && (!svc || svc.status === 'unconfigured')) {
-      const visBind = openBindings.find((b) => b && b.slot_id === 'vision_ocr');
-      if (visBind && visBind.target_type === 'model_tier') {
+    const reuseMeta = CAP_SLOT_BY_SID[sid];
+    if (reuseMeta && (!svc || svc.status === 'unconfigured')) {
+      const bind = openBindings.find((b) => b && b.slot_id === reuseMeta.slotId);
+      if (bind && (bind.target_type === 'model_node' || bind.target_type === 'model_tier')) {
         return {
           id: sid,
-          title: (svc && svc.title) || '通用视觉与 OCR',
+          title: (svc && svc.title) || reuseMeta.fallbackTitle,
           status: 'online',
           label: `${sid} · 复用模型`,
           tone: 'ok',
@@ -416,7 +423,9 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
 
   if (!view.isConnected) return items;
   const pendingReqs = requests.filter((r) => r.status === 'pending');
-  updatePendingBadge(pendingReqs.length + mirrorPendingCount);
+  if (needCatalog) {
+    updatePendingBadge(pendingReqs.length + mirrorPendingCount);
+  }
 
   const appItems = items.filter((x) => x.category === 'app');
   const presetItems = items.filter((x) => x.category === 'preset');
@@ -2842,7 +2851,6 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
   const openAclDrawer = (item) => {
     let visMode = item.visibility_mode === 'public' ? 'public' : 'assigned';
     let selectedUserSet = new Set(item.usernames || []);
-    let selectedUsers = (item.usernames || []).join(', ');
     let defEnabled = Boolean(item.default_enabled);
     let ptcEnabled = Boolean(item.ptc_enabled);
     let ownerDept = String(item.owner_dept || '');
@@ -2982,10 +2990,6 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
 
         root.querySelector('#acl-cancel').onclick = closeDrawer;
         root.querySelector('#acl-save').onclick = async (ev) => {
-          const unameArr = selectedUsers
-            .split(/[,\s，]+/)
-            .map((s) => s.trim())
-            .filter(Boolean);
           const saveBtn = ev.currentTarget;
           saveBtn.disabled = true;
           const isNativePresetOnSave = Boolean(
@@ -2996,7 +3000,6 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
             method: 'PATCH',
             body: {
               visibility_mode: visMode,
-              usernames: unameArr,
               ...(defEnabled !== origDefEnabled ? { default_enabled: defEnabled } : {}),
               owner_dept: ownerDept.trim(),
               owner_contact: ownerContact.trim(),
@@ -4624,6 +4627,9 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
     view.querySelectorAll('[data-ctab]').forEach((b) => {
       b.onclick = () => {
         subTab = b.dataset.ctab;
+        if (catalogMode !== 'mirrorsOnly') {
+          syncSubTabHash(subTab === 'presets' ? 'catalog' : `catalog/${subTab}`);
+        }
         paint();
       };
     });

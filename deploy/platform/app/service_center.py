@@ -1186,7 +1186,7 @@ def register_service_center_routes(
                 "initialSpec": initial_spec,
             },
             ensure_ascii=False,
-        )
+        ).replace("</", "<\\/")
         html_doc = f"""<!DOCTYPE html>
 <html lang="zh-CN" translate="no" class="notranslate">
 <head>

@@ -3,13 +3,37 @@
 // 同时在本机回环 127.0.0.1:18935 启动开放公共能力网关安全转发器（仅放行 /api/open/v1/*，内存注入实例令牌，零环境变量泄露）。
 import http from 'node:http'
 import https from 'node:https'
+import path from 'node:path'
 import { readHostHubToken } from './host-token.mjs'
 
 export const name = 'dsh-web-mcp'
 export const inject = ['mcpManager']
 
 const OPEN_GATEWAY_PORT = Number(process.env.DSH_OPEN_LOOPBACK_PORT || 18935)
-const OPEN_GATEWAY_TIMEOUT_MS = Number(process.env.DSH_OPEN_LOOPBACK_TIMEOUT_MS || 300_000)
+const OPEN_GATEWAY_TIMEOUT_MS = Number(
+    process.env.DSH_OPEN_LOOPBACK_TIMEOUT_MS || process.env.DSH_OPEN_GATEWAY_TIMEOUT_MS || 660_000,
+)
+
+export function normalizeOpenGatewayPath(rawUrl) {
+    const full = String(rawUrl || '/')
+    if (/[\x00-\x1f\x7f\\]/.test(full)) {
+        return null
+    }
+    const qIdx = full.indexOf('?')
+    const rawPathname = qIdx >= 0 ? full.slice(0, qIdx) : full
+    const rawQuery = qIdx >= 0 ? full.slice(qIdx) : ''
+    if (!rawPathname.startsWith('/')) {
+        return null
+    }
+    if (/(?:^|\/)\.\.(?:\/|$)|%2e|%2f|%5c/i.test(rawPathname)) {
+        return null
+    }
+    const normPathname = path.posix.normalize(rawPathname)
+    if (normPathname !== '/api/open/v1' && !normPathname.startsWith('/api/open/v1/')) {
+        return null
+    }
+    return `${normPathname}${rawQuery}`
+}
 
 function startOpenGatewayLoopback(baseUrl, token, logger) {
     if (globalThis.__dshOpenGatewayLoopbackServer) {
@@ -22,8 +46,8 @@ function startOpenGatewayLoopback(baseUrl, token, logger) {
     const client = targetOrigin.protocol === 'https:' ? https : http
 
     const server = http.createServer((req, res) => {
-        const rawUrl = req.url || '/'
-        if (!rawUrl.startsWith('/api/open/v1/') && rawUrl !== '/api/open/v1') {
+        const safePath = normalizeOpenGatewayPath(req.url || '/')
+        if (!safePath) {
             res.writeHead(403, { 'content-type': 'application/json; charset=utf-8' })
             res.end(JSON.stringify({ error: 'loopback proxy only permits /api/open/v1/*' }))
             return
@@ -44,7 +68,7 @@ function startOpenGatewayLoopback(baseUrl, token, logger) {
                 hostname: targetOrigin.hostname,
                 port: targetOrigin.port || (targetOrigin.protocol === 'https:' ? 443 : 80),
                 method: req.method,
-                path: rawUrl,
+                path: safePath,
                 headers: fwdHeaders,
                 timeout: OPEN_GATEWAY_TIMEOUT_MS,
             },

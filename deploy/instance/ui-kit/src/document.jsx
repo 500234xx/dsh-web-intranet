@@ -603,7 +603,14 @@ export function DocumentSurface({
           body: JSON.stringify({ file: cleanPath, sessionId: '__workspace__' }),
         });
         const data = await resp.json().catch(() => ({}));
-        if (resp.ok && data && data.viewerUrl) setUniverState(data);
+        if (resp.ok && data && data.viewerUrl) {
+          setUniverErr('');
+          setUniverState(data);
+        } else if (!resp.ok || data?.ok === false) {
+          setUniverErr(data?.error || `手动保存失败（HTTP ${resp.status}），请稍后重试`);
+        }
+      } catch (err) {
+        setUniverErr(err?.message || '手动保存请求失败，请检查网络连接');
       } finally {
         setUniverBusy('');
       }
@@ -625,7 +632,16 @@ export function DocumentSurface({
           }),
         });
         const data = await resp.json().catch(() => ({}));
-        if (resp.ok && data && data.viewerUrl) setUniverState(data);
+        if (resp.ok && data && data.viewerUrl) {
+          setUniverErr('');
+          setUniverState(data);
+        } else {
+          setIframeReady(true);
+          setUniverErr(data?.error || `重新加载失败（HTTP ${resp.status}），请稍后重试`);
+        }
+      } catch (err) {
+        setIframeReady(true);
+        setUniverErr(err?.message || '重新加载文档失败，请检查网络连接');
       } finally {
         setUniverBusy('');
       }
@@ -871,7 +887,7 @@ export function DocumentSurface({
         </div>
         {htmlTruncated ? (
           <InlineNotice
-            tone="warning"
+            tone="warn"
             title="网页体积超过 2 MB，已截断显示前 2 MB 内容，完整查看请点击下载后本地打开。"
           />
         ) : null}

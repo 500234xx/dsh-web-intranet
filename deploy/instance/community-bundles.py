@@ -16,10 +16,10 @@
    - 为 dsh-univer-office / dsh-md-plus / dsh-genui / @jeffreylong/dsh-mindmap 注入 JupyterHub `/user/<username>` 子路径适配；
    - 为 dsh-univer-office 禁用公网遥测、绑定容器内置 `/usr/bin/chromium`，并注入 Word/Excel 实时可视化预览即编辑与 1.2s 自动回存，以及 PPT、PDF、OFD 与旧版 .doc/.xls/.ppt 高保真逐页版式预览桥接；
    - 为 dsh-md-plus 移除右下角脱离壳层的悬浮齿轮按钮（防遮挡右侧 Univer / 网页操作面板）；
-   - 为 dsh-genui 设置默认标准模式（standard，完整覆盖全部 12 类统计图表与交互看板）、隐藏输入框底栏费解的 `✨` 档位按钮并替换物料元数据中的公网示例图 URL；
+   - 为 dsh-genui 设置默认按需技能模式（off，卡片渲染器常驻就绪且零首轮提示词开销）、隐藏输入框底栏费解的 `✨` 档位按钮并替换物料元数据中的公网示例图 URL；
    - 为 @showin2333/dsh-plugin-share-image 移除官方鲸鱼与 HARNESS 字标，统一替换为「渝电小信」青衡品牌印记（#006b5b）；
    - 为 dsh-prime-memory 预置纯离线后台批量蒸馏默认配置（路由至独立后台逻辑档位 intranet/dsh-memory 并回退 intranet/dsh-fast、关闭思考与本地模型下载、开启 8 类密钥写前脱敏、中文蒸馏输出、剥离 3.15MB 冗余客户端 UI 与重复/实验工具，仅保留 memory_search / memory_read_scene / memory_write）；
-   - 为 dsh-language-guard 预置内网默认配置（languageMode: 'manual'、targetLanguage: 'zh-CN'、strength: 'C'、preserveCodeTerms: true、showQuickSwitch: false）并剥离侧栏底部快切与冗余客户端入口，零 UI 噪音锁定中文思考、中间过程与工具调用描述；
+   - 为 dsh-language-guard 预置内网默认配置（languageMode: 'manual'、targetLanguage: 'zh-CN'、strength: 'B'、preserveCodeTerms: true、showQuickSwitch: false）并剥离侧栏底部快切与冗余客户端入口，零 UI 噪音锁定中文思考、中间过程与工具调用描述；
    - 为社区插件浏览器端 client.js 执行 esbuild --target=chrome88 语法降级（跳过已降级或纯宿主包），兼容国网安全浏览器；
    - 对顶层社区插件确保 dsh.kind = "plugin"（绝不设 appKind = "business-app"），黄金前端包剥离 dsh 字段；
 4. 打成 package/ 前缀标准 .tgz 落入 /opt/dsh-web/market-bundles/ 并幂等更新 manifest.json 与 .bundle-sha256。
@@ -75,7 +75,7 @@ _SANITIZE_REV_RULE_KEYS = (
     "language_guard_intranet_defaults",
     "compaction_weave_intranet_defaults",
 )
-_INTRANET_SANITIZE_REV = 27
+_INTRANET_SANITIZE_REV = 28
 
 # Univer Viewer（同源 iframe）按需复用实例宿主 /dsh-compat/polyfill.js 离线兼容包（纯 ES5，现代浏览器零开销直通）
 _UNIVER_VIEWER_COMPAT_TAG = (
@@ -1646,6 +1646,9 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
                 "          if (parsed?.range) rangeParam = String(parsed.range);\n"
                 "        } else {\n"
                 "          rawBuf = await __obReadRawBody(request);\n"
+                "        }\n"
+                '        if (String(request.headers["x-dsh-inspect-mode"] || "") === "1") {\n'
+                "          editableParam = false;\n"
                 "        }\n"
                 "        sendJson(response, 200, await __obBufferOpen(service, rawBuf, nameParam, editableParam, sheetParam, rangeParam));\n"
                 "        return;\n"
@@ -4559,8 +4562,42 @@ def _patch_dsh_compaction_weave(pkg_dir: Path) -> None:
         elif "plugins.detail.section suppressed" not in out:
             raise RuntimeError("dsh-compaction-weave lib/client.js 未命中 plugins.detail.section 槽位锚点")
 
-        # 管理员只读巡检模式下 front-proxy 拦截 POST /plugins/dsh-compaction-weave/rpc 返回 403，
-        # 收到 401/403 时立即停止 3s 周期轮询，避免后台刷屏 403 网络报错
+        # 管理员只读巡检模式下跳过 POST /plugins/dsh-compaction-weave/rpc 避免 403 噪音；
+        # 后台不可见标签页（document.hidden）跳过 3s 轮询，防止常驻空页签持续刷新代理活跃态；
+        # 收到 401/403 时立即停止 3s 周期轮询
+        poll_full_old = (
+            "            try {\n"
+            "              const response = await fetch(RPC_PATH, {\n"
+            "                method: 'POST',\n"
+            "                headers: buildRpcHeaders(),\n"
+            "                credentials: 'same-origin',\n"
+            "                body: JSON.stringify({ method: 'status', params: { sessionId } }),\n"
+            "              });\n"
+            "              const text = await response.text();"
+        )
+        poll_full_new = (
+            "            try {\n"
+            "              if (typeof window !== 'undefined' && ((window.__dshInspectContext && window.__dshInspectContext.active) || /inspect_session=/i.test(String(window.location && window.location.hash || '')))) {\n"
+            "                alive = false;\n"
+            "                clearTimer();\n"
+            "                return;\n"
+            "              }\n"
+            "              if (typeof document !== 'undefined' && document.hidden) {\n"
+            "                return;\n"
+            "              }\n"
+            "              const response = await fetch(RPC_PATH, {\n"
+            "                method: 'POST',\n"
+            "                headers: buildRpcHeaders(),\n"
+            "                credentials: 'same-origin',\n"
+            "                body: JSON.stringify({ method: 'status', params: { sessionId } }),\n"
+            "              });\n"
+            "              if (response.status === 401 || response.status === 403) {\n"
+            "                alive = false;\n"
+            "                clearTimer();\n"
+            "                return;\n"
+            "              }\n"
+            "              const text = await response.text();"
+        )
         poll_resp_old = (
             "                body: JSON.stringify({ method: 'status', params: { sessionId } }),\n"
             "              });\n"
@@ -4576,7 +4613,9 @@ def _patch_dsh_compaction_weave(pkg_dir: Path) -> None:
             "              }\n"
             "              const text = await response.text();"
         )
-        if poll_resp_old in out:
+        if poll_full_old in out:
+            out = out.replace(poll_full_old, poll_full_new, 1)
+        elif poll_resp_old in out:
             out = out.replace(poll_resp_old, poll_resp_new, 1)
 
         return out

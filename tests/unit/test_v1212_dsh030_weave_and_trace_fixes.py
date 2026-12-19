@@ -40,7 +40,7 @@ def test_dsh030_node24_runtime_shim_admin_patch_and_spill_policy(tmp_path: Path)
     assert "const roots = ['/home/dsh/.dsh/sessions']" in audit_watch
     assert "'storages'" in audit_watch and "'memory'" in audit_watch
 
-    # 确认 build_catalog_showcase.py 完整覆盖全部 28 项内置能力（已退役 mcp-pdf / mcp-fetch）
+    # 确认 build_catalog_showcase.py 完整覆盖全部 27 项内置能力（已退役 dsh-kill-ai-slop / mcp-pdf / mcp-fetch）
     showcase_mod = _load_script("showcase_check", "tools/build_catalog_showcase.py")
     from app.catalog import BUILTIN_DIGITAL_EMPLOYEES, BUILTIN_GENERAL_MCPS, BUILTIN_GENERAL_SKILLS, BUILTIN_WORKBENCH_PLUGINS
     all_builtin_ids = {
@@ -49,7 +49,7 @@ def test_dsh030_node24_runtime_shim_admin_patch_and_spill_policy(tmp_path: Path)
         *(x["item"] for x in BUILTIN_GENERAL_MCPS),
         *(x["item"] for x in BUILTIN_WORKBENCH_PLUGINS),
     }
-    assert len(all_builtin_ids) == 28
+    assert len(all_builtin_ids) == 27
     missing_showcase = all_builtin_ids - set(showcase_mod.SHOWCASE_PROFILES.keys())
     assert not missing_showcase, f"build_catalog_showcase.py 缺少内置能力配置: {missing_showcase}"
 
@@ -873,3 +873,135 @@ const hubSrv = http.createServer((req, res) => {{
     for rel_f in ("plugin.json", "mcp_config.json", "run-aoci-mcp.sh"):
         txt = (aoci_dir / rel_f).read_text("utf-8")
         assert "/Users/" not in txt and "C:\\\\" not in txt, f"hardcoded local path in {rel_f}"
+
+
+@pytest.mark.unit
+def test_v1212_anti_slop_fusion_and_audit_quotes_cli(tmp_path: Path):
+    """验证去 AI 味审校与引文核验融合进 skill-sgcc-word v3.1.0、dsh-kill-ai-slop 退役及 audit_quotes.py 真实 .docx/.md 实跑。"""
+    import docx
+
+    manifest = json.loads((REPO_ROOT / "deploy/plugins-manifest.json").read_text("utf-8"))
+    assert "dsh-kill-ai-slop" not in {p["id"] for p in manifest["plugins"]}
+    assert "dsh-kill-ai-slop" in set(manifest["retired_builtin_ids"])
+
+    mm_skill = (REPO_ROOT / "deploy/platform/app/builtin_scripts/multimodal_studio/SKILL.md").read_text("utf-8")
+    assert "doc_convert" not in mm_skill
+    assert "dsh-open convert" in mm_skill
+
+    script = REPO_ROOT / "deploy/platform/app/builtin_scripts/sgcc_word/scripts/audit_quotes.py"
+    assert script.is_file()
+
+    # 1. 真实 .docx 构造：含普通段落、套话线索、占位符与表格
+    sample_docx = tmp_path / "report.docx"
+    d = docx.Document()
+    d.add_paragraph("2026年一季度完成35座变电站自动化改造，故障平均恢复时长由42分钟压降至18分钟。")
+    d.add_paragraph("下一步将全面赋能电网高质量发展新格局，［待补充］。")
+    tbl = d.add_table(rows=2, cols=2)
+    tbl.cell(0, 0).text = "单位"
+    tbl.cell(0, 1).text = "完成率"
+    tbl.cell(1, 0).text = "市区供电分公司"
+    tbl.cell(1, 1).text = "98.5%"
+    d.save(sample_docx)
+
+    r_ext = subprocess.run([sys.executable, str(script), "extract", "--input", str(sample_docx)], capture_output=True, text=True, check=False)
+    assert r_ext.returncode == 0, r_ext.stderr + r_ext.stdout
+    ext_data = json.loads(r_ext.stdout)
+    assert ext_data["ok"] is True and ext_data["total_lines"] >= 4
+    assert any("市区供电分公司" in row["text"] and "98.5%" in row["text"] for row in ext_data["lines"])
+
+    r_scan = subprocess.run([sys.executable, str(script), "scan", "--input", str(sample_docx)], capture_output=True, text=True, check=False)
+    assert r_scan.returncode == 0, r_scan.stderr + r_scan.stdout
+    scan_data = json.loads(r_scan.stdout)
+    assert scan_data["placeholder_count"] >= 1
+    assert scan_data["cliche_clue_count"] >= 2
+
+    quotes_ok = json.dumps([
+        {"id": "q1", "label": "指标", "quote": "故障平均恢复时长由42分钟压降至18分钟"},
+        {"id": "q2", "label": "表格", "quote": "市区供电分公司 | 98.5%"},
+    ], ensure_ascii=False)
+    r_ver_ok = subprocess.run([sys.executable, str(script), "verify", "--input", str(sample_docx), "--quotes", quotes_ok], capture_output=True, text=True, check=False)
+    assert r_ver_ok.returncode == 0, r_ver_ok.stderr + r_ver_ok.stdout
+    ver_ok = json.loads(r_ver_ok.stdout)
+    assert ver_ok["ok"] is True and ver_ok["verified_count"] == 2 and ver_ok["failed_count"] == 0
+
+    quotes_bad = json.dumps([{"id": "q_fake", "label": "伪造", "quote": "不存在的虚构原文段落"}], ensure_ascii=False)
+    r_ver_bad = subprocess.run([sys.executable, str(script), "verify", "--input", str(sample_docx), "--quotes", quotes_bad], capture_output=True, text=True, check=False)
+    ver_bad = json.loads(r_ver_bad.stdout)
+    assert ver_bad["ok"] is False and ver_bad["failed_count"] == 1
+    assert ver_bad["results"][0]["status"] == "not_found"
+
+
+@pytest.mark.unit
+def test_v1212_wave2_to_wave4_security_streaming_and_ops_hardening():
+    """验证 Wave 2–4 核心加固：开放网关路径穿越拦截、front-proxy 巡检 Univer 只读预览与非 GET 默认拒、流式思考耗尽自愈、ISC sendSms=false 与 /ops 弹窗修复。"""
+    from app.model_orchestrator import LlmSseNormalizer
+
+    # 1. dsh-web-mcp.mjs 路径穿越阻断 + front-proxy.cjs 巡检 Univer editable=false 放行与默认拒写
+    mcp_uri = (REPO_ROOT / "deploy/instance/dsh-web-mcp.mjs").as_uri()
+    fp_path = str(REPO_ROOT / "deploy/instance/front-proxy.cjs")
+    ptc_uri = (REPO_ROOT / "deploy/instance/ptc-syntax-guard.mjs").as_uri()
+    js = f"""
+import assert from 'node:assert/strict';
+import {{ createRequire }} from 'node:module';
+const require = createRequire(import.meta.url);
+
+const {{ normalizeOpenGatewayPath }} = await import({json.dumps(mcp_uri)});
+assert.equal(normalizeOpenGatewayPath('/api/open/v1/doc/convert?foo=1'), '/api/open/v1/doc/convert?foo=1');
+assert.equal(normalizeOpenGatewayPath('/api/open/v1/../../api/admin/users'), null);
+assert.equal(normalizeOpenGatewayPath('/api/open/v1/%2e%2e/%2e%2e/api/admin/users'), null);
+assert.equal(normalizeOpenGatewayPath('/api/open/v1/\\\\..\\\\admin'), null);
+assert.equal(normalizeOpenGatewayPath('/api/admin/users'), null);
+
+const fp = require({json.dumps(fp_path)});
+assert.equal(fp.checkInspectGuardrail('POST', '/user/alice/univer-api/buffer-open?editable=false', '/univer-api/buffer-open').blocked, false);
+assert.equal(fp.checkInspectGuardrail('POST', '/user/alice/univer-api/buffer-open?editable=true&editable=false', '/univer-api/buffer-open').blocked, true);
+assert.equal(fp.checkInspectGuardrail('POST', '/user/alice/univer-api/buffer-pages', '/univer-api/buffer-pages').blocked, false);
+assert.equal(fp.checkInspectGuardrail('POST', '/user/alice/univer-api/buffer-open?editable=true', '/univer-api/buffer-open').blocked, true);
+assert.equal(fp.checkInspectGuardrail('POST', '/user/alice/univer-api/buffer-open', '/univer-api/buffer-open').blocked, true);
+assert.equal(fp.checkInspectGuardrail('POST', '/user/alice/univer-api/buffer-close', '/univer-api/buffer-close').blocked, false);
+assert.equal(fp.checkInspectGuardrail('POST', '/user/alice/api/anything-write', '/api/anything-write').blocked, true);
+assert.equal(fp.checkInspectGuardrail('DELETE', '/user/alice/api/anything-write', '/api/anything-write').blocked, true);
+
+const {{ enrichPtcSyntaxErrorMessage }} = await import({json.dumps(ptc_uri)});
+const te = enrichPtcSyntaxErrorMessage('Error: code run failed (timeout): execution timed out during execution (120000ms)');
+assert.ok(te.includes('[执行超时提示]') || te.includes('超时'));
+
+console.log('WAVE2_JS_HARDENING_OK');
+"""
+    p_js = subprocess.run(["node", "--input-type=module", "-e", js], capture_output=True, text=True, check=False)
+    assert p_js.returncode == 0, p_js.stderr + p_js.stdout
+    assert "WAVE2_JS_HARDENING_OK" in p_js.stdout
+
+    # 2. LlmSseNormalizer 流式思考耗尽零正文暂存末帧并识别 needs_thinking_recovery
+    norm = LlmSseNormalizer(node_id="n1", hold_done=True)
+    c1 = norm.feed(b'data: {"choices":[{"delta":{"reasoning":"step 1"},"finish_reason":null}]}\n\n')
+    assert b'"reasoning_content"' in c1
+    norm.feed(b'data: {"choices":[{"delta":{},"finish_reason":"length"}]}\n\n')
+    c3 = norm.feed(b"data: [DONE]\n\n")
+    assert c3 == b""
+    assert norm.needs_thinking_recovery() is True
+    released = norm.release_held()
+    assert b"[DONE]" in released
+
+    # 3. 正常产出正文时绝不误触发 thinking recovery
+    norm_ok = LlmSseNormalizer(node_id="n1", hold_done=True)
+    norm_ok.feed(b'data: {"choices":[{"delta":{"reasoning":"ok"},"finish_reason":null}]}\n\n')
+    norm_ok.feed('data: {"choices":[{"delta":{"content":"最终回答"},"finish_reason":null}]}\n\n'.encode("utf-8"))
+    out_done = norm_ok.feed(b'data: {"choices":[{"delta":{},"finish_reason":"length"}]}\n\ndata: [DONE]\n\n')
+    assert norm_ok.needs_thinking_recovery() is False
+    assert b"[DONE]" in out_done
+
+    # 4. ISC sendSms=false 放行与 /ops Wave 4 关键回归守卫
+    sgcc_auth_src = (REPO_ROOT / "deploy/platform/app/builtin_scripts/sgcc_mail/sgcc_auth.py").read_text("utf-8")
+    assert 'if cdata.get("sendSms"):' in sgcc_auth_src and "sendSms=false" in sgcc_auth_src
+    ext_js = (REPO_ROOT / "deploy/platform/app/ops_ui/panels/external.js").read_text("utf-8")
+    assert "width: '780px'" not in ext_js
+    idx_html = (REPO_ROOT / "deploy/platform/app/ops_ui/index.html").read_text("utf-8")
+    assert "./ops-assets/panels/security.js" in idx_html
+    mon_js = (REPO_ROOT / "deploy/platform/app/ops_ui/panels/monitoring.js").read_text("utf-8")
+    assert "s.value !== 'closed'" not in mon_js
+    cb_src = (REPO_ROOT / "deploy/instance/community-bundles.py").read_text("utf-8")
+    assert 'request.headers["x-dsh-inspect-mode"]' in cb_src
+    collab_src = (REPO_ROOT / "deploy/platform/app/collab.py").read_text("utf-8")
+    assert "def _check_api_key_subject(" in collab_src
+    assert "save_sub_err = _check_api_key_subject(caller, target_user" in collab_src

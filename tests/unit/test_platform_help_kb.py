@@ -288,8 +288,8 @@ def test_converged_help_corpus_zero_scene_or_legacy_pollution():
         "dsh-deepread",
         "即看即改",
         "15 款工作台插件",
-        "17 款纯离线",
-        "17 款工作台插件",
+        "18 款纯离线",
+        "18 款工作台插件",
         "dsh-prompt-bar",
         "提问目录条",
     ):

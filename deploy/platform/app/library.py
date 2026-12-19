@@ -2307,7 +2307,13 @@ def register_library_routes(
             raw_tok = str(found.get("token") or "")
         if not raw_tok or raw_tok == "******":
             return _err(400, "请填写待测试的 Bearer Token")
-        cli = SgccKbClient(base_url, raw_tok, timeout_sec=cfg["kb_timeout_sec"])
+        try:
+            from app.open_gateway import validate_upstream_service_url
+
+            safe_base = validate_upstream_service_url(base_url).rstrip("/")
+        except ValueError as exc:
+            return _err(400, str(exc))
+        cli = SgccKbClient(safe_base, raw_tok, timeout_sec=cfg["kb_timeout_sec"])
         res = await asyncio.to_thread(cli.test_connection)
         return res
 
@@ -2384,6 +2390,12 @@ def register_library_routes(
                     "spaces": list_merged_kb_spaces_for_user(library.engine, ""),
                 }
             return _err(400, "请先填写公司知识服务底座 Base URL")
+        try:
+            from app.open_gateway import validate_upstream_service_url
+
+            base_url = validate_upstream_service_url(base_url).rstrip("/")
+        except ValueError as exc:
+            return _err(400, str(exc))
         cli = SgccKbClient(base_url, tok, knowledge_base_id=kb_id, timeout_sec=cur["kb_timeout_sec"])
         res = await asyncio.to_thread(cli.test_connection)
         return res
@@ -2395,7 +2407,13 @@ def register_library_routes(
         cur = await asyncio.to_thread(load_collab_kb_settings, library.engine, mask_secret=False)
         if not cur["kb_base_url"]:
             return _err(400, "请先配置公司知识服务底座 Base URL 与 Bearer Token")
-        cli = SgccKbClient(cur["kb_base_url"], cur["kb_bearer_token"], timeout_sec=cur["kb_timeout_sec"])
+        try:
+            from app.open_gateway import validate_upstream_service_url
+
+            safe_base = validate_upstream_service_url(cur["kb_base_url"]).rstrip("/")
+        except ValueError as exc:
+            return _err(400, str(exc))
+        cli = SgccKbClient(safe_base, cur["kb_bearer_token"], timeout_sec=cur["kb_timeout_sec"])
         q_name = (request.query_params.get("name") or "").strip()
         try:
             spaces = await asyncio.to_thread(cli.list_spaces, q_name)

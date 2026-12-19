@@ -143,9 +143,10 @@ export function CommandPalette({ slots, layout, shortcuts }) {
       .catch(() => {});
   }, []);
 
-  // 注册原生快捷键 Ctrl/Cmd + K 并附 keydown 兜底（严格避开中文输入法 IME 组合态）
+  // 注册原生快捷键 Ctrl/Cmd + K；仅当宿主 shortcuts 服务不可用时才挂载原始 KeyK 兜底，避免双触发开关抵消
   useEffect(() => {
     let disposeShortcut = () => {};
+    let shortcutRegistered = false;
     if (shortcuts && typeof shortcuts.register === 'function') {
       try {
         disposeShortcut = shortcuts.register({
@@ -167,6 +168,7 @@ export function CommandPalette({ slots, layout, shortcuts }) {
             },
           }),
         });
+        shortcutRegistered = true;
       } catch {
         // fallback handled by keydown listener below
       }
@@ -175,6 +177,7 @@ export function CommandPalette({ slots, layout, shortcuts }) {
     const onKeyDown = (e) => {
       if (e.isComposing || e.keyCode === 229) return;
       if (
+        !shortcutRegistered &&
         (e.metaKey || e.ctrlKey) &&
         !e.altKey &&
         !e.shiftKey &&

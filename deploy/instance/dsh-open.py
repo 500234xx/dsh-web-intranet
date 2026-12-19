@@ -765,7 +765,10 @@ def main(argv: list[str] | None = None) -> int:
                 endpoint_path = "/image/v1/images/edits"
             r = cli.post(f"{base}{endpoint_path}", headers=headers, json=req_body)
             if r.status_code == 404:
-                r = cli.post(f"{base}/images/v1/images/generations", headers=headers, json=req_body)
+                if args.input_image:
+                    r = cli.post(f"{base}/image_edit/v1/images/edits", headers=headers, json=req_body)
+                else:
+                    r = cli.post(f"{base}/images/v1/images/generations", headers=headers, json=req_body)
             if r.status_code != 200:
                 _fail(f"图像生成失败 ({r.status_code})：{r.text}", as_json=want_json)
             payload = r.json()

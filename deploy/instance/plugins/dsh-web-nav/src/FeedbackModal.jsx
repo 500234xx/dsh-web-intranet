@@ -22,6 +22,20 @@ import { PBASE, useIdentity } from './identity.js';
 
 const SWR_RUNTIME_KEY = 'cmdk:runtime-state';
 
+const DEFAULT_FEEDBACK_CATEGORIES = [
+  { value: 'quality', label: '回答质量' },
+  { value: 'feature', label: '功能建议' },
+  { value: 'bug', label: '异常报错' },
+  { value: 'other', label: '其他问题' },
+];
+
+const DEFAULT_FEEDBACK_STATUSES = [
+  { value: 'open', label: '待处理' },
+  { value: 'in_progress', label: '处理中' },
+  { value: 'resolved', label: '已解决' },
+  { value: 'closed', label: '已关闭' },
+];
+
 
 function isRawSessionId(text) {
   return /^session-[a-z0-9_-]+$/i.test(String(text || '').trim());
@@ -127,19 +141,28 @@ function FeedbackModalInner({ open, onClose, sessions }) {
 
   const [historyList, setHistoryList] = useState([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
-  const [categories, setCategories] = useState([]);
-  const [statuses, setStatuses] = useState([]);
+  const [historyError, setHistoryError] = useState('');
+  const [categories, setCategories] = useState(DEFAULT_FEEDBACK_CATEGORIES);
+  const [statuses, setStatuses] = useState(DEFAULT_FEEDBACK_STATUSES);
 
   const loadHistory = useCallback(async () => {
     setLoadingHistory(true);
+    setHistoryError('');
     try {
       const res = await platformFetch(PBASE, '/api/feedback/mine');
       const items = Array.isArray(res?.tickets) ? res.tickets : Array.isArray(res) ? res : [];
       setHistoryList(items);
-      if (Array.isArray(res?.categories) && res.categories.length) setCategories(res.categories);
+      if (Array.isArray(res?.categories) && res.categories.length) {
+        setCategories(res.categories);
+        setCategory((prev) =>
+          res.categories.some((c) => c && c.value === prev) ? prev : String(res.categories[0].value || 'quality'),
+        );
+      }
       if (Array.isArray(res?.statuses) && res.statuses.length) setStatuses(res.statuses);
     } catch (err) {
-      if (toast) toast(err.message || '加载反馈记录失败', 'danger');
+      const msg = err?.message || '加载反馈记录失败';
+      setHistoryError(msg);
+      if (toast) toast(msg, 'danger');
     } finally {
       setLoadingHistory(false);
     }
@@ -293,6 +316,16 @@ function FeedbackModalInner({ open, onClose, sessions }) {
           <div className="q-subtle" style={{ padding: '24px 0', textAlign: 'center' }}>
             正在加载历史反馈记录…
           </div>
+        ) : historyError ? (
+          <EmptyState
+            title="加载历史反馈记录失败"
+            desc={historyError}
+            action={
+              <Button size="sm" variant="secondary" onClick={() => void loadHistory()}>
+                重新加载
+              </Button>
+            }
+          />
         ) : historyList.length === 0 ? (
           <EmptyState
             title="暂无历史反馈记录"

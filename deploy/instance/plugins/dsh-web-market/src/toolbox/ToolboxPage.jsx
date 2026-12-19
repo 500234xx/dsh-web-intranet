@@ -389,7 +389,7 @@ function ToolboxPageInner({ layout, slots }) {
   }, []);
 
   const loadAll = useCallback(
-    async (silent = false) => {
+    async (silent = false, forceNetwork = silent) => {
       const hasWarm = Boolean(peekSwrCache('toolbox:catalog'));
       if (!silent && !hasWarm) setLoading(true);
       const errs = [];
@@ -400,7 +400,7 @@ function ToolboxPageInner({ layout, slots }) {
             () => platformFetch(PBASE, '/api/catalog'),
             25000,
             {
-              force: silent,
+              force: Boolean(forceNetwork),
               revalidateOnMount: true,
               onRevalidate: applyCatalogPayload,
             },
@@ -413,7 +413,7 @@ function ToolboxPageInner({ layout, slots }) {
             () => platformFetch(PBASE, '/api/workshop/items'),
             25000,
             {
-              force: silent,
+              force: Boolean(forceNetwork),
               revalidateOnMount: true,
               onRevalidate: applyWorkshopPayload,
             },
@@ -424,12 +424,16 @@ function ToolboxPageInner({ layout, slots }) {
         ]);
         if (catRes) applyCatalogPayload(catRes);
         if (wsRes) applyWorkshopPayload(wsRes);
-        setLoadError(errs.length ? errs.join('；') : '');
+        const errMsg = errs.length ? errs.join('；') : '';
+        setLoadError(errMsg);
+        if (errMsg && !silent && forceNetwork && toast) {
+          toast(errMsg, 'danger');
+        }
       } finally {
         setLoading(false);
       }
     },
-    [applyCatalogPayload, applyWorkshopPayload],
+    [applyCatalogPayload, applyWorkshopPayload, toast],
   );
 
   useEffect(() => {
@@ -537,6 +541,7 @@ function ToolboxPageInner({ layout, slots }) {
   const handleToggleItem = useCallback(
     async (item, nextEnabled) => {
       if (
+        inspectActive ||
         !item ||
         item.systemAgent ||
         item.core_protected ||
@@ -1173,7 +1178,7 @@ function ToolboxPageInner({ layout, slots }) {
                   icon="refresh"
                   data-testid="toolbox-refresh-btn"
                   onClick={() => {
-                    void loadAll(false);
+                    void loadAll(false, true);
                     void runtimeBus.refresh(true);
                   }}
                 >
@@ -1460,6 +1465,7 @@ function ToolboxPageInner({ layout, slots }) {
         item={drawerItem}
         catalogItems={visibleCatalog}
         toggling={Boolean(drawerItem && togglingSet.has(drawerItem.item))}
+        inspectActive={inspectActive}
         pluginPendingRestart={pluginPendingRestart}
         restartingInstance={restartingInstance}
         onRestartInstance={handleRestartInstance}

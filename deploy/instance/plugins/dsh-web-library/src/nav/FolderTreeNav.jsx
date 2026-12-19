@@ -18,6 +18,7 @@ function toFolderActionItem(node) {
 function FolderTreeBranch({
   nodes = [],
   depth = 0,
+  readOnly = false,
   selectedPath = '',
   trashActive = false,
   expandedSet,
@@ -79,72 +80,75 @@ function FolderTreeBranch({
 
           <CountOrPending value={node.fileCount || 0} pending={false} />
 
-          <span className="q-lib-tree-actions" onClick={(e) => e.stopPropagation()}>
-            <DropdownMenu
-              label={`目录操作 ${node.name}`}
-              testId={`tree-folder-more-${node.relPath}`}
-              trigger={
-                <button
-                  type="button"
-                  className="q-lib-tree-more"
-                  title={`操作「${node.name}」`}
-                  aria-label={`操作 ${node.name}`}
-                >
-                  ⋯
-                </button>
-              }
-              items={[
-                onNewSubfolder
-                  ? {
-                      key: 'mkdir',
-                      icon: 'plus',
-                      label: '新建子文件夹',
-                      onClick: () => onNewSubfolder(node.relPath),
-                    }
-                  : null,
-                onShareFolder
-                  ? {
-                      key: 'share',
-                      icon: 'users',
-                      label: '发起共享协同',
-                      onClick: () => onShareFolder(folderItem),
-                    }
-                  : null,
-                onRenameFolder
-                  ? {
-                      key: 'rename',
-                      icon: 'pencil',
-                      label: '重命名',
-                      onClick: () => onRenameFolder(folderItem),
-                    }
-                  : null,
-                onMoveFolder
-                  ? {
-                      key: 'move',
-                      icon: 'folder',
-                      label: '移动位置',
-                      onClick: () => onMoveFolder(folderItem),
-                    }
-                  : null,
-                onDeleteFolder ? { divider: true } : null,
-                onDeleteFolder
-                  ? {
-                      key: 'delete',
-                      icon: 'trash',
-                      label: trashMoveLabel,
-                      tone: 'danger',
-                      onClick: () => onDeleteFolder(folderItem),
-                    }
-                  : null,
-              ]}
-            />
-          </span>
+          {!readOnly && (onNewSubfolder || onShareFolder || onRenameFolder || onMoveFolder || onDeleteFolder) ? (
+            <span className="q-lib-tree-actions" onClick={(e) => e.stopPropagation()}>
+              <DropdownMenu
+                label={`目录操作 ${node.name}`}
+                testId={`tree-folder-more-${node.relPath}`}
+                trigger={
+                  <button
+                    type="button"
+                    className="q-lib-tree-more"
+                    title={`操作「${node.name}」`}
+                    aria-label={`操作 ${node.name}`}
+                  >
+                    ⋯
+                  </button>
+                }
+                items={[
+                  onNewSubfolder
+                    ? {
+                        key: 'mkdir',
+                        icon: 'plus',
+                        label: '新建子文件夹',
+                        onClick: () => onNewSubfolder(node.relPath),
+                      }
+                    : null,
+                  onShareFolder
+                    ? {
+                        key: 'share',
+                        icon: 'users',
+                        label: '发起共享协同',
+                        onClick: () => onShareFolder(folderItem),
+                      }
+                    : null,
+                  onRenameFolder
+                    ? {
+                        key: 'rename',
+                        icon: 'pencil',
+                        label: '重命名',
+                        onClick: () => onRenameFolder(folderItem),
+                      }
+                    : null,
+                  onMoveFolder
+                    ? {
+                        key: 'move',
+                        icon: 'folder',
+                        label: '移动位置',
+                        onClick: () => onMoveFolder(folderItem),
+                      }
+                    : null,
+                  onDeleteFolder ? { divider: true } : null,
+                  onDeleteFolder
+                    ? {
+                        key: 'delete',
+                        icon: 'trash',
+                        label: trashMoveLabel,
+                        tone: 'danger',
+                        onClick: () => onDeleteFolder(folderItem),
+                      }
+                    : null,
+                ]}
+              />
+            </span>
+          ) : null}
         </div>
 
         {hasSubFolders && isExpanded ? (
           <FolderTreeBranch
             nodes={subFolders}
             depth={depth + 1}
+            readOnly={readOnly}
             selectedPath={selectedPath}
             trashActive={trashActive}
             expandedSet={expandedSet}
@@ -172,6 +176,7 @@ function CountOrPending({ value, pending }) {
 export function FolderTreeNav({
   rootNode,
   loading = false,
+  readOnly = false,
   selectedPath = '',
   viewMode = 'files',
   trashActive = false,
@@ -211,13 +216,15 @@ export function FolderTreeNav({
           <Icon name="book" size={15} />
           <span>我的资料</span>
         </span>
-        <IconButton
-          size="sm"
-          icon="plus"
-          label="在根目录新建文件夹"
-          data-testid="tree-new-folder-btn"
-          onClick={() => onNewSubfolder('')}
-        />
+        {!readOnly && onNewSubfolder ? (
+          <IconButton
+            size="sm"
+            icon="plus"
+            label="在根目录新建文件夹"
+            data-testid="tree-new-folder-btn"
+            onClick={() => onNewSubfolder('')}
+          />
+        ) : null}
       </div>
 
       <div className="q-lib-tree-list">
@@ -240,6 +247,7 @@ export function FolderTreeNav({
         <FolderTreeBranch
           nodes={topFolders}
           depth={0}
+          readOnly={readOnly}
           selectedPath={viewMode === 'files' ? selectedPath : '__inactive__'}
           trashActive={trashActive || viewMode !== 'files'}
           expandedSet={expandedSet}
@@ -328,7 +336,7 @@ export function FolderTreeNav({
             </div>
           </div>
         ) : null}
-        {onOpenDocBatch ? (
+        {!readOnly && onOpenDocBatch ? (
           <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid var(--q-line)' }} data-testid="library-utilities-nav">
             <div
               style={{

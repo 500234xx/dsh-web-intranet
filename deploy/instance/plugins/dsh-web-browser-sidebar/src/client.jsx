@@ -78,12 +78,30 @@ export function apply(ctx) {
       const IDLE_PAUSE_MS = 5 * 60 * 1000;
       let initialized = false;
       let lastMaxStep = 0;
+      let lastAutoOpenedPauseSince = '';
       let inflight = false;
       let lastActiveAt = Date.now();
       let pausedForIdle = false;
 
+      const isInspectActive = () => {
+        try {
+          if (typeof globalThis !== 'undefined' && globalThis.__dshInspectContext?.active) return true;
+          if (typeof window !== 'undefined') {
+            if (window.location.hash && window.location.hash.includes('inspect_session=')) return true;
+            if (window.location.search && window.location.search.includes('inspect_mode=1')) return true;
+          }
+          if (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('dsh_inspect_active') === '1') {
+            return true;
+          }
+        } catch {
+          // ignore
+        }
+        return false;
+      };
+
       const checkAutoOpen = async () => {
         if (inflight || (typeof document !== 'undefined' && document.hidden)) return;
+        if (isInspectActive()) return;
         inflight = true;
         try {
           const r = await fetch(instanceApiUrl('api/dsh-web-browser/status'), {
@@ -92,10 +110,17 @@ export function apply(ctx) {
           });
           if (!r.ok) return;
           const data = await r.json();
-          const loginActive = Boolean(data && data.login_pause && data.login_pause.active);
-          if (loginActive) {
-            if (!document.querySelector('[data-testid="controlled-browser-live-panel"]')) {
-              openBrowserTab();
+          const lp = (data && data.login_pause) || {};
+          const loginActive = Boolean(lp.active);
+          if (!loginActive) {
+            lastAutoOpenedPauseSince = '';
+          } else if (lp.reason !== 'manual') {
+            const pauseKey = String(lp.since || lp.url || 'active');
+            if (pauseKey !== lastAutoOpenedPauseSince) {
+              lastAutoOpenedPauseSince = pauseKey;
+              if (!document.querySelector('[data-testid="controlled-browser-live-panel"]')) {
+                openBrowserTab();
+              }
             }
           }
 

@@ -404,37 +404,39 @@ export async function renderCollabKbSection(hostEl, { tiers = [] } = {}) {
             </label>
           </div>
 
-          <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px;" data-testid="ops-index-status-badges">
-            <span class="q-tag">总文档：${esc(indexStatus?.total_docs ?? 0)}</span>
-            <span class="q-tag">L0 目录导览：${esc(indexStatus?.folder_summaries ?? 0)}</span>
-            <span class="q-tag" style="color:var(--q-brand);">语义就绪：${esc(counts.ready ?? 0)}</span>
-            <span class="q-tag">结构就绪：${esc(counts.structural_ready ?? 0)}</span>
-            <span class="q-tag">索引中：${esc(counts.indexing ?? 0)}</span>
-            ${(counts.skipped || 0) > 0 ? `<span class="q-tag">非文本免索引：${esc(counts.skipped)}</span>` : ''}
-            <span class="q-tag" style="${(counts.failed || 0) > 0 ? 'color:var(--q-danger);' : ''}">失败待重试：${esc(counts.failed ?? 0)}</span>
-          </div>
-
-          ${
-            Array.isArray(indexStatus?.recent_failures) && indexStatus.recent_failures.length
-              ? `
-            <div class="q-table-wrap">
-              <table class="q-table q-table--compact">
-                <thead>
-                  <tr><th>文档路径</th><th>空间</th><th>失败原因（Fail-Loud）</th><th>时间</th></tr>
-                </thead>
-                <tbody>
-                  ${indexStatus.recent_failures
-                    .map(
-                      (f) =>
-                        `<tr><td>${esc(f.rel_path)}</td><td><code>${esc(f.space_id)}</code></td><td style="color:var(--q-danger);">${esc(f.error)}</td><td>${esc(f.updated_at)}</td></tr>`,
-                    )
-                    .join('')}
-                </tbody>
-              </table>
+          <div id="ckb-index-status-panel">
+            <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px;" data-testid="ops-index-status-badges">
+              <span class="q-tag">总文档：${esc(indexStatus?.total_docs ?? 0)}</span>
+              <span class="q-tag">L0 目录导览：${esc(indexStatus?.folder_summaries ?? 0)}</span>
+              <span class="q-tag" style="color:var(--q-brand);">语义就绪：${esc(counts.ready ?? 0)}</span>
+              <span class="q-tag">结构就绪：${esc(counts.structural_ready ?? 0)}</span>
+              <span class="q-tag">索引中：${esc(counts.indexing ?? 0)}</span>
+              ${(counts.skipped || 0) > 0 ? `<span class="q-tag">非文本免索引：${esc(counts.skipped)}</span>` : ''}
+              <span class="q-tag" style="${(counts.failed || 0) > 0 ? 'color:var(--q-danger);' : ''}">失败待重试：${esc(counts.failed ?? 0)}</span>
             </div>
-          `
-              : ''
-          }
+
+            ${
+              Array.isArray(indexStatus?.recent_failures) && indexStatus.recent_failures.length
+                ? `
+              <div class="q-table-wrap">
+                <table class="q-table q-table--compact">
+                  <thead>
+                    <tr><th>文档路径</th><th>空间</th><th>失败原因（Fail-Loud）</th><th>时间</th></tr>
+                  </thead>
+                  <tbody>
+                    ${indexStatus.recent_failures
+                      .map(
+                        (f) =>
+                          `<tr><td>${esc(f.rel_path)}</td><td><code>${esc(f.space_id)}</code></td><td style="color:var(--q-danger);">${esc(f.error)}</td><td>${esc(f.updated_at)}</td></tr>`,
+                      )
+                      .join('')}
+                  </tbody>
+                </table>
+              </div>
+            `
+                : ''
+            }
+          </div>
         </section>
       </div>
     `;
@@ -453,8 +455,8 @@ export async function renderCollabKbSection(hostEl, { tiers = [] } = {}) {
           token: tk === '******' ? '' : tk,
           enabled: en,
           access_mode: mode === 'assigned' ? 'assigned' : 'all',
-          allowed_users: mode === 'assigned' ? Array.isArray(orig.allowed_users) ? orig.allowed_users : [] : [],
-          dept_labels: mode === 'assigned' ? Array.isArray(orig.dept_labels) ? orig.dept_labels : [] : [],
+          allowed_users: Array.isArray(orig.allowed_users) ? orig.allowed_users : [],
+          dept_labels: Array.isArray(orig.dept_labels) ? orig.dept_labels : [],
         };
       });
       settings = {
@@ -578,6 +580,8 @@ export async function renderCollabKbSection(hostEl, { tiers = [] } = {}) {
       const submitTokens = (settings.kb_public_tokens || []).map((t) => ({
         ...t,
         token: t.token || (t.has_token ? '******' : ''),
+        allowed_users: t.access_mode === 'assigned' ? (Array.isArray(t.allowed_users) ? t.allowed_users : []) : [],
+        dept_labels: t.access_mode === 'assigned' ? (Array.isArray(t.dept_labels) ? t.dept_labels : []) : [],
       }));
       const r = await api('/admin/collab-kb/settings', {
         method: 'PUT',
@@ -607,9 +611,52 @@ export async function renderCollabKbSection(hostEl, { tiers = [] } = {}) {
       paint();
     });
 
+    const refreshIndexStatusOnly = async () => {
+      const idxRes = await api('/admin/collab-kb/index-status', { noCache: true });
+      if (!idxRes.ok || !hostEl.isConnected) return false;
+      indexStatus = idxRes.data || {};
+      const nextCounts = indexStatus?.counts || {};
+      const panel = hostEl.querySelector('#ckb-index-status-panel');
+      if (!panel) return false;
+      panel.innerHTML = `
+        <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px;" data-testid="ops-index-status-badges">
+          <span class="q-tag">总文档：${esc(indexStatus?.total_docs ?? 0)}</span>
+          <span class="q-tag">L0 目录导览：${esc(indexStatus?.folder_summaries ?? 0)}</span>
+          <span class="q-tag" style="color:var(--q-brand);">语义就绪：${esc(nextCounts.ready ?? 0)}</span>
+          <span class="q-tag">结构就绪：${esc(nextCounts.structural_ready ?? 0)}</span>
+          <span class="q-tag">索引中：${esc(nextCounts.indexing ?? 0)}</span>
+          ${(nextCounts.skipped || 0) > 0 ? `<span class="q-tag">非文本免索引：${esc(nextCounts.skipped)}</span>` : ''}
+          <span class="q-tag" style="${(nextCounts.failed || 0) > 0 ? 'color:var(--q-danger);' : ''}">失败待重试：${esc(nextCounts.failed ?? 0)}</span>
+        </div>
+        ${
+          Array.isArray(indexStatus?.recent_failures) && indexStatus.recent_failures.length
+            ? `
+          <div class="q-table-wrap">
+            <table class="q-table q-table--compact">
+              <thead>
+                <tr><th>文档路径</th><th>空间</th><th>失败原因（Fail-Loud）</th><th>时间</th></tr>
+              </thead>
+              <tbody>
+                ${indexStatus.recent_failures
+                  .map(
+                    (f) =>
+                      `<tr><td>${esc(f.rel_path)}</td><td><code>${esc(f.space_id)}</code></td><td style="color:var(--q-danger);">${esc(f.error)}</td><td>${esc(f.updated_at)}</td></tr>`,
+                  )
+                  .join('')}
+              </tbody>
+            </table>
+          </div>
+        `
+            : ''
+        }
+      `;
+      return true;
+    };
+
     hostEl.querySelector('#ckb-refresh-idx-btn')?.addEventListener('click', async () => {
-      await loadData();
-      paint();
+      const ok = await refreshIndexStatusOnly();
+      if (ok) toast('本地资料库索引队列状态已刷新');
+      else toast('刷新本地资料库索引队列状态失败', 'danger');
     });
 
     hostEl.querySelector('#ckb-scan-btn')?.addEventListener('click', async () => {
@@ -621,8 +668,7 @@ export async function renderCollabKbSection(hostEl, { tiers = [] } = {}) {
       }
       const d = r.data || {};
       toast(`增量扫描完成：处理 ${d.processed || 0} 篇（成功 ${d.succeeded || 0}，失败 ${d.failed || 0}）`);
-      await loadData();
-      paint();
+      await refreshIndexStatusOnly();
     });
   };
 

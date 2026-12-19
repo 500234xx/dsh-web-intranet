@@ -299,27 +299,80 @@ export function installGlobalPickerModal() {
           ? treeData.folders.filter((f) => f && f.relPath)
           : [];
         if (!folders.length) return;
-        folderChips.replaceChildren();
-        for (const f of folders.slice(0, 16)) {
-          const chip = document.createElement('button');
-          chip.type = 'button';
-          chip.setAttribute('data-testid', `library-pick-folder-${f.relPath}`);
-          chip.style.cssText =
-            'display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:var(--q-r-pill);border:1px solid var(--q-line-strong);background:var(--q-surface-1);color:var(--q-text-1);font-family:var(--q-font-sans);font-size:12.5px;font-weight:500;cursor:pointer;';
-          chip.textContent = `${f.relPath} (${f.fileCount || 0})`;
-          chip.onclick = () => {
-            close();
-            if (onPicked) {
-              onPicked({
-                id: `__folder__:${f.relPath}`,
-                scope: 'folder',
-                relPath: f.relPath,
-                title: `文件夹：${f.relPath}`,
-              });
-            }
+        let showAllFolders = false;
+        let folderQuery = '';
+
+        const headerRow = document.createElement('div');
+        headerRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;';
+        headerRow.appendChild(folderLabel);
+
+        let folderFilterInput = null;
+        if (folders.length > 12) {
+          folderFilterInput = document.createElement('input');
+          folderFilterInput.type = 'search';
+          folderFilterInput.className = 'q-input';
+          folderFilterInput.placeholder = `筛选 ${folders.length} 个文件夹…`;
+          folderFilterInput.style.cssText = 'width:180px;height:28px;font-size:12px;padding:2px 8px;';
+          folderFilterInput.setAttribute('data-testid', 'library-picker-folder-filter');
+          folderFilterInput.oninput = () => {
+            folderQuery = String(folderFilterInput.value || '').trim().toLowerCase();
+            renderFolderChips();
           };
-          folderChips.appendChild(chip);
+          headerRow.appendChild(folderFilterInput);
         }
+
+        const renderFolderChips = () => {
+          folderChips.replaceChildren();
+          const matched = folderQuery
+            ? folders.filter((f) => String(f.relPath || '').toLowerCase().includes(folderQuery))
+            : folders;
+          const visible = showAllFolders || folderQuery ? matched : matched.slice(0, 16);
+          if (!visible.length) {
+            const emptyHint = document.createElement('span');
+            emptyHint.className = 'q-subtle';
+            emptyHint.style.fontSize = '12px';
+            emptyHint.textContent = '未找到匹配的文件夹';
+            folderChips.appendChild(emptyHint);
+            return;
+          }
+          for (const f of visible) {
+            const chip = document.createElement('button');
+            chip.type = 'button';
+            chip.setAttribute('data-testid', `library-pick-folder-${f.relPath}`);
+            chip.style.cssText =
+              'display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:var(--q-r-pill);border:1px solid var(--q-line-strong);background:var(--q-surface-1);color:var(--q-text-1);font-family:var(--q-font-sans);font-size:12.5px;font-weight:500;cursor:pointer;';
+            chip.textContent = `${f.relPath} (${f.fileCount || 0})`;
+            chip.onclick = () => {
+              close();
+              if (onPicked) {
+                onPicked({
+                  id: `__folder__:${f.relPath}`,
+                  scope: 'folder',
+                  relPath: f.relPath,
+                  title: `文件夹：${f.relPath}`,
+                });
+              }
+            };
+            folderChips.appendChild(chip);
+          }
+          if (!folderQuery && matched.length > 16) {
+            const moreBtn = document.createElement('button');
+            moreBtn.type = 'button';
+            moreBtn.setAttribute('data-testid', 'library-picker-folder-expand');
+            moreBtn.style.cssText =
+              'display:inline-flex;align-items:center;gap:4px;padding:5px 10px;border-radius:var(--q-r-pill);border:1px solid var(--q-brand);background:var(--q-brand-subtle);color:var(--q-brand-text,var(--q-brand));font-family:var(--q-font-sans);font-size:12px;font-weight:600;cursor:pointer;';
+            moreBtn.textContent = showAllFolders ? '收起文件夹' : `展开全部（共 ${matched.length} 个）`;
+            moreBtn.onclick = () => {
+              showAllFolders = !showAllFolders;
+              folderChips.style.maxHeight = showAllFolders ? '168px' : '92px';
+              renderFolderChips();
+            };
+            folderChips.appendChild(moreBtn);
+          }
+        };
+
+        folderWrap.replaceChildren(headerRow, folderChips);
+        renderFolderChips();
         folderWrap.style.display = 'flex';
       } catch {
         // ignore folder load failure

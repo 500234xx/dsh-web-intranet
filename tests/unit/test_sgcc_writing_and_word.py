@@ -32,6 +32,7 @@ def test_sgcc_writing_and_word_skills_offline_clean_and_bound_to_doc_publisher()
     assert word["default_enabled"] is True
     assert {f["path"] for f in word["files"]} == {
         "scripts/build_docx.py",
+        "scripts/audit_quotes.py",
         "references/format.md",
         "references/input.md",
         "references/runtime.md",
@@ -39,6 +40,7 @@ def test_sgcc_writing_and_word_skills_offline_clean_and_bound_to_doc_publisher()
         "references/writing-reports-plans.md",
         "references/writing-technical-presentation.md",
         "references/writing-editing-evidence.md",
+        "references/writing-audit-rubric.md",
         "references/writing-examples.md",
         "templates/layout.json",
         "templates/example.json",

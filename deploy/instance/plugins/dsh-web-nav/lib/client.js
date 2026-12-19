@@ -1636,16 +1636,49 @@ function AccountSection() {
     }
     return { loaded: false, notFoundFallback: false, plugins: [] };
   });
+  const inspectActive = Boolean(inspectCtx?.active);
   (0, import_react7.useEffect)(() => {
     if (typeof window === "undefined") return void 0;
+    if (inspectActive) return void 0;
     let alive = true;
-    const syncAuth = () => {
-      if (!alive) return;
-      const next = readSgccSsoStatus();
-      setMailAuth(
-        (prev) => prev.mounted === next.mounted && prev.loggedIn === next.loggedIn ? prev : next
-      );
+    const syncAuthFromApi = async () => {
+      if (!alive || inspectActive) return;
+      const domSnap = readSgccSsoStatus();
+      if (domSnap.mounted) {
+        setMailAuth(
+          (prev) => prev.mounted === domSnap.mounted && prev.loggedIn === domSnap.loggedIn ? prev : domSnap
+        );
+      }
+      try {
+        const r = await fetch(instanceApiUrl("api/dsh-sgcc-sso/status"), {
+          credentials: "same-origin",
+          cache: "no-store"
+        });
+        if (!alive) return;
+        if (r.status === 404) {
+          if (!domSnap.mounted) {
+            setMailAuth((prev) => prev.mounted ? { mounted: false, loggedIn: false, label: "" } : prev);
+          }
+          return;
+        }
+        if (!r.ok) return;
+        const data = await r.json().catch(() => null);
+        if (!alive || !data || data.inspect_mode) return;
+        const next = {
+          mounted: true,
+          loggedIn: Boolean(data.logged_in),
+          label: data.logged_in ? "已认证" : "未登录"
+        };
+        setMailAuth(
+          (prev) => prev.mounted === next.mounted && prev.loggedIn === next.loggedIn ? prev : next
+        );
+      } catch {
+      }
     };
+    const syncAuth = () => {
+      void syncAuthFromApi();
+    };
+    syncAuth();
     const onRoster = (ev) => {
       const detail = ev && ev.detail || window.__dshRuntimeRosterSnapshot;
       if (!alive || !detail || !detail.loaded) return;
@@ -1691,10 +1724,9 @@ function AccountSection() {
       window.removeEventListener("focus", syncAuth);
       if (btnObs) btnObs.disconnect();
     };
-  }, []);
+  }, [inspectActive]);
   const hasSsoPlugin = mailRoster.plugins.includes("dsh-sgcc-sso-auth");
   const showMailAuthRow = mailAuth.mounted && (mailRoster.notFoundFallback ? true : mailRoster.loaded && hasSsoPlugin);
-  const inspectActive = Boolean(inspectCtx?.active);
   const uname = me && me.username || expectedUrlUser() || "";
   const dname = me && me.display_name || uname || "—";
   const employNo = me && String(me.employ_no || "").trim() || "未配置";
@@ -1799,7 +1831,21 @@ function AccountSection() {
                 } catch {
                 }
                 setTimeout(() => {
-                  triggerSgccSsoAuthBtn();
+                  if (!triggerSgccSsoAuthBtn()) {
+                    const chatTrigger = document.querySelector(
+                      '[data-testid="nav-new-session"], button[aria-label="新会话"], button[aria-label="New session"]'
+                    );
+                    if (chatTrigger && typeof chatTrigger.click === "function") {
+                      chatTrigger.click();
+                      setTimeout(() => {
+                        if (!triggerSgccSsoAuthBtn() && toast) {
+                          toast("请返回对话首页点击底栏「内网邮箱」完成认证");
+                        }
+                      }, 240);
+                    } else if (toast) {
+                      toast("请返回对话首页点击底栏「内网邮箱」完成认证");
+                    }
+                  }
                 }, 60);
               },
               children: mailAuth.loggedIn ? "切换或退出" : "登录邮箱账号"
@@ -2159,6 +2205,7 @@ function CommandPalette({ slots, layout, shortcuts }) {
   (0, import_react9.useEffect)(() => {
     let disposeShortcut = () => {
     };
+    let shortcutRegistered = false;
     if (shortcuts && typeof shortcuts.register === "function") {
       try {
         disposeShortcut = shortcuts.register({
@@ -2180,12 +2227,13 @@ function CommandPalette({ slots, layout, shortcuts }) {
             }
           })
         });
+        shortcutRegistered = true;
       } catch {
       }
     }
     const onKeyDown = (e) => {
       if (e.isComposing || e.keyCode === 229) return;
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && String(e.key || "").toLowerCase() === "k") {
+      if (!shortcutRegistered && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && String(e.key || "").toLowerCase() === "k") {
         e.preventDefault();
         e.stopPropagation();
         setOpen((prev) => !prev);
@@ -2661,6 +2709,18 @@ function CommandPalette({ slots, layout, shortcuts }) {
 var import_react10 = __toESM(require("react"), 1);
 var import_jsx_runtime7 = require("react/jsx-runtime");
 var SWR_RUNTIME_KEY2 = "cmdk:runtime-state";
+var DEFAULT_FEEDBACK_CATEGORIES = [
+  { value: "quality", label: "回答质量" },
+  { value: "feature", label: "功能建议" },
+  { value: "bug", label: "异常报错" },
+  { value: "other", label: "其他问题" }
+];
+var DEFAULT_FEEDBACK_STATUSES = [
+  { value: "open", label: "待处理" },
+  { value: "in_progress", label: "处理中" },
+  { value: "resolved", label: "已解决" },
+  { value: "closed", label: "已关闭" }
+];
 function isRawSessionId(text) {
   return /^session-[a-z0-9_-]+$/i.test(String(text || "").trim());
 }
@@ -2746,18 +2806,27 @@ function FeedbackModalInner({ open, onClose, sessions }) {
   const [runtimeData, setRuntimeData] = (0, import_react10.useState)(() => peekSwrCache(SWR_RUNTIME_KEY2) || null);
   const [historyList, setHistoryList] = (0, import_react10.useState)([]);
   const [loadingHistory, setLoadingHistory] = (0, import_react10.useState)(false);
-  const [categories, setCategories] = (0, import_react10.useState)([]);
-  const [statuses, setStatuses] = (0, import_react10.useState)([]);
+  const [historyError, setHistoryError] = (0, import_react10.useState)("");
+  const [categories, setCategories] = (0, import_react10.useState)(DEFAULT_FEEDBACK_CATEGORIES);
+  const [statuses, setStatuses] = (0, import_react10.useState)(DEFAULT_FEEDBACK_STATUSES);
   const loadHistory = (0, import_react10.useCallback)(async () => {
     setLoadingHistory(true);
+    setHistoryError("");
     try {
       const res = await platformFetch(PBASE, "/api/feedback/mine");
       const items = Array.isArray(res?.tickets) ? res.tickets : Array.isArray(res) ? res : [];
       setHistoryList(items);
-      if (Array.isArray(res?.categories) && res.categories.length) setCategories(res.categories);
+      if (Array.isArray(res?.categories) && res.categories.length) {
+        setCategories(res.categories);
+        setCategory(
+          (prev) => res.categories.some((c) => c && c.value === prev) ? prev : String(res.categories[0].value || "quality")
+        );
+      }
       if (Array.isArray(res?.statuses) && res.statuses.length) setStatuses(res.statuses);
     } catch (err) {
-      if (toast) toast(err.message || "加载反馈记录失败", "danger");
+      const msg = err?.message || "加载反馈记录失败";
+      setHistoryError(msg);
+      if (toast) toast(msg, "danger");
     } finally {
       setLoadingHistory(false);
     }
@@ -2890,7 +2959,14 @@ function FeedbackModalInner({ open, onClose, sessions }) {
               placeholder: "选填：粘贴异常或报错提示信息"
             }
           ) })
-        ] }) : loadingHistory ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "q-subtle", style: { padding: "24px 0", textAlign: "center" }, children: "正在加载历史反馈记录…" }) : historyList.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+        ] }) : loadingHistory ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "q-subtle", style: { padding: "24px 0", textAlign: "center" }, children: "正在加载历史反馈记录…" }) : historyError ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+          EmptyState,
+          {
+            title: "加载历史反馈记录失败",
+            desc: historyError,
+            action: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Button, { size: "sm", variant: "secondary", onClick: () => void loadHistory(), children: "重新加载" })
+          }
+        ) : historyList.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
           EmptyState,
           {
             title: "暂无历史反馈记录",
@@ -3359,10 +3435,12 @@ function MemorySection() {
   const [projectFilter, setProjectFilter] = (0, import_react12.useState)("all");
   const [query, setQuery] = (0, import_react12.useState)("");
   const [timelineLoading, setTimelineLoading] = (0, import_react12.useState)(false);
+  const [timelineError, setTimelineError] = (0, import_react12.useState)("");
   const [timelineEvents, setTimelineEvents] = (0, import_react12.useState)([]);
   const [creating, setCreating] = (0, import_react12.useState)(false);
   const [editingKey, setEditingKey] = (0, import_react12.useState)("");
   const [saving, setSaving] = (0, import_react12.useState)(false);
+  const [deletingKey, setDeletingKey] = (0, import_react12.useState)("");
   const loadMemories = (0, import_react12.useCallback)(async () => {
     setError("");
     try {
@@ -3388,15 +3466,18 @@ function MemorySection() {
   }, []);
   const loadTimeline = (0, import_react12.useCallback)(async () => {
     setTimelineLoading(true);
+    setTimelineError("");
     try {
       const resp = await fetch(instanceApiUrl("api/dsh-web-nav/memory/timeline?limit=120"), {
         credentials: "same-origin"
       });
       const data = await resp.json().catch(() => null);
-      if (resp.ok && data && data.ok) {
-        setTimelineEvents(Array.isArray(data.events) ? data.events : []);
+      if (!resp.ok || !data || !data.ok) {
+        throw new Error(data && data.error || `加载记忆时间线失败 (${resp.status})`);
       }
-    } catch {
+      setTimelineEvents(Array.isArray(data.events) ? data.events : []);
+    } catch (err) {
+      setTimelineError(String(err?.message || "无法加载记忆时间线"));
     } finally {
       setTimelineLoading(false);
     }
@@ -3492,7 +3573,8 @@ function MemorySection() {
     }
   };
   const handleDelete = async (item) => {
-    if (inspectActive) return;
+    const key = `${item.category}:${item.id}`;
+    if (inspectActive || deletingKey) return;
     const ok = confirm ? await confirm({
       title: "删除这条长期记忆？",
       body: "删除后，后续对话将不再引用该记忆条目，此操作不可恢复。",
@@ -3501,6 +3583,7 @@ function MemorySection() {
       tone: "danger"
     }) : window.confirm("确认删除这条长期记忆？");
     if (!ok) return;
+    setDeletingKey(key);
     try {
       const qs = new URLSearchParams({ category: item.category, id: item.id }).toString();
       const resp = await fetch(instanceApiUrl(`api/dsh-web-nav/memory?${qs}`), {
@@ -3516,6 +3599,8 @@ function MemorySection() {
       if (toast) toast("已删除记忆", "success");
     } catch (err) {
       if (toast) toast(String(err?.message || "删除记忆失败"), "danger");
+    } finally {
+      setDeletingKey("");
     }
   };
   return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "q-mem-root", "data-testid": "settings-memory-section", children: [
@@ -3742,6 +3827,7 @@ function MemorySection() {
                         icon: "trash",
                         label: "删除记忆",
                         size: "sm",
+                        disabled: Boolean(deletingKey),
                         "data-testid": `memory-delete-${item.id}`,
                         onClick: () => handleDelete(item)
                       }
@@ -3769,7 +3855,14 @@ function MemorySection() {
     ] }) : /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "q-mem-timeline-panel", "data-testid": "memory-timeline-panel", children: timelineLoading ? /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "q-mem-skeletons", children: [
       /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Skeleton, { height: 68 }),
       /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Skeleton, { height: 68 })
-    ] }) : timelineEvents.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+    ] }) : timelineError ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+      InlineNotice,
+      {
+        tone: "danger",
+        action: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Button, { size: "sm", variant: "secondary", onClick: () => void loadTimeline(), children: "重试" }),
+        children: timelineError
+      }
+    ) : timelineEvents.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
       EmptyState,
       {
         icon: "history",
@@ -3803,7 +3896,7 @@ var TOUR_STEPS = [
     key: "employee-and-mode",
     stepLabel: "第 1 / 3 步",
     title: "全能「办公助手」、推理档位与底栏高频工具",
-    desc: "对话首页默认接入全能「办公助手」（一站承接公文排版、PPT、Excel 批处理与知识检索）及已授权业务专员；点击输入框左下角「+」即可上传文件、上传文件夹或从资料库引用，旁侧切换「极速 › / 思考 ›」并按需点亮「网页操作 / 内网邮箱」与「技能与连接器」，右下角支持原生语音转文字，长时会议与 PPT 可点击左侧「工具箱 ›」直达（支持星标钉选至左侧栏）。",
+    desc: "对话首页默认接入全能「办公助手」（一站承接公文写作、去 AI 味审校与排版、PPT、Excel 批处理与知识检索）及已授权业务专员；点击输入框左下角「+」即可上传文件、上传文件夹或从资料库引用，旁侧切换「极速 › / 思考 ›」，按需点亮会话级「网页操作」开关、查看「内网邮箱」认证状态及「技能与连接器」，右下角支持原生语音转文字，长时会议与 PPT 可点击左侧「工具箱 ›」直达（支持星标钉选至左侧栏）。",
     icon: "bolt",
     actionLabel: "回到对话首页",
     actionKind: "home"
@@ -4940,35 +5033,43 @@ async function openSessionAndActivateTrajectory(targetSid, { layout, uiWorkspace
     else if (layout?.selectPanel) layout.selectPanel(null);
   } catch {
   }
+  let sessionOpened = false;
   for (let attempt = 0; attempt < 45; attempt += 1) {
-    let opened = false;
-    try {
-      if (uiWorkspace && typeof uiWorkspace.openSession === "function") {
-        await uiWorkspace.openSession(sid);
-        opened = true;
-      } else if (uiWorkspace && typeof uiWorkspace.selectSession === "function") {
-        await uiWorkspace.selectSession(sid);
-        opened = true;
-      } else if (uiSession && typeof uiSession.open === "function") {
-        await uiSession.open(sid);
-        opened = true;
+    const byIdBefore = sessions?.list?.getSnapshot?.()?.byId || {};
+    const snapBefore = byIdBefore[sid];
+    const alreadyMounted = Boolean(snapBefore && (snapBefore.retainedBy && snapBefore.retainedBy.mainView || 0) > 0);
+    if (alreadyMounted) sessionOpened = true;
+    if (!sessionOpened) {
+      try {
+        if (uiWorkspace && typeof uiWorkspace.openSession === "function") {
+          await uiWorkspace.openSession(sid);
+          sessionOpened = true;
+        } else if (uiWorkspace && typeof uiWorkspace.selectSession === "function") {
+          await uiWorkspace.selectSession(sid);
+          sessionOpened = true;
+        } else if (uiSession && typeof uiSession.open === "function") {
+          await uiSession.open(sid);
+          sessionOpened = true;
+        }
+      } catch {
       }
-    } catch {
-    }
-    const rowEl = document.querySelector(`[data-row-key="session:${CSS.escape ? CSS.escape(sid) : sid}"]`);
-    if (rowEl && rowEl.getAttribute("aria-selected") !== "true") {
-      rowEl.click();
-      opened = true;
+      if (!sessionOpened) {
+        const rowEl = document.querySelector(`[data-row-key="session:${CSS.escape ? CSS.escape(sid) : sid}"]`);
+        if (rowEl && rowEl.getAttribute("aria-selected") !== "true") {
+          rowEl.click();
+          sessionOpened = true;
+        }
+      }
     }
     const byId = sessions?.list?.getSnapshot?.()?.byId || {};
     const targetSnap = byId[sid];
     const isMountedInMain = targetSnap && (targetSnap.retainedBy && targetSnap.retainedBy.mainView || 0) > 0;
-    if (opened || isMountedInMain || rowEl) {
+    if (sessionOpened || isMountedInMain) {
       for (let tabTry = 0; tabTry < 20; tabTry += 1) {
         if (tryClickTrajectoryTab()) return;
         await new Promise((r) => setTimeout(r, 120));
       }
-      if (isMountedInMain) return;
+      if (isMountedInMain || sessionOpened) return;
     }
     await new Promise((r) => setTimeout(r, 220));
   }
@@ -7994,10 +8095,14 @@ function apply(ctx) {
     };
     ctx.effect(() => {
       const unsub = ctx.workspaces.list.subscribe(tryBindDefaultWorkspace);
+      const unsubPanel = ctx.layout && ctx.layout.panelInfo && typeof ctx.layout.panelInfo.subscribe === "function" ? ctx.layout.panelInfo.subscribe(() => {
+        if (!autoBound) setTimeout(tryBindDefaultWorkspace, 120);
+      }) : null;
       timer = setInterval(tryBindDefaultWorkspace, 800);
       const stopTimeout = setTimeout(stopTimer, 12e3);
       return () => {
         if (typeof unsub === "function") unsub();
+        if (typeof unsubPanel === "function") unsubPanel();
         stopTimer();
         clearTimeout(stopTimeout);
       };

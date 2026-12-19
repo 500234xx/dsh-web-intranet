@@ -672,7 +672,7 @@ def authenticate_cas_direct(
                             login_ip=login_ip,
                             pending_state=pending,
                         )
-                    if pre_data.get("sendSms") or pre_msg:
+                    if pre_data.get("sendSms"):
                         raise CasDirectError(
                             f"{RISK_CODE_MESSAGES['L-100514']}（{pre_msg or '缺少 modifyTicket'}）",
                             code="L-100514",

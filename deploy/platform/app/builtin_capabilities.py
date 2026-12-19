@@ -374,13 +374,14 @@ BUILTIN_GENERAL_SKILLS = [
     },
     {
         "item": "skill-sgcc-word",
-        "title": "国网公文写作与排版合稿",
-        "description": "平台唯一国网材料写作、审读改稿与公文 Word 排版合稿全链路技能：内置 5 份分文种反套话写作参考，并用确定性脚本按单位公文模板一站完成新建（build）、已有稿件套模板清洗（clean）与多部门材料带目录合稿（merge）。",
-        "version": "3.0.0",
+        "title": "国网公文写作、去 AI 味审校与排版合稿",
+        "description": "平台唯一国网材料写作、成品去 AI 味质检（四层十二格体检 + 确定性原文引文核查）与公文 Word 排版合稿全链路技能：内置 6 份写作审校参考与引文核查脚本，并用确定性脚本按单位公文模板一站完成新建（build）、已有稿件套模板清洗（clean）与多部门材料带目录合稿（merge）。",
+        "version": "3.1.0",
         "default_enabled": True,
         "skill_md": _text_script_file("sgcc_word/SKILL.md"),
         "files": [
             {"path": "scripts/build_docx.py", "content_b64": _b64_script_file("sgcc_word/scripts/build_docx.py")},
+            {"path": "scripts/audit_quotes.py", "content_b64": _b64_script_file("sgcc_word/scripts/audit_quotes.py")},
             {"path": "references/format.md", "content_b64": _b64_script_file("sgcc_word/references/format.md")},
             {"path": "references/input.md", "content_b64": _b64_script_file("sgcc_word/references/input.md")},
             {"path": "references/runtime.md", "content_b64": _b64_script_file("sgcc_word/references/runtime.md")},
@@ -388,6 +389,7 @@ BUILTIN_GENERAL_SKILLS = [
             {"path": "references/writing-reports-plans.md", "content_b64": _b64_script_file("sgcc_word/references/writing-reports-plans.md")},
             {"path": "references/writing-technical-presentation.md", "content_b64": _b64_script_file("sgcc_word/references/writing-technical-presentation.md")},
             {"path": "references/writing-editing-evidence.md", "content_b64": _b64_script_file("sgcc_word/references/writing-editing-evidence.md")},
+            {"path": "references/writing-audit-rubric.md", "content_b64": _b64_script_file("sgcc_word/references/writing-audit-rubric.md")},
             {"path": "references/writing-examples.md", "content_b64": _b64_script_file("sgcc_word/references/writing-examples.md")},
             {"path": "templates/layout.json", "content_b64": _b64_script_file("sgcc_word/templates/layout.json")},
             {"path": "templates/example.json", "content_b64": _b64_script_file("sgcc_word/templates/example.json")},
@@ -478,7 +480,7 @@ BUILTIN_DIGITAL_EMPLOYEES = [
             "systemPrompt": (
                 "面向日常综合办公的全能主助手，按用户真实任务意图直接选用对应确定性工具链："
                 "查资料或制度优先走资料库与公司知识库检索；"
-                "起草通知、汇报与方案并执行公文排版、已有 Word 套模板清洗与多材料合稿成册统一使用 skill-sgcc-word（内置反套话写作参考与单位标准模板脚本；若用户已在工具箱开启去 AI 味质检插件，定稿可配合 slop_* 执行多格式质检）；"
+                "起草通知、汇报与方案、执行成品去 AI 味深度审校/引文核查、已有 Word 套模板清洗与多材料合稿成册统一使用 skill-sgcc-word（内置反套话写作与四层十二格体检参考、原文引文核查脚本与单位标准模板脚本）；"
                 "制作或改稿美化演示文稿优先使用 dsh-ppt（ppt_*）工具链并搭配 skill-chart-report 中文统计图；"
                 "日常单个表格读写编辑走内置 Univer（office-xlsx / univer-sheet），多表汇总合并、按列拆分、清洗统计与双表核对优先运行 skill-excel-processor，PDF 目录探查、分页精读原文、抽表与拆并统一使用 skill-pdf-toolkit（严禁口算估算）；"
                 "查询内网收件箱、下载邮件附件归档与起草发信调用随插件内置的 sgcc-intranet-mail 技能（首次未登录引导用户点击底栏「内网邮箱」弹窗安全认证，发信/删信须人工确认）；"

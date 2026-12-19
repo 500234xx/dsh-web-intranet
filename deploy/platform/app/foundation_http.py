@@ -1878,6 +1878,7 @@ def register_foundation(
                 pass
 
         all_names = sorted(set(users_by_name) | set(activity) | set(explicit_map) | set(grants_map))
+        disabled_set = UserStatusStore(engine).disabled_usernames()
         units_set: set[str] = set()
         depts_set: set[str] = set()
         rows_out: list[dict] = []
@@ -1916,7 +1917,7 @@ def register_foundation(
                     "user_status": u.get("user_status") or "1",
                     "source": u.get("source") or ("isc" if u.get("user_id") else "local"),
                     "manual_override": bool(u.get("manual_override", False)),
-                    "enabled": bool(u.get("enabled", not UserStatusStore(engine).is_disabled(uname))),
+                    "enabled": bool(u.get("enabled", uname not in disabled_set)),
                     "allowed": bool(pf_allowed),
                     "platform_allowed": bool(pf_allowed),
                     "explicit_allowed": explicit_map.get(uname),
@@ -2442,7 +2443,10 @@ def register_foundation(
 
     def _hard_delete_user_records(target_uname: str) -> None:
         """彻底清理指定非管理员成员在平台库及 Hub 中的全部台账（保留业务应用独立分库）。"""
+        from sqlalchemy import inspect as sa_inspect
+
         with engine.begin() as conn:
+            insp = sa_inspect(conn)
             uids = [
                 str(r.user_id)
                 for r in conn.execute(
@@ -2461,8 +2465,11 @@ def register_foundation(
                 "platform_disabled_users",
                 "platform_user_roles",
             ):
+                if not insp.has_table(tbl):
+                    continue
                 try:
-                    conn.execute(sqla_text(f"DELETE FROM {tbl} WHERE username = :u"), {"u": target_uname})
+                    with conn.begin_nested():
+                        conn.execute(sqla_text(f"DELETE FROM {tbl} WHERE username = :u"), {"u": target_uname})
                 except Exception:
                     pass
         try:

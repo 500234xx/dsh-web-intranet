@@ -113,8 +113,8 @@ def test_community_and_market_bundles_sanitization_and_closure(tmp_path):
         assert enriched["dsh"]["kind"] == "plugin"
         assert enriched["dsh"]["market"]["title"]
 
-    # 2. 社区/定制插件严格对齐 plugins-manifest.json 的 14 款纯离线版本（叠加 4 款官方扩展共 18 款）
-    expected_14_community = [
+    # 2. 社区/定制插件严格对齐 plugins-manifest.json 的 13 款纯离线版本（叠加 4 款官方扩展共 17 款）
+    expected_13_community = [
         ("dsh-compaction-weave", "0.8.24"),
         ("dsh-univer-office", "0.6.2"),
         ("dsh-md-plus", "0.6.2"),
@@ -127,10 +127,9 @@ def test_community_and_market_bundles_sanitization_and_closure(tmp_path):
         ("dsh-xmind-excel", "1.0.6"),
         ("dsh-ppt", "1.3.2"),
         ("@jeffreylong/dsh-mindmap", "0.2.1"),
-        ("dsh-kill-ai-slop", "0.8.2"),
         ("dsh-language-guard", "0.4.1"),
     ]
-    assert cb.COMMUNITY_PLUGINS == expected_14_community
+    assert cb.COMMUNITY_PLUGINS == expected_13_community
 
     # 2a. 验证 dsh-language-guard 内网净化：剥离客户端侧栏快切、写入 zh-CN / manual / C 档配置、清洗公网链接
     lg_dir = tmp_path / "sample-dsh-language-guard"
@@ -311,15 +310,15 @@ def test_community_and_market_bundles_sanitization_and_closure(tmp_path):
         encoding="utf-8",
     )
 
-    # dsh-kill-ai-slop：验证 drop_client（规则驱动）与清除 appKind / compatibility / engines / publishConfig
-    slop_dir = nm / "dsh-kill-ai-slop"
-    slop_dir.mkdir(parents=True)
-    (slop_dir / "cordis.patch.yml").write_text("- insert:\n  - id: slop\n    name: ./host.js\n", encoding="utf-8")
-    (slop_dir / "package.json").write_text(
+    # dsh-xmind-excel：验证 drop_client（规则驱动）与清除 appKind / compatibility / engines / publishConfig
+    xmind_dir = nm / "dsh-xmind-excel"
+    xmind_dir.mkdir(parents=True)
+    (xmind_dir / "cordis.patch.yml").write_text("- insert:\n  - id: xmind\n    name: ./host.js\n", encoding="utf-8")
+    (xmind_dir / "package.json").write_text(
         json.dumps(
             {
-                "name": "dsh-kill-ai-slop",
-                "version": "0.8.2",
+                "name": "dsh-xmind-excel",
+                "version": "1.0.6",
                 "publishConfig": {"provenance": True, "registry": "https://registry.npmjs.org/"},
                 "engines": {"dsh": "^0.1.5", "node": ">=18"},
                 "peerDependencies": {
@@ -339,8 +338,8 @@ def test_community_and_market_bundles_sanitization_and_closure(tmp_path):
         ),
         encoding="utf-8",
     )
-    orig_slop_san = dict((cb.COMMUNITY_PLUGIN_SPECS.get("dsh-kill-ai-slop") or {}).get("sanitize") or {})
-    cb.COMMUNITY_PLUGIN_SPECS["dsh-kill-ai-slop"]["sanitize"] = {**orig_slop_san, "drop_client": True}
+    orig_xmind_san = dict((cb.COMMUNITY_PLUGIN_SPECS.get("dsh-xmind-excel") or {}).get("sanitize") or {})
+    cb.COMMUNITY_PLUGIN_SPECS["dsh-xmind-excel"]["sanitize"] = {**orig_xmind_san, "drop_client": True}
 
     # 已存在于 manifest.json 的依赖（不应重复打包）
     dup_dir = nm / "already-in-market"
@@ -369,13 +368,13 @@ def test_community_and_market_bundles_sanitization_and_closure(tmp_path):
     try:
         summary = cb.pack_stage_directory(stage_dir, out_dir)
     finally:
-        cb.COMMUNITY_PLUGIN_SPECS["dsh-kill-ai-slop"]["sanitize"] = orig_slop_san
+        cb.COMMUNITY_PLUGIN_SPECS["dsh-xmind-excel"]["sanitize"] = orig_xmind_san
     pkgs = summary["manifest"]["packages"]
 
     assert pkgs["dsh-univer-office"] == "dsh-univer-office-0.6.2.tgz"
     assert pkgs["@univerjs-pro/engine-formula-rust-binding"] == "univerjs-pro__engine-formula-rust-binding-1.3.1.tgz"
     assert pkgs["@univerjs-pro/engine-formula-rust-binding-linux-x64-gnu"] == "univerjs-pro__engine-formula-rust-binding-linux-x64-gnu-1.3.1.tgz"
-    assert pkgs["dsh-kill-ai-slop"] == "dsh-kill-ai-slop-0.8.2.tgz"
+    assert pkgs["dsh-xmind-excel"] == "dsh-xmind-excel-1.0.6.tgz"
     assert pkgs["@showin2333/dsh-plugin-share-image"] == "showin2333__dsh-plugin-share-image-1.1.3.tgz"
     assert not (out_dir / "already-in-market-1.0.0.tgz").exists()
 
@@ -397,16 +396,16 @@ def test_community_and_market_bundles_sanitization_and_closure(tmp_path):
         ]
         assert "dsh" not in rb_pkg
 
-    # 解压核验 dsh-kill-ai-slop tgz 元数据清洗
-    with tarfile.open(out_dir / "dsh-kill-ai-slop-0.8.2.tgz", "r:gz") as tf:
-        slop_pkg = json.loads(tf.extractfile("package/package.json").read())
-        assert "client" not in slop_pkg["dsh"]
-        assert slop_pkg["dsh"]["kind"] == "plugin"
-        assert "appKind" not in slop_pkg["dsh"]
-        assert "compatibility" not in slop_pkg["dsh"]
-        assert "engines" not in slop_pkg
-        assert "publishConfig" not in slop_pkg
-        assert slop_pkg["dsh"]["bundle"]["patch"] == "./cordis.patch.yml"
+    # 解压核验 dsh-xmind-excel tgz 元数据清洗
+    with tarfile.open(out_dir / "dsh-xmind-excel-1.0.6.tgz", "r:gz") as tf:
+        xmind_pkg = json.loads(tf.extractfile("package/package.json").read())
+        assert "client" not in xmind_pkg["dsh"]
+        assert xmind_pkg["dsh"]["kind"] == "plugin"
+        assert "appKind" not in xmind_pkg["dsh"]
+        assert "compatibility" not in xmind_pkg["dsh"]
+        assert "engines" not in xmind_pkg
+        assert "publishConfig" not in xmind_pkg
+        assert xmind_pkg["dsh"]["bundle"]["patch"] == "./cordis.patch.yml"
 
     # 验证 market-publish.py 按 SHA-1 比对同版本号补丁包强制重发
     sample_tgz = out_dir / "dsh-univer-office-0.6.2.tgz"
@@ -1240,9 +1239,9 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
         "@deepwhale-cn/dsh-doc-merge",
     ):
         assert newly_retired in RETIRED_BUILTIN_IDS
-    assert len(BUILTIN_WORKBENCH_PLUGINS) == 18
+    assert len(BUILTIN_WORKBENCH_PLUGINS) == 17
     plugin_rows = catalog.list_all(category="plugin")
-    assert len(plugin_rows) == 18
+    assert len(plugin_rows) == 17
 
     default_on = {r["item"] for r in plugin_rows if r["default_enabled"]}
     optional_off = {r["item"] for r in plugin_rows if not r["default_enabled"]}
@@ -1264,7 +1263,6 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
     assert optional_off == {
         "@deepseek-ai/dsh-experimental-session-search",
         "@deepseek-ai/dsh-timeline",
-        "dsh-kill-ai-slop",
         "@jeffreylong/dsh-mindmap",
         "dsh-xmind-excel",
     }
@@ -1397,7 +1395,7 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
 
     # 管理员在 /ops 按类别查询并更新带 @scope 的工作台插件按用户可见范围
     adm_plugins = client.get("/api/admin/catalog?category=plugin", headers=adm_brw).json()["items"]
-    assert len(adm_plugins) == 18
+    assert len(adm_plugins) == 17
     r_patch = client.patch(
         "/api/admin/catalog/%40showin2333/dsh-plugin-share-image",
         headers=adm_brw,
@@ -3824,9 +3822,9 @@ def test_frontend_table_cell_alignment_and_zero_flex_on_table_cells():
 
     # 3. /ops 管理台缓存指纹、暗色粘性列背景同步、Excel 预检、Cherry/Dify 模型接入与关键列对齐门禁
     ops_html = (REPO_ROOT / "deploy/platform/app/ops_ui/index.html").read_text("utf-8")
-    assert re.search(r"ops-assets/qingheng\.css\?v=2026120(?:7[d-z]|8[a-z]|9[a-z])", ops_html)
-    assert re.search(r"ops-assets/ops\.css\?v=2026120(?:7[d-z]|8[a-z]|9[a-z])", ops_html)
-    assert re.search(r"ops-assets/core\.js\?v=2026120(?:7[d-z]|8[a-z]|9[a-z])", ops_html)
+    assert re.search(r"ops-assets/qingheng\.css\?v=202612(?:0[7-9]|[12][0-9])[a-z]", ops_html)
+    assert re.search(r"ops-assets/ops\.css\?v=202612(?:0[7-9]|[12][0-9])[a-z]", ops_html)
+    assert re.search(r"ops-assets/core\.js\?v=202612(?:0[7-9]|[12][0-9])[a-z]", ops_html)
 
     ops_css = (REPO_ROOT / "deploy/platform/app/ops_ui/ops.css").read_text("utf-8")
     assert (

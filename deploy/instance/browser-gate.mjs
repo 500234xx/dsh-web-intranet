@@ -1158,8 +1158,13 @@ async function sweepAllPageTargetsForForbiddenUrls(listInput = null) {
 }
 
 async function withCdpPage(fn) {
-  const list = await fetchCdpTargets(false);
-  const page = selectActivePageTarget(list);
+  let page = null;
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const list = await fetchCdpTargets(false);
+    page = selectActivePageTarget(list);
+    if (page) break;
+    await sleep(250);
+  }
   if (!page) return null;
   return withSingleCdpTarget(page, fn, 8000);
 }
@@ -1851,8 +1856,6 @@ async function handleLocalBrowserControlApi(req, res, parsedUrl, rawBody) {
     const chromiumRunning = await portOpen(CDP_UPSTREAM_PORT);
     if (loginPause.active && !chromiumRunning) {
       resetLoginPause();
-    } else if (loginPause.active) {
-      lastUse = Date.now();
     }
     const steps = loadStepsForSession(sid);
     sendJson(res, 200, {
@@ -1906,7 +1909,9 @@ async function handleLocalBrowserControlApi(req, res, parsedUrl, rawBody) {
         return { adminBlockedUrl: st.href };
       }
       const forceNav = Boolean(bodyObj.forceNavigate);
+      const skipFallbackNav = Boolean(bodyObj.skipFallbackNav);
       if (
+        !skipFallbackNav &&
         (forceNav || !st.href || st.href === "about:blank") &&
         fallbackUrl &&
         !isPlatformAdminUrl(fallbackUrl) &&
@@ -2185,7 +2190,10 @@ async function handleLocalBrowserControlApi(req, res, parsedUrl, rawBody) {
     const sid = readActiveSessionId();
     const navRes = await withCdpPage(async (call, pageMeta) => {
       await call("Page.enable").catch(() => {});
-      await call("Page.navigate", { url: navUrl });
+      const navCallRes = await call("Page.navigate", { url: navUrl });
+      if (navCallRes && typeof navCallRes.errorText === "string" && navCallRes.errorText.trim()) {
+        return { navError: navCallRes.errorText.trim() };
+      }
       await sleep(550);
       const st = await probePageStateViaCall(call, pageMeta);
       if (isPlatformAdminUrl(st.href)) {
@@ -2207,6 +2215,12 @@ async function handleLocalBrowserControlApi(req, res, parsedUrl, rawBody) {
     if (navRes?.adminBlocked) {
       resetLoginPause();
       sendJson(res, 403, { error: ADMIN_BLOCK_MESSAGE });
+      return;
+    }
+    if (navRes?.navError) {
+      sendJson(res, 502, {
+        error: `页面加载失败（${navRes.navError}），请检查目标网址、内网连通性或联网白名单设置`,
+      });
       return;
     }
     if (!navRes?.ok) {
@@ -3234,12 +3248,20 @@ if (!NO_LISTEN) {
   mcpServer.listen(MCP_LISTEN_PORT, "127.0.0.1");
 }
 
-// 3. 无任务闲置自动回收受控浏览器（登录人工接管期间严禁回收）
+// 3. 无任务闲置自动回收受控浏览器（手动接管超 IDLE_STOP_MS、登录接管超 max(IDLE_STOP_MS, 15m) 自动回收）
 if (IDLE_STOP_MS > 0 && !NO_LISTEN) {
   const pollMs = Math.max(2000, Math.min(Math.floor(IDLE_STOP_MS / 3), 15_000));
+  const loginPauseMaxIdleMs = Math.max(IDLE_STOP_MS, 15 * 60 * 1000);
   const idleTimer = setInterval(async () => {
-    if (activeCdp > 0 || activeMcpCalls > 0 || loginPause.active || booting) return;
-    if (Date.now() - lastUse < IDLE_STOP_MS) return;
+    if (activeCdp > 0 || activeMcpCalls > 0 || booting) return;
+    const idleMs = Date.now() - lastUse;
+    if (loginPause.active) {
+      const pauseIdleCap = loginPause.reason === "manual" ? IDLE_STOP_MS : loginPauseMaxIdleMs;
+      if (idleMs < pauseIdleCap) return;
+      resetLoginPause();
+    } else if (idleMs < IDLE_STOP_MS) {
+      return;
+    }
     if (!(await portOpen(CDP_UPSTREAM_PORT))) return;
     lastUse = Date.now();
     closeInteractiveCdp();
