@@ -163,11 +163,12 @@ def test_market_detail_metadata_rides_through():
 
 
 def test_retired_builtin_ids_filtered_and_manifest_10_plugins_loaded():
-    """已列入 plugins-manifest.json retired_builtin_ids 的清退插件与历史旧包一律剔除，17 款纯离线在役插件（13 通用默认开启 + 4 按需开启）保留。"""
+    """已列入 plugins-manifest.json retired_builtin_ids 的清退插件与历史旧包一律剔除，18 款纯离线在役插件（14 通用默认开启 + 4 按需开启）保留。"""
     manifest_plugins = load_workbench_plugins_from_manifest()
-    assert len(manifest_plugins) == 17
-    assert sum(1 for p in manifest_plugins if p["default_enabled"]) == 13
+    assert len(manifest_plugins) == 18
+    assert sum(1 for p in manifest_plugins if p["default_enabled"]) == 14
     assert sum(1 for p in manifest_plugins if not p["default_enabled"]) == 4
+    assert any(p["item"] == "dsh-tool-search" and p["version"] == "0.1.19" and p["default_enabled"] is True for p in manifest_plugins)
     assert any(p["item"] == "dsh-compaction-weave" and p["version"] == "0.8.24" and p["default_enabled"] is True for p in manifest_plugins)
     assert any(p["item"] == "@deepseek-ai/dsh-session-auto-resume" and p["version"] == "0.3.0-rc.4" and p["default_enabled"] is True for p in manifest_plugins)
     assert any(p["item"] == "@deepseek-ai/dsh-timeline" and p["version"] == "0.3.0-rc.4" and p["default_enabled"] is False for p in manifest_plugins)

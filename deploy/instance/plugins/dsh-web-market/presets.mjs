@@ -350,6 +350,12 @@ export function clonePluginsWithPersona(basePlugins, promptPrefix, { ptcEnabled 
         config: { ...DEFAULT_TOOL_RESULT_PRUNER_CONFIG },
       }
     }
+    if (row.id === 'tool-fs' || row.name === '@deepseek-ai/dsh-tool-fs') {
+      return {
+        ...row,
+        config: { ...(row.config || {}), applyPatch: false },
+      }
+    }
     if (row.id === 'tool-web' || row.name === '@deepseek-ai/dsh-tool-web') {
       return {
         ...row,

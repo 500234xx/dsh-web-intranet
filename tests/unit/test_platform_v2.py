@@ -952,7 +952,7 @@ def test_plugins_manifest_seed_purge_and_market_index_filtering(tmp_path, monkey
     assert "mcp-fetch" not in all_items and "mcp-fetch" in retired
     assert "dsh-kill-ai-slop" not in all_items and "dsh-kill-ai-slop" in retired
     assert all(m["default_enabled"] is True for m in mcps)
-    assert len(plugins) == len(manifest["plugins"]) == 17
+    assert len(plugins) == len(manifest["plugins"]) == 18
 
     # 3 条重庆内网核心出站白名单由 _seed_internal_roles() 幂等预设且支持管理员停用不被重启覆盖
     seeded_egress = {r["target"]: r for r in main_mod.egress_store.list_rules()}
@@ -970,6 +970,7 @@ def test_plugins_manifest_seed_purge_and_market_index_filtering(tmp_path, monkey
         ("@deepseek-ai/dsh-session-auto-resume", "0.3.0-rc.4"),
         ("dsh-compaction-weave", "0.8.24"),
         ("dsh-univer-office", "0.6.2"),
+        ("dsh-tool-search", "0.1.19"),
         ("dsh-md-plus", "0.6.2"),
         ("dsh-genui", "0.3.6"),
         ("@showin2333/dsh-plugin-share-image", "1.1.3"),

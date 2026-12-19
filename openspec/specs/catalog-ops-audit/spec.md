@@ -2,7 +2,7 @@
 
 ## Purpose
 
-定义工具箱单层五分类（用造合一、与 `/ops` 100% 同构、右上角收纳「开发者中心」及折叠平台默认基础组件）、17 款纯离线标准插件（13 默认开启 + 4 按需开启）与六维防撞车门禁、唯一国网公文写作/去 AI 味审校/排版合稿引擎、`user_enables` 个人偏好尊重与邮箱动态显隐、`/ops` 7 大扁平治理台与三 Sheet 成效报表、企业级后台表单交互红线，以及管理员跨实例原生轨迹只读巡检契约。
+定义工具箱单层五分类（用造合一、与 `/ops` 100% 同构、右上角收纳「开发者中心」及折叠平台默认基础组件）、18 款纯离线标准插件（14 默认开启 + 4 按需开启，含 `dsh-tool-search@0.1.19` 渐进式工具懒加载与 `dsh-univer-office` 技能触发按需挂工具）与六维防撞车门禁、唯一国网公文写作/去 AI 味审校/排版合稿引擎、`user_enables` 个人偏好尊重与邮箱动态显隐、`/ops` 7 大扁平治理台与三 Sheet 成效报表、企业级后台表单交互红线，以及管理员跨实例原生轨迹只读巡检契约。
 
 ## Requirements
 
@@ -44,8 +44,8 @@ The `工具箱` page SHALL fold platform-default foundation skills and workbench
 - **WHEN** an employee opens `工具箱 → 工作台插件` and searches for a platform-default foundation component such as `Univer` or `PPT`
 - **THEN** the bottom `平台默认基础组件` fold auto-expands to reveal the matching card while keeping core-protected switches locked ON
 
-### Requirement: Seventeen Orthogonal Offline Plugins, Unified Official-Doc Engine, and Six-Dimension Collision Gate
-The platform SHALL manage 17 pure-offline plugins on Node 24 + `@deepseek-ai/dsh@0.3.0-rc.4` (13 default-enabled + 4 on-demand) via `deploy/plugins-manifest.json`, fuse anti-AI-slop review and cross-format quote auditing into `skill-sgcc-word`, and block duplicate office engines.
+### Requirement: Eighteen Orthogonal Offline Plugins, Deferred Tool Search, Unified Official-Doc Engine, and Six-Dimension Collision Gate
+The platform SHALL manage 18 offline plugins (14 default + 4 on-demand) via `deploy/plugins-manifest.json`, SHALL gate `dsh-univer-office` tools via `AgentToolRegistry`, SHALL provide bilingual deferred tool loading across native and PTC presets via `dsh-tool-search@0.1.19`, SHALL fuse anti-AI-slop into `skill-sgcc-word`, and SHALL block duplicate office engines.
 
 #### Scenario: Extension bundle contains a conflicting spreadsheet engine or overlapping route
 - **WHEN** an administrator runs offline preflight on a `.tgz` package bundling `@fortune-sheet/*` or claiming an occupied plugin HTTP prefix
@@ -53,7 +53,11 @@ The platform SHALL manage 17 pure-offline plugins on Node 24 + `@deepseek-ai/dsh
 
 #### Scenario: New user launches a fresh workspace from Golden Profile
 - **WHEN** an authorized user boots their isolated instance for the first time
-- **THEN** all 13 default-enabled orthogonal general and workbench-foundation plugins (including `dsh-univer-office`, `dsh-compaction-weave`, `@deepseek-ai/dsh-session-auto-resume`, `dsh-ppt`, `dsh-sgcc-sso-auth`, `dsh-prime-memory`, `dsh-genui`, `dsh-message-rewind`, and `dsh-language-guard`) are active immediately offline while the 4 on-demand plugins (`@deepseek-ai/dsh-experimental-session-search`, `@deepseek-ai/dsh-timeline`, `@jeffreylong/dsh-mindmap`, `dsh-xmind-excel`) remain opt-in and retired items (`dsh-kill-ai-slop`, `dsh-web-microcompact`, `meow-memory`, `gongwen-skill`, `mcp-pdf`, `mcp-fetch`) are pruned automatically
+- **THEN** all 14 default-enabled orthogonal general and workbench-foundation plugins (including `dsh-univer-office`, `dsh-tool-search`, `dsh-compaction-weave`, `@deepseek-ai/dsh-session-auto-resume`, `dsh-ppt`, `dsh-sgcc-sso-auth`, `dsh-prime-memory`, `dsh-genui`, `dsh-message-rewind`, and `dsh-language-guard`) are active immediately offline while the 4 on-demand plugins (`@deepseek-ai/dsh-experimental-session-search`, `@deepseek-ai/dsh-timeline`, `@jeffreylong/dsh-mindmap`, `dsh-xmind-excel`) remain opt-in and retired items (`dsh-kill-ai-slop`, `dsh-web-microcompact`, `meow-memory`, `gongwen-skill`, `mcp-pdf`, `mcp-fetch`) are pruned automatically
+
+#### Scenario: First-turn tool surface slimming in native and PTC presets
+- **WHEN** an employee starts a new conversation in `standard` or `standard--ptc` without loading Office/PPT skills
+- **THEN** `univer_*` and `ppt_*` tool declarations remain absent on Turn 1, redundant `apply_patch` is disabled on `tool-fs`, long-tail tools and external MCP servers are collapsed behind `tool_search` / `tool_describe` / `tool_call` plus a compact grouped manifest (stripping both `ToolArgsMap` and `ToolOutputMap` entries in PTC mode), and invoking a matching skill or calling `tool_search` with Chinese or English queries dynamically exposes the needed tools for subsequent turns
 
 ### Requirement: Mode A Managed App Online Config and Hot Rebuild
 The platform SHALL allow administrators to edit default logical model tier, container resource quotas, and masked environment variables for Mode A managed `.tgz` apps (`dsh-app-*`) in `/ops → 能力目录`, applying changes via `guardian` `< 1s` hot container rebuild without repackaging or losing app databases and persistent volumes.

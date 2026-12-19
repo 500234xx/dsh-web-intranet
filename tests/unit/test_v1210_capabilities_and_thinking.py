@@ -1,6 +1,6 @@
 """v1.2.10 综合回归单测：
 1. 通用 Excel 批处理技能（excel_processor.py：merge / split / analyze / diff）；
-2. 国网内网邮箱单插件合一（dsh-sgcc-sso-auth-2.0.0.tgz 原生随包注册 sgcc-intranet-mail）与 27 项内置能力正交矩阵；
+2. 国网内网邮箱单插件合一（dsh-sgcc-sso-auth-2.0.0.tgz 原生随包注册 sgcc-intranet-mail）与 28 项内置能力正交矩阵；
 3. 纯协议级思考控制（6 种 thinking_protocol + thinking_budget + 逐字段有序降级 + 节点拒绝字段缓存 + 思考链探测，零 Prompt hack）；
 4. 工具箱详情抽屉全内页 <Modal size="xl"> 弹窗预览（零新标签页外跳）。
 """
@@ -166,7 +166,7 @@ def test_excel_processor_all_four_subcommands(tmp_path: Path):
 
 
 def test_v1210_unified_mail_plugin_and_27_builtin_catalog():
-    """验证 27 项内置能力矩阵、办公助手更名、网页操作纳管及国网内网邮箱单插件合一（v2.0.0）。"""
+    """验证 28 项内置能力矩阵、办公助手更名、网页操作纳管及国网内网邮箱单插件合一（v2.2.0）。"""
     from app.builtin_capabilities import (
         BUILTIN_DIGITAL_EMPLOYEES,
         BUILTIN_GENERAL_MCPS,
@@ -194,8 +194,8 @@ def test_v1210_unified_mail_plugin_and_27_builtin_catalog():
     assert "mcp-fetch" not in mcp_ids
 
     plugins = manifest.get("plugins") or []
-    assert len(plugins) == 17
-    assert len(BUILTIN_DIGITAL_EMPLOYEES) + len(skill_ids) + len(mcp_ids) + len(plugins) == 27
+    assert len(plugins) == 18
+    assert len(BUILTIN_DIGITAL_EMPLOYEES) + len(skill_ids) + len(mcp_ids) + len(plugins) == 28
 
     sso_entry = next(p for p in plugins if p["id"] == "dsh-sgcc-sso-auth")
     assert sso_entry["version"] == "2.2.0"

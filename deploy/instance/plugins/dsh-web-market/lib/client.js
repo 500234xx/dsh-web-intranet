@@ -4539,7 +4539,7 @@ var plugins_manifest_default = {
       capability_domain: "office-preview-edit-suite",
       local_tarball: "vendor-plugins/dsh-univer-office-0.6.2.tgz",
       title: "Office 文档在线直编与预览",
-      description: "内网去水印同源定制版，覆盖 Word/Excel 实时可视化预览即编辑与自动回存，以及 PPT、PDF、OFD 与旧版 .doc/.xls/.ppt 高保真逐页版式预览与一键转新版。",
+      description: "内网去水印同源定制版，覆盖 Word/Excel 实时可视化预览即编辑与自动回存，以及 PPT、PDF、OFD 与旧版 .doc/.xls/.ppt 高保真逐页版式预览与一键转新版；底层 14 个 univer_* 工具通过 DSH 0.3.0 原生 AgentToolRegistry 按技能按需懒激活，首轮对话零工具声明占用。",
       surfaces: {
         ui_slots: [
           "sidebar.right.pane.tab#univer-exts:univer,xlsx,csv,tsv,docx,pptx,doc,xls,ppt,ofd"
@@ -4560,9 +4560,11 @@ var plugins_manifest_default = {
           "univer_inspect",
           "univer_execute",
           "univer_lint",
+          "univer_compile_svg",
           "univer_api",
           "univer_print_pdf",
           "univer_screenshot",
+          "univer_resources",
           "skill:univer",
           "skill:univer-doc",
           "skill:univer-sheet",
@@ -4583,6 +4585,35 @@ var plugins_manifest_default = {
       sanitize: {
         strip_engines: true,
         univer_intranet_defaults: true
+      }
+    },
+    {
+      id: "dsh-tool-search",
+      npm_name: "dsh-tool-search",
+      version: "0.1.19",
+      source: "community",
+      license: "MIT",
+      default_enabled: true,
+      foundation: true,
+      capability_domain: "deferred-tool-search-slimming",
+      title: "渐进式工具懒加载与上下文瘦身",
+      description: "纯离线渐进式工具披露与首轮上下文瘦身引擎（原生兼容普通模式与极速 PTC 的 ToolArgsMap/ToolOutputMap 双接口裁剪）：日常首轮仅保核心高频办公与资料库检索工具，将长尾工具与多业务 MCP 连接器收纳为紧凑分组目录，支持中英文离线关键词按需发现、展开声明与热加载（并完整兼容按技能激活的 Univer 与 PPT 工具链）。",
+      surfaces: {
+        ui_slots: [],
+        http_routes: [],
+        subpath_mode: "none",
+        agent_tools: [
+          "tool_search",
+          "tool_describe",
+          "tool_call"
+        ],
+        commands: []
+      },
+      conflicts_resolved: [],
+      sanitize: {
+        strip_engines: true,
+        neutralize_public_net: true,
+        tool_search_intranet_defaults: true
       }
     },
     {

@@ -275,7 +275,7 @@ console.log('QUIET_CHROME_OK');
     assert "QUIET_CHROME_OK" in proc.stdout
 
     cb_py = (REPO_ROOT / "deploy/instance/community-bundles.py").read_text("utf-8")
-    assert "_INTRANET_SANITIZE_REV = 28" in cb_py
+    assert "_INTRANET_SANITIZE_REV = 29" in cb_py
     assert "_DSH_LANGUAGE_GUARD_EXTRA_RULES" in cb_py
     assert "extraRules:" in cb_py
 
@@ -320,7 +320,7 @@ def test_cross_node_attachments_symlink_and_four_role_manuals():
 
 
 def test_builtin_showcase_triads_and_generic_preload_engine(monkeypatch, tmp_path: Path):
-    """验证 27 项内置能力全部自带预置展陈三件套（绝不覆盖管理员自传素材）以及通用 preload 装载引擎幂等运行。"""
+    """验证 28 项内置能力全部自带预置展陈三件套（绝不覆盖管理员自传素材）以及通用 preload 装载引擎幂等运行。"""
     import importlib
     import importlib.util
     import sys
@@ -361,14 +361,14 @@ def test_builtin_showcase_triads_and_generic_preload_engine(monkeypatch, tmp_pat
     tc.__enter__()
     adm_h = {"Cookie": f"dsh-platform-session={main_mod.signer.dumps({'u': 'admin'})}"}
 
-    # 1. 未预置内建展陈素材时，全部 27 项内置能力无 404 死链；
+    # 1. 未预置内建展陈素材时，全部 28 项内置能力无 404 死链；
     #    且 seed_builtins() 具备幂等自愈能力：自动清理已移除的 /builtin/ 死链，100% 保留管理员自定义上传媒体；
     #    当本地/测试存在 catalog-showcase 文件时，_builtin_showcase_media() 与 /api/catalog-media/builtin/* 正常工作（含 HTTP 206）。
     import app.catalog as catalog_mod
 
     all_items = main_mod.catalog_store.list_all()
     builtins = [r for r in all_items if r.get("source") == "builtin"]
-    assert len(builtins) == 27
+    assert len(builtins) == 28
     for row in builtins:
         assert not row["demo_video_url"].startswith("/services/platform/api/catalog-media/builtin/"), row["item"]
         assert not row["manual_url"].startswith("/services/platform/api/catalog-media/builtin/"), row["item"]

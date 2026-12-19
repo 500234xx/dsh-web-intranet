@@ -20,7 +20,7 @@ export const inject = {
 }
 
 export const PTC_PROMPT_SYNTAX_DISCIPLINE =
-  '【代码编排（run_code）语法纪律】：1）启用代码编排时，优先使用 run_code 在一次调用中并行编排多个工具（await Promise.all(...)），在 run_code 代码块内统一通过 await tools.<工具名>({ ... }) 调度；2）run_code 运行在标准 TypeScript/JavaScript 异步函数环境中（非 Python），调用任何工具必须传入单个对象花括号（如 await tools.read({ file_path: "..." })，严禁漏掉花括号写成 tools.read(file_path: "...")），数组与字符串截取统一使用 .slice(a, b)（严禁 Python 切片 arr[a:b]、推导式或 True/False/None）；3）tools.bash/tools.read 等工具返回结果可能为字符串或含 text/output 字段的对象（切勿盲目假定 r.stdout 为字符串，应先用 const txt = typeof r === "string" ? r : (r?.text ?? r?.stdout ?? JSON.stringify(r))）；4）严禁在单次 run_code 参数中硬塞超过 6KB 的大段 HTML、长文本或完整报告源码（易触发 JSON 字符串截断导致 MALFORMED_RESPONSE），生成长文档或 HTML 可视化报告时应先落盘紧凑 JSON 数据再调用脚本渲染，或分片追加写入；5）run_code 的最终返回值（return）必须为严格无损 JSON 可序列化数据（严禁含 undefined、NaN、Infinity、函数、Map/Set 或循环引用，缺省字段统一用 null 或省略）。'
+  '【代码编排（run_code）语法纪律】：1）优先用单次 run_code 并发编排多工具（await Promise.all），调用统一写 await tools.<工具名>({ ... })（TS/JS 环境须传单个对象花括号如 await tools.read({ file_path: "..." })，用 .slice() 与 true/false/null，禁 Python 切片或推导式）；2）bash/read 返回值统一用 typeof r === "string" ? r : (r?.text ?? r?.stdout ?? JSON.stringify(r)) 提取文本；3）禁在单次参数硬塞 >6KB HTML/长源码（先写紧凑 JSON 再跑脚本渲染）；4）return 须为严格无损 JSON（禁 undefined/NaN/Infinity/函数/Map/Set）。'
 
 export function appendPtcPromptGuardrail(promptPrefix) {
   const base = String(promptPrefix || '').trim()

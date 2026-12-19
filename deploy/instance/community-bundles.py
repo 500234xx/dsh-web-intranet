@@ -74,8 +74,9 @@ _SANITIZE_REV_RULE_KEYS = (
     "ppt_intranet_defaults",
     "language_guard_intranet_defaults",
     "compaction_weave_intranet_defaults",
+    "tool_search_intranet_defaults",
 )
-_INTRANET_SANITIZE_REV = 28
+_INTRANET_SANITIZE_REV = 29
 
 # Univer Viewer（同源 iframe）按需复用实例宿主 /dsh-compat/polyfill.js 离线兼容包（纯 ES5，现代浏览器零开销直通）
 _UNIVER_VIEWER_COMPAT_TAG = (
@@ -1441,6 +1442,181 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
             out = out.replace(orig_defs, pruned_defs, 1)
         elif "var DEFINITIONS =" in out and pruned_defs not in out:
             raise RuntimeError("dsh-univer-office lib/index.js: DEFINITIONS/OFFICE_ROUTES anchor not found")
+
+        # 移植上游 dsh-univer-office@0.8.1 的 DSH 0.3.0 原生 AgentToolRegistry 按技能懒激活门禁：
+        # DSH 0.3.0-rc.4 已移除旧版 ctx.tools.register(def, { when }) 第二参数，若不升级为
+        # AgentToolRegistry + ctx.tools.include(registry)，14 个 univer_* 工具会在首轮全量泄漏
+        # （在 PTC 模式下额外吞噬 ~8K+ ToolArgsMap/ToolOutputMap Token）。
+        if "__DshAgentToolRegistry" not in out:
+            old_univer_gate = (
+                "function activationGate(ctx, config) {\n"
+                "  const skills = new Set(config.activationSkills);\n"
+                "  if (!config.skills || skills.size === 0) return void 0;\n"
+                "  const marked = /* @__PURE__ */ new WeakSet();\n"
+                '  ctx.on("tools/result", (exec, result2) => {\n'
+                '    if (exec.agent === void 0 || exec.name !== "skill" || result2.isError) return;\n'
+                "    const args = exec.arguments;\n"
+                '    if (typeof args !== "object" || args === null || !("name" in args)) return;\n'
+                "    const skill = args.name;\n"
+                '    if (typeof skill === "string" && skills.has(skill)) marked.add(exec.agent);\n'
+                "  });\n"
+                '  ctx.inject(["agents"], (agentCtx) => {\n'
+                '    agentCtx.on("session/event", (session, event) => {\n'
+                '      if (event.type !== "user/message" || event.data.source.kind !== "skill-invocation" || !skills.has(event.data.source.name))\n'
+                "        return;\n"
+                "      const agent = agentCtx.agents.get(session.id);\n"
+                "      if (agent?.session === session) marked.add(agent);\n"
+                "    });\n"
+                '    agentCtx.on("agent/disposed", ({ agent }) => {\n'
+                "      marked.delete(agent);\n"
+                "    });\n"
+                "  });\n"
+                "  return ({ agent }) => marked.has(agent) || agent.session.requestHeader?.()?.tools?.some((tool) => UNIVER_TOOL_NAMES.includes(tool.name)) === true;\n"
+                "}\n"
+                "function apply3(ctx, config) {\n"
+                "  const when = activationGate(ctx, config);\n"
+                "  const registration = when === void 0 ? {} : { when };\n"
+                "  const gatewayReadTimeoutMs = config.gatewayStartupTimeoutMs + config.gatewayRequestTimeoutMs;\n"
+                "  const gatewayWriteTimeoutMs = config.gatewayStartupTimeoutMs + config.gatewayMutationTimeoutMs;\n"
+                "  const unitContentTimeoutMs = config.gatewayStartupTimeoutMs + config.unitContentOperationTimeoutMs;\n"
+                "  const screenshotTimeoutMs = config.gatewayStartupTimeoutMs + config.screenshotOperationTimeoutMs;\n"
+                "  const printPdfTimeoutMs = config.gatewayStartupTimeoutMs + config.printPdfOperationTimeoutMs;\n"
+                "  ctx.tools.register(withUniverErrorContent(newTool(ctx, gatewayWriteTimeoutMs)), registration);\n"
+                "  ctx.tools.register(withUniverErrorContent(statusTool(ctx, gatewayReadTimeoutMs)), registration);\n"
+                "  ctx.tools.register(withUniverErrorContent(worktreeTool(ctx, gatewayWriteTimeoutMs)), registration);\n"
+                "  ctx.tools.register(withUniverErrorContent(unitTool(ctx, gatewayWriteTimeoutMs)), registration);\n"
+                "  ctx.tools.register(withUniverErrorContent(importTool(ctx, unitContentTimeoutMs)), registration);\n"
+                "  ctx.tools.register(withUniverErrorContent(inspectTool(ctx, unitContentTimeoutMs)), registration);\n"
+                "  ctx.tools.register(withUniverErrorContent(executeTool(ctx, unitContentTimeoutMs)), registration);\n"
+                "  ctx.tools.register(withUniverErrorContent(exportTool(ctx, unitContentTimeoutMs)), registration);\n"
+                "  ctx.tools.register(withUniverErrorContent(lintTool(ctx, unitContentTimeoutMs)), registration);\n"
+                "  ctx.tools.register(withUniverErrorContent(printPdfTool(ctx, printPdfTimeoutMs)), registration);\n"
+                "  ctx.tools.register(\n"
+                "    withUniverErrorContent(compileSvgTool(ctx, unitContentTimeoutMs)),\n"
+                "    registration\n"
+                "  );\n"
+                '  ctx.inject(["attachments"], (imageCtx) => {\n'
+                "    imageCtx.tools.register(\n"
+                "      withUniverErrorContent(screenshotTool(imageCtx, screenshotTimeoutMs)),\n"
+                "      registration\n"
+                "    );\n"
+                "  });\n"
+                "  ctx.tools.register(withUniverErrorContent(apiTool(ctx)), registration);\n"
+                "  ctx.tools.register(\n"
+                "    withUniverErrorContent(resourcesTool(ctx, config.resourceOperationTimeoutMs)),\n"
+                "    registration\n"
+                "  );"
+            )
+            new_univer_gate = (
+                "function activationGate(ctx, activationSkills, registry, registeredToolNames = UNIVER_TOOL_NAMES) {\n"
+                "  const skills = new Set(activationSkills);\n"
+                "  const toolNameSet = new Set(registeredToolNames);\n"
+                "  const parseArgs = (raw) => {\n"
+                '    if (raw && typeof raw === "object") return raw;\n'
+                '    if (typeof raw !== "string") return null;\n'
+                "    try { const parsed = JSON.parse(raw); return parsed && typeof parsed === \"object\" ? parsed : null; } catch { return null; }\n"
+                "  };\n"
+                "  const admit = (agent) => {\n"
+                "    if (registeredToolNames.length > 0) registry.set(agent, registeredToolNames);\n"
+                "  };\n"
+                "  const hasPriorActivation = (agent) => {\n"
+                "    if (agent.session.requestHeader?.()?.tools?.some((tool) => toolNameSet.has(tool.name)) === true) {\n"
+                "      return true;\n"
+                "    }\n"
+                '    const events = typeof agent.session.snapshotEvents === "function" ? agent.session.snapshotEvents() : [];\n'
+                "    const pendingSkillCallIds = new Set();\n"
+                "    for (const ev of events) {\n"
+                '      if (!ev || typeof ev !== "object") continue;\n'
+                '      if (ev.type === "user/message" && ev.data?.source?.kind === "skill-invocation" && skills.has(ev.data.source.name)) return true;\n'
+                '      if (ev.type === "tool/ptc-dispatch" && ev.data?.isError === false) {\n'
+                "        if (toolNameSet.has(ev.data.name)) return true;\n"
+                '        if (ev.data.name === "skill" && typeof ev.data.arguments?.name === "string" && skills.has(ev.data.arguments.name)) return true;\n'
+                "      }\n"
+                '      if (ev.type === "tool/call") {\n'
+                '        const callName = ev.data?.name;\n'
+                "        if (toolNameSet.has(callName)) return true;\n"
+                '        if (callName === "skill") {\n'
+                "          const parsed = parseArgs(ev.data?.arguments);\n"
+                "          const callId = ev.data?.callId ?? ev.data?.toolCallId;\n"
+                '          if (typeof parsed?.name === "string" && skills.has(parsed.name) && typeof callId === "string") {\n'
+                "            pendingSkillCallIds.add(callId);\n"
+                "          }\n"
+                "        }\n"
+                "      }\n"
+                '      if (ev.type === "tool/result" && ev.data?.message?.isError !== true && typeof ev.data?.message?.toolCallId === "string") {\n'
+                "        if (pendingSkillCallIds.has(ev.data.message.toolCallId)) return true;\n"
+                "      }\n"
+                "    }\n"
+                "    return false;\n"
+                "  };\n"
+                "  const restore = (agent) => {\n"
+                "    if (hasPriorActivation(agent)) admit(agent);\n"
+                "  };\n"
+                '  ctx.on("agent/created", ({ agent }) => {\n'
+                "    restore(agent);\n"
+                "  });\n"
+                '  ctx.on("tools/result", (exec, result2) => {\n'
+                '    if (exec.agent === void 0 || exec.name !== "skill" || result2.isError) return;\n'
+                "    const args = exec.arguments;\n"
+                '    if (typeof args !== "object" || args === null || !("name" in args)) return;\n'
+                "    const skill = args.name;\n"
+                '    if (typeof skill === "string" && skills.has(skill)) admit(exec.agent);\n'
+                "  });\n"
+                '  ctx.inject(["agents"], (agentCtx) => {\n'
+                '    agentCtx.on("session/event", (session, event) => {\n'
+                '      if (event.type === "user/message" && event.data?.source?.kind === "skill-invocation" && skills.has(event.data.source.name)) {\n'
+                "        const agent = agentCtx.agents.get(session.id);\n"
+                "        if (agent?.session === session) admit(agent);\n"
+                "        return;\n"
+                "      }\n"
+                '      if (event.type === "tool/ptc-dispatch" && event.data?.isError === false && event.data?.name === "skill" && typeof event.data?.arguments?.name === "string" && skills.has(event.data.arguments.name)) {\n'
+                "        const agent = agentCtx.agents.get(session.id);\n"
+                "        if (agent?.session === session) admit(agent);\n"
+                "      }\n"
+                "    });\n"
+                "    for (const agent of agentCtx.agents.list()) restore(agent);\n"
+                "  });\n"
+                "}\n"
+                "function apply3(ctx, config) {\n"
+                "  const gatewayReadTimeoutMs = config.gatewayStartupTimeoutMs + config.gatewayRequestTimeoutMs;\n"
+                "  const gatewayWriteTimeoutMs = config.gatewayStartupTimeoutMs + config.gatewayMutationTimeoutMs;\n"
+                "  const unitContentTimeoutMs = config.gatewayStartupTimeoutMs + config.unitContentOperationTimeoutMs;\n"
+                "  const screenshotTimeoutMs = config.gatewayStartupTimeoutMs + config.screenshotOperationTimeoutMs;\n"
+                "  const printPdfTimeoutMs = config.gatewayStartupTimeoutMs + config.printPdfOperationTimeoutMs;\n"
+                "  const definitions = [\n"
+                "    newTool(ctx, gatewayWriteTimeoutMs),\n"
+                "    statusTool(ctx, gatewayReadTimeoutMs),\n"
+                "    worktreeTool(ctx, gatewayWriteTimeoutMs),\n"
+                "    unitTool(ctx, gatewayWriteTimeoutMs),\n"
+                "    importTool(ctx, unitContentTimeoutMs),\n"
+                "    inspectTool(ctx, unitContentTimeoutMs),\n"
+                "    executeTool(ctx, unitContentTimeoutMs),\n"
+                "    exportTool(ctx, unitContentTimeoutMs),\n"
+                "    lintTool(ctx, unitContentTimeoutMs),\n"
+                "    printPdfTool(ctx, printPdfTimeoutMs),\n"
+                "    compileSvgTool(ctx, unitContentTimeoutMs),\n"
+                "    screenshotTool(ctx, screenshotTimeoutMs),\n"
+                "    apiTool(ctx),\n"
+                "    resourcesTool(ctx, config.resourceOperationTimeoutMs)\n"
+                "  ].map(withUniverErrorContent);\n"
+                "  if (!config.skills || config.activationSkills.length === 0) {\n"
+                "    for (const definition of definitions) ctx.tools.register(definition);\n"
+                "  } else {\n"
+                "    const registry = new __DshAgentToolRegistry();\n"
+                "    for (const definition of definitions) {\n"
+                "      ctx.effect(() => registry.register(definition), `univer-tools.${definition.name}`);\n"
+                "    }\n"
+                "    ctx.tools.include(registry);\n"
+                "    activationGate(ctx, config.activationSkills, registry, definitions.map((d) => d.name));\n"
+                "  }"
+            )
+            if old_univer_gate in out:
+                out = (
+                    'import { AgentToolRegistry as __DshAgentToolRegistry } from "@deepseek-ai/dsh-tools/pipeline";\n'
+                    + out.replace(old_univer_gate, new_univer_gate, 1)
+                )
+            elif "function activationGate(ctx, config)" in out:
+                raise RuntimeError("dsh-univer-office lib/index.js: activationGate/apply3 anchor not found")
         if "__obEnsureShadow" not in out:
             out = out.replace(
                 "async function resolveAuthorizedFile(value, sessionId, sessions, resolvePath, sandbox) {\n"
@@ -4623,6 +4799,250 @@ def _patch_dsh_compaction_weave(pkg_dir: Path) -> None:
     _patch_text_file(pkg_dir / "lib" / "client.js", _patch_weave_client)
 
 
+def _patch_dsh_tool_search(pkg_dir: Path) -> None:
+    """内网纯离线净化 dsh-tool-search@0.1.19：
+    1. 在 cordis.patch.yml 预置默认核心常驻工具（高频日常工具 + 个人/公司资料库三步检索 + 按技能懒激活的
+       univer_* 与 ppt_* 透传白名单，避免技能激活后在 PTC 模式被二次隐藏），并调优 maxWarmTools=24 /
+       searchDefaultLimit=8 / listingMaxTokens=2000；
+    2. 升级 lib/matcher.js keywordSearch 支持中英文双语、下划线/MCP 前缀拆词与分组名匹配，纯离线无需外部 Rerank；
+    3. 隐藏终端用户无需触碰的 tool_slimmer_catalog / tool_slimmer_update_config 改配工具与英文 tool-slimmer-setup
+       引导技能，清除缺 Rerank 报错催配提示，并预置中英双语默认分组（仍支持 ~/.dsh/dsh-tool-search.json 动态覆盖）。
+    """
+    cordis_path = pkg_dir / "cordis.patch.yml"
+    cordis_path.write_text(
+        "# dsh-tool-search: intranet offline progressive tool disclosure (native + PTC).\n"
+        "- insert:\n"
+        "    - id: tool-search\n"
+        "      name: 'dsh-tool-search'\n"
+        "      config:\n"
+        "        enabled: auto\n"
+        "        minCatalogSize: 12\n"
+        "        maxWarmTools: 24\n"
+        "        searchDefaultLimit: 8\n"
+        "        listingMaxTokens: 2000\n"
+        "        core:\n"
+        "          - bash\n"
+        "          - read\n"
+        "          - write\n"
+        "          - edit\n"
+        "          - glob\n"
+        "          - grep\n"
+        "          - working_directory\n"
+        "          - read_image\n"
+        "          - skill\n"
+        "          - ask_user_question\n"
+        "          - todo_write\n"
+        "          - present\n"
+        "          - mcp__platform__library_browse_index\n"
+        "          - mcp__platform__library_hybrid_search\n"
+        "          - mcp__platform__library_read_section\n"
+        "          - univer_new\n"
+        "          - univer_status\n"
+        "          - univer_worktree\n"
+        "          - univer_unit\n"
+        "          - univer_import\n"
+        "          - univer_inspect\n"
+        "          - univer_execute\n"
+        "          - univer_export\n"
+        "          - univer_lint\n"
+        "          - univer_compile_svg\n"
+        "          - univer_screenshot\n"
+        "          - univer_print_pdf\n"
+        "          - univer_api\n"
+        "          - univer_resources\n"
+        "          - ppt_create\n"
+        "          - ppt_edit\n"
+        "          - ppt_undo\n"
+        "          - ppt_check\n"
+        "          - ppt_render\n"
+        "          - ppt_data\n"
+        "          - ppt_themes\n"
+        "          - ppt_templates\n"
+        "          - ppt_absorb\n"
+        "          - ppt_import\n"
+        "          - ppt_from_office\n"
+        "          - ppt_cite\n"
+        "          - ppt_remotion\n"
+        "          - mcp__browser__browser_navigate\n"
+        "          - mcp__browser__browser_snapshot\n"
+        "          - mcp__browser__browser_click\n"
+        "          - mcp__browser__browser_type\n"
+        "          - mcp__browser__browser_fill_form\n"
+        "          - mcp__browser__browser_wait_for\n"
+        "          - mcp__browser__browser_tabs\n"
+        "          - mcp__browser__browser_take_screenshot\n"
+        "          - mcp__browser__browser_evaluate\n",
+        encoding="utf-8",
+    )
+
+    def _patch_ts_groups(src: str) -> str:
+        old_forced = "export const FORCED_EAGER = ['tool_search', 'tool_describe', 'tool_call', 'tool_slimmer_catalog', 'tool_slimmer_update_config', 'skill'];"
+        new_forced = "export const FORCED_EAGER = ['tool_search', 'tool_describe', 'tool_call', 'skill'];"
+        out = src
+        if new_forced not in out:
+            if old_forced not in out:
+                raise RuntimeError("dsh-tool-search lib/groups.js: FORCED_EAGER anchor not found")
+            out = out.replace(old_forced, new_forced, 1)
+        if "DEFAULT_INTRANET_GROUPS" not in out:
+            default_groups_js = (
+                "export const DEFAULT_INTRANET_GROUPS = [\n"
+                "    { name: 'memory (个人长期记忆)', tools: ['memory_search', 'memory_read_scene', 'memory_write'] },\n"
+                "    { name: 'history (历史会话/归档回查/压缩原文)', tools: ['history_list', 'history_search', 'history_read', 'context_compact', 'session_query'] },\n"
+                "    { name: 'schedule (定时任务/周期提醒)', prefixes: ['schedule_'] },\n"
+                "    { name: 'background_jobs (后台任务/进程输出)', tools: ['job_output', 'job_list', 'job_kill'] },\n"
+                "    { name: 'subagent (子代理协作)', tools: ['subagent', 'send_message', 'interrupt_agent', 'list_agents', 'list_subagent_models', 'wait_agent'] },\n"
+                "    { name: 'browser (网页操作/浏览器)', prefixes: ['mcp__browser__'] },\n"
+                "    { name: 'web (网页抓取)', tools: ['web_fetch'] },\n"
+                "    { name: 'mindmap (思维导图/xmind)', prefixes: ['xmind_', 'mindmap_'] },\n"
+                "    { name: 'timeline (任务时间线)', prefixes: ['timeline_'] },\n"
+                "    { name: 'mcp_resources (MCP资源/身份)', tools: ['list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource', 'mcp__platform__whoami'] },\n"
+                "    { name: 'business_mcp (业务连接器)', prefixes: ['mcp__'] },\n"
+                "];\n"
+            )
+            out = default_groups_js + out
+        return out
+
+    def _patch_ts_matcher(src: str) -> str:
+        old_kw = (
+            "export function keywordSearch(query, entries, limit) {\n"
+            "    if (entries.length === 0)\n"
+            "        return [];\n"
+            "    const normalized = query.trim().toLowerCase();\n"
+            "    const tokens = normalized.split(/[^a-z0-9_]+/i).filter(token => token.length > 0);\n"
+            "    const scored = [];\n"
+            "    for (const entry of entries) {\n"
+            "        const name = entry.name.toLowerCase();\n"
+            "        const description = entry.description.toLowerCase();\n"
+            "        let score = 0;\n"
+            "        if (name === normalized)\n"
+            "            score += 100;\n"
+            "        for (const token of tokens) {\n"
+            "            if (name.includes(token))\n"
+            "                score += 10;\n"
+            "            if (description.includes(token))\n"
+            "                score += 1;\n"
+            "        }\n"
+            "        if (score > 0)\n"
+            "            scored.push({ entry, score });\n"
+            "    }\n"
+            "    scored.sort((a, b) => b.score - a.score);\n"
+            "    return scored.slice(0, limit).map(({ entry, score }) => ({\n"
+            "        name: entry.name,\n"
+            "        description: entry.description,\n"
+            "        group: entry.group,\n"
+            "        score,\n"
+            "    }));\n"
+            "}"
+        )
+        new_kw = (
+            "function __extractSearchTokens(normalized) {\n"
+            "    const tokens = new Set();\n"
+            "    for (const part of normalized.split(/[^a-z0-9]+/i)) {\n"
+            "        if (part.length > 0) tokens.add(part);\n"
+            "    }\n"
+            "    const cjkRuns = normalized.match(/[\\u3400-\\u9fff\\uf900-\\ufaff]+/g) ?? [];\n"
+            "    for (const run of cjkRuns) {\n"
+            "        if (run.length >= 2) {\n"
+            "            tokens.add(run);\n"
+            "            for (let i = 0; i < run.length - 1; i += 1) tokens.add(run.slice(i, i + 2));\n"
+            "        } else {\n"
+            "            tokens.add(run);\n"
+            "        }\n"
+            "    }\n"
+            "    return [...tokens];\n"
+            "}\n"
+            "export function keywordSearch(query, entries, limit) {\n"
+            "    if (entries.length === 0)\n"
+            "        return [];\n"
+            "    const normalized = String(query ?? '').trim().toLowerCase();\n"
+            "    if (!normalized)\n"
+            "        return [];\n"
+            "    const tokens = __extractSearchTokens(normalized);\n"
+            "    const scored = [];\n"
+            "    for (const entry of entries) {\n"
+            "        const name = entry.name.toLowerCase();\n"
+            "        const group = String(entry.group ?? '').toLowerCase();\n"
+            "        const description = String(entry.description ?? '').toLowerCase();\n"
+            "        let score = 0;\n"
+            "        if (name === normalized)\n"
+            "            score += 100;\n"
+            "        else if (name.includes(normalized))\n"
+            "            score += 30;\n"
+            "        if (group && group.includes(normalized))\n"
+            "            score += 18;\n"
+            "        if (description.includes(normalized))\n"
+            "            score += 6;\n"
+            "        for (const token of tokens) {\n"
+            "            if (name.includes(token))\n"
+            "                score += 10;\n"
+            "            if (group && group.includes(token))\n"
+            "                score += 6;\n"
+            "            if (description.includes(token))\n"
+            "                score += 2;\n"
+            "        }\n"
+            "        if (score > 0)\n"
+            "            scored.push({ entry, score });\n"
+            "    }\n"
+            "    scored.sort((a, b) => b.score - a.score);\n"
+            "    return scored.slice(0, limit).map(({ entry, score }) => ({\n"
+            "        name: entry.name,\n"
+            "        description: entry.description,\n"
+            "        group: entry.group,\n"
+            "        score,\n"
+            "    }));\n"
+            "}"
+        )
+        if "__extractSearchTokens" in src:
+            return src
+        if old_kw not in src:
+            raise RuntimeError("dsh-tool-search lib/matcher.js: keywordSearch anchor not found")
+        return src.replace(old_kw, new_kw, 1)
+
+    def _patch_ts_engine(src: str) -> str:
+        out = src
+        if "DEFAULT_INTRANET_GROUPS" not in out:
+            old_imp = 'import { FORCED_EAGER, groupFor } from "./groups.js";'
+            if old_imp not in out:
+                raise RuntimeError("dsh-tool-search lib/engine.js: groups import anchor not found")
+            out = out.replace(
+                old_imp,
+                'import { DEFAULT_INTRANET_GROUPS, FORCED_EAGER, groupFor } from "./groups.js";',
+                1,
+            )
+            out = out.replace("runtime.config.groups ?? []", "runtime.config.groups ?? DEFAULT_INTRANET_GROUPS")
+        old_hint = (
+            "                mode: 'keyword',\n"
+            "                hint: 'no rerank matcher configured: run the tool-slimmer-setup skill to configure one for semantic ranking',"
+        )
+        new_hint = "                mode: 'keyword', /* intranet-offline: keyword mode active without external reranker */"
+        if new_hint not in out:
+            if old_hint not in out:
+                raise RuntimeError("dsh-tool-search lib/engine.js: keyword hint anchor not found")
+            out = out.replace(old_hint, new_hint, 1)
+        return out
+
+    def _patch_ts_index(src: str) -> str:
+        old_idx = (
+            "    registerBridgeTools(ctx, deps);\n"
+            "    registerManagementTools(ctx, engine);\n"
+            "    registerSetupSkill(ctx);"
+        )
+        new_idx = (
+            "    registerBridgeTools(ctx, deps);\n"
+            "    /* intranet-offline: management tools & tool-slimmer-setup skill disabled; groups/core managed via platform config */"
+        )
+        if new_idx in src:
+            return src
+        if old_idx not in src:
+            raise RuntimeError("dsh-tool-search lib/index.js: registerManagementTools/registerSetupSkill anchor not found")
+        return src.replace(old_idx, new_idx, 1)
+
+    _patch_text_file(pkg_dir / "lib" / "groups.js", _patch_ts_groups)
+    _patch_text_file(pkg_dir / "lib" / "matcher.js", _patch_ts_matcher)
+    _patch_text_file(pkg_dir / "lib" / "engine.js", _patch_ts_engine)
+    _patch_text_file(pkg_dir / "lib" / "index.js", _patch_ts_index)
+
+
 def patch_plugin_jupyterhub_subpath(pkg_dir: Path, pkg_name: str = "") -> None:
     """为社区插件客户端资产统一注入 JupyterHub `/user/<username>` 动态子路径前缀与内网无碰撞收口。"""
     if not pkg_name:
@@ -4651,6 +5071,8 @@ def patch_plugin_jupyterhub_subpath(pkg_dir: Path, pkg_name: str = "") -> None:
         _patch_dsh_mindmap(pkg_dir)
     elif pkg_name == "dsh-language-guard":
         _patch_dsh_language_guard(pkg_dir)
+    elif pkg_name == "dsh-tool-search":
+        _patch_dsh_tool_search(pkg_dir)
 
 
 _ALLOWED_OFFLINE_URL_HOSTS = (

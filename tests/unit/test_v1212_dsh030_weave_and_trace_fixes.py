@@ -40,7 +40,7 @@ def test_dsh030_node24_runtime_shim_admin_patch_and_spill_policy(tmp_path: Path)
     assert "const roots = ['/home/dsh/.dsh/sessions']" in audit_watch
     assert "'storages'" in audit_watch and "'memory'" in audit_watch
 
-    # 确认 build_catalog_showcase.py 完整覆盖全部 27 项内置能力（已退役 dsh-kill-ai-slop / mcp-pdf / mcp-fetch）
+    # 确认 build_catalog_showcase.py 完整覆盖全部 28 项内置能力（含 dsh-tool-search，已退役 dsh-kill-ai-slop / mcp-pdf / mcp-fetch）
     showcase_mod = _load_script("showcase_check", "tools/build_catalog_showcase.py")
     from app.catalog import BUILTIN_DIGITAL_EMPLOYEES, BUILTIN_GENERAL_MCPS, BUILTIN_GENERAL_SKILLS, BUILTIN_WORKBENCH_PLUGINS
     all_builtin_ids = {
@@ -49,7 +49,7 @@ def test_dsh030_node24_runtime_shim_admin_patch_and_spill_policy(tmp_path: Path)
         *(x["item"] for x in BUILTIN_GENERAL_MCPS),
         *(x["item"] for x in BUILTIN_WORKBENCH_PLUGINS),
     }
-    assert len(all_builtin_ids) == 27
+    assert len(all_builtin_ids) == 28
     missing_showcase = all_builtin_ids - set(showcase_mod.SHOWCASE_PROFILES.keys())
     assert not missing_showcase, f"build_catalog_showcase.py 缺少内置能力配置: {missing_showcase}"
 
@@ -1021,3 +1021,163 @@ console.log('WAVE2_JS_HARDENING_OK');
     collab_src = (REPO_ROOT / "deploy/platform/app/collab.py").read_text("utf-8")
     assert "def _check_api_key_subject(" in collab_src
     assert "save_sub_err = _check_api_key_subject(caller, target_user" in collab_src
+
+
+@pytest.mark.unit
+def test_univer_agent_tool_registry_tool_search_and_tool_fs_trim(tmp_path):
+    """验证方案 B 首轮工具与 PTC 瘦身全链：
+    1. dsh-univer-office 移植 DSH 0.3.0 原生 AgentToolRegistry 按技能懒激活门禁（含 PTC tool/ptc-dispatch 与会话恢复）；
+    2. dsh-tool-search@0.1.19 内网净化：中英文双语离线分词与分组检索、屏蔽终端改配工具/技能、预置核心白名单透传 univer_* 与 ppt_*；
+    3. presets.mjs 对上游嵌套与顶层 tool-fs 统一设置 applyPatch: false，且 ptc-syntax-guard.mjs 提示词精炼。
+    """
+    cb = _load_script("cb_tool_search_b", "deploy/instance/community-bundles.py")
+
+    # 1. 验证真实 vendor dsh-univer-office-0.6.2.tgz 经 _patch_dsh_univer_office 移植 AgentToolRegistry 并通过 node --check
+    u_stage = tmp_path / "univer_stage"
+    u_stage.mkdir()
+    with tarfile.open(REPO_ROOT / "deploy/instance/vendor-plugins/dsh-univer-office-0.6.2.tgz") as tf:
+        tf.extractall(u_stage)
+    u_pkg = u_stage / "package"
+    cb._patch_dsh_univer_office(u_pkg)
+    u_idx = (u_pkg / "lib" / "index.js").read_text("utf-8")
+    assert 'import { AgentToolRegistry as __DshAgentToolRegistry } from "@deepseek-ai/dsh-tools/pipeline";' in u_idx
+    assert "const registry = new __DshAgentToolRegistry();" in u_idx
+    assert "ctx.tools.include(registry);" in u_idx
+    assert "if (registeredToolNames.length > 0) registry.set(agent, registeredToolNames);" in u_idx
+    assert "screenshotTool(ctx, screenshotTimeoutMs)," in u_idx
+    assert 'ev.type === "tool/ptc-dispatch"' in u_idx
+    assert 'ev.type === "tool/call"' in u_idx
+    assert "const callId = ev.data?.callId ?? ev.data?.toolCallId;" in u_idx
+    assert 'ev.type === "tool/result"' in u_idx
+    assert "const registration = when === void 0 ? {} : { when };" not in u_idx
+    subprocess.run(["node", "--check", str(u_pkg / "lib" / "index.js")], check=True)
+
+    # 2. 验证 _patch_dsh_tool_search 对上游 dsh-tool-search@0.1.19 结构的内网净化与中英文离线检索真实行为
+    ts_pkg = tmp_path / "dsh_tool_search"
+    (ts_pkg / "lib").mkdir(parents=True)
+    (ts_pkg / "package.json").write_text(
+        json.dumps({"name": "dsh-tool-search", "version": "0.1.19", "type": "module"}),
+        encoding="utf-8",
+    )
+    (ts_pkg / "lib" / "groups.js").write_text(
+        "export const FORCED_EAGER = ['tool_search', 'tool_describe', 'tool_call', 'tool_slimmer_catalog', 'tool_slimmer_update_config', 'skill'];\n"
+        "export function groupFor(toolName, groups) {\n"
+        "    for (const group of groups) {\n"
+        "        if (group.tools?.includes(toolName)) return group.name;\n"
+        "        if (group.prefixes?.some(prefix => toolName.startsWith(prefix))) return group.name;\n"
+        "    }\n"
+        "    return undefined;\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    (ts_pkg / "lib" / "matcher.js").write_text(
+        "export function keywordSearch(query, entries, limit) {\n"
+        "    if (entries.length === 0)\n"
+        "        return [];\n"
+        "    const normalized = query.trim().toLowerCase();\n"
+        "    const tokens = normalized.split(/[^a-z0-9_]+/i).filter(token => token.length > 0);\n"
+        "    const scored = [];\n"
+        "    for (const entry of entries) {\n"
+        "        const name = entry.name.toLowerCase();\n"
+        "        const description = entry.description.toLowerCase();\n"
+        "        let score = 0;\n"
+        "        if (name === normalized)\n"
+        "            score += 100;\n"
+        "        for (const token of tokens) {\n"
+        "            if (name.includes(token))\n"
+        "                score += 10;\n"
+        "            if (description.includes(token))\n"
+        "                score += 1;\n"
+        "        }\n"
+        "        if (score > 0)\n"
+        "            scored.push({ entry, score });\n"
+        "    }\n"
+        "    scored.sort((a, b) => b.score - a.score);\n"
+        "    return scored.slice(0, limit).map(({ entry, score }) => ({\n"
+        "        name: entry.name,\n"
+        "        description: entry.description,\n"
+        "        group: entry.group,\n"
+        "        score,\n"
+        "    }));\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    (ts_pkg / "lib" / "engine.js").write_text(
+        'import { FORCED_EAGER, groupFor } from "./groups.js";\n'
+        "export const g1 = (runtime) => runtime.config.groups ?? [];\n"
+        "export const res = {\n"
+        "                mode: 'keyword',\n"
+        "                hint: 'no rerank matcher configured: run the tool-slimmer-setup skill to configure one for semantic ranking',\n"
+        "};\n",
+        encoding="utf-8",
+    )
+    (ts_pkg / "lib" / "index.js").write_text(
+        "export function apply(ctx, engine, deps) {\n"
+        "    registerBridgeTools(ctx, deps);\n"
+        "    registerManagementTools(ctx, engine);\n"
+        "    registerSetupSkill(ctx);\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    cb._patch_dsh_tool_search(ts_pkg)
+    cb._patch_dsh_tool_search(ts_pkg)  # 幂等重跑零报错
+    patch_yml = (ts_pkg / "cordis.patch.yml").read_text("utf-8")
+    assert "maxWarmTools: 24" in patch_yml
+    assert "- univer_import" in patch_yml
+    assert "- ppt_create" in patch_yml
+    assert "- mcp__platform__library_hybrid_search" in patch_yml
+    assert "- mcp__browser__browser_navigate" in patch_yml
+    assert "- mcp__browser__browser_snapshot" in patch_yml
+    idx_patched = (ts_pkg / "lib" / "index.js").read_text("utf-8")
+    assert "registerManagementTools(ctx, engine);" not in idx_patched
+    assert "registerSetupSkill(ctx);" not in idx_patched
+    eng_patched = (ts_pkg / "lib" / "engine.js").read_text("utf-8")
+    assert "DEFAULT_INTRANET_GROUPS" in eng_patched
+    assert "tool-slimmer-setup" not in eng_patched
+
+    # 真跑 Node ESM 核验双语离线分词与 presets.mjs tool-fs applyPatch=false
+    matcher_uri = (ts_pkg / "lib" / "matcher.js").as_uri()
+    groups_uri = (ts_pkg / "lib" / "groups.js").as_uri()
+    presets_uri = (REPO_ROOT / "deploy/instance/plugins/dsh-web-market/presets.mjs").as_uri()
+    ptc_uri = (REPO_ROOT / "deploy/instance/ptc-syntax-guard.mjs").as_uri()
+    js = f"""
+import assert from 'node:assert/strict';
+const {{ keywordSearch }} = await import({json.dumps(matcher_uri)});
+const {{ DEFAULT_INTRANET_GROUPS, FORCED_EAGER, groupFor }} = await import({json.dumps(groups_uri)});
+const {{ clonePluginsWithPersona }} = await import({json.dumps(presets_uri)});
+const {{ PTC_PROMPT_SYNTAX_DISCIPLINE }} = await import({json.dumps(ptc_uri)});
+
+assert.ok(!FORCED_EAGER.includes('tool_slimmer_catalog'));
+assert.ok(!FORCED_EAGER.includes('tool_slimmer_update_config'));
+
+const entries = [
+  {{ name: 'mcp__browser__browser_navigate', description: 'Navigate browser to a URL' }},
+  {{ name: 'memory_search', description: 'Search cross-session personal memory' }},
+  {{ name: 'schedule_create', description: 'Create a recurring schedule job' }},
+  {{ name: 'xmind_to_excel', description: 'Convert xmind mindmap to excel ledger' }},
+  {{ name: 'history_read', description: 'Read archived compacted conversation turns' }},
+].map((e) => ({{ ...e, group: groupFor(e.name, DEFAULT_INTRANET_GROUPS) }}));
+
+assert.equal(keywordSearch('浏览器', entries, 5)[0]?.name, 'mcp__browser__browser_navigate');
+assert.equal(keywordSearch('记忆', entries, 5)[0]?.name, 'memory_search');
+assert.equal(keywordSearch('定时任务', entries, 5)[0]?.name, 'schedule_create');
+assert.equal(keywordSearch('思维导图', entries, 5)[0]?.name, 'xmind_to_excel');
+assert.equal(keywordSearch('归档回查', entries, 5)[0]?.name, 'history_read');
+assert.equal(keywordSearch('navigate', entries, 5)[0]?.name, 'mcp__browser__browser_navigate');
+assert.equal(keywordSearch('schedule_create', entries, 5)[0]?.name, 'schedule_create');
+
+// presets.mjs 克隆嵌套与顶层 tool-fs 均强制 applyPatch: false
+const cloned = clonePluginsWithPersona([
+  {{ id: 'fs-group', name: 'cordis:group', group: true, config: [
+    {{ id: 'tool-fs', name: '@deepseek-ai/dsh-tool-fs', config: {{ edit: true }} }},
+  ] }},
+], 'test prompt', {{ ptcEnabled: true }});
+const fsRow = cloned.find((r) => r.id === 'fs-group').config[0];
+assert.equal(fsRow.config.applyPatch, false);
+assert.equal(fsRow.config.edit, true);
+assert.ok(PTC_PROMPT_SYNTAX_DISCIPLINE.length <= 420, `PTC prompt too long: ${{PTC_PROMPT_SYNTAX_DISCIPLINE.length}}`);
+console.log('OPTION_B_SLIMMING_OK');
+"""
+    p = subprocess.run(["node", "--input-type=module", "-e", js], capture_output=True, text=True, check=False)
+    assert p.returncode == 0, p.stderr + p.stdout
+    assert "OPTION_B_SLIMMING_OK" in p.stdout
