@@ -20,7 +20,7 @@ export const inject = {
 }
 
 export const PTC_PROMPT_SYNTAX_DISCIPLINE =
-  '【代码编排（run_code）语法纪律】：1）优先用单次 run_code 并发编排多工具（await Promise.all），调用统一写 await tools.<工具名>({ ... })（TS/JS 环境须传单个对象花括号如 await tools.read({ file_path: "..." })，用 .slice() 与 true/false/null，禁 Python 切片或推导式）；2）bash/read 返回值统一用 typeof r === "string" ? r : (r?.text ?? r?.stdout ?? JSON.stringify(r)) 提取文本；3）禁在单次参数硬塞 >6KB HTML/长源码（先写紧凑 JSON 再跑脚本渲染）；4）return 须为严格无损 JSON（禁 undefined/NaN/Infinity/函数/Map/Set）。'
+  '【代码编排（run_code）语法纪律】：1）优先单次 run_code 并发编排多工具（await Promise.all），调用统一写 await tools.<工具名>({ ... })（TS/JS 须传单对象花括号如 await tools.read({ file_path: "..." })，用 .slice() 与 true/false/null，禁 Python 切片/推导式）；2）bash/read 返回值用 typeof r === "string" ? r : (r?.text ?? r?.stdout ?? JSON.stringify(r)) 取文本；3）禁单次硬塞 >6KB HTML/长源码（先写 JSON 再跑脚本）；4）用 inspect(...) 输出（禁顶层 return），值须为严格无损 JSON（禁 undefined/NaN/Infinity/函数/Map/Set）。'
 
 export function appendPtcPromptGuardrail(promptPrefix) {
   const base = String(promptPrefix || '').trim()
