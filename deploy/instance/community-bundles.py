@@ -76,7 +76,7 @@ _SANITIZE_REV_RULE_KEYS = (
     "compaction_weave_intranet_defaults",
     "tool_search_intranet_defaults",
 )
-_INTRANET_SANITIZE_REV = 29
+_INTRANET_SANITIZE_REV = 30
 
 # Univer Viewer（同源 iframe）按需复用实例宿主 /dsh-compat/polyfill.js 离线兼容包（纯 ES5，现代浏览器零开销直通）
 _UNIVER_VIEWER_COMPAT_TAG = (
@@ -4818,7 +4818,7 @@ def _patch_dsh_tool_search(pkg_dir: Path) -> None:
         "        enabled: auto\n"
         "        minCatalogSize: 12\n"
         "        maxWarmTools: 24\n"
-        "        searchDefaultLimit: 8\n"
+        "        searchDefaultLimit: 5\n"
         "        listingMaxTokens: 2000\n"
         "        core:\n"
         "          - bash\n"
@@ -4984,7 +4984,9 @@ def _patch_dsh_tool_search(pkg_dir: Path) -> None:
             "            scored.push({ entry, score });\n"
             "    }\n"
             "    scored.sort((a, b) => b.score - a.score);\n"
-            "    return scored.slice(0, limit).map(({ entry, score }) => ({\n"
+            "    const topScore = scored[0]?.score ?? 0;\n"
+            "    const filtered = topScore >= 18 ? scored.filter(({ score }) => score >= topScore * 0.4) : scored;\n"
+            "    return filtered.slice(0, limit).map(({ entry, score }) => ({\n"
             "        name: entry.name,\n"
             "        description: entry.description,\n"
             "        group: entry.group,\n"
@@ -5019,7 +5021,45 @@ def _patch_dsh_tool_search(pkg_dir: Path) -> None:
             if old_hint not in out:
                 raise RuntimeError("dsh-tool-search lib/engine.js: keyword hint anchor not found")
             out = out.replace(old_hint, new_hint, 1)
+        # 修复非 PTC 模式下 root plugin 读取子 preset scope（agent.ctx.tools）漏采与误放行：
+        # DSH 0.3.0 中 schedule_*/job_*/subagent*/history_*/web_fetch 及每预设 MCP 注册于 agent.ctx.tools，
+        # 而技能按需激活的 univer_*(14)、ppt_*(13) 与核心 browser_*(9) 已显式放行于 core，故可对非 PTC 同样安全收敛全部长尾工具。
+        old_snap = "return snapshotCatalog(this.ctx.tools.getAll(agent), groups).filter(row => row.name !== PTC_TRANSPORT_TOOL);"
+        new_snap = "return snapshotCatalog((agent?.ctx?.tools ?? this.ctx.tools).getAll(agent), groups).filter(row => row.name !== PTC_TRANSPORT_TOOL);"
+        if new_snap not in out:
+            if old_snap not in out:
+                raise RuntimeError("dsh-tool-search lib/engine.js: catalogSnapshot anchor not found")
+            out = out.replace(old_snap, new_snap, 1)
+        old_deny = (
+            "        const deny = rows\n"
+            "            .filter(entry => !allowed.has(entry.name) && entry.name !== PTC_TRANSPORT_TOOL && (ptc || global.has(entry.name)))\n"
+            "            .map(entry => entry.name);"
+        )
+        new_deny = (
+            "        const deny = rows\n"
+            "            .filter(entry => !allowed.has(entry.name) && entry.name !== PTC_TRANSPORT_TOOL)\n"
+            "            .map(entry => entry.name);"
+        )
+        if new_deny not in out:
+            if old_deny not in out:
+                raise RuntimeError("dsh-tool-search lib/engine.js: installRestriction deny anchor not found")
+            out = out.replace(old_deny, new_deny, 1)
+        old_sdk = "const declared = sdkSchemas(decision.disclosure.tools, name => this.ctx.tools.get(name, agent)?.output.schema);"
+        new_sdk = "const declared = sdkSchemas(decision.disclosure.tools, name => (agent?.ctx?.tools ?? this.ctx.tools).get(name, agent)?.output.schema);"
+        if new_sdk not in out:
+            if old_sdk not in out:
+                raise RuntimeError("dsh-tool-search lib/engine.js: sdkSchemas anchor not found")
+            out = out.replace(old_sdk, new_sdk, 1)
         return out
+
+    def _patch_ts_bridge(src: str) -> str:
+        old_exec = "const executed = await deps.expose(exec.agent, () => ctx.tools.execute(input));"
+        new_exec = "const executed = await deps.expose(exec.agent, () => (exec.agent?.ctx?.tools ?? ctx.tools).execute(input));"
+        if new_exec in src:
+            return src
+        if old_exec not in src:
+            raise RuntimeError("dsh-tool-search lib/bridge.js: ctx.tools.execute anchor not found")
+        return src.replace(old_exec, new_exec, 1)
 
     def _patch_ts_index(src: str) -> str:
         old_idx = (
@@ -5040,6 +5080,7 @@ def _patch_dsh_tool_search(pkg_dir: Path) -> None:
     _patch_text_file(pkg_dir / "lib" / "groups.js", _patch_ts_groups)
     _patch_text_file(pkg_dir / "lib" / "matcher.js", _patch_ts_matcher)
     _patch_text_file(pkg_dir / "lib" / "engine.js", _patch_ts_engine)
+    _patch_text_file(pkg_dir / "lib" / "bridge.js", _patch_ts_bridge)
     _patch_text_file(pkg_dir / "lib" / "index.js", _patch_ts_index)
 
 

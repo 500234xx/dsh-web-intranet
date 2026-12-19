@@ -275,7 +275,7 @@ console.log('QUIET_CHROME_OK');
     assert "QUIET_CHROME_OK" in proc.stdout
 
     cb_py = (REPO_ROOT / "deploy/instance/community-bundles.py").read_text("utf-8")
-    assert "_INTRANET_SANITIZE_REV = 29" in cb_py
+    assert "_INTRANET_SANITIZE_REV = 30" in cb_py
     assert "_DSH_LANGUAGE_GUARD_EXTRA_RULES" in cb_py
     assert "extraRules:" in cb_py
 

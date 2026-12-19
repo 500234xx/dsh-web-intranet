@@ -1108,7 +1108,24 @@ def test_univer_agent_tool_registry_tool_search_and_tool_fs_trim(tmp_path):
         "export const res = {\n"
         "                mode: 'keyword',\n"
         "                hint: 'no rerank matcher configured: run the tool-slimmer-setup skill to configure one for semantic ranking',\n"
-        "};\n",
+        "};\n"
+        "export function catalogSnapshot(agent, groups) {\n"
+        "    return snapshotCatalog(this.ctx.tools.getAll(agent), groups).filter(row => row.name !== PTC_TRANSPORT_TOOL);\n"
+        "}\n"
+        "export function installRestriction(agent, rows, allowed, ptc, global) {\n"
+        "        const deny = rows\n"
+        "            .filter(entry => !allowed.has(entry.name) && entry.name !== PTC_TRANSPORT_TOOL && (ptc || global.has(entry.name)))\n"
+        "            .map(entry => entry.name);\n"
+        "        const declared = sdkSchemas(decision.disclosure.tools, name => this.ctx.tools.get(name, agent)?.output.schema);\n"
+        "        return { deny, declared };\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    (ts_pkg / "lib" / "bridge.js").write_text(
+        "export async function runCall(ctx, deps, exec, input) {\n"
+        "    const executed = await deps.expose(exec.agent, () => ctx.tools.execute(input));\n"
+        "    return executed;\n"
+        "}\n",
         encoding="utf-8",
     )
     (ts_pkg / "lib" / "index.js").write_text(
@@ -1123,6 +1140,7 @@ def test_univer_agent_tool_registry_tool_search_and_tool_fs_trim(tmp_path):
     cb._patch_dsh_tool_search(ts_pkg)  # 幂等重跑零报错
     patch_yml = (ts_pkg / "cordis.patch.yml").read_text("utf-8")
     assert "maxWarmTools: 24" in patch_yml
+    assert "searchDefaultLimit: 5" in patch_yml
     assert "- univer_import" in patch_yml
     assert "- ppt_create" in patch_yml
     assert "- mcp__platform__library_hybrid_search" in patch_yml
@@ -1134,6 +1152,10 @@ def test_univer_agent_tool_registry_tool_search_and_tool_fs_trim(tmp_path):
     eng_patched = (ts_pkg / "lib" / "engine.js").read_text("utf-8")
     assert "DEFAULT_INTRANET_GROUPS" in eng_patched
     assert "tool-slimmer-setup" not in eng_patched
+    assert "(agent?.ctx?.tools ?? this.ctx.tools).getAll(agent)" in eng_patched
+    assert "global.has(entry.name)" not in eng_patched
+    bridge_patched = (ts_pkg / "lib" / "bridge.js").read_text("utf-8")
+    assert "(exec.agent?.ctx?.tools ?? ctx.tools).execute(input)" in bridge_patched
 
     # 真跑 Node ESM 核验双语离线分词与 presets.mjs tool-fs applyPatch=false
     matcher_uri = (ts_pkg / "lib" / "matcher.js").as_uri()
@@ -1152,15 +1174,17 @@ assert.ok(!FORCED_EAGER.includes('tool_slimmer_update_config'));
 
 const entries = [
   {{ name: 'mcp__browser__browser_navigate', description: 'Navigate browser to a URL' }},
-  {{ name: 'memory_search', description: 'Search cross-session personal memory' }},
+  {{ name: 'memory_search', description: 'Search cross-session personal memory and task rules 任务' }},
   {{ name: 'schedule_create', description: 'Create a recurring schedule job' }},
+  {{ name: 'job_list', description: 'List background jobs' }},
   {{ name: 'xmind_to_excel', description: 'Convert xmind mindmap to excel ledger' }},
   {{ name: 'history_read', description: 'Read archived compacted conversation turns' }},
 ].map((e) => ({{ ...e, group: groupFor(e.name, DEFAULT_INTRANET_GROUPS) }}));
 
 assert.equal(keywordSearch('浏览器', entries, 5)[0]?.name, 'mcp__browser__browser_navigate');
 assert.equal(keywordSearch('记忆', entries, 5)[0]?.name, 'memory_search');
-assert.equal(keywordSearch('定时任务', entries, 5)[0]?.name, 'schedule_create');
+const schedHits = keywordSearch('定时任务', entries, 5).map((r) => r.name);
+assert.deepEqual(schedHits, ['schedule_create']);
 assert.equal(keywordSearch('思维导图', entries, 5)[0]?.name, 'xmind_to_excel');
 assert.equal(keywordSearch('归档回查', entries, 5)[0]?.name, 'history_read');
 assert.equal(keywordSearch('navigate', entries, 5)[0]?.name, 'mcp__browser__browser_navigate');
