@@ -3719,35 +3719,27 @@ export async function apply(ctx) {
     () =>
       ctx.connection.fetch.register({
         path: '/api/dsh-web-market/session-equip',
-        methods: ['GET'],
-        fetch: async (req) => {
-          let key = activeEquipSessionKey || 'draft'
-          try {
-            const u = new URL(req.url, 'http://127.0.0.1')
-            const qSid = String(u.searchParams.get('sessionId') || '').trim()
-            if (qSid) key = qSid
-          } catch {}
-          const cur = sessionEquipment.get(key) || { skills: [], mcps: [], citations: [] }
-          return jsonResp({
-            ok: true,
-            sessionId: key,
-            skills: Array.isArray(cur.skills) ? cur.skills : [],
-            mcps: Array.isArray(cur.mcps) ? cur.mcps : [],
-            citations: Array.isArray(cur.citations) ? cur.citations : [],
-            presetPlaywright: Boolean(sessionPresetPlaywright.get(key)),
-          })
-        },
-      }),
-    'dsh-web-market: GET /api/dsh-web-market/session-equip',
-  )
-
-  ctx.effect(
-    () =>
-      ctx.connection.fetch.register({
-        path: '/api/dsh-web-market/session-equip',
-        methods: ['POST'],
+        methods: ['GET', 'POST'],
         requestBody: 'buffered',
         fetch: async (req) => {
+          const method = String(req.method || 'GET').toUpperCase()
+          if (method === 'GET') {
+            let key = activeEquipSessionKey || 'draft'
+            try {
+              const u = new URL(req.url, 'http://127.0.0.1')
+              const qSid = String(u.searchParams.get('sessionId') || '').trim()
+              if (qSid) key = qSid
+            } catch {}
+            const cur = sessionEquipment.get(key) || { skills: [], mcps: [], citations: [] }
+            return jsonResp({
+              ok: true,
+              sessionId: key,
+              skills: Array.isArray(cur.skills) ? cur.skills : [],
+              mcps: Array.isArray(cur.mcps) ? cur.mcps : [],
+              citations: Array.isArray(cur.citations) ? cur.citations : [],
+              presetPlaywright: Boolean(sessionPresetPlaywright.get(key)),
+            })
+          }
           let body = {}
           try {
             body = await req.json()
@@ -3793,7 +3785,7 @@ export async function apply(ctx) {
           })
         },
       }),
-    'dsh-web-market: POST /api/dsh-web-market/session-equip',
+    'dsh-web-market: GET/POST /api/dsh-web-market/session-equip',
   )
 
   ctx.effect(

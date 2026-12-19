@@ -201,6 +201,37 @@ async function verifyCordisPluginFile(file) {
   }
   const allowed = parseInjectedServices(mod);
   const disposers = [];
+  const registeredExactFetchPaths = new Set();
+
+  function makeConnectionStub() {
+    const base = makeServiceStub();
+    const fetchObj = {
+      register(opts) {
+        const routePath = typeof opts?.path === 'string' ? opts.path.trim() : '';
+        if (routePath && !opts?.prefix) {
+          if (registeredExactFetchPaths.has(routePath)) {
+            throw new Error(
+              `${path.relative(REPO_ROOT, file)}: connection: exact Fetch route "${routePath}" is already registered（同一 path 的 GET/POST 须合并为单一 register({ path, methods: [...] })）`,
+            );
+          }
+          registeredExactFetchPaths.add(routePath);
+          return () => {
+            registeredExactFetchPaths.delete(routePath);
+          };
+        }
+        return () => {};
+      },
+    };
+    return new Proxy(base, {
+      get(target, prop) {
+        if (prop === 'fetch') return fetchObj;
+        return Reflect.get(target, prop);
+      },
+    });
+  }
+
+  const connectionStub = makeConnectionStub();
+  const resolveServiceStub = (name) => (name === 'connection' ? connectionStub : makeServiceStub());
 
   const baseCtx = {
     on: () => () => {},
@@ -213,7 +244,7 @@ async function verifyCordisPluginFile(file) {
     dispose: () => {},
     scope: { dispose: () => {}, isActive: true },
     logger: () => ({ info() {}, warn() {}, error() {}, debug() {} }),
-    get: (name) => (allowed.has(name) ? makeServiceStub() : undefined),
+    get: (name) => (allowed.has(name) ? resolveServiceStub(name) : undefined),
     provide: () => {},
     mixin: () => {},
     effect(fn) {
@@ -245,7 +276,7 @@ async function verifyCordisPluginFile(file) {
             `${path.relative(REPO_ROOT, file)}: 访问了 ctx.${name} 但未在 export const inject 中声明 "${name}"`,
           );
         }
-        return makeServiceStub();
+        return resolveServiceStub(name);
       },
     });
   }

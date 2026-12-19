@@ -354,12 +354,57 @@ function reportAdminInspectAudit(inspector, req) {
   } catch {}
 }
 
-function checkInspectGuardrail(methodRaw, rawPath, subPath) {
+function checkInspectGuardrail(methodRaw, rawPath, subPath, isUpgrade = false) {
+  const readonlyPostPaths =
+    checkInspectGuardrail._readonlyPostPaths ||
+    (checkInspectGuardrail._readonlyPostPaths = new Set([
+      // Univer 瞬态只读页图、缓冲关闭与权限查询
+      "/univer-api/buffer-close",
+      "/univer-api/buffer-pages",
+      "/universer-api/authz/-/object/-/batch_allowed",
+      // DSH 0.3.0 客户端只读 Typert RPC（严禁放入 create/prompt/rename/fork/selectModel/cancel/set/unset/mutate/delete/archive 等任何写操作）
+      "/api/dynamicCordisRunner/inventory",
+      "/api/remoteConnection/status",
+      "/api/remoteAccess/follow",
+      "/api/session/list",
+      "/api/session/search",
+      "/api/session/events",
+      "/api/session/projections",
+      "/api/session/state",
+      "/api/session/wait",
+      "/api/session/follow",
+      "/api/session/control",
+      "/api/session/assistantOutput",
+      "/api/session/attachment",
+      "/api/settings/describe",
+      "/api/settings/catalog",
+      "/api/workspace/list",
+      "/api/workspaceFiles/list",
+      "/api/workspaceFiles/stat",
+      "/api/workspaceFiles/read",
+      "/api/workspaceFiles/readBytes",
+      "/api/workspaceFiles/search",
+      "/api/workspaceFiles/canOpen",
+      "/api/workspaceFiles/applications",
+      "/api/job/list",
+      "/api/job/follow",
+      "/api/speechToText/catalog",
+      "/api/speechToText/follow",
+      "/api/agentPresets/list",
+      "/api/agentPresets/get",
+      "/api/agentPresets/resolve",
+    ]));
   const method = String(methodRaw || "GET").toUpperCase();
   const isReadMethod = method === "GET" || method === "HEAD";
 
-  // 1) 拦截一切含 terminal 字样的终端 HTTP/WebSocket RPC 与路由
-  if (/terminal/i.test(rawPath) || /terminal/i.test(subPath)) {
+  // 1) 拦截一切含 terminal 字样的终端 HTTP/WebSocket RPC 与路由（仅放行非 WS 升级的静态 /plugins/ 前端 JS 资源打包拉取，避免 combo 模块名误伤）
+  const isStaticPluginAssetGet =
+    !isUpgrade &&
+    isReadMethod &&
+    (subPath === "/plugins" ||
+      subPath === "/plugins/" ||
+      /^\/plugins\/.*\.(?:m?js|css|json|map|svg|png|woff2?)$/i.test(subPath));
+  if (!isStaticPluginAssetGet && (/terminal/i.test(rawPath) || /terminal/i.test(subPath))) {
     return {
       blocked: true,
       reason: "terminal_disabled_in_inspect_mode",
@@ -424,13 +469,11 @@ function checkInspectGuardrail(methodRaw, rawPath, subPath) {
     };
   }
 
-  // 5) 管理员只读巡检模式：除极少数显式只读/释放接口外，默认拒绝一切非 GET/HEAD 写删请求（防未登记原生/插件 POST 写逃逸）
+  // 5) 管理员只读巡检模式：除显式只读白名单外，默认拒绝一切非 GET/HEAD 写删请求（防未登记原生/插件 POST 写逃逸）
   if (!isReadMethod) {
     const isInspectSafePost =
       method === "POST" &&
-      (subPath === "/univer-api/buffer-close" ||
-        subPath === "/univer-api/buffer-pages" ||
-        isReadOnlyBufferOpen);
+      (readonlyPostPaths.has(subPath) || isReadOnlyBufferOpen);
     if (!isInspectSafePost) {
       return {
         blocked: true,
@@ -871,7 +914,7 @@ server.on("upgrade", async (req, socket, head) => {
 
     if (inspectMode) {
       reportAdminInspectAudit(identity.username, req);
-      const guard = checkInspectGuardrail("GET", req.url || pathname, subPath);
+      const guard = checkInspectGuardrail("GET", req.url || pathname, subPath, true);
       if (guard.blocked) {
         rejectSocketJson(socket, 403, "Forbidden", {
           code: "inspect_readonly",

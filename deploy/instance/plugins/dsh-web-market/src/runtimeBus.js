@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { instanceApiUrl } from '@dsh-web/ui';
+import { getInspectContext, instanceApiUrl } from '@dsh-web/ui';
 import { DEFAULT_PRESETS, resolveEmployeeChar } from './defaults.js';
 
 const BUILTIN_GENERAL_PRESET_IDS = new Set(['cordis']);
@@ -117,12 +117,14 @@ export const runtimeBus = {
   },
 
   async refresh(forceHotSync = false, extraBody = {}) {
+    const inspectActive = Boolean(getInspectContext().active);
+    const useHotSync = Boolean(forceHotSync) && !inspectActive;
     this.loading = true;
     this.emit();
     try {
       const r = await fetch(
-        instanceApiUrl(forceHotSync ? 'api/dsh-web-market/hot-sync' : 'api/dsh-web-market/runtime-state'),
-        forceHotSync
+        instanceApiUrl(useHotSync ? 'api/dsh-web-market/hot-sync' : 'api/dsh-web-market/runtime-state'),
+        useHotSync
           ? {
               method: 'POST',
               credentials: 'same-origin',

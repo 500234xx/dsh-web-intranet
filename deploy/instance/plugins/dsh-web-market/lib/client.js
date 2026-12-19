@@ -4316,12 +4316,14 @@ var runtimeBus = {
     return prevSig !== nextSig;
   },
   async refresh(forceHotSync = false, extraBody = {}) {
+    const inspectActive = Boolean(getInspectContext().active);
+    const useHotSync = Boolean(forceHotSync) && !inspectActive;
     this.loading = true;
     this.emit();
     try {
       const r = await fetch(
-        instanceApiUrl(forceHotSync ? "api/dsh-web-market/hot-sync" : "api/dsh-web-market/runtime-state"),
-        forceHotSync ? {
+        instanceApiUrl(useHotSync ? "api/dsh-web-market/hot-sync" : "api/dsh-web-market/runtime-state"),
+        useHotSync ? {
           method: "POST",
           credentials: "same-origin",
           headers: { "content-type": "application/json" },
@@ -5980,6 +5982,9 @@ function syncEquipmentToHost(sessionKey, nextEquip, extra = null) {
   };
   equipmentBySession.set(key, normalized);
   notifySession(key);
+  if (getInspectContext().active) {
+    return normalized;
+  }
   const payload = {
     sessionId: key,
     skills: normalized.skills,
@@ -6001,6 +6006,7 @@ function clearSessionEquipment(sessionKey) {
   if (!equipmentBySession.has(key)) return;
   equipmentBySession.delete(key);
   notifySession(key);
+  if (getInspectContext().active) return;
   fetch(instanceApiUrl("api/dsh-web-market/session-equip"), {
     method: "POST",
     credentials: "same-origin",
@@ -6158,6 +6164,7 @@ async function armBrowserForActiveSession(explicitSessionKey = "") {
   };
   equipmentBySession.set(key, normalized);
   notifySession(key);
+  if (getInspectContext().active) return normalized;
   try {
     await fetch(instanceApiUrl("api/dsh-web-market/session-equip"), {
       method: "POST",

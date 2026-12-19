@@ -1,4 +1,4 @@
-import { instanceApiUrl } from '@dsh-web/ui';
+import { getInspectContext, instanceApiUrl } from '@dsh-web/ui';
 import { runtimeBus } from '../runtimeBus.js';
 
 // 按会话键（sessionKey）严格隔离的装备与资料库范围引用总线，杜绝多标签页或多会话串扰
@@ -58,6 +58,10 @@ export function syncEquipmentToHost(sessionKey, nextEquip, extra = null) {
   equipmentBySession.set(key, normalized);
   notifySession(key);
 
+  if (getInspectContext().active) {
+    return normalized;
+  }
+
   const payload = {
     sessionId: key,
     skills: normalized.skills,
@@ -80,6 +84,7 @@ export function clearSessionEquipment(sessionKey) {
   if (!equipmentBySession.has(key)) return;
   equipmentBySession.delete(key);
   notifySession(key);
+  if (getInspectContext().active) return;
   fetch(instanceApiUrl('api/dsh-web-market/session-equip'), {
     method: 'POST',
     credentials: 'same-origin',
@@ -279,6 +284,7 @@ export async function armBrowserForActiveSession(explicitSessionKey = '') {
   };
   equipmentBySession.set(key, normalized);
   notifySession(key);
+  if (getInspectContext().active) return normalized;
   try {
     await fetch(instanceApiUrl('api/dsh-web-market/session-equip'), {
       method: 'POST',

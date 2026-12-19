@@ -959,6 +959,16 @@ assert.equal(fp.checkInspectGuardrail('POST', '/user/alice/univer-api/buffer-pag
 assert.equal(fp.checkInspectGuardrail('POST', '/user/alice/univer-api/buffer-open?editable=true', '/univer-api/buffer-open').blocked, true);
 assert.equal(fp.checkInspectGuardrail('POST', '/user/alice/univer-api/buffer-open', '/univer-api/buffer-open').blocked, true);
 assert.equal(fp.checkInspectGuardrail('POST', '/user/alice/univer-api/buffer-close', '/univer-api/buffer-close').blocked, false);
+assert.equal(fp.checkInspectGuardrail('POST', '/user/alice/universer-api/authz/-/object/-/batch_allowed', '/universer-api/authz/-/object/-/batch_allowed').blocked, false);
+assert.equal(fp.checkInspectGuardrail('POST', '/user/alice/api/dynamicCordisRunner/inventory', '/api/dynamicCordisRunner/inventory').blocked, false);
+assert.equal(fp.checkInspectGuardrail('POST', '/user/alice/api/session/list', '/api/session/list').blocked, false);
+assert.equal(fp.checkInspectGuardrail('POST', '/user/alice/api/settings/describe', '/api/settings/describe').blocked, false);
+assert.equal(fp.checkInspectGuardrail('GET', '/user/alice/plugins/?modules=@deepseek-ai/dsh-api-terminal-controller/client', '/plugins/').blocked, false);
+assert.equal(fp.checkInspectGuardrail('GET', '/user/alice/api/terminal', '/api/terminal').blocked, true);
+assert.equal(fp.checkInspectGuardrail('POST', '/user/alice/api/terminal/create', '/api/terminal/create').blocked, true);
+assert.equal(fp.checkInspectGuardrail('POST', '/user/alice/api/session/create', '/api/session/create').blocked, true);
+assert.equal(fp.checkInspectGuardrail('POST', '/user/alice/api/session/prompt', '/api/session/prompt').blocked, true);
+assert.equal(fp.checkInspectGuardrail('POST', '/user/alice/api/dsh-web-market/hot-sync', '/api/dsh-web-market/hot-sync').blocked, true);
 assert.equal(fp.checkInspectGuardrail('POST', '/user/alice/api/anything-write', '/api/anything-write').blocked, true);
 assert.equal(fp.checkInspectGuardrail('DELETE', '/user/alice/api/anything-write', '/api/anything-write').blocked, true);
 
